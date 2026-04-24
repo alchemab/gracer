@@ -177,3 +177,17 @@ def test_cli_parquet_sequence_aa_column(tmp_path):
     outfile = _run_cli(p, tmp_path)
     assert outfile.exists()
     assert _row_count(outfile) == len(SEQUENCES)
+
+
+def test_cli_sequence_aa_takes_priority_over_sequence(tmp_path):
+    """When both columns exist, sequence_aa is used and sequence is ignored."""
+    p = tmp_path / "both_cols.tsv"
+    with p.open("w", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=["sequence", "sequence_aa"], delimiter="\t")
+        writer.writeheader()
+        for seq in SEQUENCES:
+            writer.writerow({"sequence": "MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM", "sequence_aa": seq})
+    outfile = _run_cli(p, tmp_path)
+    df = pd.read_csv(outfile, sep="\t")
+    # If sequence_aa was used, we get real antibody sequences; sequence column has garbage
+    assert "T" in df["annotated"].values

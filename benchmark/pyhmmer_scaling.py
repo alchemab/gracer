@@ -1,5 +1,5 @@
 """
-Profile pyhmmer scaling: how does hmmscan throughput change with ncpu?
+Profile pyhmmer scaling: hmmscan vs hmmsearch, varying ncpu.
 Separates raw C scan time from Python post-processing overhead.
 """
 import time
@@ -101,3 +101,61 @@ for ncpu in cpu_counts:
     print(
         f"{ncpu:>6}  {scan_min:>8.3f}s  {total_min:>9.3f}s  {speedup:>12.2f}x  {parse_frac:>10.1f}%"
     )
+
+# ── hmmsearch comparison ──────────────────────────────────────────────────────
+print()
+print("── hmmsearch (query=HMM, target=sequences) ──────────────────────────────")
+print(f"{'ncpu':>6}  {'search_min':>11}  {'speedup':>8}  {'vs_scan_1cpu':>13}")
+print("-" * 50)
+
+scan_baseline = None
+search_baseline = None
+
+# get hmmscan ncpu=1 baseline from above
+scan_1cpu = run_scan(1, repeats=3)
+scan_baseline = min(scan_1cpu)
+
+for ncpu in cpu_counts:
+    ts = []
+    for _ in range(3):
+        t0 = time.perf_counter()
+        list(pyhmmer.hmmer.hmmsearch(hmms, digital_seqs, cpus=ncpu, E=1e5, domE=1e5))
+        ts.append(time.perf_counter() - t0)
+
+    t_min = min(ts)
+    if search_baseline is None:
+        search_baseline = t_min
+
+    speedup_vs_self = search_baseline / t_min
+    speedup_vs_scan = scan_baseline / t_min
+
+    print(
+        f"{ncpu:>6}  {t_min:>10.3f}s  {speedup_vs_self:>7.2f}x  {speedup_vs_scan:>12.2f}x"
+    )
+
+print()
+print(f"hmmscan  ncpu=1 baseline: {scan_baseline:.3f}s")
+print(f"hmmsearch ncpu=1 baseline: {search_baseline:.3f}s")
+
+# ── heavy-chain-only hmmscan ──────────────────────────────────────────────────
+print()
+print("── hmmscan, heavy-chain HMM only ────────────────────────────────────────")
+hmms_h_only = [h for h in hmms if h.name.endswith("_H")]
+print(f"HMMs used: {[h.name for h in hmms_h_only]}")
+print(f"{'ncpu':>6}  {'scan_min':>9}  {'speedup_vs_3hmm':>16}")
+print("-" * 40)
+
+h_baseline = None
+for ncpu in cpu_counts:
+    ts = []
+    for _ in range(3):
+        t0 = time.perf_counter()
+        list(pyhmmer.hmmer.hmmscan(digital_seqs, hmms_h_only, cpus=ncpu, E=1e5, domE=1e5))
+        ts.append(time.perf_counter() - t0)
+    t_min = min(ts)
+    if h_baseline is None:
+        h_baseline = t_min
+    # compare against 3-HMM hmmscan at same ncpu
+    ts_3hmm = run_scan(ncpu, repeats=2)
+    speedup = min(ts_3hmm) / t_min
+    print(f"{ncpu:>6}  {t_min:>8.3f}s  {speedup:>15.2f}x")

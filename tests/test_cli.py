@@ -144,3 +144,36 @@ def test_cli_parquet_missing_sequence_column(tmp_path):
         app, [str(bad_parquet), "--outfile", str(tmp_path / "out.tsv")]
     )
     assert result.exit_code != 0
+
+
+def test_cli_tsv_sequence_aa_column(tmp_path):
+    p = tmp_path / "input_aa.tsv"
+    with p.open("w", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=["sequence_id", "sequence_aa"], delimiter="\t")
+        writer.writeheader()
+        for name, seq in zip(NAMES, SEQUENCES):
+            writer.writerow({"sequence_id": name, "sequence_aa": seq})
+    outfile = _run_cli(p, tmp_path)
+    assert outfile.exists()
+    assert _row_count(outfile) == len(SEQUENCES)
+
+
+def test_cli_csv_sequence_aa_column(tmp_path):
+    p = tmp_path / "input_aa.csv"
+    with p.open("w", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=["sequence_id", "sequence_aa"])
+        writer.writeheader()
+        for name, seq in zip(NAMES, SEQUENCES):
+            writer.writerow({"sequence_id": name, "sequence_aa": seq})
+    outfile = _run_cli(p, tmp_path)
+    assert outfile.exists()
+    assert _row_count(outfile) == len(SEQUENCES)
+
+
+@_parquet_available
+def test_cli_parquet_sequence_aa_column(tmp_path):
+    p = tmp_path / "input_aa.parquet"
+    pd.DataFrame({"sequence_id": NAMES, "sequence_aa": SEQUENCES}).to_parquet(p, index=False)
+    outfile = _run_cli(p, tmp_path)
+    assert outfile.exists()
+    assert _row_count(outfile) == len(SEQUENCES)

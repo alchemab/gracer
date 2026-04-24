@@ -142,6 +142,7 @@ def airr_tsv_output(
     meta_fields = [
         "sequence_id",
         "sequence_aa",
+        "annotated",
         "locus",
         "hmm_species",
         "hmm_top_score",
@@ -176,6 +177,7 @@ def airr_tsv_output(
                 row = [
                     seq_id,
                     result.sequence,
+                    "F",
                     "",
                     "",
                     top_score_str,
@@ -209,6 +211,7 @@ def airr_tsv_output(
                 row = [
                     seq_id,
                     result.sequence,
+                    "T",
                     _CHAIN_TYPE_TO_LOCUS.get(domain.chain_type, domain.chain_type),
                     domain.species,
                     top_score_str,
@@ -268,12 +271,17 @@ def results_to_dataframe(
     Returns
     -------
     pandas.DataFrame with columns:
-        seq_id, sequence_aa, domain_idx, chain_type, species, scheme,
-        start, end, evalue, bitscore,
+        seq_id, sequence_aa, annotated, domain_idx, chain_type, species, scheme,
+        start, end, evalue, bitscore, hmm_top_score,
         v_gene_species, v_gene_name, v_identity, v_mismatch,
         j_gene_species, j_gene_name, j_identity, j_mismatch,
         [fwr1_aa, cdr1_aa, fwr2_aa, cdr2_aa, fwr3_aa, cdr3_aa, fwr4_aa,]  (if annotate_regions)
         <position columns …>
+
+    Sequences that did not reach the bitscore threshold produce one row with
+    ``annotated=False`` and NaN for all domain-specific columns.  Their
+    ``hmm_top_score`` shows the best score found (useful for diagnosing
+    near-miss sequences).
     """
     try:
         import pandas as pd
@@ -287,6 +295,15 @@ def results_to_dataframe(
     numbering_rows = []
     for i, res in enumerate(results):
         sid = seq_ids[i] if seq_ids is not None else i
+        if not res.domains:
+            meta_rows.append({
+                "seq_id": sid,
+                "sequence_aa": res.sequence,
+                "annotated": False,
+                "hmm_top_score": res.top_score if res.top_score else None,
+            })
+            numbering_rows.append({})
+            continue
         for d_idx, dom in enumerate(res.domains):
             g = dom.germlines
             v = g.get("v_gene", [None, None])
@@ -300,6 +317,7 @@ def results_to_dataframe(
             row = {
                 "seq_id": sid,
                 "sequence_aa": res.sequence,
+                "annotated": True,
                 "domain_idx": d_idx,
                 "chain_type": dom.chain_type,
                 "species": dom.species,
@@ -308,6 +326,7 @@ def results_to_dataframe(
                 "end": dom.end,
                 "evalue": dom.evalue,
                 "bitscore": dom.bitscore,
+                "hmm_top_score": res.top_score if res.top_score else None,
                 "v_gene_species": v_species,
                 "v_gene_name": v_name,
                 "v_identity": v_ident,

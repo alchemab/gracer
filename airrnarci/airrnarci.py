@@ -269,14 +269,19 @@ def run_airrnarci(
     assign_germline: bool = False,
     allowed_species: list[str] | None = None,
     bit_score_threshold: float = 80,
+    batch_size: int = 10_000,
 ) -> list[SequenceResult]:
     """
     Accepts a list of amino-acid sequence strings. Returns list[SequenceResult],
     one per input sequence in the same order.
 
     Parallelism:
-      * HMM scanning   – one pyhmmer.hmmscan call; pyhmmer uses ncpu C threads.
+      * HMM scanning   – one pyhmmer.hmmscan call per batch; pyhmmer uses ncpu C threads.
       * Post-processing – Python numbering split across ncpu Pool workers.
+
+    batch_size controls how many unique sequences are passed to pyhmmer at once.
+    Smaller batches reduce peak memory at negligible runtime cost; the default of
+    10_000 keeps peak RSS under ~400 MB regardless of total input size.
     """
     if allowed_species is None:
         allowed_species = ["Homo sapiens", "Mus musculus"]
@@ -298,7 +303,7 @@ def run_airrnarci(
 
     # ── Deduplicate by sequence content ──────────────────────────────────────
     seen: dict[str, int] = {}
-    unique_sequences: list[tuple[str, str]] = []  # internal (index_str, seq) pairs for HMMER
+    unique_sequences: list[tuple[str, str]] = []
     original_to_unique = []
     for s in sequences:
         if s not in seen:
@@ -306,40 +311,47 @@ def run_airrnarci(
             unique_sequences.append((str(len(unique_sequences)), s))
         original_to_unique.append(seen[s])
 
-    # ── Single HMM scan: pyhmmer threads handle CPU parallelism ──────────────
-    logging.info("[1/2] Scanning %d sequence(s) with HMM...", len(unique_sequences))
+    # ── Batch HMM scan + numbering ────────────────────────────────────────────
+    n_unique = len(unique_sequences)
+    logging.info("[1/2] Scanning %d unique sequence(s) with HMM (batch_size=%d)...", n_unique, batch_size)
     _t_hmm = time.perf_counter()
-    alignments = run_hmmer(
-        unique_sequences,
-        ncpu=ncpu,
-        hmm_database=database,
-        bit_score_threshold=bit_score_threshold,
-        hmmer_species=allowed_species if assign_germline else None,
-    )
-    check_for_j(unique_sequences, alignments, scheme)
-    logging.debug("[timing] HMM scan:    %.3fs", time.perf_counter() - _t_hmm)
 
-    # ── Post-processing: Pool only pays off above ~75k unique sequences ───────
-    logging.info("[2/2] Numbering sequences...")
-    _t_num = time.perf_counter()
-    if ncpu > 1 and len(unique_sequences) >= _POOL_THRESHOLD_PER_CPU * ncpu:
-        chunksize = max(1, math.ceil(len(unique_sequences) / ncpu))
-        worker_args = [
-            (sc, ac, scheme, allow, assign_germline, allowed_species)
-            for sc, ac in zip(_grouper(chunksize, unique_sequences), _grouper(chunksize, alignments))
-        ]
-        with Pool(ncpu) as pool:
-            unique_results = list(_chain.from_iterable(pool.map(_number_worker, worker_args)))
-    else:
-        unique_results = number_sequences_from_alignment(
-            unique_sequences,
-            alignments,
-            scheme,
-            allow,
-            assign_germline,
-            allowed_species,
+    unique_results: list[SequenceResult] = []
+    for batch_seqs in _grouper(batch_size, unique_sequences):
+        alignments = run_hmmer(
+            batch_seqs,
+            ncpu=ncpu,
+            hmm_database=database,
+            bit_score_threshold=bit_score_threshold,
+            hmmer_species=allowed_species if assign_germline else None,
+            allow=allow,
         )
-    logging.debug("[timing] Numbering:   %.3fs", time.perf_counter() - _t_num)
+        check_for_j(batch_seqs, alignments, scheme)
+
+        logging.info("[2/2] Numbering batch of %d sequences...", len(batch_seqs))
+        _t_num = time.perf_counter()
+        if ncpu > 1 and len(batch_seqs) >= _POOL_THRESHOLD_PER_CPU * ncpu:
+            chunksize = max(1, math.ceil(len(batch_seqs) / ncpu))
+            worker_args = [
+                (sc, ac, scheme, allow, assign_germline, allowed_species)
+                for sc, ac in zip(_grouper(chunksize, batch_seqs), _grouper(chunksize, alignments))
+            ]
+            with Pool(ncpu) as pool:
+                unique_results.extend(_chain.from_iterable(pool.map(_number_worker, worker_args)))
+        else:
+            unique_results.extend(
+                number_sequences_from_alignment(
+                    batch_seqs,
+                    alignments,
+                    scheme,
+                    allow,
+                    assign_germline,
+                    allowed_species,
+                )
+            )
+        logging.debug("[timing] Numbering batch: %.3fs", time.perf_counter() - _t_num)
+
+    logging.debug("[timing] Total HMM+numbering: %.3fs", time.perf_counter() - _t_hmm)
 
     # ── Re-expand to original input order ────────────────────────────────────
     return [

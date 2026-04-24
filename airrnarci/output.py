@@ -3,7 +3,7 @@ Output formatters: AIRR TSV writer and pandas DataFrame converter.
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Iterable
 
 if TYPE_CHECKING:
     from .models import SequenceResult
@@ -100,11 +100,11 @@ _CHAIN_TYPE_TO_LOCUS = {
 
 
 def airr_tsv_output(
-    results: list[SequenceResult],
+    results: Iterable[SequenceResult],
     outfile: str,
     sequence_ids: list[str] | None = None,
     annotate_regions: bool = False,
-) -> None:
+) -> list[SequenceResult]:
     """
     Write all sequences to a single AIRR-format TSV file.
 
@@ -118,6 +118,7 @@ def airr_tsv_output(
     hmm_top_score column shows the best bitscore found (useful for diagnosing
     near-miss sequences).
     """
+    results = list(results)
     if sequence_ids is None:
         sequence_ids = [str(i) for i in range(len(results))]
 
@@ -235,6 +236,7 @@ def airr_tsv_output(
                     str(len(junc)) if junc is not None else "",
                 ] + region_vals + [numbering_dict.get(p, "-") for p in positions]
                 out.write("\t".join(row) + "\n")
+    return results
 
 
 def _numbering_to_dict(numbering: list[tuple[tuple[int, str], str]]) -> dict[str, str]:

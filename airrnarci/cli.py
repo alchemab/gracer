@@ -455,7 +455,7 @@ def main(
         from airrnarci.airrnarci import (
             airr_tsv_output,
             all_species,
-            run_airrnarci,
+            stream_airrnarci,
             valid_schemes,
         )
         from airrnarci.germline import _ensure_loaded as _load_germlines
@@ -537,17 +537,19 @@ def main(
         raise typer.Exit(1)
 
     try:
-        results = run_airrnarci(
-            sequences,
-            scheme=scheme,
-            allow=allow,
-            ncpu=effective_ncpu,
-            assign_germline=assign_germline,
-            allowed_species=allowed_species,
-            bit_score_threshold=bit_score_threshold,
+        results = airr_tsv_output(
+            stream_airrnarci(
+                sequences,
+                scheme=scheme,
+                allow=allow,
+                ncpu=effective_ncpu,
+                assign_germline=assign_germline,
+                allowed_species=allowed_species,
+                bit_score_threshold=bit_score_threshold,
+            ),
+            outfile,
+            annotate_regions=annotate_regions,
         )
-
-        airr_tsv_output(results, outfile, annotate_regions=annotate_regions)
 
         if hit_path:
             _hit_fields = [

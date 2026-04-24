@@ -87,7 +87,8 @@ def sample_sequences(
 
 def time_airrnarci(seqs: list[str], ncpu: int, assign_germline: bool = False) -> float:
     t0 = time.perf_counter()
-    run_airrnarci(seqs, scheme=SCHEME, ncpu=ncpu, assign_germline=assign_germline)
+    run_airrnarci(seqs, scheme=SCHEME, ncpu=ncpu, assign_germline=assign_germline,
+                  allow={"H"}, allowed_species=["Homo sapiens"])
     return time.perf_counter() - t0
 
 
@@ -108,7 +109,8 @@ def _silence_fd(fd: int = 1):
 def time_anarci(named_seqs: list[tuple[str, str]], ncpu: int, assign_germline: bool = False) -> float:
     t0 = time.perf_counter()
     with _silence_fd(1):
-        _anarci_run(named_seqs, scheme=SCHEME, output=False, ncpu=ncpu, assign_germline=assign_germline)
+        _anarci_run(named_seqs, scheme=SCHEME, output=False, ncpu=ncpu, assign_germline=assign_germline,
+                    allow={"H"}, allowed_species=["human"] if assign_germline else None)
     return time.perf_counter() - t0
 
 
@@ -119,7 +121,7 @@ def _immunum_worker_init() -> None:
     global _immunum_worker_ann
     import immunum
 
-    _immunum_worker_ann = immunum.Annotator(chains=["H", "K", "L"], scheme=SCHEME)
+    _immunum_worker_ann = immunum.Annotator(chains=["H"], scheme=SCHEME)
 
 
 def _immunum_number_one(seq: str) -> object:
@@ -127,7 +129,7 @@ def _immunum_number_one(seq: str) -> object:
 
 
 def time_immunum(seqs: list[str], ncpu: int) -> float:
-    ann = _immunum.Annotator(chains=["H", "K", "L"], scheme=SCHEME)
+    ann = _immunum.Annotator(chains=["H"], scheme=SCHEME)
     t0 = time.perf_counter()
     if ncpu == 1:
         for seq in seqs:
@@ -145,7 +147,7 @@ def _antpack_worker_init() -> None:
     global _antpack_worker_sc
     from antpack import SingleChainAnnotator
 
-    _antpack_worker_sc = SingleChainAnnotator(["H", "K", "L"], scheme=SCHEME)
+    _antpack_worker_sc = SingleChainAnnotator(["H"], scheme=SCHEME)
 
 
 def _antpack_analyze_one(seq: str) -> object:
@@ -153,7 +155,7 @@ def _antpack_analyze_one(seq: str) -> object:
 
 
 def time_antpack(seqs: list[str], ncpu: int) -> float:
-    sc = _SingleChainAnnotator(["H", "K", "L"], scheme=SCHEME)
+    sc = _SingleChainAnnotator(["H"], scheme=SCHEME)
     t0 = time.perf_counter()
     if ncpu == 1:
         for seq in seqs:
@@ -165,7 +167,7 @@ def time_antpack(seqs: list[str], ncpu: int) -> float:
 
 
 def time_antpack_batch(seqs: list[str]) -> float:
-    sc = _SingleChainAnnotator(["H", "K", "L"], scheme=SCHEME)
+    sc = _SingleChainAnnotator(["H"], scheme=SCHEME)
     t0 = time.perf_counter()
     sc.analyze_seqs(seqs)
     return time.perf_counter() - t0
@@ -178,25 +180,25 @@ _antpack_gl_worker_vj = None
 def _antpack_gl_worker_init() -> None:
     global _antpack_gl_worker_sc, _antpack_gl_worker_vj
     from antpack import SingleChainAnnotator, VJGeneTool
-    _antpack_gl_worker_sc = SingleChainAnnotator(["H", "K", "L"], scheme=SCHEME)
+    _antpack_gl_worker_sc = SingleChainAnnotator(["H"], scheme=SCHEME)
     _antpack_gl_worker_vj = VJGeneTool(scheme=SCHEME)
 
 
 def _antpack_gl_one(seq: str) -> object:
     aln = _antpack_gl_worker_sc.analyze_seq(seq)
-    _antpack_gl_worker_vj.assign_vj_genes(aln, seq, "unknown")
+    _antpack_gl_worker_vj.assign_vj_genes(aln, seq, "human")
     return aln
 
 
 def time_antpack_germline(seqs: list[str], ncpu: int) -> float:
     from antpack import VJGeneTool
-    sc = _SingleChainAnnotator(["H", "K", "L"], scheme=SCHEME)
+    sc = _SingleChainAnnotator(["H"], scheme=SCHEME)
     vj = VJGeneTool(scheme=SCHEME)
     t0 = time.perf_counter()
     if ncpu == 1:
         for seq in seqs:
             aln = sc.analyze_seq(seq)
-            vj.assign_vj_genes(aln, seq, "unknown")
+            vj.assign_vj_genes(aln, seq, "human")
     else:
         with Pool(ncpu, initializer=_antpack_gl_worker_init) as pool:
             pool.map(_antpack_gl_one, seqs)
@@ -207,7 +209,7 @@ def time_immunum_polars(seqs: list[str]) -> float:
     df = _pl.DataFrame({"sequence": seqs})
     t0 = time.perf_counter()
     df.with_columns(
-        _imp.number(_pl.col("sequence"), chains=["H", "K", "L"], scheme=SCHEME).alias(
+        _imp.number(_pl.col("sequence"), chains=["H"], scheme=SCHEME).alias(
             "numbered"
         )
     )

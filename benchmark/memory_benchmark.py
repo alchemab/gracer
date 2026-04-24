@@ -24,7 +24,7 @@ SCHEME = "imgt"
 NCPU = 10
 
 try:
-    from airrnarci import run_airrnarci
+    from airrnarci import run_airrnarci, stream_airrnarci
     HAS_AIRRNARCI = True
 except ImportError:
     HAS_AIRRNARCI = False
@@ -98,27 +98,31 @@ def _peak_rss_mb(fn, *args, interval: float = 0.05) -> tuple[float, float]:
 # ── Per-tool wrappers ─────────────────────────────────────────────────────────
 
 def _run_airrnarci(seqs, ncpu):
-    run_airrnarci(seqs, scheme=SCHEME, ncpu=ncpu)
+    run_airrnarci(seqs, scheme=SCHEME, ncpu=ncpu, allow={"H"}, allowed_species=["Homo sapiens"])
+
+def _run_stream_airrnarci_discard(seqs, ncpu):
+    for _ in stream_airrnarci(seqs, scheme=SCHEME, ncpu=ncpu, allow={"H"}, allowed_species=["Homo sapiens"]):
+        pass
 
 def _run_anarci(named, ncpu):
     with _silence_fd(1):
-        _anarci_run(named, scheme=SCHEME, output=False, ncpu=ncpu)
+        _anarci_run(named, scheme=SCHEME, output=False, ncpu=ncpu, allow={"H"})
 
 def _run_immunum_single(seqs):
-    ann = _immunum.Annotator(chains=["H", "K", "L"], scheme=SCHEME)
+    ann = _immunum.Annotator(chains=["H"], scheme=SCHEME)
     for seq in seqs:
         ann.number(seq)
 
 def _run_immunum_polars(seqs):
-    _imp.number(seqs, scheme=SCHEME, chains=["H", "K", "L"])
+    _imp.number(seqs, scheme=SCHEME, chains=["H"])
 
 def _run_antpack_single(seqs):
-    sc = _SingleChainAnnotator(["H", "K", "L"], scheme=SCHEME)
+    sc = _SingleChainAnnotator(["H"], scheme=SCHEME)
     for seq in seqs:
         sc.analyze_seq(seq)
 
 def _run_antpack_batch(seqs):
-    sc = _SingleChainAnnotator(["H", "K", "L"], scheme=SCHEME)
+    sc = _SingleChainAnnotator(["H"], scheme=SCHEME)
     sc.analyze_seqs(seqs)
 
 
@@ -146,6 +150,10 @@ if __name__ == "__main__":
         if HAS_AIRRNARCI:
             for ncpu, label in [(1, "airrnarci_single"), (NCPU, "airrnarci_parallel")]:
                 mem, t = _peak_rss_mb(_run_airrnarci, seqs, ncpu)
+                print(f"  {label:<25}  {mem:7.1f} MB  {t:.2f}s", flush=True)
+                rows.append({"tool": label, "n": n, "peak_mb": mem, "elapsed": t})
+            for ncpu, label in [(1, "stream_single"), (NCPU, "stream_parallel")]:
+                mem, t = _peak_rss_mb(_run_stream_airrnarci_discard, seqs, ncpu)
                 print(f"  {label:<25}  {mem:7.1f} MB  {t:.2f}s", flush=True)
                 rows.append({"tool": label, "n": n, "peak_mb": mem, "elapsed": t})
 
@@ -184,16 +192,20 @@ if __name__ == "__main__":
     key_order = [
         "anarci_single", "anarci_parallel",
         "airrnarci_single", "airrnarci_parallel",
+        "stream_single", "stream_parallel",
         "immunum_single", "immunum_polars",
         "antpack_single", "antpack_batch",
     ]
     colors = {
         "anarci_single": "#4878CF", "anarci_parallel": "#4878CF",
         "airrnarci_single": "#E24A33", "airrnarci_parallel": "#E24A33",
+        "stream_single": "#8B0000", "stream_parallel": "#8B0000",
         "immunum_single": "#6ACC65", "immunum_polars": "#6ACC65",
         "antpack_single": "#D65F5F", "antpack_batch": "#D65F5F",
     }
     linestyles = {k: ("-" if "single" in k or "polars" in k else "--") for k in key_order}
+    linestyles["stream_single"] = ":"
+    linestyles["stream_parallel"] = ":"
 
     present = [k for k in key_order if k in results["tool"].values]
     fig, axes = plt.subplots(1, 2, figsize=(14, 5))

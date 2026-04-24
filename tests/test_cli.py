@@ -1,0 +1,146 @@
+import csv
+from pathlib import Path
+
+import pandas as pd
+import pytest
+from typer.testing import CliRunner
+
+_parquet_available = pytest.mark.skipif(
+    not any(
+        __import__("importlib").util.find_spec(m) is not None
+        for m in ("pyarrow", "fastparquet")
+    ),
+    reason="no parquet engine (pyarrow or fastparquet) installed",
+)
+
+from airrnarci.cli import app
+
+runner = CliRunner()
+
+TESTS_DIR = Path(__file__).parent
+
+
+def _parse_fasta(path: Path) -> list[tuple[str, str]]:
+    entries: list[tuple[str, str]] = []
+    name, seq_parts = None, []
+    for line in path.read_text().splitlines():
+        if line.startswith(">"):
+            if name is not None:
+                entries.append((name, "".join(seq_parts)))
+            name, seq_parts = line[1:], []
+        else:
+            seq_parts.append(line.strip())
+    if name is not None:
+        entries.append((name, "".join(seq_parts)))
+    return entries
+
+
+_all_entries: list[tuple[str, str]] = []
+for _fasta in sorted((TESTS_DIR / "test_sequences").glob("*.fasta")):
+    for _header, _seq in _parse_fasta(_fasta):
+        _all_entries.append((f"{_fasta.stem}_{_header.split()[0]}", _seq))
+
+NAMES = [name for name, _ in _all_entries]
+SEQUENCES = [seq for _, seq in _all_entries]
+
+
+@pytest.fixture()
+def fasta_file(tmp_path):
+    p = tmp_path / "input.fasta"
+    lines = []
+    for name, seq in zip(NAMES, SEQUENCES):
+        lines.append(f">{name}")
+        lines.append(seq)
+    p.write_text("\n".join(lines) + "\n")
+    return p
+
+
+@pytest.fixture()
+def tsv_file(tmp_path):
+    p = tmp_path / "input.tsv"
+    with p.open("w", newline="") as fh:
+        writer = csv.DictWriter(
+            fh, fieldnames=["sequence_id", "sequence"], delimiter="\t"
+        )
+        writer.writeheader()
+        for name, seq in zip(NAMES, SEQUENCES):
+            writer.writerow({"sequence_id": name, "sequence": seq})
+    return p
+
+
+@pytest.fixture()
+def csv_file(tmp_path):
+    p = tmp_path / "input.csv"
+    with p.open("w", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=["sequence_id", "sequence"])
+        writer.writeheader()
+        for name, seq in zip(NAMES, SEQUENCES):
+            writer.writerow({"sequence_id": name, "sequence": seq})
+    return p
+
+
+@pytest.fixture()
+def parquet_file(tmp_path):
+    pytest.importorskip("pyarrow", reason="pyarrow required for parquet tests")
+    p = tmp_path / "input.parquet"
+    df = pd.DataFrame({"sequence_id": NAMES, "sequence": SEQUENCES})
+    df.to_parquet(p, index=False)
+    return p
+
+
+def _run_cli(
+    input_path: Path, tmp_path: Path, extra_args: list[str] | None = None
+) -> Path:
+    outfile = tmp_path / "out.tsv"
+    args = [str(input_path), "--outfile", str(outfile)] + (extra_args or [])
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    return outfile
+
+
+def _row_count(tsv_path: Path) -> int:
+    with tsv_path.open(newline="") as fh:
+        reader = csv.DictReader(fh, delimiter="\t")
+        return sum(1 for _ in reader)
+
+
+def test_cli_fasta_input(fasta_file, tmp_path):
+    outfile = _run_cli(fasta_file, tmp_path)
+    assert outfile.exists()
+    assert _row_count(outfile) == len(SEQUENCES)
+
+
+def test_cli_tsv_input(tsv_file, tmp_path):
+    outfile = _run_cli(tsv_file, tmp_path)
+    assert outfile.exists()
+    assert _row_count(outfile) == len(SEQUENCES)
+
+
+def test_cli_csv_input(csv_file, tmp_path):
+    outfile = _run_cli(csv_file, tmp_path)
+    assert outfile.exists()
+    assert _row_count(outfile) == len(SEQUENCES)
+
+
+@_parquet_available
+def test_cli_parquet_input(parquet_file, tmp_path):
+    outfile = _run_cli(parquet_file, tmp_path)
+    assert outfile.exists()
+    assert _row_count(outfile) == len(SEQUENCES)
+
+
+def test_cli_tsv_missing_sequence_column(tmp_path):
+    bad_tsv = tmp_path / "bad.tsv"
+    bad_tsv.write_text("sequence_id\tother_col\nseq1\tAAA\n")
+    result = runner.invoke(app, [str(bad_tsv), "--outfile", str(tmp_path / "out.tsv")])
+    assert result.exit_code != 0
+
+
+@_parquet_available
+def test_cli_parquet_missing_sequence_column(tmp_path):
+    bad_parquet = tmp_path / "bad.parquet"
+    pd.DataFrame({"sequence_id": ["s1"], "other_col": ["AAA"]}).to_parquet(bad_parquet)
+    result = runner.invoke(
+        app, [str(bad_parquet), "--outfile", str(tmp_path / "out.tsv")]
+    )
+    assert result.exit_code != 0

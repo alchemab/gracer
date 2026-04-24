@@ -1,0 +1,256 @@
+from dataclasses import dataclass, field
+from typing import Any
+
+from .output import extract_regions
+
+
+@dataclass
+class DomainResult:
+    """Numbering and metadata for a single antibody variable domain."""
+
+    numbering: list[tuple[tuple[int, str], str]]  # [((position, insertion_code), amino_acid), ...]
+    start: int | None  # 0-based start index in query sequence (inclusive)
+    end: int | None  # 0-based end index in query sequence (inclusive)
+    chain_type: str  # H, K, L, A, B, G, D
+    species: str  # e.g. Homo_sapiens
+    scheme: str  # imgt, chothia, kabat, etc.
+    evalue: float
+    bitscore: float
+    hmm_top_score: float
+    germlines: dict[str, Any] = field(default_factory=dict)
+
+    def _regions(self) -> dict[str, str]:
+        return extract_regions(self.numbering, self.scheme, self.chain_type)
+
+    @property
+    def v_region(self) -> str | None:
+        """Sequence of the V-gene region, gaps excluded.
+
+        Heavy chains: FWR1+CDR1+FWR2+CDR2+FWR3.
+        Light chains: FWR1+CDR1+FWR2+CDR2+FWR3 + the V-germline CDR3 tail
+        (IMGT positions 105-108, derived from the assigned V germline).
+        """
+        r = self._regions()
+        if not r:
+            return None
+        v = r["fwr1"] + r["cdr1"] + r["fwr2"] + r["cdr2"] + r["fwr3"]
+        if self.chain_type in ("K", "L") and self.germlines:
+            n = self.germlines.get("v_cdr3_residues", 0)
+            if isinstance(n, int) and n:
+                v += r["cdr3"][:n]
+        return v
+
+    @property
+    def j_region(self) -> str | None:
+        """Sequence of the J-gene region, gaps excluded.
+
+        Heavy chains: FWR4.
+        Light chains: the J-germline CDR3 head (IMGT positions 109-117,
+        derived from the assigned J germline) + FWR4.
+        """
+        r = self._regions()
+        if not r:
+            return None
+        if self.chain_type in ("K", "L") and self.germlines:
+            n = self.germlines.get("j_cdr3_residues", 0)
+            if isinstance(n, int) and n:
+                cdr3 = r["cdr3"]
+                return cdr3[max(0, len(cdr3) - n):] + r["fwr4"]
+        return r["fwr4"]
+
+    def _region_aa(self, label: str) -> str | None:
+        r = self._regions()
+        return r[label] if r else None
+
+    @property
+    def fwr1_aa(self) -> str | None:
+        return self._region_aa("fwr1")
+
+    @property
+    def cdr1_aa(self) -> str | None:
+        return self._region_aa("cdr1")
+
+    @property
+    def fwr2_aa(self) -> str | None:
+        return self._region_aa("fwr2")
+
+    @property
+    def cdr2_aa(self) -> str | None:
+        return self._region_aa("cdr2")
+
+    @property
+    def fwr3_aa(self) -> str | None:
+        return self._region_aa("fwr3")
+
+    @property
+    def cdr3_aa(self) -> str | None:
+        return self._region_aa("cdr3")
+
+    @property
+    def fwr4_aa(self) -> str | None:
+        return self._region_aa("fwr4")
+
+    @property
+    def junction_aa(self) -> str | None:
+        r = self._regions()
+        if not r:
+            return None
+        fwr3, cdr3, fwr4 = r["fwr3"], r["cdr3"], r["fwr4"]
+        anchor_n = fwr3[-1] if fwr3 else ""
+        anchor_c = fwr4[0] if fwr4 else ""
+        return anchor_n + cdr3 + anchor_c
+
+
+@dataclass
+class SequenceResult:
+    """All numbering results for a single input sequence."""
+
+    sequence: str
+    domains: list[DomainResult]  # empty when the sequence was not numbered
+    top_score: float  # best HMMER bitscore seen (even when below threshold)
+    hit_table: list[dict[str, Any]]  # one entry per HMMER hit above threshold
+
+    def _domain0(self) -> "DomainResult | None":
+        return self.domains[0] if self.domains else None
+
+    @property
+    def numbering(self) -> list[tuple[tuple[int, str], str]] | None:
+        d = self._domain0()
+        return d.numbering if d else None
+
+    @property
+    def chain_type(self) -> str | None:
+        d = self._domain0()
+        return d.chain_type if d else None
+
+    @property
+    def species(self) -> str | None:
+        d = self._domain0()
+        return d.species if d else None
+
+    @property
+    def scheme(self) -> str | None:
+        d = self._domain0()
+        return d.scheme if d else None
+
+    @property
+    def start(self) -> int | None:
+        d = self._domain0()
+        return d.start if d else None
+
+    @property
+    def end(self) -> int | None:
+        d = self._domain0()
+        return d.end if d else None
+
+    @property
+    def evalue(self) -> float | None:
+        d = self._domain0()
+        return d.evalue if d else None
+
+    @property
+    def bitscore(self) -> float | None:
+        d = self._domain0()
+        return d.bitscore if d else None
+
+    @property
+    def v_call(self) -> object:
+        d = self._domain0()
+        if d and d.germlines.get("v_gene"):
+            return d.germlines["v_gene"][0][1]
+        return None
+
+    @property
+    def v_call_identity(self) -> object:
+        d = self._domain0()
+        if d and d.germlines.get("v_gene"):
+            return d.germlines["v_gene"][1]
+        return None
+
+    @property
+    def v_call_species(self) -> object:
+        d = self._domain0()
+        if d and d.germlines.get("v_gene"):
+            return d.germlines["v_gene"][0][0]
+        return None
+
+    @property
+    def j_call(self) -> object:
+        d = self._domain0()
+        if d and d.germlines.get("j_gene"):
+            return d.germlines["j_gene"][0][1]
+        return None
+
+    @property
+    def j_call_identity(self) -> object:
+        d = self._domain0()
+        if d and d.germlines.get("j_gene"):
+            return d.germlines["j_gene"][1]
+        return None
+
+    @property
+    def j_call_species(self) -> object:
+        d = self._domain0()
+        if d and d.germlines.get("j_gene"):
+            return d.germlines["j_gene"][0][0]
+        return None
+
+    @property
+    def v_region_mismatch(self) -> object:
+        d = self._domain0()
+        return d.germlines.get("v_region_mismatch") if d else None
+
+    @property
+    def j_region_mismatch(self) -> object:
+        d = self._domain0()
+        return d.germlines.get("j_region_mismatch") if d else None
+
+    @property
+    def v_region(self) -> str | None:
+        d = self._domain0()
+        return d.v_region if d else None
+
+    @property
+    def j_region(self) -> str | None:
+        d = self._domain0()
+        return d.j_region if d else None
+
+    @property
+    def fwr1_aa(self) -> str | None:
+        d = self._domain0()
+        return d.fwr1_aa if d else None
+
+    @property
+    def cdr1_aa(self) -> str | None:
+        d = self._domain0()
+        return d.cdr1_aa if d else None
+
+    @property
+    def fwr2_aa(self) -> str | None:
+        d = self._domain0()
+        return d.fwr2_aa if d else None
+
+    @property
+    def cdr2_aa(self) -> str | None:
+        d = self._domain0()
+        return d.cdr2_aa if d else None
+
+    @property
+    def fwr3_aa(self) -> str | None:
+        d = self._domain0()
+        return d.fwr3_aa if d else None
+
+    @property
+    def cdr3_aa(self) -> str | None:
+        d = self._domain0()
+        return d.cdr3_aa if d else None
+
+    @property
+    def fwr4_aa(self) -> str | None:
+        d = self._domain0()
+        return d.fwr4_aa if d else None
+
+    @property
+    def junction_aa(self) -> str | None:
+        d = self._domain0()
+        return d.junction_aa if d else None

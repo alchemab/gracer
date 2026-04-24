@@ -1,0 +1,595 @@
+import hashlib
+import shutil
+import sys
+import tempfile
+from datetime import datetime, timezone
+from importlib.metadata import version as _pkg_version
+from pathlib import Path
+from textwrap import wrap
+from typing import Annotated, Any
+
+import pyhmmer
+import typer
+import yaml
+from rich.console import Console
+
+app = typer.Typer(
+    name="airrnarci",
+    add_completion=False,
+    rich_markup_mode="rich",
+)
+
+_console = Console()
+_err = Console(stderr=True)
+
+_airrnarci_DIR = Path(__file__).parent
+_PIPELINE_DIR = _airrnarci_DIR / "build_database"
+
+_FASTA_SUFFIXES = {".fa", ".fasta", ".faa"}
+_DB_DIR = _airrnarci_DIR / "build_database" / "database"
+
+
+def _hash_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _import_pipeline() -> tuple[Any, Any, Any]:
+    """Import build pipeline modules from the build_database package."""
+    from airrnarci.build_database import fetch_genedb, fetch_ogrdb, format_alignments
+
+    return fetch_genedb, fetch_ogrdb, format_alignments
+
+
+def _build_database(
+    force: bool = False,
+    build_config: str = "",
+) -> None:
+    dat_dir = _DB_DIR / "hmms"
+
+    if dat_dir.exists() and not force:
+        _err.print(
+            f"[yellow]HMM database already exists at {dat_dir}. Use --force to rebuild.[/yellow]"
+        )
+        raise typer.Exit(1)
+
+    # Resolve config path: explicit arg > cwd/build_config.yml > package default
+    if build_config:
+        config_path = Path(build_config)
+        _console.print(f"Using custom build config: {config_path}")
+    elif Path("build_config.yml").exists():
+        config_path = Path("build_config.yml")
+        _console.print(f"Using custom build config: {config_path.resolve()}")
+    else:
+        config_path = _airrnarci_DIR / "default_build_config.yml"
+
+    if not config_path.exists():
+        _err.print(
+            f"[bold red]Error:[/bold red] build config not found at {config_path!r}."
+        )
+        raise typer.Exit(1)
+
+    cfg = yaml.safe_load(config_path.read_text())
+
+    gene_db_cfg = cfg.get("gene_db") or {}
+    ogrdb_cfg = cfg.get("ogrdb") or {}
+    filters_cfg = cfg.get("filters") or {}
+    genedb_version = gene_db_cfg.get("version")
+    genedb_species = gene_db_cfg.get("species") or []
+    ogrdb_species = ogrdb_cfg.get("species") or []
+    exclude_pseudogenes = bool(filters_cfg.get("exclude_pseudogenes", False))
+    exclude_partial = bool(filters_cfg.get("exclude_partial", False))
+
+    ogrdb_version = ogrdb_cfg.get("version", "latest")
+
+    use_genedb = genedb_version is not None
+
+    if not use_genedb and not ogrdb_species:
+        _err.print(
+            "[bold red]Error:[/bold red] no species configured. Set ogrdb.species or set gene_db.version."
+        )
+        raise typer.Exit(1)
+
+    if not _PIPELINE_DIR.is_dir():
+        _err.print(
+            "[bold red]Error:[/bold red] build_database not found in installed package."
+        )
+        raise typer.Exit(1)
+
+    fetch_genedb, fetch_ogrdb, format_alignments = _import_pipeline()
+
+    with tempfile.TemporaryDirectory() as _tmpdir:
+        tmpdir = Path(_tmpdir)
+
+        for sub in (
+            "fasta",
+            "alignments",
+            "hmms",
+        ):
+            (tmpdir / sub).mkdir(parents=True, exist_ok=True)
+
+        # ── Step 1a: OGRDB (runs first; takes priority over gene_db) ───────
+        ogrdb_written: set[str] = set()
+        per_entry_set_versions: dict[tuple[str, str | None], dict[str, int]] = {}
+        if ogrdb_species:
+            _console.print("[bold cyan]\\[1a/4][/bold cyan] Downloading from OGRDB...")
+            # Extract pinned set versions keyed by (label, strain) from resolved config
+            pre_resolved: dict[tuple[str, str | None], dict[str, int]] = {}
+            for item in fetch_ogrdb._expand_species_items(ogrdb_species):
+                if isinstance(item, dict) and "set_versions" in item:
+                    label = item.get("label", "")
+                    strain = item.get("strain")
+                    if label:
+                        pre_resolved[(label, strain)] = item["set_versions"]
+            result = fetch_ogrdb.main(
+                species=ogrdb_species,
+                version=ogrdb_version,
+                output_dir=tmpdir,
+                pre_resolved=pre_resolved or None,
+            )
+            ogrdb_written, per_entry_set_versions = result if result else (set(), {})
+
+        # ── Step 1b: GENE-DB (skipped for species already covered by OGRDB) ─
+        resolved_genedb_date: str | None = None
+        if use_genedb:
+            # Filter out species that OGRDB already produced data for.
+            # When genedb_species is empty, None means "all species" — still
+            # filter by passing the complement explicitly if OGRDB wrote anything.
+            if genedb_species:
+                remaining: list[str] | None = [
+                    s
+                    for s in genedb_species
+                    if fetch_genedb.normalise_species(s) not in ogrdb_written
+                ]
+            else:
+                remaining = None  # no explicit list — fetch_genedb decides
+            if remaining is None or remaining:
+                _console.print(
+                    "[bold cyan]\\[1b/4][/bold cyan] Downloading from IMGT/GENE-DB..."
+                )
+                resolved_genedb_date = fetch_genedb.main(
+                    date=None if genedb_version == "latest" else genedb_version,
+                    species=remaining,
+                    output_dir=tmpdir,
+                )
+                _console.print(
+                    "\n[yellow] IMGT® software and data are provided to the academic users and NPO's"
+                    " (Not for Profit Organization(s)) under the CC BY-NC-ND 4.0 license."
+                    " Any other use of IMGT® material, from the private sector, needs a financial"
+                    " arrangement with CNRS.[/yellow]\n"
+                )
+
+        # ── Step 2: format alignments ───────────────────────────────────────
+        _console.print("[bold cyan]\\[2/4][/bold cyan] Formatting alignments...")
+        format_alignments.main(
+            work_dir=tmpdir,
+            exclude_pseudogenes=exclude_pseudogenes,
+            exclude_partial=exclude_partial,
+        )
+
+        # ── Step 3 & 4: build + press HMMs (pyhmmer, no external binaries) ───
+        _console.print("[bold cyan]\\[3/4][/bold cyan] Building HMM database...")
+        alphabet = pyhmmer.easel.Alphabet.amino()
+        background = pyhmmer.plan7.Background(alphabet)
+        builder = pyhmmer.plan7.Builder(alphabet, architecture="hand")
+        hmm_file_path = tmpdir / "hmms" / "germline.hmm"
+        stockholm_path = tmpdir / "alignments" / "alignments.stockholm"
+        hmms = []
+        with pyhmmer.easel.MSAFile(
+            str(stockholm_path), digital=True, alphabet=alphabet
+        ) as msa_file:
+            for msa in msa_file:
+                hmm, _, _ = builder.build_msa(msa, background)
+                hmms.append(hmm)
+        with open(hmm_file_path, "wb") as fh:
+            for hmm in hmms:
+                hmm.write(fh)
+
+        _console.print("[bold cyan]\\[4/4][/bold cyan] Pressing HMM database...")
+        pyhmmer.hmmer.hmmpress(hmms, str(hmm_file_path))
+
+        # ── Install results ─────────────────────────────────────────────────
+        db_data_dir = _DB_DIR
+        db_data_dir.mkdir(exist_ok=True)
+        shutil.copy(
+            tmpdir / "alignments" / "database.json",
+            db_data_dir / "database.json",
+        )
+
+        if dat_dir.exists():
+            shutil.rmtree(dat_dir)
+        shutil.copytree(tmpdir / "hmms", dat_dir)
+
+    # ── Save resolved build config for reproducibility ──────────────────
+    resolved_cfg = cfg.copy()
+    if per_entry_set_versions:
+        # Rebuild species list: one entry per (label, strain) pair with set_versions
+        resolved_species = []
+        for (label, strain), set_vers in per_entry_set_versions.items():
+            entry: dict[str, object] = {"label": label}
+            if strain:
+                entry["strain"] = strain
+            if set_vers:
+                entry["set_versions"] = set_vers
+            resolved_species.append(entry)
+        resolved_ogrdb: dict[str, object] = {"species": resolved_species}
+        resolved_cfg["ogrdb"] = resolved_ogrdb
+    if resolved_genedb_date is not None:
+        resolved_gene_db = dict(gene_db_cfg)
+        resolved_gene_db["version"] = resolved_genedb_date
+        resolved_cfg["gene_db"] = resolved_gene_db
+    resolved_config_path = _DB_DIR / "build_config_resolved.yml"
+    resolved_config_path.write_text(yaml.dump(resolved_cfg, default_flow_style=False, allow_unicode=True))
+
+    hmm_file = _DB_DIR / "hmms" / "germline.hmm"
+    build_info = {
+        "built_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "airrnarci_version": _pkg_version("airrnarci"),
+        "hmm_sha256": _hash_file(hmm_file),
+    }
+    (_DB_DIR / "build_info.yml").write_text(
+        yaml.dump(build_info, default_flow_style=False)
+    )
+
+    _console.print("[bold green]airrnarci database built successfully.[/bold green]")
+
+
+def save_build_config(dest: str | Path | None = None) -> Path:
+    """Export the build config to *dest* (default: ./build_config_backup.yml).
+
+    If a database has been built, exports the resolved config with pinned
+    versions instead of 'latest'.  Falls back to the package template otherwise.
+    Merges build_info (hash, timestamp, version) as a top-level key when available.
+    """
+    resolved = _DB_DIR / "build_config_resolved.yml"
+    src = resolved if resolved.exists() else _airrnarci_DIR / "default_build_config.yml"
+    out = Path(dest) if dest else Path("build_config_backup.yml")
+
+    cfg = yaml.safe_load(src.read_text()) or {}
+
+    info_path = _DB_DIR / "build_info.yml"
+    if info_path.exists():
+        cfg["build_info"] = yaml.safe_load(info_path.read_text()) or {}
+
+    out.write_text(yaml.dump(cfg, default_flow_style=False, allow_unicode=True))
+    return out
+
+
+def _read_input_file(filepath: str) -> list[str]:
+    """Read sequences from a FASTA, AIRR TSV, CSV, or Parquet file, or stdin ('-')."""
+    from airrnarci.airrnarci import read_fasta
+
+    if filepath == "-":
+        from Bio import SeqIO
+        return [str(r.seq) for r in SeqIO.parse(sys.stdin, "fasta")]  # type: ignore[no-untyped-call]
+
+    path = Path(filepath)
+    stem = path.stem
+    suffix = path.suffix.lower()
+
+    is_gz = suffix == ".gz"
+    base_suffix = Path(stem).suffix.lower() if is_gz else suffix
+
+    if base_suffix in _FASTA_SUFFIXES or (is_gz and base_suffix in _FASTA_SUFFIXES):
+        return [seq for _, seq in read_fasta(filepath)]
+
+    import pandas as pd
+
+    if suffix == ".parquet":
+        df = pd.read_parquet(filepath)
+        if "sequence" not in df.columns:
+            _err.print(
+                "[bold red]Error:[/bold red] Input Parquet must have a 'sequence' column."
+            )
+            raise typer.Exit(1)
+        return list(df["sequence"].tolist())
+
+    delimiter = "\t" if suffix == ".tsv" else ","
+    df = pd.read_csv(filepath, delimiter=delimiter)
+    if "sequence" not in df.columns:
+        _err.print(
+            "[bold red]Error:[/bold red] Input TSV/CSV must have a 'sequence' column."
+        )
+        raise typer.Exit(1)
+    return list(df["sequence"].tolist())
+
+
+@app.command(
+    context_settings={"help_option_names": ["-h", "--help"]}, no_args_is_help=True
+)
+def main(
+    ctx: typer.Context,
+    input_file: Annotated[
+        str | None,
+        typer.Argument(
+            help="Input file: FASTA (.fa/.fasta/.faa[.gz]), AIRR TSV (.tsv), CSV (.csv), or Parquet (.parquet)"
+        ),
+    ] = None,
+    version: Annotated[
+        bool,
+        typer.Option("--version", "-v", help="Print version and exit", is_eager=True),
+    ] = False,
+    build: Annotated[
+        bool,
+        typer.Option(
+            "--build",
+            "-b",
+            help="Download germlines and build HMM database",
+        ),
+    ] = False,
+    build_config: Annotated[
+        str,
+        typer.Option(
+            "--build-config",
+            metavar="PATH",
+            help="Path to build_config.yml to use when building the database",
+        ),
+    ] = "",
+    force: Annotated[
+        bool,
+        typer.Option(
+            "--force", "-f", help="Force rebuild even if database already exists"
+        ),
+    ] = False,
+    save_config: Annotated[
+        bool,
+        typer.Option(
+            "--save-build-config",
+            help="Save the package build_config.yml to ./build_config_backup.yml and exit",
+        ),
+    ] = False,
+    database_info: Annotated[
+        bool,
+        typer.Option(
+            "--database-info",
+            help="Print build metadata (timestamp, version, SHA-256 hash) for the current database and exit",
+        ),
+    ] = False,
+    outfile: Annotated[
+        str,
+        typer.Option(
+            "--outfile",
+            "-o",
+            help="Output AIRR TSV file path (default: anarci_output.tsv)",
+        ),
+    ] = "airrnarci_output.tsv",
+    scheme: Annotated[
+        str,
+        typer.Option(
+            "--scheme",
+            "-s",
+            help="Numbering scheme: imgt (i), chothia (c), kabat (k), martin (m), aho (a), wolfguy (w)",
+        ),
+    ] = "imgt",
+    restrict: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--restrict",
+            "-r",
+            help="Restrict to chain types. Accepts AIRR locus names (IGH, IGK, IGL, TRA, TRB, TRG, TRD) "
+            "or legacy shortcuts: ig, tr, heavy, light, H, K, L, A, B, G, D",
+        ),
+    ] = None,
+    hitfile: Annotated[
+        str | None,
+        typer.Option("--outfile-hits", "-ht", help="Output file for domain hit tables"),
+    ] = None,
+    ncpu: Annotated[
+        int,
+        typer.Option(
+            "--ncpu", "-p", help="Number of parallel workers (default: all CPU cores)"
+        ),
+    ] = 0,
+    assign_germline: Annotated[
+        bool,
+        typer.Option(
+            "--assign-germline", "-a", help="Assign the closest V/J germline genes"
+        ),
+    ] = False,
+    use_species: Annotated[
+        str | None,
+        typer.Option(
+            "--use-species", help="Restrict germline assignment to this species"
+        ),
+    ] = None,
+    bit_score_threshold: Annotated[
+        int,
+        typer.Option(
+            "--bit-score-threshold", "-t", help="HMMER bit score threshold (default 80)"
+        ),
+    ] = 80,
+    annotate_regions: Annotated[
+        bool,
+        typer.Option(
+            "--annotate-regions",
+            "-R",
+            help="Add fwr1/cdr1/fwr2/cdr2/fwr3/cdr3/fwr4 columns to output",
+        ),
+    ] = False,
+) -> None:
+    """AIRR compliant antibody and TCR sequence numbering."""
+
+    if version:
+        _console.print(_pkg_version("airrnarci"))
+        raise typer.Exit(0)
+
+    if save_config:
+        out = save_build_config()
+        _console.print(f"Build config saved to [bold]{out}[/bold]")
+        raise typer.Exit(0)
+
+    if database_info:
+        info_path = _DB_DIR / "build_info.yml"
+        if not info_path.exists():
+            _err.print("[bold red]Error:[/bold red] No database found. Run with --build first.")
+            raise typer.Exit(1)
+        info = yaml.safe_load(info_path.read_text())
+        _console.print(f"built_at:          {info.get('built_at', 'unknown')}")
+        _console.print(f"airrnarci_version: {info.get('airrnarci_version', 'unknown')}")
+        _console.print(f"hmm_sha256:        {info.get('hmm_sha256', 'unknown')}")
+        raise typer.Exit(0)
+
+    if build:
+        _build_database(
+            force=force,
+            build_config=build_config,
+        )
+        return
+
+    if input_file is None:
+        if sys.stdin.isatty():
+            _console.print(ctx.get_help())
+            raise typer.Exit(0)
+        input_file = "-"
+
+    if input_file != "-" and not Path(input_file).is_file():
+        _err.print(f"[bold red]Error:[/bold red] Input file not found: {input_file!r}")
+        raise typer.Exit(1)
+
+    try:
+        from airrnarci.airrnarci import (
+            airr_tsv_output,
+            all_species,
+            run_airrnarci,
+            valid_schemes,
+        )
+        from airrnarci.germline import _ensure_loaded as _load_germlines
+        _load_germlines()
+    except ImportError as e:
+        _err.print(f"[bold red]Fatal Error:[/bold red] {e}")
+        raise typer.Exit(1)
+
+    if scheme not in valid_schemes:
+        _err.print(
+            f"[bold red]Error:[/bold red] Unknown scheme '{scheme}'. Choose from: {', '.join(sorted(valid_schemes))}"
+        )
+        raise typer.Exit(1)
+
+    if outfile != "-":
+        out_dir = Path(outfile).parent
+        if str(out_dir) != "." and not out_dir.exists():
+            _err.print("[bold red]Error:[/bold red] Output directory does not exist.")
+            raise typer.Exit(1)
+
+    hit_path = None
+    if hitfile:
+        p = Path(hitfile)
+        if p.parent != Path(".") and not p.parent.exists():
+            _err.print(
+                "[bold red]Error:[/bold red] Hit output file directory does not exist."
+            )
+            raise typer.Exit(1)
+        hit_path = hitfile
+
+    # Accept both AIRR locus names and legacy single-letter / group shortcuts
+    _locus_to_chain = {
+        "IGH": "H",
+        "IGK": "K",
+        "IGL": "L",
+        "TRA": "A",
+        "TRB": "B",
+        "TRG": "G",
+        "TRD": "D",
+    }
+    _group_to_chains = {
+        "ig": ["H", "K", "L"],
+        "tr": ["A", "B", "G", "D"],
+        "heavy": ["H"],
+        "light": ["K", "L"],
+    }
+    if restrict:
+        allow: set[str] = set()
+        for r in restrict:
+            upper = r.upper()
+            if upper in _locus_to_chain:
+                allow.add(_locus_to_chain[upper])
+            else:
+                allow.update(_group_to_chains.get(r.lower(), [r.upper()]))
+    else:
+        allow = {"H", "K", "L", "A", "B", "G", "D"}
+
+    effective_ncpu = ncpu if ncpu > 0 else None  # None → run_anarci uses os.cpu_count()
+
+    if scheme not in ("imgt", "i", "aho", "a") and allow - {"H", "K", "L"}:
+        _err.print(
+            f"[yellow]Warning:[/yellow] Non-IG chains cannot be numbered with {scheme}. Ignoring."
+        )
+        allow -= {"A", "B", "G", "D"}
+
+    allowed_species = None
+    if use_species:
+        if use_species not in all_species:
+            _err.print(f"[bold red]Error:[/bold red] Unknown species '{use_species}'.")
+            raise typer.Exit(1)
+        allowed_species = [use_species]
+
+    try:
+        sequences = _read_input_file(input_file)
+    except typer.Exit:
+        raise
+    except Exception as e:
+        _err.print(f"[bold red]Error reading input:[/bold red] {e}")
+        raise typer.Exit(1)
+
+    try:
+        results = run_airrnarci(
+            sequences,
+            scheme=scheme,
+            allow=allow,
+            ncpu=effective_ncpu,
+            assign_germline=assign_germline,
+            allowed_species=allowed_species,
+            bit_score_threshold=bit_score_threshold,
+        )
+
+        airr_tsv_output(results, outfile, annotate_regions=annotate_regions)
+
+        if hit_path:
+            _hit_fields = [
+                "id",
+                "description",
+                "evalue",
+                "bitscore",
+                "bias",
+                "query_start",
+                "query_end",
+            ]
+            with open(hit_path, "w") as f:
+                print("# Hit file for airrnarci", file=f)
+                for i, result in enumerate(results):
+                    print("NAME    ", i, file=f)
+                    print(
+                        "SEQUENCE "
+                        + "\n".join(
+                            "\nSEQUENCE ".join(wrap(block, width=71))
+                            for block in result.sequence.splitlines()
+                        ),
+                        file=f,
+                    )
+                    if result.hit_table:
+                        pad = max(
+                            max(
+                                len(str(entry[k]))
+                                for entry in result.hit_table
+                                for k in _hit_fields
+                            ),
+                            max(len(k) for k in _hit_fields),
+                        )
+                        print(" ".join(k.rjust(pad) for k in _hit_fields), file=f)
+                        for entry in result.hit_table:
+                            print(
+                                " ".join(str(entry[k]).rjust(pad) for k in _hit_fields),
+                                file=f,
+                            )
+                    print("//", file=f)
+
+    except Exception as e:
+        _err.print(f"[bold red]Error:[/bold red] {e}")
+        raise typer.Exit(1)
+
+
+if __name__ == "__main__":
+    app()

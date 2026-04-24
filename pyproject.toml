@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=80.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "airrnarci"
+version = "0.1.2"
+description = "Number and annotate immunoglobulin sequences"
+license = { text = "BSD-3-Clause" }
+authors = [{ name = "foo", email = "foo@bar.com" }]
+requires-python = ">=3.10"
+keywords = ["airrnarci", "anarci", "antibody", "TCR", "numbering", "annotation"]
+dependencies = [
+    "biopython>=1.83",
+    "pyhmmer>=0.12.0",
+    "typer>=0.20.1",
+    "pyyaml>=6.0.3",
+    "requests>=2.32.4",
+    "rich>=14.3.4",
+    "pandas>=2.0",
+    "numpy>=1.20",
+]
+
+[project.urls]
+Homepage = "https://www.foo.com"
+
+[project.scripts]
+airrnarci = "airrnarci.cli:app"
+
+[tool.mypy]
+strict = true
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["yaml", "requests"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["Bio", "Bio.*"]
+ignore_missing_imports = true
+disallow_untyped_calls = false
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["airrnarci*"]
+
+[tool.setuptools.package-data]
+"airrnarci" = [
+    "ANARCI_LICENSE",
+    "build_database/database/hmms/*",
+    "build_database/database/database.json",
+    "default_build_config.yml",
+]

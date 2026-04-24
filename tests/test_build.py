@@ -1,0 +1,334 @@
+"""Tests for the build pipeline: OGRDB and GENE-DB sources."""
+
+import json
+from pathlib import Path
+
+import pytest
+import yaml
+from typer.testing import CliRunner
+
+from airrnarci.build_database.fetch_genedb import normalise_species, split_and_write
+from airrnarci.build_database.fetch_ogrdb import (
+    _make_header,
+    _parse_species_item,
+    _translate,
+    _translate_gapped_nt,
+    validate_species,
+    write_fastas,
+)
+from airrnarci.cli import _airrnarci_DIR, app
+
+runner = CliRunner()
+
+
+# ── Synthetic FASTA helpers ───────────────────────────────────────────────────
+
+
+def _make_v_seq() -> str:
+    """108 AA V-gene sequence with C at IMGT positions 23 (idx 22) and 104 (idx 103)."""
+    seq = ["A"] * 108
+    seq[22] = "C"
+    seq[103] = "C"
+    return "".join(seq)
+
+
+def _make_j_seq() -> str:
+    """14 AA J-gene sequence (right-justified to 20 by format_j_genes)."""
+    return "WGQGTLVTVSSATK"
+
+
+def _imgt_header(accession: str, allele: str, species: str, region: str) -> str:
+    """Build a 15-field IMGT pipe-separated FASTA header."""
+    return "|".join(
+        [
+            accession,
+            allele,
+            species,
+            "F",
+            region,
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            " ",
+            " ",
+        ]
+    )
+
+
+def _write_synthetic_fastas(
+    output_dir: Path, species_key: str, chain: str, species_label: str
+) -> None:
+    """Write minimal V and J FASTA files suitable for format_alignments.main."""
+    fasta_dir = output_dir / "fasta"
+    fasta_dir.mkdir(parents=True, exist_ok=True)
+
+    v_header = _imgt_header("X12345", f"IG{chain}V1-1*01", species_label, "V-REGION")
+    (fasta_dir / f"{species_key}_{chain}V.fasta").write_text(
+        f">{v_header}\n{_make_v_seq()}\n"
+    )
+
+    j_header = _imgt_header("X67890", f"IG{chain}J1*01", species_label, "J-REGION")
+    (fasta_dir / f"{species_key}_{chain}J.fasta").write_text(
+        f">{j_header}\n{_make_j_seq()}\n"
+    )
+
+
+# ── fetch_ogrdb pure-function unit tests ─────────────────────────────────────
+
+
+class TestTranslateGappedNt:
+    def test_simple_codon(self):
+        assert _translate_gapped_nt("ATG") == "M"
+
+    def test_gap_codon_becomes_dot(self):
+        assert _translate_gapped_nt("...") == "."
+
+    def test_mixed_gap_and_real(self):
+        assert _translate_gapped_nt("ATG...TTT") == "M.F"
+
+    def test_stop_codon_truncates(self):
+        assert _translate_gapped_nt("ATGTAATTT") == "M"
+
+    def test_frame_offset(self):
+        # frame=1 skips the first nucleotide: CATG → ATG = M
+        assert _translate_gapped_nt("XATG", frame=1) == "M"
+
+
+class TestTranslate:
+    def test_basic(self):
+        assert _translate("ATGTTT") == "MF"
+
+    def test_strips_dashes(self):
+        assert _translate("ATG-TTT") == "MF"
+
+    def test_strips_dots(self):
+        assert _translate("ATG.TTT") == "MF"
+
+    def test_stop_truncates(self):
+        assert _translate("ATGTAATTT") == "M"
+
+    def test_frame_offset(self):
+        # frame=1 skips first base: XATGTTT → ATGTTT = MF
+        assert _translate("XATGTTT", frame=1) == "MF"
+
+
+class TestMakeHeader:
+    def test_v_functional(self):
+        h = _make_header("IGHV1-2*01", "Homo sapiens", "V", True)
+        assert "|IGHV1-2*01|" in h
+        assert "|Homo sapiens|" in h
+        assert "|F|" in h
+        assert "|V-REGION|" in h
+
+    def test_j_orf(self):
+        h = _make_header("IGHJ1*01", "Mus musculus", "J", False)
+        assert "|ORF|" in h
+        assert "|J-REGION|" in h
+
+    def test_c_region(self):
+        h = _make_header("IGHC*01", "Homo sapiens", "C", True)
+        assert "|C|" in h
+
+
+class TestParseSpeciesItem:
+    def test_string_item(self):
+        label, strain = _parse_species_item("Homo sapiens")
+        assert label == "Homo sapiens"
+        assert strain is None
+
+    def test_dict_without_strain(self):
+        label, strain = _parse_species_item({"label": "Mus musculus"})
+        assert label == "Mus musculus"
+        assert strain is None
+
+    def test_dict_with_strain(self):
+        label, strain = _parse_species_item(
+            {"label": "Mus musculus", "strain": "C57BL/6"}
+        )
+        assert label == "Mus musculus"
+        assert strain == "C57BL/6"
+
+
+class TestValidateSpecies:
+    def test_valid_species(self):
+        validate_species(["Homo sapiens", "Mus musculus", "Macaca mulatta"])
+
+    def test_unknown_species_raises(self):
+        with pytest.raises(ValueError, match="Unknown species"):
+            validate_species(["Canis lupus"])
+
+
+class TestWriteFastas:
+    def test_creates_fasta_files(self, tmp_path):
+        buckets = {
+            ("Homo_sapiens", "H", "V"): [
+                (_make_header("IGHV1-2*01", "Homo sapiens", "V", True), "MKVS")
+            ],
+            ("Homo_sapiens", "H", "J"): [
+                (_make_header("IGHJ1*01", "Homo sapiens", "J", True), "WGQGT")
+            ],
+        }
+        written = write_fastas(buckets, output_dir=tmp_path)
+        fasta_dir = tmp_path / "fasta"
+        assert "Homo_sapiens" in written
+        assert (fasta_dir / "Homo_sapiens_HV.fasta").exists()
+        assert (fasta_dir / "Homo_sapiens_HJ.fasta").exists()
+
+    def test_returns_written_species_set(self, tmp_path):
+        buckets = {("Mus_musculus", "H", "V"): [("hdr", "SEQ")]}
+        assert write_fastas(buckets, output_dir=tmp_path) == {"Mus_musculus"}
+
+    def test_appends_to_existing_file(self, tmp_path):
+        buckets1 = {("Homo_sapiens", "H", "V"): [("h1", "SEQ1")]}
+        buckets2 = {("Homo_sapiens", "H", "V"): [("h2", "SEQ2")]}
+        write_fastas(buckets1, output_dir=tmp_path)
+        write_fastas(buckets2, output_dir=tmp_path)
+        content = (tmp_path / "fasta" / "Homo_sapiens_HV.fasta").read_text()
+        assert "SEQ1" in content
+        assert "SEQ2" in content
+
+
+# ── fetch_genedb pure-function unit tests ─────────────────────────────────────
+
+
+class TestNormaliseSpecies:
+    def test_known_species(self):
+        assert normalise_species("Homo sapiens") == "Homo_sapiens"
+        assert normalise_species("Rattus norvegicus") == "Rattus_norvegicus"
+        assert normalise_species("Oryctolagus cuniculus") == "Oryctolagus_cuniculus"
+
+    def test_unknown_species_returns_none(self):
+        assert normalise_species("Felis catus") is None
+
+    def test_breed_suffix_stripped(self):
+        # "Mus musculus_C57BL6" → rsplit("_",1)[0] = "Mus musculus" → "Mus_musculus"
+        assert normalise_species("Mus musculus_C57BL6") == "Mus_musculus"
+
+    def test_strips_whitespace(self):
+        assert normalise_species("  Homo sapiens  ") == "Homo_sapiens"
+
+
+class TestSplitAndWrite:
+    _FASTA = (
+        ">X12345|IGHV1-1*01|Rattus norvegicus|F|V-REGION|||||||||| | \n"
+        + "A" * 20
+        + "\n"
+        ">X67890|IGHJ1*01|Rattus norvegicus|F|J-REGION|||||||||| | \n"
+        "WGQGTLVTVSSATK\n"
+    )
+
+    def test_writes_fasta_files(self, tmp_path):
+        split_and_write(self._FASTA, output_dir=tmp_path)
+        outdir = tmp_path / "fasta"
+        assert len(list(outdir.glob("*.fasta"))) > 0
+
+    def test_correct_species_in_filename(self, tmp_path):
+        split_and_write(self._FASTA, output_dir=tmp_path)
+        outdir = tmp_path / "fasta"
+        names = {f.name for f in outdir.glob("*.fasta")}
+        assert any("Rattus_norvegicus" in n for n in names)
+
+    def test_species_filter_includes(self, tmp_path):
+        split_and_write(
+            self._FASTA, allowed_species={"Rattus_norvegicus"}, output_dir=tmp_path
+        )
+        outdir = tmp_path / "fasta"
+        assert any("Rattus_norvegicus" in f.name for f in outdir.glob("*.fasta"))
+
+    def test_species_filter_excludes(self, tmp_path):
+        split_and_write(
+            self._FASTA, allowed_species={"Homo_sapiens"}, output_dir=tmp_path
+        )
+        outdir = tmp_path / "fasta"
+        assert not any("Rattus_norvegicus" in f.name for f in outdir.glob("*.fasta"))
+
+
+# ── Build integration tests ───────────────────────────────────────────────────
+# These tests make real HTTP requests and modify the installed germlines/HMMs.
+# Run after `pip install` when a build has not yet been performed, or with
+# --force to trigger a fresh download.
+
+
+def _ogrdb_config(tmp_path: Path) -> Path:
+    cfg = {
+        "ogrdb": {
+            "version": "latest",
+            "species": ["Homo sapiens"],
+        },
+        "gene_db": {"version": None, "species": []},
+    }
+    p = tmp_path / "build_config.yml"
+    p.write_text(yaml.dump(cfg))
+    return p
+
+
+def _genedb_config(tmp_path: Path) -> Path:
+    cfg = {
+        "ogrdb": {"species": []},
+        "gene_db": {"version": "latest", "species": ["Rattus norvegicus"]},
+    }
+    p = tmp_path / "build_config.yml"
+    p.write_text(yaml.dump(cfg))
+    return p
+
+
+def test_build_with_ogrdb(tmp_path):
+    """Download Homo sapiens germlines from OGRDB and verify FASTA output."""
+    from airrnarci.build_database.fetch_ogrdb import main as ogrdb_main
+
+    written, _ = ogrdb_main(
+        species=["Homo sapiens"], version="latest", output_dir=tmp_path
+    )
+
+    fasta_dir = tmp_path / "fasta"
+    assert "Homo_sapiens" in written
+    assert (fasta_dir / "Homo_sapiens_HV.fasta").exists()
+    assert (fasta_dir / "Homo_sapiens_HJ.fasta").exists()
+    assert "IGHV" in (fasta_dir / "Homo_sapiens_HV.fasta").read_text()
+
+
+def test_build_with_genedb(tmp_path):
+    """Download Rattus norvegicus germlines from GENE-DB and verify FASTA output."""
+    from airrnarci.build_database.fetch_genedb import main as genedb_main
+
+    genedb_main(date="latest", species=["Rattus norvegicus"], output_dir=tmp_path)
+
+    fasta_dir = tmp_path / "fasta"
+    assert (fasta_dir / "Rattus_norvegicus_HV.fasta").exists()
+    assert (fasta_dir / "Rattus_norvegicus_HJ.fasta").exists()
+    assert "IGHV" in (fasta_dir / "Rattus_norvegicus_HV.fasta").read_text()
+
+
+def test_cli_build_with_ogrdb(tmp_path):
+    """Full CLI build from OGRDB: verify database.json and HMM database are installed."""
+    config = _ogrdb_config(tmp_path)
+    result = runner.invoke(app, ["--build", "--build-config", str(config), "--force"])
+    assert result.exit_code == 0, result.output
+
+    germlines = json.loads(
+        (_airrnarci_DIR / "build_database" / "database" / "database.json").read_text()
+    )
+    assert "Homo sapiens" in germlines["V"]["H"]
+    assert (
+        _airrnarci_DIR / "build_database" / "database" / "hmms" / "germline.hmm"
+    ).exists()
+
+
+def test_cli_build_with_genedb(tmp_path):
+    """Full CLI build from GENE-DB: verify database.json and HMM database are installed."""
+    config = _genedb_config(tmp_path)
+    result = runner.invoke(app, ["--build", "--build-config", str(config), "--force"])
+    assert result.exit_code == 0, result.output
+
+    germlines = json.loads(
+        (_airrnarci_DIR / "build_database" / "database" / "database.json").read_text()
+    )
+    assert "Rattus norvegicus" in germlines["V"]["H"]
+    assert (
+        _airrnarci_DIR / "build_database" / "database" / "hmms" / "germline.hmm"
+    ).exists()

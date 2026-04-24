@@ -1,0 +1,50 @@
+# ANARCI germline database build configuration
+#
+# ogrdb    – Open Germline Receptor Database (ogrdb.airr-community.org)
+#             Curated, versioned AIRR-compliant sets.  Default source.
+#             Currently covers Homo sapiens, Mus musculus, and Macaca mulatta.
+#             Species with strain-specific sets must specify one or more strains
+#             (matched against species_subgroup in the OGRDB API):
+#               - label: Mus musculus
+#                 strain: C57BL/6          # single strain
+#               - label: Mus musculus
+#                 strains: [C57BL/6, C57BL/6J]  # multiple strains
+#
+# gene_db  – IMGT/GENE-DB snapshots archived at github.com/JamieHeather/genedb-releases
+#             Broad species coverage, weekly snapshots dating back to 2013.
+#             Set version: null (default) to disable gene_db entirely.
+#             Set version: "latest" to use the most recent snapshot.
+#             Set version: "YYYY-MM-DD" to pin to a specific snapshot.
+#
+# Species can appear in both sections; sequences are merged into the same FASTA files.
+
+# ── OGRDB settings ──────────────────────────────────────────────────────────
+# version applies to all germline sets across all loci (IGH, IGK, IGL, …).
+# Each set resolves independently when "latest" is used.
+# Use an integer (e.g. 5) to pin all sets to that version.
+ogrdb:
+  version: latest
+  species:
+    - Homo sapiens
+    - label: Mus musculus
+      strains:
+        - C57BL/6
+        - C57BL/6J
+
+
+# ── Sequence filters ────────────────────────────────────────────────────────
+filters:
+  exclude_pseudogenes: true  # Exclude pseudogenes (non-functional genes)
+  exclude_partial: true      # Exclude partial sequences
+
+# ── GENE-DB settings ────────────────────────────────────────────────────────
+# Set version to "latest" or a "YYYY-MM-DD" snapshot to enable.
+# version: null disables gene_db entirely (default).
+gene_db:
+  version: null
+  species:
+    - Rattus norvegicus
+    - Oryctolagus cuniculus
+    - Sus scrofa
+    - Vicugna pacos
+    - Bos taurus

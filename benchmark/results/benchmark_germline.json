@@ -1,0 +1,22 @@
+{
+  "10000": {
+    "airrnarci_single": [
+      11.182946208980866
+    ],
+    "anarci_single": [
+      152.6082770000212
+    ],
+    "antpack_single": [
+      4.552597999922
+    ],
+    "airrnarci_parallel": [
+      6.3640665410785004
+    ],
+    "anarci_parallel": [
+      24.658976333914325
+    ],
+    "antpack_parallel": [
+      2.039049250073731
+    ]
+  }
+}

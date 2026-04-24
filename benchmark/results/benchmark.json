@@ -1,0 +1,34 @@
+{
+  "10000": {
+    "airrnarci_single": [
+      10.709718000027351
+    ],
+    "anarci_single": [
+      102.31239004200324
+    ],
+    "immunum_single": [
+      3.694769165944308
+    ],
+    "antpack_single": [
+      2.679218875011429
+    ],
+    "airrnarci_parallel": [
+      5.798763707978651
+    ],
+    "anarci_parallel": [
+      16.46772937499918
+    ],
+    "immunum_parallel": [
+      1.6932364579988644
+    ],
+    "antpack_parallel": [
+      1.6280415420187637
+    ],
+    "immunum_polars": [
+      0.485409542103298
+    ],
+    "antpack_batch": [
+      2.691180041991174
+    ]
+  }
+}

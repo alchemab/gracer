@@ -1,0 +1,324 @@
+# Derived from ANARCI (see ANARCI_LICENSE).
+"""
+Germline database loading and vectorised V/J gene identity scoring.
+
+database.json and numpy matrices are loaded lazily on first use via _ensure_loaded(),
+so importing this module has no RAM cost until germline data is actually needed.
+"""
+
+import json as _json
+import os
+from collections import defaultdict
+from typing import Any
+
+import numpy as np
+
+# ── IMGT state-space constants ────────────────────────────────────────────────
+
+# IMGT defines 128 match states; germline sequences are padded/trimmed to this length.
+IMGT_N_STATES = 128
+# Conserved Cys at IMGT position 104 marks the end of V-region / start of CDR3.
+IMGT_CDR3_START_STATE = 104
+# IMGT position 116 is the last CDR3 insertion anchor state.
+IMGT_CDR3_INSERTION_STATE = 116
+# IMGT states >=117 belong to framework 4 / J-region.
+IMGT_FW4_START_STATE = 117
+# IMGT states >=120 indicate a J-region hit is present (used in check_for_j).
+IMGT_J_DETECTED_STATE = 120
+# IMGT state >=123 signals the J-region end is fully covered.
+IMGT_J_COMPLETE_STATE = 123
+# Last CDR3 renumbering state (exclusive upper bound in check_for_j).
+IMGT_J_RESCAN_STATE = 126
+
+# ── Germline data ─────────────────────────────────────────────────────────────
+
+_germlines_path = os.path.join(os.path.split(__file__)[0], "build_database", "database", "database.json")
+
+# Mutable containers kept as stable objects so importing modules holding references see
+# the populated data after _ensure_loaded() is called.
+all_germlines: dict[str, dict[str, dict[str, dict[str, str]]]] = {}
+all_species: list[str] = []
+
+# Layout: _germline_np[(gene_type, chain_type)] = {'names': [(sp, gene), ...],
+#                                                   'matrix': ndarray (n_genes, 128),
+#                                                   'n_nongap': ndarray (n_genes,)}
+_germline_np: dict[tuple[str, str], Any] = {}
+
+# Cache of boolean species masks: (germline_key, frozenset_of_species) -> ndarray.
+# Avoids rebuilding the mask (one list-comprehension per sequence) at scale.
+_species_mask_cache: dict[Any, Any] = {}
+
+_loaded = False
+
+
+def _ensure_loaded() -> None:
+    """Load database.json and build numpy matrices on first call; no-op thereafter."""
+    global _loaded
+    if _loaded:
+        return
+    _loaded = True
+    try:
+        with open(_germlines_path) as _f:
+            _data: dict[str, Any] = _json.load(_f)
+    except FileNotFoundError:
+        return
+    all_germlines.update(_data)
+    all_species.extend(all_germlines["V"]["H"].keys())
+    for _gt in all_germlines:
+        for _ct in all_germlines[_gt]:
+            _names: list[tuple[str, str]] = []
+            _rows: list[Any] = []
+            for _sp in all_germlines[_gt][_ct]:
+                for _gn, _seq in all_germlines[_gt][_ct][_sp].items():
+                    _names.append((_sp, _gn))
+                    _rows.append(np.frombuffer(_seq.encode("ascii"), dtype=np.uint8))
+            if _rows:
+                _mat: Any = np.vstack(_rows)  # (n_genes, 128)
+                _entry: dict[str, Any] = {
+                    "names": _names,
+                    "matrix": _mat,
+                    "n_nongap": (_mat != ord("-")).sum(axis=1).astype(np.float32),
+                }
+                if _gt == "V":
+                    # Non-gap count in IMGT positions 105-108 (indices 104-107): V-gene CDR3 tail
+                    _entry["cdr3_len"] = (_mat[:, 104:108] != ord("-")).sum(axis=1).astype(np.int32)
+                elif _gt == "J":
+                    # Non-gap count in IMGT positions 109-117 (indices 108-116): J-gene CDR3 head (before FWR4 at IMGT 118)
+                    _entry["cdr3_len"] = (_mat[:, 108:117] != ord("-")).sum(axis=1).astype(np.int32)
+                _germline_np[(_gt, _ct)] = _entry
+
+
+# ── Per-domain state encoding ─────────────────────────────────────────────────
+
+def _build_state_bytes(state_vector: list[tuple[tuple[int, str], int | None]], sequence: str) -> bytes:
+    """Return a 128-byte uppercase representation of the IMGT match states."""
+    state_arr = bytearray(b"-" * IMGT_N_STATES)
+    for (i, t), si in state_vector:
+        if t == "m" and si is not None and 1 <= i <= IMGT_N_STATES:
+            state_arr[i - 1] = ord(sequence[si]) & 0xDF  # uppercase ASCII
+    return bytes(state_arr)
+
+
+# ── Single-domain scoring ─────────────────────────────────────────────────────
+
+def _score_germlines(
+    state_bytes: bytes, gene_type: str, chain_type: str, allowed_species: list[str] | None = None
+) -> tuple[tuple[str, str] | None, float, int]:
+    """
+    Vectorised germline identity scoring via numpy.
+    Returns (best_name_tuple, best_identity, best_idx) or (None, 0.0, -1).
+    """
+    key = (gene_type, chain_type)
+    if key not in _germline_np:
+        return None, 0.0, -1
+
+    data = _germline_np[key]
+    matrix = data["matrix"]  # (n_genes, 128) uint8
+    n_nongap = data["n_nongap"]  # (n_genes,)     float32
+    names = data["names"]
+
+    query = np.frombuffer(state_bytes, dtype=np.uint8)  # (128,)
+    matches = ((matrix == query) & (matrix != ord("-"))).sum(axis=1)
+    identities = np.where(n_nongap > 0, matches / n_nongap, 0.0)
+
+    if allowed_species is not None:
+        sp_set = frozenset(allowed_species)
+        cache_key = (key, sp_set)
+        if cache_key not in _species_mask_cache:
+            _species_mask_cache[cache_key] = np.array(
+                [sp in sp_set for sp, _ in names], dtype=bool
+            )
+        identities[~_species_mask_cache[cache_key]] = -1.0
+
+    best_idx = int(np.argmax(identities))
+    best_id = float(max(0.0, identities[best_idx]))
+    return names[best_idx], best_id, best_idx
+
+
+# ── Batched V/J scoring helpers ───────────────────────────────────────────────
+
+def _assign_v_genes(
+    query_arr: Any,
+    chunk_idx: list[int],
+    chain_type: str,
+    results: list[dict[str, Any]],
+    allowed_species: list[str],
+) -> dict[str, list[tuple[int, int]]]:
+    """
+    Score all domains in query_arr (one chunk) against V germlines for chain_type.
+    Writes v_gene / v_region_mismatch into results[global_idx] and returns
+    j_groups_by_species: species -> [(chunk_local_idx, global_idx)] for J scoring.
+    """
+    v_data = _germline_np[("V", chain_type)]
+    v_matrix = v_data["matrix"]
+    v_n_nongap = v_data["n_nongap"]
+    v_names = v_data["names"]
+
+    sp_frozenset = frozenset(allowed_species)
+    v_cache_key = (("V", chain_type), sp_frozenset)
+    if v_cache_key not in _species_mask_cache:
+        _species_mask_cache[v_cache_key] = np.array(
+            [sp in sp_frozenset for sp, _ in v_names], dtype=bool
+        )
+    v_sp_mask = _species_mask_cache[v_cache_key]
+
+    v_matches = (
+        (v_matrix[None] == query_arr[:, None]) & (v_matrix[None] != ord("-"))
+    ).sum(axis=2)
+    v_ident = np.where(v_n_nongap > 0, v_matches / v_n_nongap, 0.0)
+    v_ident[:, ~v_sp_mask] = -1.0
+    v_best_indices = v_ident.argmax(axis=1)
+    v_best_identities = np.maximum(0.0, v_ident[np.arange(len(chunk_idx)), v_best_indices])
+
+    j_groups_by_species: dict[str, list[tuple[int, int]]] = defaultdict(list)
+    for chunk_local_idx, global_idx in enumerate(chunk_idx):
+        v_best_idx = int(v_best_indices[chunk_local_idx])
+        v_identity = float(v_best_identities[chunk_local_idx])
+        v_gene_name = v_names[v_best_idx]
+        results[global_idx]["v_gene"][0] = v_gene_name
+        results[global_idx]["v_gene"][1] = v_identity
+        results[global_idx]["v_region_mismatch"] = round(
+            (1 - v_identity) * int(v_n_nongap[v_best_idx])
+        )
+        if "cdr3_len" in v_data:
+            results[global_idx]["v_cdr3_residues"] = int(v_data["cdr3_len"][v_best_idx])
+        j_groups_by_species[v_gene_name[0]].append((chunk_local_idx, global_idx))
+
+    return j_groups_by_species
+
+
+def _assign_j_genes(
+    query_arr: Any,
+    chain_type: str,
+    j_groups_by_species: dict[str, list[tuple[int, int]]],
+    results: list[dict[str, Any]],
+) -> None:
+    """
+    Score each species group in j_groups_by_species against J germlines for chain_type.
+    Writes j_gene / j_region_mismatch into results[global_idx].
+    """
+    if ("J", chain_type) not in _germline_np:
+        return
+
+    j_data = _germline_np[("J", chain_type)]
+    j_matrix = j_data["matrix"]
+    j_n_nongap = j_data["n_nongap"]
+    j_names = j_data["names"]
+
+    for v_species, species_domain_pairs in j_groups_by_species.items():
+        j_cache_key = (("J", chain_type), frozenset([v_species]))
+        if j_cache_key not in _species_mask_cache:
+            _species_mask_cache[j_cache_key] = np.array(
+                [sp == v_species for sp, _ in j_names], dtype=bool
+            )
+        j_species_mask = _species_mask_cache[j_cache_key]
+
+        local_indices = [li for li, _ in species_domain_pairs]
+        q = query_arr[local_indices]
+        j_matches = (
+            (j_matrix[None] == q[:, None]) & (j_matrix[None] != ord("-"))
+        ).sum(axis=2)
+        j_ident = np.where(j_n_nongap > 0, j_matches / j_n_nongap, 0.0)
+        j_ident[:, ~j_species_mask] = -1.0
+        j_best_indices = j_ident.argmax(axis=1)
+        j_best_identities = np.maximum(
+            0.0, j_ident[np.arange(len(species_domain_pairs)), j_best_indices]
+        )
+
+        for k, (_, global_idx) in enumerate(species_domain_pairs):
+            j_best_idx = int(j_best_indices[k])
+            j_identity = float(j_best_identities[k])
+            results[global_idx]["j_gene"][0] = j_names[j_best_idx]
+            results[global_idx]["j_gene"][1] = j_identity
+            results[global_idx]["j_region_mismatch"] = round(
+                (1 - j_identity) * int(j_n_nongap[j_best_idx])
+            )
+            if "cdr3_len" in j_data:
+                results[global_idx]["j_cdr3_residues"] = int(j_data["cdr3_len"][j_best_idx])
+
+
+def _batch_germline_assignment(
+    domain_data: list[tuple[list[tuple[tuple[int, str], int | None]], str, str]],
+    allowed_species: list[str] | None = None,
+    _chunk: int = 1024,
+) -> list[dict[str, Any]]:
+    """
+    Vectorised germline assignment for a list of (state_vector, sequence, chain_type) tuples.
+
+    Processes all domains in batched numpy operations grouped by chain_type, avoiding
+    per-domain Python call overhead and repeated np.frombuffer allocations.
+    Chunks of _chunk domains at a time keep peak memory bounded (~50 MB per chunk).
+    """
+    _ensure_loaded()
+    if allowed_species is None:
+        allowed_species = all_species
+
+    n = len(domain_data)
+    results: list[dict[str, Any]] = [{"v_gene": [None, None], "j_gene": [None, None]} for _ in range(n)]
+
+    by_chain: dict[str, list[int]] = defaultdict(list)
+    for idx, (_, _, chain_type) in enumerate(domain_data):
+        if ("V", chain_type) in _germline_np:
+            by_chain[chain_type].append(idx)
+
+    for chain_type, indices in by_chain.items():
+        for chunk_start in range(0, len(indices), _chunk):
+            chunk_idx = indices[chunk_start : chunk_start + _chunk]
+            state_bytes_list = [
+                _build_state_bytes(domain_data[i][0], domain_data[i][1])
+                for i in chunk_idx
+            ]
+            query_arr = np.frombuffer(
+                b"".join(state_bytes_list), dtype=np.uint8
+            ).reshape(len(chunk_idx), IMGT_N_STATES)
+
+            j_groups_by_species = _assign_v_genes(
+                query_arr, chunk_idx, chain_type, results, allowed_species
+            )
+            _assign_j_genes(query_arr, chain_type, j_groups_by_species, results)
+
+    return results
+
+
+def run_germline_assignment(
+    state_vector: list[tuple[tuple[int, str], int | None]], sequence: str, chain_type: str, allowed_species: list[str] | None = None
+) -> dict[str, Any]:
+    """Find the closest V/J germline genes by vectorised identity scoring."""
+    _ensure_loaded()
+    v_gene_entry: list[Any] = [None, None]
+    j_gene_entry: list[Any] = [None, None]
+    genes: dict[str, Any] = {"v_gene": v_gene_entry, "j_gene": j_gene_entry}
+
+    if ("V", chain_type) not in _germline_np:
+        return genes
+
+    if allowed_species is None:
+        allowed_species = all_species
+
+    state_bytes = _build_state_bytes(state_vector, sequence)
+
+    v_name, v_id, v_idx = _score_germlines(state_bytes, "V", chain_type, allowed_species)
+    if v_name is None:
+        return genes
+
+    v_gene_entry[0] = v_name
+    v_gene_entry[1] = v_id
+    v_data = _germline_np[("V", chain_type)]
+    v_n = int(v_data["n_nongap"][v_idx])
+    genes["v_region_mismatch"] = round((1 - v_id) * v_n)
+    if "cdr3_len" in v_data:
+        genes["v_cdr3_residues"] = int(v_data["cdr3_len"][v_idx])
+
+    v_species = v_name[0]
+    if ("J", chain_type) in _germline_np:
+        j_name, j_id, j_idx = _score_germlines(state_bytes, "J", chain_type, [v_species])
+        if j_name is not None and j_id >= 0:
+            j_gene_entry[0] = j_name
+            j_gene_entry[1] = j_id
+            j_data = _germline_np[("J", chain_type)]
+            j_n = int(j_data["n_nongap"][j_idx])
+            genes["j_region_mismatch"] = round((1 - j_id) * j_n)
+            if "cdr3_len" in j_data:
+                genes["j_cdr3_residues"] = int(j_data["cdr3_len"][j_idx])
+
+    return genes

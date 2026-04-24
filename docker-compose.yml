@@ -1,0 +1,6 @@
+services:
+  airrnarci:
+    build: .
+    volumes:
+      - .:/data
+    working_dir: /data

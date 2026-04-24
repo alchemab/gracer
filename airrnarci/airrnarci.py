@@ -1,0 +1,353 @@
+# Derived from ANARCI (see ANARCI_LICENSE).
+import gzip
+import logging
+import math
+import os
+import time
+from itertools import chain as _chain, islice
+from multiprocessing import Pool
+from typing import IO, Any, Callable, Generator, Iterator, TypeVar
+
+from Bio import SeqIO
+from Bio.Seq import Seq
+from Bio.SeqRecord import SeqRecord
+
+from .exceptions import SchemeError, SequenceError
+from .germline import IMGT_N_STATES  # noqa: F401 — re-exported for callers
+from .germline import all_germlines  # noqa: F401 — re-exported; cli imports via anarci.anarci
+from .germline import all_species as all_species  # noqa: F401 — re-exported; cli imports via anarci.anarci
+from .germline import _batch_germline_assignment, _ensure_loaded
+from .hmm import HMM_path, check_for_j, run_hmmer  # noqa: F401 — re-exported
+from .models import DomainResult, SequenceResult  # noqa: F401 — re-exported
+from .output import (  # noqa: F401 — re-exported for __init__ and cli
+    airr_tsv_output as airr_tsv_output,
+    results_to_dataframe as results_to_dataframe,
+)
+from .output import extract_regions as extract_regions  # noqa: F401 — re-exported for callers
+from .schemes import (
+    number_aho,
+    number_chothia_heavy,
+    number_chothia_light,
+    number_imgt,
+    number_kabat_heavy,
+    number_kabat_light,
+    number_martin_heavy,
+    number_martin_light,
+    number_wolfguy_heavy,
+    number_wolfguy_light,
+)
+
+amino_acids = sorted(list("QWERTYIPASDFGHKLCVNM"))
+# IUPAC degenerate codes accepted by HMMER3/pyhmmer: X=any, B=Asp/Asn, Z=Glu/Gln, J=Leu/Ile
+set_amino_acids = set(amino_acids) | {"X", "B", "Z", "J"}
+anarci_path = os.path.split(__file__)[0]
+
+_StateVector = list[tuple[tuple[int, str], int | None]]
+_Numbering = list[tuple[tuple[int, str], str]]
+_NumberFn = Callable[
+    [_StateVector, str, str | None],
+    tuple[_Numbering, int | None, int | None],
+]
+
+valid_schemes = frozenset(["imgt", "chothia", "kabat", "martin", "aho", "wolfguy"])
+chain_type_to_class = {
+    "H": "H",
+    "K": "L",
+    "L": "L",
+    "A": "A",
+    "B": "B",
+    "G": "G",
+    "D": "D",
+}
+
+_scheme_dispatch: dict[tuple[str, str | None], _NumberFn] = {
+    ("imgt", None): lambda sv, seq, ct: number_imgt(sv, seq),
+    ("chothia", "H"): lambda sv, seq, ct: number_chothia_heavy(sv, seq),
+    ("chothia", "K"): lambda sv, seq, ct: number_chothia_light(sv, seq),
+    ("chothia", "L"): lambda sv, seq, ct: number_chothia_light(sv, seq),
+    ("kabat", "H"): lambda sv, seq, ct: number_kabat_heavy(sv, seq),
+    ("kabat", "K"): lambda sv, seq, ct: number_kabat_light(sv, seq),
+    ("kabat", "L"): lambda sv, seq, ct: number_kabat_light(sv, seq),
+    ("martin", "H"): lambda sv, seq, ct: number_martin_heavy(sv, seq),
+    ("martin", "K"): lambda sv, seq, ct: number_martin_light(sv, seq),
+    ("martin", "L"): lambda sv, seq, ct: number_martin_light(sv, seq),
+    ("aho", None): lambda sv, seq, ct: number_aho(sv, seq, ct),
+    ("wolfguy", "H"): lambda sv, seq, ct: number_wolfguy_heavy(sv, seq),
+    ("wolfguy", "K"): lambda sv, seq, ct: number_wolfguy_light(sv, seq),
+    ("wolfguy", "L"): lambda sv, seq, ct: number_wolfguy_light(sv, seq),
+}
+
+
+class HMMscanError(Exception):
+    def __init__(self, message: str) -> None:
+        super(HMMscanError, self).__init__(message)
+
+
+## Utility functions ##
+
+
+def read_fasta(filename: str) -> Generator[tuple[str, str], None, None]:
+    """
+    Read a fasta file (plain or gzipped) and yield (description, sequence) tuples.
+    Streams records one at a time to avoid loading millions of sequences into memory.
+    """
+    opener = (
+        gzip.open(filename, "rt") if filename.endswith(".gz") else open(filename, "r")
+    )
+    with opener as fh:
+        for r in SeqIO.parse(fh, "fasta"):  # type: ignore[no-untyped-call]
+            yield (r.description, str(r.seq))
+
+
+def write_fasta(sequences: list[tuple[str, str]], f: IO[str]) -> None:
+    """
+    Write a list of (name, sequence) tuples to an open file handle.
+    """
+    records = [SeqRecord(Seq(seq), id=name, description="") for name, seq in sequences]
+    SeqIO.write(records, f, "fasta")
+
+
+def validate_sequence(sequence: str) -> bool:
+    """
+    Check whether a sequence is a protein sequence or if someone has submitted something nasty.
+    """
+    if len(sequence) >= 10000:
+        raise SequenceError("Sequence too long (must be < 10000 residues).")
+    unknown = set(sequence.upper()) - set_amino_acids
+    if unknown:
+        raise SequenceError(
+            f"Unknown amino acid letter found in sequence: {', '.join(sorted(unknown))}"
+        )
+    return True
+
+
+_T = TypeVar("_T")
+
+
+
+_POOL_THRESHOLD_PER_CPU = 7_500
+
+
+def _grouper(n: int, iterable: Any) -> Iterator[list]:
+    it = iter(iterable)
+    while chunk := list(islice(it, n)):
+        yield chunk
+
+
+def _number_worker(
+    args: tuple,
+) -> list:
+    sequences, alignments, scheme, allow, assign_germline, allowed_species = args
+    return number_sequences_from_alignment(
+        sequences, alignments, scheme, allow, assign_germline, allowed_species
+    )
+
+
+def number_sequence_from_alignment(
+    state_vector: _StateVector,
+    sequence: str,
+    scheme: str = "imgt",
+    chain_type: str | None = None,
+) -> tuple[_Numbering, int | None, int | None]:
+    """
+    Given you have an alignment. Give back the numbering
+
+    @param state_vector: List of states from the hmm. Effectively these are imgt columns but CDR3 has not been redone.
+    @param sequence: The original sequence string or list.
+    @param scheme: The numbering scheme to apply
+    @param chain_type: The type of chain to apply numbering for. Some schemes do not require this (IMGT). Others (e.g. Chothia/Wolfguy) do.
+
+    @return: A list of numbering identifier / amino acids tuples over the domain that has been numbered. The indices of the start (inclusive) and end point (exclusive) in the sequence for the numbering
+    """
+    scheme = scheme.lower()
+
+    # Schemes that don't depend on chain_type use a None key
+    lookup_key = (scheme, None if scheme in ("imgt", "aho") else chain_type)
+    fn = _scheme_dispatch.get(lookup_key)
+    if fn is None:
+        raise SchemeError(
+            f"Unimplemented numbering scheme {scheme!r} for chain {chain_type!r}"
+        )
+    return fn(state_vector, sequence, chain_type)
+
+
+_DEFAULT_ALLOW = frozenset(["H", "K", "L", "A", "B", "G", "D"])
+
+
+def number_sequences_from_alignment(
+    sequences: list[tuple[str, str]],
+    alignments: list[Any],
+    scheme: str = "imgt",
+    allow: frozenset[str] | set[str] = _DEFAULT_ALLOW,
+    assign_germline: bool = False,
+    allowed_species: list[str] | None = None,
+) -> list[SequenceResult]:
+    """
+    Apply a numbering scheme to sequences already aligned by run_hmmer.
+    Returns list[SequenceResult].
+    """
+    results: list[SequenceResult] = []
+    # (result_idx, domain_idx, state_vector, seq, chain_type) — filled during phase 1
+    pending_germline: list[tuple[int, int, _StateVector, str, str]] = []
+
+    for (name, seq), (hit_table, state_vectors, details_list, top_score) in zip(
+        sequences, alignments
+    ):
+        domains = []
+        for state_vector, details in zip(state_vectors, details_list):
+            details["scheme"] = scheme
+
+            if state_vector and details["chain_type"] in allow:
+                try:
+                    numbering, start, end = number_sequence_from_alignment(
+                        state_vector,
+                        seq,
+                        scheme=scheme,
+                        chain_type=details["chain_type"],
+                    )
+
+                    domains.append(
+                        DomainResult(
+                            numbering=numbering,
+                            start=start,
+                            end=end,
+                            chain_type=details["chain_type"],
+                            species=details["species"],
+                            scheme=scheme,
+                            evalue=details["evalue"],
+                            bitscore=details["bitscore"],
+                            hmm_top_score=top_score,
+                            germlines={},
+                        )
+                    )
+                    if assign_germline:
+                        pending_germline.append(
+                            (
+                                len(results),
+                                len(domains) - 1,
+                                state_vector,
+                                seq,
+                                details["chain_type"],
+                            )
+                        )
+                except Exception:
+                    raise
+
+        results.append(
+            SequenceResult(
+                sequence=seq,
+                domains=domains,
+                top_score=top_score,
+                hit_table=hit_table,
+            )
+        )
+
+    # Phase 2: batch germline assignment across all collected domains at once
+    if pending_germline:
+        domain_data = [(sv, seq, ct) for _, _, sv, seq, ct in pending_germline]
+        germline_results = _batch_germline_assignment(domain_data, allowed_species)
+        for (res_idx, dom_idx, _, _, _), germlines in zip(
+            pending_germline, germline_results
+        ):
+            results[res_idx].domains[dom_idx].germlines = germlines
+
+    return results
+
+
+##################################
+# High level numbering functions #
+##################################
+
+
+
+def run_airrnarci(
+    sequences: list[str],
+    ncpu: int | None = None,
+    scheme: str = "imgt",
+    database: str = "germline",
+    allow: frozenset[str] | set[str] = _DEFAULT_ALLOW,
+    assign_germline: bool = False,
+    allowed_species: list[str] | None = None,
+    bit_score_threshold: float = 80,
+) -> list[SequenceResult]:
+    """
+    Accepts a list of amino-acid sequence strings. Returns list[SequenceResult],
+    one per input sequence in the same order.
+
+    Parallelism:
+      * HMM scanning   – one pyhmmer.hmmscan call; pyhmmer uses ncpu C threads.
+      * Post-processing – Python numbering split across ncpu Pool workers.
+    """
+    if allowed_species is None:
+        allowed_species = ["Homo sapiens", "Mus musculus"]
+
+    if ncpu is None:
+        ncpu = os.cpu_count() or 1
+
+    scheme = scheme.lower()
+    if scheme not in valid_schemes:
+        raise SchemeError(
+            f"Unrecognised scheme: {scheme!r}. Choose from: {', '.join(sorted(valid_schemes))}"
+        )
+
+    _ensure_loaded()
+
+    # ── Validate all sequences before any work ────────────────────────────────
+    for s in sequences:
+        validate_sequence(s)
+
+    # ── Deduplicate by sequence content ──────────────────────────────────────
+    seen: dict[str, int] = {}
+    unique_sequences: list[tuple[str, str]] = []  # internal (index_str, seq) pairs for HMMER
+    original_to_unique = []
+    for s in sequences:
+        if s not in seen:
+            seen[s] = len(unique_sequences)
+            unique_sequences.append((str(len(unique_sequences)), s))
+        original_to_unique.append(seen[s])
+
+    # ── Single HMM scan: pyhmmer threads handle CPU parallelism ──────────────
+    logging.info("[1/2] Scanning %d sequence(s) with HMM...", len(unique_sequences))
+    _t_hmm = time.perf_counter()
+    alignments = run_hmmer(
+        unique_sequences,
+        ncpu=ncpu,
+        hmm_database=database,
+        bit_score_threshold=bit_score_threshold,
+        hmmer_species=allowed_species if assign_germline else None,
+    )
+    check_for_j(unique_sequences, alignments, scheme)
+    logging.debug("[timing] HMM scan:    %.3fs", time.perf_counter() - _t_hmm)
+
+    # ── Post-processing: Pool only pays off above ~75k unique sequences ───────
+    logging.info("[2/2] Numbering sequences...")
+    _t_num = time.perf_counter()
+    if ncpu > 1 and len(unique_sequences) >= _POOL_THRESHOLD_PER_CPU * ncpu:
+        chunksize = max(1, math.ceil(len(unique_sequences) / ncpu))
+        worker_args = [
+            (sc, ac, scheme, allow, assign_germline, allowed_species)
+            for sc, ac in zip(_grouper(chunksize, unique_sequences), _grouper(chunksize, alignments))
+        ]
+        with Pool(ncpu) as pool:
+            unique_results = list(_chain.from_iterable(pool.map(_number_worker, worker_args)))
+    else:
+        unique_results = number_sequences_from_alignment(
+            unique_sequences,
+            alignments,
+            scheme,
+            allow,
+            assign_germline,
+            allowed_species,
+        )
+    logging.debug("[timing] Numbering:   %.3fs", time.perf_counter() - _t_num)
+
+    # ── Re-expand to original input order ────────────────────────────────────
+    return [
+        SequenceResult(
+            sequence=s,
+            domains=unique_results[unique_idx].domains,
+            top_score=unique_results[unique_idx].top_score,
+            hit_table=unique_results[unique_idx].hit_table,
+        )
+        for s, unique_idx in zip(sequences, original_to_unique)
+    ]

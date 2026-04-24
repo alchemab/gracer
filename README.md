@@ -1,0 +1,544 @@
+# AirrNARCI
+
+A hard fork of [ANARCI](https://github.com/oxpig/ANARCI) (commit [79f6c57](https://github.com/oxpig/ANARCI/commit/79f6c57)), modernised for Python 3.10+ with the following changes:
+
+- **Declarative and versioned germline build pipeline** — driven by a single `build_config.yml`; downloads from OGRDB and IMGT/GENE-DB
+- **AIRR-compliant output** — TSV output follows the [AIRR Community rearrangement schema](https://docs.airr-community.org/en/stable/datarep/rearrangements.html)
+- **No external binaries** — HMM operations use [pyhmmer](https://pyhmmer.readthedocs.io); no HMMER3 or muscle installation required
+- **Optimised post-processing** — vectorised germline scoring and O(n) result handling for higher throughput
+
+---
+
+## Contents
+
+- [AirrNARCI](#airrnarci)
+  - [Contents](#contents)
+  - [Installation](#installation)
+  - [Quick start](#quick-start)
+    - [Number a FASTA file](#number-a-fasta-file)
+    - [Number sequences in Python](#number-sequences-in-python)
+    - [Reproducible germline databases](#reproducible-germline-databases)
+    - [Running with Docker Compose](#running-with-docker-compose)
+    - [Pipe FASTA through stdin/stdout](#pipe-fasta-through-stdinstdout)
+  - [CLI reference](#cli-reference)
+  - [Python API reference](#python-api-reference)
+    - [`run_airrnarci(sequences, ...)`](#run_airrnarcisequences-)
+    - [`SequenceResult`](#sequenceresult)
+    - [`DomainResult`](#domainresult)
+    - [Examples](#examples)
+  - [Numbering schemes](#numbering-schemes)
+  - [Customising the build](#customising-the-build)
+    - [Default config](#default-config)
+    - [Germline sources](#germline-sources)
+    - [Adding species only available in GENE-DB](#adding-species-only-available-in-gene-db)
+    - [Strains](#strains)
+    - [Pinning versions](#pinning-versions)
+  - [Supported species](#supported-species)
+  - [Output format](#output-format)
+    - [TSV (default)](#tsv-default)
+  - [Light-chain CDR3 attribution](#light-chain-cdr3-attribution)
+  - [Performance](#performance)
+  - [References](#references)
+  - [Acknowledgements](#acknowledgements)
+  - [Licence](#licence)
+
+---
+
+## Installation
+
+```bash
+pip install airrnarci
+```
+
+After installing, build the germline HMM database (required before numbering):
+
+```bash
+airrnarci --build
+```
+
+This downloads germlines from [OGRDB](https://ogrdb.airr-community.org) for *Homo sapiens* and *Mus musculus* (C57BL/6 and C57BL/6J), formats the alignments, and builds the HMM database. See [Customising the build](#customising-the-build) to change the source or species.
+
+---
+
+## Quick start
+
+### Number a FASTA file
+
+```bash
+airrnarci sequences.fasta
+```
+
+Output is written to `airrnarci_output.tsv` (AIRR-compliant TSV).
+
+### Number sequences in Python
+
+```python
+from airrnarci import run_airrnarci, results_to_dataframe
+
+sequences = [
+    "QVQLVQSGVEVKKPGASVKVSCKASGYTFTNYYMYWVRQAPGQGLEWMGGINPSNGGTNFNEKFKNRVTLTTDSSTTTAYMELKSLQFDDTAVYYCARRDYRFDMGFDYWGQGTTVTVSS",
+    "DIEIVLTQSPATLSLSPGERATLSCRASKGVSTSGYSYLHWYQQKPGQAPRLLIYLASYLESGVPARFSGSGSGTDFTLTISSLEPEDFAVYYCQHSRDLPLTFGGGTKVEIK",
+]
+
+results = run_airrnarci(sequences, scheme="imgt", assign_germline=True)
+df = results_to_dataframe(results)
+
+# Include FWR/CDR region columns
+df_with_regions = results_to_dataframe(results, annotate_regions=True)
+```
+
+### Reproducible germline databases
+
+The build config records the exact germline source and version used to construct the database. Export it after building and share it alongside your data — collaborators can rebuild the identical database with one command:
+
+```bash
+# After building, export the config that produced this database
+airrnarci --save-build-config
+
+# Share build_config_backup.yml with your data; anyone can reproduce the database with:
+airrnarci --build --build-config build_config_backup.yml
+```
+
+### Running with Docker Compose
+
+The included [Dockerfile](Dockerfile) and [docker-compose.yml](docker-compose.yml) build the image and run `airrnarci --build` during the image build step, so the germline database is baked in.
+
+**Build the image** (first time, or after updating the repo):
+
+```bash
+docker compose build
+```
+
+**Number a FASTA file** in the current directory:
+
+```bash
+docker compose run --rm airrnarci sequences.fasta
+```
+
+The current directory is mounted as `/data` inside the container, so input files are read from and output files (`airrnarci_output.tsv`) are written to your current directory.
+
+Pass any CLI options as normal:
+
+```bash
+docker compose run --rm airrnarci sequences.fasta --scheme chothia --assign-germline --annotate-regions
+```
+
+> **Custom germline config:** Place a `build_config.yml` in the repo root before running `docker compose build`. The `COPY . .` step puts it at `/app/build_config.yml`, where `airrnarci --build` finds it automatically. Remove it to revert to the package default on the next build.
+
+### Pipe FASTA through stdin/stdout
+
+AirrNARCI reads FASTA from stdin when no input file is given and stdout when `-o -` is passed, so it composes naturally in pipelines:
+
+```bash
+# Pipe FASTA in, write TSV out
+cat sequences.fasta | airrnarci -o -
+
+# Chain with upstream and downstream tools
+muscle -in raw.fasta | airrnarci -o - | downstream_tool
+
+# Filter heavy chains and stream into a TSV
+airrnarci sequences.fasta --restrict IGH -o -
+```
+
+Pass `-` explicitly to read a file path that happens to need stdin:
+
+```bash
+airrnarci - -o output.tsv < sequences.fasta
+```
+
+---
+
+## CLI reference
+
+```text
+airrnarci [OPTIONS] [INPUT_FILE]
+```
+
+| Option | Description |
+| --- | --- |
+| `INPUT_FILE` | FASTA (`.fa`/`.fasta`/`.faa`/`.gz`), AIRR TSV (`.tsv`), or CSV (`.csv`). Omit (or pass `-`) to read FASTA from stdin. |
+| `--scheme`, `-s` | Numbering scheme: `imgt` (default), `chothia`, `kabat`, `martin`, `aho`, `wolfguy` |
+| `--outfile`, `-o` | Output TSV path (default: `airrnarci_output.tsv`). Pass `-` to write to stdout. |
+| `--restrict`, `-r` | Restrict to chain types: AIRR locus names (`IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD`) or groups (`ig`, `tr`, `heavy`, `light`) |
+| `--assign-germline` | Assign closest V/J germline genes |
+| `--use-species` | Restrict germline assignment to one species (e.g. `Homo sapiens`) |
+| `--bit-score-threshold` | HMMER bit score threshold (default: 80) |
+| `--annotate-regions`, `-R` | Append `fwr1_aa`/`cdr1_aa`/`fwr2_aa`/`cdr2_aa`/`fwr3_aa`/`cdr3_aa`/`fwr4_aa` region columns to output |
+| `--ncpu`, `-p` | Parallel workers (default: all CPU cores) |
+| `--outfile-hits`, `-ht` | Write domain hit table to this file |
+| `--build`, `-b` | Download germlines and build HMM database |
+| `--build-config PATH` | Path to `build_config.yml` to use when building (default: auto-detect) |
+| `--force`, `-f` | Force database rebuild even if one already exists |
+| `--save-build-config` | Export the resolved build config (with pinned versions and build metadata) to `./build_config_backup.yml` and exit |
+
+---
+
+## Python API reference
+
+### `run_airrnarci(sequences, ...)`
+
+```python
+from airrnarci import run_airrnarci
+
+results = run_airrnarci(sequences, scheme="imgt", assign_germline=True)
+```
+
+Returns `list[SequenceResult]` — one entry per input sequence, in the same order.
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `sequences` | `list[str]` | — | Amino-acid sequences to number |
+| `scheme` | `str` | `"imgt"` | Numbering scheme: `imgt`, `chothia`, `kabat`, `martin`, `aho`, `wolfguy` |
+| `assign_germline` | `bool` | `False` | Assign closest V/J germline genes |
+| `allowed_species` | `list[str] \| None` | `None` | Restrict germline assignment to these species; defaults to `["Homo sapiens", "Mus musculus"]` |
+| `allow` | `frozenset` | all chains | Chain types to accept: `H`, `K`, `L`, `A`, `B`, `G`, `D` |
+| `bit_score_threshold` | `float` | `80` | HMMER bit score threshold for accepting hits |
+| `ncpu` | `int \| None` | `None` | CPU cores for post-processing; `None` uses all available |
+| `database` | `str` | `"germline"` | HMM database name (advanced) |
+
+### `SequenceResult`
+
+One result per input sequence. Convenience properties on `SequenceResult` delegate to `domains[0]` and return `None` when no domain was found.
+
+| Attribute | Type | Description |
+| --- | --- | --- |
+| `sequence` | `str` | Input sequence |
+| `domains` | `list[DomainResult]` | Numbered domains; empty when numbering failed |
+| `top_score` | `float` | Highest HMMER bitscore seen, even if below threshold |
+| `hit_table` | `list[dict]` | Raw HMMER hits above threshold |
+| `numbering` | `list \| None` | `[((pos, ins_code), aa), ...]` from `domains[0]` |
+| `chain_type` | `str \| None` | `H`, `K`, `L`, `A`, `B`, `G`, `D` |
+| `species` | `str \| None` | HMM-assigned species (e.g. `"Homo_sapiens"`) |
+| `scheme` | `str \| None` | Numbering scheme used |
+| `start` / `end` | `int \| None` | 0-based slice of the domain in the input sequence |
+| `evalue` / `bitscore` | `float \| None` | HMMER statistics |
+| `v_call` / `j_call` | `str \| None` | Germline gene names (requires `assign_germline=True`) |
+| `v_call_species` / `j_call_species` | `str \| None` | Species of the assigned germline |
+| `v_call_identity` / `j_call_identity` | `float \| None` | Fractional identity to the assigned germline |
+| `v_region_mismatch` / `j_region_mismatch` | `int \| None` | Mismatch count vs assigned germline |
+| `fwr1_aa` … `fwr4_aa` | `str \| None` | Framework region sequences |
+| `cdr1_aa` … `cdr3_aa` | `str \| None` | CDR sequences |
+| `junction_aa` | `str \| None` | FWR3 anchor + CDR3 + FWR4 anchor |
+
+### `DomainResult`
+
+One numbered variable domain. Multiple `DomainResult` objects appear in `SequenceResult.domains` for tandem or multispecific constructs (e.g. scFv, bispecifics).
+
+| Attribute | Type | Description |
+| --- | --- | --- |
+| `numbering` | `list` | `[((pos, ins_code), aa), ...]` for all numbered positions |
+| `start` / `end` | `int` | 0-based slice of this domain in the input sequence |
+| `chain_type` | `str` | `H`, `K`, `L`, `A`, `B`, `G`, `D` |
+| `species` | `str` | HMM-assigned species |
+| `scheme` | `str` | Numbering scheme |
+| `evalue` / `bitscore` | `float` | HMMER statistics for this domain hit |
+| `germlines` | `dict` | Germline assignment data; populated only with `assign_germline=True` |
+| `v_region` / `j_region` | `str \| None` | V/J gene region sequences |
+| `fwr1_aa` … `fwr4_aa` | `str \| None` | Framework region sequences |
+| `cdr1_aa` … `cdr3_aa` | `str \| None` | CDR sequences |
+| `junction_aa` | `str \| None` | FWR3 anchor + CDR3 + FWR4 anchor |
+
+### Examples
+
+**Access CDRs and germline calls:**
+
+```python
+from airrnarci import run_airrnarci
+
+sequences = [
+    "QVQLVQSGVEVKKPGASVKVSCKASGYTFTNYYMYWVRQAPGQGLEWMGGINPSNGGTNFNEKFKNRVTLTTDSSTTTAYMELKSLQFDDTAVYYCARRDYRFDMGFDYWGQGTTVTVSS",
+    "DIEIVLTQSPATLSLSPGERATLSCRASKGVSTSGYSYLHWYQQKPGQAPRLLIYLASYLESGVPARFSGSGSGTDFTLTISSLEPEDFAVYYCQHSRDLPLTFGGGTKVEIK",
+]
+
+results = run_airrnarci(sequences, scheme="imgt", assign_germline=True)
+
+for r in results:
+    if not r.domains:
+        print(f"not numbered: {r.sequence[:20]}...")
+        continue
+    print(r.chain_type, r.cdr3_aa, r.v_call, r.j_call)
+```
+
+**Iterate numbered positions:**
+
+```python
+r = results[0]
+for (pos, ins), aa in r.numbering:
+    print(f"{pos}{ins or ''} {aa}")
+```
+
+**Multi-domain sequences** (scFv, bispecific, tandem-VH):
+
+```python
+results = run_airrnarci([scfv_sequence], scheme="imgt")
+for domain in results[0].domains:
+    print(domain.chain_type, domain.start, domain.end, domain.cdr3_aa)
+```
+
+**Export to a DataFrame:**
+
+```python
+from airrnarci import run_airrnarci, results_to_dataframe
+
+results = run_airrnarci(sequences, scheme="imgt", assign_germline=True)
+df = results_to_dataframe(results, annotate_regions=True)
+df.to_csv("numbered.csv", index=False)
+```
+
+**Restrict to antibody chains only:**
+
+```python
+results = run_airrnarci(sequences, allow=frozenset(["H", "K", "L"]))
+```
+
+---
+
+## Numbering schemes
+
+| Scheme | Chains | Notes |
+| --- | --- | --- |
+| IMGT | All (IG + TR) | 128 positions; structurally equivalent across all receptor types |
+| Chothia | IG only | Insertions placed at CDRH1 per Chothia definition |
+| Kabat | IG only | Classic Kabat insertion placement |
+| Martin | IG only | Enhanced Chothia; framework insertion positions differ from Chothia |
+| AHo | All (IG + TR) | 149 positions; no insertion codes needed |
+| Wolfguy | IG only | Region-based numbering; CDRL1 canonical structure detected automatically |
+
+---
+
+## Customising the build
+
+The build is driven by `build_config.yml`, which controls germline sources, species, and versioning. Place a custom copy in your working directory and run `airrnarci --build`, or point to it explicitly with `airrnarci --build --build-config path/to/config.yml`.
+
+### Default config
+
+```yaml
+ogrdb:
+  version: latest
+  species:
+    - Homo sapiens
+    - label: Mus musculus
+      strains:
+        - C57BL/6
+        - C57BL/6J
+
+gene_db:
+  version: null     # null = disabled; "latest" or YYYY-MM-DD to enable
+  species:
+    - Rattus norvegicus
+    - Oryctolagus cuniculus
+    - Sus scrofa
+    - Vicugna pacos
+    - Bos taurus
+
+filters:
+  exclude_pseudogenes: true   # exclude non-functional genes
+  exclude_partial: true       # exclude partial sequences
+```
+
+To export a copy of the package default config to your working directory:
+
+```bash
+airrnarci --save-build-config
+```
+
+This writes `build_config_backup.yml` in the current directory. Edit it and rebuild with:
+
+```bash
+airrnarci --build --build-config build_config_backup.yml
+```
+
+In Python:
+
+```python
+import airrnarci
+airrnarci.save_build_config()                    # → ./build_config_backup.yml
+airrnarci.save_build_config("custom/path.yml")   # custom destination
+```
+
+### Germline sources
+
+**OGRDB** (default) — [Open Germline Receptor Database](https://ogrdb.airr-community.org). Curated, versioned, AIRR-compliant germline sets. Currently covers *Homo sapiens*, *Mus musculus*, and *Macaca mulatta*. Nucleotide sequences are translated and IMGT-gapped during the build.
+
+**GENE-DB** (optional) — weekly snapshots of IMGT/GENE-DB archived at [JamieHeather/genedb-releases](https://github.com/JamieHeather/genedb-releases). Provides broader species coverage. Disabled by default (`version: null`); set `version: "latest"` or a `YYYY-MM-DD` snapshot to enable.
+
+When both sources are active, **OGRDB takes priority**: any species present in OGRDB is taken from OGRDB only; GENE-DB is used solely for species not covered by OGRDB. Unknown species labels raise an error with a list of valid options before any download begins, and specifying an OGRDB-unsupported species in the `ogrdb` section also raises an error.
+
+### Adding species only available in GENE-DB
+
+```yaml
+ogrdb:
+  version: latest
+  species:
+    - Homo sapiens
+    - label: Mus musculus
+      strains:
+        - C57BL/6
+        - C57BL/6J
+    - Macaca mulatta
+
+gene_db:
+  version: latest
+  species:
+    - Rattus norvegicus
+    - Oryctolagus cuniculus
+    - Sus scrofa
+    - Vicugna pacos
+    - Bos taurus
+```
+
+### Strains
+
+For species with strain-specific germline sets in OGRDB (currently *Mus musculus*), a strain must be specified. Omitting it or using an unknown name prints an error listing the available strains:
+
+```yaml
+# single strain
+- label: Mus musculus
+  strain: C57BL/6
+
+# multiple strains — each is fetched independently and merged
+- label: Mus musculus
+  strains:
+    - C57BL/6
+    - BALB/c
+```
+
+### Pinning versions
+
+Use `version: N` under `ogrdb` to pin all germline sets to a specific integer version, or `version: "YYYY-MM-DD"` under `gene_db` to pin to a snapshot:
+
+```yaml
+ogrdb:
+  version: 9           # all sets at version 9
+  species:
+    - Homo sapiens
+    - label: Mus musculus
+      strain: C57BL/6
+
+gene_db:
+  version: 2024-01-15  # pin to a specific GENE-DB snapshot
+  species:
+    - Rattus norvegicus
+```
+
+For exact reproducibility, use `airrnarci --save-build-config` after a build. The exported `build_config_backup.yml` contains per-set pinned versions and the SHA-256 hash of the HMM database:
+
+```yaml
+build_info:
+  airrnarci_version: 1.4.2
+  built_at: 2026-04-22T10:15:00Z
+  hmm_sha256: a3f9c2e1b8d47f3c...
+ogrdb:
+  species:
+  - label: Homo sapiens
+    set_versions:
+      IGHC: 1
+      IGH_VDJ: 9
+      IGKappa_VJ: 4
+      IGLambda_VJ: 3
+  - label: Mus musculus
+    strain: C57BL/6
+    set_versions:
+      C57BL/6 IGH: 5
+```
+
+---
+
+## Supported species
+
+Species identifiers use space-separated Latin names throughout (e.g. `Homo sapiens`).
+
+| Species                  | Chains      |
+| ------------------------ | ----------- |
+| *Homo sapiens*           | H, K, L, A, B |
+| *Mus musculus*           | H, K, L, A, B |
+| *Rattus norvegicus*      | H, K, L     |
+| *Oryctolagus cuniculus*  | H, K, L     |
+| *Sus scrofa*             | H, K, L     |
+| *Macaca mulatta*         | H, K        |
+| *Vicugna pacos*          | H           |
+| *Bos taurus*             | H, K, L     |
+
+TCR chains (A, B, G, D) are supported for *Homo sapiens* and *Mus musculus* only. Sequences from other species may still be numbered correctly with the chain type identified, but species assignment may be inaccurate.
+
+---
+
+## Output format
+
+### TSV (default)
+
+Output follows the [AIRR Community standard](https://docs.airr-community.org/en/stable/datarep/rearrangements.html). Each row is one numbered domain. Key columns:
+
+| Column               | Description |
+| -------------------- | ----------- |
+| `sequence_id`        | Input sequence identifier |
+| `sequence_aa`        | Input sequence |
+| `locus`              | AIRR locus name (e.g. `IGH`) |
+| `hmm_species`        | Species assigned by the HMM hit |
+| `v_call`             | V gene name (if `--assign-germline`) |
+| `v_call_species`     | Species of the assigned V gene (if `--assign-germline`) |
+| `v_identity`         | Fractional identity of the query V region to the assigned germline (if `--assign-germline`) |
+| `v_region_mismatch`  | Number of mismatched positions in the V region against the assigned germline (if `--assign-germline`) |
+| `j_call`             | J gene name (if `--assign-germline`) |
+| `j_call_species`     | Species of the assigned J gene (if `--assign-germline`) |
+| `j_identity`         | Fractional identity of the query J region to the assigned germline (if `--assign-germline`) |
+| `j_region_mismatch`  | Number of mismatched positions in the J region against the assigned germline (if `--assign-germline`) |
+| `<position columns>` | One column per numbered position (e.g. `1`, `2`, `111A`) |
+| `fwr1_aa`…`fwr4_aa`, `cdr1_aa`…`cdr3_aa` | Region sequences (present when `--annotate-regions` is used) |
+
+## Light-chain CDR3 attribution
+
+ANARCI and IgBLAST treat light chains like heavy chains for V/J region extraction: `v_region` covers only up to FWR3 and `j_region` covers only FWR4, leaving the entire CDR3 unattributed.
+
+AirrNARCI uses the germline database itself to determine the correct boundaries. IMGT V gene sequences extend 4 residues past the conserved Cys into CDR3 (IMGT positions 105–108), and J gene sequences begin 1 residue before FWR4 (IMGT position 117). These positions are precomputed from the stored germline alignments at startup.
+
+For light chains (IGK/IGL), `v_region` and `j_region` therefore include the germline-attributed CDR3 residues:
+
+```python
+results = run_airrnarci(
+    ["DIEIVLTQSPATLSLSPGERATLSCRASKGVSTSGYSYLHWYQQKPGQAPRLLIYLASYLESGVPARFSGSGSGTDFTLTISSLEPEDFAVYYCQHSRDLPLTFGGGTKVEIK"],
+    scheme="imgt",
+    assign_germline=True,
+)
+d = results[0].domains[0]
+
+d.v_region  # ...AVYYC + QHSR  (FWR1–FWR3 + 4 V-germline CDR3 residues)
+d.j_region  # T + TFGGGTKVEIK  (1 J-germline CDR3 residue + FWR4)
+# DLPL remains unattributed — the non-templated junction (no D gene in light chains)
+```
+
+For heavy chains the behaviour is unchanged: `v_region` = FWR1–FWR3, `j_region` = FWR4, and the CDR3 spans the V tail, D gene, and J head.
+
+---
+
+## Performance
+
+Post-processing of HMM output has been optimised to reduce overhead after the pyhmmer scan:
+
+| Area | Change |
+| --- | --- |
+| Hit name decoding | Decoded once per hit rather than repeated per alignment position |
+| Sequence reconstruction | `list.append` + `"".join` instead of string concatenation — eliminates O(n²) allocation |
+| Germline scoring | Vectorised with numpy — up to 200× faster than the previous per-gene Python loop |
+| Result concatenation | `itertools.chain.from_iterable` instead of `sum(generator, [])` — O(n) |
+| AIRR TSV writes | 1 MB write buffer; single `write()` call per row removes per-row flush overhead |
+
+---
+
+## References
+- Eddy, S.R. (2011). Accelerated Profile HMM Searches. *PLOS Computational Biology*, 7(10), e1002195. [https://doi.org/10.1371/journal.pcbi.1002195](https://doi.org/10.1371/journal.pcbi.1002195)
+- Dunbar, J. & Deane, C.M. (2016). ANARCI: antigen receptor numbering and receptor classification. *Bioinformatics*, 32(2), 298–300. [https://doi.org/10.1093/bioinformatics/btv552](https://doi.org/10.1093/bioinformatics/btv552)
+- Lees, W.B. *et al.* (2020). OGRDB: a reference database of inferred immune receptor genes. *Nucleic Acids Research*, 48(D1), D964–D970. [https://doi.org/10.1093/nar/gkz822](https://doi.org/10.1093/nar/gkz822)
+- Larralde, M. & Zeller, G. (2023). pyHMMER: a Python library binding to HMMER for efficient sequence analysis. *Bioinformatics*, 39(5), btad214. [https://doi.org/10.1093/bioinformatics/btad214](https://doi.org/10.1093/bioinformatics/btad214)
+
+---
+
+## Acknowledgements
+
+IMGT/GENE-DB snapshots are accessed via [JamieHeather/genedb-releases](https://github.com/JamieHeather/genedb-releases), maintained by Jamie Heather. We gratefully acknowledge this resource.
+
+---
+
+## Licence
+
+BSD 3-Clause. See [LICENCE](LICENCE)

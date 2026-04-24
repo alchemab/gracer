@@ -1,0 +1,18 @@
+# Minimal build config for testing — uses OGRDB with pinned versions so builds are
+# reproducible. Only Homo sapiens is included to keep build time short.
+ogrdb:
+  species:
+    - label: Homo sapiens
+      set_versions:
+        IGH_VDJ: 9
+        IGHC: 1
+        IGKappa_VJ: 4
+        IGLambda_VJ: 3
+
+gene_db:
+  version: null
+  species: []
+
+filters:
+  exclude_pseudogenes: true  # Exclude pseudogenes (non-functional genes)
+  exclude_partial: true      # Exclude partial sequences

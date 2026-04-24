@@ -7,6 +7,7 @@ __all__ = [
     "DomainResult",
     "SequenceResult",
     "run_airrnarci",
+    "stream_airrnarci",
     "results_to_dataframe",
     "extract_regions",
     "get_genedb_dataframe",
@@ -28,10 +29,11 @@ def __getattr__(name: str) -> object:
         from .models import DomainResult, SequenceResult
         globals().update(DomainResult=DomainResult, SequenceResult=SequenceResult)
         return globals()[name]
-    if name in ("run_airrnarci", "results_to_dataframe", "extract_regions"):
-        from .airrnarci import extract_regions, run_airrnarci, results_to_dataframe
+    if name in ("run_airrnarci", "stream_airrnarci", "results_to_dataframe", "extract_regions"):
+        from .airrnarci import extract_regions, run_airrnarci, stream_airrnarci, results_to_dataframe
         globals().update(
             run_airrnarci=run_airrnarci,
+            stream_airrnarci=stream_airrnarci,
             results_to_dataframe=results_to_dataframe,
             extract_regions=extract_regions,
         )

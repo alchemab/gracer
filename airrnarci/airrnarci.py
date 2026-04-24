@@ -6,7 +6,7 @@ import os
 import time
 from itertools import chain as _chain, islice
 from multiprocessing import Pool
-from typing import IO, Any, Callable, Generator, Iterator, TypeVar
+from typing import IO, Any, Callable, Generator, Iterable, Iterator, TypeVar
 
 from Bio import SeqIO
 from Bio.Seq import Seq
@@ -363,3 +363,90 @@ def run_airrnarci(
         )
         for s, unique_idx in zip(sequences, original_to_unique)
     ]
+
+
+def stream_airrnarci(
+    sequences: Iterable[str],
+    ncpu: int | None = None,
+    scheme: str = "imgt",
+    database: str = "germline",
+    allow: frozenset[str] | set[str] = _DEFAULT_ALLOW,
+    assign_germline: bool = False,
+    allowed_species: list[str] | None = None,
+    bit_score_threshold: float = 80,
+    batch_size: int = 10_000,
+) -> Iterator[SequenceResult]:
+    """
+    Generator variant of run_airrnarci. Yields one SequenceResult per input
+    sequence in order, processing in batches of batch_size.
+
+    Unlike run_airrnarci, peak memory is O(batch_size) regardless of total
+    input size — results are yielded and discarded as each batch completes.
+    Accepts any iterable (list, generator, file lines) so sequences can be
+    streamed from disk without loading everything upfront.
+
+    Trade-off vs run_airrnarci: deduplication is per-batch only. Identical
+    sequences that land in different batches are each scanned independently.
+    """
+    if allowed_species is None:
+        allowed_species = ["Homo sapiens", "Mus musculus"]
+
+    if ncpu is None:
+        ncpu = os.cpu_count() or 1
+
+    scheme = scheme.lower()
+    if scheme not in valid_schemes:
+        raise SchemeError(
+            f"Unrecognised scheme: {scheme!r}. Choose from: {', '.join(sorted(valid_schemes))}"
+        )
+
+    _ensure_loaded()
+
+    for batch in _grouper(batch_size, sequences):
+        # ── Validate ─────────────────────────────────────────────────────────
+        for s in batch:
+            validate_sequence(s)
+
+        # ── Deduplicate within batch ──────────────────────────────────────────
+        seen: dict[str, int] = {}
+        unique_seqs: list[tuple[str, str]] = []
+        batch_to_unique: list[int] = []
+        for s in batch:
+            if s not in seen:
+                seen[s] = len(unique_seqs)
+                unique_seqs.append((str(len(unique_seqs)), s))
+            batch_to_unique.append(seen[s])
+
+        # ── HMM scan + numbering ──────────────────────────────────────────────
+        alignments = run_hmmer(
+            unique_seqs,
+            ncpu=ncpu,
+            hmm_database=database,
+            bit_score_threshold=bit_score_threshold,
+            hmmer_species=allowed_species if assign_germline else None,
+            allow=allow,
+        )
+        check_for_j(unique_seqs, alignments, scheme)
+
+        if ncpu > 1 and len(unique_seqs) >= _POOL_THRESHOLD_PER_CPU * ncpu:
+            chunksize = max(1, math.ceil(len(unique_seqs) / ncpu))
+            worker_args = [
+                (sc, ac, scheme, allow, assign_germline, allowed_species)
+                for sc, ac in zip(_grouper(chunksize, unique_seqs), _grouper(chunksize, alignments))
+            ]
+            with Pool(ncpu) as pool:
+                unique_results = list(_chain.from_iterable(pool.map(_number_worker, worker_args)))
+        else:
+            unique_results = number_sequences_from_alignment(
+                unique_seqs, alignments, scheme, allow, assign_germline, allowed_species
+            )
+
+        # ── Yield in batch input order ────────────────────────────────────────
+        for s, unique_idx in zip(batch, batch_to_unique):
+            r = unique_results[unique_idx]
+            yield SequenceResult(
+                sequence=s,
+                domains=r.domains,
+                top_score=r.top_score,
+                hit_table=r.hit_table,
+            )

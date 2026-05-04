@@ -152,7 +152,7 @@ airrnarci [OPTIONS] [INPUT_FILE]
 | `--scheme`, `-s` | Numbering scheme: `imgt` (default), `chothia`, `kabat`, `martin`, `aho`, `wolfguy` |
 | `--outfile`, `-o` | Output TSV path (default: `airrnarci_output.tsv`). Pass `-` to write to stdout. |
 | `--restrict`, `-r` | Restrict to chain types: AIRR locus names (`IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD`) or groups (`ig`, `tr`, `heavy`, `light`) |
-| `--assign-germline` | Assign closest V/J germline genes |
+| `--assign-germline` | Assign closest V/J/D/C germline genes |
 | `--use-species` | Restrict germline assignment to one species (e.g. `Homo sapiens`) |
 | `--bit-score-threshold` | HMMER bit score threshold (default: 80) |
 | `--annotate-regions`, `-R` | Append `fwr1_aa`/`cdr1_aa`/`fwr2_aa`/`cdr2_aa`/`fwr3_aa`/`cdr3_aa`/`fwr4_aa` region columns to output |
@@ -181,7 +181,7 @@ Returns `list[SequenceResult]` — one entry per input sequence, in the same ord
 | --- | --- | --- | --- |
 | `sequences` | `list[str]` | — | Amino-acid sequences to number |
 | `scheme` | `str` | `"imgt"` | Numbering scheme: `imgt`, `chothia`, `kabat`, `martin`, `aho`, `wolfguy` |
-| `assign_germline` | `bool` | `False` | Assign closest V/J germline genes |
+| `assign_germline` | `bool` | `False` | Assign closest V/J/D/C germline genes |
 | `species` | `list[str] \| None` | `None` | Restrict germline assignment to these species; defaults to `["Homo sapiens", "Mus musculus"]` |
 | `restrict` | `frozenset` | all chains | Chain types to accept: `H`, `K`, `L`, `A`, `B`, `G`, `D` |
 | `bit_score_threshold` | `float` | `80` | HMMER bit score threshold for accepting hits |
@@ -224,6 +224,16 @@ One numbered variable domain. Multiple `DomainResult` objects appear in `Sequenc
 | `v_call_identity` / `j_call_identity` | `float \| None` | Fractional identity to the assigned germline |
 | `v_region_mismatch` / `j_region_mismatch` | `int \| None` | Mismatch count vs assigned germline |
 | `v_region` / `j_region` | `str \| None` | V/J gene region sequences |
+| `d_call` | `str \| None` | D gene name — IGH, TRB, TRD only (see note below) |
+| `d_call_species` | `str \| None` | Species of the assigned D gene |
+| `d_call_identity` | `float \| None` | Fractional identity of the best CDR3 window to the D germline |
+| `d_region_mismatch` | `int \| None` | Mismatch count in the matched CDR3 window |
+| `d_region` | `str \| None` | CDR3 substring that best matched the D germline |
+| `c_call` | `str \| None` | C gene (isotype) name — populated when the input includes the constant region |
+| `c_call_species` | `str \| None` | Species of the assigned C gene |
+| `c_call_identity` | `float \| None` | Fractional identity of the post-J tail to the C germline |
+| `c_region_mismatch` | `int \| None` | Mismatch count in the scored C region |
+| `c_region` | `str \| None` | Post-J tail sequence used for C gene scoring |
 | `fwr1_aa` … `fwr4_aa` | `str \| None` | Framework region sequences |
 | `cdr1_aa` … `cdr3_aa` | `str \| None` | CDR sequences |
 | `junction_aa` | `str \| None` | FWR3 anchor + CDR3 + FWR4 anchor |
@@ -246,7 +256,7 @@ for r in results:
     if not r.domains:
         print(f"not numbered: {r.sequence[:20]}...")
         continue
-    print(r.chain_type, r.cdr3_aa, r.v_call, r.j_call)
+    print(r.chain_type, r.cdr3_aa, r.v_call, r.d_call, r.j_call, r.c_call)
 ```
 
 **Iterate numbered positions:**
@@ -432,16 +442,16 @@ ogrdb:
 
 Species identifiers use space-separated Latin names throughout (e.g. `Homo sapiens`).
 
-| Species                  | Chains      |
-| ------------------------ | ----------- |
+| Species                  | Chains        |
+| ------------------------ | ------------- |
 | *Homo sapiens*           | H, K, L, A, B |
 | *Mus musculus*           | H, K, L, A, B |
-| *Rattus norvegicus*      | H, K, L     |
-| *Oryctolagus cuniculus*  | H, K, L     |
-| *Sus scrofa*             | H, K, L     |
-| *Macaca mulatta*         | H, K        |
-| *Vicugna pacos*          | H           |
-| *Bos taurus*             | H, K, L     |
+| *Rattus norvegicus*      | H, K, L       |
+| *Oryctolagus cuniculus*  | H, K, L       |
+| *Sus scrofa*             | H, K, L       |
+| *Macaca mulatta*         | H, K          |
+| *Vicugna pacos*          | H             |
+| *Bos taurus*             | H, K, L       |
 
 TCR chains (A, B, G, D) are supported for *Homo sapiens* and *Mus musculus* only. Sequences from other species may still be numbered correctly with the chain type identified, but species assignment may be inaccurate.
 
@@ -453,22 +463,33 @@ TCR chains (A, B, G, D) are supported for *Homo sapiens* and *Mus musculus* only
 
 Output follows the [AIRR Community standard](https://docs.airr-community.org/en/stable/datarep/rearrangements.html). Each row is one numbered domain. Key columns:
 
-| Column               | Description |
-| -------------------- | ----------- |
-| `sequence_id`        | Input sequence identifier |
-| `sequence_aa`        | Input sequence |
-| `locus`              | AIRR locus name (e.g. `IGH`) |
-| `hmm_species`        | Species assigned by the HMM hit |
-| `v_call`             | V gene name (if `--assign-germline`) |
-| `v_call_species`     | Species of the assigned V gene (if `--assign-germline`) |
-| `v_identity`         | Fractional identity of the query V region to the assigned germline (if `--assign-germline`) |
-| `v_region_mismatch`  | Number of mismatched positions in the V region against the assigned germline (if `--assign-germline`) |
-| `j_call`             | J gene name (if `--assign-germline`) |
-| `j_call_species`     | Species of the assigned J gene (if `--assign-germline`) |
-| `j_identity`         | Fractional identity of the query J region to the assigned germline (if `--assign-germline`) |
-| `j_region_mismatch`  | Number of mismatched positions in the J region against the assigned germline (if `--assign-germline`) |
-| `<position columns>` | One column per numbered position (e.g. `1`, `2`, `111A`) |
-| `fwr1_aa`…`fwr4_aa`, `cdr1_aa`…`cdr3_aa` | Region sequences (present when `--annotate-regions` is used) |
+All germline columns are only populated when `--assign-germline` is used.
+
+| Column                                    | Description                                                                   |
+| ----------------------------------------- | ----------------------------------------------------------------------------- |
+| `sequence_id`                             | Input sequence identifier                                                     |
+| `sequence_aa`                             | Input sequence                                                                |
+| `locus`                                   | AIRR locus name (e.g. `IGH`)                                                  |
+| `hmm_species`                             | Species assigned by the HMM hit                                               |
+| `v_call`                                  | V gene name                                                                   |
+| `v_call_species`                          | Species of the assigned V gene                                                |
+| `v_identity`                              | Fractional identity of the V region to the assigned germline                  |
+| `v_region_mismatch`                       | Mismatch count in the V region                                                |
+| `d_call`                                  | D gene name (IGH, TRB, TRD only)                                              |
+| `d_call_species`                          | Species of the assigned D gene                                                |
+| `d_identity`                              | Fractional identity of the best CDR3 window to the D germline                 |
+| `d_region_mismatch`                       | Mismatch count in the matched CDR3 window                                     |
+| `j_call`                                  | J gene name                                                                   |
+| `j_call_species`                          | Species of the assigned J gene                                                |
+| `j_identity`                              | Fractional identity of the J region to the assigned germline                  |
+| `j_region_mismatch`                       | Mismatch count in the J region                                                |
+| `c_call`                                  | C gene (isotype) name; populated when the input includes the constant region  |
+| `c_call_species`                          | Species of the assigned C gene                                                |
+| `c_identity`                              | Fractional identity of the post-J tail to the C germline                      |
+| `c_region_mismatch`                       | Mismatch count in the scored C region                                         |
+| `junction_aa`                             | FWR3 C-anchor + CDR3 + FWR4 N-anchor                                          |
+| `<position columns>`                      | One column per numbered position (e.g. `1`, `2`, `111A`)                      |
+| `fwr1_aa`-`fwr4_aa`, `cdr1_aa`-`cdr3_aa`  | Region sequences (present when `--annotate-regions` is used)                  |
 
 ## Light-chain CDR3 attribution
 
@@ -510,6 +531,7 @@ Post-processing of HMM output has been optimised to reduce overhead after the py
 ---
 
 ## References
+
 - Eddy, S.R. (2011). Accelerated Profile HMM Searches. *PLOS Computational Biology*, 7(10), e1002195. [https://doi.org/10.1371/journal.pcbi.1002195](https://doi.org/10.1371/journal.pcbi.1002195)
 - Dunbar, J. & Deane, C.M. (2016). ANARCI: antigen receptor numbering and receptor classification. *Bioinformatics*, 32(2), 298–300. [https://doi.org/10.1093/bioinformatics/btv552](https://doi.org/10.1093/bioinformatics/btv552)
 - Lees, W.B. *et al.* (2020). OGRDB: a reference database of inferred immune receptor genes. *Nucleic Acids Research*, 48(D1), D964–D970. [https://doi.org/10.1093/nar/gkz822](https://doi.org/10.1093/nar/gkz822)

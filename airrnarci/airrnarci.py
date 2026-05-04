@@ -185,8 +185,8 @@ def number_sequences_from_alignment(
     Returns list[SequenceResult].
     """
     results: list[SequenceResult] = []
-    # (result_idx, domain_idx, state_vector, seq, chain_type) — filled during phase 1
-    pending_germline: list[tuple[int, int, _StateVector, str, str]] = []
+    # (result_idx, domain_idx, state_vector, seq, chain_type, cdr3_aa, c_tail_aa)
+    pending_germline: list[tuple[int, int, _StateVector, str, str, str, str]] = []
 
     for (name, seq), (hit_table, state_vectors, details_list, top_score) in zip(
         sequences, alignments
@@ -219,6 +219,9 @@ def number_sequences_from_alignment(
                         )
                     )
                     if assign_germline:
+                        domain = domains[-1]
+                        cdr3 = domain.cdr3_aa or ""
+                        c_tail = seq[end + 1:] if end is not None else ""
                         pending_germline.append(
                             (
                                 len(results),
@@ -226,6 +229,8 @@ def number_sequences_from_alignment(
                                 state_vector,
                                 seq,
                                 details["chain_type"],
+                                cdr3,
+                                c_tail,
                             )
                         )
                 except Exception:
@@ -242,9 +247,9 @@ def number_sequences_from_alignment(
 
     # Phase 2: batch germline assignment across all collected domains at once
     if pending_germline:
-        domain_data = [(sv, seq, ct) for _, _, sv, seq, ct in pending_germline]
+        domain_data = [(sv, seq, ct, cdr3, c_tail) for _, _, sv, seq, ct, cdr3, c_tail in pending_germline]
         germline_results = _batch_germline_assignment(domain_data, species)
-        for (res_idx, dom_idx, _, _, _), germlines in zip(
+        for (res_idx, dom_idx, _, _, _, _, _), germlines in zip(
             pending_germline, germline_results
         ):
             results[res_idx].domains[dom_idx].germlines = germlines

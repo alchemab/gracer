@@ -155,10 +155,18 @@ def airr_tsv_output(
         "v_call_species",
         "v_identity",
         "v_region_mismatch",
+        "d_call",
+        "d_call_species",
+        "d_identity",
+        "d_region_mismatch",
         "j_call",
         "j_call_species",
         "j_identity",
         "j_region_mismatch",
+        "c_call",
+        "c_call_species",
+        "c_identity",
+        "c_region_mismatch",
         "junction_aa",
         "junction_length",
     ]
@@ -186,22 +194,25 @@ def airr_tsv_output(
                     "",
                     "",
                     "",
-                    "",
-                    "",
-                    "",
-                    "",
-                    "",
-                    "",
-                    "",
-                    "",
-                    "",
-                    "",
+                    # v_call, v_call_species, v_identity, v_region_mismatch
+                    "", "", "", "",
+                    # d_call, d_call_species, d_identity, d_region_mismatch
+                    "", "", "", "",
+                    # j_call, j_call_species, j_identity, j_region_mismatch
+                    "", "", "", "",
+                    # c_call, c_call_species, c_identity, c_region_mismatch
+                    "", "", "", "",
+                    # junction_aa, junction_length
+                    "", "",
                 ] + empty_regions + empty_positions
                 out.write("\t".join(row) + "\n")
                 continue
             for j, domain in enumerate(result.domains):
-                v = domain.germlines.get("v_gene") if domain.germlines else None
-                jg = domain.germlines.get("j_gene") if domain.germlines else None
+                gl = domain.germlines if domain.germlines else {}
+                v = gl.get("v_gene")
+                dg = gl.get("d_gene")
+                jg = gl.get("j_gene")
+                cg = gl.get("c_gene")
                 numbering_dict = dict(domain.numbering)
                 if annotate_regions:
                     regions = extract_regions(domain.numbering, domain.scheme, domain.chain_type)
@@ -223,15 +234,19 @@ def airr_tsv_output(
                     v[0][1] if v else "",
                     v[0][0] if v else "",
                     "%.2f" % v[1] if v else "",
-                    str(domain.germlines.get("v_region_mismatch", ""))
-                    if domain.germlines
-                    else "",
+                    str(gl.get("v_region_mismatch", "")),
+                    dg[0][1] if dg else "",
+                    dg[0][0] if dg else "",
+                    "%.2f" % dg[1] if dg else "",
+                    str(gl.get("d_region_mismatch", "")),
                     jg[0][1] if jg else "",
                     jg[0][0] if jg else "",
                     "%.2f" % jg[1] if jg else "",
-                    str(domain.germlines.get("j_region_mismatch", ""))
-                    if domain.germlines
-                    else "",
+                    str(gl.get("j_region_mismatch", "")),
+                    cg[0][1] if cg else "",
+                    cg[0][0] if cg else "",
+                    "%.2f" % cg[1] if cg else "",
+                    str(gl.get("c_region_mismatch", "")),
                     junc if junc is not None else "",
                     str(len(junc)) if junc is not None else "",
                 ] + region_vals + [numbering_dict.get(p, "-") for p in positions]

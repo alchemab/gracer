@@ -379,21 +379,39 @@ def fetch_species(
                     if not gapped:
                         continue
                     aa_seq = _translate_gapped_nt(gapped)
+                    if not aa_seq:
+                        continue
+                    header = _make_header(label, species_label, gene_type, functional)
+                    buckets.setdefault((species_key, chain, gene_type), []).append(
+                        (header, aa_seq)
+                    )
+                    set_record_count += 1
+                elif gene_type == "D":
+                    nt_seq = allele.get("coding_sequence", "")
+                    if not nt_seq:
+                        continue
+                    for frame in range(3):
+                        aa_seq = _translate(nt_seq, frame)
+                        if len(aa_seq) < 3:
+                            continue
+                        header = _make_header(f"{label}_f{frame + 1}", species_label, gene_type, functional)
+                        buckets.setdefault((species_key, chain, gene_type), []).append(
+                            (header, aa_seq)
+                        )
+                        set_record_count += 1
                 else:
                     nt_seq = allele.get("coding_sequence", "")
                     frame = _infer_frame(gene_type, allele.get("j_codon_frame"))
                     if not nt_seq:
                         continue
                     aa_seq = _translate(nt_seq, frame)
-
-                if not aa_seq:
-                    continue
-
-                header = _make_header(label, species_label, gene_type, functional)
-                buckets.setdefault((species_key, chain, gene_type), []).append(
-                    (header, aa_seq)
-                )
-                set_record_count += 1
+                    if not aa_seq:
+                        continue
+                    header = _make_header(label, species_label, gene_type, functional)
+                    buckets.setdefault((species_key, chain, gene_type), []).append(
+                        (header, aa_seq)
+                    )
+                    set_record_count += 1
 
         if set_record_count == 0:
             warnings.warn(f"Skipping empty germline set: {set_name} v{set_ver}", stacklevel=2)
@@ -467,7 +485,7 @@ def get_ogrdb_dataframe(
         items_to_fetch = species_items
     else:
         items_to_fetch = [
-            s["label"] for s in all_sp if s["label"] in _SPECIES_LABEL_TO_KEY
+            s["label"] for s in all_sp if s["label"] in _SUPPORTED_OGRDB_SPECIES
         ]
 
     rows = []
@@ -550,7 +568,7 @@ def main(
             label_val = sp.get("label")
             if not isinstance(label_val, str):
                 continue
-            if label_val not in _SPECIES_LABEL_TO_KEY:
+            if label_val not in _SUPPORTED_OGRDB_SPECIES:
                 continue
             print(f"  Fetching OGRDB: {label_val}")
             pinned = (pre_resolved or {}).get((label_val, None))

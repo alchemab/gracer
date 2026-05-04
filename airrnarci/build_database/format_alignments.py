@@ -238,6 +238,8 @@ def make_putative_alignments(
 def write_germlines(
     vsequences: Alignments,
     jsequences: Alignments,
+    dsequences: Alignments | None = None,
+    csequences: Alignments | None = None,
     curated_path: str | Path | None = None,
 ) -> None:
     all_gene_alignments: dict[str, Any] = {"J": {}, "V": {}}
@@ -271,6 +273,28 @@ def write_germlines(
             if chain_type in ("K", "L"):
                 j_seq += "-"  # pad to 128 so get_hmm_length strips to 127
             j_genes[gene] = j_seq
+
+    if dsequences:
+        for (species, chain_type), genes in dsequences.items():
+            species_key = key_to_label(species)
+            d_genes = (
+                all_gene_alignments.setdefault("D", {})
+                .setdefault(chain_type, {})
+                .setdefault(species_key, {})
+            )
+            for (_, gene), seq in genes.items():
+                d_genes[gene] = seq.replace(".", "-")
+
+    if csequences:
+        for (species, chain_type), genes in csequences.items():
+            species_key = key_to_label(species)
+            c_genes = (
+                all_gene_alignments.setdefault("C", {})
+                .setdefault(chain_type, {})
+                .setdefault(species_key, {})
+            )
+            for (_, gene), seq in genes.items():
+                c_genes[gene] = seq.replace(".", "-")
 
     output_json_lookup(all_gene_alignments, path=curated_path)
 
@@ -336,6 +360,8 @@ def main(
     jalignments: Alignments = {}
     all_valignments: Alignments = {}
     all_jalignments: Alignments = {}
+    all_dalignments: Alignments = {}
+    all_calignments: Alignments = {}
 
     # Discover any custom species present in fasta/ that aren't in the hardcoded lists
     _known_ig = set(all_species)
@@ -417,12 +443,78 @@ def main(
                 exclude_partial=exclude_partial,
             )
 
+    # D genes (V-D-J chains only: IGH=H, TRB=B, TRD=D)
+    print("\nD genes")
+    d_chains_ig = ["H"]
+    d_chains_tr = ["B", "D"]
+    for species in ig_species:
+        for chain_type in d_chains_ig:
+            d_fasta = fasta_path / f"{species}_{chain_type}D.fasta"
+            if not d_fasta.is_file():
+                continue
+            print(species, chain_type)
+            all_dalignments[(species, chain_type)] = read_alignment(
+                d_fasta,
+                region_name="D-REGION",
+                read_all=True,
+                exclude_pseudogenes=exclude_pseudogenes,
+                exclude_partial=exclude_partial,
+            )
+    for species in tr_species:
+        for chain_type in d_chains_tr:
+            d_fasta = fasta_path / f"{species}_{chain_type}D.fasta"
+            if not d_fasta.is_file():
+                continue
+            print(species, chain_type)
+            all_dalignments[(species, chain_type)] = read_alignment(
+                d_fasta,
+                region_name="D-REGION",
+                read_all=True,
+                exclude_pseudogenes=exclude_pseudogenes,
+                exclude_partial=exclude_partial,
+            )
+
+    # C genes (all chains)
+    print("\nC genes")
+    for species in ig_species:
+        for chain_type in "HKL":
+            c_fasta = fasta_path / f"{species}_{chain_type}C.fasta"
+            if not c_fasta.is_file():
+                continue
+            print(species, chain_type)
+            all_calignments[(species, chain_type)] = read_alignment(
+                c_fasta,
+                region_name="C",
+                read_all=True,
+                exclude_pseudogenes=exclude_pseudogenes,
+                exclude_partial=exclude_partial,
+            )
+    for species in tr_species:
+        for chain_type in "ABGD":
+            c_fasta = fasta_path / f"{species}_{chain_type}C.fasta"
+            if not c_fasta.is_file():
+                continue
+            print(species, chain_type)
+            all_calignments[(species, chain_type)] = read_alignment(
+                c_fasta,
+                region_name="C",
+                read_all=True,
+                exclude_pseudogenes=exclude_pseudogenes,
+                exclude_partial=exclude_partial,
+            )
+
     valignments = format_v_genes(valignments)
     jalignments = format_j_genes(jalignments)
 
     all_valignments = format_v_genes(all_valignments)
     all_jalignments = format_j_genes(all_jalignments)
 
-    write_germlines(all_valignments, all_jalignments, curated_path=curated_path)
+    write_germlines(
+        all_valignments,
+        all_jalignments,
+        dsequences=all_dalignments or None,
+        csequences=all_calignments or None,
+        curated_path=curated_path,
+    )
 
     make_putative_alignments(valignments, jalignments, curated_path=curated_path)

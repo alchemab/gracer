@@ -91,6 +91,22 @@ class DomainResult:
         return self._region_aa("fwr4")
 
     @property
+    def d_region(self) -> str | None:
+        """The CDR3 window that best matched the assigned D germline, or None."""
+        if not self.germlines:
+            return None
+        seq = self.germlines.get("d_region_seq")
+        return seq if seq else None
+
+    @property
+    def c_region(self) -> str | None:
+        """The post-J tail prefix used when scoring the assigned C germline, or None."""
+        if not self.germlines:
+            return None
+        seq = self.germlines.get("c_region_seq")
+        return seq if seq else None
+
+    @property
     def junction_aa(self) -> str | None:
         r = self._regions()
         if not r:
@@ -206,6 +222,51 @@ class SequenceResult:
         return d.germlines.get("j_region_mismatch") if d else None
 
     @property
+    def d_region_mismatch(self) -> object:
+        d = self._domain0()
+        return d.germlines.get("d_region_mismatch") if d else None
+
+    @property
+    def c_region_mismatch(self) -> object:
+        d = self._domain0()
+        return d.germlines.get("c_region_mismatch") if d else None
+
+    @property
+    def d_call(self) -> object:
+        d = self._domain0()
+        if d and d.germlines.get("d_gene"):
+            return d.germlines["d_gene"][0][1]
+        return None
+
+    @property
+    def d_call_identity(self) -> object:
+        d = self._domain0()
+        if d and d.germlines.get("d_gene"):
+            return d.germlines["d_gene"][1]
+        return None
+
+    @property
+    def d_call_species(self) -> object:
+        d = self._domain0()
+        if d and d.germlines.get("d_gene"):
+            return d.germlines["d_gene"][0][0]
+        return None
+
+    @property
+    def c_call(self) -> object:
+        d = self._domain0()
+        if d and d.germlines.get("c_gene"):
+            return d.germlines["c_gene"][0][1]
+        return None
+
+    @property
+    def c_call_identity(self) -> object:
+        d = self._domain0()
+        if d and d.germlines.get("c_gene"):
+            return d.germlines["c_gene"][1]
+        return None
+
+    @property
     def v_region(self) -> str | None:
         d = self._domain0()
         return d.v_region if d else None
@@ -214,6 +275,16 @@ class SequenceResult:
     def j_region(self) -> str | None:
         d = self._domain0()
         return d.j_region if d else None
+
+    @property
+    def d_region(self) -> str | None:
+        d = self._domain0()
+        return d.d_region if d else None
+
+    @property
+    def c_region(self) -> str | None:
+        d = self._domain0()
+        return d.c_region if d else None
 
     @property
     def fwr1_aa(self) -> str | None:

@@ -24,7 +24,7 @@ SCHEME = "imgt"
 NCPU = 10
 
 try:
-    from airrnarci import run_airrnarci, stream_airrnarci
+    from airrnarci import stream_airrnarci
     HAS_AIRRNARCI = True
 except ImportError:
     HAS_AIRRNARCI = False
@@ -50,6 +50,7 @@ except ImportError:
     HAS_ANTPACK = False
 
 import contextlib, os
+from multiprocessing import Pool
 
 @contextlib.contextmanager
 def _silence_fd(fd: int = 1):
@@ -97,11 +98,8 @@ def _peak_rss_mb(fn, *args, interval: float = 0.05) -> tuple[float, float]:
 
 # ── Per-tool wrappers ─────────────────────────────────────────────────────────
 
-def _run_airrnarci(seqs, ncpu):
-    run_airrnarci(seqs, scheme=SCHEME, ncpu=ncpu, allow={"H"}, allowed_species=["Homo sapiens"])
-
 def _run_stream_airrnarci_discard(seqs, ncpu):
-    for _ in stream_airrnarci(seqs, scheme=SCHEME, ncpu=ncpu, allow={"H"}, allowed_species=["Homo sapiens"]):
+    for _ in stream_airrnarci(seqs, scheme=SCHEME, ncpu=ncpu, restrict={"H"}, species=["Homo sapiens"]):
         pass
 
 def _run_anarci(named, ncpu):
@@ -114,16 +112,25 @@ def _run_immunum_single(seqs):
         ann.number(seq)
 
 def _run_immunum_polars(seqs):
-    _imp.number(seqs, scheme=SCHEME, chains=["H"])
-
-def _run_antpack_single(seqs):
-    sc = _SingleChainAnnotator(["H"], scheme=SCHEME)
-    for seq in seqs:
-        sc.analyze_seq(seq)
+    df = _pl.DataFrame({"sequence": seqs})
+    df.with_columns(_imp.number(_pl.col("sequence"), chains=["H"], scheme=SCHEME).alias("numbered"))
 
 def _run_antpack_batch(seqs):
     sc = _SingleChainAnnotator(["H"], scheme=SCHEME)
     sc.analyze_seqs(seqs)
+
+_antpack_par_sc = None
+
+def _antpack_par_init():
+    global _antpack_par_sc
+    _antpack_par_sc = _SingleChainAnnotator(["H"], scheme=SCHEME)
+
+def _antpack_par_one(seq):
+    return _antpack_par_sc.analyze_seq(seq)
+
+def _run_antpack_parallel(seqs):
+    with Pool(NCPU, initializer=_antpack_par_init) as pool:
+        pool.map(_antpack_par_one, seqs)
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────
@@ -131,110 +138,126 @@ def _run_antpack_batch(seqs):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--counts", nargs="+", type=int, default=[1_000, 10_000, 100_000])
+    parser.add_argument("--outdir", type=Path, default=BENCHMARK_DIR / "results_v2")
+    parser.add_argument("--from-csv", type=Path, default=None, metavar="PATH",
+                        help="Skip benchmarking; load existing CSV and regenerate plot")
     args = parser.parse_args()
 
-    print("Loading OAS data...", flush=True)
-    df = pd.read_csv(OAS_FILE, skiprows=1, usecols=AA_COLS).dropna()
-    all_seqs = df[AA_COLS].apply("".join, axis=1).drop_duplicates().tolist()
-    print(f"  {len(all_seqs):,} unique sequences\n", flush=True)
+    results_dir = args.outdir
+    results_dir.mkdir(parents=True, exist_ok=True)
 
-    counts = [c for c in args.counts if c <= len(all_seqs)]
+    if args.from_csv:
+        results = pd.read_csv(args.from_csv)
+    else:
+        print("Loading OAS data...", flush=True)
+        df = pd.read_csv(OAS_FILE, skiprows=1, usecols=AA_COLS).dropna()
+        all_seqs = df[AA_COLS].apply("".join, axis=1).drop_duplicates().tolist()
+        print(f"  {len(all_seqs):,} unique sequences\n", flush=True)
 
-    rows = []
+        counts = [c for c in args.counts if c <= len(all_seqs)]
+        rows = []
 
-    for n in counts:
-        seqs = all_seqs[:n]
-        named = [(str(i), s) for i, s in enumerate(seqs)]
-        print(f"── N = {n:,} ─────────────────────────────────", flush=True)
+        for n in counts:
+            seqs = all_seqs[:n]
+            named = [(str(i), s) for i, s in enumerate(seqs)]
+            print(f"── N = {n:,} ─────────────────────────────────", flush=True)
 
-        if HAS_AIRRNARCI:
-            for ncpu, label in [(1, "airrnarci_single"), (NCPU, "airrnarci_parallel")]:
-                mem, t = _peak_rss_mb(_run_airrnarci, seqs, ncpu)
-                print(f"  {label:<25}  {mem:7.1f} MB  {t:.2f}s", flush=True)
-                rows.append({"tool": label, "n": n, "peak_mb": mem, "elapsed": t})
-            for ncpu, label in [(1, "stream_single"), (NCPU, "stream_parallel")]:
-                mem, t = _peak_rss_mb(_run_stream_airrnarci_discard, seqs, ncpu)
-                print(f"  {label:<25}  {mem:7.1f} MB  {t:.2f}s", flush=True)
-                rows.append({"tool": label, "n": n, "peak_mb": mem, "elapsed": t})
+            if HAS_AIRRNARCI:
+                for ncpu, label in [(1, "stream_single"), (NCPU, "stream_parallel")]:
+                    mem, t = _peak_rss_mb(_run_stream_airrnarci_discard, seqs, ncpu)
+                    print(f"  {label:<25}  {mem:7.1f} MB  {t:.2f}s", flush=True)
+                    rows.append({"tool": label, "n": n, "peak_mb": mem, "elapsed": t})
 
-        if HAS_ANARCI and n <= 10_000:
-            for ncpu, label in [(1, "anarci_single"), (NCPU, "anarci_parallel")]:
-                mem, t = _peak_rss_mb(_run_anarci, named, ncpu)
-                print(f"  {label:<25}  {mem:7.1f} MB  {t:.2f}s", flush=True)
-                rows.append({"tool": label, "n": n, "peak_mb": mem, "elapsed": t})
+            if HAS_ANARCI:
+                for ncpu, label in [(1, "anarci_single"), (NCPU, "anarci_parallel")]:
+                    mem, t = _peak_rss_mb(_run_anarci, named, ncpu)
+                    print(f"  {label:<25}  {mem:7.1f} MB  {t:.2f}s", flush=True)
+                    rows.append({"tool": label, "n": n, "peak_mb": mem, "elapsed": t})
 
-        if HAS_IMMUNUM:
-            mem, t = _peak_rss_mb(_run_immunum_single, seqs)
-            print(f"  {'immunum_single':<25}  {mem:7.1f} MB  {t:.2f}s", flush=True)
-            rows.append({"tool": "immunum_single", "n": n, "peak_mb": mem, "elapsed": t})
+            if HAS_IMMUNUM:
+                mem, t = _peak_rss_mb(_run_immunum_single, seqs)
+                print(f"  {'immunum_single':<25}  {mem:7.1f} MB  {t:.2f}s", flush=True)
+                rows.append({"tool": "immunum_single", "n": n, "peak_mb": mem, "elapsed": t})
 
-            mem, t = _peak_rss_mb(_run_immunum_polars, seqs)
-            print(f"  {'immunum_polars':<25}  {mem:7.1f} MB  {t:.2f}s", flush=True)
-            rows.append({"tool": "immunum_polars", "n": n, "peak_mb": mem, "elapsed": t})
+                mem, t = _peak_rss_mb(_run_immunum_polars, seqs)
+                print(f"  {'immunum_polars':<25}  {mem:7.1f} MB  {t:.2f}s", flush=True)
+                rows.append({"tool": "immunum_polars", "n": n, "peak_mb": mem, "elapsed": t})
 
-        if HAS_ANTPACK:
-            mem, t = _peak_rss_mb(_run_antpack_single, seqs)
-            print(f"  {'antpack_single':<25}  {mem:7.1f} MB  {t:.2f}s", flush=True)
-            rows.append({"tool": "antpack_single", "n": n, "peak_mb": mem, "elapsed": t})
+            if HAS_ANTPACK:
+                mem, t = _peak_rss_mb(_run_antpack_batch, seqs)
+                print(f"  {'antpack_batch':<25}  {mem:7.1f} MB  {t:.2f}s", flush=True)
+                rows.append({"tool": "antpack_batch", "n": n, "peak_mb": mem, "elapsed": t})
 
-            mem, t = _peak_rss_mb(_run_antpack_batch, seqs)
-            print(f"  {'antpack_batch':<25}  {mem:7.1f} MB  {t:.2f}s", flush=True)
-            rows.append({"tool": "antpack_batch", "n": n, "peak_mb": mem, "elapsed": t})
+                mem, t = _peak_rss_mb(_run_antpack_parallel, seqs)
+                print(f"  {'antpack_parallel':<25}  {mem:7.1f} MB  {t:.2f}s", flush=True)
+                rows.append({"tool": "antpack_parallel", "n": n, "peak_mb": mem, "elapsed": t})
 
-        print(flush=True)
+            print(flush=True)
 
-    results = pd.DataFrame(rows)
-    results_dir = BENCHMARK_DIR / "results"
-    results_dir.mkdir(exist_ok=True)
-    results.to_csv(results_dir / "memory_benchmark.csv", index=False)
+        results = pd.DataFrame(rows)
+        results.to_csv(results_dir / "memory_benchmark.csv", index=False)
 
     # ── Plot ──────────────────────────────────────────────────────────────────
     key_order = [
         "anarci_single", "anarci_parallel",
-        "airrnarci_single", "airrnarci_parallel",
         "stream_single", "stream_parallel",
         "immunum_single", "immunum_polars",
-        "antpack_single", "antpack_batch",
+        "antpack_batch", "antpack_parallel",
     ]
-    colors = {
-        "anarci_single": "#4878CF", "anarci_parallel": "#4878CF",
-        "airrnarci_single": "#E24A33", "airrnarci_parallel": "#E24A33",
-        "stream_single": "#8B0000", "stream_parallel": "#8B0000",
-        "immunum_single": "#6ACC65", "immunum_polars": "#6ACC65",
-        "antpack_single": "#D65F5F", "antpack_batch": "#D65F5F",
+    display_labels = {
+        "anarci_single": "ANARCI",
+        "anarci_parallel": "ANARCI parallel",
+        "stream_single": "AirrNARCI",
+        "stream_parallel": "AirrNARCI parallel",
+        "immunum_single": "immunum",
+        "immunum_polars": "immunum vectorized",
+        "antpack_batch": "antpack",
+        "antpack_parallel": "antpack parallel",
     }
-    linestyles = {k: ("-" if "single" in k or "polars" in k else "--") for k in key_order}
-    linestyles["stream_single"] = ":"
-    linestyles["stream_parallel"] = ":"
+    colors = {
+        "anarci_single": "#E65100",
+        "anarci_parallel": "#FFAB40",
+        "stream_single": "#1565C0",
+        "stream_parallel": "#42A5F5",
+        "immunum_single": "#2E7D32",
+        "immunum_polars": "#66BB6A",
+        "antpack_batch": "#AD1457",
+        "antpack_parallel": "#F06292",
+    }
+    linestyles = {k: ("-" if "single" in k or "polars" in k or k == "antpack_batch" else "--") for k in key_order}
 
     present = [k for k in key_order if k in results["tool"].values]
     fig, axes = plt.subplots(1, 2, figsize=(14, 5))
 
+    handles = []
     for ax, y_col, ylabel in [
         (axes[0], "peak_mb", "Peak RSS delta (MB)"),
         (axes[1], "peak_mb", "MB per 1k sequences"),
     ]:
         for tool in present:
             sub = results[results["tool"] == tool].sort_values("n")
-            y = sub[y_col]
+            y = sub[y_col].clip(lower=0.01)  # avoid log(0)
             if ax is axes[1]:
                 y = y / (sub["n"] / 1000)
-            ax.plot(sub["n"], y, marker="o", label=tool,
+            line, = ax.plot(sub["n"], y, marker="o", label=display_labels.get(tool, tool),
                     color=colors.get(tool, "grey"),
                     linestyle=linestyles.get(tool, "-"))
+            if ax is axes[0]:
+                handles.append(line)
         ax.set_xlabel("Sequences (N)")
         ax.set_ylabel(ylabel)
         ax.set_xscale("log")
         ax.set_yscale("log")
-        ax.legend(fontsize=8)
         ax.grid(True, alpha=0.3)
 
     axes[0].set_title("Peak memory usage")
     axes[1].set_title("Memory efficiency (MB / 1k sequences)")
 
     fig.suptitle(f"Memory benchmark — {NCPU} CPUs (parallel), ncpu=1 (single)", fontsize=11)
+    fig.legend(handles=handles, labels=[display_labels.get(t, t) for t in present],
+               loc="center right", bbox_to_anchor=(1.15, 0.5), fontsize=8, frameon=True)
     plt.tight_layout()
     out = results_dir / "memory_benchmark.png"
-    plt.savefig(out, dpi=150)
+    plt.savefig(out, dpi=150, bbox_inches="tight")
     print(f"Plot saved → {out}")
     print(f"CSV  saved → {results_dir / 'memory_benchmark.csv'}")

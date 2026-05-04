@@ -6,9 +6,9 @@
 #             Species with strain-specific sets must specify one or more strains
 #             (matched against species_subgroup in the OGRDB API):
 #               - label: Mus musculus
-#                 strain: C57BL/6          # single strain
+#                 strains: C57BL/6                  # single strain
 #               - label: Mus musculus
-#                 strains: [C57BL/6, C57BL/6J]  # multiple strains
+#                 strains: [C57BL/6, C57BL/6J]      # multiple strains
 #
 # gene_db  – IMGT/GENE-DB snapshots archived at github.com/JamieHeather/genedb-releases
 #             Broad species coverage, weekly snapshots dating back to 2013.

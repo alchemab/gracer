@@ -241,7 +241,7 @@ def run_hmmer(
     ncpu: int | None = None,
     bit_score_threshold: float = 80,
     hmmer_species: list[str] | None = None,
-    allow: frozenset[str] | set[str] | None = None,
+    restrict: frozenset[str] | set[str] | None = None,
 ) -> list[tuple[list[dict[str, object]], list[list[tuple[tuple[int, str], int | None]]], list[dict[str, object]], float]]:
     """
     Run sequences against the HMM database using pyhmmer (no external binaries required).
@@ -259,8 +259,8 @@ def run_hmmer(
     ]
 
     hmms = _get_hmms(hmm_database)
-    if allow is not None:
-        filtered = [h for h in hmms if h.name.split("_")[-1] in allow]
+    if restrict is not None:
+        filtered = [h for h in hmms if h.name.split("_")[-1] in restrict]
         if filtered:
             hmms = filtered
 

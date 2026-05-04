@@ -121,7 +121,7 @@ def _build_database(
             for item in fetch_ogrdb._expand_species_items(ogrdb_species):
                 if isinstance(item, dict) and "set_versions" in item:
                     label = item.get("label", "")
-                    strain = item.get("strain")
+                    strain = item.get("strains")
                     if label:
                         pre_resolved[(label, strain)] = item["set_versions"]
             result = fetch_ogrdb.main(
@@ -211,7 +211,7 @@ def _build_database(
         for (label, strain), set_vers in per_entry_set_versions.items():
             entry: dict[str, object] = {"label": label}
             if strain:
-                entry["strain"] = strain
+                entry["strains"] = strain
             if set_vers:
                 entry["set_versions"] = set_vers
             resolved_species.append(entry)
@@ -363,7 +363,7 @@ def main(
         typer.Option(
             "--scheme",
             "-s",
-            help="Numbering scheme: imgt (i), chothia (c), kabat (k), martin (m), aho (a), wolfguy (w)",
+            help="Numbering scheme: imgt, chothia, kabat, martin, aho, wolfguy",
         ),
     ] = "imgt",
     restrict: Annotated[
@@ -503,30 +503,31 @@ def main(
         "light": ["K", "L"],
     }
     if restrict:
-        allow: set[str] = set()
+        restrict_set: set[str] = set()
         for r in restrict:
             upper = r.upper()
             if upper in _locus_to_chain:
-                allow.add(_locus_to_chain[upper])
+                restrict_set.add(_locus_to_chain[upper])
             else:
-                allow.update(_group_to_chains.get(r.lower(), [r.upper()]))
+                restrict_set.update(_group_to_chains.get(r.lower(), [r.upper()]))
+        restrict = restrict_set
     else:
-        allow = {"H", "K", "L", "A", "B", "G", "D"}
+        restrict = {"H", "K", "L", "A", "B", "G", "D"}
 
     effective_ncpu = ncpu if ncpu > 0 else None  # None → run_anarci uses os.cpu_count()
 
-    if scheme not in ("imgt", "i", "aho", "a") and allow - {"H", "K", "L"}:
+    if scheme not in ("imgt", "aho") and restrict - {"H", "K", "L"}:
         _err.print(
             f"[yellow]Warning:[/yellow] Non-IG chains cannot be numbered with {scheme}. Ignoring."
         )
-        allow -= {"A", "B", "G", "D"}
+        restrict -= {"A", "B", "G", "D"}
 
-    allowed_species = None
+    species = None
     if use_species:
         if use_species not in all_species:
             _err.print(f"[bold red]Error:[/bold red] Unknown species '{use_species}'.")
             raise typer.Exit(1)
-        allowed_species = [use_species]
+        species = [use_species]
 
     try:
         sequences = _read_input_file(input_file)
@@ -541,10 +542,10 @@ def main(
             stream_airrnarci(
                 sequences,
                 scheme=scheme,
-                allow=allow,
+                restrict=restrict,
                 ncpu=effective_ncpu,
                 assign_germline=assign_germline,
-                allowed_species=allowed_species,
+                species=species,
                 bit_score_threshold=bit_score_threshold,
             ),
             outfile,

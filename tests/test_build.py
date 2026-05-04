@@ -148,7 +148,7 @@ class TestParseSpeciesItem:
 
     def test_dict_with_strain(self):
         label, strain = _parse_species_item(
-            {"label": "Mus musculus", "strain": "C57BL/6"}
+            {"label": "Mus musculus", "strains": "C57BL/6"}
         )
         assert label == "Mus musculus"
         assert strain == "C57BL/6"

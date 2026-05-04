@@ -60,12 +60,12 @@ def test_run_airrnarci_lysozyme_not_numbered():
 
 
 
-def test_vl_numbered_with_alpaca_in_allowed_species():
+def test_vl_numbered_with_alpaca_in_species():
     """
-    Regression: in ANARCI, explicitly listing alpaca in allowed_species alongside other
+    Regression: in ANARCI, explicitly listing alpaca in species alongside other
     species silently prevented VL (kappa/lambda) sequences from being numbered.
     This test ensures airrnarci numbers VL sequences correctly whether or not alpaca
-    is present in allowed_species.
+    is present in species.
     """
     assert _VL_INDICES, "no vl test sequences found"
 
@@ -80,16 +80,16 @@ def test_vl_numbered_with_alpaca_in_allowed_species():
         vl_sequences,
         scheme="imgt",
         assign_germline=True,
-        allowed_species=["Homo sapiens", "Mus musculus", "Vicugna pacos"],
+        species=["Homo sapiens", "Mus musculus", "Vicugna pacos"],
     )
 
     for seq_idx, entry_idx in enumerate(_VL_INDICES):
         stem, header, _ = _all_entries[entry_idx]
         assert len(results_with_alpaca[seq_idx].domains) >= 1, (
-            f"{stem} {header}: VL not numbered when alpaca is in allowed_species"
+            f"{stem} {header}: VL not numbered when alpaca is in species"
         )
         assert len(results_with_alpaca[seq_idx].domains) == len(results_default[seq_idx].domains), (
-            f"{stem} {header}: domain count differs when alpaca is in allowed_species"
+            f"{stem} {header}: domain count differs when alpaca is in species"
         )
 
 

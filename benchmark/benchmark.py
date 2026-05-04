@@ -60,7 +60,7 @@ except ImportError:
     print("WARNING: antpack not installed; skipping", file=sys.stderr)
 
 BENCHMARK_DIR = Path(__file__).parent
-RESULTS_DIR = BENCHMARK_DIR / "results"
+RESULTS_DIR = BENCHMARK_DIR / "results_v2"
 SCHEME = "imgt"
 
 AA_COLS = ["fwr1_aa", "cdr1_aa", "fwr2_aa", "cdr2_aa", "fwr3_aa", "cdr3_aa", "fwr4_aa"]
@@ -88,7 +88,7 @@ def sample_sequences(
 def time_airrnarci(seqs: list[str], ncpu: int, assign_germline: bool = False) -> float:
     t0 = time.perf_counter()
     run_airrnarci(seqs, scheme=SCHEME, ncpu=ncpu, assign_germline=assign_germline,
-                  allow={"H"}, allowed_species=["Homo sapiens"])
+                  restrict={"H"}, species=["Homo sapiens"])
     return time.perf_counter() - t0
 
 
@@ -114,29 +114,11 @@ def time_anarci(named_seqs: list[tuple[str, str]], ncpu: int, assign_germline: b
     return time.perf_counter() - t0
 
 
-_immunum_worker_ann = None
-
-
-def _immunum_worker_init() -> None:
-    global _immunum_worker_ann
-    import immunum
-
-    _immunum_worker_ann = immunum.Annotator(chains=["H"], scheme=SCHEME)
-
-
-def _immunum_number_one(seq: str) -> object:
-    return _immunum_worker_ann.number(seq)
-
-
-def time_immunum(seqs: list[str], ncpu: int) -> float:
+def time_immunum(seqs: list[str]) -> float:
     ann = _immunum.Annotator(chains=["H"], scheme=SCHEME)
     t0 = time.perf_counter()
-    if ncpu == 1:
-        for seq in seqs:
-            ann.number(seq)
-    else:
-        with Pool(ncpu, initializer=_immunum_worker_init) as pool:
-            pool.map(_immunum_number_one, seqs)
+    for seq in seqs:
+        ann.number(seq)
     return time.perf_counter() - t0
 
 
@@ -256,11 +238,11 @@ def run_benchmarks(
                     repeats, r, f"anarci_{mode_label}",
                 )
 
-            if HAS_IMMUNUM and not assign_germline:
+            if HAS_IMMUNUM and not assign_germline and mode_label == "single":
                 _time_block(
-                    f"immunum   {mode_label:8s} (ncpu={ncpu:2d})",
-                    lambda n=ncpu: time_immunum(plain_seqs, ncpu=n),
-                    repeats, r, f"immunum_{mode_label}",
+                    "immunum   single    (ncpu= 1)",
+                    lambda: time_immunum(plain_seqs),
+                    repeats, r, "immunum_single",
                 )
 
             if HAS_ANTPACK:
@@ -270,7 +252,7 @@ def run_benchmarks(
                         lambda n=ncpu: time_antpack_germline(plain_seqs, ncpu=n),
                         repeats, r, f"antpack_{mode_label}",
                     )
-                else:
+                elif mode_label == "parallel":
                     _time_block(
                         f"antpack   {mode_label:8s} (ncpu={ncpu:2d})",
                         lambda n=ncpu: time_antpack(plain_seqs, ncpu=n),
@@ -298,29 +280,27 @@ def run_benchmarks(
 
 
 PALETTE = {
-    "airrnarci_single": "#1976D2",
-    "airrnarci_parallel": "#0D47A1",
-    "anarci_single": "#E64A19",
-    "anarci_parallel": "#BF360C",
+    "airrnarci_single": "#1565C0",
+    "airrnarci_parallel": "#42A5F5",
+    "anarci_single": "#E65100",
+    "anarci_parallel": "#FFAB40",
     "immunum_single": "#2E7D32",
-    "immunum_parallel": "#1B5E20",
-    "immunum_polars": "#6A1B9A",
-    "antpack_single": "#F57F17",
-    "antpack_parallel": "#E65100",
-    "antpack_batch": "#37474F",
+    "immunum_polars": "#66BB6A",
+    "antpack_single": "#AD1457",
+    "antpack_parallel": "#F06292",
+    "antpack_batch": "#AD1457",
 }
 
 DISPLAY_LABELS = {
-    "airrnarci_single": "AirrNARCI\nsingle",
+    "airrnarci_single": "AirrNARCI",
     "airrnarci_parallel": "AirrNARCI\nparallel",
-    "anarci_single": "ANARCI\nsingle",
+    "anarci_single": "ANARCI",
     "anarci_parallel": "ANARCI\nparallel",
-    "immunum_single": "immunum\nsingle",
-    "immunum_parallel": "immunum\nparallel",
-    "immunum_polars": "immunum\npolars",
-    "antpack_single": "antpack\nsingle",
+    "immunum_single": "immunum",
+    "immunum_polars": "immunum\nvectorized",
+    "antpack_single": "antpack",
     "antpack_parallel": "antpack\nparallel",
-    "antpack_batch": "antpack\nbatch",
+    "antpack_batch": "antpack",
 }
 
 
@@ -337,13 +317,14 @@ def plot_results(
         "airrnarci_single",
         "airrnarci_parallel",
         "immunum_single",
-        "immunum_parallel",
         "immunum_polars",
         "antpack_single",
-        "antpack_parallel",
         "antpack_batch",
+        "antpack_parallel",
     ]
     present_keys = [k for k in key_order if any(k in results[c] for c in counts)]
+
+    display_labels = DISPLAY_LABELS
 
     if repeats is None:
         repeats = max(len(v) for c in counts for v in results[c].values())
@@ -366,7 +347,7 @@ def plot_results(
         keys_here = [k for k in present_keys if k in count_data]
         data = [count_data[k] for k in keys_here]
         colors = [PALETTE[k] for k in keys_here]
-        tick_labels = [DISPLAY_LABELS[k] for k in keys_here]
+        tick_labels = [display_labels[k] for k in keys_here]
 
         bp = ax.boxplot(
             data,
@@ -375,7 +356,7 @@ def plot_results(
             medianprops=dict(color="white", linewidth=2.5),
             whiskerprops=dict(linewidth=1.3),
             capprops=dict(linewidth=1.3),
-            flierprops=dict(marker="o", markersize=4, linestyle="none"),
+            showfliers=False,
         )
         for patch, color in zip(bp["boxes"], colors):
             patch.set_facecolor(color)
@@ -455,6 +436,13 @@ def main() -> None:
         help="Benchmark with germline gene assignment enabled (skips immunum)",
     )
     parser.add_argument(
+        "--outdir",
+        type=Path,
+        default=None,
+        metavar="DIR",
+        help=f"Directory for output files (default: {RESULTS_DIR})",
+    )
+    parser.add_argument(
         "--from-json",
         type=Path,
         default=None,
@@ -463,11 +451,13 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    out_dir = Path(args.outdir) if args.outdir else RESULTS_DIR
+
     if args.from_json:
         with open(args.from_json) as fh:
             raw = json.load(fh)
         results = {int(k): v for k, v in raw.items()}
-        plot_results(results, args.ncpu, RESULTS_DIR, assign_germline=args.assign_germline)
+        plot_results(results, args.ncpu, out_dir, assign_germline=args.assign_germline)
         return
 
     if not any([HAS_AIRRNARCI, HAS_ANARCI, HAS_IMMUNUM, HAS_ANTPACK]):
@@ -487,7 +477,7 @@ def main() -> None:
     print(f"Repeats          : {args.repeats}\n")
 
     results = run_benchmarks(all_seqs, args.counts, args.repeats, args.ncpu, assign_germline=args.assign_germline)
-    plot_results(results, args.ncpu, RESULTS_DIR, repeats=args.repeats, assign_germline=args.assign_germline)
+    plot_results(results, args.ncpu, out_dir, repeats=args.repeats, assign_germline=args.assign_germline)
 
 
 if __name__ == "__main__":

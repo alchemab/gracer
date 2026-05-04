@@ -13,13 +13,14 @@ translated without gapping.
 Species config format
 ---------------------
 Each item in the *species* list passed to main() may be either a plain label
-string or a dict with optional ``strain`` key:
+string or a dict with optional ``strains`` key (string or list):
 
-    "Homo sapiens"                           # all subgroups
-    {"label": "Mus musculus"}                # all subgroups
-    {"label": "Mus musculus", "strain": "C57BL/6"}   # exact strain match
+    "Homo sapiens"                                        # all subgroups
+    {"label": "Mus musculus"}                             # all subgroups
+    {"label": "Mus musculus", "strains": "C57BL/6"}      # single strain
+    {"label": "Mus musculus", "strains": ["C57BL/6", "BALB/c"]}  # multiple
 
-The strain value is matched against the ``species_subgroup`` field returned by
+The strains value is matched against the ``species_subgroup`` field returned by
 the OGRDB germline-sets endpoint.  An empty/None subgroup matches only when no
 strain is specified.
 """
@@ -67,22 +68,22 @@ def _parse_species_item(item: str | dict[str, Any]) -> tuple[str | None, str | N
     """Return (label, strain_or_None) from a config item (str or dict)."""
     if isinstance(item, str):
         return item, None
-    return item.get("label"), item.get("strain")
+    return item.get("label"), item.get("strains")
 
 
 def _expand_species_items(items: list[Any]) -> list[dict[str, Any]]:
     """Expand items with ``strains: [...]`` into individual (label, strain) dicts.
 
     ``{"label": "Mus musculus", "strains": ["C57BL/6", "BALB/c"]}`` becomes two
-    separate dicts, each with a single ``strain`` key.  Items that already use
-    ``strain`` (singular) or plain strings are returned unchanged.
+    separate dicts each with ``strains`` as a single string.  A scalar
+    ``strains`` value or plain strings are returned unchanged.
     """
     result: list[dict[str, Any]] = []
     for item in items:
-        if isinstance(item, dict) and "strains" in item:
+        if isinstance(item, dict) and isinstance(item.get("strains"), list):
             base = {k: v for k, v in item.items() if k != "strains"}
             for s in item["strains"]:
-                result.append({**base, "strain": s})
+                result.append({**base, "strains": s})
         elif isinstance(item, str):
             result.append({"label": item})
         else:
@@ -443,7 +444,7 @@ def get_ogrdb_dataframe(
     ----------
     species :
         List of species items accepted by :func:`fetch_species` — plain label
-        strings or dicts with ``label`` and optional ``strain`` keys.
+        strings or dicts with ``label`` and optional ``strains`` key (string or list).
         Defaults to all supported species.
     version :
         Version to use for all germline sets: an integer or ``"latest"``.
@@ -505,8 +506,8 @@ def main(
     """
     *species*      – list of species items; each item may be:
                      - a plain label string: ``"Homo sapiens"``
-                     - a dict with ``label`` + optional ``strain``:
-                       ``{"label": "Mus musculus", "strain": "C57BL/6"}``
+                     - a dict with ``label`` + optional ``strains`` (string):
+                       ``{"label": "Mus musculus", "strains": "C57BL/6"}``
                      - a dict with ``label`` + ``strains`` list (expanded into
                        one fetch per strain):
                        ``{"label": "Mus musculus", "strains": ["C57BL/6", "BALB/c"]}``

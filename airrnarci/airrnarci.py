@@ -4,7 +4,8 @@ import logging
 import math
 import os
 import time
-from itertools import chain as _chain, islice
+from itertools import chain as _chain
+from itertools import islice
 from multiprocessing import Pool
 from typing import IO, Any, Callable, Generator, Iterable, Iterator, TypeVar
 
@@ -15,15 +16,13 @@ from Bio.SeqRecord import SeqRecord
 from .exceptions import SchemeError, SequenceError
 from .germline import IMGT_N_STATES  # noqa: F401 — re-exported for callers
 from .germline import all_germlines  # noqa: F401 — re-exported; cli imports via anarci.anarci
-from .germline import all_species as all_species  # noqa: F401 — re-exported; cli imports via anarci.anarci
 from .germline import _batch_germline_assignment, _ensure_loaded
+from .germline import all_species as all_species  # noqa: F401 — re-exported; cli imports via anarci.anarci
 from .hmm import HMM_path, check_for_j, run_hmmer  # noqa: F401 — re-exported
 from .models import DomainResult, SequenceResult  # noqa: F401 — re-exported
-from .output import (  # noqa: F401 — re-exported for __init__ and cli
-    airr_tsv_output as airr_tsv_output,
-    results_to_dataframe as results_to_dataframe,
-)
+from .output import airr_tsv_output as airr_tsv_output  # noqa: F401 — re-exported for __init__ and cli
 from .output import extract_regions as extract_regions  # noqa: F401 — re-exported for callers
+from .output import results_to_dataframe as results_to_dataframe
 from .schemes import (
     number_aho,
     number_chothia_heavy,
@@ -124,7 +123,6 @@ def validate_sequence(sequence: str) -> bool:
 _T = TypeVar("_T")
 
 
-
 _POOL_THRESHOLD_PER_CPU = 7_500
 
 
@@ -137,9 +135,9 @@ def _grouper(n: int, iterable: Any) -> Iterator[list]:
 def _number_worker(
     args: tuple,
 ) -> list:
-    sequences, alignments, scheme, allow, assign_germline, allowed_species = args
+    sequences, alignments, scheme, restrict, assign_germline, species = args
     return number_sequences_from_alignment(
-        sequences, alignments, scheme, allow, assign_germline, allowed_species
+        sequences, alignments, scheme, restrict, assign_germline, species
     )
 
 
@@ -178,9 +176,9 @@ def number_sequences_from_alignment(
     sequences: list[tuple[str, str]],
     alignments: list[Any],
     scheme: str = "imgt",
-    allow: frozenset[str] | set[str] = _DEFAULT_ALLOW,
+    restrict: frozenset[str] | set[str] = _DEFAULT_ALLOW,
     assign_germline: bool = False,
-    allowed_species: list[str] | None = None,
+    species: list[str] | None = None,
 ) -> list[SequenceResult]:
     """
     Apply a numbering scheme to sequences already aligned by run_hmmer.
@@ -197,7 +195,7 @@ def number_sequences_from_alignment(
         for state_vector, details in zip(state_vectors, details_list):
             details["scheme"] = scheme
 
-            if state_vector and details["chain_type"] in allow:
+            if state_vector and details["chain_type"] in restrict:
                 try:
                     numbering, start, end = number_sequence_from_alignment(
                         state_vector,
@@ -245,7 +243,7 @@ def number_sequences_from_alignment(
     # Phase 2: batch germline assignment across all collected domains at once
     if pending_germline:
         domain_data = [(sv, seq, ct) for _, _, sv, seq, ct in pending_germline]
-        germline_results = _batch_germline_assignment(domain_data, allowed_species)
+        germline_results = _batch_germline_assignment(domain_data, species)
         for (res_idx, dom_idx, _, _, _), germlines in zip(
             pending_germline, germline_results
         ):
@@ -254,20 +252,14 @@ def number_sequences_from_alignment(
     return results
 
 
-##################################
-# High level numbering functions #
-##################################
-
-
-
 def run_airrnarci(
     sequences: list[str],
     ncpu: int | None = None,
     scheme: str = "imgt",
     database: str = "germline",
-    allow: frozenset[str] | set[str] = _DEFAULT_ALLOW,
+    restrict: frozenset[str] | set[str] = _DEFAULT_ALLOW,
     assign_germline: bool = False,
-    allowed_species: list[str] | None = None,
+    species: list[str] | None = None,
     bit_score_threshold: float = 80,
     batch_size: int = 10_000,
 ) -> list[SequenceResult]:
@@ -283,8 +275,8 @@ def run_airrnarci(
     Smaller batches reduce peak memory at negligible runtime cost; the default of
     10_000 keeps peak RSS under ~400 MB regardless of total input size.
     """
-    if allowed_species is None:
-        allowed_species = ["Homo sapiens", "Mus musculus"]
+    if species is None:
+        species = ["Homo sapiens", "Mus musculus"]
 
     if ncpu is None:
         ncpu = os.cpu_count() or 1
@@ -313,7 +305,11 @@ def run_airrnarci(
 
     # ── Batch HMM scan + numbering ────────────────────────────────────────────
     n_unique = len(unique_sequences)
-    logging.info("[1/2] Scanning %d unique sequence(s) with HMM (batch_size=%d)...", n_unique, batch_size)
+    logging.info(
+        "[1/2] Scanning %d unique sequence(s) with HMM (batch_size=%d)...",
+        n_unique,
+        batch_size,
+    )
     _t_hmm = time.perf_counter()
 
     unique_results: list[SequenceResult] = []
@@ -323,8 +319,8 @@ def run_airrnarci(
             ncpu=ncpu,
             hmm_database=database,
             bit_score_threshold=bit_score_threshold,
-            hmmer_species=allowed_species if assign_germline else None,
-            allow=allow,
+            hmmer_species=species if assign_germline else None,
+            restrict=restrict,
         )
         check_for_j(batch_seqs, alignments, scheme)
 
@@ -333,20 +329,24 @@ def run_airrnarci(
         if ncpu > 1 and len(batch_seqs) >= _POOL_THRESHOLD_PER_CPU * ncpu:
             chunksize = max(1, math.ceil(len(batch_seqs) / ncpu))
             worker_args = [
-                (sc, ac, scheme, allow, assign_germline, allowed_species)
-                for sc, ac in zip(_grouper(chunksize, batch_seqs), _grouper(chunksize, alignments))
+                (sc, ac, scheme, restrict, assign_germline, species)
+                for sc, ac in zip(
+                    _grouper(chunksize, batch_seqs), _grouper(chunksize, alignments)
+                )
             ]
             with Pool(ncpu) as pool:
-                unique_results.extend(_chain.from_iterable(pool.map(_number_worker, worker_args)))
+                unique_results.extend(
+                    _chain.from_iterable(pool.map(_number_worker, worker_args))
+                )
         else:
             unique_results.extend(
                 number_sequences_from_alignment(
                     batch_seqs,
                     alignments,
                     scheme,
-                    allow,
+                    restrict,
                     assign_germline,
-                    allowed_species,
+                    species,
                 )
             )
         logging.debug("[timing] Numbering batch: %.3fs", time.perf_counter() - _t_num)
@@ -370,9 +370,9 @@ def stream_airrnarci(
     ncpu: int | None = None,
     scheme: str = "imgt",
     database: str = "germline",
-    allow: frozenset[str] | set[str] = _DEFAULT_ALLOW,
+    restrict: frozenset[str] | set[str] = _DEFAULT_ALLOW,
     assign_germline: bool = False,
-    allowed_species: list[str] | None = None,
+    species: list[str] | None = None,
     bit_score_threshold: float = 80,
     batch_size: int = 10_000,
 ) -> Iterator[SequenceResult]:
@@ -388,8 +388,8 @@ def stream_airrnarci(
     Trade-off vs run_airrnarci: deduplication is per-batch only. Identical
     sequences that land in different batches are each scanned independently.
     """
-    if allowed_species is None:
-        allowed_species = ["Homo sapiens", "Mus musculus"]
+    if species is None:
+        species = ["Homo sapiens", "Mus musculus"]
 
     if ncpu is None:
         ncpu = os.cpu_count() or 1
@@ -423,22 +423,26 @@ def stream_airrnarci(
             ncpu=ncpu,
             hmm_database=database,
             bit_score_threshold=bit_score_threshold,
-            hmmer_species=allowed_species if assign_germline else None,
-            allow=allow,
+            hmmer_species=species if assign_germline else None,
+            restrict=restrict,
         )
         check_for_j(unique_seqs, alignments, scheme)
 
         if ncpu > 1 and len(unique_seqs) >= _POOL_THRESHOLD_PER_CPU * ncpu:
             chunksize = max(1, math.ceil(len(unique_seqs) / ncpu))
             worker_args = [
-                (sc, ac, scheme, allow, assign_germline, allowed_species)
-                for sc, ac in zip(_grouper(chunksize, unique_seqs), _grouper(chunksize, alignments))
+                (sc, ac, scheme, restrict, assign_germline, species)
+                for sc, ac in zip(
+                    _grouper(chunksize, unique_seqs), _grouper(chunksize, alignments)
+                )
             ]
             with Pool(ncpu) as pool:
-                unique_results = list(_chain.from_iterable(pool.map(_number_worker, worker_args)))
+                unique_results = list(
+                    _chain.from_iterable(pool.map(_number_worker, worker_args))
+                )
         else:
             unique_results = number_sequences_from_alignment(
-                unique_seqs, alignments, scheme, allow, assign_germline, allowed_species
+                unique_seqs, alignments, scheme, restrict, assign_germline, species
             )
 
         # ── Yield in batch input order ────────────────────────────────────────

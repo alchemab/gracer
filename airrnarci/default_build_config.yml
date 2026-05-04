@@ -48,3 +48,20 @@ gene_db:
     - Sus scrofa
     - Vicugna pacos
     - Bos taurus
+
+# ── Custom FASTA files ──────────────────────────────────────────────────────
+# Supply local FASTA files (e.g. downloaded manually from OGRDB or IMGT/GENE-DB)
+# to include in the build without fetching from a remote source.
+#
+# Headers must follow IMGT pipe-delimited format:
+#   >ACCESSION|ALLELE|SPECIES|FUNCTIONALITY|REGION|...|partial|...
+# e.g. >X12345|IGHV1-1*01|Homo sapiens|F|V-REGION||||||||||| | |
+#
+# Sequences may be nucleotide (IMGT-gapped or ungapped) or amino acid.
+# NT sequences are auto-detected and translated; set is_nt: true/false to
+# override the auto-detection.
+#
+# custom_fasta:
+#   - /path/to/my_genes.fasta
+#   - path: /path/to/nt_genes.fasta
+#     is_nt: true

@@ -337,8 +337,17 @@ def main(
     all_valignments: Alignments = {}
     all_jalignments: Alignments = {}
 
+    # Discover any custom species present in fasta/ that aren't in the hardcoded lists
+    _known_ig = set(all_species)
+    _known_tr = set(all_tr_species)
+    custom_ig = sorted({f.stem[:-3] for f in fasta_path.glob("*_[HKL]V.fasta") if f.stem[:-3] not in _known_ig})
+    custom_tr = sorted({f.stem[:-3] for f in fasta_path.glob("*_[ABGD]V.fasta") if f.stem[:-3] not in _known_tr})
+
+    ig_species = list(all_species) + custom_ig
+    tr_species = list(all_tr_species) + custom_tr
+
     print("IGs")
-    for species in all_species:
+    for species in ig_species:
         for chain_type in "HKL":
             if not (fasta_path / f"{species}_{chain_type}V.fasta").is_file():
                 continue
@@ -373,13 +382,13 @@ def main(
 
     tr_found = any(
         (fasta_path / f"{species}_{chain_type}V.fasta").is_file()
-        for species in all_tr_species
+        for species in tr_species
         for chain_type in "ABGD"
     )
     print("\nTRs")
     if not tr_found:
         print("  No TR species specified — skipping\n")
-    for species in all_tr_species:
+    for species in tr_species:
         for chain_type in "ABGD":
             if not (fasta_path / f"{species}_{chain_type}V.fasta").is_file():
                 continue

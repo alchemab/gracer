@@ -87,9 +87,26 @@ def _build_database(
 
     use_genedb = genedb_version is not None
 
-    if not use_genedb and not ogrdb_species:
+    # Parse custom_fasta entries; each item may be a plain path string or a dict
+    # with 'path' and optional 'is_nt' keys.
+    _raw_custom = cfg.get("custom_fasta") or []
+    custom_fasta_list: list[dict[str, object]] = []
+    for item in _raw_custom:
+        if isinstance(item, str):
+            custom_fasta_list.append({"path": item, "is_nt": None})
+        elif isinstance(item, dict):
+            custom_fasta_list.append({"path": item.get("path", ""), "is_nt": item.get("is_nt")})
+
+    # Validate custom FASTA paths up-front
+    for entry in custom_fasta_list:
+        p = Path(str(entry["path"]))
+        if not p.is_file():
+            _err.print(f"[bold red]Error:[/bold red] custom_fasta path not found: {p}")
+            raise typer.Exit(1)
+
+    if not use_genedb and not ogrdb_species and not custom_fasta_list:
         _err.print(
-            "[bold red]Error:[/bold red] no species configured. Set ogrdb.species or set gene_db.version."
+            "[bold red]Error:[/bold red] no species configured. Set ogrdb.species, gene_db.version, or custom_fasta."
         )
         raise typer.Exit(1)
 
@@ -160,6 +177,18 @@ def _build_database(
                     " (Not for Profit Organization(s)) under the CC BY-NC-ND 4.0 license."
                     " Any other use of IMGT® material, from the private sector, needs a financial"
                     " arrangement with CNRS.[/yellow]\n"
+                )
+
+        # ── Step 1c: custom FASTA files ────────────────────────────────────
+        if custom_fasta_list:
+            from airrnarci.build_database.custom_fasta import process_custom_fasta
+
+            _console.print("[bold cyan]\\[1c/4][/bold cyan] Processing custom FASTA files...")
+            for entry in custom_fasta_list:
+                process_custom_fasta(
+                    file_path=str(entry["path"]),
+                    output_dir=tmpdir,
+                    is_nt=entry["is_nt"],  # type: ignore[arg-type]
                 )
 
         # ── Step 2: format alignments ───────────────────────────────────────

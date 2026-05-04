@@ -1,0 +1,462 @@
+"""Tests for the custom FASTA processing feature."""
+
+import json
+from pathlib import Path
+
+import pytest
+import yaml
+from typer.testing import CliRunner
+
+from airrnarci.build_database.custom_fasta import (
+    _infer_chain,
+    _is_nt,
+    _translate_gapped_nt,
+    _translate_ungapped_nt,
+    process_custom_fasta,
+)
+from airrnarci.cli import _airrnarci_DIR, app
+
+runner = CliRunner()
+
+
+# ── Sequence helpers ──────────────────────────────────────────────────────────
+
+
+def _make_aa_v_seq() -> str:
+    """108 AA V-gene with Cys at IMGT positions 23 (idx 22) and 104 (idx 103).
+    Uses Lys (K) as the background residue — K is outside the NT alphabet so
+    the sequence is unambiguously detected as amino acid."""
+    seq = ["K"] * 108
+    seq[22] = "C"
+    seq[103] = "C"
+    return "".join(seq)
+
+
+def _make_nt_v_seq() -> str:
+    """324 nt translating to _make_aa_v_seq(). AAG (Lys) background, TGT (Cys) at
+    codons 23 and 104."""
+    codons = ["AAG"] * 108  # AAG = Lys (K)
+    codons[22] = "TGT"      # Cys at IMGT position 23
+    codons[103] = "TGT"     # Cys at IMGT position 104
+    return "".join(codons)
+
+
+def _make_aa_j_seq() -> str:
+    return "WGQGTLVTVSSATK"
+
+
+def _make_nt_j_seq() -> str:
+    """42 nt translating to WGQGTLVTVSSATK."""
+    return "TGG" "GGT" "CAG" "GGT" "ACC" "CTG" "GTG" "ACC" "GTG" "AGC" "AGC" "GCC" "ACC" "AAG"
+
+
+def _imgt_header(
+    accession: str,
+    allele: str,
+    species: str,
+    region: str,
+    functionality: str = "F",
+) -> str:
+    return "|".join(
+        [accession, allele, species, functionality, region, "", "", "", "", "", "", "", "", " ", " "]
+    )
+
+
+def _write_fasta(
+    path: Path,
+    species: str,
+    chain: str,
+    use_nt: bool = False,
+) -> None:
+    """Write a minimal two-record (V + J) FASTA file for one species/chain."""
+    v_header = _imgt_header("X00001", f"IG{chain}V1-1*01", species, "V-REGION")
+    j_header = _imgt_header("X00002", f"IG{chain}J1*01", species, "J-REGION")
+    v_seq = _make_nt_v_seq() if use_nt else _make_aa_v_seq()
+    j_seq = _make_nt_j_seq() if use_nt else _make_aa_j_seq()
+    path.write_text(f">{v_header}\n{v_seq}\n>{j_header}\n{j_seq}\n")
+
+
+# ── _is_nt ────────────────────────────────────────────────────────────────────
+
+
+class TestIsNt:
+    def test_nt_sequence(self):
+        assert _is_nt("ATGCGT") is True
+
+    def test_nt_with_n(self):
+        assert _is_nt("ATGCGTN") is True
+
+    def test_nt_with_gaps(self):
+        assert _is_nt("ATG...CGT") is True
+
+    def test_aa_sequence(self):
+        assert _is_nt("MKVSCAP") is False
+
+    def test_aa_with_q(self):
+        # Q (glutamine) is not in the NT alphabet
+        assert _is_nt("WGQGTLVTVSSATK") is False
+
+    def test_lowercase_nt(self):
+        assert _is_nt("atgcgt") is True
+
+
+# ── _translate_gapped_nt ─────────────────────────────────────────────────────
+
+
+class TestTranslateGappedNt:
+    def test_simple_codon(self):
+        assert _translate_gapped_nt("ATG") == "M"
+
+    def test_gap_codon_becomes_dot(self):
+        assert _translate_gapped_nt("...") == "."
+
+    def test_mixed_gap_and_real(self):
+        assert _translate_gapped_nt("ATG...TTT") == "M.F"
+
+    def test_stop_codon_truncates(self):
+        assert _translate_gapped_nt("ATGTAATTT") == "M"
+
+    def test_v_seq_cys_positions(self):
+        aa = _translate_gapped_nt(_make_nt_v_seq())
+        assert len(aa) == 108
+        assert aa[22] == "C"
+        assert aa[103] == "C"
+
+
+# ── _translate_ungapped_nt ───────────────────────────────────────────────────
+
+
+class TestTranslateUngappedNt:
+    def test_basic(self):
+        assert _translate_ungapped_nt("ATGTTT") == "MF"
+
+    def test_strips_dots(self):
+        assert _translate_ungapped_nt("ATG.TTT") == "MF"
+
+    def test_strips_dashes(self):
+        assert _translate_ungapped_nt("ATG-TTT") == "MF"
+
+    def test_stop_truncates(self):
+        assert _translate_ungapped_nt("ATGTAATTT") == "M"
+
+    def test_j_seq(self):
+        assert _translate_ungapped_nt(_make_nt_j_seq()) == "WGQGTLVTVSSATK"
+
+
+# ── _infer_chain ─────────────────────────────────────────────────────────────
+
+
+class TestInferChain:
+    @pytest.mark.parametrize(
+        "allele, expected",
+        [
+            ("IGHV1-1*01", "H"),
+            ("IGHJ1*01", "H"),
+            ("IGHD3-10*01", "H"),
+            ("IGHC*01", "H"),
+            ("IGKV1-1*01", "K"),
+            ("IGKJ1*01", "K"),
+            ("IGLV1-1*01", "L"),
+            ("IGLJ1*01", "L"),
+            ("TRAV1-1*01", "A"),
+            ("TRBV1-1*01", "B"),
+            ("TRGV1*01", "G"),
+            ("TRDV1*01", "D"),
+        ],
+    )
+    def test_known_alleles(self, allele, expected):
+        assert _infer_chain(allele) == expected
+
+    def test_unknown_prefix_returns_none(self):
+        assert _infer_chain("UNKNOWN1*01") is None
+
+    def test_case_insensitive(self):
+        assert _infer_chain("ighv1-1*01") == "H"
+
+
+# ── process_custom_fasta ─────────────────────────────────────────────────────
+
+
+class TestProcessCustomFasta:
+    def test_aa_sequences_written(self, tmp_path):
+        fasta = tmp_path / "genes.fasta"
+        _write_fasta(fasta, "Felis catus", "H", use_nt=False)
+
+        species = process_custom_fasta(fasta, tmp_path)
+
+        assert "Felis_catus" in species
+        assert (tmp_path / "fasta" / "Felis_catus_HV.fasta").exists()
+        assert (tmp_path / "fasta" / "Felis_catus_HJ.fasta").exists()
+
+    def test_aa_sequence_content(self, tmp_path):
+        fasta = tmp_path / "genes.fasta"
+        _write_fasta(fasta, "Felis catus", "H", use_nt=False)
+        process_custom_fasta(fasta, tmp_path)
+
+        content = (tmp_path / "fasta" / "Felis_catus_HV.fasta").read_text()
+        assert "IGHV1-1*01" in content
+        assert _make_aa_v_seq() in content
+
+    def test_nt_auto_detected_and_translated(self, tmp_path):
+        fasta = tmp_path / "genes.fasta"
+        _write_fasta(fasta, "Felis catus", "H", use_nt=True)
+
+        process_custom_fasta(fasta, tmp_path)
+
+        v_content = (tmp_path / "fasta" / "Felis_catus_HV.fasta").read_text()
+        j_content = (tmp_path / "fasta" / "Felis_catus_HJ.fasta").read_text()
+        assert _make_aa_v_seq() in v_content
+        assert _make_aa_j_seq() in j_content
+        assert _make_nt_v_seq() not in v_content
+
+    def test_is_nt_true_forces_translation(self, tmp_path):
+        fasta = tmp_path / "genes.fasta"
+        _write_fasta(fasta, "Felis catus", "H", use_nt=True)
+
+        process_custom_fasta(fasta, tmp_path, is_nt=True)
+
+        content = (tmp_path / "fasta" / "Felis_catus_HV.fasta").read_text()
+        assert _make_aa_v_seq() in content
+
+    def test_is_nt_false_skips_translation(self, tmp_path):
+        fasta = tmp_path / "genes.fasta"
+        _write_fasta(fasta, "Felis catus", "H", use_nt=False)
+
+        process_custom_fasta(fasta, tmp_path, is_nt=False)
+
+        content = (tmp_path / "fasta" / "Felis_catus_HV.fasta").read_text()
+        assert _make_aa_v_seq() in content
+
+    def test_multiple_species_in_one_file(self, tmp_path):
+        fasta = tmp_path / "multi.fasta"
+        v1 = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
+        j1 = _imgt_header("X2", "IGHJ1*01", "Felis catus", "J-REGION")
+        v2 = _imgt_header("X3", "IGHV1-1*01", "Canis lupus", "V-REGION")
+        j2 = _imgt_header("X4", "IGHJ1*01", "Canis lupus", "J-REGION")
+        fasta.write_text(
+            f">{v1}\n{_make_aa_v_seq()}\n"
+            f">{j1}\n{_make_aa_j_seq()}\n"
+            f">{v2}\n{_make_aa_v_seq()}\n"
+            f">{j2}\n{_make_aa_j_seq()}\n"
+        )
+
+        species = process_custom_fasta(fasta, tmp_path)
+
+        assert species == {"Felis_catus", "Canis_lupus"}
+        assert (tmp_path / "fasta" / "Felis_catus_HV.fasta").exists()
+        assert (tmp_path / "fasta" / "Canis_lupus_HV.fasta").exists()
+
+    def test_appends_to_existing_fasta_file(self, tmp_path):
+        fasta1 = tmp_path / "file1.fasta"
+        fasta2 = tmp_path / "file2.fasta"
+        h1 = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
+        h2 = _imgt_header("X2", "IGHV1-2*01", "Felis catus", "V-REGION")
+        fasta1.write_text(f">{h1}\n{_make_aa_v_seq()}\n")
+        fasta2.write_text(f">{h2}\n{_make_aa_v_seq()}\n")
+
+        process_custom_fasta(fasta1, tmp_path)
+        process_custom_fasta(fasta2, tmp_path)
+
+        content = (tmp_path / "fasta" / "Felis_catus_HV.fasta").read_text()
+        assert "IGHV1-1*01" in content
+        assert "IGHV1-2*01" in content
+
+    def test_missing_allele_field_skipped(self, tmp_path):
+        fasta = tmp_path / "bad.fasta"
+        fasta.write_text(">onlyone\nACGT\n")
+
+        species = process_custom_fasta(fasta, tmp_path)
+
+        assert species == set()
+        assert not list((tmp_path / "fasta").glob("*.fasta"))
+
+    def test_unrecognised_allele_prefix_skipped(self, tmp_path):
+        fasta = tmp_path / "bad.fasta"
+        header = _imgt_header("X1", "UNKNOWNV1*01", "Felis catus", "V-REGION")
+        fasta.write_text(f">{header}\n{_make_aa_v_seq()}\n")
+
+        species = process_custom_fasta(fasta, tmp_path)
+
+        assert species == set()
+
+    def test_kappa_and_lambda_chains(self, tmp_path):
+        fasta = tmp_path / "light.fasta"
+        hk_v = _imgt_header("X1", "IGKV1-1*01", "Felis catus", "V-REGION")
+        hk_j = _imgt_header("X2", "IGKJ1*01", "Felis catus", "J-REGION")
+        hl_v = _imgt_header("X3", "IGLV1-1*01", "Felis catus", "V-REGION")
+        hl_j = _imgt_header("X4", "IGLJ1*01", "Felis catus", "J-REGION")
+        fasta.write_text(
+            f">{hk_v}\n{_make_aa_v_seq()}\n"
+            f">{hk_j}\n{_make_aa_j_seq()}\n"
+            f">{hl_v}\n{_make_aa_v_seq()}\n"
+            f">{hl_j}\n{_make_aa_j_seq()}\n"
+        )
+
+        process_custom_fasta(fasta, tmp_path)
+
+        fasta_dir = tmp_path / "fasta"
+        assert (fasta_dir / "Felis_catus_KV.fasta").exists()
+        assert (fasta_dir / "Felis_catus_KJ.fasta").exists()
+        assert (fasta_dir / "Felis_catus_LV.fasta").exists()
+        assert (fasta_dir / "Felis_catus_LJ.fasta").exists()
+
+    def test_returns_species_set(self, tmp_path):
+        fasta = tmp_path / "genes.fasta"
+        _write_fasta(fasta, "Felis catus", "H", use_nt=False)
+
+        result = process_custom_fasta(fasta, tmp_path)
+
+        assert isinstance(result, set)
+        assert result == {"Felis_catus"}
+
+
+# ── format_alignments: custom species discovery ───────────────────────────────
+
+
+class TestFormatAlignmentsCustomSpecies:
+    def test_custom_species_processed(self, tmp_path):
+        from airrnarci.build_database.format_alignments import main as fmt_main
+
+        fasta_dir = tmp_path / "fasta"
+        fasta_dir.mkdir()
+        (tmp_path / "alignments").mkdir()
+
+        v_hdr = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
+        j_hdr = _imgt_header("X2", "IGHJ1*01", "Felis catus", "J-REGION")
+        (fasta_dir / "Felis_catus_HV.fasta").write_text(
+            f">{v_hdr}\n{_make_aa_v_seq()}\n"
+        )
+        (fasta_dir / "Felis_catus_HJ.fasta").write_text(
+            f">{j_hdr}\n{_make_aa_j_seq()}\n"
+        )
+
+        fmt_main(work_dir=tmp_path)
+
+        db = json.loads((tmp_path / "alignments" / "database.json").read_text())
+        assert "Felis catus" in db["V"]["H"]
+        assert "Felis catus" in db["J"]["H"]
+
+    def test_custom_species_in_stockholm(self, tmp_path):
+        from airrnarci.build_database.format_alignments import main as fmt_main
+
+        fasta_dir = tmp_path / "fasta"
+        fasta_dir.mkdir()
+        (tmp_path / "alignments").mkdir()
+
+        v_hdr = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
+        j_hdr = _imgt_header("X2", "IGHJ1*01", "Felis catus", "J-REGION")
+        (fasta_dir / "Felis_catus_HV.fasta").write_text(
+            f">{v_hdr}\n{_make_aa_v_seq()}\n"
+        )
+        (fasta_dir / "Felis_catus_HJ.fasta").write_text(
+            f">{j_hdr}\n{_make_aa_j_seq()}\n"
+        )
+
+        fmt_main(work_dir=tmp_path)
+
+        stockholm = (tmp_path / "alignments" / "alignments.stockholm").read_text()
+        assert "Felis_catus_H" in stockholm
+
+    def test_known_and_custom_species_coexist(self, tmp_path):
+        from airrnarci.build_database.format_alignments import main as fmt_main
+
+        fasta_dir = tmp_path / "fasta"
+        fasta_dir.mkdir()
+        (tmp_path / "alignments").mkdir()
+
+        for species_label, species_key in [
+            ("Homo sapiens", "Homo_sapiens"),
+            ("Felis catus", "Felis_catus"),
+        ]:
+            v_hdr = _imgt_header("X1", "IGHV1-1*01", species_label, "V-REGION")
+            j_hdr = _imgt_header("X2", "IGHJ1*01", species_label, "J-REGION")
+            (fasta_dir / f"{species_key}_HV.fasta").write_text(
+                f">{v_hdr}\n{_make_aa_v_seq()}\n"
+            )
+            (fasta_dir / f"{species_key}_HJ.fasta").write_text(
+                f">{j_hdr}\n{_make_aa_j_seq()}\n"
+            )
+
+        fmt_main(work_dir=tmp_path)
+
+        db = json.loads((tmp_path / "alignments" / "database.json").read_text())
+        assert "Homo sapiens" in db["V"]["H"]
+        assert "Felis catus" in db["V"]["H"]
+
+
+# ── CLI config parsing ────────────────────────────────────────────────────────
+
+
+class TestCliCustomFastaConfig:
+    def test_missing_path_exits_with_error(self, tmp_path):
+        cfg = {
+            "ogrdb": {"species": []},
+            "gene_db": {"version": None, "species": []},
+            "custom_fasta": ["/nonexistent/path.fasta"],
+        }
+        config = tmp_path / "build_config.yml"
+        config.write_text(yaml.dump(cfg))
+
+        result = runner.invoke(
+            app, ["--build", "--build-config", str(config), "--force"]
+        )
+
+        assert result.exit_code != 0
+        assert "custom_fasta" in result.output or "not found" in result.output
+
+    def test_no_sources_exits_with_error(self, tmp_path):
+        cfg = {
+            "ogrdb": {"species": []},
+            "gene_db": {"version": None, "species": []},
+        }
+        config = tmp_path / "build_config.yml"
+        config.write_text(yaml.dump(cfg))
+
+        result = runner.invoke(
+            app, ["--build", "--build-config", str(config), "--force"]
+        )
+
+        assert result.exit_code != 0
+        assert "no species" in result.output
+
+    def test_dict_form_with_is_nt(self, tmp_path):
+        fasta = tmp_path / "genes.fasta"
+        _write_fasta(fasta, "Felis catus", "H", use_nt=True)
+        cfg = {
+            "ogrdb": {"species": []},
+            "gene_db": {"version": None, "species": []},
+            "custom_fasta": [{"path": str(fasta), "is_nt": True}],
+        }
+        config = tmp_path / "build_config.yml"
+        config.write_text(yaml.dump(cfg))
+
+        result = runner.invoke(
+            app, ["--build", "--build-config", str(config), "--force"]
+        )
+
+        assert result.exit_code == 0, result.output
+        germlines = json.loads(
+            (_airrnarci_DIR / "build_database" / "database" / "database.json").read_text()
+        )
+        assert "Felis catus" in germlines["V"]["H"]
+
+    def test_string_form(self, tmp_path):
+        fasta = tmp_path / "genes.fasta"
+        _write_fasta(fasta, "Felis catus", "H", use_nt=False)
+        cfg = {
+            "ogrdb": {"species": []},
+            "gene_db": {"version": None, "species": []},
+            "custom_fasta": [str(fasta)],
+        }
+        config = tmp_path / "build_config.yml"
+        config.write_text(yaml.dump(cfg))
+
+        result = runner.invoke(
+            app, ["--build", "--build-config", str(config), "--force"]
+        )
+
+        assert result.exit_code == 0, result.output
+        germlines = json.loads(
+            (_airrnarci_DIR / "build_database" / "database" / "database.json").read_text()
+        )
+        assert "Felis catus" in germlines["V"]["H"]

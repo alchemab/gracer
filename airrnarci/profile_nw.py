@@ -265,6 +265,20 @@ def _profile_nw(
         dp_M, dp_I, dp_D, tb_M, tb_I, tb_D = result[:6]
         best_score = result[6]
         start_i, best_j, best_state = int(result[7]), int(result[8]), int(result[9])
+        # If fewer than 3 residues would be discarded as C-flank they are likely
+        # genuine FWR4 residues, not artefact tail.  Rescan row L of the already-
+        # computed matrices to force consumption of all sequence residues.
+        L = len(seq_enc)
+        if L - start_i < 3:
+            start_i = L
+            best_score = _NEG_INF
+            for j in range(dp_M.shape[1]):
+                if dp_M[L, j] > best_score:
+                    best_score, best_j, best_state = float(dp_M[L, j]), j, 0
+                if dp_I[L, j] > best_score:
+                    best_score, best_j, best_state = float(dp_I[L, j]), j, 1
+                if dp_D[L, j] > best_score:
+                    best_score, best_j, best_state = float(dp_D[L, j]), j, 2
     else:
         result = _nw_jit(seq_enc, pssm, ins_open, ins_ext, del_open_s, del_ext_s)
         dp_M, dp_I, dp_D, tb_M, tb_I, tb_D = result[:6]
@@ -318,6 +332,21 @@ def _process_sequence(
         return [], [], [], 0.0
 
     pname, _M, _, _, _, _, _, spp, ct = best_profile
+
+    if ct == 'L':
+        cdr2_matches = [i for i, (j, si, st) in enumerate(best_states)
+                        if 56 <= j <= 65 and st == 'm']
+        if len(cdr2_matches) == 4:
+            idx = cdr2_matches[-1]
+            j, orphan_si, _ = best_states[idx]
+            best_states[idx] = (j, -1, 'd')
+            # Place the orphaned residue at the first available FW3 deletion
+            for k in range(idx + 1, len(best_states)):
+                jk, sk, _ = best_states[k]
+                if sk < 0 and jk >= 66:
+                    best_states[k] = (jk, orphan_si, 'm')
+                    break
+
     non_del = [(j, si) for j, si, st in best_states if si >= 0]
     query_start = non_del[0][1] if non_del else 0
     query_end   = non_del[-1][1] + 1 if non_del else 0

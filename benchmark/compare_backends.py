@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 
 from airrnarci import run_airrnarci
 
-THERASABDAB = ROOT / "TheraSAbDab_SeqStruc_OnlineDownload-copy.csv"
+THERASABDAB = ROOT / "benchmark" / "therasabdab.csv"
 SCHEME = "imgt"
 
 
@@ -50,8 +50,8 @@ def main() -> None:
     else:
         df = pd.read_csv(THERASABDAB)
 
-        heavy_rows = df[["Therapeutic", "sequence"]].dropna().drop_duplicates("sequence")
-        heavy_seqs = heavy_rows["sequence"].tolist()
+        heavy_rows = df[["Therapeutic", "HeavySequence"]].dropna().drop_duplicates("HeavySequence")
+        heavy_seqs = heavy_rows["HeavySequence"].tolist()
         heavy_names = heavy_rows["Therapeutic"].tolist()
 
         light_rows = df[["Therapeutic", "LightSequence"]].dropna().drop_duplicates("LightSequence")
@@ -69,10 +69,11 @@ def main() -> None:
     results_nw = run_airrnarci(all_seqs, scheme=SCHEME, ncpu=4, backend="profile_nw")
     print("  profile_nw done", flush=True)
 
-    diffs = []
+    rows = []
     hmmer_only_fail = 0
     nw_only_fail = 0
     both_fail = 0
+    mismatches = 0
 
     for name, seq, rh, rn in zip(all_names, all_seqs, results_hmmer, results_nw):
         sh = _numbered_str(rh)
@@ -83,47 +84,38 @@ def main() -> None:
             continue
         if sh is None:
             hmmer_only_fail += 1
-            diffs.append({"name": name, "diff_type": "hmmer_fail", "seq_len": len(seq), "detail": ""})
+            rows.append({
+                "name": name, "sequence": seq, "diff_type": "hmmer_fail",
+                "hmmer_numbering": None, "profile_nw_numbering": sn,
+            })
             continue
         if sn is None:
             nw_only_fail += 1
-            diffs.append({"name": name, "diff_type": "nw_fail", "seq_len": len(seq), "detail": ""})
+            rows.append({
+                "name": name, "sequence": seq, "diff_type": "nw_fail",
+                "hmmer_numbering": sh, "profile_nw_numbering": None,
+            })
             continue
         if sh != sn:
-            # Find first differing position
-            h_pairs = sh.split("|")
-            n_pairs = sn.split("|")
-            first_diff = next(
-                (p for p, (a, b) in enumerate(zip(h_pairs, n_pairs)) if a != b),
-                min(len(h_pairs), len(n_pairs)),
-            )
-            detail = (
-                f"len(hmmer)={len(h_pairs)} len(nw)={len(n_pairs)} "
-                f"first_diff@{first_diff}: hmmer={h_pairs[first_diff] if first_diff < len(h_pairs) else 'EOF'!r} "
-                f"nw={n_pairs[first_diff] if first_diff < len(n_pairs) else 'EOF'!r}"
-            )
-            diffs.append({"name": name, "diff_type": "mismatch", "seq_len": len(seq), "detail": detail})
+            mismatches += 1
+            rows.append({
+                "name": name, "sequence": seq, "diff_type": "mismatch",
+                "hmmer_numbering": sh, "profile_nw_numbering": sn,
+            })
 
-    total_diffs = len(diffs)
+    total_diffs = len(rows)
     print(f"\nResults ({N} sequences):")
-    print(f"  Both failed to number : {both_fail}")
-    print(f"  hmmer-only failure    : {hmmer_only_fail}")
+    print(f"  Both failed to number  : {both_fail}")
+    print(f"  hmmer-only failure     : {hmmer_only_fail}")
     print(f"  profile_nw-only failure: {nw_only_fail}")
-    print(f"  Numbering mismatches  : {sum(1 for d in diffs if d['diff_type'] == 'mismatch')}")
-    print(f"  Total differences     : {total_diffs}")
+    print(f"  Numbering mismatches   : {mismatches}")
+    print(f"  Total differences      : {total_diffs}")
 
-    if diffs:
-        suffix = f"_oas_{N}" if args.oas else ""
-        out = Path(__file__).parent / "results" / f"backend_comparison{suffix}.csv"
-        out.parent.mkdir(exist_ok=True)
-        pd.DataFrame(diffs).to_csv(out, index=False)
-        print(f"\nSaved {total_diffs} differences → {out}")
-
-        # Print a sample
-        mismatches = [d for d in diffs if d["diff_type"] == "mismatch"]
-        print(f"\nFirst 10 mismatches:")
-        for d in mismatches[:10]:
-            print(f"  {d['name']} (len={d['seq_len']}): {d['detail']}")
+    suffix = f"_oas_{N}" if args.oas else ""
+    out = Path(__file__).parent / "results" / f"backend_comparison{suffix}.csv"
+    out.parent.mkdir(exist_ok=True)
+    pd.DataFrame(rows).to_csv(out, index=False)
+    print(f"\nSaved {total_diffs} differing sequences → {out}")
 
 
 if __name__ == "__main__":

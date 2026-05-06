@@ -65,3 +65,24 @@ def test_numbering_matches_reference(seq_name, json_file):
         assert domain.numbering == ref_numbering, (
             f"{seq_name} domain {domain_idx}: numbering mismatch"
         )
+
+
+@pytest.mark.parametrize("backend", ["hmmer", "profile_nw"])
+def test_cdr3_insertions_match_reference(backend):
+    """VH with a 31-residue CDR3 (18 insertions at positions 111/112) must number
+    identically to the pre-computed ANARCI output for both backends."""
+    json_path = ANARCI_OUTPUT_DIR / "alextatug_vh_anarci_output.json"
+    reference_domains = _load_reference_numbering(json_path)
+    assert len(reference_domains) == 1
+
+    # Sequence reconstructed from the ANARCI JSON (non-gap residues in order).
+    data = json.loads(json_path.read_text())
+    seq = "".join(aa for (_, _ins), aa in data[0][0][0][0] if aa != "-")
+
+    results = run_airrnarci([seq], scheme="imgt", backend=backend)
+    assert len(results) == 1
+    domain = results[0].domains[0]
+
+    assert domain.numbering == reference_domains[0], (
+        f"backend={backend}: CDR3 insertion numbering mismatch"
+    )

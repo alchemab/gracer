@@ -58,5 +58,6 @@ htmlcov/
 airrnarci/build_database/database
 build_config_backup.yml
 dev_notebooks
+therasabdab.csv
 ERR220445_Heavy_Bulk.csv.gz
 airrnarci_output.tsv

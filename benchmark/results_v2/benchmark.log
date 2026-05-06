@@ -1,0 +1,36 @@
+Loading sequences from /Users/aretasg/software_projects/AirrNARCI/benchmark/ERR220445_Heavy_Bulk.csv.gz
+  103,640 unique sequences available
+
+Parallel workers : 10
+Sequence counts  : [1000, 10000, 100000]
+Repeats          : 3
+
+── 1,000 sequences ──────────────────────────────
+  AirrNARCI single   (ncpu= 1):    0.51s     0.57s     0.41s    median=0.51s
+  ANARCI    single   (ncpu= 1):   10.34s    10.26s    10.43s    median=10.34s
+  immunum   single   (ncpu= 1):    0.15s     0.15s     0.15s    median=0.15s
+  AirrNARCI parallel (ncpu=10):    0.39s     0.39s     0.38s    median=0.39s
+  ANARCI    parallel (ncpu=10):    3.05s     3.17s     2.97s    median=3.05s
+  immunum   polars    (vectorized):    0.05s     0.02s     0.02s    median=0.02s
+  antpack   batch     (analyze_seqs):    0.10s     0.10s     0.10s    median=0.10s
+
+── 10,000 sequences ──────────────────────────────
+  AirrNARCI single   (ncpu= 1):    5.71s     7.61s     5.89s    median=5.89s
+  ANARCI    single   (ncpu= 1):  104.85s   102.99s   102.68s    median=102.99s
+  immunum   single   (ncpu= 1):    1.44s     1.44s     1.44s    median=1.44s
+  AirrNARCI parallel (ncpu=10):    4.07s     4.06s     4.03s    median=4.06s
+  ANARCI    parallel (ncpu=10):   16.15s    16.45s    17.14s    median=16.45s
+  immunum   polars    (vectorized):    0.20s     0.19s     0.19s    median=0.19s
+  antpack   batch     (analyze_seqs):    1.01s     1.01s     1.00s    median=1.01s
+
+── 100,000 sequences ──────────────────────────────
+  AirrNARCI single   (ncpu= 1):   49.76s    54.58s    43.64s    median=49.76s
+  ANARCI    single   (ncpu= 1): 1040.87s  1028.46s  1325.44s    median=1040.87s
+  immunum   single   (ncpu= 1):   18.48s    18.44s    18.41s    median=18.44s
+  AirrNARCI parallel (ncpu=10):   54.88s    55.05s    55.02s    median=55.02s
+  ANARCI    parallel (ncpu=10):  186.99s   185.29s   188.31s    median=186.99s
+  immunum   polars    (vectorized):    2.49s     2.42s     2.72s    median=2.49s
+  antpack   batch     (analyze_seqs):   12.87s    12.89s    12.92s    median=12.89s
+
+Plot  → /Users/aretasg/software_projects/AirrNARCI/benchmark/results_v2/benchmark.png
+Data  → /Users/aretasg/software_projects/AirrNARCI/benchmark/results_v2/benchmark.json

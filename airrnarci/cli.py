@@ -432,6 +432,13 @@ def main(
             "--bit-score-threshold", "-t", help="HMMER bit score threshold (default 80)"
         ),
     ] = 80,
+    backend: Annotated[
+        str,
+        typer.Option(
+            "--backend",
+            help="Alignment backend: 'hmmer' (default, accurate) or 'profile_nw' (~3x faster with numba, single domain per sequence)",
+        ),
+    ] = "hmmer",
     annotate_regions: Annotated[
         bool,
         typer.Option(
@@ -576,6 +583,7 @@ def main(
                 assign_germline=assign_germline,
                 species=species,
                 bit_score_threshold=bit_score_threshold,
+                backend=backend,
             ),
             outfile,
             annotate_regions=annotate_regions,

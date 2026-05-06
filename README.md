@@ -6,6 +6,7 @@ A hard fork of [ANARCI](https://github.com/oxpig/ANARCI) (commit [79f6c57](https
 - **AIRR-compliant output** — TSV output follows the [AIRR Community rearrangement schema](https://docs.airr-community.org/en/stable/datarep/rearrangements.html)
 - **No external binaries** — HMM operations use [pyhmmer](https://pyhmmer.readthedocs.io); no HMMER3 or muscle installation required
 - **Optimised post-processing** — vectorised germline scoring and O(n) result handling for higher throughput
+- **Profile NW backend** — profile Needleman-Wunsch alignment engine (~3x faster than pyhmmer per CPU core), powered by [numba](https://numba.readthedocs.io)
 
 ---
 
@@ -37,7 +38,7 @@ A hard fork of [ANARCI](https://github.com/oxpig/ANARCI) (commit [79f6c57](https
   - [Output format](#output-format)
     - [TSV (default)](#tsv-default)
   - [Light-chain CDR3 attribution](#light-chain-cdr3-attribution)
-  - [Performance](#performance)
+  - [Performance and backends](#performance-and-backends)
   - [References](#references)
   - [Acknowledgements](#acknowledgements)
   - [Licence](#licence)
@@ -148,13 +149,15 @@ airrnarci [OPTIONS] [INPUT_FILE]
 
 | Option | Description |
 | --- | --- |
-| `INPUT_FILE` | FASTA (`.fa`/`.fasta`/`.faa`/`.gz`), AIRR TSV (`.tsv`), or CSV (`.csv`). Omit (or pass `-`) to read FASTA from stdin. |
+| `INPUT_FILE` | FASTA (`.fa`/`.fasta`/`.faa`/`.gz`), AIRR TSV (`.tsv`), CSV (`.csv`), or Parquet (`.parquet`). Omit (or pass `-`) to read FASTA from stdin. |
 | `--scheme`, `-s` | Numbering scheme: `imgt` (default), `chothia`, `kabat`, `martin`, `aho`, `wolfguy` |
 | `--outfile`, `-o` | Output TSV path (default: `airrnarci_output.tsv`). Pass `-` to write to stdout. |
 | `--restrict`, `-r` | Restrict to chain types: AIRR locus names (`IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD`) or groups (`ig`, `tr`, `heavy`, `light`) |
 | `--assign-germline` | Assign closest V/J/D/C germline genes |
 | `--use-species` | Restrict germline assignment to one species (e.g. `Homo sapiens`) |
-| `--bit-score-threshold` | HMMER bit score threshold (default: 80) |
+| `--bit-score-threshold` | Alignment score threshold (default: 80) |
+| `--backend` | Alignment backend: `hmmer` (default) or `profile_nw` (~3× faster scan, single domain per sequence) |
+| `--database-info` | Print build metadata (timestamp, version, SHA-256 hash) for the current database and exit |
 | `--annotate-regions`, `-R` | Append `fwr1_aa`/`cdr1_aa`/`fwr2_aa`/`cdr2_aa`/`fwr3_aa`/`cdr3_aa`/`fwr4_aa` region columns to output |
 | `--ncpu`, `-p` | Parallel workers (default: all CPU cores) |
 | `--outfile-hits`, `-ht` | Write domain hit table to this file |
@@ -184,8 +187,9 @@ Returns `list[SequenceResult]` — one entry per input sequence, in the same ord
 | `assign_germline` | `bool` | `False` | Assign closest V/J/D/C germline genes |
 | `species` | `list[str] \| None` | `None` | Restrict germline assignment to these species; defaults to `["Homo sapiens", "Mus musculus"]` |
 | `restrict` | `frozenset` | all chains | Chain types to accept: `H`, `K`, `L`, `A`, `B`, `G`, `D` |
-| `bit_score_threshold` | `float` | `80` | HMMER bit score threshold for accepting hits |
-| `ncpu` | `int \| None` | `None` | CPU cores for post-processing; `None` uses all available |
+| `bit_score_threshold` | `float` | `80` | Alignment score threshold for accepting hits |
+| `backend` | `str` | `"hmmer"` | Alignment backend: `"hmmer"` or `"profile_nw"` |
+| `ncpu` | `int \| None` | `None` | CPU cores; `None` uses all available |
 | `database` | `str` | `"germline"` | HMM database name (advanced) |
 
 ```text
@@ -200,7 +204,7 @@ input sequence → run_airrnarci() → SequenceResult
                                                          └── ...
 ```
 
-Most sequences yield a single `DomainResult`. Multi-domain constructs (scFv, bispecifics) yield more.
+Most sequences yield a single `DomainResult`. Multi-domain constructs (scFv, bispecifics) yield more (with the default `hmmer` backend; the `profile_nw` backend always returns at most one domain).
 
 ### `SequenceResult`
 
@@ -381,6 +385,19 @@ gene_db:
     - Bos taurus
 ```
 
+### Custom FASTA files
+
+In addition to OGRDB and GENE-DB, you can supply your own germline sequences via `custom_fasta`. Each entry is a path to a FASTA file (amino acid by default; set `is_nt: true` for nucleotide sequences):
+
+```yaml
+custom_fasta:
+  - path: my_germlines.fasta        # amino acid (default)
+  - path: nt_germlines.fasta
+    is_nt: true
+```
+
+The sequences must follow the IMGT alignment format (gaps represented as `.`). Custom FASTA entries are processed after OGRDB and GENE-DB and are not de-duplicated against them — use this for novel or proprietary germlines not present in either public database.
+
 ### Strains
 
 For species with strain-specific germline sets in OGRDB (currently *Mus musculus*), a strain must be specified. Omitting it or using an unknown name prints an error listing the available strains:
@@ -516,9 +533,34 @@ For heavy chains the behaviour is unchanged: `v_region` = FWR1–FWR3, `j_region
 
 ---
 
-## Performance
+## Performance and backends
 
-Post-processing of HMM output has been optimised to reduce overhead after the pyhmmer scan:
+### Backends
+
+AirrNARCI ships two alignment backends selectable via `backend=` (Python API) or `--backend` (CLI):
+
+| Backend | Speed | Multi-domain | Notes |
+| --- | --- | --- | --- |
+| `hmmer` (default) | baseline | Yes | pyhmmer Viterbi HMM scan |
+| `profile_nw` | ~1.8× faster end-to-end; ~3× faster scan | No (single domain per sequence) | JIT-compiled via numba |
+
+```bash
+# CLI
+airrnarci sequences.fasta --backend profile_nw
+
+# Python
+results = run_airrnarci(sequences, backend="profile_nw")
+for result in stream_airrnarci(sequences, backend="profile_nw"):
+    ...
+```
+
+The `profile_nw` backend extracts a PSSM and position-specific gap penalties directly from the same HMM objects used by the `hmmer` backend, then runs a semi-global profile NW alignment using a numba JIT-compiled inner loop. The overall end-to-end speedup is ~1.8× rather than ~3× because the numbering and germline-assignment phases are unchanged and account for ~10% of total runtime.
+
+**Limitation:** the `profile_nw` backend detects at most one domain per sequence. Use `backend="hmmer"` (the default) for multi-domain constructs such as scFv or bispecific antibodies.
+
+### Post-processing optimisations
+
+Post-processing of alignment output has been optimised to reduce overhead after the scan phase:
 
 | Area | Change |
 | --- | --- |

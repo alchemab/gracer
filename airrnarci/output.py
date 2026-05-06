@@ -159,6 +159,7 @@ def airr_tsv_output(
         "d_call_species",
         "d_identity",
         "d_region_mismatch",
+        "d_frame",
         "j_call",
         "j_call_species",
         "j_identity",
@@ -196,8 +197,8 @@ def airr_tsv_output(
                     "",
                     # v_call, v_call_species, v_identity, v_region_mismatch
                     "", "", "", "",
-                    # d_call, d_call_species, d_identity, d_region_mismatch
-                    "", "", "", "",
+                    # d_call, d_call_species, d_identity, d_region_mismatch, d_frame
+                    "", "", "", "", "",
                     # j_call, j_call_species, j_identity, j_region_mismatch
                     "", "", "", "",
                     # c_call, c_call_species, c_identity, c_region_mismatch
@@ -239,6 +240,7 @@ def airr_tsv_output(
                     dg[0][0] if dg else "",
                     "%.2f" % dg[1] if dg else "",
                     str(gl.get("d_region_mismatch", "")),
+                    str(gl.get("d_frame", "")),
                     jg[0][1] if jg else "",
                     jg[0][0] if jg else "",
                     "%.2f" % jg[1] if jg else "",

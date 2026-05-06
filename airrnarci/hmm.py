@@ -75,7 +75,7 @@ def _hmm_alignment_to_states(
     seq_length – full length of the query sequence
     """
     reference_string = "".join(
-        "x" if c != "-" else " " for c in domain.alignment.hmm_sequence
+        "x" if c != "." else " " for c in domain.alignment.hmm_sequence
     )
     state_string = domain.alignment.posterior_probabilities
 

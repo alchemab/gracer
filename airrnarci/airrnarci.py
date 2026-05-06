@@ -19,6 +19,7 @@ from .germline import all_germlines  # noqa: F401 — re-exported; cli imports v
 from .germline import _batch_germline_assignment, _ensure_loaded
 from .germline import all_species as all_species  # noqa: F401 — re-exported; cli imports via anarci.anarci
 from .hmm import HMM_path, check_for_j, run_hmmer  # noqa: F401 — re-exported
+from .profile_nw import run_profile_nw
 from .models import DomainResult, SequenceResult  # noqa: F401 — re-exported
 from .output import airr_tsv_output as airr_tsv_output  # noqa: F401 — re-exported for __init__ and cli
 from .output import extract_regions as extract_regions  # noqa: F401 — re-exported for callers
@@ -248,7 +249,9 @@ def number_sequences_from_alignment(
     # Phase 2: batch germline assignment across all collected domains at once
     if pending_germline:
         domain_data = [(sv, seq, ct, cdr3, c_tail) for _, _, sv, seq, ct, cdr3, c_tail in pending_germline]
+        _t_germ = time.perf_counter()
         germline_results = _batch_germline_assignment(domain_data, species)
+        logging.debug("[timing] Germline assignment (%d domains): %.3fs", len(pending_germline), time.perf_counter() - _t_germ)
         for (res_idx, dom_idx, _, _, _, _, _), germlines in zip(
             pending_germline, germline_results
         ):
@@ -267,18 +270,17 @@ def run_airrnarci(
     species: list[str] | None = None,
     bit_score_threshold: float = 80,
     batch_size: int = 10_000,
+    backend: str = "hmmer",
 ) -> list[SequenceResult]:
     """
     Accepts a list of amino-acid sequence strings. Returns list[SequenceResult],
     one per input sequence in the same order.
 
-    Parallelism:
-      * HMM scanning   – one pyhmmer.hmmscan call per batch; pyhmmer uses ncpu C threads.
-      * Post-processing – Python numbering split across ncpu Pool workers.
+    backend selects the alignment engine:
+      "hmmer"      – pyhmmer hmmscan (default, most accurate, supports multi-domain).
+      "profile_nw" – profile Needleman-Wunsch (~3x faster with numba, single domain only).
 
-    batch_size controls how many unique sequences are passed to pyhmmer at once.
-    Smaller batches reduce peak memory at negligible runtime cost; the default of
-    10_000 keeps peak RSS under ~400 MB regardless of total input size.
+    batch_size controls how many unique sequences are passed to the scanner at once.
     """
     if species is None:
         species = ["Homo sapiens", "Mus musculus"]
@@ -318,8 +320,9 @@ def run_airrnarci(
     _t_hmm = time.perf_counter()
 
     unique_results: list[SequenceResult] = []
+    _scan = run_profile_nw if backend == "profile_nw" else run_hmmer
     for batch_seqs in _grouper(batch_size, unique_sequences):
-        alignments = run_hmmer(
+        alignments = _scan(
             batch_seqs,
             ncpu=ncpu,
             hmm_database=database,
@@ -380,6 +383,7 @@ def stream_airrnarci(
     species: list[str] | None = None,
     bit_score_threshold: float = 80,
     batch_size: int = 10_000,
+    backend: str = "hmmer",
 ) -> Iterator[SequenceResult]:
     """
     Generator variant of run_airrnarci. Yields one SequenceResult per input
@@ -407,6 +411,7 @@ def stream_airrnarci(
 
     _ensure_loaded()
 
+    _scan = run_profile_nw if backend == "profile_nw" else run_hmmer
     for batch in _grouper(batch_size, sequences):
         # ── Validate ─────────────────────────────────────────────────────────
         for s in batch:
@@ -422,8 +427,9 @@ def stream_airrnarci(
                 unique_seqs.append((str(len(unique_seqs)), s))
             batch_to_unique.append(seen[s])
 
-        # ── HMM scan + numbering ──────────────────────────────────────────────
-        alignments = run_hmmer(
+        # ── Scan + numbering ──────────────────────────────────────────────────
+        _t_hmm = time.perf_counter()
+        alignments = _scan(
             unique_seqs,
             ncpu=ncpu,
             hmm_database=database,
@@ -432,7 +438,9 @@ def stream_airrnarci(
             restrict=restrict,
         )
         check_for_j(unique_seqs, alignments, scheme)
+        logging.debug("[timing] HMM scan (%d seqs): %.3fs", len(unique_seqs), time.perf_counter() - _t_hmm)
 
+        _t_num = time.perf_counter()
         if ncpu > 1 and len(unique_seqs) >= _POOL_THRESHOLD_PER_CPU * ncpu:
             chunksize = max(1, math.ceil(len(unique_seqs) / ncpu))
             worker_args = [
@@ -449,6 +457,7 @@ def stream_airrnarci(
             unique_results = number_sequences_from_alignment(
                 unique_seqs, alignments, scheme, restrict, assign_germline, species
             )
+        logging.debug("[timing] Numbering (%d seqs): %.3fs", len(unique_seqs), time.perf_counter() - _t_num)
 
         # ── Yield in batch input order ────────────────────────────────────────
         for s, unique_idx in zip(batch, batch_to_unique):

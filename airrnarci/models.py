@@ -253,6 +253,11 @@ class SequenceResult:
         return None
 
     @property
+    def d_frame(self) -> object:
+        d = self._domain0()
+        return d.germlines.get("d_frame") if d else None
+
+    @property
     def c_call(self) -> object:
         d = self._domain0()
         if d and d.germlines.get("c_gene"):

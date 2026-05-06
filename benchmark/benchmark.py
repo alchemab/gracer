@@ -85,10 +85,10 @@ def sample_sequences(
     return plain, named
 
 
-def time_airrnarci(seqs: list[str], ncpu: int, assign_germline: bool = False) -> float:
+def time_airrnarci(seqs: list[str], ncpu: int, assign_germline: bool = False, backend: str = "hmmer") -> float:
     t0 = time.perf_counter()
     run_airrnarci(seqs, scheme=SCHEME, ncpu=ncpu, assign_germline=assign_germline,
-                  restrict={"H"}, species=["Homo sapiens"])
+                  restrict={"H"}, species=["Homo sapiens"], backend=backend)
     return time.perf_counter() - t0
 
 
@@ -230,6 +230,11 @@ def run_benchmarks(
                     lambda n=ncpu: time_airrnarci(plain_seqs, ncpu=n, assign_germline=assign_germline),
                     repeats, r, f"airrnarci_{mode_label}",
                 )
+                _time_block(
+                    f"AirrNARCI profile_nw {mode_label:8s} (ncpu={ncpu:2d})",
+                    lambda n=ncpu: time_airrnarci(plain_seqs, ncpu=n, assign_germline=assign_germline, backend="profile_nw"),
+                    repeats, r, f"airrnarci_nw_{mode_label}",
+                )
 
             if HAS_ANARCI:
                 _time_block(
@@ -282,6 +287,8 @@ def run_benchmarks(
 PALETTE = {
     "airrnarci_single": "#1565C0",
     "airrnarci_parallel": "#42A5F5",
+    "airrnarci_nw_single": "#0D47A1",
+    "airrnarci_nw_parallel": "#90CAF9",
     "anarci_single": "#E65100",
     "anarci_parallel": "#FFAB40",
     "immunum_single": "#2E7D32",
@@ -294,6 +301,8 @@ PALETTE = {
 DISPLAY_LABELS = {
     "airrnarci_single": "AirrNARCI",
     "airrnarci_parallel": "AirrNARCI\nparallel",
+    "airrnarci_nw_single": "AirrNARCI\nNW",
+    "airrnarci_nw_parallel": "AirrNARCI NW\nparallel",
     "anarci_single": "ANARCI",
     "anarci_parallel": "ANARCI\nparallel",
     "immunum_single": "immunum",
@@ -316,6 +325,8 @@ def plot_results(
         "anarci_parallel",
         "airrnarci_single",
         "airrnarci_parallel",
+        "airrnarci_nw_single",
+        "airrnarci_nw_parallel",
         "immunum_single",
         "immunum_polars",
         "antpack_single",

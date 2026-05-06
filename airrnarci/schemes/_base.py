@@ -189,6 +189,11 @@ def smooth_insertions(state_vector: list[tuple[tuple[int, str], int | None]]) ->
                     ):  # More n terminal deletions than insertions found. Likely misalignment.
                         # Preserve the deleted states structure by using the same match annotations
                         new_states = [s for s, _ in state_buffer if s[1] == "m"]
+                        if not new_states:
+                            sv += state_buffer
+                            sv.append(((state_id, state_type), si))
+                            state_buffer = []
+                            continue
                         _first = new_states[0][0]
 
                         # Remove the deletions so that only residue positions are included

@@ -159,23 +159,24 @@ def _score_d_gene(
     cdr3_aa: str,
     chain_type: str,
     species: str,
-) -> tuple[str | None, float, str]:
+) -> tuple[str | None, float, str, int | None]:
     """Sliding-window identity scan of *cdr3_aa* against all D alleles for *species*.
 
-    Returns (allele_name, best_identity, matched_window) where allele_name has
-    the _f{N} frame suffix stripped, or (None, 0.0, "") when unavailable.
+    Returns (allele_name, best_identity, matched_window, frame) where allele_name has
+    the _f{N} frame suffix stripped and frame is 1/2/3, or (None, 0.0, "", None) when unavailable.
     """
     if chain_type not in _D_CHAINS or not cdr3_aa:
-        return None, 0.0, ""
+        return None, 0.0, "", None
 
     key = ("D", chain_type, species)
     alleles = _dc_germlines.get(key)
     if not alleles:
-        return None, 0.0, ""
+        return None, 0.0, "", None
 
     best_allele: str | None = None
     best_identity = 0.0
     best_window = ""
+    best_frame: int | None = None
 
     cdr3_upper = cdr3_aa.upper()
     cdr3_len = len(cdr3_upper)
@@ -183,6 +184,8 @@ def _score_d_gene(
         d_len = len(d_seq)
         if d_len > cdr3_len:
             continue
+        m = _D_ALLELE_FRAME_RE.search(allele)
+        frame = int(m.group()[2]) if m else None
         for start in range(cdr3_len - d_len + 1):
             window = cdr3_upper[start : start + d_len]
             identity = sum(a == b for a, b in zip(window, d_seq)) / d_len
@@ -190,8 +193,9 @@ def _score_d_gene(
                 best_identity = identity
                 best_allele = _D_ALLELE_FRAME_RE.sub("", allele)
                 best_window = window
+                best_frame = frame
 
-    return best_allele, best_identity, best_window
+    return best_allele, best_identity, best_window, best_frame
 
 
 def _score_c_gene(
@@ -383,11 +387,12 @@ def _batch_germline_assignment(
         if v_species is None:
             continue
         if chain_type in _D_CHAINS and cdr3_aa:
-            d_allele, d_id, d_seq = _score_d_gene(cdr3_aa, chain_type, v_species)
+            d_allele, d_id, d_seq, d_frame = _score_d_gene(cdr3_aa, chain_type, v_species)
             if d_allele is not None:
                 results[idx]["d_gene"] = [(v_species, d_allele), d_id]
                 results[idx]["d_region_seq"] = d_seq
                 results[idx]["d_region_mismatch"] = round((1 - d_id) * len(d_seq))
+                results[idx]["d_frame"] = d_frame
         if c_tail_aa:
             c_allele, c_id, c_seq = _score_c_gene(c_tail_aa, chain_type, v_species)
             if c_allele is not None:
@@ -445,11 +450,12 @@ def run_germline_assignment(
                 genes["j_cdr3_residues"] = int(j_data["cdr3_len"][j_idx])
 
     if chain_type in _D_CHAINS and cdr3_aa:
-        d_allele, d_id, d_seq = _score_d_gene(cdr3_aa, chain_type, v_species)
+        d_allele, d_id, d_seq, d_frame = _score_d_gene(cdr3_aa, chain_type, v_species)
         if d_allele is not None:
             genes["d_gene"] = [(v_species, d_allele), d_id]
             genes["d_region_seq"] = d_seq
             genes["d_region_mismatch"] = round((1 - d_id) * len(d_seq))
+            genes["d_frame"] = d_frame
 
     if c_tail_aa:
         c_allele, c_id, c_seq = _score_c_gene(c_tail_aa, chain_type, v_species)

@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from typing import Any
 
-from .output import extract_regions
+from .output import _REGION_DEFS, extract_regions
 
 
 @dataclass
@@ -115,6 +115,22 @@ class DomainResult:
         anchor_n = fwr3[-1] if fwr3 else ""
         anchor_c = fwr4[0] if fwr4 else ""
         return anchor_n + cdr3 + anchor_c
+
+    @property
+    def complete_vdj(self) -> bool | None:
+        """True if the sequence starts at FWR1 and has at least one FWR4 residue."""
+        key = self.scheme if self.scheme in ("imgt", "aho") else f"{self.scheme}_{'H' if self.chain_type == 'H' else 'L'}"
+        region_def = _REGION_DEFS.get(key)
+        if region_def is None:
+            return None
+        fwr1_start = region_def["fwr1"][0]
+        fwr4_start, fwr4_end = region_def["fwr4"]
+        first_pos = next((pos for (pos, _), aa in self.numbering if aa != "-"), None)
+        if first_pos is None:
+            return None
+        if first_pos > fwr1_start:
+            return False
+        return any(fwr4_start <= pos <= fwr4_end and aa != "-" for (pos, _), aa in self.numbering)
 
 
 @dataclass
@@ -330,3 +346,8 @@ class SequenceResult:
     def junction_aa(self) -> str | None:
         d = self._domain0()
         return d.junction_aa if d else None
+
+    @property
+    def complete_vdj(self) -> bool | None:
+        d = self._domain0()
+        return d.complete_vdj if d else None

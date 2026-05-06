@@ -144,6 +144,7 @@ def airr_tsv_output(
         "sequence_id",
         "sequence_aa",
         "annotated",
+        "complete_vdj",
         "locus",
         "hmm_species",
         "hmm_top_score",
@@ -190,6 +191,7 @@ def airr_tsv_output(
                     "F",
                     "",
                     "",
+                    "",
                     top_score_str,
                     "",
                     "",
@@ -221,10 +223,12 @@ def airr_tsv_output(
                 else:
                     region_vals = []
                 junc = domain.junction_aa
+                cvdj = domain.complete_vdj
                 row = [
                     seq_id,
                     result.sequence,
                     "T",
+                    "T" if cvdj else ("F" if cvdj is False else ""),
                     _CHAIN_TYPE_TO_LOCUS.get(domain.chain_type, domain.chain_type),
                     domain.species,
                     top_score_str,
@@ -337,6 +341,7 @@ def results_to_dataframe(
                 "seq_id": sid,
                 "sequence_aa": res.sequence,
                 "annotated": True,
+                "complete_vdj": dom.complete_vdj,
                 "domain_idx": d_idx,
                 "chain_type": dom.chain_type,
                 "species": dom.species,

@@ -117,7 +117,7 @@ class DomainResult:
         return anchor_n + cdr3 + anchor_c
 
     @property
-    def contains_X(self) -> bool:
+    def contains_x(self) -> bool:
         """True if an ambiguous amino acid (X) appears anywhere in the numbered domain."""
         return any(aa == "X" for _, aa in self.numbering)
 
@@ -242,7 +242,10 @@ class SequenceResult:
     def v_call(self) -> object:
         d = self._domain0()
         if d and d.germlines.get("v_gene"):
-            return d.germlines["v_gene"][0][1]
+            v = d.germlines["v_gene"]
+            if len(v) > 2 and v[2]:
+                return ",".join(n[1] for n in v[2])
+            return v[0][1]
         return None
 
     @property
@@ -263,7 +266,10 @@ class SequenceResult:
     def j_call(self) -> object:
         d = self._domain0()
         if d and d.germlines.get("j_gene"):
-            return d.germlines["j_gene"][0][1]
+            j = d.germlines["j_gene"]
+            if len(j) > 2 and j[2]:
+                return ",".join(n[1] for n in j[2])
+            return j[0][1]
         return None
 
     @property
@@ -296,15 +302,18 @@ class SequenceResult:
         return d.germlines.get("d_aa_mismatch") if d else None
 
     @property
-    def c_region_mismatch(self) -> object:
+    def c_aa_mismatch(self) -> object:
         d = self._domain0()
-        return d.germlines.get("c_region_mismatch") if d else None
+        return d.germlines.get("c_aa_mismatch") if d else None
 
     @property
     def d_call(self) -> object:
         d = self._domain0()
         if d and d.germlines.get("d_gene"):
-            return d.germlines["d_gene"][0][1]
+            dg = d.germlines["d_gene"]
+            if len(dg) > 2 and dg[2]:
+                return ",".join(n[1] for n in dg[2])
+            return dg[0][1]
         return None
 
     @property
@@ -330,7 +339,10 @@ class SequenceResult:
     def c_call(self) -> object:
         d = self._domain0()
         if d and d.germlines.get("c_gene"):
-            return d.germlines["c_gene"][0][1]
+            cg = d.germlines["c_gene"]
+            if len(cg) > 2 and cg[2]:
+                return ",".join(n[1] for n in cg[2])
+            return cg[0][1]
         return None
 
     @property
@@ -401,9 +413,9 @@ class SequenceResult:
         return d.junction_aa if d else None
 
     @property
-    def contains_X(self) -> bool | None:
+    def contains_x(self) -> bool | None:
         d = self._domain0()
-        return d.contains_X if d else None
+        return d.contains_x if d else None
 
     @property
     def productive(self) -> bool | None:

@@ -145,7 +145,7 @@ def airr_tsv_output(
         "sequence_aa",
         "annotated",
         "productive",
-        "contains_X",
+        "contains_x",
         "complete_vdj",
         "locus",
         "hmm_species",
@@ -174,9 +174,9 @@ def airr_tsv_output(
         "c_call",
         "c_call_species",
         "c_identity",
-        "c_region_mismatch",
+        "c_aa_mismatch",
         "junction_aa",
-        "junction_length",
+        "junction_aa_length",
     ]
     region_fields = [f"{label}_aa" for label in REGION_LABELS] if annotate_regions else []
     fields = meta_fields + region_fields + [f"{p[0]}{p[1]}".strip() for p in positions]
@@ -210,9 +210,9 @@ def airr_tsv_output(
                     "", "", "", "", "",
                     # j_call, j_call_species, j_identity, j_aa_mismatch, j_germline_start, j_germline_end
                     "", "", "", "", "", "",
-                    # c_call, c_call_species, c_identity, c_region_mismatch
+                    # c_call, c_call_species, c_identity, c_aa_mismatch
                     "", "", "", "",
-                    # junction_aa, junction_length
+                    # junction_aa, junction_aa_length
                     "", "",
                 ] + empty_regions + empty_positions
                 out.write("\t".join(row) + "\n")
@@ -236,7 +236,7 @@ def airr_tsv_output(
                     result.sequence,
                     "T",
                     "T" if domain.productive else "F",
-                    "T" if domain.contains_X else "F",
+                    "T" if domain.contains_x else "F",
                     "T" if cvdj else ("F" if cvdj is False else ""),
                     _CHAIN_TYPE_TO_LOCUS.get(domain.chain_type, domain.chain_type),
                     domain.species,
@@ -245,27 +245,27 @@ def airr_tsv_output(
                     str(domain.bitscore),
                     str(domain.start) if domain.start is not None else "",
                     str(domain.end) if domain.end is not None else "",
-                    v[0][1] if v else "",
+                    ",".join(n[1] for n in v[2]) if v and v[2] else (v[0][1] if v else ""),
                     v[0][0] if v else "",
                     "%.2f" % v[1] if v else "",
                     str(gl.get("v_aa_mismatch", "")),
                     str(domain.v_germline_start) if domain.v_germline_start is not None else "",
                     str(domain.v_germline_end) if domain.v_germline_end is not None else "",
-                    dg[0][1] if dg else "",
+                    ",".join(n[1] for n in dg[2]) if dg and dg[2] else (dg[0][1] if dg else ""),
                     dg[0][0] if dg else "",
                     "%.2f" % dg[1] if dg else "",
                     str(gl.get("d_aa_mismatch", "")),
                     str(gl.get("d_frame", "")),
-                    jg[0][1] if jg else "",
+                    ",".join(n[1] for n in jg[2]) if jg and jg[2] else (jg[0][1] if jg else ""),
                     jg[0][0] if jg else "",
                     "%.2f" % jg[1] if jg else "",
                     str(gl.get("j_aa_mismatch", "")),
                     str(domain.j_germline_start) if domain.j_germline_start is not None else "",
                     str(domain.j_germline_end) if domain.j_germline_end is not None else "",
-                    cg[0][1] if cg else "",
+                    ",".join(n[1] for n in cg[2]) if cg and cg[2] else (cg[0][1] if cg else ""),
                     cg[0][0] if cg else "",
                     "%.2f" % cg[1] if cg else "",
-                    str(gl.get("c_region_mismatch", "")),
+                    str(gl.get("c_aa_mismatch", "")),
                     junc if junc is not None else "",
                     str(len(junc)) if junc is not None else "",
                 ] + region_vals + [numbering_dict.get(p, "-") for p in positions]
@@ -355,7 +355,7 @@ def results_to_dataframe(
                 "sequence_aa": res.sequence,
                 "annotated": True,
                 "productive": dom.productive,
-                "contains_X": dom.contains_X,
+                "contains_x": dom.contains_x,
                 "complete_vdj": dom.complete_vdj,
                 "domain_idx": d_idx,
                 "chain_type": dom.chain_type,

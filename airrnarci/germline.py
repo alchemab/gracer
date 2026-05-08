@@ -117,14 +117,15 @@ def _build_state_bytes(state_vector: list[tuple[tuple[int, str], int | None]], s
 
 def _score_germlines(
     state_bytes: bytes, gene_type: str, chain_type: str, allowed_species: list[str] | None = None
-) -> tuple[tuple[str, str] | None, float, int]:
+) -> tuple[tuple[str, str] | None, float, int, list[tuple[str, str]]]:
     """
     Vectorised germline identity scoring via numpy.
-    Returns (best_name_tuple, best_identity, best_idx) or (None, 0.0, -1).
+    Returns (best_name_tuple, best_identity, best_idx, all_tied_names) or (None, 0.0, -1, []).
+    all_tied_names contains all alleles sharing the best identity score.
     """
     key = (gene_type, chain_type)
     if key not in _germline_np:
-        return None, 0.0, -1
+        return None, 0.0, -1, []
 
     data = _germline_np[key]
     matrix = data["matrix"]  # (n_genes, 128) uint8
@@ -145,8 +146,15 @@ def _score_germlines(
         identities[~_species_mask_cache[cache_key]] = -1.0
 
     best_idx = int(np.argmax(identities))
-    best_id = float(max(0.0, identities[best_idx]))
-    return names[best_idx], best_id, best_idx
+    best_raw = float(identities[best_idx])
+    best_id = float(max(0.0, best_raw))
+
+    if best_raw <= 0.0:
+        return names[best_idx], best_id, best_idx, []
+
+    tied_indices = np.where(identities == best_raw)[0]
+    all_tied = sorted([names[i] for i in tied_indices], key=lambda x: x[1])
+    return names[best_idx], best_id, best_idx, all_tied
 
 
 # ── D / C gene scoring ────────────────────────────────────────────────────────
@@ -159,24 +167,28 @@ def _score_d_gene(
     cdr3_aa: str,
     chain_type: str,
     species: str,
-) -> tuple[str | None, float, str, int | None]:
+) -> tuple[str | None, float, str, int | None, list[tuple[str, str]]]:
     """Sliding-window identity scan of *cdr3_aa* against all D alleles for *species*.
 
-    Returns (allele_name, best_identity, matched_window, frame) where allele_name has
-    the _f{N} frame suffix stripped and frame is 1/2/3, or (None, 0.0, "", None) when unavailable.
+    Returns (allele_name, best_identity, matched_window, frame, all_tied) where allele_name
+    has the _f{N} frame suffix stripped, frame is 1/2/3, and all_tied is the list of
+    (species, allele) tuples sharing the best identity (deduplicated after frame strip).
+    Returns (None, 0.0, "", None, []) when unavailable.
     """
     if chain_type not in _D_CHAINS or not cdr3_aa:
-        return None, 0.0, "", None
+        return None, 0.0, "", None, []
 
     key = ("D", chain_type, species)
     alleles = _dc_germlines.get(key)
     if not alleles:
-        return None, 0.0, "", None
+        return None, 0.0, "", None, []
 
     best_allele: str | None = None
     best_identity = 0.0
     best_window = ""
     best_frame: int | None = None
+    tied_alleles: list[str] = []
+    seen_tied: set[str] = set()
 
     cdr3_upper = cdr3_aa.upper()
     cdr3_len = len(cdr3_upper)
@@ -186,39 +198,52 @@ def _score_d_gene(
             continue
         m = _D_ALLELE_FRAME_RE.search(allele)
         frame = int(m.group()[2]) if m else None
+        base_allele = _D_ALLELE_FRAME_RE.sub("", allele)
         for start in range(cdr3_len - d_len + 1):
             window = cdr3_upper[start : start + d_len]
             identity = sum(a == b for a, b in zip(window, d_seq)) / d_len
             if identity > best_identity:
                 best_identity = identity
-                best_allele = _D_ALLELE_FRAME_RE.sub("", allele)
+                best_allele = base_allele
                 best_window = window
                 best_frame = frame
+                tied_alleles = []
+                seen_tied = set()
+                if base_allele not in seen_tied:
+                    tied_alleles.append(base_allele)
+                    seen_tied.add(base_allele)
+            elif identity == best_identity and best_identity > 0.0:
+                if base_allele not in seen_tied:
+                    tied_alleles.append(base_allele)
+                    seen_tied.add(base_allele)
 
-    return best_allele, best_identity, best_window, best_frame
+    all_tied = sorted([(species, a) for a in tied_alleles], key=lambda x: x[1])
+    return best_allele, best_identity, best_window, best_frame, all_tied
 
 
 def _score_c_gene(
     c_tail_aa: str,
     chain_type: str,
     species: str,
-) -> tuple[str | None, float, str]:
+) -> tuple[str | None, float, str, list[tuple[str, str]]]:
     """Identity scoring of the post-J sequence tail against C gene references.
 
-    Returns (allele_name, identity, matched_seq) where matched_seq is the
-    overlap prefix used for scoring, or (None, 0.0, "") when unavailable.
+    Returns (allele_name, identity, matched_seq, all_tied) where matched_seq is the
+    overlap prefix used for scoring and all_tied is the list of (species, allele) tuples
+    sharing the best identity. Returns (None, 0.0, "", []) when unavailable.
     """
     if len(c_tail_aa) < 20:
-        return None, 0.0, ""
+        return None, 0.0, "", []
 
     key = ("C", chain_type, species)
     alleles = _dc_germlines.get(key)
     if not alleles:
-        return None, 0.0, ""
+        return None, 0.0, "", []
 
     best_allele: str | None = None
     best_identity = 0.0
     best_window = ""
+    tied_alleles: list[str] = []
 
     tail_upper = c_tail_aa.upper()
     tail_len = len(tail_upper)
@@ -232,8 +257,12 @@ def _score_c_gene(
             best_identity = identity
             best_allele = allele
             best_window = window
+            tied_alleles = [allele]
+        elif identity == best_identity and best_identity > 0.0:
+            tied_alleles.append(allele)
 
-    return best_allele, best_identity, best_window
+    all_tied = sorted([(species, a) for a in tied_alleles], key=lambda x: x[1])
+    return best_allele, best_identity, best_window, all_tied
 
 
 # ── Batched V/J scoring helpers ───────────────────────────────────────────────
@@ -269,7 +298,9 @@ def _assign_v_genes(
     v_ident = np.where(v_n_nongap > 0, v_matches / v_n_nongap, 0.0)
     v_ident[:, ~v_sp_mask] = -1.0
     v_best_indices = v_ident.argmax(axis=1)
-    v_best_identities = np.maximum(0.0, v_ident[np.arange(len(chunk_idx)), v_best_indices])
+    v_raw_best = v_ident[np.arange(len(chunk_idx)), v_best_indices]
+    v_best_identities = np.maximum(0.0, v_raw_best)
+    v_tied_mask = (v_ident == v_raw_best[:, None]) & (v_raw_best[:, None] > 0.0)
 
     v_best_germlines = v_matrix[v_best_indices]  # (n_queries, 128)
     _g_nongap = v_best_germlines != ord("-")
@@ -284,6 +315,8 @@ def _assign_v_genes(
         v_gene_name = v_names[v_best_idx]
         results[global_idx]["v_gene"][0] = v_gene_name
         results[global_idx]["v_gene"][1] = v_identity
+        tied_indices = np.where(v_tied_mask[chunk_local_idx])[0]
+        results[global_idx]["v_gene"][2] = sorted([v_names[i] for i in tied_indices], key=lambda x: x[1])
         results[global_idx]["v_aa_mismatch"] = int(v_mismatch[chunk_local_idx])
         if "cdr3_len" in v_data:
             results[global_idx]["v_cdr3_residues"] = int(v_data["cdr3_len"][v_best_idx])
@@ -326,9 +359,9 @@ def _assign_j_genes(
         j_ident = np.where(j_n_nongap > 0, j_matches / j_n_nongap, 0.0)
         j_ident[:, ~j_species_mask] = -1.0
         j_best_indices = j_ident.argmax(axis=1)
-        j_best_identities = np.maximum(
-            0.0, j_ident[np.arange(len(species_domain_pairs)), j_best_indices]
-        )
+        j_raw_best = j_ident[np.arange(len(species_domain_pairs)), j_best_indices]
+        j_best_identities = np.maximum(0.0, j_raw_best)
+        j_tied_mask = (j_ident == j_raw_best[:, None]) & (j_raw_best[:, None] > 0.0)
 
         j_best_germlines = j_matrix[j_best_indices]  # (n_group, 128)
         _jg_nongap = j_best_germlines != ord("-")
@@ -341,6 +374,8 @@ def _assign_j_genes(
             j_identity = float(j_best_identities[k])
             results[global_idx]["j_gene"][0] = j_names[j_best_idx]
             results[global_idx]["j_gene"][1] = j_identity
+            tied_indices = np.where(j_tied_mask[k])[0]
+            results[global_idx]["j_gene"][2] = sorted([j_names[i] for i in tied_indices], key=lambda x: x[1])
             results[global_idx]["j_aa_mismatch"] = int(j_mismatch[k])
             if "cdr3_len" in j_data:
                 results[global_idx]["j_cdr3_residues"] = int(j_data["cdr3_len"][j_best_idx])
@@ -365,7 +400,7 @@ def _batch_germline_assignment(
         allowed_species = all_species
 
     n = len(domain_data)
-    results: list[dict[str, Any]] = [{"v_gene": [None, None], "j_gene": [None, None]} for _ in range(n)]
+    results: list[dict[str, Any]] = [{"v_gene": [None, None, None], "j_gene": [None, None, None]} for _ in range(n)]
 
     by_chain: dict[str, list[int]] = defaultdict(list)
     for idx, (_, _, chain_type, _, _) in enumerate(domain_data):
@@ -395,18 +430,18 @@ def _batch_germline_assignment(
         if v_species is None:
             continue
         if chain_type in _D_CHAINS and cdr3_aa:
-            d_allele, d_id, d_seq, d_frame = _score_d_gene(cdr3_aa, chain_type, v_species)
+            d_allele, d_id, d_seq, d_frame, d_tied = _score_d_gene(cdr3_aa, chain_type, v_species)
             if d_allele is not None:
-                results[idx]["d_gene"] = [(v_species, d_allele), d_id]
+                results[idx]["d_gene"] = [(v_species, d_allele), d_id, d_tied]
                 results[idx]["d_region_seq"] = d_seq
                 results[idx]["d_aa_mismatch"] = round((1 - d_id) * len(d_seq))
                 results[idx]["d_frame"] = d_frame
         if c_tail_aa:
-            c_allele, c_id, c_seq = _score_c_gene(c_tail_aa, chain_type, v_species)
+            c_allele, c_id, c_seq, c_tied = _score_c_gene(c_tail_aa, chain_type, v_species)
             if c_allele is not None:
-                results[idx]["c_gene"] = [(v_species, c_allele), c_id]
+                results[idx]["c_gene"] = [(v_species, c_allele), c_id, c_tied]
                 results[idx]["c_region_seq"] = c_seq
-                results[idx]["c_region_mismatch"] = round((1 - c_id) * len(c_seq))
+                results[idx]["c_aa_mismatch"] = round((1 - c_id) * len(c_seq))
 
     return results
 
@@ -421,8 +456,8 @@ def run_germline_assignment(
 ) -> dict[str, Any]:
     """Find the closest V/J/D/C germline genes by vectorised identity scoring."""
     _ensure_loaded()
-    v_gene_entry: list[Any] = [None, None]
-    j_gene_entry: list[Any] = [None, None]
+    v_gene_entry: list[Any] = [None, None, None]
+    j_gene_entry: list[Any] = [None, None, None]
     genes: dict[str, Any] = {"v_gene": v_gene_entry, "j_gene": j_gene_entry}
 
     if ("V", chain_type) not in _germline_np:
@@ -434,12 +469,13 @@ def run_germline_assignment(
     state_bytes = _build_state_bytes(state_vector, sequence)
     state_arr = np.frombuffer(state_bytes, dtype=np.uint8)
 
-    v_name, v_id, v_idx = _score_germlines(state_bytes, "V", chain_type, allowed_species)
+    v_name, v_id, v_idx, v_tied = _score_germlines(state_bytes, "V", chain_type, allowed_species)
     if v_name is None:
         return genes
 
     v_gene_entry[0] = v_name
     v_gene_entry[1] = v_id
+    v_gene_entry[2] = v_tied
     v_data = _germline_np[("V", chain_type)]
     v_row = v_data["matrix"][v_idx]
     _vg_nongap = v_row != ord("-")
@@ -452,10 +488,11 @@ def run_germline_assignment(
 
     v_species = v_name[0]
     if ("J", chain_type) in _germline_np:
-        j_name, j_id, j_idx = _score_germlines(state_bytes, "J", chain_type, [v_species])
+        j_name, j_id, j_idx, j_tied = _score_germlines(state_bytes, "J", chain_type, [v_species])
         if j_name is not None and j_id >= 0:
             j_gene_entry[0] = j_name
             j_gene_entry[1] = j_id
+            j_gene_entry[2] = j_tied
             j_data = _germline_np[("J", chain_type)]
             j_row = j_data["matrix"][j_idx]
             _jg_nongap = j_row != ord("-")
@@ -467,18 +504,18 @@ def run_germline_assignment(
                 genes["j_cdr3_residues"] = int(j_data["cdr3_len"][j_idx])
 
     if chain_type in _D_CHAINS and cdr3_aa:
-        d_allele, d_id, d_seq, d_frame = _score_d_gene(cdr3_aa, chain_type, v_species)
+        d_allele, d_id, d_seq, d_frame, d_tied = _score_d_gene(cdr3_aa, chain_type, v_species)
         if d_allele is not None:
-            genes["d_gene"] = [(v_species, d_allele), d_id]
+            genes["d_gene"] = [(v_species, d_allele), d_id, d_tied]
             genes["d_region_seq"] = d_seq
             genes["d_aa_mismatch"] = round((1 - d_id) * len(d_seq))
             genes["d_frame"] = d_frame
 
     if c_tail_aa:
-        c_allele, c_id, c_seq = _score_c_gene(c_tail_aa, chain_type, v_species)
+        c_allele, c_id, c_seq, c_tied = _score_c_gene(c_tail_aa, chain_type, v_species)
         if c_allele is not None:
-            genes["c_gene"] = [(v_species, c_allele), c_id]
+            genes["c_gene"] = [(v_species, c_allele), c_id, c_tied]
             genes["c_region_seq"] = c_seq
-            genes["c_region_mismatch"] = round((1 - c_id) * len(c_seq))
+            genes["c_aa_mismatch"] = round((1 - c_id) * len(c_seq))
 
     return genes

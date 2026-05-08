@@ -309,23 +309,21 @@ def _read_input_file(filepath: str) -> list[str]:
 
     if suffix == ".parquet":
         df = pd.read_parquet(filepath)
-        col = next((c for c in ("sequence_aa", "sequence") if c in df.columns), None)
-        if col is None:
+        if "sequence_aa" not in df.columns:
             _err.print(
-                "[bold red]Error:[/bold red] Input Parquet must have a 'sequence' or 'sequence_aa' column."
+                "[bold red]Error:[/bold red] Input Parquet must have a 'sequence_aa' column."
             )
             raise typer.Exit(1)
-        return list(df[col].tolist())
+        return list(df["sequence_aa"].tolist())
 
     delimiter = "\t" if suffix == ".tsv" else ","
     df = pd.read_csv(filepath, delimiter=delimiter)
-    col = next((c for c in ("sequence_aa", "sequence") if c in df.columns), None)
-    if col is None:
+    if "sequence_aa" not in df.columns:
         _err.print(
-            "[bold red]Error:[/bold red] Input TSV/CSV must have a 'sequence' or 'sequence_aa' column."
+            "[bold red]Error:[/bold red] Input TSV/CSV must have a 'sequence_aa' column."
         )
         raise typer.Exit(1)
-    return list(df[col].tolist())
+    return list(df["sequence_aa"].tolist())
 
 
 @app.command(

@@ -60,11 +60,11 @@ def tsv_file(tmp_path):
     p = tmp_path / "input.tsv"
     with p.open("w", newline="") as fh:
         writer = csv.DictWriter(
-            fh, fieldnames=["sequence_id", "sequence"], delimiter="\t"
+            fh, fieldnames=["sequence_id", "sequence_aa"], delimiter="\t"
         )
         writer.writeheader()
         for name, seq in zip(NAMES, SEQUENCES):
-            writer.writerow({"sequence_id": name, "sequence": seq})
+            writer.writerow({"sequence_id": name, "sequence_aa": seq})
     return p
 
 
@@ -72,10 +72,10 @@ def tsv_file(tmp_path):
 def csv_file(tmp_path):
     p = tmp_path / "input.csv"
     with p.open("w", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=["sequence_id", "sequence"])
+        writer = csv.DictWriter(fh, fieldnames=["sequence_id", "sequence_aa"])
         writer.writeheader()
         for name, seq in zip(NAMES, SEQUENCES):
-            writer.writerow({"sequence_id": name, "sequence": seq})
+            writer.writerow({"sequence_id": name, "sequence_aa": seq})
     return p
 
 
@@ -83,7 +83,7 @@ def csv_file(tmp_path):
 def parquet_file(tmp_path):
     pytest.importorskip("pyarrow", reason="pyarrow required for parquet tests")
     p = tmp_path / "input.parquet"
-    df = pd.DataFrame({"sequence_id": NAMES, "sequence": SEQUENCES})
+    df = pd.DataFrame({"sequence_id": NAMES, "sequence_aa": SEQUENCES})
     df.to_parquet(p, index=False)
     return p
 
@@ -179,15 +179,13 @@ def test_cli_parquet_sequence_aa_column(tmp_path):
     assert _row_count(outfile) == len(SEQUENCES)
 
 
-def test_cli_sequence_aa_takes_priority_over_sequence(tmp_path):
-    """When both columns exist, sequence_aa is used and sequence is ignored."""
-    p = tmp_path / "both_cols.tsv"
+def test_cli_sequence_column_rejected(tmp_path):
+    """Files with only a 'sequence' column (not 'sequence_aa') must be rejected."""
+    p = tmp_path / "sequence_only.tsv"
     with p.open("w", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=["sequence", "sequence_aa"], delimiter="\t")
+        writer = csv.DictWriter(fh, fieldnames=["sequence_id", "sequence"], delimiter="\t")
         writer.writeheader()
-        for seq in SEQUENCES:
-            writer.writerow({"sequence": "MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM", "sequence_aa": seq})
-    outfile = _run_cli(p, tmp_path)
-    df = pd.read_csv(outfile, sep="\t")
-    # If sequence_aa was used, we get real antibody sequences; sequence column has garbage
-    assert "T" in df["annotated"].values
+        for name, seq in zip(NAMES, SEQUENCES):
+            writer.writerow({"sequence_id": name, "sequence": seq})
+    result = runner.invoke(app, [str(p), "--outfile", str(tmp_path / "out.tsv")])
+    assert result.exit_code != 0

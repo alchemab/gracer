@@ -149,7 +149,7 @@ airrnarci [OPTIONS] [INPUT_FILE]
 
 | Option | Description |
 | --- | --- |
-| `INPUT_FILE` | FASTA (`.fa`/`.fasta`/`.faa`/`.gz`), AIRR TSV (`.tsv`), CSV (`.csv`), or Parquet (`.parquet`). Omit (or pass `-`) to read FASTA from stdin. |
+| `INPUT_FILE` | FASTA (`.fa`/`.fasta`/`.faa`/`.gz`), AIRR TSV (`.tsv`), CSV (`.csv`), or Parquet (`.parquet`). TSV/CSV/Parquet files must contain a `sequence_aa` column. Omit (or pass `-`) to read FASTA from stdin. |
 | `--scheme`, `-s` | Numbering scheme: `imgt` (default), `chothia`, `kabat`, `martin`, `aho`, `wolfguy` |
 | `--outfile`, `-o` | Output TSV path (default: `airrnarci_output.tsv`). Pass `-` to write to stdout. |
 | `--restrict`, `-r` | Restrict to chain types: AIRR locus names (`IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD`) or groups (`ig`, `tr`, `heavy`, `light`) |

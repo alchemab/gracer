@@ -95,7 +95,7 @@ def _hmm_alignment_to_states(
     _hmm_length = get_hmm_length(species, ctype)
 
     # Handle N-terminal modifications for the first domain only
-    if order == 0 and _hmm_start and _hmm_start < 5:
+    if order == 0 and _hmm_start:
         n_extend = _hmm_start
         if _hmm_start > _seq_start:
             n_extend = min(_seq_start, _hmm_start - _seq_start)

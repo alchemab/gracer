@@ -161,13 +161,14 @@ def _nw_jit_local_c(
     del_open: np.ndarray,
     del_ext: np.ndarray,
 ):
-    """Profile-local NW with a free C-terminal sequence flank.
+    """Profile-local NW with free N- and C-terminal sequence flanks.
 
-    Identical DP to _nw_jit, but the best alignment end is found by scanning
-    all (i, j) pairs rather than only the last row (i=L).  Sequence residues
-    after the best i are silently discarded as C-terminal flank, mirroring
-    HMMER's C-state.  This prevents artefact tails (read-through, primer
-    carry-over) from being force-fit into FWR4 profile positions.
+    Identical DP to _nw_jit but initialises dp_M[0,j]=0 for all j (free
+    N-terminal profile skip) AND dp_M[i,0]=0 for all i (free N-terminal
+    sequence skip), so leading residues that score better as pre-domain flank
+    are silently dropped rather than forced into early insertion slots.  The
+    best alignment end is found by scanning all (i,j) pairs; residues after
+    best_i are discarded as C-terminal flank, mirroring HMMER's N/C-states.
 
     Returns (dp_M, dp_I, dp_D, tb_M, tb_I, tb_D, best_score, best_i, best_j,
     best_state).
@@ -183,6 +184,8 @@ def _nw_jit_local_c(
     tb_D = np.zeros((L + 1, M + 1), dtype=numba.int8)
     for j in range(M + 1):
         dp_M[0, j] = np.float64(0.0)
+    for i in range(L + 1):
+        dp_M[i, 0] = np.float64(0.0)
     for i in range(1, L + 1):
         aa = seq_enc[i - 1]
         for j in range(1, M + 1):
@@ -269,7 +272,7 @@ def _profile_nw(
         # genuine FWR4 residues, not artefact tail.  Rescan row L of the already-
         # computed matrices to force consumption of all sequence residues.
         L = len(seq_enc)
-        if L - start_i < 3:
+        if L - start_i <= 3:
             start_i = L
             best_score = _NEG_INF
             for j in range(dp_M.shape[1]):
@@ -304,7 +307,20 @@ def _profile_nw(
 
 
 def _states_to_sv(nw_states: list) -> _StateVector:
-    return [((j, st), None if seq_idx < 0 else seq_idx) for j, seq_idx, st in nw_states]
+    # HMMER records insertions at the profile position AFTER the preceding match
+    # (h advances on each match before the insertion is appended). NW keeps j
+    # fixed, so NW insertions are at the same profile position as the preceding
+    # match. Shift NW insertion positions by +1 to match HMMER's convention so
+    # that smooth_insertions (designed for HMMER's encoding) works correctly.
+    result = []
+    last_M: int | None = None
+    for j, seq_idx, st in nw_states:
+        if st == 'm':
+            last_M = j
+        elif st == 'i' and last_M is not None:
+            j = last_M + 1
+        result.append(((j, st), None if seq_idx < 0 else seq_idx))
+    return result
 
 
 def _process_sequence(
@@ -331,7 +347,7 @@ def _process_sequence(
     if best_score < bit_score_threshold or best_profile is None or not best_states:
         return [], [], [], 0.0
 
-    pname, _M, _, _, _, _, _, spp, ct = best_profile
+    pname, _M, pssm, ins_open, ins_ext, del_open, del_ext, spp, ct = best_profile
 
     if ct == 'L':
         cdr2_matches = [i for i, (j, si, st) in enumerate(best_states)

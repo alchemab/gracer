@@ -166,9 +166,10 @@ class TestStatesToSV:
         assert _states_to_sv([(5, -1, "d")]) == [((5, "d"), None)]
 
     def test_mixed_states_preserved_in_order(self):
+        # Insertion after match at pos 3 shifts to pos 4 (HMMER convention).
         nw = [(1, 0, "m"), (2, -1, "d"), (3, 1, "m"), (3, 2, "i")]
         sv = _states_to_sv(nw)
-        assert sv == [((1, "m"), 0), ((2, "d"), None), ((3, "m"), 1), ((3, "i"), 2)]
+        assert sv == [((1, "m"), 0), ((2, "d"), None), ((3, "m"), 1), ((4, "i"), 2)]
 
     def test_empty_input(self):
         assert _states_to_sv([]) == []

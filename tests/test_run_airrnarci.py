@@ -44,23 +44,28 @@ def test_run_airrnarci_result_types():
     assert all(isinstance(r, SequenceResult) for r in results)
 
 
-def test_run_airrnarci_antibody_sequences_numbered():
-    results = run_airrnarci(SEQUENCES, scheme="imgt")
+@pytest.mark.parametrize("backend", ["hmmer", "profile_nw"])
+def test_run_airrnarci_antibody_sequences_numbered(backend):
+    results = run_airrnarci(SEQUENCES, scheme="imgt", backend=backend)
     for i in _ANTIBODY_INDICES:
         stem, header, _ = _all_entries[i]
         assert len(results[i].domains) >= 1, (
-            f"{stem} {header} should have at least one domain"
+            f"{stem} {header} should have at least one domain (backend={backend})"
         )
 
 
-def test_run_airrnarci_lysozyme_not_numbered():
-    results = run_airrnarci(SEQUENCES, scheme="imgt")
+@pytest.mark.parametrize("backend", ["hmmer", "profile_nw"])
+def test_run_airrnarci_lysozyme_not_numbered(backend):
+    results = run_airrnarci(SEQUENCES, scheme="imgt", backend=backend)
     for i in _LYSOZYME_INDICES:
-        assert len(results[i].domains) == 0, "lysozyme should have no antibody domains"
+        assert len(results[i].domains) == 0, (
+            f"lysozyme should have no antibody domains (backend={backend})"
+        )
 
 
 
-def test_vl_numbered_with_alpaca_in_species():
+@pytest.mark.parametrize("backend", ["hmmer", "profile_nw"])
+def test_vl_numbered_with_alpaca_in_species(backend):
     """
     Regression: in ANARCI, explicitly listing alpaca in species alongside other
     species silently prevented VL (kappa/lambda) sequences from being numbered.
@@ -75,21 +80,23 @@ def test_vl_numbered_with_alpaca_in_species():
         vl_sequences,
         scheme="imgt",
         assign_germline=True,
+        backend=backend,
     )
     results_with_alpaca = run_airrnarci(
         vl_sequences,
         scheme="imgt",
         assign_germline=True,
         species=["Homo sapiens", "Mus musculus", "Vicugna pacos"],
+        backend=backend,
     )
 
     for seq_idx, entry_idx in enumerate(_VL_INDICES):
         stem, header, _ = _all_entries[entry_idx]
         assert len(results_with_alpaca[seq_idx].domains) >= 1, (
-            f"{stem} {header}: VL not numbered when alpaca is in species"
+            f"{stem} {header}: VL not numbered when alpaca is in species (backend={backend})"
         )
         assert len(results_with_alpaca[seq_idx].domains) == len(results_default[seq_idx].domains), (
-            f"{stem} {header}: domain count differs when alpaca is in species"
+            f"{stem} {header}: domain count differs when alpaca is in species (backend={backend})"
         )
 
 

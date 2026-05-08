@@ -8,7 +8,7 @@ from airrnarci import run_airrnarci
 
 TESTS_DIR = Path(__file__).parent
 ANARCI_OUTPUT_DIR = TESTS_DIR / "anarci_output"
-PEMBROLIZUMAB_FASTA = TESTS_DIR / "test_sequences" / "pembrolizumab.fasta"
+SEQUENCES_DIR = TESTS_DIR / "test_sequences"
 
 
 def _parse_fasta(path: Path) -> dict[str, str]:
@@ -38,32 +38,41 @@ def _load_reference_numbering(json_path: Path) -> list[list[tuple[tuple[int, str
     return result
 
 
+@pytest.mark.parametrize("backend", ["hmmer", "profile_nw"])
 @pytest.mark.parametrize(
-    "seq_name,json_file",
+    "mab,chain",
     [
-        ("vh", "pembrolizumab_vh_anarci_output.json"),
-        ("vl", "pembrolizumab_vl_anarci_output.json"),
+        ("pembrolizumab", "vh"),
+        ("pembrolizumab", "vl"),
+        ("adalimumab", "vh"),
+        ("adalimumab", "vl"),
+        ("evolocumab", "vh"),
+        ("evolocumab", "vl"),
+        ("lecanemab", "vh"),
+        ("lecanemab", "vl"),
     ],
 )
-def test_numbering_matches_reference(seq_name, json_file):
-    sequences = _parse_fasta(PEMBROLIZUMAB_FASTA)
-    seq = sequences[seq_name]
+def test_numbering_matches_reference(mab, chain, backend):
+    sequences = _parse_fasta(SEQUENCES_DIR / f"{mab}.fasta")
+    seq = sequences[chain]
 
-    results = run_airrnarci([seq], scheme="imgt")
+    results = run_airrnarci([seq], scheme="imgt", backend=backend)
     assert len(results) == 1
-    result = results[0]
 
-    reference_domains = _load_reference_numbering(ANARCI_OUTPUT_DIR / json_file)
+    reference_domains = _load_reference_numbering(
+        ANARCI_OUTPUT_DIR / f"{mab}_{chain}_anarci_output.json"
+    )
 
-    assert len(result.domains) == len(reference_domains), (
-        f"{seq_name}: expected {len(reference_domains)} domain(s), got {len(result.domains)}"
+    assert len(results[0].domains) == len(reference_domains), (
+        f"{mab} {chain} backend={backend}: expected {len(reference_domains)} domain(s), "
+        f"got {len(results[0].domains)}"
     )
 
     for domain_idx, (domain, ref_numbering) in enumerate(
-        zip(result.domains, reference_domains)
+        zip(results[0].domains, reference_domains)
     ):
         assert domain.numbering == ref_numbering, (
-            f"{seq_name} domain {domain_idx}: numbering mismatch"
+            f"{mab} {chain} domain {domain_idx} backend={backend}: numbering mismatch"
         )
 
 

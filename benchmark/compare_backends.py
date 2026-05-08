@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 
 from airrnarci import run_airrnarci
 
-THERASABDAB = ROOT / "benchmark" / "therasabdab.csv"
+THERASABDAB = ROOT / "benchmark" / "data" / "therasabdab.csv"
 SCHEME = "imgt"
 
 

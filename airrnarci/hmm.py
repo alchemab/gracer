@@ -303,7 +303,7 @@ def check_for_j(sequences: list[tuple[str, str]], alignments: list[Any], scheme:
         ali = alignment[1][0]
         last_state = ali[-1][0][0]
         last_si = next((si for _, si in reversed(ali) if si is not None), None)
-        if last_state >= IMGT_J_DETECTED_STATE or last_si is None or last_si + 30 >= len(seq):
+        if last_state >= IMGT_J_COMPLETE_STATE or last_si is None or last_si + 15 >= len(seq):
             continue
         cys_si = dict(ali).get((IMGT_CDR3_START_STATE, "m"))
         if cys_si is None:

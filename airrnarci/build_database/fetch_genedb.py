@@ -13,7 +13,7 @@ from typing import Any
 import requests
 
 from . import key_to_label
-from .fetch_ogrdb import _translate
+from .fetch_ogrdb import _reverse_complement, _translate
 
 
 def get_genedb_dataframe(
@@ -271,14 +271,16 @@ def _parse_d_nt_records(
         return []
 
     species_label = key_to_label(species_key)
+    rc_seq = _reverse_complement(nt_seq)
     results: list[tuple[str, str, str, str]] = []
-    for frame in range(3):
-        aa_seq = _translate(nt_seq, frame)
-        if len(aa_seq) < 3:
-            continue
-        allele_f = f"{allele}_f{frame + 1}"
-        out_header = f"GENEDB|{allele_f}|{species_label}|{functional}|D-REGION||||||||||| | |"
-        results.append((out_header, aa_seq, species_key, chain))
+    for strand_seq, suffix in ((nt_seq, "_f"), (rc_seq, "_rf")):
+        for frame in range(3):
+            aa_seq = _translate(strand_seq, frame)
+            if len(aa_seq) < 3:
+                continue
+            allele_f = f"{allele}{suffix}{frame + 1}"
+            out_header = f"GENEDB|{allele_f}|{species_label}|{functional}|D-REGION||||||||||| | |"
+            results.append((out_header, aa_seq, species_key, chain))
     return results
 
 

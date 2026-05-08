@@ -152,6 +152,13 @@ def _translate(nt: str, frame: int = 0) -> str:
     return peptide
 
 
+_RC_TABLE = str.maketrans("ACGTacgt", "TGCAtgca")
+
+
+def _reverse_complement(nt: str) -> str:
+    return nt.translate(_RC_TABLE)[::-1]
+
+
 def _infer_frame(seq_type: str, j_codon_frame: str | None = None) -> int:
     if seq_type in ("V", "D", "C"):
         return 0
@@ -390,15 +397,17 @@ def fetch_species(
                     nt_seq = allele.get("coding_sequence", "")
                     if not nt_seq:
                         continue
-                    for frame in range(3):
-                        aa_seq = _translate(nt_seq, frame)
-                        if len(aa_seq) < 3:
-                            continue
-                        header = _make_header(f"{label}_f{frame + 1}", species_label, gene_type, functional)
-                        buckets.setdefault((species_key, chain, gene_type), []).append(
-                            (header, aa_seq)
-                        )
-                        set_record_count += 1
+                    rc_seq = _reverse_complement(nt_seq)
+                    for strand_seq, suffix in ((nt_seq, "_f"), (rc_seq, "_rf")):
+                        for frame in range(3):
+                            aa_seq = _translate(strand_seq, frame)
+                            if len(aa_seq) < 3:
+                                continue
+                            header = _make_header(f"{label}{suffix}{frame + 1}", species_label, gene_type, functional)
+                            buckets.setdefault((species_key, chain, gene_type), []).append(
+                                (header, aa_seq)
+                            )
+                            set_record_count += 1
                 else:
                     nt_seq = allele.get("coding_sequence", "")
                     frame = _infer_frame(gene_type, allele.get("j_codon_frame"))

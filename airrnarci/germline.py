@@ -160,7 +160,7 @@ def _score_germlines(
 # ── D / C gene scoring ────────────────────────────────────────────────────────
 
 _D_CHAINS = frozenset(("H", "B", "D"))
-_D_ALLELE_FRAME_RE = re.compile(r"_f[123]$")
+_D_ALLELE_FRAME_RE = re.compile(r"_(r?f[123])$")
 
 # Minimum thresholds for reporting a second D segment (D-D fusion).
 _D2_MIN_IDENTITY: float = 0.7
@@ -211,7 +211,11 @@ def _score_d_genes(
         if d_len > cdr3_len:
             continue
         m = _D_ALLELE_FRAME_RE.search(allele)
-        frame = int(m.group()[2]) if m else None
+        if m:
+            tag = m.group(1)
+            frame = int(tag[-1]) if tag.startswith("f") else -int(tag[-1])
+        else:
+            frame = None
         base_allele = _D_ALLELE_FRAME_RE.sub("", allele)
         for start in range(cdr3_len - d_len + 1):
             window = cdr3_upper[start : start + d_len]
@@ -253,7 +257,11 @@ def _score_d_genes(
         if d_len < _D2_MIN_COVERAGE:
             continue
         m = _D_ALLELE_FRAME_RE.search(allele)
-        frame = int(m.group()[2]) if m else None
+        if m:
+            tag = m.group(1)
+            frame = int(tag[-1]) if tag.startswith("f") else -int(tag[-1])
+        else:
+            frame = None
         base_allele = _D_ALLELE_FRAME_RE.sub("", allele)
 
         # Left flank: window must fit entirely before d1_start

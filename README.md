@@ -226,12 +226,12 @@ One numbered variable domain. Multiple `DomainResult` objects appear in `Sequenc
 | `v_call` / `j_call` | `str \| None` | Germline gene names |
 | `v_call_species` / `j_call_species` | `str \| None` | Species of the assigned germline |
 | `v_call_identity` / `j_call_identity` | `float \| None` | Fractional identity to the assigned germline |
-| `v_region_mismatch` / `j_region_mismatch` | `int \| None` | Mismatch count vs assigned germline |
+| `v_aa_mismatch` / `j_aa_mismatch` | `int \| None` | Mismatch count vs assigned germline |
 | `v_region` / `j_region` | `str \| None` | V/J gene region sequences |
 | `d_call` | `str \| None` | D gene name — IGH, TRB, TRD only (see note below) |
 | `d_call_species` | `str \| None` | Species of the assigned D gene |
 | `d_call_identity` | `float \| None` | Fractional identity of the best CDR3 window to the D germline |
-| `d_region_mismatch` | `int \| None` | Mismatch count in the matched CDR3 window |
+| `d_aa_mismatch` | `int \| None` | Mismatch count in the matched CDR3 window |
 | `d_region` | `str \| None` | CDR3 substring that best matched the D germline |
 | `c_call` | `str \| None` | C gene (isotype) name — populated when the input includes the constant region |
 | `c_call_species` | `str \| None` | Species of the assigned C gene |
@@ -491,15 +491,15 @@ All germline columns are only populated when `--assign-germline` is used.
 | `v_call`                                  | V gene name                                                                   |
 | `v_call_species`                          | Species of the assigned V gene                                                |
 | `v_identity`                              | Fractional identity of the V region to the assigned germline                  |
-| `v_region_mismatch`                       | Mismatch count in the V region                                                |
+| `v_aa_mismatch`                           | Mismatch count in the V region                                                |
 | `d_call`                                  | D gene name (IGH, TRB, TRD only)                                              |
 | `d_call_species`                          | Species of the assigned D gene                                                |
 | `d_identity`                              | Fractional identity of the best CDR3 window to the D germline                 |
-| `d_region_mismatch`                       | Mismatch count in the matched CDR3 window                                     |
+| `d_aa_mismatch`                           | Mismatch count in the matched CDR3 window                                     |
 | `j_call`                                  | J gene name                                                                   |
 | `j_call_species`                          | Species of the assigned J gene                                                |
 | `j_identity`                              | Fractional identity of the J region to the assigned germline                  |
-| `j_region_mismatch`                       | Mismatch count in the J region                                                |
+| `j_aa_mismatch`                           | Mismatch count in the J region                                                |
 | `c_call`                                  | C gene (isotype) name; populated when the input includes the constant region  |
 | `c_call_species`                          | Species of the assigned C gene                                                |
 | `c_identity`                              | Fractional identity of the post-J tail to the C germline                      |

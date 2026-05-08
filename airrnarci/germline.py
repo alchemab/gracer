@@ -247,7 +247,7 @@ def _assign_v_genes(
 ) -> dict[str, list[tuple[int, int]]]:
     """
     Score all domains in query_arr (one chunk) against V germlines for chain_type.
-    Writes v_gene / v_region_mismatch into results[global_idx] and returns
+    Writes v_gene / v_aa_mismatch into results[global_idx] and returns
     j_groups_by_species: species -> [(chunk_local_idx, global_idx)] for J scoring.
     """
     v_data = _germline_np[("V", chain_type)]
@@ -271,6 +271,12 @@ def _assign_v_genes(
     v_best_indices = v_ident.argmax(axis=1)
     v_best_identities = np.maximum(0.0, v_ident[np.arange(len(chunk_idx)), v_best_indices])
 
+    v_best_germlines = v_matrix[v_best_indices]  # (n_queries, 128)
+    _g_nongap = v_best_germlines != ord("-")
+    v_overlap = ((query_arr != ord("-")) & _g_nongap).sum(axis=1)
+    v_matches_best = ((query_arr == v_best_germlines) & _g_nongap).sum(axis=1)
+    v_mismatch = (v_overlap - v_matches_best).astype(np.int32)
+
     j_groups_by_species: dict[str, list[tuple[int, int]]] = defaultdict(list)
     for chunk_local_idx, global_idx in enumerate(chunk_idx):
         v_best_idx = int(v_best_indices[chunk_local_idx])
@@ -278,9 +284,7 @@ def _assign_v_genes(
         v_gene_name = v_names[v_best_idx]
         results[global_idx]["v_gene"][0] = v_gene_name
         results[global_idx]["v_gene"][1] = v_identity
-        results[global_idx]["v_region_mismatch"] = round(
-            (1 - v_identity) * int(v_n_nongap[v_best_idx])
-        )
+        results[global_idx]["v_aa_mismatch"] = int(v_mismatch[chunk_local_idx])
         if "cdr3_len" in v_data:
             results[global_idx]["v_cdr3_residues"] = int(v_data["cdr3_len"][v_best_idx])
         j_groups_by_species[v_gene_name[0]].append((chunk_local_idx, global_idx))
@@ -296,7 +300,7 @@ def _assign_j_genes(
 ) -> None:
     """
     Score each species group in j_groups_by_species against J germlines for chain_type.
-    Writes j_gene / j_region_mismatch into results[global_idx].
+    Writes j_gene / j_aa_mismatch into results[global_idx].
     """
     if ("J", chain_type) not in _germline_np:
         return
@@ -326,14 +330,18 @@ def _assign_j_genes(
             0.0, j_ident[np.arange(len(species_domain_pairs)), j_best_indices]
         )
 
+        j_best_germlines = j_matrix[j_best_indices]  # (n_group, 128)
+        _jg_nongap = j_best_germlines != ord("-")
+        j_overlap = ((q != ord("-")) & _jg_nongap).sum(axis=1)
+        j_matches_best = ((q == j_best_germlines) & _jg_nongap).sum(axis=1)
+        j_mismatch = (j_overlap - j_matches_best).astype(np.int32)
+
         for k, (_, global_idx) in enumerate(species_domain_pairs):
             j_best_idx = int(j_best_indices[k])
             j_identity = float(j_best_identities[k])
             results[global_idx]["j_gene"][0] = j_names[j_best_idx]
             results[global_idx]["j_gene"][1] = j_identity
-            results[global_idx]["j_region_mismatch"] = round(
-                (1 - j_identity) * int(j_n_nongap[j_best_idx])
-            )
+            results[global_idx]["j_aa_mismatch"] = int(j_mismatch[k])
             if "cdr3_len" in j_data:
                 results[global_idx]["j_cdr3_residues"] = int(j_data["cdr3_len"][j_best_idx])
 
@@ -391,7 +399,7 @@ def _batch_germline_assignment(
             if d_allele is not None:
                 results[idx]["d_gene"] = [(v_species, d_allele), d_id]
                 results[idx]["d_region_seq"] = d_seq
-                results[idx]["d_region_mismatch"] = round((1 - d_id) * len(d_seq))
+                results[idx]["d_aa_mismatch"] = round((1 - d_id) * len(d_seq))
                 results[idx]["d_frame"] = d_frame
         if c_tail_aa:
             c_allele, c_id, c_seq = _score_c_gene(c_tail_aa, chain_type, v_species)
@@ -424,6 +432,7 @@ def run_germline_assignment(
         allowed_species = all_species
 
     state_bytes = _build_state_bytes(state_vector, sequence)
+    state_arr = np.frombuffer(state_bytes, dtype=np.uint8)
 
     v_name, v_id, v_idx = _score_germlines(state_bytes, "V", chain_type, allowed_species)
     if v_name is None:
@@ -432,8 +441,12 @@ def run_germline_assignment(
     v_gene_entry[0] = v_name
     v_gene_entry[1] = v_id
     v_data = _germline_np[("V", chain_type)]
-    v_n = int(v_data["n_nongap"][v_idx])
-    genes["v_region_mismatch"] = round((1 - v_id) * v_n)
+    v_row = v_data["matrix"][v_idx]
+    _vg_nongap = v_row != ord("-")
+    genes["v_aa_mismatch"] = int(
+        ((state_arr != ord("-")) & _vg_nongap).sum()
+        - ((state_arr == v_row) & _vg_nongap).sum()
+    )
     if "cdr3_len" in v_data:
         genes["v_cdr3_residues"] = int(v_data["cdr3_len"][v_idx])
 
@@ -444,8 +457,12 @@ def run_germline_assignment(
             j_gene_entry[0] = j_name
             j_gene_entry[1] = j_id
             j_data = _germline_np[("J", chain_type)]
-            j_n = int(j_data["n_nongap"][j_idx])
-            genes["j_region_mismatch"] = round((1 - j_id) * j_n)
+            j_row = j_data["matrix"][j_idx]
+            _jg_nongap = j_row != ord("-")
+            genes["j_aa_mismatch"] = int(
+                ((state_arr != ord("-")) & _jg_nongap).sum()
+                - ((state_arr == j_row) & _jg_nongap).sum()
+            )
             if "cdr3_len" in j_data:
                 genes["j_cdr3_residues"] = int(j_data["cdr3_len"][j_idx])
 
@@ -454,7 +471,7 @@ def run_germline_assignment(
         if d_allele is not None:
             genes["d_gene"] = [(v_species, d_allele), d_id]
             genes["d_region_seq"] = d_seq
-            genes["d_region_mismatch"] = round((1 - d_id) * len(d_seq))
+            genes["d_aa_mismatch"] = round((1 - d_id) * len(d_seq))
             genes["d_frame"] = d_frame
 
     if c_tail_aa:

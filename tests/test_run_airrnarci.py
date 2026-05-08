@@ -116,8 +116,6 @@ def test_degenerate_amino_acids_do_not_raise():
 def test_truly_invalid_amino_acids_raise_sequence_error():
     with pytest.raises(SequenceError, match="Unknown amino acid"):
         run_airrnarci(["MKVS1"])
-    with pytest.raises(SequenceError, match="Unknown amino acid"):
-        run_airrnarci(["EVQL*SGG"])
 
 
 def test_below_threshold_sequence_returns_empty_domains():

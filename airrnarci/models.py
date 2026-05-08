@@ -117,20 +117,73 @@ class DomainResult:
         return anchor_n + cdr3 + anchor_c
 
     @property
+    def contains_X(self) -> bool:
+        """True if an ambiguous amino acid (X) appears anywhere in the numbered domain."""
+        return any(aa == "X" for _, aa in self.numbering)
+
+    @property
+    def productive(self) -> bool:
+        """True if the numbered domain contains no stop codon (*) and no ambiguous residue (X)."""
+        return not any(aa in ("*", "X") for _, aa in self.numbering)
+
+    def _region_def(self) -> dict | None:
+        key = self.scheme if self.scheme in ("imgt", "aho") else f"{self.scheme}_{'H' if self.chain_type == 'H' else 'L'}"
+        return _REGION_DEFS.get(key)
+
+    @property
     def complete_vdj(self) -> bool | None:
         """True if the sequence starts at FWR1 and has at least one FWR4 residue."""
-        key = self.scheme if self.scheme in ("imgt", "aho") else f"{self.scheme}_{'H' if self.chain_type == 'H' else 'L'}"
-        region_def = _REGION_DEFS.get(key)
-        if region_def is None:
+        rd = self._region_def()
+        if rd is None:
             return None
-        fwr1_start = region_def["fwr1"][0]
-        fwr4_start, fwr4_end = region_def["fwr4"]
+        fwr1_start = rd["fwr1"][0]
+        fwr4_start, fwr4_end = rd["fwr4"]
         first_pos = next((pos for (pos, _), aa in self.numbering if aa != "-"), None)
         if first_pos is None:
             return None
         if first_pos > fwr1_start:
             return False
         return any(fwr4_start <= pos <= fwr4_end and aa != "-" for (pos, _), aa in self.numbering)
+
+    @property
+    def v_germline_start(self) -> int | None:
+        """First IMGT position covered in the V region (FWR1–FWR3), or None if absent."""
+        rd = self._region_def()
+        if rd is None:
+            return None
+        v_end = rd["fwr3"][1]
+        covered = [pos for (pos, _), aa in self.numbering if aa != "-" and pos <= v_end]
+        return min(covered) if covered else None
+
+    @property
+    def v_germline_end(self) -> int | None:
+        """Last IMGT position covered in the V region (FWR1–FWR3), or None if absent."""
+        rd = self._region_def()
+        if rd is None:
+            return None
+        v_end = rd["fwr3"][1]
+        covered = [pos for (pos, _), aa in self.numbering if aa != "-" and pos <= v_end]
+        return max(covered) if covered else None
+
+    @property
+    def j_germline_start(self) -> int | None:
+        """First IMGT position covered in the J region (FWR4), or None if absent."""
+        rd = self._region_def()
+        if rd is None:
+            return None
+        j_start = rd["fwr4"][0]
+        covered = [pos for (pos, _), aa in self.numbering if aa != "-" and pos >= j_start]
+        return min(covered) if covered else None
+
+    @property
+    def j_germline_end(self) -> int | None:
+        """Last IMGT position covered in the J region (FWR4), or None if absent."""
+        rd = self._region_def()
+        if rd is None:
+            return None
+        j_start = rd["fwr4"][0]
+        covered = [pos for (pos, _), aa in self.numbering if aa != "-" and pos >= j_start]
+        return max(covered) if covered else None
 
 
 @dataclass
@@ -228,19 +281,19 @@ class SequenceResult:
         return None
 
     @property
-    def v_region_mismatch(self) -> object:
+    def v_aa_mismatch(self) -> object:
         d = self._domain0()
-        return d.germlines.get("v_region_mismatch") if d else None
+        return d.germlines.get("v_aa_mismatch") if d else None
 
     @property
-    def j_region_mismatch(self) -> object:
+    def j_aa_mismatch(self) -> object:
         d = self._domain0()
-        return d.germlines.get("j_region_mismatch") if d else None
+        return d.germlines.get("j_aa_mismatch") if d else None
 
     @property
-    def d_region_mismatch(self) -> object:
+    def d_aa_mismatch(self) -> object:
         d = self._domain0()
-        return d.germlines.get("d_region_mismatch") if d else None
+        return d.germlines.get("d_aa_mismatch") if d else None
 
     @property
     def c_region_mismatch(self) -> object:
@@ -348,6 +401,36 @@ class SequenceResult:
         return d.junction_aa if d else None
 
     @property
+    def contains_X(self) -> bool | None:
+        d = self._domain0()
+        return d.contains_X if d else None
+
+    @property
+    def productive(self) -> bool | None:
+        d = self._domain0()
+        return d.productive if d else None
+
+    @property
     def complete_vdj(self) -> bool | None:
         d = self._domain0()
         return d.complete_vdj if d else None
+
+    @property
+    def v_germline_start(self) -> int | None:
+        d = self._domain0()
+        return d.v_germline_start if d else None
+
+    @property
+    def v_germline_end(self) -> int | None:
+        d = self._domain0()
+        return d.v_germline_end if d else None
+
+    @property
+    def j_germline_start(self) -> int | None:
+        d = self._domain0()
+        return d.j_germline_start if d else None
+
+    @property
+    def j_germline_end(self) -> int | None:
+        d = self._domain0()
+        return d.j_germline_end if d else None

@@ -165,6 +165,11 @@ def airr_tsv_output(
         "d_identity",
         "d_aa_mismatch",
         "d_frame",
+        "d2_call",
+        "d2_call_species",
+        "d2_identity",
+        "d2_aa_mismatch",
+        "d2_frame",
         "j_call",
         "j_call_species",
         "j_identity",
@@ -208,6 +213,8 @@ def airr_tsv_output(
                     "", "", "", "", "", "",
                     # d_call, d_call_species, d_identity, d_aa_mismatch, d_frame
                     "", "", "", "", "",
+                    # d2_call, d2_call_species, d2_identity, d2_aa_mismatch, d2_frame
+                    "", "", "", "", "",
                     # j_call, j_call_species, j_identity, j_aa_mismatch, j_germline_start, j_germline_end
                     "", "", "", "", "", "",
                     # c_call, c_call_species, c_identity, c_aa_mismatch
@@ -221,6 +228,7 @@ def airr_tsv_output(
                 gl = domain.germlines if domain.germlines else {}
                 v = gl.get("v_gene")
                 dg = gl.get("d_gene")
+                d2g = gl.get("d2_gene")
                 jg = gl.get("j_gene")
                 cg = gl.get("c_gene")
                 numbering_dict = dict(domain.numbering)
@@ -256,6 +264,11 @@ def airr_tsv_output(
                     "%.2f" % dg[1] if dg else "",
                     str(gl.get("d_aa_mismatch", "")),
                     str(gl.get("d_frame", "")),
+                    ",".join(n[1] for n in d2g[2]) if d2g and d2g[2] else (d2g[0][1] if d2g else ""),
+                    d2g[0][0] if d2g else "",
+                    "%.2f" % d2g[1] if d2g else "",
+                    str(gl.get("d2_aa_mismatch", "")),
+                    str(gl.get("d2_frame", "")),
                     ",".join(n[1] for n in jg[2]) if jg and jg[2] else (jg[0][1] if jg else ""),
                     jg[0][0] if jg else "",
                     "%.2f" % jg[1] if jg else "",

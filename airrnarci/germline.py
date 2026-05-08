@@ -162,36 +162,50 @@ def _score_germlines(
 _D_CHAINS = frozenset(("H", "B", "D"))
 _D_ALLELE_FRAME_RE = re.compile(r"_f[123]$")
 
+# Minimum thresholds for reporting a second D segment (D-D fusion).
+_D2_MIN_IDENTITY: float = 0.7
+_D2_MIN_COVERAGE: int = 4  # minimum D allele length considered for D2
 
-def _score_d_gene(
+
+def _score_d_genes(
     cdr3_aa: str,
     chain_type: str,
     species: str,
-) -> tuple[str | None, float, str, int | None, list[tuple[str, str]]]:
-    """Sliding-window identity scan of *cdr3_aa* against all D alleles for *species*.
+) -> tuple[
+    str | None, float, str, int | None, list[tuple[str, str]], int, int,
+    str | None, float, str, int | None, list[tuple[str, str]],
+]:
+    """Single-pass CDR3 scan for D1 (global best) followed by D2 (best in flanks).
 
-    Returns (allele_name, best_identity, matched_window, frame, all_tied) where allele_name
-    has the _f{N} frame suffix stripped, frame is 1/2/3, and all_tied is the list of
-    (species, allele) tuples sharing the best identity (deduplicated after frame strip).
-    Returns (None, 0.0, "", None, []) when unavailable.
+    Shared setup (cdr3.upper(), allele lookup) runs once for both passes.
+
+    Returns a 12-tuple:
+        (d1_allele, d1_identity, d1_window, d1_frame, d1_tied, d1_start, d1_end,
+         d2_allele, d2_identity, d2_window, d2_frame, d2_tied)
+    d2_allele is None when no second D segment meets _D2_MIN_IDENTITY/_D2_MIN_COVERAGE.
     """
+    _empty = (None, 0.0, "", None, [], 0, 0, None, 0.0, "", None, [])
     if chain_type not in _D_CHAINS or not cdr3_aa:
-        return None, 0.0, "", None, []
+        return _empty  # type: ignore[return-value]
 
     key = ("D", chain_type, species)
     alleles = _dc_germlines.get(key)
     if not alleles:
-        return None, 0.0, "", None, []
-
-    best_allele: str | None = None
-    best_identity = 0.0
-    best_window = ""
-    best_frame: int | None = None
-    tied_alleles: list[str] = []
-    seen_tied: set[str] = set()
+        return _empty  # type: ignore[return-value]
 
     cdr3_upper = cdr3_aa.upper()
     cdr3_len = len(cdr3_upper)
+
+    # ── Pass 1: global best (D1) ──────────────────────────────────────────────
+    d1_allele: str | None = None
+    d1_identity = 0.0
+    d1_window = ""
+    d1_frame: int | None = None
+    d1_start = 0
+    d1_end = 0
+    d1_tied_names: list[str] = []
+    d1_seen: set[str] = set()
+
     for allele, d_seq in alleles:
         d_len = len(d_seq)
         if d_len > cdr3_len:
@@ -202,23 +216,75 @@ def _score_d_gene(
         for start in range(cdr3_len - d_len + 1):
             window = cdr3_upper[start : start + d_len]
             identity = sum(a == b for a, b in zip(window, d_seq)) / d_len
-            if identity > best_identity:
-                best_identity = identity
-                best_allele = base_allele
-                best_window = window
-                best_frame = frame
-                tied_alleles = []
-                seen_tied = set()
-                if base_allele not in seen_tied:
-                    tied_alleles.append(base_allele)
-                    seen_tied.add(base_allele)
-            elif identity == best_identity and best_identity > 0.0:
-                if base_allele not in seen_tied:
-                    tied_alleles.append(base_allele)
-                    seen_tied.add(base_allele)
+            if identity > d1_identity:
+                d1_identity = identity
+                d1_allele = base_allele
+                d1_window = window
+                d1_frame = frame
+                d1_start = start
+                d1_end = start + d_len
+                d1_tied_names = [base_allele]
+                d1_seen = {base_allele}
+            elif identity == d1_identity and d1_identity > 0.0:
+                if base_allele not in d1_seen:
+                    d1_tied_names.append(base_allele)
+                    d1_seen.add(base_allele)
 
-    all_tied = sorted([(species, a) for a in tied_alleles], key=lambda x: x[1])
-    return best_allele, best_identity, best_window, best_frame, all_tied
+    d1_tied = sorted([(species, a) for a in d1_tied_names], key=lambda x: x[1])
+
+    if d1_allele is None:
+        return (None, 0.0, "", None, [], 0, 0, None, 0.0, "", None, [])
+
+    # ── Pass 2: flank scan (D2, D-D fusion) ───────────────────────────────────
+    # Skip entirely when neither flank is wide enough to fit the shortest qualifying allele.
+    if d1_start < _D2_MIN_COVERAGE and cdr3_len - d1_end < _D2_MIN_COVERAGE:
+        return (d1_allele, d1_identity, d1_window, d1_frame, d1_tied, d1_start, d1_end,
+                None, 0.0, "", None, [])
+
+    d2_allele: str | None = None
+    d2_identity = 0.0
+    d2_window = ""
+    d2_frame: int | None = None
+    d2_tied_names: list[str] = []
+    d2_seen: set[str] = set()
+
+    for allele, d_seq in alleles:
+        d_len = len(d_seq)
+        if d_len < _D2_MIN_COVERAGE:
+            continue
+        m = _D_ALLELE_FRAME_RE.search(allele)
+        frame = int(m.group()[2]) if m else None
+        base_allele = _D_ALLELE_FRAME_RE.sub("", allele)
+
+        # Left flank: window must fit entirely before d1_start
+        left_end = d1_start - d_len + 1
+        # Right flank: window must start at or after d1_end
+        right_start = d1_end
+
+        for start in list(range(left_end)) + list(range(right_start, cdr3_len - d_len + 1)):
+            window = cdr3_upper[start : start + d_len]
+            identity = sum(a == b for a, b in zip(window, d_seq)) / d_len
+            if identity > d2_identity:
+                d2_identity = identity
+                d2_allele = base_allele
+                d2_window = window
+                d2_frame = frame
+                d2_tied_names = [base_allele]
+                d2_seen = {base_allele}
+            elif identity == d2_identity and d2_identity > 0.0:
+                if base_allele not in d2_seen:
+                    d2_tied_names.append(base_allele)
+                    d2_seen.add(base_allele)
+
+    if d2_identity < _D2_MIN_IDENTITY:
+        d2_allele = None
+        d2_window = ""
+        d2_frame = None
+        d2_tied_names = []
+
+    d2_tied = sorted([(species, a) for a in d2_tied_names], key=lambda x: x[1])
+    return (d1_allele, d1_identity, d1_window, d1_frame, d1_tied, d1_start, d1_end,
+            d2_allele, d2_identity, d2_window, d2_frame, d2_tied)
 
 
 def _score_c_gene(
@@ -430,12 +496,18 @@ def _batch_germline_assignment(
         if v_species is None:
             continue
         if chain_type in _D_CHAINS and cdr3_aa:
-            d_allele, d_id, d_seq, d_frame, d_tied = _score_d_gene(cdr3_aa, chain_type, v_species)
+            d_allele, d_id, d_seq, d_frame, d_tied, _, _, \
+                d2_allele, d2_id, d2_seq, d2_frame, d2_tied = _score_d_genes(cdr3_aa, chain_type, v_species)
             if d_allele is not None:
                 results[idx]["d_gene"] = [(v_species, d_allele), d_id, d_tied]
                 results[idx]["d_region_seq"] = d_seq
                 results[idx]["d_aa_mismatch"] = round((1 - d_id) * len(d_seq))
                 results[idx]["d_frame"] = d_frame
+                if d2_allele is not None:
+                    results[idx]["d2_gene"] = [(v_species, d2_allele), d2_id, d2_tied]
+                    results[idx]["d2_region_seq"] = d2_seq
+                    results[idx]["d2_aa_mismatch"] = round((1 - d2_id) * len(d2_seq))
+                    results[idx]["d2_frame"] = d2_frame
         if c_tail_aa:
             c_allele, c_id, c_seq, c_tied = _score_c_gene(c_tail_aa, chain_type, v_species)
             if c_allele is not None:
@@ -504,12 +576,18 @@ def run_germline_assignment(
                 genes["j_cdr3_residues"] = int(j_data["cdr3_len"][j_idx])
 
     if chain_type in _D_CHAINS and cdr3_aa:
-        d_allele, d_id, d_seq, d_frame, d_tied = _score_d_gene(cdr3_aa, chain_type, v_species)
+        d_allele, d_id, d_seq, d_frame, d_tied, _, _, \
+            d2_allele, d2_id, d2_seq, d2_frame, d2_tied = _score_d_genes(cdr3_aa, chain_type, v_species)
         if d_allele is not None:
             genes["d_gene"] = [(v_species, d_allele), d_id, d_tied]
             genes["d_region_seq"] = d_seq
             genes["d_aa_mismatch"] = round((1 - d_id) * len(d_seq))
             genes["d_frame"] = d_frame
+            if d2_allele is not None:
+                genes["d2_gene"] = [(v_species, d2_allele), d2_id, d2_tied]
+                genes["d2_region_seq"] = d2_seq
+                genes["d2_aa_mismatch"] = round((1 - d2_id) * len(d2_seq))
+                genes["d2_frame"] = d2_frame
 
     if c_tail_aa:
         c_allele, c_id, c_seq, c_tied = _score_c_gene(c_tail_aa, chain_type, v_species)

@@ -336,6 +336,40 @@ class SequenceResult:
         return d.germlines.get("d_frame") if d else None
 
     @property
+    def d2_call(self) -> object:
+        d = self._domain0()
+        if d and d.germlines.get("d2_gene"):
+            dg = d.germlines["d2_gene"]
+            if len(dg) > 2 and dg[2]:
+                return ",".join(n[1] for n in dg[2])
+            return dg[0][1]
+        return None
+
+    @property
+    def d2_call_identity(self) -> object:
+        d = self._domain0()
+        if d and d.germlines.get("d2_gene"):
+            return d.germlines["d2_gene"][1]
+        return None
+
+    @property
+    def d2_call_species(self) -> object:
+        d = self._domain0()
+        if d and d.germlines.get("d2_gene"):
+            return d.germlines["d2_gene"][0][0]
+        return None
+
+    @property
+    def d2_aa_mismatch(self) -> object:
+        d = self._domain0()
+        return d.germlines.get("d2_aa_mismatch") if d else None
+
+    @property
+    def d2_frame(self) -> object:
+        d = self._domain0()
+        return d.germlines.get("d2_frame") if d else None
+
+    @property
     def c_call(self) -> object:
         d = self._domain0()
         if d and d.germlines.get("c_gene"):

@@ -432,10 +432,9 @@ def fetch_species(
     missing_ig = {"IGH", "IGK", "IGL"} - seen_loci
     if missing_ig:
         strain_desc = f" (strain={strain})" if strain else ""
-        warnings.warn(
-            f"{species_label!r}{strain_desc} is missing IG loci in OGRDB: "
-            f"{', '.join(sorted(missing_ig))}",
-            stacklevel=2,
+        print(
+            f"  Warning: {species_label!r}{strain_desc} is missing IG loci in OGRDB: "
+            f"{', '.join(sorted(missing_ig))}"
         )
 
     return buckets, resolved_set_versions

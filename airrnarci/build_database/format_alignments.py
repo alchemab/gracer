@@ -33,7 +33,6 @@ Combined sequences
 """
 
 import json
-import warnings
 from pathlib import Path
 from typing import IO, Any
 
@@ -162,8 +161,9 @@ def format_j_genes(jalignments: Alignments) -> Alignments:
     }
 
 
-def format_v_genes(valignments: Alignments) -> Alignments:
+def format_v_genes(valignments: Alignments) -> tuple[Alignments, list[str]]:
     new_valignments: Alignments = {}
+    skipped: list[str] = []
     for entry in valignments:
         species, chain_type = entry
         new_valignments[entry] = {}
@@ -175,17 +175,12 @@ def format_v_genes(valignments: Alignments) -> Alignments:
                 sequence = mouse_alpha(sequence)
             elif chain_type == "D" and species == "Mus_musculus":
                 sequence = mouse_delta(sequence)
-            new_valignments[entry][seq] = sequence[:108].ljust(108).replace(" ", ".")
-            if (
-                new_valignments[entry][seq][103] != "C"
-                or new_valignments[entry][seq][22] != "C"
-            ):
-                warnings.warn(
-                    f"Alignment missing CYS at position 23 and/or 104: "
-                    f"{new_valignments[entry][seq]},{entry},{seq}",
-                    stacklevel=2,
-                )
-    return new_valignments
+            formatted = sequence[:108].ljust(108).replace(" ", ".")
+            if formatted[103] != "C" or formatted[22] != "C":
+                skipped.append(f"{seq[1]} ({species}, {chain_type})")
+                continue
+            new_valignments[entry][seq] = formatted
+    return new_valignments, skipped
 
 
 def mouse_delta(sequence: str) -> str:
@@ -503,11 +498,17 @@ def main(
                 exclude_partial=exclude_partial,
             )
 
-    valignments = format_v_genes(valignments)
+    valignments, _ = format_v_genes(valignments)
     jalignments = format_j_genes(jalignments)
 
-    all_valignments = format_v_genes(all_valignments)
+    all_valignments, skipped = format_v_genes(all_valignments)
     all_jalignments = format_j_genes(all_jalignments)
+
+    if skipped:
+        print(
+            f"\nWarning: {len(skipped)} V gene allele(s) skipped — missing conserved CYS "
+            f"at IMGT position 23 and/or 104:\n  " + "\n  ".join(skipped)
+        )
 
     write_germlines(
         all_valignments,

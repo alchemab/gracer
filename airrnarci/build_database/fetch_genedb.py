@@ -13,7 +13,7 @@ from typing import Any
 import requests
 
 from . import key_to_label
-from .translate import _reverse_complement, _translate
+from .translate import _reverse_complement, _translate, _translate_gapped_nt
 
 
 def get_genedb_dataframe(
@@ -53,85 +53,53 @@ def get_genedb_dataframe(
             )
         allowed_species = {ns for s in species if (ns := normalise_species(s)) is not None}
 
-    release_dir = resolve_release(date)
-    fasta_text  = download_fasta(release_dir)
+    release_dir   = resolve_release(date)
+    nt_fasta_text = download_nt_fasta(release_dir)
 
-    rows = []
+    rows: list[dict[str, Any]] = []
     header: str | None = None
-    seq_parts: list[str] = []
-    for line in fasta_text.splitlines():
+    nt_parts: list[str] = []
+    for line in nt_fasta_text.splitlines():
         if line.startswith(">"):
             if header is not None:
-                record = _parse_fasta_record(header, "".join(seq_parts), allowed_species)
-                if record is not None:
-                    rows.append(record)
-            header    = line[1:]
-            seq_parts = []
+                hparts = header.split("|")
+                partial = bool(hparts[13].strip()) if len(hparts) > 13 else False
+                for out_hdr, aa_seq, sp_key, chain, gene_type in _parse_nt_record(header, "".join(nt_parts), allowed_species):
+                    if gene_type != "D":
+                        rows.append({
+                            "gene_type":  gene_type,
+                            "chain_type": chain,
+                            "species":    sp_key,
+                            "gene_name":  out_hdr.split("|")[1],
+                            "sequence":   aa_seq,
+                            "functional": out_hdr.split("|")[3],
+                            "partial":    partial,
+                        })
+            header   = line[1:]
+            nt_parts = []
         else:
-            seq_parts.append(line.strip())
+            nt_parts.append(line.strip())
     if header is not None:
-        record = _parse_fasta_record(header, "".join(seq_parts), allowed_species)
-        if record is not None:
-            rows.append(record)
+        hparts = header.split("|")
+        partial = bool(hparts[13].strip()) if len(hparts) > 13 else False
+        for out_hdr, aa_seq, sp_key, chain, gene_type in _parse_nt_record(header, "".join(nt_parts), allowed_species):
+            if gene_type != "D":
+                rows.append({
+                    "gene_type":  gene_type,
+                    "chain_type": chain,
+                    "species":    sp_key,
+                    "gene_name":  out_hdr.split("|")[1],
+                    "sequence":   aa_seq,
+                    "functional": out_hdr.split("|")[3],
+                    "partial":    partial,
+                })
 
     return pd.DataFrame(rows)
 
 
-def _parse_fasta_record(
-    header: str,
-    seq: str,
-    allowed_species: set[str] | None,
-) -> dict[str, Any] | None:
-    """Parse one IMGT FASTA record; return a field dict or None if the record should be skipped."""
-    parts = header.split("|")
-    if len(parts) < 5:
-        return None
-
-    allele      = parts[1].strip()
-    species_raw = parts[2].strip()
-    functional  = parts[3].strip()
-    region      = parts[4].strip()
-
-    if region not in ("V-REGION", "J-REGION"):
-        return None
-
-    gene_type = "V" if region == "V-REGION" else "J"
-
-    chain_gene = None
-    for prefix, cg in _GENE_MAP.items():
-        if allele.startswith(prefix):
-            chain_gene = cg
-            break
-    if chain_gene is None:
-        return None
-    chain, _ = chain_gene
-
-    species_key = normalise_species(species_raw)
-    if species_key is None:
-        return None
-    if allowed_species is not None and species_key not in allowed_species:
-        return None
-    if chain in _TCR_CHAINS and species_key not in _TCR_SPECIES:
-        return None
-    if chain in ("K", "L") and species_key in _NO_LIGHT_CHAIN:
-        return None
-
-    partial = bool(parts[13].strip()) if len(parts) > 13 else False
-
-    return {
-        "gene_type":  gene_type,
-        "chain_type": chain,
-        "species":    species_key,
-        "gene_name":  allele,
-        "sequence":   seq,
-        "functional": functional,
-        "partial":    partial,
-    }
-
-GITHUB_API   = "https://api.github.com/repos/JamieHeather/genedb-releases/contents/releases"
-RAW_BASE     = "https://raw.githubusercontent.com/JamieHeather/genedb-releases/main/releases"
-FASTA_FILE   = "IMGTGENEDB-ReferenceSequences.fasta-AA-WithGaps-F+ORF+inframeP"
-D_FASTA_FILE = "IMGTGENEDB-ReferenceSequences.fasta-nt-WithoutGaps-F+ORF+inframeP"
+GITHUB_API    = "https://api.github.com/repos/JamieHeather/genedb-releases/contents/releases"
+RAW_BASE      = "https://raw.githubusercontent.com/JamieHeather/genedb-releases/main/releases"
+NT_FASTA_FILE = "IMGTGENEDB-ReferenceSequences.fasta-nt-WithGaps-F+ORF+inframeP"
 
 # Maps IMGT header species string (or its base before any '_breed' suffix) to the
 # underscore-normalised key that format_alignments.py uses in filenames.
@@ -161,6 +129,8 @@ _GENE_MAP = {
 _TCR_CHAINS     = frozenset("ABGD")
 _TCR_SPECIES    = frozenset({"Homo_sapiens", "Mus_musculus"})
 _NO_LIGHT_CHAIN = frozenset({"Vicugna_pacos"})
+
+_REGION_GENE = {"V-REGION": "V", "J-REGION": "J", "D-REGION": "D"}
 
 # (species_key, chain, gene_type) → [(header, seq), ...]
 Buckets = dict[tuple[str, str, str], list[tuple[str, str]]]
@@ -209,35 +179,25 @@ def resolve_release(date: str | None = None) -> str:
     return matches[0]
 
 
-def download_fasta(release_dir: str) -> str:
-    """Download the combined AA-with-gaps FASTA for *release_dir*."""
-    url = f"{RAW_BASE}/{release_dir}/{FASTA_FILE}"
+def download_nt_fasta(release_dir: str) -> str:
+    """Download the combined NT-with-gaps FASTA for *release_dir*."""
+    url = f"{RAW_BASE}/{release_dir}/{NT_FASTA_FILE}"
     print(f"  Downloading {url} ...")
     resp = _session.get(url, timeout=10)
     resp.raise_for_status()
     return str(resp.text)
 
 
-def download_d_fasta(release_dir: str) -> str:
-    """Download the NT-without-gaps FASTA used for D gene translation."""
-    url = f"{RAW_BASE}/{release_dir}/{D_FASTA_FILE}"
-    print(f"  Downloading {url} ...")
-    resp = _session.get(url, timeout=10)
-    resp.raise_for_status()
-    return str(resp.text)
-
-
-def _parse_d_nt_records(
+def _parse_nt_record(
     header: str,
     nt_seq: str,
     allowed_species: set[str] | None,
-) -> list[tuple[str, str, str, str]]:
-    """Parse one IMGT NT FASTA record for a D gene.
+) -> list[tuple[str, str, str, str, str]]:
+    """Parse one IMGT NT FASTA record.
 
-    Returns a list of (out_header, aa_seq, species_key, chain_type) tuples,
-    one per reading frame that produces a non-empty translation (≥3 aa).
-    The out_header is a synthetic IMGT-format header suitable for write and
-    subsequent read_alignment() parsing.
+    Returns a list of (out_header, aa_seq, species_key, chain, gene_type) tuples.
+    D genes yield up to six entries (3 forward frames + 3 reverse-complement frames);
+    V and J genes yield at most one.
     """
     parts = header.split("|")
     if len(parts) < 5:
@@ -248,7 +208,8 @@ def _parse_d_nt_records(
     functional  = parts[3].strip()
     region      = parts[4].strip()
 
-    if region != "D-REGION":
+    gene_type = _REGION_GENE.get(region)
+    if gene_type is None:
         return []
 
     chain_gene = None
@@ -258,9 +219,7 @@ def _parse_d_nt_records(
             break
     if chain_gene is None:
         return []
-    chain, gene_type = chain_gene
-    if gene_type != "D":
-        return []
+    chain, _ = chain_gene
 
     species_key = normalise_species(species_raw)
     if species_key is None:
@@ -269,10 +228,30 @@ def _parse_d_nt_records(
         return []
     if chain in _TCR_CHAINS and species_key not in _TCR_SPECIES:
         return []
+    if chain in ("K", "L") and species_key in _NO_LIGHT_CHAIN:
+        return []
 
     species_label = key_to_label(species_key)
+
+    if gene_type == "V":
+        aa_seq = _translate_gapped_nt(nt_seq)
+        if not aa_seq:
+            return []
+        out_header = f"GENEDB|{allele}|{species_label}|{functional}|V-REGION||||||||||| | |"
+        return [(out_header, aa_seq, species_key, chain, "V")]
+
+    if gene_type == "J":
+        codon_start = parts[7].strip() if len(parts) > 7 else ""
+        frame = int(codon_start) - 1 if codon_start.isdigit() else 0
+        aa_seq = _translate(nt_seq, frame)
+        if not aa_seq:
+            return []
+        out_header = f"GENEDB|{allele}|{species_label}|{functional}|J-REGION||||||||||| | |"
+        return [(out_header, aa_seq, species_key, chain, "J")]
+
+    # D-REGION: 3-frame translation on forward strand and reverse complement
     rc_seq = _reverse_complement(nt_seq)
-    results: list[tuple[str, str, str, str]] = []
+    results: list[tuple[str, str, str, str, str]] = []
     for strand_seq, suffix in ((nt_seq, "_f"), (rc_seq, "_rf")):
         for frame in range(3):
             aa_seq = _translate(strand_seq, frame)
@@ -280,33 +259,18 @@ def _parse_d_nt_records(
                 continue
             allele_f = f"{allele}{suffix}{frame + 1}"
             out_header = f"GENEDB|{allele_f}|{species_label}|{functional}|D-REGION||||||||||| | |"
-            results.append((out_header, aa_seq, species_key, chain))
+            results.append((out_header, aa_seq, species_key, chain, "D"))
     return results
 
 
-def _store(
-    header: str,
-    seq: str,
-    buckets: Buckets,
-    allowed_species: set[str] | None = None,
-) -> None:
-    record = _parse_fasta_record(header, seq, allowed_species or None)
-    if record is None:
-        return
-    key = (record["species"], record["chain_type"], record["gene_type"])
-    buckets.setdefault(key, []).append((header, seq))
-
-
 def split_and_write(
-    fasta_text: str,
+    nt_fasta_text: str,
     allowed_species: set[str] | None = None,
     output_dir: str | Path | None = None,
-    d_fasta_text: str | None = None,
 ) -> None:
     """
-    Parse the combined IMGT FASTA and write per-species per-chain files into
-    fasta/ relative to *output_dir*.  If *d_fasta_text* is provided it is parsed
-    as the NT FASTA for D gene 3-frame translation.
+    Parse the combined IMGT NT FASTA, translate each gene, and write
+    per-species per-chain files into fasta/ relative to *output_dir*.
     """
     base    = Path(output_dir) if output_dir else Path(__file__).parent
     outpath = base / "fasta"
@@ -314,34 +278,20 @@ def split_and_write(
 
     buckets: Buckets = {}
 
-    header2: str | None = None
-    seq_parts2: list[str] = []
-    for line in fasta_text.splitlines():
+    header: str | None = None
+    nt_parts: list[str] = []
+    for line in nt_fasta_text.splitlines():
         if line.startswith(">"):
-            if header2 is not None:
-                _store(header2, "".join(seq_parts2), buckets, allowed_species)
-            header2 = line[1:]
-            seq_parts2 = []
+            if header is not None:
+                for out_hdr, aa_seq, sp_key, chain, gene_type in _parse_nt_record(header, "".join(nt_parts), allowed_species):
+                    buckets.setdefault((sp_key, chain, gene_type), []).append((out_hdr, aa_seq))
+            header   = line[1:]
+            nt_parts = []
         else:
-            seq_parts2.append(line.strip())
-    if header2 is not None:
-        _store(header2, "".join(seq_parts2), buckets, allowed_species)
-
-    if d_fasta_text:
-        hdr: str | None = None
-        nt_parts: list[str] = []
-        for line in d_fasta_text.splitlines():
-            if line.startswith(">"):
-                if hdr is not None:
-                    for out_hdr, aa_seq, sp_key, chain in _parse_d_nt_records(hdr, "".join(nt_parts), allowed_species):
-                        buckets.setdefault((sp_key, chain, "D"), []).append((out_hdr, aa_seq))
-                hdr = line[1:]
-                nt_parts = []
-            else:
-                nt_parts.append(line.strip())
-        if hdr is not None:
-            for out_hdr, aa_seq, sp_key, chain in _parse_d_nt_records(hdr, "".join(nt_parts), allowed_species):
-                buckets.setdefault((sp_key, chain, "D"), []).append((out_hdr, aa_seq))
+            nt_parts.append(line.strip())
+    if header is not None:
+        for out_hdr, aa_seq, sp_key, chain, gene_type in _parse_nt_record(header, "".join(nt_parts), allowed_species):
+            buckets.setdefault((sp_key, chain, gene_type), []).append((out_hdr, aa_seq))
 
     for (species_key, chain, gene_type), records in buckets.items():
         fname = outpath / f"{species_key}_{chain}{gene_type}.fasta"
@@ -384,10 +334,9 @@ def main(
                 f"Valid labels: {valid}"
             )
 
-    release_dir = resolve_release(date)
+    release_dir   = resolve_release(date)
     resolved_date = release_dir.split("_")[0]
-    fasta_text   = download_fasta(release_dir)
-    d_fasta_text = download_d_fasta(release_dir)
-    split_and_write(fasta_text, allowed_species=allowed_keys, output_dir=output_dir, d_fasta_text=d_fasta_text)
+    nt_fasta_text = download_nt_fasta(release_dir)
+    split_and_write(nt_fasta_text, allowed_species=allowed_keys, output_dir=output_dir)
     print("Done.")
     return resolved_date

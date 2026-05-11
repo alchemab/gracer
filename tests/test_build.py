@@ -214,12 +214,13 @@ class TestNormaliseSpecies:
 
 
 class TestSplitAndWrite:
+    # NT sequences: V uses gapped NT (IMGT-style), J uses plain NT with codon_start=1 (field 7)
     _FASTA = (
         ">X12345|IGHV1-1*01|Rattus norvegicus|F|V-REGION|||||||||| | \n"
-        + "A" * 20
+        + "ATG" * 10
         + "\n"
-        ">X67890|IGHJ1*01|Rattus norvegicus|F|J-REGION|||||||||| | \n"
-        "WGQGTLVTVSSATK\n"
+        ">X67890|IGHJ1*01|Rattus norvegicus|F|J-REGION||||||1||||| | \n"
+        "TGGGGTCAGGGCACCCTGGTCACC\n"
     )
 
     def test_writes_fasta_files(self, tmp_path):

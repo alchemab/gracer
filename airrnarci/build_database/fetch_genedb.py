@@ -263,35 +263,98 @@ def _parse_nt_record(
     return results
 
 
+def _parse_nt_for_db(
+    header: str,
+    nt_seq: str,
+    allowed_species: set[str] | None,
+) -> list[tuple[str, str, str, str, str]]:
+    """Return (out_header, ungapped_nt, species_key, chain, gene_type) for NT database building.
+
+    Unlike _parse_nt_record, D genes return one entry (forward ungapped NT, no 6-frame expansion).
+    """
+    parts = header.split("|")
+    if len(parts) < 5:
+        return []
+
+    allele      = parts[1].strip()
+    species_raw = parts[2].strip()
+    functional  = parts[3].strip()
+    region      = parts[4].strip()
+
+    gene_type = _REGION_GENE.get(region)
+    if gene_type is None:
+        return []
+
+    chain_gene = None
+    for prefix, cg in _GENE_MAP.items():
+        if allele.startswith(prefix):
+            chain_gene = cg
+            break
+    if chain_gene is None:
+        return []
+    chain, _ = chain_gene
+
+    species_key = normalise_species(species_raw)
+    if species_key is None:
+        return []
+    if allowed_species is not None and species_key not in allowed_species:
+        return []
+    if chain in _TCR_CHAINS and species_key not in _TCR_SPECIES:
+        return []
+    if chain in ("K", "L") and species_key in _NO_LIGHT_CHAIN:
+        return []
+
+    species_label = key_to_label(species_key)
+    ungapped = nt_seq.replace(".", "").replace("-", "")
+    if not ungapped:
+        return []
+
+    out_header = f"GENEDB|{allele}|{species_label}|{functional}|{region}||||||||||| | |"
+    return [(out_header, ungapped, species_key, chain, gene_type)]
+
+
 def split_and_write(
     nt_fasta_text: str,
     allowed_species: set[str] | None = None,
     output_dir: str | Path | None = None,
+    nt_output_dir: str | Path | None = None,
 ) -> None:
     """
     Parse the combined IMGT NT FASTA, translate each gene, and write
     per-species per-chain files into fasta/ relative to *output_dir*.
+
+    If *nt_output_dir* is provided, also write ungapped NT FASTA files into
+    fasta_nt/ relative to that directory (used for igblastn database building).
     """
     base    = Path(output_dir) if output_dir else Path(__file__).parent
     outpath = base / "fasta"
     outpath.mkdir(parents=True, exist_ok=True)
 
     buckets: Buckets = {}
+    nt_buckets: Buckets = {}
 
     header: str | None = None
     nt_parts: list[str] = []
     for line in nt_fasta_text.splitlines():
         if line.startswith(">"):
             if header is not None:
-                for out_hdr, aa_seq, sp_key, chain, gene_type in _parse_nt_record(header, "".join(nt_parts), allowed_species):
+                raw_nt = "".join(nt_parts)
+                for out_hdr, aa_seq, sp_key, chain, gene_type in _parse_nt_record(header, raw_nt, allowed_species):
                     buckets.setdefault((sp_key, chain, gene_type), []).append((out_hdr, aa_seq))
+                if nt_output_dir is not None:
+                    for out_hdr, nt_seq, sp_key, chain, gene_type in _parse_nt_for_db(header, raw_nt, allowed_species):
+                        nt_buckets.setdefault((sp_key, chain, gene_type), []).append((out_hdr, nt_seq))
             header   = line[1:]
             nt_parts = []
         else:
             nt_parts.append(line.strip())
     if header is not None:
-        for out_hdr, aa_seq, sp_key, chain, gene_type in _parse_nt_record(header, "".join(nt_parts), allowed_species):
+        raw_nt = "".join(nt_parts)
+        for out_hdr, aa_seq, sp_key, chain, gene_type in _parse_nt_record(header, raw_nt, allowed_species):
             buckets.setdefault((sp_key, chain, gene_type), []).append((out_hdr, aa_seq))
+        if nt_output_dir is not None:
+            for out_hdr, nt_seq, sp_key, chain, gene_type in _parse_nt_for_db(header, raw_nt, allowed_species):
+                nt_buckets.setdefault((sp_key, chain, gene_type), []).append((out_hdr, nt_seq))
 
     for (species_key, chain, gene_type), records in buckets.items():
         fname = outpath / f"{species_key}_{chain}{gene_type}.fasta"
@@ -300,6 +363,16 @@ def split_and_write(
                 print(f">{h}", file=f)
                 print(s, file=f)
 
+    if nt_output_dir is not None and nt_buckets:
+        nt_base = Path(nt_output_dir) / "fasta_nt"
+        nt_base.mkdir(parents=True, exist_ok=True)
+        for (species_key, chain, gene_type), records in nt_buckets.items():
+            fname = nt_base / f"{species_key}_{chain}{gene_type}.fasta"
+            with open(fname, "a") as f:
+                for h, s in records:
+                    print(f">{h}", file=f)
+                    print(s, file=f)
+
     print(f"  Wrote {len(buckets)} per-species/chain FASTA files.")
 
 
@@ -307,13 +380,16 @@ def main(
     date: str | None = None,
     species: list[str] | None = None,
     output_dir: str | Path | None = None,
+    nt_output_dir: str | Path | None = None,
 ) -> str:
     """
-    *date*       – YYYY-MM-DD release date, "latest", or None for latest.
-    *species*    – list of IMGT species labels (e.g. ["Homo sapiens", "Mus musculus"]),
-                   or None to include all known species.
-    *output_dir* – root directory for fasta/ output;
-                   defaults to the directory containing this file.
+    *date*          – YYYY-MM-DD release date, "latest", or None for latest.
+    *species*       – list of IMGT species labels (e.g. ["Homo sapiens", "Mus musculus"]),
+                      or None to include all known species.
+    *output_dir*    – root directory for fasta/ output;
+                      defaults to the directory containing this file.
+    *nt_output_dir* – if provided, also write ungapped NT FASTA files to
+                      fasta_nt/ relative to this directory.
 
     Returns the resolved release date string (YYYY-MM-DD).
     """
@@ -337,6 +413,11 @@ def main(
     release_dir   = resolve_release(date)
     resolved_date = release_dir.split("_")[0]
     nt_fasta_text = download_nt_fasta(release_dir)
-    split_and_write(nt_fasta_text, allowed_species=allowed_keys, output_dir=output_dir)
+    split_and_write(
+        nt_fasta_text,
+        allowed_species=allowed_keys,
+        output_dir=output_dir,
+        nt_output_dir=nt_output_dir,
+    )
     print("Done.")
     return resolved_date

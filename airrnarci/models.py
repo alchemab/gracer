@@ -20,6 +20,9 @@ class DomainResult:
     germlines: dict[str, Any] = field(default_factory=dict)
 
     def _regions(self) -> dict[str, str]:
+        igblast = self.germlines.get("_igblast_regions")
+        if igblast is not None:
+            return igblast
         return extract_regions(self.numbering, self.scheme, self.chain_type)
 
     @property
@@ -108,6 +111,8 @@ class DomainResult:
 
     @property
     def junction_aa(self) -> str | None:
+        if "_igblast_junction_aa" in self.germlines:
+            return self.germlines["_igblast_junction_aa"] or None
         r = self._regions()
         if not r:
             return None
@@ -119,11 +124,15 @@ class DomainResult:
     @property
     def contains_x(self) -> bool:
         """True if an ambiguous amino acid (X) appears anywhere in the numbered domain."""
+        if "_igblast_contains_x" in self.germlines:
+            return bool(self.germlines["_igblast_contains_x"])
         return any(aa == "X" for _, aa in self.numbering)
 
     @property
     def productive(self) -> bool:
         """True if the numbered domain contains no stop codon (*) and no ambiguous residue (X)."""
+        if "_igblast_productive" in self.germlines:
+            return bool(self.germlines["_igblast_productive"])
         return not any(aa in ("*", "X") for _, aa in self.numbering)
 
     def _region_def(self) -> dict | None:
@@ -133,6 +142,9 @@ class DomainResult:
     @property
     def complete_vdj(self) -> bool | None:
         """True if the sequence starts at FWR1 and has at least one FWR4 residue."""
+        if "_igblast_complete_vdj" in self.germlines:
+            v = self.germlines["_igblast_complete_vdj"]
+            return None if v is None else bool(v)
         rd = self._region_def()
         if rd is None:
             return None
@@ -147,7 +159,12 @@ class DomainResult:
 
     @property
     def v_germline_start(self) -> int | None:
-        """First IMGT position covered in the V region (FWR1–FWR3), or None if absent."""
+        """First position covered in the V region, or None if absent.
+
+        In ANARCI mode: IMGT position. In igblast mode: 1-based ungapped germline position.
+        """
+        if "_igblast_v_germline_start" in self.germlines:
+            return self.germlines["_igblast_v_germline_start"]
         rd = self._region_def()
         if rd is None:
             return None
@@ -157,7 +174,9 @@ class DomainResult:
 
     @property
     def v_germline_end(self) -> int | None:
-        """Last IMGT position covered in the V region (FWR1–FWR3), or None if absent."""
+        """Last position covered in the V region, or None if absent."""
+        if "_igblast_v_germline_end" in self.germlines:
+            return self.germlines["_igblast_v_germline_end"]
         rd = self._region_def()
         if rd is None:
             return None
@@ -167,7 +186,9 @@ class DomainResult:
 
     @property
     def j_germline_start(self) -> int | None:
-        """First IMGT position covered in the J region (FWR4), or None if absent."""
+        """First position covered in the J region, or None if absent."""
+        if "_igblast_j_germline_start" in self.germlines:
+            return self.germlines["_igblast_j_germline_start"]
         rd = self._region_def()
         if rd is None:
             return None
@@ -177,7 +198,9 @@ class DomainResult:
 
     @property
     def j_germline_end(self) -> int | None:
-        """Last IMGT position covered in the J region (FWR4), or None if absent."""
+        """Last position covered in the J region, or None if absent."""
+        if "_igblast_j_germline_end" in self.germlines:
+            return self.germlines["_igblast_j_germline_end"]
         rd = self._region_def()
         if rd is None:
             return None

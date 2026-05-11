@@ -233,7 +233,7 @@ def airr_tsv_output(
                 cg = gl.get("c_gene")
                 numbering_dict = dict(domain.numbering)
                 if annotate_regions:
-                    regions = extract_regions(domain.numbering, domain.scheme, domain.chain_type)
+                    regions = domain._regions()
                     region_vals = [regions.get(label, "") for label in REGION_LABELS]
                 else:
                     region_vals = []

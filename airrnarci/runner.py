@@ -270,6 +270,8 @@ def run_airrnarci(
     bit_score_threshold: float = 80,
     batch_size: int = 10_000,
     backend: str = "hmmer",
+    igblastp: bool = False,
+    igblastn: bool = False,
 ) -> list[SequenceResult]:
     """
     Accepts a list of amino-acid sequence strings. Returns list[SequenceResult],
@@ -279,6 +281,10 @@ def run_airrnarci(
       "hmmer"      – pyhmmer hmmscan (default, most accurate, supports multi-domain).
       "profile_nw" – profile Needleman-Wunsch (~3x faster with numba, single domain only).
 
+    igblastp=True routes through igblastp instead of the HMM pipeline (AA input).
+    igblastn=True routes through igblastn instead of the HMM pipeline (NT input).
+    scheme/backend are ignored in igblast modes.
+
     batch_size controls how many unique sequences are passed to the scanner at once.
     """
     if species is None:
@@ -286,6 +292,18 @@ def run_airrnarci(
 
     if ncpu is None:
         ncpu = os.cpu_count() or 1
+
+    if igblastp:
+        from .annotation.igblast import run_igblastp
+        for s in sequences:
+            validate_sequence(s)
+        named = [(str(i), s) for i, s in enumerate(sequences)]
+        return run_igblastp(named, species=species, restrict=restrict, ncpu=ncpu)
+
+    if igblastn:
+        from .annotation.igblast import run_igblastn
+        named = [(str(i), s) for i, s in enumerate(sequences)]
+        return run_igblastn(named, species=species, restrict=restrict, ncpu=ncpu)
 
     scheme = scheme.lower()
     if scheme not in valid_schemes:
@@ -383,6 +401,8 @@ def stream_airrnarci(
     bit_score_threshold: float = 80,
     batch_size: int = 10_000,
     backend: str = "hmmer",
+    igblastp: bool = False,
+    igblastn: bool = False,
 ) -> Iterator[SequenceResult]:
     """
     Generator variant of run_airrnarci. Yields one SequenceResult per input
@@ -401,6 +421,22 @@ def stream_airrnarci(
 
     if ncpu is None:
         ncpu = os.cpu_count() or 1
+
+    if igblastp:
+        from .annotation.igblast import run_igblastp
+        for batch in _grouper(batch_size, sequences):
+            for s in batch:
+                validate_sequence(s)
+            named = [(str(i), s) for i, s in enumerate(batch)]
+            yield from run_igblastp(named, species=species, restrict=restrict, ncpu=ncpu)
+        return
+
+    if igblastn:
+        from .annotation.igblast import run_igblastn
+        for batch in _grouper(batch_size, sequences):
+            named = [(str(i), s) for i, s in enumerate(batch)]
+            yield from run_igblastn(named, species=species, restrict=restrict, ncpu=ncpu)
+        return
 
     scheme = scheme.lower()
     if scheme not in valid_schemes:

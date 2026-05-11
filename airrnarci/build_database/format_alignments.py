@@ -230,11 +230,39 @@ def make_putative_alignments(
     output_stockholm_all(all_sequences, path=curated_path)
 
 
+def read_nt_alignment(input_file: str | Path) -> GeneDict:
+    """Read ungapped NT sequences from a fasta_nt/ FASTA file.
+
+    Headers follow the OGRDB/GENEDB pipe-delimited format:
+        >SOURCE|allele|species label|functional|region|...
+
+    Returns {(species_key, allele): ungapped_nt_seq}.
+    """
+    records: GeneDict = {}
+    try:
+        with open(input_file) as fh:
+            for record in SeqIO.parse(fh, "fasta"):  # type: ignore[no-untyped-call]
+                parts = record.description.split("|")
+                if len(parts) < 3:
+                    continue
+                allele = parts[1].strip()
+                species_key = label_to_key(parts[2].strip())
+                nt_seq = str(record.seq).replace(".", "").replace("-", "")
+                if nt_seq:
+                    records[(species_key, allele)] = nt_seq
+    except IOError:
+        pass
+    return records
+
+
 def write_germlines(
     vsequences: Alignments,
     jsequences: Alignments,
     dsequences: Alignments | None = None,
     csequences: Alignments | None = None,
+    v_nt: Alignments | None = None,
+    j_nt: Alignments | None = None,
+    d_nt: Alignments | None = None,
     curated_path: str | Path | None = None,
 ) -> None:
     all_gene_alignments: dict[str, Any] = {"J": {}, "V": {}}
@@ -290,6 +318,20 @@ def write_germlines(
             )
             for (_, gene), seq in genes.items():
                 c_genes[gene] = seq.replace(".", "-")
+
+    for nt_section, nt_data in (("V_nt", v_nt), ("J_nt", j_nt), ("D_nt", d_nt)):
+        if not nt_data:
+            continue
+        for (species, chain_type), genes in nt_data.items():
+            species_label = key_to_label(species)
+            nt_genes = (
+                all_gene_alignments.setdefault(nt_section, {})
+                .setdefault(chain_type, {})
+                .setdefault(species_label, {})
+            )
+            for (_, allele), seq in genes.items():
+                if seq:
+                    nt_genes[allele] = seq
 
     output_json_lookup(all_gene_alignments, path=curated_path)
 
@@ -510,11 +552,37 @@ def main(
             f"at IMGT position 23 and/or 104:\n  " + "\n  ".join(skipped)
         )
 
+    # Read NT sequences from fasta_nt/ if present (written by fetch modules when nt_output_dir is set)
+    fasta_nt_path = base / "fasta_nt"
+    v_nt_alignments: Alignments = {}
+    j_nt_alignments: Alignments = {}
+    d_nt_alignments: Alignments = {}
+
+    if fasta_nt_path.is_dir():
+        print("\nNT sequences")
+        all_chain_species = [
+            (sp, ct)
+            for sp in ig_species for ct in "HKL"
+        ] + [
+            (sp, ct)
+            for sp in tr_species for ct in "ABGD"
+        ]
+        for species, chain_type in all_chain_species:
+            for gene_type, storage in (("V", v_nt_alignments), ("J", j_nt_alignments), ("D", d_nt_alignments)):
+                nt_file = fasta_nt_path / f"{species}_{chain_type}{gene_type}.fasta"
+                if nt_file.is_file():
+                    genes = read_nt_alignment(nt_file)
+                    if genes:
+                        storage[(species, chain_type)] = genes
+
     write_germlines(
         all_valignments,
         all_jalignments,
         dsequences=all_dalignments or None,
         csequences=all_calignments or None,
+        v_nt=v_nt_alignments or None,
+        j_nt=j_nt_alignments or None,
+        d_nt=d_nt_alignments or None,
         curated_path=curated_path,
     )
 

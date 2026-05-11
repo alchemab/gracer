@@ -220,6 +220,7 @@ def fetch_species(
     version: str | int = "latest",
     strain: str | None = None,
     pinned_set_versions: dict[str, int] | None = None,
+    nt_buckets: "Buckets | None" = None,
 ) -> tuple[Buckets, dict[str, int]]:
     """
     Fetch all germline sets for *species_label*, optionally filtered by *strain*.
@@ -351,11 +352,22 @@ def fetch_species(
                     buckets.setdefault((species_key, chain, gene_type), []).append(
                         (header, aa_seq)
                     )
+                    if nt_buckets is not None:
+                        ungapped_nt = gapped.replace(".", "").replace("-", "")
+                        if ungapped_nt:
+                            nt_buckets.setdefault((species_key, chain, gene_type), []).append(
+                                (header, ungapped_nt)
+                            )
                     set_record_count += 1
                 elif gene_type == "D":
                     nt_seq = allele.get("coding_sequence", "")
                     if not nt_seq:
                         continue
+                    if nt_buckets is not None:
+                        d_header = _make_header(label, species_label, gene_type, functional)
+                        nt_buckets.setdefault((species_key, chain, gene_type), []).append(
+                            (d_header, nt_seq)
+                        )
                     rc_seq = _reverse_complement(nt_seq)
                     for strand_seq, suffix in ((nt_seq, "_f"), (rc_seq, "_rf")):
                         for frame in range(3):
@@ -379,6 +391,10 @@ def fetch_species(
                     buckets.setdefault((species_key, chain, gene_type), []).append(
                         (header, aa_seq)
                     )
+                    if nt_buckets is not None and gene_type == "J":
+                        nt_buckets.setdefault((species_key, chain, gene_type), []).append(
+                            (header, nt_seq)
+                        )
                     set_record_count += 1
 
         if set_record_count == 0:
@@ -416,6 +432,19 @@ def write_fastas(buckets: Buckets, output_dir: str | Path | None = None) -> set[
                 print(seq, file=f)
         written_species.add(species_key)
     return written_species
+
+
+def write_fastas_nt(buckets: Buckets, output_dir: str | Path | None = None) -> None:
+    """Write per-species per-chain NT FASTA files from *buckets* to fasta_nt/."""
+    base = Path(output_dir) if output_dir else Path(__file__).parent
+    outpath = base / "fasta_nt"
+    outpath.mkdir(parents=True, exist_ok=True)
+    for (species_key, chain, gene_type), records in buckets.items():
+        fname = outpath / f"{species_key}_{chain}{gene_type}.fasta"
+        with open(fname, "a") as f:
+            for header, seq in records:
+                print(f">{header}", file=f)
+                print(seq, file=f)
 
 
 def get_ogrdb_dataframe(
@@ -486,20 +515,23 @@ def main(
     species: list[Any] | None = None,
     version: str | int = "latest",
     output_dir: str | Path | None = None,
+    nt_output_dir: str | Path | None = None,
     pre_resolved: dict[tuple[str, str | None], dict[str, int]] | None = None,
 ) -> tuple[set[str], dict[tuple[str, str | None], dict[str, int]]]:
     """
-    *species*      – list of species items; each item may be:
-                     - a plain label string: ``"Homo sapiens"``
-                     - a dict with ``label`` + optional ``strains`` (string):
-                       ``{"label": "Mus musculus", "strains": "C57BL/6"}``
-                     - a dict with ``label`` + ``strains`` list (expanded into
-                       one fetch per strain):
-                       ``{"label": "Mus musculus", "strains": ["C57BL/6", "BALB/c"]}``
-    *version*      – version for all germline sets: integer or "latest".
-    *output_dir*   – root directory for fasta/ output.
-    *pre_resolved* – ``{(label, strain_or_None): {set_name: int}}`` from a
-                     resolved config for exact reproducibility.
+    *species*       – list of species items; each item may be:
+                      - a plain label string: ``"Homo sapiens"``
+                      - a dict with ``label`` + optional ``strains`` (string):
+                        ``{"label": "Mus musculus", "strains": "C57BL/6"}``
+                      - a dict with ``label`` + ``strains`` list (expanded into
+                        one fetch per strain):
+                        ``{"label": "Mus musculus", "strains": ["C57BL/6", "BALB/c"]}``
+    *version*       – version for all germline sets: integer or "latest".
+    *output_dir*    – root directory for fasta/ output.
+    *nt_output_dir* – if provided, also write ungapped NT FASTA files to
+                      fasta_nt/ relative to this directory.
+    *pre_resolved*  – ``{(label, strain_or_None): {set_name: int}}`` from a
+                      resolved config for exact reproducibility.
 
     Returns ``(written_species, per_entry_set_versions)`` where
     ``per_entry_set_versions`` maps ``(label, strain_or_None)`` →
@@ -513,6 +545,7 @@ def main(
 
     all_sp = list_ogrdb_species()
     all_buckets: Buckets = {}
+    all_nt_buckets: Buckets = {}
     per_entry_set_versions: dict[tuple[str, str | None], dict[str, int]] = {}
 
     if species_items:
@@ -524,7 +557,8 @@ def main(
             print(f"  Fetching OGRDB: {label}{strain_desc}")
             pinned = (pre_resolved or {}).get((label, strain))
             buckets, set_vers = fetch_species(
-                label, version=version, strain=strain, pinned_set_versions=pinned
+                label, version=version, strain=strain, pinned_set_versions=pinned,
+                nt_buckets=all_nt_buckets if nt_output_dir is not None else None,
             )
             for k, v in buckets.items():
                 all_buckets.setdefault(k, []).extend(v)
@@ -540,7 +574,8 @@ def main(
             print(f"  Fetching OGRDB: {label_val}")
             pinned = (pre_resolved or {}).get((label_val, None))
             buckets, set_vers = fetch_species(
-                label_val, version=version, pinned_set_versions=pinned
+                label_val, version=version, pinned_set_versions=pinned,
+                nt_buckets=all_nt_buckets if nt_output_dir is not None else None,
             )
             for k, v in buckets.items():
                 all_buckets.setdefault(k, []).extend(v)
@@ -548,4 +583,6 @@ def main(
                 per_entry_set_versions[(label_val, None)] = set_vers
 
     written_species = write_fastas(all_buckets, output_dir=output_dir)
+    if nt_output_dir is not None and all_nt_buckets:
+        write_fastas_nt(all_nt_buckets, output_dir=nt_output_dir)
     return written_species, per_entry_set_versions

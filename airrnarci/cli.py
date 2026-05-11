@@ -126,6 +126,7 @@ def _build_database(
 
         for sub in (
             "fasta",
+            "fasta_nt",
             "alignments",
             "hmms",
         ):
@@ -149,6 +150,7 @@ def _build_database(
                     species=ogrdb_species,
                     version=ogrdb_version,
                     output_dir=tmpdir,
+                    nt_output_dir=tmpdir,
                     pre_resolved=pre_resolved or None,
                 )
             except Exception as exc:
@@ -187,6 +189,7 @@ def _build_database(
                     date=None if genedb_version == "latest" else genedb_version,
                     species=remaining,
                     output_dir=tmpdir,
+                    nt_output_dir=tmpdir,
                 )
                 _console.print(
                     "\n[yellow] IMGT® software and data are provided to the academic users and NPO's"
@@ -249,6 +252,31 @@ def _build_database(
         if dat_dir.exists():
             shutil.rmtree(dat_dir)
         shutil.copytree(tmpdir / "hmms", dat_dir)
+
+    # ── Optional: IgBLAST BLAST databases (reads from installed database.json) ──
+    if shutil.which("makeblastdb"):
+        _console.print(
+            "[bold cyan]\\[5/5][/bold cyan] Building IgBLAST databases..."
+        )
+        try:
+            from airrnarci.build_database.build_igblast_db import build as _build_igblast, build_nt as _build_igblast_nt
+            _build_igblast(
+                db_json_path=_DB_DIR / "database.json",
+                output_dir=_DB_DIR / "igblast",
+            )
+            _build_igblast_nt(
+                db_json_path=_DB_DIR / "database.json",
+                output_dir=_DB_DIR / "igblast_nt",
+            )
+        except Exception as exc:
+            _console.print(
+                f"[yellow]Warning:[/yellow] IgBLAST database build failed: {exc}"
+            )
+    else:
+        _console.print(
+            "[yellow]makeblastdb not found — skipping IgBLAST database build. "
+            "Install NCBI BLAST+ and re-run --build if you want --igblastp/--igblastn support.[/yellow]"
+        )
 
     # ── Save resolved build config for reproducibility ──────────────────
     resolved_cfg = cfg.copy()
@@ -466,6 +494,20 @@ def main(
             help="Add fwr1/cdr1/fwr2/cdr2/fwr3/cdr3/fwr4 columns to output",
         ),
     ] = False,
+    igblastp: Annotated[
+        bool,
+        typer.Option(
+            "--igblastp",
+            help="Use igblastp (AA input) instead of HMM pipeline for annotation and germline assignment",
+        ),
+    ] = False,
+    igblastn: Annotated[
+        bool,
+        typer.Option(
+            "--igblastn",
+            help="Use igblastn (NT input) instead of HMM pipeline for annotation and germline assignment",
+        ),
+    ] = False,
 ) -> None:
     """AIRR compliant antibody and TCR sequence numbering."""
 
@@ -595,6 +637,15 @@ def main(
         _err.print(f"[bold red]Error reading input:[/bold red] {e}")
         raise typer.Exit(1)
 
+    if igblastp or igblastn:
+        if igblastp and igblastn:
+            _err.print("[bold red]Error:[/bold red] --igblastp and --igblastn are mutually exclusive.")
+            raise typer.Exit(1)
+        if backend != "hmmer":
+            _err.print("[yellow]Warning:[/yellow] --backend is ignored when --igblastp/--igblastn is set.")
+        if scheme != "imgt":
+            _err.print("[yellow]Warning:[/yellow] --scheme is ignored when --igblastp/--igblastn is set.")
+
     try:
         results = airr_tsv_output(
             stream_airrnarci(
@@ -606,9 +657,11 @@ def main(
                 species=species,
                 bit_score_threshold=bit_score_threshold,
                 backend=backend,
+                igblastp=igblastp,
+                igblastn=igblastn,
             ),
             outfile,
-            annotate_regions=annotate_regions,
+            annotate_regions=annotate_regions or igblastp or igblastn,
         )
 
         if hit_path:

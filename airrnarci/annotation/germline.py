@@ -70,7 +70,10 @@ def _ensure_loaded() -> None:
         return
     all_germlines.update(_data)
     all_species.extend(all_germlines["V"]["H"].keys())
+    _AA_GENE_TYPES = frozenset({"V", "J", "D", "C"})
     for _gt in all_germlines:
+        if _gt not in _AA_GENE_TYPES:
+            continue
         for _ct in all_germlines[_gt]:
             if _gt in ("D", "C"):
                 # D/C genes use variable-length raw AA sequences — store separately.

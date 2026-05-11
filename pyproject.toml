@@ -50,5 +50,5 @@ include = ["airrnarci*"]
     "ANARCI_LICENSE",
     "build_database/database/hmms/*",
     "build_database/database/database.json",
-    "default_build_config.yml",
+    "build_database/default_build_config.yml",
 ]

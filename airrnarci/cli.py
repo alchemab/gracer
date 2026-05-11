@@ -64,7 +64,7 @@ def _build_database(
         config_path = Path("build_config.yml")
         _console.print(f"Using custom build config: {config_path.resolve()}")
     else:
-        config_path = _airrnarci_DIR / "default_build_config.yml"
+        config_path = _airrnarci_DIR / "build_database" / "default_build_config.yml"
 
     if not config_path.exists():
         _err.print(
@@ -95,7 +95,9 @@ def _build_database(
         if isinstance(item, str):
             custom_fasta_list.append({"path": item, "is_nt": None})
         elif isinstance(item, dict):
-            custom_fasta_list.append({"path": item.get("path", ""), "is_nt": item.get("is_nt")})
+            custom_fasta_list.append(
+                {"path": item.get("path", ""), "is_nt": item.get("is_nt")}
+            )
 
     # Validate custom FASTA paths up-front
     for entry in custom_fasta_list:
@@ -183,7 +185,9 @@ def _build_database(
         if custom_fasta_list:
             from airrnarci.build_database.custom_fasta import process_custom_fasta
 
-            _console.print("[bold cyan]\\[1c/4][/bold cyan] Processing custom FASTA files...")
+            _console.print(
+                "[bold cyan]\\[1c/4][/bold cyan] Processing custom FASTA files..."
+            )
             for entry in custom_fasta_list:
                 process_custom_fasta(
                     file_path=str(entry["path"]),
@@ -251,7 +255,9 @@ def _build_database(
         resolved_gene_db["version"] = resolved_genedb_date
         resolved_cfg["gene_db"] = resolved_gene_db
     resolved_config_path = _DB_DIR / "build_config_resolved.yml"
-    resolved_config_path.write_text(yaml.dump(resolved_cfg, default_flow_style=False, allow_unicode=True))
+    resolved_config_path.write_text(
+        yaml.dump(resolved_cfg, default_flow_style=False, allow_unicode=True)
+    )
 
     hmm_file = _DB_DIR / "hmms" / "germline.hmm"
     build_info = {
@@ -274,7 +280,7 @@ def save_build_config(dest: str | Path | None = None) -> Path:
     Merges build_info (hash, timestamp, version) as a top-level key when available.
     """
     resolved = _DB_DIR / "build_config_resolved.yml"
-    src = resolved if resolved.exists() else _airrnarci_DIR / "default_build_config.yml"
+    src = resolved if resolved.exists() else _airrnarci_DIR / "build_database" / "default_build_config.yml"
     out = Path(dest) if dest else Path("build_config_backup.yml")
 
     cfg = yaml.safe_load(src.read_text()) or {}
@@ -293,6 +299,7 @@ def _read_input_file(filepath: str) -> list[str]:
 
     if filepath == "-":
         from Bio import SeqIO
+
         return [str(r.seq) for r in SeqIO.parse(sys.stdin, "fasta")]  # type: ignore[no-untyped-call]
 
     path = Path(filepath)
@@ -434,7 +441,7 @@ def main(
         str,
         typer.Option(
             "--backend",
-            help="Alignment backend: 'hmmer' (default, accurate) or 'profile_nw' (~3x faster with numba, single domain per sequence)",
+            help="Alignment backend: 'hmmer' (default, accurate) or 'profile_nw' (~3x faster, single domain per sequence)",
         ),
     ] = "hmmer",
     annotate_regions: Annotated[
@@ -460,7 +467,9 @@ def main(
     if database_info:
         info_path = _DB_DIR / "build_info.yml"
         if not info_path.exists():
-            _err.print("[bold red]Error:[/bold red] No database found. Run with --build first.")
+            _err.print(
+                "[bold red]Error:[/bold red] No database found. Run with --build first."
+            )
             raise typer.Exit(1)
         info = yaml.safe_load(info_path.read_text())
         _console.print(f"built_at:          {info.get('built_at', 'unknown')}")
@@ -493,6 +502,7 @@ def main(
             valid_schemes,
         )
         from airrnarci.germline import _ensure_loaded as _load_germlines
+
         _load_germlines()
     except ImportError as e:
         _err.print(f"[bold red]Fatal Error:[/bold red] {e}")

@@ -221,6 +221,7 @@ def fetch_species(
     strain: str | None = None,
     pinned_set_versions: dict[str, int] | None = None,
     nt_buckets: "Buckets | None" = None,
+    allowed_loci: set[str] | None = None,
 ) -> tuple[Buckets, dict[str, int]]:
     """
     Fetch all germline sets for *species_label*, optionally filtered by *strain*.
@@ -264,12 +265,10 @@ def fetch_species(
             )
             return {}, {}
         if strain not in available_strains:
-            warnings.warn(
-                f"Strain {strain!r} not found for {species_label!r} in OGRDB. "
-                f"Available strains: {', '.join(available_strains)}",
-                stacklevel=2,
+            raise ValueError(
+                f"Strain {strain!r} not found for {species_label!r} in OGRDB.\n"
+                f"Available strains: {', '.join(available_strains)}"
             )
-            return {}, {}
 
     buckets: Buckets = {}
     resolved_set_versions: dict[str, int] = {}
@@ -279,6 +278,9 @@ def fetch_species(
         locus = gset_meta.get("locus", "")
         chain = _LOCUS_CHAIN.get(locus[:3])
         if chain is None:
+            continue
+
+        if allowed_loci is not None and locus[:3] not in allowed_loci:
             continue
 
         # Apply strain filter against species_subgroup
@@ -404,7 +406,8 @@ def fetch_species(
         resolved_set_versions[set_name] = set_ver
         seen_loci.add(locus)
 
-    missing_ig = {"IGH", "IGK", "IGL"} - seen_loci
+    expected_ig = (allowed_loci if allowed_loci is not None else {"IGH", "IGK", "IGL"}) & {"IGH", "IGK", "IGL"}
+    missing_ig = expected_ig - seen_loci
     if missing_ig:
         strain_desc = f" (strain={strain})" if strain else ""
         print(
@@ -556,9 +559,11 @@ def main(
             strain_desc = f" (strain={strain})" if strain else ""
             print(f"  Fetching OGRDB: {label}{strain_desc}")
             pinned = (pre_resolved or {}).get((label, strain))
+            loci = item.get("loci") if isinstance(item, dict) else None
             buckets, set_vers = fetch_species(
                 label, version=version, strain=strain, pinned_set_versions=pinned,
                 nt_buckets=all_nt_buckets if nt_output_dir is not None else None,
+                allowed_loci=set(loci) if loci else None,
             )
             for k, v in buckets.items():
                 all_buckets.setdefault(k, []).extend(v)

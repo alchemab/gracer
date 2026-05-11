@@ -559,7 +559,6 @@ def main(
     d_nt_alignments: Alignments = {}
 
     if fasta_nt_path.is_dir():
-        print("\nNT sequences")
         all_chain_species = [
             (sp, ct)
             for sp in ig_species for ct in "HKL"
@@ -567,13 +566,21 @@ def main(
             (sp, ct)
             for sp in tr_species for ct in "ABGD"
         ]
+        nt_header_printed = False
         for species, chain_type in all_chain_species:
+            loaded = []
             for gene_type, storage in (("V", v_nt_alignments), ("J", j_nt_alignments), ("D", d_nt_alignments)):
                 nt_file = fasta_nt_path / f"{species}_{chain_type}{gene_type}.fasta"
                 if nt_file.is_file():
                     genes = read_nt_alignment(nt_file)
                     if genes:
                         storage[(species, chain_type)] = genes
+                        loaded.append(gene_type)
+            if loaded:
+                if not nt_header_printed:
+                    print("\nNT sequences")
+                    nt_header_printed = True
+                print(species, chain_type)
 
     write_germlines(
         all_valignments,

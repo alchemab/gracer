@@ -317,27 +317,42 @@ The build is driven by `build_config.yml`, which controls germline sources, spec
 ### Default config
 
 ```yaml
+filters:
+  exclude_pseudogenes: true
+  exclude_partial: true
+
 ogrdb:
+  enabled: true
   version: latest
   species:
-    - Homo sapiens
-    - label: Mus musculus
+    - label: "Homo sapiens"
+    - label: "Mus musculus"
       strains:
-        - C57BL/6
-        - C57BL/6J
+        - "C57BL/6"
+        - "C57BL/6J"
 
 gene_db:
-  version: null     # null = disabled; "latest" or YYYY-MM-DD to enable
+  enabled: false
+  version: latest
   species:
-    - Rattus norvegicus
-    - Oryctolagus cuniculus
-    - Sus scrofa
-    - Vicugna pacos
-    - Bos taurus
+    - label: "Rattus norvegicus_BN; Sprague-Dawley"
+      loci: [IGH]
+    - label: "Rattus norvegicus_BN/SsNHsdMCW"
+      loci: [IGK, IGL]
+    - label: "Oryctolagus cuniculus"
+      loci: [IGH, IGK]
+    - label: "Oryctolagus cuniculus_Thorbecke inbred"
+      loci: [IGL]
+    - label: "Sus scrofa"
+      loci: [IGH, IGK, IGL]
+    - label: "Vicugna pacos"
+      loci: [IGH]
+    - label: "Bos taurus_Holstein"
+      loci: [IGH]
+    - label: "Bos taurus_Hereford"
+      loci: [IGK, IGL]
 
-filters:
-  exclude_pseudogenes: true   # exclude non-functional genes
-  exclude_partial: true       # exclude partial sequences
+custom_fasta: []
 ```
 
 To export a copy of the package default config to your working directory:
@@ -364,31 +379,36 @@ airrnarci.save_build_config("custom/path.yml")   # custom destination
 
 **OGRDB** (default) — [Open Germline Receptor Database](https://ogrdb.airr-community.org). Curated, versioned, AIRR-compliant germline sets. Currently covers *Homo sapiens*, *Mus musculus*, and *Macaca mulatta*.
 
-**GENE-DB** (optional) — weekly snapshots of IMGT/GENE-DB archived at [JamieHeather/genedb-releases](https://github.com/JamieHeather/genedb-releases). Provides broader species coverage. Disabled by default (`version: null`); set `version: "latest"` or a `YYYY-MM-DD` snapshot to enable.
+**GENE-DB** (optional) — weekly snapshots of IMGT/GENE-DB archived at [JamieHeather/genedb-releases](https://github.com/JamieHeather/genedb-releases). Provides broader species coverage. Disabled by default (`enabled: false`); set `enabled: true` to activate.
 
 When both sources are active, **OGRDB takes priority**: any species present in OGRDB is taken from OGRDB only.
 
 ### Adding species only available in GENE-DB
 
+GENE-DB species labels are matched **verbatim** against the IMGT FASTA header field 3. Strain suffixes are part of the label (e.g. `Bos taurus_Hereford`). Use the optional `loci:` key to restrict which chain types are downloaded.
+
 ```yaml
 ogrdb:
+  enabled: true
   version: latest
   species:
-    - Homo sapiens
-    - label: Mus musculus
+    - label: "Homo sapiens"
+    - label: "Mus musculus"
       strains:
-        - C57BL/6
-        - C57BL/6J
-    - Macaca mulatta
+        - "C57BL/6"
+        - "C57BL/6J"
+    - label: "Macaca mulatta"
 
 gene_db:
+  enabled: true
   version: latest
   species:
-    - Rattus norvegicus
-    - Oryctolagus cuniculus
-    - Sus scrofa
-    - Vicugna pacos
-    - Bos taurus
+    - label: "Oryctolagus cuniculus"
+      loci: [IGH, IGK]
+    - label: "Oryctolagus cuniculus_Thorbecke inbred"
+      loci: [IGL]
+    - label: "Sus scrofa"
+      loci: [IGH, IGK, IGL]
 ```
 
 ### Custom FASTA files
@@ -406,36 +426,56 @@ The sequences must follow the IMGT alignment format (gaps represented as `.`). C
 
 ### Strains
 
-For species with strain-specific germline sets in OGRDB (currently *Mus musculus*), a strain must be specified. Omitting it or using an unknown name prints an error listing the available strains:
+For species with strain-specific germline sets in OGRDB (currently *Mus musculus*), a `strains:` key is required. Using an unknown strain name is a hard error — the build stops and lists the available strains:
 
 ```yaml
 # single strain
-- label: Mus musculus
-  strains: C57BL/6
+- label: "Mus musculus"
+  strains: "C57BL/6"
 
 # multiple strains — each is fetched independently and merged
-- label: Mus musculus
+- label: "Mus musculus"
   strains:
-    - C57BL/6
-    - BALB/c
+    - "C57BL/6"
+    - "BALB/c"
+```
+
+For GENE-DB, strains are part of the label string (e.g. `"Bos taurus_Hereford"`).
+
+### Restricting chain types
+
+The optional `loci:` key accepts a list of AIRR locus names and limits which chain types are downloaded. Supported values: `IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD`. Omitting `loci:` includes all available chains.
+
+```yaml
+- label: "Sus scrofa"
+  loci: [IGH, IGK, IGL]       # IG only; skip TCR
+
+- label: "Mustela putorius furo_sable"
+  loci: [TRB]                 # TRB only from this strain
 ```
 
 ### Pinning versions
 
-Use `version: N` under `ogrdb` to pin all germline sets to a specific integer version, or `version: "YYYY-MM-DD"` under `gene_db` to pin to a snapshot:
+Use `version: N` under `ogrdb` to pin all germline sets to a specific integer version. Under `gene_db`, set a global `version: "YYYY-MM-DD"` snapshot, or override per entry with a `version:` key on individual species:
 
 ```yaml
 ogrdb:
+  enabled: true
   version: 9           # all sets at version 9
   species:
-    - Homo sapiens
-    - label: Mus musculus
-      strains: C57BL/6
+    - label: "Homo sapiens"
+    - label: "Mus musculus"
+      strains: "C57BL/6"
 
 gene_db:
-  version: 2024-01-15  # pin to a specific GENE-DB snapshot
+  enabled: true
+  version: "latest"
   species:
-    - Rattus norvegicus
+    - label: "Oryctolagus cuniculus"
+      loci: [IGH, IGK]
+    - label: "Rattus norvegicus_BN/SsNHsdMCW"
+      loci: [IGK, IGL]
+      version: "2024-06-01"   # this entry pinned; others use global "latest"
 ```
 
 For exact reproducibility, use `airrnarci --save-build-config` after a build. The exported `build_config_backup.yml` contains per-set pinned versions and the SHA-256 hash of the HMM database:

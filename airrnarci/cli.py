@@ -40,7 +40,8 @@ def _hash_file(path: Path) -> str:
 
 def _import_pipeline() -> tuple[Any, Any, Any]:
     """Import build pipeline modules from the build_database package."""
-    from airrnarci.build_database import fetch_genedb, fetch_ogrdb, format_alignments
+    from airrnarci.build_database import (fetch_genedb, fetch_ogrdb,
+                                          format_alignments)
 
     return fetch_genedb, fetch_ogrdb, format_alignments
 
@@ -78,15 +79,25 @@ def _build_database(
     gene_db_cfg = cfg.get("gene_db") or {}
     ogrdb_cfg = cfg.get("ogrdb") or {}
     filters_cfg = cfg.get("filters") or {}
-    genedb_version = gene_db_cfg.get("version")
-    genedb_species = gene_db_cfg.get("species") or []
+    genedb_enabled       = gene_db_cfg.get("enabled", True) and gene_db_cfg.get("version") is not None or gene_db_cfg.get("enabled", False)
+    genedb_global_version = gene_db_cfg.get("version", "latest")
+    genedb_species_raw = gene_db_cfg.get("species") or []
     ogrdb_species = ogrdb_cfg.get("species") or []
     exclude_pseudogenes = bool(filters_cfg.get("exclude_pseudogenes", False))
     exclude_partial = bool(filters_cfg.get("exclude_partial", False))
 
     ogrdb_version = ogrdb_cfg.get("version", "latest")
 
-    use_genedb = genedb_version is not None
+    # Build resolved genedb entries: each item gets a version (per-species or global).
+    genedb_entries: list[dict[str, str]] = []
+    if genedb_enabled:
+        for item in genedb_species_raw:
+            label     = item if isinstance(item, str) else item.get("label", "")
+            per_ver   = None if isinstance(item, str) else item.get("version")
+            resolved_v = per_ver or genedb_global_version
+            genedb_entries.append({"label": label, "version": str(resolved_v)})
+
+    use_genedb = bool(genedb_entries)
 
     # Parse custom_fasta entries; each item may be a plain path string or a dict
     # with 'path' and optional 'is_nt' keys.
@@ -160,6 +171,8 @@ def _build_database(
                         f"({exc.__class__.__name__}). Check your network connection "
                         "and try again."
                     )
+                elif isinstance(exc, ValueError):
+                    _console.print(f"[bold red]Error:[/bold red] {exc}")
                 else:
                     _console.print(
                         f"[bold red]Error:[/bold red] OGRDB download failed: {exc}"
@@ -168,25 +181,18 @@ def _build_database(
             ogrdb_written, per_entry_set_versions = result if result else (set(), {})
 
         # ── Step 1b: GENE-DB (skipped for species already covered by OGRDB) ─
-        resolved_genedb_date: str | None = None
+        resolved_genedb_entries: list[dict[str, str]] = []
         if use_genedb:
-            # Filter out species that OGRDB already produced data for.
-            # When genedb_species is empty, None means "all species" — still
-            # filter by passing the complement explicitly if OGRDB wrote anything.
-            if genedb_species:
-                remaining: list[str] | None = [
-                    s
-                    for s in genedb_species
-                    if fetch_genedb.normalise_species(s) not in ogrdb_written
-                ]
-            else:
-                remaining = None  # no explicit list — fetch_genedb decides
-            if remaining is None or remaining:
+            # Drop any label whose base species was already written by OGRDB.
+            remaining = [
+                entry for entry in genedb_entries
+                if fetch_genedb.normalise_species(entry["label"]) not in ogrdb_written
+            ]
+            if remaining:
                 _console.print(
                     "[bold cyan]\\[1b/4][/bold cyan] Downloading from IMGT/GENE-DB..."
                 )
-                resolved_genedb_date = fetch_genedb.main(
-                    date=None if genedb_version == "latest" else genedb_version,
+                resolved_genedb_entries = fetch_genedb.main(
                     species=remaining,
                     output_dir=tmpdir,
                     nt_output_dir=tmpdir,
@@ -200,7 +206,8 @@ def _build_database(
 
         # ── Step 1c: custom FASTA files ────────────────────────────────────
         if custom_fasta_list:
-            from airrnarci.build_database.custom_fasta import process_custom_fasta
+            from airrnarci.build_database.custom_fasta import \
+                process_custom_fasta
 
             _console.print(
                 "[bold cyan]\\[1c/4][/bold cyan] Processing custom FASTA files..."
@@ -259,7 +266,10 @@ def _build_database(
             "[bold cyan]\\[5/5][/bold cyan] Building IgBLAST databases..."
         )
         try:
-            from airrnarci.build_database.build_igblast_db import build as _build_igblast, build_nt as _build_igblast_nt
+            from airrnarci.build_database.build_igblast_db import \
+                build as _build_igblast
+            from airrnarci.build_database.build_igblast_db import \
+                build_nt as _build_igblast_nt
             _build_igblast(
                 db_json_path=_DB_DIR / "database.json",
                 output_dir=_DB_DIR / "igblast",
@@ -274,8 +284,7 @@ def _build_database(
             )
     else:
         _console.print(
-            "[yellow]makeblastdb not found — skipping IgBLAST database build. "
-            "Install NCBI BLAST+ and re-run --build if you want --igblastp/--igblastn support.[/yellow]"
+            "[yellow]makeblastdb not found — skipping IgBLAST database build.[/yellow] "
         )
 
     # ── Save resolved build config for reproducibility ──────────────────
@@ -292,9 +301,8 @@ def _build_database(
             resolved_species.append(entry)
         resolved_ogrdb: dict[str, object] = {"species": resolved_species}
         resolved_cfg["ogrdb"] = resolved_ogrdb
-    if resolved_genedb_date is not None:
-        resolved_gene_db = dict(gene_db_cfg)
-        resolved_gene_db["version"] = resolved_genedb_date
+    if resolved_genedb_entries:
+        resolved_gene_db: dict = {"version": None, "species": resolved_genedb_entries}
         resolved_cfg["gene_db"] = resolved_gene_db
     resolved_config_path = _DB_DIR / "build_config_resolved.yml"
     resolved_config_path.write_text(
@@ -551,13 +559,10 @@ def main(
         raise typer.Exit(1)
 
     try:
-        from airrnarci.runner import (
-            airr_tsv_output,
-            all_species,
-            stream_airrnarci,
-            valid_schemes,
-        )
-        from airrnarci.annotation.germline import _ensure_loaded as _load_germlines
+        from airrnarci.annotation.germline import \
+            _ensure_loaded as _load_germlines
+        from airrnarci.runner import (airr_tsv_output, all_species,
+                                      stream_airrnarci, valid_schemes)
 
         _load_germlines()
     except ImportError as e:

@@ -236,14 +236,14 @@ class TestSplitAndWrite:
 
     def test_species_filter_includes(self, tmp_path):
         split_and_write(
-            self._FASTA, allowed_species={"Rattus_norvegicus"}, output_dir=tmp_path
+            self._FASTA, label_chains={"Rattus norvegicus": None}, output_dir=tmp_path
         )
         outdir = tmp_path / "fasta"
         assert any("Rattus_norvegicus" in f.name for f in outdir.glob("*.fasta"))
 
     def test_species_filter_excludes(self, tmp_path):
         split_and_write(
-            self._FASTA, allowed_species={"Homo_sapiens"}, output_dir=tmp_path
+            self._FASTA, label_chains={"Homo sapiens": None}, output_dir=tmp_path
         )
         outdir = tmp_path / "fasta"
         assert not any("Rattus_norvegicus" in f.name for f in outdir.glob("*.fasta"))
@@ -258,10 +258,11 @@ class TestSplitAndWrite:
 def _ogrdb_config(tmp_path: Path) -> Path:
     cfg = {
         "ogrdb": {
+            "enabled": True,
             "version": "latest",
             "species": ["Homo sapiens"],
         },
-        "gene_db": {"version": None, "species": []},
+        "gene_db": {"enabled": False, "version": "latest", "species": []},
     }
     p = tmp_path / "build_config.yml"
     p.write_text(yaml.dump(cfg))
@@ -271,7 +272,7 @@ def _ogrdb_config(tmp_path: Path) -> Path:
 def _genedb_config(tmp_path: Path) -> Path:
     cfg = {
         "ogrdb": {"species": []},
-        "gene_db": {"version": "latest", "species": ["Rattus norvegicus"]},
+        "gene_db": {"enabled": True, "version": "latest", "species": ["Oryctolagus cuniculus"]},
     }
     p = tmp_path / "build_config.yml"
     p.write_text(yaml.dump(cfg))
@@ -294,15 +295,18 @@ def test_build_with_ogrdb(tmp_path):
 
 
 def test_build_with_genedb(tmp_path):
-    """Download Rattus norvegicus germlines from GENE-DB and verify FASTA output."""
+    """Download Oryctolagus cuniculus germlines from GENE-DB and verify FASTA output."""
     from airrnarci.build_database.fetch_genedb import main as genedb_main
 
-    genedb_main(date="latest", species=["Rattus norvegicus"], output_dir=tmp_path)
+    genedb_main(
+        species=[{"label": "Oryctolagus cuniculus", "version": "latest"}],
+        output_dir=tmp_path,
+    )
 
     fasta_dir = tmp_path / "fasta"
-    assert (fasta_dir / "Rattus_norvegicus_HV.fasta").exists()
-    assert (fasta_dir / "Rattus_norvegicus_HJ.fasta").exists()
-    assert "IGHV" in (fasta_dir / "Rattus_norvegicus_HV.fasta").read_text()
+    assert (fasta_dir / "Oryctolagus_cuniculus_HV.fasta").exists()
+    assert (fasta_dir / "Oryctolagus_cuniculus_HJ.fasta").exists()
+    assert "IGHV" in (fasta_dir / "Oryctolagus_cuniculus_HV.fasta").read_text()
 
 
 def test_cli_build_with_ogrdb(tmp_path):
@@ -329,7 +333,7 @@ def test_cli_build_with_genedb(tmp_path):
     germlines = json.loads(
         (_airrnarci_DIR / "build_database" / "database" / "database.json").read_text()
     )
-    assert "Rattus norvegicus" in germlines["V"]["H"]
+    assert "Oryctolagus cuniculus" in germlines["V"]["H"]
     assert (
         _airrnarci_DIR / "build_database" / "database" / "hmms" / "germline.hmm"
     ).exists()

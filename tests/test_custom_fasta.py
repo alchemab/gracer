@@ -10,10 +10,10 @@ from typer.testing import CliRunner
 from airrnarci.build_database.custom_fasta import (
     _infer_chain,
     _is_nt,
-    _translate_gapped_nt,
-    _translate_ungapped_nt,
     process_custom_fasta,
 )
+from airrnarci.build_database.translate import _translate as _translate_ungapped_nt
+from airrnarci.build_database.translate import _translate_gapped_nt
 from airrnarci.cli import _airrnarci_DIR, app
 
 runner = CliRunner()

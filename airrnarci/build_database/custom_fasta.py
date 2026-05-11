@@ -13,12 +13,9 @@ V-REGION sequences are preserved in the AA output.
 from pathlib import Path
 
 from Bio import SeqIO
-from Bio.Data import CodonTable
 
 from . import label_to_key
-
-_bt = CodonTable.unambiguous_dna_by_id[1]
-_CODON_TABLE = {**_bt.forward_table, **{c: "*" for c in _bt.stop_codons}}
+from .translate import _translate, _translate_gapped_nt
 
 _ALLELE_CHAIN: dict[str, str] = {
     "IGHV": "H", "IGHJ": "H", "IGHD": "H", "IGHC": "H",
@@ -63,36 +60,6 @@ def _infer_chain(allele: str) -> str | None:
 def _is_nt(sequence: str) -> bool:
     chars = set(sequence.upper()) - {".", "-"}
     return chars <= {"A", "T", "G", "C", "N"}
-
-
-def _translate_gapped_nt(nt: str) -> str:
-    """Translate IMGT-gapped NT to gapped AA, mapping '...' codons to '.'."""
-    nt = nt.upper()
-    aa = []
-    i = 0
-    while i + 2 < len(nt):
-        codon = nt[i : i + 3]
-        if "." in codon:
-            aa.append(".")
-        else:
-            aa.append(_CODON_TABLE.get(codon, "X"))
-        i += 3
-    result = "".join(aa)
-    if "*" in result:
-        result = result[: result.index("*")]
-    return result
-
-
-def _translate_ungapped_nt(nt: str) -> str:
-    """Translate NT, stripping any gap characters first."""
-    nt = nt.upper().replace(".", "").replace("-", "")
-    aa = []
-    for i in range(0, len(nt) - 2, 3):
-        aa.append(_CODON_TABLE.get(nt[i : i + 3], "X"))
-    result = "".join(aa)
-    if "*" in result:
-        result = result[: result.index("*")]
-    return result
 
 
 def process_custom_fasta(
@@ -140,7 +107,7 @@ def process_custom_fasta(
                 sequence = (
                     _translate_gapped_nt(sequence)
                     if gene_type == "V"
-                    else _translate_ungapped_nt(sequence)
+                    else _translate(sequence)
                 )
 
             species_key = label_to_key(species_label)

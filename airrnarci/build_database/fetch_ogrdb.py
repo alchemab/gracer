@@ -31,9 +31,9 @@ from pathlib import Path
 from typing import Any
 
 import requests
-from Bio.Data import CodonTable
 
 from . import label_to_key
+from .translate import _reverse_complement, _translate, _translate_gapped_nt
 
 OGRDB_BASE = "https://ogrdb.airr-community.org/api_v2/germline"
 
@@ -136,28 +136,6 @@ def get_germline_set(set_id: str, version: str = "latest") -> dict[str, Any]:
 
 # ── Translation ──────────────────────────────────────────────────────────────
 
-_bt = CodonTable.unambiguous_dna_by_id[1]
-_CODON_TABLE = {**_bt.forward_table, **{c: "*" for c in _bt.stop_codons}}
-
-
-def _translate(nt: str, frame: int = 0) -> str:
-    nt = nt[frame:].upper().replace("-", "").replace(".", "")
-    aa = []
-    for i in range(0, len(nt) - 2, 3):
-        codon = nt[i : i + 3]
-        aa.append(_CODON_TABLE.get(codon, "X"))
-    peptide = "".join(aa)
-    if "*" in peptide:
-        peptide = peptide[: peptide.index("*")]
-    return peptide
-
-
-_RC_TABLE = str.maketrans("ACGTacgt", "TGCAtgca")
-
-
-def _reverse_complement(nt: str) -> str:
-    return nt.translate(_RC_TABLE)[::-1]
-
 
 def _infer_frame(seq_type: str, j_codon_frame: str | None = None) -> int:
     if seq_type in ("V", "D", "C"):
@@ -208,25 +186,6 @@ def _lookup_gapped(gapped_nt: dict[str, str], label: str) -> str | None:
         if key_no_family == label_base:
             return seq
     return None
-
-
-def _translate_gapped_nt(nt: str, frame: int = 0) -> str:
-    """Translate an IMGT-gapped nucleotide sequence to a gapped AA sequence.
-    Codons of '...' map to '.' in the output."""
-    nt = nt[frame:].upper()
-    aa = []
-    i = 0
-    while i + 2 < len(nt):
-        codon = nt[i : i + 3]
-        if "." in codon:
-            aa.append(".")
-        else:
-            aa.append(_CODON_TABLE.get(codon, "X"))
-        i += 3
-    result = "".join(aa)
-    if "*" in result:
-        result = result[: result.index("*")]
-    return result
 
 
 # ── FASTA writing ────────────────────────────────────────────────────────────

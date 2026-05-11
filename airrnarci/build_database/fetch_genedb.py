@@ -13,7 +13,7 @@ from typing import Any
 import requests
 
 from . import key_to_label
-from .fetch_ogrdb import _reverse_complement, _translate
+from .translate import _reverse_complement, _translate
 
 
 def get_genedb_dataframe(

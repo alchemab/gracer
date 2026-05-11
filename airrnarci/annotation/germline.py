@@ -33,7 +33,7 @@ IMGT_J_RESCAN_STATE = 126
 
 # ── Germline data ─────────────────────────────────────────────────────────────
 
-_germlines_path = os.path.join(os.path.split(__file__)[0], "build_database", "database", "database.json")
+_germlines_path = os.path.join(os.path.split(__file__)[0], "..", "build_database", "database", "database.json")
 
 # Mutable containers kept as stable objects so importing modules holding references see
 # the populated data after _ensure_loaded() is called.

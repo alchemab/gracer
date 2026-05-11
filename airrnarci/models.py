@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from typing import Any
 
-from .output import _REGION_DEFS, extract_regions
+from .annotation.output import _REGION_DEFS, extract_regions
 
 
 @dataclass

@@ -18,7 +18,7 @@ from typer.testing import CliRunner
 
 from airrnarci import SequenceResult, run_airrnarci, stream_airrnarci
 from airrnarci.cli import app
-from airrnarci.profile_nw import (
+from airrnarci.numbering.profile_nw import (
     _AA_IDX,
     _get_profiles,
     _process_sequence,

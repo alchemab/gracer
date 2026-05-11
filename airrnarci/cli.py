@@ -295,7 +295,7 @@ def save_build_config(dest: str | Path | None = None) -> Path:
 
 def _read_input_file(filepath: str) -> list[str]:
     """Read sequences from a FASTA, AIRR TSV, CSV, or Parquet file, or stdin ('-')."""
-    from airrnarci.airrnarci import read_fasta
+    from airrnarci.runner import read_fasta
 
     if filepath == "-":
         from Bio import SeqIO
@@ -495,13 +495,13 @@ def main(
         raise typer.Exit(1)
 
     try:
-        from airrnarci.airrnarci import (
+        from airrnarci.runner import (
             airr_tsv_output,
             all_species,
             stream_airrnarci,
             valid_schemes,
         )
-        from airrnarci.germline import _ensure_loaded as _load_germlines
+        from airrnarci.annotation.germline import _ensure_loaded as _load_germlines
 
         _load_germlines()
     except ImportError as e:

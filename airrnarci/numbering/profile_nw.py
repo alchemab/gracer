@@ -28,7 +28,7 @@ import numba
 import numpy as np
 import pyhmmer.plan7
 
-from .build_database import key_to_label
+from ..build_database import key_to_label
 from .hmm import _get_hmms
 
 _AA_ORDER = "ACDEFGHIKLMNPQRSTVWY"

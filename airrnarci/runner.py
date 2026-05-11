@@ -1,4 +1,3 @@
-# Derived from ANARCI (see ANARCI_LICENSE).
 import gzip
 import logging
 import math
@@ -14,17 +13,17 @@ from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
 
 from .exceptions import SchemeError, SequenceError
-from .germline import IMGT_N_STATES  # noqa: F401 — re-exported for callers
-from .germline import all_germlines  # noqa: F401 — re-exported; cli imports via anarci.anarci
-from .germline import _batch_germline_assignment, _ensure_loaded
-from .germline import all_species as all_species  # noqa: F401 — re-exported; cli imports via anarci.anarci
-from .hmm import HMM_path, check_for_j, run_hmmer  # noqa: F401 — re-exported
-from .profile_nw import run_profile_nw
+from .annotation.germline import IMGT_N_STATES  # noqa: F401 — re-exported for callers
+from .annotation.germline import all_germlines  # noqa: F401 — re-exported; cli imports via runner
+from .annotation.germline import _batch_germline_assignment, _ensure_loaded
+from .annotation.germline import all_species as all_species  # noqa: F401 — re-exported; cli imports via runner
+from .numbering.hmm import HMM_path, check_for_j, run_hmmer  # noqa: F401 — re-exported
+from .numbering.profile_nw import run_profile_nw
 from .models import DomainResult, SequenceResult  # noqa: F401 — re-exported
-from .output import airr_tsv_output as airr_tsv_output  # noqa: F401 — re-exported for __init__ and cli
-from .output import extract_regions as extract_regions  # noqa: F401 — re-exported for callers
-from .output import results_to_dataframe as results_to_dataframe
-from .schemes import (
+from .annotation.output import airr_tsv_output as airr_tsv_output  # noqa: F401 — re-exported for __init__ and cli
+from .annotation.output import extract_regions as extract_regions  # noqa: F401 — re-exported for callers
+from .annotation.output import results_to_dataframe as results_to_dataframe
+from .numbering.schemes import (
     number_aho,
     number_chothia_heavy,
     number_chothia_light,

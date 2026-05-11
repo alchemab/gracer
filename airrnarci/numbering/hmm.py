@@ -11,9 +11,9 @@ from typing import Any
 
 import pyhmmer
 
-from .build_database import key_to_label, label_to_key
-from .exceptions import AlignmentError, DatabaseError
-from .germline import (
+from ..build_database import key_to_label, label_to_key
+from ..exceptions import AlignmentError, DatabaseError
+from ..annotation.germline import (
     IMGT_CDR3_INSERTION_STATE,
     IMGT_CDR3_START_STATE,
     IMGT_FW4_START_STATE,
@@ -29,7 +29,7 @@ def _as_str(val: bytes | str) -> str:
 
 
 _anarci_path = os.path.split(__file__)[0]
-HMM_path = os.path.join(_anarci_path, "build_database", "database", "hmms")
+HMM_path = os.path.join(_anarci_path, "..", "build_database", "database", "hmms")
 
 # Module-level HMM cache: database name -> list of pyhmmer HMM objects.
 # Populated lazily on first use so the file is only read once per process.

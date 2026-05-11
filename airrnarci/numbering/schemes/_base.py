@@ -10,7 +10,7 @@ from typing import Any
 
 import numpy as np
 
-from ..exceptions import AlignmentError, SchemeError
+from ...exceptions import AlignmentError, SchemeError
 from Bio.Align import substitution_matrices
 
 alphabet = (

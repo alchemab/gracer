@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Iterable
 
 if TYPE_CHECKING:
-    from .models import SequenceResult
+    from ..models import SequenceResult
 
 # CDR/FWR position boundaries (inclusive) per scheme and chain class.
 # Insertion positions (e.g. (31, 'A')) belong to whichever region their

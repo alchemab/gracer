@@ -7,6 +7,7 @@ A hard fork of [ANARCI](https://github.com/oxpig/ANARCI) (commit [79f6c57](https
 - **No external binaries** — HMM operations use [pyhmmer](https://pyhmmer.readthedocs.io); no HMMER3 or muscle installation required
 - **Optimised post-processing** — vectorised germline scoring and O(n) result handling for higher throughput
 - **Profile NW backend** — profile Needleman-Wunsch alignment engine (~3x faster than pyhmmer per CPU core), powered by [numba](https://numba.readthedocs.io)
+- **IgBLAST engines** — `--igblastp` (amino-acid input) and `--igblastn` (nucleotide input) route through [NCBI IgBLAST](https://ncbi.github.io/igblast/) for V/J/D assignment and FWR/CDR annotation in a single pass
 
 ---
 
@@ -38,6 +39,7 @@ A hard fork of [ANARCI](https://github.com/oxpig/ANARCI) (commit [79f6c57](https
   - [Output format](#output-format)
     - [TSV (default)](#tsv-default)
   - [Light-chain CDR3 attribution](#light-chain-cdr3-attribution)
+  - [IgBLAST engines](#igblast-engines)
   - [Performance and backends](#performance-and-backends)
   - [References](#references)
   - [Acknowledgements](#acknowledgements)
@@ -161,7 +163,9 @@ airrnarci [OPTIONS] [INPUT_FILE]
 | `--annotate-regions`, `-R` | Append `fwr1_aa`/`cdr1_aa`/`fwr2_aa`/`cdr2_aa`/`fwr3_aa`/`cdr3_aa`/`fwr4_aa` region columns to output |
 | `--ncpu`, `-p` | Parallel workers (default: all CPU cores) |
 | `--outfile-hits`, `-ht` | Write domain hit table to this file |
-| `--build`, `-b` | Download germlines and build HMM database |
+| `--igblastp` | Use `igblastp` (AA input) instead of the HMM pipeline for annotation and germline assignment. Requires NCBI IgBLAST in PATH and IgBLAST databases built via `--build`. `--scheme` and `--backend` are ignored in this mode. |
+| `--igblastn` | Use `igblastn` (NT input) instead of the HMM pipeline. Same requirements as `--igblastp`. Mutually exclusive with `--igblastp`. |
+| `--build`, `-b` | Download germlines and build HMM database. Also builds IgBLAST BLAST databases when `makeblastdb` is found in PATH. |
 | `--build-config PATH` | Path to `build_config.yml` to use when building (default: auto-detect) |
 | `--force`, `-f` | Force database rebuild even if one already exists |
 | `--save-build-config` | Export the resolved build config (with pinned versions and build metadata) to `./build_config_backup.yml` and exit |
@@ -182,13 +186,15 @@ Returns `list[SequenceResult]` — one entry per input sequence, in the same ord
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `sequences` | `list[str]` | — | Amino-acid sequences to number |
+| `sequences` | `list[str]` | — | Amino-acid sequences to number (or nucleotide when `igblastn=True`) |
 | `scheme` | `str` | `"imgt"` | Numbering scheme: `imgt`, `chothia`, `kabat`, `martin`, `aho`, `wolfguy` |
 | `assign_germline` | `bool` | `False` | Assign closest V/J/D/C germline genes |
 | `species` | `list[str] \| None` | `None` | Restrict germline assignment to these species; defaults to `["Homo sapiens", "Mus musculus"]` |
 | `restrict` | `frozenset` | all chains | Chain types to accept: `H`, `K`, `L`, `A`, `B`, `G`, `D` |
 | `bit_score_threshold` | `float` | `80` | Alignment score threshold for accepting hits |
 | `backend` | `str` | `"hmmer"` | Alignment backend: `"hmmer"` or `"profile_nw"` |
+| `igblastp` | `bool` | `False` | Route through `igblastp` (AA input) instead of HMM pipeline |
+| `igblastn` | `bool` | `False` | Route through `igblastn` (NT input) instead of HMM pipeline |
 | `ncpu` | `int \| None` | `None` | CPU cores; `None` uses all available |
 | `database` | `str` | `"germline"` | HMM database name (advanced) |
 
@@ -530,6 +536,60 @@ d.j_region  # T + TFGGGTKVEIK  (1 J-germline CDR3 residue + FWR4)
 ```
 
 For heavy chains the behaviour is unchanged: `v_region` = FWR1–FWR3, `j_region` = FWR4, and the CDR3 spans the V tail, D gene, and J head.
+
+---
+
+## IgBLAST engines
+
+AirrNARCI can route through [NCBI IgBLAST](https://ncbi.github.io/igblast/) instead of the HMM pipeline. IgBLAST performs V/J/D assignment and FWR/CDR annotation in a single pass and supports both amino-acid (`igblastp`) and nucleotide (`igblastn`) input.
+
+### Prerequisites
+
+1. Install [NCBI IgBLAST](https://ncbi.github.io/igblast/) and [NCBI BLAST+](https://blast.ncbi.nlm.nih.gov/doc/blast-help/downloadblastdata.html) so that `igblastp`, `igblastn`, and `makeblastdb` are on your PATH.
+2. Build the databases — `airrnarci --build` automatically builds the IgBLAST BLAST databases alongside the HMM database when `makeblastdb` is available:
+
+```bash
+airrnarci --build
+```
+
+This produces two sets of BLAST databases inside the package data directory:
+
+- `igblast/` — protein databases for `--igblastp`
+- `igblast_nt/` — nucleotide databases for `--igblastn`
+
+### Usage
+
+```bash
+# Amino-acid input
+airrnarci sequences.faa --igblastp
+
+# Nucleotide input
+airrnarci sequences.fna --igblastn
+
+# With region annotation and species restriction
+airrnarci sequences.faa --igblastp --annotate-regions --use-species "Homo sapiens"
+```
+
+```python
+from airrnarci import run_airrnarci
+
+# Amino-acid input via igblastp
+results = run_airrnarci(aa_sequences, igblastp=True)
+
+# Nucleotide input via igblastn
+results = run_airrnarci(nt_sequences, igblastn=True)
+```
+
+### Differences from the HMM pipeline
+
+| | HMM pipeline | igblastp | igblastn |
+| --- | --- | --- | --- |
+| Input | Amino acid | Amino acid | Nucleotide |
+| Per-residue IMGT numbering | Yes | No | No |
+| Multi-domain detection | Yes (hmmer backend) | No | No |
+| Numbering schemes | All | — | — |
+| FWR/CDR annotation | From IMGT positions | From IgBLAST auxiliary file | From IgBLAST auxiliary file |
+| External binary required | No | `igblastp` | `igblastn` |
 
 ---
 

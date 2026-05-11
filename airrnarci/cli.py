@@ -9,6 +9,7 @@ from textwrap import wrap
 from typing import Annotated, Any
 
 import pyhmmer
+import requests
 import typer
 import yaml
 from rich.console import Console
@@ -143,12 +144,25 @@ def _build_database(
                     strain = item.get("strains")
                     if label:
                         pre_resolved[(label, strain)] = item["set_versions"]
-            result = fetch_ogrdb.main(
-                species=ogrdb_species,
-                version=ogrdb_version,
-                output_dir=tmpdir,
-                pre_resolved=pre_resolved or None,
-            )
+            try:
+                result = fetch_ogrdb.main(
+                    species=ogrdb_species,
+                    version=ogrdb_version,
+                    output_dir=tmpdir,
+                    pre_resolved=pre_resolved or None,
+                )
+            except Exception as exc:
+                if isinstance(exc, (requests.ConnectionError, requests.Timeout)):
+                    _console.print(
+                        "[bold red]Error:[/bold red] Could not reach OGRDB "
+                        f"({exc.__class__.__name__}). Check your network connection "
+                        "and try again."
+                    )
+                else:
+                    _console.print(
+                        f"[bold red]Error:[/bold red] OGRDB download failed: {exc}"
+                    )
+                raise typer.Exit(1)
             ogrdb_written, per_entry_set_versions = result if result else (set(), {})
 
         # ── Step 1b: GENE-DB (skipped for species already covered by OGRDB) ─

@@ -10,7 +10,31 @@ import json as _json
 import os
 import re
 from collections import defaultdict
+from dataclasses import dataclass
 from typing import Any
+
+
+@dataclass
+class GermlineHit:
+    """A single germline gene assignment result."""
+
+    species: str
+    gene: str
+    identity: float
+    tied: list[tuple[str, str]]
+
+    @property
+    def call(self) -> str:
+        """AIRR-format gene call: comma-joined tied alleles, or the top-hit gene name."""
+        return ",".join(a for _, a in self.tied) if self.tied else self.gene
+
+
+def _to_hit(entry: list) -> "GermlineHit | None":
+    """Convert internal mutable [name_tuple, identity, tied] list to GermlineHit, or None."""
+    if not entry or entry[0] is None:
+        return None
+    sp, gene = entry[0]
+    return GermlineHit(sp, gene, entry[1] or 0.0, entry[2] or [])
 
 import numpy as np
 
@@ -526,6 +550,13 @@ def _batch_germline_assignment(
                 results[idx]["c_region_seq"] = c_seq
                 results[idx]["c_aa_mismatch"] = round((1 - c_id) * len(c_seq))
 
+    for r in results:
+        r["v_gene"] = _to_hit(r.get("v_gene", [None]))
+        r["j_gene"] = _to_hit(r.get("j_gene", [None]))
+        for _key in ("d_gene", "d2_gene", "c_gene"):
+            if _key in r:
+                r[_key] = _to_hit(r[_key])
+
     return results
 
 
@@ -606,5 +637,11 @@ def run_germline_assignment(
             genes["c_gene"] = [(v_species, c_allele), c_id, c_tied]
             genes["c_region_seq"] = c_seq
             genes["c_aa_mismatch"] = round((1 - c_id) * len(c_seq))
+
+    genes["v_gene"] = _to_hit(genes.get("v_gene", [None]))
+    genes["j_gene"] = _to_hit(genes.get("j_gene", [None]))
+    for _key in ("d_gene", "d2_gene", "c_gene"):
+        if _key in genes:
+            genes[_key] = _to_hit(genes[_key])
 
     return genes

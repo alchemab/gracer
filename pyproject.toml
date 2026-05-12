@@ -51,4 +51,5 @@ include = ["airrnarci*"]
     "build_database/database/hmms/*",
     "build_database/database/database.json",
     "build_database/default_build_config.yml",
+    "example_data/*.fasta",
 ]

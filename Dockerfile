@@ -5,6 +5,7 @@ WORKDIR /app
 COPY . .
 
 RUN pip install --no-cache-dir . && \
-    airrnarci --build
+    airrnarci --build && \
+    airrnarci --validate
 
 ENTRYPOINT ["airrnarci"]

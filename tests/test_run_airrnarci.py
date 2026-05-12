@@ -129,6 +129,6 @@ def test_below_threshold_sequence_returns_empty_domains():
 
 
 def test_missing_hmm_database_raises_database_error():
-    with patch("airrnarci.hmm._get_hmms", side_effect=DatabaseError("HMM database not found")):
+    with patch("airrnarci.numbering.hmm._get_hmms", side_effect=DatabaseError("HMM database not found")):
         with pytest.raises(DatabaseError, match="HMM database not found"):
             run_airrnarci(SEQUENCES[:1])

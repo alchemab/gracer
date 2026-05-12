@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING, Iterable
 if TYPE_CHECKING:
     from ..models import SequenceResult
 
+from .germline import GermlineHit  # noqa: F401 — re-exported for type-checking consumers
+
 # CDR/FWR position boundaries (inclusive) per scheme and chain class.
 # Insertion positions (e.g. (31, 'A')) belong to whichever region their
 # base integer falls in.
@@ -98,12 +100,90 @@ _CHAIN_TYPE_TO_LOCUS = {
     "D": "TRD",
 }
 
+# Meta fields output in non-strict mode (preserves all AirrNARCI extensions).
+_META_FIELDS = [
+    "sequence_id",
+    "sequence_aa",
+    "annotated",
+    "productive",
+    "stop_codon",
+    "contains_x",
+    "complete_vdj",
+    "locus",
+    "hmm_species",
+    "hmm_top_score",
+    "evalue",
+    "bitscore",
+    "sequence_start",
+    "sequence_end",
+    "v_call",
+    "v_call_species",
+    "v_identity",
+    "v_aa_mismatch",
+    "v_germline_start",
+    "v_germline_end",
+    "d_call",
+    "d_call_species",
+    "d_identity",
+    "d_aa_mismatch",
+    "d_frame",
+    "d2_call",
+    "d2_call_species",
+    "d2_identity",
+    "d2_aa_mismatch",
+    "d2_frame",
+    "j_call",
+    "j_call_species",
+    "j_identity",
+    "j_aa_mismatch",
+    "j_germline_start",
+    "j_germline_end",
+    "c_call",
+    "c_call_species",
+    "c_identity",
+    "c_aa_mismatch",
+    "junction_aa",
+    "junction_aa_length",
+]
+
+# AIRR-standard field names that are retained when --strict-airr is set.
+# Position columns (numbered residues) are always retained regardless of this set.
+_AIRR_STRICT_FIELDS: frozenset[str] = frozenset({
+    "sequence_id",
+    "sequence_aa",
+    "productive",
+    "stop_codon",
+    "locus",
+    "v_call",
+    "v_identity",
+    "v_germline_start",
+    "v_germline_end",
+    "d_call",
+    "d_identity",
+    "d_frame",
+    "j_call",
+    "j_identity",
+    "j_germline_start",
+    "j_germline_end",
+    "c_call",
+    "c_identity",
+    "junction_aa",
+    # region fields (included when annotate_regions=True)
+    "fwr1_aa", "cdr1_aa", "fwr2_aa", "cdr2_aa", "fwr3_aa", "cdr3_aa", "fwr4_aa",
+})
+
+# All possible named meta/region fields — used to identify position columns by exclusion.
+_ALL_NAMED_FIELDS: frozenset[str] = frozenset(_META_FIELDS) | frozenset(
+    f"{label}_aa" for label in REGION_LABELS
+)
+
 
 def airr_tsv_output(
     results: Iterable[SequenceResult],
     outfile: str,
     sequence_ids: list[str] | None = None,
     annotate_regions: bool = False,
+    strict_airr: bool = False,
 ) -> list[SequenceResult]:
     """
     Write all sequences to a single AIRR-format TSV file.
@@ -112,6 +192,8 @@ def airr_tsv_output(
     outfile          – destination file path string
     sequence_ids     – optional list[str] of IDs parallel to results; defaults to row indices
     annotate_regions – when True, append fwr1_aa/cdr1_aa/fwr2_aa/cdr2_aa/fwr3_aa/cdr3_aa/fwr4_aa columns
+    strict_airr      – when True, suppress AirrNARCI-specific extension columns and emit only
+                       AIRR-standard fields (plus numbered position columns)
 
     Every input sequence gets at least one row.  Sequences that did not reach
     the HMM bitscore threshold appear with empty domain columns; their
@@ -140,51 +222,15 @@ def airr_tsv_output(
                 all_pos.add(p)
 
     positions = sorted(all_pos, key=lambda p: (p[0], pos_ranks[p]))
-    meta_fields = [
-        "sequence_id",
-        "sequence_aa",
-        "annotated",
-        "productive",
-        "contains_x",
-        "complete_vdj",
-        "locus",
-        "hmm_species",
-        "hmm_top_score",
-        "evalue",
-        "bitscore",
-        "sequence_start",
-        "sequence_end",
-        "v_call",
-        "v_call_species",
-        "v_identity",
-        "v_aa_mismatch",
-        "v_germline_start",
-        "v_germline_end",
-        "d_call",
-        "d_call_species",
-        "d_identity",
-        "d_aa_mismatch",
-        "d_frame",
-        "d2_call",
-        "d2_call_species",
-        "d2_identity",
-        "d2_aa_mismatch",
-        "d2_frame",
-        "j_call",
-        "j_call_species",
-        "j_identity",
-        "j_aa_mismatch",
-        "j_germline_start",
-        "j_germline_end",
-        "c_call",
-        "c_call_species",
-        "c_identity",
-        "c_aa_mismatch",
-        "junction_aa",
-        "junction_aa_length",
-    ]
     region_fields = [f"{label}_aa" for label in REGION_LABELS] if annotate_regions else []
-    fields = meta_fields + region_fields + [f"{p[0]}{p[1]}".strip() for p in positions]
+    pos_col_names = [f"{p[0]}{p[1]}".strip() for p in positions]
+    fields = _META_FIELDS + region_fields + pos_col_names
+
+    if strict_airr:
+        keep = [i for i, f in enumerate(fields) if f in _AIRR_STRICT_FIELDS or f not in _ALL_NAMED_FIELDS]
+    else:
+        keep = list(range(len(fields)))
+
     empty_positions = ["-"] * len(positions)
     empty_regions = [""] * len(region_fields)
 
@@ -192,23 +238,25 @@ def airr_tsv_output(
     import sys
     _out_ctx = contextlib.nullcontext(sys.stdout) if outfile == "-" else open(outfile, "w", buffering=1 << 20)
     with _out_ctx as out:
-        out.write("\t".join(fields) + "\n")
+        out.write("\t".join(fields[i] for i in keep) + "\n")
         for seq_id, result in zip(sequence_ids, results):
             top_score_str = "%.2f" % result.top_score if result.top_score else ""
             if not result.domains:
                 row = [
-                    seq_id,
-                    result.sequence,
-                    "F",
-                    "",
-                    "",
-                    "",
-                    "",
-                    top_score_str,
-                    "",
-                    "",
-                    "",
-                    "",
+                    seq_id,          # sequence_id
+                    result.sequence, # sequence_aa
+                    "F",             # annotated
+                    "",              # productive
+                    "",              # stop_codon
+                    "",              # contains_x
+                    "",              # complete_vdj
+                    "",              # locus
+                    "",              # hmm_species
+                    top_score_str,   # hmm_top_score
+                    "",              # evalue
+                    "",              # bitscore
+                    "",              # sequence_start
+                    "",              # sequence_end
                     # v_call, v_call_species, v_identity, v_aa_mismatch, v_germline_start, v_germline_end
                     "", "", "", "", "", "",
                     # d_call, d_call_species, d_identity, d_aa_mismatch, d_frame
@@ -222,15 +270,15 @@ def airr_tsv_output(
                     # junction_aa, junction_aa_length
                     "", "",
                 ] + empty_regions + empty_positions
-                out.write("\t".join(row) + "\n")
+                out.write("\t".join(row[i] for i in keep) + "\n")
                 continue
             for j, domain in enumerate(result.domains):
                 gl = domain.germlines if domain.germlines else {}
-                v = gl.get("v_gene")
-                dg = gl.get("d_gene")
-                d2g = gl.get("d2_gene")
-                jg = gl.get("j_gene")
-                cg = gl.get("c_gene")
+                v: GermlineHit | None = gl.get("v_gene")
+                dg: GermlineHit | None = gl.get("d_gene")
+                d2g: GermlineHit | None = gl.get("d2_gene")
+                jg: GermlineHit | None = gl.get("j_gene")
+                cg: GermlineHit | None = gl.get("c_gene")
                 numbering_dict = dict(domain.numbering)
                 if annotate_regions:
                     regions = domain._regions()
@@ -244,6 +292,7 @@ def airr_tsv_output(
                     result.sequence,
                     "T",
                     "T" if domain.productive else "F",
+                    "T" if domain.stop_codon else "F",
                     "T" if domain.contains_x else "F",
                     "T" if cvdj else ("F" if cvdj is False else ""),
                     _CHAIN_TYPE_TO_LOCUS.get(domain.chain_type, domain.chain_type),
@@ -251,38 +300,38 @@ def airr_tsv_output(
                     top_score_str,
                     str(domain.evalue),
                     str(domain.bitscore),
-                    str(domain.start) if domain.start is not None else "",
-                    str(domain.end) if domain.end is not None else "",
-                    ",".join(n[1] for n in v[2]) if v and v[2] else (v[0][1] if v else ""),
-                    v[0][0] if v else "",
-                    "%.2f" % v[1] if v else "",
+                    str(domain.start + 1) if domain.start is not None else "",
+                    str(domain.end + 1) if domain.end is not None else "",
+                    v.call if v else "",
+                    v.species if v else "",
+                    str(v.identity) if v else "",
                     str(gl.get("v_aa_mismatch", "")),
                     str(domain.v_germline_start) if domain.v_germline_start is not None else "",
                     str(domain.v_germline_end) if domain.v_germline_end is not None else "",
-                    ",".join(n[1] for n in dg[2]) if dg and dg[2] else (dg[0][1] if dg else ""),
-                    dg[0][0] if dg else "",
-                    "%.2f" % dg[1] if dg else "",
+                    dg.call if dg else "",
+                    dg.species if dg else "",
+                    str(dg.identity) if dg else "",
                     str(gl.get("d_aa_mismatch", "")),
                     str(gl.get("d_frame", "")),
-                    ",".join(n[1] for n in d2g[2]) if d2g and d2g[2] else (d2g[0][1] if d2g else ""),
-                    d2g[0][0] if d2g else "",
-                    "%.2f" % d2g[1] if d2g else "",
+                    d2g.call if d2g else "",
+                    d2g.species if d2g else "",
+                    str(d2g.identity) if d2g else "",
                     str(gl.get("d2_aa_mismatch", "")),
                     str(gl.get("d2_frame", "")),
-                    ",".join(n[1] for n in jg[2]) if jg and jg[2] else (jg[0][1] if jg else ""),
-                    jg[0][0] if jg else "",
-                    "%.2f" % jg[1] if jg else "",
+                    jg.call if jg else "",
+                    jg.species if jg else "",
+                    str(jg.identity) if jg else "",
                     str(gl.get("j_aa_mismatch", "")),
                     str(domain.j_germline_start) if domain.j_germline_start is not None else "",
                     str(domain.j_germline_end) if domain.j_germline_end is not None else "",
-                    ",".join(n[1] for n in cg[2]) if cg and cg[2] else (cg[0][1] if cg else ""),
-                    cg[0][0] if cg else "",
-                    "%.2f" % cg[1] if cg else "",
+                    cg.call if cg else "",
+                    cg.species if cg else "",
+                    str(cg.identity) if cg else "",
                     str(gl.get("c_aa_mismatch", "")),
                     junc if junc is not None else "",
                     str(len(junc)) if junc is not None else "",
                 ] + region_vals + [numbering_dict.get(p, "-") for p in positions]
-                out.write("\t".join(row) + "\n")
+                out.write("\t".join(row[i] for i in keep) + "\n")
     return results
 
 
@@ -315,15 +364,15 @@ def results_to_dataframe(
         Optional list of identifiers (strings or ints) aligned with *results*.
         Defaults to 0-based integer indices.
     annotate_regions :
-        When True, include fwr1/cdr1/fwr2/cdr2/fwr3/cdr3/fwr4 columns.
+        When True, include fwr1_aa/cdr1_aa/fwr2_aa/cdr2_aa/fwr3_aa/cdr3_aa/fwr4_aa columns.
 
     Returns
     -------
     pandas.DataFrame with columns:
-        seq_id, sequence_aa, annotated, domain_idx, chain_type, species, scheme,
-        start, end, evalue, bitscore, hmm_top_score,
-        v_gene_species, v_gene_name, v_identity, v_aa_mismatch,
-        j_gene_species, j_gene_name, j_identity, j_aa_mismatch,
+        sequence_id, sequence_aa, annotated, domain_idx, chain_type, locus, hmm_species,
+        scheme, sequence_start, sequence_end, evalue, bitscore, hmm_top_score,
+        v_call_species, v_call, v_identity, v_aa_mismatch, v_germline_start, v_germline_end,
+        j_call_species, j_call, j_identity, j_aa_mismatch, j_germline_start, j_germline_end,
         [fwr1_aa, cdr1_aa, fwr2_aa, cdr2_aa, fwr3_aa, cdr3_aa, fwr4_aa,]  (if annotate_regions)
         <position columns …>
 
@@ -346,7 +395,7 @@ def results_to_dataframe(
         sid = seq_ids[i] if seq_ids is not None else i
         if not res.domains:
             meta_rows.append({
-                "seq_id": sid,
+                "sequence_id": sid,
                 "sequence_aa": res.sequence,
                 "annotated": False,
                 "hmm_top_score": res.top_score if res.top_score else None,
@@ -355,39 +404,35 @@ def results_to_dataframe(
             continue
         for d_idx, dom in enumerate(res.domains):
             g = dom.germlines
-            v = g.get("v_gene", [None, None])
-            j = g.get("j_gene", [None, None])
-            v_species = v[0][0] if v[0] else None
-            v_name = v[0][1] if v[0] else None
-            v_ident = v[1] if v[0] else None
-            j_species = j[0][0] if j[0] else None
-            j_name = j[0][1] if j[0] else None
-            j_ident = j[1] if j[0] else None
+            v: GermlineHit | None = g.get("v_gene")
+            j: GermlineHit | None = g.get("j_gene")
             row = {
-                "seq_id": sid,
+                "sequence_id": sid,
                 "sequence_aa": res.sequence,
                 "annotated": True,
                 "productive": dom.productive,
+                "stop_codon": dom.stop_codon,
                 "contains_x": dom.contains_x,
                 "complete_vdj": dom.complete_vdj,
                 "domain_idx": d_idx,
                 "chain_type": dom.chain_type,
-                "species": dom.species,
+                "locus": _CHAIN_TYPE_TO_LOCUS.get(dom.chain_type, dom.chain_type),
+                "hmm_species": dom.species,
                 "scheme": dom.scheme,
-                "start": dom.start,
-                "end": dom.end,
+                "sequence_start": (dom.start + 1) if dom.start is not None else None,
+                "sequence_end": (dom.end + 1) if dom.end is not None else None,
                 "evalue": dom.evalue,
                 "bitscore": dom.bitscore,
                 "hmm_top_score": res.top_score if res.top_score else None,
-                "v_gene_species": v_species,
-                "v_gene_name": v_name,
-                "v_identity": v_ident,
+                "v_call_species": v.species if v else None,
+                "v_call": v.call if v else None,
+                "v_identity": v.identity if v else None,
                 "v_aa_mismatch": g.get("v_aa_mismatch"),
                 "v_germline_start": dom.v_germline_start,
                 "v_germline_end": dom.v_germline_end,
-                "j_gene_species": j_species,
-                "j_gene_name": j_name,
-                "j_identity": j_ident,
+                "j_call_species": j.species if j else None,
+                "j_call": j.call if j else None,
+                "j_identity": j.identity if j else None,
                 "j_aa_mismatch": g.get("j_aa_mismatch"),
                 "j_germline_start": dom.j_germline_start,
                 "j_germline_end": dom.j_germline_end,

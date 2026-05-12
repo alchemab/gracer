@@ -522,6 +522,12 @@ TCR chains (A, B, G, D) are supported for *Homo sapiens* and *Mus musculus* only
 
 ## Output format
 
+### AIRR compliance note
+
+AirrNARCI is an **amino-acid-first** tool. The [AIRR rearrangement schema](https://docs.airr-community.org/en/stable/datarep/rearrangements.html) requires several nucleotide-level fields that AirrNARCI does not produce: `sequence` (NT), `rev_comp`, `sequence_alignment`, `germline_alignment`, `junction` (NT), and CIGAR strings (`v_cigar`, `d_cigar`, `j_cigar`). These fields are inherently unavailable from amino-acid input.
+
+The fields that are output follow AIRR field names and conventions (T/F booleans, empty-string nulls, 1-based coordinates). By default the output also includes AirrNARCI-specific extension columns (e.g. `hmm_species`, `v_call_species`, `v_aa_mismatch`, `annotated`). Use `--strict-airr` to suppress these and emit only AIRR-standard fields plus the numbered position columns.
+
 ### TSV (default)
 
 Output follows the [AIRR Community standard](https://docs.airr-community.org/en/stable/datarep/rearrangements.html). Each row is one numbered domain. Key columns:

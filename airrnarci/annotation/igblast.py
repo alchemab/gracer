@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 
 from ..exceptions import AirrNarciError
 from ..models import DomainResult, SequenceResult
+from .germline import GermlineHit
 
 _LOCUS_TO_CHAIN = {
     "IGH": "H", "IGK": "K", "IGL": "L",
@@ -98,11 +99,8 @@ def _parse_species_gene(prefixed: str) -> tuple[str, str]:
 
 def _parse_gene_call(
     call_str: str, identity_pct: str
-) -> list | None:
-    """Convert igblastp AIRR gene call to AirrNARCI germline format.
-
-    Returns [(species, allele), identity_fraction, [(species, allele), ...]] or None.
-    """
+) -> GermlineHit | None:
+    """Convert igblastp AIRR gene call to a GermlineHit, or None if absent."""
     if not call_str or call_str in ("", "N/A", "nan"):
         return None
     calls = [c.strip() for c in call_str.split(",") if c.strip()]
@@ -113,7 +111,8 @@ def _parse_gene_call(
         identity = float(identity_pct) / 100.0
     except (ValueError, TypeError):
         identity = 0.0
-    return [parsed[0], identity, parsed]
+    sp, gene = parsed[0]
+    return GermlineHit(sp, gene, identity, parsed)
 
 
 def _bool_field(val: str) -> bool:

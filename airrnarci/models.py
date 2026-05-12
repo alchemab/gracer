@@ -129,11 +129,18 @@ class DomainResult:
         return any(aa == "X" for _, aa in self.numbering)
 
     @property
+    def stop_codon(self) -> bool:
+        """True if the numbered domain contains a stop codon (*)."""
+        if "_igblast_stop_codon" in self.germlines:
+            return bool(self.germlines["_igblast_stop_codon"])
+        return any(aa == "*" for _, aa in self.numbering)
+
+    @property
     def productive(self) -> bool:
-        """True if the numbered domain contains no stop codon (*) and no ambiguous residue (X)."""
+        """True if the numbered domain contains no stop codon (*)."""
         if "_igblast_productive" in self.germlines:
             return bool(self.germlines["_igblast_productive"])
-        return not any(aa in ("*", "X") for _, aa in self.numbering)
+        return not any(aa == "*" for _, aa in self.numbering)
 
     def _region_def(self) -> dict | None:
         key = self.scheme if self.scheme in ("imgt", "aho") else f"{self.scheme}_{'H' if self.chain_type == 'H' else 'L'}"

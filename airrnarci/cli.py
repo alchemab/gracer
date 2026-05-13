@@ -105,13 +105,18 @@ def _build_database(
     ogrdb_version = ogrdb_cfg.get("version", "latest")
 
     # Build resolved genedb entries: each item gets a version (per-species or global).
-    genedb_entries: list[dict[str, str]] = []
+    # Preserve the 'loci' field so TCR-only entries can be distinguished from IG entries.
+    genedb_entries: list[dict[str, Any]] = []
     if genedb_enabled:
         for item in genedb_species_raw:
             label     = item if isinstance(item, str) else item.get("label", "")
             per_ver   = None if isinstance(item, str) else item.get("version")
+            loci      = None if isinstance(item, str) else item.get("loci")
             resolved_v = per_ver or genedb_global_version
-            genedb_entries.append({"label": label, "version": str(resolved_v)})
+            entry: dict[str, Any] = {"label": label, "version": str(resolved_v)}
+            if loci:
+                entry["loci"] = loci
+            genedb_entries.append(entry)
 
     use_genedb = bool(genedb_entries)
 
@@ -202,11 +207,18 @@ def _build_database(
 
         # ── Step 1b: GENE-DB (skipped for species already covered by OGRDB) ─
         resolved_genedb_entries: list[dict[str, str]] = []
+        _TCR_LOCI: frozenset[str] = frozenset({"TRA", "TRB", "TRG", "TRD"})
         if use_genedb:
-            # Drop any label whose base species was already written by OGRDB.
+            # Drop entries whose species was already fully written by OGRDB,
+            # but keep entries with TCR-only loci (OGRDB only covers IG chains).
+            def _is_tcr_only(entry: dict[str, Any]) -> bool:
+                loci = entry.get("loci")
+                return bool(loci) and frozenset(loci) <= _TCR_LOCI
+
             remaining = [
                 entry for entry in genedb_entries
                 if fetch_genedb.normalise_species(entry["label"]) not in ogrdb_written
+                or _is_tcr_only(entry)
             ]
             if remaining:
                 _console.print(

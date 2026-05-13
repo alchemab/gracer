@@ -13,8 +13,10 @@ ogrdb:
         IGLambda_VJ: 3
 
 gene_db:
-  version: null
-  species: []
+  version: "2026-05-11"
+  species:
+    - label: Homo sapiens
+      loci: [TRA, TRB]
 
 filters:
   exclude_pseudogenes: true  # Exclude pseudogenes (non-functional genes)

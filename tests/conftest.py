@@ -35,7 +35,7 @@ def build_database():
     runner = CliRunner()
     result = runner.invoke(
         app,
-        ["--build", str(_TEST_CONFIG), "--force"],
+        ["--build", "--build-config", str(_TEST_CONFIG), "--force"],
     )
     if result.exit_code != 0:
         pytest.exit(

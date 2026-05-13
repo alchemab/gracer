@@ -38,6 +38,84 @@ def _hash_file(path: Path) -> str:
     return h.hexdigest()
 
 
+_VALID_LOCI = {"IGH", "IGK", "IGL", "TRA", "TRB", "TRG", "TRD"}
+
+
+def _validate_build_config(cfg: dict[str, Any]) -> None:
+    """Validate build config; calls typer.Exit(1) on hard errors."""
+    import re
+
+    ogrdb_cfg = cfg.get("ogrdb") or {}
+    gene_db_cfg = cfg.get("gene_db") or {}
+
+    if ogrdb_cfg.get("enabled", False) and not ogrdb_cfg.get("species"):
+        _err.print(
+            "[bold red]Error:[/bold red] ogrdb.enabled is true but ogrdb.species is empty or missing."
+        )
+        raise typer.Exit(1)
+
+    if gene_db_cfg.get("enabled", False) and not gene_db_cfg.get("species"):
+        _err.print(
+            "[bold red]Error:[/bold red] gene_db.enabled is true but gene_db.species is empty or missing."
+        )
+        raise typer.Exit(1)
+
+    ogrdb_version = ogrdb_cfg.get("version", "latest")
+    if ogrdb_version != "latest" and not (
+        isinstance(ogrdb_version, int) and ogrdb_version > 0
+    ):
+        _err.print(
+            f'[bold red]Error:[/bold red] ogrdb.version must be a positive integer or "latest", got {ogrdb_version!r}.'
+        )
+        raise typer.Exit(1)
+
+    genedb_global_version = str(gene_db_cfg.get("version", "latest"))
+    if genedb_global_version != "latest" and not re.match(
+        r"^\d{4}-\d{2}-\d{2}$", genedb_global_version
+    ):
+        _err.print(
+            f'[bold red]Error:[/bold red] gene_db.version must be "latest" or "YYYY-MM-DD", got {genedb_global_version!r}.'
+        )
+        raise typer.Exit(1)
+
+    for item in ogrdb_cfg.get("species") or []:
+        if not isinstance(item, dict):
+            continue
+        loci = item.get("loci")
+        if loci:
+            unknown = sorted(set(loci) - _VALID_LOCI)
+            if unknown:
+                _err.print(
+                    f"[bold red]Error:[/bold red] Unknown loci {unknown} for {item.get('label')!r}. "
+                    f"Valid: {sorted(_VALID_LOCI)}."
+                )
+                raise typer.Exit(1)
+
+    for item in gene_db_cfg.get("species") or []:
+        if not isinstance(item, dict):
+            continue
+        loci = item.get("loci")
+        if loci:
+            unknown = sorted(set(loci) - _VALID_LOCI)
+            if unknown:
+                _err.print(
+                    f"[bold red]Error:[/bold red] Unknown loci {unknown} for {item.get('label')!r}. "
+                    f"Valid: {sorted(_VALID_LOCI)}."
+                )
+                raise typer.Exit(1)
+        per_ver = item.get("version")
+        if per_ver is not None:
+            per_ver_str = str(per_ver)
+            if per_ver_str != "latest" and not re.match(
+                r"^\d{4}-\d{2}-\d{2}$", per_ver_str
+            ):
+                _err.print(
+                    f'[bold red]Error:[/bold red] gene_db species version for {item.get("label")!r} '
+                    f'must be "latest" or "YYYY-MM-DD", got {per_ver_str!r}.'
+                )
+                raise typer.Exit(1)
+
+
 def _import_pipeline() -> tuple[Any, Any, Any]:
     """Import build pipeline modules from the build_database package."""
     from airrnarci.build_database import (fetch_genedb, fetch_ogrdb,
@@ -75,6 +153,8 @@ def _build_database(
         raise typer.Exit(1)
 
     cfg = yaml.safe_load(config_path.read_text())
+
+    _validate_build_config(cfg)
 
     schema_version = cfg.get("schema_version", 1)
     if schema_version > 1:

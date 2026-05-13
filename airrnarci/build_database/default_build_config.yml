@@ -14,10 +14,9 @@
 #            locus names: IGH, IGK, IGL, TRA, TRB, TRG, TRD.  Omitting loci:
 #            includes all chains.  Specifying loci: overrides the default
 #            heuristic that restricts TCR chains to human/mouse only.
-#   strains: (ogrdb only) One or more strain labels matched against
-#            species_subgroup in the OGRDB API.  A scalar value ("C57BL/6") is
-#            equivalent to a single-element list; the resolved lockfile always
-#            uses lists.
+#   strains: (ogrdb only) List of strain labels matched against
+#            species_subgroup in the OGRDB API.  A single-element list selects
+#            one strain; omit to include all subgroups.
 #   version: (gene_db only) Per-entry snapshot date ("YYYY-MM-DD" or "latest"),
 #            overriding the global gene_db version.
 #

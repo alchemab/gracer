@@ -431,7 +431,8 @@ For species with strain-specific germline sets in OGRDB (currently *Mus musculus
 ```yaml
 # single strain
 - label: "Mus musculus"
-  strains: "C57BL/6"
+  strains:
+    - "C57BL/6"
 
 # multiple strains — each is fetched independently and merged
 - label: "Mus musculus"
@@ -456,7 +457,7 @@ The optional `loci:` key accepts a list of AIRR locus names and limits which cha
 
 ### Pinning versions
 
-Use `version: N` under `ogrdb` to pin all germline sets to a specific integer version. Under `gene_db`, set a global `version: "YYYY-MM-DD"` snapshot, or override per entry with a `version:` key on individual species:
+Use `version: N` under `ogrdb` to pin all germline sets to a specific integer version. Under `gene_db`, set a global `version: "YYYY-MM-DD"` snapshot, or override per entry with a `version:` key on individual species. A per-species `version:` always overrides the database-level `version:`.
 
 ```yaml
 ogrdb:
@@ -465,7 +466,8 @@ ogrdb:
   species:
     - label: "Homo sapiens"
     - label: "Mus musculus"
-      strains: "C57BL/6"
+      strains:
+        - "C57BL/6"
 
 gene_db:
   enabled: true

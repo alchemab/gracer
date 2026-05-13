@@ -9,6 +9,7 @@ from typer.testing import CliRunner
 
 from airrnarci.build_database.fetch_genedb import normalise_species, split_and_write
 from airrnarci.build_database.fetch_ogrdb import (
+    _expand_species_items,
     _make_header,
     _parse_species_item,
     _translate,
@@ -152,6 +153,31 @@ class TestParseSpeciesItem:
         )
         assert label == "Mus musculus"
         assert strain == "C57BL/6"
+
+
+class TestExpandSpeciesItems:
+    def test_string_item_becomes_label_dict(self):
+        result = _expand_species_items(["Homo sapiens"])
+        assert result == [{"label": "Homo sapiens"}]
+
+    def test_list_strains_expanded(self):
+        result = _expand_species_items(
+            [{"label": "Mus musculus", "strains": ["C57BL/6", "BALB/c"]}]
+        )
+        assert result == [
+            {"label": "Mus musculus", "strains": "C57BL/6"},
+            {"label": "Mus musculus", "strains": "BALB/c"},
+        ]
+
+    def test_scalar_strains_coerced_to_list(self):
+        result = _expand_species_items(
+            [{"label": "Mus musculus", "strains": "C57BL/6"}]
+        )
+        assert result == [{"label": "Mus musculus", "strains": "C57BL/6"}]
+
+    def test_no_strains_passthrough(self):
+        result = _expand_species_items([{"label": "Homo sapiens"}])
+        assert result == [{"label": "Homo sapiens"}]
 
 
 class TestValidateSpecies:

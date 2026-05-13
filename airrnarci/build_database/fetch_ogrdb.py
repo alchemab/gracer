@@ -13,16 +13,17 @@ translated without gapping.
 Species config format
 ---------------------
 Each item in the *species* list passed to main() may be either a plain label
-string or a dict with optional ``strains`` key (string or list):
+string or a dict with optional ``strains`` key (always a list):
 
-    "Homo sapiens"                                        # all subgroups
-    {"label": "Mus musculus"}                             # all subgroups
-    {"label": "Mus musculus", "strains": "C57BL/6"}      # single strain
+    "Homo sapiens"                                              # all subgroups
+    {"label": "Mus musculus"}                                   # all subgroups
+    {"label": "Mus musculus", "strains": ["C57BL/6"]}          # single strain
     {"label": "Mus musculus", "strains": ["C57BL/6", "BALB/c"]}  # multiple
 
-The strains value is matched against the ``species_subgroup`` field returned by
-the OGRDB germline-sets endpoint.  An empty/None subgroup matches only when no
-strain is specified.
+A scalar string value for ``strains`` is coerced to a single-element list.
+The ``strains`` value is matched against the ``species_subgroup`` field returned
+by the OGRDB germline-sets endpoint.  An empty/None subgroup matches only when
+no strain is specified.
 """
 
 import re
@@ -75,17 +76,23 @@ def _expand_species_items(items: list[Any]) -> list[dict[str, Any]]:
     """Expand items with ``strains: [...]`` into individual (label, strain) dicts.
 
     ``{"label": "Mus musculus", "strains": ["C57BL/6", "BALB/c"]}`` becomes two
-    separate dicts each with ``strains`` as a single string.  A scalar
-    ``strains`` value or plain strings are returned unchanged.
+    separate dicts each with ``strains`` as a single string.  A scalar string
+    ``strains`` value is first coerced to a single-element list.
     """
     result: list[dict[str, Any]] = []
     for item in items:
-        if isinstance(item, dict) and isinstance(item.get("strains"), list):
-            base = {k: v for k, v in item.items() if k != "strains"}
-            for s in item["strains"]:
-                result.append({**base, "strains": s})
-        elif isinstance(item, str):
+        if isinstance(item, str):
             result.append({"label": item})
+        elif isinstance(item, dict):
+            strains = item.get("strains")
+            if isinstance(strains, str):
+                strains = [strains]
+            if isinstance(strains, list):
+                base = {k: v for k, v in item.items() if k != "strains"}
+                for s in strains:
+                    result.append({**base, "strains": s})
+            else:
+                result.append(item)
         else:
             result.append(item)
     return result

@@ -1,5 +1,13 @@
 # ANARCI germline database build configuration
 #
+# schema_version: Configuration schema version (currently 1).  If a future
+#   release introduces breaking changes, this number will be incremented and
+#   older configs will be flagged at build time.
+#
+# source_priority: Ordered list of germline sources.  Only [ogrdb, gene_db,
+#   custom_fasta] is supported; this field exists to document intent.  OGRDB
+#   always wins: any species already covered by OGRDB is skipped in gene_db.
+#
 # Every species entry is a mapping with a required label: key plus optional keys:
 #   label:   (required) Species name as it appears in the source database.
 #   loci:    Restrict which chain types to download.  Accepts a list of AIRR
@@ -7,7 +15,9 @@
 #            includes all chains.  Specifying loci: overrides the default
 #            heuristic that restricts TCR chains to human/mouse only.
 #   strains: (ogrdb only) One or more strain labels matched against
-#            species_subgroup in the OGRDB API.
+#            species_subgroup in the OGRDB API.  A scalar value ("C57BL/6") is
+#            equivalent to a single-element list; the resolved lockfile always
+#            uses lists.
 #   version: (gene_db only) Per-entry snapshot date ("YYYY-MM-DD" or "latest"),
 #            overriding the global gene_db version.
 #
@@ -24,6 +34,17 @@
 #             are automatically skipped.
 #
 # Species can appear in both sections; sequences are merged into the same FASTA files.
+#
+# ── Invalid config examples (all detected at build time) ────────────────────
+#   Unknown OGRDB species:   label: "Felis catus"    → hard error
+#   Missing mouse strain:    label: "Mus musculus"   → skipped with warning (strain required)
+#   Unknown strain:          strains: "C57BL/99"     → hard error (lists available strains)
+#   Pinned OGRDB version:    ogrdb.version: 99       → sets without v99 are skipped with warning
+#   Invalid GENE-DB date:    version: "2000-01-01"   → error from the release resolver
+#   Custom FASTA not found:  path: /does/not/exist   → hard error before any downloads
+
+schema_version: 1
+source_priority: [ogrdb, gene_db, custom_fasta]
 
 # ── Sequence filters ────────────────────────────────────────────────────────
 filters:
@@ -32,9 +53,11 @@ filters:
 
 
 # ── OGRDB settings ──────────────────────────────────────────────────────────
-# version applies to all germline sets across all loci (IGH, IGK, IGL, …).
-# Each set resolves independently when "latest" is used.
-# Use an integer (e.g. 5) to pin all sets to that version.
+# version: "latest" resolves to the highest available version for each germline
+# set independently.  An integer (e.g. 5) pins every set to that exact version;
+# any set that does not have that version is skipped with a warning.  The
+# resolved lockfile always uses per-set integer versions (set_versions) to
+# guarantee exact reproducibility.
 ogrdb:
   enabled: true
   version: latest
@@ -87,11 +110,11 @@ gene_db:
 #   >ACCESSION|ALLELE|SPECIES|FUNCTIONALITY|REGION|...|partial|...
 # e.g. >X12345|IGHV1-1*01|Homo sapiens|F|V-REGION||||||||||| | |
 #
-# Sequences may be nucleotide (IMGT-gapped or ungapped) or amino acid.
-# NT sequences are auto-detected and translated; set is_nt: true/false to
-# override the auto-detection.
+# sequence_type: "nt" – nucleotide (IMGT-gapped or ungapped); translated automatically
+# sequence_type: "aa" – amino acid; used as-is
+# Omit sequence_type to auto-detect from sequence content.
 #
 custom_fasta: []
 #   - /path/to/my_genes.fasta
 #   - path: /path/to/nt_genes.fasta
-#     is_nt: true
+#     sequence_type: nt

@@ -1,5 +1,8 @@
 # Minimal build config for testing — uses OGRDB with pinned versions so builds are
 # reproducible. Only Homo sapiens is included to keep build time short.
+schema_version: 1
+source_priority: [ogrdb, gene_db, custom_fasta]
+
 ogrdb:
   species:
     - label: Homo sapiens

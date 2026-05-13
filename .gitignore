@@ -56,7 +56,7 @@ htmlcov/
 
 # airrnarci
 airrnarci/build_database/database
-build_config_backup.yml
+airrnarci-build.lock.yml
 dev_notebooks
 therasabdab.csv
 benchmark/data/*

@@ -98,8 +98,8 @@ The build config records the exact germline source and version used to construct
 # After building, export the config that produced this database
 airrnarci --save-build-config
 
-# Share build_config_backup.yml with your data; anyone can reproduce the database with:
-airrnarci --build --build-config build_config_backup.yml
+# Share airrnarci-build.lock.yml with your data; anyone can reproduce the database with:
+airrnarci --build --build-config airrnarci-build.lock.yml
 ```
 
 ### Running with Docker Compose
@@ -168,7 +168,7 @@ airrnarci [OPTIONS] [INPUT_FILE]
 | `--build`, `-b` | Download germlines and build HMM database. Also builds IgBLAST BLAST databases when `makeblastdb` is found in PATH. |
 | `--build-config PATH` | Path to `build_config.yml` to use when building (default: auto-detect) |
 | `--force`, `-f` | Force database rebuild even if one already exists |
-| `--save-build-config` | Export the resolved build config (with pinned versions and build metadata) to `./build_config_backup.yml` and exit |
+| `--save-build-config` | Export the resolved build config (with pinned versions and build metadata) to `./airrnarci-build.lock.yml` and exit |
 
 ---
 
@@ -361,17 +361,17 @@ To export a copy of the package default config to your working directory:
 airrnarci --save-build-config
 ```
 
-This writes `build_config_backup.yml` in the current directory. Edit it and rebuild with:
+This writes `airrnarci-build.lock.yml` in the current directory. Edit it and rebuild with:
 
 ```bash
-airrnarci --build --build-config build_config_backup.yml
+airrnarci --build --build-config airrnarci-build.lock.yml
 ```
 
 In Python:
 
 ```python
 import airrnarci
-airrnarci.save_build_config()                    # → ./build_config_backup.yml
+airrnarci.save_build_config()                    # → ./airrnarci-build.lock.yml
 airrnarci.save_build_config("custom/path.yml")   # custom destination
 ```
 
@@ -413,13 +413,13 @@ gene_db:
 
 ### Custom FASTA files
 
-In addition to OGRDB and GENE-DB, you can supply your own germline sequences via `custom_fasta`. Each entry is a path to a FASTA file (amino acid by default; set `is_nt: true` for nucleotide sequences):
+In addition to OGRDB and GENE-DB, you can supply your own germline sequences via `custom_fasta`. Each entry is a path to a FASTA file. Use `sequence_type: nt` for nucleotide sequences or `sequence_type: aa` for amino acid; omit to auto-detect:
 
 ```yaml
 custom_fasta:
-  - path: my_germlines.fasta        # amino acid (default)
+  - path: my_germlines.fasta        # amino acid (default / auto-detected)
   - path: nt_germlines.fasta
-    is_nt: true
+    sequence_type: nt
 ```
 
 The sequences must follow the IMGT alignment format (gaps represented as `.`). Custom FASTA entries are processed after OGRDB and GENE-DB and are not de-duplicated against them — use this for novel or proprietary germlines not present in either public database.
@@ -478,7 +478,7 @@ gene_db:
       version: "2024-06-01"   # this entry pinned; others use global "latest"
 ```
 
-For exact reproducibility, use `airrnarci --save-build-config` after a build. The exported `build_config_backup.yml` contains per-set pinned versions and the SHA-256 hash of the HMM database:
+For exact reproducibility, use `airrnarci --save-build-config` after a build. The exported `airrnarci-build.lock.yml` contains per-set pinned versions and the SHA-256 hash of the HMM database:
 
 ```yaml
 build_info:

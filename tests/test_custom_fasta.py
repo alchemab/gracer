@@ -419,13 +419,13 @@ class TestCliCustomFastaConfig:
         assert result.exit_code != 0
         assert "no species" in result.output
 
-    def test_dict_form_with_is_nt(self, tmp_path):
+    def test_dict_form_with_sequence_type(self, tmp_path):
         fasta = tmp_path / "genes.fasta"
         _write_fasta(fasta, "Felis catus", "H", use_nt=True)
         cfg = {
             "ogrdb": {"species": []},
             "gene_db": {"version": None, "species": []},
-            "custom_fasta": [{"path": str(fasta), "is_nt": True}],
+            "custom_fasta": [{"path": str(fasta), "sequence_type": "nt"}],
         }
         config = tmp_path / "build_config.yml"
         config.write_text(yaml.dump(cfg))

@@ -76,6 +76,22 @@ def _build_database(
 
     cfg = yaml.safe_load(config_path.read_text())
 
+    schema_version = cfg.get("schema_version", 1)
+    if schema_version > 1:
+        _err.print(
+            f"[yellow]Warning:[/yellow] build config schema_version {schema_version} "
+            "is newer than this version of airrnarci (supports schema_version 1). "
+            "Some fields may be ignored."
+        )
+
+    _SUPPORTED_PRIORITY = ["ogrdb", "gene_db", "custom_fasta"]
+    source_priority = cfg.get("source_priority", _SUPPORTED_PRIORITY)
+    if source_priority != _SUPPORTED_PRIORITY:
+        _err.print(
+            f"[yellow]Warning:[/yellow] source_priority {source_priority!r} differs from "
+            f"the only supported order {_SUPPORTED_PRIORITY!r}; using default order."
+        )
+
     gene_db_cfg = cfg.get("gene_db") or {}
     ogrdb_cfg = cfg.get("ogrdb") or {}
     filters_cfg = cfg.get("filters") or {}
@@ -100,16 +116,20 @@ def _build_database(
     use_genedb = bool(genedb_entries)
 
     # Parse custom_fasta entries; each item may be a plain path string or a dict
-    # with 'path' and optional 'is_nt' keys.
+    # with 'path' and optional 'sequence_type' ("nt"/"aa") keys.
+    # The legacy 'is_nt' boolean key is also accepted for backward compatibility.
     _raw_custom = cfg.get("custom_fasta") or []
     custom_fasta_list: list[dict[str, object]] = []
     for item in _raw_custom:
         if isinstance(item, str):
             custom_fasta_list.append({"path": item, "is_nt": None})
         elif isinstance(item, dict):
-            custom_fasta_list.append(
-                {"path": item.get("path", ""), "is_nt": item.get("is_nt")}
-            )
+            seq_type = item.get("sequence_type")
+            if seq_type is not None:
+                is_nt: bool | None = seq_type == "nt"
+            else:
+                is_nt = item.get("is_nt")
+            custom_fasta_list.append({"path": item.get("path", ""), "is_nt": is_nt})
 
     # Validate custom FASTA paths up-front
     for entry in custom_fasta_list:
@@ -289,6 +309,7 @@ def _build_database(
 
     # ── Save resolved build config for reproducibility ──────────────────
     resolved_cfg = cfg.copy()
+    resolved_cfg["schema_version"] = 1
     if per_entry_set_versions:
         # Rebuild species list: one entry per (label, strain) pair with set_versions
         resolved_species = []
@@ -304,7 +325,7 @@ def _build_database(
     if resolved_genedb_entries:
         resolved_gene_db: dict = {"version": None, "species": resolved_genedb_entries}
         resolved_cfg["gene_db"] = resolved_gene_db
-    resolved_config_path = _DB_DIR / "build_config_resolved.yml"
+    resolved_config_path = _DB_DIR / "airrnarci-build.lock.yml"
     resolved_config_path.write_text(
         yaml.dump(resolved_cfg, default_flow_style=False, allow_unicode=True)
     )
@@ -323,15 +344,18 @@ def _build_database(
 
 
 def save_build_config(dest: str | Path | None = None) -> Path:
-    """Export the build config to *dest* (default: ./build_config_backup.yml).
+    """Export the build config to *dest* (default: ./airrnarci-build.lock.yml).
 
-    If a database has been built, exports the resolved config with pinned
+    If a database has been built, exports the resolved lockfile with pinned
     versions instead of 'latest'.  Falls back to the package template otherwise.
     Merges build_info (hash, timestamp, version) as a top-level key when available.
     """
-    resolved = _DB_DIR / "build_config_resolved.yml"
+    resolved = _DB_DIR / "airrnarci-build.lock.yml"
+    resolved_legacy = _DB_DIR / "build_config_resolved.yml"  # pre-v2 name
+    if not resolved.exists() and resolved_legacy.exists():
+        resolved = resolved_legacy
     src = resolved if resolved.exists() else _airrnarci_DIR / "build_database" / "default_build_config.yml"
-    out = Path(dest) if dest else Path("build_config_backup.yml")
+    out = Path(dest) if dest else Path("airrnarci-build.lock.yml")
 
     cfg = yaml.safe_load(src.read_text()) or {}
 
@@ -507,7 +531,7 @@ def main(
         bool,
         typer.Option(
             "--save-build-config",
-            help="Save the package build_config.yml to ./build_config_backup.yml and exit",
+            help="Save the resolved build config (lockfile) to ./airrnarci-build.lock.yml and exit",
         ),
     ] = False,
     database_info: Annotated[

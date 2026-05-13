@@ -1,0 +1,306 @@
+"""
+Qualitative comparison of antibody numbering tools.
+
+Runs each tool on the first N sequences from each dataset and writes a per-tool CSV
+with columns: seq_id, sequence, chain_type, v_call, j_call, numbering,
+              fwr1_aa, cdr1_aa, fwr2_aa, cdr2_aa, fwr3_aa, cdr3_aa, fwr4_aa
+
+Tools: AirrNARCI-hmmer, AirrNARCI-NW, AirrNARCI-igblastp, ANARCI, ANARCI-II,
+       immunum, antpack
+
+Usage (from benchmarks/):
+    conda run -n better_anarci python qualitative/compare.py
+    conda run -n better_anarci python qualitative/compare.py --datasets therasabdab --n 100
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+from utils import (
+    DATASETS,
+    REGION_COLS,
+    SCHEME,
+    chain_restrict,
+    numbering_str,
+    region_from_pos_aa,
+    silence_fd,
+)
+
+import pandas as pd
+
+RESULTS_DIR = Path(__file__).parent / "results" / "data"
+
+# ── Dataset loading (qualitative: load first N, keep order) ──────────────────
+
+def load_sequences_ordered(dataset: str, n: int) -> list[str]:
+    """Load first n sequences from a dataset in order (no dedup / shuffle)."""
+    from utils import DATASETS
+    import pandas as _pd
+    path = DATASETS[dataset]
+    if dataset == "oas_heavy":
+        df = _pd.read_csv(path, skiprows=1, usecols=["sequence_alignment_aa"], nrows=n)
+        return df["sequence_alignment_aa"].dropna().tolist()[:n]
+    elif dataset == "paired":
+        rows_needed = (n + 1) // 2
+        df = _pd.read_csv(
+            path,
+            skiprows=1,
+            usecols=["sequence_alignment_aa_heavy", "sequence_alignment_aa_light"],
+            nrows=rows_needed,
+        )
+        heavy = df["sequence_alignment_aa_heavy"].dropna().tolist()
+        light = df["sequence_alignment_aa_light"].dropna().tolist()
+        seqs = heavy + light
+        return seqs[:n]
+    elif dataset == "therasabdab":
+        df = _pd.read_csv(path)
+        heavy = df["HeavySequence"].dropna().tolist()
+        light = df["LightSequence"].dropna().tolist()
+        seqs = heavy + light
+        return seqs[:n]
+    else:
+        raise ValueError(f"Unknown dataset: {dataset!r}")
+
+
+# ── Per-tool runners ──────────────────────────────────────────────────────────
+
+def _null_row(seq_id, seq, error):
+    return {"seq_id": seq_id, "sequence": seq, "chain_type": None,
+            "v_call": None, "j_call": None, "numbering": None, "error": error,
+            **{c: None for c in REGION_COLS}}
+
+
+def run_airrnarci(seqs, backend, restrict, ncpu=4):
+    from airrnarci import run_airrnarci as _run
+    results = _run(seqs, scheme=SCHEME, ncpu=ncpu, backend=backend,
+                   assign_germline=True, restrict=restrict or None,
+                   species=["Homo sapiens"])
+    rows = []
+    for i, (seq, r) in enumerate(zip(seqs, results)):
+        d = r.domains[0] if r.domains else None
+        if d is None:
+            rows.append(_null_row(i, seq, "no_domain"))
+            continue
+        v_call = j_call = None
+        if d.germlines:
+            v_hit = d.germlines.get("v_gene")
+            j_hit = d.germlines.get("j_gene")
+            v_call = v_hit.gene if v_hit and hasattr(v_hit, "gene") else None
+            j_call = j_hit.gene if j_hit and hasattr(j_hit, "gene") else None
+        row = {
+            "seq_id": i, "sequence": seq,
+            "chain_type": d.chain_type,
+            "v_call": v_call, "j_call": j_call,
+            "numbering": numbering_str(d.numbering),
+            "error": None,
+        }
+        for col in REGION_COLS:
+            row[col] = getattr(d, col, None)
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def run_airrnarci_igblastp(seqs, restrict, ncpu=4):
+    from airrnarci import run_airrnarci as _run
+    results = _run(seqs, igblastp=True, ncpu=ncpu,
+                   restrict=restrict, species=["Homo sapiens"])
+    rows = []
+    for i, (seq, r) in enumerate(zip(seqs, results)):
+        d = r.domains[0] if r.domains else None
+        if d is None:
+            rows.append(_null_row(i, seq, "no_domain"))
+            continue
+        v_call = j_call = None
+        if d.germlines:
+            v_hit = d.germlines.get("v_gene")
+            j_hit = d.germlines.get("j_gene")
+            v_call = v_hit.gene if v_hit and hasattr(v_hit, "gene") else None
+            j_call = j_hit.gene if j_hit and hasattr(j_hit, "gene") else None
+        row = {
+            "seq_id": i, "sequence": seq,
+            "chain_type": d.chain_type,
+            "v_call": v_call, "j_call": j_call,
+            "numbering": numbering_str(d.numbering),
+            "error": None,
+        }
+        for col in REGION_COLS:
+            row[col] = getattr(d, col, None)
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def run_anarci(seqs, allow, ncpu=4):
+    from anarci import run_anarci as _run
+    named = [(f"s{i}", s) for i, s in enumerate(seqs)]
+    with silence_fd(1):
+        result = _run(named, scheme=SCHEME, output=False, ncpu=ncpu,
+                      assign_germline=True, allow=allow,
+                      allowed_species=["human"])
+    details_all, germline_all = result[1], result[2]
+    rows = []
+    for i, (seq, details, germlines) in enumerate(zip(seqs, details_all, germline_all)):
+        if not details or not details[0]:
+            rows.append(_null_row(i, seq, "no_hit"))
+            continue
+        numbering_raw, _, _ = details[0]
+        pairs = numbering_raw
+        regions = region_from_pos_aa([(p[0], aa) for (p, aa) in pairs])
+        v_call = j_call = chain_type = None
+        if germlines and germlines[0]:
+            hit = germlines[0]
+            chain_type = hit.get("chain_type")
+            g = hit.get("germlines", {})
+            v_info = g.get("v_gene")
+            j_info = g.get("j_gene")
+            v_call = v_info[0][1] if v_info else None
+            j_call = j_info[0][1] if j_info else None
+        rows.append({
+            "seq_id": i, "sequence": seq, "chain_type": chain_type,
+            "v_call": v_call, "j_call": j_call,
+            "numbering": numbering_str(pairs), "error": None,
+            **regions,
+        })
+    return pd.DataFrame(rows)
+
+
+def run_anarcii(seqs):
+    from anarcii import Anarcii
+    model = Anarcii(seq_type="antibody")
+    # Returns dict keyed by "Sequence 1", "Sequence 2", ...
+    results_dict = model.number(seqs)
+    rows = []
+    for i, seq in enumerate(seqs):
+        key = f"Sequence {i + 1}"
+        r = results_dict.get(key)
+        if r is None or r.get("error") or not r.get("numbering"):
+            rows.append(_null_row(i, seq, (r or {}).get("error", "no_result")))
+            continue
+        # numbering is list of ((pos_int, ins_char), aa) tuples
+        raw_pairs = r["numbering"]
+        # Convert to (pos_int, aa) for region_from_pos_aa, skipping gap residues
+        pairs = [(pos, aa) for (pos, _ins), aa in raw_pairs if aa != "-"]
+        regions = region_from_pos_aa(pairs)
+        num_str = "|".join(f"{pos}:{aa}" for pos, aa in pairs)
+        rows.append({
+            "seq_id": i, "sequence": seq,
+            "chain_type": r.get("chain_type"),
+            "v_call": None, "j_call": None,
+            "numbering": num_str, "error": None,
+            **regions,
+        })
+    return pd.DataFrame(rows)
+
+
+def run_antpack(seqs, chains):
+    from antpack import SingleChainAnnotator, VJGeneTool
+    sc = SingleChainAnnotator(chains, scheme=SCHEME)
+    vj = VJGeneTool(scheme=SCHEME)
+    rows = []
+    for i, seq in enumerate(seqs):
+        aln = sc.analyze_seq(seq)
+        positions, pident, chain_type, err = aln
+        if err or not positions:
+            rows.append(_null_row(i, seq, err or "no_result"))
+            continue
+        pairs = [(pos, aa) for pos, aa in zip(positions, seq) if pos != "-"]
+        regions = region_from_pos_aa(pairs)
+        v_call = j_call = None
+        try:
+            vj_res = vj.assign_vj_genes(aln, seq, "human")
+            v_call, j_call = vj_res[0], vj_res[1]
+        except Exception:
+            pass
+        rows.append({
+            "seq_id": i, "sequence": seq, "chain_type": chain_type,
+            "v_call": v_call, "j_call": j_call,
+            "numbering": "|".join(f"{p}:{a}" for p, a in pairs),
+            "error": None,
+            **regions,
+        })
+    return pd.DataFrame(rows)
+
+
+def run_immunum(seqs, chains):
+    import immunum
+    ann = immunum.Annotator(chains=chains, scheme=SCHEME)
+    rows = []
+    for i, seq in enumerate(seqs):
+        r = ann.number(seq)
+        if r is None or getattr(r, "error", None) or not getattr(r, "numbering", None):
+            rows.append(_null_row(i, seq, getattr(r, "error", "no_result") if r else "no_result"))
+            continue
+        pairs = list(r.numbering.items())
+        regions = region_from_pos_aa(pairs)
+        rows.append({
+            "seq_id": i, "sequence": seq,
+            "chain_type": getattr(r, "chain", None),
+            "v_call": None, "j_call": None,
+            "numbering": "|".join(f"{p}:{a}" for p, a in pairs),
+            "error": None,
+            **regions,
+        })
+    return pd.DataFrame(rows)
+
+
+# ── Main ──────────────────────────────────────────────────────────────────────
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--datasets", nargs="+", default=list(DATASETS),
+                        choices=list(DATASETS), metavar="DATASET")
+    parser.add_argument("--n", type=int, default=10_000,
+                        help="Number of sequences per dataset (default: 10000)")
+    parser.add_argument("--ncpu", type=int, default=4)
+    parser.add_argument("--outdir", type=Path, default=RESULTS_DIR)
+    args = parser.parse_args()
+
+    has_igblastp = shutil.which("igblastp") is not None
+    if not has_igblastp:
+        print("WARNING: igblastp not in PATH; skipping igblastp tool", file=sys.stderr)
+
+    args.outdir.mkdir(parents=True, exist_ok=True)
+
+    for dataset in args.datasets:
+        print(f"\n{'='*60}\nDataset: {dataset} — first {args.n:,} sequences\n{'='*60}")
+        seqs = load_sequences_ordered(dataset, args.n)
+        print(f"  Loaded {len(seqs):,} sequences")
+        restrict = chain_restrict(dataset)
+
+        tools = [
+            ("airrnarci_hmmer",    lambda s: run_airrnarci(s, "hmmer",      restrict["airrnarci"], args.ncpu)),
+            ("airrnarci_nw",       lambda s: run_airrnarci(s, "profile_nw", restrict["airrnarci"], args.ncpu)),
+            ("anarci",             lambda s: run_anarci(s, restrict["anarci"], args.ncpu)),
+            ("anarcii",            lambda s: run_anarcii(s)),
+            ("immunum",            lambda s: run_immunum(s, restrict["antpack_immunum"])),
+            ("antpack",            lambda s: run_antpack(s, restrict["antpack_immunum"])),
+        ]
+        if has_igblastp:
+            tools.insert(2, (
+                "airrnarci_igblastp",
+                lambda s: run_airrnarci_igblastp(s, restrict["airrnarci"], args.ncpu),
+            ))
+
+        for name, fn in tools:
+            print(f"Running {name}...", flush=True)
+            try:
+                df = fn(seqs)
+            except Exception as exc:
+                print(f"  ERROR: {exc}")
+                continue
+            out_path = args.outdir / f"{name}_{dataset}.csv"
+            df.to_csv(out_path, index=False)
+            n_ok = df["chain_type"].notna().sum()
+            n_err = df["error"].notna().sum()
+            print(f"  → {out_path.name}  ({n_ok:,} numbered, {n_err:,} failed)\n")
+
+    print("Done.")
+
+
+if __name__ == "__main__":
+    main()

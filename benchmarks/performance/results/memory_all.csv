@@ -1,0 +1,7 @@
+tool,dataset,n,peak_mb,elapsed_s
+airrnarci_hmmer,therasabdab,100,5.75,0.1290593750309199
+airrnarci_nw,therasabdab,100,47.25,0.767906374996528
+anarci,therasabdab,100,0.03125,4.209703500149772
+anarcii,therasabdab,100,389.125,4.774081832962111
+immunum_polars,therasabdab,100,0.03125,0.04097020789049566
+antpack_batch,therasabdab,100,0.03125,0.023305749986320734

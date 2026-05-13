@@ -60,6 +60,50 @@ _SPECIES_TO_IGBLAST_ORG: dict[str, str] = {
 }
 
 
+def _igblast_help_text(binary: str) -> str:
+    exe = shutil.which(binary)
+    if not exe:
+        return ""
+    result = subprocess.run([exe, "-help"], capture_output=True, text=True)
+    return result.stdout + result.stderr
+
+
+_IGBLASTP_CAPS: set[str] | None = None
+_IGBLASTN_CAPS: set[str] | None = None
+
+
+def _igblastp_caps() -> set[str]:
+    global _IGBLASTP_CAPS
+    if _IGBLASTP_CAPS is None:
+        text = _igblast_help_text("igblastp")
+        _IGBLASTP_CAPS = {
+            flag for flag in ("germline_db_J", "germline_db_D", "auxiliary_data",
+                               "num_alignments_J", "num_alignments_D")
+            if flag in text
+        }
+    return _IGBLASTP_CAPS
+
+
+def _igblastn_caps() -> set[str]:
+    global _IGBLASTN_CAPS
+    if _IGBLASTN_CAPS is None:
+        text = _igblast_help_text("igblastn")
+        _IGBLASTN_CAPS = {
+            flag for flag in ("germline_db_J", "germline_db_D", "auxiliary_data",
+                               "num_alignments_J", "num_alignments_D")
+            if flag in text
+        }
+    return _IGBLASTN_CAPS
+
+
+def _get_igblastp_jd_support() -> bool:
+    return "germline_db_J" in _igblastp_caps()
+
+
+def _get_igblastn_jd_support() -> bool:
+    return "germline_db_J" in _igblastn_caps()
+
+
 def check_igblast_available() -> None:
     """Raise AirrNarciError if igblastp is not found in PATH."""
     if not shutil.which("igblastp"):
@@ -246,21 +290,22 @@ def _run_igblastp_once(
     d_db = db_dir / "D"
     aux = db_dir / "auxiliary.txt"
 
+    caps = _igblastp_caps()
     cmd = [
         igblastp,
         "-query", str(fasta_path),
         "-germline_db_V", str(v_db),
-        "-germline_db_J", str(j_db),
         "-organism", organism,
         "-ig_seqtype", seqtype,
         "-outfmt", "19",
         "-num_alignments_V", "5",
-        "-num_alignments_J", "3",
         "-num_threads", str(ncpu),
     ]
-    if d_db.with_suffix(".pdb").exists() or d_db.with_suffix(".pin").exists():
+    if "germline_db_J" in caps:
+        cmd += ["-germline_db_J", str(j_db), "-num_alignments_J", "3"]
+    if "germline_db_D" in caps and (d_db.with_suffix(".pdb").exists() or d_db.with_suffix(".pin").exists()):
         cmd += ["-germline_db_D", str(d_db), "-num_alignments_D", "3"]
-    if aux.is_file():
+    if "auxiliary_data" in caps and aux.is_file():
         cmd += ["-auxiliary_data", str(aux)]
 
     result = subprocess.run(cmd, capture_output=True, text=True)
@@ -390,21 +435,22 @@ def _run_igblastn_once(
     d_db = db_dir / "D"
     aux = db_dir / "auxiliary.txt"
 
+    caps = _igblastn_caps()
     cmd = [
         igblastn,
         "-query", str(fasta_path),
         "-germline_db_V", str(v_db),
-        "-germline_db_J", str(j_db),
         "-organism", organism,
         "-ig_seqtype", seqtype,
         "-outfmt", "19",
         "-num_alignments_V", "5",
-        "-num_alignments_J", "3",
         "-num_threads", str(ncpu),
     ]
-    if d_db.with_suffix(".ndb").exists() or d_db.with_suffix(".nin").exists():
+    if "germline_db_J" in caps:
+        cmd += ["-germline_db_J", str(j_db), "-num_alignments_J", "3"]
+    if "germline_db_D" in caps and (d_db.with_suffix(".ndb").exists() or d_db.with_suffix(".nin").exists()):
         cmd += ["-germline_db_D", str(d_db), "-num_alignments_D", "3"]
-    if aux.is_file():
+    if "auxiliary_data" in caps and aux.is_file():
         cmd += ["-auxiliary_data", str(aux)]
 
     result = subprocess.run(cmd, capture_output=True, text=True)

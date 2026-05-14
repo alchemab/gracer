@@ -171,11 +171,12 @@ def run_anarci(seqs, allow, ncpu=4):
 def run_anarcii(seqs):
     from anarcii import Anarcii
     model = Anarcii(seq_type="antibody")
-    # Returns dict keyed by "Sequence 1", "Sequence 2", ...
+    # Keys are zero-padded based on total count: n=20 → "Sequence 01", n=10000 → "Sequence 00001"
     results_dict = model.number(seqs)
+    width = len(str(len(seqs)))
     rows = []
     for i, seq in enumerate(seqs):
-        key = f"Sequence {i + 1}"
+        key = f"Sequence {i + 1:0{width}d}"
         r = results_dict.get(key)
         if r is None or r.get("error") or not r.get("numbering"):
             rows.append(_null_row(i, seq, (r or {}).get("error", "no_result")))

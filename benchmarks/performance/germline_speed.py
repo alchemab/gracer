@@ -5,6 +5,7 @@ Compares the speed of V/J germline assignment across tools that support it:
   - AirrNARCI-hmmer (HMM numbering + pyhmmer germline search)
   - AirrNARCI-igblastp (igblastp — numbering + germline in one step)
   - ANARCI (with assign_germline=True, species=human)
+  - antpack (SingleChainAnnotator + VJGeneTool)
 
 Species is fixed to human throughout.
 
@@ -61,6 +62,13 @@ HAS_IGBLASTP = shutil.which("igblastp") is not None
 if not HAS_IGBLASTP:
     print("WARNING: igblastp not in PATH; skipping igblastp", file=sys.stderr)
 
+try:
+    from antpack import SingleChainAnnotator as _SCA, VJGeneTool as _VJGeneTool
+    HAS_ANTPACK = True
+except ImportError:
+    HAS_ANTPACK = False
+    print("WARNING: antpack not installed; skipping", file=sys.stderr)
+
 # ── Timing wrappers ───────────────────────────────────────────────────────────
 
 def time_airrnarci_hmmer_germline(seqs, ncpu, restrict):
@@ -84,6 +92,16 @@ def time_anarci_germline(named, ncpu, allow):
         _anarci_run(named, scheme=SCHEME, output=False, ncpu=ncpu,
                     assign_germline=True, allow=allow,
                     allowed_species=["human"])
+    return time.perf_counter() - t0
+
+
+def time_antpack_germline(seqs, chains):
+    sc = _SCA(chains, scheme=SCHEME)
+    vj = _VJGeneTool(scheme=SCHEME)
+    t0 = time.perf_counter()
+    alns = sc.analyze_seqs(seqs)
+    for aln, seq in zip(alns, seqs):
+        vj.assign_vj_genes(aln, seq, "human")
     return time.perf_counter() - t0
 
 
@@ -137,6 +155,14 @@ def run_benchmarks(dataset, all_seqs, counts, repeats, ncpu):
                 repeats, r, "anarci_germline",
             )
 
+        if HAS_ANTPACK:
+            chains = restrict["antpack_immunum"]
+            _time_block(
+                "antpack+germline",
+                lambda c=chains: time_antpack_germline(plain, c),
+                repeats, r, "antpack_germline",
+            )
+
         results[count] = r
 
     return results
@@ -148,15 +174,17 @@ PALETTE = {
     "airrnarci_hmmer_germline": "#1565C0",
     "airrnarci_igblastp":       "#00695C",
     "anarci_germline":          "#E65100",
+    "antpack_germline":         "#AD1457",
 }
 
 LABELS = {
     "airrnarci_hmmer_germline": "AirrNARCI\nHMMER+germline",
     "airrnarci_igblastp":       "AirrNARCI\nigblastp",
     "anarci_germline":          "ANARCI\n+germline",
+    "antpack_germline":         "antpack\n+germline",
 }
 
-KEY_ORDER = ["anarci_germline", "airrnarci_hmmer_germline", "airrnarci_igblastp"]
+KEY_ORDER = ["anarci_germline", "antpack_germline", "airrnarci_hmmer_germline", "airrnarci_igblastp"]
 
 
 def plot_results(results, dataset, ncpu, repeats, out_dir):

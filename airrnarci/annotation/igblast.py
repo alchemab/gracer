@@ -413,14 +413,20 @@ def run_igblastp(
             organism = _SPECIES_TO_IGBLAST_ORG[sp]
             break
 
+    # Skip Ig or TCR run when restrict unambiguously excludes that lineage
+    _IG_CHAINS  = {"H", "K", "L"}
+    _TCR_CHAINS = {"A", "B", "G", "D"}
+    run_ig  = not restrict or bool(restrict & _IG_CHAINS)
+    run_tcr = not restrict or bool(restrict & _TCR_CHAINS)
+
     with tempfile.NamedTemporaryFile(mode="w", suffix=".faa", delete=False) as fh:
         for seq_id, seq in sequences:
             fh.write(f">{seq_id}\n{seq}\n")
         fasta_path = Path(fh.name)
 
     try:
-        ig_qrs = _run_igblastp_once(fasta_path, db_dir, "Ig", organism, ncpu)
-        tcr_qrs = _run_igblastp_once(fasta_path, db_dir, "TCR", organism, ncpu)
+        ig_qrs  = _run_igblastp_once(fasta_path, db_dir, "Ig",  organism, ncpu) if run_ig  else {}
+        tcr_qrs = _run_igblastp_once(fasta_path, db_dir, "TCR", organism, ncpu) if run_tcr else {}
     finally:
         fasta_path.unlink(missing_ok=True)
 

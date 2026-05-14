@@ -5,8 +5,7 @@ Runs each tool on the first N sequences from each dataset and writes a per-tool 
 with columns: seq_id, sequence, chain_type, v_call, j_call, numbering,
               fwr1_aa, cdr1_aa, fwr2_aa, cdr2_aa, fwr3_aa, cdr3_aa, fwr4_aa
 
-Tools: AirrNARCI-hmmer, AirrNARCI-NW, AirrNARCI-igblastp, ANARCI, ANARCI-II,
-       immunum, antpack
+Tools: AirrNARCI-hmmer, AirrNARCI-NW, ANARCI, ANARCI-II, immunum, antpack
 
 Usage (from benchmarks/):
     conda run -n better_anarci python qualitative/compare.py
@@ -16,7 +15,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import shutil
 import sys
 from pathlib import Path
 
@@ -80,35 +78,6 @@ def run_airrnarci(seqs, backend, restrict, ncpu=4):
     results = _run(seqs, scheme=SCHEME, ncpu=ncpu, backend=backend,
                    assign_germline=True, restrict=restrict or None,
                    species=["Homo sapiens"])
-    rows = []
-    for i, (seq, r) in enumerate(zip(seqs, results)):
-        d = r.domains[0] if r.domains else None
-        if d is None:
-            rows.append(_null_row(i, seq, "no_domain"))
-            continue
-        v_call = j_call = None
-        if d.germlines:
-            v_hit = d.germlines.get("v_gene")
-            j_hit = d.germlines.get("j_gene")
-            v_call = v_hit.gene if v_hit and hasattr(v_hit, "gene") else None
-            j_call = j_hit.gene if j_hit and hasattr(j_hit, "gene") else None
-        row = {
-            "seq_id": i, "sequence": seq,
-            "chain_type": d.chain_type,
-            "v_call": v_call, "j_call": j_call,
-            "numbering": numbering_str(d.numbering),
-            "error": None,
-        }
-        for col in REGION_COLS:
-            row[col] = getattr(d, col, None)
-        rows.append(row)
-    return pd.DataFrame(rows)
-
-
-def run_airrnarci_igblastp(seqs, restrict, ncpu=4):
-    from airrnarci import run_airrnarci as _run
-    results = _run(seqs, igblastp=True, ncpu=ncpu,
-                   restrict=restrict, species=["Homo sapiens"])
     rows = []
     for i, (seq, r) in enumerate(zip(seqs, results)):
         d = r.domains[0] if r.domains else None
@@ -261,10 +230,6 @@ def main():
     parser.add_argument("--outdir", type=Path, default=RESULTS_DIR)
     args = parser.parse_args()
 
-    has_igblastp = shutil.which("igblastp") is not None
-    if not has_igblastp:
-        print("WARNING: igblastp not in PATH; skipping igblastp tool", file=sys.stderr)
-
     args.outdir.mkdir(parents=True, exist_ok=True)
 
     for dataset in args.datasets:
@@ -281,11 +246,6 @@ def main():
             ("immunum",            lambda s: run_immunum(s, restrict["antpack_immunum"])),
             ("antpack",            lambda s: run_antpack(s, restrict["antpack_immunum"])),
         ]
-        if has_igblastp:
-            tools.insert(2, (
-                "airrnarci_igblastp",
-                lambda s: run_airrnarci_igblastp(s, restrict["airrnarci"], args.ncpu),
-            ))
 
         for name, fn in tools:
             print(f"Running {name}...", flush=True)

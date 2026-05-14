@@ -63,3 +63,6 @@ benchmark/data/*
 airrnarci_output.tsv
 ideas.md
 1287171_heavy_airrnarci.tsv
+
+# benchmarks
+benchmarks/qualitative/results/data/

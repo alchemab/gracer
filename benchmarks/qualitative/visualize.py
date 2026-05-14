@@ -37,29 +37,26 @@ TOOL_ORDER = [
     "anarcii",
     "airrnarci_hmmer",
     "airrnarci_nw",
-    "airrnarci_igblastp",
     "immunum",
     "antpack",
 ]
 
 TOOL_LABELS = {
-    "anarci":             "ANARCI",
-    "anarcii":            "ANARCI-II",
-    "airrnarci_hmmer":    "AirrNARCI\nHMMER",
-    "airrnarci_nw":       "AirrNARCI\nNW",
-    "airrnarci_igblastp": "AirrNARCI\nigblastp",
-    "immunum":            "immunum",
-    "antpack":            "antpack",
+    "anarci":          "ANARCI",
+    "anarcii":         "ANARCI-II",
+    "airrnarci_hmmer": "AirrNARCI\nHMMER",
+    "airrnarci_nw":    "AirrNARCI\nNW",
+    "immunum":         "immunum",
+    "antpack":         "antpack",
 }
 
 PALETTE = {
-    "anarci":             "#E65100",
-    "anarcii":            "#7B1FA2",
-    "airrnarci_hmmer":    "#1565C0",
-    "airrnarci_nw":       "#42A5F5",
-    "airrnarci_igblastp": "#00695C",
-    "immunum":            "#2E7D32",
-    "antpack":            "#AD1457",
+    "anarci":          "#E65100",
+    "anarcii":         "#7B1FA2",
+    "airrnarci_hmmer": "#1565C0",
+    "airrnarci_nw":    "#42A5F5",
+    "immunum":         "#2E7D32",
+    "antpack":         "#AD1457",
 }
 
 REFERENCE_TOOL = "airrnarci_hmmer"

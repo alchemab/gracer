@@ -265,7 +265,7 @@ def plot_results(df, dataset, out_dir):
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--datasets", nargs="+", default=list(DATASETS),
+    parser.add_argument("--datasets", nargs="+", default=["oas_heavy"],
                         choices=list(DATASETS), metavar="DATASET")
     parser.add_argument("--counts", nargs="+", type=int,
                         default=[1_000, 5_000, 10_000, 50_000], metavar="N")

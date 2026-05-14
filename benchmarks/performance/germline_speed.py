@@ -178,10 +178,10 @@ PALETTE = {
 }
 
 LABELS = {
-    "airrnarci_hmmer_germline": "AirrNARCI\nHMMER+germline",
+    "airrnarci_hmmer_germline": "AirrNARCI\nHMMER",
     "airrnarci_igblastp":       "AirrNARCI\nigblastp",
-    "anarci_germline":          "ANARCI\n+germline",
-    "antpack_germline":         "antpack\n+germline",
+    "anarci_germline":          "ANARCI",
+    "antpack_germline":         "antpack",
 }
 
 KEY_ORDER = ["anarci_germline", "antpack_germline", "airrnarci_hmmer_germline", "airrnarci_igblastp"]
@@ -243,10 +243,10 @@ def plot_results(results, dataset, ncpu, repeats, out_dir):
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--datasets", nargs="+", default=list(DATASETS),
+    parser.add_argument("--datasets", nargs="+", default=["oas_heavy"],
                         choices=list(DATASETS), metavar="DATASET")
     parser.add_argument("--counts", nargs="+", type=int,
-                        default=[1_000, 5_000, 10_000], metavar="N")
+                        default=[5_000, 10_000], metavar="N")
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--ncpu", type=int, default=os.cpu_count())
     parser.add_argument("--outdir", type=Path, default=RESULTS_DIR)

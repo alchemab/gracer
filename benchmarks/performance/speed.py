@@ -1,24 +1,21 @@
 """
 Numbering speed benchmark across tools and datasets.
 
-Tools: AirrNARCI-hmmer, AirrNARCI-NW, AirrNARCI-igblastp, ANARCI, ANARCI-II,
+Tools: AirrNARCI-hmmer, AirrNARCI-NW, ANARCI, ANARCI-II,
        immunum (vectorized), antpack (batch)
-Note:  igblastp inherently includes germline assignment; timed as-is and labelled clearly.
-       Species is set to human where configurable.
+Species is set to human where configurable.
 
 Usage (from benchmarks/):
     conda run -n better_anarci python performance/speed.py
-    conda run -n better_anarci python performance/speed.py --datasets therasabdab --counts 100 --repeats 1
+    conda run -n better_anarci python performance/speed.py --counts 100 --repeats 1
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
-import shutil
 import sys
 import time
-from multiprocessing import Pool
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -78,22 +75,11 @@ except ImportError:
     HAS_ANTPACK = False
     print("WARNING: antpack not installed; skipping", file=sys.stderr)
 
-HAS_IGBLASTP = shutil.which("igblastp") is not None
-if not HAS_IGBLASTP:
-    print("WARNING: igblastp not in PATH; skipping igblastp backend", file=sys.stderr)
-
 # ── Timing wrappers ───────────────────────────────────────────────────────────
 
 def time_airrnarci(seqs, ncpu, backend, restrict):
     t0 = time.perf_counter()
     _run_airrnarci(seqs, scheme=SCHEME, ncpu=ncpu, backend=backend,
-                   restrict=restrict, species=["Homo sapiens"])
-    return time.perf_counter() - t0
-
-
-def time_airrnarci_igblastp(seqs, ncpu, restrict):
-    t0 = time.perf_counter()
-    _run_airrnarci(seqs, igblastp=True, ncpu=ncpu,
                    restrict=restrict, species=["Homo sapiens"])
     return time.perf_counter() - t0
 
@@ -180,13 +166,6 @@ def run_benchmarks(dataset, all_seqs, counts, repeats, ncpu):
                 repeats, r, "airrnarci_nw",
             )
 
-        if HAS_AIRRNARCI and HAS_IGBLASTP:
-            _time_block(
-                f"AirrNARCI-igblastp (ncpu={ncpu}) [incl. germline]",
-                lambda: time_airrnarci_igblastp(plain, ncpu, restrict["airrnarci"]),
-                repeats, r, "airrnarci_igblastp",
-            )
-
         if HAS_ANARCI:
             _time_block(
                 f"ANARCI             (ncpu={ncpu})",
@@ -227,7 +206,6 @@ def run_benchmarks(dataset, all_seqs, counts, repeats, ncpu):
 PALETTE = {
     "airrnarci_hmmer":    "#1565C0",
     "airrnarci_nw":       "#42A5F5",
-    "airrnarci_igblastp": "#00695C",
     "anarci":             "#E65100",
     "anarcii":            "#7B1FA2",
     "immunum_polars":     "#2E7D32",
@@ -237,7 +215,6 @@ PALETTE = {
 LABELS = {
     "airrnarci_hmmer":    "AirrNARCI\nHMMER",
     "airrnarci_nw":       "AirrNARCI\nNW",
-    "airrnarci_igblastp": "AirrNARCI\nigblastp*",
     "anarci":             "ANARCI",
     "anarcii":            "ANARCI-II",
     "immunum_polars":     "immunum",
@@ -246,7 +223,7 @@ LABELS = {
 
 KEY_ORDER = [
     "anarci", "anarcii",
-    "airrnarci_hmmer", "airrnarci_nw", "airrnarci_igblastp",
+    "airrnarci_hmmer", "airrnarci_nw",
     "immunum_polars", "antpack_batch",
 ]
 
@@ -261,8 +238,7 @@ def plot_results(results, dataset, ncpu, repeats, out_dir):
         axes = [axes]
 
     fig.suptitle(
-        f"Numbering speed — {dataset} — IMGT  (parallel ncpu={ncpu}, n={repeats} repeats)\n"
-        f"* igblastp includes germline assignment",
+        f"Numbering speed — {dataset} — IMGT  (parallel ncpu={ncpu}, n={repeats} repeats)",
         fontsize=11, fontweight="bold", y=1.03,
     )
 
@@ -310,7 +286,7 @@ def plot_results(results, dataset, ncpu, repeats, out_dir):
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--datasets", nargs="+", default=list(DATASETS),
+    parser.add_argument("--datasets", nargs="+", default=["oas_heavy"],
                         choices=list(DATASETS), metavar="DATASET",
                         help="Datasets to benchmark (default: all)")
     parser.add_argument("--counts", nargs="+", type=int,

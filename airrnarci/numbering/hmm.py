@@ -38,6 +38,15 @@ _hmm_cache: dict[str, list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]]] = {}
 # IMGT reference match states 1–128 (used to slice aligned HMM positions).
 all_reference_states: list[int] = list(range(1, IMGT_N_STATES + 1))
 
+# Translation table: maps every byte to ord('x'), except '.' (46) → ord(' ') (32).
+# Used to convert a pyhmmer hmm_sequence string to a reference byte string in one C call.
+_HMM_REF_TRANS = bytes.maketrans(
+    bytes(range(256)),
+    bytes([32 if i == 46 else 120 for i in range(256)]),
+)
+_ORD_X   = 120  # ord('x') — match/insert byte in the translated reference
+_ORD_DOT = 46   # ord('.') — deletion byte in the posterior-probabilities string
+
 
 def _get_hmms(hmm_database: str = "germline") -> list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]]:
     if hmm_database not in _hmm_cache:
@@ -74,21 +83,22 @@ def _hmm_alignment_to_states(
     n          – total number of domains found for this query
     seq_length – full length of the query sequence
     """
-    reference_string = "".join(
-        "x" if c != "." else " " for c in domain.alignment.hmm_sequence
-    )
-    state_string = domain.alignment.posterior_probabilities
+    # Cache the Cython alignment object to avoid repeated property dispatch.
+    aln = domain.alignment
+    # Single C-level lookup: '.' → ' ' (deletion), everything else → 'x' (match/insert).
+    ref_bytes = aln.hmm_sequence.encode("ascii").translate(_HMM_REF_TRANS)
+    state_bytes = aln.posterior_probabilities.encode("ascii")
 
-    if len(reference_string) != len(state_string):
+    if len(ref_bytes) != len(state_bytes):
         raise AlignmentError(
             "Aligned reference and state strings had different lengths. Don't know how to handle"
         )
 
     # pyhmmer uses 1-based inclusive coordinates; convert to 0-based half-open
-    _hmm_start = domain.alignment.hmm_from - 1
-    _hmm_end = domain.alignment.hmm_to
-    _seq_start = domain.alignment.target_from - 1
-    _seq_end = domain.alignment.target_to
+    _hmm_start = aln.hmm_from - 1
+    _hmm_end = aln.hmm_to
+    _seq_start = aln.target_from - 1
+    _seq_end = aln.target_to
 
     _name_parts = (hit_name if hit_name is not None else _as_str(hit.name)).split("_")
     species, ctype = key_to_label("_".join(_name_parts[:-1])), _name_parts[-1]
@@ -99,35 +109,34 @@ def _hmm_alignment_to_states(
         n_extend = _hmm_start
         if _hmm_start > _seq_start:
             n_extend = min(_seq_start, _hmm_start - _seq_start)
-        state_string = "8" * n_extend + state_string
-        reference_string = "x" * n_extend + reference_string
+        state_bytes = b"8" * n_extend + state_bytes
+        ref_bytes   = b"x" * n_extend + ref_bytes
         _seq_start = _seq_start - n_extend
         _hmm_start = _hmm_start - n_extend
 
     # Extend to J-element end when only one domain and partial framework 4
     if n == 1 and _seq_end < seq_length and (IMGT_J_COMPLETE_STATE < _hmm_end < _hmm_length):
         n_extend = min(_hmm_length - _hmm_end, seq_length - _seq_end)
-        state_string = state_string + "8" * n_extend
-        reference_string = reference_string + "x" * n_extend
+        state_bytes = state_bytes + b"8" * n_extend
+        ref_bytes   = ref_bytes   + b"x" * n_extend
         _seq_end = _seq_end + n_extend
         _hmm_end = _hmm_end + n_extend
 
     hmm_states = all_reference_states[_hmm_start:_hmm_end]
-    sequence_indices = list(range(_seq_start, _seq_end))
     h, s = 0, 0
 
     state_vector = []
-    for i in range(len(state_string)):
-        if reference_string[i] == "x":
+    for i in range(len(state_bytes)):
+        if ref_bytes[i] == _ORD_X:
             state_type = "m"
         else:
             state_type = "i"
 
-        if state_string[i] == ".":
+        if state_bytes[i] == _ORD_DOT:
             state_type = "d"
             sequence_index = None
         else:
-            sequence_index = sequence_indices[s]
+            sequence_index = _seq_start + s
 
         if h >= len(hmm_states):
             # Trailing insertions after the last HMM state are outside IMGT range.

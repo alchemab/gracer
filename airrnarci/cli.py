@@ -14,6 +14,27 @@ import typer
 import yaml
 from rich.console import Console
 
+# Keys whose list values should be serialised as YAML flow sequences so the
+# lock file matches the inline style used in the user-facing default config.
+_FLOW_SEQUENCE_KEYS = {"loci", "source_priority"}
+
+
+class _LockFileDumper(yaml.Dumper):
+    """YAML dumper that renders select list keys as flow sequences."""
+
+    def represent_mapping(
+        self, tag: str, mapping: object, flow_style: bool = False
+    ) -> yaml.MappingNode:
+        node = super().represent_mapping(tag, mapping, flow_style=flow_style)
+        for key_node, value_node in node.value:
+            if (
+                isinstance(key_node.value, str)
+                and key_node.value in _FLOW_SEQUENCE_KEYS
+                and value_node.tag == "tag:yaml.org,2002:seq"
+            ):
+                value_node.flow_style = True
+        return node
+
 app = typer.Typer(
     name="airrnarci",
     add_completion=False,
@@ -408,18 +429,18 @@ def _build_database(
         for (label, strain), set_vers in per_entry_set_versions.items():
             entry: dict[str, object] = {"label": label}
             if strain:
-                entry["strains"] = strain
+                entry["strains"] = [strain]
             if set_vers:
                 entry["set_versions"] = set_vers
             resolved_species.append(entry)
         resolved_ogrdb: dict[str, object] = {"species": resolved_species}
         resolved_cfg["ogrdb"] = resolved_ogrdb
     if resolved_genedb_entries:
-        resolved_gene_db: dict = {"version": None, "species": resolved_genedb_entries}
+        resolved_gene_db: dict = {"species": resolved_genedb_entries}
         resolved_cfg["gene_db"] = resolved_gene_db
     resolved_config_path = _DB_DIR / "airrnarci-build.lock.yml"
     resolved_config_path.write_text(
-        yaml.dump(resolved_cfg, default_flow_style=False, allow_unicode=True)
+        yaml.dump(resolved_cfg, Dumper=_LockFileDumper, default_flow_style=False, allow_unicode=True)
     )
 
     hmm_file = _DB_DIR / "hmms" / "germline.hmm"
@@ -455,7 +476,7 @@ def save_build_config(dest: str | Path | None = None) -> Path:
     if info_path.exists():
         cfg["build_info"] = yaml.safe_load(info_path.read_text()) or {}
 
-    out.write_text(yaml.dump(cfg, default_flow_style=False, allow_unicode=True))
+    out.write_text(yaml.dump(cfg, Dumper=_LockFileDumper, default_flow_style=False, allow_unicode=True))
     return out
 
 

@@ -391,7 +391,7 @@ class TestCliCustomFastaConfig:
     def test_missing_path_exits_with_error(self, tmp_path):
         cfg = {
             "ogrdb": {"species": []},
-            "gene_db": {"version": None, "species": []},
+            "gene_db": {"species": []},
             "custom_fasta": ["/nonexistent/path.fasta"],
         }
         config = tmp_path / "build_config.yml"
@@ -407,7 +407,7 @@ class TestCliCustomFastaConfig:
     def test_no_sources_exits_with_error(self, tmp_path):
         cfg = {
             "ogrdb": {"species": []},
-            "gene_db": {"version": None, "species": []},
+            "gene_db": {"species": []},
         }
         config = tmp_path / "build_config.yml"
         config.write_text(yaml.dump(cfg))
@@ -424,7 +424,7 @@ class TestCliCustomFastaConfig:
         _write_fasta(fasta, "Felis catus", "H", use_nt=True)
         cfg = {
             "ogrdb": {"species": []},
-            "gene_db": {"version": None, "species": []},
+            "gene_db": {"species": []},
             "custom_fasta": [{"path": str(fasta), "sequence_type": "nt"}],
         }
         config = tmp_path / "build_config.yml"
@@ -445,7 +445,7 @@ class TestCliCustomFastaConfig:
         _write_fasta(fasta, "Felis catus", "H", use_nt=False)
         cfg = {
             "ogrdb": {"species": []},
-            "gene_db": {"version": None, "species": []},
+            "gene_db": {"species": []},
             "custom_fasta": [str(fasta)],
         }
         config = tmp_path / "build_config.yml"

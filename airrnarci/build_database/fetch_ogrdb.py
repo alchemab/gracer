@@ -34,7 +34,7 @@ from typing import Any
 import requests
 
 from . import label_to_key
-from .translate import _reverse_complement, _translate, _translate_gapped_nt
+from .translate import _reverse_complement, _translate, _translate_gapped_nt, _translate_with_stops
 
 OGRDB_BASE = "https://ogrdb.airr-community.org/api_v2/germline"
 
@@ -384,7 +384,7 @@ def fetch_species(
                     rc_seq = _reverse_complement(nt_seq)
                     for strand_seq, suffix in ((nt_seq, "_f"), (rc_seq, "_rf")):
                         for frame in range(3):
-                            aa_seq = _translate(strand_seq, frame)
+                            aa_seq = _translate_with_stops(strand_seq, frame)
                             if len(aa_seq) < 3:
                                 continue
                             header = _make_header(

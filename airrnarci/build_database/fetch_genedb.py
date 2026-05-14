@@ -28,7 +28,7 @@ from typing import Any
 import requests
 
 from . import key_to_label
-from .translate import _reverse_complement, _translate, _translate_gapped_nt
+from .translate import _reverse_complement, _translate, _translate_gapped_nt, _translate_with_stops
 
 
 def get_genedb_dataframe(
@@ -301,7 +301,7 @@ def _parse_nt_record(
     results: list[tuple[str, str, str, str, str]] = []
     for strand_seq, suffix in ((nt_seq, "_f"), (rc_seq, "_rf")):
         for frame in range(3):
-            aa_seq = _translate(strand_seq, frame)
+            aa_seq = _translate_with_stops(strand_seq, frame)
             if len(aa_seq) < 3:
                 continue
             allele_f = f"{allele}{suffix}{frame + 1}"

@@ -29,6 +29,7 @@ _SMOOTH_BUF_REGION[54:57] = 2  # 54 <= state_id < 57  (cterm fw2)
 _SMOOTH_BUF_REGION[65:68] = 3  # 64 < state_id <= 67  (nterm fw3)
 _SMOOTH_BUF_REGION[103:106] = 4  # 103 <= state_id < 106 (cterm fw3)
 _SMOOTH_BUF_REGION[117:120] = 5  # 116 < state_id <= 119 (nterm fw4)
+_SMOOTH_BUF_REGION_LIST: list[int] = _SMOOTH_BUF_REGION.tolist()
 
 _MAX_INS_LETTERS = 26  # A–Z insertion codes supported per position
 
@@ -165,7 +166,7 @@ def smooth_insertions(state_vector: list[tuple[tuple[int, str], int | None]]) ->
     state_buffer = []
     sv = []
     for (state_id, state_type), si in state_vector:
-        buf_reg = int(_SMOOTH_BUF_REGION[state_id])
+        buf_reg = _SMOOTH_BUF_REGION_LIST[state_id]
         if buf_reg != -2:  # Buffered: pre-CDR1 fw or CDR junction region
             state_buffer.append(((state_id, state_type), si))
             reg = buf_reg
@@ -278,10 +279,10 @@ def _number_regions(
 
     state_vector = smooth_insertions(state_vector)
 
-    # Pre-compute per-state-id lookup arrays to avoid repeated string/dict access in the hot loop.
-    region_arr = np.array([region_index_dict[c] for c in region_string], dtype=np.int8)
-    is_I = np.frombuffer(state_string.encode(), dtype=np.uint8) == ord("I")
+    # Pre-compute per-state-id lookup lists to avoid numpy scalar boxing in the hot loop.
+    region_arr = [region_index_dict[c] for c in region_string]
     exclude_set = frozenset(exclude_deletions)
+    rels_list = [rels[i] for i in range(n_regions)]
 
     _regions: list[list[tuple[tuple[int, str], str]]] = [[] for _ in range(n_regions)]
 
@@ -299,24 +300,23 @@ def _number_regions(
         if (
             state_type != "i" or region is None
         ):  # BUG_FIX - JD 9/4/15 - do not allow a new region to start as an insertion.
-            region = int(region_arr[state_id - 1])
+            region = region_arr[state_id - 1]
 
         # Check the state_types
         if state_type == "m":  # It is a match
             # Check whether this position is in the scheme as an independent state
-            if is_I[state_id - 1]:  # No, it should be treated as an insertion
+            if state_string[state_id - 1] == "I":  # No, it should be treated as an insertion
                 if (
                     previous_state_type != "d"
                 ):  # Unless there was a deletion beforehand in which case this should be a real pos.
                     insertion += 1  # Increment the insertion annotation index
-                rels[region] -= 1  # Update the relative numbering from the imgt states
+                rels_list[region] -= 1  # Update the relative numbering from the imgt states
             else:  # Yes
                 insertion = -1  # Reset the insertions
 
             # Add the numbering annotation to the appropriate region list
-            assert si is not None
             _regions[region].append(
-                ((state_id + rels[region], alphabet[insertion]), sequence[si])
+                ((state_id + rels_list[region], alphabet[insertion]), sequence[si])  # type: ignore[index]
             )
             previous_state_id = state_id  # Record the previous state ID
             if start_index is None:
@@ -329,9 +329,8 @@ def _number_regions(
             insertion += 1  # Increment the insertion annotation index
 
             # Add the numbering annotation to the appropriate region list
-            assert si is not None
             _regions[region].append(
-                ((previous_state_id + rels[region], alphabet[insertion]), sequence[si])
+                ((previous_state_id + rels_list[region], alphabet[insertion]), sequence[si])  # type: ignore[index]
             )
             if start_index is None:
                 start_index = si
@@ -343,8 +342,8 @@ def _number_regions(
             previous_state_type = state_type
 
             # Check whether this position is in the scheme as an independent state
-            if is_I[state_id - 1]:  # No, therefore irrelevant to the scheme.
-                rels[region] -= 1  # Update the relative numbering from the imgt states
+            if state_string[state_id - 1] == "I":  # No, therefore irrelevant to the scheme.
+                rels_list[region] -= 1  # Update the relative numbering from the imgt states
                 continue
 
             insertion = -1  # Reset the insertions

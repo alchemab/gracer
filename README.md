@@ -1,6 +1,4 @@
-# GRACER
-
-A hard fork of [ANARCI](https://github.com/oxpig/ANARCI) (commit [79f6c57](https://github.com/oxpig/ANARCI/commit/79f6c57)), modernised for Python 3.10+ with the following key changes:
+# GRACER — Germline-Resolved Adaptive receptor Characterization Engine for Repertoires
 
 - **Declarative and versioned germline build pipeline** — driven by a single `build_config.yml`; downloads from OGRDB and IMGT/GENE-DB
 - **AIRR-compliant output** — TSV output follows the [AIRR Community rearrangement schema](https://docs.airr-community.org/en/stable/datarep/rearrangements.html)
@@ -13,7 +11,7 @@ A hard fork of [ANARCI](https://github.com/oxpig/ANARCI) (commit [79f6c57](https
 
 ## Contents
 
-- [GRACER](#gracer)
+- [GRACER — Germline-Resolved Adaptive receptor Characterization Engine for Repertoires](#gracer--germline-resolved-adaptive-receptor-characterization-engine-for-repertoires)
   - [Contents](#contents)
   - [Installation](#installation)
   - [Quick start](#quick-start)
@@ -33,14 +31,22 @@ A hard fork of [ANARCI](https://github.com/oxpig/ANARCI) (commit [79f6c57](https
     - [Default config](#default-config)
     - [Germline sources](#germline-sources)
     - [Adding species only available in GENE-DB](#adding-species-only-available-in-gene-db)
+    - [Custom FASTA files](#custom-fasta-files)
     - [Strains](#strains)
+    - [Restricting chain types](#restricting-chain-types)
     - [Pinning versions](#pinning-versions)
   - [Supported species](#supported-species)
   - [Output format](#output-format)
+    - [AIRR compliance note](#airr-compliance-note)
     - [TSV (default)](#tsv-default)
   - [Light-chain CDR3 attribution](#light-chain-cdr3-attribution)
   - [IgBLAST engines](#igblast-engines)
+    - [Prerequisites](#prerequisites)
+    - [Usage](#usage)
+    - [Differences from the HMM pipeline](#differences-from-the-hmm-pipeline)
   - [Performance and backends](#performance-and-backends)
+    - [Backends](#backends)
+    - [Post-processing optimisations](#post-processing-optimisations)
   - [References](#references)
   - [Acknowledgements](#acknowledgements)
   - [Licence](#licence)

@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pandas as pd
 import pyhmmer
 
-from airrnarci.hmm import _get_hmms, _parse_hmmer_query, HMM_path
+from gracer.hmm import _get_hmms, _parse_hmmer_query, HMM_path
 
 # ── Load OAS data ─────────────────────────────────────────────────────────────
 AA_COLS = ["fwr1_aa", "cdr1_aa", "fwr2_aa", "cdr2_aa", "fwr3_aa", "cdr3_aa", "fwr4_aa"]

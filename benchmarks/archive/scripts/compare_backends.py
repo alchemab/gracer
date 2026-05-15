@@ -15,7 +15,7 @@ import pandas as pd
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 
-from airrnarci import run_airrnarci
+from gracer import run_gracer
 
 THERASABDAB = ROOT / "benchmark" / "data" / "therasabdab.csv"
 SCHEME = "imgt"
@@ -64,9 +64,9 @@ def main() -> None:
     N = len(all_seqs)
     print(f"Running {N} sequences through both backends...", flush=True)
 
-    results_hmmer = run_airrnarci(all_seqs, scheme=SCHEME, ncpu=4, backend="hmmer")
+    results_hmmer = run_gracer(all_seqs, scheme=SCHEME, ncpu=4, backend="hmmer")
     print("  hmmer done", flush=True)
-    results_nw = run_airrnarci(all_seqs, scheme=SCHEME, ncpu=4, backend="profile_nw")
+    results_nw = run_gracer(all_seqs, scheme=SCHEME, ncpu=4, backend="profile_nw")
     print("  profile_nw done", flush=True)
 
     rows = []

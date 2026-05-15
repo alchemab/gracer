@@ -1,7 +1,7 @@
 """
 Collect failing sequences from each tool and save for manual inspection.
 
-AirrNARCI is processed in batches to avoid memory pressure on large datasets.
+GRACER is processed in batches to avoid memory pressure on large datasets.
 ANARCI results are tagged with the species used (human vs fallback).
 """
 import contextlib
@@ -18,10 +18,10 @@ SCHEME = "imgt"
 BATCH = 10_000
 
 try:
-    from airrnarci import run_airrnarci
-    HAS_AIRRNARCI = True
+    from gracer import run_gracer
+    HAS_GRACER = True
 except ImportError:
-    HAS_AIRRNARCI = False
+    HAS_GRACER = False
 
 try:
     from anarci import run_anarci as _anarci_run
@@ -65,20 +65,20 @@ if __name__ == "__main__":
     records = pd.DataFrame({"sequence": all_seqs})
     records["length"] = records["sequence"].str.len()
 
-    # ── AirrNARCI (batched to limit memory) ───────────────────────────────────
-    if HAS_AIRRNARCI:
-        print(f"[1/4] AirrNARCI in batches of {BATCH:,}...", flush=True)
+    # ── GRACER (batched to limit memory) ───────────────────────────────────
+    if HAS_GRACER:
+        print(f"[1/4] GRACER in batches of {BATCH:,}...", flush=True)
         failed_mask = []
         for start in range(0, N, BATCH):
             batch = all_seqs[start : start + BATCH]
-            results = run_airrnarci(batch, scheme=SCHEME, ncpu=10)
+            results = run_gracer(batch, scheme=SCHEME, ncpu=10)
             failed_mask.extend(not r.domains for r in results)
             print(f"  batch {start//BATCH + 1}/{-(-N//BATCH)}: {start+len(batch):,} done", flush=True)
-        records["fail_airrnarci"] = failed_mask
+        records["fail_gracer"] = failed_mask
         n_fail = sum(failed_mask)
         print(f"  failed: {n_fail:,} / {N:,} ({100*n_fail/N:.2f}%)\n", flush=True)
     else:
-        records["fail_airrnarci"] = False
+        records["fail_gracer"] = False
 
     # ── ANARCI (with species tracking) ────────────────────────────────────────
     if HAS_ANARCI:
@@ -136,7 +136,7 @@ if __name__ == "__main__":
     out_dir.mkdir(exist_ok=True)
 
     # All failures combined
-    fail_cols = [c for c in ["fail_airrnarci", "fail_anarci", "fail_immunum", "fail_antpack"] if c in records]
+    fail_cols = [c for c in ["fail_gracer", "fail_anarci", "fail_immunum", "fail_antpack"] if c in records]
     any_fail = records[fail_cols].any(axis=1)
     failures_df = records[any_fail].copy()
     failures_df.to_csv(out_dir / "failures_all.csv", index=False)
@@ -149,7 +149,7 @@ if __name__ == "__main__":
         print(f"Saved {len(nonhuman_df):,} ANARCI non-human assignments → results/anarci_nonhuman.csv")
 
     # Per-tool failure subsets
-    for col, label in [("fail_airrnarci", "airrnarci"), ("fail_anarci", "anarci"),
+    for col, label in [("fail_gracer", "gracer"), ("fail_anarci", "anarci"),
                        ("fail_immunum", "immunum"), ("fail_antpack", "antpack")]:
         if col in records:
             sub = records[records[col]][["sequence", "length"]]

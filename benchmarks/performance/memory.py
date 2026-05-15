@@ -5,7 +5,7 @@ Monitors RSS in a background thread (50 ms sampling) and reports:
   - peak delta (MB) = peak RSS during call minus baseline before call
   - MB per 1k sequences
 
-Tools: AirrNARCI-hmmer, AirrNARCI-NW, AirrNARCI-igblastp, ANARCI, ANARCI-II,
+Tools: GRACER-hmmer, GRACER-NW, ANARCI, ANARCI-II,
        immunum (vectorized), antpack (batch)
 
 Usage (from benchmarks/):
@@ -15,7 +15,6 @@ Usage (from benchmarks/):
 from __future__ import annotations
 
 import argparse
-import shutil
 import sys
 import threading
 import time
@@ -44,11 +43,11 @@ RESULTS_DIR = Path(__file__).parent / "results"
 # ── Tool availability ─────────────────────────────────────────────────────────
 
 try:
-    from airrnarci import run_airrnarci as _run_airrnarci, stream_airrnarci as _stream_airrnarci
-    HAS_AIRRNARCI = True
+    from gracer import stream_gracer as _stream_gracer
+    HAS_GRACER = True
 except ImportError:
-    HAS_AIRRNARCI = False
-    print("WARNING: airrnarci not installed; skipping", file=sys.stderr)
+    HAS_GRACER = False
+    print("WARNING: gracer not installed; skipping", file=sys.stderr)
 
 try:
     from anarci import run_anarci as _anarci_run
@@ -81,10 +80,6 @@ except ImportError:
     HAS_ANTPACK = False
     print("WARNING: antpack not installed; skipping", file=sys.stderr)
 
-HAS_IGBLASTP = shutil.which("igblastp") is not None
-if not HAS_IGBLASTP:
-    print("WARNING: igblastp not in PATH; skipping igblastp backend", file=sys.stderr)
-
 # ── RSS monitor ───────────────────────────────────────────────────────────────
 
 def peak_rss_mb(fn, *args, interval: float = 0.05) -> tuple[float, float]:
@@ -114,14 +109,8 @@ def peak_rss_mb(fn, *args, interval: float = 0.05) -> tuple[float, float]:
 
 # ── Per-tool run functions ────────────────────────────────────────────────────
 
-def _run_stream_airrnarci(seqs, ncpu, backend, restrict):
-    for _ in _stream_airrnarci(seqs, scheme=SCHEME, ncpu=ncpu, backend=backend,
-                                restrict=restrict, species=["Homo sapiens"]):
-        pass
-
-
-def _run_stream_igblastp(seqs, ncpu, restrict):
-    for _ in _stream_airrnarci(seqs, igblastp=True, ncpu=ncpu,
+def _run_stream_gracer(seqs, ncpu, backend, restrict):
+    for _ in _stream_gracer(seqs, scheme=SCHEME, ncpu=ncpu, backend=backend,
                                 restrict=restrict, species=["Homo sapiens"]):
         pass
 
@@ -160,15 +149,11 @@ def run_memory_benchmark(dataset, all_seqs, counts, ncpu):
         print(f"\n── N = {n:,} ─────────────────────────────────")
 
         tasks = []
-        if HAS_AIRRNARCI:
+        if HAS_GRACER:
             tasks += [
-                ("airrnarci_hmmer", lambda s=plain, r=restrict["airrnarci"]: _run_stream_airrnarci(s, ncpu, "hmmer", r)),
-                ("airrnarci_nw",    lambda s=plain, r=restrict["airrnarci"]: _run_stream_airrnarci(s, ncpu, "profile_nw", r)),
+                ("gracer_hmmer", lambda s=plain, r=restrict["gracer"]: _run_stream_gracer(s, ncpu, "hmmer", r)),
+                ("gracer_nw",    lambda s=plain, r=restrict["gracer"]: _run_stream_gracer(s, ncpu, "profile_nw", r)),
             ]
-        if HAS_AIRRNARCI and HAS_IGBLASTP:
-            tasks.append(
-                ("airrnarci_igblastp", lambda s=plain, r=restrict["airrnarci"]: _run_stream_igblastp(s, ncpu, r))
-            )
         if HAS_ANARCI:
             tasks.append(
                 ("anarci", lambda nm=named, r=restrict["anarci"]: _run_anarci(nm, ncpu, r))
@@ -196,9 +181,8 @@ def run_memory_benchmark(dataset, all_seqs, counts, ncpu):
 
 
 PALETTE = {
-    "airrnarci_hmmer":    "#1565C0",
-    "airrnarci_nw":       "#42A5F5",
-    "airrnarci_igblastp": "#00695C",
+    "gracer_hmmer":    "#1565C0",
+    "gracer_nw":       "#42A5F5",
     "anarci":             "#E65100",
     "anarcii":            "#7B1FA2",
     "immunum_polars":     "#2E7D32",
@@ -206,17 +190,16 @@ PALETTE = {
 }
 
 DISPLAY_LABELS = {
-    "airrnarci_hmmer":    "AirrNARCI HMMER",
-    "airrnarci_nw":       "AirrNARCI NW",
-    "airrnarci_igblastp": "AirrNARCI igblastp*",
+    "gracer_hmmer":    "GRACER HMMER",
+    "gracer_nw":       "GRACER NW",
     "anarci":             "ANARCI",
     "anarcii":            "ANARCI-II",
     "immunum_polars":     "immunum",
     "antpack_batch":      "antpack",
 }
 
-KEY_ORDER = ["anarci", "anarcii", "airrnarci_hmmer", "airrnarci_nw",
-             "airrnarci_igblastp", "immunum_polars", "antpack_batch"]
+KEY_ORDER = ["anarci", "anarcii", "gracer_hmmer", "gracer_nw",
+             "immunum_polars", "antpack_batch"]
 
 
 def plot_results(df, dataset, out_dir):
@@ -250,7 +233,7 @@ def plot_results(df, dataset, out_dir):
         ax.grid(True, alpha=0.3)
 
     fig.suptitle(
-        f"Memory benchmark — {dataset}  (* igblastp includes germline assignment)",
+        f"Memory benchmark — {dataset}",
         fontsize=11,
     )
     fig.legend(handles=handles, labels=[DISPLAY_LABELS.get(t, t) for t in present],

@@ -5,7 +5,7 @@ WORKDIR /app
 COPY . .
 
 RUN pip install --no-cache-dir . && \
-    airrnarci --build && \
-    airrnarci --validate
+    gracer --build && \
+    gracer --validate
 
-ENTRYPOINT ["airrnarci"]
+ENTRYPOINT ["gracer"]

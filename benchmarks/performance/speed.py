@@ -1,7 +1,7 @@
 """
 Numbering speed benchmark across tools and datasets.
 
-Tools: AirrNARCI-hmmer, AirrNARCI-NW, ANARCI, ANARCI-II,
+Tools: GRACER-hmmer, GRACER-NW, ANARCI, ANARCI-II (opt-in),
        immunum (vectorized), antpack (batch)
 Species is set to human where configurable.
 
@@ -40,11 +40,11 @@ RESULTS_DIR = Path(__file__).parent / "results"
 # ── Tool availability ─────────────────────────────────────────────────────────
 
 try:
-    from airrnarci import run_airrnarci as _run_airrnarci
-    HAS_AIRRNARCI = True
+    from gracer import run_gracer as _run_gracer
+    HAS_GRACER = True
 except ImportError:
-    HAS_AIRRNARCI = False
-    print("WARNING: airrnarci not installed; skipping", file=sys.stderr)
+    HAS_GRACER = False
+    print("WARNING: gracer not installed; skipping", file=sys.stderr)
 
 try:
     from anarci import run_anarci as _anarci_run
@@ -77,9 +77,9 @@ except ImportError:
 
 # ── Timing wrappers ───────────────────────────────────────────────────────────
 
-def time_airrnarci(seqs, ncpu, backend, restrict):
+def time_gracer(seqs, ncpu, backend, restrict):
     t0 = time.perf_counter()
-    _run_airrnarci(seqs, scheme=SCHEME, ncpu=ncpu, backend=backend,
+    _run_gracer(seqs, scheme=SCHEME, ncpu=ncpu, backend=backend,
                    restrict=restrict, species=["Homo sapiens"])
     return time.perf_counter() - t0
 
@@ -142,7 +142,7 @@ def _time_block(label, fn, repeats, results, key):
     results[key] = times
 
 
-def run_benchmarks(dataset, all_seqs, counts, repeats, ncpu):
+def run_benchmarks(dataset, all_seqs, counts, repeats, ncpu, include_anarcii=False):
     restrict = chain_restrict(dataset)
     results: dict[int, dict[str, list[float]]] = {}
 
@@ -154,16 +154,16 @@ def run_benchmarks(dataset, all_seqs, counts, repeats, ncpu):
         plain, named = sample_sequences(all_seqs, count)
         r: dict[str, list[float]] = {}
 
-        if HAS_AIRRNARCI:
+        if HAS_GRACER:
             _time_block(
-                f"AirrNARCI-hmmer    (ncpu={ncpu})",
-                lambda: time_airrnarci(plain, ncpu, "hmmer", restrict["airrnarci"]),
-                repeats, r, "airrnarci_hmmer",
+                f"GRACER-hmmer    (ncpu={ncpu})",
+                lambda: time_gracer(plain, ncpu, "hmmer", restrict["gracer"]),
+                repeats, r, "gracer_hmmer",
             )
             _time_block(
-                f"AirrNARCI-nw       (ncpu={ncpu})",
-                lambda: time_airrnarci(plain, ncpu, "profile_nw", restrict["airrnarci"]),
-                repeats, r, "airrnarci_nw",
+                f"GRACER-nw       (ncpu={ncpu})",
+                lambda: time_gracer(plain, ncpu, "profile_nw", restrict["gracer"]),
+                repeats, r, "gracer_nw",
             )
 
         if HAS_ANARCI:
@@ -173,7 +173,7 @@ def run_benchmarks(dataset, all_seqs, counts, repeats, ncpu):
                 repeats, r, "anarci",
             )
 
-        if HAS_ANARCII:
+        if include_anarcii and HAS_ANARCII:
             _time_block(
                 "ANARCI-II          (CPU)",
                 lambda: time_anarcii(plain),
@@ -204,8 +204,8 @@ def run_benchmarks(dataset, all_seqs, counts, repeats, ncpu):
 # ── Plotting ──────────────────────────────────────────────────────────────────
 
 PALETTE = {
-    "airrnarci_hmmer":    "#1565C0",
-    "airrnarci_nw":       "#42A5F5",
+    "gracer_hmmer":    "#1565C0",
+    "gracer_nw":       "#42A5F5",
     "anarci":             "#E65100",
     "anarcii":            "#7B1FA2",
     "immunum_polars":     "#2E7D32",
@@ -213,8 +213,8 @@ PALETTE = {
 }
 
 LABELS = {
-    "airrnarci_hmmer":    "AirrNARCI\nHMMER",
-    "airrnarci_nw":       "AirrNARCI\nNW",
+    "gracer_hmmer":    "GRACER\nHMMER",
+    "gracer_nw":       "GRACER\nNW",
     "anarci":             "ANARCI",
     "anarcii":            "ANARCI-II",
     "immunum_polars":     "immunum",
@@ -223,7 +223,7 @@ LABELS = {
 
 KEY_ORDER = [
     "anarci", "anarcii",
-    "airrnarci_hmmer", "airrnarci_nw",
+    "gracer_hmmer", "gracer_nw",
     "immunum_polars", "antpack_batch",
 ]
 
@@ -293,6 +293,8 @@ def main():
                         default=[1_000, 5_000, 10_000, 50_000], metavar="N")
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--ncpu", type=int, default=os.cpu_count())
+    parser.add_argument("--anarcii", action="store_true", default=False,
+                        help="Include ANARCI-II (very slow on CPU; off by default)")
     parser.add_argument("--outdir", type=Path, default=RESULTS_DIR)
     args = parser.parse_args()
 
@@ -308,7 +310,8 @@ def main():
         print(f"  {len(all_seqs):,} sequences available")
         print(f"  ncpu={args.ncpu}, counts={args.counts}, repeats={args.repeats}\n")
 
-        results = run_benchmarks(dataset, all_seqs, args.counts, args.repeats, args.ncpu)
+        results = run_benchmarks(dataset, all_seqs, args.counts, args.repeats, args.ncpu,
+                                  include_anarcii=args.anarcii)
 
         json_path = out_dir / f"speed_{dataset}.json"
         with open(json_path, "w") as fh:

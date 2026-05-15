@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Benchmark AirrNARCI vs ANARCI vs immunum vs antpack across different sequence counts.
+Benchmark GRACER vs ANARCI vs immunum vs antpack across different sequence counts.
 
 Usage:
     python benchmark.py [--counts 1000 10000 100000] [--repeats 5] [--ncpu N]
@@ -26,12 +26,12 @@ import numpy as np
 import pandas as pd
 
 try:
-    from airrnarci import run_airrnarci
+    from gracer import run_gracer
 
-    HAS_AIRRNARCI = True
+    HAS_GRACER = True
 except ImportError:
-    HAS_AIRRNARCI = False
-    print("WARNING: airrnarci not installed; skipping", file=sys.stderr)
+    HAS_GRACER = False
+    print("WARNING: gracer not installed; skipping", file=sys.stderr)
 
 try:
     from anarci import run_anarci as _anarci_run
@@ -85,9 +85,9 @@ def sample_sequences(
     return plain, named
 
 
-def time_airrnarci(seqs: list[str], ncpu: int, assign_germline: bool = False, backend: str = "hmmer") -> float:
+def time_gracer(seqs: list[str], ncpu: int, assign_germline: bool = False, backend: str = "hmmer") -> float:
     t0 = time.perf_counter()
-    run_airrnarci(seqs, scheme=SCHEME, ncpu=ncpu, assign_germline=assign_germline,
+    run_gracer(seqs, scheme=SCHEME, ncpu=ncpu, assign_germline=assign_germline,
                   restrict={"H"}, species=["Homo sapiens"], backend=backend)
     return time.perf_counter() - t0
 
@@ -224,16 +224,16 @@ def run_benchmarks(
         r: dict[str, list[float]] = {}
 
         for ncpu, mode_label in [(1, "single"), (parallel_ncpu, "parallel")]:
-            if HAS_AIRRNARCI:
+            if HAS_GRACER:
                 _time_block(
-                    f"AirrNARCI {mode_label:8s} (ncpu={ncpu:2d})",
-                    lambda n=ncpu: time_airrnarci(plain_seqs, ncpu=n, assign_germline=assign_germline),
-                    repeats, r, f"airrnarci_{mode_label}",
+                    f"GRACER {mode_label:8s} (ncpu={ncpu:2d})",
+                    lambda n=ncpu: time_gracer(plain_seqs, ncpu=n, assign_germline=assign_germline),
+                    repeats, r, f"gracer_{mode_label}",
                 )
                 _time_block(
-                    f"AirrNARCI profile_nw {mode_label:8s} (ncpu={ncpu:2d})",
-                    lambda n=ncpu: time_airrnarci(plain_seqs, ncpu=n, assign_germline=assign_germline, backend="profile_nw"),
-                    repeats, r, f"airrnarci_nw_{mode_label}",
+                    f"GRACER profile_nw {mode_label:8s} (ncpu={ncpu:2d})",
+                    lambda n=ncpu: time_gracer(plain_seqs, ncpu=n, assign_germline=assign_germline, backend="profile_nw"),
+                    repeats, r, f"gracer_nw_{mode_label}",
                 )
 
             if HAS_ANARCI:
@@ -285,10 +285,10 @@ def run_benchmarks(
 
 
 PALETTE = {
-    "airrnarci_single": "#1565C0",
-    "airrnarci_parallel": "#42A5F5",
-    "airrnarci_nw_single": "#0D47A1",
-    "airrnarci_nw_parallel": "#90CAF9",
+    "gracer_single": "#1565C0",
+    "gracer_parallel": "#42A5F5",
+    "gracer_nw_single": "#0D47A1",
+    "gracer_nw_parallel": "#90CAF9",
     "anarci_single": "#E65100",
     "anarci_parallel": "#FFAB40",
     "immunum_single": "#2E7D32",
@@ -299,10 +299,10 @@ PALETTE = {
 }
 
 DISPLAY_LABELS = {
-    "airrnarci_single": "AirrNARCI",
-    "airrnarci_parallel": "AirrNARCI\nparallel",
-    "airrnarci_nw_single": "AirrNARCI\nNW",
-    "airrnarci_nw_parallel": "AirrNARCI NW\nparallel",
+    "gracer_single": "GRACER",
+    "gracer_parallel": "GRACER\nparallel",
+    "gracer_nw_single": "GRACER\nNW",
+    "gracer_nw_parallel": "GRACER NW\nparallel",
     "anarci_single": "ANARCI",
     "anarci_parallel": "ANARCI\nparallel",
     "immunum_single": "immunum",
@@ -323,10 +323,10 @@ def plot_results(
     key_order = [
         "anarci_single",
         "anarci_parallel",
-        "airrnarci_single",
-        "airrnarci_parallel",
-        "airrnarci_nw_single",
-        "airrnarci_nw_parallel",
+        "gracer_single",
+        "gracer_parallel",
+        "gracer_nw_single",
+        "gracer_nw_parallel",
         "immunum_single",
         "immunum_polars",
         "antpack_single",
@@ -471,7 +471,7 @@ def main() -> None:
         plot_results(results, args.ncpu, out_dir, assign_germline=args.assign_germline)
         return
 
-    if not any([HAS_AIRRNARCI, HAS_ANARCI, HAS_IMMUNUM, HAS_ANTPACK]):
+    if not any([HAS_GRACER, HAS_ANARCI, HAS_IMMUNUM, HAS_ANTPACK]):
         sys.exit("No tools installed. Aborting.")
 
     print(f"Loading sequences from {args.data}")

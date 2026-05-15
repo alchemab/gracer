@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Per-phase timing breakdown for stream_airrnarci.
+Per-phase timing breakdown for stream_gracer.
 
 Measures wall time spent in HMM scan, numbering, and germline assignment
 to identify which phase is worth optimising.
@@ -18,7 +18,7 @@ from io import StringIO
 
 import pandas as pd
 
-from airrnarci import stream_airrnarci
+from gracer import stream_gracer
 
 DATA = "benchmark/ERR220445_Heavy_Bulk.csv.gz"
 
@@ -63,7 +63,7 @@ def run_profile(seqs: list[str], assign_germline: bool, batch_size: int) -> dict
     logger.addHandler(handler)
     try:
         t0 = time.perf_counter()
-        for _ in stream_airrnarci(
+        for _ in stream_gracer(
             seqs,
             ncpu=1,
             batch_size=batch_size,

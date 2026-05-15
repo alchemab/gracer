@@ -1,8 +1,8 @@
-# How AirrNARCI Works
+# How GRACER Works
 
 ## Pipeline Overview
 
-Every call to `run_airrnarci` or `stream_airrnarci` executes the same two-phase pipeline:
+Every call to `run_gracer` or `stream_gracer` executes the same two-phase pipeline:
 
 ```
 Input sequences
@@ -37,10 +37,10 @@ The backend is selected by passing `backend="hmmer"` (default) or `backend="prof
 
 ### The HMM database
 
-AirrNARCI uses a compiled HMMER3 database of profile HMMs, one per
+GRACER uses a compiled HMMER3 database of profile HMMs, one per
 (species × chain type) combination — for example `homo_sapiens_H`,
 `mus_musculus_K`, `homo_sapiens_A`, and so on. The database is built
-locally on first use by running `airrnarci --build`, which fetches IMGT
+locally on first use by running `gracer --build`, which fetches IMGT
 germline sequences and compiles the HMM profiles. Each HMM encodes the
 statistical signature of a VDJ or VJ domain under the IMGT reference
 numbering framework (128 match states for heavy chain, 127 for light).
@@ -83,11 +83,11 @@ smaller set of germline sequences when species are restricted.
 
 ### Deduplication
 
-Before passing sequences to pyhmmer, `run_airrnarci` deduplicates globally
+Before passing sequences to pyhmmer, `run_gracer` deduplicates globally
 across the entire input. Identical sequences are scanned only once; results
 are mapped back to every occurrence in the original input order. This can
 give substantial speedups when datasets contain repeated sequences (e.g.
-clonally expanded antibodies). `stream_airrnarci` deduplicates within each
+clonally expanded antibodies). `stream_gracer` deduplicates within each
 batch only — a trade-off in favour of bounded memory (see below).
 
 ### Long CDR3 rescue (`check_for_j`)
@@ -110,7 +110,7 @@ the scan phase (and ~1.8× faster end-to-end because Phase 2 is unchanged).
 
 #### How it works
 
-The same HMM objects built by `airrnarci --build` expose `match_emissions`
+The same HMM objects built by `gracer --build` expose `match_emissions`
 (an M×20 probability matrix) and `transition_probabilities` (an M×7 matrix)
 through pyhmmer's Python API. The profile NW backend derives:
 
@@ -163,7 +163,7 @@ GIL, allowing thread-level parallelism via
 ## Phase 2: Numbering
 
 The state vector from pyhmmer (a list of `(IMGT_position, sequence_index)`
-pairs) is passed to a scheme-specific numbering function. AirrNARCI supports
+pairs) is passed to a scheme-specific numbering function. GRACER supports
 IMGT, Chothia, Kabat, Martin, Aho, and Wolfguy. The dispatch is a simple
 dict lookup keyed on `(scheme, chain_class)`:
 
@@ -201,7 +201,7 @@ main process.
 
 ---
 
-## Why AirrNARCI Single ≈ AirrNARCI Parallel
+## Why GRACER Single ≈ GRACER Parallel
 
 Benchmarks show essentially identical wall-clock times for `ncpu=1` and
 `ncpu=10` across all sequence counts tested (1k–100k). There are two
@@ -227,14 +227,14 @@ memory per batch.
 
 ---
 
-## Streaming: `stream_airrnarci`
+## Streaming: `stream_gracer`
 
-`stream_airrnarci` is a generator that wraps the same pipeline but **yields
+`stream_gracer` is a generator that wraps the same pipeline but **yields
 one `SequenceResult` at a time** as each batch completes, rather than
 collecting all results before returning.
 
 ```python
-for result in stream_airrnarci(sequences, scheme="imgt", ncpu=4):
+for result in stream_gracer(sequences, scheme="imgt", ncpu=4):
     process(result)   # batch memory is released here
 ```
 
@@ -242,17 +242,17 @@ for result in stream_airrnarci(sequences, scheme="imgt", ncpu=4):
 
 | API | Peak memory |
 |---|---|
-| `run_airrnarci` | O(total input) — all results held in memory |
-| `stream_airrnarci` | O(batch_size) — one batch in memory at a time |
+| `run_gracer` | O(total input) — all results held in memory |
+| `stream_gracer` | O(batch_size) — one batch in memory at a time |
 
-At 100k sequences with default `batch_size=10,000`, `run_airrnarci` holds
-all 100k results simultaneously, while `stream_airrnarci` holds at most
+At 100k sequences with default `batch_size=10,000`, `run_gracer` holds
+all 100k results simultaneously, while `stream_gracer` holds at most
 10,000 at any moment. If the caller discards results as they arrive (e.g.
 writing to a file), peak RSS stays flat regardless of input size.
 
-### Trade-offs vs `run_airrnarci`
+### Trade-offs vs `run_gracer`
 
-| | `run_airrnarci` | `stream_airrnarci` |
+| | `run_gracer` | `stream_gracer` |
 |---|---|---|
 | Input type | `list[str]` | Any `Iterable[str]` (list, generator, file) |
 | Deduplication | Global across all input | Per-batch only |
@@ -262,17 +262,17 @@ writing to a file), peak RSS stays flat regardless of input size.
 The per-batch deduplication trade-off means that if the same sequence
 appears in two different batches it is scanned twice. For typical repertoire
 data (high diversity, clonal expansion within a batch) this has negligible
-impact. For highly redundant datasets, `run_airrnarci` with global
+impact. For highly redundant datasets, `run_gracer` with global
 deduplication will be faster.
 
-### When to use `stream_airrnarci`
+### When to use `stream_gracer`
 
-`stream_airrnarci` only saves memory if results are **discarded as they
+`stream_gracer` only saves memory if results are **discarded as they
 arrive** — i.e. never fully accumulated. Collecting all results into a list
 or DataFrame negates the benefit entirely, because the final collection is
 O(N) regardless.
 
-Use `stream_airrnarci` only when writing results incrementally to an external
+Use `stream_gracer` only when writing results incrementally to an external
 sink without accumulating them in memory:
 
 - Writing to a file (TSV, CSV, database) row-by-row as each result arrives.
@@ -280,5 +280,5 @@ sink without accumulating them in memory:
 
 In all other cases — including building a DataFrame, passing results to
 `results_to_dataframe`, or any operation that requires all results at once —
-use `run_airrnarci` instead. It has global deduplication and a simpler
+use `run_gracer` instead. It has global deduplication and a simpler
 `list` return type.

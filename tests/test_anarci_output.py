@@ -1,10 +1,10 @@
-"""Regression tests: airrnarci numbering output matches reference JSON snapshots."""
+"""Regression tests: gracer numbering output matches reference JSON snapshots."""
 
 import json
 from pathlib import Path
 
 import pytest
-from airrnarci import run_airrnarci
+from gracer import run_gracer
 
 TESTS_DIR = Path(__file__).parent
 ANARCI_OUTPUT_DIR = TESTS_DIR / "anarci_output"
@@ -56,7 +56,7 @@ def test_numbering_matches_reference(mab, chain, backend):
     sequences = _parse_fasta(SEQUENCES_DIR / f"{mab}.fasta")
     seq = sequences[chain]
 
-    results = run_airrnarci([seq], scheme="imgt", backend=backend)
+    results = run_gracer([seq], scheme="imgt", backend=backend)
     assert len(results) == 1
 
     reference_domains = _load_reference_numbering(
@@ -88,7 +88,7 @@ def test_cdr3_insertions_match_reference(backend):
     data = json.loads(json_path.read_text())
     seq = "".join(aa for (_, _ins), aa in data[0][0][0][0] if aa != "-")
 
-    results = run_airrnarci([seq], scheme="imgt", backend=backend)
+    results = run_gracer([seq], scheme="imgt", backend=backend)
     assert len(results) == 1
     domain = results[0].domains[0]
 

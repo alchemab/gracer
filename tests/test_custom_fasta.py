@@ -7,14 +7,14 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
-from airrnarci.build_database.custom_fasta import (
+from gracer.build_database.custom_fasta import (
     _infer_chain,
     _is_nt,
     process_custom_fasta,
 )
-from airrnarci.build_database.translate import _translate as _translate_ungapped_nt
-from airrnarci.build_database.translate import _translate_gapped_nt
-from airrnarci.cli import _airrnarci_DIR, app
+from gracer.build_database.translate import _translate as _translate_ungapped_nt
+from gracer.build_database.translate import _translate_gapped_nt
+from gracer.cli import _gracer_DIR, app
 
 runner = CliRunner()
 
@@ -315,7 +315,7 @@ class TestProcessCustomFasta:
 
 class TestFormatAlignmentsCustomSpecies:
     def test_custom_species_processed(self, tmp_path):
-        from airrnarci.build_database.format_alignments import main as fmt_main
+        from gracer.build_database.format_alignments import main as fmt_main
 
         fasta_dir = tmp_path / "fasta"
         fasta_dir.mkdir()
@@ -337,7 +337,7 @@ class TestFormatAlignmentsCustomSpecies:
         assert "Felis catus" in db["J"]["H"]
 
     def test_custom_species_in_stockholm(self, tmp_path):
-        from airrnarci.build_database.format_alignments import main as fmt_main
+        from gracer.build_database.format_alignments import main as fmt_main
 
         fasta_dir = tmp_path / "fasta"
         fasta_dir.mkdir()
@@ -358,7 +358,7 @@ class TestFormatAlignmentsCustomSpecies:
         assert "Felis_catus_H" in stockholm
 
     def test_known_and_custom_species_coexist(self, tmp_path):
-        from airrnarci.build_database.format_alignments import main as fmt_main
+        from gracer.build_database.format_alignments import main as fmt_main
 
         fasta_dir = tmp_path / "fasta"
         fasta_dir.mkdir()
@@ -436,7 +436,7 @@ class TestCliCustomFastaConfig:
 
         assert result.exit_code == 0, result.output
         germlines = json.loads(
-            (_airrnarci_DIR / "build_database" / "database" / "database.json").read_text()
+            (_gracer_DIR / "build_database" / "database" / "database.json").read_text()
         )
         assert "Felis catus" in germlines["V"]["H"]
 
@@ -457,6 +457,6 @@ class TestCliCustomFastaConfig:
 
         assert result.exit_code == 0, result.output
         germlines = json.loads(
-            (_airrnarci_DIR / "build_database" / "database" / "database.json").read_text()
+            (_gracer_DIR / "build_database" / "database" / "database.json").read_text()
         )
         assert "Felis catus" in germlines["V"]["H"]

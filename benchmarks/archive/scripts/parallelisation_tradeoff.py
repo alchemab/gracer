@@ -15,7 +15,7 @@ import time
 
 import pandas as pd
 
-from airrnarci import stream_airrnarci
+from gracer import stream_gracer
 
 DATA = "benchmark/ERR220445_Heavy_Bulk.csv.gz"
 REPEATS = 3
@@ -41,7 +41,7 @@ def load_sequences(path: str, n: int) -> list[str]:
 
 def run_timed(seqs: list[str], batch_size: int, ncpu: int) -> float:
     t0 = time.perf_counter()
-    for _ in stream_airrnarci(seqs, ncpu=ncpu, batch_size=batch_size):
+    for _ in stream_gracer(seqs, ncpu=ncpu, batch_size=batch_size):
         pass
     return time.perf_counter() - t0
 

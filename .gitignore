@@ -54,15 +54,12 @@ htmlcov/
 .env
 .env.local
 
-# airrnarci
-airrnarci/build_database/database
-airrnarci-build.lock.yml
+# gracer
+gracer/build_database/database
+gracer-build.lock.yml
 dev_notebooks
-therasabdab.csv
-benchmark/data/*
-airrnarci_output.tsv
-ideas.md
-1287171_heavy_airrnarci.tsv
-
-# benchmarks
+gracer_output.tsv
 benchmarks/qualitative/results/data/
+benchmarks/data
+benchmarks/archive
+ideas.md

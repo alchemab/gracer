@@ -16,7 +16,7 @@ Key metrics (from findings.md):
 
 FWR1/FWR4 presence is determined directly from the NW state vectors using
 IMGT position boundaries (FWR1: 1-26, FWR4: 118-128), bypassing the full
-numbering pipeline so we don't need to monkey-patch run_airrnarci.
+numbering pipeline so we don't need to monkey-patch run_gracer.
 """
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ def run_mode(
     local_c: bool,
     species: list[str],
 ) -> pd.DataFrame:
-    from airrnarci.profile_nw import run_profile_nw
+    from gracer.profile_nw import run_profile_nw
 
     seq_pairs = [(f"s{i}", s) for i, s in enumerate(seqs)]
     results = run_profile_nw(
@@ -119,7 +119,7 @@ def main() -> None:
     seqs = oas["sequence_alignment_aa"].tolist()
     print(f"  {len(seqs):,} sequences loaded")
 
-    ref_hmmer  = pd.read_csv(QUAL / "airrnarci_hmmer.csv")
+    ref_hmmer  = pd.read_csv(QUAL / "gracer_hmmer.csv")
     ref_anarci = pd.read_csv(QUAL / "anarci.csv")
 
     species = ["Homo sapiens"]

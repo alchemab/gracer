@@ -5,7 +5,7 @@ Runs each tool on the first N sequences from each dataset and writes a per-tool 
 with columns: seq_id, sequence, chain_type, v_call, j_call, numbering,
               fwr1_aa, cdr1_aa, fwr2_aa, cdr2_aa, fwr3_aa, cdr3_aa, fwr4_aa
 
-Tools: AirrNARCI-hmmer, AirrNARCI-NW, ANARCI, ANARCI-II, immunum, antpack
+Tools: GRACER-hmmer, GRACER-NW, ANARCI, ANARCI-II, immunum, antpack
 
 Usage (from benchmarks/):
     conda run -n better_anarci python qualitative/compare.py
@@ -73,8 +73,8 @@ def _null_row(seq_id, seq, error):
             **{c: None for c in REGION_COLS}}
 
 
-def run_airrnarci(seqs, backend, restrict, ncpu=4):
-    from airrnarci import run_airrnarci as _run
+def run_gracer(seqs, backend, restrict, ncpu=4):
+    from gracer import run_gracer as _run
     results = _run(seqs, scheme=SCHEME, ncpu=ncpu, backend=backend,
                    assign_germline=True, restrict=restrict or None,
                    species=["Homo sapiens"])
@@ -239,8 +239,8 @@ def main():
         restrict = chain_restrict(dataset)
 
         tools = [
-            ("airrnarci_hmmer",    lambda s: run_airrnarci(s, "hmmer",      restrict["airrnarci"], args.ncpu)),
-            ("airrnarci_nw",       lambda s: run_airrnarci(s, "profile_nw", restrict["airrnarci"], args.ncpu)),
+            ("gracer_hmmer",    lambda s: run_gracer(s, "hmmer",      restrict["gracer"], args.ncpu)),
+            ("gracer_nw",       lambda s: run_gracer(s, "profile_nw", restrict["gracer"], args.ncpu)),
             ("anarci",             lambda s: run_anarci(s, restrict["anarci"], args.ncpu)),
             ("anarcii",            lambda s: run_anarcii(s)),
             ("immunum",            lambda s: run_immunum(s, restrict["antpack_immunum"])),

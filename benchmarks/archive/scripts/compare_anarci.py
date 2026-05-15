@@ -8,7 +8,7 @@ import pandas as pd
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 
-from airrnarci import run_airrnarci
+from gracer import run_gracer
 
 OAS_DEFAULT = ROOT / "benchmark" / "ERR220445_Heavy_Bulk.csv.gz"
 SCHEME = "imgt"
@@ -60,9 +60,9 @@ def main():
     anarci_raw = df["ANARCI_numbering"].tolist()
     print(f"Running {len(seqs)} sequences through both backends...", flush=True)
 
-    results_h = run_airrnarci(seqs, scheme=SCHEME, ncpu=4, backend="hmmer")
+    results_h = run_gracer(seqs, scheme=SCHEME, ncpu=4, backend="hmmer")
     print("  hmmer done", flush=True)
-    results_n = run_airrnarci(seqs, scheme=SCHEME, ncpu=4, backend="profile_nw")
+    results_n = run_gracer(seqs, scheme=SCHEME, ncpu=4, backend="profile_nw")
     print("  profile_nw done", flush=True)
 
     rows = []

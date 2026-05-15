@@ -24,7 +24,7 @@ try:
 except ImportError:
     HAS_NUMBA = False
 
-from airrnarci.hmm import run_hmmer
+from gracer.hmm import run_hmmer
 
 # ── Constants ──────────────────────────────────────────────────────────────────
 
@@ -283,7 +283,7 @@ def main() -> None:
     N = args.n
 
     DATA    = "benchmark/ERR220445_Heavy_Bulk.csv.gz"
-    HMM_PATH = "airrnarci/build_database/database/hmms/germline.hmm"
+    HMM_PATH = "gracer/build_database/database/hmms/germline.hmm"
     COLS    = ["fwr1_aa", "cdr1_aa", "fwr2_aa", "cdr2_aa", "fwr3_aa", "cdr3_aa", "fwr4_aa"]
 
     print(f"Loading {N} sequences…")

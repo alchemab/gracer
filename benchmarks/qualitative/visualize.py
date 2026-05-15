@@ -3,9 +3,9 @@ Publication-quality visualizations for qualitative comparison.
 
 Reads per-tool CSVs produced by compare.py and generates 4 figure types:
   1. Coverage  — % sequences successfully numbered per tool (grouped bar chart)
-  2. Numbering agreement — pairwise IMGT position disagreement heatmap vs AirrNARCI-hmmer
+  2. Numbering agreement — pairwise IMGT position disagreement heatmap vs GRACER-hmmer
   3. CDR length distributions — violin plots per CDR per tool
-  4. V-gene concordance — % V-call agreement with AirrNARCI-hmmer per tool
+  4. V-gene concordance — % V-call agreement with GRACER-hmmer per tool
 
 All figures saved to qualitative/results/plots/.
 
@@ -35,8 +35,8 @@ PLOTS_DIR = Path(__file__).parent / "results" / "plots"
 TOOL_ORDER = [
     "anarci",
     "anarcii",
-    "airrnarci_hmmer",
-    "airrnarci_nw",
+    "gracer_hmmer",
+    "gracer_nw",
     "immunum",
     "antpack",
 ]
@@ -44,8 +44,8 @@ TOOL_ORDER = [
 TOOL_LABELS = {
     "anarci":          "ANARCI",
     "anarcii":         "ANARCI-II",
-    "airrnarci_hmmer": "AirrNARCI\nHMMER",
-    "airrnarci_nw":    "AirrNARCI\nNW",
+    "gracer_hmmer": "GRACER\nHMMER",
+    "gracer_nw":    "GRACER\nNW",
     "immunum":         "immunum",
     "antpack":         "antpack",
 }
@@ -53,13 +53,13 @@ TOOL_LABELS = {
 PALETTE = {
     "anarci":          "#E65100",
     "anarcii":         "#7B1FA2",
-    "airrnarci_hmmer": "#1565C0",
-    "airrnarci_nw":    "#42A5F5",
+    "gracer_hmmer": "#1565C0",
+    "gracer_nw":    "#42A5F5",
     "immunum":         "#2E7D32",
     "antpack":         "#AD1457",
 }
 
-REFERENCE_TOOL = "airrnarci_hmmer"
+REFERENCE_TOOL = "gracer_hmmer"
 
 # ── Plot style ────────────────────────────────────────────────────────────────
 
@@ -169,8 +169,8 @@ def plot_numbering_agreement(frames: dict[str, pd.DataFrame], dataset: str, out_
     ax.bar_label(bars, fmt="%.2f%%", padding=3, fontsize=9)
     ax.set_xticks(range(len(tools)))
     ax.set_xticklabels([TOOL_LABELS[t] for t in tools], fontsize=9)
-    ax.set_ylabel("Mean % positions disagreeing with AirrNARCI-HMMER")
-    ax.set_title(f"Numbering agreement — {dataset}\n(vs AirrNARCI-HMMER reference, lower is better)",
+    ax.set_ylabel("Mean % positions disagreeing with GRACER-HMMER")
+    ax.set_title(f"Numbering agreement — {dataset}\n(vs GRACER-HMMER reference, lower is better)",
                  fontsize=11, fontweight="bold")
     plt.tight_layout()
     out = out_dir / f"numbering_agreement_{dataset}.png"
@@ -260,9 +260,9 @@ def plot_vgene_concordance(frames: dict[str, pd.DataFrame], dataset: str, out_di
     ax.bar_label(bars, fmt="%.1f%%", padding=3, fontsize=9)
     ax.set_xticks(range(len(valid_tools)))
     ax.set_xticklabels([TOOL_LABELS[t] for t in valid_tools], fontsize=9)
-    ax.set_ylabel("V-gene agreement with AirrNARCI-HMMER (%)")
+    ax.set_ylabel("V-gene agreement with GRACER-HMMER (%)")
     ax.set_ylim(0, 108)
-    ax.set_title(f"V-gene concordance — {dataset}\n(gene-family level, vs AirrNARCI-HMMER reference)",
+    ax.set_title(f"V-gene concordance — {dataset}\n(gene-family level, vs GRACER-HMMER reference)",
                  fontsize=11, fontweight="bold")
     plt.tight_layout()
     out = out_dir / f"vgene_concordance_{dataset}.png"
@@ -318,7 +318,7 @@ def plot_combined(frames: dict[str, pd.DataFrame], dataset: str, out_dir: Path):
             ax_vg.set_xticklabels([TOOL_LABELS[t] for t in conc_tools], fontsize=8)
             ax_vg.set_ylim(0, 112)
     ax_vg.set_ylabel("V-gene agreement (%)")
-    ax_vg.set_title("B. V-gene concordance vs AirrNARCI-HMMER", fontweight="bold", loc="left")
+    ax_vg.set_title("B. V-gene concordance vs GRACER-HMMER", fontweight="bold", loc="left")
 
     # Panel C-E: CDR length distributions
     for col_i, cdr in enumerate(CDR_COLS):

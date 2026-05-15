@@ -3,13 +3,13 @@ requires = ["setuptools>=80.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "airrnarci"
+name = "gracer"
 version = "0.1.2"
 description = "Number and annotate immunoglobulin sequences"
 license = { text = "BSD-3-Clause" }
 authors = [{ name = "foo", email = "foo@bar.com" }]
 requires-python = ">=3.10"
-keywords = ["airrnarci", "anarci", "antibody", "TCR", "numbering", "annotation"]
+keywords = ["gracer", "anarci", "antibody", "TCR", "numbering", "annotation"]
 dependencies = [
     "biopython>=1.83",
     "pyhmmer>=0.12.0",
@@ -26,7 +26,7 @@ dependencies = [
 Homepage = "https://www.foo.com"
 
 [project.scripts]
-airrnarci = "airrnarci.cli:app"
+gracer = "gracer.cli:app"
 
 [tool.mypy]
 strict = true
@@ -43,10 +43,10 @@ disallow_untyped_calls = false
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["airrnarci*"]
+include = ["gracer*"]
 
 [tool.setuptools.package-data]
-"airrnarci" = [
+"gracer" = [
     "ANARCI_LICENSE",
     "build_database/database/hmms/*",
     "build_database/database/database.json",

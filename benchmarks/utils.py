@@ -70,9 +70,9 @@ def sample_sequences(
 def chain_restrict(dataset: str) -> dict:
     """Return per-tool chain type restrictions based on dataset."""
     if dataset == "oas_heavy":
-        return {"airrnarci": {"H"}, "anarci": {"H"}, "antpack_immunum": ["H"]}
+        return {"gracer": {"H"}, "anarci": {"H"}, "antpack_immunum": ["H"]}
     # For mixed-chain datasets, explicitly allow all chain types (never pass None/empty)
-    return {"airrnarci": {"H", "K", "L"}, "anarci": {"H", "K", "L"}, "antpack_immunum": ["H", "K", "L"]}
+    return {"gracer": {"H", "K", "L"}, "anarci": {"H", "K", "L"}, "antpack_immunum": ["H", "K", "L"]}
 
 
 def region_from_pos_aa(pairs: list[tuple]) -> dict[str, str | None]:

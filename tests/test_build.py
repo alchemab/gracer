@@ -7,8 +7,8 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
-from airrnarci.build_database.fetch_genedb import normalise_species, split_and_write
-from airrnarci.build_database.fetch_ogrdb import (
+from gracer.build_database.fetch_genedb import normalise_species, split_and_write
+from gracer.build_database.fetch_ogrdb import (
     _expand_species_items,
     _make_header,
     _parse_species_item,
@@ -17,7 +17,7 @@ from airrnarci.build_database.fetch_ogrdb import (
     validate_species,
     write_fastas,
 )
-from airrnarci.cli import _airrnarci_DIR, app
+from gracer.cli import _gracer_DIR, app
 
 runner = CliRunner()
 
@@ -307,7 +307,7 @@ def _genedb_config(tmp_path: Path) -> Path:
 
 def test_build_with_ogrdb(tmp_path):
     """Download Homo sapiens germlines from OGRDB and verify FASTA output."""
-    from airrnarci.build_database.fetch_ogrdb import main as ogrdb_main
+    from gracer.build_database.fetch_ogrdb import main as ogrdb_main
 
     written, _ = ogrdb_main(
         species=["Homo sapiens"], version="latest", output_dir=tmp_path
@@ -322,7 +322,7 @@ def test_build_with_ogrdb(tmp_path):
 
 def test_build_with_genedb(tmp_path):
     """Download Oryctolagus cuniculus germlines from GENE-DB and verify FASTA output."""
-    from airrnarci.build_database.fetch_genedb import main as genedb_main
+    from gracer.build_database.fetch_genedb import main as genedb_main
 
     genedb_main(
         species=[{"label": "Oryctolagus cuniculus", "version": "latest"}],
@@ -342,11 +342,11 @@ def test_cli_build_with_ogrdb(tmp_path):
     assert result.exit_code == 0, result.output
 
     germlines = json.loads(
-        (_airrnarci_DIR / "build_database" / "database" / "database.json").read_text()
+        (_gracer_DIR / "build_database" / "database" / "database.json").read_text()
     )
     assert "Homo sapiens" in germlines["V"]["H"]
     assert (
-        _airrnarci_DIR / "build_database" / "database" / "hmms" / "germline.hmm"
+        _gracer_DIR / "build_database" / "database" / "hmms" / "germline.hmm"
     ).exists()
 
 
@@ -357,9 +357,9 @@ def test_cli_build_with_genedb(tmp_path):
     assert result.exit_code == 0, result.output
 
     germlines = json.loads(
-        (_airrnarci_DIR / "build_database" / "database" / "database.json").read_text()
+        (_gracer_DIR / "build_database" / "database" / "database.json").read_text()
     )
     assert "Oryctolagus cuniculus" in germlines["V"]["H"]
     assert (
-        _airrnarci_DIR / "build_database" / "database" / "hmms" / "germline.hmm"
+        _gracer_DIR / "build_database" / "database" / "hmms" / "germline.hmm"
     ).exists()

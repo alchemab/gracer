@@ -13,9 +13,9 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from airrnarci.cli import _airrnarci_DIR, app
+from gracer.cli import _gracer_DIR, app
 
-_DB_DIR = _airrnarci_DIR / "build_database" / "database"
+_DB_DIR = _gracer_DIR / "build_database" / "database"
 _DATABASE_JSON = _DB_DIR / "database.json"
 _HMMS_DIR = _DB_DIR / "hmms"
 _TEST_CONFIG = Path(__file__).parent / "test_build_config.yml"
@@ -28,7 +28,7 @@ def build_database():
 
     cache_dir: Path | None = None
     if db_present:
-        cache_dir = Path(tempfile.mkdtemp(prefix="airrnarci_db_cache_"))
+        cache_dir = Path(tempfile.mkdtemp(prefix="gracer_db_cache_"))
         shutil.copy(_DATABASE_JSON, cache_dir / "database.json")
         shutil.copytree(_HMMS_DIR, cache_dir / "hmms")
 

@@ -13,7 +13,7 @@ _parquet_available = pytest.mark.skipif(
     reason="no parquet engine (pyarrow or fastparquet) installed",
 )
 
-from airrnarci.cli import app
+from gracer.cli import app
 
 runner = CliRunner()
 

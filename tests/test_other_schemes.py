@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
-from airrnarci import run_airrnarci
+from gracer import run_gracer
 
 TESTS_DIR = Path(__file__).parent
 ANARCI_OUTPUT_DIR = TESTS_DIR / "anarci_output"
@@ -72,7 +72,7 @@ def test_numbering_matches_reference_other_schemes(mab, chain, scheme, backend):
     sequences = _parse_fasta(SEQUENCES_DIR / f"{mab}.fasta")
     seq = sequences[chain]
 
-    results = run_airrnarci([seq], scheme=scheme, backend=backend)
+    results = run_gracer([seq], scheme=scheme, backend=backend)
     assert len(results) == 1
 
     reference_domains = _load_reference_numbering(
@@ -101,14 +101,14 @@ def test_numbering_matches_reference_other_schemes(mab, chain, scheme, backend):
 )
 def test_tcr_chain_type_and_backend_consistency(tcr_name, expected_chain_type):
     """TCR alpha and beta chains must be classified correctly and produce consistent numbering
-    across backends.  We do not compare against ANARCI reference because AirrNARCI builds its
+    across backends.  We do not compare against ANARCI reference because GRACER builds its
     TCR HMMs from IMGT/GENE-DB (not ANARCI's bundled profiles), so CDR3 gap placement may
     differ legitimately."""
     sequences = _parse_fasta(SEQUENCES_DIR / "tcr_1g4.fasta")
     seq = sequences[tcr_name]
 
-    result_hmm = run_airrnarci([seq], scheme="imgt", backend="hmmer")
-    result_nw = run_airrnarci([seq], scheme="imgt", backend="profile_nw")
+    result_hmm = run_gracer([seq], scheme="imgt", backend="hmmer")
+    result_nw = run_gracer([seq], scheme="imgt", backend="profile_nw")
 
     for backend, result in [("hmmer", result_hmm), ("profile_nw", result_nw)]:
         assert len(result[0].domains) == 1, (

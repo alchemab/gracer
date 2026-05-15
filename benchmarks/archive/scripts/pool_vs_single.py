@@ -4,8 +4,8 @@ from multiprocessing import Pool
 
 logging.basicConfig(level=logging.WARNING)
 
-from airrnarci.airrnarci import number_sequences_from_alignment, _DEFAULT_ALLOW
-from airrnarci.hmm import run_hmmer
+from gracer.gracer import number_sequences_from_alignment, _DEFAULT_ALLOW
+from gracer.hmm import run_hmmer
 import pandas as pd
 
 df = pd.read_csv("ERR220445_Heavy_Bulk.csv.gz", skiprows=1,

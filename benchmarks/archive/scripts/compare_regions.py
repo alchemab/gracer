@@ -8,7 +8,7 @@ import pandas as pd
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 
-from airrnarci import run_airrnarci
+from gracer import run_gracer
 import immunum
 from antpack import SingleChainAnnotator
 
@@ -81,8 +81,8 @@ def main():
         chains = ["H", "K", "L"]
 
     print(f"Running {len(seqs)} sequences...", flush=True)
-    results_h = run_airrnarci(seqs, scheme=SCHEME, ncpu=4, backend="hmmer")
-    results_n = run_airrnarci(seqs, scheme=SCHEME, ncpu=4, backend="profile_nw")
+    results_h = run_gracer(seqs, scheme=SCHEME, ncpu=4, backend="hmmer")
+    results_n = run_gracer(seqs, scheme=SCHEME, ncpu=4, backend="profile_nw")
 
     ann_imm = immunum.Annotator(chains=chains, scheme=SCHEME)
     ann_ant = SingleChainAnnotator(chains, scheme=SCHEME)

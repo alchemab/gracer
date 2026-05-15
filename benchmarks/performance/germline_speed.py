@@ -2,8 +2,9 @@
 Germline assignment speed benchmark.
 
 Compares the speed of V/J germline assignment across tools that support it:
-  - AirrNARCI-hmmer (HMM numbering + pyhmmer germline search)
-  - AirrNARCI-igblastp (igblastp — numbering + germline in one step)
+  - GRACER-hmmer (HMM numbering + pyhmmer germline search)
+  - GRACER-nw (profile NW numbering + pyhmmer germline search)
+  - GRACER-igblastp (igblastp — numbering + germline in one step)
   - ANARCI (with assign_germline=True, species=human)
   - antpack (SingleChainAnnotator + VJGeneTool)
 
@@ -45,11 +46,11 @@ RESULTS_DIR = Path(__file__).parent / "results"
 # ── Tool availability ─────────────────────────────────────────────────────────
 
 try:
-    from airrnarci import run_airrnarci as _run_airrnarci
-    HAS_AIRRNARCI = True
+    from gracer import run_gracer as _run_gracer
+    HAS_GRACER = True
 except ImportError:
-    HAS_AIRRNARCI = False
-    print("WARNING: airrnarci not installed; skipping", file=sys.stderr)
+    HAS_GRACER = False
+    print("WARNING: gracer not installed; skipping", file=sys.stderr)
 
 try:
     from anarci import run_anarci as _anarci_run
@@ -71,17 +72,25 @@ except ImportError:
 
 # ── Timing wrappers ───────────────────────────────────────────────────────────
 
-def time_airrnarci_hmmer_germline(seqs, ncpu, restrict):
+def time_gracer_hmmer_germline(seqs, ncpu, restrict):
     t0 = time.perf_counter()
-    _run_airrnarci(seqs, scheme=SCHEME, ncpu=ncpu, backend="hmmer",
+    _run_gracer(seqs, scheme=SCHEME, ncpu=ncpu, backend="hmmer",
                    assign_germline=True, restrict=restrict or None,
                    species=["Homo sapiens"])
     return time.perf_counter() - t0
 
 
-def time_airrnarci_igblastp(seqs, ncpu, restrict):
+def time_gracer_nw_germline(seqs, ncpu, restrict):
     t0 = time.perf_counter()
-    _run_airrnarci(seqs, igblastp=True, ncpu=ncpu,
+    _run_gracer(seqs, scheme=SCHEME, ncpu=ncpu, backend="profile_nw",
+                   assign_germline=True, restrict=restrict or None,
+                   species=["Homo sapiens"])
+    return time.perf_counter() - t0
+
+
+def time_gracer_igblastp(seqs, ncpu, restrict):
+    t0 = time.perf_counter()
+    _run_gracer(seqs, igblastp=True, ncpu=ncpu,
                    restrict=restrict, species=["Homo sapiens"])
     return time.perf_counter() - t0
 
@@ -134,18 +143,23 @@ def run_benchmarks(dataset, all_seqs, counts, repeats, ncpu):
         plain, named = sample_sequences(all_seqs, count)
         r: dict[str, list[float]] = {}
 
-        if HAS_AIRRNARCI:
+        if HAS_GRACER:
             _time_block(
-                f"AirrNARCI-hmmer+germline (ncpu={ncpu})",
-                lambda: time_airrnarci_hmmer_germline(plain, ncpu, restrict["airrnarci"]),
-                repeats, r, "airrnarci_hmmer_germline",
+                f"GRACER-hmmer+germline (ncpu={ncpu})",
+                lambda: time_gracer_hmmer_germline(plain, ncpu, restrict["gracer"]),
+                repeats, r, "gracer_hmmer_germline",
+            )
+            _time_block(
+                f"GRACER-nw+germline    (ncpu={ncpu})",
+                lambda: time_gracer_nw_germline(plain, ncpu, restrict["gracer"]),
+                repeats, r, "gracer_nw_germline",
             )
 
-        if HAS_AIRRNARCI and HAS_IGBLASTP:
+        if HAS_GRACER and HAS_IGBLASTP:
             _time_block(
-                f"AirrNARCI-igblastp       (ncpu={ncpu})",
-                lambda: time_airrnarci_igblastp(plain, ncpu, restrict["airrnarci"]),
-                repeats, r, "airrnarci_igblastp",
+                f"GRACER-igblastp       (ncpu={ncpu})",
+                lambda: time_gracer_igblastp(plain, ncpu, restrict["gracer"]),
+                repeats, r, "gracer_igblastp",
             )
 
         if HAS_ANARCI:
@@ -171,20 +185,22 @@ def run_benchmarks(dataset, all_seqs, counts, repeats, ncpu):
 # ── Plotting ──────────────────────────────────────────────────────────────────
 
 PALETTE = {
-    "airrnarci_hmmer_germline": "#1565C0",
-    "airrnarci_igblastp":       "#00695C",
+    "gracer_hmmer_germline": "#1565C0",
+    "gracer_nw_germline":    "#42A5F5",
+    "gracer_igblastp":       "#00695C",
     "anarci_germline":          "#E65100",
     "antpack_germline":         "#AD1457",
 }
 
 LABELS = {
-    "airrnarci_hmmer_germline": "AirrNARCI\nHMMER",
-    "airrnarci_igblastp":       "AirrNARCI\nigblastp",
+    "gracer_hmmer_germline": "GRACER\nHMMER",
+    "gracer_nw_germline":    "GRACER\nNW",
+    "gracer_igblastp":       "GRACER\nigblastp",
     "anarci_germline":          "ANARCI",
     "antpack_germline":         "antpack",
 }
 
-KEY_ORDER = ["anarci_germline", "antpack_germline", "airrnarci_hmmer_germline", "airrnarci_igblastp"]
+KEY_ORDER = ["anarci_germline", "gracer_hmmer_germline", "gracer_nw_germline", "gracer_igblastp", "antpack_germline"]
 
 
 def plot_results(results, dataset, ncpu, repeats, out_dir):
@@ -246,7 +262,7 @@ def main():
     parser.add_argument("--datasets", nargs="+", default=["oas_heavy"],
                         choices=list(DATASETS), metavar="DATASET")
     parser.add_argument("--counts", nargs="+", type=int,
-                        default=[5_000, 10_000], metavar="N")
+                        default=[10_000], metavar="N")
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--ncpu", type=int, default=os.cpu_count())
     parser.add_argument("--outdir", type=Path, default=RESULTS_DIR)

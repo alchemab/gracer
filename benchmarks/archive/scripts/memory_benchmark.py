@@ -24,10 +24,10 @@ SCHEME = "imgt"
 NCPU = 10
 
 try:
-    from airrnarci import stream_airrnarci
-    HAS_AIRRNARCI = True
+    from gracer import stream_gracer
+    HAS_GRACER = True
 except ImportError:
-    HAS_AIRRNARCI = False
+    HAS_GRACER = False
 
 try:
     from anarci import run_anarci as _anarci_run
@@ -98,8 +98,8 @@ def _peak_rss_mb(fn, *args, interval: float = 0.05) -> tuple[float, float]:
 
 # ── Per-tool wrappers ─────────────────────────────────────────────────────────
 
-def _run_stream_airrnarci_discard(seqs, ncpu):
-    for _ in stream_airrnarci(seqs, scheme=SCHEME, ncpu=ncpu, restrict={"H"}, species=["Homo sapiens"]):
+def _run_stream_gracer_discard(seqs, ncpu):
+    for _ in stream_gracer(seqs, scheme=SCHEME, ncpu=ncpu, restrict={"H"}, species=["Homo sapiens"]):
         pass
 
 def _run_anarci(named, ncpu):
@@ -162,9 +162,9 @@ if __name__ == "__main__":
             named = [(str(i), s) for i, s in enumerate(seqs)]
             print(f"── N = {n:,} ─────────────────────────────────", flush=True)
 
-            if HAS_AIRRNARCI:
+            if HAS_GRACER:
                 for ncpu, label in [(1, "stream_single"), (NCPU, "stream_parallel")]:
-                    mem, t = _peak_rss_mb(_run_stream_airrnarci_discard, seqs, ncpu)
+                    mem, t = _peak_rss_mb(_run_stream_gracer_discard, seqs, ncpu)
                     print(f"  {label:<25}  {mem:7.1f} MB  {t:.2f}s", flush=True)
                     rows.append({"tool": label, "n": n, "peak_mb": mem, "elapsed": t})
 
@@ -207,8 +207,8 @@ if __name__ == "__main__":
     display_labels = {
         "anarci_single": "ANARCI",
         "anarci_parallel": "ANARCI parallel",
-        "stream_single": "AirrNARCI",
-        "stream_parallel": "AirrNARCI parallel",
+        "stream_single": "GRACER",
+        "stream_parallel": "GRACER parallel",
         "immunum_single": "immunum",
         "immunum_polars": "immunum vectorized",
         "antpack_batch": "antpack",

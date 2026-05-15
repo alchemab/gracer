@@ -2,7 +2,7 @@
 Process first 10K sequences from OAS ERR220445_Heavy_Bulk.csv.gz through
 5 tools and write per-tool CSVs to benchmark/qualitative/.
 
-Tools: ANARCI, AirrNARCI-hmmer, AirrNARCI-nw, antpack, immunum
+Tools: ANARCI, GRACER-hmmer, GRACER-nw, antpack, immunum
 Scheme: IMGT, restricted to human heavy chain where supported.
 """
 from __future__ import annotations
@@ -68,8 +68,8 @@ def _numbering_str(pairs: list[tuple]) -> str:
 
 # ── per-tool runners ──────────────────────────────────────────────────────────
 
-def run_airrnarci(seqs: list[str], backend: str) -> pd.DataFrame:
-    from airrnarci import run_airrnarci as _run
+def run_gracer(seqs: list[str], backend: str) -> pd.DataFrame:
+    from gracer import run_gracer as _run
     results = _run(seqs, scheme=SCHEME, ncpu=4, backend=backend,
                    assign_germline=True, restrict={"H"}, species=["Homo sapiens"])
     rows = []
@@ -218,8 +218,8 @@ def main() -> None:
     print(f"  {len(seqs):,} sequences loaded\n")
 
     tools = [
-        ("airrnarci_hmmer", lambda s: run_airrnarci(s, "hmmer")),
-        ("airrnarci_nw",    lambda s: run_airrnarci(s, "profile_nw")),
+        ("gracer_hmmer", lambda s: run_gracer(s, "hmmer")),
+        ("gracer_nw",    lambda s: run_gracer(s, "profile_nw")),
         ("anarci",          run_anarci),
         ("antpack",         run_antpack),
         ("immunum",         run_immunum),

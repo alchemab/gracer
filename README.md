@@ -1,4 +1,4 @@
-# AirrNARCI
+# GRACER
 
 A hard fork of [ANARCI](https://github.com/oxpig/ANARCI) (commit [79f6c57](https://github.com/oxpig/ANARCI/commit/79f6c57)), modernised for Python 3.10+ with the following key changes:
 
@@ -13,7 +13,7 @@ A hard fork of [ANARCI](https://github.com/oxpig/ANARCI) (commit [79f6c57](https
 
 ## Contents
 
-- [AirrNARCI](#airrnarci)
+- [GRACER](#gracer)
   - [Contents](#contents)
   - [Installation](#installation)
   - [Quick start](#quick-start)
@@ -24,7 +24,7 @@ A hard fork of [ANARCI](https://github.com/oxpig/ANARCI) (commit [79f6c57](https
     - [Pipe FASTA through stdin/stdout](#pipe-fasta-through-stdinstdout)
   - [CLI reference](#cli-reference)
   - [Python API reference](#python-api-reference)
-    - [`run_airrnarci(sequences, ...)`](#run_airrnarcisequences-)
+    - [`run_gracer(sequences, ...)`](#run_gracersequences-)
     - [`SequenceResult`](#sequenceresult)
     - [`DomainResult`](#domainresult)
     - [Examples](#examples)
@@ -50,13 +50,13 @@ A hard fork of [ANARCI](https://github.com/oxpig/ANARCI) (commit [79f6c57](https
 ## Installation
 
 ```bash
-pip install airrnarci
+pip install gracer
 ```
 
 After installing, build the germline HMM database (required before numbering):
 
 ```bash
-airrnarci --build
+gracer --build
 ```
 
 This downloads the latest releases from [OGRDB](https://ogrdb.airr-community.org) for *Homo sapiens* and *Mus musculus* (C57BL/6 and C57BL/6J), formats the alignments, and builds the HMM database. See [Customising the build](#customising-the-build) to change the source or species.
@@ -68,22 +68,22 @@ This downloads the latest releases from [OGRDB](https://ogrdb.airr-community.org
 ### Number a FASTA file
 
 ```bash
-airrnarci sequences.fasta
+gracer sequences.fasta
 ```
 
-Output is written to `airrnarci_output.tsv` (AIRR-compliant TSV).
+Output is written to `gracer_output.tsv` (AIRR-compliant TSV).
 
 ### Number sequences in Python
 
 ```python
-from airrnarci import run_airrnarci, results_to_dataframe
+from gracer import run_gracer, results_to_dataframe
 
 sequences = [
     "QVQLVQSGVEVKKPGASVKVSCKASGYTFTNYYMYWVRQAPGQGLEWMGGINPSNGGTNFNEKFKNRVTLTTDSSTTTAYMELKSLQFDDTAVYYCARRDYRFDMGFDYWGQGTTVTVSS",
     "DIEIVLTQSPATLSLSPGERATLSCRASKGVSTSGYSYLHWYQQKPGQAPRLLIYLASYLESGVPARFSGSGSGTDFTLTISSLEPEDFAVYYCQHSRDLPLTFGGGTKVEIK",
 ]
 
-results = run_airrnarci(sequences, scheme="imgt", assign_germline=True)
+results = run_gracer(sequences, scheme="imgt", assign_germline=True)
 df = results_to_dataframe(results)
 
 # Include FWR/CDR region columns
@@ -96,15 +96,15 @@ The build config records the exact germline source and version used to construct
 
 ```bash
 # After building, export the config that produced this database
-airrnarci --save-build-config
+gracer --save-build-config
 
-# Share airrnarci-build.lock.yml with your data; anyone can reproduce the database with:
-airrnarci --build --build-config airrnarci-build.lock.yml
+# Share gracer-build.lock.yml with your data; anyone can reproduce the database with:
+gracer --build --build-config gracer-build.lock.yml
 ```
 
 ### Running with Docker Compose
 
-[Dockerfile](Dockerfile) and [docker-compose.yml](docker-compose.yml) build the image and run `airrnarci --build` during the image build step which downloads the latest available releases from OGRDB.
+[Dockerfile](Dockerfile) and [docker-compose.yml](docker-compose.yml) build the image and run `gracer --build` during the image build step which downloads the latest available releases from OGRDB.
 
 **Build the image** (first time, or after updating the repo):
 
@@ -115,30 +115,30 @@ docker compose build
 **Number a FASTA file** in the current directory:
 
 ```bash
-docker compose run --rm airrnarci sequences.fasta
+docker compose run --rm gracer sequences.fasta
 ```
 
 Pass any CLI options as normal:
 
 ```bash
-docker compose run --rm airrnarci sequences.fasta --scheme chothia --assign-germline --annotate-regions
+docker compose run --rm gracer sequences.fasta --scheme chothia --assign-germline --annotate-regions
 ```
 
-> **Custom germline config:** Place a `build_config.yml` in the repo root before running `docker compose build`. The `COPY . .` step puts it at `/app/build_config.yml`, where `airrnarci --build` finds it automatically. Remove it to revert to the package default on the next build.
+> **Custom germline config:** Place a `build_config.yml` in the repo root before running `docker compose build`. The `COPY . .` step puts it at `/app/build_config.yml`, where `gracer --build` finds it automatically. Remove it to revert to the package default on the next build.
 
 ### Pipe FASTA through stdin/stdout
 
-AirrNARCI reads FASTA from stdin when no input file is given and stdout when `-o -` is passed, so it composes naturally in pipelines:
+GRACER reads FASTA from stdin when no input file is given and stdout when `-o -` is passed, so it composes naturally in pipelines:
 
 ```bash
 # Chain with upstream and downstream tools
-cat sequences.fasta | airrnarci -o - | downstream_tool
+cat sequences.fasta | gracer -o - | downstream_tool
 ```
 
 Pass `-` explicitly to read a file path that happens to need stdin:
 
 ```bash
-airrnarci - -o output.tsv < sequences.fasta
+gracer - -o output.tsv < sequences.fasta
 ```
 
 ---
@@ -146,14 +146,14 @@ airrnarci - -o output.tsv < sequences.fasta
 ## CLI reference
 
 ```text
-airrnarci [OPTIONS] [INPUT_FILE]
+gracer [OPTIONS] [INPUT_FILE]
 ```
 
 | Option | Description |
 | --- | --- |
 | `INPUT_FILE` | FASTA (`.fa`/`.fasta`/`.faa`/`.gz`), AIRR TSV (`.tsv`), CSV (`.csv`), or Parquet (`.parquet`). TSV/CSV/Parquet files must contain a `sequence_aa` column. Omit (or pass `-`) to read FASTA from stdin. |
 | `--scheme`, `-s` | Numbering scheme: `imgt` (default), `chothia`, `kabat`, `martin`, `aho`, `wolfguy` |
-| `--outfile`, `-o` | Output TSV path (default: `airrnarci_output.tsv`). Pass `-` to write to stdout. |
+| `--outfile`, `-o` | Output TSV path (default: `gracer_output.tsv`). Pass `-` to write to stdout. |
 | `--restrict`, `-r` | Restrict to chain types: AIRR locus names (`IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD`) or groups (`ig`, `tr`, `heavy`, `light`) |
 | `--assign-germline` | Assign closest V/J/D/C germline genes |
 | `--use-species` | Restrict germline assignment to one species (e.g. `Homo sapiens`) |
@@ -168,18 +168,18 @@ airrnarci [OPTIONS] [INPUT_FILE]
 | `--build`, `-b` | Download germlines and build HMM database. Also builds IgBLAST BLAST databases when `makeblastdb` is found in PATH. |
 | `--build-config PATH` | Path to `build_config.yml` to use when building (default: auto-detect) |
 | `--force`, `-f` | Force database rebuild even if one already exists |
-| `--save-build-config` | Export the resolved build config (with pinned versions and build metadata) to `./airrnarci-build.lock.yml` and exit |
+| `--save-build-config` | Export the resolved build config (with pinned versions and build metadata) to `./gracer-build.lock.yml` and exit |
 
 ---
 
 ## Python API reference
 
-### `run_airrnarci(sequences, ...)`
+### `run_gracer(sequences, ...)`
 
 ```python
-from airrnarci import run_airrnarci
+from gracer import run_gracer
 
-results = run_airrnarci(sequences, scheme="imgt", assign_germline=True)
+results = run_gracer(sequences, scheme="imgt", assign_germline=True)
 ```
 
 Returns `list[SequenceResult]` — one entry per input sequence, in the same order.
@@ -199,7 +199,7 @@ Returns `list[SequenceResult]` — one entry per input sequence, in the same ord
 | `database` | `str` | `"germline"` | HMM database name (advanced) |
 
 ```text
-input sequence → run_airrnarci() → SequenceResult
+input sequence → run_gracer() → SequenceResult
                                        ├── sequence
                                        ├── top_score
                                        ├── hit_table
@@ -257,14 +257,14 @@ One numbered variable domain. Multiple `DomainResult` objects appear in `Sequenc
 **Access CDRs and germline calls:**
 
 ```python
-from airrnarci import run_airrnarci
+from gracer import run_gracer
 
 sequences = [
     "QVQLVQSGVEVKKPGASVKVSCKASGYTFTNYYMYWVRQAPGQGLEWMGGINPSNGGTNFNEKFKNRVTLTTDSSTTTAYMELKSLQFDDTAVYYCARRDYRFDMGFDYWGQGTTVTVSS",
     "DIEIVLTQSPATLSLSPGERATLSCRASKGVSTSGYSYLHWYQQKPGQAPRLLIYLASYLESGVPARFSGSGSGTDFTLTISSLEPEDFAVYYCQHSRDLPLTFGGGTKVEIK",
 ]
 
-results = run_airrnarci(sequences, scheme="imgt", assign_germline=True)
+results = run_gracer(sequences, scheme="imgt", assign_germline=True)
 
 for r in results:
     if not r.domains:
@@ -284,7 +284,7 @@ for (pos, ins), aa in r.numbering:
 **Multi-domain sequences** (scFv, bispecific, tandem-VH):
 
 ```python
-results = run_airrnarci([scfv_sequence], scheme="imgt")
+results = run_gracer([scfv_sequence], scheme="imgt")
 for domain in results[0].domains:
     print(domain.chain_type, domain.start, domain.end, domain.cdr3_aa)
 ```
@@ -292,9 +292,9 @@ for domain in results[0].domains:
 **Export to a DataFrame:**
 
 ```python
-from airrnarci import run_airrnarci, results_to_dataframe
+from gracer import run_gracer, results_to_dataframe
 
-results = run_airrnarci(sequences, scheme="imgt", assign_germline=True)
+results = run_gracer(sequences, scheme="imgt", assign_germline=True)
 df = results_to_dataframe(results, annotate_regions=True)
 df.to_csv("numbered.csv", index=False)
 ```
@@ -316,7 +316,7 @@ df.to_csv("numbered.csv", index=False)
 
 ## Customising the build
 
-The build is driven by `build_config.yml`, which controls germline sources, species, and versioning. Place a custom copy in your working directory and run `airrnarci --build`, or point to it explicitly with `airrnarci --build --build-config path/to/config.yml`.
+The build is driven by `build_config.yml`, which controls germline sources, species, and versioning. Place a custom copy in your working directory and run `gracer --build`, or point to it explicitly with `gracer --build --build-config path/to/config.yml`.
 
 ### Default config
 
@@ -362,21 +362,21 @@ custom_fasta: []
 To export a copy of the package default config to your working directory:
 
 ```bash
-airrnarci --save-build-config
+gracer --save-build-config
 ```
 
-This writes `airrnarci-build.lock.yml` in the current directory. Edit it and rebuild with:
+This writes `gracer-build.lock.yml` in the current directory. Edit it and rebuild with:
 
 ```bash
-airrnarci --build --build-config airrnarci-build.lock.yml
+gracer --build --build-config gracer-build.lock.yml
 ```
 
 In Python:
 
 ```python
-import airrnarci
-airrnarci.save_build_config()                    # → ./airrnarci-build.lock.yml
-airrnarci.save_build_config("custom/path.yml")   # custom destination
+import gracer
+gracer.save_build_config()                    # → ./gracer-build.lock.yml
+gracer.save_build_config("custom/path.yml")   # custom destination
 ```
 
 ### Germline sources
@@ -484,11 +484,11 @@ gene_db:
       version: "2024-06-01"   # this entry pinned; others use global "latest"
 ```
 
-For exact reproducibility, use `airrnarci --save-build-config` after a build. The exported `airrnarci-build.lock.yml` contains per-set pinned versions and the SHA-256 hash of the HMM database:
+For exact reproducibility, use `gracer --save-build-config` after a build. The exported `gracer-build.lock.yml` contains per-set pinned versions and the SHA-256 hash of the HMM database:
 
 ```yaml
 build_info:
-  airrnarci_version: 1.4.2
+  gracer_version: 1.4.2
   built_at: 2026-04-22T10:15:00Z
   hmm_sha256: a3f9c2e1b8d47f3c...
 ogrdb:
@@ -530,9 +530,9 @@ TCR chains (A, B, G, D) are supported for *Homo sapiens* and *Mus musculus* only
 
 ### AIRR compliance note
 
-AirrNARCI is an **amino-acid-first** tool. The [AIRR rearrangement schema](https://docs.airr-community.org/en/stable/datarep/rearrangements.html) requires several nucleotide-level fields that AirrNARCI does not produce: `sequence` (NT), `rev_comp`, `sequence_alignment`, `germline_alignment`, `junction` (NT), and CIGAR strings (`v_cigar`, `d_cigar`, `j_cigar`). These fields are inherently unavailable from amino-acid input.
+GRACER is an **amino-acid-first** tool. The [AIRR rearrangement schema](https://docs.airr-community.org/en/stable/datarep/rearrangements.html) requires several nucleotide-level fields that GRACER does not produce: `sequence` (NT), `rev_comp`, `sequence_alignment`, `germline_alignment`, `junction` (NT), and CIGAR strings (`v_cigar`, `d_cigar`, `j_cigar`). These fields are inherently unavailable from amino-acid input.
 
-The fields that are output follow AIRR field names and conventions (T/F booleans, empty-string nulls, 1-based coordinates). By default the output also includes AirrNARCI-specific extension columns (e.g. `hmm_species`, `v_call_species`, `v_aa_mismatch`, `annotated`). Use `--strict-airr` to suppress these and emit only AIRR-standard fields plus the numbered position columns.
+The fields that are output follow AIRR field names and conventions (T/F booleans, empty-string nulls, 1-based coordinates). By default the output also includes GRACER-specific extension columns (e.g. `hmm_species`, `v_call_species`, `v_aa_mismatch`, `annotated`). Use `--strict-airr` to suppress these and emit only AIRR-standard fields plus the numbered position columns.
 
 ### TSV (default)
 
@@ -576,12 +576,12 @@ All germline columns are only populated when `--assign-germline` is used.
 
 ANARCI and IgBLAST treat light chains like heavy chains for V/J region extraction: `v_region` covers only up to FWR3 and `j_region` covers only FWR4, leaving the entire CDR3 unattributed.
 
-AirrNARCI uses the germline database itself to determine the correct boundaries. IMGT V gene sequences extend 4 residues past the conserved Cys into CDR3 (IMGT positions 105–108), and J gene sequences begin 1 residue before FWR4 (IMGT position 117). These positions are precomputed from the stored germline alignments at startup.
+GRACER uses the germline database itself to determine the correct boundaries. IMGT V gene sequences extend 4 residues past the conserved Cys into CDR3 (IMGT positions 105–108), and J gene sequences begin 1 residue before FWR4 (IMGT position 117). These positions are precomputed from the stored germline alignments at startup.
 
 For light chains (IGK/IGL), `v_region` and `j_region` therefore include the germline-attributed CDR3 residues:
 
 ```python
-results = run_airrnarci(
+results = run_gracer(
     ["DIEIVLTQSPATLSLSPGERATLSCRASKGVSTSGYSYLHWYQQKPGQAPRLLIYLASYLESGVPARFSGSGSGTDFTLTISSLEPEDFAVYYCQHSRDLPLTFGGGTKVEIK"],
     scheme="imgt",
     assign_germline=True,
@@ -599,15 +599,15 @@ For heavy chains the behaviour is unchanged: `v_region` = FWR1–FWR3, `j_region
 
 ## IgBLAST engines
 
-AirrNARCI can route through [NCBI IgBLAST](https://ncbi.github.io/igblast/) instead of the HMM pipeline. IgBLAST performs V/J/D assignment and FWR/CDR annotation in a single pass and supports both amino-acid (`igblastp`) and nucleotide (`igblastn`) input.
+GRACER can route through [NCBI IgBLAST](https://ncbi.github.io/igblast/) instead of the HMM pipeline. IgBLAST performs V/J/D assignment and FWR/CDR annotation in a single pass and supports both amino-acid (`igblastp`) and nucleotide (`igblastn`) input.
 
 ### Prerequisites
 
 1. Install [NCBI IgBLAST](https://ncbi.github.io/igblast/) and [NCBI BLAST+](https://blast.ncbi.nlm.nih.gov/doc/blast-help/downloadblastdata.html) so that `igblastp`, `igblastn`, and `makeblastdb` are on your PATH.
-2. Build the databases — `airrnarci --build` automatically builds the IgBLAST BLAST databases alongside the HMM database when `makeblastdb` is available:
+2. Build the databases — `gracer --build` automatically builds the IgBLAST BLAST databases alongside the HMM database when `makeblastdb` is available:
 
 ```bash
-airrnarci --build
+gracer --build
 ```
 
 This produces two sets of BLAST databases inside the package data directory:
@@ -619,23 +619,23 @@ This produces two sets of BLAST databases inside the package data directory:
 
 ```bash
 # Amino-acid input
-airrnarci sequences.faa --igblastp
+gracer sequences.faa --igblastp
 
 # Nucleotide input
-airrnarci sequences.fna --igblastn
+gracer sequences.fna --igblastn
 
 # With region annotation and species restriction
-airrnarci sequences.faa --igblastp --annotate-regions --use-species "Homo sapiens"
+gracer sequences.faa --igblastp --annotate-regions --use-species "Homo sapiens"
 ```
 
 ```python
-from airrnarci import run_airrnarci
+from gracer import run_gracer
 
 # Amino-acid input via igblastp
-results = run_airrnarci(aa_sequences, igblastp=True)
+results = run_gracer(aa_sequences, igblastp=True)
 
 # Nucleotide input via igblastn
-results = run_airrnarci(nt_sequences, igblastn=True)
+results = run_gracer(nt_sequences, igblastn=True)
 ```
 
 ### Differences from the HMM pipeline
@@ -655,7 +655,7 @@ results = run_airrnarci(nt_sequences, igblastn=True)
 
 ### Backends
 
-AirrNARCI ships two alignment backends selectable via `backend=` (Python API) or `--backend` (CLI):
+GRACER ships two alignment backends selectable via `backend=` (Python API) or `--backend` (CLI):
 
 | Backend | Speed | Multi-domain | Notes |
 | --- | --- | --- | --- |
@@ -664,11 +664,11 @@ AirrNARCI ships two alignment backends selectable via `backend=` (Python API) or
 
 ```bash
 # CLI
-airrnarci sequences.fasta --backend profile_nw
+gracer sequences.fasta --backend profile_nw
 
 # Python
-results = run_airrnarci(sequences, backend="profile_nw")
-for result in stream_airrnarci(sequences, backend="profile_nw"):
+results = run_gracer(sequences, backend="profile_nw")
+for result in stream_gracer(sequences, backend="profile_nw"):
     ...
 ```
 

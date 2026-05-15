@@ -1,5 +1,5 @@
 services:
-  airrnarci:
+  gracer:
     build: .
     volumes:
       - .:/data

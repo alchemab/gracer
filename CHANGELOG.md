@@ -22,14 +22,14 @@
 
 ### Package
 
-- Renamed package from `anarci` to `airrnarci`; CLI entry point changed from `ANARCI` to `airrnarci`
+- Renamed package from `anarci` to `gracer`; CLI entry point changed from `ANARCI` to `gracer`
 - Replaced `setup.py` + `distutils` with `pyproject.toml` (setuptools build backend)
 - Python minimum version raised to 3.10; uses built-in `pathlib`, `dataclasses`, and PEP 604 union types
 - All internal path handling migrated from `os.path` to `pathlib.Path`
 
-### CLI (`airrnarci`)
+### CLI (`gracer`)
 
-- Replaced legacy shell script `bin/ANARCI` with a `typer`-based CLI (`airrnarci/cli.py`)
+- Replaced legacy shell script `bin/ANARCI` with a `typer`-based CLI (`gracer/cli.py`)
 - Rich-formatted console output (colours, progress labels)
 - Input accepts FASTA (`.fa`, `.fasta`, `.faa`, `.gz`), AIRR TSV, and CSV files; output is AIRR-compliant TSV
 - `--restrict` now accepts AIRR locus names (`IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD`) in addition to legacy shortcuts
@@ -42,9 +42,9 @@
 - Replaced external `hmmscan` subprocess with `pyhmmer` (pure-Python HMMER3 bindings)
 - No system-level HMMER installation required for numbering
 
-### Database build (`airrnarci --build`)
+### Database build (`gracer --build`)
 
-- Germline database building moved out of install time into an explicit `airrnarci --build` command
+- Germline database building moved out of install time into an explicit `gracer --build` command
 - Build is configured via `build_config.yml`; a default config ships with the package
 - Two germline sources supported and can be mixed per species:
   - **GENE-DB** — downloads IMGT/GENE-DB snapshots from the [genedb-releases](https://github.com/JamieHeather/genedb-releases) GitHub archive; supports `date: YYYY-MM-DD` to pin a specific snapshot
@@ -67,9 +67,9 @@
 
 ### Modules restructured
 
-- `lib/python/anarci/` → `airrnarci/` at project root
-- Build pipeline moved into `airrnarci/build_pipeline/`
-- HMM database written to `airrnarci/build_pipeline/hmms/` (was `dat/HMMs/`)
+- `lib/python/anarci/` → `gracer/` at project root
+- Build pipeline moved into `gracer/build_pipeline/`
+- HMM database written to `gracer/build_pipeline/hmms/` (was `dat/HMMs/`)
 - Germline assignment logic extracted to `germline.py`
 - HMM search logic extracted to `hmm.py`
 - Output formatting extracted to `output.py`

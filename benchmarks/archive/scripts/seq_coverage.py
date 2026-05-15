@@ -14,10 +14,10 @@ AA_COLS = ["fwr1_aa", "cdr1_aa", "fwr2_aa", "cdr2_aa", "fwr3_aa", "cdr3_aa", "fw
 SCHEME = "imgt"
 
 try:
-    from airrnarci import run_airrnarci
-    HAS_AIRRNARCI = True
+    from gracer import run_gracer
+    HAS_GRACER = True
 except ImportError:
-    HAS_AIRRNARCI = False
+    HAS_GRACER = False
 
 try:
     from anarci import run_anarci as _anarci_run
@@ -64,9 +64,9 @@ if __name__ == "__main__":
 
     results: dict[str, tuple[int, int]] = {}  # tool -> (covered, failed)
 
-    # ── AirrNARCI (cached from prior run on same dataset) ─────────────────────
-    results["AirrNARCI"] = (102_965, 675)
-    print(f"[1/4] AirrNARCI (cached):")
+    # ── GRACER (cached from prior run on same dataset) ─────────────────────
+    results["GRACER"] = (102_965, 675)
+    print(f"[1/4] GRACER (cached):")
     print(f"  covered : {_fmt(102_965, N)}")
     print(f"  failed  : {_fmt(675, N)}\n", flush=True)
 

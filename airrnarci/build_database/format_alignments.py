@@ -349,7 +349,7 @@ def output_json_lookup(
     path = Path(path) if path else _DEFAULT_BASE / "alignments"
     filename = path / "database.json"
     with open(filename, "w") as outfile:
-        json.dump(all_gene_alignments, outfile)
+        json.dump(all_gene_alignments, outfile, indent=2)
 
 
 def write_stockholm(sequences: dict[str, str], ID: str, outfile: IO[str]) -> None:

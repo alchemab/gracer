@@ -239,6 +239,10 @@ One numbered variable domain. Multiple `DomainResult` objects appear in `Sequenc
 | `d_call_identity` | `float \| None` | Fractional identity of the best CDR3 window to the D germline |
 | `d_aa_mismatch` | `int \| None` | Mismatch count in the matched CDR3 window |
 | `d_region` | `str \| None` | CDR3 substring that best matched the D germline |
+| `d2_call` | `str \| None` | Second D gene when a D-D fusion is detected in the CDR3 flanks; `None` when absent |
+| `d2_call_species` | `str \| None` | Species of the assigned second D gene |
+| `d2_call_identity` | `float \| None` | Fractional identity of the second D gene CDR3 window |
+| `d2_aa_mismatch` | `int \| None` | Mismatch count in the second D gene window |
 | `c_call` | `str \| None` | C gene (isotype) name — populated when the input includes the constant region |
 | `c_call_species` | `str \| None` | Species of the assigned C gene |
 | `c_call_identity` | `float \| None` | Fractional identity of the post-J tail to the C germline |
@@ -550,6 +554,12 @@ All germline columns are only populated when `--assign-germline` is used.
 | `d_call_species`                          | Species of the assigned D gene                                                |
 | `d_identity`                              | Fractional identity of the best CDR3 window to the D germline                 |
 | `d_aa_mismatch`                           | Mismatch count in the matched CDR3 window                                     |
+| `d_frame`                                 | Reading frame of the D gene (1/2/3 forward, -1/-2/-3 reverse complement)     |
+| `d2_call`                                 | Second D gene; present when a D-D fusion is detected in the CDR3 flanks       |
+| `d2_call_species`                         | Species of the assigned second D gene                                         |
+| `d2_identity`                             | Fractional identity of the second D gene CDR3 window                         |
+| `d2_aa_mismatch`                          | Mismatch count in the second D gene window                                    |
+| `d2_frame`                                | Reading frame of the second D gene                                            |
 | `j_call`                                  | J gene name                                                                   |
 | `j_call_species`                          | Species of the assigned J gene                                                |
 | `j_identity`                              | Fractional identity of the J region to the assigned germline                  |

@@ -703,6 +703,18 @@ def main(
             "--assign-germline", "-a", help="Assign the closest V/J germline genes"
         ),
     ] = False,
+    assign_d_gene: Annotated[
+        bool,
+        typer.Option(
+            "--assign-d-gene", "-d", help="Assign D gene (heavy/TRB/TRD only; requires --assign-germline)"
+        ),
+    ] = False,
+    assign_c_gene: Annotated[
+        bool,
+        typer.Option(
+            "--assign-c-gene", "-c", help="Assign C gene (requires --assign-germline)"
+        ),
+    ] = False,
     use_species: Annotated[
         str | None,
         typer.Option(
@@ -898,6 +910,8 @@ def main(
                 restrict=restrict,
                 ncpu=effective_ncpu,
                 assign_germline=assign_germline,
+                assign_d_gene=assign_d_gene,
+                assign_c_gene=assign_c_gene,
                 species=species,
                 bit_score_threshold=bit_score_threshold,
                 backend=backend,

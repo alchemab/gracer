@@ -137,7 +137,7 @@ def _run_antpack_batch(seqs, chains):
 
 # ── Main ──────────────────────────────────────────────────────────────────────
 
-def run_memory_benchmark(dataset, all_seqs, counts, ncpu):
+def run_memory_benchmark(dataset, all_seqs, counts, ncpu, include_anarcii=False):
     restrict = chain_restrict(dataset)
     rows = []
 
@@ -158,7 +158,7 @@ def run_memory_benchmark(dataset, all_seqs, counts, ncpu):
             tasks.append(
                 ("anarci", lambda nm=named, r=restrict["anarci"]: _run_anarci(nm, ncpu, r))
             )
-        if HAS_ANARCII:
+        if include_anarcii and HAS_ANARCII:
             tasks.append(("anarcii", lambda s=plain: _run_anarcii(s)))
         if HAS_IMMUNUM:
             chains = restrict["antpack_immunum"]
@@ -199,7 +199,7 @@ DISPLAY_LABELS = {
 }
 
 KEY_ORDER = ["anarci", "anarcii", "gracer_hmmer", "gracer_nw",
-             "immunum_polars", "antpack_batch"]
+             "antpack_batch", "immunum_polars"]
 
 
 def plot_results(df, dataset, out_dir):
@@ -253,6 +253,8 @@ def main():
     parser.add_argument("--counts", nargs="+", type=int,
                         default=[1_000, 5_000, 10_000, 50_000], metavar="N")
     parser.add_argument("--ncpu", type=int, default=10)
+    parser.add_argument("--anarcii", action="store_true", default=False,
+                        help="Include ANARCI-II (very slow on CPU; off by default)")
     parser.add_argument("--outdir", type=Path, default=RESULTS_DIR)
     args = parser.parse_args()
 
@@ -264,7 +266,8 @@ def main():
         all_seqs = load_all_sequences(dataset)
         print(f"  {len(all_seqs):,} sequences available, ncpu={args.ncpu}")
 
-        df = run_memory_benchmark(dataset, all_seqs, args.counts, args.ncpu)
+        df = run_memory_benchmark(dataset, all_seqs, args.counts, args.ncpu,
+                                   include_anarcii=args.anarcii)
         all_frames.append(df)
         plot_results(df, dataset, args.outdir)
 

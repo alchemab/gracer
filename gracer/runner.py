@@ -135,9 +135,9 @@ def _grouper(n: int, iterable: Any) -> Iterator[list]:
 def _number_worker(
     args: tuple,
 ) -> list:
-    sequences, alignments, scheme, restrict, assign_germline, species = args
+    sequences, alignments, scheme, restrict, assign_germline, assign_d_gene, assign_c_gene, species = args
     return number_sequences_from_alignment(
-        sequences, alignments, scheme, restrict, assign_germline, species
+        sequences, alignments, scheme, restrict, assign_germline, assign_d_gene, assign_c_gene, species
     )
 
 
@@ -178,6 +178,8 @@ def number_sequences_from_alignment(
     scheme: str = "imgt",
     restrict: frozenset[str] | set[str] = _DEFAULT_ALLOW,
     assign_germline: bool = False,
+    assign_d_gene: bool = False,
+    assign_c_gene: bool = False,
     species: list[str] | None = None,
 ) -> list[SequenceResult]:
     """
@@ -185,8 +187,8 @@ def number_sequences_from_alignment(
     Returns list[SequenceResult].
     """
     results: list[SequenceResult] = []
-    # (result_idx, domain_idx, state_vector, seq, chain_type, cdr3_aa, c_tail_aa)
-    pending_germline: list[tuple[int, int, _StateVector, str, str, str, str]] = []
+    # (result_idx, domain_idx, state_vector, seq, chain_type, cdr3_aa, c_tail_aa, sp_hint)
+    pending_germline: list[tuple[int, int, _StateVector, str, str, str, str, str | None]] = []
 
     for (name, seq), (hit_table, state_vectors, details_list, top_score) in zip(
         sequences, alignments
@@ -231,6 +233,7 @@ def number_sequences_from_alignment(
                                 details["chain_type"],
                                 cdr3,
                                 c_tail,
+                                details["species"],
                             )
                         )
                 except Exception:
@@ -247,11 +250,11 @@ def number_sequences_from_alignment(
 
     # Phase 2: batch germline assignment across all collected domains at once
     if pending_germline:
-        domain_data = [(sv, seq, ct, cdr3, c_tail) for _, _, sv, seq, ct, cdr3, c_tail in pending_germline]
+        domain_data = [(sv, seq, ct, cdr3, c_tail, sp) for _, _, sv, seq, ct, cdr3, c_tail, sp in pending_germline]
         _t_germ = time.perf_counter()
-        germline_results = _batch_germline_assignment(domain_data, species)
+        germline_results = _batch_germline_assignment(domain_data, species, assign_d_gene, assign_c_gene)
         logging.debug("[timing] Germline assignment (%d domains): %.3fs", len(pending_germline), time.perf_counter() - _t_germ)
-        for (res_idx, dom_idx, _, _, _, _, _), germlines in zip(
+        for (res_idx, dom_idx, _, _, _, _, _, _), germlines in zip(
             pending_germline, germline_results
         ):
             results[res_idx].domains[dom_idx].germlines = germlines
@@ -266,6 +269,8 @@ def run_gracer(
     database: str = "germline",
     restrict: frozenset[str] | set[str] = _DEFAULT_ALLOW,
     assign_germline: bool = False,
+    assign_d_gene: bool = False,
+    assign_c_gene: bool = False,
     species: list[str] | None = None,
     bit_score_threshold: float = 80,
     batch_size: int = 10_000,
@@ -354,7 +359,7 @@ def run_gracer(
         if ncpu > 1 and len(batch_seqs) >= _POOL_THRESHOLD_PER_CPU * ncpu:
             chunksize = max(1, math.ceil(len(batch_seqs) / ncpu))
             worker_args = [
-                (sc, ac, scheme, restrict, assign_germline, species)
+                (sc, ac, scheme, restrict, assign_germline, assign_d_gene, assign_c_gene, species)
                 for sc, ac in zip(
                     _grouper(chunksize, batch_seqs), _grouper(chunksize, alignments)
                 )
@@ -371,6 +376,8 @@ def run_gracer(
                     scheme,
                     restrict,
                     assign_germline,
+                    assign_d_gene,
+                    assign_c_gene,
                     species,
                 )
             )
@@ -397,6 +404,8 @@ def stream_gracer(
     database: str = "germline",
     restrict: frozenset[str] | set[str] = _DEFAULT_ALLOW,
     assign_germline: bool = False,
+    assign_d_gene: bool = False,
+    assign_c_gene: bool = False,
     species: list[str] | None = None,
     bit_score_threshold: float = 80,
     batch_size: int = 10_000,
@@ -479,7 +488,7 @@ def stream_gracer(
         if ncpu > 1 and len(unique_seqs) >= _POOL_THRESHOLD_PER_CPU * ncpu:
             chunksize = max(1, math.ceil(len(unique_seqs) / ncpu))
             worker_args = [
-                (sc, ac, scheme, restrict, assign_germline, species)
+                (sc, ac, scheme, restrict, assign_germline, assign_d_gene, assign_c_gene, species)
                 for sc, ac in zip(
                     _grouper(chunksize, unique_seqs), _grouper(chunksize, alignments)
                 )
@@ -490,7 +499,7 @@ def stream_gracer(
                 )
         else:
             unique_results = number_sequences_from_alignment(
-                unique_seqs, alignments, scheme, restrict, assign_germline, species
+                unique_seqs, alignments, scheme, restrict, assign_germline, assign_d_gene, assign_c_gene, species
             )
         logging.debug("[timing] Numbering (%d seqs): %.3fs", len(unique_seqs), time.perf_counter() - _t_num)
 

@@ -224,7 +224,7 @@ LABELS = {
 KEY_ORDER = [
     "anarci", "anarcii",
     "gracer_hmmer", "gracer_nw",
-    "immunum_polars", "antpack_batch",
+    "antpack_batch", "immunum_polars",
 ]
 
 
@@ -290,7 +290,7 @@ def main():
                         choices=list(DATASETS), metavar="DATASET",
                         help="Datasets to benchmark (default: all)")
     parser.add_argument("--counts", nargs="+", type=int,
-                        default=[1_000, 5_000, 10_000, 50_000], metavar="N")
+                        default=[50_000], metavar="N")
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--ncpu", type=int, default=os.cpu_count())
     parser.add_argument("--anarcii", action="store_true", default=False,

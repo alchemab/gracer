@@ -262,7 +262,7 @@ def main():
     parser.add_argument("--datasets", nargs="+", default=["oas_heavy"],
                         choices=list(DATASETS), metavar="DATASET")
     parser.add_argument("--counts", nargs="+", type=int,
-                        default=[10_000], metavar="N")
+                        default=[50_000], metavar="N")
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--ncpu", type=int, default=os.cpu_count())
     parser.add_argument("--outdir", type=Path, default=RESULTS_DIR)

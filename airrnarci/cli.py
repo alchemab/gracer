@@ -480,7 +480,7 @@ def save_build_config(dest: str | Path | None = None) -> Path:
     return out
 
 
-def _read_input_file(filepath: str) -> list[str]:
+def _read_input_file(filepath: str, sequence_column: str = "sequence_aa") -> list[str]:
     """Read sequences from a FASTA, AIRR TSV, CSV, or Parquet file, or stdin ('-')."""
     from airrnarci.runner import read_fasta
 
@@ -503,21 +503,21 @@ def _read_input_file(filepath: str) -> list[str]:
 
     if suffix == ".parquet":
         df = pd.read_parquet(filepath)
-        if "sequence_aa" not in df.columns:
+        if sequence_column not in df.columns:
             _err.print(
-                "[bold red]Error:[/bold red] Input Parquet must have a 'sequence_aa' column."
+                f"[bold red]Error:[/bold red] Input Parquet must have a '{sequence_column}' column."
             )
             raise typer.Exit(1)
-        return list(df["sequence_aa"].tolist())
+        return list(df[sequence_column].tolist())
 
-    delimiter = "\t" if suffix == ".tsv" else ","
+    delimiter = "\t" if base_suffix == ".tsv" else ","
     df = pd.read_csv(filepath, delimiter=delimiter)
-    if "sequence_aa" not in df.columns:
+    if sequence_column not in df.columns:
         _err.print(
-            "[bold red]Error:[/bold red] Input TSV/CSV must have a 'sequence_aa' column."
+            f"[bold red]Error:[/bold red] Input TSV/CSV must have a '{sequence_column}' column."
         )
         raise typer.Exit(1)
-    return list(df["sequence_aa"].tolist())
+    return list(df[sequence_column].tolist())
 
 
 _EXAMPLE_FASTA = Path(__file__).parent / "example_data" / "OAS_Jaffe2022_subset.fasta"
@@ -604,9 +604,17 @@ def main(
     input_file: Annotated[
         str | None,
         typer.Argument(
-            help="Input file: FASTA (.fa/.fasta/.faa[.gz]), AIRR TSV (.tsv), CSV (.csv), or Parquet (.parquet)"
+            help="Input file: FASTA (.fa/.fasta/.faa[.gz]), AIRR TSV (.tsv), CSV (.csv[.gz]), or Parquet (.parquet)"
         ),
     ] = None,
+    sequence_column: Annotated[
+        str,
+        typer.Option(
+            "--sequence-column",
+            "-c",
+            help="Column name containing amino acid sequences in TSV/CSV/Parquet input (default: sequence_aa)",
+        ),
+    ] = "sequence_aa",
     version: Annotated[
         bool,
         typer.Option("--version", "-v", help="Print version and exit", is_eager=True),
@@ -866,7 +874,7 @@ def main(
         species = [use_species]
 
     try:
-        sequences = _read_input_file(input_file)
+        sequences = _read_input_file(input_file, sequence_column=sequence_column)
     except typer.Exit:
         raise
     except Exception as e:

@@ -244,9 +244,12 @@ def _score_d_genes(
         else:
             frame = None
         base_allele = _D_ALLELE_FRAME_RE.sub("", allele)
+        n_stops = d_seq.count("X")
+        scored_len = d_len - n_stops
+        stop_penalty = 0.95 ** n_stops
         for start in range(cdr3_len - d_len + 1):
             window = cdr3_upper[start : start + d_len]
-            identity = sum(a == b for a, b in zip(window, d_seq)) / d_len
+            identity = sum(a == b for a, b in zip(window, d_seq) if b != "X") / scored_len * stop_penalty
             if identity > d1_identity:
                 d1_identity = identity
                 d1_allele = base_allele
@@ -290,6 +293,9 @@ def _score_d_genes(
         else:
             frame = None
         base_allele = _D_ALLELE_FRAME_RE.sub("", allele)
+        n_stops = d_seq.count("X")
+        scored_len = d_len - n_stops
+        stop_penalty = 0.95 ** n_stops
 
         # Left flank: window must fit entirely before d1_start
         left_end = d1_start - d_len + 1
@@ -298,7 +304,7 @@ def _score_d_genes(
 
         for start in list(range(left_end)) + list(range(right_start, cdr3_len - d_len + 1)):
             window = cdr3_upper[start : start + d_len]
-            identity = sum(a == b for a, b in zip(window, d_seq)) / d_len
+            identity = sum(a == b for a, b in zip(window, d_seq) if b != "X") / scored_len * stop_penalty
             if identity > d2_identity:
                 d2_identity = identity
                 d2_allele = base_allele

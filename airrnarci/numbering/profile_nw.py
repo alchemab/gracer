@@ -56,9 +56,9 @@ def _build_profiles(hmm_database: str) -> list:
         M = hmm.M
         mat = np.array(hmm.match_emissions, dtype=np.float64)[1:]    # (M, 20)
         trans = np.array(hmm.transition_probabilities, dtype=np.float64)[1:]  # (M, 7)
-        pssm = np.log2(np.maximum(mat, eps) / bg)                    # (M, 20) log2-odds
+        pssm = np.log2(np.maximum(mat, eps) / bg).astype(np.float32)  # (M, 20) log2-odds
         def _gap(col: int, _t: np.ndarray = trans) -> np.ndarray:
-            return np.minimum(-np.log2(np.maximum(_t[:, col], eps)), _MAX_GAP)
+            return np.minimum(-np.log2(np.maximum(_t[:, col], eps)), _MAX_GAP).astype(np.float32)
         ins_open = np.ascontiguousarray(_gap(1))
         ins_ext  = np.ascontiguousarray(_gap(4))
         del_open = np.ascontiguousarray(_gap(2))
@@ -92,19 +92,19 @@ def _nw_jit(
     """
     L = len(seq_enc)
     M = pssm.shape[0]
-    NI = np.float64(-1e18)
-    dp_M = np.full((L + 1, M + 1), NI)
-    dp_I = np.full((L + 1, M + 1), NI)
-    dp_D = np.full((L + 1, M + 1), NI)
+    NI = np.float32(-1e30)
+    dp_M = np.full((L + 1, M + 1), NI, dtype=np.float32)
+    dp_I = np.full((L + 1, M + 1), NI, dtype=np.float32)
+    dp_D = np.full((L + 1, M + 1), NI, dtype=np.float32)
     tb_M = np.zeros((L + 1, M + 1), dtype=numba.int8)
     tb_I = np.zeros((L + 1, M + 1), dtype=numba.int8)
     tb_D = np.zeros((L + 1, M + 1), dtype=numba.int8)
     for j in range(M + 1):
-        dp_M[0, j] = np.float64(0.0)
+        dp_M[0, j] = np.float32(0.0)
     for i in range(1, L + 1):
         aa = seq_enc[i - 1]
         for j in range(1, M + 1):
-            emit = pssm[j - 1, aa] if aa >= 0 else np.float64(-100.0)
+            emit = pssm[j - 1, aa] if aa >= 0 else np.float32(-100.0)
             fM = dp_M[i - 1, j - 1]
             fI = dp_I[i - 1, j - 1]
             fD = dp_D[i - 1, j - 1]
@@ -167,7 +167,7 @@ def _nw_jit_local_c(
     N-terminal profile skip) AND dp_M[i,0]=0 for all i (free N-terminal
     sequence skip), so leading residues that score better as pre-domain flank
     are silently dropped rather than forced into early insertion slots.  The
-    best alignment end is found by scanning all (i,j) pairs; residues after
+    best alignment end is tracked inline during the DP fill; residues after
     best_i are discarded as C-terminal flank, mirroring HMMER's N/C-states.
 
     Returns (dp_M, dp_I, dp_D, tb_M, tb_I, tb_D, best_score, best_i, best_j,
@@ -175,21 +175,27 @@ def _nw_jit_local_c(
     """
     L = len(seq_enc)
     M = pssm.shape[0]
-    NI = np.float64(-1e18)
-    dp_M = np.full((L + 1, M + 1), NI)
-    dp_I = np.full((L + 1, M + 1), NI)
-    dp_D = np.full((L + 1, M + 1), NI)
+    NI = np.float32(-1e30)
+    dp_M = np.full((L + 1, M + 1), NI, dtype=np.float32)
+    dp_I = np.full((L + 1, M + 1), NI, dtype=np.float32)
+    dp_D = np.full((L + 1, M + 1), NI, dtype=np.float32)
     tb_M = np.zeros((L + 1, M + 1), dtype=numba.int8)
     tb_I = np.zeros((L + 1, M + 1), dtype=numba.int8)
     tb_D = np.zeros((L + 1, M + 1), dtype=numba.int8)
     for j in range(M + 1):
-        dp_M[0, j] = np.float64(0.0)
+        dp_M[0, j] = np.float32(0.0)
     for i in range(L + 1):
-        dp_M[i, 0] = np.float64(0.0)
+        dp_M[i, 0] = np.float32(0.0)
+    # Boundary cells (i=0 row and j=0 column) all have dp_M=0; any real
+    # antibody alignment scores well above 0, so initialise best from there.
+    best_score = np.float32(0.0)
+    best_i = numba.int32(0)
+    best_j = numba.int32(0)
+    best_state = numba.int8(0)
     for i in range(1, L + 1):
         aa = seq_enc[i - 1]
         for j in range(1, M + 1):
-            emit = pssm[j - 1, aa] if aa >= 0 else np.float64(-100.0)
+            emit = pssm[j - 1, aa] if aa >= 0 else np.float32(-100.0)
             fM = dp_M[i - 1, j - 1]
             fI = dp_I[i - 1, j - 1]
             fD = dp_D[i - 1, j - 1]
@@ -218,13 +224,7 @@ def _nw_jit_local_c(
             else:
                 dp_D[i, j] = ed
                 tb_D[i, j] = numba.int8(1)
-    # 2-D scan: best alignment end at any (i, j) — residues i+1..L are free C-flank.
-    best_score = NI
-    best_i = numba.int32(L)
-    best_j = numba.int32(0)
-    best_state = numba.int8(0)
-    for i in range(L + 1):
-        for j in range(M + 1):
+            # Track best alignment endpoint inline — eliminates a separate O(L×M) scan pass.
             if dp_M[i, j] > best_score:
                 best_score = dp_M[i, j]
                 best_i = numba.int32(i)

@@ -185,18 +185,11 @@ def _parse_hmmer_query(
 
         if hmmer_species:
             species_prefix = tuple(label_to_key(s) for s in hmmer_species)
-            hit_correct_species = [
+            hsp_list = [
                 t
                 for t in decoded
                 if t[1].score >= bit_score_threshold and t[2].startswith(species_prefix)
             ]
-            if hit_correct_species:
-                hsp_list = hit_correct_species
-            else:
-                print(
-                    f"Limiting hmmer search to species {hmmer_species} was requested but hits did not achieve a high enough bitscore. Reverting to using any species"
-                )
-                hsp_list = decoded
         else:
             hsp_list = decoded
 

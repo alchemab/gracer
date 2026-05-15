@@ -70,6 +70,7 @@ def read_alignment(
     region_name: str = "",
     exclude_pseudogenes: bool = False,
     exclude_partial: bool = False,
+    allow_stops: bool = False,
 ) -> GeneDict:
     imgt_fields = [
         "accession_number",
@@ -105,8 +106,13 @@ def read_alignment(
                         continue
                     if not read_all and fields["allele"].split("*")[-1].strip() != "01":
                         continue
-                    if set(sequence) - acid_set:
+                    allowed = acid_set | {"X"} if allow_stops else acid_set
+                    if set(sequence) - allowed:
                         continue
+                    if allow_stops:
+                        n_stops = sequence.count("X")
+                        if n_stops >= 2 or (n_stops == 1 and len(sequence) - 1 < 4):
+                            continue
 
                     if fields["region"] == region_name:
                         records[(fields["species"], fields["allele"])] = sequence
@@ -496,6 +502,7 @@ def main(
                 read_all=True,
                 exclude_pseudogenes=exclude_pseudogenes,
                 exclude_partial=exclude_partial,
+                allow_stops=True,
             )
     for species in tr_species:
         for chain_type in d_chains_tr:
@@ -509,6 +516,7 @@ def main(
                 read_all=True,
                 exclude_pseudogenes=exclude_pseudogenes,
                 exclude_partial=exclude_partial,
+                allow_stops=True,
             )
 
     # C genes (all chains)

@@ -4,7 +4,7 @@
 - **AIRR-compliant output** — TSV output follows the [AIRR Community rearrangement schema](https://docs.airr-community.org/en/stable/datarep/rearrangements.html)
 - **No external binaries** — HMM operations use [pyhmmer](https://pyhmmer.readthedocs.io); no HMMER3 or muscle installation required
 - **Optimised post-processing** — vectorised germline scoring and O(n) result handling for higher throughput
-- **Profile NW backend** — profile Needleman-Wunsch alignment engine (~3x faster than pyhmmer per CPU core), powered by [numba](https://numba.readthedocs.io)
+- **Profile NW backend** — profile Needleman-Wunsch alignment engine (~3x faster than pyhmmer per CPU core)
 - **IgBLAST engines** — `--igblastp` (amino-acid input) and `--igblastn` (nucleotide input) route through [NCBI IgBLAST](https://ncbi.github.io/igblast/) for V/J/D assignment and FWR/CDR annotation in a single pass
 
 ---
@@ -35,10 +35,9 @@
     - [Strains](#strains)
     - [Restricting chain types](#restricting-chain-types)
     - [Pinning versions](#pinning-versions)
-  - [Supported species](#supported-species)
   - [Output format](#output-format)
     - [AIRR compliance note](#airr-compliance-note)
-    - [TSV (default)](#tsv-default)
+    - [TSV](#tsv)
   - [Light-chain CDR3 attribution](#light-chain-cdr3-attribution)
   - [IgBLAST engines](#igblast-engines)
     - [Prerequisites](#prerequisites)
@@ -89,7 +88,7 @@ sequences = [
     "DIEIVLTQSPATLSLSPGERATLSCRASKGVSTSGYSYLHWYQQKPGQAPRLLIYLASYLESGVPARFSGSGSGTDFTLTISSLEPEDFAVYYCQHSRDLPLTFGGGTKVEIK",
 ]
 
-results = run_gracer(sequences, scheme="imgt", assign_germline=True)
+results = run_gracer(sequences, scheme="imgt", assign_germline=True, assign_d_gene=True)
 df = results_to_dataframe(results)
 
 # Include FWR/CDR region columns
@@ -161,7 +160,9 @@ gracer [OPTIONS] [INPUT_FILE]
 | `--scheme`, `-s` | Numbering scheme: `imgt` (default), `chothia`, `kabat`, `martin`, `aho`, `wolfguy` |
 | `--outfile`, `-o` | Output TSV path (default: `gracer_output.tsv`). Pass `-` to write to stdout. |
 | `--restrict`, `-r` | Restrict to chain types: AIRR locus names (`IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD`) or groups (`ig`, `tr`, `heavy`, `light`) |
-| `--assign-germline` | Assign closest V/J/D/C germline genes |
+| `--assign-germline`, `-a` | Assign closest V/J germline genes |
+| `--assign-d-gene`, `-d` | Also assign D gene (IGH, TRB, TRD only; requires `--assign-germline`) |
+| `--assign-c-gene`, `-c` | Also assign C gene / isotype (requires `--assign-germline`; only useful when the input includes the constant region) |
 | `--use-species` | Restrict germline assignment to one species (e.g. `Homo sapiens`) |
 | `--bit-score-threshold` | Alignment score threshold (default: 80) |
 | `--backend` | Alignment backend: `hmmer` (default) or `profile_nw` (~3× faster scan, single domain per sequence) |
@@ -194,7 +195,9 @@ Returns `list[SequenceResult]` — one entry per input sequence, in the same ord
 | --- | --- | --- | --- |
 | `sequences` | `list[str]` | — | Amino-acid sequences to number (or nucleotide when `igblastn=True`) |
 | `scheme` | `str` | `"imgt"` | Numbering scheme: `imgt`, `chothia`, `kabat`, `martin`, `aho`, `wolfguy` |
-| `assign_germline` | `bool` | `False` | Assign closest V/J/D/C germline genes |
+| `assign_germline` | `bool` | `False` | Assign closest V/J germline genes |
+| `assign_d_gene` | `bool` | `False` | Also assign D gene (IGH, TRB, TRD only; requires `assign_germline=True`) |
+| `assign_c_gene` | `bool` | `False` | Also assign C gene / isotype (requires `assign_germline=True`; only useful when the input includes the constant region) |
 | `species` | `list[str] \| None` | `None` | Restrict germline assignment to these species; defaults to `["Homo sapiens", "Mus musculus"]` |
 | `restrict` | `frozenset` | all chains | Chain types to accept: `H`, `K`, `L`, `A`, `B`, `G`, `D` |
 | `bit_score_threshold` | `float` | `80` | Alignment score threshold for accepting hits |
@@ -270,7 +273,13 @@ sequences = [
     "DIEIVLTQSPATLSLSPGERATLSCRASKGVSTSGYSYLHWYQQKPGQAPRLLIYLASYLESGVPARFSGSGSGTDFTLTISSLEPEDFAVYYCQHSRDLPLTFGGGTKVEIK",
 ]
 
-results = run_gracer(sequences, scheme="imgt", assign_germline=True)
+results = run_gracer(
+    sequences,
+    scheme="imgt",
+    assign_germline=True,
+    assign_d_gene=True,   # D gene scoring (IGH/TRB/TRD only)
+    assign_c_gene=True,   # C gene / isotype (requires constant region in input)
+)
 
 for r in results:
     if not r.domains:
@@ -513,25 +522,6 @@ ogrdb:
 
 ---
 
-## Supported species
-
-Species identifiers use space-separated Latin names throughout (e.g. `Homo sapiens`).
-
-| Species                  | Chains        |
-| ------------------------ | ------------- |
-| *Homo sapiens*           | H, K, L, A, B |
-| *Mus musculus*           | H, K, L, A, B |
-| *Rattus norvegicus*      | H, K, L       |
-| *Oryctolagus cuniculus*  | H, K, L       |
-| *Sus scrofa*             | H, K, L       |
-| *Macaca mulatta*         | H, K          |
-| *Vicugna pacos*          | H             |
-| *Bos taurus*             | H, K, L       |
-
-TCR chains (A, B, G, D) are supported for *Homo sapiens* and *Mus musculus* only. Sequences from other species may still be numbered correctly with the chain type identified, but species assignment may be inaccurate.
-
----
-
 ## Output format
 
 ### AIRR compliance note
@@ -540,11 +530,11 @@ GRACER is an **amino-acid-first** tool. The [AIRR rearrangement schema](https://
 
 The fields that are output follow AIRR field names and conventions (T/F booleans, empty-string nulls, 1-based coordinates). By default the output also includes GRACER-specific extension columns (e.g. `hmm_species`, `v_call_species`, `v_aa_mismatch`, `annotated`). Use `--strict-airr` to suppress these and emit only AIRR-standard fields plus the numbered position columns.
 
-### TSV (default)
+### TSV
 
 Output follows the [AIRR Community standard](https://docs.airr-community.org/en/stable/datarep/rearrangements.html). Each row is one numbered domain. Key columns:
 
-All germline columns are only populated when `--assign-germline` is used.
+V/J columns are populated with `--assign-germline`. D gene columns (`d_call`, `d2_call`, …) additionally require `--assign-d-gene`. C gene columns (`c_call`, …) additionally require `--assign-c-gene`.
 
 | Column                                    | Description                                                                   |
 | ----------------------------------------- | ----------------------------------------------------------------------------- |
@@ -609,7 +599,10 @@ GRACER can route through [NCBI IgBLAST](https://ncbi.github.io/igblast/) instead
 
 ### Prerequisites
 
-1. Install [NCBI IgBLAST](https://ncbi.github.io/igblast/) and [NCBI BLAST+](https://blast.ncbi.nlm.nih.gov/doc/blast-help/downloadblastdata.html) so that `igblastp`, `igblastn`, and `makeblastdb` are on your PATH.
+1. Install [NCBI IgBLAST](https://ncbi.github.io/igblast/) and [NCBI BLAST+](https://blast.ncbi.nlm.nih.gov/doc/blast-help/downloadblastdata.html) so that `igblastp`, `igblastn`, and `makeblastdb` are on your PATH. 
+```sh
+conda install bioconda::igblast==1.22.0 bioconda::blast==2.16.0
+```
 2. Build the databases — `gracer --build` automatically builds the IgBLAST BLAST databases alongside the HMM database when `makeblastdb` is available:
 
 ```bash
@@ -707,7 +700,7 @@ Post-processing of alignment output has been optimised to reduce overhead after 
 
 ## Acknowledgements
 
-IMGT/GENE-DB snapshots are accessed via [JamieHeather/genedb-releases](https://github.com/JamieHeather/genedb-releases), maintained by Jamie Heather. We gratefully acknowledge this resource.
+IMGT/GENE-DB snapshots are accessed via [JamieHeather/genedb-releases](https://github.com/JamieHeather/genedb-releases), maintained by Jamie Heather.
 
 ---
 

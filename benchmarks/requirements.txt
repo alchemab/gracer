@@ -1,5 +1,5 @@
 antpack==0.3.8
 immunum==1.1.0
 matplotlib==3.10.8
-anarcii
+anarcii==2.0.6
 psutil

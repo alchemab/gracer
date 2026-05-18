@@ -123,7 +123,11 @@ def validate_sequence(sequence: str) -> bool:
 _T = TypeVar("_T")
 
 
-_POOL_THRESHOLD_PER_CPU = 7_500
+# Pool startup + IPC pickling overhead only pays off on very large batches.
+# HMMER backend: large NW threshold. Profile NW: numbering is a bigger fraction
+# of total time (NW alignment is fast), so the pool is worth it at lower counts.
+_POOL_THRESHOLD_HMMER   = 7_500
+_POOL_THRESHOLD_PROFILE = 7_500
 
 
 def _grouper(n: int, iterable: Any) -> Iterator[list]:
@@ -356,7 +360,10 @@ def run_gracer(
 
         logging.info("[2/2] Numbering batch of %d sequences...", len(batch_seqs))
         _t_num = time.perf_counter()
-        if ncpu > 1 and len(batch_seqs) >= _POOL_THRESHOLD_PER_CPU * ncpu:
+        _pool_threshold = (
+            _POOL_THRESHOLD_PROFILE if backend == "profile_nw" else _POOL_THRESHOLD_HMMER
+        )
+        if ncpu > 1 and len(batch_seqs) >= _pool_threshold * ncpu:
             chunksize = max(1, math.ceil(len(batch_seqs) / ncpu))
             worker_args = [
                 (sc, ac, scheme, restrict, assign_germline, assign_d_gene, assign_c_gene, species)
@@ -485,7 +492,10 @@ def stream_gracer(
         logging.debug("[timing] HMM scan (%d seqs): %.3fs", len(unique_seqs), time.perf_counter() - _t_hmm)
 
         _t_num = time.perf_counter()
-        if ncpu > 1 and len(unique_seqs) >= _POOL_THRESHOLD_PER_CPU * ncpu:
+        _pool_threshold = (
+            _POOL_THRESHOLD_PROFILE if backend == "profile_nw" else _POOL_THRESHOLD_HMMER
+        )
+        if ncpu > 1 and len(unique_seqs) >= _pool_threshold * ncpu:
             chunksize = max(1, math.ceil(len(unique_seqs) / ncpu))
             worker_args = [
                 (sc, ac, scheme, restrict, assign_germline, assign_d_gene, assign_c_gene, species)

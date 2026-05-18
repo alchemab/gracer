@@ -21,6 +21,7 @@ Limitations vs the hmmscan backend:
 """
 from __future__ import annotations
 
+import math
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -35,6 +36,11 @@ _AA_ORDER = "ACDEFGHIKLMNPQRSTVWY"
 _AA_IDX: dict[str, int] = {c: i for i, c in enumerate(_AA_ORDER)}
 _NEG_INF = -1e18
 _MAX_GAP = 60.0
+
+# Vectorised amino-acid encoder: ord(char) → PSSM column index, -1 for unknowns.
+_AA_TABLE = np.full(128, -1, dtype=np.int32)
+for _c, _i in _AA_IDX.items():
+    _AA_TABLE[ord(_c)] = _i
 
 _profile_cache: dict[str, list] = {}
 
@@ -74,7 +80,7 @@ def _get_profiles(hmm_database: str) -> list:
     return _profile_cache[hmm_database]
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, nogil=True)
 def _nw_jit(
     seq_enc: np.ndarray,
     pssm: np.ndarray,
@@ -152,7 +158,7 @@ def _nw_jit(
     return dp_M, dp_I, dp_D, tb_M, tb_I, tb_D, best_score, best_j, best_state
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, nogil=True)
 def _nw_jit_local_c(
     seq_enc: np.ndarray,
     pssm: np.ndarray,
@@ -161,86 +167,177 @@ def _nw_jit_local_c(
     del_open: np.ndarray,
     del_ext: np.ndarray,
 ):
-    """Profile-local NW with free N- and C-terminal sequence flanks.
+    """Profile-local NW with free N/C-terminal flanks, inline rescan, and traceback.
 
-    Identical DP to _nw_jit but initialises dp_M[0,j]=0 for all j (free
-    N-terminal profile skip) AND dp_M[i,0]=0 for all i (free N-terminal
-    sequence skip), so leading residues that score better as pre-domain flank
-    are silently dropped rather than forced into early insertion slots.  The
-    best alignment end is tracked inline during the DP fill; residues after
-    best_i are discarded as C-terminal flank, mirroring HMMER's N/C-states.
+    DP: two-row rolling arrays for dp_M/dp_I/dp_D (~3 KB working set vs
+    (L+1)×(M+1)×12 B), improving L1/L2 cache utilisation.  Full (L+1)×(M+1)
+    int8 traceback matrices are kept for path reconstruction.
 
-    Returns (dp_M, dp_I, dp_D, tb_M, tb_I, tb_D, best_score, best_i, best_j,
-    best_state).
+    After the DP the best endpoint is rescanned if it is ≤3 residues from the
+    end of the sequence (the rescan forces full-sequence consumption for genuine
+    FWR4 residues).  The traceback path is then reconstructed here, entirely
+    inside the nogil=True Numba context, so both operations are GIL-free.
+
+    Returns (best_score, best_i, j_path, si_path, st_path, path_len) where
+    j_path/si_path/st_path are int32/int32/int8 arrays of length path_len
+    in forward (5′→3′) order.  st_path encoding: 0=match, 1=insertion, 2=deletion.
+    si_path[k] == -1 signals a deletion (no sequence residue consumed).
     """
     L = len(seq_enc)
     M = pssm.shape[0]
     NI = np.float32(-1e30)
-    dp_M = np.full((L + 1, M + 1), NI, dtype=np.float32)
-    dp_I = np.full((L + 1, M + 1), NI, dtype=np.float32)
-    dp_D = np.full((L + 1, M + 1), NI, dtype=np.float32)
+    # Rolling two-row DP: row index alternates between 0 and 1.
+    dp_M = np.full((2, M + 1), NI, dtype=np.float32)
+    dp_I = np.full((2, M + 1), NI, dtype=np.float32)
+    dp_D = np.full((2, M + 1), NI, dtype=np.float32)
+    # Full traceback matrices required for path reconstruction.
     tb_M = np.zeros((L + 1, M + 1), dtype=numba.int8)
     tb_I = np.zeros((L + 1, M + 1), dtype=numba.int8)
     tb_D = np.zeros((L + 1, M + 1), dtype=numba.int8)
+    # Row 0: free profile skip.
     for j in range(M + 1):
         dp_M[0, j] = np.float32(0.0)
-    for i in range(L + 1):
-        dp_M[i, 0] = np.float32(0.0)
-    # Boundary cells (i=0 row and j=0 column) all have dp_M=0; any real
-    # antibody alignment scores well above 0, so initialise best from there.
+    # Boundary cells all have dp_M=0; any real alignment scores well above 0.
     best_score = np.float32(0.0)
     best_i = numba.int32(0)
     best_j = numba.int32(0)
     best_state = numba.int8(0)
     for i in range(1, L + 1):
+        cur = i & 1
+        prev = cur ^ 1
+        dp_M[cur, 0] = np.float32(0.0)   # free N-term sequence skip
+        dp_I[cur, 0] = NI
+        dp_D[cur, 0] = NI
         aa = seq_enc[i - 1]
         for j in range(1, M + 1):
             emit = pssm[j - 1, aa] if aa >= 0 else np.float32(-100.0)
-            fM = dp_M[i - 1, j - 1]
-            fI = dp_I[i - 1, j - 1]
-            fD = dp_D[i - 1, j - 1]
+            fM = dp_M[prev, j - 1]
+            fI = dp_I[prev, j - 1]
+            fD = dp_D[prev, j - 1]
             if fM >= fI and fM >= fD:
-                dp_M[i, j] = emit + fM
+                dp_M[cur, j] = emit + fM
                 tb_M[i, j] = numba.int8(0)
             elif fI >= fD:
-                dp_M[i, j] = emit + fI
+                dp_M[cur, j] = emit + fI
                 tb_M[i, j] = numba.int8(1)
             else:
-                dp_M[i, j] = emit + fD
+                dp_M[cur, j] = emit + fD
                 tb_M[i, j] = numba.int8(2)
-            oi = dp_M[i - 1, j] - ins_open[j - 1]
-            ei = dp_I[i - 1, j] - ins_ext[j - 1]
+            oi = dp_M[prev, j] - ins_open[j - 1]
+            ei = dp_I[prev, j] - ins_ext[j - 1]
             if oi >= ei:
-                dp_I[i, j] = oi
+                dp_I[cur, j] = oi
                 tb_I[i, j] = numba.int8(0)
             else:
-                dp_I[i, j] = ei
+                dp_I[cur, j] = ei
                 tb_I[i, j] = numba.int8(1)
-            od = dp_M[i, j - 1] - del_open[j - 1]
-            ed = dp_D[i, j - 1] - del_ext[j - 1]
+            od = dp_M[cur, j - 1] - del_open[j - 1]
+            ed = dp_D[cur, j - 1] - del_ext[j - 1]
             if od >= ed:
-                dp_D[i, j] = od
+                dp_D[cur, j] = od
                 tb_D[i, j] = numba.int8(0)
             else:
-                dp_D[i, j] = ed
+                dp_D[cur, j] = ed
                 tb_D[i, j] = numba.int8(1)
-            # Track best alignment endpoint inline — eliminates a separate O(L×M) scan pass.
-            if dp_M[i, j] > best_score:
-                best_score = dp_M[i, j]
+            # Track best alignment endpoint inline.
+            if dp_M[cur, j] > best_score:
+                best_score = dp_M[cur, j]
                 best_i = numba.int32(i)
                 best_j = numba.int32(j)
                 best_state = numba.int8(0)
-            if dp_I[i, j] > best_score:
-                best_score = dp_I[i, j]
+            if dp_I[cur, j] > best_score:
+                best_score = dp_I[cur, j]
                 best_i = numba.int32(i)
                 best_j = numba.int32(j)
                 best_state = numba.int8(1)
-            if dp_D[i, j] > best_score:
-                best_score = dp_D[i, j]
+            if dp_D[cur, j] > best_score:
+                best_score = dp_D[cur, j]
                 best_i = numba.int32(i)
                 best_j = numba.int32(j)
                 best_state = numba.int8(2)
-    return dp_M, dp_I, dp_D, tb_M, tb_I, tb_D, best_score, best_i, best_j, best_state
+
+    # Rescan: if ≤3 residues would be C-terminal flank they are likely genuine
+    # FWR4 residues — force full-sequence consumption by rescanning the last row.
+    if L - best_i <= 3:
+        last = L & 1
+        best_score = NI
+        for j in range(M + 1):
+            if dp_M[last, j] > best_score:
+                best_score = dp_M[last, j]
+                best_i = numba.int32(L)
+                best_j = numba.int32(j)
+                best_state = numba.int8(0)
+            if dp_I[last, j] > best_score:
+                best_score = dp_I[last, j]
+                best_i = numba.int32(L)
+                best_j = numba.int32(j)
+                best_state = numba.int8(1)
+            if dp_D[last, j] > best_score:
+                best_score = dp_D[last, j]
+                best_i = numba.int32(L)
+                best_j = numba.int32(j)
+                best_state = numba.int8(2)
+
+    # Traceback: reconstruct path in reverse, then store forward.
+    max_path = L + M
+    j_path  = np.empty(max_path, dtype=np.int32)
+    si_path = np.empty(max_path, dtype=np.int32)
+    st_path = np.empty(max_path, dtype=numba.int8)
+    path_len = numba.int32(0)
+
+    i_tb  = numba.int32(best_i)
+    j_tb  = numba.int32(best_j)
+    st_tb = numba.int8(best_state)
+    while i_tb > 0:
+        if st_tb == numba.int8(0):           # match
+            if j_tb <= 0:
+                break
+            j_path[path_len]  = j_tb
+            si_path[path_len] = i_tb - 1
+            st_path[path_len] = numba.int8(0)
+            path_len += 1
+            src = tb_M[i_tb, j_tb]
+            i_tb -= 1; j_tb -= 1; st_tb = src
+        elif st_tb == numba.int8(1):         # insertion
+            j_path[path_len]  = j_tb
+            si_path[path_len] = i_tb - 1
+            st_path[path_len] = numba.int8(1)
+            path_len += 1
+            src = tb_I[i_tb, j_tb]
+            i_tb -= 1; st_tb = src
+        else:                                # deletion
+            if j_tb <= 0:
+                break
+            j_path[path_len]  = j_tb
+            si_path[path_len] = numba.int32(-1)
+            st_path[path_len] = numba.int8(2)
+            path_len += 1
+            src = tb_D[i_tb, j_tb]
+            j_tb -= 1
+            st_tb = numba.int8(0) if src == numba.int8(0) else numba.int8(2)
+
+    # Reverse in-place to get forward (5'→3') order.
+    lo = numba.int32(0)
+    hi = path_len - 1
+    while lo < hi:
+        j_path[lo],  j_path[hi]  = j_path[hi],  j_path[lo]
+        si_path[lo], si_path[hi] = si_path[hi], si_path[lo]
+        st_path[lo], st_path[hi] = st_path[hi], st_path[lo]
+        lo += 1; hi -= 1
+
+    # Shift insertion positions to match HMMER's convention: NW insertions share
+    # j with the preceding match, but HMMER records them at last_match_j + 1.
+    last_M_j = numba.int32(-1)
+    for k in range(path_len):
+        if st_path[k] == numba.int8(0):
+            last_M_j = j_path[k]
+        elif st_path[k] == numba.int8(1) and last_M_j >= 0:
+            j_path[k] = last_M_j + 1
+
+    return best_score, best_i, j_path, si_path, st_path, path_len
+
+
+_ST_CHARS = ('m', 'i', 'd')
 
 
 def _profile_nw(
@@ -264,46 +361,42 @@ def _profile_nw(
     del_ext_s[1:] = del_ext[:-1]
 
     if local_c:
-        result = _nw_jit_local_c(seq_enc, pssm, ins_open, ins_ext, del_open_s, del_ext_s)
-        dp_M, dp_I, dp_D, tb_M, tb_I, tb_D = result[:6]
-        best_score = result[6]
-        start_i, best_j, best_state = int(result[7]), int(result[8]), int(result[9])
-        # If fewer than 3 residues would be discarded as C-flank they are likely
-        # genuine FWR4 residues, not artefact tail.  Rescan row L of the already-
-        # computed matrices to force consumption of all sequence residues.
-        L = len(seq_enc)
-        if L - start_i <= 3:
-            start_i = L
-            best_score = _NEG_INF
-            for j in range(dp_M.shape[1]):
-                if dp_M[L, j] > best_score:
-                    best_score, best_j, best_state = float(dp_M[L, j]), j, 0
-                if dp_I[L, j] > best_score:
-                    best_score, best_j, best_state = float(dp_I[L, j]), j, 1
-                if dp_D[L, j] > best_score:
-                    best_score, best_j, best_state = float(dp_D[L, j]), j, 2
+        best_score, start_i, j_path, si_path, st_path, path_len = _nw_jit_local_c(
+            seq_enc, pssm, ins_open, ins_ext, del_open_s, del_ext_s
+        )
+        # j_path already has insertion positions shifted (+1) by the Numba kernel.
+        # Build _StateVector directly, skipping a separate _states_to_sv pass.
+        # Convert integer arrays to Python lists in one shot; then zip is cheaper
+        # than per-element int() calls inside the comprehension.
+        j_list  = j_path[:path_len].tolist()
+        si_list = si_path[:path_len].tolist()
+        st_list = st_path[:path_len].tolist()
+        out: _StateVector = [
+            ((j, _ST_CHARS[st]), None if si < 0 else si)
+            for j, si, st in zip(j_list, si_list, st_list)
+        ]
+        return float(best_score), out
     else:
         result = _nw_jit(seq_enc, pssm, ins_open, ins_ext, del_open_s, del_ext_s)
         dp_M, dp_I, dp_D, tb_M, tb_I, tb_D = result[:6]
         best_score = result[6]
         start_i, best_j, best_state = len(seq_enc), int(result[7]), int(result[8])
-
-    out: list = []
-    i, j, state = start_i, best_j, best_state
-    while i > 0:
-        if state == 0:
-            if j <= 0: break
-            out.append((j, i - 1, 'm'))
-            src = int(tb_M[i, j]); i -= 1; j -= 1; state = src
-        elif state == 1:
-            out.append((j, i - 1, 'i'))
-            src = int(tb_I[i, j]); i -= 1; state = src
-        else:
-            if j <= 0: break
-            out.append((j, -1, 'd'))
-            src = int(tb_D[i, j]); j -= 1; state = 0 if src == 0 else 2
-    out.reverse()
-    return float(best_score), out
+        out: list = []
+        i, j, state = start_i, best_j, best_state
+        while i > 0:
+            if state == 0:
+                if j <= 0: break
+                out.append((j, i - 1, 'm'))
+                src = int(tb_M[i, j]); i -= 1; j -= 1; state = src
+            elif state == 1:
+                out.append((j, i - 1, 'i'))
+                src = int(tb_I[i, j]); i -= 1; state = src
+            else:
+                if j <= 0: break
+                out.append((j, -1, 'd'))
+                src = int(tb_D[i, j]); j -= 1; state = 0 if src == 0 else 2
+        out.reverse()
+        return float(best_score), out
 
 
 def _states_to_sv(nw_states: list) -> _StateVector:
@@ -329,43 +422,50 @@ def _process_sequence(
     bit_score_threshold: float,
     local_c: bool = True,
 ) -> tuple[list, list, list, float]:
-    enc = np.array([_AA_IDX.get(c, -1) for c in seq.upper()], dtype=np.int32)
+    # Vectorised encoding: ord lookup table replaces per-char dict.get() loop.
+    raw = np.frombuffer(seq.upper().encode("ascii"), dtype=np.uint8)
+    enc = _AA_TABLE[raw]
 
     best_score = _NEG_INF
-    best_states: list = []
+    best_sv: _StateVector = []
     best_profile: tuple | None = None
 
     for prof in profiles:
         _, M, pssm, ins_open, ins_ext, del_open, del_ext, _, _ = prof
-        score, states = _profile_nw(enc, M, pssm, ins_open, ins_ext, del_open, del_ext,
-                                    local_c=local_c)
+        score, sv = _profile_nw(enc, M, pssm, ins_open, ins_ext, del_open, del_ext,
+                                local_c=local_c)
         if score > best_score:
             best_score = score
-            best_states = states
+            best_sv = sv
             best_profile = prof
 
-    if best_score < bit_score_threshold or best_profile is None or not best_states:
+    if best_score < bit_score_threshold or best_profile is None or not best_sv:
         return [], [], [], 0.0
 
     pname, _M, pssm, ins_open, ins_ext, del_open, del_ext, spp, ct = best_profile
 
+    # For local_c=True, _profile_nw already returns _StateVector (insertion
+    # positions shifted).  For local_c=False (rare fallback), convert now.
+    if not local_c:
+        best_sv = _states_to_sv(best_sv)  # type: ignore[arg-type]
+
     if ct == 'L':
-        cdr2_matches = [i for i, (j, si, st) in enumerate(best_states)
+        cdr2_matches = [i for i, ((j, st), _) in enumerate(best_sv)
                         if 56 <= j <= 65 and st == 'm']
         if len(cdr2_matches) == 4:
             idx = cdr2_matches[-1]
-            j, orphan_si, _ = best_states[idx]
-            best_states[idx] = (j, -1, 'd')
-            # Place the orphaned residue at the first available FW3 deletion
-            for k in range(idx + 1, len(best_states)):
-                jk, sk, _ = best_states[k]
-                if sk < 0 and jk >= 66:
-                    best_states[k] = (jk, orphan_si, 'm')
+            (j, _), orphan_si = best_sv[idx]
+            best_sv[idx] = ((j, 'd'), None)
+            for k in range(idx + 1, len(best_sv)):
+                (jk, _), sk = best_sv[k]
+                if sk is None and jk >= 66:
+                    best_sv[k] = ((jk, 'm'), orphan_si)
                     break
 
-    non_del = [(j, si) for j, si, st in best_states if si >= 0]
-    query_start = non_del[0][1] if non_del else 0
-    query_end   = non_del[-1][1] + 1 if non_del else 0
+    # Only si values are needed for query_start/end; avoid nested tuple unpacking.
+    non_del_si = [item[1] for item in best_sv if item[1] is not None]
+    query_start = non_del_si[0] if non_del_si else 0
+    query_end   = non_del_si[-1] + 1 if non_del_si else 0
 
     details: dict[str, Any] = {
         "id":          pname,
@@ -379,8 +479,7 @@ def _process_sequence(
         "chain_type":  ct,
         "scheme":      "imgt",
     }
-    sv = _states_to_sv(best_states)
-    return [dict(details)], [sv], [details], best_score
+    return [dict(details)], [best_sv], [details], best_score
 
 
 def run_profile_nw(
@@ -421,16 +520,24 @@ def run_profile_nw(
         if ct_profiles:
             sp_profiles = ct_profiles
 
-    def _worker(name_seq: tuple[str, str]) -> tuple:
-        return _process_sequence(
-            name_seq[1], sp_profiles, bit_score_threshold, local_c=local_c,
-        )
+    def _chunk_worker(chunk: list[tuple[str, str]]) -> list[tuple]:
+        return [
+            _process_sequence(ns[1], sp_profiles, bit_score_threshold, local_c=local_c)
+            for ns in chunk
+        ]
 
     if ncpu and ncpu > 1 and len(sequence_list) > 1:
-        # numba releases the GIL, so threading parallelises the JIT'd inner loop
+        # Numba releases the GIL, so threads run the JIT kernel in true parallel.
+        # Submitting one task per sequence causes high thread-dispatch overhead at
+        # scale; chunking into ncpu tasks eliminates that cost.
+        chunk_size = max(1, math.ceil(len(sequence_list) / ncpu))
+        chunks = [
+            sequence_list[i : i + chunk_size]
+            for i in range(0, len(sequence_list), chunk_size)
+        ]
         with ThreadPoolExecutor(max_workers=ncpu) as ex:
-            results = list(ex.map(_worker, sequence_list))
+            results = [r for chunk_res in ex.map(_chunk_worker, chunks) for r in chunk_res]
     else:
-        results = [_worker(ns) for ns in sequence_list]
+        results = _chunk_worker(sequence_list)
 
     return results

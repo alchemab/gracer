@@ -5,7 +5,7 @@ Shared infrastructure for all numbering schemes.
 
 
 import itertools
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -45,9 +45,20 @@ class SchemeParams:
     """Static configuration for one numbering-scheme variant."""
     state_string: str
     region_string: str
-    region_alphabet: str  # passed to _make_region_dict; determines n_regions and region indices
-    rels: dict[int, int]  # copied on every call — _number_regions mutates it in place
+    region_alphabet: str
+    rels: dict[int, int]
     exclude_deletions: list[int]
+    _region_arr: list[int] = field(init=False, repr=False)
+    _exclude_set: frozenset = field(init=False, repr=False)
+    _n_regions: int = field(init=False, repr=False)
+    _rels_base: list[int] = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        _rid = _make_region_dict(self.region_alphabet)
+        self._region_arr = [_rid[c] for c in self.region_string]
+        self._exclude_set = frozenset(self.exclude_deletions)
+        self._n_regions = len(self.region_alphabet)
+        self._rels_base = [self.rels[i] for i in range(self._n_regions)]
 
 
 def _apply_scheme(
@@ -60,11 +71,10 @@ def _apply_scheme(
         sequence,
         state_vector,
         params.state_string,
-        params.region_string,
-        _make_region_dict(params.region_alphabet),
-        params.rels.copy(),
-        len(params.region_alphabet),
-        params.exclude_deletions,
+        params._region_arr,
+        params._exclude_set,
+        list(params._rels_base),
+        params._n_regions,
     )
 
 def _renumber_h_fw1(
@@ -144,7 +154,12 @@ def smooth_insertions(state_vector: list[tuple[tuple[int, str], int | None]]) ->
           the gap has been placed by the alignment.
 
     """
-    # Small overhead doing these corrections but worth it for reducing edge cases.
+    # Fast path: if no insertion falls in a buffer zone, return input unchanged.
+    for (state_id, state_type), _ in state_vector:
+        if state_type == 'i' and _SMOOTH_BUF_REGION_LIST[state_id] != -2:
+            break
+    else:
+        return state_vector
 
     # Enforce insertion patterns as below. The CDRs are renumbered in each case so that insertions are placed accoring to the scheme
     #  '11111111111111111111111111222222222222333333333333333334444444444555555555555555555555555555555555555555666666666666677777777777'
@@ -254,35 +269,17 @@ def _number_regions(
     sequence: str,
     state_vector: list[tuple[tuple[int, str], int | None]],
     state_string: str,
-    region_string: str,
-    region_index_dict: dict[str, int],
-    rels: dict[int, int],
+    region_arr: list[int],
+    exclude_set: frozenset,
+    rels_list: list[int],
     n_regions: int,
-    exclude_deletions: list[int],
 ) -> tuple[list[list[tuple[tuple[int, str], str]]], int | None, int | None]:
     """
-    General function to number a sequence and divide it into different regions
-
-    @param sequence: The sequence string
-    @param state_vector: The list of states from the aligned hmm
-    @param state_string: A string of states for the scheme relative to IMGT (this is X for a direct equivalence, I if needs to be treated as insertion)
-    @param region_string: A string of characters that indicate which hmm states are in each regions for this scheme (i.e. how should the sequence be divided up)
-    @param region_index_dict: A dictionary converting the characters in region string to an index of the regions.
-    @param rels: The difference of the numbering integer at the *start* of each region
-    @param n_regions: The number of regions
-    @param exclude_deletions: A list of region indices for which deletion states should not be included. Typically the CDRs.
-                              These will be reannotated in the scheme function. Also allows the reset of insertions.
-
-    @return: A list of lists where each region has been numbered according to the scheme. Some regions will need renumbering. This should be taken care of after the function called.
-
+    General function to number a sequence and divide it into different regions.
+    Callers must pass precomputed region_arr, exclude_set, and a fresh mutable rels_list copy.
     """
 
     state_vector = smooth_insertions(state_vector)
-
-    # Pre-compute per-state-id lookup lists to avoid numpy scalar boxing in the hot loop.
-    region_arr = [region_index_dict[c] for c in region_string]
-    exclude_set = frozenset(exclude_deletions)
-    rels_list = [rels[i] for i in range(n_regions)]
 
     _regions: list[list[tuple[tuple[int, str], str]]] = [[] for _ in range(n_regions)]
 

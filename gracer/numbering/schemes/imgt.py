@@ -1,3 +1,5 @@
+import functools
+
 from ._base import SchemeParams, _apply_scheme, gap_missing, alphabet
 
 _IMGT = SchemeParams(
@@ -107,6 +109,7 @@ def number_imgt(
     return gap_missing(_numbering), startindex, endindex
 
 
+@functools.lru_cache(maxsize=256)
 def get_imgt_cdr(length: int, maxlength: int, start: int, end: int) -> list[tuple[int, str] | None]:
     """
     Symmetrically number a CDR loop (e.g. CDRL1/CDRH2 for IMGT)

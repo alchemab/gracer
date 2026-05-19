@@ -7,7 +7,7 @@
 #
 # Extra args are forwarded to each per-tool script (counts, repeats, dataset, ncpu).
 
-set -euo pipefail
+set -eo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TOOLS_DIR="$SCRIPT_DIR/tools"

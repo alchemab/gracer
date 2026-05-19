@@ -45,6 +45,10 @@ def run(dataset: str, counts: list[int], repeats: int, ncpu: int,
             continue
         r: dict[str, list[float]] = {}
         plain, _ = sample_sequences(all_seqs, count)
+        # Warmup: profile_nw uses Numba JIT — first call compiles; run a small
+        # batch silently so timed runs reflect steady-state throughput.
+        if "profile_nw" in backends:
+            time_gracer(plain[:min(100, len(plain))], ncpu, "profile_nw", restrict)
         for backend in backends:
             key = f"gracer_{backend.replace('-', '_')}"
             label = f"GRACER-{backend} (ncpu={ncpu})"
@@ -65,7 +69,7 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dataset", default="oas_heavy", choices=list(DATASETS))
     parser.add_argument("--counts", nargs="+", type=int, default=[50_000], metavar="N")
-    parser.add_argument("--repeats", type=int, default=4)
+    parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--ncpu", type=int, default=os.cpu_count())
     parser.add_argument("--backends", nargs="+", default=["hmmer", "profile_nw"],
                         choices=["hmmer", "profile_nw"])

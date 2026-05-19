@@ -3,6 +3,7 @@ Merge per-tool JSON results and produce a combined comparison plot.
 
 Usage:
     python benchmarks/performance/plot.py --dataset oas_heavy
+    python benchmarks/performance/plot.py --dataset oas_heavy --germline
 """
 from __future__ import annotations
 
@@ -45,7 +46,29 @@ KEY_ORDER = [
     "antpack_batch", "immunum_polars",
 ]
 
-# Maps tool name → JSON file stem
+_GERMLINE_PALETTE = {
+    "gracer_hmmer_germline":      "#1565C0",
+    "gracer_profile_nw_germline": "#42A5F5",
+    "gracer_igblastp":            "#00695C",
+    "anarci_germline":            "#E65100",
+    "antpack_germline":           "#AD1457",
+}
+
+_GERMLINE_LABELS = {
+    "gracer_hmmer_germline":      "GRACER\nHMMER",
+    "gracer_profile_nw_germline": "GRACER\nNW",
+    "gracer_igblastp":            "GRACER\nigblastp",
+    "anarci_germline":            "ANARCI",
+    "antpack_germline":           "antpack",
+}
+
+_GERMLINE_KEY_ORDER = [
+    "anarci_germline",
+    "gracer_hmmer_germline", "gracer_profile_nw_germline", "gracer_igblastp",
+    "antpack_germline",
+]
+
+# Maps tool name → JSON file stem (speed)
 _TOOL_FILES = {
     "gracer":   "speed_gracer_{dataset}.json",
     "anarci":   "speed_anarci_{dataset}.json",
@@ -54,10 +77,19 @@ _TOOL_FILES = {
     "immunum":  "speed_immunum_{dataset}.json",
 }
 
+# Maps tool name → JSON file stem (germline)
+_GERMLINE_TOOL_FILES = {
+    "gracer":   "germline_gracer_{dataset}.json",
+    "anarci":   "germline_anarci_{dataset}.json",
+    "antpack":  "germline_antpack_{dataset}.json",
+}
 
-def load_results(dataset: str, results_dir: Path) -> dict[int, dict[str, list[float]]]:
+
+def load_results(dataset: str, results_dir: Path,
+                 germline: bool = False) -> dict[int, dict[str, list[float]]]:
+    tool_files = _GERMLINE_TOOL_FILES if germline else _TOOL_FILES
     merged: dict[int, dict[str, list[float]]] = {}
-    for tool, pattern in _TOOL_FILES.items():
+    for tool, pattern in tool_files.items():
         path = results_dir / pattern.format(dataset=dataset)
         if not path.exists():
             continue
@@ -69,10 +101,17 @@ def load_results(dataset: str, results_dir: Path) -> dict[int, dict[str, list[fl
     return merged
 
 
-def plot_results(results: dict, dataset: str, out_dir: Path, ncpu: int | None = None):
+def plot_results(results: dict, dataset: str, out_dir: Path, ncpu: int | None = None,
+                 germline: bool = False):
     out_dir.mkdir(parents=True, exist_ok=True)
+    palette   = _GERMLINE_PALETTE   if germline else PALETTE
+    labels_map = _GERMLINE_LABELS   if germline else LABELS
+    key_order  = _GERMLINE_KEY_ORDER if germline else KEY_ORDER
+    out_stem   = f"germline_{dataset}" if germline else f"speed_{dataset}"
+    title_prefix = "Germline assignment speed" if germline else "Numbering speed"
+
     counts = sorted(results.keys())
-    present = [k for k in KEY_ORDER if any(k in results[c] for c in counts)]
+    present = [k for k in key_order if any(k in results[c] for c in counts)]
 
     fig, axes = plt.subplots(1, len(counts), figsize=(5 * len(counts), 6), sharey=False)
     if len(counts) == 1:
@@ -80,7 +119,7 @@ def plot_results(results: dict, dataset: str, out_dir: Path, ncpu: int | None = 
 
     ncpu_str = f"ncpu={ncpu}" if ncpu else "parallel"
     fig.suptitle(
-        f"Numbering speed — {dataset} — IMGT  ({ncpu_str})",
+        f"{title_prefix} — {dataset} — IMGT  ({ncpu_str})",
         fontsize=11, fontweight="bold", y=1.03,
     )
 
@@ -88,8 +127,8 @@ def plot_results(results: dict, dataset: str, out_dir: Path, ncpu: int | None = 
         data_here = results[count]
         keys = [k for k in present if k in data_here]
         data = [data_here[k] for k in keys]
-        colors = [PALETTE[k] for k in keys]
-        labels = [LABELS[k] for k in keys]
+        colors = [palette[k] for k in keys]
+        labels = [labels_map[k] for k in keys]
 
         bp = ax.boxplot(
             data, patch_artist=True, widths=0.55,
@@ -117,7 +156,7 @@ def plot_results(results: dict, dataset: str, out_dir: Path, ncpu: int | None = 
         ax.yaxis.set_minor_locator(matplotlib.ticker.AutoMinorLocator())
 
     plt.tight_layout()
-    out = out_dir / f"speed_{dataset}.png"
+    out = out_dir / f"{out_stem}.png"
     plt.savefig(out, dpi=150, bbox_inches="tight")
     plt.close(fig)
     print(f"Plot → {out}")
@@ -128,15 +167,16 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dataset", default="oas_heavy")
     parser.add_argument("--ncpu", type=int, default=None)
+    parser.add_argument("--germline", action="store_true", default=False)
     parser.add_argument("--outdir", type=Path, default=RESULTS_DIR)
     args = parser.parse_args()
 
-    results = load_results(args.dataset, args.outdir)
+    results = load_results(args.dataset, args.outdir, germline=args.germline)
     if not results:
         print(f"No result JSON files found in {args.outdir} for dataset {args.dataset!r}")
         sys.exit(1)
 
-    plot_results(results, args.dataset, args.outdir, ncpu=args.ncpu)
+    plot_results(results, args.dataset, args.outdir, ncpu=args.ncpu, germline=args.germline)
 
 
 if __name__ == "__main__":

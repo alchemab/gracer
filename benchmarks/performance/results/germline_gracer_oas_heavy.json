@@ -1,0 +1,13 @@
+{
+  "200": {
+    "gracer_hmmer_germline": [
+      0.16396870801690966
+    ],
+    "gracer_profile_nw_germline": [
+      1.4633510840358213
+    ],
+    "gracer_igblastp": [
+      1.822731250023935
+    ]
+  }
+}

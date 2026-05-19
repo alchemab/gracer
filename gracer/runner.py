@@ -3,6 +3,7 @@ import logging
 import math
 import os
 import time
+from collections import defaultdict
 from itertools import chain as _chain
 from itertools import islice
 import multiprocessing
@@ -21,7 +22,7 @@ from .annotation.germline import all_germlines  # noqa: F401 — re-exported; cl
 from .annotation.germline import _batch_germline_assignment, _ensure_loaded
 from .annotation.germline import all_species as all_species  # noqa: F401 — re-exported; cli imports via runner
 from .numbering.hmm import HMM_path, check_for_j, run_hmmer  # noqa: F401 — re-exported
-from .numbering.profile_nw import run_profile_nw, get_filtered_profiles, _process_sequence
+from .numbering.profile_nw import run_profile_nw, get_filtered_profiles, _process_sequence, predict_chain_types
 from .models import DomainResult, SequenceResult  # noqa: F401 — re-exported
 from .annotation.output import airr_tsv_output as airr_tsv_output  # noqa: F401 — re-exported for __init__ and cli
 from .annotation.output import extract_regions as extract_regions  # noqa: F401 — re-exported for callers
@@ -127,10 +128,13 @@ _T = TypeVar("_T")
 
 
 # Pool startup + IPC pickling overhead only pays off on very large batches.
-# HMMER backend: large NW threshold. Profile NW: numbering is a bigger fraction
-# of total time (NW alignment is fast), so the pool is worth it at lower counts.
-_POOL_THRESHOLD_HMMER   = 7_500
+# HMMER backend threshold lowered: the pool is now created once outside the batch
+# loop (amortising spawn cost), so the per-batch threshold can be much smaller.
+_POOL_THRESHOLD_HMMER   = 1_000
 _POOL_THRESHOLD_PROFILE = 7_500
+
+_H_RESTRICT  = frozenset({"H"})
+_KL_RESTRICT = frozenset({"K", "L"})
 
 
 def _grouper(n: int, iterable: Any) -> Iterator[list]:
@@ -168,6 +172,75 @@ def _nw_align_and_number_worker(args: tuple) -> list:
     return number_sequences_from_alignment(
         chunk_seqs, alignments, scheme, restrict, assign_germline, assign_d_gene, assign_c_gene, species
     )
+
+
+def _hmmer_scan_batch(
+    batch_seqs: list[tuple[str, str]],
+    pre_profiles: list,
+    ncpu: int,
+    database: str,
+    bit_score_threshold: float,
+    hmmer_species: list[str] | None,
+    user_restrict: frozenset[str] | set[str],
+) -> list:
+    """HMMER scan with score-only NW pre-classification to restrict profiles.
+
+    Groups sequences by predicted chain-type class ('H', 'KL', or None) and
+    runs a separate hmmscan per group with a narrowed profile set, then
+    reassembles results in input order.  Sequences whose classification is
+    uncertain (non-antibody, low score, or both H and KL above threshold)
+    fall back to user_restrict unchanged — identical behaviour to no pre-
+    classification.  HMMER multi-domain detection is fully preserved: a
+    pre-classified H sequence can still have multiple H-domain hits.
+    """
+    user_frozen = frozenset(user_restrict)
+
+    # Only pre-classify when the user restrict spans *both* H and KL classes.
+    # If it is already narrowed to one class (e.g. restrict={'H'}), the
+    # classification step would add NW overhead without reducing the HMMER
+    # search space, so we skip it and go straight to a single hmmscan call.
+    h_allowed  = bool(user_frozen & _H_RESTRICT)
+    kl_allowed = bool(user_frozen & _KL_RESTRICT)
+    if not (h_allowed and kl_allowed):
+        return run_hmmer(
+            batch_seqs,
+            hmm_database=database,
+            ncpu=ncpu,
+            bit_score_threshold=bit_score_threshold,
+            hmmer_species=hmmer_species,
+            restrict=user_restrict,
+        )
+
+    raw_seqs = [seq for _, seq in batch_seqs]
+    predictions = predict_chain_types(raw_seqs, pre_profiles, bit_score_threshold, ncpu)
+
+    def _eff_restrict(pred: str | None) -> frozenset[str]:
+        if pred == "H":
+            narrowed = user_frozen & _H_RESTRICT
+            return narrowed if narrowed else user_frozen
+        if pred == "KL":
+            narrowed = user_frozen & _KL_RESTRICT
+            return narrowed if narrowed else user_frozen
+        return user_frozen
+
+    groups: dict[frozenset[str], list[tuple[int, tuple[str, str]]]] = defaultdict(list)
+    for idx, (pred, named_seq) in enumerate(zip(predictions, batch_seqs)):
+        groups[_eff_restrict(pred)].append((idx, named_seq))
+
+    alignments: list = [None] * len(batch_seqs)
+    for eff_restrict, members in groups.items():
+        group_seqs = [ns for _, ns in members]
+        group_alns = run_hmmer(
+            group_seqs,
+            hmm_database=database,
+            ncpu=ncpu,
+            bit_score_threshold=bit_score_threshold,
+            hmmer_species=hmmer_species,
+            restrict=eff_restrict,
+        )
+        for (orig_idx, _), aln in zip(members, group_alns):
+            alignments[orig_idx] = aln
+    return alignments
 
 
 def number_sequence_from_alignment(
@@ -371,13 +444,11 @@ def run_gracer(
     _t_hmm = time.perf_counter()
 
     unique_results: list[SequenceResult] = []
-    _scan = run_profile_nw if backend == "profile_nw" else run_hmmer
+    _hmmer_species = species if assign_germline else None
     if backend == "profile_nw" and ncpu > 1:
         # Create the Pool once for all batches: macOS spawn mode pays ~1-2 s
         # per Pool creation, so re-creating it per batch_size chunk is expensive.
-        sp_profiles = get_filtered_profiles(
-            database, species if assign_germline else None, restrict
-        )
+        sp_profiles = get_filtered_profiles(database, _hmmer_species, restrict)
         with _POOL_CTX.Pool(ncpu) as pool:
             for batch_seqs in _grouper(batch_size, unique_sequences):
                 chunksize = max(1, math.ceil(len(batch_seqs) / ncpu))
@@ -398,45 +469,64 @@ def run_gracer(
                 unique_results.extend(
                     _chain.from_iterable(pool.map(_nw_align_and_number_worker, worker_args))
                 )
-    else:
-        for batch_seqs in _grouper(batch_size, unique_sequences):
-            alignments = _scan(
-                batch_seqs,
-                ncpu=ncpu,
-                hmm_database=database,
-                bit_score_threshold=bit_score_threshold,
-                hmmer_species=species if assign_germline else None,
-                restrict=restrict,
-            )
-            check_for_j(batch_seqs, alignments, scheme)
-            _pool_threshold = (
-                _POOL_THRESHOLD_PROFILE if backend == "profile_nw" else _POOL_THRESHOLD_HMMER
-            )
-            if ncpu > 1 and len(batch_seqs) >= _pool_threshold * ncpu:
-                chunksize = max(1, math.ceil(len(batch_seqs) / ncpu))
-                num_worker_args = [
-                    (sc, ac, scheme, restrict, assign_germline, assign_d_gene, assign_c_gene, species)
-                    for sc, ac in zip(
-                        _grouper(chunksize, batch_seqs), _grouper(chunksize, alignments)
-                    )
-                ]
-                with _POOL_CTX.Pool(ncpu) as pool:
+    elif backend == "hmmer" and ncpu > 1:
+        # Pool created once for all batches to amortise macOS spawn cost (~1-2 s).
+        # Score-only NW pre-classification narrows the HMMER profile search space
+        # per batch, then the persistent pool handles parallel numbering + germline.
+        pre_profiles = get_filtered_profiles(database, _hmmer_species, restrict=None)
+        with _POOL_CTX.Pool(ncpu) as pool:
+            for batch_seqs in _grouper(batch_size, unique_sequences):
+                alignments = _hmmer_scan_batch(
+                    batch_seqs, pre_profiles, ncpu, database,
+                    bit_score_threshold, _hmmer_species, restrict,
+                )
+                check_for_j(batch_seqs, alignments, scheme)
+                if len(batch_seqs) >= _POOL_THRESHOLD_HMMER:
+                    chunksize = max(1, math.ceil(len(batch_seqs) / ncpu))
+                    num_worker_args = [
+                        (sc, ac, scheme, restrict, assign_germline, assign_d_gene, assign_c_gene, species)
+                        for sc, ac in zip(
+                            _grouper(chunksize, batch_seqs), _grouper(chunksize, alignments)
+                        )
+                    ]
                     unique_results.extend(
                         _chain.from_iterable(pool.map(_number_worker, num_worker_args))
                     )
-            else:
-                unique_results.extend(
-                    number_sequences_from_alignment(
-                        batch_seqs,
-                        alignments,
-                        scheme,
-                        restrict,
-                        assign_germline,
-                        assign_d_gene,
-                        assign_c_gene,
-                        species,
+                else:
+                    unique_results.extend(
+                        number_sequences_from_alignment(
+                            batch_seqs, alignments, scheme, restrict,
+                            assign_germline, assign_d_gene, assign_c_gene, species,
+                        )
                     )
+    else:
+        # Serial path: ncpu == 1 (profile_nw or hmmer).
+        pre_profiles = (
+            get_filtered_profiles(database, _hmmer_species, restrict=None)
+            if backend == "hmmer" else None
+        )
+        for batch_seqs in _grouper(batch_size, unique_sequences):
+            if backend == "hmmer":
+                alignments = _hmmer_scan_batch(
+                    batch_seqs, pre_profiles, 1, database,
+                    bit_score_threshold, _hmmer_species, restrict,
                 )
+            else:
+                alignments = run_profile_nw(
+                    batch_seqs,
+                    ncpu=1,
+                    hmm_database=database,
+                    bit_score_threshold=bit_score_threshold,
+                    hmmer_species=_hmmer_species,
+                    restrict=restrict,
+                )
+            check_for_j(batch_seqs, alignments, scheme)
+            unique_results.extend(
+                number_sequences_from_alignment(
+                    batch_seqs, alignments, scheme, restrict,
+                    assign_germline, assign_d_gene, assign_c_gene, species,
+                )
+            )
 
     logging.debug("[timing] Total HMM+numbering: %.3fs", time.perf_counter() - _t_hmm)
 
@@ -510,9 +600,13 @@ def stream_gracer(
 
     _ensure_loaded()
 
-    _scan = run_profile_nw if backend == "profile_nw" else run_hmmer
+    _sg_hmmer_species = species if assign_germline else None
+    _sg_pre_profiles = (
+        get_filtered_profiles(database, _sg_hmmer_species, restrict=None)
+        if backend == "hmmer" else None
+    )
 
-    def _process_batches(pool) -> Iterator[SequenceResult]:
+    def _process_batches(nw_pool, num_pool) -> Iterator[SequenceResult]:
         for batch in _grouper(batch_size, sequences):
             # ── Validate ─────────────────────────────────────────────────────
             for s in batch:
@@ -530,7 +624,8 @@ def stream_gracer(
 
             # ── Scan + numbering ──────────────────────────────────────────────
             _t_hmm = time.perf_counter()
-            if pool is not None:
+            if nw_pool is not None:
+                # Profile-NW: combined alignment + numbering + germline in workers.
                 chunksize = max(1, math.ceil(len(unique_seqs) / ncpu))
                 worker_args = [
                     (
@@ -547,26 +642,30 @@ def stream_gracer(
                     for i in range(0, len(unique_seqs), chunksize)
                 ]
                 unique_results: list[SequenceResult] = list(
-                    _chain.from_iterable(pool.map(_nw_align_and_number_worker, worker_args))
+                    _chain.from_iterable(nw_pool.map(_nw_align_and_number_worker, worker_args))
                 )
                 logging.debug("[timing] Profile NW align+number (%d seqs): %.3fs", len(unique_seqs), time.perf_counter() - _t_hmm)
             else:
-                alignments = _scan(
-                    unique_seqs,
-                    ncpu=ncpu,
-                    hmm_database=database,
-                    bit_score_threshold=bit_score_threshold,
-                    hmmer_species=species if assign_germline else None,
-                    restrict=restrict,
-                )
+                # HMMER (with optional numbering pool) or serial profile-NW.
+                if _sg_pre_profiles is not None:
+                    alignments = _hmmer_scan_batch(
+                        unique_seqs, _sg_pre_profiles, ncpu, database,
+                        bit_score_threshold, _sg_hmmer_species, restrict,
+                    )
+                else:
+                    alignments = run_profile_nw(
+                        unique_seqs,
+                        ncpu=ncpu,
+                        hmm_database=database,
+                        bit_score_threshold=bit_score_threshold,
+                        hmmer_species=_sg_hmmer_species,
+                        restrict=restrict,
+                    )
                 check_for_j(unique_seqs, alignments, scheme)
                 logging.debug("[timing] HMM scan (%d seqs): %.3fs", len(unique_seqs), time.perf_counter() - _t_hmm)
 
                 _t_num = time.perf_counter()
-                _pool_threshold = (
-                    _POOL_THRESHOLD_PROFILE if backend == "profile_nw" else _POOL_THRESHOLD_HMMER
-                )
-                if ncpu > 1 and len(unique_seqs) >= _pool_threshold * ncpu:
+                if num_pool is not None and len(unique_seqs) >= _POOL_THRESHOLD_HMMER:
                     chunksize = max(1, math.ceil(len(unique_seqs) / ncpu))
                     num_worker_args = [
                         (sc, ac, scheme, restrict, assign_germline, assign_d_gene, assign_c_gene, species)
@@ -574,13 +673,13 @@ def stream_gracer(
                             _grouper(chunksize, unique_seqs), _grouper(chunksize, alignments)
                         )
                     ]
-                    with _POOL_CTX.Pool(ncpu) as p:
-                        unique_results = list(
-                            _chain.from_iterable(p.map(_number_worker, num_worker_args))
-                        )
+                    unique_results = list(
+                        _chain.from_iterable(num_pool.map(_number_worker, num_worker_args))
+                    )
                 else:
                     unique_results = number_sequences_from_alignment(
-                        unique_seqs, alignments, scheme, restrict, assign_germline, assign_d_gene, assign_c_gene, species
+                        unique_seqs, alignments, scheme, restrict,
+                        assign_germline, assign_d_gene, assign_c_gene, species,
                     )
                 logging.debug("[timing] Numbering (%d seqs): %.3fs", len(unique_seqs), time.perf_counter() - _t_num)
 
@@ -595,10 +694,13 @@ def stream_gracer(
                 )
 
     if backend == "profile_nw" and ncpu > 1:
-        sp_profiles = get_filtered_profiles(
-            database, species if assign_germline else None, restrict
-        )
+        # Create the NW pool once for all batches to amortise macOS spawn cost.
+        sp_profiles = get_filtered_profiles(database, _sg_hmmer_species, restrict)
         with _POOL_CTX.Pool(ncpu) as pool:
-            yield from _process_batches(pool)
+            yield from _process_batches(nw_pool=pool, num_pool=None)
+    elif backend == "hmmer" and ncpu > 1:
+        # Create a numbering pool once for all HMMER batches.
+        with _POOL_CTX.Pool(ncpu) as pool:
+            yield from _process_batches(nw_pool=None, num_pool=pool)
     else:
-        yield from _process_batches(None)
+        yield from _process_batches(nw_pool=None, num_pool=None)

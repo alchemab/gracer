@@ -101,6 +101,65 @@ def get_filtered_profiles(
     return sp_profiles
 
 
+def _classify_seq_nw(seq: str, profiles: list, threshold: float) -> str | None:
+    """NW chain-type classification for one sequence.
+
+    Scores the sequence against each profile using _profile_nw and tracks the
+    best H score and best KL score separately.  H+L multi-domain sequences —
+    where both H and KL exceed threshold — return None so HMMER receives the
+    full profile set and can detect both domains.  Returns 'H', 'KL', or None.
+    """
+    raw = np.frombuffer(seq.upper().encode("ascii"), dtype=np.uint8)
+    enc = _AA_TABLE[raw]
+    best_h = _NEG_INF
+    best_kl = _NEG_INF
+    for p in profiles:
+        _, M, pssm, ins_open, ins_ext, del_open, del_ext, _, ct = p[:9]
+        score, _ = _profile_nw(enc, M, pssm, ins_open, ins_ext, del_open, del_ext, local_c=True)
+        if ct == "H":
+            if score > best_h:
+                best_h = score
+        elif ct in ("K", "L"):
+            if score > best_kl:
+                best_kl = score
+    h_above = best_h >= threshold
+    kl_above = best_kl >= threshold
+    if h_above and kl_above:
+        return None   # potential H+L bispecific — full HMMER scan
+    if h_above:
+        return "H"
+    if kl_above:
+        return "KL"
+    return None   # non-antibody or ambiguous
+
+
+def predict_chain_types(
+    seqs: list[str],
+    profiles: list,
+    bit_score_threshold: float = 80.0,
+    ncpu: int = 1,
+) -> list[str | None]:
+    """Predict chain-type class per sequence using score-only NW.
+
+    Returns a list of 'H', 'KL', or None parallel to seqs.
+    Uses ThreadPoolExecutor — Numba's nogil=True allows true thread parallelism.
+    profiles must contain all chain types (not pre-filtered by chain type) so
+    that the H+L bispecific fallback check works correctly.
+    """
+    if not profiles:
+        return [None] * len(seqs)
+
+    def _chunk_classify(chunk: list[str]) -> list[str | None]:
+        return [_classify_seq_nw(s, profiles, bit_score_threshold) for s in chunk]
+
+    if ncpu > 1 and len(seqs) > 1:
+        chunk_size = max(1, math.ceil(len(seqs) / ncpu))
+        chunks = [seqs[i : i + chunk_size] for i in range(0, len(seqs), chunk_size)]
+        with ThreadPoolExecutor(max_workers=ncpu) as ex:
+            return [r for chunk_res in ex.map(_chunk_classify, chunks) for r in chunk_res]
+    return _chunk_classify(seqs)
+
+
 @numba.njit(cache=True, nogil=True)
 def _nw_jit(
     seq_enc: np.ndarray,

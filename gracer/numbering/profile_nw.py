@@ -80,6 +80,27 @@ def _get_profiles(hmm_database: str) -> list:
     return _profile_cache[hmm_database]
 
 
+def get_filtered_profiles(
+    hmm_database: str,
+    hmmer_species: list[str] | None = None,
+    restrict: frozenset[str] | set[str] | None = None,
+) -> list:
+    """Return profiles filtered by species and chain type, for passing to Pool workers."""
+    profiles = _get_profiles(hmm_database)
+    if hmmer_species:
+        sp_set = set(hmmer_species)
+        sp_profiles = [p for p in profiles if p[7] in sp_set]
+        if not sp_profiles:
+            sp_profiles = profiles
+    else:
+        sp_profiles = profiles
+    if restrict:
+        ct_profiles = [p for p in sp_profiles if p[8] in restrict]
+        if ct_profiles:
+            sp_profiles = ct_profiles
+    return sp_profiles
+
+
 @numba.njit(cache=True, nogil=True)
 def _nw_jit(
     seq_enc: np.ndarray,

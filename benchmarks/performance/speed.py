@@ -1,13 +1,17 @@
 """
 Numbering speed benchmark across tools and datasets.
 
-Tools: GRACER-hmmer, GRACER-NW, ANARCI, ANARCI-II (opt-in),
-       immunum (vectorized), antpack (batch)
-Species is set to human where configurable.
+Runs GRACER-hmmer, GRACER-NW, ANARCI, ANARCI-II (opt-in), immunum, and antpack
+for a fair side-by-side comparison. Each tool's timing logic lives in its own
+module under tools/ and can be run in isolation.
 
-Usage (from benchmarks/):
-    conda run -n better_anarci python performance/speed.py
-    conda run -n better_anarci python performance/speed.py --counts 100 --repeats 1
+Usage (from repo root):
+    conda run -n better_anarci python benchmarks/performance/speed.py
+    conda run -n better_anarci python benchmarks/performance/speed.py --counts 100 --repeats 1
+
+Run a single tool:
+    conda run -n better_anarci python benchmarks/performance/tools/bench_gracer.py
+    conda run -n better_anarci python benchmarks/performance/tools/bench_antpack.py
 """
 from __future__ import annotations
 
@@ -15,220 +19,75 @@ import argparse
 import json
 import os
 import sys
-import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from utils import (
-    DATASETS,
-    SCHEME,
-    chain_restrict,
-    load_all_sequences,
-    sample_sequences,
-    silence_fd,
-)
+from utils import DATASETS, load_all_sequences
 
 import matplotlib
-
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.ticker
 import numpy as np
 
+from tools.bench_gracer import run as run_gracer, HAS_GRACER
+from tools.bench_anarci import run as run_anarci, HAS_ANARCI
+from tools.bench_anarcii import run as run_anarcii, HAS_ANARCII
+from tools.bench_immunum import run as run_immunum, HAS_IMMUNUM
+from tools.bench_antpack import run as run_antpack, HAS_ANTPACK
+
 RESULTS_DIR = Path(__file__).parent / "results"
-
-# ── Tool availability ─────────────────────────────────────────────────────────
-
-try:
-    from gracer import run_gracer as _run_gracer
-    HAS_GRACER = True
-except ImportError:
-    HAS_GRACER = False
-    print("WARNING: gracer not installed; skipping", file=sys.stderr)
-
-try:
-    from anarci import run_anarci as _anarci_run
-    HAS_ANARCI = True
-except ImportError:
-    HAS_ANARCI = False
-    print("WARNING: anarci not installed; skipping", file=sys.stderr)
-
-try:
-    from anarcii import Anarcii as _Anarcii
-    HAS_ANARCII = True
-except ImportError:
-    HAS_ANARCII = False
-    print("WARNING: anarcii not installed; skipping", file=sys.stderr)
-
-try:
-    import immunum.polars as _imp
-    import polars as _pl
-    HAS_IMMUNUM = True
-except ImportError:
-    HAS_IMMUNUM = False
-    print("WARNING: immunum/polars not installed; skipping", file=sys.stderr)
-
-try:
-    from antpack import SingleChainAnnotator as _SCA
-    HAS_ANTPACK = True
-except ImportError:
-    HAS_ANTPACK = False
-    print("WARNING: antpack not installed; skipping", file=sys.stderr)
-
-# ── Timing wrappers ───────────────────────────────────────────────────────────
-
-def time_gracer(seqs, ncpu, backend, restrict):
-    t0 = time.perf_counter()
-    _run_gracer(seqs, scheme=SCHEME, ncpu=ncpu, backend=backend,
-                   restrict=restrict, species=["Homo sapiens"])
-    return time.perf_counter() - t0
-
-
-def time_anarci(named, ncpu, allow):
-    t0 = time.perf_counter()
-    with silence_fd(1):
-        _anarci_run(named, scheme=SCHEME, output=False, ncpu=ncpu,
-                    allow=allow, allowed_species=["human"])
-    return time.perf_counter() - t0
-
-
-_anarcii_model = None
-
-
-def _get_anarcii_model():
-    global _anarcii_model
-    if _anarcii_model is None:
-        _anarcii_model = _Anarcii(seq_type="antibody")
-    return _anarcii_model
-
-
-def time_anarcii(seqs):
-    model = _get_anarcii_model()
-    t0 = time.perf_counter()
-    model.number(seqs)
-    return time.perf_counter() - t0
-
-
-def time_immunum_polars(seqs, chains):
-    df = _pl.DataFrame({"sequence": seqs})
-    t0 = time.perf_counter()
-    df.with_columns(
-        _imp.number(_pl.col("sequence"), chains=chains, scheme=SCHEME).alias("n")
-    )
-    return time.perf_counter() - t0
-
-
-def time_antpack_batch(seqs, chains):
-    sc = _SCA(chains, scheme=SCHEME)
-    t0 = time.perf_counter()
-    sc.analyze_seqs(seqs)
-    return time.perf_counter() - t0
-
-
-# ── Benchmark loop ────────────────────────────────────────────────────────────
-
-def _time_block(label, fn, repeats, results, key):
-    times = []
-    print(f"  {label}: ", end="", flush=True)
-    for _ in range(repeats):
-        try:
-            t = fn()
-        except Exception as exc:
-            print(f"\n    SKIPPED ({exc.__class__.__name__}: {exc})")
-            return
-        times.append(t)
-        print(f"{t:7.2f}s", end="  ", flush=True)
-    print(f"  median={np.median(times):.2f}s")
-    results[key] = times
-
-
-def run_benchmarks(dataset, all_seqs, counts, repeats, ncpu, include_anarcii=False):
-    restrict = chain_restrict(dataset)
-    results: dict[int, dict[str, list[float]]] = {}
-
-    for count in counts:
-        if count > len(all_seqs):
-            print(f"  Skipping {count:,} — only {len(all_seqs):,} sequences available")
-            continue
-        print(f"\n── {count:,} sequences ──────────────────────────────")
-        plain, named = sample_sequences(all_seqs, count)
-        r: dict[str, list[float]] = {}
-
-        if HAS_GRACER:
-            _time_block(
-                f"GRACER-hmmer    (ncpu={ncpu})",
-                lambda: time_gracer(plain, ncpu, "hmmer", restrict["gracer"]),
-                repeats, r, "gracer_hmmer",
-            )
-            _time_block(
-                f"GRACER-nw       (ncpu={ncpu})",
-                lambda: time_gracer(plain, ncpu, "profile_nw", restrict["gracer"]),
-                repeats, r, "gracer_nw",
-            )
-
-        if HAS_ANARCI:
-            _time_block(
-                f"ANARCI             (ncpu={ncpu})",
-                lambda: time_anarci(named, ncpu, restrict["anarci"]),
-                repeats, r, "anarci",
-            )
-
-        if include_anarcii and HAS_ANARCII:
-            _time_block(
-                "ANARCI-II          (CPU)",
-                lambda: time_anarcii(plain),
-                repeats, r, "anarcii",
-            )
-
-        if HAS_IMMUNUM:
-            chains = restrict["antpack_immunum"]
-            _time_block(
-                "immunum vectorized",
-                lambda c=chains: time_immunum_polars(plain, c),
-                repeats, r, "immunum_polars",
-            )
-
-        if HAS_ANTPACK:
-            chains = restrict["antpack_immunum"]
-            _time_block(
-                "antpack batch",
-                lambda c=chains: time_antpack_batch(plain, c),
-                repeats, r, "antpack_batch",
-            )
-
-        results[count] = r
-
-    return results
-
 
 # ── Plotting ──────────────────────────────────────────────────────────────────
 
 PALETTE = {
     "gracer_hmmer":    "#1565C0",
-    "gracer_nw":       "#42A5F5",
-    "anarci":             "#E65100",
-    "anarcii":            "#7B1FA2",
-    "immunum_polars":     "#2E7D32",
-    "antpack_batch":      "#AD1457",
+    "gracer_profile_nw": "#42A5F5",
+    "anarci":          "#E65100",
+    "anarcii":         "#7B1FA2",
+    "immunum_polars":  "#2E7D32",
+    "antpack_batch":   "#AD1457",
 }
 
 LABELS = {
     "gracer_hmmer":    "GRACER\nHMMER",
-    "gracer_nw":       "GRACER\nNW",
-    "anarci":             "ANARCI",
-    "anarcii":            "ANARCI-II",
-    "immunum_polars":     "immunum",
-    "antpack_batch":      "antpack",
+    "gracer_profile_nw": "GRACER\nNW",
+    "anarci":          "ANARCI",
+    "anarcii":         "ANARCI-II",
+    "immunum_polars":  "immunum",
+    "antpack_batch":   "antpack",
 }
 
 KEY_ORDER = [
     "anarci", "anarcii",
-    "gracer_hmmer", "gracer_nw",
+    "gracer_hmmer", "gracer_profile_nw",
     "antpack_batch", "immunum_polars",
 ]
 
 
-def plot_results(results, dataset, ncpu, repeats, out_dir):
+def _merge(base: dict, extra: dict) -> dict:
+    for count, r in extra.items():
+        base.setdefault(count, {}).update(r)
+    return base
+
+
+def run_benchmarks(dataset: str, counts: list[int], repeats: int, ncpu: int,
+                   include_anarcii: bool = False) -> dict[int, dict[str, list[float]]]:
+    results: dict[int, dict[str, list[float]]] = {}
+    if HAS_GRACER:
+        _merge(results, run_gracer(dataset, counts, repeats, ncpu))
+    if HAS_ANARCI:
+        _merge(results, run_anarci(dataset, counts, repeats, ncpu))
+    if include_anarcii and HAS_ANARCII:
+        _merge(results, run_anarcii(dataset, counts, repeats))
+    if HAS_IMMUNUM:
+        _merge(results, run_immunum(dataset, counts, repeats))
+    if HAS_ANTPACK:
+        _merge(results, run_antpack(dataset, counts, repeats))
+    return results
+
+
+def plot_results(results: dict, dataset: str, ncpu: int, repeats: int, out_dir: Path):
     out_dir.mkdir(parents=True, exist_ok=True)
     counts = sorted(results.keys())
     present = [k for k in KEY_ORDER if any(k in results[c] for c in counts)]
@@ -287,10 +146,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--datasets", nargs="+", default=["oas_heavy"],
-                        choices=list(DATASETS), metavar="DATASET",
-                        help="Datasets to benchmark (default: all)")
-    parser.add_argument("--counts", nargs="+", type=int,
-                        default=[50_000], metavar="N")
+                        choices=list(DATASETS), metavar="DATASET")
+    parser.add_argument("--counts", nargs="+", type=int, default=[50_000], metavar="N")
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--ncpu", type=int, default=os.cpu_count())
     parser.add_argument("--anarcii", action="store_true", default=False,
@@ -305,13 +162,12 @@ def main():
         print(f"\n{'='*60}")
         print(f"Dataset: {dataset}")
         print(f"{'='*60}")
-        print(f"Loading sequences...", flush=True)
         all_seqs = load_all_sequences(dataset)
         print(f"  {len(all_seqs):,} sequences available")
         print(f"  ncpu={args.ncpu}, counts={args.counts}, repeats={args.repeats}\n")
 
-        results = run_benchmarks(dataset, all_seqs, args.counts, args.repeats, args.ncpu,
-                                  include_anarcii=args.anarcii)
+        results = run_benchmarks(dataset, args.counts, args.repeats, args.ncpu,
+                                 include_anarcii=args.anarcii)
 
         json_path = out_dir / f"speed_{dataset}.json"
         with open(json_path, "w") as fh:

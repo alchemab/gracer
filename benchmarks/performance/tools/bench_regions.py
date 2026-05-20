@@ -89,20 +89,20 @@ def time_antpack(seqs: list[str], chains: list[str]) -> float:
 # ── immunum ───────────────────────────────────────────────────────────────────
 
 try:
-    import immunum as _immunum
+    import immunum.polars as _imp
+    import polars as _pl
     HAS_IMMUNUM = True
 except ImportError:
     HAS_IMMUNUM = False
-    print("WARNING: immunum not installed; skipping", file=sys.stderr)
+    print("WARNING: immunum/polars not installed; skipping", file=sys.stderr)
 
 
 def time_immunum(seqs: list[str], chains: list[str]) -> float:
-    ann = _immunum.Annotator(chains=chains, scheme=SCHEME)
+    df = _pl.DataFrame({"sequence": seqs})
     t0 = time.perf_counter()
-    for seq in seqs:
-        r = ann.number(seq)
-        if r and not getattr(r, "error", None) and getattr(r, "numbering", None):
-            region_from_pos_aa(list(r.numbering.items()))
+    df.with_columns(
+        _imp.segment(_pl.col("sequence"), chains=chains, scheme=SCHEME).alias("segmented")
+    )
     return time.perf_counter() - t0
 
 

@@ -168,7 +168,7 @@ def _nw_align_and_number_worker(args: tuple) -> list:
         _process_sequence(seq, sp_profiles, bit_score_threshold)
         for _, seq in chunk_seqs
     ]
-    check_for_j(chunk_seqs, alignments, scheme)
+    check_for_j(chunk_seqs, alignments)
     return number_sequences_from_alignment(
         chunk_seqs, alignments, scheme, restrict, assign_germline, assign_d_gene, assign_c_gene, species
     )
@@ -480,7 +480,7 @@ def run_gracer(
                     batch_seqs, pre_profiles, ncpu, database,
                     bit_score_threshold, _hmmer_species, restrict,
                 )
-                check_for_j(batch_seqs, alignments, scheme)
+                check_for_j(batch_seqs, alignments)
                 if len(batch_seqs) >= _POOL_THRESHOLD_HMMER:
                     chunksize = max(1, math.ceil(len(batch_seqs) / ncpu))
                     num_worker_args = [
@@ -520,7 +520,7 @@ def run_gracer(
                     hmmer_species=_hmmer_species,
                     restrict=restrict,
                 )
-            check_for_j(batch_seqs, alignments, scheme)
+            check_for_j(batch_seqs, alignments)
             unique_results.extend(
                 number_sequences_from_alignment(
                     batch_seqs, alignments, scheme, restrict,
@@ -661,7 +661,7 @@ def stream_gracer(
                         hmmer_species=_sg_hmmer_species,
                         restrict=restrict,
                     )
-                check_for_j(unique_seqs, alignments, scheme)
+                check_for_j(unique_seqs, alignments)
                 logging.debug("[timing] HMM scan (%d seqs): %.3fs", len(unique_seqs), time.perf_counter() - _t_hmm)
 
                 _t_num = time.perf_counter()

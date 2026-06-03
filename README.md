@@ -46,6 +46,7 @@
   - [Performance and backends](#performance-and-backends)
     - [Backends](#backends)
     - [Post-processing optimisations](#post-processing-optimisations)
+  - [Benchmark: CDR annotation on OAS bulk data](#benchmark-cdr-annotation-on-oas-bulk-data)
   - [References](#references)
   - [Acknowledgements](#acknowledgements)
   - [Licence](#licence)
@@ -687,6 +688,53 @@ Post-processing of alignment output has been optimised to reduce overhead after 
 | Germline scoring | Vectorised with numpy — up to 200× faster than the previous per-gene Python loop |
 | Result concatenation | `itertools.chain.from_iterable` instead of `sum(generator, [])` — O(n) |
 | AIRR TSV writes | 1 MB write buffer; single `write()` call per row removes per-row flush overhead |
+
+---
+
+## Benchmark: CDR annotation on OAS bulk data
+
+50,000 sequences each from OAS heavy-chain (`ERR220445`) and light-chain (`ERR3004231`, `ERR3004232`) bulk datasets were annotated with GRACER-HMMER, GRACER-NW, ANARCI, ANARCI-II, and immunum under IMGT numbering. All tools agreed on CDR1 and CDR2 lengths for sequences with a complete annotation. The differences that matter are entirely in CDR3, and they only emerge on **partial sequences** — reads that end before FWR4.
+
+### Partial sequences in bulk repertoire data
+
+Roughly 4% of heavy-chain reads in OAS bulk data have no FWR4 annotation from any tool. These arise from two sources:
+
+- **3′-truncated reads** — the sequencing read ends within or just after CDR3.
+- **Library prep artefacts** — some OAS datasets append primer/adapter sequences after the CDR3 (e.g. `...WFDPGPGNPGHRLL`, `...WFDPGAREPWSPSPQ`). These adapter sequences follow the real CDR3 and begin with a `W` residue that mimics the conserved Trp at FWR4 position 118.
+
+Light-chain reads are almost always complete (fewer than 0.01% partial in 50K sequences), so the discussion below is specific to heavy chains.
+
+### How each tool handles incomplete sequences
+
+The key question for data quality is: does the tool annotate a plausible-looking CDR3 and FWR4 on an artefact sequence, allowing it to pass standard QC filters?
+
+**immunum** — extends CDR3 through the entire artefact and assigns the adapter sequence (`PGPGNPGHRLL`, `GAREPWSPSPQ`, …) as FWR4. Under a `CDR3 ≥ 8 aa AND FWR4 ≥ 8 aa` filter, **81.5% of adapter-contaminated sequences pass** as apparent valid annotations.
+
+**ANARCI-II** — similar behaviour: annotates very long CDR3 (15–22 aa) by extending into the adapter. **34.4% of adapter-contaminated sequences pass** the same filter.
+
+**GRACER-NW** — uses the conserved Trp anchor correctly: the NW profile identifies the `W` in `WFDP` as FWR4 position 118, assigns CDR3 as everything before it, then halts because the adapter residues following `W` do not score against the FWR4 profile states. This produces a 1–2 aa FWR4 stub (`'W'`, `'WF'`) that is obvious in the output and easy to filter. Under the same length filter, only **~0.5% of adapter-contaminated sequences pass** — almost all of which turn out to be genuine sequences with an unusual but real FWR4 that GRACER-HMMER fails to annotate. Approximately 10–12 sequences in 50K are genuine false positives from this backend; a motif check on FWR4 (`starts with WG[QAK]G`) removes most of them.
+
+**GRACER-HMMER** — the HMM alignment scores the adapter residues poorly against CDR3 profile states and stops early, producing a short CDR3 (3–7 aa) and no FWR4. This ensures the sequence is trivially filtered by length. The trade-off is that GRACER-HMMER misses some genuine sequences with very long or structurally unusual CDR3 that GRACER-NW annotates correctly. **0.2% of adapter-contaminated sequences pass** the length filter.
+
+**ANARCI (classic)** — behaves similarly to GRACER-HMMER: conservative CDR3 call, no FWR4 on artefacts. **0.3% pass the length filter.** ANARCI is a reasonable baseline but not the ground truth; treat it as an independent check rather than a reference.
+
+### Summary
+
+| Tool | False positives (CDR3 ≥ 8 aa, FWR4 ≥ 8 aa, heavy chain) |
+| ---- | -------------------------------------------------------- |
+| immunum | 81.5% of incomplete reads |
+| ANARCI-II | 34.4% of incomplete reads |
+| GRACER-NW | ~0.5% of incomplete reads |
+| ANARCI | 0.3% of incomplete reads |
+| GRACER-HMMER | 0.2% of incomplete reads |
+
+### Recommendations for OAS bulk data
+
+- **Prefer GRACER-HMMER or GRACER-NW** for bulk repertoire annotation. Both produce negligible false-positive rates under realistic length filters.
+- **Avoid immunum and ANARCI-II** when processing raw bulk data without prior adapter trimming — they silently annotate adapter sequences as valid FWR4, and the resulting CDR3/FWR4 lengths look indistinguishable from real antibodies.
+- **Filter on minimum length, not null checks**: requiring `CDR3 ≥ 5 aa AND FWR4 ≥ 5 aa` is far more effective than `CDR3 is not null AND FWR4 is not null` at removing artefacts with any tool.
+- **If using GRACER-NW**, add a FWR4 motif check (`FWR4 starts with WG[QAK]G`) to catch the small number of adapter sequences whose `WGQ…` prefix mimics a canonical FWR4.
+- **GRACER-NW recovers some real sequences that GRACER-HMMER drops** — particularly heavy chains with very long CDR3 where the HMMER alignment exits CDR3 early. GRACER-NW is the better choice when sensitivity on unusual sequences matters more than the absolute minimum false-positive rate.
 
 ---
 

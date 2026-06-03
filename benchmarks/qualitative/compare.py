@@ -222,12 +222,16 @@ def run_immunum(seqs, chains):
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
+    all_tools = ["gracer_hmmer", "gracer_nw", "anarci", "anarcii", "immunum", "antpack"]
     parser.add_argument("--datasets", nargs="+", default=list(DATASETS),
                         choices=list(DATASETS), metavar="DATASET")
     parser.add_argument("--n", type=int, default=10_000,
                         help="Number of sequences per dataset (default: 10000)")
     parser.add_argument("--ncpu", type=int, default=4)
     parser.add_argument("--outdir", type=Path, default=RESULTS_DIR)
+    parser.add_argument("--exclude-tools", nargs="+", default=[],
+                        choices=all_tools, metavar="TOOL",
+                        help="Tools to skip (e.g. --exclude-tools antpack)")
     args = parser.parse_args()
 
     args.outdir.mkdir(parents=True, exist_ok=True)
@@ -246,6 +250,7 @@ def main():
             ("immunum",            lambda s: run_immunum(s, restrict["antpack_immunum"])),
             ("antpack",            lambda s: run_antpack(s, restrict["antpack_immunum"])),
         ]
+        tools = [(name, fn) for name, fn in tools if name not in args.exclude_tools]
 
         for name, fn in tools:
             print(f"Running {name}...", flush=True)

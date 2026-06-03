@@ -81,7 +81,7 @@ Output is written to `gracer_output.tsv` (AIRR-compliant TSV).
 ### Number sequences in Python
 
 ```python
-from gracer import run_gracer, results_to_dataframe
+from gracer import run_gracer
 
 sequences = [
     "QVQLVQSGVEVKKPGASVKVSCKASGYTFTNYYMYWVRQAPGQGLEWMGGINPSNGGTNFNEKFKNRVTLTTDSSTTTAYMELKSLQFDDTAVYYCARRDYRFDMGFDYWGQGTTVTVSS",
@@ -89,10 +89,10 @@ sequences = [
 ]
 
 results = run_gracer(sequences, scheme="imgt", assign_germline=True, assign_d_gene=True)
-df = results_to_dataframe(results)
+df = results.to_pandas()
 
 # Include FWR/CDR region columns
-df_with_regions = results_to_dataframe(results, annotate_regions=True)
+df_with_regions = run_gracer(sequences, scheme="imgt", annotate_regions=True).to_pandas()
 ```
 
 ### Reproducible germline databases
@@ -189,7 +189,7 @@ from gracer import run_gracer
 results = run_gracer(sequences, scheme="imgt", assign_germline=True)
 ```
 
-Returns `list[SequenceResult]` — one entry per input sequence, in the same order.
+Returns `GracerResults` — one `SequenceResult` per input sequence, in the same order. Iterable and indexable like a list; call `.to_pandas()` to get a DataFrame.
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -204,6 +204,7 @@ Returns `list[SequenceResult]` — one entry per input sequence, in the same ord
 | `backend` | `str` | `"hmmer"` | Alignment backend: `"hmmer"` or `"profile_nw"` |
 | `igblastp` | `bool` | `False` | Route through `igblastp` (AA input) instead of HMM pipeline |
 | `igblastn` | `bool` | `False` | Route through `igblastn` (NT input) instead of HMM pipeline |
+| `annotate_regions` | `bool` | `False` | Include `fwr1_aa`/`cdr1_aa`/…/`fwr4_aa` columns when calling `.to_pandas()` |
 | `ncpu` | `int \| None` | `None` | CPU cores; `None` uses all available |
 | `database` | `str` | `"germline"` | HMM database name (advanced) |
 
@@ -307,10 +308,10 @@ for domain in results[0].domains:
 **Export to a DataFrame:**
 
 ```python
-from gracer import run_gracer, results_to_dataframe
+from gracer import run_gracer
 
-results = run_gracer(sequences, scheme="imgt", assign_germline=True)
-df = results_to_dataframe(results, annotate_regions=True)
+results = run_gracer(sequences, scheme="imgt", assign_germline=True, annotate_regions=True)
+df = results.to_pandas()
 df.to_csv("numbered.csv", index=False)
 ```
 

@@ -23,7 +23,7 @@ from .annotation.germline import _batch_germline_assignment, _ensure_loaded
 from .annotation.germline import all_species as all_species  # noqa: F401 — re-exported; cli imports via runner
 from .numbering.hmm import HMM_path, check_for_j, run_hmmer  # noqa: F401 — re-exported
 from .numbering.profile_nw import run_profile_nw, get_filtered_profiles, _process_sequence, predict_chain_types
-from .models import DomainResult, SequenceResult  # noqa: F401 — re-exported
+from .models import DomainResult, GracerResults, SequenceResult  # noqa: F401 — re-exported
 from .annotation.output import airr_tsv_output as airr_tsv_output  # noqa: F401 — re-exported for __init__ and cli
 from .annotation.output import extract_regions as extract_regions  # noqa: F401 — re-exported for callers
 from .annotation.output import results_to_dataframe as results_to_dataframe
@@ -379,10 +379,11 @@ def run_gracer(
     backend: str = "hmmer",
     igblastp: bool = False,
     igblastn: bool = False,
-) -> list[SequenceResult]:
+    annotate_regions: bool = False,
+) -> GracerResults:
     """
-    Accepts a list of amino-acid sequence strings. Returns list[SequenceResult],
-    one per input sequence in the same order.
+    Accepts a list of amino-acid sequence strings. Returns GracerResults,
+    one SequenceResult per input sequence in the same order.
 
     backend selects the alignment engine:
       "hmmer"      – pyhmmer hmmscan (default, most accurate, supports multi-domain).
@@ -405,12 +406,12 @@ def run_gracer(
         for s in sequences:
             validate_sequence(s)
         named = [(str(i), s) for i, s in enumerate(sequences)]
-        return run_igblastp(named, species=species, restrict=restrict, ncpu=ncpu)
+        return GracerResults(run_igblastp(named, species=species, restrict=restrict, ncpu=ncpu), annotate_regions)
 
     if igblastn:
         from .annotation.igblast import run_igblastn
         named = [(str(i), s) for i, s in enumerate(sequences)]
-        return run_igblastn(named, species=species, restrict=restrict, ncpu=ncpu)
+        return GracerResults(run_igblastn(named, species=species, restrict=restrict, ncpu=ncpu), annotate_regions)
 
     scheme = scheme.lower()
     if scheme not in valid_schemes:
@@ -531,7 +532,7 @@ def run_gracer(
     logging.debug("[timing] Total HMM+numbering: %.3fs", time.perf_counter() - _t_hmm)
 
     # ── Re-expand to original input order ────────────────────────────────────
-    return [
+    return GracerResults([
         SequenceResult(
             sequence=s,
             domains=unique_results[unique_idx].domains,
@@ -539,7 +540,7 @@ def run_gracer(
             hit_table=unique_results[unique_idx].hit_table,
         )
         for s, unique_idx in zip(sequences, original_to_unique)
-    ]
+    ], annotate_regions)
 
 
 def stream_gracer(

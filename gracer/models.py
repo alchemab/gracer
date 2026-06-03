@@ -510,3 +510,28 @@ class SequenceResult:
     def j_germline_end(self) -> int | None:
         d = self._domain0()
         return d.j_germline_end if d else None
+
+
+class GracerResults:
+    """List-like container of SequenceResult objects returned by run_gracer."""
+
+    def __init__(self, results: "list[SequenceResult]", annotate_regions: bool = False) -> None:
+        self._results = results
+        self._annotate_regions = annotate_regions
+
+    def __iter__(self):
+        return iter(self._results)
+
+    def __len__(self) -> int:
+        return len(self._results)
+
+    def __getitem__(self, index):
+        return self._results[index]
+
+    def __repr__(self) -> str:
+        return f"GracerResults({len(self._results)} sequences)"
+
+    def to_pandas(self, seq_ids: "list[str | int] | None" = None) -> object:
+        """Convert results to a pandas DataFrame. See results_to_dataframe for column docs."""
+        from .annotation.output import results_to_dataframe
+        return results_to_dataframe(self._results, seq_ids=seq_ids, annotate_regions=self._annotate_regions)

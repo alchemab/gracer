@@ -6,6 +6,7 @@ __all__ = [
     "AlignmentError",
     "DomainResult",
     "SequenceResult",
+    "GracerResults",
     "run_gracer",
     "stream_gracer",
     "results_to_dataframe",
@@ -25,9 +26,9 @@ from .exceptions import (
 
 
 def __getattr__(name: str) -> object:
-    if name in ("DomainResult", "SequenceResult"):
-        from .models import DomainResult, SequenceResult
-        globals().update(DomainResult=DomainResult, SequenceResult=SequenceResult)
+    if name in ("DomainResult", "SequenceResult", "GracerResults"):
+        from .models import DomainResult, GracerResults, SequenceResult
+        globals().update(DomainResult=DomainResult, SequenceResult=SequenceResult, GracerResults=GracerResults)
         return globals()[name]
     if name in ("run_gracer", "stream_gracer", "results_to_dataframe", "extract_regions"):
         from .runner import extract_regions, run_gracer, stream_gracer, results_to_dataframe

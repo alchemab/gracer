@@ -22,6 +22,7 @@ Limitations vs the hmmscan backend:
 from __future__ import annotations
 
 import math
+import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -556,6 +557,30 @@ def _process_sequence(
                 if sk is None and jk >= 66:
                     best_sv[k] = ((jk, 'm'), orphan_si)
                     break
+
+    # Fix false FWR4 anchor: when CDR3 contains an internal WGxy motif, NW may
+    # anchor FWR4 at that motif instead of the true WG.GT. Detect by searching for
+    # the canonical heavy-chain FWR4 pattern in the FWR4 residues; if found at
+    # offset > 0, relabel the prefix entries as CDR3 insertions (at IMGT 117) and
+    # correct the true W/G to match states at 118/119.  smooth_insertions (called
+    # downstream in _number_regions) then places these insertions correctly.
+    if ct == 'H':
+        fwr4_residue_entries: list[tuple[int, int]] = []
+        for idx, ((j, st), si) in enumerate(best_sv):
+            if j >= 118 and si is not None:
+                fwr4_residue_entries.append((idx, si))
+        if fwr4_residue_entries:
+            fwr4_aas = "".join(seq[si] for _, si in fwr4_residue_entries)
+            fwr4_match = re.search(r'WG.GT', fwr4_aas)
+            if fwr4_match and fwr4_match.start() > 0:
+                n_prefix = fwr4_match.start()
+                if len(fwr4_residue_entries) >= n_prefix + 2:
+                    for sv_idx, si in fwr4_residue_entries[:n_prefix]:
+                        best_sv[sv_idx] = ((117, 'i'), si)
+                    w_sv_idx, w_si = fwr4_residue_entries[n_prefix]
+                    best_sv[w_sv_idx] = ((118, 'm'), w_si)
+                    g_sv_idx, g_si = fwr4_residue_entries[n_prefix + 1]
+                    best_sv[g_sv_idx] = ((119, 'm'), g_si)
 
     # Only si values are needed for query_start/end; avoid nested tuple unpacking.
     non_del_si = [item[1] for item in best_sv if item[1] is not None]

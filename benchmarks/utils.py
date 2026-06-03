@@ -13,6 +13,8 @@ DATA_DIR = BENCHMARKS_DIR / "data"
 
 DATASETS = {
     "oas_heavy": DATA_DIR / "ERR220445_Heavy_Bulk.csv.gz",
+    "oas_kappa": DATA_DIR / "ERR3004231_1_Light_Bulk.csv.gz",
+    "oas_lambda": DATA_DIR / "ERR3004232_1_Light_Bulk.csv.gz",
     "paired": DATA_DIR / "1287171_1_Paired_All.csv.gz",
     "therasabdab": DATA_DIR / "therasabdab.csv",
 }
@@ -34,7 +36,7 @@ REGION_COLS = list(IMGT_REGIONS.keys())
 def load_all_sequences(dataset: str) -> list[str]:
     """Load all amino acid sequences from a dataset as a flat list."""
     path = DATASETS[dataset]
-    if dataset == "oas_heavy":
+    if dataset in ("oas_heavy", "oas_kappa", "oas_lambda"):
         df = pd.read_csv(path, skiprows=1, usecols=["sequence_alignment_aa"])
         return df["sequence_alignment_aa"].dropna().drop_duplicates().tolist()
     elif dataset == "paired":
@@ -71,6 +73,10 @@ def chain_restrict(dataset: str) -> dict:
     """Return per-tool chain type restrictions based on dataset."""
     if dataset == "oas_heavy":
         return {"gracer": {"H"}, "anarci": {"H"}, "antpack_immunum": ["H"]}
+    if dataset == "oas_kappa":
+        return {"gracer": {"K"}, "anarci": {"K"}, "antpack_immunum": ["K"]}
+    if dataset == "oas_lambda":
+        return {"gracer": {"L"}, "anarci": {"L"}, "antpack_immunum": ["L"]}
     # For mixed-chain datasets, explicitly allow all chain types (never pass None/empty)
     return {"gracer": {"H", "K", "L"}, "anarci": {"H", "K", "L"}, "antpack_immunum": ["H", "K", "L"]}
 

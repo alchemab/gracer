@@ -40,7 +40,7 @@ def load_sequences_ordered(dataset: str, n: int) -> list[str]:
     from utils import DATASETS
     import pandas as _pd
     path = DATASETS[dataset]
-    if dataset == "oas_heavy":
+    if dataset in ("oas_heavy", "oas_kappa", "oas_lambda"):
         df = _pd.read_csv(path, skiprows=1, usecols=["sequence_alignment_aa"], nrows=n)
         return df["sequence_alignment_aa"].dropna().tolist()[:n]
     elif dataset == "paired":

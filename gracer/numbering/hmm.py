@@ -297,6 +297,8 @@ def check_for_j(sequences: list[tuple[str, str]], alignments: list[Any], scheme:
 
     To overcome this problem, when no J region is detected we try without the v region.
     All candidates are collected and rescanned in a single batched HMMER call.
+    If the HMM re-scan fails (e.g. non-standard FW4 sequences), a WG-motif fallback
+    anchors FW4 at the last WG dinucleotide in the post-Cys sequence.
     """
     candidates = []
     for i, ((name, seq), alignment) in enumerate(zip(sequences, alignments)):
@@ -305,7 +307,17 @@ def check_for_j(sequences: list[tuple[str, str]], alignments: list[Any], scheme:
         ali = alignment[1][0]
         last_state = ali[-1][0][0]
         last_si = next((si for _, si in reversed(ali) if si is not None), None)
-        if last_state >= IMGT_J_COMPLETE_STATE or last_si is None or last_si + 15 >= len(seq):
+        # Threshold of 4: minimum FW4 length (WGXX). Lowered from 15 to also catch
+        # off-by-one cases where only ~10 FW4 residues remain unaligned.
+        # last_state == IMGT_FW4_START_STATE (exactly 117) means CDR3 is fully placed by
+        # the V-HMM; only FW4 is missing. WG-motif rescue is unsafe here because a WG
+        # inside CDR3 would be a false positive (no FW4-anchoring WG present).
+        # last_state > IMGT_FW4_START_STATE (118+) means V-HMM entered FW4 states, but
+        # may have placed CDR3 residues there due to a lookalike motif; let rescue try.
+        if (last_state >= IMGT_J_COMPLETE_STATE
+                or last_state == IMGT_FW4_START_STATE
+                or last_si is None
+                or last_si + 4 >= len(seq)):
             continue
         cys_si = dict(ali).get((IMGT_CDR3_START_STATE, "m"))
         if cys_si is None:
@@ -324,25 +336,65 @@ def check_for_j(sequences: list[tuple[str, str]], alignments: list[Any], scheme:
     for (i, name, seq, cys_si, cys_ai, ali), (_, re_states, _, _) in zip(
         candidates, batch_results
     ):
-        if not (
+        v_region = ali[: cys_ai + 1]
+
+        if (
             re_states
             and re_states[0][-1][0][0] >= IMGT_J_RESCAN_STATE
             and re_states[0][0][0][0] <= IMGT_FW4_START_STATE
         ):
+            # HMM re-scan succeeded — original path.
+            j_region = [
+                (state, index + cys_si + 1)
+                for state, index in re_states[0]
+                if state[0] >= IMGT_FW4_START_STATE and index is not None
+            ]
+            cdr_region = []
+            pos = IMGT_CDR3_START_STATE + 1
+            for si in range(cys_si + 1, j_region[0][1]):
+                if pos >= IMGT_CDR3_INSERTION_STATE:
+                    cdr_region.append(((IMGT_CDR3_INSERTION_STATE, "i"), si))
+                else:
+                    cdr_region.append(((pos, "m"), si))
+                    pos += 1
+            alignments[i][1][0] = v_region + cdr_region + j_region
+            alignments[i][2][0]["query_end"] = j_region[-1][1] + 1
             continue
-        v_region = ali[: cys_ai + 1]
-        j_region = [
-            (state, index + cys_si + 1)
-            for state, index in re_states[0]
-            if state[0] >= IMGT_FW4_START_STATE and index is not None
-        ]
+
+        # WG-motif fallback: HMM re-scan failed (e.g. non-standard FW4).
+        # Anchor FW4 at the last WG dinucleotide found after the conserved Cys.
+        remaining = seq[cys_si + 1 :]
+        w_offset = None
+        for k in range(len(remaining) - 1, 0, -1):
+            if remaining[k - 1] == "W" and remaining[k] == "G":
+                w_offset = k - 1
+                break
+        if w_offset is None:
+            continue
+
+        w_si = cys_si + 1 + w_offset   # absolute index of W
+        j_first_si = w_si - 1          # last CDR3 residue (immediately before W)
+
         cdr_region = []
-        pos = IMGT_CDR3_START_STATE + 1
-        for si in range(cys_si + 1, j_region[0][1]):
+        pos = IMGT_CDR3_START_STATE + 1  # 105
+        for si in range(cys_si + 1, j_first_si):
             if pos >= IMGT_CDR3_INSERTION_STATE:
                 cdr_region.append(((IMGT_CDR3_INSERTION_STATE, "i"), si))
             else:
                 cdr_region.append(((pos, "m"), si))
                 pos += 1
+
+        # j_region: state 117 = last CDR3 residue, 118 = W, 119 = G, …
+        j_region = []
+        fw4_state = IMGT_FW4_START_STATE  # 117
+        for si in range(j_first_si, len(seq)):
+            if fw4_state > IMGT_N_STATES:
+                break
+            j_region.append(((fw4_state, "m"), si))
+            fw4_state += 1
+
+        if not j_region:
+            continue
+
         alignments[i][1][0] = v_region + cdr_region + j_region
         alignments[i][2][0]["query_end"] = j_region[-1][1] + 1

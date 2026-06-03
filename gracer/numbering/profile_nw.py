@@ -69,8 +69,10 @@ def _build_profiles(hmm_database: str) -> list:
         ins_ext  = np.ascontiguousarray(_gap(4))
         del_open = np.ascontiguousarray(_gap(2))
         del_ext  = np.ascontiguousarray(_gap(6))
+        im_cost  = np.ascontiguousarray(_gap(3))  # I→M transition cost
+        dm_cost  = np.ascontiguousarray(_gap(5))  # D→M transition cost
         pssm     = np.ascontiguousarray(pssm)
-        profiles.append((name, M, pssm, ins_open, ins_ext, del_open, del_ext, species, chain_type))
+        profiles.append((name, M, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost, species, chain_type))
     return profiles
 
 
@@ -89,13 +91,13 @@ def get_filtered_profiles(
     profiles = _get_profiles(hmm_database)
     if hmmer_species:
         sp_set = set(hmmer_species)
-        sp_profiles = [p for p in profiles if p[7] in sp_set]
+        sp_profiles = [p for p in profiles if p[9] in sp_set]
         if not sp_profiles:
             sp_profiles = profiles
     else:
         sp_profiles = profiles
     if restrict:
-        ct_profiles = [p for p in sp_profiles if p[8] in restrict]
+        ct_profiles = [p for p in sp_profiles if p[10] in restrict]
         if ct_profiles:
             sp_profiles = ct_profiles
     return sp_profiles
@@ -114,8 +116,8 @@ def _classify_seq_nw(seq: str, profiles: list, threshold: float) -> str | None:
     best_h = _NEG_INF
     best_kl = _NEG_INF
     for p in profiles:
-        _, M, pssm, ins_open, ins_ext, del_open, del_ext, _, ct = p[:9]
-        score, _ = _profile_nw(enc, M, pssm, ins_open, ins_ext, del_open, del_ext, local_c=True)
+        _, M, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost, _, ct = p[:11]
+        score, _ = _profile_nw(enc, M, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost, local_c=True)
         if ct == "H":
             if score > best_h:
                 best_h = score
@@ -168,6 +170,8 @@ def _nw_jit(
     ins_ext: np.ndarray,
     del_open: np.ndarray,
     del_ext: np.ndarray,
+    im_cost_s: np.ndarray,
+    dm_cost_s: np.ndarray,
 ):
     """Sequence-global, profile-local NW alignment.
 
@@ -192,8 +196,8 @@ def _nw_jit(
         for j in range(1, M + 1):
             emit = pssm[j - 1, aa] if aa >= 0 else np.float32(-100.0)
             fM = dp_M[i - 1, j - 1]
-            fI = dp_I[i - 1, j - 1]
-            fD = dp_D[i - 1, j - 1]
+            fI = dp_I[i - 1, j - 1] - im_cost_s[j - 1]
+            fD = dp_D[i - 1, j - 1] - dm_cost_s[j - 1]
             if fM >= fI and fM >= fD:
                 dp_M[i, j] = emit + fM
                 tb_M[i, j] = numba.int8(0)
@@ -246,6 +250,8 @@ def _nw_jit_local_c(
     ins_ext: np.ndarray,
     del_open: np.ndarray,
     del_ext: np.ndarray,
+    im_cost_s: np.ndarray,
+    dm_cost_s: np.ndarray,
 ):
     """Profile-local NW with free N/C-terminal flanks, inline rescan, and traceback.
 
@@ -292,8 +298,8 @@ def _nw_jit_local_c(
         for j in range(1, M + 1):
             emit = pssm[j - 1, aa] if aa >= 0 else np.float32(-100.0)
             fM = dp_M[prev, j - 1]
-            fI = dp_I[prev, j - 1]
-            fD = dp_D[prev, j - 1]
+            fI = dp_I[prev, j - 1] - im_cost_s[j - 1]
+            fD = dp_D[prev, j - 1] - dm_cost_s[j - 1]
             if fM >= fI and fM >= fD:
                 dp_M[cur, j] = emit + fM
                 tb_M[i, j] = numba.int8(0)
@@ -428,21 +434,30 @@ def _profile_nw(
     ins_ext: np.ndarray,
     del_open: np.ndarray,
     del_ext: np.ndarray,
+    im_cost: np.ndarray,
+    dm_cost: np.ndarray,
     local_c: bool = True,
 ) -> tuple[float, list]:
     # del_open[k] encodes P(M(k+1)→D(k+2)) but the JIT uses del_open[j-1] for
     # dp_D[i,j], which should be P(M(j-1)→D(j)) = del_open[j-2].  Shift by one
     # so that del_open_s[j-1] == del_open[j-2]; boundary j=1 gets _MAX_GAP.
+    # The same off-by-one applies to im_cost and dm_cost (same transition indexing).
     del_open_s = np.empty(M, dtype=del_open.dtype)
     del_open_s[0] = _MAX_GAP
     del_open_s[1:] = del_open[:-1]
     del_ext_s = np.empty(M, dtype=del_ext.dtype)
     del_ext_s[0] = _MAX_GAP
     del_ext_s[1:] = del_ext[:-1]
+    im_cost_s = np.empty(M, dtype=im_cost.dtype)
+    im_cost_s[0] = _MAX_GAP
+    im_cost_s[1:] = im_cost[:-1]
+    dm_cost_s = np.empty(M, dtype=dm_cost.dtype)
+    dm_cost_s[0] = _MAX_GAP
+    dm_cost_s[1:] = dm_cost[:-1]
 
     if local_c:
         best_score, start_i, j_path, si_path, st_path, path_len = _nw_jit_local_c(
-            seq_enc, pssm, ins_open, ins_ext, del_open_s, del_ext_s
+            seq_enc, pssm, ins_open, ins_ext, del_open_s, del_ext_s, im_cost_s, dm_cost_s
         )
         # j_path already has insertion positions shifted (+1) by the Numba kernel.
         # Build _StateVector directly, skipping a separate _states_to_sv pass.
@@ -457,7 +472,7 @@ def _profile_nw(
         ]
         return float(best_score), out
     else:
-        result = _nw_jit(seq_enc, pssm, ins_open, ins_ext, del_open_s, del_ext_s)
+        result = _nw_jit(seq_enc, pssm, ins_open, ins_ext, del_open_s, del_ext_s, im_cost_s, dm_cost_s)
         dp_M, dp_I, dp_D, tb_M, tb_I, tb_D = result[:6]
         best_score = result[6]
         start_i, best_j, best_state = len(seq_enc), int(result[7]), int(result[8])
@@ -511,8 +526,8 @@ def _process_sequence(
     best_profile: tuple | None = None
 
     for prof in profiles:
-        _, M, pssm, ins_open, ins_ext, del_open, del_ext, _, _ = prof
-        score, sv = _profile_nw(enc, M, pssm, ins_open, ins_ext, del_open, del_ext,
+        _, M, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost, _, _ = prof
+        score, sv = _profile_nw(enc, M, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost,
                                 local_c=local_c)
         if score > best_score:
             best_score = score
@@ -522,7 +537,7 @@ def _process_sequence(
     if best_score < bit_score_threshold or best_profile is None or not best_sv:
         return [], [], [], 0.0
 
-    pname, _M, pssm, ins_open, ins_ext, del_open, del_ext, spp, ct = best_profile
+    pname, _M, pssm, ins_open, ins_ext, del_open, del_ext, _im, _dm, spp, ct = best_profile
 
     # For local_c=True, _profile_nw already returns _StateVector (insertion
     # positions shifted).  For local_c=False (rare fallback), convert now.
@@ -588,7 +603,7 @@ def run_profile_nw(
     # Filter by species (prefer requested species; fall back to all if no match)
     if hmmer_species:
         hmmer_species_set = set(hmmer_species)
-        sp_profiles = [p for p in profiles if p[7] in hmmer_species_set]
+        sp_profiles = [p for p in profiles if p[9] in hmmer_species_set]
         if not sp_profiles:
             sp_profiles = profiles
     else:
@@ -596,7 +611,7 @@ def run_profile_nw(
 
     # Filter by chain type
     if restrict:
-        ct_profiles = [p for p in sp_profiles if p[8] in restrict]
+        ct_profiles = [p for p in sp_profiles if p[10] in restrict]
         if ct_profiles:
             sp_profiles = ct_profiles
 

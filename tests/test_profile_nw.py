@@ -297,7 +297,7 @@ class TestRunAirrnarciProfileNW:
                 assert rh.domains[0].chain_type == rn.domains[0].chain_type
 
     def test_empty_list_returns_empty(self):
-        assert run_gracer([], backend="profile_nw") == []
+        assert len(run_gracer([], backend="profile_nw")) == 0
 
     def test_restrict_to_heavy_excludes_light(self):
         results = run_gracer([VL], restrict=frozenset(["H"]), backend="profile_nw")

@@ -102,7 +102,7 @@ def test_vl_numbered_with_alpaca_in_species(backend):
 
 def test_empty_sequence_list_returns_empty():
     results = run_gracer([])
-    assert results == []
+    assert len(results) == 0
 
 
 def test_degenerate_amino_acids_do_not_raise():

@@ -1,208 +1,160 @@
 """
-Peak RSS memory benchmark during numbering across tools and datasets.
+Peak RSS memory benchmark coordinator — each tool runs in an isolated subprocess.
 
-Monitors RSS in a background thread (50 ms sampling) and reports:
-  - peak delta (MB) = peak RSS during call minus baseline before call
-  - MB per 1k sequences
+Each subprocess starts with a clean memory baseline, eliminating GC carry-over
+between tools that caused noisy measurements.
 
-Tools: GRACER-hmmer, GRACER-NW, ANARCI, ANARCI-II,
-       immunum (vectorized), antpack (batch)
-
-Usage (from benchmarks/):
-    conda run -n better_anarci python performance/memory.py
-    conda run -n better_anarci python performance/memory.py --datasets therasabdab --n 100
+Usage (from benchmarks/performance/):
+    python memory.py
+    python memory.py --datasets oas_heavy --counts 1000 5000 10000 50000 100000
+    python memory.py --exclude-tools anarci --ncpu 8
 """
 from __future__ import annotations
 
 import argparse
+import json
+import subprocess
 import sys
-import threading
-import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from utils import (
-    DATASETS,
-    SCHEME,
-    chain_restrict,
-    load_all_sequences,
-    sample_sequences,
-    silence_fd,
-)
+from utils import DATASETS
 
 import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import numpy as np
 import pandas as pd
-import psutil
 
 RESULTS_DIR = Path(__file__).parent / "results"
+TOOLS_DIR = Path(__file__).parent / "tools"
 
-# ── Tool availability ─────────────────────────────────────────────────────────
+# ── Styling ───────────────────────────────────────────────────────────────────
 
-try:
-    from gracer import stream_gracer as _stream_gracer
-    HAS_GRACER = True
-except ImportError:
-    HAS_GRACER = False
-    print("WARNING: gracer not installed; skipping", file=sys.stderr)
+PALETTE = {
+    "gracer_hmmer":   "#1565C0",
+    "gracer_nw":      "#42A5F5",
+    "immunum_polars": "#2E7D32",
+    "antpack_batch":  "#AD1457",
+}
 
-try:
-    from anarci import run_anarci as _anarci_run
-    HAS_ANARCI = True
-except ImportError:
-    HAS_ANARCI = False
-    print("WARNING: anarci not installed; skipping", file=sys.stderr)
+DISPLAY_LABELS = {
+    "gracer_hmmer":   "GRACER HMMER",
+    "gracer_nw":      "GRACER NW",
+    "immunum_polars": "immunum",
+    "antpack_batch":  "antpack",
+}
 
-try:
-    from anarcii import Anarcii as _Anarcii
-    _anarcii_model = _Anarcii(seq_type="antibody")
-    HAS_ANARCII = True
-except ImportError:
-    _anarcii_model = None
-    HAS_ANARCII = False
-    print("WARNING: anarcii not installed; skipping", file=sys.stderr)
+KEY_ORDER = ["gracer_hmmer", "gracer_nw", "antpack_batch", "immunum_polars"]
 
-try:
-    import immunum.polars as _imp
-    import polars as _pl
-    HAS_IMMUNUM = True
-except ImportError:
-    HAS_IMMUNUM = False
-    print("WARNING: immunum/polars not installed; skipping", file=sys.stderr)
+# ── Tool definitions ──────────────────────────────────────────────────────────
 
-try:
-    from antpack import SingleChainAnnotator as _SCA
-    HAS_ANTPACK = True
-except ImportError:
-    HAS_ANTPACK = False
-    print("WARNING: antpack not installed; skipping", file=sys.stderr)
-
-# ── RSS monitor ───────────────────────────────────────────────────────────────
-
-def peak_rss_mb(fn, *args, interval: float = 0.05) -> tuple[float, float]:
-    """Run fn(*args), return (peak_delta_mb, wall_seconds). Samples RSS every interval s."""
-    proc = psutil.Process()
-    baseline = proc.memory_info().rss
-    samples = [baseline]
-    stop = threading.Event()
-
-    def _sample():
-        while not stop.is_set():
-            try:
-                samples.append(proc.memory_info().rss)
-            except psutil.NoSuchProcess:
-                break
-            time.sleep(interval)
-
-    t = threading.Thread(target=_sample, daemon=True)
-    t.start()
-    t0 = time.perf_counter()
-    fn(*args)
-    elapsed = time.perf_counter() - t0
-    stop.set()
-    t.join()
-    return (max(samples) - baseline) / 1024**2, elapsed
+# Each entry: (tool_name, script_path, extra_args)
+# extra_args is a list of additional CLI flags beyond --dataset / --n / --ncpu
+_TOOL_SPECS: list[tuple[str, Path, list[str]]] = [
+    ("gracer_hmmer",   TOOLS_DIR / "bench_gracer_memory.py",   ["--backend", "hmmer"]),
+    ("gracer_nw",      TOOLS_DIR / "bench_gracer_memory.py",   ["--backend", "profile_nw"]),
+    ("antpack_batch",  TOOLS_DIR / "bench_antpack_memory.py",  []),
+    ("immunum_polars", TOOLS_DIR / "bench_immunum_memory.py",  []),
+]
 
 
-# ── Per-tool run functions ────────────────────────────────────────────────────
+# ── Subprocess runner ─────────────────────────────────────────────────────────
 
-def _run_stream_gracer(seqs, ncpu, backend, restrict):
-    for _ in _stream_gracer(seqs, scheme=SCHEME, ncpu=ncpu, backend=backend,
-                                restrict=restrict, species=["Homo sapiens"]):
-        pass
+def run_tool_subprocess(
+    script: Path,
+    dataset: str,
+    n: int,
+    ncpu: int,
+    extra_args: list[str],
+) -> dict | None:
+    """Spawn script in a fresh interpreter, return parsed JSON dict or None on error."""
+    cmd = [
+        sys.executable, str(script),
+        "--dataset", dataset,
+        "--n", str(n),
+        "--ncpu", str(ncpu),
+        *extra_args,
+    ]
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    except Exception as exc:
+        print(f"FAILED (subprocess error: {exc})", flush=True)
+        return None
+
+    if result.returncode != 0:
+        stderr_snippet = result.stderr.strip().splitlines()[-1] if result.stderr.strip() else "(no stderr)"
+        print(f"FAILED (exit {result.returncode}: {stderr_snippet})", flush=True)
+        return None
+
+    stdout = result.stdout.strip()
+    if not stdout:
+        print("FAILED (empty stdout)", flush=True)
+        return None
+
+    # Find the last line that looks like JSON (subprocess may print warnings earlier)
+    json_line = None
+    for line in reversed(stdout.splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            json_line = line
+            break
+
+    if json_line is None:
+        print(f"FAILED (no JSON in output: {stdout!r})", flush=True)
+        return None
+
+    try:
+        data = json.loads(json_line)
+    except json.JSONDecodeError as exc:
+        print(f"FAILED (JSON parse error: {exc})", flush=True)
+        return None
+
+    if "error" in data:
+        print(f"SKIPPED ({data['error']})", flush=True)
+        return None
+
+    return data
 
 
-def _run_anarci(named, ncpu, allow):
-    with silence_fd(1):
-        _anarci_run(named, scheme=SCHEME, output=False, ncpu=ncpu,
-                    allow=allow or None, allowed_species=["human"])
+# ── Benchmark coordinator ─────────────────────────────────────────────────────
 
-
-def _run_anarcii(seqs):
-    _anarcii_model.number(seqs)
-
-
-def _run_immunum_polars(seqs, chains):
-    df = _pl.DataFrame({"sequence": seqs})
-    df.with_columns(_imp.number(_pl.col("sequence"), chains=chains, scheme=SCHEME).alias("n"))
-
-
-def _run_antpack_batch(seqs, chains):
-    sc = _SCA(chains, scheme=SCHEME)
-    sc.analyze_seqs(seqs)
-
-
-# ── Main ──────────────────────────────────────────────────────────────────────
-
-def run_memory_benchmark(dataset, all_seqs, counts, ncpu, include_anarcii=False):
-    restrict = chain_restrict(dataset)
+def run_memory_benchmark(
+    dataset: str,
+    counts: list[int],
+    ncpu: int,
+    exclude_tools: set[str],
+) -> pd.DataFrame:
     rows = []
 
+    specs = [(name, script, extra) for name, script, extra in _TOOL_SPECS
+             if name not in exclude_tools]
+
     for n in counts:
-        if n > len(all_seqs):
-            print(f"  Skipping {n:,} — only {len(all_seqs):,} available")
-            continue
-        plain, named = sample_sequences(all_seqs, n)
         print(f"\n── N = {n:,} ─────────────────────────────────")
-
-        tasks = []
-        if HAS_GRACER:
-            tasks += [
-                ("gracer_hmmer", lambda s=plain, r=restrict["gracer"]: _run_stream_gracer(s, ncpu, "hmmer", r)),
-                ("gracer_nw",    lambda s=plain, r=restrict["gracer"]: _run_stream_gracer(s, ncpu, "profile_nw", r)),
-            ]
-        if HAS_ANARCI:
-            tasks.append(
-                ("anarci", lambda nm=named, r=restrict["anarci"]: _run_anarci(nm, ncpu, r))
-            )
-        if include_anarcii and HAS_ANARCII:
-            tasks.append(("anarcii", lambda s=plain: _run_anarcii(s)))
-        if HAS_IMMUNUM:
-            chains = restrict["antpack_immunum"]
-            tasks.append(("immunum_polars", lambda s=plain, c=chains: _run_immunum_polars(s, c)))
-        if HAS_ANTPACK:
-            chains = restrict["antpack_immunum"]
-            tasks.append(("antpack_batch", lambda s=plain, c=chains: _run_antpack_batch(s, c)))
-
-        for label, fn in tasks:
-            print(f"  {label:<25}  ", end="", flush=True)
-            try:
-                mem, t = peak_rss_mb(fn)
-            except Exception as exc:
-                print(f"SKIPPED ({exc.__class__.__name__}: {exc})", flush=True)
+        for tool_name, script, extra_args in specs:
+            label = f"{tool_name} (N={n:,})"
+            print(f"  {label:<35}  ", end="", flush=True)
+            data = run_tool_subprocess(script, dataset, n, ncpu, extra_args)
+            if data is None:
                 continue
-            print(f"{mem:7.1f} MB  {t:.2f}s", flush=True)
-            rows.append({"tool": label, "dataset": dataset, "n": n, "peak_mb": mem, "elapsed_s": t})
+            mem = data["peak_mb"]
+            elapsed = data["elapsed_s"]
+            print(f"{mem:7.1f} MB  {elapsed:.1f}s", flush=True)
+            rows.append({
+                "tool": tool_name,
+                "dataset": dataset,
+                "n": n,
+                "peak_mb": mem,
+                "elapsed_s": elapsed,
+            })
 
     return pd.DataFrame(rows)
 
 
-PALETTE = {
-    "gracer_hmmer":    "#1565C0",
-    "gracer_nw":       "#42A5F5",
-    "anarci":             "#E65100",
-    "anarcii":            "#7B1FA2",
-    "immunum_polars":     "#2E7D32",
-    "antpack_batch":      "#AD1457",
-}
+# ── Plotting ──────────────────────────────────────────────────────────────────
 
-DISPLAY_LABELS = {
-    "gracer_hmmer":    "GRACER HMMER",
-    "gracer_nw":       "GRACER NW",
-    "anarci":             "ANARCI",
-    "anarcii":            "ANARCI-II",
-    "immunum_polars":     "immunum",
-    "antpack_batch":      "antpack",
-}
-
-KEY_ORDER = ["anarci", "anarcii", "gracer_hmmer", "gracer_nw",
-             "antpack_batch", "immunum_polars"]
-
-
-def plot_results(df, dataset, out_dir):
+def plot_results(df: pd.DataFrame, dataset: str, out_dir: Path) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     present = [k for k in KEY_ORDER if k in df["tool"].values]
 
@@ -232,12 +184,15 @@ def plot_results(df, dataset, out_dir):
         ax.set_title(title)
         ax.grid(True, alpha=0.3)
 
-    fig.suptitle(
-        f"Memory benchmark — {dataset}",
-        fontsize=11,
+    fig.suptitle(f"Memory benchmark — {dataset}", fontsize=11)
+    fig.legend(
+        handles=handles,
+        labels=[DISPLAY_LABELS.get(t, t) for t in present],
+        loc="center right",
+        bbox_to_anchor=(1.15, 0.5),
+        fontsize=8,
+        frameon=True,
     )
-    fig.legend(handles=handles, labels=[DISPLAY_LABELS.get(t, t) for t in present],
-               loc="center right", bbox_to_anchor=(1.15, 0.5), fontsize=8, frameon=True)
     plt.tight_layout()
     out = out_dir / f"memory_{dataset}.png"
     plt.savefig(out, dpi=150, bbox_inches="tight")
@@ -245,31 +200,43 @@ def plot_results(df, dataset, out_dir):
     print(f"Plot → {out}")
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+# ── CLI ───────────────────────────────────────────────────────────────────────
+
+def main() -> None:
+    all_tool_names = [name for name, _, _ in _TOOL_SPECS]
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument("--datasets", nargs="+", default=["oas_heavy"],
                         choices=list(DATASETS), metavar="DATASET")
     parser.add_argument("--counts", nargs="+", type=int,
-                        default=[1_000, 5_000, 10_000, 50_000], metavar="N")
+                        default=[1_000, 5_000, 10_000, 50_000, 100_000], metavar="N")
     parser.add_argument("--ncpu", type=int, default=10)
-    parser.add_argument("--anarcii", action="store_true", default=False,
-                        help="Include ANARCI-II (very slow on CPU; off by default)")
+    parser.add_argument("--exclude-tools", nargs="+", default=[],
+                        choices=all_tool_names, metavar="TOOL",
+                        help="Tools to skip (e.g. --exclude-tools antpack_batch)")
     parser.add_argument("--outdir", type=Path, default=RESULTS_DIR)
     args = parser.parse_args()
 
     args.outdir.mkdir(parents=True, exist_ok=True)
+    exclude = set(args.exclude_tools)
     all_frames = []
 
     for dataset in args.datasets:
         print(f"\n{'='*60}\nDataset: {dataset}\n{'='*60}")
-        all_seqs = load_all_sequences(dataset)
-        print(f"  {len(all_seqs):,} sequences available, ncpu={args.ncpu}")
+        print(f"  ncpu={args.ncpu}, counts={args.counts}")
 
-        df = run_memory_benchmark(dataset, all_seqs, args.counts, args.ncpu,
-                                   include_anarcii=args.anarcii)
+        df = run_memory_benchmark(dataset, args.counts, args.ncpu, exclude)
+        if df.empty:
+            print("  No results collected for this dataset.")
+            continue
         all_frames.append(df)
         plot_results(df, dataset, args.outdir)
+
+    if not all_frames:
+        print("\nNo results to save.")
+        return
 
     combined = pd.concat(all_frames, ignore_index=True)
     csv_path = args.outdir / "memory_all.csv"

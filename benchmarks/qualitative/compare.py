@@ -57,8 +57,8 @@ def load_sequences_ordered(dataset: str, n: int) -> list[str]:
         return seqs[:n]
     elif dataset == "therasabdab":
         df = _pd.read_csv(path)
-        heavy = df["HeavySequence"].dropna().tolist()
-        light = df["LightSequence"].dropna().tolist()
+        heavy = df["HeavySequence"].dropna().pipe(lambda s: s[s.str.lower() != "na"]).tolist()
+        light = df["LightSequence"].dropna().pipe(lambda s: s[s.str.lower() != "na"]).tolist()
         seqs = heavy + light
         return seqs[:n]
     else:
@@ -166,6 +166,17 @@ def run_anarcii(seqs):
     return pd.DataFrame(rows)
 
 
+_ANTPACK_REGION_MAP = {
+    "fmwk1": "fwr1_aa",
+    "cdr1":  "cdr1_aa",
+    "fmwk2": "fwr2_aa",
+    "cdr2":  "cdr2_aa",
+    "fmwk3": "fwr3_aa",
+    "cdr3":  "cdr3_aa",
+    "fmwk4": "fwr4_aa",
+}
+
+
 def run_antpack(seqs, chains):
     from antpack import SingleChainAnnotator, VJGeneTool
     sc = SingleChainAnnotator(chains, scheme=SCHEME)
@@ -178,7 +189,13 @@ def run_antpack(seqs, chains):
             rows.append(_null_row(i, seq, err or "no_result"))
             continue
         pairs = [(pos, aa) for pos, aa in zip(positions, seq) if pos != "-"]
-        regions = region_from_pos_aa(pairs)
+        cdr_labels = sc.assign_cdr_labels(positions, chain_type)
+        buckets: dict[str, list[str]] = {v: [] for v in _ANTPACK_REGION_MAP.values()}
+        for label, aa in zip(cdr_labels, seq):
+            col = _ANTPACK_REGION_MAP.get(label)
+            if col:
+                buckets[col].append(aa)
+        regions = {col: "".join(aas) or None for col, aas in buckets.items()}
         v_call = j_call = None
         try:
             vj_res = vj.assign_vj_genes(aln, seq, "human")
@@ -195,23 +212,50 @@ def run_antpack(seqs, chains):
     return pd.DataFrame(rows)
 
 
+_IMMUNUM_SEG_MAP = {
+    "fr1": "fwr1_aa", "cdr1": "cdr1_aa",
+    "fr2": "fwr2_aa", "cdr2": "cdr2_aa",
+    "fr3": "fwr3_aa", "cdr3": "cdr3_aa",
+    "fr4": "fwr4_aa",
+}
+
+
 def run_immunum(seqs, chains):
-    import immunum
-    ann = immunum.Annotator(chains=chains, scheme=SCHEME)
+    import polars as pl
+    import immunum.polars as imp
+
+    df = pl.DataFrame({"seq_id": list(range(len(seqs))), "sequence": seqs})
+    df = df.with_columns(
+        imp.number(pl.col("sequence"), chains=chains, scheme=SCHEME).alias("numbered"),
+        imp.segment(pl.col("sequence"), chains=chains, scheme=SCHEME).alias("segmented"),
+    )
+
     rows = []
-    for i, seq in enumerate(seqs):
-        r = ann.number(seq)
-        if r is None or getattr(r, "error", None) or not getattr(r, "numbering", None):
-            rows.append(_null_row(i, seq, getattr(r, "error", "no_result") if r else "no_result"))
+    for row in df.iter_rows(named=True):
+        i = row["seq_id"]
+        seq = row["sequence"]
+        numbered = row["numbered"] or {}
+        segmented = row["segmented"] or {}
+
+        if numbered.get("error") or not numbered.get("positions"):
+            rows.append(_null_row(i, seq, numbered.get("error", "no_result")))
             continue
-        pairs = list(r.numbering.items())
-        regions = region_from_pos_aa(pairs)
+
+        numbering_str = "|".join(
+            f"{p}:{a}" for p, a in zip(numbered["positions"], numbered["residues"])
+        )
+
+        regions = {col: None for col in REGION_COLS}
+        if not segmented.get("error"):
+            for seg_key, col in _IMMUNUM_SEG_MAP.items():
+                val = segmented.get(seg_key)
+                regions[col] = val or None
+
         rows.append({
             "seq_id": i, "sequence": seq,
-            "chain_type": getattr(r, "chain", None),
+            "chain_type": numbered.get("chain"),
             "v_call": None, "j_call": None,
-            "numbering": "|".join(f"{p}:{a}" for p, a in pairs),
-            "error": None,
+            "numbering": numbering_str, "error": None,
             **regions,
         })
     return pd.DataFrame(rows)

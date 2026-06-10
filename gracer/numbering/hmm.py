@@ -31,9 +31,9 @@ def _as_str(val: bytes | str) -> str:
 _anarci_path = os.path.split(__file__)[0]
 HMM_path = os.path.join(_anarci_path, "..", "build_database", "database", "hmms")
 
-# Module-level HMM cache: database name -> list of pyhmmer HMM objects.
-# Populated lazily on first use so the file is only read once per process.
-_hmm_cache: dict[str, list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]]] = {}
+# Module-level HMM cache: (database, restrict, species_prefix) -> list of pyhmmer HMM objects.
+# Populated lazily on first use so the file is only read once per (database, filter) combination.
+_hmm_cache: dict[tuple, list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]]] = {}
 
 # IMGT reference match states 1–128 (used to slice aligned HMM positions).
 all_reference_states: list[int] = list(range(1, IMGT_N_STATES + 1))
@@ -48,8 +48,13 @@ _ORD_X   = 120  # ord('x') — match/insert byte in the translated reference
 _ORD_DOT = 46   # ord('.') — deletion byte in the posterior-probabilities string
 
 
-def _get_hmms(hmm_database: str = "germline") -> list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]]:
-    if hmm_database not in _hmm_cache:
+def _get_hmms(
+    hmm_database: str = "germline",
+    restrict: frozenset[str] | None = None,
+    species_prefix: tuple[str, ...] | None = None,
+) -> list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]]:
+    cache_key = (hmm_database, restrict, species_prefix)
+    if cache_key not in _hmm_cache:
         hmm_file_path = os.path.join(HMM_path, f"{hmm_database}.hmm")
         if not os.path.exists(hmm_file_path):
             raise DatabaseError(
@@ -57,9 +62,16 @@ def _get_hmms(hmm_database: str = "germline") -> list[pyhmmer.plan7.HMM[pyhmmer.
                 "Run 'gracer --build' to build the database first."
             )
         with pyhmmer.plan7.HMMFile(hmm_file_path) as hmm_file:
-            hmms: list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]] = list(hmm_file)
-            _hmm_cache[hmm_database] = hmms
-    return _hmm_cache[hmm_database]
+            hmms: list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]] = []
+            for hmm in hmm_file:
+                name = _as_str(hmm.name)
+                if restrict and name.split("_")[-1] not in restrict:
+                    continue
+                if species_prefix and not name.startswith(species_prefix):
+                    continue
+                hmms.append(hmm)
+        _hmm_cache[cache_key] = hmms
+    return _hmm_cache[cache_key]
 
 
 def get_hmm_length(species: str, ctype: str) -> int:
@@ -260,11 +272,12 @@ def run_hmmer(
         for name, seq in sequence_list
     ]
 
-    hmms = _get_hmms(hmm_database)
-    if restrict is not None:
-        filtered = [h for h in hmms if h.name.split("_")[-1] in restrict]
-        if filtered:
-            hmms = filtered
+    species_prefix = tuple(label_to_key(s) for s in hmmer_species) if hmmer_species else None
+    hmms = _get_hmms(
+        hmm_database,
+        frozenset(restrict) if restrict is not None else None,
+        species_prefix,
+    )
 
     all_tophits = list(
         pyhmmer.hmmer.hmmscan(

@@ -58,6 +58,15 @@ _REGION_DEFS: dict[str, dict[str, tuple[int, int]]] = {
 
 REGION_LABELS = ("fwr1", "cdr1", "fwr2", "cdr2", "fwr3", "cdr3", "fwr4")
 
+# Pre-built pos→label lookup per scheme key — avoids an O(7) scan per position at call time.
+_POS_TO_REGION: dict[str, dict[int, str]] = {}
+for _key, _rdef in _REGION_DEFS.items():
+    _lookup: dict[int, str] = {}
+    for _label, (_start, _end) in _rdef.items():
+        for _p in range(_start, _end + 1):
+            _lookup[_p] = _label
+    _POS_TO_REGION[_key] = _lookup
+
 
 def extract_regions(numbering: list[tuple[tuple[int, str], str]], scheme: str, chain_type: str) -> dict[str, str]:
     """
@@ -73,19 +82,17 @@ def extract_regions(numbering: list[tuple[tuple[int, str], str]], scheme: str, c
         chain_class = "H" if chain_type == "H" else "L"
         key = f"{scheme}_{chain_class}"
 
-    region_def = _REGION_DEFS.get(key)
-    if region_def is None:
+    pos_to_region = _POS_TO_REGION.get(key)
+    if pos_to_region is None:
         return {}
 
     buckets: dict[str, list[str]] = {label: [] for label in REGION_LABELS}
     for (pos, _ins), aa in numbering:
         if aa == "-":
             continue
-        for label in REGION_LABELS:
-            start, end = region_def[label]
-            if start <= pos <= end:
-                buckets[label].append(aa)
-                break
+        label = pos_to_region.get(pos)
+        if label is not None:
+            buckets[label].append(aa)
 
     return {label: "".join(aas) for label, aas in buckets.items()}
 

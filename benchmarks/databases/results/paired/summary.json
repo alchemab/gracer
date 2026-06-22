@@ -1,0 +1,606 @@
+{
+  "per_chain": {
+    "H": {
+      "sources": {
+        "ogrdb": {
+          "n_input": 21839,
+          "n_numbered": 21839,
+          "n_v_assigned": 21839,
+          "coverage_pct": 100.0,
+          "v_assigned_pct": 100.0,
+          "v_pident_mean": 0.996,
+          "v_pident_quantiles": {
+            "p05": 0.98,
+            "p25": 1.0,
+            "p50": 1.0,
+            "p75": 1.0,
+            "p95": 1.0
+          },
+          "v_pident_ge_0_97_pct": 96.75,
+          "v_pident_ge_0_99_pct": 84.63,
+          "v_pident_eq_1_0_pct": 80.81
+        },
+        "genedb": {
+          "n_input": 21839,
+          "n_numbered": 21839,
+          "n_v_assigned": 21839,
+          "coverage_pct": 100.0,
+          "v_assigned_pct": 100.0,
+          "v_pident_mean": 0.996,
+          "v_pident_quantiles": {
+            "p05": 0.99,
+            "p25": 1.0,
+            "p50": 1.0,
+            "p75": 1.0,
+            "p95": 1.0
+          },
+          "v_pident_ge_0_97_pct": 96.77,
+          "v_pident_ge_0_99_pct": 85.3,
+          "v_pident_eq_1_0_pct": 81.56
+        }
+      },
+      "head_to_head": {
+        "n_both_assigned": 21839,
+        "v_gene_concordance_pct": 98.2,
+        "mean_pident_ogrdb_minus_genedb": -0.0,
+        "median_pident_ogrdb_minus_genedb": 0.0,
+        "n_ogrdb_higher": 9,
+        "n_genedb_higher": 228,
+        "n_equal": 21602,
+        "n_only_ogrdb_assigned": 0,
+        "n_only_genedb_assigned": 0
+      },
+      "allele_inventory": {
+        "n_ogrdb_v_alleles": 196,
+        "n_genedb_v_alleles": 279,
+        "n_shared": 153,
+        "n_ogrdb_only": 43,
+        "n_genedb_only": 126,
+        "ogrdb_only_examples": [
+          "IGHV1-3*04",
+          "IGHV1-58*03",
+          "IGHV1-69*18",
+          "IGHV1-69*20",
+          "IGHV1-69*i04",
+          "IGHV3-16*02",
+          "IGHV3-16*03",
+          "IGHV3-16*04",
+          "IGHV3-21*05",
+          "IGHV3-21*07",
+          "IGHV3-25*04",
+          "IGHV3-30*20",
+          "IGHV3-30*i02",
+          "IGHV3-35*01",
+          "IGHV3-38*01",
+          "IGHV3-38*02",
+          "IGHV3-38*03",
+          "IGHV3-38-3*01",
+          "IGHV3-47*01",
+          "IGHV3-47*02",
+          "IGHV3-53*05",
+          "IGHV3-69-1*01",
+          "IGHV3-69-1*02",
+          "IGHV4-30-4*08",
+          "IGHV4-30-4*09",
+          "IGHV4-30-4*i02",
+          "IGHV4-31*11",
+          "IGHV4-39*08",
+          "IGHV4-39*09",
+          "IGHV4-39*i03",
+          "IGHV4-4*03",
+          "IGHV4-4*09",
+          "IGHV4-4*10",
+          "IGHV4-59*12",
+          "IGHV4-59*i03",
+          "IGHV4-61*10",
+          "IGHV4-61*11",
+          "IGHV4-61*i04",
+          "IGHV4-NL1*01",
+          "IGHV5-51*06",
+          "IGHV7-81*01",
+          "IGHV8-51-1*04",
+          "IGHV8-51-1*05"
+        ],
+        "genedb_only_examples": [
+          "IGHV1-2*01",
+          "IGHV1-2*09",
+          "IGHV1-3*03",
+          "IGHV1-45*01",
+          "IGHV1-46*02",
+          "IGHV1-69*08",
+          "IGHV1-69*11",
+          "IGHV1-69*16",
+          "IGHV1-69*21",
+          "IGHV1-69D*05",
+          "IGHV2-26*03",
+          "IGHV2-26*05",
+          "IGHV2-5*04",
+          "IGHV2-5*05",
+          "IGHV2-5*06",
+          "IGHV2-5*08",
+          "IGHV2-5*09",
+          "IGHV2-5*11",
+          "IGHV2-70*10",
+          "IGHV2-70*11",
+          "IGHV2-70*12",
+          "IGHV2-70*13",
+          "IGHV2-70*16",
+          "IGHV2-70*17",
+          "IGHV2-70*18",
+          "IGHV2-70*19",
+          "IGHV2-70*21",
+          "IGHV2-70*23",
+          "IGHV3-11*03",
+          "IGHV3-13*02",
+          "IGHV3-13*03",
+          "IGHV3-15*02",
+          "IGHV3-15*03",
+          "IGHV3-15*04",
+          "IGHV3-15*05",
+          "IGHV3-15*06",
+          "IGHV3-15*08",
+          "IGHV3-15*09",
+          "IGHV3-20*05",
+          "IGHV3-21*02",
+          "IGHV3-21*04",
+          "IGHV3-21*08",
+          "IGHV3-23*02",
+          "IGHV3-23*05",
+          "IGHV3-30*05",
+          "IGHV3-30*06",
+          "IGHV3-30*07",
+          "IGHV3-30*08",
+          "IGHV3-30*09",
+          "IGHV3-30*10",
+          "IGHV3-30*11",
+          "IGHV3-30*12",
+          "IGHV3-30*13",
+          "IGHV3-30*14",
+          "IGHV3-30*15",
+          "IGHV3-30*16",
+          "IGHV3-30*17",
+          "IGHV3-30*19",
+          "IGHV3-30-3*02",
+          "IGHV3-30-7*01",
+          "IGHV3-30-9*01",
+          "IGHV3-33*02",
+          "IGHV3-33*03",
+          "IGHV3-33*04",
+          "IGHV3-33*05",
+          "IGHV3-33*07",
+          "IGHV3-43D*06",
+          "IGHV3-49*01",
+          "IGHV3-49*02",
+          "IGHV3-53*03",
+          "IGHV3-53*06",
+          "IGHV3-62*04",
+          "IGHV3-64*03",
+          "IGHV3-64*04",
+          "IGHV3-64*05",
+          "IGHV3-66*04",
+          "IGHV3-66*05",
+          "IGHV3-7*02",
+          "IGHV3-74*02",
+          "IGHV3-74*03",
+          "IGHV4-28*04",
+          "IGHV4-28*06",
+          "IGHV4-30-2*02",
+          "IGHV4-30-2*03",
+          "IGHV4-30-2*07",
+          "IGHV4-30-4*02",
+          "IGHV4-30-4*10",
+          "IGHV4-30-6*01",
+          "IGHV4-30-8*01",
+          "IGHV4-31*02",
+          "IGHV4-31*04",
+          "IGHV4-31*05",
+          "IGHV4-31*10",
+          "IGHV4-31*13",
+          "IGHV4-34*02",
+          "IGHV4-34*04",
+          "IGHV4-34*05",
+          "IGHV4-34*08",
+          "IGHV4-34*09",
+          "IGHV4-34*10",
+          "IGHV4-34*11",
+          "IGHV4-34*12",
+          "IGHV4-38-2*03",
+          "IGHV4-39*02",
+          "IGHV4-39*05",
+          "IGHV4-39*06",
+          "IGHV4-39*10",
+          "IGHV4-59*02",
+          "IGHV4-59*03",
+          "IGHV4-59*04",
+          "IGHV4-59*05",
+          "IGHV4-59*06",
+          "IGHV4-59*07",
+          "IGHV4-59*10",
+          "IGHV4-59*13",
+          "IGHV4-61*03",
+          "IGHV4-61*05",
+          "IGHV4-61*08",
+          "IGHV4-61*09",
+          "IGHV4-61*12",
+          "IGHV4-61*13",
+          "IGHV5-10-1*02",
+          "IGHV5-10-1*04",
+          "IGHV5-51*02",
+          "IGHV5-51*04",
+          "IGHV6-1*02"
+        ]
+      },
+      "genedb_higher_identity_classification": {
+        "n_total": 228,
+        "by_class": {
+          "exclusive_only": 206,
+          "shared_only": 16,
+          "mixed_tie": 6
+        },
+        "by_class_pct": {
+          "exclusive_only": 90.35,
+          "shared_only": 7.02,
+          "mixed_tie": 2.63
+        }
+      },
+      "ogrdb_higher_identity_classification": {
+        "n_total": 9,
+        "by_class": {
+          "exclusive_only": 6,
+          "shared_only": 3
+        },
+        "by_class_pct": {
+          "exclusive_only": 66.67,
+          "shared_only": 33.33
+        }
+      },
+      "top15_genedb_only_alleles_with_higher_identity": [
+        {
+          "allele": "IGHV4-59*03",
+          "n_sequences": 132
+        },
+        {
+          "allele": "IGHV2-5*11",
+          "n_sequences": 42
+        },
+        {
+          "allele": "IGHV2-70*23",
+          "n_sequences": 11
+        },
+        {
+          "allele": "IGHV4-59*04",
+          "n_sequences": 5
+        },
+        {
+          "allele": "IGHV3-74*03",
+          "n_sequences": 5
+        },
+        {
+          "allele": "IGHV3-21*08",
+          "n_sequences": 4
+        },
+        {
+          "allele": "IGHV2-5*04",
+          "n_sequences": 3
+        },
+        {
+          "allele": "IGHV3-15*05",
+          "n_sequences": 3
+        },
+        {
+          "allele": "IGHV4-59*05",
+          "n_sequences": 3
+        },
+        {
+          "allele": "IGHV4-39*02",
+          "n_sequences": 2
+        },
+        {
+          "allele": "IGHV2-70*17",
+          "n_sequences": 1
+        },
+        {
+          "allele": "IGHV3-23*05",
+          "n_sequences": 1
+        },
+        {
+          "allele": "IGHV4-59*02",
+          "n_sequences": 1
+        },
+        {
+          "allele": "IGHV2-26*05",
+          "n_sequences": 1
+        },
+        {
+          "allele": "IGHV3-66*04",
+          "n_sequences": 1
+        }
+      ],
+      "top15_ogrdb_only_alleles_with_higher_identity": [
+        {
+          "allele": "IGHV1-3*04",
+          "n_sequences": 3
+        },
+        {
+          "allele": "IGHV3-21*05",
+          "n_sequences": 2
+        },
+        {
+          "allele": "IGHV3-21*07",
+          "n_sequences": 1
+        },
+        {
+          "allele": "IGHV3-69-1*01",
+          "n_sequences": 1
+        },
+        {
+          "allele": "IGHV3-69-1*02",
+          "n_sequences": 1
+        }
+      ]
+    },
+    "K": {
+      "sources": {
+        "ogrdb": {
+          "n_input": 13439,
+          "n_numbered": 13439,
+          "n_v_assigned": 13439,
+          "coverage_pct": 100.0,
+          "v_assigned_pct": 100.0,
+          "v_pident_mean": 0.996,
+          "v_pident_quantiles": {
+            "p05": 0.989,
+            "p25": 1.0,
+            "p50": 1.0,
+            "p75": 1.0,
+            "p95": 1.0
+          },
+          "v_pident_ge_0_97_pct": 97.54,
+          "v_pident_ge_0_99_pct": 76.47,
+          "v_pident_eq_1_0_pct": 76.47
+        },
+        "genedb": {
+          "n_input": 13439,
+          "n_numbered": 13439,
+          "n_v_assigned": 13439,
+          "coverage_pct": 100.0,
+          "v_assigned_pct": 100.0,
+          "v_pident_mean": 0.996,
+          "v_pident_quantiles": {
+            "p05": 0.989,
+            "p25": 1.0,
+            "p50": 1.0,
+            "p75": 1.0,
+            "p95": 1.0
+          },
+          "v_pident_ge_0_97_pct": 97.52,
+          "v_pident_ge_0_99_pct": 75.24,
+          "v_pident_eq_1_0_pct": 75.24
+        }
+      },
+      "head_to_head": {
+        "n_both_assigned": 13439,
+        "v_gene_concordance_pct": 99.05,
+        "mean_pident_ogrdb_minus_genedb": 0.0,
+        "median_pident_ogrdb_minus_genedb": 0.0,
+        "n_ogrdb_higher": 178,
+        "n_genedb_higher": 6,
+        "n_equal": 13255,
+        "n_only_ogrdb_assigned": 0,
+        "n_only_genedb_assigned": 0
+      },
+      "allele_inventory": {
+        "n_ogrdb_v_alleles": 66,
+        "n_genedb_v_alleles": 84,
+        "n_shared": 57,
+        "n_ogrdb_only": 9,
+        "n_genedb_only": 27,
+        "ogrdb_only_examples": [
+          "IGKV1-NL1*01",
+          "IGKV1D-42*01",
+          "IGKV1D-42*02",
+          "IGKV1D-8*04",
+          "IGKV2-18*01",
+          "IGKV2-30*02",
+          "IGKV2D-18*01",
+          "IGKV3-7*04",
+          "IGKV6D-41*01"
+        ],
+        "genedb_only_examples": [
+          "IGKV1-12*02",
+          "IGKV1-13*02",
+          "IGKV1-16*01",
+          "IGKV1-17*02",
+          "IGKV1-27*03",
+          "IGKV1-40-1*01",
+          "IGKV1-5*02",
+          "IGKV1-6*02",
+          "IGKV1-8*04",
+          "IGKV1-9*03",
+          "IGKV1D-12*02",
+          "IGKV1D-13*01",
+          "IGKV1D-40-1*01",
+          "IGKV1D-7-1*01",
+          "IGKV1D-8*03",
+          "IGKV2-29*03",
+          "IGKV2-40*02",
+          "IGKV2D-26*01",
+          "IGKV2D-26*02",
+          "IGKV2D-26*04",
+          "IGKV2D-28*02",
+          "IGKV2D-40*02",
+          "IGKV3-11*02",
+          "IGKV3-15*02",
+          "IGKV3-20*02",
+          "IGKV3D-11*03",
+          "IGKV4-1*03"
+        ]
+      },
+      "genedb_higher_identity_classification": {
+        "n_total": 6,
+        "by_class": {
+          "exclusive_only": 6
+        },
+        "by_class_pct": {
+          "exclusive_only": 100.0
+        }
+      },
+      "ogrdb_higher_identity_classification": {
+        "n_total": 178,
+        "by_class": {
+          "exclusive_only": 176,
+          "shared_only": 1,
+          "unknown": 1
+        },
+        "by_class_pct": {
+          "exclusive_only": 98.88,
+          "shared_only": 0.56,
+          "unknown": 0.56
+        }
+      },
+      "top15_genedb_only_alleles_with_higher_identity": [
+        {
+          "allele": "IGKV3-20*02",
+          "n_sequences": 6
+        }
+      ],
+      "top15_ogrdb_only_alleles_with_higher_identity": [
+        {
+          "allele": "IGKV2-30*02",
+          "n_sequences": 153
+        },
+        {
+          "allele": "IGKV1D-8*04",
+          "n_sequences": 23
+        }
+      ]
+    },
+    "L": {
+      "sources": {
+        "ogrdb": {
+          "n_input": 8400,
+          "n_numbered": 8400,
+          "n_v_assigned": 8400,
+          "coverage_pct": 100.0,
+          "v_assigned_pct": 100.0,
+          "v_pident_mean": 0.997,
+          "v_pident_quantiles": {
+            "p05": 0.989,
+            "p25": 1.0,
+            "p50": 1.0,
+            "p75": 1.0,
+            "p95": 1.0
+          },
+          "v_pident_ge_0_97_pct": 97.95,
+          "v_pident_ge_0_99_pct": 84.67,
+          "v_pident_eq_1_0_pct": 84.67
+        },
+        "genedb": {
+          "n_input": 8400,
+          "n_numbered": 8400,
+          "n_v_assigned": 8400,
+          "coverage_pct": 100.0,
+          "v_assigned_pct": 100.0,
+          "v_pident_mean": 0.998,
+          "v_pident_quantiles": {
+            "p05": 0.989,
+            "p25": 1.0,
+            "p50": 1.0,
+            "p75": 1.0,
+            "p95": 1.0
+          },
+          "v_pident_ge_0_97_pct": 98.0,
+          "v_pident_ge_0_99_pct": 88.75,
+          "v_pident_eq_1_0_pct": 88.75
+        }
+      },
+      "head_to_head": {
+        "n_both_assigned": 8400,
+        "v_gene_concordance_pct": 100.0,
+        "mean_pident_ogrdb_minus_genedb": -0.0,
+        "median_pident_ogrdb_minus_genedb": 0.0,
+        "n_ogrdb_higher": 1,
+        "n_genedb_higher": 351,
+        "n_equal": 8048,
+        "n_only_ogrdb_assigned": 0,
+        "n_only_genedb_assigned": 0
+      },
+      "allele_inventory": {
+        "n_ogrdb_v_alleles": 77,
+        "n_genedb_v_alleles": 93,
+        "n_shared": 65,
+        "n_ogrdb_only": 12,
+        "n_genedb_only": 28,
+        "ogrdb_only_examples": [
+          "IGLV1-36*01_c330g",
+          "IGLV1-41*01",
+          "IGLV1-50*01",
+          "IGLV11-55*01",
+          "IGLV11-55*02",
+          "IGLV2-14*01_g168t_t198g_c337t",
+          "IGLV2-33*01",
+          "IGLV3-12*01",
+          "IGLV3-13*01",
+          "IGLV3-16*01_t145g_t146c",
+          "IGLV3-25*03_g74c",
+          "IGLV4-60*03_c259t"
+        ],
+        "genedb_only_examples": [
+          "IGLV1-40*02",
+          "IGLV1-40*03",
+          "IGLV1-44*04",
+          "IGLV1-47*03",
+          "IGLV10-54*06",
+          "IGLV2-11*02",
+          "IGLV2-11*03",
+          "IGLV2-14*02",
+          "IGLV2-18*03",
+          "IGLV2-18*04",
+          "IGLV2-23*01",
+          "IGLV2-23*05",
+          "IGLV2-8*02",
+          "IGLV2-8*04",
+          "IGLV3-1*02",
+          "IGLV3-10*02",
+          "IGLV3-10*03",
+          "IGLV3-10*04",
+          "IGLV3-21*01",
+          "IGLV3-25*01",
+          "IGLV3-9*02",
+          "IGLV4-60*01",
+          "IGLV4-69*02",
+          "IGLV5-39*02",
+          "IGLV5-45*05",
+          "IGLV7-46*05",
+          "IGLV9-49*02",
+          "IGLV9-49*03"
+        ]
+      },
+      "genedb_higher_identity_classification": {
+        "n_total": 351,
+        "by_class": {
+          "shared_only": 351
+        },
+        "by_class_pct": {
+          "shared_only": 100.0
+        }
+      },
+      "ogrdb_higher_identity_classification": {
+        "n_total": 1,
+        "by_class": {
+          "exclusive_only": 1
+        },
+        "by_class_pct": {
+          "exclusive_only": 100.0
+        }
+      },
+      "top15_genedb_only_alleles_with_higher_identity": [],
+      "top15_ogrdb_only_alleles_with_higher_identity": [
+        {
+          "allele": "IGLV2-14*01_g168t_t198g_c337t",
+          "n_sequences": 1
+        }
+      ]
+    }
+  }
+}

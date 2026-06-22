@@ -1,0 +1,20 @@
+schema_version: 1
+source_priority: [ogrdb, gene_db, custom_fasta]
+
+filters:
+  exclude_pseudogenes: true
+  exclude_partial: true
+
+ogrdb:
+  enabled: true
+  version: latest
+  species:
+    - label: "Homo sapiens"
+      loci: [IGH, IGK, IGL]
+
+gene_db:
+  enabled: false
+  version: latest
+  species: []
+
+custom_fasta: []

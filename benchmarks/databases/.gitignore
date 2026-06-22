@@ -1,0 +1,2 @@
+# Cached HMM databases. Reproducible from configs/*.yml via the benchmark script.
+snapshots/

@@ -1,0 +1,2 @@
+seq_id,sequence,chain_type_ogrdb,v_call_ogrdb,v_pident_ogrdb,j_call_ogrdb,j_pident_ogrdb,error_ogrdb,chain_type_genedb,v_call_genedb,v_pident_genedb,j_call_genedb,j_pident_genedb,error_genedb,v_call_ogrdb_class
+29276,QSALTQPASVSGSPGQSITISCTGTSSDVGGYDSVSWYQQHPGKAPKLMIYDVTKRPSGVSYRFSGSRSGNTASLTISGLQAEDEADYYCSSYTSSSTLAFGGGTKLTVL,L,IGLV2-14*01_g168t_t198g_c337t,0.946808510638298,"IGLJ2*01,IGLJ3*01,IGLJ3*02",0.8333333333333334,,L,"IGLV2-14*03,IGLV2-14*04",0.9361702127659576,"IGLJ2*01,IGLJ3*01,IGLJ3*02",0.8333333333333334,,exclusive_only

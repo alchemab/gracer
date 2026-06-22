@@ -268,53 +268,39 @@ class SequenceResult:
         d = self._domain0()
         return d.bitscore if d else None
 
+    def _hit(self, key: str) -> object:
+        d = self._domain0()
+        return d.germlines.get(key) if d else None
+
     @property
     def v_call(self) -> object:
-        d = self._domain0()
-        if d and d.germlines.get("v_gene"):
-            v = d.germlines["v_gene"]
-            if len(v) > 2 and v[2]:
-                return ",".join(n[1] for n in v[2])
-            return v[0][1]
-        return None
+        h = self._hit("v_gene")
+        return h.call if h else None
 
     @property
     def v_call_identity(self) -> object:
-        d = self._domain0()
-        if d and d.germlines.get("v_gene"):
-            return d.germlines["v_gene"][1]
-        return None
+        h = self._hit("v_gene")
+        return h.identity if h else None
 
     @property
     def v_call_species(self) -> object:
-        d = self._domain0()
-        if d and d.germlines.get("v_gene"):
-            return d.germlines["v_gene"][0][0]
-        return None
+        h = self._hit("v_gene")
+        return h.species if h else None
 
     @property
     def j_call(self) -> object:
-        d = self._domain0()
-        if d and d.germlines.get("j_gene"):
-            j = d.germlines["j_gene"]
-            if len(j) > 2 and j[2]:
-                return ",".join(n[1] for n in j[2])
-            return j[0][1]
-        return None
+        h = self._hit("j_gene")
+        return h.call if h else None
 
     @property
     def j_call_identity(self) -> object:
-        d = self._domain0()
-        if d and d.germlines.get("j_gene"):
-            return d.germlines["j_gene"][1]
-        return None
+        h = self._hit("j_gene")
+        return h.identity if h else None
 
     @property
     def j_call_species(self) -> object:
-        d = self._domain0()
-        if d and d.germlines.get("j_gene"):
-            return d.germlines["j_gene"][0][0]
-        return None
+        h = self._hit("j_gene")
+        return h.species if h else None
 
     @property
     def v_aa_mismatch(self) -> object:
@@ -338,27 +324,18 @@ class SequenceResult:
 
     @property
     def d_call(self) -> object:
-        d = self._domain0()
-        if d and d.germlines.get("d_gene"):
-            dg = d.germlines["d_gene"]
-            if len(dg) > 2 and dg[2]:
-                return ",".join(n[1] for n in dg[2])
-            return dg[0][1]
-        return None
+        h = self._hit("d_gene")
+        return h.call if h else None
 
     @property
     def d_call_identity(self) -> object:
-        d = self._domain0()
-        if d and d.germlines.get("d_gene"):
-            return d.germlines["d_gene"][1]
-        return None
+        h = self._hit("d_gene")
+        return h.identity if h else None
 
     @property
     def d_call_species(self) -> object:
-        d = self._domain0()
-        if d and d.germlines.get("d_gene"):
-            return d.germlines["d_gene"][0][0]
-        return None
+        h = self._hit("d_gene")
+        return h.species if h else None
 
     @property
     def d_frame(self) -> object:
@@ -367,27 +344,18 @@ class SequenceResult:
 
     @property
     def d2_call(self) -> object:
-        d = self._domain0()
-        if d and d.germlines.get("d2_gene"):
-            dg = d.germlines["d2_gene"]
-            if len(dg) > 2 and dg[2]:
-                return ",".join(n[1] for n in dg[2])
-            return dg[0][1]
-        return None
+        h = self._hit("d2_gene")
+        return h.call if h else None
 
     @property
     def d2_call_identity(self) -> object:
-        d = self._domain0()
-        if d and d.germlines.get("d2_gene"):
-            return d.germlines["d2_gene"][1]
-        return None
+        h = self._hit("d2_gene")
+        return h.identity if h else None
 
     @property
     def d2_call_species(self) -> object:
-        d = self._domain0()
-        if d and d.germlines.get("d2_gene"):
-            return d.germlines["d2_gene"][0][0]
-        return None
+        h = self._hit("d2_gene")
+        return h.species if h else None
 
     @property
     def d2_aa_mismatch(self) -> object:
@@ -401,20 +369,13 @@ class SequenceResult:
 
     @property
     def c_call(self) -> object:
-        d = self._domain0()
-        if d and d.germlines.get("c_gene"):
-            cg = d.germlines["c_gene"]
-            if len(cg) > 2 and cg[2]:
-                return ",".join(n[1] for n in cg[2])
-            return cg[0][1]
-        return None
+        h = self._hit("c_gene")
+        return h.call if h else None
 
     @property
     def c_call_identity(self) -> object:
-        d = self._domain0()
-        if d and d.germlines.get("c_gene"):
-            return d.germlines["c_gene"][1]
-        return None
+        h = self._hit("c_gene")
+        return h.identity if h else None
 
     @property
     def v_region(self) -> str | None:

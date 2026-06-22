@@ -21,6 +21,26 @@ _HMMS_DIR = _DB_DIR / "hmms"
 _TEST_CONFIG = Path(__file__).parent / "test_build_config.yml"
 
 
+def _snapshot_db(dest: Path) -> None:
+    """Copy the current on-disk database directory tree to *dest*."""
+    if _DB_DIR.exists():
+        shutil.copytree(_DB_DIR, dest, dirs_exist_ok=True)
+
+
+def _restore_db(src: Path) -> None:
+    """Replace _DB_DIR contents with the snapshot at *src* and invalidate caches."""
+    if _DB_DIR.exists():
+        shutil.rmtree(_DB_DIR)
+    shutil.copytree(src, _DB_DIR)
+
+    # In-memory HMM/profile caches hold objects parsed from the prior HMM file;
+    # they must be cleared so the next call re-reads the restored file.
+    from gracer.numbering import hmm as _hmm_mod
+    from gracer.numbering import profile_nw as _pnw_mod
+    _hmm_mod._hmm_cache.clear()
+    _pnw_mod._profile_cache.clear()
+
+
 @pytest.fixture(scope="session", autouse=True)
 def build_database():
     """Always build a fresh test database; restore any pre-existing one on teardown."""
@@ -55,3 +75,19 @@ def build_database():
             shutil.copy(cache_dir / "database.json", _DATABASE_JSON)
             shutil.copytree(cache_dir / "hmms", _HMMS_DIR)
             shutil.rmtree(cache_dir)
+
+
+@pytest.fixture
+def preserve_test_database(tmp_path):
+    """Snapshot the test database before the test and restore it afterward.
+
+    Use for tests that invoke ``--build`` and replace the on-disk database with
+    different content (e.g. different species/loci) — without this, subsequent
+    tests see the post-build state and fail because HMMs they expect are missing.
+    """
+    snapshot = tmp_path / "_db_snapshot"
+    _snapshot_db(snapshot)
+    try:
+        yield
+    finally:
+        _restore_db(snapshot)

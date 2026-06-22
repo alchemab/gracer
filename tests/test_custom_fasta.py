@@ -387,6 +387,7 @@ class TestFormatAlignmentsCustomSpecies:
 # ── CLI config parsing ────────────────────────────────────────────────────────
 
 
+@pytest.mark.usefixtures("preserve_test_database")
 class TestCliCustomFastaConfig:
     def test_missing_path_exits_with_error(self, tmp_path):
         cfg = {

@@ -5,12 +5,10 @@ Extracts PSSM and position-specific gap costs from the pyhmmer HMM objects
 and runs a semi-global profile NW alignment via a numba JIT kernel. Chain
 type is selected by picking the best-scoring profile across all loaded HMMs.
 
-The default mode (local_c=True) searches for the best alignment end-point
-over all (i, j) pairs rather than forcing the full sequence to be consumed.
-Sequence residues after best_i are treated as a free C-terminal flank,
-mirroring HMMER's C-state and preventing artefact tails from being absorbed
-into FWR4.  The original sequence-global behaviour is available via
-local_c=False.
+The kernel searches for the best alignment end-point over all (i, j) pairs
+rather than forcing the full sequence to be consumed.  Sequence residues
+after best_i are treated as a free C-terminal flank, mirroring HMMER's
+C-state and preventing artefact tails from being absorbed into FWR4.
 
 Limitations vs the hmmscan backend:
   - Detects at most one domain per sequence; concatenated or bispecific
@@ -24,7 +22,7 @@ from __future__ import annotations
 import math
 import re
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any
+from typing import Any, NamedTuple
 
 import numba
 import numpy as np
@@ -43,15 +41,43 @@ _AA_TABLE = np.full(128, -1, dtype=np.int32)
 for _c, _i in _AA_IDX.items():
     _AA_TABLE[ord(_c)] = _i
 
-_profile_cache: dict[str, list] = {}
-
 _StateVector = list[tuple[tuple[int, str], int | None]]
 
 
-def _build_profiles(hmm_database: str) -> list:
+class Profile(NamedTuple):
+    # del_open/del_ext/im_cost/dm_cost are pre-shifted left by one with a
+    # _MAX_GAP boundary so the JIT kernel can index them as arr[j-1] for
+    # transitions out of position j-1.  ins_open/ins_ext are not shifted.
+    name: str
+    M: int
+    pssm: np.ndarray
+    ins_open: np.ndarray
+    ins_ext: np.ndarray
+    del_open: np.ndarray
+    del_ext: np.ndarray
+    im_cost: np.ndarray
+    dm_cost: np.ndarray
+    species: str
+    chain_type: str
+
+
+_profile_cache: dict[str, list[Profile]] = {}
+
+
+def _shift_for_jit(arr: np.ndarray) -> np.ndarray:
+    # del_open[k] encodes P(M(k+1)→D(k+2)) but the JIT uses del_open[j-1] for
+    # dp_D[i,j], which should be P(M(j-1)→D(j)) = del_open[j-2].  Shift by one
+    # so that shifted[j-1] == original[j-2]; boundary j=1 gets _MAX_GAP.
+    out = np.empty(arr.shape[0], dtype=arr.dtype)
+    out[0] = _MAX_GAP
+    out[1:] = arr[:-1]
+    return out
+
+
+def _build_profiles(hmm_database: str) -> list[Profile]:
     hmms = _get_hmms(hmm_database)
     bg: np.ndarray | None = None
-    profiles = []
+    profiles: list[Profile] = []
     eps = 1e-9
     for hmm in hmms:
         if bg is None:
@@ -66,18 +92,23 @@ def _build_profiles(hmm_database: str) -> list:
         pssm = np.log2(np.maximum(mat, eps) / bg).astype(np.float32)  # (M, 20) log2-odds
         def _gap(col: int, _t: np.ndarray = trans) -> np.ndarray:
             return np.minimum(-np.log2(np.maximum(_t[:, col], eps)), _MAX_GAP).astype(np.float32)
-        ins_open = np.ascontiguousarray(_gap(1))
-        ins_ext  = np.ascontiguousarray(_gap(4))
-        del_open = np.ascontiguousarray(_gap(2))
-        del_ext  = np.ascontiguousarray(_gap(6))
-        im_cost  = np.ascontiguousarray(_gap(3))  # I→M transition cost
-        dm_cost  = np.ascontiguousarray(_gap(5))  # D→M transition cost
-        pssm     = np.ascontiguousarray(pssm)
-        profiles.append((name, M, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost, species, chain_type))
+        profiles.append(Profile(
+            name=name,
+            M=M,
+            pssm=np.ascontiguousarray(pssm),
+            ins_open=np.ascontiguousarray(_gap(1)),
+            ins_ext=np.ascontiguousarray(_gap(4)),
+            del_open=_shift_for_jit(_gap(2)),
+            del_ext=_shift_for_jit(_gap(6)),
+            im_cost=_shift_for_jit(_gap(3)),   # I→M
+            dm_cost=_shift_for_jit(_gap(5)),   # D→M
+            species=species,
+            chain_type=chain_type,
+        ))
     return profiles
 
 
-def _get_profiles(hmm_database: str) -> list:
+def _get_profiles(hmm_database: str) -> list[Profile]:
     if hmm_database not in _profile_cache:
         _profile_cache[hmm_database] = _build_profiles(hmm_database)
     return _profile_cache[hmm_database]
@@ -87,24 +118,24 @@ def get_filtered_profiles(
     hmm_database: str,
     hmmer_species: list[str] | None = None,
     restrict: frozenset[str] | set[str] | None = None,
-) -> list:
+) -> list[Profile]:
     """Return profiles filtered by species and chain type, for passing to Pool workers."""
     profiles = _get_profiles(hmm_database)
     if hmmer_species:
         sp_set = set(hmmer_species)
-        sp_profiles = [p for p in profiles if p[9] in sp_set]
+        sp_profiles = [p for p in profiles if p.species in sp_set]
         if not sp_profiles:
             sp_profiles = profiles
     else:
         sp_profiles = profiles
     if restrict:
-        ct_profiles = [p for p in sp_profiles if p[10] in restrict]
+        ct_profiles = [p for p in sp_profiles if p.chain_type in restrict]
         if ct_profiles:
             sp_profiles = ct_profiles
     return sp_profiles
 
 
-def _classify_seq_nw(seq: str, profiles: list, threshold: float) -> str | None:
+def _classify_seq_nw(seq: str, profiles: list[Profile], threshold: float) -> str | None:
     """NW chain-type classification for one sequence.
 
     Scores the sequence against each profile using _profile_nw and tracks the
@@ -117,12 +148,11 @@ def _classify_seq_nw(seq: str, profiles: list, threshold: float) -> str | None:
     best_h = _NEG_INF
     best_kl = _NEG_INF
     for p in profiles:
-        _, M, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost, _, ct = p[:11]
-        score, _ = _profile_nw(enc, M, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost, local_c=True)
-        if ct == "H":
+        score, _ = _profile_nw(enc, p)
+        if p.chain_type == "H":
             if score > best_h:
                 best_h = score
-        elif ct in ("K", "L"):
+        elif p.chain_type in ("K", "L"):
             if score > best_kl:
                 best_kl = score
     h_above = best_h >= threshold
@@ -138,7 +168,7 @@ def _classify_seq_nw(seq: str, profiles: list, threshold: float) -> str | None:
 
 def predict_chain_types(
     seqs: list[str],
-    profiles: list,
+    profiles: list[Profile],
     bit_score_threshold: float = 80.0,
     ncpu: int = 1,
 ) -> list[str | None]:
@@ -165,86 +195,6 @@ def predict_chain_types(
 
 @numba.njit(cache=True, nogil=True)
 def _nw_jit(
-    seq_enc: np.ndarray,
-    pssm: np.ndarray,
-    ins_open: np.ndarray,
-    ins_ext: np.ndarray,
-    del_open: np.ndarray,
-    del_ext: np.ndarray,
-    im_cost_s: np.ndarray,
-    dm_cost_s: np.ndarray,
-):
-    """Sequence-global, profile-local NW alignment.
-
-    The alignment must consume all L sequence residues (sequence-global) and
-    can start/end at any profile position for free (profile-local via the
-    dp_M[0, j]=0 initialisation).  Best end is found by scanning row i=L.
-    Returns (dp_M, dp_I, dp_D, tb_M, tb_I, tb_D, best_score, best_j, best_state).
-    """
-    L = len(seq_enc)
-    M = pssm.shape[0]
-    NI = np.float32(-1e30)
-    dp_M = np.full((L + 1, M + 1), NI, dtype=np.float32)
-    dp_I = np.full((L + 1, M + 1), NI, dtype=np.float32)
-    dp_D = np.full((L + 1, M + 1), NI, dtype=np.float32)
-    tb_M = np.zeros((L + 1, M + 1), dtype=numba.int8)
-    tb_I = np.zeros((L + 1, M + 1), dtype=numba.int8)
-    tb_D = np.zeros((L + 1, M + 1), dtype=numba.int8)
-    for j in range(M + 1):
-        dp_M[0, j] = np.float32(0.0)
-    for i in range(1, L + 1):
-        aa = seq_enc[i - 1]
-        for j in range(1, M + 1):
-            emit = pssm[j - 1, aa] if aa >= 0 else np.float32(-100.0)
-            fM = dp_M[i - 1, j - 1]
-            fI = dp_I[i - 1, j - 1] - im_cost_s[j - 1]
-            fD = dp_D[i - 1, j - 1] - dm_cost_s[j - 1]
-            if fM >= fI and fM >= fD:
-                dp_M[i, j] = emit + fM
-                tb_M[i, j] = numba.int8(0)
-            elif fI >= fD:
-                dp_M[i, j] = emit + fI
-                tb_M[i, j] = numba.int8(1)
-            else:
-                dp_M[i, j] = emit + fD
-                tb_M[i, j] = numba.int8(2)
-            oi = dp_M[i - 1, j] - ins_open[j - 1]
-            ei = dp_I[i - 1, j] - ins_ext[j - 1]
-            if oi >= ei:
-                dp_I[i, j] = oi
-                tb_I[i, j] = numba.int8(0)
-            else:
-                dp_I[i, j] = ei
-                tb_I[i, j] = numba.int8(1)
-            od = dp_M[i, j - 1] - del_open[j - 1]
-            ed = dp_D[i, j - 1] - del_ext[j - 1]
-            if od >= ed:
-                dp_D[i, j] = od
-                tb_D[i, j] = numba.int8(0)
-            else:
-                dp_D[i, j] = ed
-                tb_D[i, j] = numba.int8(1)
-    best_score = NI
-    best_j = numba.int32(0)
-    best_state = numba.int8(0)
-    for j in range(M + 1):
-        if dp_M[L, j] > best_score:
-            best_score = dp_M[L, j]
-            best_j = numba.int32(j)
-            best_state = numba.int8(0)
-        if dp_I[L, j] > best_score:
-            best_score = dp_I[L, j]
-            best_j = numba.int32(j)
-            best_state = numba.int8(1)
-        if dp_D[L, j] > best_score:
-            best_score = dp_D[L, j]
-            best_j = numba.int32(j)
-            best_state = numba.int8(2)
-    return dp_M, dp_I, dp_D, tb_M, tb_I, tb_D, best_score, best_j, best_state
-
-
-@numba.njit(cache=True, nogil=True)
-def _nw_jit_local_c(
     seq_enc: np.ndarray,
     pssm: np.ndarray,
     ins_open: np.ndarray,
@@ -427,96 +377,76 @@ def _nw_jit_local_c(
 _ST_CHARS = ('m', 'i', 'd')
 
 
-def _profile_nw(
-    seq_enc: np.ndarray,
-    M: int,
-    pssm: np.ndarray,
-    ins_open: np.ndarray,
-    ins_ext: np.ndarray,
-    del_open: np.ndarray,
-    del_ext: np.ndarray,
-    im_cost: np.ndarray,
-    dm_cost: np.ndarray,
-    local_c: bool = True,
-) -> tuple[float, list]:
-    # del_open[k] encodes P(M(k+1)→D(k+2)) but the JIT uses del_open[j-1] for
-    # dp_D[i,j], which should be P(M(j-1)→D(j)) = del_open[j-2].  Shift by one
-    # so that del_open_s[j-1] == del_open[j-2]; boundary j=1 gets _MAX_GAP.
-    # The same off-by-one applies to im_cost and dm_cost (same transition indexing).
-    del_open_s = np.empty(M, dtype=del_open.dtype)
-    del_open_s[0] = _MAX_GAP
-    del_open_s[1:] = del_open[:-1]
-    del_ext_s = np.empty(M, dtype=del_ext.dtype)
-    del_ext_s[0] = _MAX_GAP
-    del_ext_s[1:] = del_ext[:-1]
-    im_cost_s = np.empty(M, dtype=im_cost.dtype)
-    im_cost_s[0] = _MAX_GAP
-    im_cost_s[1:] = im_cost[:-1]
-    dm_cost_s = np.empty(M, dtype=dm_cost.dtype)
-    dm_cost_s[0] = _MAX_GAP
-    dm_cost_s[1:] = dm_cost[:-1]
-
-    if local_c:
-        best_score, start_i, j_path, si_path, st_path, path_len = _nw_jit_local_c(
-            seq_enc, pssm, ins_open, ins_ext, del_open_s, del_ext_s, im_cost_s, dm_cost_s
-        )
-        # j_path already has insertion positions shifted (+1) by the Numba kernel.
-        # Build _StateVector directly, skipping a separate _states_to_sv pass.
-        # Convert integer arrays to Python lists in one shot; then zip is cheaper
-        # than per-element int() calls inside the comprehension.
-        j_list  = j_path[:path_len].tolist()
-        si_list = si_path[:path_len].tolist()
-        st_list = st_path[:path_len].tolist()
-        out: _StateVector = [
-            ((j, _ST_CHARS[st]), None if si < 0 else si)
-            for j, si, st in zip(j_list, si_list, st_list)
-        ]
-        return float(best_score), out
-    else:
-        result = _nw_jit(seq_enc, pssm, ins_open, ins_ext, del_open_s, del_ext_s, im_cost_s, dm_cost_s)
-        dp_M, dp_I, dp_D, tb_M, tb_I, tb_D = result[:6]
-        best_score = result[6]
-        start_i, best_j, best_state = len(seq_enc), int(result[7]), int(result[8])
-        out: list = []
-        i, j, state = start_i, best_j, best_state
-        while i > 0:
-            if state == 0:
-                if j <= 0: break
-                out.append((j, i - 1, 'm'))
-                src = int(tb_M[i, j]); i -= 1; j -= 1; state = src
-            elif state == 1:
-                out.append((j, i - 1, 'i'))
-                src = int(tb_I[i, j]); i -= 1; state = src
-            else:
-                if j <= 0: break
-                out.append((j, -1, 'd'))
-                src = int(tb_D[i, j]); j -= 1; state = 0 if src == 0 else 2
-        out.reverse()
-        return float(best_score), out
+def _profile_nw(seq_enc: np.ndarray, profile: Profile) -> tuple[float, _StateVector]:
+    best_score, _start_i, j_path, si_path, st_path, path_len = _nw_jit(
+        seq_enc, profile.pssm,
+        profile.ins_open, profile.ins_ext,
+        profile.del_open, profile.del_ext,
+        profile.im_cost, profile.dm_cost,
+    )
+    # j_path already has insertion positions shifted (+1) by the Numba kernel.
+    # Convert integer arrays to Python lists in one shot; then zip is cheaper
+    # than per-element int() calls inside the comprehension.
+    j_list  = j_path[:path_len].tolist()
+    si_list = si_path[:path_len].tolist()
+    st_list = st_path[:path_len].tolist()
+    out: _StateVector = [
+        ((j, _ST_CHARS[st]), None if si < 0 else si)
+        for j, si, st in zip(j_list, si_list, st_list)
+    ]
+    return float(best_score), out
 
 
-def _states_to_sv(nw_states: list) -> _StateVector:
-    # HMMER records insertions at the profile position AFTER the preceding match
-    # (h advances on each match before the insertion is appended). NW keeps j
-    # fixed, so NW insertions are at the same profile position as the preceding
-    # match. Shift NW insertion positions by +1 to match HMMER's convention so
-    # that smooth_insertions (designed for HMMER's encoding) works correctly.
-    result = []
-    last_M: int | None = None
-    for j, seq_idx, st in nw_states:
-        if st == 'm':
-            last_M = j
-        elif st == 'i' and last_M is not None:
-            j = last_M + 1
-        result.append(((j, st), None if seq_idx < 0 else seq_idx))
-    return result
+def _fix_lambda_cdr2_orphan(sv: _StateVector) -> None:
+    # Lambda CDR2 spans 3 IMGT positions; when NW matches 4 residues to 56-65,
+    # relabel the last as a deletion and migrate its residue to the next open
+    # slot at IMGT >= 66 (FWR3 start). Mutates sv in place.
+    cdr2_matches = [i for i, ((j, st), _) in enumerate(sv)
+                    if 56 <= j <= 65 and st == 'm']
+    if len(cdr2_matches) != 4:
+        return
+    idx = cdr2_matches[-1]
+    (j, _), orphan_si = sv[idx]
+    sv[idx] = ((j, 'd'), None)
+    for k in range(idx + 1, len(sv)):
+        (jk, _), sk = sv[k]
+        if sk is None and jk >= 66:
+            sv[k] = ((jk, 'm'), orphan_si)
+            break
+
+
+def _fix_heavy_fwr4_anchor(sv: _StateVector, seq: str) -> None:
+    # When CDR3 contains an internal WGxy motif, NW may anchor FWR4 there
+    # instead of the true WG.GT.  Search for the canonical heavy-chain FWR4
+    # pattern in the FWR4 residues; if found at offset > 0, relabel the prefix
+    # as CDR3 insertions (at IMGT 117) and correct the true W/G to match
+    # states at 118/119.  smooth_insertions (downstream in _number_regions)
+    # then places these insertions correctly.  Mutates sv in place.
+    fwr4_entries: list[tuple[int, int]] = [
+        (idx, si) for idx, ((j, _st), si) in enumerate(sv)
+        if j >= 118 and si is not None
+    ]
+    if not fwr4_entries:
+        return
+    fwr4_aas = "".join(seq[si] for _, si in fwr4_entries)
+    m = re.search(r'WG.GT', fwr4_aas)
+    if not m or m.start() == 0:
+        return
+    n_prefix = m.start()
+    if len(fwr4_entries) < n_prefix + 2:
+        return
+    for sv_idx, si in fwr4_entries[:n_prefix]:
+        sv[sv_idx] = ((117, 'i'), si)
+    w_sv_idx, w_si = fwr4_entries[n_prefix]
+    sv[w_sv_idx] = ((118, 'm'), w_si)
+    g_sv_idx, g_si = fwr4_entries[n_prefix + 1]
+    sv[g_sv_idx] = ((119, 'm'), g_si)
 
 
 def _process_sequence(
     seq: str,
-    profiles: list,
+    profiles: list[Profile],
     bit_score_threshold: float,
-    local_c: bool = True,
 ) -> tuple[list, list, list, float]:
     # Vectorised encoding: ord lookup table replaces per-char dict.get() loop.
     raw = np.frombuffer(seq.upper().encode("ascii"), dtype=np.uint8)
@@ -524,12 +454,10 @@ def _process_sequence(
 
     best_score = _NEG_INF
     best_sv: _StateVector = []
-    best_profile: tuple | None = None
+    best_profile: Profile | None = None
 
     for prof in profiles:
-        _, M, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost, _, _ = prof
-        score, sv = _profile_nw(enc, M, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost,
-                                local_c=local_c)
+        score, sv = _profile_nw(enc, prof)
         if score > best_score:
             best_score = score
             best_sv = sv
@@ -538,49 +466,11 @@ def _process_sequence(
     if best_score < bit_score_threshold or best_profile is None or not best_sv:
         return [], [], [], 0.0
 
-    pname, _M, pssm, ins_open, ins_ext, del_open, del_ext, _im, _dm, spp, ct = best_profile
-
-    # For local_c=True, _profile_nw already returns _StateVector (insertion
-    # positions shifted).  For local_c=False (rare fallback), convert now.
-    if not local_c:
-        best_sv = _states_to_sv(best_sv)  # type: ignore[arg-type]
-
+    ct = best_profile.chain_type
     if ct == 'L':
-        cdr2_matches = [i for i, ((j, st), _) in enumerate(best_sv)
-                        if 56 <= j <= 65 and st == 'm']
-        if len(cdr2_matches) == 4:
-            idx = cdr2_matches[-1]
-            (j, _), orphan_si = best_sv[idx]
-            best_sv[idx] = ((j, 'd'), None)
-            for k in range(idx + 1, len(best_sv)):
-                (jk, _), sk = best_sv[k]
-                if sk is None and jk >= 66:
-                    best_sv[k] = ((jk, 'm'), orphan_si)
-                    break
-
-    # Fix false FWR4 anchor: when CDR3 contains an internal WGxy motif, NW may
-    # anchor FWR4 at that motif instead of the true WG.GT. Detect by searching for
-    # the canonical heavy-chain FWR4 pattern in the FWR4 residues; if found at
-    # offset > 0, relabel the prefix entries as CDR3 insertions (at IMGT 117) and
-    # correct the true W/G to match states at 118/119.  smooth_insertions (called
-    # downstream in _number_regions) then places these insertions correctly.
-    if ct == 'H':
-        fwr4_residue_entries: list[tuple[int, int]] = []
-        for idx, ((j, st), si) in enumerate(best_sv):
-            if j >= 118 and si is not None:
-                fwr4_residue_entries.append((idx, si))
-        if fwr4_residue_entries:
-            fwr4_aas = "".join(seq[si] for _, si in fwr4_residue_entries)
-            fwr4_match = re.search(r'WG.GT', fwr4_aas)
-            if fwr4_match and fwr4_match.start() > 0:
-                n_prefix = fwr4_match.start()
-                if len(fwr4_residue_entries) >= n_prefix + 2:
-                    for sv_idx, si in fwr4_residue_entries[:n_prefix]:
-                        best_sv[sv_idx] = ((117, 'i'), si)
-                    w_sv_idx, w_si = fwr4_residue_entries[n_prefix]
-                    best_sv[w_sv_idx] = ((118, 'm'), w_si)
-                    g_sv_idx, g_si = fwr4_residue_entries[n_prefix + 1]
-                    best_sv[g_sv_idx] = ((119, 'm'), g_si)
+        _fix_lambda_cdr2_orphan(best_sv)
+    elif ct == 'H':
+        _fix_heavy_fwr4_anchor(best_sv, seq)
 
     # Only si values are needed for query_start/end; avoid nested tuple unpacking.
     non_del_si = [item[1] for item in best_sv if item[1] is not None]
@@ -588,14 +478,14 @@ def _process_sequence(
     query_end   = non_del_si[-1] + 1 if non_del_si else 0
 
     details: dict[str, Any] = {
-        "id":          pname,
+        "id":          best_profile.name,
         "description": "",
         "evalue":      0.0,
         "bitscore":    best_score,
         "bias":        0.0,
         "query_start": query_start,
         "query_end":   query_end,
-        "species":     spp,
+        "species":     best_profile.species,
         "chain_type":  ct,
         "scheme":      "imgt",
     }
@@ -609,40 +499,18 @@ def run_profile_nw(
     bit_score_threshold: float = 80,
     hmmer_species: list[str] | None = None,
     restrict: frozenset[str] | set[str] | None = None,
-    local_c: bool = True,
 ) -> list[tuple[list, list, list, float]]:
     """
     Profile NW batch runner — drop-in replacement for run_hmmer().
 
     Returns list of (hit_table, state_vectors, top_descriptions, top_score),
     one tuple per input sequence, in the same order.
-
-    local_c=True (default): the best alignment end-point is found over all
-        (i, j) pairs; residues after it are treated as a free C-terminal flank.
-        This prevents artefact sequence tails from being absorbed into FWR4 and
-        makes the NW backend more similar to HMMER's C-state behaviour.
-    local_c=False: original sequence-global alignment (all residues consumed).
     """
-    profiles = _get_profiles(hmm_database)
-
-    # Filter by species (prefer requested species; fall back to all if no match)
-    if hmmer_species:
-        hmmer_species_set = set(hmmer_species)
-        sp_profiles = [p for p in profiles if p[9] in hmmer_species_set]
-        if not sp_profiles:
-            sp_profiles = profiles
-    else:
-        sp_profiles = profiles
-
-    # Filter by chain type
-    if restrict:
-        ct_profiles = [p for p in sp_profiles if p[10] in restrict]
-        if ct_profiles:
-            sp_profiles = ct_profiles
+    sp_profiles = get_filtered_profiles(hmm_database, hmmer_species, restrict)
 
     def _chunk_worker(chunk: list[tuple[str, str]]) -> list[tuple]:
         return [
-            _process_sequence(ns[1], sp_profiles, bit_score_threshold, local_c=local_c)
+            _process_sequence(ns[1], sp_profiles, bit_score_threshold)
             for ns in chunk
         ]
 

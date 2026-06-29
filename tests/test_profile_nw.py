@@ -4,7 +4,6 @@ Tests for the profile Needleman-Wunsch backend (gracer/profile_nw.py).
 Covers:
   - Profile loading and caching
   - Forward DP invariants (score finiteness, ascending positions/indices)
-  - State-vector conversion
   - Per-sequence scoring and chain-type identification
   - Batch runner (run_profile_nw) interface
   - End-to-end integration via run_gracer / stream_gracer
@@ -23,7 +22,6 @@ from gracer.numbering.profile_nw import (
     _get_profiles,
     _process_sequence,
     _profile_nw,
-    _states_to_sv,
     run_profile_nw,
 )
 
@@ -46,10 +44,9 @@ def _encode(seq: str) -> np.ndarray:
     return np.array([_AA_IDX.get(c, -1) for c in seq.upper()], dtype=np.int32)
 
 
-def _h_profile() -> tuple:
+def _h_profile():
     """Return the first heavy-chain profile from the germline database."""
-    profiles = _get_profiles("germline")
-    h_profiles = [p for p in profiles if p[10] == "H"]
+    h_profiles = [p for p in _get_profiles("germline") if p.chain_type == "H"]
     assert h_profiles, "no H-chain profile found in germline database"
     return h_profiles[0]
 
@@ -65,25 +62,25 @@ class TestGetProfiles:
         assert len(_get_profiles("germline")[0]) == 11
 
     def test_pssm_shape_matches_hmm_length(self):
-        for name, M, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost, species, chain_type in _get_profiles("germline"):
-            assert pssm.shape == (M, 20), f"bad pssm shape for {name}"
-            assert ins_open.shape == (M,)
-            assert del_ext.shape == (M,)
+        for p in _get_profiles("germline"):
+            assert p.pssm.shape == (p.M, 20), f"bad pssm shape for {p.name}"
+            assert p.ins_open.shape == (p.M,)
+            assert p.del_ext.shape == (p.M,)
 
     def test_heavy_chain_profile_present(self):
-        chain_types = {p[10] for p in _get_profiles("germline")}
+        chain_types = {p.chain_type for p in _get_profiles("germline")}
         assert "H" in chain_types
 
     def test_pssm_values_are_finite(self):
-        for _, M, pssm, *_ in _get_profiles("germline"):
-            assert np.all(np.isfinite(pssm)), "PSSM contains non-finite values"
+        for p in _get_profiles("germline"):
+            assert np.all(np.isfinite(p.pssm)), "PSSM contains non-finite values"
 
     def test_gap_costs_are_nonnegative(self):
-        for _, M, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost, _, _ in _get_profiles("germline"):
-            assert np.all(ins_open >= 0)
-            assert np.all(del_open >= 0)
-            assert np.all(ins_ext >= 0)
-            assert np.all(del_ext >= 0)
+        for p in _get_profiles("germline"):
+            assert np.all(p.ins_open >= 0)
+            assert np.all(p.del_open >= 0)
+            assert np.all(p.ins_ext >= 0)
+            assert np.all(p.del_ext >= 0)
 
     def test_result_is_cached(self):
         p1 = _get_profiles("germline")
@@ -96,25 +93,22 @@ class TestGetProfiles:
 
 class TestProfileNW:
     def test_antibody_score_is_finite_and_positive(self):
-        _, M, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost, _, _ = _h_profile()
-        score, _ = _profile_nw(_encode(VH), M, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost)
+        score, _ = _profile_nw(_encode(VH), _h_profile())
         assert np.isfinite(score)
         assert score > 0
 
     def test_antibody_scores_higher_than_lysozyme(self):
-        _, M, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost, _, _ = _h_profile()
-        vh_score, _ = _profile_nw(_encode(VH), M, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost)
-        lyz_score, _ = _profile_nw(_encode(LYSOZYME), M, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost)
+        prof = _h_profile()
+        vh_score, _ = _profile_nw(_encode(VH), prof)
+        lyz_score, _ = _profile_nw(_encode(LYSOZYME), prof)
         assert vh_score > lyz_score
 
     def test_returns_nonempty_states_for_antibody(self):
-        _, M, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost, _, _ = _h_profile()
-        _, states = _profile_nw(_encode(VH), M, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost)
+        _, states = _profile_nw(_encode(VH), _h_profile())
         assert len(states) > 0
 
     def test_state_types_are_valid(self):
-        _, M, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost, _, _ = _h_profile()
-        _, states = _profile_nw(_encode(VH), M, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost)
+        _, states = _profile_nw(_encode(VH), _h_profile())
         # states is _StateVector: list[tuple[tuple[int, str], int | None]]
         for (j, state_type), seq_idx in states:
             assert state_type in ("m", "i", "d"), f"unexpected state type {state_type!r}"
@@ -125,55 +119,26 @@ class TestProfileNW:
                 assert seq_idx is not None and seq_idx >= 0, "match/insertion should have seq_idx>=0"
 
     def test_match_positions_are_strictly_ascending(self):
-        _, M, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost, _, _ = _h_profile()
-        _, states = _profile_nw(_encode(VH), M, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost)
+        _, states = _profile_nw(_encode(VH), _h_profile())
         match_pos = [j for (j, st), _ in states if st == "m"]
         assert match_pos == sorted(match_pos)
         assert len(match_pos) == len(set(match_pos)), "duplicate match positions"
 
     def test_sequence_indices_are_ascending(self):
-        _, M, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost, _, _ = _h_profile()
-        _, states = _profile_nw(_encode(VH), M, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost)
+        _, states = _profile_nw(_encode(VH), _h_profile())
         seq_indices = [si for (_, _st), si in states if si is not None]
         assert seq_indices == sorted(seq_indices)
 
     def test_all_sequence_positions_covered(self):
-        _, M, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost, _, _ = _h_profile()
-        _, states = _profile_nw(_encode(VH), M, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost)
+        _, states = _profile_nw(_encode(VH), _h_profile())
         used = sorted(si for (_, _st), si in states if si is not None)
-        # With local_c=True, C-terminal residues may not be consumed — check no internal gaps
+        # C-terminal residues may not be consumed — check no internal gaps
         assert used == list(range(used[0], used[-1] + 1)), "gap in covered sequence positions"
 
     def test_unknown_amino_acid_does_not_crash(self):
-        _, M, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost, _, _ = _h_profile()
         # X encodes to -1; should not cause an index error
-        score, states = _profile_nw(
-            _encode("EVQLX" + VH[5:]), M, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost
-        )
+        score, _ = _profile_nw(_encode("EVQLX" + VH[5:]), _h_profile())
         assert np.isfinite(score)
-
-
-# ── State-vector conversion ────────────────────────────────────────────────────
-
-
-class TestStatesToSV:
-    def test_match_state(self):
-        assert _states_to_sv([(5, 3, "m")]) == [((5, "m"), 3)]
-
-    def test_insertion_state(self):
-        assert _states_to_sv([(5, 7, "i")]) == [((5, "i"), 7)]
-
-    def test_deletion_maps_to_none(self):
-        assert _states_to_sv([(5, -1, "d")]) == [((5, "d"), None)]
-
-    def test_mixed_states_preserved_in_order(self):
-        # Insertion after match at pos 3 shifts to pos 4 (HMMER convention).
-        nw = [(1, 0, "m"), (2, -1, "d"), (3, 1, "m"), (3, 2, "i")]
-        sv = _states_to_sv(nw)
-        assert sv == [((1, "m"), 0), ((2, "d"), None), ((3, "m"), 1), ((4, "i"), 2)]
-
-    def test_empty_input(self):
-        assert _states_to_sv([]) == []
 
 
 # ── Per-sequence scoring ───────────────────────────────────────────────────────

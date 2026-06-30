@@ -29,6 +29,7 @@ import numpy as np
 import pyhmmer.plan7
 
 from ..build_database import key_to_label
+from . import StateVector
 from .hmm import _get_hmms
 
 _AA_ORDER = "ACDEFGHIKLMNPQRSTVWY"
@@ -40,8 +41,6 @@ _MAX_GAP = 60.0
 _AA_TABLE = np.full(128, -1, dtype=np.int32)
 for _c, _i in _AA_IDX.items():
     _AA_TABLE[ord(_c)] = _i
-
-_StateVector = list[tuple[tuple[int, str], int | None]]
 
 
 class Profile(NamedTuple):
@@ -377,7 +376,7 @@ def _nw_jit(
 _ST_CHARS = ('m', 'i', 'd')
 
 
-def _profile_nw(seq_enc: np.ndarray, profile: Profile) -> tuple[float, _StateVector]:
+def _profile_nw(seq_enc: np.ndarray, profile: Profile) -> tuple[float, StateVector]:
     best_score, _start_i, j_path, si_path, st_path, path_len = _nw_jit(
         seq_enc, profile.pssm,
         profile.ins_open, profile.ins_ext,
@@ -390,14 +389,14 @@ def _profile_nw(seq_enc: np.ndarray, profile: Profile) -> tuple[float, _StateVec
     j_list  = j_path[:path_len].tolist()
     si_list = si_path[:path_len].tolist()
     st_list = st_path[:path_len].tolist()
-    out: _StateVector = [
+    out: StateVector = [
         ((j, _ST_CHARS[st]), None if si < 0 else si)
         for j, si, st in zip(j_list, si_list, st_list)
     ]
     return float(best_score), out
 
 
-def _fix_lambda_cdr2_orphan(sv: _StateVector) -> None:
+def _fix_lambda_cdr2_orphan(sv: StateVector) -> None:
     # Lambda CDR2 spans 3 IMGT positions; when NW matches 4 residues to 56-65,
     # relabel the last as a deletion and migrate its residue to the next open
     # slot at IMGT >= 66 (FWR3 start). Mutates sv in place.
@@ -415,7 +414,7 @@ def _fix_lambda_cdr2_orphan(sv: _StateVector) -> None:
             break
 
 
-def _fix_heavy_fwr4_anchor(sv: _StateVector, seq: str) -> None:
+def _fix_heavy_fwr4_anchor(sv: StateVector, seq: str) -> None:
     # When CDR3 contains an internal WGxy motif, NW may anchor FWR4 there
     # instead of the true WG.GT.  Search for the canonical heavy-chain FWR4
     # pattern in the FWR4 residues; if found at offset > 0, relabel the prefix
@@ -453,7 +452,7 @@ def _process_sequence(
     enc = _AA_TABLE[raw]
 
     best_score = _NEG_INF
-    best_sv: _StateVector = []
+    best_sv: StateVector = []
     best_profile: Profile | None = None
 
     for prof in profiles:

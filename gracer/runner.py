@@ -21,6 +21,7 @@ from .annotation.germline import IMGT_N_STATES  # noqa: F401 — re-exported for
 from .annotation.germline import all_germlines  # noqa: F401 — re-exported; cli imports via runner
 from .annotation.germline import _batch_germline_assignment, _ensure_loaded
 from .annotation.germline import all_species as all_species  # noqa: F401 — re-exported; cli imports via runner
+from .numbering import StateVector
 from .numbering.hmm import HMM_path, check_for_j, run_hmmer  # noqa: F401 — re-exported
 from .numbering.profile_nw import run_profile_nw, get_filtered_profiles, _process_sequence, predict_chain_types
 from .models import DomainResult, GracerResults, SequenceResult  # noqa: F401 — re-exported
@@ -45,10 +46,9 @@ amino_acids = sorted(list("QWERTYIPASDFGHKLCVNM"))
 set_amino_acids = set(amino_acids) | {"X", "B", "Z", "J", "*"}
 anarci_path = os.path.split(__file__)[0]
 
-_StateVector = list[tuple[tuple[int, str], int | None]]
 _Numbering = list[tuple[tuple[int, str], str]]
 _NumberFn = Callable[
-    [_StateVector, str, str | None],
+    [StateVector, str, str | None],
     tuple[_Numbering, int | None, int | None],
 ]
 
@@ -244,9 +244,9 @@ def _hmmer_scan_batch(
 
 
 def _fix_heavy_fwr3_cdr3_boundary(
-    state_vector: _StateVector,
+    state_vector: StateVector,
     sequence: str,
-) -> _StateVector:
+) -> StateVector:
     """
     Heavy-chain IMGT position 104 is the conserved Cys that marks FWR3/CDR3 end.
     For very long CDR3s the HMM/NW alignment may place the conserved C at an
@@ -307,7 +307,7 @@ def _fix_heavy_fwr3_cdr3_boundary(
         return state_vector  # No CDR3 found
 
     # Build the corrected state vector
-    new_sv: _StateVector = list(state_vector[:c_idx + 1])
+    new_sv: StateVector = list(state_vector[:c_idx + 1])
 
     # Fill vacated FWR3 positions with explicit deletions
     for j in range(c_j + 1, 105):
@@ -328,7 +328,7 @@ def _fix_heavy_fwr3_cdr3_boundary(
 
 
 def number_sequence_from_alignment(
-    state_vector: _StateVector,
+    state_vector: StateVector,
     sequence: str,
     scheme: str = "imgt",
     chain_type: str | None = None,
@@ -374,7 +374,7 @@ def number_sequences_from_alignment(
     """
     results: list[SequenceResult] = []
     # (result_idx, domain_idx, state_vector, seq, chain_type, cdr3_aa, c_tail_aa, sp_hint)
-    pending_germline: list[tuple[int, int, _StateVector, str, str, str, str, str | None]] = []
+    pending_germline: list[tuple[int, int, StateVector, str, str, str, str, str | None]] = []
 
     for (name, seq), (hit_table, state_vectors, details_list, top_score) in zip(
         sequences, alignments

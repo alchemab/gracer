@@ -132,3 +132,37 @@ def test_missing_hmm_database_raises_database_error():
     with patch("gracer.numbering.hmm._get_hmms", side_effect=DatabaseError("HMM database not found")):
         with pytest.raises(DatabaseError, match="HMM database not found"):
             run_gracer(SEQUENCES[:1])
+
+
+@pytest.mark.parametrize("annotate_regions", [False, True])
+def test_tsv_and_dataframe_share_columns(tmp_path, annotate_regions):
+    """TSV header and DataFrame columns must stay in lock-step.
+
+    Guards against schema drift between airr_tsv_output and results_to_dataframe.
+    Both outputs are derived from the same SequenceResult objects and should
+    expose identical column sets (meta + regions + numbered positions).
+    """
+    pytest.importorskip("pandas")
+    from gracer.annotation.output import airr_tsv_output
+
+    antibody_seqs = [SEQUENCES[i] for i in _ANTIBODY_INDICES[:5]]
+    results = run_gracer(
+        antibody_seqs,
+        assign_germline=True,
+        assign_d_gene=True,
+        assign_c_gene=True,
+        annotate_regions=annotate_regions,
+    )
+
+    tsv_path = tmp_path / "out.tsv"
+    airr_tsv_output(results._results, str(tsv_path), annotate_regions=annotate_regions)
+    with tsv_path.open() as fh:
+        tsv_cols = set(fh.readline().rstrip("\n").split("\t"))
+
+    df_cols = set(results.to_pandas().columns)
+
+    only_tsv = tsv_cols - df_cols
+    only_df = df_cols - tsv_cols
+    assert not only_tsv and not only_df, (
+        f"column drift:\n  TSV-only: {sorted(only_tsv)}\n  DF-only:  {sorted(only_df)}"
+    )

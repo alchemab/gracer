@@ -11,7 +11,7 @@ import os
 import re
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
@@ -40,6 +40,17 @@ class _DHit:
     window: str
     frame: int | None
     tied: list[tuple[str, str]]
+
+
+class _DomainSpec(NamedTuple):
+    """Input row for _batch_germline_assignment. sp_hint pre-filters the V matrix."""
+
+    state_vector: list[tuple[tuple[int, str], int | None]]
+    sequence: str
+    chain_type: str
+    cdr3_aa: str
+    c_tail_aa: str
+    sp_hint: str | None = None
 
 # ── IMGT state-space constants ────────────────────────────────────────────────
 
@@ -538,15 +549,14 @@ def _assign_j_genes(
 
 
 def _batch_germline_assignment(
-    domain_data: list[tuple[list[tuple[tuple[int, str], int | None]], str, str, str, str, str | None]],
+    domain_data: list[_DomainSpec],
     allowed_species: list[str] | None = None,
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,
     _chunk: int = 1024,
 ) -> list[dict[str, Any]]:
     """
-    Vectorised germline assignment for a list of
-    (state_vector, sequence, chain_type, cdr3_aa, c_tail_aa, sp_hint) tuples.
+    Vectorised germline assignment for a list of _DomainSpec inputs.
 
     sp_hint is the species resolved during HMM numbering; when provided the V matrix is
     pre-filtered to that species' rows only, roughly halving the numpy comparison work.
@@ -566,10 +576,8 @@ def _batch_germline_assignment(
 
     by_chain_sp: dict[tuple[str, str | None], list[int]] = defaultdict(list)
     for idx, entry in enumerate(domain_data):
-        chain_type = entry[2]
-        sp_hint = entry[5] if len(entry) > 5 else None
-        if ("V", chain_type) in _germline_np:
-            by_chain_sp[(chain_type, sp_hint)].append(idx)
+        if ("V", entry.chain_type) in _germline_np:
+            by_chain_sp[(entry.chain_type, entry.sp_hint)].append(idx)
 
     for (chain_type, sp_hint), indices in by_chain_sp.items():
         v_data = _germline_np[("V", chain_type)]
@@ -600,7 +608,7 @@ def _batch_germline_assignment(
         for chunk_start in range(0, len(indices), _chunk):
             chunk_idx = indices[chunk_start : chunk_start + _chunk]
             state_bytes_list = [
-                _build_state_bytes(domain_data[i][0], domain_data[i][1])
+                _build_state_bytes(domain_data[i].state_vector, domain_data[i].sequence)
                 for i in chunk_idx
             ]
             query_arr = np.frombuffer(
@@ -615,9 +623,9 @@ def _batch_germline_assignment(
 
     # D/C gene scoring — per-domain, after V assignment has resolved species
     for idx, entry in enumerate(domain_data):
-        chain_type = entry[2]
-        cdr3_aa = entry[3]
-        c_tail_aa = entry[4]
+        chain_type = entry.chain_type
+        cdr3_aa = entry.cdr3_aa
+        c_tail_aa = entry.c_tail_aa
         v_hit: GermlineHit | None = results[idx]["v_gene"]
         if v_hit is None:
             continue

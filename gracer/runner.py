@@ -19,7 +19,7 @@ from Bio.SeqRecord import SeqRecord
 from .exceptions import SchemeError, SequenceError
 from .annotation.germline import IMGT_N_STATES  # noqa: F401 — re-exported for callers
 from .annotation.germline import all_germlines  # noqa: F401 — re-exported; cli imports via runner
-from .annotation.germline import _batch_germline_assignment, _ensure_loaded
+from .annotation.germline import _batch_germline_assignment, _DomainSpec, _ensure_loaded
 from .annotation.germline import all_species as all_species  # noqa: F401 — re-exported; cli imports via runner
 from .numbering import StateVector
 from .numbering.hmm import HMM_path, check_for_j, run_hmmer  # noqa: F401 — re-exported
@@ -439,7 +439,7 @@ def number_sequences_from_alignment(
 
     # Phase 2: batch germline assignment across all collected domains at once
     if pending_germline:
-        domain_data = [(sv, seq, ct, cdr3, c_tail, sp) for _, _, sv, seq, ct, cdr3, c_tail, sp in pending_germline]
+        domain_data = [_DomainSpec(sv, seq, ct, cdr3, c_tail, sp) for _, _, sv, seq, ct, cdr3, c_tail, sp in pending_germline]
         _t_germ = time.perf_counter()
         germline_results = _batch_germline_assignment(domain_data, species, assign_d_gene, assign_c_gene)
         logging.debug("[timing] Germline assignment (%d domains): %.3fs", len(pending_germline), time.perf_counter() - _t_germ)

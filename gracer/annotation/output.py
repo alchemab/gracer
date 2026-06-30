@@ -3,6 +3,8 @@ Output formatters: AIRR TSV writer and pandas DataFrame converter.
 """
 from __future__ import annotations
 
+import contextlib
+import sys
 from typing import TYPE_CHECKING, Iterable
 
 if TYPE_CHECKING:
@@ -241,8 +243,6 @@ def airr_tsv_output(
     empty_positions = ["-"] * len(positions)
     empty_regions = [""] * len(region_fields)
 
-    import contextlib
-    import sys
     _out_ctx = contextlib.nullcontext(sys.stdout) if outfile == "-" else open(outfile, "w", buffering=1 << 20)
     with _out_ctx as out:
         out.write("\t".join(fields[i] for i in keep) + "\n")

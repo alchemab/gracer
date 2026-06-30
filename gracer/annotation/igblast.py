@@ -353,7 +353,6 @@ def _run_igblastp_once(
 
     v_db = db_dir / "V"
     j_db = db_dir / "J"
-    d_db = db_dir / "D"
 
     cmd = [
         igblastp,
@@ -366,14 +365,13 @@ def _run_igblastp_once(
         "-num_alignments_V", "5",
         "-num_threads", str(ncpu),
     ]
-    # J (and D for heavy) searched as auxiliary BLAST databases
+    # J searched as an auxiliary BLAST database (-germline_db_J was dropped in
+    # igblastp ≥ 1.22). D genes are NOT searched here — wiring would need a
+    # second -db pass. Use --igblastn or the default HMM pipeline for D-gene
+    # assignment.
     j_exists = j_db.with_suffix(".pdb").exists() or j_db.with_suffix(".pin").exists()
     if j_exists:
         cmd += ["-db", str(j_db), "-num_alignments", "3"]
-    d_exists = d_db.with_suffix(".pdb").exists() or d_db.with_suffix(".pin").exists()
-    if d_exists and seqtype == "Ig":
-        # D is heavy-only; TCR D is handled separately via seqtype=TCR germline_db_V
-        pass  # D hits come through -db if we add it; skip for now to avoid noise
 
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:

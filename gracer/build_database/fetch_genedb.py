@@ -23,7 +23,7 @@ same normalised species key).
 import re
 from collections import defaultdict
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import requests
 
@@ -223,16 +223,25 @@ def download_nt_fasta(release_dir: str) -> str:
     return str(resp.text)
 
 
-def _parse_nt_record(
-    header: str,
-    nt_seq: str,
-    label_chains: "dict[str, frozenset[str] | None] | None",
-) -> list[tuple[str, str, str, str, str]]:
-    """Parse one IMGT NT FASTA record.
+class _Classified(NamedTuple):
+    allele:        str
+    species_key:   str
+    species_label: str
+    chain:         str
+    gene_type:     str
+    functional:    str
+    j_frame:       int   # 0 unless gene_type == "J" with parseable codon_start
 
-    Returns a list of (out_header, aa_seq, species_key, chain, gene_type) tuples.
-    D genes yield up to six entries (3 forward frames + 3 reverse-complement frames);
-    V and J genes yield at most one.
+
+def _classify_record(
+    header: str,
+    label_chains: "dict[str, frozenset[str] | None] | None",
+) -> _Classified | None:
+    """Apply species/chain/gene-type filters to an IMGT FASTA header.
+
+    Returns the resolved record metadata, or ``None`` if the record should be
+    dropped (unparseable header, unknown region or allele prefix, species not in
+    *label_chains*, chain disallowed for the species, etc).
 
     *label_chains* maps exact FASTA species label → frozenset of allowed chain
     letters (or ``None`` = all chains for that label).  Pass ``None`` to include
@@ -240,7 +249,7 @@ def _parse_nt_record(
     """
     parts = header.split("|")
     if len(parts) < 5:
-        return []
+        return None
 
     allele      = parts[1].strip()
     species_raw = parts[2].strip()
@@ -249,7 +258,7 @@ def _parse_nt_record(
 
     gene_type = _REGION_GENE.get(region)
     if gene_type is None:
-        return []
+        return None
 
     chain_gene = None
     for prefix, cg in _GENE_MAP.items():
@@ -257,12 +266,12 @@ def _parse_nt_record(
             chain_gene = cg
             break
     if chain_gene is None:
-        return []
+        return None
     chain, _ = chain_gene
 
     if label_chains is not None:
         if species_raw not in label_chains:
-            return []
+            return None
         allowed_chains = label_chains[species_raw]
     else:
         allowed_chains = None
@@ -271,36 +280,64 @@ def _parse_nt_record(
 
     if allowed_chains is not None:
         if chain not in allowed_chains:
-            return []
+            return None
     else:
         if chain in _TCR_CHAINS and species_key not in _TCR_SPECIES:
-            return []
+            return None
     if chain in ("K", "L") and species_key in _NO_LIGHT_CHAIN:
+        return None
+
+    j_frame = 0
+    if gene_type == "J":
+        codon_start = parts[7].strip() if len(parts) > 7 else ""
+        if codon_start.isdigit():
+            j_frame = int(codon_start) - 1
+
+    return _Classified(
+        allele        = allele,
+        species_key   = species_key,
+        species_label = key_to_label(species_key),
+        chain         = chain,
+        gene_type     = gene_type,
+        functional    = functional,
+        j_frame       = j_frame,
+    )
+
+
+def _parse_nt_record(
+    header: str,
+    nt_seq: str,
+    label_chains: "dict[str, frozenset[str] | None] | None",
+) -> list[tuple[str, str, str, str, str]]:
+    """Parse one IMGT NT FASTA record into AA records.
+
+    Returns a list of (out_header, aa_seq, species_key, chain, gene_type) tuples.
+    D genes yield up to six entries (3 forward + 3 reverse-complement frames);
+    V and J genes yield at most one.
+    """
+    c = _classify_record(header, label_chains)
+    if c is None:
         return []
 
-    species_label = key_to_label(species_key)
-
-    if gene_type == "V":
+    if c.gene_type == "V":
         aa_seq = _translate_gapped_nt(nt_seq)
         if not aa_seq:
             return []
-        out_header = f"GENEDB|{allele}|{species_label}|{functional}|V-REGION||||||||||| | |"
-        return [(out_header, aa_seq, species_key, chain, "V")]
+        out_header = f"GENEDB|{c.allele}|{c.species_label}|{c.functional}|V-REGION||||||||||| | |"
+        return [(out_header, aa_seq, c.species_key, c.chain, "V")]
 
-    if gene_type == "J":
-        codon_start = parts[7].strip() if len(parts) > 7 else ""
-        frame = int(codon_start) - 1 if codon_start.isdigit() else 0
-        aa_seq = _translate(nt_seq, frame)
+    if c.gene_type == "J":
+        aa_seq = _translate(nt_seq, c.j_frame)
         if not aa_seq:
             return []
-        out_header = f"GENEDB|{allele}|{species_label}|{functional}|J-REGION||||||||||| | |"
-        return [(out_header, aa_seq, species_key, chain, "J")]
+        out_header = f"GENEDB|{c.allele}|{c.species_label}|{c.functional}|J-REGION||||||||||| | |"
+        return [(out_header, aa_seq, c.species_key, c.chain, "J")]
 
     # D-REGION: 6-frame translation (forward + reverse complement × 3 frames)
     return [
-        (f"GENEDB|{allele_f}|{species_label}|{functional}|D-REGION||||||||||| | |",
-         aa_seq, species_key, chain, "D")
-        for allele_f, aa_seq in _d_six_frame(allele, nt_seq)
+        (f"GENEDB|{allele_f}|{c.species_label}|{c.functional}|D-REGION||||||||||| | |",
+         aa_seq, c.species_key, c.chain, "D")
+        for allele_f, aa_seq in _d_six_frame(c.allele, nt_seq)
     ]
 
 
@@ -313,53 +350,16 @@ def _parse_nt_for_db(
 
     Unlike _parse_nt_record, D genes return one entry (forward ungapped NT, no 6-frame expansion).
     """
-    parts = header.split("|")
-    if len(parts) < 5:
+    c = _classify_record(header, label_chains)
+    if c is None:
         return []
 
-    allele      = parts[1].strip()
-    species_raw = parts[2].strip()
-    functional  = parts[3].strip()
-    region      = parts[4].strip()
-
-    gene_type = _REGION_GENE.get(region)
-    if gene_type is None:
-        return []
-
-    chain_gene = None
-    for prefix, cg in _GENE_MAP.items():
-        if allele.startswith(prefix):
-            chain_gene = cg
-            break
-    if chain_gene is None:
-        return []
-    chain, _ = chain_gene
-
-    if label_chains is not None:
-        if species_raw not in label_chains:
-            return []
-        allowed_chains = label_chains[species_raw]
-    else:
-        allowed_chains = None
-
-    species_key = _label_to_key(species_raw)
-
-    if allowed_chains is not None:
-        if chain not in allowed_chains:
-            return []
-    else:
-        if chain in _TCR_CHAINS and species_key not in _TCR_SPECIES:
-            return []
-    if chain in ("K", "L") and species_key in _NO_LIGHT_CHAIN:
-        return []
-
-    species_label = key_to_label(species_key)
     ungapped = nt_seq.replace(".", "").replace("-", "")
     if not ungapped:
         return []
 
-    out_header = f"GENEDB|{allele}|{species_label}|{functional}|{region}||||||||||| | |"
-    return [(out_header, ungapped, species_key, chain, gene_type)]
+    out_header = f"GENEDB|{c.allele}|{c.species_label}|{c.functional}|{c.gene_type}-REGION||||||||||| | |"
+    return [(out_header, ungapped, c.species_key, c.chain, c.gene_type)]
 
 
 def _accumulate_buckets(

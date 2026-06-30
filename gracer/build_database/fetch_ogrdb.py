@@ -430,36 +430,40 @@ def fetch_species(
     return buckets, resolved_set_versions
 
 
-def write_fastas(buckets: Buckets, output_dir: str | Path | None = None) -> set[str]:
-    """Write per-species per-chain FASTA files from *buckets*.
+def _write_bucket_dir(
+    buckets: Buckets,
+    output_dir: str | Path | None,
+    subdir: str,
+) -> set[str]:
+    """Append per-species per-chain FASTA records into ``<output_dir>/<subdir>/``.
 
     Returns the set of species keys that had at least one record written.
     """
     base = Path(output_dir) if output_dir else Path(__file__).parent
-    outpath = base / "fasta"
+    outpath = base / subdir
     outpath.mkdir(parents=True, exist_ok=True)
-    written_species: set[str] = set()
+    written: set[str] = set()
     for (species_key, chain, gene_type), records in buckets.items():
         fname = outpath / f"{species_key}_{chain}{gene_type}.fasta"
         with open(fname, "a") as f:
             for header, seq in records:
                 print(f">{header}", file=f)
                 print(seq, file=f)
-        written_species.add(species_key)
-    return written_species
+        written.add(species_key)
+    return written
+
+
+def write_fastas(buckets: Buckets, output_dir: str | Path | None = None) -> set[str]:
+    """Write per-species per-chain FASTA files from *buckets* to ``fasta/``.
+
+    Returns the set of species keys that had at least one record written.
+    """
+    return _write_bucket_dir(buckets, output_dir, "fasta")
 
 
 def write_fastas_nt(buckets: Buckets, output_dir: str | Path | None = None) -> None:
-    """Write per-species per-chain NT FASTA files from *buckets* to fasta_nt/."""
-    base = Path(output_dir) if output_dir else Path(__file__).parent
-    outpath = base / "fasta_nt"
-    outpath.mkdir(parents=True, exist_ok=True)
-    for (species_key, chain, gene_type), records in buckets.items():
-        fname = outpath / f"{species_key}_{chain}{gene_type}.fasta"
-        with open(fname, "a") as f:
-            for header, seq in records:
-                print(f">{header}", file=f)
-                print(seq, file=f)
+    """Write per-species per-chain NT FASTA files from *buckets* to ``fasta_nt/``."""
+    _write_bucket_dir(buckets, output_dir, "fasta_nt")
 
 
 def get_ogrdb_dataframe(

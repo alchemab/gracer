@@ -28,7 +28,7 @@ from typing import Any
 import requests
 
 from . import key_to_label
-from .translate import _reverse_complement, _translate, _translate_gapped_nt, _translate_with_stops
+from .translate import _d_six_frame, _translate, _translate_gapped_nt
 
 
 def get_genedb_dataframe(
@@ -296,18 +296,12 @@ def _parse_nt_record(
         out_header = f"GENEDB|{allele}|{species_label}|{functional}|J-REGION||||||||||| | |"
         return [(out_header, aa_seq, species_key, chain, "J")]
 
-    # D-REGION: 3-frame translation on forward strand and reverse complement
-    rc_seq = _reverse_complement(nt_seq)
-    results: list[tuple[str, str, str, str, str]] = []
-    for strand_seq, suffix in ((nt_seq, "_f"), (rc_seq, "_rf")):
-        for frame in range(3):
-            aa_seq = _translate_with_stops(strand_seq, frame)
-            if len(aa_seq) < 3:
-                continue
-            allele_f = f"{allele}{suffix}{frame + 1}"
-            out_header = f"GENEDB|{allele_f}|{species_label}|{functional}|D-REGION||||||||||| | |"
-            results.append((out_header, aa_seq, species_key, chain, "D"))
-    return results
+    # D-REGION: 6-frame translation (forward + reverse complement × 3 frames)
+    return [
+        (f"GENEDB|{allele_f}|{species_label}|{functional}|D-REGION||||||||||| | |",
+         aa_seq, species_key, chain, "D")
+        for allele_f, aa_seq in _d_six_frame(allele, nt_seq)
+    ]
 
 
 def _parse_nt_for_db(

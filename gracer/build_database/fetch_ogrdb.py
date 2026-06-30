@@ -34,7 +34,7 @@ from typing import Any
 import requests
 
 from . import label_to_key
-from .translate import _reverse_complement, _translate, _translate_gapped_nt, _translate_with_stops
+from .translate import _d_six_frame, _translate, _translate_gapped_nt
 
 OGRDB_BASE = "https://ogrdb.airr-community.org/api_v2/germline"
 
@@ -381,22 +381,14 @@ def fetch_species(
                         nt_buckets.setdefault(
                             (species_key, chain, gene_type), []
                         ).append((d_header, nt_seq))
-                    rc_seq = _reverse_complement(nt_seq)
-                    for strand_seq, suffix in ((nt_seq, "_f"), (rc_seq, "_rf")):
-                        for frame in range(3):
-                            aa_seq = _translate_with_stops(strand_seq, frame)
-                            if len(aa_seq) < 3:
-                                continue
-                            header = _make_header(
-                                f"{label}{suffix}{frame + 1}",
-                                species_label,
-                                gene_type,
-                                functional,
-                            )
-                            buckets.setdefault(
-                                (species_key, chain, gene_type), []
-                            ).append((header, aa_seq))
-                            set_record_count += 1
+                    for allele_f, aa_seq in _d_six_frame(label, nt_seq):
+                        header = _make_header(
+                            allele_f, species_label, gene_type, functional
+                        )
+                        buckets.setdefault(
+                            (species_key, chain, gene_type), []
+                        ).append((header, aa_seq))
+                        set_record_count += 1
                 else:
                     nt_seq = allele.get("coding_sequence", "")
                     frame = _infer_frame(gene_type, allele.get("j_codon_frame"))

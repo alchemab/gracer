@@ -23,7 +23,7 @@ from .annotation.germline import all_germlines  # noqa: F401 — re-exported; cl
 from .annotation.germline import _batch_germline_assignment, _DomainSpec, _ensure_loaded
 from .annotation.germline import all_species as all_species  # noqa: F401 — re-exported; cli imports via runner
 from .numbering import StateVector
-from .numbering.hmm import HMM_path, check_for_j, run_hmmer  # noqa: F401 — re-exported
+from .numbering.hmm import HMM_path, _fix_heavy_fwr3_cdr3_boundary, check_for_j, run_hmmer  # noqa: F401 — re-exported
 from .numbering.profile_nw import run_profile_nw, get_filtered_profiles, _process_sequence, predict_chain_types
 from .models import DomainResult, GracerResults, SequenceResult  # noqa: F401 — re-exported
 from .annotation.output import airr_tsv_output as airr_tsv_output  # noqa: F401 — re-exported for __init__ and cli
@@ -242,90 +242,6 @@ def _hmmer_scan_batch(
         for (orig_idx, _), aln in zip(members, group_alns):
             alignments[orig_idx] = aln
     return alignments
-
-
-def _fix_heavy_fwr3_cdr3_boundary(
-    state_vector: StateVector,
-    sequence: str,
-) -> StateVector:
-    """
-    Heavy-chain IMGT position 104 is the conserved Cys that marks FWR3/CDR3 end.
-    For very long CDR3s the HMM/NW alignment may place the conserved C at an
-    earlier IMGT position (e.g. 91) and then absorb the downstream CDR3 residues
-    into the tail of FWR3, severely shortening the reported CDR3.
-
-    Detection: IMGT 104 is not Cys, but a Cys match exists in IMGT [85, 103].
-    Correction:
-      1. Collect "extra FWR3" residues (matches after the true C up to IMGT 104).
-      2. Add explicit deletions for those vacated FWR3 positions (c_j+1 … 104).
-      3. Promote the first extra residue to a CDR3 match at IMGT 105 (triggers the
-         FWR3→CDR3 region transition in _number_regions).
-      4. Relabel remaining extras + the original IMGT-105 match as CDR3 insertions
-         at IMGT 106 (outside every smooth_insertions buffer zone).
-    """
-    # Find the entry at IMGT 104
-    pos104_aa: str | None = None
-    for (j, st), si in state_vector:
-        if j == 104 and st == 'm' and si is not None:
-            pos104_aa = sequence[si]
-            break
-
-    if pos104_aa == 'C':
-        return state_vector  # Correctly anchored — nothing to fix
-
-    # Find the LAST Cys match in IMGT [85, 103]
-    c_idx: int | None = None
-    c_j: int = 0
-    for idx, ((j, st), si) in enumerate(state_vector):
-        if 85 <= j <= 103 and st == 'm' and si is not None and sequence[si] == 'C':
-            c_idx = idx
-            c_j = j
-
-    if c_idx is None:
-        return state_vector  # No candidate C found
-
-    # Collect extra FWR3 match entries (between C and IMGT 104, inclusive)
-    extra_sis: list[int] = []
-    for (j, st), si in state_vector[c_idx + 1:]:
-        if j > 104:
-            break
-        if st == 'm' and si is not None:
-            extra_sis.append(si)
-
-    if len(extra_sis) < 3:
-        return state_vector  # Too few extra residues; likely a genuine short tail
-
-    # Find first CDR3 match entry (IMGT >= 105)
-    cdr3_start_idx: int | None = None
-    cdr3_start_si: int | None = None
-    for idx, ((j, st), si) in enumerate(state_vector):
-        if j >= 105 and st == 'm' and si is not None:
-            cdr3_start_idx = idx
-            cdr3_start_si = si
-            break
-
-    if cdr3_start_idx is None:
-        return state_vector  # No CDR3 found
-
-    # Build the corrected state vector
-    new_sv: StateVector = list(state_vector[:c_idx + 1])
-
-    # Fill vacated FWR3 positions with explicit deletions
-    for j in range(c_j + 1, 105):
-        new_sv.append(((j, 'd'), None))
-
-    # First extra residue → CDR3 match at 105 (triggers region→CDR3 in _number_regions)
-    new_sv.append(((105, 'm'), extra_sis[0]))
-
-    # Remaining extras + original IMGT-105 match → CDR3 insertions at 106
-    # (IMGT 106 is outside all smooth_insertions buffer zones, so they survive intact)
-    for si in extra_sis[1:]:
-        new_sv.append(((106, 'i'), si))
-    new_sv.append(((106, 'i'), cdr3_start_si))
-
-    # Keep the rest of the original state vector (CDR3 from IMGT 106 onward, FWR4)
-    new_sv.extend(state_vector[cdr3_start_idx + 1:])
-    return new_sv
 
 
 def number_sequence_from_alignment(

@@ -25,9 +25,10 @@ from gracer.annotation.germline import (
 from gracer.numbering.hmm import (
     _build_cdr_region,
     _find_last_wg,
+    _fix_heavy_fwr3_cdr3_boundary,
     _rescue_candidate,
 )
-from gracer.runner import _fix_heavy_fwr3_cdr3_boundary, number_sequences_from_alignment
+from gracer.runner import number_sequences_from_alignment
 
 
 # Alextatug heavy variable region. A therapeutic mAb (TheraSAbDab) with a

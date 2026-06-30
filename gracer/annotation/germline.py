@@ -437,6 +437,18 @@ def _score_c_gene(
 
 # ── Batched V/J scoring helpers ───────────────────────────────────────────────
 
+def _compute_mismatch(query: Any, germline: Any) -> Any:
+    """AA mismatch count: positions where both query and germline are non-gap but differ.
+
+    Works on 1D (single domain, returns scalar) or 2D (batched, returns ndarray over axis 0).
+    Callers handle dtype conversion (int() / .astype(np.int32)) as needed.
+    """
+    g_nongap = germline != ord("-")
+    overlap = ((query != ord("-")) & g_nongap).sum(axis=-1)
+    matches = ((query == germline) & g_nongap).sum(axis=-1)
+    return overlap - matches
+
+
 def _assign_v_genes(
     query_arr: Any,
     chunk_idx: list[int],
@@ -463,10 +475,7 @@ def _assign_v_genes(
     v_tied_mask = (v_ident == v_raw_best[:, None]) & (v_raw_best[:, None] > 0.0)
 
     v_best_germlines = v_matrix[v_best_indices]  # (n_queries, 128)
-    _g_nongap = v_best_germlines != ord("-")
-    v_overlap = ((query_arr != ord("-")) & _g_nongap).sum(axis=1)
-    v_matches_best = ((query_arr == v_best_germlines) & _g_nongap).sum(axis=1)
-    v_mismatch = (v_overlap - v_matches_best).astype(np.int32)
+    v_mismatch = _compute_mismatch(query_arr, v_best_germlines).astype(np.int32)
 
     j_groups_by_species: dict[str, list[tuple[int, int]]] = defaultdict(list)
     for chunk_local_idx, global_idx in enumerate(chunk_idx):
@@ -527,10 +536,7 @@ def _assign_j_genes(
         j_tied_mask = (j_ident == j_raw_best[:, None]) & (j_raw_best[:, None] > 0.0)
 
         j_best_germlines = j_matrix[j_best_indices]  # (n_group, 128)
-        _jg_nongap = j_best_germlines != ord("-")
-        j_overlap = ((q != ord("-")) & _jg_nongap).sum(axis=1)
-        j_matches_best = ((q == j_best_germlines) & _jg_nongap).sum(axis=1)
-        j_mismatch = (j_overlap - j_matches_best).astype(np.int32)
+        j_mismatch = _compute_mismatch(q, j_best_germlines).astype(np.int32)
 
         for k, (_, global_idx) in enumerate(species_domain_pairs):
             j_best_idx = int(j_best_indices[k])
@@ -683,11 +689,7 @@ def run_germline_assignment(
     genes["v_gene"] = GermlineHit(v_species, v_gene_name, v_id, v_tied)
     v_data = _germline_np[("V", chain_type)]
     v_row = v_data["matrix"][v_idx]
-    _vg_nongap = v_row != ord("-")
-    genes["v_aa_mismatch"] = int(
-        ((state_arr != ord("-")) & _vg_nongap).sum()
-        - ((state_arr == v_row) & _vg_nongap).sum()
-    )
+    genes["v_aa_mismatch"] = int(_compute_mismatch(state_arr, v_row))
     if "cdr3_len" in v_data:
         genes["v_cdr3_residues"] = int(v_data["cdr3_len"][v_idx])
 
@@ -698,11 +700,7 @@ def run_germline_assignment(
             genes["j_gene"] = GermlineHit(j_species, j_gene_name, j_id, j_tied)
             j_data = _germline_np[("J", chain_type)]
             j_row = j_data["matrix"][j_idx]
-            _jg_nongap = j_row != ord("-")
-            genes["j_aa_mismatch"] = int(
-                ((state_arr != ord("-")) & _jg_nongap).sum()
-                - ((state_arr == j_row) & _jg_nongap).sum()
-            )
+            genes["j_aa_mismatch"] = int(_compute_mismatch(state_arr, j_row))
             if "cdr3_len" in j_data:
                 genes["j_cdr3_residues"] = int(j_data["cdr3_len"][j_idx])
 

@@ -60,8 +60,8 @@ def shuffle_score(cdr3: str, rng: random.Random) -> tuple[bool, bool]:
     chars = list(cdr3)
     rng.shuffle(chars)
     shuf = "".join(chars)
-    res = _score_d_genes(shuf, "H", "Homo sapiens")
-    return res[0] is not None, res[7] is not None  # d1_allele, d2_allele
+    d1, d2 = _score_d_genes(shuf, "H", "Homo sapiens")
+    return d1 is not None, d2 is not None
 
 
 def main():

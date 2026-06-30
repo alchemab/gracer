@@ -13,6 +13,8 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any
 
+import numpy as np
+
 
 @dataclass
 class GermlineHit:
@@ -27,16 +29,6 @@ class GermlineHit:
     def call(self) -> str:
         """AIRR-format gene call: comma-joined tied alleles, or the top-hit gene name."""
         return ",".join(a for _, a in self.tied) if self.tied else self.gene
-
-
-def _to_hit(entry: list) -> "GermlineHit | None":
-    """Convert internal mutable [name_tuple, identity, tied] list to GermlineHit, or None."""
-    if not entry or entry[0] is None:
-        return None
-    sp, gene = entry[0]
-    return GermlineHit(sp, gene, entry[1] or 0.0, entry[2] or [])
-
-import numpy as np
 
 # ── IMGT state-space constants ────────────────────────────────────────────────
 
@@ -467,15 +459,18 @@ def _assign_v_genes(
     for chunk_local_idx, global_idx in enumerate(chunk_idx):
         v_best_idx = int(v_best_indices[chunk_local_idx])
         v_identity = float(v_best_identities[chunk_local_idx])
-        v_gene_name = v_names[v_best_idx]
-        results[global_idx]["v_gene"][0] = v_gene_name
-        results[global_idx]["v_gene"][1] = v_identity
+        v_species, v_gene_name = v_names[v_best_idx]
         tied_indices = np.where(v_tied_mask[chunk_local_idx])[0]
-        results[global_idx]["v_gene"][2] = sorted([v_names[i] for i in tied_indices], key=lambda x: x[1])
+        results[global_idx]["v_gene"] = GermlineHit(
+            species=v_species,
+            gene=v_gene_name,
+            identity=v_identity,
+            tied=sorted([v_names[i] for i in tied_indices], key=lambda x: x[1]),
+        )
         results[global_idx]["v_aa_mismatch"] = int(v_mismatch[chunk_local_idx])
         if v_cdr3_len is not None:
             results[global_idx]["v_cdr3_residues"] = int(v_cdr3_len[v_best_idx])
-        j_groups_by_species[v_gene_name[0]].append((chunk_local_idx, global_idx))
+        j_groups_by_species[v_species].append((chunk_local_idx, global_idx))
 
     return j_groups_by_species
 
@@ -527,10 +522,14 @@ def _assign_j_genes(
         for k, (_, global_idx) in enumerate(species_domain_pairs):
             j_best_idx = int(j_best_indices[k])
             j_identity = float(j_best_identities[k])
-            results[global_idx]["j_gene"][0] = j_names[j_best_idx]
-            results[global_idx]["j_gene"][1] = j_identity
+            j_species, j_gene_name = j_names[j_best_idx]
             tied_indices = np.where(j_tied_mask[k])[0]
-            results[global_idx]["j_gene"][2] = sorted([j_names[i] for i in tied_indices], key=lambda x: x[1])
+            results[global_idx]["j_gene"] = GermlineHit(
+                species=j_species,
+                gene=j_gene_name,
+                identity=j_identity,
+                tied=sorted([j_names[i] for i in tied_indices], key=lambda x: x[1]),
+            )
             results[global_idx]["j_aa_mismatch"] = int(j_mismatch[k])
             if "cdr3_len" in j_data:
                 results[global_idx]["j_cdr3_residues"] = int(j_data["cdr3_len"][j_best_idx])
@@ -561,7 +560,7 @@ def _batch_germline_assignment(
         allowed_species = all_species
 
     n = len(domain_data)
-    results: list[dict[str, Any]] = [{"v_gene": [None, None, None], "j_gene": [None, None, None]} for _ in range(n)]
+    results: list[dict[str, Any]] = [{"v_gene": None, "j_gene": None} for _ in range(n)]
 
     by_chain_sp: dict[tuple[str, str | None], list[int]] = defaultdict(list)
     for idx, entry in enumerate(domain_data):
@@ -617,36 +616,29 @@ def _batch_germline_assignment(
         chain_type = entry[2]
         cdr3_aa = entry[3]
         c_tail_aa = entry[4]
-        v_entry = results[idx]["v_gene"]
-        v_species: str | None = v_entry[0][0] if v_entry[0] is not None else None
-        if v_species is None:
+        v_hit: GermlineHit | None = results[idx]["v_gene"]
+        if v_hit is None:
             continue
+        v_species = v_hit.species
         if assign_d_gene and chain_type in _D_CHAINS and cdr3_aa:
             d_allele, d_id, d_seq, d_frame, d_tied, _, _, \
                 d2_allele, d2_id, d2_seq, d2_frame, d2_tied = _score_d_genes(cdr3_aa, chain_type, v_species)
             if d_allele is not None:
-                results[idx]["d_gene"] = [(v_species, d_allele), d_id, d_tied]
+                results[idx]["d_gene"] = GermlineHit(v_species, d_allele, d_id, d_tied)
                 results[idx]["d_region_seq"] = d_seq
                 results[idx]["d_aa_mismatch"] = round((1 - d_id) * len(d_seq))
                 results[idx]["d_frame"] = d_frame
                 if d2_allele is not None:
-                    results[idx]["d2_gene"] = [(v_species, d2_allele), d2_id, d2_tied]
+                    results[idx]["d2_gene"] = GermlineHit(v_species, d2_allele, d2_id, d2_tied)
                     results[idx]["d2_region_seq"] = d2_seq
                     results[idx]["d2_aa_mismatch"] = round((1 - d2_id) * len(d2_seq))
                     results[idx]["d2_frame"] = d2_frame
         if assign_c_gene and c_tail_aa:
             c_allele, c_id, c_seq, c_tied = _score_c_gene(c_tail_aa, chain_type, v_species)
             if c_allele is not None:
-                results[idx]["c_gene"] = [(v_species, c_allele), c_id, c_tied]
+                results[idx]["c_gene"] = GermlineHit(v_species, c_allele, c_id, c_tied)
                 results[idx]["c_region_seq"] = c_seq
                 results[idx]["c_aa_mismatch"] = round((1 - c_id) * len(c_seq))
-
-    for r in results:
-        r["v_gene"] = _to_hit(r.get("v_gene", [None]))
-        r["j_gene"] = _to_hit(r.get("j_gene", [None]))
-        for _key in ("d_gene", "d2_gene", "c_gene"):
-            if _key in r:
-                r[_key] = _to_hit(r[_key])
 
     return results
 
@@ -663,9 +655,7 @@ def run_germline_assignment(
 ) -> dict[str, Any]:
     """Find the closest V/J/D/C germline genes by vectorised identity scoring."""
     _ensure_loaded()
-    v_gene_entry: list[Any] = [None, None, None]
-    j_gene_entry: list[Any] = [None, None, None]
-    genes: dict[str, Any] = {"v_gene": v_gene_entry, "j_gene": j_gene_entry}
+    genes: dict[str, Any] = {"v_gene": None, "j_gene": None}
 
     if ("V", chain_type) not in _germline_np:
         return genes
@@ -680,9 +670,8 @@ def run_germline_assignment(
     if v_name is None:
         return genes
 
-    v_gene_entry[0] = v_name
-    v_gene_entry[1] = v_id
-    v_gene_entry[2] = v_tied
+    v_species, v_gene_name = v_name
+    genes["v_gene"] = GermlineHit(v_species, v_gene_name, v_id, v_tied)
     v_data = _germline_np[("V", chain_type)]
     v_row = v_data["matrix"][v_idx]
     _vg_nongap = v_row != ord("-")
@@ -693,13 +682,11 @@ def run_germline_assignment(
     if "cdr3_len" in v_data:
         genes["v_cdr3_residues"] = int(v_data["cdr3_len"][v_idx])
 
-    v_species = v_name[0]
     if ("J", chain_type) in _germline_np:
         j_name, j_id, j_idx, j_tied = _score_germlines(state_bytes, "J", chain_type, [v_species])
         if j_name is not None and j_id >= 0:
-            j_gene_entry[0] = j_name
-            j_gene_entry[1] = j_id
-            j_gene_entry[2] = j_tied
+            j_species, j_gene_name = j_name
+            genes["j_gene"] = GermlineHit(j_species, j_gene_name, j_id, j_tied)
             j_data = _germline_np[("J", chain_type)]
             j_row = j_data["matrix"][j_idx]
             _jg_nongap = j_row != ord("-")
@@ -714,12 +701,12 @@ def run_germline_assignment(
         d_allele, d_id, d_seq, d_frame, d_tied, _, _, \
             d2_allele, d2_id, d2_seq, d2_frame, d2_tied = _score_d_genes(cdr3_aa, chain_type, v_species)
         if d_allele is not None:
-            genes["d_gene"] = [(v_species, d_allele), d_id, d_tied]
+            genes["d_gene"] = GermlineHit(v_species, d_allele, d_id, d_tied)
             genes["d_region_seq"] = d_seq
             genes["d_aa_mismatch"] = round((1 - d_id) * len(d_seq))
             genes["d_frame"] = d_frame
             if d2_allele is not None:
-                genes["d2_gene"] = [(v_species, d2_allele), d2_id, d2_tied]
+                genes["d2_gene"] = GermlineHit(v_species, d2_allele, d2_id, d2_tied)
                 genes["d2_region_seq"] = d2_seq
                 genes["d2_aa_mismatch"] = round((1 - d2_id) * len(d2_seq))
                 genes["d2_frame"] = d2_frame
@@ -727,14 +714,8 @@ def run_germline_assignment(
     if assign_c_gene and c_tail_aa:
         c_allele, c_id, c_seq, c_tied = _score_c_gene(c_tail_aa, chain_type, v_species)
         if c_allele is not None:
-            genes["c_gene"] = [(v_species, c_allele), c_id, c_tied]
+            genes["c_gene"] = GermlineHit(v_species, c_allele, c_id, c_tied)
             genes["c_region_seq"] = c_seq
             genes["c_aa_mismatch"] = round((1 - c_id) * len(c_seq))
-
-    genes["v_gene"] = _to_hit(genes.get("v_gene", [None]))
-    genes["j_gene"] = _to_hit(genes.get("j_gene", [None]))
-    for _key in ("d_gene", "d2_gene", "c_gene"):
-        if _key in genes:
-            genes[_key] = _to_hit(genes[_key])
 
     return genes

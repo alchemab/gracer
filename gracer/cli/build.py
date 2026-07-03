@@ -404,10 +404,12 @@ def _build_database(
         )
 
     # ── Save resolved build config for reproducibility ──────────────────
+    # Each source block is rewritten from scratch: used sources get
+    # {enabled: true, species: [...pinned...]}; unused sources collapse to
+    # {enabled: false} so an unpinned "version: latest" never appears in the lockfile.
     resolved_cfg = cfg.copy()
     resolved_cfg["schema_version"] = 1
     if per_entry_set_versions:
-        # Rebuild species list: one entry per (label, strain) pair with set_versions
         resolved_species = []
         for (label, strain), set_vers in per_entry_set_versions.items():
             entry: dict[str, object] = {"label": label}
@@ -416,11 +418,13 @@ def _build_database(
             if set_vers:
                 entry["set_versions"] = set_vers
             resolved_species.append(entry)
-        resolved_ogrdb: dict[str, object] = {"species": resolved_species}
-        resolved_cfg["ogrdb"] = resolved_ogrdb
+        resolved_cfg["ogrdb"] = {"enabled": True, "species": resolved_species}
+    else:
+        resolved_cfg["ogrdb"] = {"enabled": False}
     if resolved_genedb_entries:
-        resolved_gene_db: dict = {"species": resolved_genedb_entries}
-        resolved_cfg["gene_db"] = resolved_gene_db
+        resolved_cfg["gene_db"] = {"enabled": True, "species": resolved_genedb_entries}
+    else:
+        resolved_cfg["gene_db"] = {"enabled": False}
     resolved_config_path = _DB_DIR / "gracer-build.lock.yml"
     resolved_config_path.write_text(
         yaml.dump(resolved_cfg, Dumper=_LockFileDumper, default_flow_style=False, allow_unicode=True)
@@ -440,20 +444,25 @@ def _build_database(
 
 
 def save_build_config(dest: str | Path | None = None) -> Path:
-    """Export the build config to *dest* (default: ./gracer-build.lock.yml).
+    """Export the resolved build lockfile to *dest* (default: ./gracer-build.lock.yml).
 
-    If a database has been built, exports the resolved lockfile with pinned
-    versions instead of 'latest'.  Falls back to the package template otherwise.
-    Merges build_info (hash, timestamp, version) as a top-level key when available.
+    Refuses to run when no database has been built — a lockfile without pinned
+    versions and the HMM SHA-256 is not a lockfile.  Merges build_info (hash,
+    timestamp, version) as a top-level key.
     """
     resolved = _DB_DIR / "gracer-build.lock.yml"
     resolved_legacy = _DB_DIR / "build_config_resolved.yml"  # pre-v2 name
     if not resolved.exists() and resolved_legacy.exists():
         resolved = resolved_legacy
-    src = resolved if resolved.exists() else _gracer_DIR / "build_database" / "default_build_config.yml"
-    out = Path(dest) if dest else Path("gracer-build.lock.yml")
+    if not resolved.exists():
+        _err.print(
+            f"[bold red]Error:[/bold red] no built database found at {_DB_DIR}. "
+            "Run `gracer --build` first."
+        )
+        raise typer.Exit(1)
 
-    cfg = yaml.safe_load(src.read_text()) or {}
+    out = Path(dest) if dest else Path("gracer-build.lock.yml")
+    cfg = yaml.safe_load(resolved.read_text()) or {}
 
     info_path = _DB_DIR / "build_info.yml"
     if info_path.exists():

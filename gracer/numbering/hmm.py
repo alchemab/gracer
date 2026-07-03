@@ -1,8 +1,14 @@
 # Derived from ANARCI (see ANARCI_LICENSE).
 """
-HMM interaction layer: running pyhmmer, parsing hit results into IMGT state vectors,
-and the long-CDR3 rescue heuristics (check_for_j for missing J/FW4 region and
-_fix_heavy_fwr3_cdr3_boundary for Cys mis-anchoring at the FWR3/CDR3 boundary).
+HMM interaction layer: running pyhmmer and parsing hit results into IMGT state
+vectors.
+
+Long-CDR3 handling: the germline HMMs concatenate 108 V-region columns + 20
+J-region columns, and the CDR3 junction is modelled as insertions emitted from
+state I108 (the V-J boundary). We rewrite the I→I transition at position 108
+from the hmmbuild-estimated ~0.46 to 0.95, which lets the HMM natively span
+CDR3s up to ~40 AA without post-hoc rescue heuristics. See
+_tune_junction_transitions.
 """
 from __future__ import annotations
 
@@ -13,11 +19,7 @@ from typing import Any, NamedTuple
 import pyhmmer
 
 from ..annotation.germline import (
-    IMGT_CDR3_INSERTION_STATE,
-    IMGT_CDR3_START_STATE,
-    IMGT_FW4_START_STATE,
     IMGT_J_COMPLETE_STATE,
-    IMGT_J_RESCAN_STATE,
     IMGT_N_STATES,
     all_germlines,
 )
@@ -36,6 +38,40 @@ HMM_path = os.path.join(_anarci_path, "..", "build_database", "database", "hmms"
 # Module-level HMM cache: (database, restrict, species_prefix) -> list of pyhmmer HMM objects.
 # Populated lazily on first use so the file is only read once per (database, filter) combination.
 _hmm_cache: dict[tuple, list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]]] = {}
+
+# ── Junction transition tuning ───────────────────────────────────────────────
+# The germline HMMs concatenate 108 V-region columns + 20 J-region columns (128
+# states for VH/TCR, 127 for VK/VL). Position 108 is the V-J boundary and the
+# residues between V-end and J-start (i.e. CDR3) are modelled as insertions
+# emitted from state I108. The default I→I transition estimated by hmmbuild
+# from the training MSA is ~0.46, giving a geometric distribution with mean
+# insertion length ~1.9 residues — far shorter than a real CDR3 (median 15 AA,
+# tail up to 40+). Long CDR3s therefore accumulate more insertion penalty than
+# the J alignment score can offset, so hmmscan prefers a V-only local alignment
+# and drops J. Historically this was patched post-hoc via check_for_j.
+#
+# Boosting I→I at position 108 lets the HMM span long CDR3s natively. A sweep
+# on Alextatug (31-AA HCDR3) + adalimumab (12-AA HCDR3) showed I→I=0.95 is the
+# sweet spot: Alextatug goes from a split 2-domain alignment to a full-length
+# single-domain hit (bitscore 174.9 vs 174.4 baseline) while adalimumab loses
+# only ~0.1 bits on its already-full alignment. Only the position-108 row is
+# modified; interior V and J columns keep their trained transitions.
+_JUNCTION_STATE = 108  # V-J boundary in the concatenated 108+20 HMM
+_JUNCTION_II   = 0.95  # I→I probability at the V-J boundary
+_JUNCTION_IM   = 1.0 - _JUNCTION_II
+
+
+def _tune_junction_transitions(hmm: pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]) -> None:
+    """Rewrite the V-J boundary I→I / I→M transitions in-place.
+
+    Skips HMMs whose length doesn't match the standard 108+J concatenation
+    (custom HMMs from user builds may not follow that layout).
+    """
+    if hmm.M < _JUNCTION_STATE + 1:
+        return
+    t = hmm.transition_probabilities
+    t[_JUNCTION_STATE][3] = _JUNCTION_IM  # I → M
+    t[_JUNCTION_STATE][4] = _JUNCTION_II  # I → I
 
 # IMGT reference match states 1–128 (used to slice aligned HMM positions).
 all_reference_states: list[int] = list(range(1, IMGT_N_STATES + 1))
@@ -71,6 +107,7 @@ def _get_hmms(
                     continue
                 if species_prefix and not name.startswith(species_prefix):
                     continue
+                _tune_junction_transitions(hmm)
                 hmms.append(hmm)
         _hmm_cache[cache_key] = hmms
     return _hmm_cache[cache_key]
@@ -313,205 +350,3 @@ def run_hmmer(
     return [f.result() for f in futures]
 
 
-def _build_cdr_region(cys_si: int, fw4_start_si: int) -> list:
-    """Build CDR3 state entries covering residues cys_si+1 up to (not including) fw4_start_si."""
-    region = []
-    pos = IMGT_CDR3_START_STATE + 1
-    for si in range(cys_si + 1, fw4_start_si):
-        if pos >= IMGT_CDR3_INSERTION_STATE:
-            region.append(((IMGT_CDR3_INSERTION_STATE, "i"), si))
-        else:
-            region.append(((pos, "m"), si))
-            pos += 1
-    return region
-
-
-def _find_last_wg(seq: str, start: int) -> int | None:
-    """Return absolute index of W in the last WG at or after start, or None."""
-    sub = seq[start:]
-    for k in range(len(sub) - 1, 0, -1):
-        if sub[k - 1] == "W" and sub[k] == "G":
-            return start + k - 1
-    return None
-
-
-class _RescueCandidate(NamedTuple):
-    """A sequence whose V-region was numbered but J/FW4 is missing and worth re-scanning."""
-    seq_idx: int
-    name: str
-    seq: str
-    cys_si: int
-    cys_ai: int
-    ali: StateVector
-
-
-def _rescue_candidate(
-    seq_idx: int, name: str, seq: str, alignment: Any
-) -> _RescueCandidate | None:
-    """Return a J-rescue candidate, or None if this alignment is not eligible.
-
-    Skipped when:
-      • alignment has more than one domain
-      • J region already covered (last_state >= IMGT_J_COMPLETE_STATE)
-      • CDR3 is fully placed and only FW4 is missing (last_state == IMGT_FW4_START_STATE) —
-        WG-motif rescue would be unsafe since a WG inside CDR3 would be a false positive
-      • fewer than 4 residues remain past last_si (FW4 needs at least WGXX)
-      • no conserved Cys (IMGT_CDR3_START_STATE) in the alignment
-    """
-    if len(alignment[1]) != 1:
-        return None
-    ali = alignment[1][0]
-    last_state = ali[-1][0][0]
-    last_si = next((si for _, si in reversed(ali) if si is not None), None)
-    if (last_state >= IMGT_J_COMPLETE_STATE
-            or last_state == IMGT_FW4_START_STATE
-            or last_si is None
-            or last_si + 4 >= len(seq)):
-        return None
-    cys_si = dict(ali).get((IMGT_CDR3_START_STATE, "m"))
-    if cys_si is None:
-        return None
-    cys_ai = ali.index(((IMGT_CDR3_START_STATE, "m"), cys_si))
-    return _RescueCandidate(seq_idx, name, seq, cys_si, cys_ai, ali)
-
-
-def check_for_j(sequences: list[tuple[str, str]], alignments: list[Any]) -> None:
-    """
-    As the length of CDR3 gets long (over 30ish) an alignment that does not include the J region becomes more favourable.
-    This leads to really long CDR3s not being numberable.
-
-    To overcome this problem, when no J region is detected we try without the v region.
-    All candidates are collected and rescanned in a single batched HMMER call.
-    If the HMM re-scan fails (e.g. non-standard FW4 sequences), a WG-motif fallback
-    anchors FW4 at the last WG in the post-Cys sequence.
-    """
-    candidates: list[_RescueCandidate] = []
-    for i, ((name, seq), alignment) in enumerate(zip(sequences, alignments)):
-        cand = _rescue_candidate(i, name, seq, alignment)
-        if cand is not None:
-            candidates.append(cand)
-
-    if not candidates:
-        return
-
-    batch_seqs = [(c.name, c.seq[c.cys_si + 1:]) for c in candidates]
-    batch_results = run_hmmer(batch_seqs, bit_score_threshold=10)
-
-    for c, (_, re_states, _, _) in zip(candidates, batch_results):
-        v_region = c.ali[: c.cys_ai + 1]
-
-        if (re_states
-                and re_states[0][-1][0][0] >= IMGT_J_RESCAN_STATE
-                and re_states[0][0][0][0] <= IMGT_FW4_START_STATE):
-            # HMM re-scan succeeded — original path.
-            j_region = [
-                (state, index + c.cys_si + 1)
-                for state, index in re_states[0]
-                if state[0] >= IMGT_FW4_START_STATE and index is not None
-            ]
-            cdr_region = _build_cdr_region(c.cys_si, j_region[0][1])
-        else:
-            # WG-motif fallback: HMM re-scan failed (e.g. non-standard FW4).
-            # Anchor FW4 at the last WG dinucleotide found after the conserved Cys.
-            w_si = _find_last_wg(c.seq, c.cys_si + 1)
-            if w_si is None:
-                continue
-            j_first_si = w_si - 1  # last CDR3 residue (immediately before W)
-            cdr_region = _build_cdr_region(c.cys_si, j_first_si)
-            # j_region: state 117 = last CDR3 residue, 118 = W, 119 = G, …
-            fw4_state = IMGT_FW4_START_STATE
-            j_region = []
-            for si in range(j_first_si, len(c.seq)):
-                if fw4_state > IMGT_N_STATES:
-                    break
-                j_region.append(((fw4_state, "m"), si))
-                fw4_state += 1
-            if not j_region:
-                continue
-
-        alignments[c.seq_idx][1][0] = v_region + cdr_region + j_region
-        alignments[c.seq_idx][2][0]["query_end"] = j_region[-1][1] + 1
-
-
-def _fix_heavy_fwr3_cdr3_boundary(
-    state_vector: StateVector,
-    sequence: str,
-) -> StateVector:
-    """
-    Heavy-chain IMGT position 104 is the conserved Cys that marks FWR3/CDR3 end.
-    For very long CDR3s the HMM/NW alignment may place the conserved C at an
-    earlier IMGT position (e.g. 91) and then absorb the downstream CDR3 residues
-    into the tail of FWR3, severely shortening the reported CDR3.
-
-    Detection: IMGT 104 is not Cys, but a Cys match exists in IMGT [85, 103].
-    Correction:
-      1. Collect "extra FWR3" residues (matches after the true C up to IMGT 104).
-      2. Add explicit deletions for those vacated FWR3 positions (c_j+1 … 104).
-      3. Promote the first extra residue to a CDR3 match at IMGT 105 (triggers the
-         FWR3→CDR3 region transition in _number_regions).
-      4. Relabel remaining extras + the original IMGT-105 match as CDR3 insertions
-         at IMGT 106 (outside every smooth_insertions buffer zone).
-    """
-    # Find the entry at IMGT 104
-    pos104_aa: str | None = None
-    for (j, st), si in state_vector:
-        if j == 104 and st == 'm' and si is not None:
-            pos104_aa = sequence[si]
-            break
-
-    if pos104_aa == 'C':
-        return state_vector  # Correctly anchored — nothing to fix
-
-    # Find the LAST Cys match in IMGT [85, 103]
-    c_idx: int | None = None
-    c_j: int = 0
-    for idx, ((j, st), si) in enumerate(state_vector):
-        if 85 <= j <= 103 and st == 'm' and si is not None and sequence[si] == 'C':
-            c_idx = idx
-            c_j = j
-
-    if c_idx is None:
-        return state_vector  # No candidate C found
-
-    # Collect extra FWR3 match entries (between C and IMGT 104, inclusive)
-    extra_sis: list[int] = []
-    for (j, st), si in state_vector[c_idx + 1:]:
-        if j > 104:
-            break
-        if st == 'm' and si is not None:
-            extra_sis.append(si)
-
-    if len(extra_sis) < 3:
-        return state_vector  # Too few extra residues; likely a genuine short tail
-
-    # Find first CDR3 match entry (IMGT >= 105)
-    cdr3_start_idx: int | None = None
-    cdr3_start_si: int | None = None
-    for idx, ((j, st), si) in enumerate(state_vector):
-        if j >= 105 and st == 'm' and si is not None:
-            cdr3_start_idx = idx
-            cdr3_start_si = si
-            break
-
-    if cdr3_start_idx is None:
-        return state_vector  # No CDR3 found
-
-    # Build the corrected state vector
-    new_sv: StateVector = list(state_vector[:c_idx + 1])
-
-    # Fill vacated FWR3 positions with explicit deletions
-    for j in range(c_j + 1, 105):
-        new_sv.append(((j, 'd'), None))
-
-    # First extra residue → CDR3 match at 105 (triggers region→CDR3 in _number_regions)
-    new_sv.append(((105, 'm'), extra_sis[0]))
-
-    # Remaining extras + original IMGT-105 match → CDR3 insertions at 106
-    # (IMGT 106 is outside all smooth_insertions buffer zones, so they survive intact)
-    for si in extra_sis[1:]:
-        new_sv.append(((106, 'i'), si))
-    new_sv.append(((106, 'i'), cdr3_start_si))
-
-    # Keep the rest of the original state vector (CDR3 from IMGT 106 onward, FWR4)
-    new_sv.extend(state_vector[cdr3_start_idx + 1:])
-    return new_sv

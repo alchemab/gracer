@@ -23,7 +23,7 @@ from .annotation.germline import all_germlines  # noqa: F401 — re-exported; cl
 from .annotation.germline import _batch_germline_assignment, _DomainSpec, _ensure_loaded
 from .annotation.germline import all_species as all_species  # noqa: F401 — re-exported; cli imports via runner
 from .numbering import StateVector
-from .numbering.hmm import HMM_path, _fix_heavy_fwr3_cdr3_boundary, check_for_j, run_hmmer  # noqa: F401 — re-exported
+from .numbering.hmm import HMM_path, run_hmmer  # noqa: F401 — re-exported
 from .numbering.profile_nw import run_profile_nw, get_filtered_profiles, _process_sequence, predict_chain_types
 from .models import DomainResult, GracerResults, SequenceResult  # noqa: F401 — re-exported
 from .annotation.output import airr_tsv_output as airr_tsv_output  # noqa: F401 — re-exported for __init__ and cli
@@ -169,7 +169,6 @@ def _nw_align_and_number_worker(args: tuple) -> list:
         _process_sequence(seq, sp_profiles, bit_score_threshold)
         for _, seq in chunk_seqs
     ]
-    check_for_j(chunk_seqs, alignments)
     return number_sequences_from_alignment(
         chunk_seqs, alignments, scheme, restrict, assign_germline, assign_d_gene, assign_c_gene, species
     )
@@ -303,8 +302,6 @@ def number_sequences_from_alignment(
             if state_vector and details["chain_type"] in restrict:
                 try:
                     ct = details["chain_type"]
-                    if ct == 'H':
-                        state_vector = _fix_heavy_fwr3_cdr3_boundary(state_vector, seq)
                     numbering, start, end = number_sequence_from_alignment(
                         state_vector,
                         seq,
@@ -406,7 +403,7 @@ def _make_batch_step(
     assign_d_gene: bool,
     assign_c_gene: bool,
 ) -> _BatchStep:
-    """Build a per-batch (scan + check_for_j + number) closure for the chosen backend.
+    """Build a per-batch (scan + number) closure for the chosen backend.
 
     Three strategies share the same call signature so the orchestrator can
     treat them uniformly:
@@ -465,7 +462,6 @@ def _make_batch_step(
                 hmmer_species,
                 restrict,
             )
-            check_for_j(unique_seqs, alignments)
             logging.debug(
                 "[timing] HMM scan (%d seqs): %.3fs",
                 len(unique_seqs),
@@ -516,7 +512,6 @@ def _make_batch_step(
             hmmer_species=hmmer_species,
             restrict=restrict,
         )
-        check_for_j(unique_seqs, alignments)
         logging.debug(
             "[timing] Profile NW scan (%d seqs): %.3fs",
             len(unique_seqs),

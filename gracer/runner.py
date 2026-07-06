@@ -23,6 +23,7 @@ from .annotation.germline import all_germlines  # noqa: F401 — re-exported; cl
 from .annotation.germline import _batch_germline_assignment, _DomainSpec, _ensure_loaded
 from .annotation.germline import all_species as all_species  # noqa: F401 — re-exported; cli imports via runner
 from .numbering import StateVector
+from .numbering.compact import _CompactNumbering
 from .numbering.hmm import HMM_path, run_hmmer  # noqa: F401 — re-exported
 from .numbering.profile_nw import run_profile_nw, get_filtered_profiles, _process_sequence, predict_chain_types
 from .models import DomainResult, GracerResults, SequenceResult  # noqa: F401 — re-exported
@@ -311,7 +312,7 @@ def number_sequences_from_alignment(
 
                     domains.append(
                         DomainResult(
-                            numbering=numbering,
+                            numbering=_CompactNumbering.from_pairs(numbering) if numbering else numbering,
                             start=start,
                             end=end,
                             chain_type=details["chain_type"],
@@ -554,12 +555,17 @@ def _run_pipeline(
     assign_d_gene: bool,
     assign_c_gene: bool,
     validate: bool,
+    is_unique: bool = False,
 ) -> Iterator[SequenceResult]:
     """Shared HMM/NW scan + numbering pipeline.
 
     Yields one SequenceResult per input sequence in order. Deduplicates within
     each batch only; for full-input dedup the caller is responsible (run_gracer
     does this before calling).
+
+    is_unique=True signals that the caller has already deduplicated: the
+    per-batch dedup and per-input SequenceResult reconstruction are then both
+    skipped (~5 % throughput on the profile_nw+pool path at 50 K sequences).
 
     A single Pool is created for the whole call when ncpu > 1, amortising
     macOS spawn cost (~1–2 s) across all batches.
@@ -587,16 +593,20 @@ def _run_pipeline(
             if validate:
                 for s in batch:
                     validate_sequence(s)
-            unique_seqs, batch_to_unique = _dedup_batch(batch)
-            unique_results = step(unique_seqs)
-            for s, unique_idx in zip(batch, batch_to_unique):
-                r = unique_results[unique_idx]
-                yield SequenceResult(
-                    sequence=s,
-                    domains=r.domains,
-                    top_score=r.top_score,
-                    hit_table=r.hit_table,
-                )
+            if is_unique:
+                unique_seqs = [(str(i), s) for i, s in enumerate(batch)]
+                yield from step(unique_seqs)
+            else:
+                unique_seqs, batch_to_unique = _dedup_batch(batch)
+                unique_results = step(unique_seqs)
+                for s, unique_idx in zip(batch, batch_to_unique):
+                    r = unique_results[unique_idx]
+                    yield SequenceResult(
+                        sequence=s,
+                        domains=r.domains,
+                        top_score=r.top_score,
+                        hit_table=r.hit_table,
+                    )
 
 
 def run_gracer(
@@ -694,6 +704,7 @@ def run_gracer(
             assign_d_gene=assign_d_gene,
             assign_c_gene=assign_c_gene,
             validate=False,
+            is_unique=True,
         )
     )
     logging.debug("[timing] Total HMM+numbering: %.3fs", time.perf_counter() - _t_hmm)

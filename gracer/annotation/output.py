@@ -70,13 +70,16 @@ for _key, _rdef in _REGION_DEFS.items():
     _POS_TO_REGION[_key] = _lookup
 
 
-def extract_regions(numbering: list[tuple[tuple[int, str], str]], scheme: str, chain_type: str) -> dict[str, str]:
+def extract_regions(numbering, scheme: str, chain_type: str) -> dict[str, str]:
     """
     Extract FWR/CDR sequences from a numbered domain.
 
     Returns dict with keys fwr1, cdr1, fwr2, cdr2, fwr3, cdr3, fwr4.
     Gap characters ('-') are excluded. Returns empty dict if no region
     definitions are available for the given scheme/chain_type combination.
+
+    Accepts either the historical list-of-tuples numbering or a
+    `_CompactNumbering` view; the compact fast-path skips reification.
     """
     if scheme in ("imgt", "aho"):
         key = scheme
@@ -89,12 +92,24 @@ def extract_regions(numbering: list[tuple[tuple[int, str], str]], scheme: str, c
         return {}
 
     buckets: dict[str, list[str]] = {label: [] for label in REGION_LABELS}
-    for (pos, _ins), aa in numbering:
-        if aa == "-":
-            continue
-        label = pos_to_region.get(pos)
-        if label is not None:
-            buckets[label].append(aa)
+    from ..numbering.compact import _CompactNumbering
+    if isinstance(numbering, _CompactNumbering):
+        pos_arr = numbering.pos
+        aa_bytes = numbering.aa
+        for i in range(len(pos_arr)):
+            aa_code = aa_bytes[i]
+            if aa_code == 45:  # ord('-')
+                continue
+            label = pos_to_region.get(int(pos_arr[i]))
+            if label is not None:
+                buckets[label].append(chr(aa_code))
+    else:
+        for (pos, _ins), aa in numbering:
+            if aa == "-":
+                continue
+            label = pos_to_region.get(pos)
+            if label is not None:
+                buckets[label].append(aa)
 
     return {label: "".join(aas) for label, aas in buckets.items()}
 

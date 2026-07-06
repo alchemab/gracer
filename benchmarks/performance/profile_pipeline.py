@@ -41,11 +41,11 @@ _TARGETS = {
 }
 
 
-def _profile_run(seqs, restrict, ncpu, label):
+def _profile_run(seqs, restrict, ncpu, label, backend="hmmer"):
     pr = cProfile.Profile()
     pr.enable()
     run_gracer(seqs, scheme=SCHEME, ncpu=ncpu, restrict=restrict,
-                  species=["Homo sapiens"])
+                  species=["Homo sapiens"], backend=backend)
     pr.disable()
 
     buf = io.StringIO()
@@ -71,12 +71,12 @@ def _profile_run(seqs, restrict, ncpu, label):
     return pr
 
 
-def _time_run(seqs, restrict, ncpu, label, repeats=3):
+def _time_run(seqs, restrict, ncpu, label, repeats=3, backend="hmmer"):
     times = []
     for _ in range(repeats):
         t0 = time.perf_counter()
         run_gracer(seqs, scheme=SCHEME, ncpu=ncpu, restrict=restrict,
-                      species=["Homo sapiens"])
+                      species=["Homo sapiens"], backend=backend)
         times.append(time.perf_counter() - t0)
     median = sorted(times)[len(times) // 2]
     print(f"  {label:<50}  median={median:.3f}s  runs={times}")
@@ -95,6 +95,9 @@ def main():
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--no-profile", action="store_true",
                         help="Skip cProfile; only run timing comparison")
+    parser.add_argument("--backend", default="hmmer",
+                        choices=["hmmer", "profile_nw"],
+                        help="Alignment backend to profile (default: hmmer)")
     args = parser.parse_args()
 
     print(f"Loading {args.dataset}...")
@@ -106,18 +109,27 @@ def main():
     full_restrict = restrict["gracer"]  # e.g. {"H"} for oas_heavy, {"H","K","L"} for paired
     heavy_only = {"H"}
 
+    # Warmup profile_nw's Numba JIT so first timed run reflects steady-state.
+    if args.backend == "profile_nw":
+        print("Warming up Numba JIT ...", flush=True)
+        run_gracer(seqs[:min(100, len(seqs))], scheme=SCHEME, ncpu=args.ncpu,
+                   restrict=full_restrict, species=["Homo sapiens"],
+                   backend=args.backend)
+
     # ── 1. Timing comparison ──────────────────────────────────────────────────
     print(f"\n{'='*70}")
-    print(f"  Timing comparison  (ncpu={args.ncpu}, repeats={args.repeats})")
+    print(f"  Timing comparison  (backend={args.backend}, ncpu={args.ncpu}, repeats={args.repeats})")
     print(f"{'='*70}")
 
     t_full = _time_run(seqs, full_restrict, args.ncpu,
-                       f"restrict={full_restrict}", args.repeats)
+                       f"restrict={full_restrict}", args.repeats,
+                       backend=args.backend)
 
     if "H" in full_restrict and len(full_restrict) > 1:
         # Mixed dataset — also run heavy-only to see profile filter effect
         t_heavy = _time_run(seqs, heavy_only, args.ncpu,
-                             f"restrict={heavy_only} (heavy only)", args.repeats)
+                             f"restrict={heavy_only} (heavy only)", args.repeats,
+                             backend=args.backend)
         speedup = t_full / t_heavy if t_heavy > 0 else float("inf")
         print(f"\n  Speedup from filtering to H only: {speedup:.2f}x")
         print(f"  (sequences dropped: ~{100*(1-heavy_only.__len__()/full_restrict.__len__()):.0f}% of chains)")
@@ -125,7 +137,8 @@ def main():
         # Single chain type — compare restrict={"H"} vs. all chains (no restrict)
         all_chains = {"H", "K", "L", "A", "B", "G", "D"}
         t_all = _time_run(seqs, all_chains, args.ncpu,
-                          f"restrict=all_chains (no filter)", args.repeats)
+                          f"restrict=all_chains (no filter)", args.repeats,
+                          backend=args.backend)
         speedup = t_all / t_full if t_full > 0 else float("inf")
         print(f"\n  Speedup of restrict={{H}} vs. all profiles: {speedup:.2f}x")
         print(f"  (If >1x, profile filtering saves real time on HMM scan)")
@@ -133,10 +146,11 @@ def main():
     # ── 2. cProfile ───────────────────────────────────────────────────────────
     if not args.no_profile:
         print(f"\n{'='*70}")
-        print(f"  cProfile run  (ncpu={args.ncpu}, {len(seqs)} seqs, restrict={full_restrict})")
+        print(f"  cProfile run  (backend={args.backend}, ncpu={args.ncpu}, {len(seqs)} seqs, restrict={full_restrict})")
         print(f"{'='*70}")
         _profile_run(seqs, full_restrict, args.ncpu,
-                     f"{args.dataset} n={len(seqs)} restrict={full_restrict}")
+                     f"{args.dataset} n={len(seqs)} restrict={full_restrict}",
+                     backend=args.backend)
 
 
 if __name__ == "__main__":

@@ -124,15 +124,24 @@ def _get_hmms(
     return _hmm_cache[cache_key]
 
 
+_hmm_length_cache: dict[tuple[str, str], int] = {}
+
+
 def get_hmm_length(species: str, ctype: str) -> int:
     """
     Return the number of non-insertion positions in the HMM for a given species/chain type.
     This is typically 127 or 128 under IMGT.
     """
+    key = (species, ctype)
+    cached = _hmm_length_cache.get(key)
+    if cached is not None:
+        return cached
     try:
-        return len(next(iter(all_germlines["J"][ctype][species].values())).rstrip("-"))
+        length = len(next(iter(all_germlines["J"][ctype][species].values())).rstrip("-"))
     except KeyError:
-        return IMGT_N_STATES
+        length = IMGT_N_STATES
+    _hmm_length_cache[key] = length
+    return length
 
 
 def _hmm_alignment_to_states(
@@ -214,13 +223,20 @@ def _hmm_alignment_to_states(
 
 
 class _DomainRecord(NamedTuple):
-    """One pyhmmer domain plus the name/species/chain/hmm_length resolved once from hit.name."""
+    """One pyhmmer domain plus the name/species/chain/hmm_length resolved once from hit.name.
+
+    i_evalue/target_from/target_to are cached at construction time so sort-key
+    lambdas don't re-hit Cython property descriptors on every comparison.
+    """
     hit: Any
     domain: Any
     name: str
     species: str
     chain: str
     hmm_length: int
+    i_evalue: float
+    target_from: int
+    target_to: int
 
 
 def _parse_hmmer_query(
@@ -257,8 +273,13 @@ def _parse_hmmer_query(
             continue
         parts = name.split("_")
         species, chain = key_to_label("_".join(parts[:-1])), parts[-1]
+        aln = domain.alignment
         candidates.append(
-            _DomainRecord(hit, domain, name, species, chain, get_hmm_length(species, chain))
+            _DomainRecord(
+                hit, domain, name, species, chain,
+                get_hmm_length(species, chain),
+                domain.i_evalue, aln.target_from, aln.target_to,
+            )
         )
 
     # Walk candidates in i_evalue order; keep every above-threshold hit in
@@ -268,13 +289,13 @@ def _parse_hmmer_query(
     top_descriptions: list[dict[str, object]] = []
     accepted_intervals: list[tuple[int, int]] = []
 
-    for rec in sorted(candidates, key=lambda r: r.domain.i_evalue):
-        d_start = rec.domain.alignment.target_from - 1
-        d_end = rec.domain.alignment.target_to
+    for rec in sorted(candidates, key=lambda r: r.i_evalue):
+        d_start = rec.target_from - 1
+        d_end = rec.target_to
         entry: dict[str, object] = {
             "id": rec.name,
             "description": _as_str(rec.hit.description) if rec.hit.description else "",
-            "evalue": rec.domain.i_evalue,
+            "evalue": rec.i_evalue,
             "bitscore": rec.domain.score,
             "bias": rec.domain.bias,
             "query_start": d_start,
@@ -290,7 +311,7 @@ def _parse_hmmer_query(
     # Reorder accepted domains by target position (N-to-C) for downstream consumers.
     paired = sorted(
         zip(accepted, top_descriptions),
-        key=lambda x: x[0].domain.alignment.target_from,
+        key=lambda x: x[0].target_from,
     )
     accepted = [r for r, _ in paired]
     top_descriptions = [d for _, d in paired]

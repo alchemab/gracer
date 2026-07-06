@@ -174,6 +174,36 @@ def _nw_align_and_number_worker(args: tuple) -> list:
     )
 
 
+# Worker-local sp_profiles cache, set once per worker via Pool initializer so
+# it isn't pickled into every pool.map call (see _nw_shared_worker).
+_WORKER_SP_PROFILES: list | None = None
+
+
+def _nw_pool_init(sp_profiles: list) -> None:
+    global _WORKER_SP_PROFILES
+    _WORKER_SP_PROFILES = sp_profiles
+
+
+def _nw_shared_worker(args: tuple) -> list:
+    """profile-NW worker that reads sp_profiles from the worker-init global.
+
+    Avoids re-pickling sp_profiles into every pool.map call; the initializer
+    broadcasts the profiles once at Pool spawn time.
+    """
+    (
+        chunk_seqs, bit_score_threshold, scheme, restrict,
+        assign_germline, assign_d_gene, assign_c_gene, species,
+    ) = args
+    sp_profiles = _WORKER_SP_PROFILES
+    alignments = [
+        _process_sequence(seq, sp_profiles, bit_score_threshold)
+        for _, seq in chunk_seqs
+    ]
+    return number_sequences_from_alignment(
+        chunk_seqs, alignments, scheme, restrict, assign_germline, assign_d_gene, assign_c_gene, species
+    )
+
+
 def _hmmer_scan_batch(
     batch_seqs: list[tuple[str, str]],
     pre_profiles: list,
@@ -469,31 +499,36 @@ def run_gracer(
     _hmmer_species = species if assign_germline else None
 
     if backend == "profile_nw" and ncpu > 1:
-        # Pool created once for the whole call to amortise macOS spawn cost
-        # (~1-2 s) across all batches. The fused NW align+number worker keeps
-        # ~455 MB of state vectors in-process to avoid IPC pickling cost.
+        # run_gracer accumulates all results anyway, so the per-batch loop only
+        # adds serial pool.map overhead here (stream_gracer still batches for
+        # bounded memory). Dispatch every unique sequence in a single pool.map;
+        # sp_profiles is broadcast once via Pool initializer instead of being
+        # re-pickled into each worker call.
         sp_profiles = get_filtered_profiles(database, _hmmer_species, restrict)
-        with _POOL_CTX.Pool(ncpu) as pool:
-            for batch in _grouper(batch_size, unique_inputs):
-                batch_seqs = [(str(i), s) for i, s in enumerate(batch)]
-                chunksize = max(1, math.ceil(len(batch_seqs) / ncpu))
-                worker_args = [
-                    (
-                        batch_seqs[i:i + chunksize],
-                        sp_profiles,
-                        bit_score_threshold,
-                        scheme,
-                        restrict,
-                        assign_germline,
-                        assign_d_gene,
-                        assign_c_gene,
-                        species,
-                    )
-                    for i in range(0, len(batch_seqs), chunksize)
-                ]
-                unique_results.extend(
-                    _chain.from_iterable(pool.map(_nw_align_and_number_worker, worker_args))
-                )
+        all_named = [(str(i), s) for i, s in enumerate(unique_inputs)]
+        # Over-subscribe chunks (4× ncpu) so Pool's dynamic work-stealing masks
+        # per-chunk time variance. Single chunk-per-worker leaves the slowest
+        # chunk (long CDR3s, harder sequences) on the critical path; finer
+        # chunks let idle workers pick up more work while the slow one runs.
+        n_chunks = max(ncpu, ncpu * 4)
+        chunksize = max(1, math.ceil(len(all_named) / n_chunks))
+        worker_args = [
+            (
+                all_named[i:i + chunksize],
+                bit_score_threshold,
+                scheme,
+                restrict,
+                assign_germline,
+                assign_d_gene,
+                assign_c_gene,
+                species,
+            )
+            for i in range(0, len(all_named), chunksize)
+        ]
+        with _POOL_CTX.Pool(ncpu, initializer=_nw_pool_init, initargs=(sp_profiles,)) as pool:
+            unique_results = list(
+                _chain.from_iterable(pool.map(_nw_shared_worker, worker_args))
+            )
     elif backend == "hmmer" and ncpu > 1:
         # restrict=None: fetch all profiles so _hmmer_scan_batch can run NW
         # pre-classification across the full H/KL space.

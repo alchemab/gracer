@@ -244,7 +244,7 @@ def main(
     assign_c_gene: Annotated[
         bool,
         typer.Option(
-            "--assign-c-gene", "-c", help="Assign C gene (requires --assign-germline)"
+            "--assign-c-gene", help="Assign C gene (requires --assign-germline)"
         ),
     ] = False,
     use_species: Annotated[

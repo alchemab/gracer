@@ -21,10 +21,12 @@ Gene names in the BLAST databases are prefixed with species:
 
 from __future__ import annotations
 
+import math
 import re
 import shutil
 import subprocess
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -344,9 +346,15 @@ def _run_igblastp_once(
     db_dir: Path,
     seqtype: str,
     organism: str,
-    ncpu: int,
+    ncpu: int = 1,
 ) -> dict[str, _QueryResult]:
-    """Run igblastp for one seqtype. Returns {sequence_id → _QueryResult}."""
+    """Run igblastp for one seqtype. Returns {sequence_id → _QueryResult}.
+
+    ncpu is passed to igblastp via -num_threads; leave at 1 when the caller is
+    already parallelising by fanning out multiple igblastp processes (see
+    _run_igblastp_chunk).  igblastp 1.22.0's internal threading scales poorly
+    (~2.2× on 10 threads); external chunk-parallelism recovers near-linear.
+    """
     igblastp = shutil.which("igblastp")
     if not igblastp:
         raise GracerError("igblastp not found in PATH")
@@ -382,6 +390,26 @@ def _run_igblastp_once(
     return _parse_tabular(result.stdout)
 
 
+def _run_igblastp_chunk(
+    chunk_seqs: list[tuple[str, str]],
+    db_dir: Path,
+    organism: str,
+    run_ig: bool,
+    run_tcr: bool,
+) -> tuple[dict[str, _QueryResult], dict[str, _QueryResult]]:
+    """Write chunk to a temp FASTA, run igblastp (Ig and/or TCR), return parsed dicts."""
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".faa", delete=False) as fh:
+        for seq_id, seq in chunk_seqs:
+            fh.write(f">{seq_id}\n{seq}\n")
+        fasta_path = Path(fh.name)
+    try:
+        ig_qrs  = _run_igblastp_once(fasta_path, db_dir, "Ig",  organism, 1) if run_ig  else {}
+        tcr_qrs = _run_igblastp_once(fasta_path, db_dir, "TCR", organism, 1) if run_tcr else {}
+    finally:
+        fasta_path.unlink(missing_ok=True)
+    return ig_qrs, tcr_qrs
+
+
 def run_igblastp(
     sequences: list[tuple[str, str]],
     db_dir: Path | None = None,
@@ -393,6 +421,12 @@ def run_igblastp(
 
     Runs once for Ig chains and once for TCR chains, keeping the hit with the
     higher V identity per sequence.  Returns list[SequenceResult] in input order.
+
+    Parallelism model: igblastp 1.22.0's -num_threads scales poorly (2.2× on
+    10 threads).  Instead we split sequences into ncpu chunks, run ncpu
+    single-threaded igblastp subprocesses concurrently via a ThreadPoolExecutor
+    (subprocess.run releases the GIL), and merge results.  On 5k oas_heavy this
+    takes 6.1 s vs 18.9 s for one process with -num_threads 10 (3.1× faster).
     """
     check_igblast_available()
 
@@ -417,16 +451,22 @@ def run_igblastp(
     run_ig  = not restrict or bool(restrict & _IG_CHAINS)
     run_tcr = not restrict or bool(restrict & _TCR_CHAINS)
 
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".faa", delete=False) as fh:
-        for seq_id, seq in sequences:
-            fh.write(f">{seq_id}\n{seq}\n")
-        fasta_path = Path(fh.name)
-
-    try:
-        ig_qrs  = _run_igblastp_once(fasta_path, db_dir, "Ig",  organism, ncpu) if run_ig  else {}
-        tcr_qrs = _run_igblastp_once(fasta_path, db_dir, "TCR", organism, ncpu) if run_tcr else {}
-    finally:
-        fasta_path.unlink(missing_ok=True)
+    ig_qrs: dict[str, _QueryResult] = {}
+    tcr_qrs: dict[str, _QueryResult] = {}
+    if sequences:
+        chunk_size = max(1, math.ceil(len(sequences) / max(ncpu, 1)))
+        chunks = [sequences[i:i + chunk_size] for i in range(0, len(sequences), chunk_size)]
+        if ncpu > 1 and len(chunks) > 1:
+            with ThreadPoolExecutor(max_workers=ncpu) as ex:
+                chunk_results = list(ex.map(
+                    lambda c: _run_igblastp_chunk(c, db_dir, organism, run_ig, run_tcr),
+                    chunks,
+                ))
+        else:
+            chunk_results = [_run_igblastp_chunk(chunks[0], db_dir, organism, run_ig, run_tcr)]
+        for i_qrs, t_qrs in chunk_results:
+            ig_qrs.update(i_qrs)
+            tcr_qrs.update(t_qrs)
 
     def _v_pident(qr: _QueryResult) -> float:
         return qr.v_hits[0].pident if qr.v_hits else 0.0

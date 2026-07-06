@@ -38,14 +38,21 @@ class _CompactNumbering:
     def from_pairs(cls, numbering: list) -> "_CompactNumbering":
         """Build a compact view from the historical list-of-tuples form."""
         n = len(numbering)
-        pos = np.empty(n, dtype=np.uint8)
+        # Writing into a bytearray is ~10× faster than numpy uint8 scalar
+        # assignment; np.frombuffer wraps the bytes without copying.
+        pos_buf = bytearray(n)
         ins_buf = bytearray(n)
         aa_buf = bytearray(n)
         for i, ((p, c), a) in enumerate(numbering):
-            pos[i] = p
+            pos_buf[i] = p
             ins_buf[i] = ord(c)
             aa_buf[i] = ord(a)
-        return cls(pos, bytes(ins_buf), bytes(aa_buf))
+        pos_bytes = bytes(pos_buf)
+        return cls(
+            np.frombuffer(pos_bytes, dtype=np.uint8),
+            bytes(ins_buf),
+            bytes(aa_buf),
+        )
 
     def _reify(self) -> list:
         r = self._reified

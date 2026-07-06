@@ -17,6 +17,26 @@ DATASETS = {
     "oas_lambda": DATA_DIR / "ERR3004232_1_Light_Bulk.csv.gz",
     "paired": DATA_DIR / "1287171_1_Paired_All.csv.gz",
     "therasabdab": DATA_DIR / "therasabdab.csv",
+    # OTS paired TCR — Wang et al. 2024 (HIV cohort, 5 subjects: p1, p2, p3, p5, p7)
+    "ots_paired": [
+        DATA_DIR / "SRR26157716_1_Paired_All.csv.gz",
+        DATA_DIR / "SRR26157719_1_Paired_All.csv.gz",
+        DATA_DIR / "SRR26157723_1_Paired_All.csv.gz",
+        DATA_DIR / "SRR26157747_1_Paired_All.csv.gz",
+        DATA_DIR / "SRR26157783_1_Paired_All.csv.gz",
+    ],
+    # PLAbDab-nano VHH — 4,457 sequences with structure-linked provenance
+    # and pre-annotated CDR loops from OPIG's SabDab-nano curation pipeline.
+    "plabdab_nano_vhh": DATA_DIR / "plabdab_nano_vhh.csv.gz",
+    # OAS bactrian camel heavy bulk (Li et al. 2017) — raw sequences used to
+    # measure the §2.7 long-CDR3 rescue rate on VHH.
+    "oas_camelid_heavy": [
+        DATA_DIR / "SRR3544217_1_Heavy_Bulk.csv.gz",
+        DATA_DIR / "SRR3544218_1_Heavy_Bulk.csv.gz",
+        DATA_DIR / "SRR3544219_1_Heavy_Bulk.csv.gz",
+        DATA_DIR / "SRR3544220_1_Heavy_Bulk.csv.gz",
+        DATA_DIR / "SRR3544222_1_Heavy_Bulk.csv.gz",
+    ],
 }
 
 SCHEME = "imgt"
@@ -77,6 +97,12 @@ def chain_restrict(dataset: str) -> dict:
         return {"gracer": {"K"}, "anarci": {"K"}, "antpack_immunum": ["K"]}
     if dataset == "oas_lambda":
         return {"gracer": {"L"}, "anarci": {"L"}, "antpack_immunum": ["L"]}
+    if dataset == "ots_paired":
+        return {"gracer": {"A", "B"}, "anarci": {"A", "B"}, "antpack_immunum": ["A", "B"]}
+    if dataset == "plabdab_nano_vhh":
+        return {"gracer": {"H"}, "anarci": {"H"}, "antpack_immunum": ["H"]}
+    if dataset == "oas_camelid_heavy":
+        return {"gracer": {"H"}, "anarci": {"H"}, "antpack_immunum": ["H"]}
     # For mixed-chain datasets, explicitly allow all chain types (never pass None/empty)
     return {"gracer": {"H", "K", "L"}, "anarci": {"H", "K", "L"}, "antpack_immunum": ["H", "K", "L"]}
 

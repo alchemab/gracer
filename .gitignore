@@ -59,7 +59,7 @@ gracer/build_database/database
 gracer-build.lock.yml
 dev_notebooks
 gracer_output.tsv
-benchmarks/qualitative/results/data/
+benchmarks/qualitative/results/
 benchmarks/data
 benchmarks/archive
 ideas.md

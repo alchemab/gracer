@@ -56,18 +56,29 @@ _hmm_cache: dict[tuple, list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]]] = {}
 # single-domain hit (bitscore 174.9 vs 174.4 baseline) while adalimumab loses
 # only ~0.1 bits on its already-full alignment. Only the position-108 row is
 # modified; interior V and J columns keep their trained transitions.
+#
+# The boost is calibrated for IG HCDR3 lengths (median ~15 AA, tail up to 40+)
+# and only applies to IG chains. TCR CDR3 length distributions are narrower
+# (TRB median ~13 AA, TRA median ~12 AA), so the same boost over-inserts at
+# the V-J boundary and shifts CDR3/FWR4 residues by one IMGT position. TCR
+# HMMs therefore keep their default hmmbuild transitions.
 _JUNCTION_STATE = 108  # V-J boundary in the concatenated 108+20 HMM
 _JUNCTION_II   = 0.95  # I→I probability at the V-J boundary
 _JUNCTION_IM   = 1.0 - _JUNCTION_II
+_IG_CHAINS = frozenset({"H", "K", "L"})
 
 
 def _tune_junction_transitions(hmm: pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]) -> None:
     """Rewrite the V-J boundary I→I / I→M transitions in-place.
 
     Skips HMMs whose length doesn't match the standard 108+J concatenation
-    (custom HMMs from user builds may not follow that layout).
+    (custom HMMs from user builds may not follow that layout), and skips TCR
+    HMMs whose CDR3 distribution is too narrow for the IG-calibrated boost.
     """
     if hmm.M < _JUNCTION_STATE + 1:
+        return
+    chain = _as_str(hmm.name).split("_")[-1]
+    if chain not in _IG_CHAINS:
         return
     t = hmm.transition_probabilities
     t[_JUNCTION_STATE][3] = _JUNCTION_IM  # I → M

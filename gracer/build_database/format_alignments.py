@@ -153,13 +153,17 @@ def read_fasta(filename: str | Path) -> list[list[str]]:
         ]
 
 
+_SHORT_J_CHAINS = frozenset({"K", "L", "B"})  # IMGT positions 1–127 (10-residue FR4)
+
+
 def format_j_genes(jalignments: Alignments) -> Alignments:
-    # VL (kappa/lambda) chains use IMGT positions 1–127; VH uses 1–128.
-    # J-region window is 19 chars for K/L (positions 109–127) and 20 for all others.
+    # VL (kappa/lambda) and TRB chains use IMGT positions 1–127; VH, TRA, TRG,
+    # TRD use 1–128. J-region window is 19 chars for the short-FR4 chains and
+    # 20 for the rest.
     return {
         (species, chain_type): {
             (sp, allele): seq.replace(".", "")[-14:]
-            .rjust(19 if chain_type in ("K", "L") else 20)
+            .rjust(19 if chain_type in _SHORT_J_CHAINS else 20)
             .replace(" ", ".")
             for (sp, allele), seq in genes.items()
         }
@@ -292,14 +296,14 @@ def write_germlines(
             .setdefault(chain_type, {})
             .setdefault(species_key, {})
         )
-        _expected_j_len = 19 if chain_type in ("K", "L") else 20
+        _expected_j_len = 19 if chain_type in _SHORT_J_CHAINS else 20
         for (_, gene), seq in jsequences.get((species, chain_type), {}).items():
             if len(seq) != _expected_j_len:
                 raise RuntimeError(
                     f"J-gene sequence length mismatch: {species} {gene} {chain_type} expected {_expected_j_len}, got {len(seq)}"
                 )
             j_seq = "-" * 108 + seq.replace(".", "-")
-            if chain_type in ("K", "L"):
+            if chain_type in _SHORT_J_CHAINS:
                 j_seq += "-"  # pad to 128 so get_hmm_length strips to 127
             j_genes[gene] = j_seq
 

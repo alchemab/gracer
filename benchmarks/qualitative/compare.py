@@ -55,6 +55,41 @@ def load_sequences_ordered(dataset: str, n: int) -> list[str]:
         light = df["sequence_alignment_aa_light"].dropna().tolist()
         seqs = heavy + light
         return seqs[:n]
+    elif dataset == "ots_paired":
+        # 5 OTS files aggregated → deterministic subsample of complete TRA/TRB pairs.
+        rows_needed = (n + 1) // 2
+        dfs = []
+        for p in path:  # list of paths
+            dfs.append(_pd.read_csv(
+                p,
+                skiprows=1,
+                usecols=["sequence_alignment_aa_beta", "sequence_alignment_aa_alpha"],
+            ))
+        df = _pd.concat(dfs, ignore_index=True)
+        df = df.dropna(subset=["sequence_alignment_aa_beta", "sequence_alignment_aa_alpha"])
+        rows_needed = min(rows_needed, len(df))
+        df = df.sample(n=rows_needed, random_state=42).reset_index(drop=True)
+        beta = df["sequence_alignment_aa_beta"].tolist()
+        alpha = df["sequence_alignment_aa_alpha"].tolist()
+        seqs = beta + alpha
+        return seqs[:n]
+    elif dataset == "plabdab_nano_vhh":
+        # Deduplicate by sequence before slicing so we don't waste n on duplicates
+        # (PLAbDab-nano has ~4.5k rows, ~2k unique sequences).
+        df = _pd.read_csv(path, usecols=["sequence"]).dropna()
+        seqs = df["sequence"].drop_duplicates().tolist()
+        return seqs[:n]
+    elif dataset == "oas_camelid_heavy":
+        # Concat multiple OAS camelid Heavy_Bulk files, use raw sequence_alignment_aa
+        # (ignoring OAS's ANARCI-derived annotations which are re-computed by
+        # each tool). Preserve order across files; dedup only by identical raw seq.
+        dfs = []
+        for p in path:  # list of paths
+            dfs.append(_pd.read_csv(p, skiprows=1, usecols=["sequence_alignment_aa"]))
+        df = _pd.concat(dfs, ignore_index=True)
+        df = df["sequence_alignment_aa"].dropna().drop_duplicates()
+        seqs = df.tolist()
+        return seqs[:n]
     elif dataset == "therasabdab":
         df = _pd.read_csv(path)
         heavy = df["HeavySequence"].dropna().pipe(lambda s: s[s.str.lower() != "na"]).tolist()
@@ -73,11 +108,11 @@ def _null_row(seq_id, seq, error):
             **{c: None for c in REGION_COLS}}
 
 
-def run_gracer(seqs, backend, restrict, ncpu=4):
+def run_gracer(seqs, backend, restrict, ncpu=4, species=("Homo sapiens",)):
     from gracer import run_gracer as _run
     results = _run(seqs, scheme=SCHEME, ncpu=ncpu, backend=backend,
                    assign_germline=True, restrict=restrict or None,
-                   species=["Homo sapiens"])
+                   species=list(species))
     rows = []
     for i, (seq, r) in enumerate(zip(seqs, results)):
         d = r.domains[0] if r.domains else None
@@ -103,13 +138,13 @@ def run_gracer(seqs, backend, restrict, ncpu=4):
     return pd.DataFrame(rows)
 
 
-def run_anarci(seqs, allow, ncpu=4):
+def run_anarci(seqs, allow, ncpu=4, allowed_species=("human",)):
     from anarci import run_anarci as _run
     named = [(f"s{i}", s) for i, s in enumerate(seqs)]
     with silence_fd(1):
         result = _run(named, scheme=SCHEME, output=False, ncpu=ncpu,
                       assign_germline=True, allow=allow,
-                      allowed_species=["human"])
+                      allowed_species=list(allowed_species))
     details_all, germline_all = result[1], result[2]
     rows = []
     for i, (seq, details, germlines) in enumerate(zip(seqs, details_all, germline_all)):
@@ -137,9 +172,9 @@ def run_anarci(seqs, allow, ncpu=4):
     return pd.DataFrame(rows)
 
 
-def run_anarcii(seqs):
+def run_anarcii(seqs, seq_type="antibody"):
     from anarcii import Anarcii
-    model = Anarcii(seq_type="antibody")
+    model = Anarcii(seq_type=seq_type)
     # Keys are zero-padded based on total count: n=20 → "Sequence 01", n=10000 → "Sequence 00001"
     results_dict = model.number(seqs)
     width = len(str(len(seqs)))
@@ -286,11 +321,18 @@ def main():
         print(f"  Loaded {len(seqs):,} sequences")
         restrict = chain_restrict(dataset)
 
+        anarcii_seq_type = "tcr" if dataset == "ots_paired" else "antibody"
+        if dataset in ("plabdab_nano_vhh", "oas_camelid_heavy"):
+            gracer_species = ("Homo sapiens", "Vicugna pacos")
+            anarci_species = ("human", "alpaca")
+        else:
+            gracer_species = ("Homo sapiens",)
+            anarci_species = ("human",)
         tools = [
-            ("gracer_hmmer",    lambda s: run_gracer(s, "hmmer",      restrict["gracer"], args.ncpu)),
-            ("gracer_nw",       lambda s: run_gracer(s, "profile_nw", restrict["gracer"], args.ncpu)),
-            ("anarci",             lambda s: run_anarci(s, restrict["anarci"], args.ncpu)),
-            ("anarcii",            lambda s: run_anarcii(s)),
+            ("gracer_hmmer",    lambda s: run_gracer(s, "hmmer",      restrict["gracer"], args.ncpu, gracer_species)),
+            ("gracer_nw",       lambda s: run_gracer(s, "profile_nw", restrict["gracer"], args.ncpu, gracer_species)),
+            ("anarci",             lambda s: run_anarci(s, restrict["anarci"], args.ncpu, anarci_species)),
+            ("anarcii",            lambda s: run_anarcii(s, anarcii_seq_type)),
             ("immunum",            lambda s: run_immunum(s, restrict["antpack_immunum"])),
             ("antpack",            lambda s: run_antpack(s, restrict["antpack_immunum"])),
         ]

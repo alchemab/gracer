@@ -4,8 +4,12 @@ Output formatters: AIRR TSV writer and pandas DataFrame converter.
 from __future__ import annotations
 
 import contextlib
+import shutil
 import sys
-from typing import TYPE_CHECKING, Iterable
+import tempfile
+from pathlib import Path
+from textwrap import wrap
+from typing import TYPE_CHECKING, Any, Iterable
 
 if TYPE_CHECKING:
     from ..models import SequenceResult
@@ -203,161 +207,377 @@ _ALL_NAMED_FIELDS: frozenset[str] = frozenset(_META_FIELDS) | frozenset(
 )
 
 
+_HIT_FIELDS = ("id", "description", "evalue", "bitscore", "bias", "query_start", "query_end")
+_TSV_BOOL_FIELDS = frozenset({"annotated", "productive", "stop_codon", "contains_x", "complete_vdj"})
+
+
+def _build_result_rows(
+    result: SequenceResult,
+    seq_id: str,
+    annotate_regions: bool,
+) -> list[tuple[dict[str, Any], list[tuple[int, str]]]]:
+    """
+    Convert one SequenceResult into (row_dict, positions_in_order) pairs — one per domain,
+    or a single "not annotated" row when result.domains is empty.
+
+    row_dict values are native Python types (or None). Position keys are strings
+    like "1" or "111A".
+    """
+    top_score = result.top_score if result.top_score else None
+    if not result.domains:
+        return [({
+            "sequence_id": seq_id,
+            "sequence_aa": result.sequence,
+            "annotated": False,
+            "hmm_top_score": top_score,
+        }, [])]
+
+    rows: list[tuple[dict[str, Any], list[tuple[int, str]]]] = []
+    for j, domain in enumerate(result.domains):
+        gl = domain.germlines or {}
+        v: GermlineHit | None = gl.get("v_gene")
+        dg: GermlineHit | None = gl.get("d_gene")
+        d2g: GermlineHit | None = gl.get("d2_gene")
+        jg: GermlineHit | None = gl.get("j_gene")
+        cg: GermlineHit | None = gl.get("c_gene")
+        junc = domain.junction_aa
+        row: dict[str, Any] = {
+            "sequence_id": seq_id,
+            "sequence_aa": result.sequence,
+            "annotated": True,
+            "domain_idx": j,
+            "productive": domain.productive,
+            "stop_codon": domain.stop_codon,
+            "contains_x": domain.contains_x,
+            "complete_vdj": domain.complete_vdj,
+            "locus": _CHAIN_TYPE_TO_LOCUS.get(domain.chain_type, domain.chain_type),
+            "hmm_species": domain.species,
+            "hmm_top_score": top_score,
+            "evalue": domain.evalue,
+            "bitscore": domain.bitscore,
+            "sequence_start": (domain.start + 1) if domain.start is not None else None,
+            "sequence_end": (domain.end + 1) if domain.end is not None else None,
+            "v_call": v.call if v else None,
+            "v_call_species": v.species if v else None,
+            "v_identity": v.identity if v else None,
+            "v_aa_mismatch": gl.get("v_aa_mismatch"),
+            "v_germline_start": domain.v_germline_start,
+            "v_germline_end": domain.v_germline_end,
+            "d_call": dg.call if dg else None,
+            "d_call_species": dg.species if dg else None,
+            "d_identity": dg.identity if dg else None,
+            "d_aa_mismatch": gl.get("d_aa_mismatch"),
+            "d_frame": gl.get("d_frame"),
+            "d2_call": d2g.call if d2g else None,
+            "d2_call_species": d2g.species if d2g else None,
+            "d2_identity": d2g.identity if d2g else None,
+            "d2_aa_mismatch": gl.get("d2_aa_mismatch"),
+            "d2_frame": gl.get("d2_frame"),
+            "j_call": jg.call if jg else None,
+            "j_call_species": jg.species if jg else None,
+            "j_identity": jg.identity if jg else None,
+            "j_aa_mismatch": gl.get("j_aa_mismatch"),
+            "j_germline_start": domain.j_germline_start,
+            "j_germline_end": domain.j_germline_end,
+            "c_call": cg.call if cg else None,
+            "c_call_species": cg.species if cg else None,
+            "c_identity": cg.identity if cg else None,
+            "c_aa_mismatch": gl.get("c_aa_mismatch"),
+            "junction_aa": junc,
+            "junction_aa_length": len(junc) if junc is not None else None,
+        }
+        if annotate_regions:
+            regions = domain._regions()
+            for label in REGION_LABELS:
+                row[f"{label}_aa"] = regions.get(label, "")
+
+        positions_in_order: list[tuple[int, str]] = []
+        for (pos, ins), aa in domain.numbering:
+            key = str(pos) if ins == " " else f"{pos}{ins}"
+            row[key] = aa
+            positions_in_order.append((pos, ins))
+        rows.append((row, positions_in_order))
+    return rows
+
+
+def _write_hit_entry(hit_file: Any, index: int, result: SequenceResult) -> None:
+    print("NAME    ", index, file=hit_file)
+    print(
+        "SEQUENCE "
+        + "\n".join(
+            "\nSEQUENCE ".join(wrap(block, width=71))
+            for block in result.sequence.splitlines()
+        ),
+        file=hit_file,
+    )
+    if result.hit_table:
+        pad = max(
+            max(len(str(entry[k])) for entry in result.hit_table for k in _HIT_FIELDS),
+            max(len(k) for k in _HIT_FIELDS),
+        )
+        print(" ".join(k.rjust(pad) for k in _HIT_FIELDS), file=hit_file)
+        for entry in result.hit_table:
+            print(" ".join(str(entry[k]).rjust(pad) for k in _HIT_FIELDS), file=hit_file)
+    print("//", file=hit_file)
+
+
+def _stream_write(
+    results: Iterable[SequenceResult],
+    outfile: str,
+    fmt: str,
+    sequence_ids: list[str] | None,
+    annotate_regions: bool,
+    strict_airr: bool,
+    hit_path: str | None,
+    chunk_size: int,
+) -> None:
+    """
+    Stream results into parquet chunk files in a stdlib tempdir, then merge to
+    the final output — either concatenated parquet, or per-chunk pandas →
+    to_csv('\\t') for TSV. Peak memory is bounded by chunk_size (in rows).
+    Types are inferred from the data by pyarrow, never hardcoded.
+    """
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    tmpdir = Path(tempfile.mkdtemp(prefix="gracer_out_"))
+    chunk_paths: list[Path] = []
+    pos_ranks: dict[tuple[int, str], int] = {}
+    all_pos: set[tuple[int, str]] = set()
+    chunk_buf: list[dict[str, Any]] = []
+    seq_id_provided = sequence_ids is not None
+
+    def _flush_chunk() -> None:
+        if not chunk_buf:
+            return
+        p = tmpdir / f"chunk_{len(chunk_paths):06d}.parquet"
+        pq.write_table(pa.Table.from_pylist(chunk_buf), p)
+        chunk_paths.append(p)
+        chunk_buf.clear()
+
+    hit_ctx: Any = open(hit_path, "w") if hit_path else contextlib.nullcontext(None)
+
+    try:
+        with hit_ctx as hit_file:
+            if hit_file is not None:
+                print("# Hit file for gracer", file=hit_file)
+
+            for i, result in enumerate(results):
+                seq_id = sequence_ids[i] if seq_id_provided else str(i)
+                if hit_file is not None:
+                    _write_hit_entry(hit_file, i, result)
+
+                for row, positions in _build_result_rows(result, seq_id, annotate_regions):
+                    chunk_buf.append(row)
+                    prev = -1
+                    r = 0
+                    for pos, ins in positions:
+                        if pos != prev:
+                            prev = pos
+                            r = 0
+                        else:
+                            r += 1
+                        key = (pos, ins)
+                        if r > pos_ranks.get(key, -1):
+                            pos_ranks[key] = r
+                        all_pos.add(key)
+
+                if len(chunk_buf) >= chunk_size:
+                    _flush_chunk()
+            _flush_chunk()
+
+        sorted_positions = sorted(all_pos, key=lambda p: (p[0], pos_ranks[p]))
+        pos_col_names = [f"{p[0]}{p[1]}".strip() for p in sorted_positions]
+        named_fields = list(_META_FIELDS)
+        if annotate_regions:
+            named_fields += [f"{label}_aa" for label in REGION_LABELS]
+        all_fields = named_fields + pos_col_names
+
+        if strict_airr:
+            keep_cols = [
+                c for c in all_fields if c in _AIRR_STRICT_FIELDS or c not in _ALL_NAMED_FIELDS
+            ]
+        else:
+            keep_cols = all_fields
+
+        pos_col_set = frozenset(pos_col_names)
+
+        if fmt == "tsv":
+            _merge_chunks_to_tsv(chunk_paths, keep_cols, pos_col_set, outfile)
+        elif fmt == "parquet":
+            _merge_chunks_to_parquet(chunk_paths, keep_cols, outfile)
+        else:
+            raise ValueError(f"Unknown output format: {fmt!r}")
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def _build_final_schema(chunk_paths: list[Path], keep_cols: list[str]) -> Any:
+    """
+    Unify per-chunk parquet schemas into one schema whose columns are ordered
+    by keep_cols. Position columns (and anything never observed in a chunk)
+    default to pa.string() — position values are always AA characters.
+    """
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    chunk_schemas = [pq.read_schema(p) for p in chunk_paths]
+    unified = pa.unify_schemas(chunk_schemas) if chunk_schemas else pa.schema([])
+    fields = []
+    for col in keep_cols:
+        if col in unified.names:
+            fields.append(pa.field(col, unified.field(col).type, nullable=True))
+        else:
+            fields.append(pa.field(col, pa.string(), nullable=True))
+    return pa.schema(fields)
+
+
+def _merge_chunks_to_tsv(
+    chunk_paths: list[Path],
+    keep_cols: list[str],
+    pos_col_set: frozenset[str],
+    outfile: str,
+) -> None:
+    """
+    Read each parquet temp chunk as a pandas DataFrame, apply per-column
+    formatting to match legacy TSV semantics (bool → T/F, missing position → '-',
+    missing meta → '', hmm_top_score → %.2f), then append via to_csv(sep='\\t').
+    """
+    import numpy as np
+    import pandas as pd
+    import pyarrow.parquet as pq
+
+    _out_ctx: Any = (
+        contextlib.nullcontext(sys.stdout)
+        if outfile == "-"
+        else open(outfile, "w", buffering=1 << 20)
+    )
+    with _out_ctx as out:
+        out.write("\t".join(keep_cols) + "\n")
+        for path in chunk_paths:
+            df = pq.read_table(path).to_pandas().reindex(columns=keep_cols)
+            for col in keep_cols:
+                s = df[col]
+                if col in pos_col_set:
+                    df[col] = s.where(s.notna(), "-")
+                elif col in _TSV_BOOL_FIELDS:
+                    df[col] = s.astype(object).map({True: "T", False: "F"}).fillna("")
+                elif col == "hmm_top_score":
+                    # Vectorized %.2f via numpy's C-level printf; empty for nulls.
+                    arr = s.to_numpy(dtype="float64", na_value=np.nan)
+                    mask = ~np.isnan(arr)
+                    formatted = np.full(len(arr), "", dtype=object)
+                    if mask.any():
+                        formatted[mask] = np.char.mod("%.2f", arr[mask])
+                    df[col] = formatted
+                else:
+                    df[col] = s.where(s.notna(), "").astype(str)
+            df.to_csv(out, sep="\t", header=False, index=False, lineterminator="\n")
+
+
+def _merge_chunks_to_parquet(
+    chunk_paths: list[Path],
+    keep_cols: list[str],
+    outfile: str,
+) -> None:
+    """
+    Unify per-chunk parquet schemas, then stream each chunk through a single
+    ParquetWriter with the unified schema. Missing columns become nulls.
+    """
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    final_schema = _build_final_schema(chunk_paths, keep_cols)
+
+    if not chunk_paths:
+        pq.write_table(pa.Table.from_pylist([], schema=final_schema), outfile)
+        return
+
+    with pq.ParquetWriter(outfile, final_schema) as writer:
+        for path in chunk_paths:
+            table = pq.read_table(path)
+            arrays = []
+            for field in final_schema:
+                if field.name in table.column_names:
+                    col = table.column(field.name)
+                    if col.type != field.type:
+                        col = col.cast(field.type, safe=False)
+                    arrays.append(col)
+                else:
+                    arrays.append(pa.nulls(table.num_rows, type=field.type))
+            writer.write_table(pa.Table.from_arrays(arrays, schema=final_schema))
+
+
 def airr_tsv_output(
     results: Iterable[SequenceResult],
     outfile: str,
     sequence_ids: list[str] | None = None,
     annotate_regions: bool = False,
     strict_airr: bool = False,
-) -> list[SequenceResult]:
+    hit_path: str | None = None,
+    chunk_size: int = 50_000,
+) -> None:
     """
-    Write all sequences to a single AIRR-format TSV file.
+    Stream results into an AIRR-format TSV file. Peak memory is bounded by
+    ``chunk_size`` rows (default 10k) — the full result set is never held in RAM.
 
-    results          – list[SequenceResult] from run_anarci()
-    outfile          – destination file path string
-    sequence_ids     – optional list[str] of IDs parallel to results; defaults to row indices
-    annotate_regions – when True, append fwr1_aa/cdr1_aa/fwr2_aa/cdr2_aa/fwr3_aa/cdr3_aa/fwr4_aa columns
-    strict_airr      – when True, suppress GRACER-specific extension columns and emit only
-                       AIRR-standard fields (plus numbered position columns)
+    Parameters
+    ----------
+    results          : iterable of SequenceResult from run_gracer / stream_gracer
+    outfile          : destination path, or "-" for stdout
+    sequence_ids     : optional list of IDs parallel to results; defaults to row indices
+    annotate_regions : when True, append fwr1_aa … fwr4_aa columns
+    strict_airr      : when True, drop GRACER-specific extension columns
+    hit_path         : optional path for the HMMER hit-table dump (written inline)
+    chunk_size       : rows buffered per intermediate spill (memory/IO tradeoff)
 
-    Every input sequence gets at least one row.  Sequences that did not reach
+    Every input sequence yields at least one row. Sequences that did not reach
     the HMM bitscore threshold appear with empty domain columns; their
-    hmm_top_score column shows the best bitscore found (useful for diagnosing
-    near-miss sequences).
+    hmm_top_score column shows the best bitscore found.
     """
-    results = list(results)
-    if sequence_ids is None:
-        sequence_ids = [str(i) for i in range(len(results))]
+    _stream_write(
+        results,
+        outfile,
+        fmt="tsv",
+        sequence_ids=sequence_ids,
+        annotate_regions=annotate_regions,
+        strict_airr=strict_airr,
+        hit_path=hit_path,
+        chunk_size=chunk_size,
+    )
 
-    # Collect global position set and insertion ranks in one pass
-    pos_ranks: dict[tuple[int, str], int] = {}
-    all_pos: set[tuple[int, str]] = set()
-    for result in results:
-        for domain in result.domains:
-            prev = -1
-            r = 0
-            for p, _ in domain.numbering:
-                if p[0] != prev:
-                    prev = p[0]
-                    r = 0
-                else:
-                    r += 1
-                if r > pos_ranks.get(p, -1):
-                    pos_ranks[p] = r
-                all_pos.add(p)
 
-    positions = sorted(all_pos, key=lambda p: (p[0], pos_ranks[p]))
-    region_fields = [f"{label}_aa" for label in REGION_LABELS] if annotate_regions else []
-    pos_col_names = [f"{p[0]}{p[1]}".strip() for p in positions]
-    fields = _META_FIELDS + region_fields + pos_col_names
+def airr_parquet_output(
+    results: Iterable[SequenceResult],
+    outfile: str,
+    sequence_ids: list[str] | None = None,
+    annotate_regions: bool = False,
+    strict_airr: bool = False,
+    hit_path: str | None = None,
+    chunk_size: int = 50_000,
+) -> None:
+    """
+    Stream results into a Parquet file with the same column set as
+    :func:`airr_tsv_output`. Position columns are sorted deterministically by
+    (integer_position, insertion_rank). Absent/gap positions and empty meta
+    fields are stored as native nulls rather than sentinel strings.
 
-    if strict_airr:
-        keep = [i for i, f in enumerate(fields) if f in _AIRR_STRICT_FIELDS or f not in _ALL_NAMED_FIELDS]
-    else:
-        keep = list(range(len(fields)))
-
-    empty_positions = ["-"] * len(positions)
-    empty_regions = [""] * len(region_fields)
-
-    _out_ctx = contextlib.nullcontext(sys.stdout) if outfile == "-" else open(outfile, "w", buffering=1 << 20)
-    with _out_ctx as out:
-        out.write("\t".join(fields[i] for i in keep) + "\n")
-        for seq_id, result in zip(sequence_ids, results):
-            top_score_str = "%.2f" % result.top_score if result.top_score else ""
-            if not result.domains:
-                row = [
-                    seq_id,          # sequence_id
-                    result.sequence, # sequence_aa
-                    "F",             # annotated
-                    "",              # domain_idx
-                    "",              # productive
-                    "",              # stop_codon
-                    "",              # contains_x
-                    "",              # complete_vdj
-                    "",              # locus
-                    "",              # hmm_species
-                    top_score_str,   # hmm_top_score
-                    "",              # evalue
-                    "",              # bitscore
-                    "",              # sequence_start
-                    "",              # sequence_end
-                    # v_call, v_call_species, v_identity, v_aa_mismatch, v_germline_start, v_germline_end
-                    "", "", "", "", "", "",
-                    # d_call, d_call_species, d_identity, d_aa_mismatch, d_frame
-                    "", "", "", "", "",
-                    # d2_call, d2_call_species, d2_identity, d2_aa_mismatch, d2_frame
-                    "", "", "", "", "",
-                    # j_call, j_call_species, j_identity, j_aa_mismatch, j_germline_start, j_germline_end
-                    "", "", "", "", "", "",
-                    # c_call, c_call_species, c_identity, c_aa_mismatch
-                    "", "", "", "",
-                    # junction_aa, junction_aa_length
-                    "", "",
-                ] + empty_regions + empty_positions
-                out.write("\t".join(row[i] for i in keep) + "\n")
-                continue
-            for j, domain in enumerate(result.domains):
-                gl = domain.germlines if domain.germlines else {}
-                v: GermlineHit | None = gl.get("v_gene")
-                dg: GermlineHit | None = gl.get("d_gene")
-                d2g: GermlineHit | None = gl.get("d2_gene")
-                jg: GermlineHit | None = gl.get("j_gene")
-                cg: GermlineHit | None = gl.get("c_gene")
-                numbering_dict = dict(domain.numbering)
-                if annotate_regions:
-                    regions = domain._regions()
-                    region_vals = [regions.get(label, "") for label in REGION_LABELS]
-                else:
-                    region_vals = []
-                junc = domain.junction_aa
-                cvdj = domain.complete_vdj
-                row = [
-                    seq_id,
-                    result.sequence,
-                    "T",
-                    str(j),
-                    "T" if domain.productive else "F",
-                    "T" if domain.stop_codon else "F",
-                    "T" if domain.contains_x else "F",
-                    "T" if cvdj else ("F" if cvdj is False else ""),
-                    _CHAIN_TYPE_TO_LOCUS.get(domain.chain_type, domain.chain_type),
-                    domain.species,
-                    top_score_str,
-                    str(domain.evalue),
-                    str(domain.bitscore),
-                    str(domain.start + 1) if domain.start is not None else "",
-                    str(domain.end + 1) if domain.end is not None else "",
-                    v.call if v else "",
-                    v.species if v else "",
-                    str(v.identity) if v else "",
-                    str(gl.get("v_aa_mismatch", "")),
-                    str(domain.v_germline_start) if domain.v_germline_start is not None else "",
-                    str(domain.v_germline_end) if domain.v_germline_end is not None else "",
-                    dg.call if dg else "",
-                    dg.species if dg else "",
-                    str(dg.identity) if dg else "",
-                    str(gl.get("d_aa_mismatch", "")),
-                    str(gl.get("d_frame", "")),
-                    d2g.call if d2g else "",
-                    d2g.species if d2g else "",
-                    str(d2g.identity) if d2g else "",
-                    str(gl.get("d2_aa_mismatch", "")),
-                    str(gl.get("d2_frame", "")),
-                    jg.call if jg else "",
-                    jg.species if jg else "",
-                    str(jg.identity) if jg else "",
-                    str(gl.get("j_aa_mismatch", "")),
-                    str(domain.j_germline_start) if domain.j_germline_start is not None else "",
-                    str(domain.j_germline_end) if domain.j_germline_end is not None else "",
-                    cg.call if cg else "",
-                    cg.species if cg else "",
-                    str(cg.identity) if cg else "",
-                    str(gl.get("c_aa_mismatch", "")),
-                    junc if junc is not None else "",
-                    str(len(junc)) if junc is not None else "",
-                ] + region_vals + [numbering_dict.get(p, "-") for p in positions]
-                out.write("\t".join(row[i] for i in keep) + "\n")
-    return results
+    Peak memory is bounded by ``chunk_size`` rows. Requires pyarrow.
+    """
+    if outfile == "-":
+        raise ValueError(
+            "Parquet output does not support stdout ('-'); use --outfile with a file path."
+        )
+    _stream_write(
+        results,
+        outfile,
+        fmt="parquet",
+        sequence_ids=sequence_ids,
+        annotate_regions=annotate_regions,
+        strict_airr=strict_airr,
+        hit_path=hit_path,
+        chunk_size=chunk_size,
+    )
 
 
 def _numbering_to_dict(numbering: list[tuple[tuple[int, str], str]]) -> dict[str, str]:

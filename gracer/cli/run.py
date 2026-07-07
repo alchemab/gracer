@@ -1,7 +1,6 @@
 import sys
 from importlib.metadata import version as _pkg_version
 from pathlib import Path
-from textwrap import wrap
 from typing import Annotated
 
 import typer
@@ -199,9 +198,16 @@ def main(
         typer.Option(
             "--outfile",
             "-o",
-            help="Output AIRR TSV file path (default: anarci_output.tsv)",
+            help="Output file path (default: gracer_output.tsv)",
         ),
     ] = "gracer_output.tsv",
+    output_format: Annotated[
+        str,
+        typer.Option(
+            "--output-format",
+            help="Output format: 'tsv' (default, AIRR TSV) or 'parquet' (requires pyarrow or fastparquet)",
+        ),
+    ] = "tsv",
     scheme: Annotated[
         str,
         typer.Option(
@@ -344,8 +350,8 @@ def main(
     try:
         from gracer.annotation.germline import \
             _ensure_loaded as _load_germlines
-        from gracer.runner import (airr_tsv_output, all_species,
-                                      stream_gracer, valid_schemes)
+        from gracer.runner import (airr_parquet_output, airr_tsv_output,
+                                      all_species, stream_gracer, valid_schemes)
 
         _load_germlines()
     except ImportError as e:
@@ -355,6 +361,18 @@ def main(
     if scheme not in valid_schemes:
         _err.print(
             f"[bold red]Error:[/bold red] Unknown scheme '{scheme}'. Choose from: {', '.join(sorted(valid_schemes))}"
+        )
+        raise typer.Exit(1)
+
+    output_format = output_format.lower()
+    if output_format not in ("tsv", "parquet"):
+        _err.print(
+            f"[bold red]Error:[/bold red] Unknown --output-format {output_format!r}. Choose 'tsv' or 'parquet'."
+        )
+        raise typer.Exit(1)
+    if output_format == "parquet" and outfile == "-":
+        _err.print(
+            "[bold red]Error:[/bold red] Parquet output requires a file path; stdout ('-') is not supported."
         )
         raise typer.Exit(1)
 
@@ -435,7 +453,8 @@ def main(
             _err.print("[yellow]Warning:[/yellow] --scheme is ignored when --igblastp/--igblastn is set.")
 
     try:
-        results = airr_tsv_output(
+        _writer = airr_parquet_output if output_format == "parquet" else airr_tsv_output
+        _writer(
             stream_gracer(
                 sequences,
                 scheme=scheme,
@@ -453,46 +472,8 @@ def main(
             outfile,
             annotate_regions=annotate_regions or igblastp or igblastn,
             strict_airr=strict_airr,
+            hit_path=hit_path,
         )
-
-        if hit_path:
-            _hit_fields = [
-                "id",
-                "description",
-                "evalue",
-                "bitscore",
-                "bias",
-                "query_start",
-                "query_end",
-            ]
-            with open(hit_path, "w") as f:
-                print("# Hit file for gracer", file=f)
-                for i, result in enumerate(results):
-                    print("NAME    ", i, file=f)
-                    print(
-                        "SEQUENCE "
-                        + "\n".join(
-                            "\nSEQUENCE ".join(wrap(block, width=71))
-                            for block in result.sequence.splitlines()
-                        ),
-                        file=f,
-                    )
-                    if result.hit_table:
-                        pad = max(
-                            max(
-                                len(str(entry[k]))
-                                for entry in result.hit_table
-                                for k in _hit_fields
-                            ),
-                            max(len(k) for k in _hit_fields),
-                        )
-                        print(" ".join(k.rjust(pad) for k in _hit_fields), file=f)
-                        for entry in result.hit_table:
-                            print(
-                                " ".join(str(entry[k]).rjust(pad) for k in _hit_fields),
-                                file=f,
-                            )
-                    print("//", file=f)
 
     except Exception as e:
         _err.print(f"[bold red]Error:[/bold red] {e}")

@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .annotation.output import _REGION_DEFS, extract_regions
+from .annotation.vhh_score import compute_vhh_prob
 
 
 @dataclass
@@ -248,6 +249,19 @@ class DomainResult:
                     return "fwr4_missing"
             return "cdr3_partial"
         return "cdr3_missing"
+
+    @property
+    def vhh_prob(self) -> float | None:
+        """Calibrated VHH probability from the FR2 hallmark tetrad.
+
+        Returns a value in [0, 1] where 1 = perfect VHH tetrad (F/E/R/G at
+        IMGT 42/49/50/52) and 0 = perfect classical VH tetrad (V/G/L/W).
+        Scored with BLOSUM62 against both references and normalized per position,
+        so a single unusual residue can't dominate the four-position average.
+        Only defined for heavy chains in IMGT/Kabat/Chothia/Martin schemes;
+        returns None otherwise or when any hallmark position is missing.
+        """
+        return compute_vhh_prob(self.numbering, self.scheme, self.chain_type)
 
     @property
     def v_germline_start(self) -> int | None:
@@ -546,6 +560,11 @@ class SequenceResult:
     def truncation_3p(self) -> str | None:
         d = self._domain0()
         return d.truncation_3p if d else None
+
+    @property
+    def vhh_prob(self) -> float | None:
+        d = self._domain0()
+        return d.vhh_prob if d else None
 
     @property
     def v_germline_start(self) -> int | None:

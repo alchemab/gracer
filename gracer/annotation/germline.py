@@ -62,12 +62,8 @@ IMGT_CDR3_START_STATE = 104
 IMGT_CDR3_INSERTION_STATE = 116
 # IMGT states >=117 belong to framework 4 / J-region.
 IMGT_FW4_START_STATE = 117
-# IMGT states >=120 indicate a J-region hit is present (used in check_for_j).
-IMGT_J_DETECTED_STATE = 120
 # IMGT state >=123 signals the J-region end is fully covered.
 IMGT_J_COMPLETE_STATE = 123
-# Last CDR3 renumbering state (exclusive upper bound in check_for_j).
-IMGT_J_RESCAN_STATE = 126
 
 # ── Germline data ─────────────────────────────────────────────────────────────
 

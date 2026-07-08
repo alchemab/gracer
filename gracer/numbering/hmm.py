@@ -48,7 +48,7 @@ _hmm_cache: dict[tuple, list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]]] = {}
 # insertion length ~1.9 residues — far shorter than a real CDR3 (median 15 AA,
 # tail up to 40+). Long CDR3s therefore accumulate more insertion penalty than
 # the J alignment score can offset, so hmmscan prefers a V-only local alignment
-# and drops J. Historically this was patched post-hoc via check_for_j.
+# and drops J. Historically this was patched post-hoc by a rescue heuristic.
 #
 # Boosting I→I at position 108 lets the HMM span long CDR3s natively. A sweep
 # on Alextatug (31-AA HCDR3) + adalimumab (12-AA HCDR3) showed I→I=0.95 is the

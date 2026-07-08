@@ -90,17 +90,6 @@ give substantial speedups when datasets contain repeated sequences (e.g.
 clonally expanded antibodies). `stream_gracer` deduplicates within each
 batch only — a trade-off in favour of bounded memory (see below).
 
-### Long CDR3 rescue (`check_for_j`)
-
-When CDR3 length exceeds ~30 residues the V-region HMM alignment sometimes
-terminates before reaching the J element, leaving the CDR3 unnumberable.
-`check_for_j` detects this condition (no J state reached, residues remaining
-after CDR3 start) and re-scans the C-terminal portion of the sequence alone
-against the full HMM database. The best-scoring J-element alignment is
-stitched onto the existing V-region alignment to produce a complete numbering.
-
-This rescue pass always uses pyhmmer regardless of the active backend.
-
 ### Backend: `profile_nw`
 
 The profile NW backend replaces the pyhmmer Viterbi scan with a
@@ -154,9 +143,6 @@ GIL, allowing thread-level parallelism via
   is in log2-odds units rather than HMMER bit-score units. The scales are
   similar and the default of 80 works well for typical antibody sequences,
   but may need adjustment for unusual inputs.
-- **CDR3 rescue.** The long-CDR3 rescue pass (`check_for_j`) always calls
-  pyhmmer internally, so pyhmmer must remain importable even when
-  `profile_nw` is the active backend.
 
 ---
 

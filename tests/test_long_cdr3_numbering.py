@@ -2,9 +2,8 @@
 
 The germline HMMs' `I→I` transition at the V-J boundary (position 108) is
 tuned in `_get_hmms` to let hmmscan align through CDR3s up to ~40 AA without
-falling back to a V-only local alignment. This replaces the previous rescue
-heuristics (`check_for_j` + `_fix_heavy_fwr3_cdr3_boundary`). See
-`gracer/numbering/hmm.py::_tune_junction_transitions`.
+falling back to a V-only local alignment. This replaces earlier post-hoc
+rescue heuristics. See `gracer/numbering/hmm.py::_tune_junction_transitions`.
 
 These integration tests pin native HMM output on the sequences that used to
 require the deleted rescue paths.
@@ -15,16 +14,16 @@ from gracer import run_gracer
 
 
 # Alextatug heavy variable region — therapeutic mAb (TheraSAbDab) with a
-# 31-AA HCDR3. Pre-tuning the alignment stopped at IMGT 108 and required
-# check_for_j to reach a full FW4. With junction tuning, hmmscan reaches
-# state 128 in a single domain.
+# 31-AA HCDR3. Pre-tuning the alignment stopped at IMGT 108 and required a
+# post-hoc rescue pass to reach a full FW4. With junction tuning, hmmscan
+# reaches state 128 in a single domain.
 _ALEXTATUG_VH = (
     "EVQLVESGGALVKPGGSLRLSCAASGFTFSKAWMSWVRQAPGKGLEWVGRIKSVTDGETTDYAAPVKGRFTISRDDSK"
     "STLYLQMNSLKTEDTAVYYCTSSFCCRGGSCPSHDTSYCGGQYKSYYYMDVWGKGTTVTVSS"
 )
 
 # OAS heavy from ERR220445 (Bashford-Rogers et al., Genome Research 2013)
-# that used to trigger _fix_heavy_fwr3_cdr3_boundary — the HMM mis-anchored
+# that used to require an FWR3/CDR3 boundary correction — the HMM mis-anchored
 # the conserved Cys at IMGT 91 and absorbed 13 CDR3 residues into FWR3.
 # Junction tuning gives the HMM enough insertion latitude to place the Cys
 # correctly at IMGT 104, so the mis-anchor never happens.
@@ -34,11 +33,12 @@ _OAS_HEAVY_CYS_MISANCHOR = (
 )
 
 # OAS heavy with an internal WG (WGMDV) inside CDR3 and a non-canonical tail
-# ("WAKGHGHRLL"). Used to trigger the WG-motif fallback in check_for_j, which
-# picked the internal WG and shortened CDR3. Junction tuning + HMM alignment
-# alone handles it correctly: CDR3 keeps the internal WG since MDV ends it,
-# FW4 is the short non-canonical residues (which the user can filter as
-# low-quality downstream — no false-positive extension into artifact tail).
+# ("WAKGHGHRLL"). Used to trigger a WG-motif fallback in the retired rescue
+# pass, which picked the internal WG and shortened CDR3. Junction tuning +
+# HMM alignment alone handles it correctly: CDR3 keeps the internal WG since
+# MDV ends it, FW4 is the short non-canonical residues (which the user can
+# filter as low-quality downstream — no false-positive extension into
+# artifact tail).
 _OAS_HEAVY_INTERNAL_WG = (
     "VRQAPGKGLECVSLTYTGGNTDYADSVKGRFTVSRDTSTNTLFLQMNSLRAEDTAVYYC"
     "AREGQKWGMDVWAKGHGHRLL"

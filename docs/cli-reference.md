@@ -19,7 +19,6 @@ gracer [OPTIONS] [INPUT_FILE]
 | `--build-info` | Print build metadata (timestamp, version, SHA-256 hash) for the current database and exit |
 | `--annotate-regions`, `-R` | Append `fwr1_aa`/`cdr1_aa`/`fwr2_aa`/`cdr2_aa`/`fwr3_aa`/`cdr3_aa`/`fwr4_aa` region columns to output |
 | `--ncpu`, `-p` | Parallel workers (default: all CPU cores) |
-| `--outfile-hits`, `-ht` | Write domain hit table to this file |
 | `--igblastp` | Use `igblastp` (AA input) instead of the HMM pipeline for annotation and germline assignment. Requires NCBI IgBLAST in PATH and IgBLAST databases built via `--build`. `--scheme` and `--backend` are ignored in this mode. |
 | `--igblastn` | Use `igblastn` (NT input) instead of the HMM pipeline. Same requirements as `--igblastp`. Mutually exclusive with `--igblastp`. |
 | `--build`, `-b` | Download germlines and build HMM database. Also builds IgBLAST BLAST databases when `makeblastdb` is found in PATH. |

@@ -224,10 +224,6 @@ def main(
             help="Restrict to AIRR locus names: IGH, IGK, IGL, TRA, TRB, TRG, TRD",
         ),
     ] = None,
-    hitfile: Annotated[
-        str | None,
-        typer.Option("--outfile-hits", "-ht", help="Output file for domain hit tables"),
-    ] = None,
     ncpu: Annotated[
         int,
         typer.Option(
@@ -374,16 +370,6 @@ def main(
             _err.print("[bold red]Error:[/bold red] Output directory does not exist.")
             raise typer.Exit(1)
 
-    hit_path = None
-    if hitfile:
-        p = Path(hitfile)
-        if p.parent != Path(".") and not p.parent.exists():
-            _err.print(
-                "[bold red]Error:[/bold red] Hit output file directory does not exist."
-            )
-            raise typer.Exit(1)
-        hit_path = hitfile
-
     _LOCUS_TO_CHAIN = {
         "IGH": "H",
         "IGK": "K",
@@ -462,7 +448,6 @@ def main(
             ),
             outfile,
             annotate_regions=annotate_regions or igblastp or igblastn,
-            hit_path=hit_path,
         )
 
     except Exception as e:

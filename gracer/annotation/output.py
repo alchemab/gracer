@@ -8,7 +8,6 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
-from textwrap import wrap
 from typing import TYPE_CHECKING, Any, Iterable
 
 if TYPE_CHECKING:
@@ -175,7 +174,6 @@ _META_FIELDS = [
     "junction_aa_length",
 ]
 
-_HIT_FIELDS = ("id", "description", "evalue", "bitscore", "bias", "query_start", "query_end")
 _TSV_BOOL_FIELDS = frozenset({"annotated", "productive", "stop_codon", "contains_x", "complete_vdj"})
 
 
@@ -268,34 +266,12 @@ def _build_result_rows(
     return rows
 
 
-def _write_hit_entry(hit_file: Any, index: int, result: SequenceResult) -> None:
-    print("NAME    ", index, file=hit_file)
-    print(
-        "SEQUENCE "
-        + "\n".join(
-            "\nSEQUENCE ".join(wrap(block, width=71))
-            for block in result.sequence.splitlines()
-        ),
-        file=hit_file,
-    )
-    if result.hit_table:
-        pad = max(
-            max(len(str(entry[k])) for entry in result.hit_table for k in _HIT_FIELDS),
-            max(len(k) for k in _HIT_FIELDS),
-        )
-        print(" ".join(k.rjust(pad) for k in _HIT_FIELDS), file=hit_file)
-        for entry in result.hit_table:
-            print(" ".join(str(entry[k]).rjust(pad) for k in _HIT_FIELDS), file=hit_file)
-    print("//", file=hit_file)
-
-
 def _stream_write(
     results: Iterable[SequenceResult],
     outfile: str,
     fmt: str,
     sequence_ids: list[str] | None,
     annotate_regions: bool,
-    hit_path: str | None,
     chunk_size: int,
 ) -> None:
     """
@@ -322,36 +298,28 @@ def _stream_write(
         chunk_paths.append(p)
         chunk_buf.clear()
 
-    hit_ctx: Any = open(hit_path, "w") if hit_path else contextlib.nullcontext(None)
-
     try:
-        with hit_ctx as hit_file:
-            if hit_file is not None:
-                print("# Hit file for gracer", file=hit_file)
+        for i, result in enumerate(results):
+            seq_id = sequence_ids[i] if seq_id_provided else str(i)
 
-            for i, result in enumerate(results):
-                seq_id = sequence_ids[i] if seq_id_provided else str(i)
-                if hit_file is not None:
-                    _write_hit_entry(hit_file, i, result)
+            for row, positions in _build_result_rows(result, seq_id, annotate_regions):
+                chunk_buf.append(row)
+                prev = -1
+                r = 0
+                for pos, ins in positions:
+                    if pos != prev:
+                        prev = pos
+                        r = 0
+                    else:
+                        r += 1
+                    key = (pos, ins)
+                    if r > pos_ranks.get(key, -1):
+                        pos_ranks[key] = r
+                    all_pos.add(key)
 
-                for row, positions in _build_result_rows(result, seq_id, annotate_regions):
-                    chunk_buf.append(row)
-                    prev = -1
-                    r = 0
-                    for pos, ins in positions:
-                        if pos != prev:
-                            prev = pos
-                            r = 0
-                        else:
-                            r += 1
-                        key = (pos, ins)
-                        if r > pos_ranks.get(key, -1):
-                            pos_ranks[key] = r
-                        all_pos.add(key)
-
-                if len(chunk_buf) >= chunk_size:
-                    _flush_chunk()
-            _flush_chunk()
+            if len(chunk_buf) >= chunk_size:
+                _flush_chunk()
+        _flush_chunk()
 
         sorted_positions = sorted(all_pos, key=lambda p: (p[0], pos_ranks[p]))
         pos_col_names = [f"{p[0]}{p[1]}".strip() for p in sorted_positions]
@@ -473,7 +441,6 @@ def airr_tsv_output(
     outfile: str,
     sequence_ids: list[str] | None = None,
     annotate_regions: bool = False,
-    hit_path: str | None = None,
     chunk_size: int = 50_000,
 ) -> None:
     """
@@ -486,7 +453,6 @@ def airr_tsv_output(
     outfile          : destination path, or "-" for stdout
     sequence_ids     : optional list of IDs parallel to results; defaults to row indices
     annotate_regions : when True, append fwr1_aa … fwr4_aa columns
-    hit_path         : optional path for the HMMER hit-table dump (written inline)
     chunk_size       : rows buffered per intermediate spill (memory/IO tradeoff)
 
     Every input sequence yields at least one row. Sequences that did not reach
@@ -499,7 +465,6 @@ def airr_tsv_output(
         fmt="tsv",
         sequence_ids=sequence_ids,
         annotate_regions=annotate_regions,
-        hit_path=hit_path,
         chunk_size=chunk_size,
     )
 
@@ -509,7 +474,6 @@ def airr_parquet_output(
     outfile: str,
     sequence_ids: list[str] | None = None,
     annotate_regions: bool = False,
-    hit_path: str | None = None,
     chunk_size: int = 50_000,
 ) -> None:
     """
@@ -530,7 +494,6 @@ def airr_parquet_output(
         fmt="parquet",
         sequence_ids=sequence_ids,
         annotate_regions=annotate_regions,
-        hit_path=hit_path,
         chunk_size=chunk_size,
     )
 

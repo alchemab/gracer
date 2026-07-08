@@ -191,167 +191,160 @@ def predict_chain_types(
     return _chunk_classify(seqs)
 
 
+_NEG_INF = np.float32(-1e30)
+_ST_M = 0
+_ST_I = 1
+_ST_D = 2
+
+
 @numba.njit(cache=True, nogil=True)
-def _nw_jit(
-    seq_enc: np.ndarray,
-    pssm: np.ndarray,
-    ins_open: np.ndarray,
-    ins_ext: np.ndarray,
-    del_open: np.ndarray,
-    del_ext: np.ndarray,
-    im_cost_s: np.ndarray,
-    dm_cost_s: np.ndarray,
-):
-    """Profile-local NW with free N/C-terminal flanks, inline rescan, and traceback.
+def _nw_forward(seq_enc, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost):
+    """Forward DP over full (L+1, M+1) matrices; track the best endpoint inline.
 
-    DP: two-row rolling arrays for dp_M/dp_I/dp_D (~3 KB working set vs
-    (L+1)×(M+1)×12 B), improving L1/L2 cache utilisation.  Full (L+1)×(M+1)
-    int8 traceback matrices are kept for path reconstruction.
-
-    After the DP the best endpoint is rescanned if it is ≤3 residues from the
-    end of the sequence (the rescan forces full-sequence consumption for genuine
-    FWR4 residues).  The traceback path is then reconstructed here, entirely
-    inside the nogil=True Numba context, so both operations are GIL-free.
-
-    Returns (best_score, best_i, j_path, si_path, st_path, path_len) where
-    j_path/si_path/st_path are int32/int32/int8 arrays of length path_len
-    in forward (5′→3′) order.  st_path encoding: 0=match, 1=insertion, 2=deletion.
-    si_path[k] == -1 signals a deletion (no sequence residue consumed).
+    Boundaries encode free N-terminal flanks: dp_M[0, :] = 0 (skip any profile
+    prefix) and dp_M[:, 0] = 0 (skip any sequence prefix). dp_I/dp_D start at
+    -inf everywhere. Traceback matrices record which incoming state was the
+    argmax for each cell.
     """
     L = len(seq_enc)
     M = pssm.shape[0]
-    NI = np.float32(-1e30)
-    # Rolling two-row DP: row index alternates between 0 and 1.
-    dp_M = np.full((2, M + 1), NI, dtype=np.float32)
-    dp_I = np.full((2, M + 1), NI, dtype=np.float32)
-    dp_D = np.full((2, M + 1), NI, dtype=np.float32)
-    # Full traceback matrices required for path reconstruction.
+
+    dp_M = np.full((L + 1, M + 1), _NEG_INF, dtype=np.float32)
+    dp_I = np.full((L + 1, M + 1), _NEG_INF, dtype=np.float32)
+    dp_D = np.full((L + 1, M + 1), _NEG_INF, dtype=np.float32)
     tb_M = np.zeros((L + 1, M + 1), dtype=numba.int8)
     tb_I = np.zeros((L + 1, M + 1), dtype=numba.int8)
     tb_D = np.zeros((L + 1, M + 1), dtype=numba.int8)
-    # Row 0: free profile skip.
+
     for j in range(M + 1):
         dp_M[0, j] = np.float32(0.0)
-    # Boundary cells all have dp_M=0; any real alignment scores well above 0.
+    for i in range(L + 1):
+        dp_M[i, 0] = np.float32(0.0)
+
     best_score = np.float32(0.0)
     best_i = numba.int32(0)
     best_j = numba.int32(0)
-    best_state = numba.int8(0)
+    best_state = numba.int8(_ST_M)
+
     for i in range(1, L + 1):
-        cur = i & 1
-        prev = cur ^ 1
-        dp_M[cur, 0] = np.float32(0.0)   # free N-term sequence skip
-        dp_I[cur, 0] = NI
-        dp_D[cur, 0] = NI
         aa = seq_enc[i - 1]
         for j in range(1, M + 1):
             emit = pssm[j - 1, aa] if aa >= 0 else np.float32(-100.0)
-            fM = dp_M[prev, j - 1]
-            fI = dp_I[prev, j - 1] - im_cost_s[j - 1]
-            fD = dp_D[prev, j - 1] - dm_cost_s[j - 1]
+
+            fM = dp_M[i - 1, j - 1]
+            fI = dp_I[i - 1, j - 1] - im_cost[j - 1]
+            fD = dp_D[i - 1, j - 1] - dm_cost[j - 1]
             if fM >= fI and fM >= fD:
-                dp_M[cur, j] = emit + fM
-                tb_M[i, j] = numba.int8(0)
+                dp_M[i, j] = emit + fM
+                tb_M[i, j] = numba.int8(_ST_M)
             elif fI >= fD:
-                dp_M[cur, j] = emit + fI
-                tb_M[i, j] = numba.int8(1)
+                dp_M[i, j] = emit + fI
+                tb_M[i, j] = numba.int8(_ST_I)
             else:
-                dp_M[cur, j] = emit + fD
-                tb_M[i, j] = numba.int8(2)
-            oi = dp_M[prev, j] - ins_open[j - 1]
-            ei = dp_I[prev, j] - ins_ext[j - 1]
+                dp_M[i, j] = emit + fD
+                tb_M[i, j] = numba.int8(_ST_D)
+
+            oi = dp_M[i - 1, j] - ins_open[j - 1]
+            ei = dp_I[i - 1, j] - ins_ext[j - 1]
             if oi >= ei:
-                dp_I[cur, j] = oi
-                tb_I[i, j] = numba.int8(0)
+                dp_I[i, j] = oi
+                tb_I[i, j] = numba.int8(_ST_M)
             else:
-                dp_I[cur, j] = ei
-                tb_I[i, j] = numba.int8(1)
-            od = dp_M[cur, j - 1] - del_open[j - 1]
-            ed = dp_D[cur, j - 1] - del_ext[j - 1]
+                dp_I[i, j] = ei
+                tb_I[i, j] = numba.int8(_ST_I)
+
+            od = dp_M[i, j - 1] - del_open[j - 1]
+            ed = dp_D[i, j - 1] - del_ext[j - 1]
             if od >= ed:
-                dp_D[cur, j] = od
-                tb_D[i, j] = numba.int8(0)
+                dp_D[i, j] = od
+                tb_D[i, j] = numba.int8(_ST_M)
             else:
-                dp_D[cur, j] = ed
-                tb_D[i, j] = numba.int8(1)
-            # Track best alignment endpoint inline.
-            if dp_M[cur, j] > best_score:
-                best_score = dp_M[cur, j]
-                best_i = numba.int32(i)
-                best_j = numba.int32(j)
-                best_state = numba.int8(0)
-            if dp_I[cur, j] > best_score:
-                best_score = dp_I[cur, j]
-                best_i = numba.int32(i)
-                best_j = numba.int32(j)
-                best_state = numba.int8(1)
-            if dp_D[cur, j] > best_score:
-                best_score = dp_D[cur, j]
-                best_i = numba.int32(i)
-                best_j = numba.int32(j)
-                best_state = numba.int8(2)
+                dp_D[i, j] = ed
+                tb_D[i, j] = numba.int8(_ST_D)
 
-    # Rescan: if ≤3 residues would be C-terminal flank they are likely genuine
-    # FWR4 residues — force full-sequence consumption by rescanning the last row.
-    if L - best_i <= 3:
-        last = L & 1
-        best_score = NI
-        for j in range(M + 1):
-            if dp_M[last, j] > best_score:
-                best_score = dp_M[last, j]
-                best_i = numba.int32(L)
-                best_j = numba.int32(j)
-                best_state = numba.int8(0)
-            if dp_I[last, j] > best_score:
-                best_score = dp_I[last, j]
-                best_i = numba.int32(L)
-                best_j = numba.int32(j)
-                best_state = numba.int8(1)
-            if dp_D[last, j] > best_score:
-                best_score = dp_D[last, j]
-                best_i = numba.int32(L)
-                best_j = numba.int32(j)
-                best_state = numba.int8(2)
+            if dp_M[i, j] > best_score:
+                best_score = dp_M[i, j]
+                best_i = numba.int32(i); best_j = numba.int32(j); best_state = numba.int8(_ST_M)
+            if dp_I[i, j] > best_score:
+                best_score = dp_I[i, j]
+                best_i = numba.int32(i); best_j = numba.int32(j); best_state = numba.int8(_ST_I)
+            if dp_D[i, j] > best_score:
+                best_score = dp_D[i, j]
+                best_i = numba.int32(i); best_j = numba.int32(j); best_state = numba.int8(_ST_D)
 
-    # Traceback: reconstruct path in reverse, then store forward.
+    return (dp_M, dp_I, dp_D, tb_M, tb_I, tb_D,
+            best_score, best_i, best_j, best_state)
+
+
+@numba.njit(cache=True, nogil=True)
+def _apply_ctermflank_policy(dp_M, dp_I, dp_D, L, M,
+                             best_score, best_i, best_j, best_state):
+    """C-terminal flank policy: if the best endpoint is within 3 residues of L,
+    force the endpoint to i=L (last row).
+
+    This treats a trailing 0-3 residues as genuine FWR4 rather than free C-term
+    flank, avoiding artefact tails being absorbed into FWR4 while still letting
+    real FWR4 residues score.
+    """
+    if L - best_i > 3:
+        return best_score, best_i, best_j, best_state
+    best_score = _NEG_INF
+    best_i = numba.int32(L)
+    for j in range(M + 1):
+        if dp_M[L, j] > best_score:
+            best_score = dp_M[L, j]; best_j = numba.int32(j); best_state = numba.int8(_ST_M)
+        if dp_I[L, j] > best_score:
+            best_score = dp_I[L, j]; best_j = numba.int32(j); best_state = numba.int8(_ST_I)
+        if dp_D[L, j] > best_score:
+            best_score = dp_D[L, j]; best_j = numba.int32(j); best_state = numba.int8(_ST_D)
+    return best_score, best_i, best_j, best_state
+
+
+@numba.njit(cache=True, nogil=True)
+def _traceback(tb_M, tb_I, tb_D, L, M, best_i, best_j, best_state):
+    """Reconstruct the alignment path from the endpoint back to the origin.
+
+    Emits j_path/si_path/st_path in forward (5'→3') order. Insertion positions
+    are shifted to match HMMER's convention: an insertion after the match at
+    column j is recorded at j+1, not j.
+    """
     max_path = L + M
     j_path  = np.empty(max_path, dtype=np.int32)
     si_path = np.empty(max_path, dtype=np.int32)
     st_path = np.empty(max_path, dtype=numba.int8)
     path_len = numba.int32(0)
 
-    i_tb  = numba.int32(best_i)
-    j_tb  = numba.int32(best_j)
-    st_tb = numba.int8(best_state)
-    while i_tb > 0:
-        if st_tb == numba.int8(0):           # match
-            if j_tb <= 0:
+    i = numba.int32(best_i)
+    j = numba.int32(best_j)
+    state = best_state
+    while i > 0:
+        if state == numba.int8(_ST_M):
+            if j <= 0:
                 break
-            j_path[path_len]  = j_tb
-            si_path[path_len] = i_tb - 1
-            st_path[path_len] = numba.int8(0)
+            j_path[path_len]  = j
+            si_path[path_len] = i - 1
+            st_path[path_len] = numba.int8(_ST_M)
             path_len += 1
-            src = tb_M[i_tb, j_tb]
-            i_tb -= 1; j_tb -= 1; st_tb = src
-        elif st_tb == numba.int8(1):         # insertion
-            j_path[path_len]  = j_tb
-            si_path[path_len] = i_tb - 1
-            st_path[path_len] = numba.int8(1)
+            state = tb_M[i, j]
+            i -= 1; j -= 1
+        elif state == numba.int8(_ST_I):
+            j_path[path_len]  = j
+            si_path[path_len] = i - 1
+            st_path[path_len] = numba.int8(_ST_I)
             path_len += 1
-            src = tb_I[i_tb, j_tb]
-            i_tb -= 1; st_tb = src
-        else:                                # deletion
-            if j_tb <= 0:
+            state = tb_I[i, j]
+            i -= 1
+        else:  # _ST_D
+            if j <= 0:
                 break
-            j_path[path_len]  = j_tb
+            j_path[path_len]  = j
             si_path[path_len] = numba.int32(-1)
-            st_path[path_len] = numba.int8(2)
+            st_path[path_len] = numba.int8(_ST_D)
             path_len += 1
-            src = tb_D[i_tb, j_tb]
-            j_tb -= 1
-            st_tb = numba.int8(0) if src == numba.int8(0) else numba.int8(2)
+            src = tb_D[i, j]
+            j -= 1
+            state = numba.int8(_ST_M) if src == numba.int8(_ST_M) else numba.int8(_ST_D)
 
-    # Reverse in-place to get forward (5'→3') order.
     lo = numba.int32(0)
     hi = path_len - 1
     while lo < hi:
@@ -360,15 +353,36 @@ def _nw_jit(
         st_path[lo], st_path[hi] = st_path[hi], st_path[lo]
         lo += 1; hi -= 1
 
-    # Shift insertion positions to match HMMER's convention: NW insertions share
-    # j with the preceding match, but HMMER records them at last_match_j + 1.
     last_M_j = numba.int32(-1)
     for k in range(path_len):
-        if st_path[k] == numba.int8(0):
+        if st_path[k] == numba.int8(_ST_M):
             last_M_j = j_path[k]
-        elif st_path[k] == numba.int8(1) and last_M_j >= 0:
+        elif st_path[k] == numba.int8(_ST_I) and last_M_j >= 0:
             j_path[k] = last_M_j + 1
 
+    return j_path, si_path, st_path, path_len
+
+
+@numba.njit(cache=True, nogil=True)
+def _nw_jit(seq_enc, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost):
+    """Profile-local NW with free N/C-terminal flanks and traceback.
+
+    Returns (best_score, best_i, j_path, si_path, st_path, path_len) where
+    the *_path arrays are in forward (5'→3') order and st_path encodes
+    0=match, 1=insertion, 2=deletion. si_path[k] == -1 marks a deletion.
+    """
+    L = len(seq_enc)
+    M = pssm.shape[0]
+    (dp_M, dp_I, dp_D, tb_M, tb_I, tb_D,
+     best_score, best_i, best_j, best_state) = _nw_forward(
+        seq_enc, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost,
+    )
+    best_score, best_i, best_j, best_state = _apply_ctermflank_policy(
+        dp_M, dp_I, dp_D, L, M, best_score, best_i, best_j, best_state,
+    )
+    j_path, si_path, st_path, path_len = _traceback(
+        tb_M, tb_I, tb_D, L, M, best_i, best_j, best_state,
+    )
     return best_score, best_i, j_path, si_path, st_path, path_len
 
 

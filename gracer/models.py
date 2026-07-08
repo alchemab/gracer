@@ -6,7 +6,20 @@ from .annotation.output import _REGION_DEFS, extract_regions
 
 @dataclass
 class DomainResult:
-    """Numbering and metadata for a single antibody variable domain."""
+    """Numbering and metadata for a single antibody variable domain.
+
+    ``bitscore`` and ``evalue`` semantics depend on the numbering backend:
+
+    - ``--backend hmmer`` (default): pyhmmer per-domain bitscore (log2
+      likelihood ratio vs the null model) and per-domain independent e-value.
+    - ``--backend profile_nw``: NW log2-odds alignment score against the
+      winning germline profile. On the same scale as HMMER bitscores to
+      within a small offset — the shared ``bit_score_threshold`` is applied
+      to both. There is no null model, so ``evalue`` is NaN.
+    - ``--igblastp`` / ``--igblastn``: BLAST bitscore / e-value from the
+      V-gene tabular hit are surfaced upstream; the aggregate values on this
+      record are placeholders (0.0), not filter-safe.
+    """
 
     numbering: list[tuple[tuple[int, str], str]]  # [((position, insertion_code), amino_acid), ...]
     start: int | None  # 0-based start index in query sequence (inclusive)

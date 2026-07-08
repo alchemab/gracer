@@ -479,7 +479,10 @@ def _process_sequence(
     details: dict[str, Any] = {
         "id":          best_profile.name,
         "description": "",
-        "evalue":      0.0,
+        # NW is a pure alignment — no null model, so no e-value. Emitted as NaN
+        # rather than 0.0 so downstream filters can't be silently tricked into
+        # treating it as an infinitely-significant hit.
+        "evalue":      math.nan,
         "bitscore":    best_score,
         "bias":        0.0,
         "query_start": query_start,

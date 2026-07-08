@@ -178,6 +178,78 @@ class DomainResult:
         return any(fwr4_start <= pos <= fwr4_end and aa != "-" for (pos, _), aa in self.numbering)
 
     @property
+    def truncation_5p(self) -> str | None:
+        """Where the 5' end of the numbered sequence falls relative to FWR1/CDR1.
+
+        Values:
+          - ``none``: starts at or before the FWR1 start position.
+          - ``fwr1_short``: starts inside FWR1 past its beginning (backfillable).
+          - ``fwr1_missing``: FWR1 entirely absent, CDR1 intact.
+          - ``cdr1_partial``: starts inside CDR1 (some CDR1 residues lost).
+          - ``cdr1_missing``: CDR1 entirely absent (starts in FWR2 or later).
+        Returns None when the scheme has no region definition or the domain is unnumbered.
+
+        Note: numbering aligns available residues to CDR anchor positions from both ends,
+        so ``fwr1_missing`` additionally requires ≥4 non-gap residues in CDR1 — sequences
+        that map only 1–3 residues into CDR1 are labelled ``cdr1_partial``.
+        """
+        rd = self._region_def()
+        if rd is None:
+            return None
+        fwr1_start, fwr1_end = rd["fwr1"]
+        cdr1_start, cdr1_end = rd["cdr1"]
+        first_pos = next((pos for (pos, _), aa in self.numbering if aa != "-"), None)
+        if first_pos is None:
+            return None
+        if first_pos <= fwr1_start:
+            return "none"
+        if first_pos <= fwr1_end:
+            return "fwr1_short"
+        if first_pos <= cdr1_end:
+            if first_pos <= cdr1_start:
+                cdr1_populated = sum(1 for (pos, _), aa in self.numbering if cdr1_start <= pos <= cdr1_end and aa != "-")
+                if cdr1_populated >= 4:
+                    return "fwr1_missing"
+            return "cdr1_partial"
+        return "cdr1_missing"
+
+    @property
+    def truncation_3p(self) -> str | None:
+        """Where the 3' end of the numbered sequence falls relative to CDR3/FWR4.
+
+        Values:
+          - ``none``: last numbered position at or past the FWR4 end position.
+          - ``fwr4_short``: last position inside FWR4 but before its end (backfillable).
+          - ``fwr4_missing``: FWR4 entirely absent, CDR3 intact.
+          - ``cdr3_partial``: last position inside CDR3 (some CDR3 residues lost).
+          - ``cdr3_missing``: CDR3 entirely absent (ends in FWR3 or earlier).
+        Returns None when the scheme has no region definition or the domain is unnumbered.
+
+        Note: numbering aligns available residues to CDR anchor positions from both ends,
+        so ``fwr4_missing`` additionally requires ≥4 non-gap residues in CDR3 — sequences
+        that map only 1–3 residues into CDR3 are labelled ``cdr3_partial``.
+        """
+        rd = self._region_def()
+        if rd is None:
+            return None
+        cdr3_start, cdr3_end = rd["cdr3"]
+        fwr4_start, fwr4_end = rd["fwr4"]
+        last_pos = next((pos for (pos, _), aa in reversed(self.numbering) if aa != "-"), None)
+        if last_pos is None:
+            return None
+        if last_pos >= fwr4_end:
+            return "none"
+        if last_pos >= fwr4_start:
+            return "fwr4_short"
+        if last_pos >= cdr3_start:
+            if last_pos >= cdr3_end:
+                cdr3_populated = sum(1 for (pos, _), aa in self.numbering if cdr3_start <= pos <= cdr3_end and aa != "-")
+                if cdr3_populated >= 4:
+                    return "fwr4_missing"
+            return "cdr3_partial"
+        return "cdr3_missing"
+
+    @property
     def v_germline_start(self) -> int | None:
         """First position covered in the V region, or None if absent.
 
@@ -464,6 +536,16 @@ class SequenceResult:
     def complete_vdj(self) -> bool | None:
         d = self._domain0()
         return d.complete_vdj if d else None
+
+    @property
+    def truncation_5p(self) -> str | None:
+        d = self._domain0()
+        return d.truncation_5p if d else None
+
+    @property
+    def truncation_3p(self) -> str | None:
+        d = self._domain0()
+        return d.truncation_3p if d else None
 
     @property
     def v_germline_start(self) -> int | None:

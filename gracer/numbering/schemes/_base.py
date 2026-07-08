@@ -357,7 +357,7 @@ def _number_regions(
 
 def gap_missing(numbering: list[list[tuple[tuple[int, str], str]]]) -> list[tuple[tuple[int, str], str]]:
     """
-    Place gaps when a number is missing. All except wolfguy are continuously numbered
+    Place gaps when a number is missing. All supported schemes are continuously numbered
     """
     num = [((0, " "), "-")]
     for p, a in itertools.chain.from_iterable(numbering):

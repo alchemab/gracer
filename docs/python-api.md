@@ -13,7 +13,7 @@ Returns `GracerResults` — one `SequenceResult` per input sequence, in the same
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
 | `sequences` | `list[str]` | — | Amino-acid sequences to number (or nucleotide when `igblastn=True`) |
-| `scheme` | `str` | `"imgt"` | Numbering scheme: `imgt`, `chothia`, `kabat`, `martin`, `aho`, `wolfguy` |
+| `scheme` | `str` | `"imgt"` | Numbering scheme: `imgt`, `chothia`, `kabat`, `martin`, `aho` |
 | `assign_germline` | `bool` | `False` | Assign closest V/J germline genes |
 | `assign_d_gene` | `bool` | `False` | Also assign D gene (IGH, TRB, TRD only; requires `assign_germline=True`) |
 | `assign_c_gene` | `bool` | `False` | Also assign C gene / isotype (requires `assign_germline=True`; only useful when the input includes the constant region) |

@@ -213,7 +213,7 @@ def main(
         typer.Option(
             "--scheme",
             "-s",
-            help="Numbering scheme: imgt, chothia, kabat, martin, aho, wolfguy",
+            help="Numbering scheme: imgt, chothia, kabat, martin, aho",
         ),
     ] = "imgt",
     restrict: Annotated[

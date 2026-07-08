@@ -7,7 +7,7 @@ gracer [OPTIONS] [INPUT_FILE]
 | Option | Description |
 | --- | --- |
 | `INPUT_FILE` | FASTA (`.fa`/`.fasta`/`.faa`[`.gz`]), AIRR TSV (`.tsv`[`.gz`]), CSV (`.csv`[`.gz`]), or Parquet (`.parquet`). TSV/CSV/Parquet files must contain a `sequence_aa` column. Omit (or pass `-`) to read FASTA from stdin. |
-| `--scheme`, `-s` | Numbering scheme: `imgt` (default), `chothia`, `kabat`, `martin`, `aho`, `wolfguy`. TCR sequences (TRA/TRB/TRG/TRD) can only be numbered with `imgt` or `aho`. |
+| `--scheme`, `-s` | Numbering scheme: `imgt` (default), `chothia`, `kabat`, `martin`, `aho`. TCR sequences (TRA/TRB/TRG/TRD) can only be numbered with `imgt` or `aho`. |
 | `--outfile`, `-o` | Output TSV path (default: `gracer_output.tsv`). Pass `-` to write to stdout. |
 | `--restrict`, `-r` | Restrict to AIRR locus names: `IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD` |
 | `--assign-germline`, `-a` | Assign closest V/J germline genes |

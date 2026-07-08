@@ -39,8 +39,6 @@ from .numbering.schemes import (
     number_kabat_light,
     number_martin_heavy,
     number_martin_light,
-    number_wolfguy_heavy,
-    number_wolfguy_light,
 )
 
 amino_acids = sorted(list("QWERTYIPASDFGHKLCVNM"))
@@ -54,7 +52,7 @@ _NumberFn = Callable[
     tuple[_Numbering, int | None, int | None],
 ]
 
-valid_schemes = frozenset(["imgt", "chothia", "kabat", "martin", "aho", "wolfguy"])
+valid_schemes = frozenset(["imgt", "chothia", "kabat", "martin", "aho"])
 chain_type_to_class = {
     "H": "H",
     "K": "L",
@@ -77,9 +75,6 @@ _scheme_dispatch: dict[tuple[str, str | None], _NumberFn] = {
     ("martin", "K"): lambda sv, seq, ct: number_martin_light(sv, seq),
     ("martin", "L"): lambda sv, seq, ct: number_martin_light(sv, seq),
     ("aho", None): lambda sv, seq, ct: number_aho(sv, seq, ct),
-    ("wolfguy", "H"): lambda sv, seq, ct: number_wolfguy_heavy(sv, seq),
-    ("wolfguy", "K"): lambda sv, seq, ct: number_wolfguy_light(sv, seq),
-    ("wolfguy", "L"): lambda sv, seq, ct: number_wolfguy_light(sv, seq),
 }
 
 
@@ -286,7 +281,7 @@ def number_sequence_from_alignment(
     @param state_vector: List of states from the hmm. Effectively these are imgt columns but CDR3 has not been redone.
     @param sequence: The original sequence string or list.
     @param scheme: The numbering scheme to apply
-    @param chain_type: The type of chain to apply numbering for. Some schemes do not require this (IMGT). Others (e.g. Chothia/Wolfguy) do.
+    @param chain_type: The type of chain to apply numbering for. Some schemes do not require this (IMGT). Others (e.g. Chothia) do.
 
     @return: A list of numbering identifier / amino acids tuples over the domain that has been numbered. The indices of the start (inclusive) and end point (exclusive) in the sequence for the numbering
     """

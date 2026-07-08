@@ -154,7 +154,7 @@ GIL, allowing thread-level parallelism via
 
 The state vector from pyhmmer (a list of `(IMGT_position, sequence_index)`
 pairs) is passed to a scheme-specific numbering function. GRACER supports
-IMGT, Chothia, Kabat, Martin, Aho, and Wolfguy. The dispatch is a simple
+IMGT, Chothia, Kabat, Martin, and Aho. The dispatch is a simple
 dict lookup keyed on `(scheme, chain_class)`:
 
 ```python

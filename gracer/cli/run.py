@@ -143,7 +143,7 @@ def main(
         typer.Option(
             "--sequence-column",
             "-c",
-            help="Column name containing amino acid sequences in TSV/CSV/Parquet input (default: sequence_aa)",
+            help="Column name containing amino acid sequences in TSV/CSV/Parquet input",
         ),
     ] = "sequence_aa",
     version: Annotated[
@@ -198,14 +198,14 @@ def main(
         typer.Option(
             "--outfile",
             "-o",
-            help="Output file path (default: gracer_output.tsv)",
+            help="Output file path",
         ),
     ] = "gracer_output.tsv",
     output_format: Annotated[
         str,
         typer.Option(
             "--output-format",
-            help="Output format: 'tsv' (default, AIRR TSV) or 'parquet'",
+            help="Output format: 'tsv' (AIRR TSV) or 'parquet'",
         ),
     ] = "tsv",
     scheme: Annotated[
@@ -227,7 +227,7 @@ def main(
     ncpu: Annotated[
         int,
         typer.Option(
-            "--ncpu", "-p", help="Number of parallel workers (default: all CPU cores)"
+            "--ncpu", "-p", help="Number of parallel workers (0 = all CPU cores)"
         ),
     ] = 0,
     assign_germline: Annotated[
@@ -257,14 +257,14 @@ def main(
     bit_score_threshold: Annotated[
         int,
         typer.Option(
-            "--bit-score-threshold", "-t", help="HMMER bit score threshold (default 80)"
+            "--bit-score-threshold", "-t", help="HMMER bit score threshold"
         ),
     ] = 80,
     backend: Annotated[
         str,
         typer.Option(
             "--backend",
-            help="Alignment backend: 'nw' (default, profile Needleman-Wunsch, single domain per sequence) or 'hmmer' (multi-domain)",
+            help="Alignment backend: 'nw' (profile Needleman-Wunsch, single domain per sequence) or 'hmmer' (multi-domain)",
         ),
     ] = "nw",
     annotate_regions: Annotated[

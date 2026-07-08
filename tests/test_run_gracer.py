@@ -44,7 +44,7 @@ def test_run_gracer_result_types():
     assert all(isinstance(r, SequenceResult) for r in results)
 
 
-@pytest.mark.parametrize("backend", ["hmmer", "profile_nw"])
+@pytest.mark.parametrize("backend", ["hmmer", "nw"])
 def test_run_gracer_antibody_sequences_numbered(backend):
     results = run_gracer(SEQUENCES, scheme="imgt", backend=backend)
     for i in _ANTIBODY_INDICES:
@@ -54,7 +54,7 @@ def test_run_gracer_antibody_sequences_numbered(backend):
         )
 
 
-@pytest.mark.parametrize("backend", ["hmmer", "profile_nw"])
+@pytest.mark.parametrize("backend", ["hmmer", "nw"])
 def test_run_gracer_lysozyme_not_numbered(backend):
     results = run_gracer(SEQUENCES, scheme="imgt", backend=backend)
     for i in _LYSOZYME_INDICES:
@@ -64,7 +64,7 @@ def test_run_gracer_lysozyme_not_numbered(backend):
 
 
 
-@pytest.mark.parametrize("backend", ["hmmer", "profile_nw"])
+@pytest.mark.parametrize("backend", ["hmmer", "nw"])
 def test_vl_numbered_with_alpaca_in_species(backend):
     """
     Regression: in ANARCI, explicitly listing alpaca in species alongside other
@@ -131,7 +131,7 @@ def test_below_threshold_sequence_returns_empty_domains():
 def test_missing_hmm_database_raises_database_error():
     with patch("gracer.numbering.hmm._get_hmms", side_effect=DatabaseError("HMM database not found")):
         with pytest.raises(DatabaseError, match="HMM database not found"):
-            run_gracer(SEQUENCES[:1])
+            run_gracer(SEQUENCES[:1], backend="hmmer")
 
 
 @pytest.mark.parametrize("annotate_regions", [False, True])

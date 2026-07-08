@@ -1,0 +1,166 @@
+# Python API Reference
+
+## `run_gracer(sequences, ...)`
+
+```python
+from gracer import run_gracer
+
+results = run_gracer(sequences, scheme="imgt", assign_germline=True)
+```
+
+Returns `GracerResults` — one `SequenceResult` per input sequence, in the same order. Iterable and indexable like a list; call `.to_pandas()` to get a DataFrame.
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `sequences` | `list[str]` | — | Amino-acid sequences to number (or nucleotide when `igblastn=True`) |
+| `scheme` | `str` | `"imgt"` | Numbering scheme: `imgt`, `chothia`, `kabat`, `martin`, `aho`, `wolfguy` |
+| `assign_germline` | `bool` | `False` | Assign closest V/J germline genes |
+| `assign_d_gene` | `bool` | `False` | Also assign D gene (IGH, TRB, TRD only; requires `assign_germline=True`) |
+| `assign_c_gene` | `bool` | `False` | Also assign C gene / isotype (requires `assign_germline=True`; only useful when the input includes the constant region) |
+| `species` | `list[str] \| None` | `None` | Restrict germline assignment to these species; defaults to `["Homo sapiens", "Mus musculus"]` |
+| `restrict` | `frozenset` | all chains | Chain types to accept: `H`, `K`, `L`, `A`, `B`, `G`, `D` |
+| `bit_score_threshold` | `float` | `80` | Alignment score threshold for accepting hits |
+| `backend` | `str` | `"nw"` | Alignment backend: `"nw"` (profile Needleman-Wunsch) or `"hmmer"` |
+| `igblastp` | `bool` | `False` | Route through `igblastp` (AA input) instead of HMM pipeline |
+| `igblastn` | `bool` | `False` | Route through `igblastn` (NT input) instead of HMM pipeline |
+| `annotate_regions` | `bool` | `False` | Include `fwr1_aa`/`cdr1_aa`/…/`fwr4_aa` columns when calling `.to_pandas()` |
+| `ncpu` | `int \| None` | `None` | CPU cores; `None` uses all available |
+| `database` | `str` | `"germline"` | HMM database name (advanced) |
+
+```text
+input sequence → run_gracer() → SequenceResult
+                                       ├── sequence
+                                       ├── top_score
+                                       ├── hit_table
+                                       └── domains: [DomainResult, ...]
+                                                         ├── chain_type
+                                                         ├── numbering
+                                                         ├── cdr3_aa
+                                                         └── ...
+```
+
+Most sequences yield a single `DomainResult`. Multi-domain constructs (scFv, bispecifics) yield more only under `backend="hmmer"`; the default `nw` backend always returns at most one domain.
+
+---
+
+## `SequenceResult`
+
+One result per input sequence (`sequence`, `domains`, `top_score`, `hit_table`). All `DomainResult` attributes are also accessible directly on `SequenceResult` as convenience properties that delegate to `domains[0]` and return `None` when no domain was found — `results[0].chain_type` is equivalent to `results[0].domains[0].chain_type`.
+
+---
+
+## `DomainResult`
+
+One numbered variable domain. Multiple `DomainResult` objects appear in `SequenceResult.domains` for tandem or multispecific constructs (e.g. scFv, bispecifics).
+
+| Attribute | Type | Description |
+| --- | --- | --- |
+| `numbering` | `list` | `[((pos, ins_code), aa), ...]` for all numbered positions |
+| `start` / `end` | `int` | 0-based slice of this domain in the input sequence |
+| `chain_type` | `str` | `H`, `K`, `L`, `A`, `B`, `G`, `D` |
+| `species` | `str` | HMM-assigned species |
+| `scheme` | `str` | Numbering scheme |
+| `evalue` / `bitscore` | `float` | HMMER statistics for this domain hit |
+| `germlines` | `dict` | Germline assignment data; populated only with `assign_germline=True` |
+| `v_call` / `j_call` | `str \| None` | Germline gene names |
+| `v_call_species` / `j_call_species` | `str \| None` | Species of the assigned germline |
+| `v_call_identity` / `j_call_identity` | `float \| None` | Fractional identity to the assigned germline |
+| `v_aa_mismatch` / `j_aa_mismatch` | `int \| None` | Mismatch count vs assigned germline |
+| `v_region` / `j_region` | `str \| None` | V/J gene region sequences |
+| `d_call` | `str \| None` | D gene name — IGH, TRB, TRD only (see note below) |
+| `d_call_species` | `str \| None` | Species of the assigned D gene |
+| `d_call_identity` | `float \| None` | Fractional identity of the best CDR3 window to the D germline |
+| `d_aa_mismatch` | `int \| None` | Mismatch count in the matched CDR3 window |
+| `d_region` | `str \| None` | CDR3 substring that best matched the D germline |
+| `d2_call` | `str \| None` | Second D gene flagged in the CDR3 flanks as an AA-level candidate D-D fusion (≥70% AA identity over ≥4 aa, non-overlapping with the primary D); `None` when absent. NT-level validation is recommended before treating any specific call as a confirmed D-D fusion |
+| `d2_call_species` | `str \| None` | Species of the assigned second D gene |
+| `d2_call_identity` | `float \| None` | Fractional identity of the second D gene CDR3 window |
+| `d2_aa_mismatch` | `int \| None` | Mismatch count in the second D gene window |
+| `c_call` | `str \| None` | C gene (isotype) name — populated when the input includes the constant region |
+| `c_call_species` | `str \| None` | Species of the assigned C gene |
+| `c_call_identity` | `float \| None` | Fractional identity of the post-J tail to the C germline |
+| `c_region_mismatch` | `int \| None` | Mismatch count in the scored C region |
+| `c_region` | `str \| None` | Post-J tail sequence used for C gene scoring |
+| `fwr1_aa` … `fwr4_aa` | `str \| None` | Framework region sequences |
+| `cdr1_aa` … `cdr3_aa` | `str \| None` | CDR sequences |
+| `junction_aa` | `str \| None` | FWR3 anchor + CDR3 + FWR4 anchor |
+
+---
+
+## Examples
+
+**Access CDRs and germline calls:**
+
+```python
+from gracer import run_gracer
+
+sequences = [
+    "QVQLVQSGVEVKKPGASVKVSCKASGYTFTNYYMYWVRQAPGQGLEWMGGINPSNGGTNFNEKFKNRVTLTTDSSTTTAYMELKSLQFDDTAVYYCARRDYRFDMGFDYWGQGTTVTVSS",
+    "DIEIVLTQSPATLSLSPGERATLSCRASKGVSTSGYSYLHWYQQKPGQAPRLLIYLASYLESGVPARFSGSGSGTDFTLTISSLEPEDFAVYYCQHSRDLPLTFGGGTKVEIK",
+]
+
+results = run_gracer(
+    sequences,
+    scheme="imgt",
+    assign_germline=True,
+    assign_d_gene=True,   # D gene scoring (IGH/TRB/TRD only)
+    assign_c_gene=True,   # C gene / isotype (requires constant region in input)
+)
+
+for r in results:
+    if not r.domains:
+        print(f"not numbered: {r.sequence[:20]}...")
+        continue
+    print(r.chain_type, r.cdr3_aa, r.v_call, r.d_call, r.j_call, r.c_call)
+```
+
+**Iterate numbered positions:**
+
+```python
+r = results[0]
+for (pos, ins), aa in r.numbering:
+    print(f"{pos}{ins or ''} {aa}")
+```
+
+**Multi-domain sequences** (scFv, bispecific, tandem-VH):
+
+```python
+results = run_gracer([scfv_sequence], scheme="imgt")
+for domain in results[0].domains:
+    print(domain.chain_type, domain.start, domain.end, domain.cdr3_aa)
+```
+
+**Export to a DataFrame:**
+
+```python
+from gracer import run_gracer
+
+results = run_gracer(sequences, scheme="imgt", assign_germline=True, annotate_regions=True)
+df = results.to_pandas()
+df.to_csv("numbered.csv", index=False)
+```
+
+---
+
+## Light-chain CDR3 attribution
+
+ANARCI and IgBLAST treat light chains like heavy chains for V/J region extraction: `v_region` covers only up to FWR3 and `j_region` covers only FWR4, leaving the entire CDR3 unattributed.
+
+GRACER uses the germline database itself to determine the correct boundaries. IMGT V gene sequences extend 4 residues past the conserved Cys into CDR3 (IMGT positions 105–108), and J gene sequences begin 1 residue before FWR4 (IMGT position 117). These positions are precomputed from the stored germline alignments at startup.
+
+For light chains (IGK/IGL), `v_region` and `j_region` therefore include the germline-attributed CDR3 residues:
+
+```python
+results = run_gracer(
+    ["DIEIVLTQSPATLSLSPGERATLSCRASKGVSTSGYSYLHWYQQKPGQAPRLLIYLASYLESGVPARFSGSGSGTDFTLTISSLEPEDFAVYYCQHSRDLPLTFGGGTKVEIK"],
+    scheme="imgt",
+    assign_germline=True,
+)
+d = results[0].domains[0]
+
+d.v_region  # ...AVYYC + QHSR  (FWR1–FWR3 + 4 V-germline CDR3 residues)
+d.j_region  # T + TFGGGTKVEIK  (1 J-germline CDR3 residue + FWR4)
+# DLPL remains unattributed — the non-templated junction (no D gene in light chains)
+```
+
+For heavy chains the behaviour is unchanged: `v_region` = FWR1–FWR3, `j_region` = FWR4, and the CDR3 spans the V tail, D gene, and J head.

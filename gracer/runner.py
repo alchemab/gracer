@@ -428,7 +428,7 @@ def run_gracer(
     species: list[str] | None = None,
     bit_score_threshold: float = 80,
     batch_size: int = 10_000,
-    backend: str = "hmmer",
+    backend: str = "nw",
     igblastp: bool = False,
     igblastn: bool = False,
     annotate_regions: bool = False,
@@ -438,8 +438,8 @@ def run_gracer(
     one SequenceResult per input sequence in the same order.
 
     backend selects the alignment engine:
-      "hmmer"      – pyhmmer hmmscan (default, most accurate, supports multi-domain).
-      "profile_nw" – profile Needleman-Wunsch (~3x faster with numba, single domain only).
+      "nw"    – profile Needleman-Wunsch (default, single domain only).
+      "hmmer" – pyhmmer hmmscan (supports multi-domain).
 
     igblastp=True routes through igblastp instead of the HMM pipeline (AA input).
     igblastn=True routes through igblastn instead of the HMM pipeline (NT input).
@@ -470,7 +470,6 @@ def run_gracer(
         raise SchemeError(
             f"Unrecognised scheme: {scheme!r}. Choose from: {', '.join(sorted(valid_schemes))}"
         )
-
     _ensure_loaded()
 
     # Validate all sequences before any work so a bad sequence fails fast,
@@ -499,7 +498,7 @@ def run_gracer(
     unique_results: list[SequenceResult] = []
     _hmmer_species = species if assign_germline else None
 
-    if backend == "profile_nw" and ncpu > 1:
+    if backend == "nw" and ncpu > 1:
         # run_gracer accumulates all results anyway, so the per-batch loop only
         # adds serial pool.map overhead here (stream_gracer still batches for
         # bounded memory). Dispatch every unique sequence in a single pool.map;
@@ -558,7 +557,7 @@ def run_gracer(
                         assign_germline, assign_d_gene, assign_c_gene, species,
                     ))
     else:
-        # Serial path: ncpu == 1 (profile_nw or hmmer).
+        # Serial path: ncpu == 1 (nw or hmmer).
         pre_profiles = (
             get_filtered_profiles(database, _hmmer_species, restrict=None)
             if backend == "hmmer" else None
@@ -606,7 +605,7 @@ def stream_gracer(
     species: list[str] | None = None,
     bit_score_threshold: float = 80,
     batch_size: int = 10_000,
-    backend: str = "hmmer",
+    backend: str = "nw",
     igblastp: bool = False,
     igblastn: bool = False,
 ) -> Iterator[SequenceResult]:
@@ -649,7 +648,6 @@ def stream_gracer(
         raise SchemeError(
             f"Unrecognised scheme: {scheme!r}. Choose from: {', '.join(sorted(valid_schemes))}"
         )
-
     _ensure_loaded()
 
     _hmmer_species = species if assign_germline else None
@@ -664,7 +662,7 @@ def stream_gracer(
                 hit_table=r.hit_table,
             )
 
-    if backend == "profile_nw" and ncpu > 1:
+    if backend == "nw" and ncpu > 1:
         sp_profiles = get_filtered_profiles(database, _hmmer_species, restrict)
         with _POOL_CTX.Pool(ncpu) as pool:
             for batch in _grouper(batch_size, sequences):

@@ -1,0 +1,67 @@
+# Output Format
+
+## AIRR conformance note
+
+GRACER is an **amino-acid-first** tool. Its TSV output is **AIRR-schema-conformant for the amino-acid-derivable subset** of the [AIRR Community rearrangement schema](https://docs.airr-community.org/en/stable/datarep/rearrangements.html): field names, types, T/F booleans, empty-string nulls, 1-based coordinates, and locus names (`IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD`) all follow the standard. Germline references are sourced from OGRDB, the AIRR Community-endorsed germline database.
+
+**This is not equivalent to full AIRR compliance or AIRR Software WG endorsement.** The rearrangement schema marks several nucleotide-level fields as MANDATORY, which GRACER cannot produce from amino-acid input: `sequence` (NT), `rev_comp`, `sequence_alignment`, `germline_alignment`, `junction` (NT), and the CIGAR strings (`v_cigar`, `d_cigar`, `j_cigar`). The `productive` flag likewise has a nucleotide-level definition in AIRR (V-J in-frame, no stop codons, `junction % 3 == 0`) that an AA-only tool can only approximate.
+
+The nucleotide `--igblastn` engine routes through IgBLAST's official AIRR (outfmt 19) output and therefore emits the fuller NT-level row (including alignments, junction NT, and cigars) parsed from IgBLAST.
+
+The output also includes GRACER-specific extension columns (e.g. `hmm_species`, `v_call_species`, `v_aa_mismatch`, `annotated`) alongside the AIRR-standard field names and numbered position columns.
+
+---
+
+## TSV columns
+
+Output follows the [AIRR Community rearrangement schema](https://docs.airr-community.org/en/stable/datarep/rearrangements.html) for the fields it emits (see conformance note above). Each row is one numbered domain.
+
+V/J columns are populated with `--assign-germline`. D gene columns (`d_call`, `d2_call`, …) additionally require `--assign-d-gene`. C gene columns (`c_call`, …) additionally require `--assign-c-gene`.
+
+| Column | Description |
+| --- | --- |
+| `sequence_id` | Input sequence identifier |
+| `sequence_aa` | Input sequence |
+| `locus` | AIRR locus name (e.g. `IGH`) |
+| `hmm_species` | Species assigned by the HMM hit |
+| `hmm_top_score` | Best bitscore seen for the query, regardless of threshold. See *Score fields* below |
+| `bitscore` | Bitscore of the accepted domain. Backend-dependent — see *Score fields* below |
+| `evalue` | E-value of the accepted domain. Empty on the `nw` backend (no null model) |
+| `v_call` | V gene name |
+| `v_call_species` | Species of the assigned V gene |
+| `v_identity` | Fractional identity of the V region to the assigned germline |
+| `v_aa_mismatch` | Mismatch count in the V region |
+| `d_call` | D gene name (IGH, TRB, TRD only) |
+| `d_call_species` | Species of the assigned D gene |
+| `d_identity` | Fractional identity of the best CDR3 window to the D germline |
+| `d_aa_mismatch` | Mismatch count in the matched CDR3 window |
+| `d_frame` | Reading frame of the D gene (1/2/3 forward, -1/-2/-3 reverse complement) |
+| `d2_call` | Second D gene; present when a candidate D-D fusion is flagged at AA level in the CDR3 flanks (≥70% AA identity over ≥4 aa, non-overlapping with the primary D). NT-level validation is recommended before treating any specific call as a confirmed D-D fusion |
+| `d2_call_species` | Species of the assigned second D gene |
+| `d2_identity` | Fractional identity of the second D gene CDR3 window |
+| `d2_aa_mismatch` | Mismatch count in the second D gene window |
+| `d2_frame` | Reading frame of the second D gene |
+| `j_call` | J gene name |
+| `j_call_species` | Species of the assigned J gene |
+| `j_identity` | Fractional identity of the J region to the assigned germline |
+| `j_aa_mismatch` | Mismatch count in the J region |
+| `c_call` | C gene (isotype) name; populated when the input includes the constant region |
+| `c_call_species` | Species of the assigned C gene |
+| `c_identity` | Fractional identity of the post-J tail to the C germline |
+| `c_region_mismatch` | Mismatch count in the scored C region |
+| `junction_aa` | FWR3 C-anchor + CDR3 + FWR4 N-anchor |
+| `<position columns>` | One column per numbered position (e.g. `1`, `2`, `111A`) |
+| `fwr1_aa`–`fwr4_aa`, `cdr1_aa`–`cdr3_aa` | Region sequences (present when `--annotate-regions` is used) |
+
+## Score fields
+
+`bitscore`, `hmm_top_score`, and `evalue` are backend-dependent — do not compare them across backends without translation.
+
+| Backend | `bitscore` / `hmm_top_score` | `evalue` |
+| --- | --- | --- |
+| `--backend nw` (default) | NW log2-odds alignment score against the winning germline profile. Same scale as the HMMER bitscore to within a small offset — the shared `--bit-score-threshold` (default 80) is applied to both — but not numerically identical for the same input. | Empty (no null model exists for a pure alignment score). |
+| `--backend hmmer` | pyhmmer per-domain bitscore: log2 likelihood ratio of the sequence under the germline HMM vs its null model. Roughly length-dependent. | Independent per-domain e-value from pyhmmer. |
+| `--igblastp` | BLAST bitscore of the V-gene hit that anchored the annotation (from IgBLAST's tabular output). | E-value of the same V-gene hit. |
+| `--igblastn` | `0.0` — placeholder. IgBLAST's AIRR (outfmt 19) output does not expose the V-hit BLAST score directly, so no real score is currently plumbed through. | `0.0` — placeholder. Same reason. |
+
+Use `bitscore` as a numbering-confidence signal *within* a backend; use `v_identity` / `j_identity` and region completeness for germline-fit QC across backends.

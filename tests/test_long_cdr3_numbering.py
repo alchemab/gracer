@@ -47,7 +47,7 @@ _OAS_HEAVY_INTERNAL_WG = (
 
 def test_alextatug_long_hcdr3_natively_numbered():
     """31-AA HCDR3 antibody is numbered end-to-end with a single-domain hit."""
-    results = run_gracer([_ALEXTATUG_VH], scheme="imgt", ncpu=1)
+    results = run_gracer([_ALEXTATUG_VH], scheme="imgt", ncpu=1, backend="hmmer")
     assert len(results[0].domains) == 1
     dom = results[0].domains[0]
     assert dom.chain_type == "H"
@@ -61,7 +61,7 @@ def test_oas_heavy_cys_not_misanchored():
     (no boundary correction needed): FWR3 ends at Cys and CDR3 is the full 22-AA
     junction, not a 9-AA truncation.
     """
-    results = run_gracer([_OAS_HEAVY_CYS_MISANCHOR], scheme="imgt", ncpu=1, restrict={"H"})
+    results = run_gracer([_OAS_HEAVY_CYS_MISANCHOR], scheme="imgt", ncpu=1, restrict={"H"}, backend="hmmer")
     assert len(results[0].domains) == 1
     dom = results[0].domains[0]
     assert dom.fwr3_aa == "GYAQKFQGRVTMTNMDPVDTATYYC"
@@ -76,7 +76,7 @@ def test_oas_heavy_internal_wg_stays_in_cdr3():
     the pre-tuning failure mode where a fallback picked the internal WG as FW4
     anchor and produced shortened CDR3 + spurious FW4.
     """
-    results = run_gracer([_OAS_HEAVY_INTERNAL_WG], scheme="imgt", ncpu=1, restrict={"H"})
+    results = run_gracer([_OAS_HEAVY_INTERNAL_WG], scheme="imgt", ncpu=1, restrict={"H"}, backend="hmmer")
     assert len(results[0].domains) == 1
     dom = results[0].domains[0]
     assert dom.cdr3_aa == "AREGQKWGMDV"

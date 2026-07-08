@@ -38,7 +38,7 @@ def _load_reference_numbering(json_path: Path) -> list[list[tuple[tuple[int, str
     return result
 
 
-@pytest.mark.parametrize("backend", ["hmmer", "profile_nw"])
+@pytest.mark.parametrize("backend", ["hmmer", "nw"])
 @pytest.mark.parametrize(
     "mab,chain,scheme",
     [
@@ -108,9 +108,9 @@ def test_tcr_chain_type_and_backend_consistency(tcr_name, expected_chain_type):
     seq = sequences[tcr_name]
 
     result_hmm = run_gracer([seq], scheme="imgt", backend="hmmer")
-    result_nw = run_gracer([seq], scheme="imgt", backend="profile_nw")
+    result_nw = run_gracer([seq], scheme="imgt", backend="nw")
 
-    for backend, result in [("hmmer", result_hmm), ("profile_nw", result_nw)]:
+    for backend, result in [("hmmer", result_hmm), ("nw", result_nw)]:
         assert len(result[0].domains) == 1, (
             f"{tcr_name} backend={backend}: expected 1 domain, got {len(result[0].domains)}"
         )
@@ -122,5 +122,5 @@ def test_tcr_chain_type_and_backend_consistency(tcr_name, expected_chain_type):
 
     # Both backends must agree on numbering
     assert result_hmm[0].domains[0].numbering == result_nw[0].domains[0].numbering, (
-        f"{tcr_name}: hmmer/profile_nw numbering mismatch"
+        f"{tcr_name}: hmmer/nw numbering mismatch"
     )

@@ -11,11 +11,11 @@ Input sequences
 ┌─────────────────────────────────────────────────────────┐
 │  Phase 1: Alignment scan (backend-selectable)           │
 │                                                         │
-│  backend="hmmer" (default)   backend="profile_nw"       │
+│  backend="nw" (default)      backend="hmmer"            │
 │  ─────────────────────────   ──────────────────────     │
-│  – digitise sequences        – build PSSM from HMM      │
-│  – pyhmmer Viterbi scan      – semi-global profile NW   │
-│  – parse hits → state vecs   – traceback → state vecs   │
+│  – build PSSM from HMM       – digitise sequences       │
+│  – semi-global profile NW    – pyhmmer Viterbi scan     │
+│  – traceback → state vecs    – parse hits → state vecs  │
 └─────────────────────────────────────────────────────────┘
               │ state vectors + hit metadata
               ▼
@@ -29,7 +29,7 @@ Input sequences
       SequenceResult objects
 ```
 
-The backend is selected by passing `backend="hmmer"` (default) or `backend="profile_nw"`. Both produce identically shaped state vectors consumed by the unchanged Phase 2.
+The backend is selected by passing `backend="nw"` (default) or `backend="hmmer"`. Both produce identically shaped state vectors consumed by the unchanged Phase 2.
 
 ---
 
@@ -45,7 +45,7 @@ germline sequences and compiles the HMM profiles. Each HMM encodes the
 statistical signature of a VDJ or VJ domain under the IMGT reference
 numbering framework (128 match states for heavy chain, 127 for light).
 
-### Backend: `hmmer` (default)
+### Backend: `hmmer`
 
 The HMM scan is performed by [pyhmmer](https://pyhmmer.readthedocs.io),
 a zero-dependency Python binding to the HMMER3 C library. No external
@@ -90,11 +90,15 @@ give substantial speedups when datasets contain repeated sequences (e.g.
 clonally expanded antibodies). `stream_gracer` deduplicates within each
 batch only — a trade-off in favour of bounded memory (see below).
 
-### Backend: `profile_nw`
+### Long CDR3 rescue
+
+TODO
+
+### Backend: `nw` (default)
 
 The profile NW backend replaces the pyhmmer Viterbi scan with a
 semi-global profile Needleman-Wunsch alignment. It is selected by passing
-`backend="profile_nw"` and is approximately **3× faster per CPU core** for
+`backend="nw"` (the default) and is approximately **3× faster per CPU core** for
 the scan phase (and ~1.8× faster end-to-end because Phase 2 is unchanged).
 
 #### How it works
@@ -261,7 +265,7 @@ O(N) regardless.
 Use `stream_gracer` only when writing results incrementally to an external
 sink without accumulating them in memory:
 
-- Writing to a file (TSV, CSV, database) row-by-row as each result arrives.
+- Writing to a file row-by-row as each result arrives.
 - Filtering or aggregating results on the fly and discarding originals.
 
 In all other cases — including building a DataFrame, passing results to

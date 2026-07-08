@@ -27,7 +27,7 @@ def _read_input_file(filepath: str, sequence_column: str = "sequence_aa") -> lis
     is_gz = suffix == ".gz"
     base_suffix = Path(stem).suffix.lower() if is_gz else suffix
 
-    if base_suffix in _FASTA_SUFFIXES or (is_gz and base_suffix in _FASTA_SUFFIXES):
+    if base_suffix in _FASTA_SUFFIXES:
         return [seq for _, seq in read_fasta(filepath)]
 
     import pandas as pd
@@ -135,7 +135,7 @@ def main(
     input_file: Annotated[
         str | None,
         typer.Argument(
-            help="Input file: FASTA (.fa/.fasta/.faa[.gz]), AIRR TSV (.tsv), CSV (.csv[.gz]), or Parquet (.parquet)"
+            help="Input file: FASTA (.fa/.fasta/.faa[.gz]), AIRR TSV (.tsv[.gz]), CSV (.csv[.gz]), or Parquet (.parquet)"
         ),
     ] = None,
     sequence_column: Annotated[
@@ -186,10 +186,10 @@ def main(
             help="Save the resolved build config (lockfile) to ./gracer-build.lock.yml and exit",
         ),
     ] = False,
-    database_info: Annotated[
+    build_info: Annotated[
         bool,
         typer.Option(
-            "--database-info",
+            "--build-info",
             help="Print build metadata (timestamp, version, SHA-256 hash) for the current database and exit",
         ),
     ] = False,
@@ -205,7 +205,7 @@ def main(
         str,
         typer.Option(
             "--output-format",
-            help="Output format: 'tsv' (default, AIRR TSV) or 'parquet' (requires pyarrow or fastparquet)",
+            help="Output format: 'tsv' (default, AIRR TSV) or 'parquet'",
         ),
     ] = "tsv",
     scheme: Annotated[
@@ -221,8 +221,7 @@ def main(
         typer.Option(
             "--restrict",
             "-r",
-            help="Restrict to chain types. Accepts AIRR locus names (IGH, IGK, IGL, TRA, TRB, TRG, TRD) "
-            "or legacy shortcuts: ig, tr, heavy, light, H, K, L, A, B, G, D",
+            help="Restrict to AIRR locus names: IGH, IGK, IGL, TRA, TRB, TRG, TRD",
         ),
     ] = None,
     hitfile: Annotated[
@@ -269,9 +268,9 @@ def main(
         str,
         typer.Option(
             "--backend",
-            help="Alignment backend: 'hmmer' (default, accurate) or 'profile_nw' (~3x faster, single domain per sequence)",
+            help="Alignment backend: 'nw' (default, profile Needleman-Wunsch, single domain per sequence) or 'hmmer' (multi-domain)",
         ),
-    ] = "hmmer",
+    ] = "nw",
     annotate_regions: Annotated[
         bool,
         typer.Option(
@@ -294,13 +293,6 @@ def main(
             help="Use igblastn (NT input) instead of HMM pipeline for annotation and germline assignment",
         ),
     ] = False,
-    strict_airr: Annotated[
-        bool,
-        typer.Option(
-            "--strict-airr",
-            help="Suppress GRACER-specific extension columns; emit only AIRR-standard fields (plus numbered positions)",
-        ),
-    ] = False,
 ) -> None:
     """AIRR compliant antibody and TCR sequence numbering."""
 
@@ -317,7 +309,7 @@ def main(
         _console.print(f"Build config saved to [bold]{out}[/bold]")
         raise typer.Exit(0)
 
-    if database_info:
+    if build_info:
         info_path = _DB_DIR / "build_info.yml"
         if not info_path.exists():
             _err.print(
@@ -392,8 +384,7 @@ def main(
             raise typer.Exit(1)
         hit_path = hitfile
 
-    # Accept both AIRR locus names and legacy single-letter / group shortcuts
-    _locus_to_chain = {
+    _LOCUS_TO_CHAIN = {
         "IGH": "H",
         "IGK": "K",
         "IGL": "L",
@@ -402,31 +393,31 @@ def main(
         "TRG": "G",
         "TRD": "D",
     }
-    _group_to_chains = {
-        "ig": ["H", "K", "L"],
-        "tr": ["A", "B", "G", "D"],
-        "heavy": ["H"],
-        "light": ["K", "L"],
-    }
     if restrict:
         restrict_set: set[str] = set()
         for r in restrict:
             upper = r.upper()
-            if upper in _locus_to_chain:
-                restrict_set.add(_locus_to_chain[upper])
-            else:
-                restrict_set.update(_group_to_chains.get(r.lower(), [r.upper()]))
+            if upper not in _LOCUS_TO_CHAIN:
+                _err.print(
+                    f"[bold red]Error:[/bold red] Unknown --restrict value {r!r}. "
+                    f"Choose from: {', '.join(sorted(_LOCUS_TO_CHAIN))}."
+                )
+                raise typer.Exit(1)
+            restrict_set.add(_LOCUS_TO_CHAIN[upper])
+        if scheme not in ("imgt", "aho") and restrict_set - {"H", "K", "L"}:
+            _err.print(
+                f"[bold red]Error:[/bold red] TCR chains can only be numbered with IMGT or AHo schemes, "
+                f"not {scheme!r}."
+            )
+            raise typer.Exit(1)
         restrict = restrict_set
-    else:
+    elif scheme in ("imgt", "aho"):
         restrict = {"H", "K", "L", "A", "B", "G", "D"}
+    else:
+        # Non-IMGT/AHo schemes cannot number TCRs (ANARCI limitation) — default to IG only.
+        restrict = {"H", "K", "L"}
 
     effective_ncpu = ncpu if ncpu > 0 else None  # None → run_anarci uses os.cpu_count()
-
-    if scheme not in ("imgt", "aho") and restrict - {"H", "K", "L"}:
-        _err.print(
-            f"[yellow]Warning:[/yellow] Non-IG chains cannot be numbered with {scheme}. Ignoring."
-        )
-        restrict -= {"A", "B", "G", "D"}
 
     species = None
     if use_species:
@@ -447,7 +438,7 @@ def main(
         if igblastp and igblastn:
             _err.print("[bold red]Error:[/bold red] --igblastp and --igblastn are mutually exclusive.")
             raise typer.Exit(1)
-        if backend != "hmmer":
+        if backend != "nw":
             _err.print("[yellow]Warning:[/yellow] --backend is ignored when --igblastp/--igblastn is set.")
         if scheme != "imgt":
             _err.print("[yellow]Warning:[/yellow] --scheme is ignored when --igblastp/--igblastn is set.")
@@ -471,7 +462,6 @@ def main(
             ),
             outfile,
             annotate_regions=annotate_regions or igblastp or igblastn,
-            strict_airr=strict_airr,
             hit_path=hit_path,
         )
 

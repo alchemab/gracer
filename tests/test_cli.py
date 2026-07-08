@@ -80,6 +80,20 @@ def csv_file(tmp_path):
 
 
 @pytest.fixture()
+def tsv_gz_file(tmp_path):
+    import gzip
+    p = tmp_path / "input.tsv.gz"
+    with gzip.open(p, "wt", newline="") as fh:
+        writer = csv.DictWriter(
+            fh, fieldnames=["sequence_id", "sequence_aa"], delimiter="\t"
+        )
+        writer.writeheader()
+        for name, seq in zip(NAMES, SEQUENCES):
+            writer.writerow({"sequence_id": name, "sequence_aa": seq})
+    return p
+
+
+@pytest.fixture()
 def parquet_file(tmp_path):
     pytest.importorskip("pyarrow", reason="pyarrow required for parquet tests")
     p = tmp_path / "input.parquet"
@@ -118,6 +132,12 @@ def test_cli_tsv_input(tsv_file, tmp_path):
 
 def test_cli_csv_input(csv_file, tmp_path):
     outfile = _run_cli(csv_file, tmp_path)
+    assert outfile.exists()
+    assert _row_count(outfile) == len(SEQUENCES)
+
+
+def test_cli_tsv_gz_input(tsv_gz_file, tmp_path):
+    outfile = _run_cli(tsv_gz_file, tmp_path)
     assert outfile.exists()
     assert _row_count(outfile) == len(SEQUENCES)
 
@@ -220,4 +240,39 @@ def test_cli_sequence_column_rejected(tmp_path):
         for name, seq in zip(NAMES, SEQUENCES):
             writer.writerow({"sequence_id": name, "sequence": seq})
     result = runner.invoke(app, [str(p), "--outfile", str(tmp_path / "out.tsv")])
+    assert result.exit_code != 0
+
+
+def test_cli_restrict_rejects_legacy_shortcut(fasta_file, tmp_path):
+    """Legacy --restrict shortcuts (ig, tr, heavy, light, H, K, L, …) are no longer accepted."""
+    result = runner.invoke(
+        app,
+        [str(fasta_file), "--outfile", str(tmp_path / "out.tsv"), "--restrict", "heavy"],
+    )
+    assert result.exit_code != 0
+
+
+def test_cli_tcr_restrict_with_non_imgt_scheme_errors(fasta_file, tmp_path):
+    """Explicit TCR restrict combined with a non-IMGT/AHo scheme must error."""
+    result = runner.invoke(
+        app,
+        [
+            str(fasta_file),
+            "--outfile",
+            str(tmp_path / "out.tsv"),
+            "--restrict",
+            "TRA",
+            "--scheme",
+            "chothia",
+        ],
+    )
+    assert result.exit_code != 0
+
+
+def test_cli_strict_airr_flag_removed(fasta_file, tmp_path):
+    """The --strict-airr flag was removed and should no longer be accepted."""
+    result = runner.invoke(
+        app,
+        [str(fasta_file), "--outfile", str(tmp_path / "out.tsv"), "--strict-airr"],
+    )
     assert result.exit_code != 0

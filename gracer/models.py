@@ -10,12 +10,12 @@ class DomainResult:
 
     ``bitscore`` and ``evalue`` semantics depend on the numbering backend:
 
-    - ``--backend hmmer`` (default): pyhmmer per-domain bitscore (log2
-      likelihood ratio vs the null model) and per-domain independent e-value.
-    - ``--backend profile_nw``: NW log2-odds alignment score against the
+    - ``--backend nw`` (default): NW log2-odds alignment score against the
       winning germline profile. On the same scale as HMMER bitscores to
       within a small offset — the shared ``bit_score_threshold`` is applied
       to both. There is no null model, so ``evalue`` is NaN.
+    - ``--backend hmmer``: pyhmmer per-domain bitscore (log2 likelihood
+      ratio vs the null model) and per-domain independent e-value.
     - ``--igblastp`` / ``--igblastn``: BLAST bitscore / e-value from the
       V-gene tabular hit are surfaced upstream; the aggregate values on this
       record are placeholders (0.0), not filter-safe.

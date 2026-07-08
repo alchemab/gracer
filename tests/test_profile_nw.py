@@ -237,44 +237,44 @@ class TestRunProfileNW:
 
 class TestRunAirrnarciProfileNW:
     def test_returns_one_result_per_sequence(self):
-        results = run_gracer([VH, VL], backend="profile_nw")
+        results = run_gracer([VH, VL], backend="nw")
         assert len(results) == 2
 
     def test_results_are_sequence_result_instances(self):
-        results = run_gracer([VH, VL], backend="profile_nw")
+        results = run_gracer([VH, VL], backend="nw")
         assert all(isinstance(r, SequenceResult) for r in results)
 
     def test_antibody_sequences_have_domains(self):
-        results = run_gracer([VH, VL], backend="profile_nw")
+        results = run_gracer([VH, VL], backend="nw")
         for r in results:
             assert len(r.domains) >= 1, f"expected domains for {r.sequence[:20]}..."
 
     def test_lysozyme_has_no_domains(self):
-        results = run_gracer([LYSOZYME], backend="profile_nw")
+        results = run_gracer([LYSOZYME], backend="nw")
         assert len(results[0].domains) == 0
 
     def test_chain_types_agree_with_hmmer(self):
         seqs = [VH, VL]
         hmmer = run_gracer(seqs, backend="hmmer")
-        nw = run_gracer(seqs, backend="profile_nw")
+        nw = run_gracer(seqs, backend="nw")
         for rh, rn in zip(hmmer, nw):
             if rh.domains and rn.domains:
                 assert rh.domains[0].chain_type == rn.domains[0].chain_type
 
     def test_empty_list_returns_empty(self):
-        assert len(run_gracer([], backend="profile_nw")) == 0
+        assert len(run_gracer([], backend="nw")) == 0
 
     def test_restrict_to_heavy_excludes_light(self):
-        results = run_gracer([VL], restrict=frozenset(["H"]), backend="profile_nw")
+        results = run_gracer([VL], restrict=frozenset(["H"]), backend="nw")
         assert len(results[0].domains) == 0
 
     def test_degenerate_amino_acids_do_not_raise(self):
         for seq in ["EVQLXESGG", "QVQLBESGG", "QVQLZESGG"]:
-            results = run_gracer([seq], backend="profile_nw")
+            results = run_gracer([seq], backend="nw")
             assert len(results) == 1
 
     def test_scheme_imgt_produces_numbering(self):
-        results = run_gracer([VH], scheme="imgt", backend="profile_nw")
+        results = run_gracer([VH], scheme="imgt", backend="nw")
         numbering = results[0].domains[0].numbering
         assert len(numbering) > 0
         for (pos, ins), aa in numbering:
@@ -282,15 +282,15 @@ class TestRunAirrnarciProfileNW:
             assert isinstance(aa, str)
 
     def test_stream_gracer_yields_correct_count(self):
-        results = list(stream_gracer([VH, VL], backend="profile_nw"))
+        results = list(stream_gracer([VH, VL], backend="nw"))
         assert len(results) == 2
 
     def test_stream_gracer_yields_sequence_results(self):
-        for r in stream_gracer([VH, VL], backend="profile_nw"):
+        for r in stream_gracer([VH, VL], backend="nw"):
             assert isinstance(r, SequenceResult)
 
     def test_stream_yields_correct_chain_types(self):
-        results = list(stream_gracer([VH, VL], backend="profile_nw"))
+        results = list(stream_gracer([VH, VL], backend="nw"))
         assert results[0].domains[0].chain_type == "H"
         assert results[1].domains[0].chain_type in ("K", "L")
 
@@ -308,7 +308,7 @@ class TestCLIBackend:
         outfile = tmp_path / "out.tsv"
         result = _cli_runner.invoke(
             app,
-            [str(self._fasta(tmp_path)), "--outfile", str(outfile), "--backend", "profile_nw"],
+            [str(self._fasta(tmp_path)), "--outfile", str(outfile), "--backend", "nw"],
         )
         assert result.exit_code == 0, result.output
 
@@ -316,7 +316,7 @@ class TestCLIBackend:
         outfile = tmp_path / "out.tsv"
         _cli_runner.invoke(
             app,
-            [str(self._fasta(tmp_path)), "--outfile", str(outfile), "--backend", "profile_nw"],
+            [str(self._fasta(tmp_path)), "--outfile", str(outfile), "--backend", "nw"],
         )
         assert outfile.exists()
 
@@ -326,7 +326,7 @@ class TestCLIBackend:
         outfile = tmp_path / "out.tsv"
         _cli_runner.invoke(
             app,
-            [str(self._fasta(tmp_path)), "--outfile", str(outfile), "--backend", "profile_nw"],
+            [str(self._fasta(tmp_path)), "--outfile", str(outfile), "--backend", "nw"],
         )
         with outfile.open(newline="") as fh:
             rows = list(csv.DictReader(fh, delimiter="\t"))

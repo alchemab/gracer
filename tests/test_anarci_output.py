@@ -38,7 +38,7 @@ def _load_reference_numbering(json_path: Path) -> list[list[tuple[tuple[int, str
     return result
 
 
-@pytest.mark.parametrize("backend", ["hmmer", "profile_nw"])
+@pytest.mark.parametrize("backend", ["hmmer", "nw"])
 @pytest.mark.parametrize(
     "mab,chain",
     [
@@ -76,7 +76,7 @@ def test_numbering_matches_reference(mab, chain, backend):
         )
 
 
-@pytest.mark.parametrize("backend", ["hmmer", "profile_nw"])
+@pytest.mark.parametrize("backend", ["hmmer", "nw"])
 def test_cdr3_insertions_match_reference(backend):
     """VH with a 31-residue CDR3 (18 insertions at positions 111/112) must number
     identically to the pre-computed ANARCI output for both backends."""

@@ -175,38 +175,6 @@ _META_FIELDS = [
     "junction_aa_length",
 ]
 
-# AIRR-standard field names that are retained when --strict-airr is set.
-# Position columns (numbered residues) are always retained regardless of this set.
-_AIRR_STRICT_FIELDS: frozenset[str] = frozenset({
-    "sequence_id",
-    "sequence_aa",
-    "productive",
-    "stop_codon",
-    "locus",
-    "v_call",
-    "v_identity",
-    "v_germline_start",
-    "v_germline_end",
-    "d_call",
-    "d_identity",
-    "d_frame",
-    "j_call",
-    "j_identity",
-    "j_germline_start",
-    "j_germline_end",
-    "c_call",
-    "c_identity",
-    "junction_aa",
-    # region fields (included when annotate_regions=True)
-    "fwr1_aa", "cdr1_aa", "fwr2_aa", "cdr2_aa", "fwr3_aa", "cdr3_aa", "fwr4_aa",
-})
-
-# All possible named meta/region fields — used to identify position columns by exclusion.
-_ALL_NAMED_FIELDS: frozenset[str] = frozenset(_META_FIELDS) | frozenset(
-    f"{label}_aa" for label in REGION_LABELS
-)
-
-
 _HIT_FIELDS = ("id", "description", "evalue", "bitscore", "bias", "query_start", "query_end")
 _TSV_BOOL_FIELDS = frozenset({"annotated", "productive", "stop_codon", "contains_x", "complete_vdj"})
 
@@ -327,7 +295,6 @@ def _stream_write(
     fmt: str,
     sequence_ids: list[str] | None,
     annotate_regions: bool,
-    strict_airr: bool,
     hit_path: str | None,
     chunk_size: int,
 ) -> None:
@@ -388,17 +355,10 @@ def _stream_write(
 
         sorted_positions = sorted(all_pos, key=lambda p: (p[0], pos_ranks[p]))
         pos_col_names = [f"{p[0]}{p[1]}".strip() for p in sorted_positions]
-        named_fields = list(_META_FIELDS)
+        keep_cols = list(_META_FIELDS)
         if annotate_regions:
-            named_fields += [f"{label}_aa" for label in REGION_LABELS]
-        all_fields = named_fields + pos_col_names
-
-        if strict_airr:
-            keep_cols = [
-                c for c in all_fields if c in _AIRR_STRICT_FIELDS or c not in _ALL_NAMED_FIELDS
-            ]
-        else:
-            keep_cols = all_fields
+            keep_cols += [f"{label}_aa" for label in REGION_LABELS]
+        keep_cols += pos_col_names
 
         pos_col_set = frozenset(pos_col_names)
 
@@ -513,7 +473,6 @@ def airr_tsv_output(
     outfile: str,
     sequence_ids: list[str] | None = None,
     annotate_regions: bool = False,
-    strict_airr: bool = False,
     hit_path: str | None = None,
     chunk_size: int = 50_000,
 ) -> None:
@@ -527,7 +486,6 @@ def airr_tsv_output(
     outfile          : destination path, or "-" for stdout
     sequence_ids     : optional list of IDs parallel to results; defaults to row indices
     annotate_regions : when True, append fwr1_aa … fwr4_aa columns
-    strict_airr      : when True, drop GRACER-specific extension columns
     hit_path         : optional path for the HMMER hit-table dump (written inline)
     chunk_size       : rows buffered per intermediate spill (memory/IO tradeoff)
 
@@ -541,7 +499,6 @@ def airr_tsv_output(
         fmt="tsv",
         sequence_ids=sequence_ids,
         annotate_regions=annotate_regions,
-        strict_airr=strict_airr,
         hit_path=hit_path,
         chunk_size=chunk_size,
     )
@@ -552,7 +509,6 @@ def airr_parquet_output(
     outfile: str,
     sequence_ids: list[str] | None = None,
     annotate_regions: bool = False,
-    strict_airr: bool = False,
     hit_path: str | None = None,
     chunk_size: int = 50_000,
 ) -> None:
@@ -562,7 +518,7 @@ def airr_parquet_output(
     (integer_position, insertion_rank). Absent/gap positions and empty meta
     fields are stored as native nulls rather than sentinel strings.
 
-    Peak memory is bounded by ``chunk_size`` rows. Requires pyarrow.
+    Peak memory is bounded by ``chunk_size`` rows.
     """
     if outfile == "-":
         raise ValueError(
@@ -574,7 +530,6 @@ def airr_parquet_output(
         fmt="parquet",
         sequence_ids=sequence_ids,
         annotate_regions=annotate_regions,
-        strict_airr=strict_airr,
         hit_path=hit_path,
         chunk_size=chunk_size,
     )

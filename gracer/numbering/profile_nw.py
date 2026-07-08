@@ -15,7 +15,6 @@ Limitations vs the hmmscan backend:
     sequences will only have their highest-scoring domain returned.
   - The score threshold (bit_score_threshold) is applied to NW log2-odds
     scores, which are on a similar but not identical scale to HMMER bit-scores.
-  - The CDR3 long-chain rescue (check_for_j) always falls back to pyhmmer.
 """
 from __future__ import annotations
 

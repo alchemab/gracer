@@ -144,17 +144,25 @@ def main(
             "--sequence-column",
             "-c",
             help="Column name containing amino acid sequences in TSV/CSV/Parquet input",
+            rich_help_panel="Input / Output",
         ),
     ] = "sequence_aa",
     version: Annotated[
         bool,
-        typer.Option("--version", "-v", help="Print version and exit", is_eager=True),
+        typer.Option(
+            "--version",
+            "-v",
+            help="Print version and exit",
+            is_eager=True,
+            rich_help_panel="Meta",
+        ),
     ] = False,
     validate: Annotated[
         bool,
         typer.Option(
             "--validate",
             help="Run bundled example sequences and verify expected output (checks installation)",
+            rich_help_panel="Meta",
         ),
     ] = False,
     build: Annotated[
@@ -163,6 +171,7 @@ def main(
             "--build",
             "-b",
             help="Download germlines and build HMM database",
+            rich_help_panel="Database build",
         ),
     ] = False,
     build_config: Annotated[
@@ -171,6 +180,7 @@ def main(
             "--build-config",
             metavar="PATH",
             help="Path to build_config.yml to use when building the database",
+            rich_help_panel="Database build",
         ),
     ] = "",
     preset: Annotated[
@@ -182,12 +192,16 @@ def main(
                 "'tcr' (GENE-DB human+mouse TCR), 'vhh' (GENE-DB alpaca IGH). "
                 "Mutually exclusive with --build-config."
             ),
+            rich_help_panel="Database build",
         ),
     ] = None,
     force: Annotated[
         bool,
         typer.Option(
-            "--force", "-f", help="Force rebuild even if database already exists"
+            "--force",
+            "-f",
+            help="Force rebuild even if database already exists",
+            rich_help_panel="Database build",
         ),
     ] = False,
     save_config: Annotated[
@@ -195,6 +209,7 @@ def main(
         typer.Option(
             "--save-build-config",
             help="Save the resolved build config (lockfile) to ./gracer-build.lock.yml and exit",
+            rich_help_panel="Database build",
         ),
     ] = False,
     build_info: Annotated[
@@ -202,6 +217,7 @@ def main(
         typer.Option(
             "--build-info",
             help="Print build metadata (timestamp, version, SHA-256 hash) for the current database and exit",
+            rich_help_panel="Database build",
         ),
     ] = False,
     outfile: Annotated[
@@ -210,6 +226,7 @@ def main(
             "--outfile",
             "-o",
             help="Output file path",
+            rich_help_panel="Input / Output",
         ),
     ] = "gracer_output.tsv",
     output_format: Annotated[
@@ -217,6 +234,7 @@ def main(
         typer.Option(
             "--output-format",
             help="Output format: 'tsv' (AIRR TSV) or 'parquet'",
+            rich_help_panel="Input / Output",
         ),
     ] = "tsv",
     scheme: Annotated[
@@ -225,6 +243,7 @@ def main(
             "--scheme",
             "-s",
             help="Numbering scheme: imgt, chothia, kabat, martin, aho",
+            rich_help_panel="Numbering",
         ),
     ] = "imgt",
     restrict: Annotated[
@@ -233,42 +252,59 @@ def main(
             "--restrict",
             "-r",
             help="Restrict to AIRR locus names: IGH, IGK, IGL, TRA, TRB, TRG, TRD",
+            rich_help_panel="Numbering",
         ),
     ] = None,
     ncpu: Annotated[
         int,
         typer.Option(
-            "--ncpu", "-p", help="Number of parallel workers (0 = all CPU cores)"
+            "--ncpu",
+            "-p",
+            help="Number of parallel workers (0 = all CPU cores)",
+            rich_help_panel="Execution",
         ),
     ] = 0,
     assign_germline: Annotated[
         bool,
         typer.Option(
-            "--assign-germline", "-a", help="Assign the closest V/J germline genes"
+            "--assign-germline",
+            "-a",
+            help="Assign the closest V/J germline genes",
+            rich_help_panel="Germline assignment",
         ),
     ] = False,
     assign_d_gene: Annotated[
         bool,
         typer.Option(
-            "--assign-d-gene", "-d", help="Assign D gene (heavy/TRB/TRD only; requires --assign-germline)"
+            "--assign-d-gene",
+            "-d",
+            help="Assign D and D2 genes (heavy/TRB/TRD only; requires --assign-germline)",
+            rich_help_panel="Germline assignment",
         ),
     ] = False,
     assign_c_gene: Annotated[
         bool,
         typer.Option(
-            "--assign-c-gene", help="Assign C gene (requires --assign-germline)"
+            "--assign-c-gene",
+            help="Assign C gene (requires --assign-germline)",
+            rich_help_panel="Germline assignment",
         ),
     ] = False,
     use_species: Annotated[
         str | None,
         typer.Option(
-            "--use-species", help="Restrict germline assignment to this species"
+            "--use-species",
+            help="Restrict HMM profiles and germline assignment to this species",
+            rich_help_panel="Numbering",
         ),
     ] = None,
     bit_score_threshold: Annotated[
         int,
         typer.Option(
-            "--bit-score-threshold", "-t", help="HMMER bit score threshold"
+            "--bit-score-threshold",
+            "-t",
+            help="HMMER bit score threshold",
+            rich_help_panel="Numbering",
         ),
     ] = 80,
     backend: Annotated[
@@ -276,6 +312,7 @@ def main(
         typer.Option(
             "--backend",
             help="Alignment backend: 'nw' (profile Needleman-Wunsch, single domain per sequence) or 'hmmer' (multi-domain)",
+            rich_help_panel="Numbering",
         ),
     ] = "nw",
     annotate_regions: Annotated[
@@ -284,6 +321,7 @@ def main(
             "--annotate-regions",
             "-R",
             help="Add fwr1/cdr1/fwr2/cdr2/fwr3/cdr3/fwr4 columns to output",
+            rich_help_panel="Numbering",
         ),
     ] = False,
     igblastp: Annotated[
@@ -291,6 +329,7 @@ def main(
         typer.Option(
             "--igblastp",
             help="Use igblastp (AA input) instead of HMM pipeline for annotation and germline assignment",
+            rich_help_panel="External tools",
         ),
     ] = False,
     igblastn: Annotated[
@@ -298,6 +337,7 @@ def main(
         typer.Option(
             "--igblastn",
             help="Use igblastn (NT input) instead of HMM pipeline for annotation and germline assignment",
+            rich_help_panel="External tools",
         ),
     ] = False,
 ) -> None:

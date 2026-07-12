@@ -6,7 +6,7 @@ from typing import Annotated
 import typer
 import yaml
 
-from gracer.cli.build import _build_database, save_build_config
+from gracer.cli.build import VALID_PRESETS, _build_database, save_build_config
 from gracer.cli.common import (_console, _DB_DIR, _err, _FASTA_SUFFIXES,
                                 _gracer_DIR, app)
 
@@ -173,6 +173,17 @@ def main(
             help="Path to build_config.yml to use when building the database",
         ),
     ] = "",
+    preset: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--preset",
+            help=(
+                "Build preset (repeatable): 'antibody' (OGRDB human+mouse IG), "
+                "'tcr' (GENE-DB human+mouse TCR), 'vhh' (GENE-DB alpaca IGH). "
+                "Mutually exclusive with --build-config."
+            ),
+        ),
+    ] = None,
     force: Annotated[
         bool,
         typer.Option(
@@ -318,10 +329,17 @@ def main(
         _console.print(f"hmm_sha256:        {info.get('hmm_sha256', 'unknown')}")
         raise typer.Exit(0)
 
+    if preset and not build:
+        _err.print(
+            "[bold red]Error:[/bold red] --preset requires --build."
+        )
+        raise typer.Exit(1)
+
     if build:
         _build_database(
             force=force,
             build_config=build_config,
+            presets=preset,
         )
         return
 

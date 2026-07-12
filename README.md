@@ -65,7 +65,17 @@ After installing, build the germline HMM database (required before numbering):
 gracer --build
 ```
 
-This downloads the latest releases from [OGRDB](https://ogrdb.airr-community.org) for *Homo sapiens* and *Mus musculus* (C57BL/6 and C57BL/6J), formats the alignments, and builds the HMM database. See [Customising the build](#customising-the-build) to change the source or species.
+This downloads the latest releases from [OGRDB](https://ogrdb.airr-community.org) for *Homo sapiens* and *Mus musculus* (C57BL/6 and C57BL/6J), formats the alignments, and builds the HMM database.
+
+For TCR or VHH databases, use `--preset`:
+
+```bash
+gracer --build --preset tcr    # human + mouse TRA/B/G/D from IMGT/GENE-DB
+gracer --build --preset vhh    # Vicugna pacos IGH from IMGT/GENE-DB
+gracer --build --preset antibody --preset tcr --preset vhh    # combined
+```
+
+See [Customising the build](#customising-the-build) for full source/species control.
 
 ---
 

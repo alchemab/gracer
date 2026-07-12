@@ -45,6 +45,80 @@ def _hash_file(path: Path) -> str:
 _VALID_LOCI = {"IGH", "IGK", "IGL", "TRA", "TRB", "TRG", "TRD"}
 
 
+_PRESETS: dict[str, dict[str, Any]] = {
+    "antibody": {
+        "ogrdb": {
+            "species": [
+                {"label": "Homo sapiens"},
+                {"label": "Mus musculus", "strains": ["C57BL/6", "C57BL/6J"]},
+            ],
+        },
+        "gene_db": {"species": []},
+    },
+    "tcr": {
+        "ogrdb": {"species": []},
+        "gene_db": {
+            "species": [
+                {"label": "Homo sapiens", "loci": ["TRA", "TRB", "TRG", "TRD"]},
+                {"label": "Mus musculus", "loci": ["TRA", "TRB", "TRG", "TRD"]},
+            ],
+        },
+    },
+    "vhh": {
+        "ogrdb": {"species": []},
+        "gene_db": {
+            "species": [
+                {"label": "Vicugna pacos", "loci": ["IGH"]},
+            ],
+        },
+    },
+}
+
+
+VALID_PRESETS: tuple[str, ...] = tuple(_PRESETS)
+
+
+def _expand_presets(presets: list[str]) -> dict[str, Any]:
+    """Merge one or more presets into an in-memory build config dict.
+
+    Presets are opaque: each contributes fixed OGRDB and/or GENE-DB species
+    lists. Duplicates across presets are silently allowed (no preset overlaps
+    today; merging preserves order).
+    """
+    unknown = [p for p in presets if p not in _PRESETS]
+    if unknown:
+        _err.print(
+            f"[bold red]Error:[/bold red] Unknown preset(s) {unknown}. "
+            f"Choose from: {list(VALID_PRESETS)}."
+        )
+        raise typer.Exit(1)
+
+    ogrdb_species: list[dict[str, Any]] = []
+    genedb_species: list[dict[str, Any]] = []
+    for name in presets:
+        p = _PRESETS[name]
+        ogrdb_species.extend(p["ogrdb"]["species"])
+        genedb_species.extend(p["gene_db"]["species"])
+
+    cfg: dict[str, Any] = {
+        "schema_version": 1,
+        "source_priority": ["ogrdb", "gene_db", "custom_fasta"],
+        "filters": {"exclude_pseudogenes": True, "exclude_partial": True},
+        "ogrdb": (
+            {"enabled": True, "version": "latest", "species": ogrdb_species}
+            if ogrdb_species
+            else {"enabled": False}
+        ),
+        "gene_db": (
+            {"enabled": True, "version": "latest", "species": genedb_species}
+            if genedb_species
+            else {"enabled": False}
+        ),
+        "custom_fasta": [],
+    }
+    return cfg
+
+
 def _validate_build_config(cfg: dict[str, Any]) -> None:
     """Validate build config; calls typer.Exit(1) on hard errors."""
     import re
@@ -131,6 +205,7 @@ def _import_pipeline() -> tuple[Any, Any, Any]:
 def _build_database(
     force: bool = False,
     build_config: str = "",
+    presets: list[str] | None = None,
 ) -> None:
     dat_dir = _DB_DIR / "hmms"
 
@@ -140,23 +215,33 @@ def _build_database(
         )
         raise typer.Exit(1)
 
-    # Resolve config path: explicit arg > cwd/build_config.yml > package default
-    if build_config:
-        config_path = Path(build_config)
-        _console.print(f"Using custom build config: {config_path}")
-    elif Path("build_config.yml").exists():
-        config_path = Path("build_config.yml")
-        _console.print(f"Using custom build config: {config_path.resolve()}")
-    else:
-        config_path = _gracer_DIR / "build_database" / "default_build_config.yml"
-
-    if not config_path.exists():
+    if presets and build_config:
         _err.print(
-            f"[bold red]Error:[/bold red] build config not found at {config_path!r}."
+            "[bold red]Error:[/bold red] --preset and --build-config are mutually exclusive."
         )
         raise typer.Exit(1)
 
-    cfg = yaml.safe_load(config_path.read_text())
+    # Resolve config: --preset > --build-config > cwd/build_config.yml > package default
+    if presets:
+        cfg = _expand_presets(presets)
+        _console.print(f"Using preset(s): {', '.join(presets)}")
+    else:
+        if build_config:
+            config_path = Path(build_config)
+            _console.print(f"Using custom build config: {config_path}")
+        elif Path("build_config.yml").exists():
+            config_path = Path("build_config.yml")
+            _console.print(f"Using custom build config: {config_path.resolve()}")
+        else:
+            config_path = _gracer_DIR / "build_database" / "default_build_config.yml"
+
+        if not config_path.exists():
+            _err.print(
+                f"[bold red]Error:[/bold red] build config not found at {config_path!r}."
+            )
+            raise typer.Exit(1)
+
+        cfg = yaml.safe_load(config_path.read_text())
 
     _validate_build_config(cfg)
 

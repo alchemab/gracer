@@ -18,6 +18,7 @@ from gracer.build_database.fetch_ogrdb import (
     write_fastas,
 )
 from gracer.cli import _gracer_DIR, app
+from gracer.cli.build import VALID_PRESETS, _expand_presets
 
 runner = CliRunner()
 
@@ -273,6 +274,70 @@ class TestSplitAndWrite:
         )
         outdir = tmp_path / "fasta"
         assert not any("Rattus_norvegicus" in f.name for f in outdir.glob("*.fasta"))
+
+
+# ── Preset expansion tests ────────────────────────────────────────────────────
+
+
+class TestExpandPresets:
+    def test_valid_presets_registered(self):
+        assert set(VALID_PRESETS) == {"antibody", "tcr", "vhh"}
+
+    def test_antibody_preset_uses_ogrdb_only(self):
+        cfg = _expand_presets(["antibody"])
+        assert cfg["ogrdb"]["enabled"] is True
+        assert cfg["gene_db"] == {"enabled": False}
+        labels = [s["label"] for s in cfg["ogrdb"]["species"]]
+        assert labels == ["Homo sapiens", "Mus musculus"]
+
+    def test_tcr_preset_uses_genedb_only(self):
+        cfg = _expand_presets(["tcr"])
+        assert cfg["ogrdb"] == {"enabled": False}
+        assert cfg["gene_db"]["enabled"] is True
+        for entry in cfg["gene_db"]["species"]:
+            assert entry["loci"] == ["TRA", "TRB", "TRG", "TRD"]
+
+    def test_vhh_preset_vicugna_igh_only(self):
+        cfg = _expand_presets(["vhh"])
+        assert cfg["ogrdb"] == {"enabled": False}
+        assert cfg["gene_db"]["enabled"] is True
+        assert cfg["gene_db"]["species"] == [
+            {"label": "Vicugna pacos", "loci": ["IGH"]}
+        ]
+
+    def test_combined_presets_merge(self):
+        cfg = _expand_presets(["antibody", "tcr", "vhh"])
+        assert cfg["ogrdb"]["enabled"] is True
+        assert cfg["gene_db"]["enabled"] is True
+        assert len(cfg["ogrdb"]["species"]) == 2
+        assert len(cfg["gene_db"]["species"]) == 3
+
+    def test_unknown_preset_errors(self):
+        import click
+        with pytest.raises(click.exceptions.Exit):
+            _expand_presets(["notarealpreset"])
+
+
+class TestBuildPresetCli:
+    def test_preset_without_build_errors(self):
+        result = runner.invoke(app, ["--preset", "tcr"])
+        assert result.exit_code != 0
+        assert "requires --build" in result.output
+
+    def test_preset_with_build_config_errors(self, tmp_path):
+        cfg = tmp_path / "build_config.yml"
+        cfg.write_text("ogrdb:\n  species: []\n")
+        result = runner.invoke(
+            app,
+            ["--build", "--preset", "tcr", "--build-config", str(cfg), "--force"],
+        )
+        assert result.exit_code != 0
+        assert "mutually exclusive" in result.output
+
+    def test_unknown_preset_errors(self):
+        result = runner.invoke(app, ["--build", "--preset", "bogus", "--force"])
+        assert result.exit_code != 0
+        assert "Unknown preset" in result.output
 
 
 # ── Build integration tests ───────────────────────────────────────────────────

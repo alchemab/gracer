@@ -138,6 +138,16 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
         )
         raise typer.Exit(1)
 
+    # Reverse trap: species listed but not enabled. Under current semantics
+    # this silently downloads nothing, which is almost always a config mistake.
+    if gene_db_cfg.get("species") and not gene_db_cfg.get("enabled", False):
+        _err.print(
+            "[bold red]Error:[/bold red] gene_db.species is populated but gene_db.enabled is not true; "
+            "IMGT/GENE-DB would be silently skipped. Add `enabled: true` under gene_db, or remove "
+            "the species list if this section is intentionally disabled."
+        )
+        raise typer.Exit(1)
+
     ogrdb_version = ogrdb_cfg.get("version", "latest")
     if ogrdb_version != "latest" and not (
         isinstance(ogrdb_version, int) and ogrdb_version > 0
@@ -470,6 +480,11 @@ def _build_database(
         ) as msa_file:
             for msa in msa_file:
                 hmm, _, _ = builder.build_msa(msa, background)
+                # Strip build-time metadata so the resulting HMM database is
+                # byte-deterministic given identical inputs, preserving the
+                # reproducibility claim of --save-build-config (§2.2).
+                hmm.creation_time = None
+                hmm.command_line = None
                 hmms.append(hmm)
         with open(hmm_file_path, "wb") as fh:
             for hmm in hmms:

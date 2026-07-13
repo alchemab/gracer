@@ -13,6 +13,7 @@ ogrdb:
         IGLambda_VJ: 3
 
 gene_db:
+  enabled: true
   version: "2026-05-11"
   species:
     - label: Homo sapiens

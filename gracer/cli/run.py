@@ -195,6 +195,20 @@ def main(
             rich_help_panel="Database build",
         ),
     ] = None,
+    custom_fasta: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--custom-fasta",
+            metavar="PATH",
+            help=(
+                "Path to a custom IMGT-formatted FASTA to include in the build "
+                "(repeatable). Sequence type (nt/aa) is auto-detected. Appends to "
+                "any custom_fasta entries in --build-config; when used alone, "
+                "builds a custom-only database with no remote downloads."
+            ),
+            rich_help_panel="Database build",
+        ),
+    ] = None,
     force: Annotated[
         bool,
         typer.Option(
@@ -388,11 +402,18 @@ def main(
         )
         raise typer.Exit(1)
 
+    if custom_fasta and not build:
+        _err.print(
+            "[bold red]Error:[/bold red] --custom-fasta requires --build."
+        )
+        raise typer.Exit(1)
+
     if build:
         _build_database(
             force=force,
             build_config=build_config,
             presets=preset,
+            cli_custom_fasta=custom_fasta,
         )
         return
 

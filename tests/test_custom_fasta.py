@@ -15,6 +15,7 @@ from gracer.build_database.custom_fasta import (
 from gracer.build_database.translate import _translate as _translate_ungapped_nt
 from gracer.build_database.translate import _translate_gapped_nt
 from gracer.cli import _gracer_DIR, app
+from gracer.exceptions import CustomFastaError
 
 runner = CliRunner()
 
@@ -261,23 +262,20 @@ class TestProcessCustomFasta:
         assert "IGHV1-1*01" in content
         assert "IGHV1-2*01" in content
 
-    def test_missing_allele_field_skipped(self, tmp_path):
+    def test_missing_allele_field_raises(self, tmp_path):
         fasta = tmp_path / "bad.fasta"
         fasta.write_text(">onlyone\nACGT\n")
 
-        species = process_custom_fasta(fasta, tmp_path)
+        with pytest.raises(CustomFastaError, match="No usable sequences"):
+            process_custom_fasta(fasta, tmp_path)
 
-        assert species == set()
-        assert not list((tmp_path / "fasta").glob("*.fasta"))
-
-    def test_unrecognised_allele_prefix_skipped(self, tmp_path):
+    def test_unrecognised_allele_prefix_raises(self, tmp_path):
         fasta = tmp_path / "bad.fasta"
         header = _imgt_header("X1", "UNKNOWNV1*01", "Felis catus", "V-REGION")
         fasta.write_text(f">{header}\n{_make_aa_v_seq()}\n")
 
-        species = process_custom_fasta(fasta, tmp_path)
-
-        assert species == set()
+        with pytest.raises(CustomFastaError, match="No usable sequences"):
+            process_custom_fasta(fasta, tmp_path)
 
     def test_kappa_and_lambda_chains(self, tmp_path):
         fasta = tmp_path / "light.fasta"
@@ -461,3 +459,193 @@ class TestCliCustomFastaConfig:
             (_gracer_DIR / "build_database" / "database" / "database.json").read_text()
         )
         assert "Felis catus" in germlines["V"]["H"]
+
+
+# ── Validation: bad sequence content ─────────────────────────────────────────
+
+
+class TestCustomFastaValidation:
+    def test_v_region_missing_cys23_raises(self, tmp_path):
+        """V-REGION without conserved Cys at IMGT position 23 is rejected."""
+        fasta = tmp_path / "bad_v.fasta"
+        # Take a valid V and remove the Cys at position 23 (index 22)
+        seq = list(_make_aa_v_seq())
+        seq[22] = "K"
+        header = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
+        fasta.write_text(f">{header}\n{''.join(seq)}\n")
+
+        with pytest.raises(CustomFastaError, match="not IMGT-gapped"):
+            process_custom_fasta(fasta, tmp_path)
+
+    def test_v_region_ungapped_raises(self, tmp_path):
+        """Ungapped V-REGION (no IMGT gap dots) fails the Cys check."""
+        fasta = tmp_path / "ungapped.fasta"
+        # A plausible 100-AA ungapped V-region without IMGT gaps — Cys will
+        # not land at index 22/103 because the IMGT gap structure is missing.
+        ungapped = "K" * 100  # length below 104 → falls into the len check
+        header = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
+        fasta.write_text(f">{header}\n{ungapped}\n")
+
+        with pytest.raises(CustomFastaError, match="V-REGION"):
+            process_custom_fasta(fasta, tmp_path)
+
+    def test_j_region_too_short_raises(self, tmp_path):
+        """J-REGION shorter than the 8-30 AA band is rejected."""
+        fasta = tmp_path / "short_j.fasta"
+        # Include a valid V so 'written > 0' — otherwise no-usable-sequences
+        # fires first and hides the J check we want to exercise.
+        v_hdr = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
+        j_hdr = _imgt_header("X2", "IGHJ1*01", "Felis catus", "J-REGION")
+        fasta.write_text(
+            f">{v_hdr}\n{_make_aa_v_seq()}\n"
+            f">{j_hdr}\nWGQ\n"  # 3 AA — below the floor
+        )
+
+        with pytest.raises(CustomFastaError, match="J-REGION"):
+            process_custom_fasta(fasta, tmp_path)
+
+    def test_j_region_too_long_raises(self, tmp_path):
+        fasta = tmp_path / "long_j.fasta"
+        v_hdr = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
+        j_hdr = _imgt_header("X2", "IGHJ1*01", "Felis catus", "J-REGION")
+        # Use W (not in NT alphabet) so auto-detect keeps it AA.
+        long_j = "WGQGTLVTVSS" * 4  # 44 AA — above the ceiling
+        fasta.write_text(
+            f">{v_hdr}\n{_make_aa_v_seq()}\n"
+            f">{j_hdr}\n{long_j}\n"
+        )
+
+        with pytest.raises(CustomFastaError, match="J-REGION"):
+            process_custom_fasta(fasta, tmp_path)
+
+    def test_high_header_skip_ratio_raises(self, tmp_path):
+        """>25% unusable headers on a non-trivial file is a hard error."""
+        fasta = tmp_path / "mixed.fasta"
+        good_v = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
+        good_j = _imgt_header("X2", "IGHJ1*01", "Felis catus", "J-REGION")
+        good_v2 = _imgt_header("X3", "IGHV1-2*01", "Felis catus", "V-REGION")
+        # 3 good + 2 unknown-prefix = 40% skip
+        bad_a = _imgt_header("X4", "UNKNOWNV1*01", "Felis catus", "V-REGION")
+        bad_b = _imgt_header("X5", "UNKNOWNV2*01", "Felis catus", "V-REGION")
+        fasta.write_text(
+            f">{good_v}\n{_make_aa_v_seq()}\n"
+            f">{good_j}\n{_make_aa_j_seq()}\n"
+            f">{good_v2}\n{_make_aa_v_seq()}\n"
+            f">{bad_a}\n{_make_aa_v_seq()}\n"
+            f">{bad_b}\n{_make_aa_v_seq()}\n"
+        )
+
+        with pytest.raises(CustomFastaError, match="unrecognisable"):
+            process_custom_fasta(fasta, tmp_path)
+
+    def test_low_header_skip_ratio_is_warning_not_error(self, tmp_path):
+        """A single skipped record among many valid ones is tolerated."""
+        fasta = tmp_path / "mostly_good.fasta"
+        headers_good = [
+            _imgt_header(f"X{i}", f"IGHV1-{i}*01", "Felis catus", "V-REGION")
+            for i in range(1, 10)
+        ]
+        j_hdr = _imgt_header("XJ", "IGHJ1*01", "Felis catus", "J-REGION")
+        bad = _imgt_header("XB", "UNKNOWNV1*01", "Felis catus", "V-REGION")
+        # 10 good + 1 bad = 9% skip → below threshold
+        body = "".join(f">{h}\n{_make_aa_v_seq()}\n" for h in headers_good)
+        body += f">{j_hdr}\n{_make_aa_j_seq()}\n"
+        body += f">{bad}\n{_make_aa_v_seq()}\n"
+        fasta.write_text(body)
+
+        species = process_custom_fasta(fasta, tmp_path)
+        assert "Felis_catus" in species
+
+
+# ── CLI --custom-fasta flag ──────────────────────────────────────────────────
+
+
+@pytest.mark.usefixtures("preserve_test_database")
+class TestCliCustomFastaFlag:
+    def test_flag_appends_to_build_config(self, tmp_path):
+        """--custom-fasta paths are added to the build alongside YAML entries."""
+        fasta = tmp_path / "cli_only.fasta"
+        _write_fasta(fasta, "Felis catus", "H", use_nt=False)
+        cfg = {"ogrdb": {"species": []}, "gene_db": {"species": []}}
+        config = tmp_path / "build_config.yml"
+        config.write_text(yaml.dump(cfg))
+
+        result = runner.invoke(
+            app,
+            [
+                "--build",
+                "--build-config", str(config),
+                "--custom-fasta", str(fasta),
+                "--force",
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        germlines = json.loads(
+            (_gracer_DIR / "build_database" / "database" / "database.json").read_text()
+        )
+        assert "Felis catus" in germlines["V"]["H"]
+
+    def test_flag_alone_builds_custom_only(self, tmp_path):
+        """--custom-fasta with no --preset/--build-config skips remote downloads."""
+        fasta = tmp_path / "solo.fasta"
+        _write_fasta(fasta, "Canis lupus", "H", use_nt=False)
+
+        # Run from tmp_path so no stray build_config.yml in cwd is picked up.
+        result = runner.invoke(
+            app,
+            ["--build", "--custom-fasta", str(fasta), "--force"],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert "custom FASTA only" in result.output
+        germlines = json.loads(
+            (_gracer_DIR / "build_database" / "database" / "database.json").read_text()
+        )
+        assert "Canis lupus" in germlines["V"]["H"]
+
+    def test_flag_repeatable(self, tmp_path):
+        f1 = tmp_path / "a.fasta"
+        f2 = tmp_path / "b.fasta"
+        _write_fasta(f1, "Felis catus", "H", use_nt=False)
+        _write_fasta(f2, "Canis lupus", "H", use_nt=False)
+
+        result = runner.invoke(
+            app,
+            [
+                "--build",
+                "--custom-fasta", str(f1),
+                "--custom-fasta", str(f2),
+                "--force",
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        germlines = json.loads(
+            (_gracer_DIR / "build_database" / "database" / "database.json").read_text()
+        )
+        assert "Felis catus" in germlines["V"]["H"]
+        assert "Canis lupus" in germlines["V"]["H"]
+
+    def test_flag_reports_validation_errors(self, tmp_path):
+        """CLI surfaces process_custom_fasta errors as exit code 1 with the message."""
+        fasta = tmp_path / "bad.fasta"
+        # Ungapped V — Cys will not land at IMGT 23 / 104
+        header = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
+        fasta.write_text(f">{header}\n{'K' * 100}\n")
+
+        result = runner.invoke(
+            app, ["--build", "--custom-fasta", str(fasta), "--force"]
+        )
+
+        assert result.exit_code != 0
+        assert "V-REGION" in result.output or "not IMGT-gapped" in result.output
+
+    def test_flag_without_build_errors(self, tmp_path):
+        fasta = tmp_path / "solo.fasta"
+        _write_fasta(fasta, "Felis catus", "H", use_nt=False)
+
+        result = runner.invoke(app, ["--custom-fasta", str(fasta)])
+
+        assert result.exit_code != 0
+        assert "requires --build" in result.output

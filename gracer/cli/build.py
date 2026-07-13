@@ -206,6 +206,7 @@ def _build_database(
     force: bool = False,
     build_config: str = "",
     presets: list[str] | None = None,
+    cli_custom_fasta: list[str] | None = None,
 ) -> None:
     dat_dir = _DB_DIR / "hmms"
 
@@ -221,10 +222,24 @@ def _build_database(
         )
         raise typer.Exit(1)
 
-    # Resolve config: --preset > --build-config > cwd/build_config.yml > package default
+    cli_custom_fasta = cli_custom_fasta or []
+
+    # Resolve config: --preset > --build-config > cwd/build_config.yml > package default.
+    # Special case: --custom-fasta with no other source flag builds a custom-only config
+    # (no remote fetches) — the most likely intent for someone supplying private germlines.
     if presets:
         cfg = _expand_presets(presets)
         _console.print(f"Using preset(s): {', '.join(presets)}")
+    elif not build_config and not Path("build_config.yml").exists() and cli_custom_fasta:
+        cfg = {
+            "schema_version": 1,
+            "source_priority": ["ogrdb", "gene_db", "custom_fasta"],
+            "filters": {"exclude_pseudogenes": True, "exclude_partial": True},
+            "ogrdb": {"enabled": False},
+            "gene_db": {"enabled": False},
+            "custom_fasta": [],
+        }
+        _console.print("Using custom FASTA only (no OGRDB or IMGT/GENE-DB downloads).")
     else:
         if build_config:
             config_path = Path(build_config)
@@ -309,6 +324,10 @@ def _build_database(
             else:
                 is_nt = item.get("is_nt")
             custom_fasta_list.append({"path": item.get("path", ""), "is_nt": is_nt})
+
+    # Append CLI --custom-fasta paths (auto-detect sequence type).
+    for cli_path in cli_custom_fasta:
+        custom_fasta_list.append({"path": cli_path, "is_nt": None})
 
     # Validate custom FASTA paths up-front
     for entry in custom_fasta_list:
@@ -414,16 +433,21 @@ def _build_database(
         if custom_fasta_list:
             from gracer.build_database.custom_fasta import \
                 process_custom_fasta
+            from gracer.exceptions import CustomFastaError
 
             _console.print(
                 "[bold cyan]\\[1c/4][/bold cyan] Processing custom FASTA files..."
             )
             for entry in custom_fasta_list:
-                process_custom_fasta(
-                    file_path=str(entry["path"]),
-                    output_dir=tmpdir,
-                    is_nt=entry["is_nt"],  # type: ignore[arg-type]
-                )
+                try:
+                    process_custom_fasta(
+                        file_path=str(entry["path"]),
+                        output_dir=tmpdir,
+                        is_nt=entry["is_nt"],  # type: ignore[arg-type]
+                    )
+                except CustomFastaError as exc:
+                    _err.print(f"[bold red]Error:[/bold red] {exc}")
+                    raise typer.Exit(1)
 
         # ── Step 2: format alignments ───────────────────────────────────────
         _console.print("[bold cyan]\\[2/4][/bold cyan] Formatting alignments...")

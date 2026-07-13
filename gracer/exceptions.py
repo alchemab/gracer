@@ -4,6 +4,7 @@ __all__ = [
     "SchemeError",
     "DatabaseError",
     "AlignmentError",
+    "CustomFastaError",
 ]
 
 
@@ -25,3 +26,7 @@ class DatabaseError(GracerError):
 
 class AlignmentError(GracerError):
     """Raised when an alignment or numbering logic failure occurs."""
+
+
+class CustomFastaError(GracerError):
+    """Raised when a user-supplied custom FASTA fails structural validation."""

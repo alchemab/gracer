@@ -465,6 +465,11 @@ def run_gracer(
         raise SchemeError(
             f"Unrecognised scheme: {scheme!r}. Choose from: {', '.join(sorted(valid_schemes))}"
         )
+    # Backward-compat alias: "profile_nw" was renamed to "nw" but external
+    # callers may still pass the old name — without this normalisation the
+    # branch checks below silently take the serial ncpu=1 path.
+    if backend == "profile_nw":
+        backend = "nw"
     _ensure_loaded()
 
     # Validate all sequences before any work so a bad sequence fails fast,
@@ -643,6 +648,9 @@ def stream_gracer(
         raise SchemeError(
             f"Unrecognised scheme: {scheme!r}. Choose from: {', '.join(sorted(valid_schemes))}"
         )
+    # Backward-compat alias — see run_gracer.
+    if backend == "profile_nw":
+        backend = "nw"
     _ensure_loaded()
 
     _hmmer_species = species if assign_germline else None

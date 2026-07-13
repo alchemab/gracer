@@ -14,6 +14,8 @@ __all__ = [
     "get_genedb_dataframe",
     "get_ogrdb_dataframe",
     "save_build_config",
+    "list_ogrdb_available",
+    "list_genedb_available",
 ]
 
 from .exceptions import (
@@ -51,4 +53,14 @@ def __getattr__(name: str) -> object:
         from .cli import save_build_config
         globals()["save_build_config"] = save_build_config
         return save_build_config
+    if name in ("list_ogrdb_available", "list_genedb_available"):
+        from .build_database.list_available import (
+            list_genedb_available,
+            list_ogrdb_available,
+        )
+        globals().update(
+            list_ogrdb_available=list_ogrdb_available,
+            list_genedb_available=list_genedb_available,
+        )
+        return globals()[name]
     raise AttributeError(f"module 'gracer' has no attribute {name!r}")

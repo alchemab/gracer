@@ -49,12 +49,29 @@ _LOCUS_CHAIN = {
     "TRD": "D",
 }
 
-# Species labels supported by OGRDB (used for validation; key form is label_to_key(label))
-_SUPPORTED_OGRDB_SPECIES = {
+# Known-good OGRDB species used as an offline fallback when the /species
+# endpoint is unreachable. The live endpoint is source of truth — this is only
+# consulted if the network call fails. Update if a species is added to OGRDB
+# and offline validation should recognise it.
+_FALLBACK_OGRDB_SPECIES = frozenset({
     "Homo sapiens",
     "Mus musculus",
     "Macaca mulatta",
-}
+    "Oncorhynchus mykiss",
+})
+
+
+def _supported_ogrdb_labels() -> frozenset[str]:
+    """Return the current set of OGRDB species labels.
+
+    Fetches from the live /species endpoint and falls back to
+    :data:`_FALLBACK_OGRDB_SPECIES` if the network call fails.
+    Not cached: callers that need to avoid repeated calls should cache locally.
+    """
+    try:
+        return frozenset(s["label"] for s in list_ogrdb_species())
+    except Exception:
+        return _FALLBACK_OGRDB_SPECIES
 
 _GENE_TYPES = ("V", "J", "D", "C")
 
@@ -209,13 +226,19 @@ def _make_header(
 # ── Validation ───────────────────────────────────────────────────────────────
 
 
-def validate_species(labels: list[str]) -> None:
-    """Raise ValueError for any species label not supported by OGRDB."""
-    unknown = [s for s in labels if s not in _SUPPORTED_OGRDB_SPECIES]
+def validate_species(labels: list[str], available: set[str] | None = None) -> None:
+    """Raise ValueError for any species label not present in OGRDB.
+
+    *available* — if given, validates against this set instead of hitting the
+    OGRDB /species endpoint. Callers that already have the species list can
+    pass it to avoid a redundant network round-trip.
+    """
+    known = frozenset(available) if available is not None else _supported_ogrdb_labels()
+    unknown = [s for s in labels if s not in known]
     if unknown:
         raise ValueError(
             f"Unknown species in ogrdb config: {unknown}.\n"
-            f"Supported: {sorted(_SUPPORTED_OGRDB_SPECIES)}"
+            f"Available in OGRDB: {sorted(known)}"
         )
 
 
@@ -243,11 +266,6 @@ def fetch_species(
     Returns (buckets, resolved_set_versions) where resolved_set_versions maps
     germline_set_name → integer version actually used.
     """
-    if species_label not in _SUPPORTED_OGRDB_SPECIES:
-        warnings.warn(
-            f"Skipping unsupported OGRDB species: {species_label!r}", stacklevel=2
-        )
-        return {}, {}
     species_key = label_to_key(species_label)
 
     all_sp = list_ogrdb_species()
@@ -493,15 +511,14 @@ def get_ogrdb_dataframe(
     species_items: list[Any] = species or []
     all_sp = list_ogrdb_species()
 
+    available = {s["label"] for s in all_sp}
     if species_items:
         labels_raw = [_parse_species_item(item)[0] for item in species_items]
         labels_filtered: list[str] = [l for l in labels_raw if l is not None]
-        validate_species(labels_filtered)
+        validate_species(labels_filtered, available=available)
         items_to_fetch = species_items
     else:
-        items_to_fetch = [
-            s["label"] for s in all_sp if s["label"] in _SUPPORTED_OGRDB_SPECIES
-        ]
+        items_to_fetch = [s["label"] for s in all_sp]
 
     rows = []
     for item in items_to_fetch:
@@ -559,10 +576,10 @@ def main(
     species_items = _expand_species_items(species or [])
     labels_raw = [_parse_species_item(item)[0] for item in species_items]
     labels_str: list[str] = [l for l in labels_raw if l is not None]
-    if labels_str:
-        validate_species(labels_str)
 
     all_sp = list_ogrdb_species()
+    if labels_str:
+        validate_species(labels_str, available={s["label"] for s in all_sp})
     all_buckets: Buckets = {}
     all_nt_buckets: Buckets = {}
     per_entry_set_versions: dict[tuple[str, str | None], dict[str, int]] = {}
@@ -592,8 +609,6 @@ def main(
         for sp in all_sp:
             label_val = sp.get("label")
             if not isinstance(label_val, str):
-                continue
-            if label_val not in _SUPPORTED_OGRDB_SPECIES:
                 continue
             print(f"  Fetching OGRDB: {label_val}")
             pinned = (pre_resolved or {}).get((label_val, None))

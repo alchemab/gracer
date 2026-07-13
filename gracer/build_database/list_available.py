@@ -1,0 +1,274 @@
+"""
+Enumerate species/loci available in OGRDB and IMGT/GENE-DB.
+
+Powers ``gracer --list-species`` and is exposed as :func:`gracer.list_species`
+for programmatic use when preparing a custom ``build_config.yml``.
+
+Labels returned here are the exact strings that must appear under
+``ogrdb.species[*].label`` or ``gene_db.species[*].label``.
+"""
+
+from collections import defaultdict
+from typing import Any
+
+from . import fetch_genedb, fetch_ogrdb
+
+
+# IMGT FASTA allele prefix → AIRR locus. Field 4 of the header is the region
+# (V-/J-/D-REGION); the allele prefix carries the locus we care about.
+_GENEDB_PREFIX_TO_LOCUS: dict[str, str] = {
+    "IGHV": "IGH", "IGHJ": "IGH", "IGHD": "IGH",
+    "IGKV": "IGK", "IGKJ": "IGK",
+    "IGLV": "IGL", "IGLJ": "IGL",
+    "TRAV": "TRA", "TRAJ": "TRA",
+    "TRBV": "TRB", "TRBJ": "TRB", "TRBD": "TRB",
+    "TRGV": "TRG", "TRGJ": "TRG",
+    "TRDV": "TRD", "TRDJ": "TRD", "TRDD": "TRD",
+}
+
+_LOCUS_ORDER = ["IGH", "IGK", "IGL", "TRA", "TRB", "TRG", "TRD"]
+
+
+def _sorted_loci(loci: set[str]) -> list[str]:
+    return [x for x in _LOCUS_ORDER if x in loci]
+
+
+def _is_buildable(counts: dict[str, int]) -> bool:
+    """A locus is buildable if it has at least one V and one J allele."""
+    return counts.get("V", 0) >= 1 and counts.get("J", 0) >= 1
+
+
+def list_ogrdb_available() -> list[dict[str, Any]]:
+    """List every (species, strain) present in OGRDB with per-locus allele counts.
+
+    One entry is emitted per (species, strain) — species with strain-specific
+    germline sets yield one entry per strain; species without strains yield a
+    single entry with ``strain: None``.
+
+    Fetches every germline set in parallel (~53 sets total across all species
+    at time of writing) to count allele descriptions by locus and gene type.
+
+    Returns a list of dicts with keys:
+        label:  species label (verbatim for build_config.yml)
+        strain: strain name (verbatim for the ``strains:`` key), or None
+        loci:   sorted AIRR loci that contribute at least one allele
+        counts: ``{locus: {"V": n, "J": n, "D": n}}`` per locus and gene type
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    all_species = fetch_ogrdb.list_ogrdb_species()
+
+    # Enumerate every germline set and remember its species/strain/locus.
+    jobs: list[tuple[str, str, str | None, str]] = []  # (set_id, label, strain, locus)
+    for sp in all_species:
+        label = sp.get("label")
+        sp_id = sp.get("id")
+        if not label or sp_id is None:
+            continue
+        for gset in fetch_ogrdb.list_germline_sets(sp_id):
+            locus = (gset.get("locus") or "")[:3]
+            if locus not in _LOCUS_ORDER:
+                continue
+            strain = (gset.get("species_subgroup") or "").strip() or None
+            jobs.append((gset["germline_set_id"], label, strain, locus))
+
+    # Fetch each set's allele_descriptions in parallel. Sets are small JSON
+    # payloads; 8 concurrent workers keeps OGRDB happy and completes in ~2s.
+    def _count_set(set_id: str) -> dict[str, int]:
+        try:
+            data = fetch_ogrdb.get_germline_set(set_id, "latest")
+        except Exception:
+            return {}
+        alleles = data.get("GermlineSet", [{}])[0].get("allele_descriptions", [])
+        counts: dict[str, int] = {}
+        for a in alleles:
+            t = a.get("sequence_type")
+            if t in ("V", "J", "D"):
+                counts[t] = counts.get(t, 0) + 1
+        return counts
+
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        set_counts = list(ex.map(_count_set, (sid for sid, *_ in jobs)))
+
+    # Aggregate by (label, strain) → {locus: {V/J/D counts}}
+    per_key: dict[tuple[str, str | None], dict[str, dict[str, int]]] = defaultdict(
+        lambda: defaultdict(dict)
+    )
+    for (_sid, label, strain, locus), counts in zip(jobs, set_counts):
+        if not counts:
+            continue
+        bucket = per_key[(label, strain)].setdefault(locus, {})
+        for gene_type, n in counts.items():
+            bucket[gene_type] = bucket.get(gene_type, 0) + n
+
+    entries: list[dict[str, Any]] = []
+    for (label, strain) in sorted(per_key, key=lambda k: (k[0], k[1] or "")):
+        loci_map = dict(per_key[(label, strain)])
+        entries.append(
+            {
+                "label": label,
+                "strain": strain,
+                "loci": _sorted_loci(set(loci_map.keys())),
+                "counts": {k: dict(v) for k, v in loci_map.items()},
+            }
+        )
+    return entries
+
+
+def list_genedb_available(
+    date: str | None = None,
+) -> tuple[str, list[dict[str, Any]]]:
+    """List species/loci in an IMGT/GENE-DB release with per-locus allele counts.
+
+    Downloads the combined NT FASTA for *date* (or the latest release when
+    *date* is ``None`` or ``"latest"``) and enumerates every species label that
+    contributes at least one V/J/D allele.
+
+    Returns ``(resolved_date, entries)`` where each entry has keys:
+        label:  verbatim species string from IMGT FASTA field 3, strain suffix
+                included (e.g. ``"Bos taurus_Hereford"``)
+        loci:   sorted AIRR loci that contribute at least one allele
+        counts: ``{locus: {"V": n, "J": n, "D": n}}`` — allele counts per locus
+                and gene type. Missing gene types are absent from the inner
+                dict, not zero-filled. Use :func:`_is_buildable` on each inner
+                dict to check whether a locus has both V and J alleles.
+    """
+    release_dir = fetch_genedb.resolve_release(date)
+    resolved_date = release_dir.split("_")[0]
+    fasta_text = fetch_genedb.download_nt_fasta(release_dir)
+
+    _REGION_TO_GENE = {"V-REGION": "V", "J-REGION": "J", "D-REGION": "D"}
+
+    # (species, locus, gene_type) → count
+    counts: dict[tuple[str, str, str], int] = defaultdict(int)
+    for line in fasta_text.splitlines():
+        if not line.startswith(">"):
+            continue
+        parts = line[1:].split("|")
+        if len(parts) < 5:
+            continue
+        allele = parts[1].strip()
+        species = parts[2].strip()
+        region = parts[4].strip()
+        gene_type = _REGION_TO_GENE.get(region)
+        if gene_type is None:
+            continue
+        for prefix, locus in _GENEDB_PREFIX_TO_LOCUS.items():
+            if allele.startswith(prefix):
+                counts[(species, locus, gene_type)] += 1
+                break
+
+    # Reshape counts → per-species per-locus dict
+    per_species: dict[str, dict[str, dict[str, int]]] = defaultdict(
+        lambda: defaultdict(dict)
+    )
+    for (species, locus, gene_type), n in counts.items():
+        per_species[species][locus][gene_type] = n
+
+    entries: list[dict[str, Any]] = []
+    for species in sorted(per_species):
+        locus_counts = dict(per_species[species])
+        entries.append(
+            {
+                "label": species,
+                "loci": _sorted_loci(set(locus_counts.keys())),
+                "counts": {k: dict(v) for k, v in locus_counts.items()},
+            }
+        )
+    return resolved_date, entries
+
+
+def _format_locus_counts(locus: str, counts: dict[str, int]) -> str:
+    """Render one locus + count triple as e.g. ``IGH:80/6/24``.
+
+    Format is ``LOCUS:V/J/D``. Zero-valued gene types render as ``0``.
+    """
+    v = counts.get("V", 0)
+    j = counts.get("J", 0)
+    d = counts.get("D", 0)
+    return f"{locus}:{v}/{j}/{d}"
+
+
+def print_available_species(genedb_date: str | None = None) -> None:
+    """Print OGRDB and GENE-DB availability as rich tables to stdout."""
+    from rich.console import Console
+    from rich.table import Table
+
+    console = Console()
+
+    console.print("[bold cyan]OGRDB[/bold cyan]  https://ogrdb.airr-community.org")
+    try:
+        ogrdb = list_ogrdb_available()
+    except Exception as exc:
+        console.print(f"  [yellow]Could not reach OGRDB: {exc}[/yellow]")
+        ogrdb = []
+
+    if ogrdb:
+        shown_ogrdb: list[tuple[str, str | None, list[str], dict[str, dict[str, int]]]] = []
+        for e in ogrdb:
+            buildable_loci = [
+                loc for loc in e["loci"] if _is_buildable(e["counts"][loc])
+            ]
+            if buildable_loci:
+                shown_ogrdb.append((e["label"], e["strain"], buildable_loci, e["counts"]))
+        hidden_ogrdb = len(ogrdb) - len(shown_ogrdb)
+        note = (
+            f"; [dim]{hidden_ogrdb} fragmentary entries hidden[/dim]"
+            if hidden_ogrdb else ""
+        )
+        console.print(
+            f"  entries: showing [bold green]{len(shown_ogrdb)}[/bold green] buildable "
+            f"(≥ 1 locus with V ≥ 1 and J ≥ 1){note}"
+        )
+        tbl = Table(show_header=True, header_style="bold", box=None, pad_edge=False)
+        tbl.add_column("Species label")
+        tbl.add_column("Strain")
+        tbl.add_column("Loci (V/J/D allele counts)")
+        for label, strain, loci, counts in shown_ogrdb:
+            rendered = " ".join(_format_locus_counts(loc, counts[loc]) for loc in loci)
+            tbl.add_row(label, strain or "[dim]—[/dim]", rendered)
+        console.print(tbl)
+
+    console.print()
+    console.print("[bold cyan]IMGT/GENE-DB[/bold cyan]  https://github.com/JamieHeather/genedb-releases")
+    try:
+        resolved_date, genedb = list_genedb_available(genedb_date)
+    except Exception as exc:
+        console.print(f"  [yellow]Could not fetch GENE-DB release: {exc}[/yellow]")
+        return
+
+    console.print(f"  release: [bold]{resolved_date}[/bold]")
+    if genedb:
+        # Filter: keep only labels with ≥1 buildable locus, and within those,
+        # only the loci that are buildable (V ≥ 1 and J ≥ 1). Fragmentary rows
+        # (e.g. a strain-suffixed label with a single J allele) are hidden;
+        # `list_genedb_available()` still returns them for programmatic use.
+        shown: list[tuple[str, list[str], dict[str, dict[str, int]]]] = []
+        for e in genedb:
+            buildable_loci = [
+                loc for loc in e["loci"] if _is_buildable(e["counts"][loc])
+            ]
+            if buildable_loci:
+                shown.append((e["label"], buildable_loci, e["counts"]))
+        hidden = len(genedb) - len(shown)
+        console.print(
+            f"  labels: showing [bold green]{len(shown)}[/bold green] buildable "
+            f"(≥ 1 locus with V ≥ 1 and J ≥ 1); "
+            f"[dim]{hidden} fragmentary labels hidden[/dim]"
+        )
+        tbl = Table(show_header=True, header_style="bold", box=None, pad_edge=False)
+        tbl.add_column("Species label")
+        tbl.add_column("Loci (V/J/D allele counts)")
+        for label, loci, counts in shown:
+            rendered = " ".join(_format_locus_counts(loc, counts[loc]) for loc in loci)
+            tbl.add_row(label, rendered)
+        console.print(tbl)
+
+    console.print()
+    console.print(
+        "[dim]Species labels are matched verbatim in build_config.yml. "
+        "For OGRDB species with strain-specific sets, `strains:` is required; "
+        "for GENE-DB, strain is part of the label string.\n"
+        "GENE-DB counts show V/J/D alleles per locus. Only loci with V ≥ 1 and J ≥ 1 "
+        "are shown; use gracer.list_genedb_available() to inspect fragmentary entries.[/dim]"
+    )

@@ -220,6 +220,14 @@ def main(
             rich_help_panel="Database build",
         ),
     ] = False,
+    list_species: Annotated[
+        bool,
+        typer.Option(
+            "--list-species",
+            help="List species and loci available from OGRDB and IMGT/GENE-DB, then exit. Useful when writing a custom build_config.yml.",
+            rich_help_panel="Database build",
+        ),
+    ] = False,
     outfile: Annotated[
         str,
         typer.Option(
@@ -367,6 +375,11 @@ def main(
         _console.print(f"built_at:          {info.get('built_at', 'unknown')}")
         _console.print(f"gracer_version: {info.get('gracer_version', 'unknown')}")
         _console.print(f"hmm_sha256:        {info.get('hmm_sha256', 'unknown')}")
+        raise typer.Exit(0)
+
+    if list_species:
+        from gracer.build_database.list_available import print_available_species
+        print_available_species()
         raise typer.Exit(0)
 
     if preset and not build:

@@ -234,6 +234,11 @@ def _build_database(
             _console.print(f"Using custom build config: {config_path.resolve()}")
         else:
             config_path = _gracer_DIR / "build_database" / "default_build_config.yml"
+            _console.print(
+                "Using package default build config (OGRDB: human + mouse IG). "
+                "[dim]Tip: for TCR or VHH builds, try --preset tcr / --preset vhh; "
+                "see `gracer --help` for the full list.[/dim]"
+            )
 
         if not config_path.exists():
             _err.print(
@@ -264,7 +269,7 @@ def _build_database(
     gene_db_cfg = cfg.get("gene_db") or {}
     ogrdb_cfg = cfg.get("ogrdb") or {}
     filters_cfg = cfg.get("filters") or {}
-    genedb_enabled       = gene_db_cfg.get("enabled", True) and gene_db_cfg.get("version") is not None or gene_db_cfg.get("enabled", False)
+    genedb_enabled = bool(gene_db_cfg.get("enabled", False))
     genedb_global_version = gene_db_cfg.get("version", "latest")
     genedb_species_raw = gene_db_cfg.get("species") or []
     ogrdb_species = ogrdb_cfg.get("species") or []

@@ -264,7 +264,7 @@ def main(
         typer.Option(
             "--scheme",
             "-s",
-            help="Numbering scheme: imgt, chothia, kabat, martin, aho",
+            help="Numbering scheme: imgt, chothia, kabat, martin, aho (TCR chains support only imgt and aho)",
             rich_help_panel="Numbering",
         ),
     ] = "imgt",

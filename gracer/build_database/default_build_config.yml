@@ -73,33 +73,35 @@ ogrdb:
 gene_db:
   enabled: false
   version: latest
-  species:
-    # Rattus norvegicus — no unstrained V/J/D entries exist in GENE-DB.
-    # BN;Sprague-Dawley is the best source for IGH; BN/SsNHsdMCW adds partial IGK+IGL.
-    - label: "Rattus norvegicus_BN; Sprague-Dawley"
-      loci: [IGH]
-    - label: "Rattus norvegicus_BN/SsNHsdMCW"
-      loci: [IGK, IGL]
-
-    # Oryctolagus cuniculus — base covers IGH+IGK; Thorbecke inbred adds IGL.
-    - label: "Oryctolagus cuniculus"
-      loci: [IGH, IGK]
-    - label: "Oryctolagus cuniculus_Thorbecke inbred"
-      loci: [IGL]
-
-    # Sus scrofa — IG chains only; base has complete IGH+IGK+IGL coverage.
-    - label: "Sus scrofa"
-      loci: [IGH, IGK, IGL]
-
-    # Vicugna pacos — camelid; IGH only by design (no light chains).
-    - label: "Vicugna pacos"
-      loci: [IGH]
-
-    # Bos taurus — Holstein for IGH; Hereford for IGK+IGL.
-    - label: "Bos taurus_Holstein"
-      loci: [IGH]
-    - label: "Bos taurus_Hereford"
-      loci: [IGK, IGL]
+  # Uncomment and set enabled: true to activate. Entries below are the best-coverage
+  # combinations per species based on the 2026-04-19 GENE-DB release.
+  # species:
+  #   # Rattus norvegicus — no unstrained V/J/D entries exist in GENE-DB.
+  #   # BN;Sprague-Dawley is the best source for IGH; BN/SsNHsdMCW adds partial IGK+IGL.
+  #   - label: "Rattus norvegicus_BN; Sprague-Dawley"
+  #     loci: [IGH]
+  #   - label: "Rattus norvegicus_BN/SsNHsdMCW"
+  #     loci: [IGK, IGL]
+  #
+  #   # Oryctolagus cuniculus — base covers IGH+IGK; Thorbecke inbred adds IGL.
+  #   - label: "Oryctolagus cuniculus"
+  #     loci: [IGH, IGK]
+  #   - label: "Oryctolagus cuniculus_Thorbecke inbred"
+  #     loci: [IGL]
+  #
+  #   # Sus scrofa — IG chains only; base has complete IGH+IGK+IGL coverage.
+  #   - label: "Sus scrofa"
+  #     loci: [IGH, IGK, IGL]
+  #
+  #   # Vicugna pacos — camelid; IGH only by design (no light chains).
+  #   - label: "Vicugna pacos"
+  #     loci: [IGH]
+  #
+  #   # Bos taurus — Holstein for IGH; Hereford for IGK+IGL.
+  #   - label: "Bos taurus_Holstein"
+  #     loci: [IGH]
+  #   - label: "Bos taurus_Hereford"
+  #     loci: [IGK, IGL]
 
 # ── Custom FASTA files ──────────────────────────────────────────────────────
 # Supply local FASTA files (e.g. downloaded manually from OGRDB or IMGT/GENE-DB)

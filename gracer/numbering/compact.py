@@ -28,6 +28,14 @@ class _CompactNumbering:
     """
     __slots__ = ("pos", "ins", "aa", "_reified")
 
+    # `ins` layout depends on whether any position carries a two-char IMGT
+    # insertion code (AA..ZZ, emitted only for >26 insertions at a single
+    # anchor — see numbering/schemes/_base.py::alphabet):
+    #   single-byte mode: len(ins) == len(pos); each byte = ord(code).
+    #   two-byte mode:    len(ins) == 2*len(pos); even = first char,
+    #                     odd = second char or 0x00.
+    # Real repertoires almost never trip the two-byte mode, so pack + reify
+    # keep the old 1-byte fast path on the common input.
     def __init__(self, pos: np.ndarray, ins: bytes, aa: bytes) -> None:
         self.pos = pos
         self.ins = ins
@@ -38,18 +46,31 @@ class _CompactNumbering:
     def from_pairs(cls, numbering: list) -> "_CompactNumbering":
         """Build a compact view from the historical list-of-tuples form."""
         n = len(numbering)
+        pos_buf = bytearray(n)
+        aa_buf = bytearray(n)
+        has_multi = False
+        for (_p, c), _a in numbering:
+            if len(c) > 1:
+                has_multi = True
+                break
         # Writing into a bytearray is ~10× faster than numpy uint8 scalar
         # assignment; np.frombuffer wraps the bytes without copying.
-        pos_buf = bytearray(n)
-        ins_buf = bytearray(n)
-        aa_buf = bytearray(n)
-        for i, ((p, c), a) in enumerate(numbering):
-            pos_buf[i] = p
-            ins_buf[i] = ord(c)
-            aa_buf[i] = ord(a)
-        pos_bytes = bytes(pos_buf)
+        if not has_multi:
+            ins_buf = bytearray(n)
+            for i, ((p, c), a) in enumerate(numbering):
+                pos_buf[i] = p
+                ins_buf[i] = ord(c)
+                aa_buf[i] = ord(a)
+        else:
+            ins_buf = bytearray(2 * n)
+            for i, ((p, c), a) in enumerate(numbering):
+                pos_buf[i] = p
+                ins_buf[2 * i] = ord(c[0])
+                if len(c) > 1:
+                    ins_buf[2 * i + 1] = ord(c[1])
+                aa_buf[i] = ord(a)
         return cls(
-            np.frombuffer(pos_bytes, dtype=np.uint8),
+            np.frombuffer(bytes(pos_buf), dtype=np.uint8),
             bytes(ins_buf),
             bytes(aa_buf),
         )
@@ -58,10 +79,15 @@ class _CompactNumbering:
         r = self._reified
         if r is None:
             pos, ins, aa = self.pos, self.ins, self.aa
-            r = [
-                ((int(pos[i]), chr(ins[i])), chr(aa[i]))
-                for i in range(len(pos))
-            ]
+            n = len(pos)
+            if len(ins) == n:
+                r = [((int(pos[i]), chr(ins[i])), chr(aa[i])) for i in range(n)]
+            else:
+                r = []
+                for i in range(n):
+                    c2 = ins[2 * i + 1]
+                    ins_str = chr(ins[2 * i]) if c2 == 0 else chr(ins[2 * i]) + chr(c2)
+                    r.append(((int(pos[i]), ins_str), chr(aa[i])))
             self._reified = r
         return r
 

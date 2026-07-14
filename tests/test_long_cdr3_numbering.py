@@ -69,6 +69,62 @@ def test_oas_heavy_cys_not_misanchored():
     assert dom.fwr4_aa == "WGQGTLVTVSS"
 
 
+# Synthetic VH with a CDR3 body long enough to exhaust the 26 single-letter
+# IMGT insertion codes at position 111/112, triggering the two-char AA..ZZ
+# codes from `numbering/schemes/_base.py::alphabet`. Real-world source: HIV
+# bnAb donors like CAP256 (OAS SRR6266444, VRC26 lineage), whose 40+ AA
+# CDR3s used to crash `_CompactNumbering.from_pairs` with `ord() expected a
+# character, but string of length 2 found`.
+_SYNTHETIC_MULTI_CHAR_INSERTION_VH = (
+    "QVQLVQSGAEVKKPGATVKISCKASGYNFTKYWMHWVQQAPGKGLEWMGYINIGNGGTKFSQKFQGRV"
+    "TMTTNTSISTAYMELSSLRSEDTAVYY"
+    "CARGHYADSSGWYGHYADSSGWYGHYADSSGWYGHYADSSGWYGHYADSSGWYGHYADSSGWYGMDV"
+    "WGQGTTVTVSS"
+)
+
+
+def test_multi_char_insertion_code_survives_compact_pack():
+    """CDR3s that overflow the 26 single-letter IMGT insertion codes get
+    two-char codes (AA..ZZ) from the scheme, which used to crash the compact
+    numbering packer at `ord()`. Regression guard for the SRR6266444 crash.
+    """
+    results = run_gracer(
+        [_SYNTHETIC_MULTI_CHAR_INSERTION_VH],
+        scheme="imgt", ncpu=1, restrict={"H"}, backend="hmmer",
+    )
+    assert len(results[0].domains) == 1
+    dom = results[0].domains[0]
+    # Sanity: numbering reifies cleanly and at least one two-char insertion
+    # code round-trips through the compact store.
+    pairs = list(dom.numbering)
+    assert pairs, "numbering did not reify"
+    ins_codes = {c for (_p, c), _a in pairs}
+    assert any(len(c) == 2 for c in ins_codes), (
+        f"expected a two-char insertion code in {sorted(ins_codes)}"
+    )
+
+
+def test_aho_long_cdr3_survives():
+    """AHo numbering used to drop the whole domain when any region carried
+    >26 insertions (see `_annotate_aho_region` gate on `_MAX_INS_LETTERS`).
+    Widening the cap to 52 matches AHo's insertion latitude to the full
+    A–Z + AA–ZZ alphabet already used by IMGT.
+    """
+    results = run_gracer(
+        [_SYNTHETIC_MULTI_CHAR_INSERTION_VH],
+        scheme="aho", ncpu=1, restrict={"H"}, backend="hmmer",
+    )
+    assert len(results[0].domains) == 1
+    dom = results[0].domains[0]
+    pairs = list(dom.numbering)
+    assert pairs, "AHo dropped the domain instead of numbering the long CDR3"
+    # AHo places CDR3 insertions on position 123 — expect two-char codes there.
+    cdr3_ins = {c for (p, c), _a in pairs if p == 123 and c != " "}
+    assert any(len(c) == 2 for c in cdr3_ins), (
+        f"expected a two-char AHo CDR3 insertion code, got {sorted(cdr3_ins)}"
+    )
+
+
 def test_oas_heavy_internal_wg_stays_in_cdr3():
     """An OAS heavy with an internal WG (from CDR3 somatic hypermutation) and a
     truncated/artifact tail: CDR3 keeps the internal WG (real MDV motif ends

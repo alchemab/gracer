@@ -31,7 +31,7 @@ _SMOOTH_BUF_REGION[103:106] = 4  # 103 <= state_id < 106 (cterm fw3)
 _SMOOTH_BUF_REGION[117:120] = 5  # 116 < state_id <= 119 (nterm fw4)
 _SMOOTH_BUF_REGION_LIST: list[int] = _SMOOTH_BUF_REGION.tolist()
 
-_MAX_INS_LETTERS = 26  # A–Z insertion codes supported per position
+_MAX_INS_LETTERS = 52  # A–Z + AA–ZZ insertion codes supported per position
 
 blosum62: Any = substitution_matrices.load("BLOSUM62")  # type: ignore[no-untyped-call]
 

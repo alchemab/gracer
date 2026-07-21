@@ -23,6 +23,16 @@ for lockfile auditing.  A pinned ``version`` that does not match the current
 release raises ``ValueError``; use ``version: latest`` to accept whatever is
 live.  V-QUEST does not expose historical releases, so pinning is best-effort
 audit rather than reproducibility guarantee.
+
+Local (bundled) source
+----------------------
+For taxa where reproducibility matters more than staying current — currently
+just the shark VNAR preset — ``main`` accepts a ``local_source_dir`` argument
+that short-circuits the network path. When set, ``main`` reads
+``{local_source_dir}/{gene_prefix}.fasta`` files directly and parses the
+release string from ``SOURCE.txt`` in that directory. The bundled shark
+FASTAs live under ``gracer/build_database/data/vnar/`` and are refreshed
+via ``scripts/refresh_vnar_bundle.py``.
 """
 
 from __future__ import annotations
@@ -62,6 +72,9 @@ _session = requests.Session()
 _session.headers.update({"User-Agent": "gracer-build"})
 
 _RELEASE_RE = re.compile(r"release\s+([0-9]{6}-[0-9]+)", re.IGNORECASE)
+# SOURCE.txt line format is "Release: 202625-4" — same numeric shape as the
+# live release string, just prefixed differently.
+_BUNDLED_RELEASE_RE = re.compile(r"^Release:\s*([0-9]{6}-[0-9]+)", re.MULTILINE)
 
 
 def resolve_release(pinned: str | None = None) -> str:
@@ -89,6 +102,36 @@ def resolve_release(pinned: str | None = None) -> str:
     return current
 
 
+def _read_bundled_release(local_source_dir: Path) -> str:
+    """Return the release string recorded in ``{local_source_dir}/SOURCE.txt``."""
+    manifest = local_source_dir / "SOURCE.txt"
+    if not manifest.is_file():
+        raise FileNotFoundError(
+            f"Bundled V-QUEST source at {local_source_dir} is missing SOURCE.txt; "
+            "refresh via scripts/refresh_vnar_bundle.py."
+        )
+    m = _BUNDLED_RELEASE_RE.search(manifest.read_text())
+    if not m:
+        raise RuntimeError(
+            f"Could not parse Release line from {manifest}"
+        )
+    release = m.group(1)
+    print(f"  V-QUEST release (bundled): {release}")
+    return release
+
+
+def _read_bundled_fasta(local_source_dir: Path, gene_prefix: str) -> str | None:
+    """Return the FASTA text at ``{local_source_dir}/{gene_prefix}.fasta``,
+    or ``None`` if that gene is not present in the bundle. Missing genes are
+    treated the same as a 404 in the live path — the caller may still count
+    the entry as a hit if a sibling gene (e.g. IGHJ vs IGHV) resolves.
+    """
+    path = local_source_dir / f"{gene_prefix}.fasta"
+    if not path.is_file():
+        return None
+    return path.read_text()
+
+
 def _dir_from_label(label: str) -> str:
     """Convert a config label to a V-QUEST directory path segment."""
     return label.strip().replace(" ", "_")
@@ -109,6 +152,7 @@ def main(
     output_dir: str | Path | None = None,
     nt_output_dir: str | Path | None = None,
     skip_species_keys: set[str] | None = None,
+    local_source_dir: str | Path | None = None,
 ) -> tuple[list[dict[str, str]], set[str]]:
     """Download V-QUEST reference sequences and write per-species FASTA files.
 
@@ -127,6 +171,13 @@ def main(
         written by a higher-priority source; records for these species are
         dropped before writing so V-QUEST does not shadow OGRDB / GENE-DB
         entries for the same species.
+    local_source_dir :
+        Directory containing pre-downloaded V-QUEST FASTAs plus a SOURCE.txt
+        manifest. When set, the network path (BASE_URL, RELEASE_NOTES_URL) is
+        bypassed entirely; the release string is read from SOURCE.txt and the
+        per-gene FASTAs are read from ``{local_source_dir}/{gene_prefix}.fasta``.
+        Used by the bundled shark VNAR corpus under
+        ``gracer/build_database/data/vnar/``.
 
     Returns
     -------
@@ -137,16 +188,25 @@ def main(
     if not species:
         return [], set()
 
+    local_source_path: Path | None = (
+        Path(local_source_dir) if local_source_dir else None
+    )
+
     # V-QUEST exposes one release at a time; resolve once and validate all pins
-    # against it. Distinct pinned versions in the same build error out — there
-    # is no way to fetch mixed historical releases from V-QUEST.
+    # against it. For the live path, that's the current release from
+    # refseqh.html; for the bundled path, it's whatever release SOURCE.txt
+    # was written against. Distinct pinned versions in the same build error out
+    # — there is no way to fetch mixed historical releases from V-QUEST.
     pinned_versions = {
         (item.get("version", "latest") if isinstance(item, dict) else "latest")
         for item in species
     }
-    resolved_release = resolve_release(
-        next(iter(pinned_versions)) if len(pinned_versions) == 1 else None
-    )
+    if local_source_path is not None:
+        resolved_release = _read_bundled_release(local_source_path)
+    else:
+        resolved_release = resolve_release(
+            next(iter(pinned_versions)) if len(pinned_versions) == 1 else None
+        )
     for pv in pinned_versions:
         if pv != "latest" and pv != resolved_release:
             raise ValueError(
@@ -169,20 +229,25 @@ def main(
         for locus in loci_tuple:
             ig_or_tr = "IG" if locus.startswith("IG") else "TR"
             for gene_prefix in _LOCUS_GENES.get(locus, ()):
-                url = f"{BASE_URL}/{dir_name}/{ig_or_tr}/{gene_prefix}.fasta"
-                print(f"  Downloading {url} ...")
-                fasta_text = _download_fasta(dir_name, ig_or_tr, gene_prefix)
+                if local_source_path is not None:
+                    print(f"  Reading bundled {gene_prefix}.fasta ...")
+                    fasta_text = _read_bundled_fasta(local_source_path, gene_prefix)
+                else:
+                    url = f"{BASE_URL}/{dir_name}/{ig_or_tr}/{gene_prefix}.fasta"
+                    print(f"  Downloading {url} ...")
+                    fasta_text = _download_fasta(dir_name, ig_or_tr, gene_prefix)
                 if fasta_text is None:
                     continue
                 _accumulate_buckets(fasta_text, None, aa_buckets, nt_buckets)
                 any_hit = True
 
         if not any_hit:
+            src = f"bundle {local_source_path}" if local_source_path else f"{BASE_URL}/{dir_name}/"
             raise ValueError(
                 f"V-QUEST: no FASTA files found for label={label!r} under "
-                f"{BASE_URL}/{dir_name}/. Check the label spelling; V-QUEST "
-                "directory names include taxonomic groups (e.g. "
-                "'Chondrichthyes') as well as species."
+                f"{src}. Check the label spelling; V-QUEST directory names "
+                "include taxonomic groups (e.g. 'Chondrichthyes') as well as "
+                "species."
             )
 
         resolved.append({"label": label, "version": resolved_release})

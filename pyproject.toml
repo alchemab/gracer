@@ -52,5 +52,7 @@ include = ["gracer*"]
     "build_database/database/hmms/*",
     "build_database/database/database.json",
     "build_database/default_build_config.yml",
+    "build_database/data/vnar/*.fasta",
+    "build_database/data/vnar/SOURCE.txt",
     "example_data/*.fasta",
 ]

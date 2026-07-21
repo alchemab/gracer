@@ -166,3 +166,81 @@ def test_tsv_and_dataframe_share_columns(tmp_path, annotate_regions):
     assert not only_tsv and not only_df, (
         f"column drift:\n  TSV-only: {sorted(only_tsv)}\n  DF-only:  {sorted(only_df)}"
     )
+
+
+def test_vnar_species_set_registered():
+    """Sanity check: the guard's shark species set covers all 8 taxa carried by
+    IMGT V-QUEST reference under Chondrichthyes/IG/. Guards against a preset
+    that adds a new species without teaching the runtime scheme filter about it.
+    """
+    from gracer.runner import _VNAR_SPECIES_LABELS
+
+    expected = {
+        "Ginglymostoma cirratum",
+        "Carcharhinus leucas",
+        "Carcharhinus plumbeus",
+        "Heterodontus francisci",
+        "Hydrolagus colliei",
+        "Leucoraja erinacea",
+        "Orectolobus maculatus",
+        "Raja eglanteria",
+    }
+    assert _VNAR_SPECIES_LABELS == expected
+
+
+@pytest.mark.parametrize("scheme", ["chothia", "kabat", "martin", "aho"])
+def test_vnar_hits_reject_non_imgt_schemes(scheme):
+    """Directly exercise the guard in number_sequences_from_alignment: any
+    domain whose top HMM hit resolves to a shark species must refuse
+    non-IMGT numbering because those schemes' CDR2 anchors are undefined for
+    VNAR. Bypasses HMM by feeding a hand-built alignment tuple.
+    """
+    from gracer.exceptions import SchemeError
+    from gracer.runner import number_sequences_from_alignment
+
+    fake_state_vector = [(1, "m")]  # non-empty so the guard block executes
+    fake_details = {
+        "species": "Ginglymostoma cirratum",
+        "chain_type": "H",
+        "evalue": 1e-40,
+        "bitscore": 200.0,
+    }
+    fake_alignment = ([], [fake_state_vector], [fake_details], 200.0)
+
+    with pytest.raises(SchemeError, match="only be numbered with the IMGT scheme"):
+        number_sequences_from_alignment(
+            sequences=[("shark_query", "ARQVQLVESGGGLVQPGGSLRLSCAASGFTFS")],
+            alignments=[fake_alignment],
+            scheme=scheme,
+        )
+
+
+def test_vnar_hits_accept_imgt_scheme():
+    """Symmetric to the reject test: IMGT scheme passes the guard even for a
+    shark top-hit. (The subsequent numbering call may still no-op if the
+    fabricated state_vector isn't consistent — the point is the guard doesn't
+    fire.)
+    """
+    from gracer.runner import number_sequences_from_alignment
+
+    fake_state_vector = [(1, "m")]
+    fake_details = {
+        "species": "Ginglymostoma cirratum",
+        "chain_type": "H",
+        "evalue": 1e-40,
+        "bitscore": 200.0,
+    }
+    fake_alignment = ([], [fake_state_vector], [fake_details], 200.0)
+
+    # Should not raise — the guard permits IMGT for shark species.
+    try:
+        number_sequences_from_alignment(
+            sequences=[("shark_query", "ARQVQLVESGGGLVQPGGSLRLSCAASGFTFS")],
+            alignments=[fake_alignment],
+            scheme="imgt",
+        )
+    except Exception as exc:
+        # Any exception here must not be about the scheme rejection.
+        assert "IMGT scheme" not in str(exc), (
+            f"IMGT was rejected for shark species by the VNAR guard: {exc}"
+        )

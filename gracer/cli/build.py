@@ -17,6 +17,23 @@ from gracer.cli.common import (_console, _DB_DIR, _err, _gracer_DIR,
 _FLOW_SEQUENCE_KEYS = {"loci", "source_priority"}
 
 
+# Short attribution reminders emitted once per build for each upstream source
+# that actually contributed records. Both OGRDB and IMGT (GENE-DB + V-QUEST
+# reference) are now openly licensed and require attribution rather than
+# commercial-use warnings — OGRDB has always been permissively licensed; IMGT
+# broadened to CC BY-4.0 on 1 July 2026 with its ELIXIR Core Data Resource
+# designation. The prior CC BY-NC-ND commercial-use warning is therefore
+# obsolete and has been removed.
+_OGRDB_ATTRIBUTION = (
+    "[yellow]Please cite OGRDB in derivative works: "
+    "https://ogrdb.airr-community.org[/yellow]"
+)
+_IMGT_ATTRIBUTION = (
+    "[yellow]Please cite IMGT® in derivative works: "
+    "https://www.imgt.org/about/CitingIMGT.php[/yellow]"
+)
+
+
 class _LockFileDumper(yaml.Dumper):
     """YAML dumper that renders select list keys as flow sequences."""
 
@@ -54,6 +71,7 @@ _PRESETS: dict[str, dict[str, Any]] = {
             ],
         },
         "gene_db": {"species": []},
+        "v_quest": {"species": []},
     },
     "tcr": {
         "ogrdb": {"species": []},
@@ -63,12 +81,28 @@ _PRESETS: dict[str, dict[str, Any]] = {
                 {"label": "Mus musculus", "loci": ["TRA", "TRB", "TRG", "TRD"]},
             ],
         },
+        "v_quest": {"species": []},
     },
     "vhh": {
         "ogrdb": {"species": []},
         "gene_db": {
             "species": [
                 {"label": "Vicugna pacos", "loci": ["IGH"]},
+            ],
+        },
+        "v_quest": {"species": []},
+    },
+    # Shark IgNAR/VNAR heavy-chain-only domains. IMGT/GENE-DB does not carry
+    # any Chondrichthyes germlines; V-QUEST reference does (108 IGHV alleles
+    # across 8 elasmobranch species, IGHJ, IGHD). Numbering uses conventional
+    # heavy-chain schemes — no VNAR-native scheme exists yet — so germline
+    # calls are indicative rather than precise.
+    "vnar": {
+        "ogrdb": {"species": []},
+        "gene_db": {"species": []},
+        "v_quest": {
+            "species": [
+                {"label": "Chondrichthyes", "loci": ["IGH"]},
             ],
         },
     },
@@ -81,9 +115,9 @@ VALID_PRESETS: tuple[str, ...] = tuple(_PRESETS)
 def _expand_presets(presets: list[str]) -> dict[str, Any]:
     """Merge one or more presets into an in-memory build config dict.
 
-    Presets are opaque: each contributes fixed OGRDB and/or GENE-DB species
-    lists. Duplicates across presets are silently allowed (no preset overlaps
-    today; merging preserves order).
+    Presets are opaque: each contributes fixed OGRDB, GENE-DB, and/or V-QUEST
+    species lists. Duplicates across presets are silently allowed (no preset
+    overlaps today; merging preserves order).
     """
     unknown = [p for p in presets if p not in _PRESETS]
     if unknown:
@@ -95,14 +129,16 @@ def _expand_presets(presets: list[str]) -> dict[str, Any]:
 
     ogrdb_species: list[dict[str, Any]] = []
     genedb_species: list[dict[str, Any]] = []
+    vquest_species: list[dict[str, Any]] = []
     for name in presets:
         p = _PRESETS[name]
         ogrdb_species.extend(p["ogrdb"]["species"])
         genedb_species.extend(p["gene_db"]["species"])
+        vquest_species.extend(p.get("v_quest", {}).get("species", []))
 
     cfg: dict[str, Any] = {
         "schema_version": 1,
-        "source_priority": ["ogrdb", "gene_db", "custom_fasta"],
+        "source_priority": ["ogrdb", "gene_db", "v_quest", "custom_fasta"],
         "filters": {"exclude_pseudogenes": True, "exclude_partial": True},
         "ogrdb": (
             {"enabled": True, "version": "latest", "species": ogrdb_species}
@@ -112,6 +148,11 @@ def _expand_presets(presets: list[str]) -> dict[str, Any]:
         "gene_db": (
             {"enabled": True, "version": "latest", "species": genedb_species}
             if genedb_species
+            else {"enabled": False}
+        ),
+        "v_quest": (
+            {"enabled": True, "version": "latest", "species": vquest_species}
+            if vquest_species
             else {"enabled": False}
         ),
         "custom_fasta": [],
@@ -125,6 +166,7 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
 
     ogrdb_cfg = cfg.get("ogrdb") or {}
     gene_db_cfg = cfg.get("gene_db") or {}
+    v_quest_cfg = cfg.get("v_quest") or {}
 
     if ogrdb_cfg.get("enabled", False) and not ogrdb_cfg.get("species"):
         _err.print(
@@ -138,12 +180,26 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
         )
         raise typer.Exit(1)
 
+    if v_quest_cfg.get("enabled", False) and not v_quest_cfg.get("species"):
+        _err.print(
+            "[bold red]Error:[/bold red] v_quest.enabled is true but v_quest.species is empty or missing."
+        )
+        raise typer.Exit(1)
+
     # Reverse trap: species listed but not enabled. Under current semantics
     # this silently downloads nothing, which is almost always a config mistake.
     if gene_db_cfg.get("species") and not gene_db_cfg.get("enabled", False):
         _err.print(
             "[bold red]Error:[/bold red] gene_db.species is populated but gene_db.enabled is not true; "
             "IMGT/GENE-DB would be silently skipped. Add `enabled: true` under gene_db, or remove "
+            "the species list if this section is intentionally disabled."
+        )
+        raise typer.Exit(1)
+
+    if v_quest_cfg.get("species") and not v_quest_cfg.get("enabled", False):
+        _err.print(
+            "[bold red]Error:[/bold red] v_quest.species is populated but v_quest.enabled is not true; "
+            "V-QUEST reference would be silently skipped. Add `enabled: true` under v_quest, or remove "
             "the species list if this section is intentionally disabled."
         )
         raise typer.Exit(1)
@@ -203,13 +259,40 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
                 )
                 raise typer.Exit(1)
 
+    # V-QUEST versions are IMGT release strings like "202625-4"; only "latest"
+    # or an exact match against the current live release is accepted (V-QUEST
+    # does not expose historical releases, so pinning is best-effort audit).
+    for item in v_quest_cfg.get("species") or []:
+        if not isinstance(item, dict):
+            continue
+        loci = item.get("loci")
+        if loci:
+            unknown = sorted(set(loci) - _VALID_LOCI)
+            if unknown:
+                _err.print(
+                    f"[bold red]Error:[/bold red] Unknown loci {unknown} for {item.get('label')!r}. "
+                    f"Valid: {sorted(_VALID_LOCI)}."
+                )
+                raise typer.Exit(1)
+        per_ver = item.get("version")
+        if per_ver is not None:
+            per_ver_str = str(per_ver)
+            if per_ver_str != "latest" and not re.match(
+                r"^\d{6}-\d+$", per_ver_str
+            ):
+                _err.print(
+                    f'[bold red]Error:[/bold red] v_quest species version for {item.get("label")!r} '
+                    f'must be "latest" or an IMGT release string like "202625-4", got {per_ver_str!r}.'
+                )
+                raise typer.Exit(1)
 
-def _import_pipeline() -> tuple[Any, Any, Any]:
+
+def _import_pipeline() -> tuple[Any, Any, Any, Any]:
     """Import build pipeline modules from the build_database package."""
     from gracer.build_database import (fetch_genedb, fetch_ogrdb,
-                                          format_alignments)
+                                          fetch_vquest, format_alignments)
 
-    return fetch_genedb, fetch_ogrdb, format_alignments
+    return fetch_genedb, fetch_ogrdb, fetch_vquest, format_alignments
 
 
 def _build_database(
@@ -243,10 +326,11 @@ def _build_database(
     elif not build_config and not Path("build_config.yml").exists() and cli_custom_fasta:
         cfg = {
             "schema_version": 1,
-            "source_priority": ["ogrdb", "gene_db", "custom_fasta"],
+            "source_priority": ["ogrdb", "gene_db", "v_quest", "custom_fasta"],
             "filters": {"exclude_pseudogenes": True, "exclude_partial": True},
             "ogrdb": {"enabled": False},
             "gene_db": {"enabled": False},
+            "v_quest": {"enabled": False},
             "custom_fasta": [],
         }
         _console.print("Using custom FASTA only (no OGRDB or IMGT/GENE-DB downloads).")
@@ -261,7 +345,8 @@ def _build_database(
             config_path = _gracer_DIR / "build_database" / "default_build_config.yml"
             _console.print(
                 "Using package default build config (OGRDB: human + mouse IG). "
-                "[dim]Tip: for TCR or VHH builds, try --preset tcr / --preset vhh; "
+                "[dim]Tip: for TCR, VHH, or shark VNAR builds, try "
+                "--preset tcr / --preset vhh / --preset vnar; "
                 "see `gracer --help` for the full list.[/dim]"
             )
 
@@ -283,9 +368,12 @@ def _build_database(
             "Some fields may be ignored."
         )
 
-    _SUPPORTED_PRIORITY = ["ogrdb", "gene_db", "custom_fasta"]
+    _SUPPORTED_PRIORITY = ["ogrdb", "gene_db", "v_quest", "custom_fasta"]
+    # Accept the pre-v_quest three-source priority list too so old lockfiles
+    # and configs written before v_quest existed still load cleanly.
+    _LEGACY_PRIORITY   = ["ogrdb", "gene_db", "custom_fasta"]
     source_priority = cfg.get("source_priority", _SUPPORTED_PRIORITY)
-    if source_priority != _SUPPORTED_PRIORITY:
+    if source_priority not in (_SUPPORTED_PRIORITY, _LEGACY_PRIORITY):
         _err.print(
             f"[yellow]Warning:[/yellow] source_priority {source_priority!r} differs from "
             f"the only supported order {_SUPPORTED_PRIORITY!r}; using default order."
@@ -293,11 +381,14 @@ def _build_database(
 
     gene_db_cfg = cfg.get("gene_db") or {}
     ogrdb_cfg = cfg.get("ogrdb") or {}
+    v_quest_cfg = cfg.get("v_quest") or {}
     filters_cfg = cfg.get("filters") or {}
     genedb_enabled = bool(gene_db_cfg.get("enabled", False))
     genedb_global_version = gene_db_cfg.get("version", "latest")
     genedb_species_raw = gene_db_cfg.get("species") or []
     ogrdb_species = ogrdb_cfg.get("species") or []
+    vquest_enabled = bool(v_quest_cfg.get("enabled", False))
+    vquest_species = v_quest_cfg.get("species") or [] if vquest_enabled else []
     exclude_pseudogenes = bool(filters_cfg.get("exclude_pseudogenes", False))
     exclude_partial = bool(filters_cfg.get("exclude_partial", False))
 
@@ -346,9 +437,9 @@ def _build_database(
             _err.print(f"[bold red]Error:[/bold red] custom_fasta path not found: {p}")
             raise typer.Exit(1)
 
-    if not use_genedb and not ogrdb_species and not custom_fasta_list:
+    if not use_genedb and not ogrdb_species and not vquest_species and not custom_fasta_list:
         _err.print(
-            "[bold red]Error:[/bold red] no species configured. Set ogrdb.species, gene_db.version, or custom_fasta."
+            "[bold red]Error:[/bold red] no species configured. Set ogrdb.species, gene_db.species, v_quest.species, or custom_fasta."
         )
         raise typer.Exit(1)
 
@@ -358,7 +449,7 @@ def _build_database(
         )
         raise typer.Exit(1)
 
-    fetch_genedb, fetch_ogrdb, format_alignments = _import_pipeline()
+    fetch_genedb, fetch_ogrdb, fetch_vquest, format_alignments = _import_pipeline()
 
     with tempfile.TemporaryDirectory() as _tmpdir:
         tmpdir = Path(_tmpdir)
@@ -375,7 +466,7 @@ def _build_database(
         ogrdb_written: set[str] = set()
         per_entry_set_versions: dict[tuple[str, str | None], dict[str, int]] = {}
         if ogrdb_species:
-            _console.print("[bold cyan]\\[1a/4][/bold cyan] Downloading from OGRDB...")
+            _console.print("[bold cyan]\\[1a/5][/bold cyan] Downloading from OGRDB...")
             # Extract pinned set versions keyed by (label, strain) from resolved config
             pre_resolved: dict[tuple[str, str | None], dict[str, int]] = {}
             for item in fetch_ogrdb._expand_species_items(ogrdb_species):
@@ -425,28 +516,61 @@ def _build_database(
             ]
             if remaining:
                 _console.print(
-                    "[bold cyan]\\[1b/4][/bold cyan] Downloading from IMGT/GENE-DB..."
+                    "[bold cyan]\\[1b/5][/bold cyan] Downloading from IMGT/GENE-DB..."
                 )
                 resolved_genedb_entries = fetch_genedb.main(
                     species=remaining,
                     output_dir=tmpdir,
                     nt_output_dir=tmpdir,
                 )
-                _console.print(
-                    "\n[yellow] IMGT® software and data are provided to the academic users and NPO's"
-                    " (Not for Profit Organization(s)) under the CC BY-NC-ND 4.0 license."
-                    " Any other use of IMGT® material, from the private sector, needs a financial"
-                    " arrangement with CNRS.[/yellow]\n"
-                )
 
-        # ── Step 1c: custom FASTA files ────────────────────────────────────
+        # ── Step 1c: V-QUEST reference directory ────────────────────────────
+        # Runs after gene_db so higher-priority sources win on species overlap.
+        # Entry-level dedupe (as gene_db does against ogrdb) isn't sufficient
+        # here because V-QUEST entries can be taxonomic groups covering many
+        # species; instead fetch_vquest.main drops records for species already
+        # written by ogrdb/gene_db before writing.
+        resolved_vquest_entries: list[dict[str, str]] = []
+        vquest_written: set[str] = set()
+        if vquest_species:
+            _console.print(
+                "[bold cyan]\\[1c/5][/bold cyan] Downloading from IMGT/V-QUEST reference..."
+            )
+            genedb_written = {
+                fetch_genedb.normalise_species(e["label"]) or ""
+                for e in resolved_genedb_entries
+            }
+            genedb_written.discard("")
+            try:
+                resolved_vquest_entries, vquest_written = fetch_vquest.main(
+                    species=vquest_species,
+                    output_dir=tmpdir,
+                    nt_output_dir=tmpdir,
+                    skip_species_keys=ogrdb_written | genedb_written,
+                )
+            except Exception as exc:
+                if isinstance(exc, (requests.ConnectionError, requests.Timeout)):
+                    _console.print(
+                        "[bold red]Error:[/bold red] Could not reach IMGT V-QUEST "
+                        f"({exc.__class__.__name__}). Check your network connection "
+                        "and try again."
+                    )
+                elif isinstance(exc, ValueError):
+                    _console.print(f"[bold red]Error:[/bold red] {exc}")
+                else:
+                    _console.print(
+                        f"[bold red]Error:[/bold red] V-QUEST download failed: {exc}"
+                    )
+                raise typer.Exit(1)
+
+        # ── Step 1d: custom FASTA files ────────────────────────────────────
         if custom_fasta_list:
             from gracer.build_database.custom_fasta import \
                 process_custom_fasta
             from gracer.exceptions import CustomFastaError
 
             _console.print(
-                "[bold cyan]\\[1c/4][/bold cyan] Processing custom FASTA files..."
+                "[bold cyan]\\[1d/5][/bold cyan] Processing custom FASTA files..."
             )
             for entry in custom_fasta_list:
                 try:
@@ -459,8 +583,17 @@ def _build_database(
                     _err.print(f"[bold red]Error:[/bold red] {exc}")
                     raise typer.Exit(1)
 
+        # ── Attribution reminders: one line per upstream source used ─────────
+        # Deduped across gene_db + v_quest so a combined preset (e.g. antibody
+        # + vnar) does not emit the IMGT line twice. Custom FASTA carries the
+        # user's own provenance so no reminder is emitted for it.
+        if ogrdb_written:
+            _console.print(_OGRDB_ATTRIBUTION)
+        if resolved_genedb_entries or resolved_vquest_entries:
+            _console.print(_IMGT_ATTRIBUTION)
+
         # ── Step 2: format alignments ───────────────────────────────────────
-        _console.print("[bold cyan]\\[2/4][/bold cyan] Formatting alignments...")
+        _console.print("[bold cyan]\\[2/5][/bold cyan] Formatting alignments...")
         format_alignments.main(
             work_dir=tmpdir,
             exclude_pseudogenes=exclude_pseudogenes,
@@ -468,7 +601,7 @@ def _build_database(
         )
 
         # ── Step 3 & 4: build + press HMMs (pyhmmer, no external binaries) ───
-        _console.print("[bold cyan]\\[3/4][/bold cyan] Building HMM database...")
+        _console.print("[bold cyan]\\[3/5][/bold cyan] Building HMM database...")
         alphabet = pyhmmer.easel.Alphabet.amino()
         background = pyhmmer.plan7.Background(alphabet)
         builder = pyhmmer.plan7.Builder(alphabet, architecture="hand")
@@ -490,7 +623,7 @@ def _build_database(
             for hmm in hmms:
                 hmm.write(fh)
 
-        _console.print("[bold cyan]\\[4/4][/bold cyan] Pressing HMM database...")
+        _console.print("[bold cyan]\\[4/5][/bold cyan] Pressing HMM database...")
         pyhmmer.hmmer.hmmpress(hmms, str(hmm_file_path))
 
         # ── Install results ─────────────────────────────────────────────────
@@ -554,6 +687,11 @@ def _build_database(
         resolved_cfg["gene_db"] = {"enabled": True, "species": resolved_genedb_entries}
     else:
         resolved_cfg["gene_db"] = {"enabled": False}
+    if resolved_vquest_entries:
+        resolved_cfg["v_quest"] = {"enabled": True, "species": resolved_vquest_entries}
+    else:
+        resolved_cfg["v_quest"] = {"enabled": False}
+    resolved_cfg["source_priority"] = _SUPPORTED_PRIORITY
     resolved_config_path = _DB_DIR / "gracer-build.lock.yml"
     resolved_config_path.write_text(
         yaml.dump(resolved_cfg, Dumper=_LockFileDumper, default_flow_style=False, allow_unicode=True)

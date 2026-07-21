@@ -53,6 +53,25 @@ _NumberFn = Callable[
 ]
 
 valid_schemes = frozenset(["imgt", "chothia", "kabat", "martin", "aho"])
+
+# Shark IgNAR/VNAR heavy-chain-only domains have a non-canonical framework
+# (deleted CDR2, extra type-1 CDR1–CDR3 disulfide, shorter FR). The Chothia,
+# Kabat, Martin, and AHo schemes all assume a conventional V-Ig CDR1/CDR2/CDR3
+# framework and produce meaningless positions when applied to VNAR. IMGT's
+# gapped position system tolerates the shorter framework enough to give a
+# useful (though still approximate) numbering, so we hard-fail non-IMGT
+# schemes for shark-species hits rather than emit misleading output.
+_VNAR_SPECIES_LABELS = frozenset({
+    "Ginglymostoma cirratum",
+    "Carcharhinus leucas",
+    "Carcharhinus plumbeus",
+    "Heterodontus francisci",
+    "Hydrolagus colliei",
+    "Leucoraja erinacea",
+    "Orectolobus maculatus",
+    "Raja eglanteria",
+})
+
 chain_type_to_class = {
     "H": "H",
     "K": "L",
@@ -326,6 +345,18 @@ def number_sequences_from_alignment(
             details["scheme"] = scheme
 
             if state_vector and details["chain_type"] in restrict:
+                if (
+                    scheme != "imgt"
+                    and details.get("species") in _VNAR_SPECIES_LABELS
+                ):
+                    raise SchemeError(
+                        f"Shark VNAR domain (top HMM hit: "
+                        f"{details['species']!r}) can only be numbered with the "
+                        f"IMGT scheme; requested {scheme!r}. VNAR has a deleted "
+                        "CDR2 and non-canonical framework, so Chothia/Kabat/"
+                        "Martin/AHo positions are undefined for it. Re-run with "
+                        "-s imgt, or filter shark sequences out of the input."
+                    )
                 try:
                     ct = details["chain_type"]
                     numbering, start, end = number_sequence_from_alignment(

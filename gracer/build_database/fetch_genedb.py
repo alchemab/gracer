@@ -120,6 +120,20 @@ _SPECIES_MAP = {
     "Sus scrofa":            "Sus_scrofa",
     "Vicugna pacos":         "Vicugna_pacos",
     "Bos taurus":            "Bos_taurus",
+    # Chondrichthyes (from V-QUEST reference directory). IMGT ships nurse
+    # shark under the misspelling "Ginglyomostoma" (missing an 's'), and uses
+    # inconsistent Hydrolagus spellings across V/J/D files ("colliei" in V
+    # but "collie" in J and D). Both misspellings map to the correctly-spelled
+    # species key so all per-locus records land in one bucket.
+    "Ginglyomostoma cirratum": "Ginglymostoma_cirratum",
+    "Carcharhinus leucas":     "Carcharhinus_leucas",
+    "Carcharhinus plumbeus":   "Carcharhinus_plumbeus",
+    "Heterodontus francisci":  "Heterodontus_francisci",
+    "Hydrolagus colliei":      "Hydrolagus_colliei",
+    "Hydrolagus collie":       "Hydrolagus_colliei",
+    "Leucoraja erinacea":      "Leucoraja_erinacea",
+    "Orectolobus maculatus":   "Orectolobus_maculatus",
+    "Raja eglanteria":         "Raja_eglanteria",
 }
 
 # IMGT allele prefix → (chain_type, gene_type)
@@ -135,7 +149,20 @@ _GENE_MAP = {
 
 _TCR_CHAINS     = frozenset("ABGD")
 _TCR_SPECIES    = frozenset({"Homo_sapiens", "Mus_musculus"})
-_NO_LIGHT_CHAIN = frozenset({"Vicugna_pacos"})
+# Species/taxa whose curated germlines are heavy-chain only. Camelid VHH and
+# shark VNAR/IgNAR loci carry no light-chain counterpart, so any stray K/L
+# records (from mislabelling upstream) are dropped rather than trusted.
+_NO_LIGHT_CHAIN = frozenset({
+    "Vicugna_pacos",
+    "Ginglymostoma_cirratum",
+    "Carcharhinus_leucas",
+    "Carcharhinus_plumbeus",
+    "Heterodontus_francisci",
+    "Hydrolagus_colliei",
+    "Leucoraja_erinacea",
+    "Orectolobus_maculatus",
+    "Raja_eglanteria",
+})
 
 _REGION_GENE = {"V-REGION": "V", "J-REGION": "J", "D-REGION": "D"}
 

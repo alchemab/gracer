@@ -189,7 +189,9 @@ def main(
             "--preset",
             help=(
                 "Build preset (repeatable): 'antibody' (OGRDB human+mouse IG), "
-                "'tcr' (GENE-DB human+mouse TCR), 'vhh' (GENE-DB alpaca IGH). "
+                "'tcr' (GENE-DB human+mouse TCR), 'vhh' (GENE-DB alpaca IGH), "
+                "'vnar' (V-QUEST Chondrichthyes IGH; experimental — shark VNAR "
+                "hits can only be numbered with --scheme imgt). "
                 "Mutually exclusive with --build-config."
             ),
             rich_help_panel="Database build",

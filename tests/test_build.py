@@ -281,12 +281,13 @@ class TestSplitAndWrite:
 
 class TestExpandPresets:
     def test_valid_presets_registered(self):
-        assert set(VALID_PRESETS) == {"antibody", "tcr", "vhh"}
+        assert set(VALID_PRESETS) == {"antibody", "tcr", "vhh", "vnar"}
 
     def test_antibody_preset_uses_ogrdb_only(self):
         cfg = _expand_presets(["antibody"])
         assert cfg["ogrdb"]["enabled"] is True
         assert cfg["gene_db"] == {"enabled": False}
+        assert cfg["v_quest"] == {"enabled": False}
         labels = [s["label"] for s in cfg["ogrdb"]["species"]]
         assert labels == ["Homo sapiens", "Mus musculus"]
 
@@ -294,6 +295,7 @@ class TestExpandPresets:
         cfg = _expand_presets(["tcr"])
         assert cfg["ogrdb"] == {"enabled": False}
         assert cfg["gene_db"]["enabled"] is True
+        assert cfg["v_quest"] == {"enabled": False}
         for entry in cfg["gene_db"]["species"]:
             assert entry["loci"] == ["TRA", "TRB", "TRG", "TRD"]
 
@@ -301,16 +303,28 @@ class TestExpandPresets:
         cfg = _expand_presets(["vhh"])
         assert cfg["ogrdb"] == {"enabled": False}
         assert cfg["gene_db"]["enabled"] is True
+        assert cfg["v_quest"] == {"enabled": False}
         assert cfg["gene_db"]["species"] == [
             {"label": "Vicugna pacos", "loci": ["IGH"]}
         ]
 
+    def test_vnar_preset_uses_v_quest_only(self):
+        cfg = _expand_presets(["vnar"])
+        assert cfg["ogrdb"] == {"enabled": False}
+        assert cfg["gene_db"] == {"enabled": False}
+        assert cfg["v_quest"]["enabled"] is True
+        assert cfg["v_quest"]["species"] == [
+            {"label": "Chondrichthyes", "loci": ["IGH"]}
+        ]
+
     def test_combined_presets_merge(self):
-        cfg = _expand_presets(["antibody", "tcr", "vhh"])
+        cfg = _expand_presets(["antibody", "tcr", "vhh", "vnar"])
         assert cfg["ogrdb"]["enabled"] is True
         assert cfg["gene_db"]["enabled"] is True
+        assert cfg["v_quest"]["enabled"] is True
         assert len(cfg["ogrdb"]["species"]) == 2
         assert len(cfg["gene_db"]["species"]) == 3
+        assert len(cfg["v_quest"]["species"]) == 1
 
     def test_unknown_preset_errors(self):
         import click

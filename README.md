@@ -1,7 +1,7 @@
 # GRACER — Germline-Resolved Adaptive receptor Characterization Engine for Repertoires
 
 - **Declarative and versioned germline build pipeline** — driven by a single `build_config.yml`; downloads from OGRDB and IMGT/GENE-DB
-- **Build presets** — `--preset {antibody,tcr,vhh}` for frictionless TCR and VHH database builds without writing a config
+- **Build presets** — `--preset {antibody,tcr,vhh,vnar}` for frictionless TCR, VHH, and shark VNAR database builds without writing a config
 - **AIRR-schema-conformant TSV (amino-acid subset)** — output follows the [AIRR Community rearrangement schema](https://docs.airr-community.org/en/stable/datarep/rearrangements.html) for the amino-acid-derivable fields; nucleotide-mandatory fields (`sequence`, `sequence_alignment`, `germline_alignment`, `junction`, CIGARs) are unavailable from AA input. This is not equivalent to formal AIRR Software WG endorsement. See [docs/output-format.md](docs/output-format.md#airr-conformance-note).
 - **No external binaries** — HMM operations use [pyhmmer](https://pyhmmer.readthedocs.io); no HMMER3 or muscle installation required
 - **Optimised post-processing** — vectorised germline scoring and O(n) result handling for higher throughput
@@ -24,11 +24,12 @@ gracer --build
 
 This downloads the latest releases from [OGRDB](https://ogrdb.airr-community.org) for *Homo sapiens* and *Mus musculus* (C57BL/6 and C57BL/6J).
 
-For TCR or VHH databases, use `--preset`:
+For TCR, VHH, or shark VNAR databases, use `--preset`:
 
 ```bash
 gracer --build --preset tcr    # human + mouse TRA/B/G/D from IMGT/GENE-DB
 gracer --build --preset vhh    # Vicugna pacos IGH from IMGT/GENE-DB
+gracer --build --preset vnar   # Chondrichthyes IGH from IMGT/V-QUEST reference (imgt scheme only)
 gracer --build --preset antibody --preset tcr --preset vhh    # combined
 ```
 
@@ -108,10 +109,12 @@ gracer --build --build-config gracer-build.lock.yml
 
 ## Acknowledgements
 
-IMGT/GENE-DB snapshots are accessed via [JamieHeather/genedb-releases](https://github.com/JamieHeather/genedb-releases), maintained by Jamie Heather.
+Germline sequences are fetched at build time from [OGRDB](https://ogrdb.airr-community.org) (Open Germline Receptor Database), [IMGT/GENE-DB](https://www.imgt.org/genedb/) via the [JamieHeather/genedb-releases](https://github.com/JamieHeather/genedb-releases) archive maintained by Jamie Heather, and [IMGT/V-QUEST reference directory](https://www.imgt.org/download/V-QUEST/IMGT_V-QUEST_reference_directory/). As of 1 July 2026, IMGT® is an [ELIXIR Core Data Resource](https://elixir-europe.org/platforms/data/core-data-resources) and its data are provided under the CC BY-4.0 licence to both public and private users. Please cite the databases you build against — GRACER prints attribution reminders at the end of each `gracer --build`.
+
+Portions of the numbering scheme code are adapted from [ANARCI](https://github.com/oxpig/ANARCI) (Dunbar & Deane, 2016) under BSD 3-Clause; see [LICENSE.ANARCI](LICENSE.ANARCI) for the upstream licence and copyright.
 
 ---
 
 ## Licence
 
-BSD 3-Clause. See [LICENCE](LICENCE)
+GRACER is BSD 3-Clause. See [LICENCE](LICENCE).

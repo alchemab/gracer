@@ -100,7 +100,12 @@ def read_alignment(
                 try:
                     if fields["accession_number"] == "None":
                         continue
-                    if exclude_pseudogenes and fields["functionality"] != "F":
+                    # IMGT functionality convention: "F" = functional; "(F)"
+                    # and "[F]" = functional with weaker germline evidence
+                    # (cDNA-only, or potentially deleterious change) — still
+                    # functional. "P" = pseudogene, "ORF" = open reading frame.
+                    # V-QUEST ships ~93% of Chondrichthyes IGHV as "(F)".
+                    if exclude_pseudogenes and fields["functionality"].strip("()[]") != "F":
                         continue
                     if exclude_partial and fields["partial"].strip():
                         continue

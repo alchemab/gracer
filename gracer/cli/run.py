@@ -11,14 +11,24 @@ from gracer.cli.common import (_console, _DB_DIR, _err, _FASTA_SUFFIXES,
                                 _gracer_DIR, app)
 
 
-def _read_input_file(filepath: str, sequence_column: str = "sequence_aa") -> list[str]:
-    """Read sequences from a FASTA, AIRR TSV, CSV, or Parquet file, or stdin ('-')."""
+def _read_input_file(
+    filepath: str, sequence_column: str = "sequence_aa"
+) -> tuple[list[str] | None, list[str]]:
+    """Read sequences from a FASTA, AIRR TSV, CSV, or Parquet file, or stdin ('-').
+
+    Returns ``(sequence_ids, sequences)``. ``sequence_ids`` is a list of
+    per-sequence IDs (first whitespace-separated token of the FASTA description)
+    for FASTA inputs, and ``None`` for tabular inputs (which currently fall back
+    to row indices downstream).
+    """
     from gracer.runner import read_fasta
 
     if filepath == "-":
         from Bio import SeqIO
 
-        return [str(r.seq) for r in SeqIO.parse(sys.stdin, "fasta")]  # type: ignore[no-untyped-call]
+        records = list(SeqIO.parse(sys.stdin, "fasta"))  # type: ignore[no-untyped-call]
+        ids = [r.id for r in records]
+        return ids, [str(r.seq) for r in records]
 
     path = Path(filepath)
     stem = path.stem
@@ -28,7 +38,12 @@ def _read_input_file(filepath: str, sequence_column: str = "sequence_aa") -> lis
     base_suffix = Path(stem).suffix.lower() if is_gz else suffix
 
     if base_suffix in _FASTA_SUFFIXES:
-        return [seq for _, seq in read_fasta(filepath)]
+        ids: list[str] = []
+        seqs: list[str] = []
+        for desc, seq in read_fasta(filepath):
+            ids.append(desc.split()[0] if desc else "")
+            seqs.append(seq)
+        return ids, seqs
 
     import pandas as pd
 
@@ -39,7 +54,7 @@ def _read_input_file(filepath: str, sequence_column: str = "sequence_aa") -> lis
                 f"[bold red]Error:[/bold red] Input Parquet must have a '{sequence_column}' column."
             )
             raise typer.Exit(1)
-        return list(df[sequence_column].tolist())
+        return None, list(df[sequence_column].tolist())
 
     delimiter = "\t" if base_suffix == ".tsv" else ","
     df = pd.read_csv(filepath, delimiter=delimiter)
@@ -48,7 +63,7 @@ def _read_input_file(filepath: str, sequence_column: str = "sequence_aa") -> lis
             f"[bold red]Error:[/bold red] Input TSV/CSV must have a '{sequence_column}' column."
         )
         raise typer.Exit(1)
-    return list(df[sequence_column].tolist())
+    return None, list(df[sequence_column].tolist())
 
 
 _EXAMPLE_FASTA = _gracer_DIR / "example_data" / "OAS_Jaffe2022_subset.fasta"
@@ -507,7 +522,9 @@ def main(
         species = [use_species]
 
     try:
-        sequences = _read_input_file(input_file, sequence_column=sequence_column)
+        sequence_ids, sequences = _read_input_file(
+            input_file, sequence_column=sequence_column
+        )
     except typer.Exit:
         raise
     except Exception as e:
@@ -541,6 +558,7 @@ def main(
                 igblastn=igblastn,
             ),
             outfile,
+            sequence_ids=sequence_ids,
             annotate_regions=annotate_regions or igblastp or igblastn,
         )
 

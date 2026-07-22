@@ -124,6 +124,13 @@ def test_cli_fasta_input(fasta_file, tmp_path):
     assert _row_count(outfile) == len(SEQUENCES)
 
 
+def test_cli_fasta_preserves_sequence_ids(fasta_file, tmp_path):
+    outfile = _run_cli(fasta_file, tmp_path)
+    with outfile.open(newline="") as fh:
+        got_ids = [r["sequence_id"] for r in csv.DictReader(fh, delimiter="\t")]
+    assert got_ids == NAMES
+
+
 def test_cli_tsv_input(tsv_file, tmp_path):
     outfile = _run_cli(tsv_file, tmp_path)
     assert outfile.exists()

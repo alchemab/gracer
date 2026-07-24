@@ -185,7 +185,7 @@ ncpu > 1  AND  unique sequences in batch ≥ _POOL_THRESHOLD_PER_CPU × ncpu
 
 With the default `_POOL_THRESHOLD_PER_CPU = 7_500` and `ncpu = 10`, Pool
 kicks in only when a single batch contains ≥ 75,000 unique sequences.
-Because the default `batch_size = 10,000`, Pool is effectively never used
+Because the default `batch_size = 2,000`, Pool is effectively never used
 in practice at default settings. All numbering runs single-threaded in the
 main process.
 
@@ -198,7 +198,7 @@ Benchmarks show essentially identical wall-clock times for `ncpu=1` and
 compounding reasons:
 
 **1. The numbering Pool never engages at default batch size.**  
-With `batch_size=10,000`, each batch has at most 10,000 unique sequences —
+With `batch_size=2,000`, each batch has at most 2,000 unique sequences —
 well below the 75,000 threshold required to spawn Pool workers. Every run,
 regardless of `ncpu`, executes single-threaded Python numbering.
 
@@ -206,7 +206,7 @@ regardless of `ncpu`, executes single-threaded Python numbering.
 pyhmmer's `hmmscan` uses SIMD-vectorised C code (SSE2/AVX2) internally.
 At `ncpu=1` it processes sequences sequentially but each alignment is
 already highly optimised at the instruction level. The overhead of spawning
-10 C threads for a batch of 10,000 short antibody sequences (~120 residues
+10 C threads for a batch of 2,000 short antibody sequences (~120 residues
 each) does not recover the thread management cost, so wall time stays flat.
 
 The practical upshot: for datasets up to ~500k sequences, `ncpu=1` and
@@ -235,9 +235,9 @@ for result in stream_gracer(sequences, scheme="imgt", ncpu=4):
 | `run_gracer` | O(total input) — all results held in memory |
 | `stream_gracer` | O(batch_size) — one batch in memory at a time |
 
-At 100k sequences with default `batch_size=10,000`, `run_gracer` holds
+At 100k sequences with default `batch_size=2,000`, `run_gracer` holds
 all 100k results simultaneously, while `stream_gracer` holds at most
-10,000 at any moment. If the caller discards results as they arrive (e.g.
+2,000 at any moment. If the caller discards results as they arrive (e.g.
 writing to a file), peak RSS stays flat regardless of input size.
 
 ### Trade-offs vs `run_gracer`

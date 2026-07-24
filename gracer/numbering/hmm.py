@@ -240,13 +240,17 @@ class _DomainRecord(NamedTuple):
 
 
 def _parse_hmmer_query(
-    tophits: Any,
+    hit_pairs: list[tuple[str, Any]],
     seq_len: int,
     bit_score_threshold: float = 80,
     hmmer_species: list[str] | None = None,
 ) -> tuple[list[dict[str, object]], list[StateVector], list[dict[str, object]], float]:
     """
-    Extract numbered domains from a pyhmmer TopHits object for one query sequence.
+    Extract numbered domains from a list of (hmm_name, hit) pairs for one query sequence.
+
+    hit_pairs comes from either:
+      - hmmscan output (per-sequence TopHits, hit.name == HMM name)
+      - hmmsearch output (pivoted per-sequence, hmm_name from tophits.query.name)
 
     Returns (hit_table, state_vectors, top_descriptions, top_score) where:
       hit_table        – list[dict] of all HMMER hits above threshold
@@ -254,21 +258,19 @@ def _parse_hmmer_query(
       top_descriptions – list[dict] of metadata for each domain (parallel to state_vectors)
       top_score        – best bitscore seen regardless of threshold
     """
-    all_pairs = [(hit, domain) for hit in tophits for domain in hit.domains]
-    top_score = max((d.score for _, d in all_pairs), default=0.0)
-    if not all_pairs:
+    all_triples = [(name, hit, domain) for name, hit in hit_pairs for domain in hit.domains]
+    top_score = max((d.score for _, _, d in all_triples), default=0.0)
+    if not all_triples:
         return [], [], [], top_score
 
     species_prefix = (
         tuple(label_to_key(s) for s in hmmer_species) if hmmer_species else None
     )
 
-    # Decode names and parse species/chain once per (hit, domain) pair.
     candidates: list[_DomainRecord] = []
-    for hit, domain in all_pairs:
+    for name, hit, domain in all_triples:
         if domain.score < bit_score_threshold:
             continue
-        name = _as_str(hit.name)
         if species_prefix and not name.startswith(species_prefix):
             continue
         parts = name.split("_")
@@ -328,6 +330,77 @@ def _parse_hmmer_query(
     return hit_table, state_vectors, top_descriptions, top_score
 
 
+def _residue_balanced_bounds(
+    sequence_list: list[tuple[str, str]], n_chunks: int,
+) -> list[tuple[int, int]]:
+    """Split sequence_list into n_chunks residue-balanced [start, end) index ranges.
+
+    Same balancing rule as pyhmmer's _ReverseSEARCHDispatcher._make_chunks: aim
+    for equal total residues per chunk, not equal sequence counts.
+    """
+    n = len(sequence_list)
+    if n_chunks <= 1 or n <= 1:
+        return [(0, n)] if n else []
+    total = sum(len(s) for _, s in sequence_list)
+    target = (total + n_chunks - 1) // n_chunks
+    boundaries = [0]
+    cur = 0
+    for i, (_, s) in enumerate(sequence_list):
+        cur += len(s)
+        if cur >= target and len(boundaries) < n_chunks:
+            boundaries.append(i + 1)
+            cur = 0
+    while len(boundaries) <= n_chunks:
+        boundaries.append(n)
+    return [(a, b) for a, b in zip(boundaries, boundaries[1:]) if a < b]
+
+
+def _hmmsearch_pivot_parallel(
+    alphabet: pyhmmer.easel.Alphabet,
+    hmms: list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]],
+    digital_seqs: list[pyhmmer.easel.DigitalSequence[pyhmmer.easel.Alphabet]],
+    sequence_list: list[tuple[str, str]],
+    cpus: int,
+    **pipeline_opts: Any,
+) -> list[list[tuple[str, Any]]]:
+    """Target-parallel hmmsearch that bypasses pyhmmer 0.12's dispatcher.
+
+    Pyhmmer's own ``hmmsearch(parallel="targets")`` segfaults on TopHits.merge
+    when partials come from parallel workers, so we roll our own: split the
+    input into residue-balanced chunks (independent DigitalSequenceBlocks —
+    sliced views also crash under threads), run one Pipeline.search_hmm per
+    (hmm, chunk) in a thread pool, and pivot straight into per-sequence lists
+    so we never touch TopHits.merge.
+    """
+    n_workers = max(1, min(cpus, len(sequence_list)))
+    bounds = _residue_balanced_bounds(sequence_list, n_workers)
+    chunk_blocks: list[pyhmmer.easel.DigitalSequenceBlock[pyhmmer.easel.Alphabet]] = []
+    for start, end in bounds:
+        b = pyhmmer.easel.DigitalSequenceBlock(alphabet)
+        for ds in digital_seqs[start:end]:
+            b.append(ds)
+        chunk_blocks.append(b)
+
+    def _search(hmm: pyhmmer.plan7.HMM, chunk: pyhmmer.easel.DigitalSequenceBlock) -> Any:
+        pipeline = pyhmmer.plan7.Pipeline(
+            alphabet,
+            background=pyhmmer.plan7.Background(alphabet),
+            **pipeline_opts,
+        )
+        return pipeline.search_hmm(hmm, chunk)
+
+    name_to_idx = {name: i for i, (name, _) in enumerate(sequence_list)}
+    per_seq: list[list[tuple[str, Any]]] = [[] for _ in sequence_list]
+    with ThreadPoolExecutor(max_workers=n_workers) as pool:
+        for hmm in hmms:
+            hmm_name = _as_str(hmm.name)
+            partials = list(pool.map(lambda ch, _h=hmm: _search(_h, ch), chunk_blocks))
+            for partial in partials:
+                for hit in partial:
+                    per_seq[name_to_idx[hit.name]].append((hmm_name, hit))
+    return per_seq
+
+
 def run_hmmer(
     sequence_list: list[tuple[str, str]],
     hmm_database: str = "germline",
@@ -341,12 +414,17 @@ def run_hmmer(
 
     Returns a list of (hit_table, state_vectors, top_descriptions, top_score) tuples,
     one per input sequence.  pyhmmer objects are consumed directly — no adapter layer.
+
+    Backend selection: when the filter-narrowed HMM set is small relative to available
+    CPUs (typical single-species / single-chain workload), route through a hand-rolled
+    target-parallel hmmsearch. Otherwise fall back to hmmscan, which parallelises across
+    query sequences and suits the many-HMM regime.
     """
     if hmm_database not in ("germline",):
         raise ValueError(f"Unknown HMM database {hmm_database!r}")
 
     alphabet = pyhmmer.easel.Alphabet.amino()
-    digital_seqs: list[pyhmmer.easel.DigitalSequence[pyhmmer.easel.Alphabet]] = [
+    digital_seqs = [
         pyhmmer.easel.TextSequence(name=name.encode(), sequence=seq).digitize(alphabet)
         for name, seq in sequence_list
     ]
@@ -358,27 +436,41 @@ def run_hmmer(
         species_prefix,
     )
 
-    all_tophits = list(
-        pyhmmer.hmmer.hmmscan(
-            digital_seqs,
-            hmms,
-            cpus=ncpu or 0,
-            E=1e5,
-            domE=1e5,
+    # Match pyhmmer's own auto-detection heuristic (_hmmsearch.py:413-419):
+    # few queries + block targets → parallelise on targets. Pyhmmer's built-in
+    # target-parallel dispatcher segfaults on 0.12.x, so we roll our own above.
+    # Pin Z/domZ to len(hmms) so we preserve the pre-existing hmmscan e-value
+    # normalisation (Z = number of profiles) even under target-parallel search.
+    effective_cpus = ncpu if ncpu else (os.cpu_count() or 1)
+    if hmms and len(hmms) < effective_cpus:
+        z_hmms = float(len(hmms))
+        per_seq_pairs = _hmmsearch_pivot_parallel(
+            alphabet, hmms, digital_seqs, sequence_list, effective_cpus,
+            E=1e5, domE=1e5, Z=z_hmms, domZ=z_hmms,
         )
-    )
-
-    with ThreadPoolExecutor() as executor:
-        futures = [
-            executor.submit(
-                _parse_hmmer_query,
-                tophits,
-                len(sequence_list[i][1]),
-                bit_score_threshold,
-                hmmer_species,
+    else:
+        seq_block = pyhmmer.easel.DigitalSequenceBlock(alphabet)
+        for ds in digital_seqs:
+            seq_block.append(ds)
+        per_seq_pairs = [
+            [(_as_str(hit.name), hit) for hit in tophits]
+            for tophits in pyhmmer.hmmer.hmmscan(
+                seq_block,
+                hmms,
+                cpus=ncpu or 0,
+                E=1e5,
+                domE=1e5,
             )
-            for i, tophits in enumerate(all_tophits)
         ]
-    return [f.result() for f in futures]
+
+    return [
+        _parse_hmmer_query(
+            per_seq_pairs[i],
+            len(sequence_list[i][1]),
+            bit_score_threshold,
+            hmmer_species,
+        )
+        for i in range(len(sequence_list))
+    ]
 
 

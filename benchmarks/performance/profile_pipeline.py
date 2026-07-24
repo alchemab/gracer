@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from utils import chain_restrict, load_all_sequences, sample_sequences
 
 from gracer import run_gracer
+from gracer.numbering.hmm import run_hmmer
 
 SCHEME = "imgt"
 
@@ -83,6 +84,37 @@ def _time_run(seqs, restrict, ncpu, label, repeats=3, backend="hmmer"):
     return median
 
 
+def _hmmer_only_sweep(seqs, repeats, ncpu_spec):
+    """Time run_hmmer directly on the single-species / single-chain regime.
+
+    Isolates the HMM step from the rest of the pipeline. Sweeps ncpu so the
+    hmmsearch (few-HMM) vs hmmscan (many-HMM) branches in run_hmmer are both
+    exercised — the branch flips when len(hmms) >= ncpu.
+    """
+    cpu_list = [int(x) for x in ncpu_spec.split(",") if x.strip()]
+    named = [(f"seq{i}", s) for i, s in enumerate(seqs)]
+
+    print(f"\n{'='*70}")
+    print(f"  run_hmmer sweep  (n={len(seqs)}, species=Homo sapiens, restrict={{H}})")
+    print(f"{'='*70}")
+
+    # warm the HMM cache (first load reads the .hmm file)
+    run_hmmer(named[:min(10, len(named))], ncpu=1,
+              hmmer_species=["Homo sapiens"], restrict={"H"})
+
+    for ncpu in cpu_list:
+        times = []
+        for _ in range(repeats):
+            t0 = time.perf_counter()
+            run_hmmer(named, ncpu=ncpu,
+                      hmmer_species=["Homo sapiens"], restrict={"H"})
+            times.append(time.perf_counter() - t0)
+        median = sorted(times)[len(times) // 2]
+        seqs_per_sec = len(seqs) / median if median > 0 else float("inf")
+        print(f"  ncpu={ncpu:<3d}  median={median:.3f}s  "
+              f"throughput={seqs_per_sec:>8.0f} seqs/s  runs={[f'{t:.3f}' for t in times]}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -98,12 +130,22 @@ def main():
     parser.add_argument("--backend", default="hmmer",
                         choices=["hmmer", "profile_nw"],
                         help="Alignment backend to profile (default: hmmer)")
+    parser.add_argument("--hmmer-only", action="store_true",
+                        help="Time run_hmmer directly across --ncpu-sweep, single "
+                             "species / single chain regime. Skips full pipeline.")
+    parser.add_argument("--ncpu-sweep", default="1,4,8",
+                        help="Comma-separated CPU counts for --hmmer-only sweep "
+                             "(default: 1,4,8).")
     args = parser.parse_args()
 
     print(f"Loading {args.dataset}...")
     all_seqs = load_all_sequences(args.dataset)
     seqs, _ = sample_sequences(all_seqs, args.count)
     print(f"  {len(seqs)} sequences sampled")
+
+    if args.hmmer_only:
+        _hmmer_only_sweep(seqs, args.repeats, args.ncpu_sweep)
+        return
 
     restrict = chain_restrict(args.dataset)
     full_restrict = restrict["gracer"]  # e.g. {"H"} for oas_heavy, {"H","K","L"} for paired

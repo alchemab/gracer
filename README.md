@@ -6,7 +6,7 @@
 - **No external binaries** — HMM operations use [pyhmmer](https://pyhmmer.readthedocs.io); no HMMER3 or muscle installation required
 - **Optimised post-processing** — vectorised germline scoring and O(n) result handling for higher throughput
 - **Profile NW backend** — profile Needleman-Wunsch alignment engine (~3x faster than pyhmmer per CPU core)
-- **IgBLAST engines** — `--igblastp` (amino-acid input) and `--igblastn` (nucleotide input) route through [NCBI IgBLAST](https://ncbi.github.io/igblast/) for V/J/D assignment and FWR/CDR annotation in a single pass
+- **IgBLAST engines** — `--backend igblastp` (amino-acid input) and `--backend igblastn` (nucleotide input) route through [NCBI IgBLAST](https://ncbi.github.io/igblast/) for V/J/D assignment and FWR/CDR annotation in a single pass
 
 ---
 

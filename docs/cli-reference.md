@@ -17,8 +17,8 @@ AIRR compliant antibody and TCR sequence numbering.
 | Option | Description |
 | --- | --- |
 | `--sequence-column`, `-c` | Column name containing amino acid sequences in TSV/CSV/Parquet input (default: `sequence_aa`) |
-| `--outfile`, `-o` | Output file path (default: `gracer_output.tsv`). Pass `-` to write to stdout (TSV only). |
-| `--output-format` | Output format: `tsv` (AIRR TSV) or `parquet` (default: `tsv`) |
+| `--outfile`, `-o` | Output file path (default: `gracer_output.tsv`). Pass `-` to write to stdout (TSV only). Format is inferred from the extension (`.tsv`, `.tsv.gz`, `.parquet`). |
+| `--output-format` | Override the format inferred from `--outfile`: `tsv` (AIRR TSV) or `parquet`. Errors if it disagrees with the outfile extension. |
 
 ## Meta
 
@@ -44,12 +44,12 @@ AIRR compliant antibody and TCR sequence numbering.
 
 | Option | Description |
 | --- | --- |
-| `--scheme`, `-s` | Numbering scheme: `imgt` (default), `chothia`, `kabat`, `martin`, `aho`. TCR chains (TRA/TRB/TRG/TRD) support only `imgt` and `aho`. |
-| `--restrict`, `-r` | Restrict to AIRR locus names: `IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD` |
-| `--use-species` | Restrict HMM profiles and germline assignment to this species (e.g. `Homo sapiens`) |
+| `--scheme`, `-s` | Numbering scheme: `imgt` (default), `chothia`, `kabat`, `martin`, `aho` (case-insensitive). TCR chains (TRA/TRB/TRG/TRD) support only `imgt` and `aho`. |
+| `--restrict`, `-r` | Restrict to AIRR locus names: `IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD` (case-insensitive) |
+| `--restrict-species` | Restrict HMM profiles and germline assignment to this species (case-insensitive, e.g. `Homo sapiens`) |
 | `--bit-score-threshold`, `-t` | HMMER bit score threshold (default: 80) |
-| `--backend` | Alignment backend: `nw` (default, profile Needleman-Wunsch, single domain per sequence) or `hmmer` (multi-domain) |
-| `--annotate-regions`, `-R` | Add `fwr1`/`cdr1`/`fwr2`/`cdr2`/`fwr3`/`cdr3`/`fwr4` columns to output |
+| `--backend` | Alignment backend: `nw` (default, profile Needleman-Wunsch, single domain per sequence), `hmmer` (multi-domain), `igblastp` (NCBI IgBLAST, AA input), or `igblastn` (NCBI IgBLAST, NT input). `igblastp`/`igblastn` bypass `--scheme`. |
+| `--annotate-regions` | Add `fwr1`/`cdr1`/`fwr2`/`cdr2`/`fwr3`/`cdr3`/`fwr4` columns to output |
 
 ## Execution
 
@@ -61,16 +61,9 @@ AIRR compliant antibody and TCR sequence numbering.
 
 | Option | Description |
 | --- | --- |
-| `--assign-germline`, `-a` | Assign the closest V/J germline genes |
-| `--assign-d-gene`, `-d` | Assign D and D2 genes (heavy/TRB/TRD only; requires `--assign-germline`) |
-| `--assign-c-gene` | Assign C gene (requires `--assign-germline`; only useful when the input includes the constant region) |
-
-## External tools
-
-| Option | Description |
-| --- | --- |
-| `--igblastp` | Use `igblastp` (AA input) instead of the HMM pipeline for annotation and germline assignment. Requires NCBI IgBLAST in PATH and IgBLAST databases built via `--build`. `--scheme` and `--backend` are ignored in this mode. |
-| `--igblastn` | Use `igblastn` (NT input) instead of the HMM pipeline. Same requirements as `--igblastp`. Mutually exclusive with `--igblastp`. |
+| `--assign-germline`, `-a` | Assign the closest V/J germline genes (implied by `--assign-d-gene` / `--assign-c-gene`) |
+| `--assign-d-gene`, `-d` | Assign D and D2 genes (heavy/TRB/TRD only; implies `--assign-germline`) |
+| `--assign-c-gene` | Assign C gene (implies `--assign-germline`; only useful when the input includes the constant region) |
 
 ## Piping
 

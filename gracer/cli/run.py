@@ -264,7 +264,7 @@ def main(
         typer.Option(
             "--outfile",
             "-o",
-            help="Output file path",
+            help="Output file path. Format is inferred from the extension (.tsv, .tsv.gz, .parquet); override with --output-format.",
             rich_help_panel="Input / Output",
         ),
     ] = "gracer_output.tsv",
@@ -272,16 +272,16 @@ def main(
         str,
         typer.Option(
             "--output-format",
-            help="Output format: 'tsv' (AIRR TSV) or 'parquet'",
+            help="Output format: 'tsv' (AIRR TSV) or 'parquet'. Defaults to inference from --outfile extension.",
             rich_help_panel="Input / Output",
         ),
-    ] = "tsv",
+    ] = "",
     scheme: Annotated[
         str,
         typer.Option(
             "--scheme",
             "-s",
-            help="Numbering scheme: imgt, chothia, kabat, martin, aho (TCR chains support only imgt and aho)",
+            help="Numbering scheme: imgt, chothia, kabat, martin, aho (case-insensitive; TCR chains support only imgt and aho)",
             rich_help_panel="Numbering",
         ),
     ] = "imgt",
@@ -308,7 +308,7 @@ def main(
         typer.Option(
             "--assign-germline",
             "-a",
-            help="Assign the closest V/J germline genes",
+            help="Assign the closest V/J germline genes (implied by --assign-d-gene / --assign-c-gene)",
             rich_help_panel="Germline assignment",
         ),
     ] = False,
@@ -317,7 +317,7 @@ def main(
         typer.Option(
             "--assign-d-gene",
             "-d",
-            help="Assign D and D2 genes (heavy/TRB/TRD only; requires --assign-germline)",
+            help="Assign D and D2 genes (heavy/TRB/TRD only; implies --assign-germline)",
             rich_help_panel="Germline assignment",
         ),
     ] = False,
@@ -325,15 +325,15 @@ def main(
         bool,
         typer.Option(
             "--assign-c-gene",
-            help="Assign C gene (requires --assign-germline)",
+            help="Assign C gene (implies --assign-germline)",
             rich_help_panel="Germline assignment",
         ),
     ] = False,
-    use_species: Annotated[
+    restrict_species: Annotated[
         str | None,
         typer.Option(
-            "--use-species",
-            help="Restrict HMM profiles and germline assignment to this species",
+            "--restrict-species",
+            help="Restrict HMM profiles and germline assignment to this species (case-insensitive, e.g. 'Homo sapiens')",
             rich_help_panel="Numbering",
         ),
     ] = None,
@@ -350,7 +350,11 @@ def main(
         str,
         typer.Option(
             "--backend",
-            help="Alignment backend: 'nw' (profile Needleman-Wunsch, single domain per sequence) or 'hmmer' (multi-domain)",
+            help=(
+                "Alignment backend: 'nw' (profile Needleman-Wunsch, single domain per sequence), "
+                "'hmmer' (multi-domain), 'igblastp' (NCBI IgBLAST, AA input), or "
+                "'igblastn' (NCBI IgBLAST, NT input). The igblast backends bypass --scheme "
+            ),
             rich_help_panel="Numbering",
         ),
     ] = "nw",
@@ -358,25 +362,8 @@ def main(
         bool,
         typer.Option(
             "--annotate-regions",
-            "-R",
             help="Add fwr1/cdr1/fwr2/cdr2/fwr3/cdr3/fwr4 columns to output",
             rich_help_panel="Numbering",
-        ),
-    ] = False,
-    igblastp: Annotated[
-        bool,
-        typer.Option(
-            "--igblastp",
-            help="Use igblastp (AA input) instead of HMM pipeline for annotation and germline assignment",
-            rich_help_panel="External tools",
-        ),
-    ] = False,
-    igblastn: Annotated[
-        bool,
-        typer.Option(
-            "--igblastn",
-            help="Use igblastn (NT input) instead of HMM pipeline for annotation and germline assignment",
-            rich_help_panel="External tools",
         ),
     ] = False,
 ) -> None:
@@ -455,18 +442,44 @@ def main(
         _err.print(f"[bold red]Fatal Error:[/bold red] {e}")
         raise typer.Exit(1)
 
+    scheme = scheme.lower()
     if scheme not in valid_schemes:
         _err.print(
             f"[bold red]Error:[/bold red] Unknown scheme '{scheme}'. Choose from: {', '.join(sorted(valid_schemes))}"
         )
         raise typer.Exit(1)
 
-    output_format = output_format.lower()
-    if output_format not in ("tsv", "parquet"):
-        _err.print(
-            f"[bold red]Error:[/bold red] Unknown --output-format {output_format!r}. Choose 'tsv' or 'parquet'."
-        )
-        raise typer.Exit(1)
+    def _format_from_outfile(path: str) -> str | None:
+        if path == "-":
+            return None
+        p = Path(path)
+        suffix = p.suffix.lower()
+        if suffix == ".gz":
+            suffix = Path(p.stem).suffix.lower()
+        if suffix == ".parquet":
+            return "parquet"
+        if suffix in (".tsv", ".csv", ".txt"):
+            return "tsv"
+        return None
+
+    inferred_format = _format_from_outfile(outfile)
+    explicit_format = output_format.lower() if output_format else ""
+    if explicit_format:
+        if explicit_format not in ("tsv", "parquet"):
+            _err.print(
+                f"[bold red]Error:[/bold red] Unknown --output-format {output_format!r}. Choose 'tsv' or 'parquet'."
+            )
+            raise typer.Exit(1)
+        if inferred_format and inferred_format != explicit_format:
+            _err.print(
+                f"[bold red]Error:[/bold red] --output-format {explicit_format!r} conflicts with --outfile "
+                f"extension (inferred {inferred_format!r}). Change --outfile or drop --output-format."
+            )
+            raise typer.Exit(1)
+        output_format = explicit_format
+    else:
+        output_format = inferred_format or "tsv"
+
     if output_format == "parquet" and outfile == "-":
         _err.print(
             "[bold red]Error:[/bold red] Parquet output requires a file path; stdout ('-') is not supported."
@@ -515,11 +528,29 @@ def main(
     effective_ncpu = ncpu if ncpu > 0 else None  # None → run_anarci uses os.cpu_count()
 
     species = None
-    if use_species:
-        if use_species not in all_species:
-            _err.print(f"[bold red]Error:[/bold red] Unknown species '{use_species}'.")
+    if restrict_species:
+        species_lookup = {s.lower(): s for s in all_species}
+        match = species_lookup.get(restrict_species.lower())
+        if match is None:
+            _err.print(f"[bold red]Error:[/bold red] Unknown species '{restrict_species}'.")
             raise typer.Exit(1)
-        species = [use_species]
+        species = [match]
+
+    _VALID_BACKENDS = ("nw", "hmmer", "igblastp", "igblastn")
+    backend = backend.lower()
+    if backend not in _VALID_BACKENDS:
+        _err.print(
+            f"[bold red]Error:[/bold red] Unknown --backend {backend!r}. "
+            f"Choose from: {', '.join(_VALID_BACKENDS)}."
+        )
+        raise typer.Exit(1)
+    igblastp = backend == "igblastp"
+    igblastn = backend == "igblastn"
+    igblast_mode = igblastp or igblastn
+    # stream_gracer still validates its own backend against {"nw","hmmer"};
+    # the igblast branch inside the runner short-circuits before that check,
+    # but pass "nw" defensively so a future change there can't trip us up.
+    runner_backend = "nw" if igblast_mode else backend
 
     try:
         sequence_ids, sequences = _read_input_file(
@@ -531,14 +562,17 @@ def main(
         _err.print(f"[bold red]Error reading input:[/bold red] {e}")
         raise typer.Exit(1)
 
-    if igblastp or igblastn:
-        if igblastp and igblastn:
-            _err.print("[bold red]Error:[/bold red] --igblastp and --igblastn are mutually exclusive.")
-            raise typer.Exit(1)
-        if backend != "nw":
-            _err.print("[yellow]Warning:[/yellow] --backend is ignored when --igblastp/--igblastn is set.")
-        if scheme != "imgt":
-            _err.print("[yellow]Warning:[/yellow] --scheme is ignored when --igblastp/--igblastn is set.")
+    if igblast_mode and scheme != "imgt":
+        _err.print(
+            "[yellow]Warning:[/yellow] --scheme is ignored when --backend is 'igblastp' or 'igblastn' "
+            "(IgBLAST does not produce per-residue numbering)."
+        )
+
+    # -d / -c imply --assign-germline; the underlying assignment step is a
+    # prerequisite for D- and C-gene calls, so requiring the flag explicitly
+    # was pure friction.
+    if (assign_d_gene or assign_c_gene) and not assign_germline:
+        assign_germline = True
 
     try:
         _writer = airr_parquet_output if output_format == "parquet" else airr_tsv_output
@@ -553,13 +587,13 @@ def main(
                 assign_c_gene=assign_c_gene,
                 species=species,
                 bit_score_threshold=bit_score_threshold,
-                backend=backend,
+                backend=runner_backend,
                 igblastp=igblastp,
                 igblastn=igblastn,
             ),
             outfile,
             sequence_ids=sequence_ids,
-            annotate_regions=annotate_regions or igblastp or igblastn,
+            annotate_regions=annotate_regions or igblast_mode,
         )
 
     except Exception as e:

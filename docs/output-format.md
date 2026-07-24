@@ -6,7 +6,7 @@ GRACER is an **amino-acid-first** tool. Its TSV output is **AIRR-schema-conforma
 
 **This is not equivalent to full AIRR compliance or AIRR Software WG endorsement.** The rearrangement schema marks several nucleotide-level fields as MANDATORY, which GRACER cannot produce from amino-acid input: `sequence` (NT), `rev_comp`, `sequence_alignment`, `germline_alignment`, `junction` (NT), and the CIGAR strings (`v_cigar`, `d_cigar`, `j_cigar`). The `productive` flag likewise has a nucleotide-level definition in AIRR (V-J in-frame, no stop codons, `junction % 3 == 0`) that an AA-only tool can only approximate.
 
-The nucleotide `--igblastn` engine routes through IgBLAST's official AIRR (outfmt 19) output and therefore emits the fuller NT-level row (including alignments, junction NT, and cigars) parsed from IgBLAST.
+The nucleotide `--backend igblastn` engine routes through IgBLAST's official AIRR (outfmt 19) output and therefore emits the fuller NT-level row (including alignments, junction NT, and cigars) parsed from IgBLAST.
 
 The output also includes GRACER-specific extension columns (e.g. `hmm_species`, `v_call_species`, `v_aa_mismatch`, `annotated`) alongside the AIRR-standard field names and numbered position columns.
 
@@ -61,7 +61,7 @@ V/J columns are populated with `--assign-germline`. D gene columns (`d_call`, `d
 | --- | --- | --- |
 | `--backend nw` (default) | NW log2-odds alignment score against the winning germline profile. Same scale as the HMMER bitscore to within a small offset — the shared `--bit-score-threshold` (default 80) is applied to both — but not numerically identical for the same input. | Empty (no null model exists for a pure alignment score). |
 | `--backend hmmer` | pyhmmer per-domain bitscore: log2 likelihood ratio of the sequence under the germline HMM vs its null model. Roughly length-dependent. | Independent per-domain e-value from pyhmmer. |
-| `--igblastp` | BLAST bitscore of the V-gene hit that anchored the annotation (from IgBLAST's tabular output). | E-value of the same V-gene hit. |
-| `--igblastn` | `0.0` — placeholder. IgBLAST's AIRR (outfmt 19) output does not expose the V-hit BLAST score directly, so no real score is currently plumbed through. | `0.0` — placeholder. Same reason. |
+| `--backend igblastp` | BLAST bitscore of the V-gene hit that anchored the annotation (from IgBLAST's tabular output). | E-value of the same V-gene hit. |
+| `--backend igblastn` | `0.0` — placeholder. IgBLAST's AIRR (outfmt 19) output does not expose the V-hit BLAST score directly, so no real score is currently plumbed through. | `0.0` — placeholder. Same reason. |
 
 Use `bitscore` as a numbering-confidence signal *within* a backend; use `v_identity` / `j_identity` and region completeness for germline-fit QC across backends.

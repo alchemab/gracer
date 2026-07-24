@@ -17,7 +17,7 @@ class DomainResult:
       to both. There is no null model, so ``evalue`` is NaN.
     - ``--backend hmmer``: pyhmmer per-domain bitscore (log2 likelihood
       ratio vs the null model) and per-domain independent e-value.
-    - ``--igblastp`` / ``--igblastn``: BLAST bitscore / e-value from the
+    - ``--backend igblastp`` / ``--backend igblastn``: BLAST bitscore / e-value from the
       V-gene tabular hit are surfaced upstream; the aggregate values on this
       record are placeholders (0.0), not filter-safe.
     """

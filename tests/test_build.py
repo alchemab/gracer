@@ -327,8 +327,8 @@ class TestExpandPresets:
         assert len(cfg["v_quest"]["species"]) == 1
 
     def test_unknown_preset_errors(self):
-        import click
-        with pytest.raises(click.exceptions.Exit):
+        from gracer import DatabaseError
+        with pytest.raises(DatabaseError):
             _expand_presets(["notarealpreset"])
 
 

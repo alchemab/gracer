@@ -4,15 +4,24 @@ import tempfile
 from datetime import datetime, timezone
 from importlib.metadata import version as _pkg_version
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import pyhmmer
 import requests
-import typer
 import yaml
 
-from gracer.cli.common import (_console, _DB_DIR, _err, _gracer_DIR,
-                                _PIPELINE_DIR)
+from gracer.cli.common import (_console, _DB_DIR, _gracer_DIR, _PIPELINE_DIR)
+from gracer.exceptions import DatabaseError
+
+
+def _fail(msg: str) -> NoReturn:
+    """Raise DatabaseError with a plain-text message.
+
+    Error rendering (Rich formatting, exit code) belongs to the CLI wrapper;
+    library callers get an exception they can catch and handle. The `Error:`
+    prefix is added by the CLI, so keep messages here without it.
+    """
+    raise DatabaseError(msg)
 
 _FLOW_SEQUENCE_KEYS = {"loci", "source_priority"}
 
@@ -141,11 +150,9 @@ def _expand_presets(presets: list[str]) -> dict[str, Any]:
     """
     unknown = [p for p in presets if p not in _PRESETS]
     if unknown:
-        _err.print(
-            f"[bold red]Error:[/bold red] Unknown preset(s) {unknown}. "
-            f"Choose from: {list(VALID_PRESETS)}."
+        _fail(
+            f"Unknown preset(s) {unknown}. Choose from: {list(VALID_PRESETS)}."
         )
-        raise typer.Exit(1)
 
     ogrdb_species: list[dict[str, Any]] = []
     genedb_species: list[dict[str, Any]] = []
@@ -165,11 +172,10 @@ def _expand_presets(presets: list[str]) -> dict[str, Any]:
     # bundle directories, which we don't do today — flag it as an unsupported
     # combo now rather than silently pick one.
     if len(set(vquest_bundles)) > 1:
-        _err.print(
-            "[bold red]Error:[/bold red] Cannot combine presets that each pin a "
-            f"different V-QUEST bundle: {sorted(set(vquest_bundles))}."
+        _fail(
+            "Cannot combine presets that each pin a different V-QUEST bundle: "
+            f"{sorted(set(vquest_bundles))}."
         )
-        raise typer.Exit(1)
 
     v_quest_cfg: dict[str, Any]
     if vquest_species:
@@ -200,7 +206,7 @@ def _expand_presets(presets: list[str]) -> dict[str, Any]:
 
 
 def _validate_build_config(cfg: dict[str, Any]) -> None:
-    """Validate build config; calls typer.Exit(1) on hard errors."""
+    """Validate build config; raises DatabaseError on hard errors."""
     import re
 
     ogrdb_cfg = cfg.get("ogrdb") or {}
@@ -208,58 +214,45 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
     v_quest_cfg = cfg.get("v_quest") or {}
 
     if ogrdb_cfg.get("enabled", False) and not ogrdb_cfg.get("species"):
-        _err.print(
-            "[bold red]Error:[/bold red] ogrdb.enabled is true but ogrdb.species is empty or missing."
-        )
-        raise typer.Exit(1)
+        _fail("ogrdb.enabled is true but ogrdb.species is empty or missing.")
 
     if gene_db_cfg.get("enabled", False) and not gene_db_cfg.get("species"):
-        _err.print(
-            "[bold red]Error:[/bold red] gene_db.enabled is true but gene_db.species is empty or missing."
-        )
-        raise typer.Exit(1)
+        _fail("gene_db.enabled is true but gene_db.species is empty or missing.")
 
     if v_quest_cfg.get("enabled", False) and not v_quest_cfg.get("species"):
-        _err.print(
-            "[bold red]Error:[/bold red] v_quest.enabled is true but v_quest.species is empty or missing."
-        )
-        raise typer.Exit(1)
+        _fail("v_quest.enabled is true but v_quest.species is empty or missing.")
 
     # Reverse trap: species listed but not enabled. Under current semantics
     # this silently downloads nothing, which is almost always a config mistake.
     if gene_db_cfg.get("species") and not gene_db_cfg.get("enabled", False):
-        _err.print(
-            "[bold red]Error:[/bold red] gene_db.species is populated but gene_db.enabled is not true; "
+        _fail(
+            "gene_db.species is populated but gene_db.enabled is not true; "
             "IMGT/GENE-DB would be silently skipped. Add `enabled: true` under gene_db, or remove "
             "the species list if this section is intentionally disabled."
         )
-        raise typer.Exit(1)
 
     if v_quest_cfg.get("species") and not v_quest_cfg.get("enabled", False):
-        _err.print(
-            "[bold red]Error:[/bold red] v_quest.species is populated but v_quest.enabled is not true; "
+        _fail(
+            "v_quest.species is populated but v_quest.enabled is not true; "
             "V-QUEST reference would be silently skipped. Add `enabled: true` under v_quest, or remove "
             "the species list if this section is intentionally disabled."
         )
-        raise typer.Exit(1)
 
     ogrdb_version = ogrdb_cfg.get("version", "latest")
     if ogrdb_version != "latest" and not (
         isinstance(ogrdb_version, int) and ogrdb_version > 0
     ):
-        _err.print(
-            f'[bold red]Error:[/bold red] ogrdb.version must be a positive integer or "latest", got {ogrdb_version!r}.'
+        _fail(
+            f'ogrdb.version must be a positive integer or "latest", got {ogrdb_version!r}.'
         )
-        raise typer.Exit(1)
 
     genedb_global_version = str(gene_db_cfg.get("version", "latest"))
     if genedb_global_version != "latest" and not re.match(
         r"^\d{4}-\d{2}-\d{2}$", genedb_global_version
     ):
-        _err.print(
-            f'[bold red]Error:[/bold red] gene_db.version must be "latest" or "YYYY-MM-DD", got {genedb_global_version!r}.'
+        _fail(
+            f'gene_db.version must be "latest" or "YYYY-MM-DD", got {genedb_global_version!r}.'
         )
-        raise typer.Exit(1)
 
     for item in ogrdb_cfg.get("species") or []:
         if not isinstance(item, dict):
@@ -268,11 +261,10 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
         if loci:
             unknown = sorted(set(loci) - _VALID_LOCI)
             if unknown:
-                _err.print(
-                    f"[bold red]Error:[/bold red] Unknown loci {unknown} for {item.get('label')!r}. "
+                _fail(
+                    f"Unknown loci {unknown} for {item.get('label')!r}. "
                     f"Valid: {sorted(_VALID_LOCI)}."
                 )
-                raise typer.Exit(1)
 
     for item in gene_db_cfg.get("species") or []:
         if not isinstance(item, dict):
@@ -281,22 +273,20 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
         if loci:
             unknown = sorted(set(loci) - _VALID_LOCI)
             if unknown:
-                _err.print(
-                    f"[bold red]Error:[/bold red] Unknown loci {unknown} for {item.get('label')!r}. "
+                _fail(
+                    f"Unknown loci {unknown} for {item.get('label')!r}. "
                     f"Valid: {sorted(_VALID_LOCI)}."
                 )
-                raise typer.Exit(1)
         per_ver = item.get("version")
         if per_ver is not None:
             per_ver_str = str(per_ver)
             if per_ver_str != "latest" and not re.match(
                 r"^\d{4}-\d{2}-\d{2}$", per_ver_str
             ):
-                _err.print(
-                    f'[bold red]Error:[/bold red] gene_db species version for {item.get("label")!r} '
+                _fail(
+                    f'gene_db species version for {item.get("label")!r} '
                     f'must be "latest" or "YYYY-MM-DD", got {per_ver_str!r}.'
                 )
-                raise typer.Exit(1)
 
     # V-QUEST versions are IMGT release strings like "202625-4"; only "latest"
     # or an exact match against the current live release is accepted (V-QUEST
@@ -308,22 +298,20 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
         if loci:
             unknown = sorted(set(loci) - _VALID_LOCI)
             if unknown:
-                _err.print(
-                    f"[bold red]Error:[/bold red] Unknown loci {unknown} for {item.get('label')!r}. "
+                _fail(
+                    f"Unknown loci {unknown} for {item.get('label')!r}. "
                     f"Valid: {sorted(_VALID_LOCI)}."
                 )
-                raise typer.Exit(1)
         per_ver = item.get("version")
         if per_ver is not None:
             per_ver_str = str(per_ver)
             if per_ver_str != "latest" and not re.match(
                 r"^\d{6}-\d+$", per_ver_str
             ):
-                _err.print(
-                    f'[bold red]Error:[/bold red] v_quest species version for {item.get("label")!r} '
+                _fail(
+                    f'v_quest species version for {item.get("label")!r} '
                     f'must be "latest" or an IMGT release string like "202625-4", got {per_ver_str!r}.'
                 )
-                raise typer.Exit(1)
 
 
 def _import_pipeline() -> tuple[Any, Any, Any, Any]:
@@ -343,16 +331,13 @@ def _build_database(
     dat_dir = _DB_DIR / "hmms"
 
     if dat_dir.exists() and not force:
-        _err.print(
-            f"[yellow]HMM database already exists at {dat_dir}. Use --force to rebuild.[/yellow]"
+        _fail(
+            f"HMM database already exists at {dat_dir}. Rebuild with --force "
+            "(CLI) or force=True (Python)."
         )
-        raise typer.Exit(1)
 
     if presets and build_config:
-        _err.print(
-            "[bold red]Error:[/bold red] --preset and --build-config are mutually exclusive."
-        )
-        raise typer.Exit(1)
+        _fail("preset and build_config are mutually exclusive.")
 
     cli_custom_fasta = cli_custom_fasta or []
 
@@ -390,10 +375,7 @@ def _build_database(
             )
 
         if not config_path.exists():
-            _err.print(
-                f"[bold red]Error:[/bold red] build config not found at {config_path!r}."
-            )
-            raise typer.Exit(1)
+            _fail(f"build config not found at {config_path!r}.")
 
         cfg = yaml.safe_load(config_path.read_text())
 
@@ -401,7 +383,7 @@ def _build_database(
 
     schema_version = cfg.get("schema_version", 1)
     if schema_version > 1:
-        _err.print(
+        _console.print(
             f"[yellow]Warning:[/yellow] build config schema_version {schema_version} "
             "is newer than this version of gracer (supports schema_version 1). "
             "Some fields may be ignored."
@@ -413,7 +395,7 @@ def _build_database(
     _LEGACY_PRIORITY   = ["ogrdb", "gene_db", "custom_fasta"]
     source_priority = cfg.get("source_priority", _SUPPORTED_PRIORITY)
     if source_priority not in (_SUPPORTED_PRIORITY, _LEGACY_PRIORITY):
-        _err.print(
+        _console.print(
             f"[yellow]Warning:[/yellow] source_priority {source_priority!r} differs from "
             f"the only supported order {_SUPPORTED_PRIORITY!r}; using default order."
         )
@@ -435,20 +417,17 @@ def _build_database(
     vquest_local_source: Path | None = None
     if vquest_bundle_name:
         if vquest_bundle_name not in _BUNDLED_V_QUEST_SOURCES:
-            _err.print(
-                f"[bold red]Error:[/bold red] Unknown v_quest.bundle "
-                f"{vquest_bundle_name!r}. Known: "
-                f"{sorted(_BUNDLED_V_QUEST_SOURCES)}."
+            _fail(
+                f"Unknown v_quest.bundle {vquest_bundle_name!r}. "
+                f"Known: {sorted(_BUNDLED_V_QUEST_SOURCES)}."
             )
-            raise typer.Exit(1)
         vquest_local_source = _BUNDLED_V_QUEST_SOURCES[vquest_bundle_name]
         if not vquest_local_source.is_dir():
-            _err.print(
-                f"[bold red]Error:[/bold red] Bundled V-QUEST source for "
-                f"{vquest_bundle_name!r} not found at {vquest_local_source}. "
-                "Package data may be incomplete; try reinstalling gracer."
+            _fail(
+                f"Bundled V-QUEST source for {vquest_bundle_name!r} not found at "
+                f"{vquest_local_source}. Package data may be incomplete; try "
+                "reinstalling gracer."
             )
-            raise typer.Exit(1)
     exclude_pseudogenes = bool(filters_cfg.get("exclude_pseudogenes", False))
     exclude_partial = bool(filters_cfg.get("exclude_partial", False))
 
@@ -494,20 +473,16 @@ def _build_database(
     for entry in custom_fasta_list:
         p = Path(str(entry["path"]))
         if not p.is_file():
-            _err.print(f"[bold red]Error:[/bold red] custom_fasta path not found: {p}")
-            raise typer.Exit(1)
+            _fail(f"custom_fasta path not found: {p}")
 
     if not use_genedb and not ogrdb_species and not vquest_species and not custom_fasta_list:
-        _err.print(
-            "[bold red]Error:[/bold red] no species configured. Set ogrdb.species, gene_db.species, v_quest.species, or custom_fasta."
+        _fail(
+            "no species configured. Set ogrdb.species, gene_db.species, "
+            "v_quest.species, or custom_fasta."
         )
-        raise typer.Exit(1)
 
     if not _PIPELINE_DIR.is_dir():
-        _err.print(
-            "[bold red]Error:[/bold red] build_database not found in installed package."
-        )
-        raise typer.Exit(1)
+        _fail("build_database not found in installed package.")
 
     fetch_genedb, fetch_ogrdb, fetch_vquest, format_alignments = _import_pipeline()
 
@@ -545,18 +520,14 @@ def _build_database(
                 )
             except Exception as exc:
                 if isinstance(exc, (requests.ConnectionError, requests.Timeout)):
-                    _console.print(
-                        "[bold red]Error:[/bold red] Could not reach OGRDB "
-                        f"({exc.__class__.__name__}). Check your network connection "
-                        "and try again."
+                    _fail(
+                        f"Could not reach OGRDB ({exc.__class__.__name__}). "
+                        "Check your network connection and try again."
                     )
                 elif isinstance(exc, ValueError):
-                    _console.print(f"[bold red]Error:[/bold red] {exc}")
+                    _fail(str(exc))
                 else:
-                    _console.print(
-                        f"[bold red]Error:[/bold red] OGRDB download failed: {exc}"
-                    )
-                raise typer.Exit(1)
+                    _fail(f"OGRDB download failed: {exc}")
             ogrdb_written, per_entry_set_versions = result if result else (set(), {})
 
         # ── Step 1b: GENE-DB (skipped for species already covered by OGRDB) ─
@@ -616,18 +587,14 @@ def _build_database(
                 )
             except Exception as exc:
                 if isinstance(exc, (requests.ConnectionError, requests.Timeout)):
-                    _console.print(
-                        "[bold red]Error:[/bold red] Could not reach IMGT V-QUEST "
-                        f"({exc.__class__.__name__}). Check your network connection "
-                        "and try again."
+                    _fail(
+                        f"Could not reach IMGT V-QUEST ({exc.__class__.__name__}). "
+                        "Check your network connection and try again."
                     )
                 elif isinstance(exc, ValueError):
-                    _console.print(f"[bold red]Error:[/bold red] {exc}")
+                    _fail(str(exc))
                 else:
-                    _console.print(
-                        f"[bold red]Error:[/bold red] V-QUEST download failed: {exc}"
-                    )
-                raise typer.Exit(1)
+                    _fail(f"V-QUEST download failed: {exc}")
 
         # ── Step 1d: custom FASTA files ────────────────────────────────────
         if custom_fasta_list:
@@ -646,8 +613,7 @@ def _build_database(
                         is_nt=entry["is_nt"],  # type: ignore[arg-type]
                     )
                 except CustomFastaError as exc:
-                    _err.print(f"[bold red]Error:[/bold red] {exc}")
-                    raise typer.Exit(1)
+                    _fail(str(exc))
 
         # ── Attribution reminders: one line per upstream source used ─────────
         # Deduped across gene_db + v_quest so a combined preset (e.g. antibody
@@ -779,6 +745,77 @@ def _build_database(
     _console.print("[bold green]gracer database built successfully.[/bold green]")
 
 
+def build_database(
+    preset: "str | list[str] | None" = None,
+    build_config: "str | Path | None" = None,
+    custom_fasta: "str | Path | list[str | Path] | None" = None,
+    force: bool = False,
+) -> dict[str, Any]:
+    """Build the HMM germline database from Python.
+
+    Programmatic equivalent of ``gracer --build``. Accepts either a preset name,
+    a build_config.yml, or a previously-exported ``gracer-build.lock.yml`` for
+    reproducible rebuilds. To export a lockfile for the resulting database
+    (or any already-built database), call :func:`save_build_config` — no need
+    to rebuild.
+
+    Parameters
+    ----------
+    preset:
+        Named preset(s): ``"antibody"``, ``"tcr"``, ``"vhh"``, ``"vnar"``, or a
+        list combining several. Mutually exclusive with ``build_config``.
+    build_config:
+        Path to a build_config.yml or gracer-build.lock.yml (same file format).
+        Mutually exclusive with ``preset``.
+    custom_fasta:
+        One or more IMGT-formatted FASTA paths to include in the build.
+        When passed alone (no ``preset`` / ``build_config`` / cwd build_config),
+        the build is custom-only with no remote downloads.
+    force:
+        Rebuild even if a database already exists.
+
+    Returns
+    -------
+    dict with ``database_dir``, ``built_at``, ``gracer_version``, ``hmm_sha256``.
+
+    Raises
+    ------
+    DatabaseError
+        On any build failure — invalid config, unreachable source, missing
+        custom FASTA, existing database without ``force=True``, etc.
+    """
+    if isinstance(preset, str):
+        presets: list[str] | None = [preset]
+    elif preset is None:
+        presets = None
+    else:
+        presets = list(preset)
+
+    if custom_fasta is None:
+        custom_paths: list[str] = []
+    elif isinstance(custom_fasta, (str, Path)):
+        custom_paths = [str(custom_fasta)]
+    else:
+        custom_paths = [str(p) for p in custom_fasta]
+
+    _build_database(
+        force=force,
+        build_config=str(build_config) if build_config else "",
+        presets=presets,
+        cli_custom_fasta=custom_paths,
+    )
+
+    info_path = _DB_DIR / "build_info.yml"
+    info = yaml.safe_load(info_path.read_text()) if info_path.exists() else {}
+
+    return {
+        "database_dir": _DB_DIR,
+        "built_at": info.get("built_at"),
+        "gracer_version": info.get("gracer_version"),
+        "hmm_sha256": info.get("hmm_sha256"),
+    }
+
+
 def save_build_config(dest: str | Path | None = None) -> Path:
     """Export the resolved build lockfile to *dest* (default: ./gracer-build.lock.yml).
 
@@ -791,11 +828,10 @@ def save_build_config(dest: str | Path | None = None) -> Path:
     if not resolved.exists() and resolved_legacy.exists():
         resolved = resolved_legacy
     if not resolved.exists():
-        _err.print(
-            f"[bold red]Error:[/bold red] no built database found at {_DB_DIR}. "
-            "Run `gracer --build` first."
+        _fail(
+            f"no built database found at {_DB_DIR}. Run `gracer --build` (or "
+            "`gracer.build_database(...)`) first."
         )
-        raise typer.Exit(1)
 
     out = Path(dest) if dest else Path("gracer-build.lock.yml")
     cfg = yaml.safe_load(resolved.read_text()) or {}

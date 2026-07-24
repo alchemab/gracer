@@ -7,6 +7,7 @@ import typer
 import yaml
 
 from gracer.cli.build import VALID_PRESETS, _build_database, save_build_config
+from gracer.exceptions import DatabaseError
 from gracer.cli.common import (_console, _DB_DIR, _err, _FASTA_SUFFIXES,
                                 _gracer_DIR, app)
 
@@ -376,7 +377,11 @@ def main(
         raise typer.Exit(0)
 
     if save_config:
-        out = save_build_config()
+        try:
+            out = save_build_config()
+        except DatabaseError as exc:
+            _err.print(f"[bold red]Error:[/bold red] {exc}")
+            raise typer.Exit(1)
         _console.print(f"Build config saved to [bold]{out}[/bold]")
         raise typer.Exit(0)
 
@@ -411,12 +416,16 @@ def main(
         raise typer.Exit(1)
 
     if build:
-        _build_database(
-            force=force,
-            build_config=build_config,
-            presets=preset,
-            cli_custom_fasta=custom_fasta,
-        )
+        try:
+            _build_database(
+                force=force,
+                build_config=build_config,
+                presets=preset,
+                cli_custom_fasta=custom_fasta,
+            )
+        except DatabaseError as exc:
+            _err.print(f"[bold red]Error:[/bold red] {exc}")
+            raise typer.Exit(1)
         return
 
     if input_file is None:

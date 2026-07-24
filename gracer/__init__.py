@@ -13,6 +13,7 @@ __all__ = [
     "extract_regions",
     "get_genedb_dataframe",
     "get_ogrdb_dataframe",
+    "build_database",
     "save_build_config",
     "list_ogrdb_available",
     "list_genedb_available",
@@ -49,10 +50,13 @@ def __getattr__(name: str) -> object:
             get_ogrdb_dataframe=get_ogrdb_dataframe,
         )
         return globals()[name]
-    if name == "save_build_config":
-        from .cli import save_build_config
-        globals()["save_build_config"] = save_build_config
-        return save_build_config
+    if name in ("build_database", "save_build_config"):
+        from .cli.build import build_database, save_build_config
+        globals().update(
+            build_database=build_database,
+            save_build_config=save_build_config,
+        )
+        return globals()[name]
     if name in ("list_ogrdb_available", "list_genedb_available"):
         from .build_database.list_available import (
             list_genedb_available,

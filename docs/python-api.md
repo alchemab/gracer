@@ -1,5 +1,58 @@
 # Python API Reference
 
+## `build_database(...)`
+
+Programmatic equivalent of `gracer --build`. Downloads germlines and compiles the HMM database used by all numbering calls.
+
+```python
+from gracer import build_database
+
+# Preset build
+info = build_database(preset="antibody")            # human + mouse IG from OGRDB
+info = build_database(preset=["antibody", "tcr"])   # combined
+
+# Reproducible rebuild from a lockfile
+info = build_database(build_config="gracer-build.lock.yml")
+
+# Custom germlines only, no remote downloads
+info = build_database(custom_fasta="my_v_genes.fasta")
+
+# Rebuild an existing database
+info = build_database(preset="vhh", force=True)
+```
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `preset` | `str \| list[str] \| None` | `None` | Named preset(s): `"antibody"`, `"tcr"`, `"vhh"`, `"vnar"`. Mutually exclusive with `build_config`. |
+| `build_config` | `str \| Path \| None` | `None` | Path to a `build_config.yml` or previously-exported `gracer-build.lock.yml` (same schema). Mutually exclusive with `preset`. |
+| `custom_fasta` | `str \| Path \| list \| None` | `None` | One or more IMGT-formatted FASTA paths. When passed alone (no preset/config), builds a custom-only database with no remote downloads. |
+| `force` | `bool` | `False` | Rebuild even if a database already exists. |
+
+Returns a dict with `database_dir`, `built_at`, `gracer_version`, and `hmm_sha256`.
+
+Raises `DatabaseError` on invalid config, unreachable sources, missing custom FASTA, or an existing database when `force=False`.
+
+---
+
+## `save_build_config(dest=None)`
+
+Export a reproducible lockfile from *any* already-built database. Merges the resolved config (pinned versions per source) with build metadata (SHA-256, timestamp, gracer version). No rebuild required.
+
+```python
+from gracer import save_build_config
+
+# After build_database(...) — or any prior CLI build — snapshot the lockfile.
+path = save_build_config("my_repo/gracer-build.lock.yml")
+# path == Path("my_repo/gracer-build.lock.yml")
+
+# Default destination is ./gracer-build.lock.yml
+save_build_config()
+```
+
+Returns the `Path` written. Raises `DatabaseError` if no database has been built yet.
+
+---
+
 ## `run_gracer(sequences, ...)`
 
 ```python

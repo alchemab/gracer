@@ -4,7 +4,7 @@
 gracer [OPTIONS] [INPUT_FILE]
 ```
 
-AIRR compliant antibody and TCR sequence numbering.
+AIRR-compliant numbering of antibody, TCR, VHH, and VNAR sequences.
 
 ## Arguments
 
@@ -17,8 +17,7 @@ AIRR compliant antibody and TCR sequence numbering.
 | Option | Description |
 | --- | --- |
 | `--sequence-column`, `-c` | Column name containing amino acid sequences in TSV/CSV/Parquet input (default: `sequence_aa`) |
-| `--outfile`, `-o` | Output file path (default: `gracer_output.tsv`). Pass `-` to write to stdout (TSV only). Format is inferred from the extension (`.tsv`, `.tsv.gz`, `.parquet`). |
-| `--output-format` | Override the format inferred from `--outfile`: `tsv` (AIRR TSV) or `parquet`. Errors if it disagrees with the outfile extension. |
+| `--outfile`, `-o` | Output file path (default: `gracer_output.tsv`). Pass `-` to write to stdout (TSV only). Format is inferred from the extension: `.parquet` → Parquet, `.gz` suffix (e.g. `.tsv.gz`) → gzip-compressed TSV, everything else → AIRR TSV. |
 
 ## Meta
 

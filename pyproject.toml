@@ -5,11 +5,11 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "gracer"
 version = "0.1.2"
-description = "Number and annotate immunoglobulin sequences"
+description = "AIRR-compliant numbering of antibody, TCR, VHH, and VNAR sequences"
 license = { text = "BSD-3-Clause" }
 authors = [{ name = "foo", email = "foo@bar.com" }]
 requires-python = ">=3.10"
-keywords = ["gracer", "anarci", "antibody", "TCR", "numbering", "annotation"]
+keywords = ["gracer", "anarci", "antibody", "TCR", "VHH", "nanobody", "VNAR", "numbering", "annotation"]
 dependencies = [
     "biopython>=1.83",
     "pyhmmer>=0.12.0",

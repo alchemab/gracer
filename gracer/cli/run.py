@@ -153,6 +153,7 @@ def main(
             help="Input file: FASTA (.fa/.fasta/.faa[.gz]), AIRR TSV (.tsv[.gz]), CSV (.csv[.gz]), or Parquet (.parquet)"
         ),
     ] = None,
+    # ── Input / Output ──────────────────────────────────────────────
     sequence_column: Annotated[
         str,
         typer.Option(
@@ -162,24 +163,109 @@ def main(
             rich_help_panel="Input / Output",
         ),
     ] = "sequence_aa",
-    version: Annotated[
+    outfile: Annotated[
+        str,
+        typer.Option(
+            "--outfile",
+            "-o",
+            help="Output file path. Format is inferred from the extension: '.parquet' → Parquet, '.gz' suffix → gzip-compressed TSV, everything else → AIRR TSV.",
+            rich_help_panel="Input / Output",
+        ),
+    ] = "gracer_output.tsv",
+    # ── Numbering ───────────────────────────────────────────────────
+    scheme: Annotated[
+        str,
+        typer.Option(
+            "--scheme",
+            "-s",
+            help="Numbering scheme: imgt, chothia, kabat, martin, aho (case-insensitive; TCR chains support only imgt and aho)",
+            rich_help_panel="Numbering",
+        ),
+    ] = "imgt",
+    restrict: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--restrict",
+            "-r",
+            help="Restrict to AIRR locus names: IGH, IGK, IGL, TRA, TRB, TRG, TRD",
+            rich_help_panel="Numbering",
+        ),
+    ] = None,
+    restrict_species: Annotated[
+        str | None,
+        typer.Option(
+            "--restrict-species",
+            help="Restrict HMM profiles and germline assignment to this species (case-insensitive, e.g. 'Homo sapiens')",
+            rich_help_panel="Numbering",
+        ),
+    ] = None,
+    backend: Annotated[
+        str,
+        typer.Option(
+            "--backend",
+            help=(
+                "Alignment backend: 'nw' (profile Needleman-Wunsch, single domain per sequence), "
+                "'hmmer' (multi-domain), 'igblastp' (NCBI IgBLAST, AA input), or "
+                "'igblastn' (NCBI IgBLAST, NT input). The igblast backends bypass --scheme "
+            ),
+            rich_help_panel="Numbering",
+        ),
+    ] = "nw",
+    bit_score_threshold: Annotated[
+        int,
+        typer.Option(
+            "--bit-score-threshold",
+            "-t",
+            help="HMMER bit score threshold",
+            rich_help_panel="Numbering",
+        ),
+    ] = 80,
+    annotate_regions: Annotated[
         bool,
         typer.Option(
-            "--version",
-            "-v",
-            help="Print version and exit",
-            is_eager=True,
-            rich_help_panel="Meta",
+            "--annotate-regions",
+            help="Add fwr1/cdr1/fwr2/cdr2/fwr3/cdr3/fwr4 columns to output",
+            rich_help_panel="Numbering",
         ),
     ] = False,
-    validate: Annotated[
+    # ── Germline assignment ─────────────────────────────────────────
+    assign_germline: Annotated[
         bool,
         typer.Option(
-            "--validate",
-            help="Run bundled example sequences and verify expected output (checks installation)",
-            rich_help_panel="Meta",
+            "--assign-germline",
+            "-a",
+            help="Assign the closest V/J germline genes (implied by --assign-d-gene / --assign-c-gene)",
+            rich_help_panel="Germline assignment",
         ),
     ] = False,
+    assign_d_gene: Annotated[
+        bool,
+        typer.Option(
+            "--assign-d-gene",
+            "-d",
+            help="Assign D and D2 genes (heavy/TRB/TRD only; implies --assign-germline)",
+            rich_help_panel="Germline assignment",
+        ),
+    ] = False,
+    assign_c_gene: Annotated[
+        bool,
+        typer.Option(
+            "--assign-c-gene",
+            help="Assign C gene (implies --assign-germline)",
+            rich_help_panel="Germline assignment",
+        ),
+    ] = False,
+    # ── Execution ───────────────────────────────────────────────────
+    ncpu: Annotated[
+        int,
+        typer.Option(
+            "--ncpu",
+            "-p",
+            help="Number of parallel workers (0 = all CPU cores)",
+            rich_help_panel="Execution",
+        ),
+    ] = 0,
+    # ── Database build ──────────────────────────────────────────────
     build: Annotated[
         bool,
         typer.Option(
@@ -259,115 +345,27 @@ def main(
             rich_help_panel="Database build",
         ),
     ] = False,
-    outfile: Annotated[
-        str,
-        typer.Option(
-            "--outfile",
-            "-o",
-            help="Output file path. Format is inferred from the extension (.tsv, .tsv.gz, .parquet); override with --output-format.",
-            rich_help_panel="Input / Output",
-        ),
-    ] = "gracer_output.tsv",
-    output_format: Annotated[
-        str,
-        typer.Option(
-            "--output-format",
-            help="Output format: 'tsv' (AIRR TSV) or 'parquet'. Defaults to inference from --outfile extension.",
-            rich_help_panel="Input / Output",
-        ),
-    ] = "",
-    scheme: Annotated[
-        str,
-        typer.Option(
-            "--scheme",
-            "-s",
-            help="Numbering scheme: imgt, chothia, kabat, martin, aho (case-insensitive; TCR chains support only imgt and aho)",
-            rich_help_panel="Numbering",
-        ),
-    ] = "imgt",
-    restrict: Annotated[
-        list[str] | None,
-        typer.Option(
-            "--restrict",
-            "-r",
-            help="Restrict to AIRR locus names: IGH, IGK, IGL, TRA, TRB, TRG, TRD",
-            rich_help_panel="Numbering",
-        ),
-    ] = None,
-    ncpu: Annotated[
-        int,
-        typer.Option(
-            "--ncpu",
-            "-p",
-            help="Number of parallel workers (0 = all CPU cores)",
-            rich_help_panel="Execution",
-        ),
-    ] = 0,
-    assign_germline: Annotated[
+    # ── Meta ────────────────────────────────────────────────────────
+    version: Annotated[
         bool,
         typer.Option(
-            "--assign-germline",
-            "-a",
-            help="Assign the closest V/J germline genes (implied by --assign-d-gene / --assign-c-gene)",
-            rich_help_panel="Germline assignment",
+            "--version",
+            "-v",
+            help="Print version and exit",
+            is_eager=True,
+            rich_help_panel="Meta",
         ),
     ] = False,
-    assign_d_gene: Annotated[
+    validate: Annotated[
         bool,
         typer.Option(
-            "--assign-d-gene",
-            "-d",
-            help="Assign D and D2 genes (heavy/TRB/TRD only; implies --assign-germline)",
-            rich_help_panel="Germline assignment",
-        ),
-    ] = False,
-    assign_c_gene: Annotated[
-        bool,
-        typer.Option(
-            "--assign-c-gene",
-            help="Assign C gene (implies --assign-germline)",
-            rich_help_panel="Germline assignment",
-        ),
-    ] = False,
-    restrict_species: Annotated[
-        str | None,
-        typer.Option(
-            "--restrict-species",
-            help="Restrict HMM profiles and germline assignment to this species (case-insensitive, e.g. 'Homo sapiens')",
-            rich_help_panel="Numbering",
-        ),
-    ] = None,
-    bit_score_threshold: Annotated[
-        int,
-        typer.Option(
-            "--bit-score-threshold",
-            "-t",
-            help="HMMER bit score threshold",
-            rich_help_panel="Numbering",
-        ),
-    ] = 80,
-    backend: Annotated[
-        str,
-        typer.Option(
-            "--backend",
-            help=(
-                "Alignment backend: 'nw' (profile Needleman-Wunsch, single domain per sequence), "
-                "'hmmer' (multi-domain), 'igblastp' (NCBI IgBLAST, AA input), or "
-                "'igblastn' (NCBI IgBLAST, NT input). The igblast backends bypass --scheme "
-            ),
-            rich_help_panel="Numbering",
-        ),
-    ] = "nw",
-    annotate_regions: Annotated[
-        bool,
-        typer.Option(
-            "--annotate-regions",
-            help="Add fwr1/cdr1/fwr2/cdr2/fwr3/cdr3/fwr4 columns to output",
-            rich_help_panel="Numbering",
+            "--validate",
+            help="Run bundled example sequences and verify expected output (checks installation)",
+            rich_help_panel="Meta",
         ),
     ] = False,
 ) -> None:
-    """AIRR compliant antibody and TCR sequence numbering."""
+    """AIRR-compliant numbering of antibody, TCR, VHH, and VNAR sequences."""
 
     if version:
         _console.print(_pkg_version("gracer"))
@@ -449,42 +447,7 @@ def main(
         )
         raise typer.Exit(1)
 
-    def _format_from_outfile(path: str) -> str | None:
-        if path == "-":
-            return None
-        p = Path(path)
-        suffix = p.suffix.lower()
-        if suffix == ".gz":
-            suffix = Path(p.stem).suffix.lower()
-        if suffix == ".parquet":
-            return "parquet"
-        if suffix in (".tsv", ".csv", ".txt"):
-            return "tsv"
-        return None
-
-    inferred_format = _format_from_outfile(outfile)
-    explicit_format = output_format.lower() if output_format else ""
-    if explicit_format:
-        if explicit_format not in ("tsv", "parquet"):
-            _err.print(
-                f"[bold red]Error:[/bold red] Unknown --output-format {output_format!r}. Choose 'tsv' or 'parquet'."
-            )
-            raise typer.Exit(1)
-        if inferred_format and inferred_format != explicit_format:
-            _err.print(
-                f"[bold red]Error:[/bold red] --output-format {explicit_format!r} conflicts with --outfile "
-                f"extension (inferred {inferred_format!r}). Change --outfile or drop --output-format."
-            )
-            raise typer.Exit(1)
-        output_format = explicit_format
-    else:
-        output_format = inferred_format or "tsv"
-
-    if output_format == "parquet" and outfile == "-":
-        _err.print(
-            "[bold red]Error:[/bold red] Parquet output requires a file path; stdout ('-') is not supported."
-        )
-        raise typer.Exit(1)
+    output_format = "parquet" if Path(outfile).suffix.lower() == ".parquet" else "tsv"
 
     if outfile != "-":
         out_dir = Path(outfile).parent

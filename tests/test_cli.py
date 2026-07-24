@@ -209,10 +209,7 @@ def test_cli_parquet_sequence_aa_column(tmp_path):
 @_parquet_available
 def test_cli_parquet_output(fasta_file, tmp_path):
     outfile = tmp_path / "out.parquet"
-    result = runner.invoke(
-        app,
-        [str(fasta_file), "--outfile", str(outfile), "--output-format", "parquet"],
-    )
+    result = runner.invoke(app, [str(fasta_file), "--outfile", str(outfile)])
     assert result.exit_code == 0, result.output
     assert outfile.exists()
     df = pd.read_parquet(outfile)
@@ -222,20 +219,6 @@ def test_cli_parquet_output(fasta_file, tmp_path):
     assert "v_call" in df.columns
     # At least one numbered-position column should appear.
     assert any(c[0].isdigit() for c in df.columns)
-
-
-def test_cli_output_format_invalid(fasta_file, tmp_path):
-    result = runner.invoke(
-        app,
-        [
-            str(fasta_file),
-            "--outfile",
-            str(tmp_path / "out.tsv"),
-            "--output-format",
-            "json",
-        ],
-    )
-    assert result.exit_code != 0
 
 
 def test_cli_sequence_column_rejected(tmp_path):

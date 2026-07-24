@@ -4,6 +4,7 @@ Output formatters: AIRR TSV writer and pandas DataFrame converter.
 from __future__ import annotations
 
 import contextlib
+import gzip
 import shutil
 import sys
 import tempfile
@@ -373,11 +374,14 @@ def _merge_chunks_to_tsv(
     import pandas as pd
     import pyarrow.parquet as pq
 
-    _out_ctx: Any = (
-        contextlib.nullcontext(sys.stdout)
-        if outfile == "-"
-        else open(outfile, "w", buffering=1 << 20)
-    )
+    if outfile == "-":
+        _out_ctx: Any = contextlib.nullcontext(sys.stdout)
+    elif outfile.lower().endswith(".gz"):
+        # gzip.open with mode "wt" gives a text stream; compresslevel=6 matches
+        # gzip(1)'s default — a reasonable throughput/size trade-off.
+        _out_ctx = gzip.open(outfile, "wt", compresslevel=6)
+    else:
+        _out_ctx = open(outfile, "w", buffering=1 << 20)
     with _out_ctx as out:
         out.write("\t".join(keep_cols) + "\n")
         for path in chunk_paths:
@@ -485,6 +489,10 @@ def airr_parquet_output(
     if outfile == "-":
         raise ValueError(
             "Parquet output does not support stdout ('-'); use --outfile with a file path."
+        )
+    if outfile.lower().endswith(".gz"):
+        raise ValueError(
+            "Parquet files have built-in columnar compression; do not add a '.gz' suffix."
         )
     _stream_write(
         results,

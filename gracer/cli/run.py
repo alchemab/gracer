@@ -1,15 +1,46 @@
 import sys
 from importlib.metadata import version as _pkg_version
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Iterator
 
 import typer
 import yaml
 
 from gracer.cli.build import VALID_PRESETS, _build_database, save_build_config
 from gracer.exceptions import DatabaseError
+from gracer.models import SequenceResult
 from gracer.cli.common import (_console, _DB_DIR, _err, _FASTA_SUFFIXES,
                                 _gracer_DIR, app)
+
+
+def _progress_wrap(
+    results: Iterator[SequenceResult], description: str = "Annotating"
+) -> Iterator[SequenceResult]:
+    """Yield results while updating an indeterminate Rich progress display on
+    stderr. Ticks in fixed-size chunks so overhead is negligible."""
+    from rich.progress import (Progress, SpinnerColumn, TextColumn,
+                               TimeElapsedColumn)
+
+    _TICK_EVERY = 500
+
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        TextColumn("[bold]{task.completed:,}[/bold] sequences"),
+        TimeElapsedColumn(),
+        console=_err,
+        transient=True,
+    ) as progress:
+        task_id = progress.add_task(description, total=None)
+        pending = 0
+        for r in results:
+            yield r
+            pending += 1
+            if pending >= _TICK_EVERY:
+                progress.update(task_id, advance=pending)
+                pending = 0
+        if pending:
+            progress.update(task_id, advance=pending)
 
 
 def _read_input_file(
@@ -548,21 +579,24 @@ def main(
 
     try:
         _writer = airr_parquet_output if output_format == "parquet" else airr_tsv_output
+        _stream = stream_gracer(
+            sequences,
+            scheme=scheme,
+            restrict=restrict,
+            ncpu=effective_ncpu,
+            assign_germline=assign_germline,
+            assign_d_gene=assign_d_gene,
+            assign_c_gene=assign_c_gene,
+            species=species,
+            bit_score_threshold=bit_score_threshold,
+            backend=runner_backend,
+            igblastp=igblastp,
+            igblastn=igblastn,
+        )
+        if sys.stderr.isatty():
+            _stream = _progress_wrap(_stream)
         _writer(
-            stream_gracer(
-                sequences,
-                scheme=scheme,
-                restrict=restrict,
-                ncpu=effective_ncpu,
-                assign_germline=assign_germline,
-                assign_d_gene=assign_d_gene,
-                assign_c_gene=assign_c_gene,
-                species=species,
-                bit_score_threshold=bit_score_threshold,
-                backend=runner_backend,
-                igblastp=igblastp,
-                igblastn=igblastn,
-            ),
+            _stream,
             outfile,
             sequence_ids=sequence_ids,
             annotate_regions=annotate_regions or igblast_mode,

@@ -65,6 +65,18 @@ for _key, _rdef in _REGION_DEFS.items():
             _lookup[_p] = _label
     _POS_TO_REGION[_key] = _lookup
 
+# 256-byte translation table per scheme: index = IMGT position (uint8),
+# value = region id 0-6 (index into REGION_LABELS) or 0xff for "no region".
+# Used by extract_regions to convert a pos-byte array into a label-id byte
+# array via bytes.translate — one C call replaces per-position dict lookups.
+_LABEL_ID_BY_LABEL: dict[str, int] = {label: i for i, label in enumerate(REGION_LABELS)}
+_POS_TO_LABEL_ID: dict[str, bytes] = {}
+for _key, _pos_to_region in _POS_TO_REGION.items():
+    _tbl = bytearray(b"\xff" * 256)
+    for _pos, _label in _pos_to_region.items():
+        _tbl[_pos] = _LABEL_ID_BY_LABEL[_label]
+    _POS_TO_LABEL_ID[_key] = bytes(_tbl)
+
 
 def extract_regions(numbering, scheme: str, chain_type: str) -> dict[str, str]:
     """
@@ -83,31 +95,32 @@ def extract_regions(numbering, scheme: str, chain_type: str) -> dict[str, str]:
         chain_class = "H" if chain_type == "H" else "L"
         key = f"{scheme}_{chain_class}"
 
+    from ..numbering.compact import _CompactNumbering
+    if isinstance(numbering, _CompactNumbering):
+        label_tbl = _POS_TO_LABEL_ID.get(key)
+        if label_tbl is None:
+            return {}
+        # One C-level bytes.translate replaces per-position dict lookups.
+        label_ids = numbering.pos.tobytes().translate(label_tbl)
+        aa_bytes = numbering.aa
+        buckets = [bytearray() for _ in REGION_LABELS]
+        for lid, aa in zip(label_ids, aa_bytes):
+            if aa == 45 or lid == 0xff:  # gap or no region
+                continue
+            buckets[lid].append(aa)
+        return {label: buckets[i].decode("ascii") for i, label in enumerate(REGION_LABELS)}
+
     pos_to_region = _POS_TO_REGION.get(key)
     if pos_to_region is None:
         return {}
-
-    buckets: dict[str, list[str]] = {label: [] for label in REGION_LABELS}
-    from ..numbering.compact import _CompactNumbering
-    if isinstance(numbering, _CompactNumbering):
-        pos_arr = numbering.pos
-        aa_bytes = numbering.aa
-        for i in range(len(pos_arr)):
-            aa_code = aa_bytes[i]
-            if aa_code == 45:  # ord('-')
-                continue
-            label = pos_to_region.get(int(pos_arr[i]))
-            if label is not None:
-                buckets[label].append(chr(aa_code))
-    else:
-        for (pos, _ins), aa in numbering:
-            if aa == "-":
-                continue
-            label = pos_to_region.get(pos)
-            if label is not None:
-                buckets[label].append(aa)
-
-    return {label: "".join(aas) for label, aas in buckets.items()}
+    buckets_l: dict[str, list[str]] = {label: [] for label in REGION_LABELS}
+    for (pos, _ins), aa in numbering:
+        if aa == "-":
+            continue
+        label = pos_to_region.get(pos)
+        if label is not None:
+            buckets_l[label].append(aa)
+    return {label: "".join(aas) for label, aas in buckets_l.items()}
 
 
 _CHAIN_TYPE_TO_LOCUS = {
@@ -638,7 +651,7 @@ def results_to_dataframe(
                 "junction_aa_length": len(junc) if junc is not None else None,
             }
             if annotate_regions:
-                regions = extract_regions(dom.numbering, dom.scheme, dom.chain_type)
+                regions = dom._regions()
                 row.update({f"{k}_aa": rv for k, rv in regions.items()})
             meta_rows.append(row)
             numbering_rows.append(_numbering_to_dict(dom.numbering))

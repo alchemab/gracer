@@ -215,6 +215,68 @@ def test_vnar_hits_reject_non_imgt_schemes(scheme):
         )
 
 
+@pytest.mark.parametrize("scheme", ["imgt", "chothia"])
+def test_extract_regions_compact_matches_list_fallback(scheme):
+    """The _CompactNumbering fast-path (bytes.translate) and the list-of-tuples
+    fallback must produce identical region strings for every domain and scheme.
+    Guards against off-by-one / gap-edge bugs when the two paths diverge.
+    """
+    from gracer.annotation.output import extract_regions
+    from gracer.numbering.compact import _CompactNumbering
+
+    antibody_seqs = [SEQUENCES[i] for i in _ANTIBODY_INDICES[:5]]
+    results = run_gracer(antibody_seqs, scheme=scheme)
+
+    checked = 0
+    for r in results:
+        for d in r.domains:
+            n = d.numbering
+            if not isinstance(n, _CompactNumbering):
+                continue
+            fast = extract_regions(n, d.scheme, d.chain_type)
+            slow = extract_regions(list(n), d.scheme, d.chain_type)
+            assert fast == slow, f"fast/slow mismatch scheme={d.scheme} chain={d.chain_type}"
+            checked += 1
+    assert checked > 0, "no compact-numbered domains exercised"
+
+
+def test_regions_memoized_on_domain():
+    """DomainResult._regions() must cache: two calls return the same object."""
+    antibody_seqs = [SEQUENCES[i] for i in _ANTIBODY_INDICES[:2]]
+    results = run_gracer(antibody_seqs, scheme="imgt")
+    checked = 0
+    for r in results:
+        for d in r.domains:
+            a = d._regions()
+            b = d._regions()
+            assert a is b, "expected cached identity"
+            checked += 1
+    assert checked > 0
+
+
+def test_contains_x_stop_codon_fast_path_matches_reference():
+    """Bytes-membership fast path on _CompactNumbering must match the
+    reified list-of-tuples reference for contains_x / stop_codon / productive.
+    """
+    from gracer.numbering.compact import _CompactNumbering
+
+    antibody_seqs = [SEQUENCES[i] for i in _ANTIBODY_INDICES[:5]]
+    results = run_gracer(antibody_seqs, scheme="imgt")
+    checked = 0
+    for r in results:
+        for d in r.domains:
+            if not isinstance(d.numbering, _CompactNumbering):
+                continue
+            reified = list(d.numbering)
+            ref_contains_x = any(aa == "X" for _, aa in reified)
+            ref_stop = any(aa == "*" for _, aa in reified)
+            assert d.contains_x == ref_contains_x
+            assert d.stop_codon == ref_stop
+            assert d.productive == (not ref_stop)
+            checked += 1
+    assert checked > 0
+
+
 def test_vnar_hits_accept_imgt_scheme():
     """Symmetric to the reject test: IMGT scheme passes the guard even for a
     shark top-hit. (The subsequent numbering call may still no-op if the

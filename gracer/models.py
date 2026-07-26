@@ -32,12 +32,19 @@ class DomainResult:
     bitscore: float
     hmm_top_score: float
     germlines: dict[str, Any] = field(default_factory=dict)
+    _cached_regions: dict[str, str] | None = field(default=None, init=False, repr=False, compare=False)
 
     def _regions(self) -> dict[str, str]:
+        cached = self._cached_regions
+        if cached is not None:
+            return cached
         igblast = self.germlines.get("_igblast_regions")
         if igblast is not None:
+            self._cached_regions = igblast
             return igblast
-        return extract_regions(self.numbering, self.scheme, self.chain_type)
+        r = extract_regions(self.numbering, self.scheme, self.chain_type)
+        self._cached_regions = r
+        return r
 
     @property
     def v_region(self) -> str | None:
@@ -140,21 +147,33 @@ class DomainResult:
         """True if an ambiguous amino acid (X) appears anywhere in the numbered domain."""
         if "_igblast_contains_x" in self.germlines:
             return bool(self.germlines["_igblast_contains_x"])
-        return any(aa == "X" for _, aa in self.numbering)
+        from .numbering.compact import _CompactNumbering
+        n = self.numbering
+        if isinstance(n, _CompactNumbering):
+            return b"X" in n.aa
+        return any(aa == "X" for _, aa in n)
 
     @property
     def stop_codon(self) -> bool:
         """True if the numbered domain contains a stop codon (*)."""
         if "_igblast_stop_codon" in self.germlines:
             return bool(self.germlines["_igblast_stop_codon"])
-        return any(aa == "*" for _, aa in self.numbering)
+        from .numbering.compact import _CompactNumbering
+        n = self.numbering
+        if isinstance(n, _CompactNumbering):
+            return b"*" in n.aa
+        return any(aa == "*" for _, aa in n)
 
     @property
     def productive(self) -> bool:
         """True if the numbered domain contains no stop codon (*)."""
         if "_igblast_productive" in self.germlines:
             return bool(self.germlines["_igblast_productive"])
-        return not any(aa == "*" for _, aa in self.numbering)
+        from .numbering.compact import _CompactNumbering
+        n = self.numbering
+        if isinstance(n, _CompactNumbering):
+            return b"*" not in n.aa
+        return not any(aa == "*" for _, aa in n)
 
     def _region_def(self) -> dict | None:
         key = self.scheme if self.scheme in ("imgt", "aho") else f"{self.scheme}_{'H' if self.chain_type == 'H' else 'L'}"

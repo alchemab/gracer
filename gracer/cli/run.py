@@ -1,16 +1,12 @@
 import sys
-from importlib.metadata import version as _pkg_version
 from pathlib import Path
 from typing import Annotated, Iterator
 
 import typer
-import yaml
 
-from gracer.cli.build import VALID_PRESETS, _build_database, save_build_config
-from gracer.exceptions import DatabaseError
+from gracer.cli.common import (_console, _err, _FASTA_SUFFIXES, _gracer_DIR,
+                                app)
 from gracer.models import SequenceResult
-from gracer.cli.common import (_console, _DB_DIR, _err, _FASTA_SUFFIXES,
-                                _gracer_DIR, app)
 
 
 def _progress_wrap(
@@ -48,6 +44,10 @@ def _read_input_file(
 ) -> tuple[list[str] | None, list[str]]:
     """Read sequences from a FASTA, AIRR TSV, CSV, or Parquet file, or stdin ('-').
 
+    Stdin is auto-detected: a stream whose first non-blank line starts with ``>``
+    is parsed as FASTA, otherwise as TSV (requires a header row with the
+    ``sequence_column``).
+
     Returns ``(sequence_ids, sequences)``. ``sequence_ids`` is a list of
     per-sequence IDs (first whitespace-separated token of the FASTA description)
     for FASTA inputs, and ``None`` for tabular inputs (which currently fall back
@@ -56,11 +56,27 @@ def _read_input_file(
     from gracer.runner import read_fasta
 
     if filepath == "-":
-        from Bio import SeqIO
+        from io import StringIO
 
-        records = list(SeqIO.parse(sys.stdin, "fasta"))  # type: ignore[no-untyped-call]
-        ids = [r.id for r in records]
-        return ids, [str(r.seq) for r in records]
+        data = sys.stdin.read()
+        first = next((line for line in data.splitlines() if line.strip()), "")
+        if first.startswith(">"):
+            from Bio import SeqIO
+
+            records = list(SeqIO.parse(StringIO(data), "fasta"))  # type: ignore[no-untyped-call]
+            ids = [r.id for r in records]
+            return ids, [str(r.seq) for r in records]
+
+        import pandas as pd
+
+        df = pd.read_csv(StringIO(data), delimiter="\t")
+        if sequence_column not in df.columns:
+            _err.print(
+                f"[bold red]Error:[/bold red] Input from stdin must have a '{sequence_column}' column "
+                "(FASTA must start with '>', otherwise stdin is parsed as AIRR TSV)."
+            )
+            raise typer.Exit(1)
+        return None, list(df[sequence_column].tolist())
 
     path = Path(filepath)
     stem = path.stem
@@ -117,8 +133,15 @@ _VALIDATE_EXPECTED: list[tuple[str, str, str]] = [
 ]
 
 
-def _run_validate() -> None:
-    """Run bundled example data through the pipeline and check expected output."""
+@app.command(
+    "validate",
+    context_settings={"help_option_names": ["-h", "--help"]},
+)
+def validate() -> None:
+    """Run bundled example sequences and verify expected output.
+
+    Useful for checking that the install and the built database work end-to-end.
+    """
     from Bio import SeqIO
 
     from gracer.runner import run_gracer
@@ -175,14 +198,14 @@ def _run_validate() -> None:
 
 
 @app.command(
-    context_settings={"help_option_names": ["-h", "--help"]}, no_args_is_help=True
+    "annotate",
+    context_settings={"help_option_names": ["-h", "--help"]},
 )
-def main(
-    ctx: typer.Context,
+def annotate(
     input_file: Annotated[
         str | None,
         typer.Argument(
-            help="Input file: FASTA (.fa/.fasta/.faa[.gz]), AIRR TSV (.tsv[.gz]), CSV (.csv[.gz]), or Parquet (.parquet)"
+            help="Input file: FASTA (.fa/.fasta/.faa[.gz]), AIRR TSV (.tsv[.gz]), CSV (.csv[.gz]), or Parquet (.parquet). Omit or pass '-' to read FASTA or AIRR TSV from stdin (auto-detected)."
         ),
     ] = None,
     # ── Input / Output ──────────────────────────────────────────────
@@ -191,7 +214,7 @@ def main(
         typer.Option(
             "--sequence-column",
             "-c",
-            help="Column name containing amino acid sequences in TSV/CSV/Parquet input",
+            help="Column name containing amino acid sequences",
             rich_help_panel="Input / Output",
         ),
     ] = "sequence_aa",
@@ -200,7 +223,7 @@ def main(
         typer.Option(
             "--outfile",
             "-o",
-            help="Output file path. Format is inferred from the extension: '.parquet' → Parquet, '.gz' suffix → gzip-compressed TSV, everything else → AIRR TSV.",
+            help="Output file: AIRR TSV (.tsv[.gz]), AIRR CSV (.csv[.gz]), or Parquet (.parquet). Format is inferred from the extension.",
             rich_help_panel="Input / Output",
         ),
     ] = "gracer_output.tsv",
@@ -210,15 +233,14 @@ def main(
         typer.Option(
             "--scheme",
             "-s",
-            help="Numbering scheme: imgt, chothia, kabat, martin, aho (case-insensitive; TCR chains support only imgt and aho)",
+            help="Numbering scheme: imgt, chothia, kabat, martin, aho (TCR chains support only imgt and aho; VNAR supports only imgt)",
             rich_help_panel="Numbering",
         ),
     ] = "imgt",
     restrict: Annotated[
         list[str] | None,
         typer.Option(
-            "--restrict",
-            "-r",
+            "--restrict-locus",
             help="Restrict to AIRR locus names: IGH, IGK, IGL, TRA, TRB, TRG, TRD",
             rich_help_panel="Numbering",
         ),
@@ -227,7 +249,7 @@ def main(
         str | None,
         typer.Option(
             "--restrict-species",
-            help="Restrict HMM profiles and germline assignment to this species (case-insensitive, e.g. 'Homo sapiens')",
+            help="Restrict HMM profiles and germline assignment to specific species (e.g. 'Homo sapiens')",
             rich_help_panel="Numbering",
         ),
     ] = None,
@@ -255,7 +277,8 @@ def main(
     annotate_regions: Annotated[
         bool,
         typer.Option(
-            "--annotate-regions",
+            "--regions",
+            "-r",
             help="Add fwr1/cdr1/fwr2/cdr2/fwr3/cdr3/fwr4 columns to output",
             rich_help_panel="Numbering",
         ),
@@ -297,172 +320,16 @@ def main(
             rich_help_panel="Execution",
         ),
     ] = 0,
-    # ── Database build ──────────────────────────────────────────────
-    build: Annotated[
-        bool,
-        typer.Option(
-            "--build",
-            "-b",
-            help="Download germlines and build HMM database",
-            rich_help_panel="Database build",
-        ),
-    ] = False,
-    build_config: Annotated[
-        str,
-        typer.Option(
-            "--build-config",
-            metavar="PATH",
-            help="Path to build_config.yml to use when building the database",
-            rich_help_panel="Database build",
-        ),
-    ] = "",
-    preset: Annotated[
-        list[str] | None,
-        typer.Option(
-            "--preset",
-            help=(
-                "Build preset (repeatable): 'antibody' (OGRDB human+mouse IG), "
-                "'tcr' (GENE-DB human+mouse TCR), 'vhh' (GENE-DB alpaca IGH), "
-                "'vnar' (V-QUEST Chondrichthyes IGH; experimental — shark VNAR "
-                "hits can only be numbered with --scheme imgt). "
-                "Mutually exclusive with --build-config."
-            ),
-            rich_help_panel="Database build",
-        ),
-    ] = None,
-    custom_fasta: Annotated[
-        list[str] | None,
-        typer.Option(
-            "--custom-fasta",
-            metavar="PATH",
-            help=(
-                "Path to a custom IMGT-formatted FASTA to include in the build "
-                "(repeatable). Sequence type (nt/aa) is auto-detected. Appends to "
-                "any custom_fasta entries in --build-config; when used alone, "
-                "builds a custom-only database with no remote downloads."
-            ),
-            rich_help_panel="Database build",
-        ),
-    ] = None,
-    force: Annotated[
-        bool,
-        typer.Option(
-            "--force",
-            "-f",
-            help="Force rebuild even if database already exists",
-            rich_help_panel="Database build",
-        ),
-    ] = False,
-    save_config: Annotated[
-        bool,
-        typer.Option(
-            "--save-build-config",
-            help="Save the resolved build config (lockfile) to ./gracer-build.lock.yml and exit",
-            rich_help_panel="Database build",
-        ),
-    ] = False,
-    build_info: Annotated[
-        bool,
-        typer.Option(
-            "--build-info",
-            help="Print build metadata (timestamp, version, SHA-256 hash) for the current database and exit",
-            rich_help_panel="Database build",
-        ),
-    ] = False,
-    list_species: Annotated[
-        bool,
-        typer.Option(
-            "--list-species",
-            help="List species and loci available from OGRDB and IMGT/GENE-DB, then exit. Useful when writing a custom build_config.yml.",
-            rich_help_panel="Database build",
-        ),
-    ] = False,
-    # ── Meta ────────────────────────────────────────────────────────
-    version: Annotated[
-        bool,
-        typer.Option(
-            "--version",
-            "-v",
-            help="Print version and exit",
-            is_eager=True,
-            rich_help_panel="Meta",
-        ),
-    ] = False,
-    validate: Annotated[
-        bool,
-        typer.Option(
-            "--validate",
-            help="Run bundled example sequences and verify expected output (checks installation)",
-            rich_help_panel="Meta",
-        ),
-    ] = False,
 ) -> None:
     """AIRR-compliant numbering of antibody, TCR, VHH, and VNAR sequences."""
 
-    if version:
-        _console.print(_pkg_version("gracer"))
-        raise typer.Exit(0)
-
-    if validate:
-        _run_validate()
-        raise typer.Exit(0)
-
-    if save_config:
-        try:
-            out = save_build_config()
-        except DatabaseError as exc:
-            _err.print(f"[bold red]Error:[/bold red] {exc}")
-            raise typer.Exit(1)
-        _console.print(f"Build config saved to [bold]{out}[/bold]")
-        raise typer.Exit(0)
-
-    if build_info:
-        info_path = _DB_DIR / "build_info.yml"
-        if not info_path.exists():
-            _err.print(
-                "[bold red]Error:[/bold red] No database found. Run with --build first."
-            )
-            raise typer.Exit(1)
-        info = yaml.safe_load(info_path.read_text())
-        _console.print(f"built_at:          {info.get('built_at', 'unknown')}")
-        _console.print(f"gracer_version: {info.get('gracer_version', 'unknown')}")
-        _console.print(f"hmm_sha256:        {info.get('hmm_sha256', 'unknown')}")
-        raise typer.Exit(0)
-
-    if list_species:
-        from gracer.build_database.list_available import print_available_species
-        print_available_species()
-        raise typer.Exit(0)
-
-    if preset and not build:
-        _err.print(
-            "[bold red]Error:[/bold red] --preset requires --build."
-        )
-        raise typer.Exit(1)
-
-    if custom_fasta and not build:
-        _err.print(
-            "[bold red]Error:[/bold red] --custom-fasta requires --build."
-        )
-        raise typer.Exit(1)
-
-    if build:
-        try:
-            _build_database(
-                force=force,
-                build_config=build_config,
-                presets=preset,
-                cli_custom_fasta=custom_fasta,
-            )
-        except DatabaseError as exc:
-            _err.print(f"[bold red]Error:[/bold red] {exc}")
-            raise typer.Exit(1)
-        return
-
     if input_file is None:
         if sys.stdin.isatty():
-            _console.print(ctx.get_help())
-            raise typer.Exit(0)
+            _err.print(
+                "[bold red]Error:[/bold red] No input file provided and stdin is a TTY. "
+                "Pass a file path, '-' for stdin, or see `gracer annotate --help`."
+            )
+            raise typer.Exit(1)
         input_file = "-"
 
     if input_file != "-" and not Path(input_file).is_file():
@@ -472,8 +339,9 @@ def main(
     try:
         from gracer.annotation.germline import \
             _ensure_loaded as _load_germlines
-        from gracer.runner import (airr_parquet_output, airr_tsv_output,
-                                      all_species, stream_gracer, valid_schemes)
+        from gracer.runner import (airr_csv_output, airr_parquet_output,
+                                      airr_tsv_output, all_species,
+                                      stream_gracer, valid_schemes)
 
         _load_germlines()
     except ImportError as e:
@@ -487,7 +355,16 @@ def main(
         )
         raise typer.Exit(1)
 
-    output_format = "parquet" if Path(outfile).suffix.lower() == ".parquet" else "tsv"
+    _out_suffix = Path(outfile).suffix.lower()
+    _out_base_suffix = (
+        Path(Path(outfile).stem).suffix.lower() if _out_suffix == ".gz" else _out_suffix
+    )
+    if _out_base_suffix == ".parquet":
+        output_format = "parquet"
+    elif _out_base_suffix == ".csv":
+        output_format = "csv"
+    else:
+        output_format = "tsv"
 
     if outfile != "-":
         out_dir = Path(outfile).parent
@@ -510,7 +387,7 @@ def main(
             upper = r.upper()
             if upper not in _LOCUS_TO_CHAIN:
                 _err.print(
-                    f"[bold red]Error:[/bold red] Unknown --restrict value {r!r}. "
+                    f"[bold red]Error:[/bold red] Unknown --restrict-locus value {r!r}. "
                     f"Choose from: {', '.join(sorted(_LOCUS_TO_CHAIN))}."
                 )
                 raise typer.Exit(1)
@@ -578,7 +455,11 @@ def main(
         assign_germline = True
 
     try:
-        _writer = airr_parquet_output if output_format == "parquet" else airr_tsv_output
+        _writer = {
+            "parquet": airr_parquet_output,
+            "csv": airr_csv_output,
+            "tsv": airr_tsv_output,
+        }[output_format]
         _stream = stream_gracer(
             sequences,
             scheme=scheme,

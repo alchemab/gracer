@@ -40,7 +40,7 @@ The backend is selected by passing `backend="nw"` (default) or `backend="hmmer"`
 GRACER uses a compiled HMMER3 database of profile HMMs, one per
 (species × chain type) combination — for example `homo_sapiens_H`,
 `mus_musculus_K`, `homo_sapiens_A`, and so on. The database is built
-locally on first use by running `gracer --build`, which fetches IMGT
+locally on first use by running `gracer db build`, which fetches IMGT
 germline sequences and compiles the HMM profiles. Each HMM encodes the
 statistical signature of a VDJ or VJ domain under the IMGT reference
 numbering framework (128 match states for heavy chain, 127 for light).
@@ -103,7 +103,7 @@ the scan phase (and ~1.8× faster end-to-end because Phase 2 is unchanged).
 
 #### How it works
 
-The same HMM objects built by `gracer --build` expose `match_emissions`
+The same HMM objects built by `gracer db build` expose `match_emissions`
 (an M×20 probability matrix) and `transition_probabilities` (an M×7 matrix)
 through pyhmmer's Python API. The profile NW backend derives:
 

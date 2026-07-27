@@ -397,7 +397,7 @@ class TestCliCustomFastaConfig:
         config.write_text(yaml.dump(cfg))
 
         result = runner.invoke(
-            app, ["--build", "--build-config", str(config), "--force"]
+            app, ["db", "build", "--build-config", str(config), "--force"]
         )
 
         assert result.exit_code != 0
@@ -412,7 +412,7 @@ class TestCliCustomFastaConfig:
         config.write_text(yaml.dump(cfg))
 
         result = runner.invoke(
-            app, ["--build", "--build-config", str(config), "--force"]
+            app, ["db", "build", "--build-config", str(config), "--force"]
         )
 
         assert result.exit_code != 0
@@ -430,7 +430,7 @@ class TestCliCustomFastaConfig:
         config.write_text(yaml.dump(cfg))
 
         result = runner.invoke(
-            app, ["--build", "--build-config", str(config), "--force"]
+            app, ["db", "build", "--build-config", str(config), "--force"]
         )
 
         assert result.exit_code == 0, result.output
@@ -451,7 +451,7 @@ class TestCliCustomFastaConfig:
         config.write_text(yaml.dump(cfg))
 
         result = runner.invoke(
-            app, ["--build", "--build-config", str(config), "--force"]
+            app, ["db", "build", "--build-config", str(config), "--force"]
         )
 
         assert result.exit_code == 0, result.output
@@ -573,7 +573,8 @@ class TestCliCustomFastaFlag:
         result = runner.invoke(
             app,
             [
-                "--build",
+                "db",
+                "build",
                 "--build-config", str(config),
                 "--custom-fasta", str(fasta),
                 "--force",
@@ -594,7 +595,7 @@ class TestCliCustomFastaFlag:
         # Run from tmp_path so no stray build_config.yml in cwd is picked up.
         result = runner.invoke(
             app,
-            ["--build", "--custom-fasta", str(fasta), "--force"],
+            ["db", "build", "--custom-fasta", str(fasta), "--force"],
         )
 
         assert result.exit_code == 0, result.output
@@ -613,7 +614,8 @@ class TestCliCustomFastaFlag:
         result = runner.invoke(
             app,
             [
-                "--build",
+                "db",
+                "build",
                 "--custom-fasta", str(f1),
                 "--custom-fasta", str(f2),
                 "--force",
@@ -635,17 +637,8 @@ class TestCliCustomFastaFlag:
         fasta.write_text(f">{header}\n{'K' * 100}\n")
 
         result = runner.invoke(
-            app, ["--build", "--custom-fasta", str(fasta), "--force"]
+            app, ["db", "build", "--custom-fasta", str(fasta), "--force"]
         )
 
         assert result.exit_code != 0
         assert "V-REGION" in result.output or "not IMGT-gapped" in result.output
-
-    def test_flag_without_build_errors(self, tmp_path):
-        fasta = tmp_path / "solo.fasta"
-        _write_fasta(fasta, "Felis catus", "H", use_nt=False)
-
-        result = runner.invoke(app, ["--custom-fasta", str(fasta)])
-
-        assert result.exit_code != 0
-        assert "requires --build" in result.output

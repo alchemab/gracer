@@ -106,7 +106,7 @@ def _run_cli(
     input_path: Path, tmp_path: Path, extra_args: list[str] | None = None
 ) -> Path:
     outfile = tmp_path / "out.tsv"
-    args = [str(input_path), "--outfile", str(outfile)] + (extra_args or [])
+    args = ["annotate", str(input_path), "--outfile", str(outfile)] + (extra_args or [])
     result = runner.invoke(app, args)
     assert result.exit_code == 0, result.output
     return outfile
@@ -159,7 +159,7 @@ def test_cli_parquet_input(parquet_file, tmp_path):
 def test_cli_tsv_missing_sequence_column(tmp_path):
     bad_tsv = tmp_path / "bad.tsv"
     bad_tsv.write_text("sequence_id\tother_col\nseq1\tAAA\n")
-    result = runner.invoke(app, [str(bad_tsv), "--outfile", str(tmp_path / "out.tsv")])
+    result = runner.invoke(app, ["annotate", str(bad_tsv), "--outfile", str(tmp_path / "out.tsv")])
     assert result.exit_code != 0
 
 
@@ -168,7 +168,7 @@ def test_cli_parquet_missing_sequence_column(tmp_path):
     bad_parquet = tmp_path / "bad.parquet"
     pd.DataFrame({"sequence_id": ["s1"], "other_col": ["AAA"]}).to_parquet(bad_parquet)
     result = runner.invoke(
-        app, [str(bad_parquet), "--outfile", str(tmp_path / "out.tsv")]
+        app, ["annotate", str(bad_parquet), "--outfile", str(tmp_path / "out.tsv")]
     )
     assert result.exit_code != 0
 
@@ -209,7 +209,7 @@ def test_cli_parquet_sequence_aa_column(tmp_path):
 @_parquet_available
 def test_cli_parquet_output(fasta_file, tmp_path):
     outfile = tmp_path / "out.parquet"
-    result = runner.invoke(app, [str(fasta_file), "--outfile", str(outfile)])
+    result = runner.invoke(app, ["annotate", str(fasta_file), "--outfile", str(outfile)])
     assert result.exit_code == 0, result.output
     assert outfile.exists()
     df = pd.read_parquet(outfile)
@@ -229,15 +229,24 @@ def test_cli_sequence_column_rejected(tmp_path):
         writer.writeheader()
         for name, seq in zip(NAMES, SEQUENCES):
             writer.writerow({"sequence_id": name, "sequence": seq})
-    result = runner.invoke(app, [str(p), "--outfile", str(tmp_path / "out.tsv")])
+    result = runner.invoke(app, ["annotate", str(p), "--outfile", str(tmp_path / "out.tsv")])
     assert result.exit_code != 0
 
 
 def test_cli_restrict_rejects_legacy_shortcut(fasta_file, tmp_path):
-    """Legacy --restrict shortcuts (ig, tr, heavy, light, H, K, L, …) are no longer accepted."""
+    """Legacy --restrict-locus shortcuts (ig, tr, heavy, light, H, K, L, …) are no longer accepted."""
     result = runner.invoke(
         app,
-        [str(fasta_file), "--outfile", str(tmp_path / "out.tsv"), "--restrict", "heavy"],
+        ["annotate", str(fasta_file), "--outfile", str(tmp_path / "out.tsv"), "--restrict-locus", "heavy"],
+    )
+    assert result.exit_code != 0
+
+
+def test_cli_restrict_flag_renamed(fasta_file, tmp_path):
+    """The old --restrict flag was renamed to --restrict-locus; the old name must be rejected."""
+    result = runner.invoke(
+        app,
+        ["annotate", str(fasta_file), "--outfile", str(tmp_path / "out.tsv"), "--restrict", "IGH"],
     )
     assert result.exit_code != 0
 
@@ -247,10 +256,11 @@ def test_cli_tcr_restrict_with_non_imgt_scheme_errors(fasta_file, tmp_path):
     result = runner.invoke(
         app,
         [
+            "annotate",
             str(fasta_file),
             "--outfile",
             str(tmp_path / "out.tsv"),
-            "--restrict",
+            "--restrict-locus",
             "TRA",
             "--scheme",
             "chothia",
@@ -263,6 +273,6 @@ def test_cli_strict_airr_flag_removed(fasta_file, tmp_path):
     """The --strict-airr flag was removed and should no longer be accepted."""
     result = runner.invoke(
         app,
-        [str(fasta_file), "--outfile", str(tmp_path / "out.tsv"), "--strict-airr"],
+        ["annotate", str(fasta_file), "--outfile", str(tmp_path / "out.tsv"), "--strict-airr"],
     )
     assert result.exit_code != 0

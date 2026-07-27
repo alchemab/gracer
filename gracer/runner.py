@@ -26,6 +26,7 @@ from .numbering.compact import _CompactNumbering
 from .numbering.hmm import HMM_path, run_hmmer  # noqa: F401 — re-exported
 from .numbering.profile_nw import run_profile_nw, get_filtered_profiles, _process_sequence, predict_chain_types
 from .models import DomainResult, GracerResults, SequenceResult  # noqa: F401 — re-exported
+from .annotation.output import airr_csv_output as airr_csv_output  # noqa: F401 — re-exported for cli
 from .annotation.output import airr_parquet_output as airr_parquet_output  # noqa: F401 — re-exported for cli
 from .annotation.output import airr_tsv_output as airr_tsv_output  # noqa: F401 — re-exported for __init__ and cli
 from .annotation.output import extract_regions as extract_regions  # noqa: F401 — re-exported for callers

@@ -55,7 +55,7 @@ def build_database():
     runner = CliRunner()
     result = runner.invoke(
         app,
-        ["--build", "--build-config", str(_TEST_CONFIG), "--force"],
+        ["db", "build", "--build-config", str(_TEST_CONFIG), "--force"],
     )
     if result.exit_code != 0:
         pytest.exit(
@@ -81,7 +81,7 @@ def build_database():
 def preserve_test_database(tmp_path):
     """Snapshot the test database before the test and restore it afterward.
 
-    Use for tests that invoke ``--build`` and replace the on-disk database with
+    Use for tests that invoke ``db build`` and replace the on-disk database with
     different content (e.g. different species/loci) — without this, subsequent
     tests see the post-build state and fail because HMMs they expect are missing.
     """

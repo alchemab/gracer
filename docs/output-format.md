@@ -51,7 +51,7 @@ V/J columns are populated with `--assign-germline`. D gene columns (`d_call`, `d
 | `c_region_mismatch` | Mismatch count in the scored C region |
 | `junction_aa` | FWR3 C-anchor + CDR3 + FWR4 N-anchor |
 | `<position columns>` | One column per numbered position (e.g. `1`, `2`, `111A`) |
-| `fwr1_aa`–`fwr4_aa`, `cdr1_aa`–`cdr3_aa` | Region sequences (present when `--annotate-regions` is used) |
+| `fwr1_aa`–`fwr4_aa`, `cdr1_aa`–`cdr3_aa` | Region sequences (present when `--regions` is used) |
 
 ## Score fields
 

@@ -27,7 +27,7 @@ dependencies = [
 Homepage = "https://www.foo.com"
 
 [project.scripts]
-gracer = "gracer.cli:app"
+gracer = "gracer.cli.__main__:main"
 
 [tool.mypy]
 strict = true

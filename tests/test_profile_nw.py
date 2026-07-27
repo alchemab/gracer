@@ -308,7 +308,7 @@ class TestCLIBackend:
         outfile = tmp_path / "out.tsv"
         result = _cli_runner.invoke(
             app,
-            [str(self._fasta(tmp_path)), "--outfile", str(outfile), "--backend", "nw"],
+            ["annotate", str(self._fasta(tmp_path)), "--outfile", str(outfile), "--backend", "nw"],
         )
         assert result.exit_code == 0, result.output
 
@@ -316,7 +316,7 @@ class TestCLIBackend:
         outfile = tmp_path / "out.tsv"
         _cli_runner.invoke(
             app,
-            [str(self._fasta(tmp_path)), "--outfile", str(outfile), "--backend", "nw"],
+            ["annotate", str(self._fasta(tmp_path)), "--outfile", str(outfile), "--backend", "nw"],
         )
         assert outfile.exists()
 
@@ -326,7 +326,7 @@ class TestCLIBackend:
         outfile = tmp_path / "out.tsv"
         _cli_runner.invoke(
             app,
-            [str(self._fasta(tmp_path)), "--outfile", str(outfile), "--backend", "nw"],
+            ["annotate", str(self._fasta(tmp_path)), "--outfile", str(outfile), "--backend", "nw"],
         )
         with outfile.open(newline="") as fh:
             rows = list(csv.DictReader(fh, delimiter="\t"))
@@ -336,6 +336,6 @@ class TestCLIBackend:
         outfile = tmp_path / "out.tsv"
         result = _cli_runner.invoke(
             app,
-            [str(self._fasta(tmp_path)), "--outfile", str(outfile), "--backend", "hmmer"],
+            ["annotate", str(self._fasta(tmp_path)), "--outfile", str(outfile), "--backend", "hmmer"],
         )
         assert result.exit_code == 0, result.output

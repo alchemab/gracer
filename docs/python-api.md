@@ -2,7 +2,7 @@
 
 ## `build_database(...)`
 
-Programmatic equivalent of `gracer --build`. Downloads germlines and compiles the HMM database used by all numbering calls.
+Programmatic equivalent of `gracer db build`. Downloads germlines and compiles the HMM database used by all numbering calls.
 
 ```python
 from gracer import build_database

@@ -343,7 +343,9 @@ def _stream_write(
         pos_col_set = frozenset(pos_col_names)
 
         if fmt == "tsv":
-            _merge_chunks_to_tsv(chunk_paths, keep_cols, pos_col_set, outfile)
+            _merge_chunks_to_delimited(chunk_paths, keep_cols, pos_col_set, outfile, sep="\t")
+        elif fmt == "csv":
+            _merge_chunks_to_delimited(chunk_paths, keep_cols, pos_col_set, outfile, sep=",")
         elif fmt == "parquet":
             _merge_chunks_to_parquet(chunk_paths, keep_cols, outfile)
         else:
@@ -372,16 +374,18 @@ def _build_final_schema(chunk_paths: list[Path], keep_cols: list[str]) -> Any:
     return pa.schema(fields)
 
 
-def _merge_chunks_to_tsv(
+def _merge_chunks_to_delimited(
     chunk_paths: list[Path],
     keep_cols: list[str],
     pos_col_set: frozenset[str],
     outfile: str,
+    sep: str,
 ) -> None:
     """
     Read each parquet temp chunk as a pandas DataFrame, apply per-column
     formatting to match legacy TSV semantics (bool → T/F, missing position → '-',
-    missing meta → '', hmm_top_score → %.2f), then append via to_csv(sep='\\t').
+    missing meta → '', hmm_top_score → %.2f), then append via
+    ``to_csv(sep=sep)`` — TSV when ``sep='\\t'``, CSV when ``sep=','``.
     """
     import numpy as np
     import pandas as pd
@@ -396,7 +400,7 @@ def _merge_chunks_to_tsv(
     else:
         _out_ctx = open(outfile, "w", buffering=1 << 20)
     with _out_ctx as out:
-        out.write("\t".join(keep_cols) + "\n")
+        out.write(sep.join(keep_cols) + "\n")
         for path in chunk_paths:
             df = pq.read_table(path).to_pandas().reindex(columns=keep_cols)
             for col in keep_cols:
@@ -415,7 +419,7 @@ def _merge_chunks_to_tsv(
                     df[col] = formatted
                 else:
                     df[col] = s.where(s.notna(), "").astype(str)
-            df.to_csv(out, sep="\t", header=False, index=False, lineterminator="\n")
+            df.to_csv(out, sep=sep, header=False, index=False, lineterminator="\n")
 
 
 def _merge_chunks_to_parquet(
@@ -478,6 +482,29 @@ def airr_tsv_output(
         results,
         outfile,
         fmt="tsv",
+        sequence_ids=sequence_ids,
+        annotate_regions=annotate_regions,
+        chunk_size=chunk_size,
+    )
+
+
+def airr_csv_output(
+    results: Iterable[SequenceResult],
+    outfile: str,
+    sequence_ids: list[str] | None = None,
+    annotate_regions: bool = False,
+    chunk_size: int = 50_000,
+) -> None:
+    """Stream results into an AIRR-format CSV file (comma-delimited).
+
+    Semantics identical to :func:`airr_tsv_output` except columns are separated
+    by ``,`` instead of ``\\t``. ``outfile`` may be a path, ``"-"`` for stdout,
+    or a ``.gz`` path for gzip-compressed output.
+    """
+    _stream_write(
+        results,
+        outfile,
+        fmt="csv",
         sequence_ids=sequence_ids,
         annotate_regions=annotate_regions,
         chunk_size=chunk_size,

@@ -333,23 +333,18 @@ class TestExpandPresets:
 
 
 class TestBuildPresetCli:
-    def test_preset_without_build_errors(self):
-        result = runner.invoke(app, ["--preset", "tcr"])
-        assert result.exit_code != 0
-        assert "requires --build" in result.output
-
     def test_preset_with_build_config_errors(self, tmp_path):
         cfg = tmp_path / "build_config.yml"
         cfg.write_text("ogrdb:\n  species: []\n")
         result = runner.invoke(
             app,
-            ["--build", "--preset", "tcr", "--build-config", str(cfg), "--force"],
+            ["db", "build", "--preset", "tcr", "--build-config", str(cfg), "--force"],
         )
         assert result.exit_code != 0
         assert "mutually exclusive" in result.output
 
     def test_unknown_preset_errors(self):
-        result = runner.invoke(app, ["--build", "--preset", "bogus", "--force"])
+        result = runner.invoke(app, ["db", "build", "--preset", "bogus", "--force"])
         assert result.exit_code != 0
         assert "Unknown preset" in result.output
 
@@ -418,7 +413,7 @@ def test_build_with_genedb(tmp_path):
 def test_cli_build_with_ogrdb(tmp_path):
     """Full CLI build from OGRDB: verify database.json and HMM database are installed."""
     config = _ogrdb_config(tmp_path)
-    result = runner.invoke(app, ["--build", "--build-config", str(config), "--force"])
+    result = runner.invoke(app, ["db", "build", "--build-config", str(config), "--force"])
     assert result.exit_code == 0, result.output
 
     germlines = json.loads(
@@ -434,7 +429,7 @@ def test_cli_build_with_ogrdb(tmp_path):
 def test_cli_build_with_genedb(tmp_path):
     """Full CLI build from GENE-DB: verify database.json and HMM database are installed."""
     config = _genedb_config(tmp_path)
-    result = runner.invoke(app, ["--build", "--build-config", str(config), "--force"])
+    result = runner.invoke(app, ["db", "build", "--build-config", str(config), "--force"])
     assert result.exit_code == 0, result.output
 
     germlines = json.loads(

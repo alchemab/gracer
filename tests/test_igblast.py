@@ -6,7 +6,7 @@ Covers two levels:
     ``v_gene[0][0]`` indexer would blow up on a ``GermlineHit`` dataclass.
   * end-to-end test of ``run_igblastp`` on real AA test sequences.  Skipped
     if the ``igblastp`` binary or the IgBLAST protein DB aren't present
-    (e.g. ``makeblastdb`` wasn't available during ``gracer --build``).
+    (e.g. ``makeblastdb`` wasn't available during ``gracer db build``).
 """
 from __future__ import annotations
 

@@ -1,6 +1,6 @@
 # Customising the Build
 
-The build is driven by `build_config.yml`, which controls germline sources, species, and versioning. Place a custom copy in your working directory and run `gracer --build`, or point to it explicitly with `gracer --build --build-config path/to/config.yml`.
+The build is driven by `build_config.yml`, which controls germline sources, species, and versioning. Place a custom copy in your working directory and run `gracer db build`, or point to it explicitly with `gracer db build --build-config path/to/config.yml`.
 
 ## Presets
 
@@ -14,10 +14,10 @@ For common receptor-class builds, `--preset` skips the YAML step. Presets are re
 | `vnar` | IMGT/V-QUEST reference (bundled) | Chondrichthyes (8 shark taxa) | IGH |
 
 ```bash
-gracer --build --preset tcr
-gracer --build --preset vhh
-gracer --build --preset vnar
-gracer --build --preset antibody --preset tcr    # combine
+gracer db build --preset tcr
+gracer db build --preset vhh
+gracer db build --preset vnar
+gracer db build --preset antibody --preset tcr    # combine
 ```
 
 `--preset` and `--build-config` are mutually exclusive. For anything a preset doesn't cover (other species, other strains, custom FASTA), use `build_config.yml`.
@@ -26,13 +26,13 @@ Note: `--preset vhh` covers only *Vicugna pacos* because it is the only camelid 
 
 ## Discovering available species
 
-`gracer --list-species` prints the species and loci exposed by OGRDB and IMGT/GENE-DB (latest release). Labels are shown exactly as they must appear under `ogrdb.species[*].label` / `gene_db.species[*].label` — including any strain suffix for GENE-DB (e.g. `Bos taurus_Hereford`).
+`gracer db list-species` prints the species and loci exposed by OGRDB and IMGT/GENE-DB (latest release). Labels are shown exactly as they must appear under `ogrdb.species[*].label` / `gene_db.species[*].label` — including any strain suffix for GENE-DB (e.g. `Bos taurus_Hereford`).
 
 Each entry is annotated with per-locus `V/J/D` allele counts. The listing only shows loci that are **buildable** (V ≥ 1 and J ≥ 1); entries whose loci are all fragmentary (e.g. a strain with a single J allele) are hidden entirely — a summary line reports how many were skipped. For OGRDB, one row is emitted per (species, strain), so you can see which mouse strains actually have a complete germline set. Use `gracer.list_ogrdb_available()` / `gracer.list_genedb_available()` in Python if you need to inspect the fragmentary entries (for example, to combine V from one entry with J from another).
 
 ## Config resolution order
 
-When you run `gracer --build`, the config is picked from the first source that resolves:
+When you run `gracer db build`, the config is picked from the first source that resolves:
 
 1. `--preset` — one or more built-in presets (highest priority).
 2. `--build-config PATH` — explicit path to a YAML file.
@@ -85,13 +85,13 @@ custom_fasta: []
 To export a copy of the package default config:
 
 ```bash
-gracer --save-build-config
+gracer db save-config
 ```
 
 This writes `gracer-build.lock.yml` in the current directory. Edit it and rebuild with:
 
 ```bash
-gracer --build --build-config gracer-build.lock.yml
+gracer db build --build-config gracer-build.lock.yml
 ```
 
 In Python:
@@ -221,7 +221,7 @@ gene_db:
       version: "2024-06-01"   # this entry pinned; others use global "latest"
 ```
 
-For exact reproducibility, use `gracer --save-build-config` after a build. The exported `gracer-build.lock.yml` contains per-set pinned versions and the SHA-256 hash of the HMM database:
+For exact reproducibility, use `gracer db save-config` after a build. The exported `gracer-build.lock.yml` contains per-set pinned versions and the SHA-256 hash of the HMM database:
 
 ```yaml
 build_info:

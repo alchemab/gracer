@@ -42,9 +42,9 @@
 - Replaced external `hmmscan` subprocess with `pyhmmer` (pure-Python HMMER3 bindings)
 - No system-level HMMER installation required for numbering
 
-### Database build (`gracer --build`)
+### Database build (`gracer db build`)
 
-- Germline database building moved out of install time into an explicit `gracer --build` command
+- Germline database building moved out of install time into an explicit `gracer db build` command
 - Build is configured via `build_config.yml`; a default config ships with the package
 - Two germline sources supported and can be mixed per species:
   - **GENE-DB** — downloads IMGT/GENE-DB snapshots from the [genedb-releases](https://github.com/JamieHeather/genedb-releases) GitHub archive; supports `date: YYYY-MM-DD` to pin a specific snapshot

@@ -10,10 +10,10 @@ GRACER can route through [NCBI IgBLAST](https://ncbi.github.io/igblast/) instead
 conda install bioconda::igblast==1.22.0 bioconda::blast==2.16.0
 ```
 
-2. Build the databases — `gracer --build` automatically builds the IgBLAST BLAST databases alongside the HMM database when `makeblastdb` is available:
+2. Build the databases — `gracer db build` automatically builds the IgBLAST BLAST databases alongside the HMM database when `makeblastdb` is available:
 
 ```bash
-gracer --build
+gracer db build
 ```
 
 This produces two sets of BLAST databases inside the package data directory:
@@ -33,7 +33,7 @@ gracer sequences.faa --backend igblastp
 gracer sequences.fna --backend igblastn
 
 # With region annotation and species restriction
-gracer sequences.faa --backend igblastp --annotate-regions --restrict-species "Homo sapiens"
+gracer sequences.faa --backend igblastp --regions --restrict-species "Homo sapiens"
 ```
 
 The Python API still exposes the two engines as separate boolean flags (see below); the single `--backend` value at the CLI simplifies the flag surface without touching the underlying calls.

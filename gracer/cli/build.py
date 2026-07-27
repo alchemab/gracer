@@ -371,7 +371,7 @@ def _build_database(
                 "Using package default build config (OGRDB: human + mouse IG). "
                 "[dim]Tip: for TCR, VHH, or shark VNAR builds, try "
                 "--preset tcr / --preset vhh / --preset vnar; "
-                "see `gracer --help` for the full list.[/dim]"
+                "see `gracer db build --help` for the full list.[/dim]"
             )
 
         if not config_path.exists():
@@ -753,7 +753,7 @@ def build_database(
 ) -> dict[str, Any]:
     """Build the HMM germline database from Python.
 
-    Programmatic equivalent of ``gracer --build``. Accepts either a preset name,
+    Programmatic equivalent of ``gracer db build``. Accepts either a preset name,
     a build_config.yml, or a previously-exported ``gracer-build.lock.yml`` for
     reproducible rebuilds. To export a lockfile for the resulting database
     (or any already-built database), call :func:`save_build_config` — no need
@@ -829,7 +829,7 @@ def save_build_config(dest: str | Path | None = None) -> Path:
         resolved = resolved_legacy
     if not resolved.exists():
         _fail(
-            f"no built database found at {_DB_DIR}. Run `gracer --build` (or "
+            f"no built database found at {_DB_DIR}. Run `gracer db build` (or "
             "`gracer.build_database(...)`) first."
         )
 

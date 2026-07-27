@@ -5,7 +5,7 @@ WORKDIR /app
 COPY . .
 
 RUN pip install --no-cache-dir . && \
-    gracer --build && \
-    gracer --validate
+    gracer db build && \
+    gracer validate
 
 ENTRYPOINT ["gracer"]

@@ -8,7 +8,8 @@ from itertools import chain as _chain
 from itertools import islice
 import multiprocessing
 from multiprocessing import Pool
-from typing import IO, Any, Callable, Generator, Iterable, Iterator, TypeVar
+from pathlib import Path
+from typing import IO, Any, Callable, Generator, Iterable, Iterator, TypeVar, Union
 
 _POOL_CTX = multiprocessing.get_context("spawn")
 
@@ -117,6 +118,78 @@ def read_fasta(filename: str) -> Generator[tuple[str, str], None, None]:
     with opener as fh:
         for r in SeqIO.parse(fh, "fasta"):  # type: ignore[no-untyped-call]
             yield (r.description, str(r.seq))
+
+
+_FASTA_SUFFIXES = frozenset({".fa", ".fasta", ".faa"})
+
+
+def _read_sequences_from_file(
+    filepath: Union[str, "Path"],
+    sequence_column: str = "sequence_aa",
+) -> tuple[list[str] | None, list[str]]:
+    """Read sequences from FASTA, AIRR TSV, CSV, or Parquet at ``filepath``.
+
+    Returns ``(sequence_ids, sequences)``. ``sequence_ids`` is a list of
+    per-sequence IDs (first whitespace-separated token of the FASTA description)
+    for FASTA inputs, and ``None`` for tabular inputs.
+
+    Raises ``FileNotFoundError`` if the path doesn't exist and ``ValueError``
+    if a tabular input lacks the expected sequence column.
+    """
+    path = Path(filepath)
+    if not path.is_file():
+        raise FileNotFoundError(f"Input file not found: {str(filepath)!r}")
+
+    suffix = path.suffix.lower()
+    is_gz = suffix == ".gz"
+    base_suffix = Path(path.stem).suffix.lower() if is_gz else suffix
+
+    if base_suffix in _FASTA_SUFFIXES:
+        ids: list[str] = []
+        seqs: list[str] = []
+        for desc, seq in read_fasta(str(path)):
+            ids.append(desc.split()[0] if desc else "")
+            seqs.append(seq)
+        return ids, seqs
+
+    import pandas as pd
+
+    if suffix == ".parquet":
+        df = pd.read_parquet(path)
+    else:
+        delimiter = "\t" if base_suffix == ".tsv" else ","
+        df = pd.read_csv(path, delimiter=delimiter)
+
+    if sequence_column not in df.columns:
+        raise ValueError(
+            f"Tabular input {str(filepath)!r} must have a {sequence_column!r} column."
+        )
+    return None, df[sequence_column].tolist()
+
+
+def _stream_sequences_from_file(
+    filepath: Union[str, "Path"],
+    sequence_column: str = "sequence_aa",
+) -> Iterator[str]:
+    """Yield sequences one-by-one from FASTA (streamed) or CSV/TSV/Parquet
+    (materialised via pandas, then iterated). Path used by ``stream_gracer``
+    when a path is passed instead of an iterable.
+    """
+    path = Path(filepath)
+    if not path.is_file():
+        raise FileNotFoundError(f"Input file not found: {str(filepath)!r}")
+
+    suffix = path.suffix.lower()
+    is_gz = suffix == ".gz"
+    base_suffix = Path(path.stem).suffix.lower() if is_gz else suffix
+
+    if base_suffix in _FASTA_SUFFIXES:
+        for _desc, seq in read_fasta(str(path)):
+            yield seq
+        return
+
+    _, seqs = _read_sequences_from_file(path, sequence_column=sequence_column)
+    yield from seqs
 
 
 def write_fasta(sequences: list[tuple[str, str]], f: IO[str]) -> None:
@@ -626,6 +699,66 @@ def run_gracer(
 
 
 def stream_gracer(
+    input: "Iterable[str] | str | Path",
+    ncpu: int | None = None,
+    scheme: str = "imgt",
+    database: str = "germline",
+    restrict: frozenset[str] | set[str] = _DEFAULT_ALLOW,
+    assign_germline: bool = False,
+    assign_d_gene: bool = False,
+    assign_c_gene: bool = False,
+    species: list[str] | None = None,
+    bit_score_threshold: float = 80,
+    batch_size: int = 2_000,
+    backend: str = "nw",
+    igblastp: bool = False,
+    igblastn: bool = False,
+    sequence_column: str = "sequence_aa",
+) -> Iterator[SequenceResult]:
+    """
+    Generator variant of run_gracer. Yields one SequenceResult per input
+    sequence in order, processing in batches of batch_size.
+
+    ``input`` may be:
+      - an iterable of amino-acid sequence strings (list, generator,
+        pandas Series, etc.), or
+      - a ``str`` / ``pathlib.Path`` pointing to a FASTA (.fa/.fasta/.faa,
+        optionally .gz), AIRR TSV (.tsv), CSV (.csv), or Parquet (.parquet)
+        file. Tabular inputs must contain a ``sequence_column`` column
+        (default ``sequence_aa``). FASTA is streamed record-by-record;
+        tabular formats are loaded via pandas then iterated.
+
+    Peak memory is O(batch_size) for FASTA and iterable inputs. Tabular
+    inputs are limited by pandas' whole-file read.
+
+    Trade-off vs run_gracer: deduplication is per-batch only. Identical
+    sequences that land in different batches are each scanned independently.
+    """
+    if isinstance(input, (str, Path)):
+        sequences: Iterable[str] = _stream_sequences_from_file(
+            input, sequence_column=sequence_column
+        )
+    else:
+        sequences = input
+    return _stream_gracer_iter(
+        sequences,
+        ncpu=ncpu,
+        scheme=scheme,
+        database=database,
+        restrict=restrict,
+        assign_germline=assign_germline,
+        assign_d_gene=assign_d_gene,
+        assign_c_gene=assign_c_gene,
+        species=species,
+        bit_score_threshold=bit_score_threshold,
+        batch_size=batch_size,
+        backend=backend,
+        igblastp=igblastp,
+        igblastn=igblastn,
+    )
+
+
+def _stream_gracer_iter(
     sequences: Iterable[str],
     ncpu: int | None = None,
     scheme: str = "imgt",
@@ -641,18 +774,7 @@ def stream_gracer(
     igblastp: bool = False,
     igblastn: bool = False,
 ) -> Iterator[SequenceResult]:
-    """
-    Generator variant of run_gracer. Yields one SequenceResult per input
-    sequence in order, processing in batches of batch_size.
-
-    Unlike run_gracer, peak memory is O(batch_size) regardless of total
-    input size — results are yielded and discarded as each batch completes.
-    Accepts any iterable (list, generator, file lines) so sequences can be
-    streamed from disk without loading everything upfront.
-
-    Trade-off vs run_gracer: deduplication is per-batch only. Identical
-    sequences that land in different batches are each scanned independently.
-    """
+    """Internal streaming implementation. Callers should use ``stream_gracer``."""
     if species is None:
         species = ["Homo sapiens", "Mus musculus"]
 
@@ -777,3 +899,76 @@ def stream_gracer(
                 assign_germline, assign_d_gene, assign_c_gene, species,
             )
             yield from _yield_batch(unique_results, batch, batch_to_unique)
+
+
+def annotate_dataframe(
+    df: Any,
+    sequence_column: str = "sequence_aa",
+    annotate_regions: bool = False,
+    ncpu: int | None = None,
+    scheme: str = "imgt",
+    database: str = "germline",
+    restrict: frozenset[str] | set[str] = _DEFAULT_ALLOW,
+    assign_germline: bool = False,
+    assign_d_gene: bool = False,
+    assign_c_gene: bool = False,
+    species: list[str] | None = None,
+    bit_score_threshold: float = 80,
+    batch_size: int = 2_000,
+    backend: str = "nw",
+    igblastp: bool = False,
+    igblastn: bool = False,
+) -> Any:
+    """Annotate a pandas DataFrame and return a new DataFrame with the
+    original columns joined to gracer's AIRR-style output columns.
+
+    ``df`` must contain a column named ``sequence_column`` (default
+    ``sequence_aa``) with amino-acid sequence strings. Rows are duplicated
+    when a sequence yields multiple domains (relevant to the ``hmmer``
+    backend); sequences with no domain hits produce one row with
+    ``annotated=False``.
+
+    Column name collisions between the input DataFrame and gracer's output
+    are resolved by keeping the input value and dropping the duplicate.
+    """
+    import pandas as pd
+
+    if sequence_column not in df.columns:
+        raise ValueError(f"DataFrame must have a {sequence_column!r} column.")
+
+    input_df = df.reset_index(drop=True).copy()
+    _row_key = "__gracer_row_idx__"
+    input_df[_row_key] = range(len(input_df))
+
+    results = list(
+        stream_gracer(
+            input_df[sequence_column],
+            ncpu=ncpu,
+            scheme=scheme,
+            database=database,
+            restrict=restrict,
+            assign_germline=assign_germline,
+            assign_d_gene=assign_d_gene,
+            assign_c_gene=assign_c_gene,
+            species=species,
+            bit_score_threshold=bit_score_threshold,
+            batch_size=batch_size,
+            backend=backend,
+            igblastp=igblastp,
+            igblastn=igblastn,
+        )
+    )
+    annotated = results_to_dataframe(
+        results,
+        seq_ids=list(range(len(input_df))),
+        annotate_regions=annotate_regions,
+    )
+    annotated = annotated.rename(columns={"sequence_id": _row_key})
+
+    input_cols = set(input_df.columns)
+    dupes = [c for c in annotated.columns if c in input_cols and c != _row_key]
+    if dupes:
+        annotated = annotated.drop(columns=dupes)
+
+    merged = input_df.merge(annotated, on=_row_key, how="left")
+    return merged.drop(columns=[_row_key])

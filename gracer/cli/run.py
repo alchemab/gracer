@@ -4,8 +4,7 @@ from typing import Annotated, Iterator
 
 import typer
 
-from gracer.cli.common import (_console, _err, _FASTA_SUFFIXES, _gracer_DIR,
-                                app)
+from gracer.cli.common import _console, _err, _gracer_DIR, app
 from gracer.models import SequenceResult
 
 
@@ -53,7 +52,7 @@ def _read_input_file(
     for FASTA inputs, and ``None`` for tabular inputs (which currently fall back
     to row indices downstream).
     """
-    from gracer.runner import read_fasta
+    from gracer.runner import _read_sequences_from_file
 
     if filepath == "-":
         from io import StringIO
@@ -78,40 +77,11 @@ def _read_input_file(
             raise typer.Exit(1)
         return None, list(df[sequence_column].tolist())
 
-    path = Path(filepath)
-    stem = path.stem
-    suffix = path.suffix.lower()
-
-    is_gz = suffix == ".gz"
-    base_suffix = Path(stem).suffix.lower() if is_gz else suffix
-
-    if base_suffix in _FASTA_SUFFIXES:
-        ids: list[str] = []
-        seqs: list[str] = []
-        for desc, seq in read_fasta(filepath):
-            ids.append(desc.split()[0] if desc else "")
-            seqs.append(seq)
-        return ids, seqs
-
-    import pandas as pd
-
-    if suffix == ".parquet":
-        df = pd.read_parquet(filepath)
-        if sequence_column not in df.columns:
-            _err.print(
-                f"[bold red]Error:[/bold red] Input Parquet must have a '{sequence_column}' column."
-            )
-            raise typer.Exit(1)
-        return None, list(df[sequence_column].tolist())
-
-    delimiter = "\t" if base_suffix == ".tsv" else ","
-    df = pd.read_csv(filepath, delimiter=delimiter)
-    if sequence_column not in df.columns:
-        _err.print(
-            f"[bold red]Error:[/bold red] Input TSV/CSV must have a '{sequence_column}' column."
-        )
+    try:
+        return _read_sequences_from_file(filepath, sequence_column=sequence_column)
+    except (ValueError, FileNotFoundError) as e:
+        _err.print(f"[bold red]Error:[/bold red] {e}")
         raise typer.Exit(1)
-    return None, list(df[sequence_column].tolist())
 
 
 _EXAMPLE_FASTA = _gracer_DIR / "example_data" / "OAS_Jaffe2022_subset.fasta"

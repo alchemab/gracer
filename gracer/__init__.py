@@ -9,6 +9,7 @@ __all__ = [
     "GracerResults",
     "run_gracer",
     "stream_gracer",
+    "annotate_dataframe",
     "results_to_dataframe",
     "extract_regions",
     "get_genedb_dataframe",
@@ -33,11 +34,18 @@ def __getattr__(name: str) -> object:
         from .models import DomainResult, GracerResults, SequenceResult
         globals().update(DomainResult=DomainResult, SequenceResult=SequenceResult, GracerResults=GracerResults)
         return globals()[name]
-    if name in ("run_gracer", "stream_gracer", "results_to_dataframe", "extract_regions"):
-        from .runner import extract_regions, run_gracer, stream_gracer, results_to_dataframe
+    if name in ("run_gracer", "stream_gracer", "annotate_dataframe", "results_to_dataframe", "extract_regions"):
+        from .runner import (
+            annotate_dataframe,
+            extract_regions,
+            results_to_dataframe,
+            run_gracer,
+            stream_gracer,
+        )
         globals().update(
             run_gracer=run_gracer,
             stream_gracer=stream_gracer,
+            annotate_dataframe=annotate_dataframe,
             results_to_dataframe=results_to_dataframe,
             extract_regions=extract_regions,
         )

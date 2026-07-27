@@ -23,7 +23,7 @@ Two shortcuts:
 gracer annotate [OPTIONS] [INPUT_FILE]
 ```
 
-AIRR-compliant numbering of antibody, TCR, VHH, and VNAR sequences.
+AIRR-schema numbering, germline assignment, and region extraction for antibody (IG), TCR, VHH, and VNAR sequences.
 
 ### Arguments
 

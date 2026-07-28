@@ -84,7 +84,7 @@ def build(
 
 @db_app.command("info")
 def info() -> None:
-    """Print build metadata (timestamp, version, SHA-256 hash) for the current database."""
+    """Print build metadata (timestamp, version, SHA-256 hash, source species) for the current database."""
     try:
         metadata = _get_database_info()
     except DatabaseError as exc:
@@ -93,6 +93,36 @@ def info() -> None:
     _console.print(f"built_at:          {metadata.get('built_at', 'unknown')}")
     _console.print(f"gracer_version: {metadata.get('gracer_version', 'unknown')}")
     _console.print(f"hmm_sha256:        {metadata.get('hmm_sha256', 'unknown')}")
+
+    sources = metadata.get("sources") or {}
+    if sources:
+        _console.print("sources:")
+        for src, entries in sources.items():
+            _console.print(f"  {src}:")
+            for entry in entries:
+                _console.print(f"    - {_format_source_entry(src, entry)}")
+
+
+def _format_source_entry(source: str, entry: object) -> str:
+    """One-line summary of a species / custom-fasta entry from the lockfile."""
+    if source == "custom_fasta":
+        if isinstance(entry, dict):
+            return str(entry.get("path", entry))
+        return str(entry)
+    if not isinstance(entry, dict):
+        return str(entry)
+    label = entry.get("label", "?")
+    qualifiers: list[str] = []
+    strains = entry.get("strains")
+    if strains:
+        qualifiers.append(", ".join(strains))
+    loci = entry.get("loci")
+    if loci:
+        qualifiers.append(", ".join(loci))
+    version = entry.get("version")
+    if version:
+        qualifiers.append(str(version))
+    return f"{label} ({'; '.join(qualifiers)})" if qualifiers else str(label)
 
 
 @db_app.command("save-config")

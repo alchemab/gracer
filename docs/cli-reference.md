@@ -98,7 +98,7 @@ Download germlines and build the HMM database. Also builds IgBLAST BLAST databas
 
 ### `gracer db info`
 
-Print build metadata (timestamp, version, SHA-256 hash) for the current database.
+Print build metadata (timestamp, version, SHA-256 hash) for the current database, along with the sources and species that fed the build (read from the resolved lockfile).
 
 ### `gracer db save-config [PATH]`
 

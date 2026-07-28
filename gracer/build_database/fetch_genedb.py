@@ -467,7 +467,7 @@ def main(
     species: list | None = None,
     output_dir: str | Path | None = None,
     nt_output_dir: str | Path | None = None,
-) -> list[dict[str, str]]:
+) -> list[dict[str, Any]]:
     """Download GENE-DB and write per-species/chain FASTA files.
 
     *species* is a list of dicts, each with ``"label"`` (exact IMGT FASTA
@@ -478,6 +478,8 @@ def main(
 
     Returns a list of resolved species entries (same shape as input, with
     ``"version"`` replaced by the resolved ``"YYYY-MM-DD"`` date string).
+    Optional per-entry fields such as ``loci`` are preserved so the resolved
+    lockfile round-trips exactly.
     """
     if not species:
         release_dir   = resolve_release(None)
@@ -517,8 +519,17 @@ def main(
     _write_buckets(aa_buckets, output_dir, nt_buckets, nt_output_dir)
     print("Done.")
 
-    return [
-        {"label": (item["label"] if isinstance(item, dict) else item),
-         "version": resolved[item.get("version", "latest") if isinstance(item, dict) else "latest"]}
-        for item in species
-    ]
+    # Preserve any per-entry fields the caller set (e.g. `loci`) so the resolved
+    # lockfile can reproduce the build; only `version` is rewritten to the
+    # resolved date. Losing `loci` here breaks the `_is_tcr_only` dedup check on
+    # rebuild — a Homo sapiens TCR-only gene_db entry would then be dropped
+    # because OGRDB covers Homo sapiens IG.
+    out: list[dict[str, str]] = []
+    for item in species:
+        if isinstance(item, dict):
+            entry = dict(item)
+            entry["version"] = resolved[item.get("version", "latest")]
+        else:
+            entry = {"label": item, "version": resolved["latest"]}
+        out.append(entry)
+    return out

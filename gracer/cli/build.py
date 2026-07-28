@@ -531,7 +531,7 @@ def _build_database(
             ogrdb_written, per_entry_set_versions = result if result else (set(), {})
 
         # ── Step 1b: GENE-DB (skipped for species already covered by OGRDB) ─
-        resolved_genedb_entries: list[dict[str, str]] = []
+        resolved_genedb_entries: list[dict[str, Any]] = []
         _TCR_LOCI: frozenset[str] = frozenset({"TRA", "TRB", "TRG", "TRD"})
         if use_genedb:
             # Drop entries whose species was already fully written by OGRDB,
@@ -849,7 +849,10 @@ def get_database_info() -> dict[str, Any]:
 
     Programmatic equivalent of ``gracer db info``. The returned dict contains
     ``built_at``, ``gracer_version``, and ``hmm_sha256`` — the same fields
-    ``gracer db info`` prints.
+    ``gracer db info`` prints. When a resolved lockfile is present alongside
+    the build metadata, an additional ``sources`` key maps each contributing
+    source (``ogrdb``, ``gene_db``, ``v_quest``, ``custom_fasta``) to the
+    species entries (or file paths for ``custom_fasta``) that fed the build.
 
     Raises
     ------
@@ -862,4 +865,21 @@ def get_database_info() -> dict[str, Any]:
             f"No database found at {_DB_DIR}. Run `gracer db build` (or "
             "`gracer.build_database(...)`) first."
         )
-    return yaml.safe_load(info_path.read_text()) or {}
+    info: dict[str, Any] = yaml.safe_load(info_path.read_text()) or {}
+
+    lock_path = _DB_DIR / "gracer-build.lock.yml"
+    lock_path_legacy = _DB_DIR / "build_config_resolved.yml"  # pre-v2 name
+    lock_file = lock_path if lock_path.exists() else lock_path_legacy
+    if lock_file.exists():
+        cfg = yaml.safe_load(lock_file.read_text()) or {}
+        sources: dict[str, Any] = {}
+        for src in ("ogrdb", "gene_db", "v_quest"):
+            src_cfg = cfg.get(src) or {}
+            if src_cfg.get("enabled") and src_cfg.get("species"):
+                sources[src] = src_cfg["species"]
+        custom = cfg.get("custom_fasta") or []
+        if custom:
+            sources["custom_fasta"] = custom
+        if sources:
+            info["sources"] = sources
+    return info

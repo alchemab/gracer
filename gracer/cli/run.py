@@ -26,7 +26,7 @@ def _progress_wrap(
         TextColumn("[bold]{task.completed:,}[/bold] sequences"),
         TimeElapsedColumn(),
         console=_err,
-        transient=True,
+        transient=False,
     ) as progress:
         task_id = progress.add_task(description, total=None)
         pending = 0
@@ -451,3 +451,6 @@ def annotate(
     except Exception as e:
         _err.print(f"[bold red]Error:[/bold red] {e}")
         raise typer.Exit(1)
+
+    if outfile != "-":
+        _err.print(f"[bold green]Wrote[/bold green] {outfile}")

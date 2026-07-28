@@ -1,15 +1,22 @@
-"""immunum (vectorized Polars) peak-RSS memory benchmark — runs in an isolated subprocess.
+"""immunum (vectorized Polars) peak-RSS memory benchmark — isolated subprocess.
+
+The sample is written to a temp FASTA before the measurement window and the
+in-memory list is dropped. The measured ``run()`` re-reads the FASTA and
+constructs a Polars DataFrame, so peak includes the input allocation an
+immunum caller would incur when starting from a file on disk.
 
 Usage:
     python tools/bench_immunum_memory.py --n 50000
 Outputs a single JSON line: {"tool": "immunum_polars", "peak_mb": ..., "elapsed_s": ...}
 """
 from __future__ import annotations
-import argparse, json, sys, threading, time
+import argparse, gc, json, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
-from utils import SCHEME, chain_restrict, load_all_sequences, sample_sequences
-import psutil
+from utils import (
+    SCHEME, chain_restrict, load_all_sequences, peak_rss_mb,
+    read_fasta_seqs, sample_sequences, write_fasta_sample,
+)
 
 RESULTS_DIR = Path(__file__).parent.parent / "results"
 
@@ -20,23 +27,6 @@ try:
 except ImportError:
     HAS_IMMUNUM = False
 
-def peak_rss_mb(fn, interval=0.05):
-    proc = psutil.Process()
-    baseline = proc.memory_info().rss
-    samples = [baseline]
-    stop = threading.Event()
-    def _sample():
-        while not stop.is_set():
-            try: samples.append(proc.memory_info().rss)
-            except: break
-            time.sleep(interval)
-    t = threading.Thread(target=_sample, daemon=True)
-    t.start()
-    t0 = time.perf_counter()
-    fn()
-    elapsed = time.perf_counter() - t0
-    stop.set(); t.join()
-    return (max(samples) - baseline) / 1024**2, elapsed
 
 def main():
     if not HAS_IMMUNUM:
@@ -52,16 +42,25 @@ def main():
     all_seqs = load_all_sequences(args.dataset)
     plain, _ = sample_sequences(all_seqs, args.n)
 
-    # Warmup: run a small batch before the measurement window.
-    df_warm = _pl.DataFrame({"sequence": plain[:min(100, len(plain))]})
-    df_warm.with_columns(_imp.number(_pl.col("sequence"), chains=chains, scheme=SCHEME).alias("n"))
+    with tempfile.TemporaryDirectory(prefix="immunum_mem_") as tmpdir:
+        fasta_path = write_fasta_sample(plain, Path(tmpdir) / "input.fasta")
 
-    def run():
-        df = _pl.DataFrame({"sequence": plain})
-        df.with_columns(_imp.number(_pl.col("sequence"), chains=chains, scheme=SCHEME).alias("n"))
+        # Warmup: run a small batch before the measurement window.
+        df_warm = _pl.DataFrame({"sequence": plain[:min(100, len(plain))]})
+        df_warm.with_columns(_imp.number(_pl.col("sequence"), chains=chains, scheme=SCHEME).alias("n"))
 
-    mem, elapsed = peak_rss_mb(run)
+        del all_seqs, plain, df_warm
+        gc.collect()
+
+        def run():
+            seqs = read_fasta_seqs(fasta_path)
+            df = _pl.DataFrame({"sequence": seqs})
+            df.with_columns(_imp.number(_pl.col("sequence"), chains=chains, scheme=SCHEME).alias("n"))
+
+        mem, elapsed = peak_rss_mb(run)
+
     print(json.dumps({"tool": "immunum_polars", "peak_mb": mem, "elapsed_s": elapsed}))
+
 
 if __name__ == "__main__":
     main()

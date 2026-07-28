@@ -36,6 +36,8 @@ PALETTE = {
     "gracer_nw":      "#42A5F5",
     "immunum_polars": "#2E7D32",
     "antpack_batch":  "#AD1457",
+    "anarci":         "#616161",
+    "anarci_1cpu":    "#BDBDBD",
 }
 
 DISPLAY_LABELS = {
@@ -43,19 +45,27 @@ DISPLAY_LABELS = {
     "gracer_nw":      "GRACER NW",
     "immunum_polars": "immunum",
     "antpack_batch":  "antpack",
+    "anarci":         "ANARCI (ncpu=10)",
+    "anarci_1cpu":    "ANARCI (ncpu=1)",
 }
 
-KEY_ORDER = ["gracer_hmmer", "gracer_nw", "antpack_batch", "immunum_polars"]
+KEY_ORDER = [
+    "gracer_hmmer", "gracer_nw", "antpack_batch", "immunum_polars",
+    "anarci", "anarci_1cpu",
+]
 
 # ── Tool definitions ──────────────────────────────────────────────────────────
 
-# Each entry: (tool_name, script_path, extra_args)
-# extra_args is a list of additional CLI flags beyond --dataset / --n / --ncpu
+# Each entry: (tool_name, script_path, extra_args). extra_args is appended
+# after the coordinator's ``--dataset/--n/--ncpu``, so an argparse override
+# like ``--ncpu 1`` wins for that variant (last write of a `store` action).
 _TOOL_SPECS: list[tuple[str, Path, list[str]]] = [
     ("gracer_hmmer",   TOOLS_DIR / "bench_gracer_memory.py",   ["--backend", "hmmer"]),
     ("gracer_nw",      TOOLS_DIR / "bench_gracer_memory.py",   ["--backend", "profile_nw"]),
     ("antpack_batch",  TOOLS_DIR / "bench_antpack_memory.py",  []),
     ("immunum_polars", TOOLS_DIR / "bench_immunum_memory.py",  []),
+    ("anarci",         TOOLS_DIR / "bench_anarci_memory.py",   []),
+    ("anarci_1cpu",    TOOLS_DIR / "bench_anarci_memory.py",   ["--ncpu", "1", "--label", "anarci_1cpu"]),
 ]
 
 

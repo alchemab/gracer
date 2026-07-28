@@ -1,15 +1,22 @@
 """AntPack peak-RSS memory benchmark — runs in an isolated subprocess.
 
+The sample is written to a temp FASTA before the measurement window and the
+in-memory list is dropped. The measured ``run()`` re-reads the FASTA into a
+plain list before calling ``analyze_seqs``, so peak includes the input
+allocation an antpack caller would incur when starting from a file on disk.
+
 Usage:
     python tools/bench_antpack_memory.py --n 50000
 Outputs a single JSON line: {"tool": "antpack_batch", "peak_mb": ..., "elapsed_s": ...}
 """
 from __future__ import annotations
-import argparse, json, sys, threading, time
+import argparse, gc, json, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
-from utils import SCHEME, chain_restrict, load_all_sequences, sample_sequences
-import psutil
+from utils import (
+    SCHEME, chain_restrict, load_all_sequences, peak_rss_mb,
+    read_fasta_seqs, sample_sequences, write_fasta_sample,
+)
 
 RESULTS_DIR = Path(__file__).parent.parent / "results"
 
@@ -19,23 +26,6 @@ try:
 except ImportError:
     HAS_ANTPACK = False
 
-def peak_rss_mb(fn, interval=0.05):
-    proc = psutil.Process()
-    baseline = proc.memory_info().rss
-    samples = [baseline]
-    stop = threading.Event()
-    def _sample():
-        while not stop.is_set():
-            try: samples.append(proc.memory_info().rss)
-            except: break
-            time.sleep(interval)
-    t = threading.Thread(target=_sample, daemon=True)
-    t.start()
-    t0 = time.perf_counter()
-    fn()
-    elapsed = time.perf_counter() - t0
-    stop.set(); t.join()
-    return (max(samples) - baseline) / 1024**2, elapsed
 
 def main():
     if not HAS_ANTPACK:
@@ -51,16 +41,26 @@ def main():
     all_seqs = load_all_sequences(args.dataset)
     plain, _ = sample_sequences(all_seqs, args.n)
 
-    # Warmup: initialise the annotator and run a small batch before the measurement window.
-    sc_warm = _SCA(chains, scheme=SCHEME)
-    sc_warm.analyze_seqs(plain[:min(100, len(plain))])
+    with tempfile.TemporaryDirectory(prefix="antpack_mem_") as tmpdir:
+        fasta_path = write_fasta_sample(plain, Path(tmpdir) / "input.fasta")
 
-    def run():
-        sc = _SCA(chains, scheme=SCHEME)
-        sc.analyze_seqs(plain)
+        # Warmup: initialise the annotator and run a small batch before the
+        # measurement window.
+        sc_warm = _SCA(chains, scheme=SCHEME)
+        sc_warm.analyze_seqs(plain[:min(100, len(plain))])
 
-    mem, elapsed = peak_rss_mb(run)
+        del all_seqs, plain, sc_warm
+        gc.collect()
+
+        def run():
+            seqs = read_fasta_seqs(fasta_path)
+            sc = _SCA(chains, scheme=SCHEME)
+            sc.analyze_seqs(seqs)
+
+        mem, elapsed = peak_rss_mb(run)
+
     print(json.dumps({"tool": "antpack_batch", "peak_mb": mem, "elapsed_s": elapsed}))
+
 
 if __name__ == "__main__":
     main()

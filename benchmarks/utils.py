@@ -2,8 +2,12 @@
 from __future__ import annotations
 
 import contextlib
+import gc
 import os
+import threading
+import time
 from pathlib import Path
+from typing import Callable, Iterable
 
 import numpy as np
 import pandas as pd
@@ -36,6 +40,13 @@ DATASETS = {
         DATA_DIR / "SRR3544219_1_Heavy_Bulk.csv.gz",
         DATA_DIR / "SRR3544220_1_Heavy_Bulk.csv.gz",
         DATA_DIR / "SRR3544222_1_Heavy_Bulk.csv.gz",
+    ],
+    # HIV donor bulk heavy — used for large-N memory scaling tests (§3.2).
+    # Concatenation of 3 donor samples yielding ~2.6M unique sequences.
+    "hiv_bulk_heavy": [
+        DATA_DIR / "hiv_bulk" / "SRR4417619_Z258_Heavy_Bulk.csv.gz",
+        DATA_DIR / "hiv_bulk" / "SRR6206386_CAP351_Heavy_Bulk.csv.gz",
+        DATA_DIR / "hiv_bulk" / "SRR6266461_CAP256_Heavy_Bulk.csv.gz",
     ],
 }
 
@@ -73,6 +84,13 @@ def load_all_sequences(dataset: str) -> list[str]:
         heavy = df["HeavySequence"].dropna().tolist()
         light = df["LightSequence"].dropna().tolist()
         return (heavy + light)
+    elif dataset == "hiv_bulk_heavy":
+        all_seqs: list[str] = []
+        for p in path:
+            df = pd.read_csv(p, skiprows=1, usecols=["sequence_alignment_aa"])
+            all_seqs.extend(df["sequence_alignment_aa"].dropna().tolist())
+        # De-dup across files
+        return list(dict.fromkeys(all_seqs))
     else:
         raise ValueError(f"Unknown dataset: {dataset!r}. Choose from: {list(DATASETS)}")
 
@@ -103,6 +121,8 @@ def chain_restrict(dataset: str) -> dict:
         return {"gracer": {"H"}, "anarci": {"H"}, "antpack_immunum": ["H"]}
     if dataset == "oas_camelid_heavy":
         return {"gracer": {"H"}, "anarci": {"H"}, "antpack_immunum": ["H"]}
+    if dataset == "hiv_bulk_heavy":
+        return {"gracer": {"H"}, "anarci": {"H"}, "antpack_immunum": ["H"]}
     # For mixed-chain datasets, explicitly allow all chain types (never pass None/empty)
     return {"gracer": {"H", "K", "L"}, "anarci": {"H", "K", "L"}, "antpack_immunum": ["H", "K", "L"]}
 
@@ -132,6 +152,110 @@ def numbering_str(pairs: list[tuple]) -> str:
             label = str(pos)
         parts.append(f"{label}:{aa}")
     return "|".join(parts)
+
+
+def write_fasta_sample(seqs: Iterable[str], path: Path) -> Path:
+    """Write ``seqs`` to ``path`` as FASTA with ``seq_{i}`` ids. Returns ``path``."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w") as fh:
+        for i, s in enumerate(seqs):
+            fh.write(f">seq_{i}\n{s}\n")
+    return path
+
+
+def read_fasta_seqs(path: Path) -> list[str]:
+    """Read a FASTA file into a plain sequence list."""
+    seqs: list[str] = []
+    current: list[str] = []
+    with open(path) as fh:
+        for line in fh:
+            if line.startswith(">"):
+                if current:
+                    seqs.append("".join(current))
+                    current = []
+            else:
+                current.append(line.strip())
+        if current:
+            seqs.append("".join(current))
+    return seqs
+
+
+def read_fasta_named(path: Path) -> list[tuple[str, str]]:
+    """Read a FASTA file into an ``[(id, seq), ...]`` list (for anarci)."""
+    named: list[tuple[str, str]] = []
+    cur_id: str | None = None
+    cur_seq: list[str] = []
+    with open(path) as fh:
+        for line in fh:
+            line = line.rstrip("\n")
+            if line.startswith(">"):
+                if cur_id is not None:
+                    named.append((cur_id, "".join(cur_seq)))
+                cur_id = line[1:].split()[0]
+                cur_seq = []
+            else:
+                cur_seq.append(line.strip())
+        if cur_id is not None:
+            named.append((cur_id, "".join(cur_seq)))
+    return named
+
+
+def peak_rss_mb(
+    fn: Callable[[], None],
+    interval: float = 0.05,
+    include_children: bool = False,
+) -> tuple[float, float]:
+    """Run ``fn()`` while sampling RSS in a background thread. Returns
+    ``(peak_delta_mb, elapsed_s)``. Baseline is captured after a ``gc.collect()``
+    so caller-held state does not leak into the measurement.
+
+    If ``include_children`` is True, each sample sums parent RSS with the RSS
+    of every recursive child process alive at that instant — needed for tools
+    like anarci that Popen ``hmmscan`` and fork worker processes. This
+    over-counts fork-shared pages on macOS (no PSS available), so the number
+    is an upper bound.
+    """
+    import psutil
+
+    proc = psutil.Process()
+    gc.collect()
+
+    def _snapshot() -> int:
+        rss = proc.memory_info().rss
+        if include_children:
+            try:
+                for child in proc.children(recursive=True):
+                    try:
+                        rss += child.memory_info().rss
+                    except (psutil.NoSuchProcess, psutil.ZombieProcess, psutil.AccessDenied):
+                        pass
+            except psutil.NoSuchProcess:
+                pass
+        return rss
+
+    baseline = _snapshot()
+    samples = [baseline]
+    stop = threading.Event()
+
+    def _sample() -> None:
+        while not stop.is_set():
+            try:
+                samples.append(_snapshot())
+            except Exception:
+                break
+            time.sleep(interval)
+
+    t = threading.Thread(target=_sample, daemon=True)
+    t.start()
+    t0 = time.perf_counter()
+    try:
+        fn()
+    finally:
+        elapsed = time.perf_counter() - t0
+        stop.set()
+        t.join()
+    return (max(samples) - baseline) / 1024 ** 2, elapsed
 
 
 @contextlib.contextmanager

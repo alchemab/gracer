@@ -276,6 +276,60 @@ class TestSplitAndWrite:
         assert not any("Rattus_norvegicus" in f.name for f in outdir.glob("*.fasta"))
 
 
+class TestFetchGenedbMainReturnShape:
+    """Guard the contract that `fetch_genedb.main` preserves optional per-entry
+    fields (notably ``loci``) in its returned resolved entries.
+
+    Dropping ``loci`` here silently corrupts the resolved lockfile: a
+    TCR-only Homo sapiens gene_db entry loses its ``loci`` field, and on
+    rebuild the OGRDB dedup then drops it entirely (because OGRDB already
+    covers Homo sapiens IG), producing a different HMM database.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _stub_network(self, monkeypatch):
+        from gracer.build_database import fetch_genedb
+
+        monkeypatch.setattr(
+            fetch_genedb, "resolve_release", lambda v: "2026-05-11_stub"
+        )
+        monkeypatch.setattr(fetch_genedb, "download_nt_fasta", lambda d: "")
+        monkeypatch.setattr(fetch_genedb, "_accumulate_buckets", lambda *a, **k: None)
+        monkeypatch.setattr(fetch_genedb, "_write_buckets", lambda *a, **k: None)
+
+    def test_preserves_loci_field(self, tmp_path):
+        from gracer.build_database import fetch_genedb
+
+        out = fetch_genedb.main(
+            species=[
+                {"label": "Homo sapiens",
+                 "loci": ["TRA", "TRB", "TRG", "TRD"],
+                 "version": "latest"}
+            ],
+            output_dir=tmp_path,
+        )
+        assert out == [
+            {"label": "Homo sapiens",
+             "loci": ["TRA", "TRB", "TRG", "TRD"],
+             "version": "2026-05-11"}
+        ]
+
+    def test_rewrites_version_to_resolved_date(self, tmp_path):
+        from gracer.build_database import fetch_genedb
+
+        out = fetch_genedb.main(
+            species=[{"label": "Vicugna pacos", "version": "latest"}],
+            output_dir=tmp_path,
+        )
+        assert out[0]["version"] == "2026-05-11"
+
+    def test_string_species_becomes_label_dict(self, tmp_path):
+        from gracer.build_database import fetch_genedb
+
+        out = fetch_genedb.main(species=["Mus musculus"], output_dir=tmp_path)
+        assert out == [{"label": "Mus musculus", "version": "2026-05-11"}]
+
+
 # ── Preset expansion tests ────────────────────────────────────────────────────
 
 

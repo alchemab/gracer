@@ -9,10 +9,12 @@ from gracer.models import SequenceResult
 
 
 def _progress_wrap(
-    results: Iterator[SequenceResult], description: str = "Annotating"
-) -> Iterator[SequenceResult]:
-    """Yield results while updating an indeterminate Rich progress display on
-    stderr. Ticks in fixed-size chunks so overhead is negligible."""
+    labelled_results: Iterator[tuple[str, SequenceResult]],
+    description: str = "Annotating",
+) -> Iterator[tuple[str, SequenceResult]]:
+    """Yield ``(id, result)`` pairs while updating an indeterminate Rich
+    progress display on stderr. Ticks in fixed-size chunks so overhead is
+    negligible."""
     from rich.progress import (Progress, SpinnerColumn, TextColumn,
                                TimeElapsedColumn)
 
@@ -28,8 +30,8 @@ def _progress_wrap(
     ) as progress:
         task_id = progress.add_task(description, total=None)
         pending = 0
-        for r in results:
-            yield r
+        for pair in labelled_results:
+            yield pair
             pending += 1
             if pending >= _TICK_EVERY:
                 progress.update(task_id, advance=pending)
@@ -38,50 +40,38 @@ def _progress_wrap(
             progress.update(task_id, advance=pending)
 
 
-def _read_input_file(
-    filepath: str, sequence_column: str = "sequence_aa"
-) -> tuple[list[str] | None, list[str]]:
-    """Read sequences from a FASTA, AIRR TSV, CSV, or Parquet file, or stdin ('-').
+def _stdin_id_seq_pairs(
+    sequence_column: str,
+    id_column: str,
+) -> list[tuple[str, str]]:
+    """Materialise ``(id, seq)`` pairs from stdin, auto-detecting FASTA vs
+    AIRR TSV by peeking at the first non-blank line."""
+    from io import StringIO
 
-    Stdin is auto-detected: a stream whose first non-blank line starts with ``>``
-    is parsed as FASTA, otherwise as TSV (requires a header row with the
-    ``sequence_column``).
+    data = sys.stdin.read()
+    first = next((line for line in data.splitlines() if line.strip()), "")
 
-    Returns ``(sequence_ids, sequences)``. ``sequence_ids`` is a list of
-    per-sequence IDs (first whitespace-separated token of the FASTA description)
-    for FASTA inputs, and ``None`` for tabular inputs (which currently fall back
-    to row indices downstream).
-    """
-    from gracer.runner import _read_sequences_from_file
+    if first.startswith(">"):
+        from Bio import SeqIO
 
-    if filepath == "-":
-        from io import StringIO
+        records = list(SeqIO.parse(StringIO(data), "fasta"))  # type: ignore[no-untyped-call]
+        return [(r.id, str(r.seq)) for r in records]
 
-        data = sys.stdin.read()
-        first = next((line for line in data.splitlines() if line.strip()), "")
-        if first.startswith(">"):
-            from Bio import SeqIO
+    import pandas as pd
 
-            records = list(SeqIO.parse(StringIO(data), "fasta"))  # type: ignore[no-untyped-call]
-            ids = [r.id for r in records]
-            return ids, [str(r.seq) for r in records]
-
-        import pandas as pd
-
-        df = pd.read_csv(StringIO(data), delimiter="\t")
-        if sequence_column not in df.columns:
-            _err.print(
-                f"[bold red]Error:[/bold red] Input from stdin must have a '{sequence_column}' column "
-                "(FASTA must start with '>', otherwise stdin is parsed as AIRR TSV)."
-            )
-            raise typer.Exit(1)
-        return None, list(df[sequence_column].tolist())
-
-    try:
-        return _read_sequences_from_file(filepath, sequence_column=sequence_column)
-    except (ValueError, FileNotFoundError) as e:
-        _err.print(f"[bold red]Error:[/bold red] {e}")
+    df = pd.read_csv(StringIO(data), delimiter="\t")
+    if sequence_column not in df.columns:
+        _err.print(
+            f"[bold red]Error:[/bold red] Input from stdin must have a '{sequence_column}' column "
+            "(FASTA must start with '>', otherwise stdin is parsed as AIRR TSV)."
+        )
         raise typer.Exit(1)
+
+    seqs = df[sequence_column].tolist()
+    if id_column in df.columns:
+        ids = df[id_column].tolist()
+        return [(str(i) if i is not None else str(idx), s) for idx, (i, s) in enumerate(zip(ids, seqs))]
+    return [(str(i), s) for i, s in enumerate(seqs)]
 
 
 _EXAMPLE_FASTA = _gracer_DIR / "example_data" / "OAS_Jaffe2022_subset.fasta"
@@ -311,7 +301,7 @@ def annotate(
             _ensure_loaded as _load_germlines
         from gracer.runner import (airr_csv_output, airr_parquet_output,
                                       airr_tsv_output, all_species,
-                                      stream_gracer, valid_schemes)
+                                      stream_gracer_labelled, valid_schemes)
 
         _load_germlines()
     except ImportError as e:
@@ -402,16 +392,6 @@ def annotate(
     # but pass "nw" defensively so a future change there can't trip us up.
     runner_backend = "nw" if igblast_mode else backend
 
-    try:
-        sequence_ids, sequences = _read_input_file(
-            input_file, sequence_column=sequence_column
-        )
-    except typer.Exit:
-        raise
-    except Exception as e:
-        _err.print(f"[bold red]Error reading input:[/bold red] {e}")
-        raise typer.Exit(1)
-
     if igblast_mode and scheme != "imgt":
         _err.print(
             "[yellow]Warning:[/yellow] --scheme is ignored when --backend is 'igblastp' or 'igblastn' "
@@ -424,14 +404,29 @@ def annotate(
     if (assign_d_gene or assign_c_gene) and not assign_germline:
         assign_germline = True
 
+    # Stdin is materialised (auto-detect needs to peek at bytes); file paths
+    # flow through stream_gracer_labelled untouched so tabular chunks stream.
+    if input_file == "-":
+        try:
+            labelled_input: "str | list[tuple[str, str]]" = _stdin_id_seq_pairs(
+                sequence_column, id_column="sequence_id",
+            )
+        except typer.Exit:
+            raise
+        except Exception as e:
+            _err.print(f"[bold red]Error reading input:[/bold red] {e}")
+            raise typer.Exit(1)
+    else:
+        labelled_input = input_file
+
     try:
         _writer = {
             "parquet": airr_parquet_output,
             "csv": airr_csv_output,
             "tsv": airr_tsv_output,
         }[output_format]
-        _stream = stream_gracer(
-            sequences,
+        _stream = stream_gracer_labelled(
+            labelled_input,
             scheme=scheme,
             restrict=restrict,
             ncpu=effective_ncpu,
@@ -443,13 +438,13 @@ def annotate(
             backend=runner_backend,
             igblastp=igblastp,
             igblastn=igblastn,
+            sequence_column=sequence_column,
         )
         if sys.stderr.isatty():
             _stream = _progress_wrap(_stream)
         _writer(
             _stream,
             outfile,
-            sequence_ids=sequence_ids,
             annotate_regions=annotate_regions or igblast_mode,
         )
 

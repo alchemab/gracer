@@ -279,17 +279,16 @@ def _build_result_rows(
 
 
 def _stream_write(
-    results: Iterable[SequenceResult],
+    labelled_results: Iterable[tuple[str, "SequenceResult"]],
     outfile: str,
     fmt: str,
-    sequence_ids: list[str] | None,
     annotate_regions: bool,
     chunk_size: int,
 ) -> None:
     """
-    Stream results into parquet chunk files in a stdlib tempdir, then merge to
-    the final output — either concatenated parquet, or per-chunk pandas →
-    to_csv('\\t') for TSV. Peak memory is bounded by chunk_size (in rows).
+    Stream (id, result) pairs into parquet chunk files in a stdlib tempdir, then
+    merge to the final output — either concatenated parquet, or per-chunk pandas
+    → to_csv('\\t') for TSV. Peak memory is bounded by chunk_size (in rows).
     Types are inferred from the data by pyarrow, never hardcoded.
     """
     import pyarrow as pa
@@ -300,7 +299,6 @@ def _stream_write(
     pos_ranks: dict[tuple[int, str], int] = {}
     all_pos: set[tuple[int, str]] = set()
     chunk_buf: list[dict[str, Any]] = []
-    seq_id_provided = sequence_ids is not None
 
     def _flush_chunk() -> None:
         if not chunk_buf:
@@ -311,9 +309,7 @@ def _stream_write(
         chunk_buf.clear()
 
     try:
-        for i, result in enumerate(results):
-            seq_id = sequence_ids[i] if seq_id_provided else str(i)
-
+        for seq_id, result in labelled_results:
             for row, positions in _build_result_rows(result, seq_id, annotate_regions):
                 chunk_buf.append(row)
                 prev = -1
@@ -456,73 +452,73 @@ def _merge_chunks_to_parquet(
 
 
 def airr_tsv_output(
-    results: Iterable[SequenceResult],
+    labelled_results: Iterable[tuple[str, "SequenceResult"]],
     outfile: str,
-    sequence_ids: list[str] | None = None,
     annotate_regions: bool = False,
     chunk_size: int = 50_000,
 ) -> None:
     """
-    Stream results into an AIRR-format TSV file. Peak memory is bounded by
-    ``chunk_size`` rows (default 10k) — the full result set is never held in RAM.
+    Stream ``(sequence_id, SequenceResult)`` pairs into an AIRR-format TSV file.
+    Peak memory is bounded by ``chunk_size`` rows (default 50k) — the full
+    result set is never held in RAM.
 
     Parameters
     ----------
-    results          : iterable of SequenceResult from run_gracer / stream_gracer
-    outfile          : destination path, or "-" for stdout
-    sequence_ids     : optional list of IDs parallel to results; defaults to row indices
-    annotate_regions : when True, append fwr1_aa … fwr4_aa columns
-    chunk_size       : rows buffered per intermediate spill (memory/IO tradeoff)
+    labelled_results : iterable of ``(sequence_id, SequenceResult)`` pairs.
+                       Typically produced by :func:`stream_gracer_labelled` or
+                       by zipping a caller-supplied ID stream onto
+                       :func:`stream_gracer` output.
+    outfile          : destination path, or ``"-"`` for stdout.
+    annotate_regions : when True, append fwr1_aa … fwr4_aa columns.
+    chunk_size       : rows buffered per intermediate spill (memory/IO tradeoff).
 
     Every input sequence yields at least one row. Sequences that did not reach
     the HMM bitscore threshold appear with empty domain columns; their
     hmm_top_score column shows the best bitscore found.
     """
     _stream_write(
-        results,
+        labelled_results,
         outfile,
         fmt="tsv",
-        sequence_ids=sequence_ids,
         annotate_regions=annotate_regions,
         chunk_size=chunk_size,
     )
 
 
 def airr_csv_output(
-    results: Iterable[SequenceResult],
+    labelled_results: Iterable[tuple[str, "SequenceResult"]],
     outfile: str,
-    sequence_ids: list[str] | None = None,
     annotate_regions: bool = False,
     chunk_size: int = 50_000,
 ) -> None:
-    """Stream results into an AIRR-format CSV file (comma-delimited).
+    """Stream ``(sequence_id, SequenceResult)`` pairs into an AIRR-format CSV
+    file (comma-delimited).
 
     Semantics identical to :func:`airr_tsv_output` except columns are separated
     by ``,`` instead of ``\\t``. ``outfile`` may be a path, ``"-"`` for stdout,
     or a ``.gz`` path for gzip-compressed output.
     """
     _stream_write(
-        results,
+        labelled_results,
         outfile,
         fmt="csv",
-        sequence_ids=sequence_ids,
         annotate_regions=annotate_regions,
         chunk_size=chunk_size,
     )
 
 
 def airr_parquet_output(
-    results: Iterable[SequenceResult],
+    labelled_results: Iterable[tuple[str, "SequenceResult"]],
     outfile: str,
-    sequence_ids: list[str] | None = None,
     annotate_regions: bool = False,
     chunk_size: int = 50_000,
 ) -> None:
     """
-    Stream results into a Parquet file with the same column set as
-    :func:`airr_tsv_output`. Position columns are sorted deterministically by
-    (integer_position, insertion_rank). Absent/gap positions and empty meta
-    fields are stored as native nulls rather than sentinel strings.
+    Stream ``(sequence_id, SequenceResult)`` pairs into a Parquet file with the
+    same column set as :func:`airr_tsv_output`. Position columns are sorted
+    deterministically by (integer_position, insertion_rank). Absent/gap
+    positions and empty meta fields are stored as native nulls rather than
+    sentinel strings.
 
     Peak memory is bounded by ``chunk_size`` rows.
     """
@@ -535,10 +531,9 @@ def airr_parquet_output(
             "Parquet files have built-in columnar compression; do not add a '.gz' suffix."
         )
     _stream_write(
-        results,
+        labelled_results,
         outfile,
         fmt="parquet",
-        sequence_ids=sequence_ids,
         annotate_regions=annotate_regions,
         chunk_size=chunk_size,
     )

@@ -2,11 +2,13 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
-import yaml
 
-from gracer.cli.build import _build_database
-from gracer.cli.build import save_build_config as _save_build_config
-from gracer.cli.common import _console, _DB_DIR, _err
+from gracer.cli.build import (
+    build_database as _build_database_api,
+    get_database_info as _get_database_info,
+    save_build_config as _save_build_config,
+)
+from gracer.cli.common import _console, _err
 from gracer.exceptions import DatabaseError
 
 db_app = typer.Typer(
@@ -69,11 +71,11 @@ def build(
     ``makeblastdb`` is found in PATH.
     """
     try:
-        _build_database(
+        _build_database_api(
+            preset=preset,
+            build_config=build_config or None,
+            custom_fasta=custom_fasta,
             force=force,
-            build_config=build_config,
-            presets=preset,
-            cli_custom_fasta=custom_fasta,
         )
     except DatabaseError as exc:
         _err.print(f"[bold red]Error:[/bold red] {exc}")
@@ -83,13 +85,11 @@ def build(
 @db_app.command("info")
 def info() -> None:
     """Print build metadata (timestamp, version, SHA-256 hash) for the current database."""
-    info_path = _DB_DIR / "build_info.yml"
-    if not info_path.exists():
-        _err.print(
-            "[bold red]Error:[/bold red] No database found. Run `gracer db build` first."
-        )
+    try:
+        metadata = _get_database_info()
+    except DatabaseError as exc:
+        _err.print(f"[bold red]Error:[/bold red] {exc}")
         raise typer.Exit(1)
-    metadata = yaml.safe_load(info_path.read_text())
     _console.print(f"built_at:          {metadata.get('built_at', 'unknown')}")
     _console.print(f"gracer_version: {metadata.get('gracer_version', 'unknown')}")
     _console.print(f"hmm_sha256:        {metadata.get('hmm_sha256', 'unknown')}")

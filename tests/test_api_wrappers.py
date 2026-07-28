@@ -6,7 +6,15 @@ from pathlib import Path
 
 import pytest
 
-from gracer import SequenceResult, annotate_dataframe, stream_gracer
+from gracer import (
+    SequenceResult,
+    annotate,
+    annotate_dataframe,
+    run_gracer,
+    stream_gracer,
+    stream_gracer_labelled,
+)
+from gracer.runner import _stream_sequences_from_file
 
 VH = "QVQLVQSGVEVKKPGASVKVSCKASGYTFTNYYMYWVRQAPGQGLEWMGGINPSNGGTNFNEKFKNRVTLTTDSSTTTAYMELKSLQFDDTAVYYCARRDYRFDMGFDYWGQGTTVTVSS"
 VL = "EIVLTQSPATLSLSPGERATLSCRASKGVSTSGYSYLHWYQQKPGQAPRLLIYLASYLESGVPARFSGSGSGTDFTLTISSLEPEDFAVYYCQHSRDLPLTFGGGTKVEIK"
@@ -140,3 +148,244 @@ class TestAnnotateDataframe:
         # exactly one sequence_aa column, equal to input
         assert list(out.columns).count("sequence_aa") == 1
         assert list(out["sequence_aa"]) == [VH, VL]
+
+
+class TestChunkedTabularReads:
+    """Verifies that CSV/TSV/Parquet inputs are streamed row-group-by-row-group
+    rather than loaded all-at-once."""
+
+    def test_csv_uses_pandas_chunksize(self, tmp_path, monkeypatch):
+        import pandas as pd
+        p = tmp_path / "big.csv"
+        pd.DataFrame({"sequence_aa": ["ACDEF"] * 25}).to_csv(p, index=False)
+
+        real_read_csv = pd.read_csv
+        seen: list[dict] = []
+
+        def spy(*args, **kwargs):
+            seen.append(kwargs.copy())
+            return real_read_csv(*args, **kwargs)
+
+        monkeypatch.setattr(pd, "read_csv", spy)
+        out = list(_stream_sequences_from_file(p, chunk_size=7))
+        assert len(out) == 25
+        # One call peeks the header (nrows=0), the other streams (chunksize=7).
+        chunked_calls = [c for c in seen if c.get("chunksize") == 7]
+        assert chunked_calls, f"pandas.read_csv was not called with chunksize=7; kwargs seen: {seen}"
+
+    def test_tsv_uses_pandas_chunksize(self, tmp_path, monkeypatch):
+        import pandas as pd
+        p = tmp_path / "big.tsv"
+        pd.DataFrame({"sequence_aa": ["ACDEF"] * 25}).to_csv(p, sep="\t", index=False)
+
+        real_read_csv = pd.read_csv
+        seen: list[dict] = []
+        monkeypatch.setattr(pd, "read_csv", lambda *a, **k: (seen.append(k.copy()), real_read_csv(*a, **k))[1])
+        out = list(_stream_sequences_from_file(p, chunk_size=5))
+        assert len(out) == 25
+        assert any(c.get("chunksize") == 5 for c in seen)
+
+    def test_parquet_uses_pyarrow_iter_batches(self, tmp_path, monkeypatch):
+        import pandas as pd
+        import pyarrow.parquet as pq
+        p = tmp_path / "big.parquet"
+        pd.DataFrame({"sequence_aa": ["ACDEF"] * 25, "other": range(25)}).to_parquet(p, index=False)
+
+        real_iter_batches = pq.ParquetFile.iter_batches
+        seen: list[dict] = []
+
+        def spy(self, *args, **kwargs):
+            seen.append(kwargs.copy())
+            return real_iter_batches(self, *args, **kwargs)
+
+        monkeypatch.setattr(pq.ParquetFile, "iter_batches", spy)
+        out = list(_stream_sequences_from_file(p, chunk_size=8))
+        assert len(out) == 25
+        assert seen and seen[0].get("batch_size") == 8
+        assert seen[0].get("columns") == ["sequence_aa"]
+
+    def test_missing_column_error_before_body_read(self, tmp_path, monkeypatch):
+        import pandas as pd
+        p = tmp_path / "bad.csv"
+        pd.DataFrame({"other": ["ACDEF"] * 25}).to_csv(p, index=False)
+
+        real_read_csv = pd.read_csv
+        chunked_calls: list[dict] = []
+
+        def spy(*args, **kwargs):
+            if "chunksize" in kwargs:
+                chunked_calls.append(kwargs.copy())
+            return real_read_csv(*args, **kwargs)
+
+        monkeypatch.setattr(pd, "read_csv", spy)
+        with pytest.raises(ValueError, match="sequence_aa"):
+            list(_stream_sequences_from_file(p))
+        assert not chunked_calls, "chunked read started before column validation failed"
+
+    def test_row_count_across_many_chunks(self, tmp_path):
+        # 3× the read chunk to exercise multi-chunk stitching.
+        import pandas as pd
+        n = 3_005
+        p = tmp_path / "big.csv"
+        pd.DataFrame({"sequence_aa": ["ACDEF"] * n}).to_csv(p, index=False)
+        assert sum(1 for _ in _stream_sequences_from_file(p, chunk_size=1_000)) == n
+
+
+class TestStreamGracerLabelled:
+    """Order-preserving (id, result) streaming across all input shapes."""
+
+    def test_iterable_of_str_uses_index_ids(self):
+        pairs = list(stream_gracer_labelled([VH, VL], backend="nw"))
+        assert [i for i, _ in pairs] == ["0", "1"]
+        assert all(isinstance(r, SequenceResult) for _, r in pairs)
+
+    def test_iterable_of_pairs_passes_ids_through(self):
+        pairs = list(stream_gracer_labelled([("h1", VH), ("l1", VL)], backend="nw"))
+        assert [i for i, _ in pairs] == ["h1", "l1"]
+
+    def test_fasta_path_uses_description_token(self, tmp_path):
+        p = tmp_path / "in.fasta"
+        p.write_text(f">heavy_chain some description\n{VH}\n>light_chain\n{VL}\n")
+        pairs = list(stream_gracer_labelled(p, backend="nw"))
+        assert [i for i, _ in pairs] == ["heavy_chain", "light_chain"]
+
+    def test_csv_path_uses_sequence_id_column_when_present(self, tmp_path):
+        import pandas as pd
+        p = tmp_path / "in.csv"
+        pd.DataFrame({"sequence_id": ["s_H", "s_L"], "sequence_aa": [VH, VL]}).to_csv(p, index=False)
+        pairs = list(stream_gracer_labelled(p, backend="nw"))
+        assert [i for i, _ in pairs] == ["s_H", "s_L"]
+
+    def test_csv_path_falls_back_to_row_index(self, tmp_path):
+        import pandas as pd
+        p = tmp_path / "in.csv"
+        pd.DataFrame({"sequence_aa": [VH, VL]}).to_csv(p, index=False)
+        pairs = list(stream_gracer_labelled(p, backend="nw"))
+        assert [i for i, _ in pairs] == ["0", "1"]
+
+    def test_parquet_path_uses_sequence_id_column_when_present(self, tmp_path):
+        import pandas as pd
+        p = tmp_path / "in.parquet"
+        pd.DataFrame({"sequence_id": ["p_H", "p_L"], "sequence_aa": [VH, VL]}).to_parquet(p, index=False)
+        pairs = list(stream_gracer_labelled(p, backend="nw"))
+        assert [i for i, _ in pairs] == ["p_H", "p_L"]
+
+    def test_order_preserved(self):
+        seqs = [(f"s{i}", VH if i % 2 == 0 else VL) for i in range(6)]
+        pairs = list(stream_gracer_labelled(seqs, backend="nw"))
+        assert [i for i, _ in pairs] == [i for i, _ in seqs]
+
+
+class TestAnnotate:
+    """One-liner file-in-file-out API. Verifies format inference, ID
+    round-tripping, and streaming (no full materialisation)."""
+
+    def _fasta(self, tmp_path):
+        p = tmp_path / "in.fasta"
+        p.write_text(f">vh\n{VH}\n>vl\n{VL}\n")
+        return p
+
+    def test_tsv_output(self, tmp_path):
+        outp = tmp_path / "out.tsv"
+        annotate(self._fasta(tmp_path), str(outp), backend="nw")
+        assert outp.exists()
+        header = outp.read_text().splitlines()[0].split("\t")
+        assert "sequence_id" in header
+        assert "sequence_aa" in header
+
+    def test_csv_output(self, tmp_path):
+        outp = tmp_path / "out.csv"
+        annotate(self._fasta(tmp_path), str(outp), backend="nw")
+        assert outp.exists()
+        header = outp.read_text().splitlines()[0].split(",")
+        assert "sequence_id" in header
+
+    def test_parquet_output(self, tmp_path):
+        import pandas as pd
+        outp = tmp_path / "out.parquet"
+        annotate(self._fasta(tmp_path), str(outp), backend="nw")
+        assert outp.exists()
+        df = pd.read_parquet(outp)
+        assert set(df["sequence_id"]) == {"vh", "vl"}
+
+    def test_ids_come_from_fasta_descriptions(self, tmp_path):
+        outp = tmp_path / "out.tsv"
+        annotate(self._fasta(tmp_path), str(outp), backend="nw")
+        rows = [ln.split("\t") for ln in outp.read_text().splitlines()]
+        header = rows[0]
+        id_idx = header.index("sequence_id")
+        ids = {row[id_idx] for row in rows[1:]}
+        assert ids == {"vh", "vl"}
+
+    def test_csv_input_uses_sequence_id_column(self, tmp_path):
+        import pandas as pd
+        inp = tmp_path / "in.csv"
+        pd.DataFrame({"sequence_id": ["alpha", "beta"], "sequence_aa": [VH, VL]}).to_csv(inp, index=False)
+        outp = tmp_path / "out.tsv"
+        annotate(str(inp), str(outp), backend="nw")
+        rows = [ln.split("\t") for ln in outp.read_text().splitlines()]
+        id_idx = rows[0].index("sequence_id")
+        assert {row[id_idx] for row in rows[1:]} == {"alpha", "beta"}
+
+    def test_regions_flag_adds_columns(self, tmp_path):
+        outp = tmp_path / "out.tsv"
+        annotate(self._fasta(tmp_path), str(outp), backend="nw", annotate_regions=True)
+        header = outp.read_text().splitlines()[0].split("\t")
+        assert "cdr3_aa" in header
+
+    def test_iterable_input(self, tmp_path):
+        outp = tmp_path / "out.tsv"
+        annotate([VH, VL], str(outp), backend="nw")
+        assert outp.exists()
+        rows = outp.read_text().splitlines()
+        assert len(rows) == 3  # header + 2 rows
+
+
+class TestRunGracerFromFile:
+    """Path input for run_gracer + ID propagation into GracerResults.to_pandas()."""
+
+    def test_list_input_unchanged(self):
+        # Backwards compat: list[str] still works exactly as before.
+        results = run_gracer([VH, VL], backend="nw")
+        assert len(results) == 2
+        df = results.to_pandas()
+        assert list(df["sequence_id"]) == [0, 1]
+
+    def test_fasta_path_carries_descriptions_into_to_pandas(self, tmp_path):
+        p = tmp_path / "in.fasta"
+        p.write_text(f">alpha\n{VH}\n>beta\n{VL}\n")
+        results = run_gracer(p, backend="nw")
+        assert len(results) == 2
+        assert list(results.to_pandas()["sequence_id"]) == ["alpha", "beta"]
+
+    def test_csv_path_carries_sequence_id_column(self, tmp_path):
+        import pandas as pd
+        p = tmp_path / "in.csv"
+        pd.DataFrame({"sequence_id": ["s_H", "s_L"], "sequence_aa": [VH, VL]}).to_csv(p, index=False)
+        results = run_gracer(p, backend="nw")
+        assert list(results.to_pandas()["sequence_id"]) == ["s_H", "s_L"]
+
+    def test_csv_without_sequence_id_uses_row_index(self, tmp_path):
+        import pandas as pd
+        p = tmp_path / "in.csv"
+        pd.DataFrame({"sequence_aa": [VH, VL]}).to_csv(p, index=False)
+        results = run_gracer(p, backend="nw")
+        # ids fall back to stringified row index
+        assert list(results.to_pandas()["sequence_id"]) == ["0", "1"]
+
+    def test_explicit_seq_ids_override_stored(self, tmp_path):
+        p = tmp_path / "in.fasta"
+        p.write_text(f">alpha\n{VH}\n>beta\n{VL}\n")
+        results = run_gracer(p, backend="nw")
+        df = results.to_pandas(seq_ids=["overridden_1", "overridden_2"])
+        assert list(df["sequence_id"]) == ["overridden_1", "overridden_2"]
+
+    def test_global_dedup_still_applied(self, tmp_path):
+        # Same sequence twice with different IDs: dedup on seq, results in
+        # 2 output rows (order-preserved), each with the correct id.
+        p = tmp_path / "in.fasta"
+        p.write_text(f">first\n{VH}\n>second\n{VH}\n")
+        results = run_gracer(p, backend="nw")
+        assert len(results) == 2
+        ids = list(results.to_pandas()["sequence_id"])
+        assert ids == ["first", "second"]

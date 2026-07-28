@@ -155,7 +155,11 @@ def test_tsv_and_dataframe_share_columns(tmp_path, annotate_regions):
     )
 
     tsv_path = tmp_path / "out.tsv"
-    airr_tsv_output(results._results, str(tsv_path), annotate_regions=annotate_regions)
+    airr_tsv_output(
+        ((str(i), r) for i, r in enumerate(results._results)),
+        str(tsv_path),
+        annotate_regions=annotate_regions,
+    )
     with tsv_path.open() as fh:
         tsv_cols = set(fh.readline().rstrip("\n").split("\t"))
 

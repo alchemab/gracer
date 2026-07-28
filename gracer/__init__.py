@@ -9,6 +9,8 @@ __all__ = [
     "GracerResults",
     "run_gracer",
     "stream_gracer",
+    "stream_gracer_labelled",
+    "annotate",
     "annotate_dataframe",
     "results_to_dataframe",
     "extract_regions",
@@ -16,6 +18,7 @@ __all__ = [
     "get_ogrdb_dataframe",
     "build_database",
     "save_build_config",
+    "get_database_info",
     "list_ogrdb_available",
     "list_genedb_available",
 ]
@@ -34,17 +37,29 @@ def __getattr__(name: str) -> object:
         from .models import DomainResult, GracerResults, SequenceResult
         globals().update(DomainResult=DomainResult, SequenceResult=SequenceResult, GracerResults=GracerResults)
         return globals()[name]
-    if name in ("run_gracer", "stream_gracer", "annotate_dataframe", "results_to_dataframe", "extract_regions"):
+    if name in (
+        "run_gracer",
+        "stream_gracer",
+        "stream_gracer_labelled",
+        "annotate",
+        "annotate_dataframe",
+        "results_to_dataframe",
+        "extract_regions",
+    ):
         from .runner import (
+            annotate,
             annotate_dataframe,
             extract_regions,
             results_to_dataframe,
             run_gracer,
             stream_gracer,
+            stream_gracer_labelled,
         )
         globals().update(
             run_gracer=run_gracer,
             stream_gracer=stream_gracer,
+            stream_gracer_labelled=stream_gracer_labelled,
+            annotate=annotate,
             annotate_dataframe=annotate_dataframe,
             results_to_dataframe=results_to_dataframe,
             extract_regions=extract_regions,
@@ -58,11 +73,12 @@ def __getattr__(name: str) -> object:
             get_ogrdb_dataframe=get_ogrdb_dataframe,
         )
         return globals()[name]
-    if name in ("build_database", "save_build_config"):
-        from .cli.build import build_database, save_build_config
+    if name in ("build_database", "save_build_config", "get_database_info"):
+        from .cli.build import build_database, get_database_info, save_build_config
         globals().update(
             build_database=build_database,
             save_build_config=save_build_config,
+            get_database_info=get_database_info,
         )
         return globals()[name]
     if name in ("list_ogrdb_available", "list_genedb_available"):

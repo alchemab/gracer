@@ -121,6 +121,156 @@ def read_fasta(filename: str) -> Generator[tuple[str, str], None, None]:
 
 
 _FASTA_SUFFIXES = frozenset({".fa", ".fasta", ".faa"})
+# Rows read per pandas / pyarrow chunk when streaming tabular inputs. Decoupled
+# from stream_gracer's compute batch_size — this is pure I/O and can be larger.
+_TABULAR_READ_CHUNK = 10_000
+
+
+def _classify_suffix(path: Path) -> tuple[str, str, bool]:
+    """Return (suffix, base_suffix, is_gz) where base_suffix strips a trailing .gz."""
+    suffix = path.suffix.lower()
+    is_gz = suffix == ".gz"
+    base_suffix = Path(path.stem).suffix.lower() if is_gz else suffix
+    return suffix, base_suffix, is_gz
+
+
+def _stream_sequences_from_file(
+    filepath: Union[str, "Path"],
+    sequence_column: str = "sequence_aa",
+    chunk_size: int = _TABULAR_READ_CHUNK,
+) -> Iterator[str]:
+    """Yield sequences one-by-one from FASTA, CSV/TSV, or Parquet at
+    ``filepath``. Peak memory is O(``chunk_size``) rows for tabular inputs
+    (pandas ``chunksize`` for CSV/TSV, pyarrow ``iter_batches`` for Parquet);
+    FASTA streams record-by-record via ``read_fasta``. Path used by
+    ``stream_gracer`` when a path is passed instead of an iterable.
+
+    Raises ``FileNotFoundError`` if the path doesn't exist and ``ValueError``
+    if a tabular input lacks ``sequence_column``.
+    """
+    path = Path(filepath)
+    if not path.is_file():
+        raise FileNotFoundError(f"Input file not found: {str(filepath)!r}")
+
+    suffix, base_suffix, _ = _classify_suffix(path)
+
+    if base_suffix in _FASTA_SUFFIXES:
+        for _desc, seq in read_fasta(str(path)):
+            yield seq
+        return
+
+    if suffix == ".parquet":
+        import pyarrow.parquet as pq
+
+        pf = pq.ParquetFile(path)
+        if sequence_column not in pf.schema_arrow.names:
+            raise ValueError(
+                f"Tabular input {str(filepath)!r} must have a {sequence_column!r} column."
+            )
+        for batch in pf.iter_batches(batch_size=chunk_size, columns=[sequence_column]):
+            yield from batch.column(sequence_column).to_pylist()
+        return
+
+    import pandas as pd
+
+    delimiter = "\t" if base_suffix == ".tsv" else ","
+    # Cheap header peek so the missing-column error fires before any body read
+    # and before pandas' own KeyError (which would surface as an opaque
+    # 'usecols' complaint from inside chunksize).
+    header = pd.read_csv(path, delimiter=delimiter, nrows=0)
+    if sequence_column not in header.columns:
+        raise ValueError(
+            f"Tabular input {str(filepath)!r} must have a {sequence_column!r} column."
+        )
+    reader = pd.read_csv(
+        path,
+        delimiter=delimiter,
+        usecols=[sequence_column],
+        chunksize=chunk_size,
+    )
+    for chunk in reader:
+        yield from chunk[sequence_column].tolist()
+
+
+def _stream_id_seq_from_file(
+    filepath: Union[str, "Path"],
+    sequence_column: str = "sequence_aa",
+    id_column: str = "sequence_id",
+    chunk_size: int = _TABULAR_READ_CHUNK,
+) -> Iterator[tuple[str, str]]:
+    """Yield ``(sequence_id, sequence)`` pairs from FASTA / CSV / TSV / Parquet.
+
+    ID sources:
+    - FASTA: first whitespace-separated token of the record description.
+    - Tabular: ``id_column`` value if that column exists in the file, else a
+      stringified 0-based row index.
+
+    Same chunk-size semantics as :func:`_stream_sequences_from_file`.
+    """
+    path = Path(filepath)
+    if not path.is_file():
+        raise FileNotFoundError(f"Input file not found: {str(filepath)!r}")
+
+    suffix, base_suffix, _ = _classify_suffix(path)
+
+    if base_suffix in _FASTA_SUFFIXES:
+        for i, (desc, seq) in enumerate(read_fasta(str(path))):
+            yield ((desc.split()[0] if desc else str(i)), seq)
+        return
+
+    if suffix == ".parquet":
+        import pyarrow.parquet as pq
+
+        pf = pq.ParquetFile(path)
+        names = pf.schema_arrow.names
+        if sequence_column not in names:
+            raise ValueError(
+                f"Tabular input {str(filepath)!r} must have a {sequence_column!r} column."
+            )
+        has_id = id_column in names
+        columns = [sequence_column, id_column] if has_id else [sequence_column]
+        row_idx = 0
+        for batch in pf.iter_batches(batch_size=chunk_size, columns=columns):
+            seqs = batch.column(sequence_column).to_pylist()
+            if has_id:
+                ids = batch.column(id_column).to_pylist()
+                for id_, seq in zip(ids, seqs):
+                    yield ((str(id_) if id_ is not None else str(row_idx)), seq)
+                    row_idx += 1
+            else:
+                for seq in seqs:
+                    yield (str(row_idx), seq)
+                    row_idx += 1
+        return
+
+    import pandas as pd
+
+    delimiter = "\t" if base_suffix == ".tsv" else ","
+    header = pd.read_csv(path, delimiter=delimiter, nrows=0)
+    if sequence_column not in header.columns:
+        raise ValueError(
+            f"Tabular input {str(filepath)!r} must have a {sequence_column!r} column."
+        )
+    has_id = id_column in header.columns
+    usecols = [sequence_column, id_column] if has_id else [sequence_column]
+    reader = pd.read_csv(
+        path,
+        delimiter=delimiter,
+        usecols=usecols,
+        chunksize=chunk_size,
+    )
+    row_idx = 0
+    for chunk in reader:
+        seqs = chunk[sequence_column].tolist()
+        if has_id:
+            ids = chunk[id_column].tolist()
+            for id_, seq in zip(ids, seqs):
+                yield ((str(id_) if id_ is not None else str(row_idx)), seq)
+                row_idx += 1
+        else:
+            for seq in seqs:
+                yield (str(row_idx), seq)
+                row_idx += 1
 
 
 def _read_sequences_from_file(
@@ -133,6 +283,10 @@ def _read_sequences_from_file(
     per-sequence IDs (first whitespace-separated token of the FASTA description)
     for FASTA inputs, and ``None`` for tabular inputs.
 
+    Materialises the full input into memory — for streaming, use
+    ``_stream_sequences_from_file``. Used by the CLI, which needs the id list
+    for FASTA inputs.
+
     Raises ``FileNotFoundError`` if the path doesn't exist and ``ValueError``
     if a tabular input lacks the expected sequence column.
     """
@@ -140,9 +294,7 @@ def _read_sequences_from_file(
     if not path.is_file():
         raise FileNotFoundError(f"Input file not found: {str(filepath)!r}")
 
-    suffix = path.suffix.lower()
-    is_gz = suffix == ".gz"
-    base_suffix = Path(path.stem).suffix.lower() if is_gz else suffix
+    _, base_suffix, _ = _classify_suffix(path)
 
     if base_suffix in _FASTA_SUFFIXES:
         ids: list[str] = []
@@ -152,44 +304,7 @@ def _read_sequences_from_file(
             seqs.append(seq)
         return ids, seqs
 
-    import pandas as pd
-
-    if suffix == ".parquet":
-        df = pd.read_parquet(path)
-    else:
-        delimiter = "\t" if base_suffix == ".tsv" else ","
-        df = pd.read_csv(path, delimiter=delimiter)
-
-    if sequence_column not in df.columns:
-        raise ValueError(
-            f"Tabular input {str(filepath)!r} must have a {sequence_column!r} column."
-        )
-    return None, df[sequence_column].tolist()
-
-
-def _stream_sequences_from_file(
-    filepath: Union[str, "Path"],
-    sequence_column: str = "sequence_aa",
-) -> Iterator[str]:
-    """Yield sequences one-by-one from FASTA (streamed) or CSV/TSV/Parquet
-    (materialised via pandas, then iterated). Path used by ``stream_gracer``
-    when a path is passed instead of an iterable.
-    """
-    path = Path(filepath)
-    if not path.is_file():
-        raise FileNotFoundError(f"Input file not found: {str(filepath)!r}")
-
-    suffix = path.suffix.lower()
-    is_gz = suffix == ".gz"
-    base_suffix = Path(path.stem).suffix.lower() if is_gz else suffix
-
-    if base_suffix in _FASTA_SUFFIXES:
-        for _desc, seq in read_fasta(str(path)):
-            yield seq
-        return
-
-    _, seqs = _read_sequences_from_file(path, sequence_column=sequence_column)
-    yield from seqs
+    return None, list(_stream_sequences_from_file(path, sequence_column=sequence_column))
 
 
 def write_fasta(sequences: list[tuple[str, str]], f: IO[str]) -> None:
@@ -517,7 +632,7 @@ def _dedup_batch(batch: list[str]) -> tuple[list[tuple[str, str]], list[int]]:
 
 
 def run_gracer(
-    sequences: list[str],
+    sequences: "list[str] | str | Path",
     ncpu: int | None = None,
     scheme: str = "imgt",
     database: str = "germline",
@@ -532,10 +647,19 @@ def run_gracer(
     igblastp: bool = False,
     igblastn: bool = False,
     annotate_regions: bool = False,
+    sequence_column: str = "sequence_aa",
+    id_column: str = "sequence_id",
 ) -> GracerResults:
     """
-    Accepts a list of amino-acid sequence strings. Returns GracerResults,
-    one SequenceResult per input sequence in the same order.
+    Accepts a list of amino-acid sequence strings, or a ``str`` / ``pathlib.Path``
+    pointing to a FASTA (.fa/.fasta/.faa[.gz]), AIRR TSV (.tsv), CSV (.csv), or
+    Parquet (.parquet) file. Returns GracerResults, one SequenceResult per
+    input sequence in the same order.
+
+    When a path is passed, per-sequence IDs are extracted from the FASTA
+    description or the tabular ``id_column`` (falling back to row index) and
+    threaded into the returned :class:`GracerResults`, so ``result.to_pandas()``
+    populates ``sequence_id`` with them.
 
     backend selects the alignment engine:
       "nw"    – profile Needleman-Wunsch (default, single domain only).
@@ -547,6 +671,14 @@ def run_gracer(
 
     batch_size controls how many unique sequences are passed to the scanner at once.
     """
+    sequence_ids: list[str] | None = None
+    if isinstance(sequences, (str, Path)):
+        pairs = list(_stream_id_seq_from_file(
+            sequences, sequence_column=sequence_column, id_column=id_column,
+        ))
+        sequence_ids = [i for i, _ in pairs]
+        sequences = [s for _, s in pairs]
+
     if species is None:
         species = ["Homo sapiens", "Mus musculus"]
 
@@ -558,12 +690,20 @@ def run_gracer(
         for s in sequences:
             validate_sequence(s)
         named = [(str(i), s) for i, s in enumerate(sequences)]
-        return GracerResults(run_igblastp(named, species=species, restrict=restrict, ncpu=ncpu), annotate_regions)
+        return GracerResults(
+            run_igblastp(named, species=species, restrict=restrict, ncpu=ncpu),
+            annotate_regions,
+            sequence_ids=sequence_ids,
+        )
 
     if igblastn:
         from .annotation.igblast import run_igblastn
         named = [(str(i), s) for i, s in enumerate(sequences)]
-        return GracerResults(run_igblastn(named, species=species, restrict=restrict, ncpu=ncpu), annotate_regions)
+        return GracerResults(
+            run_igblastn(named, species=species, restrict=restrict, ncpu=ncpu),
+            annotate_regions,
+            sequence_ids=sequence_ids,
+        )
 
     scheme = scheme.lower()
     if scheme not in valid_schemes:
@@ -695,7 +835,7 @@ def run_gracer(
             hit_table=unique_results[unique_idx].hit_table,
         )
         for s, unique_idx in zip(sequences, original_to_unique)
-    ], annotate_regions)
+    ], annotate_regions, sequence_ids=sequence_ids)
 
 
 def stream_gracer(
@@ -972,3 +1112,177 @@ def annotate_dataframe(
 
     merged = input_df.merge(annotated, on=_row_key, how="left")
     return merged.drop(columns=[_row_key])
+
+
+def _iter_id_seq_pairs(
+    input: "Iterable[str] | Iterable[tuple[str, str]] | str | Path",
+    sequence_column: str,
+    id_column: str,
+) -> Iterator[tuple[str, str]]:
+    """Normalise the four accepted input shapes into a stream of ``(id, seq)``:
+
+    - ``str``/``Path``: dispatch to :func:`_stream_id_seq_from_file`.
+    - ``Iterable[tuple[str, str]]``: passed through unchanged.
+    - ``Iterable[str]``: paired with a stringified 0-based index.
+
+    Auto-detection of `(str, str)` vs `str` is done on the first element via
+    ``next()``; the peeked item is re-emitted so no data is lost.
+    """
+    if isinstance(input, (str, Path)):
+        yield from _stream_id_seq_from_file(input, sequence_column=sequence_column, id_column=id_column)
+        return
+
+    it = iter(input)
+    try:
+        first = next(it)
+    except StopIteration:
+        return
+
+    if isinstance(first, tuple) and len(first) == 2:
+        yield first
+        yield from it
+        return
+
+    # Bare string sequences — synthesise row-index ids.
+    yield ("0", first)
+    for i, seq in enumerate(it, start=1):
+        yield (str(i), seq)
+
+
+def stream_gracer_labelled(
+    input: "Iterable[str] | Iterable[tuple[str, str]] | str | Path",
+    ncpu: int | None = None,
+    scheme: str = "imgt",
+    database: str = "germline",
+    restrict: frozenset[str] | set[str] = _DEFAULT_ALLOW,
+    assign_germline: bool = False,
+    assign_d_gene: bool = False,
+    assign_c_gene: bool = False,
+    species: list[str] | None = None,
+    bit_score_threshold: float = 80,
+    batch_size: int = 2_000,
+    backend: str = "nw",
+    igblastp: bool = False,
+    igblastn: bool = False,
+    sequence_column: str = "sequence_aa",
+    id_column: str = "sequence_id",
+) -> Iterator[tuple[str, SequenceResult]]:
+    """Streaming variant of :func:`stream_gracer` that also yields per-sequence
+    IDs, so results can be written to AIRR output without buffering an ID list
+    up front.
+
+    ``input`` accepts the same shapes as :func:`stream_gracer`, plus an
+    iterable of ``(id, sequence)`` tuples. IDs come from:
+
+    - FASTA: first whitespace-separated token of the record description.
+    - Tabular: ``id_column`` value if present, else a 0-based row index.
+    - Iterable of str: 0-based enumeration index.
+    - Iterable of ``(id, seq)`` tuples: passed through unchanged.
+
+    Peak memory remains O(``batch_size``) — IDs travel through a bounded
+    in-memory queue matched to the streaming batch.
+    """
+    from collections import deque
+
+    id_seq_iter = _iter_id_seq_pairs(input, sequence_column, id_column)
+    id_queue: deque[str] = deque()
+
+    def _seq_gen() -> Iterator[str]:
+        for id_, seq in id_seq_iter:
+            id_queue.append(id_)
+            yield seq
+
+    for result in stream_gracer(
+        _seq_gen(),
+        ncpu=ncpu,
+        scheme=scheme,
+        database=database,
+        restrict=restrict,
+        assign_germline=assign_germline,
+        assign_d_gene=assign_d_gene,
+        assign_c_gene=assign_c_gene,
+        species=species,
+        bit_score_threshold=bit_score_threshold,
+        batch_size=batch_size,
+        backend=backend,
+        igblastp=igblastp,
+        igblastn=igblastn,
+    ):
+        yield id_queue.popleft(), result
+
+
+def _infer_output_format(outfile: str) -> str:
+    """Return ``'tsv'`` / ``'csv'`` / ``'parquet'`` from the ``outfile`` suffix.
+
+    Accepts ``.gz`` for TSV/CSV; Parquet compression is baked in.
+    Returns ``'tsv'`` for ``'-'`` (stdout) and for any unknown suffix.
+    """
+    if outfile == "-":
+        return "tsv"
+    suffix = Path(outfile).suffix.lower()
+    is_gz = suffix == ".gz"
+    base = Path(Path(outfile).stem).suffix.lower() if is_gz else suffix
+    if base == ".parquet":
+        return "parquet"
+    if base == ".csv":
+        return "csv"
+    return "tsv"
+
+
+def annotate(
+    input: "Iterable[str] | Iterable[tuple[str, str]] | str | Path",
+    outfile: str,
+    ncpu: int | None = None,
+    scheme: str = "imgt",
+    database: str = "germline",
+    restrict: frozenset[str] | set[str] = _DEFAULT_ALLOW,
+    assign_germline: bool = False,
+    assign_d_gene: bool = False,
+    assign_c_gene: bool = False,
+    species: list[str] | None = None,
+    bit_score_threshold: float = 80,
+    batch_size: int = 2_000,
+    backend: str = "nw",
+    igblastp: bool = False,
+    igblastn: bool = False,
+    sequence_column: str = "sequence_aa",
+    id_column: str = "sequence_id",
+    annotate_regions: bool = False,
+) -> None:
+    """End-to-end file-in-file-out: reads ``input`` (FASTA/CSV/TSV/Parquet
+    path, iterable of sequences, or iterable of ``(id, seq)`` tuples), streams
+    through gracer, and writes AIRR-format ``outfile``.
+
+    Output format is inferred from ``outfile``'s suffix:
+    ``.tsv[.gz]`` → TSV, ``.csv[.gz]`` → CSV, ``.parquet`` → Parquet.
+    Pass ``"-"`` to write TSV to stdout.
+
+    Peak memory is O(``batch_size``) both for input reading and for gracer's
+    compute; the intermediate parquet chunks used by the writer add O(50k) rows.
+    """
+    fmt = _infer_output_format(outfile)
+    writer = {
+        "tsv": airr_tsv_output,
+        "csv": airr_csv_output,
+        "parquet": airr_parquet_output,
+    }[fmt]
+
+    labelled = stream_gracer_labelled(
+        input,
+        ncpu=ncpu,
+        scheme=scheme,
+        database=database,
+        restrict=restrict,
+        assign_germline=assign_germline,
+        assign_d_gene=assign_d_gene,
+        assign_c_gene=assign_c_gene,
+        species=species,
+        bit_score_threshold=bit_score_threshold,
+        batch_size=batch_size,
+        backend=backend,
+        igblastp=igblastp,
+        igblastn=igblastn,
+        sequence_column=sequence_column,
+        id_column=id_column,
+    )
+    writer(labelled, outfile, annotate_regions=annotate_regions)

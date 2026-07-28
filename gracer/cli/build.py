@@ -842,3 +842,24 @@ def save_build_config(dest: str | Path | None = None) -> Path:
 
     out.write_text(yaml.dump(cfg, Dumper=_LockFileDumper, default_flow_style=False, allow_unicode=True))
     return out
+
+
+def get_database_info() -> dict[str, Any]:
+    """Return build metadata for the installed germline HMM database.
+
+    Programmatic equivalent of ``gracer db info``. The returned dict contains
+    ``built_at``, ``gracer_version``, and ``hmm_sha256`` — the same fields
+    ``gracer db info`` prints.
+
+    Raises
+    ------
+    DatabaseError
+        When no database has been built (``build_info.yml`` is missing).
+    """
+    info_path = _DB_DIR / "build_info.yml"
+    if not info_path.exists():
+        raise DatabaseError(
+            f"No database found at {_DB_DIR}. Run `gracer db build` (or "
+            "`gracer.build_database(...)`) first."
+        )
+    return yaml.safe_load(info_path.read_text()) or {}

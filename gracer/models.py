@@ -609,9 +609,15 @@ class SequenceResult:
 class GracerResults:
     """List-like container of SequenceResult objects returned by run_gracer."""
 
-    def __init__(self, results: "list[SequenceResult]", annotate_regions: bool = False) -> None:
+    def __init__(
+        self,
+        results: "list[SequenceResult]",
+        annotate_regions: bool = False,
+        sequence_ids: "list[str] | None" = None,
+    ) -> None:
         self._results = results
         self._annotate_regions = annotate_regions
+        self._sequence_ids = sequence_ids
 
     def __iter__(self):
         return iter(self._results)
@@ -626,6 +632,13 @@ class GracerResults:
         return f"GracerResults({len(self._results)} sequences)"
 
     def to_pandas(self, seq_ids: "list[str | int] | None" = None) -> object:
-        """Convert results to a pandas DataFrame. See results_to_dataframe for column docs."""
+        """Convert results to a pandas DataFrame. See results_to_dataframe for column docs.
+
+        When ``seq_ids`` is omitted, uses IDs captured from the input source
+        (FASTA description / tabular ``sequence_id`` column) if
+        :func:`run_gracer` was called with a path — otherwise defaults to
+        0-based row indices.
+        """
         from .annotation.output import results_to_dataframe
-        return results_to_dataframe(self._results, seq_ids=seq_ids, annotate_regions=self._annotate_regions)
+        ids = seq_ids if seq_ids is not None else self._sequence_ids
+        return results_to_dataframe(self._results, seq_ids=ids, annotate_regions=self._annotate_regions)

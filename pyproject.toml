@@ -23,6 +23,12 @@ dependencies = [
     "numba>=0.59",
 ]
 
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "mypy>=1.14",
+]
+
 [project.urls]
 Homepage = "https://www.foo.com"
 

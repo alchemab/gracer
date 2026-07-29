@@ -400,7 +400,7 @@ class TestBuildPresetCli:
     def test_unknown_preset_errors(self):
         result = runner.invoke(app, ["db", "build", "--preset", "bogus", "--force"])
         assert result.exit_code != 0
-        assert "Unknown preset" in result.output
+        assert "Invalid value for '--preset'" in result.output
 
 
 # ── Build integration tests ───────────────────────────────────────────────────

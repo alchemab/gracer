@@ -2,15 +2,36 @@ from importlib.metadata import version as _pkg_version
 from pathlib import Path
 from typing import Annotated
 
+import click
 import typer
 from rich.console import Console
+from typer.core import TyperGroup
+
+
+class _OrderedGroup(TyperGroup):
+    """TyperGroup that lists commands in a fixed order rather than insertion order.
+
+    Typer inserts ``@command`` handlers before ``add_typer`` sub-groups, which
+    would push ``db`` to the end of ``gracer --help``. Overriding
+    ``list_commands`` lets us surface annotate → db → validate regardless of
+    registration order.
+    """
+
+    _COMMAND_ORDER = ("annotate", "db", "validate")
+
+    def list_commands(self, ctx: click.Context) -> list[str]:
+        known = set(self.commands)
+        ordered = [c for c in self._COMMAND_ORDER if c in known]
+        return ordered + [c for c in self.commands if c not in self._COMMAND_ORDER]
+
 
 app = typer.Typer(
     name="gracer",
-    add_completion=False,
+    add_completion=True,
     rich_markup_mode="rich",
     no_args_is_help=True,
     context_settings={"help_option_names": ["-h", "--help"]},
+    cls=_OrderedGroup,
 )
 
 _console = Console()

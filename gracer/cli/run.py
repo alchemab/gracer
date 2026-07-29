@@ -1,11 +1,37 @@
 import sys
+from enum import Enum
 from pathlib import Path
 from typing import Annotated, Iterator
 
 import typer
 
-from gracer.cli.common import _console, _err, _gracer_DIR, app
+from gracer.cli.common import _err, app
 from gracer.models import SequenceResult
+
+
+class Scheme(str, Enum):
+    imgt = "imgt"
+    chothia = "chothia"
+    kabat = "kabat"
+    martin = "martin"
+    aho = "aho"
+
+
+class Backend(str, Enum):
+    nw = "nw"
+    hmmer = "hmmer"
+    igblastp = "igblastp"
+    igblastn = "igblastn"
+
+
+class Locus(str, Enum):
+    IGH = "IGH"
+    IGK = "IGK"
+    IGL = "IGL"
+    TRA = "TRA"
+    TRB = "TRB"
+    TRG = "TRG"
+    TRD = "TRD"
 
 
 def _progress_wrap(
@@ -51,6 +77,13 @@ def _stdin_id_seq_pairs(
     data = sys.stdin.read()
     first = next((line for line in data.splitlines() if line.strip()), "")
 
+    if not first:
+        _err.print(
+            "[bold red]Error:[/bold red] stdin is empty. "
+            "Pipe FASTA or AIRR TSV data, pass a file path, or see `gracer annotate --help`."
+        )
+        raise typer.Exit(1)
+
     if first.startswith(">"):
         from Bio import SeqIO
 
@@ -72,89 +105,6 @@ def _stdin_id_seq_pairs(
         ids = df[id_column].tolist()
         return [(str(i) if i is not None else str(idx), s) for idx, (i, s) in enumerate(zip(ids, seqs))]
     return [(str(i), s) for i, s in enumerate(seqs)]
-
-
-_EXAMPLE_FASTA = _gracer_DIR / "example_data" / "OAS_Jaffe2022_subset.fasta"
-
-# Per-sequence expected values: (sequence_id, expected_locus, expected_v_gene_prefix)
-# v_gene_prefix matches the first two dash-separated components of the v_call
-# (e.g. "IGHV1-2" matches "IGHV1-2*06"). This level is stable across allele updates.
-_VALIDATE_EXPECTED: list[tuple[str, str, str]] = [
-    ("Jaffe2022_1_VH", "IGH", "IGHV1-2"),
-    ("Jaffe2022_1_VL", "IGL", "IGLV3-25"),
-    ("Jaffe2022_2_VH", "IGH", "IGHV3-74"),
-    ("Jaffe2022_2_VL", "IGK", "IGKV2-28"),
-    ("Jaffe2022_3_VH", "IGH", "IGHV3-23"),
-    ("Jaffe2022_3_VL", "IGL", "IGLV2-23"),
-    ("Jaffe2022_4_VH", "IGH", "IGHV3-33"),
-    ("Jaffe2022_4_VL", "IGL", "IGLV2-23"),
-    ("Jaffe2022_5_VH", "IGH", "IGHV1-2"),
-    ("Jaffe2022_5_VL", "IGL", "IGLV1-51"),
-]
-
-
-@app.command(
-    "validate",
-    context_settings={"help_option_names": ["-h", "--help"]},
-)
-def validate() -> None:
-    """Run bundled example sequences and verify expected output.
-
-    Useful for checking that the install and the built database work end-to-end.
-    """
-    from Bio import SeqIO
-
-    from gracer.runner import run_gracer
-
-    _console.print("Running validation on bundled OAS Jaffe 2022 example sequences...")
-
-    seqs: list[str] = []
-    seq_ids: list[str] = []
-    for rec in SeqIO.parse(str(_EXAMPLE_FASTA), "fasta"):
-        seq_ids.append(rec.id)
-        seqs.append(str(rec.seq))
-
-    results = run_gracer(seqs, scheme="imgt", assign_germline=True)
-
-    failures: list[str] = []
-    for (expected_id, expected_locus, expected_v_prefix), result, sid in zip(
-        _VALIDATE_EXPECTED, results, seq_ids
-    ):
-        if sid != expected_id:
-            failures.append(f"ID mismatch: got {sid!r}, expected {expected_id!r}")
-            continue
-
-        if not result.domains:
-            failures.append(f"{sid}: no domains annotated")
-            continue
-
-        dom = result.domains[0]
-        from gracer.annotation.output import _CHAIN_TYPE_TO_LOCUS
-        locus = _CHAIN_TYPE_TO_LOCUS.get(dom.chain_type, dom.chain_type)
-        if locus != expected_locus:
-            failures.append(f"{sid}: locus {locus!r} != expected {expected_locus!r}")
-
-        v_hit = dom.germlines.get("v_gene")
-        if v_hit is None:
-            failures.append(f"{sid}: no v_call assigned")
-        else:
-            v_call = v_hit.call
-            v_gene = v_call.split("*")[0]
-            if v_gene != expected_v_prefix:
-                failures.append(
-                    f"{sid}: v_call {v_call!r} does not match expected prefix {expected_v_prefix!r}"
-                )
-
-    if failures:
-        _err.print("[bold red]VALIDATION FAILED[/bold red]")
-        for msg in failures:
-            _err.print(f"  [red]✗[/red] {msg}")
-        raise typer.Exit(1)
-    else:
-        _console.print(
-            f"[bold green]VALIDATION PASSED[/bold green] — "
-            f"all {len(_VALIDATE_EXPECTED)} sequences annotated with expected locus and V gene"
-        )
 
 
 @app.command(
@@ -183,26 +133,28 @@ def annotate(
         typer.Option(
             "--outfile",
             "-o",
-            help="Output file: AIRR TSV (.tsv[.gz]), AIRR CSV (.csv[.gz]), or Parquet (.parquet). Format is inferred from the extension.",
+            help="Output file: AIRR TSV (.tsv[.gz]), AIRR CSV (.csv[.gz]), or Parquet (.parquet). Format is inferred from the extension. Pass '-' to write TSV to stdout.",
             rich_help_panel="Input / Output",
         ),
     ] = "gracer_output.tsv",
     # ── Numbering ───────────────────────────────────────────────────
     scheme: Annotated[
-        str,
+        Scheme,
         typer.Option(
             "--scheme",
             "-s",
-            help="Numbering scheme: imgt, chothia, kabat, martin, aho (TCR chains support only imgt and aho; VNAR supports only imgt)",
+            help="Numbering scheme (TCR chains support only imgt and aho; VNAR supports only imgt).",
             rich_help_panel="Numbering",
+            case_sensitive=False,
         ),
-    ] = "imgt",
+    ] = Scheme.imgt,
     restrict: Annotated[
-        list[str] | None,
+        list[Locus] | None,
         typer.Option(
             "--restrict-locus",
-            help="Restrict to AIRR locus names: IGH, IGK, IGL, TRA, TRB, TRG, TRD",
+            help="Restrict to AIRR locus (repeatable).",
             rich_help_panel="Numbering",
+            case_sensitive=False,
         ),
     ] = None,
     restrict_species: Annotated[
@@ -214,23 +166,24 @@ def annotate(
         ),
     ] = None,
     backend: Annotated[
-        str,
+        Backend,
         typer.Option(
             "--backend",
             help=(
                 "Alignment backend: 'nw' (profile Needleman-Wunsch, single domain per sequence), "
                 "'hmmer' (multi-domain), 'igblastp' (NCBI IgBLAST, AA input), or "
-                "'igblastn' (NCBI IgBLAST, NT input). The igblast backends bypass --scheme "
+                "'igblastn' (NCBI IgBLAST, NT input). The igblast backends bypass --scheme."
             ),
             rich_help_panel="Numbering",
+            case_sensitive=False,
         ),
-    ] = "nw",
+    ] = Backend.nw,
     bit_score_threshold: Annotated[
         int,
         typer.Option(
             "--bit-score-threshold",
             "-t",
-            help="HMMER bit score threshold",
+            help="HMMER bit score threshold (only applies to --backend hmmer).",
             rich_help_panel="Numbering",
         ),
     ] = 80,
@@ -281,7 +234,12 @@ def annotate(
         ),
     ] = 0,
 ) -> None:
-    """AIRR-schema numbering, germline assignment, and region extraction for antibody (IG), TCR, VHH, and VNAR sequences."""
+    """Number sequences and write AIRR-formatted output.
+
+    Accepts FASTA, AIRR TSV/CSV, or Parquet input (also from stdin); writes
+    TSV/CSV/Parquet based on the --outfile extension. Assign V/J/D/C germlines
+    and per-region FWR/CDR columns with the flags below.
+    """
 
     if input_file is None:
         if sys.stdin.isatty():
@@ -296,24 +254,14 @@ def annotate(
         _err.print(f"[bold red]Error:[/bold red] Input file not found: {input_file!r}")
         raise typer.Exit(1)
 
-    try:
-        from gracer.annotation.germline import \
-            _ensure_loaded as _load_germlines
-        from gracer.runner import (airr_csv_output, airr_parquet_output,
-                                      airr_tsv_output, all_species,
-                                      stream_gracer_labelled, valid_schemes)
+    from gracer.annotation.germline import _ensure_loaded as _load_germlines
+    from gracer.runner import (airr_csv_output, airr_parquet_output,
+                                  airr_tsv_output, all_species,
+                                  stream_gracer_labelled)
 
-        _load_germlines()
-    except ImportError as e:
-        _err.print(f"[bold red]Fatal Error:[/bold red] {e}")
-        raise typer.Exit(1)
+    _load_germlines()
 
-    scheme = scheme.lower()
-    if scheme not in valid_schemes:
-        _err.print(
-            f"[bold red]Error:[/bold red] Unknown scheme '{scheme}'. Choose from: {', '.join(sorted(valid_schemes))}"
-        )
-        raise typer.Exit(1)
+    scheme_value = scheme.value
 
     _out_suffix = Path(outfile).suffix.lower()
     _out_base_suffix = (
@@ -343,23 +291,14 @@ def annotate(
     }
     resolved_restrict: set[str]
     if restrict:
-        resolved_restrict = set()
-        for r in restrict:
-            upper = r.upper()
-            if upper not in _LOCUS_TO_CHAIN:
-                _err.print(
-                    f"[bold red]Error:[/bold red] Unknown --restrict-locus value {r!r}. "
-                    f"Choose from: {', '.join(sorted(_LOCUS_TO_CHAIN))}."
-                )
-                raise typer.Exit(1)
-            resolved_restrict.add(_LOCUS_TO_CHAIN[upper])
-        if scheme not in ("imgt", "aho") and resolved_restrict - {"H", "K", "L"}:
+        resolved_restrict = {_LOCUS_TO_CHAIN[locus.value] for locus in restrict}
+        if scheme_value not in ("imgt", "aho") and resolved_restrict - {"H", "K", "L"}:
             _err.print(
                 f"[bold red]Error:[/bold red] TCR chains can only be numbered with IMGT or AHo schemes, "
-                f"not {scheme!r}."
+                f"not {scheme_value!r}."
             )
             raise typer.Exit(1)
-    elif scheme in ("imgt", "aho"):
+    elif scheme_value in ("imgt", "aho"):
         resolved_restrict = {"H", "K", "L", "A", "B", "G", "D"}
     else:
         # Non-IMGT/AHo schemes cannot number TCRs (ANARCI limitation) — default to IG only.
@@ -376,23 +315,15 @@ def annotate(
             raise typer.Exit(1)
         species = [match]
 
-    _VALID_BACKENDS = ("nw", "hmmer", "igblastp", "igblastn")
-    backend = backend.lower()
-    if backend not in _VALID_BACKENDS:
-        _err.print(
-            f"[bold red]Error:[/bold red] Unknown --backend {backend!r}. "
-            f"Choose from: {', '.join(_VALID_BACKENDS)}."
-        )
-        raise typer.Exit(1)
-    igblastp = backend == "igblastp"
-    igblastn = backend == "igblastn"
+    igblastp = backend is Backend.igblastp
+    igblastn = backend is Backend.igblastn
     igblast_mode = igblastp or igblastn
     # stream_gracer still validates its own backend against {"nw","hmmer"};
     # the igblast branch inside the runner short-circuits before that check,
     # but pass "nw" defensively so a future change there can't trip us up.
-    runner_backend = "nw" if igblast_mode else backend
+    runner_backend = "nw" if igblast_mode else backend.value
 
-    if igblast_mode and scheme != "imgt":
+    if igblast_mode and scheme_value != "imgt":
         _err.print(
             "[yellow]Warning:[/yellow] --scheme is ignored when --backend is 'igblastp' or 'igblastn' "
             "(IgBLAST does not produce per-residue numbering)."
@@ -427,7 +358,7 @@ def annotate(
         }[output_format]
         _stream = stream_gracer_labelled(
             labelled_input,
-            scheme=scheme,
+            scheme=scheme_value,
             restrict=resolved_restrict,
             ncpu=effective_ncpu,
             assign_germline=assign_germline,

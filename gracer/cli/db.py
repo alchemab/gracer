@@ -1,15 +1,20 @@
+from enum import Enum
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
 from gracer.cli.build import (
+    VALID_PRESETS,
     build_database as _build_database_api,
     get_database_info as _get_database_info,
     save_build_config as _save_build_config,
 )
 from gracer.cli.common import _console, _err
 from gracer.exceptions import DatabaseError
+
+
+Preset = Enum("Preset", {name: name for name in VALID_PRESETS}, type=str)
 
 db_app = typer.Typer(
     name="db",
@@ -31,7 +36,7 @@ def build(
         ),
     ] = "",
     preset: Annotated[
-        list[str] | None,
+        list[Preset] | None,
         typer.Option(
             "--preset",
             help=(
@@ -41,6 +46,7 @@ def build(
                 "hits can only be numbered with --scheme imgt). "
                 "Mutually exclusive with --build-config."
             ),
+            case_sensitive=False,
         ),
     ] = None,
     custom_fasta: Annotated[
@@ -72,7 +78,7 @@ def build(
     """
     try:
         _build_database_api(
-            preset=preset,
+            preset=[p.value for p in preset] if preset else None,
             build_config=build_config or None,
             custom_fasta=custom_fasta,
             force=force,
@@ -85,22 +91,31 @@ def build(
 @db_app.command("info")
 def info() -> None:
     """Print build metadata (timestamp, version, SHA-256 hash, source species) for the current database."""
+    from rich.table import Table
+
     try:
         metadata = _get_database_info()
     except DatabaseError as exc:
         _err.print(f"[bold red]Error:[/bold red] {exc}")
         raise typer.Exit(1)
-    _console.print(f"built_at:          {metadata.get('built_at', 'unknown')}")
-    _console.print(f"gracer_version: {metadata.get('gracer_version', 'unknown')}")
-    _console.print(f"hmm_sha256:        {metadata.get('hmm_sha256', 'unknown')}")
+
+    meta_table = Table(show_header=False, box=None, pad_edge=False)
+    meta_table.add_column(style="bold")
+    meta_table.add_column(overflow="fold")
+    meta_table.add_row("built_at", str(metadata.get("built_at", "unknown")))
+    meta_table.add_row("gracer_version", str(metadata.get("gracer_version", "unknown")))
+    meta_table.add_row("hmm_sha256", str(metadata.get("hmm_sha256", "unknown")))
+    _console.print(meta_table)
 
     sources = metadata.get("sources") or {}
     if sources:
-        _console.print("sources:")
+        sources_table = Table(title="sources", title_style="bold", title_justify="left")
+        sources_table.add_column("source", style="cyan", no_wrap=True)
+        sources_table.add_column("entry", overflow="fold")
         for src, entries in sources.items():
-            _console.print(f"  {src}:")
             for entry in entries:
-                _console.print(f"    - {_format_source_entry(src, entry)}")
+                sources_table.add_row(src, _format_source_entry(src, entry))
+        _console.print(sources_table)
 
 
 def _format_source_entry(source: str, entry: object) -> str:

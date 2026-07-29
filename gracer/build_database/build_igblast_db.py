@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import Any
 
 _DB_JSON_PATH = Path(__file__).parent / "database" / "database.json"
 _IGBLAST_DB_DIR = Path(__file__).parent / "database" / "igblast"
@@ -111,7 +112,7 @@ def build(
         )
 
     with open(db_json_path) as fh:
-        db: dict = json.load(fh)
+        db: dict[str, Any] = json.load(fh)
 
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -200,7 +201,7 @@ def build_nt(
         )
 
     with open(db_json_path) as fh:
-        db: dict = json.load(fh)
+        db: dict[str, Any] = json.load(fh)
 
     if "V_nt" not in db:
         raise RuntimeError(

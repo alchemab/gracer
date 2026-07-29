@@ -150,20 +150,20 @@ def _ensure_loaded() -> None:
         if _gt not in ("D", "C"):
             continue
         if _gt == "C":
-            _by_len: dict[int, list] = defaultdict(list)
+            _by_len_c: dict[int, list[tuple[str, np.ndarray]]] = defaultdict(list)
             for _allele, _c_seq in _alleles:
                 _c_arr = np.frombuffer(_c_seq.encode("ascii"), dtype=np.uint8)
-                _by_len[len(_c_arr)].append((_allele, _c_arr))
+                _by_len_c[len(_c_arr)].append((_allele, _c_arr))
             _dc_germlines_np[(_gt, _ct, _sp)] = [
                 {
                     "c_len": _cl,
                     "alleles": [_t[0] for _t in _grp],
                     "c_matrix": np.vstack([_t[1] for _t in _grp]),
                 }
-                for _cl, _grp in sorted(_by_len.items())
+                for _cl, _grp in sorted(_by_len_c.items())
             ]
             continue
-        _by_len: dict[int, list] = defaultdict(list)
+        _by_len: dict[int, list[tuple[str, np.ndarray, np.ndarray, int, float, int | None]]] = defaultdict(list)
         for _allele, _d_seq in _alleles:
             _m = _D_ALLELE_FRAME_RE.search(_allele)
             if _m:
@@ -281,7 +281,7 @@ def _score_d_genes(
     # ── Score every length group via 3D tensor comparison ────────────────────
     # windows: (n_windows, d_len)  d_matrix: (n_alleles, d_len)
     # → scores: (n_alleles, n_windows) in one numpy call per length group
-    group_scores: list[tuple[dict, int, Any]] = []
+    group_scores: list[tuple[dict[str, Any], int, Any]] = []
     for group in length_groups:
         d_len = group["d_len"]
         if d_len > cdr3_len:
@@ -336,7 +336,7 @@ def _score_d_genes(
     d2_identity = 0.0
     d2_window = ""
     d2_frame: int | None = None
-    d2_group_scores: list[tuple[dict, int, Any]] = []
+    d2_group_scores: list[tuple[dict[str, Any], int, Any]] = []
 
     for group, d_len, scores in group_scores:
         if d_len < _D2_MIN_COVERAGE:

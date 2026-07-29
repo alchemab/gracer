@@ -4,7 +4,7 @@ import tempfile
 from datetime import datetime, timezone
 from importlib.metadata import version as _pkg_version
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any, NoReturn, Sequence
 
 import pyhmmer
 import requests
@@ -56,7 +56,7 @@ _IMGT_ATTRIBUTION = (
 )
 
 
-class _LockFileDumper(yaml.Dumper):
+class _LockFileDumper(yaml.Dumper):  # type: ignore[misc]
     """YAML dumper that renders select list keys as flow sequences."""
 
     def represent_mapping(
@@ -538,7 +538,7 @@ def _build_database(
             # but keep entries with TCR-only loci (OGRDB only covers IG chains).
             def _is_tcr_only(entry: dict[str, Any]) -> bool:
                 loci = entry.get("loci")
-                return bool(loci) and frozenset(loci) <= _TCR_LOCI
+                return bool(loci) and frozenset(loci) <= _TCR_LOCI  # type: ignore[arg-type]
 
             remaining = [
                 entry for entry in genedb_entries
@@ -706,12 +706,12 @@ def _build_database(
     if per_entry_set_versions:
         resolved_species = []
         for (label, strain), set_vers in per_entry_set_versions.items():
-            entry: dict[str, object] = {"label": label}
+            resolved_entry: dict[str, object] = {"label": label}
             if strain:
-                entry["strains"] = [strain]
+                resolved_entry["strains"] = [strain]
             if set_vers:
-                entry["set_versions"] = set_vers
-            resolved_species.append(entry)
+                resolved_entry["set_versions"] = set_vers
+            resolved_species.append(resolved_entry)
         resolved_cfg["ogrdb"] = {"enabled": True, "species": resolved_species}
     else:
         resolved_cfg["ogrdb"] = {"enabled": False}
@@ -748,7 +748,7 @@ def _build_database(
 def build_database(
     preset: "str | list[str] | None" = None,
     build_config: "str | Path | None" = None,
-    custom_fasta: "str | Path | list[str | Path] | None" = None,
+    custom_fasta: "str | Path | Sequence[str | Path] | None" = None,
     force: bool = False,
 ) -> dict[str, Any]:
     """Build the HMM germline database from Python.

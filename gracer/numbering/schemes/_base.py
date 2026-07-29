@@ -33,7 +33,7 @@ _SMOOTH_BUF_REGION_LIST: list[int] = _SMOOTH_BUF_REGION.tolist()
 
 _MAX_INS_LETTERS = 52  # A–Z + AA–ZZ insertion codes supported per position
 
-blosum62: Any = substitution_matrices.load("BLOSUM62")  # type: ignore[no-untyped-call]
+blosum62: Any = substitution_matrices.load("BLOSUM62")
 
 def _make_region_dict(chars: str) -> dict[str, int]:
     """Map each character in chars to its index: e.g. '1234' → {'1':0,'2':1,'3':2,'4':3}."""
@@ -49,7 +49,7 @@ class SchemeParams:
     rels: dict[int, int]
     exclude_deletions: list[int]
     _region_arr: list[int] = field(init=False, repr=False)
-    _exclude_set: frozenset = field(init=False, repr=False)
+    _exclude_set: frozenset[int] = field(init=False, repr=False)
     _n_regions: int = field(init=False, repr=False)
     _rels_base: list[int] = field(init=False, repr=False)
 
@@ -270,7 +270,7 @@ def _number_regions(
     state_vector: list[tuple[tuple[int, str], int | None]],
     state_string: str,
     region_arr: list[int],
-    exclude_set: frozenset,
+    exclude_set: frozenset[int],
     rels_list: list[int],
     n_regions: int,
 ) -> tuple[list[list[tuple[tuple[int, str], str]]], int | None, int | None]:

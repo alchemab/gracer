@@ -14,9 +14,12 @@ fast-path) skip the reify step entirely.
 """
 from __future__ import annotations
 
-from typing import Iterator
+from typing import Any, Iterator
 
 import numpy as np
+
+NumberingPair = tuple[tuple[int, str], str]
+NumberingList = list[NumberingPair]
 
 
 class _CompactNumbering:
@@ -40,10 +43,10 @@ class _CompactNumbering:
         self.pos = pos
         self.ins = ins
         self.aa = aa
-        self._reified: list | None = None
+        self._reified: NumberingList | None = None
 
     @classmethod
-    def from_pairs(cls, numbering: list) -> "_CompactNumbering":
+    def from_pairs(cls, numbering: NumberingList) -> "_CompactNumbering":
         """Build a compact view from the historical list-of-tuples form."""
         n = len(numbering)
         pos_buf = bytearray(n)
@@ -75,7 +78,7 @@ class _CompactNumbering:
             bytes(aa_buf),
         )
 
-    def _reify(self) -> list:
+    def _reify(self) -> NumberingList:
         r = self._reified
         if r is None:
             pos, ins, aa = self.pos, self.ins, self.aa
@@ -91,25 +94,25 @@ class _CompactNumbering:
             self._reified = r
         return r
 
-    def __iter__(self) -> Iterator:
+    def __iter__(self) -> Iterator[NumberingPair]:
         return iter(self._reify())
 
     def __len__(self) -> int:
         return len(self.pos)
 
-    def __getitem__(self, i):
+    def __getitem__(self, i: int) -> NumberingPair:
         return self._reify()[i]
 
-    def __eq__(self, other) -> bool:
+    def __eq__(self, other: object) -> bool:
         if isinstance(other, _CompactNumbering):
-            return (
+            return bool(
                 self.pos.tobytes() == other.pos.tobytes()
                 and self.ins == other.ins
                 and self.aa == other.aa
             )
         return self._reify() == other
 
-    def __ne__(self, other) -> bool:
+    def __ne__(self, other: object) -> bool:
         return not self.__eq__(other)
 
     def __bool__(self) -> bool:
@@ -118,5 +121,5 @@ class _CompactNumbering:
     def __repr__(self) -> str:
         return repr(self._reify())
 
-    def __reduce__(self):
+    def __reduce__(self) -> tuple[Any, ...]:
         return (_CompactNumbering, (self.pos, self.ins, self.aa))

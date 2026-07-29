@@ -25,7 +25,7 @@ from .annotation.germline import all_species as all_species  # noqa: F401 — re
 from .numbering import StateVector
 from .numbering.compact import _CompactNumbering
 from .numbering.hmm import HMM_path, run_hmmer  # noqa: F401 — re-exported
-from .numbering.profile_nw import run_profile_nw, get_filtered_profiles, _process_sequence, predict_chain_types
+from .numbering.profile_nw import Profile, run_profile_nw, get_filtered_profiles, _process_sequence, predict_chain_types
 from .models import DomainResult, GracerResults, SequenceResult  # noqa: F401 — re-exported
 from .annotation.output import airr_csv_output as airr_csv_output  # noqa: F401 — re-exported for cli
 from .annotation.output import airr_parquet_output as airr_parquet_output  # noqa: F401 — re-exported for cli
@@ -116,7 +116,7 @@ def read_fasta(filename: str) -> Generator[tuple[str, str], None, None]:
         gzip.open(filename, "rt") if filename.endswith(".gz") else open(filename, "r")
     )
     with opener as fh:
-        for r in SeqIO.parse(fh, "fasta"):  # type: ignore[no-untyped-call]
+        for r in SeqIO.parse(fh, "fasta"):
             yield (r.description, str(r.seq))
 
 
@@ -342,22 +342,22 @@ _H_RESTRICT  = frozenset({"H"})
 _KL_RESTRICT = frozenset({"K", "L"})
 
 
-def _grouper(n: int, iterable: Any) -> Iterator[list]:
+def _grouper(n: int, iterable: Iterable[_T]) -> Iterator[list[_T]]:
     it = iter(iterable)
     while chunk := list(islice(it, n)):
         yield chunk
 
 
 def _number_worker(
-    args: tuple,
-) -> list:
+    args: tuple[Any, ...],
+) -> list[SequenceResult]:
     sequences, alignments, scheme, restrict, assign_germline, assign_d_gene, assign_c_gene, species = args
     return number_sequences_from_alignment(
         sequences, alignments, scheme, restrict, assign_germline, assign_d_gene, assign_c_gene, species
     )
 
 
-def _nw_align_and_number_worker(args: tuple) -> list:
+def _nw_align_and_number_worker(args: tuple[Any, ...]) -> list[SequenceResult]:
     """Combined profile-NW alignment + numbering worker for Pool.map.
 
     Accepts raw sequences and pre-filtered profiles; returns SequenceResult
@@ -380,15 +380,15 @@ def _nw_align_and_number_worker(args: tuple) -> list:
 
 # Worker-local sp_profiles cache, set once per worker via Pool initializer so
 # it isn't pickled into every pool.map call (see _nw_shared_worker).
-_WORKER_SP_PROFILES: list | None = None
+_WORKER_SP_PROFILES: list[Profile] | None = None
 
 
-def _nw_pool_init(sp_profiles: list) -> None:
+def _nw_pool_init(sp_profiles: list[Profile]) -> None:
     global _WORKER_SP_PROFILES
     _WORKER_SP_PROFILES = sp_profiles
 
 
-def _nw_shared_worker(args: tuple) -> list:
+def _nw_shared_worker(args: tuple[Any, ...]) -> list[SequenceResult]:
     """profile-NW worker that reads sp_profiles from the worker-init global.
 
     Avoids re-pickling sp_profiles into every pool.map call; the initializer
@@ -399,6 +399,7 @@ def _nw_shared_worker(args: tuple) -> list:
         assign_germline, assign_d_gene, assign_c_gene, species,
     ) = args
     sp_profiles = _WORKER_SP_PROFILES
+    assert sp_profiles is not None, "_nw_pool_init must set _WORKER_SP_PROFILES"
     alignments = [
         _process_sequence(seq, sp_profiles, bit_score_threshold)
         for _, seq in chunk_seqs
@@ -410,13 +411,13 @@ def _nw_shared_worker(args: tuple) -> list:
 
 def _hmmer_scan_batch(
     batch_seqs: list[tuple[str, str]],
-    pre_profiles: list,
+    pre_profiles: list[Profile],
     ncpu: int,
     database: str,
     bit_score_threshold: float,
     hmmer_species: list[str] | None,
     user_restrict: frozenset[str] | set[str],
-) -> list:
+) -> list[Any]:
     """HMMER scan with score-only NW pre-classification to restrict profiles.
 
     Groups sequences by predicted chain-type class ('H', 'KL', or None) and
@@ -461,7 +462,7 @@ def _hmmer_scan_batch(
     for idx, (pred, named_seq) in enumerate(zip(predictions, batch_seqs)):
         groups[_eff_restrict(pred)].append((idx, named_seq))
 
-    alignments: list = [None] * len(batch_seqs)
+    alignments: list[Any] = [None] * len(batch_seqs)
     for eff_restrict, members in groups.items():
         group_seqs = [ns for _, ns in members]
         group_alns = run_hmmer(
@@ -805,7 +806,7 @@ def run_gracer(
         # Serial path: ncpu == 1 (nw or hmmer).
         pre_profiles = (
             get_filtered_profiles(database, _hmmer_species, restrict=None)
-            if backend == "hmmer" else None
+            if backend == "hmmer" else []
         )
         for batch in _grouper(batch_size, unique_inputs):
             batch_seqs = [(str(i), s) for i, s in enumerate(batch)]
@@ -949,7 +950,11 @@ def _stream_gracer_iter(
 
     _hmmer_species = species if assign_germline else None
 
-    def _yield_batch(unique_results, batch, batch_to_unique):
+    def _yield_batch(
+        unique_results: list[SequenceResult],
+        batch: list[str],
+        batch_to_unique: list[int],
+    ) -> Iterator[SequenceResult]:
         for s, unique_idx in zip(batch, batch_to_unique):
             r = unique_results[unique_idx]
             yield SequenceResult(
@@ -1017,7 +1022,7 @@ def _stream_gracer_iter(
         # Serial: ncpu == 1.
         pre_profiles = (
             get_filtered_profiles(database, _hmmer_species, restrict=None)
-            if backend == "hmmer" else None
+            if backend == "hmmer" else []
         )
         for batch in _grouper(batch_size, sequences):
             for s in batch:
@@ -1132,21 +1137,22 @@ def _iter_id_seq_pairs(
         yield from _stream_id_seq_from_file(input, sequence_column=sequence_column, id_column=id_column)
         return
 
-    it = iter(input)
+    it: Iterator[Any] = iter(input)
     try:
         first = next(it)
     except StopIteration:
         return
 
     if isinstance(first, tuple) and len(first) == 2:
-        yield first
-        yield from it
+        yield (str(first[0]), str(first[1]))
+        for item in it:
+            yield (str(item[0]), str(item[1]))
         return
 
     # Bare string sequences — synthesise row-index ids.
-    yield ("0", first)
+    yield ("0", str(first))
     for i, seq in enumerate(it, start=1):
-        yield (str(i), seq)
+        yield (str(i), str(seq))
 
 
 def stream_gracer_labelled(

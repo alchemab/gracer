@@ -37,7 +37,7 @@ HMM_path = os.path.join(_anarci_path, "..", "build_database", "database", "hmms"
 
 # Module-level HMM cache: (database, restrict, species_prefix) -> list of pyhmmer HMM objects.
 # Populated lazily on first use so the file is only read once per (database, filter) combination.
-_hmm_cache: dict[tuple, list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]]] = {}
+_hmm_cache: dict[tuple[Any, ...], list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]]] = {}
 
 # ── Junction transition tuning ───────────────────────────────────────────────
 # The germline HMMs concatenate 108 V-region columns + 20 J-region columns (128
@@ -80,7 +80,7 @@ def _tune_junction_transitions(hmm: pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]) -
     chain = _as_str(hmm.name).split("_")[-1]
     if chain not in _IG_CHAINS:
         return
-    t = hmm.transition_probabilities
+    t = hmm.transition_probabilities  # type: ignore[attr-defined]
     t[_JUNCTION_STATE][3] = _JUNCTION_IM  # I → M
     t[_JUNCTION_STATE][4] = _JUNCTION_II  # I → I
 
@@ -381,7 +381,7 @@ def _hmmsearch_pivot_parallel(
             b.append(ds)
         chunk_blocks.append(b)
 
-    def _search(hmm: pyhmmer.plan7.HMM, chunk: pyhmmer.easel.DigitalSequenceBlock) -> Any:
+    def _search(hmm: pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet], chunk: pyhmmer.easel.DigitalSequenceBlock[pyhmmer.easel.Alphabet]) -> Any:
         pipeline = pyhmmer.plan7.Pipeline(
             alphabet,
             background=pyhmmer.plan7.Background(alphabet),
@@ -424,7 +424,7 @@ def run_hmmer(
         raise ValueError(f"Unknown HMM database {hmm_database!r}")
 
     alphabet = pyhmmer.easel.Alphabet.amino()
-    digital_seqs = [
+    digital_seqs: list[pyhmmer.easel.DigitalSequence[pyhmmer.easel.Alphabet]] = [
         pyhmmer.easel.TextSequence(name=name.encode(), sequence=seq).digitize(alphabet)
         for name, seq in sequence_list
     ]
@@ -449,7 +449,9 @@ def run_hmmer(
             E=1e5, domE=1e5, Z=z_hmms, domZ=z_hmms,
         )
     else:
-        seq_block = pyhmmer.easel.DigitalSequenceBlock(alphabet)
+        seq_block: pyhmmer.easel.DigitalSequenceBlock[pyhmmer.easel.Alphabet] = (
+            pyhmmer.easel.DigitalSequenceBlock(alphabet)
+        )
         for ds in digital_seqs:
             seq_block.append(ds)
         per_seq_pairs = [

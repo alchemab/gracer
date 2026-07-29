@@ -21,6 +21,7 @@ where conventional VH contamination is common.
 from __future__ import annotations
 
 from functools import lru_cache
+from typing import Any
 
 _TETRAD_BY_SCHEME: dict[str, tuple[int, int, int, int]] = {
     "imgt": (42, 49, 50, 52),
@@ -45,12 +46,12 @@ _STD_AAS = "ACDEFGHIKLMNPQRSTVWY"
 
 
 @lru_cache(maxsize=1)
-def _blosum62():
+def _blosum62() -> Any:
     from Bio.Align import substitution_matrices
     return substitution_matrices.load("BLOSUM62")
 
 
-def _vhh_score(m, aa: str, refs: tuple[str, ...]) -> float:
+def _vhh_score(m: Any, aa: str, refs: tuple[str, ...]) -> float:
     """Best BLOSUM62 similarity of aa against any canonical VHH residue at this position."""
     return max(float(m[aa, r]) for r in refs)
 
@@ -66,7 +67,7 @@ def _calibration() -> tuple[tuple[float, float], ...]:
     return tuple(ranges)
 
 
-def compute_vhh_prob(numbering, scheme: str, chain_type: str) -> float | None:
+def compute_vhh_prob(numbering: Any, scheme: str, chain_type: str) -> float | None:
     """Calibrated VHH probability from the FR2 tetrad.
 
     Returns a value in [0, 1] where 1 = perfect VHH tetrad (F/E/R at IMGT

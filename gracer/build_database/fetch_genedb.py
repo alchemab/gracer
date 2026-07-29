@@ -464,7 +464,7 @@ def split_and_write(
 
 
 def main(
-    species: list | None = None,
+    species: list[dict[str, Any]] | None = None,
     output_dir: str | Path | None = None,
     nt_output_dir: str | Path | None = None,
 ) -> list[dict[str, Any]]:

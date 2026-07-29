@@ -79,7 +79,7 @@ for _key, _pos_to_region in _POS_TO_REGION.items():
     _POS_TO_LABEL_ID[_key] = bytes(_tbl)
 
 
-def extract_regions(numbering, scheme: str, chain_type: str) -> dict[str, str]:
+def extract_regions(numbering: Any, scheme: str, chain_type: str) -> dict[str, str]:
     """
     Extract FWR/CDR sequences from a numbered domain.
 
@@ -144,8 +144,8 @@ _META_FIELDS = [
     "stop_codon",
     "contains_x",
     "complete_vdj",
-    "truncation_5p",
-    "truncation_3p",
+    "truncation_nterm",
+    "truncation_cterm",
     "vhh_prob",
     "locus",
     "hmm_species",
@@ -228,8 +228,8 @@ def _build_result_rows(
             "stop_codon": domain.stop_codon,
             "contains_x": domain.contains_x,
             "complete_vdj": domain.complete_vdj,
-            "truncation_5p": domain.truncation_5p,
-            "truncation_3p": domain.truncation_3p,
+            "truncation_nterm": domain.truncation_nterm,
+            "truncation_cterm": domain.truncation_cterm,
             "vhh_prob": domain.vhh_prob,
             "locus": _CHAIN_TYPE_TO_LOCUS.get(domain.chain_type, domain.chain_type),
             "hmm_species": domain.species,
@@ -580,7 +580,7 @@ def results_to_dataframe(
     results: list[SequenceResult],
     seq_ids: list[str | int] | None = None,
     annotate_regions: bool = False,
-) -> object:
+) -> Any:
     """
     Flatten a list of SequenceResult objects into a pandas DataFrame.
 
@@ -606,7 +606,7 @@ def results_to_dataframe(
 
         sequence_id, sequence_aa, annotated, domain_idx,
         productive, stop_codon, contains_x, complete_vdj,
-        truncation_5p, truncation_3p, vhh_prob,
+        truncation_nterm, truncation_cterm, vhh_prob,
         locus, hmm_species, hmm_top_score, evalue, bitscore,
         sequence_start, sequence_end,
         v_call, v_call_species, v_identity, v_aa_mismatch, v_germline_start, v_germline_end,
@@ -631,8 +631,8 @@ def results_to_dataframe(
     if seq_ids is not None and len(seq_ids) != len(results):
         raise ValueError("seq_ids length must match results length")
 
-    meta_rows = []
-    numbering_rows = []
+    meta_rows: list[dict[str, Any]] = []
+    numbering_rows: list[dict[str, Any]] = []
     for i, res in enumerate(results):
         sid = seq_ids[i] if seq_ids is not None else i
         if not res.domains:
@@ -660,8 +660,8 @@ def results_to_dataframe(
                 "stop_codon": dom.stop_codon,
                 "contains_x": dom.contains_x,
                 "complete_vdj": dom.complete_vdj,
-                "truncation_5p": dom.truncation_5p,
-                "truncation_3p": dom.truncation_3p,
+                "truncation_nterm": dom.truncation_nterm,
+                "truncation_cterm": dom.truncation_cterm,
                 "vhh_prob": dom.vhh_prob,
                 "locus": _CHAIN_TYPE_TO_LOCUS.get(dom.chain_type, dom.chain_type),
                 "hmm_species": dom.species,

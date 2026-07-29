@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Iterator
 
 from .annotation.output import _REGION_DEFS, extract_regions
 from .annotation.vhh_score import compute_vhh_prob
@@ -22,7 +22,7 @@ class DomainResult:
       record are placeholders (0.0), not filter-safe.
     """
 
-    numbering: list[tuple[tuple[int, str], str]]  # [((position, insertion_code), amino_acid), ...]
+    numbering: Any  # list[tuple[tuple[int, str], str]] or _CompactNumbering
     start: int | None  # 0-based start index in query sequence (inclusive)
     end: int | None  # 0-based end index in query sequence (inclusive)
     chain_type: str  # H, K, L, A, B, G, D
@@ -40,8 +40,9 @@ class DomainResult:
             return cached
         igblast = self.germlines.get("_igblast_regions")
         if igblast is not None:
-            self._cached_regions = igblast
-            return igblast
+            regions: dict[str, str] = igblast
+            self._cached_regions = regions
+            return regions
         r = extract_regions(self.numbering, self.scheme, self.chain_type)
         self._cached_regions = r
         return r
@@ -175,7 +176,7 @@ class DomainResult:
             return b"*" not in n.aa
         return not any(aa == "*" for _, aa in n)
 
-    def _region_def(self) -> dict | None:
+    def _region_def(self) -> dict[str, Any] | None:
         key = self.scheme if self.scheme in ("imgt", "aho") else f"{self.scheme}_{'H' if self.chain_type == 'H' else 'L'}"
         return _REGION_DEFS.get(key)
 
@@ -198,8 +199,8 @@ class DomainResult:
         return any(fwr4_start <= pos <= fwr4_end and aa != "-" for (pos, _), aa in self.numbering)
 
     @property
-    def truncation_5p(self) -> str | None:
-        """Where the 5' end of the numbered sequence falls relative to FWR1/CDR1.
+    def truncation_nterm(self) -> str | None:
+        """Where the N-terminus of the numbered sequence falls relative to FWR1/CDR1.
 
         Values:
           - ``none``: starts at or before the FWR1 start position.
@@ -234,8 +235,8 @@ class DomainResult:
         return "cdr1_missing"
 
     @property
-    def truncation_3p(self) -> str | None:
-        """Where the 3' end of the numbered sequence falls relative to CDR3/FWR4.
+    def truncation_cterm(self) -> str | None:
+        """Where the C-terminus of the numbered sequence falls relative to CDR3/FWR4.
 
         Values:
           - ``none``: last numbered position at or past the FWR4 end position.
@@ -289,7 +290,8 @@ class DomainResult:
         In ANARCI mode: IMGT position. In igblast mode: 1-based ungapped germline position.
         """
         if "_igblast_v_germline_start" in self.germlines:
-            return self.germlines["_igblast_v_germline_start"]
+            v: int | None = self.germlines["_igblast_v_germline_start"]
+            return v
         rd = self._region_def()
         if rd is None:
             return None
@@ -301,7 +303,8 @@ class DomainResult:
     def v_germline_end(self) -> int | None:
         """Last position covered in the V region, or None if absent."""
         if "_igblast_v_germline_end" in self.germlines:
-            return self.germlines["_igblast_v_germline_end"]
+            v: int | None = self.germlines["_igblast_v_germline_end"]
+            return v
         rd = self._region_def()
         if rd is None:
             return None
@@ -313,7 +316,8 @@ class DomainResult:
     def j_germline_start(self) -> int | None:
         """First position covered in the J region, or None if absent."""
         if "_igblast_j_germline_start" in self.germlines:
-            return self.germlines["_igblast_j_germline_start"]
+            v: int | None = self.germlines["_igblast_j_germline_start"]
+            return v
         rd = self._region_def()
         if rd is None:
             return None
@@ -325,7 +329,8 @@ class DomainResult:
     def j_germline_end(self) -> int | None:
         """Last position covered in the J region, or None if absent."""
         if "_igblast_j_germline_end" in self.germlines:
-            return self.germlines["_igblast_j_germline_end"]
+            v: int | None = self.germlines["_igblast_j_germline_end"]
+            return v
         rd = self._region_def()
         if rd is None:
             return None
@@ -386,7 +391,7 @@ class SequenceResult:
         d = self._domain0()
         return d.bitscore if d else None
 
-    def _hit(self, key: str) -> object:
+    def _hit(self, key: str) -> Any:
         d = self._domain0()
         return d.germlines.get(key) if d else None
 
@@ -571,14 +576,14 @@ class SequenceResult:
         return d.complete_vdj if d else None
 
     @property
-    def truncation_5p(self) -> str | None:
+    def truncation_nterm(self) -> str | None:
         d = self._domain0()
-        return d.truncation_5p if d else None
+        return d.truncation_nterm if d else None
 
     @property
-    def truncation_3p(self) -> str | None:
+    def truncation_cterm(self) -> str | None:
         d = self._domain0()
-        return d.truncation_3p if d else None
+        return d.truncation_cterm if d else None
 
     @property
     def vhh_prob(self) -> float | None:
@@ -619,13 +624,13 @@ class GracerResults:
         self._annotate_regions = annotate_regions
         self._sequence_ids = sequence_ids
 
-    def __iter__(self):
+    def __iter__(self) -> "Iterator[SequenceResult]":
         return iter(self._results)
 
     def __len__(self) -> int:
         return len(self._results)
 
-    def __getitem__(self, index):
+    def __getitem__(self, index: int) -> "SequenceResult":
         return self._results[index]
 
     def __repr__(self) -> str:
@@ -640,5 +645,11 @@ class GracerResults:
         0-based row indices.
         """
         from .annotation.output import results_to_dataframe
-        ids = seq_ids if seq_ids is not None else self._sequence_ids
+        ids: "list[str | int] | None"
+        if seq_ids is not None:
+            ids = seq_ids
+        elif self._sequence_ids is not None:
+            ids = list(self._sequence_ids)
+        else:
+            ids = None
         return results_to_dataframe(self._results, seq_ids=ids, annotate_regions=self._annotate_regions)

@@ -38,6 +38,7 @@ gracer = "gracer.cli.__main__:main"
 [tool.mypy]
 strict = true
 ignore_missing_imports = true
+untyped_calls_exclude = ["Bio", "pyarrow"]
 
 [[tool.mypy.overrides]]
 module = ["yaml", "requests"]
@@ -46,7 +47,10 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 module = ["Bio", "Bio.*"]
 ignore_missing_imports = true
-disallow_untyped_calls = false
+
+[[tool.mypy.overrides]]
+module = ["pyarrow", "pyarrow.*"]
+ignore_missing_imports = true
 
 [tool.setuptools.packages.find]
 where = ["."]

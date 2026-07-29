@@ -94,7 +94,7 @@ def read_alignment(
     try:
         with open(input_file, "r") as handle:
             region = ""
-            for record in SeqIO.parse(handle, "fasta"):  # type: ignore[no-untyped-call]
+            for record in SeqIO.parse(handle, "fasta"):
                 fields = dict(zip(imgt_fields, record.description.split("|")))
                 sequence = str(record.seq)
                 try:
@@ -154,7 +154,7 @@ def read_fasta(filename: str | Path) -> list[list[str]]:
     with open(filename, "r") as handle:
         return [
             [s.description, str(s.seq).replace(" ", "")]
-            for s in SeqIO.parse(handle, "fasta")  # type: ignore[no-untyped-call]
+            for s in SeqIO.parse(handle, "fasta")
         ]
 
 
@@ -256,7 +256,7 @@ def read_nt_alignment(input_file: str | Path) -> GeneDict:
     records: GeneDict = {}
     try:
         with open(input_file) as fh:
-            for record in SeqIO.parse(fh, "fasta"):  # type: ignore[no-untyped-call]
+            for record in SeqIO.parse(fh, "fasta"):
                 parts = record.description.split("|")
                 if len(parts) < 3:
                     continue

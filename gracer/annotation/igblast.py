@@ -29,6 +29,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from ..exceptions import GracerError
 from ..models import DomainResult, SequenceResult
@@ -267,7 +268,7 @@ def _query_result_to_domain(seq: str, qr: _QueryResult) -> DomainResult | None:
     locus = locus_match.group(1) if locus_match else ""
     chain_type = _LOCUS_TO_CHAIN.get(locus, "H")
 
-    germlines: dict = {
+    germlines: dict[str, Any] = {
         "v_gene": _make_germline_hit(v_hit),
         "v_aa_mismatch": sum(
             1 for a, b in zip(v_hit.qseq, v_hit.sseq)
@@ -505,11 +506,11 @@ def run_igblastp(
 
     results: list[SequenceResult] = []
     for seq_id, seq in sequences:
-        qr = merged.get(seq_id)
-        if qr is None:
+        qr_opt = merged.get(seq_id)
+        if qr_opt is None:
             results.append(SequenceResult(sequence=seq, domains=[], top_score=0.0, hit_table=[]))
             continue
-        domain = _query_result_to_domain(seq, qr)
+        domain = _query_result_to_domain(seq, qr_opt)
         domains = [domain] if domain is not None else []
         results.append(SequenceResult(sequence=seq, domains=domains, top_score=0.0, hit_table=[]))
 
@@ -639,7 +640,7 @@ def _airr_row_to_domain(row: dict[str, str], sequence: str) -> DomainResult | No
             if a != b and a not in (".", "-") and b not in (".", "-")
         )
 
-    germlines: dict = {}
+    germlines: dict[str, Any] = {}
     if v_gene:
         germlines["v_gene"] = v_gene
         germlines["v_aa_mismatch"] = _mismatches(
@@ -778,12 +779,12 @@ def run_igblastn(
 
     results: list[SequenceResult] = []
     for seq_id, nt_seq in sequences:
-        row = merged.get(seq_id)
-        if row is None:
+        row_opt = merged.get(seq_id)
+        if row_opt is None:
             results.append(SequenceResult(sequence=nt_seq, domains=[], top_score=0.0, hit_table=[]))
             continue
-        aa_seq = _str_field(row.get("sequence_aa", "")) or nt_seq
-        domain = _airr_row_to_domain(row, aa_seq)
+        aa_seq = _str_field(row_opt.get("sequence_aa", "")) or nt_seq
+        domain = _airr_row_to_domain(row_opt, aa_seq)
         domains = [domain] if domain is not None else []
         results.append(SequenceResult(sequence=nt_seq, domains=domains, top_score=0.0, hit_table=[]))
 

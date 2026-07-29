@@ -54,7 +54,7 @@ def _stdin_id_seq_pairs(
     if first.startswith(">"):
         from Bio import SeqIO
 
-        records = list(SeqIO.parse(StringIO(data), "fasta"))  # type: ignore[no-untyped-call]
+        records = list(SeqIO.parse(StringIO(data), "fasta"))
         return [(r.id, str(r.seq)) for r in records]
 
     import pandas as pd
@@ -341,8 +341,9 @@ def annotate(
         "TRG": "G",
         "TRD": "D",
     }
+    resolved_restrict: set[str]
     if restrict:
-        restrict_set: set[str] = set()
+        resolved_restrict = set()
         for r in restrict:
             upper = r.upper()
             if upper not in _LOCUS_TO_CHAIN:
@@ -351,19 +352,18 @@ def annotate(
                     f"Choose from: {', '.join(sorted(_LOCUS_TO_CHAIN))}."
                 )
                 raise typer.Exit(1)
-            restrict_set.add(_LOCUS_TO_CHAIN[upper])
-        if scheme not in ("imgt", "aho") and restrict_set - {"H", "K", "L"}:
+            resolved_restrict.add(_LOCUS_TO_CHAIN[upper])
+        if scheme not in ("imgt", "aho") and resolved_restrict - {"H", "K", "L"}:
             _err.print(
                 f"[bold red]Error:[/bold red] TCR chains can only be numbered with IMGT or AHo schemes, "
                 f"not {scheme!r}."
             )
             raise typer.Exit(1)
-        restrict = restrict_set
     elif scheme in ("imgt", "aho"):
-        restrict = {"H", "K", "L", "A", "B", "G", "D"}
+        resolved_restrict = {"H", "K", "L", "A", "B", "G", "D"}
     else:
         # Non-IMGT/AHo schemes cannot number TCRs (ANARCI limitation) — default to IG only.
-        restrict = {"H", "K", "L"}
+        resolved_restrict = {"H", "K", "L"}
 
     effective_ncpu = ncpu if ncpu > 0 else None  # None → run_anarci uses os.cpu_count()
 
@@ -428,7 +428,7 @@ def annotate(
         _stream = stream_gracer_labelled(
             labelled_input,
             scheme=scheme,
-            restrict=restrict,
+            restrict=resolved_restrict,
             ncpu=effective_ncpu,
             assign_germline=assign_germline,
             assign_d_gene=assign_d_gene,

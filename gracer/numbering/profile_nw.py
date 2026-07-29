@@ -33,7 +33,6 @@ from .hmm import _get_hmms
 
 _AA_ORDER = "ACDEFGHIKLMNPQRSTVWY"
 _AA_IDX: dict[str, int] = {c: i for i, c in enumerate(_AA_ORDER)}
-_NEG_INF = -1e18
 _MAX_GAP = 60.0
 
 # Vectorised amino-acid encoder: ord(char) → PSSM column index, -1 for unknowns.
@@ -85,11 +84,11 @@ def _build_profiles(hmm_database: str) -> list[Profile]:
         chain_type = parts[-1]
         species = key_to_label("_".join(parts[:-1]))
         M = hmm.M
-        mat = np.array(hmm.match_emissions, dtype=np.float64)[1:]    # (M, 20)
-        trans = np.array(hmm.transition_probabilities, dtype=np.float64)[1:]  # (M, 7)
+        mat = np.array(hmm.match_emissions, dtype=np.float64)[1:]  # type: ignore[attr-defined]
+        trans = np.array(hmm.transition_probabilities, dtype=np.float64)[1:]  # type: ignore[attr-defined]
         pssm = np.log2(np.maximum(mat, eps) / bg).astype(np.float32)  # (M, 20) log2-odds
         def _gap(col: int, _t: np.ndarray = trans) -> np.ndarray:
-            return np.minimum(-np.log2(np.maximum(_t[:, col], eps)), _MAX_GAP).astype(np.float32)
+            return np.minimum(-np.log2(np.maximum(_t[:, col], eps)), _MAX_GAP).astype(np.float32)  # type: ignore[no-any-return]
         profiles.append(Profile(
             name=name,
             M=M,
@@ -143,8 +142,8 @@ def _classify_seq_nw(seq: str, profiles: list[Profile], threshold: float) -> str
     """
     raw = np.frombuffer(seq.upper().encode("ascii"), dtype=np.uint8)
     enc = _AA_TABLE[raw]
-    best_h = _NEG_INF
-    best_kl = _NEG_INF
+    best_h: float = float(_NEG_INF)
+    best_kl: float = float(_NEG_INF)
     for p in profiles:
         score, _ = _profile_nw(enc, p)
         if p.chain_type == "H":
@@ -198,7 +197,7 @@ _ST_D = 2
 
 
 @numba.njit(cache=True, nogil=True)
-def _nw_forward(seq_enc, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost):
+def _nw_forward(seq_enc, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost):  # type: ignore[no-untyped-def]
     """Forward DP over full (L+1, M+1) matrices; track the best endpoint inline.
 
     Boundaries encode free N-terminal flanks: dp_M[0, :] = 0 (skip any profile
@@ -277,7 +276,7 @@ def _nw_forward(seq_enc, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm
 
 
 @numba.njit(cache=True, nogil=True)
-def _apply_ctermflank_policy(dp_M, dp_I, dp_D, L, M,
+def _apply_ctermflank_policy(dp_M, dp_I, dp_D, L, M,  # type: ignore[no-untyped-def]
                              best_score, best_i, best_j, best_state):
     """C-terminal flank policy: if the best endpoint is within 3 residues of L,
     force the endpoint to i=L (last row).
@@ -301,7 +300,7 @@ def _apply_ctermflank_policy(dp_M, dp_I, dp_D, L, M,
 
 
 @numba.njit(cache=True, nogil=True)
-def _traceback(tb_M, tb_I, tb_D, L, M, best_i, best_j, best_state):
+def _traceback(tb_M, tb_I, tb_D, L, M, best_i, best_j, best_state):  # type: ignore[no-untyped-def]
     """Reconstruct the alignment path from the endpoint back to the origin.
 
     Emits j_path/si_path/st_path in forward (5'→3') order. Insertion positions
@@ -364,7 +363,7 @@ def _traceback(tb_M, tb_I, tb_D, L, M, best_i, best_j, best_state):
 
 
 @numba.njit(cache=True, nogil=True)
-def _nw_jit(seq_enc, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost):
+def _nw_jit(seq_enc, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cost):  # type: ignore[no-untyped-def]
     """Profile-local NW with free N/C-terminal flanks and traceback.
 
     Returns (best_score, best_i, j_path, si_path, st_path, path_len) where
@@ -459,12 +458,12 @@ def _process_sequence(
     seq: str,
     profiles: list[Profile],
     bit_score_threshold: float,
-) -> tuple[list, list, list, float]:
+) -> tuple[list[dict[str, Any]], list[StateVector], list[dict[str, Any]], float]:
     # Vectorised encoding: ord lookup table replaces per-char dict.get() loop.
     raw = np.frombuffer(seq.upper().encode("ascii"), dtype=np.uint8)
     enc = _AA_TABLE[raw]
 
-    best_score = _NEG_INF
+    best_score: float = float(_NEG_INF)
     best_sv: StateVector = []
     best_profile: Profile | None = None
 
@@ -514,7 +513,7 @@ def run_profile_nw(
     bit_score_threshold: float = 80,
     hmmer_species: list[str] | None = None,
     restrict: frozenset[str] | set[str] | None = None,
-) -> list[tuple[list, list, list, float]]:
+) -> list[tuple[list[dict[str, Any]], list[StateVector], list[dict[str, Any]], float]]:
     """
     Profile NW batch runner — drop-in replacement for run_hmmer().
 
@@ -523,7 +522,7 @@ def run_profile_nw(
     """
     sp_profiles = get_filtered_profiles(hmm_database, hmmer_species, restrict)
 
-    def _chunk_worker(chunk: list[tuple[str, str]]) -> list[tuple]:
+    def _chunk_worker(chunk: list[tuple[str, str]]) -> list[tuple[list[dict[str, Any]], list[StateVector], list[dict[str, Any]], float]]:
         return [
             _process_sequence(ns[1], sp_profiles, bit_score_threshold)
             for ns in chunk

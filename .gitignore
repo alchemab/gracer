@@ -62,4 +62,9 @@ gracer_output.tsv
 benchmarks/qualitative/results/
 benchmarks/data
 benchmarks/archive
+# Per-run benchmark outputs (regenerated on every run; PNGs + summary JSONs kept)
+benchmarks/databases/results/**/*.csv
+benchmarks/qualitative/dd_fusion/gracer_results/*.csv.gz
+benchmarks/qualitative/dd_fusion/pools/*.csv.gz
+benchmarks/qualitative/dd_fusion/nt_validation_per_candidate.tsv
 ideas.md

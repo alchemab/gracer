@@ -14,7 +14,6 @@ Usage (from benchmarks/):
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 from pathlib import Path
 
@@ -24,6 +23,7 @@ from utils import (
     REGION_COLS,
     SCHEME,
     chain_restrict,
+    ensure_dataset,
     numbering_str,
     region_from_pos_aa,
     silence_fd,
@@ -37,15 +37,14 @@ RESULTS_DIR = Path(__file__).parent / "results" / "data"
 
 def load_sequences_ordered(dataset: str, n: int) -> list[str]:
     """Load first n sequences from a dataset in order (no dedup / shuffle)."""
-    from utils import DATASETS
-    import pandas as _pd
+    ensure_dataset(dataset)
     path = DATASETS[dataset]
     if dataset in ("oas_heavy", "oas_kappa", "oas_lambda"):
-        df = _pd.read_csv(path, skiprows=1, usecols=["sequence_alignment_aa"], nrows=n)
+        df = pd.read_csv(path, skiprows=1, usecols=["sequence_alignment_aa"], nrows=n)
         return df["sequence_alignment_aa"].dropna().tolist()[:n]
     elif dataset == "paired":
         rows_needed = (n + 1) // 2
-        df = _pd.read_csv(
+        df = pd.read_csv(
             path,
             skiprows=1,
             usecols=["sequence_alignment_aa_heavy", "sequence_alignment_aa_light"],
@@ -60,12 +59,12 @@ def load_sequences_ordered(dataset: str, n: int) -> list[str]:
         rows_needed = (n + 1) // 2
         dfs = []
         for p in path:  # list of paths
-            dfs.append(_pd.read_csv(
+            dfs.append(pd.read_csv(
                 p,
                 skiprows=1,
                 usecols=["sequence_alignment_aa_beta", "sequence_alignment_aa_alpha"],
             ))
-        df = _pd.concat(dfs, ignore_index=True)
+        df = pd.concat(dfs, ignore_index=True)
         df = df.dropna(subset=["sequence_alignment_aa_beta", "sequence_alignment_aa_alpha"])
         rows_needed = min(rows_needed, len(df))
         df = df.sample(n=rows_needed, random_state=42).reset_index(drop=True)
@@ -76,7 +75,7 @@ def load_sequences_ordered(dataset: str, n: int) -> list[str]:
     elif dataset == "plabdab_nano_vhh":
         # Deduplicate by sequence before slicing so we don't waste n on duplicates
         # (PLAbDab-nano has ~4.5k rows, ~2k unique sequences).
-        df = _pd.read_csv(path, usecols=["sequence"]).dropna()
+        df = pd.read_csv(path, usecols=["sequence"]).dropna()
         seqs = df["sequence"].drop_duplicates().tolist()
         return seqs[:n]
     elif dataset == "oas_camelid_heavy":
@@ -85,13 +84,13 @@ def load_sequences_ordered(dataset: str, n: int) -> list[str]:
         # each tool). Preserve order across files; dedup only by identical raw seq.
         dfs = []
         for p in path:  # list of paths
-            dfs.append(_pd.read_csv(p, skiprows=1, usecols=["sequence_alignment_aa"]))
-        df = _pd.concat(dfs, ignore_index=True)
+            dfs.append(pd.read_csv(p, skiprows=1, usecols=["sequence_alignment_aa"]))
+        df = pd.concat(dfs, ignore_index=True)
         df = df["sequence_alignment_aa"].dropna().drop_duplicates()
         seqs = df.tolist()
         return seqs[:n]
     elif dataset == "therasabdab":
-        df = _pd.read_csv(path)
+        df = pd.read_csv(path)
         heavy = df["HeavySequence"].dropna().pipe(lambda s: s[s.str.lower() != "na"]).tolist()
         light = df["LightSequence"].dropna().pipe(lambda s: s[s.str.lower() != "na"]).tolist()
         seqs = heavy + light

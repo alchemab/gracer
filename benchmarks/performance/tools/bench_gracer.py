@@ -1,19 +1,15 @@
-"""GRACER timing wrapper and standalone benchmark."""
+"""GRACER numbering timing benchmark."""
 from __future__ import annotations
 
-import argparse
-import json
-import os
 import sys
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
-from utils import DATASETS, SCHEME, chain_restrict, load_all_sequences, sample_sequences
-
-import numpy as np
-
-RESULTS_DIR = Path(__file__).parent.parent / "results"
+from utils import (
+    SCHEME, chain_restrict, make_bench_parser, repeat_time,
+    save_bench_results, sweep_counts,
+)
 
 try:
     from gracer import run_gracer as _run_gracer
@@ -30,62 +26,33 @@ def time_gracer(seqs: list[str], ncpu: int, backend: str, restrict) -> float:
     return time.perf_counter() - t0
 
 
-def run(dataset: str, counts: list[int], repeats: int, ncpu: int,
-        backends: list[str] | None = None) -> dict[int, dict[str, list[float]]]:
-    if not HAS_GRACER:
-        return {}
-    if backends is None:
-        backends = ["hmmer", "nw"]
-    restrict = chain_restrict(dataset)["gracer"]
-    all_seqs = load_all_sequences(dataset)
-    results: dict[int, dict[str, list[float]]] = {}
-    for count in counts:
-        if count > len(all_seqs):
-            print(f"  Skipping {count:,} — only {len(all_seqs):,} sequences available")
-            continue
-        r: dict[str, list[float]] = {}
-        plain, _ = sample_sequences(all_seqs, count)
-        # Warmup: nw uses Numba JIT — first call compiles; run a small
-        # batch silently so timed runs reflect steady-state throughput.
-        if "nw" in backends:
-            time_gracer(plain[:min(100, len(plain))], ncpu, "nw", restrict)
-        for backend in backends:
-            key = f"gracer_{backend.replace('-', '_')}"
-            label = f"GRACER-{backend} (ncpu={ncpu})"
-            times = []
-            print(f"  {label}: ", end="", flush=True)
-            for _ in range(repeats):
-                t = time_gracer(plain, ncpu, backend, restrict)
-                times.append(t)
-                print(f"{t:7.2f}s", end="  ", flush=True)
-            print(f"  median={np.median(times):.2f}s")
-            r[key] = times
-        results[count] = r
-    return results
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--dataset", default="oas_heavy", choices=list(DATASETS))
-    parser.add_argument("--counts", nargs="+", type=int, default=[50_000], metavar="N")
-    parser.add_argument("--repeats", type=int, default=3)
-    parser.add_argument("--ncpu", type=int, default=os.cpu_count())
+def main() -> None:
+    parser = make_bench_parser(__doc__ or "")
     parser.add_argument("--backends", nargs="+", default=["hmmer", "nw"],
                         choices=["hmmer", "nw"])
-    parser.add_argument("--outdir", type=Path, default=RESULTS_DIR)
     args = parser.parse_args()
+    if not HAS_GRACER:
+        return
 
-    all_seqs = load_all_sequences(args.dataset)
-    print(f"  {len(all_seqs):,} sequences available")
+    restrict = chain_restrict(args.dataset)["gracer"]
 
-    results = run(args.dataset, args.counts, args.repeats, args.ncpu, args.backends)
+    def per_count(plain: list[str], _named) -> dict[str, list[float]]:
+        # Warmup: nw uses Numba JIT — pay compile cost off the clock.
+        if "nw" in args.backends:
+            time_gracer(plain[:min(100, len(plain))], args.ncpu, "nw", restrict)
+        out: dict[str, list[float]] = {}
+        for backend in args.backends:
+            key = f"gracer_{backend}"
+            label = f"GRACER-{backend} (ncpu={args.ncpu})"
+            out[key] = repeat_time(
+                label,
+                lambda b=backend: time_gracer(plain, args.ncpu, b, restrict),
+                args.repeats,
+            )
+        return out
 
-    args.outdir.mkdir(parents=True, exist_ok=True)
-    out = args.outdir / f"speed_gracer_{args.dataset}.json"
-    with open(out, "w") as fh:
-        json.dump({str(k): v for k, v in results.items()}, fh, indent=2)
-    print(f"\nData → {out}")
+    results = sweep_counts(args.dataset, args.counts, per_count)
+    save_bench_results(results, args.outdir, f"speed_gracer_{args.dataset}.json")
 
 
 if __name__ == "__main__":

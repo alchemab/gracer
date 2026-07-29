@@ -11,9 +11,6 @@ Usage:
 """
 from __future__ import annotations
 
-import argparse
-import json
-import os
 import shutil
 import sys
 import time
@@ -21,13 +18,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 from utils import (
-    DATASETS, SCHEME, chain_restrict, load_all_sequences,
-    region_from_pos_aa, sample_sequences,
+    SCHEME, chain_restrict, make_bench_parser, region_from_pos_aa,
+    repeat_time, save_bench_results, sweep_counts,
 )
-
-import numpy as np
-
-RESULTS_DIR = Path(__file__).parent.parent / "results"
 
 
 # ── GRACER ────────────────────────────────────────────────────────────────────
@@ -129,102 +122,66 @@ def time_anarcii(seqs: list[str]) -> float:
     return time.perf_counter() - t0
 
 
-# ── Benchmark runner ──────────────────────────────────────────────────────────
+# ── Runner ────────────────────────────────────────────────────────────────────
 
-def _run_tool(label: str, fn, repeats: int) -> list[float]:
-    times = []
-    print(f"  {label}: ", end="", flush=True)
-    for _ in range(repeats):
-        t = fn()
-        times.append(t)
-        print(f"{t:7.2f}s", end="  ", flush=True)
-    print(f"  median={np.median(times):.2f}s")
-    return times
-
-
-def run(dataset: str, counts: list[int], repeats: int, ncpu: int,
-        backends: list[str] | None = None,
-        include_anarcii: bool = False) -> dict[int, dict[str, list[float]]]:
-    if backends is None:
-        backends = ["hmmer", "profile_nw"]
-
-    restrict = chain_restrict(dataset)
-    all_seqs = load_all_sequences(dataset)
-    results: dict[int, dict[str, list[float]]] = {}
-
-    for count in counts:
-        if count > len(all_seqs):
-            print(f"  Skipping {count:,} — only {len(all_seqs):,} sequences available")
-            continue
-
-        plain, _ = sample_sequences(all_seqs, count)
-        r: dict[str, list[float]] = {}
-
-        # GRACER
-        if HAS_GRACER:
-            if "profile_nw" in backends:
-                time_gracer(plain[:min(100, len(plain))], ncpu, "profile_nw",
-                            restrict["gracer"])
-            for backend in backends:
-                key = f"gracer_{backend.replace('-', '_')}"
-                label = f"GRACER-{backend} (ncpu={ncpu})"
-                r[key] = _run_tool(label, lambda b=backend: time_gracer(
-                    plain, ncpu, b, restrict["gracer"]), repeats)
-            if HAS_IGBLASTP:
-                r["gracer_igblastp"] = _run_tool(
-                    f"GRACER-igblastp (ncpu={ncpu})",
-                    lambda: time_gracer_igblastp(plain, ncpu, restrict["gracer"]),
-                    repeats)
-
-        # antpack
-        if HAS_ANTPACK:
-            chains = restrict["antpack_immunum"]
-            r["antpack"] = _run_tool(
-                "antpack", lambda: time_antpack(plain, chains), repeats)
-
-        # immunum
-        if HAS_IMMUNUM:
-            chains = restrict["antpack_immunum"]
-            r["immunum"] = _run_tool(
-                "immunum", lambda: time_immunum(plain, chains), repeats)
-
-        # ANARCI-II (opt-in)
-        if include_anarcii and HAS_ANARCII:
-            r["anarcii"] = _run_tool(
-                "ANARCI-II", lambda: time_anarcii(plain), repeats)
-        elif include_anarcii and not HAS_ANARCII:
-            print("  WARNING: anarcii not installed; skipping", file=sys.stderr)
-
-        results[count] = r
-
-    return results
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--dataset", default="oas_heavy", choices=list(DATASETS))
-    parser.add_argument("--counts", nargs="+", type=int, default=[50_000], metavar="N")
-    parser.add_argument("--repeats", type=int, default=3)
-    parser.add_argument("--ncpu", type=int, default=os.cpu_count())
+def main() -> None:
+    parser = make_bench_parser(__doc__ or "")
     parser.add_argument("--backends", nargs="+", default=["hmmer", "profile_nw"],
                         choices=["hmmer", "profile_nw"])
     parser.add_argument("--anarcii", action="store_true",
                         help="Include ANARCI-II (very slow on CPU)")
-    parser.add_argument("--outdir", type=Path, default=RESULTS_DIR)
     args = parser.parse_args()
 
-    all_seqs = load_all_sequences(args.dataset)
-    print(f"  {len(all_seqs):,} sequences available")
+    restrict = chain_restrict(args.dataset)
 
-    results = run(args.dataset, args.counts, args.repeats, args.ncpu,
-                  args.backends, include_anarcii=args.anarcii)
+    def per_count(plain: list[str], _named) -> dict[str, list[float]]:
+        out: dict[str, list[float]] = {}
+        if HAS_GRACER:
+            if "profile_nw" in args.backends:
+                time_gracer(plain[:min(100, len(plain))], args.ncpu,
+                            "profile_nw", restrict["gracer"])
+            for backend in args.backends:
+                key = f"gracer_{backend}"
+                out[key] = repeat_time(
+                    f"GRACER-{backend} (ncpu={args.ncpu})",
+                    lambda b=backend: time_gracer(plain, args.ncpu, b, restrict["gracer"]),
+                    args.repeats,
+                )
+            if HAS_IGBLASTP:
+                try:
+                    out["gracer_igblastp"] = repeat_time(
+                        f"GRACER-igblastp (ncpu={args.ncpu})",
+                        lambda: time_gracer_igblastp(plain, args.ncpu, restrict["gracer"]),
+                        args.repeats,
+                    )
+                except Exception as exc:
+                    print(f"  GRACER-igblastp: SKIPPED ({exc})")
 
-    args.outdir.mkdir(parents=True, exist_ok=True)
-    out = args.outdir / f"regions_{args.dataset}.json"
-    with open(out, "w") as fh:
-        json.dump({str(k): v for k, v in results.items()}, fh, indent=2)
-    print(f"\nData → {out}")
+        if HAS_ANTPACK:
+            out["antpack"] = repeat_time(
+                "antpack",
+                lambda: time_antpack(plain, restrict["antpack_immunum"]),
+                args.repeats,
+            )
+
+        if HAS_IMMUNUM:
+            out["immunum"] = repeat_time(
+                "immunum",
+                lambda: time_immunum(plain, restrict["antpack_immunum"]),
+                args.repeats,
+            )
+
+        if args.anarcii:
+            if HAS_ANARCII:
+                out["anarcii"] = repeat_time(
+                    "ANARCI-II", lambda: time_anarcii(plain), args.repeats,
+                )
+            else:
+                print("  WARNING: anarcii not installed; skipping", file=sys.stderr)
+        return out
+
+    results = sweep_counts(args.dataset, args.counts, per_count)
+    save_bench_results(results, args.outdir, f"regions_{args.dataset}.json")
 
 
 if __name__ == "__main__":

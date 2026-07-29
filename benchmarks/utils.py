@@ -1,11 +1,14 @@
 """Shared utilities for benchmark scripts."""
 from __future__ import annotations
 
+import argparse
 import contextlib
 import gc
+import json
 import os
 import threading
 import time
+import urllib.request
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -14,6 +17,7 @@ import pandas as pd
 
 BENCHMARKS_DIR = Path(__file__).parent
 DATA_DIR = BENCHMARKS_DIR / "data"
+PERFORMANCE_RESULTS_DIR = BENCHMARKS_DIR / "performance" / "results"
 
 DATASETS = {
     "oas_heavy": DATA_DIR / "ERR220445_Heavy_Bulk.csv.gz",
@@ -52,6 +56,120 @@ DATASETS = {
 
 SCHEME = "imgt"
 
+# ── Download registry ─────────────────────────────────────────────────────────
+#
+# Missing dataset files are auto-downloaded into ``DATA_DIR`` on first
+# ``load_all_sequences(name)`` call. Files persist until deleted.
+#
+# OAS bulk/paired URLs follow ``{OAS_BASE}/{kind}/{Study}/csv/{file}``. Study
+# slug conventions vary; if a download 404s, look up the actual slug at
+# https://opig.stats.ox.ac.uk/webapps/oas/ and update the entry.
+
+_OAS_BASE = "https://opig.stats.ox.ac.uk/webapps/ngsdb"
+
+DOWNLOAD_URLS: dict[str, str] = {
+    # Bashford-Rogers 2013 — human heavy bulk
+    "ERR220445_Heavy_Bulk.csv.gz":
+        f"{_OAS_BASE}/unpaired/Bashford-Rogers_2013/csv/ERR220445_Heavy_Bulk.csv.gz",
+    # Corcoran 2016 — human light bulk (kappa / lambda)
+    "ERR3004231_1_Light_Bulk.csv.gz":
+        f"{_OAS_BASE}/unpaired/Corcoran_2016/csv/ERR3004231_1_Light_Bulk.csv.gz",
+    "ERR3004232_1_Light_Bulk.csv.gz":
+        f"{_OAS_BASE}/unpaired/Corcoran_2016/csv/ERR3004232_1_Light_Bulk.csv.gz",
+    # Jaffe 2022 — human paired B-cell (single donor sample used by `paired`)
+    "1287171_1_Paired_All.csv.gz":
+        f"{_OAS_BASE}/paired/Jaffe_2022/csv/1287171_1_Paired_All.csv.gz",
+    # Li 2017 — bactrian camel heavy bulk (VHH long-CDR3 rescue benchmark)
+    "SRR3544217_1_Heavy_Bulk.csv.gz":
+        f"{_OAS_BASE}/unpaired/Li_2017/csv/SRR3544217_1_Heavy_Bulk.csv.gz",
+    "SRR3544218_1_Heavy_Bulk.csv.gz":
+        f"{_OAS_BASE}/unpaired/Li_2017/csv/SRR3544218_1_Heavy_Bulk.csv.gz",
+    "SRR3544219_1_Heavy_Bulk.csv.gz":
+        f"{_OAS_BASE}/unpaired/Li_2017/csv/SRR3544219_1_Heavy_Bulk.csv.gz",
+    "SRR3544220_1_Heavy_Bulk.csv.gz":
+        f"{_OAS_BASE}/unpaired/Li_2017/csv/SRR3544220_1_Heavy_Bulk.csv.gz",
+    "SRR3544222_1_Heavy_Bulk.csv.gz":
+        f"{_OAS_BASE}/unpaired/Li_2017/csv/SRR3544222_1_Heavy_Bulk.csv.gz",
+    # HIV donor heavy bulk (used by analyze_hiv_rescue.py long-CDR3 benchmark).
+    # Study slugs are best-guess; if a download 404s, verify at OAS.
+    "SRR4417619_Z258_Heavy_Bulk.csv.gz":
+        f"{_OAS_BASE}/unpaired/Huang_2016/csv/SRR4417619_Z258_Heavy_Bulk.csv.gz",
+    "SRR6206386_CAP351_Heavy_Bulk.csv.gz":
+        f"{_OAS_BASE}/unpaired/Setliff_2018/csv/SRR6206386_CAP351_Heavy_Bulk.csv.gz",
+    "SRR6266461_CAP256_Heavy_Bulk.csv.gz":
+        f"{_OAS_BASE}/unpaired/Johnson_2018/csv/SRR6266461_CAP256_Heavy_Bulk.csv.gz",
+    # OTS paired TCR — Wang 2024 HIV cohort (5 subjects). OTS lives under a
+    # different webapp than OAS; slug best-guess, verify if download 404s.
+    "SRR26157716_1_Paired_All.csv.gz":
+        "https://opig.stats.ox.ac.uk/webapps/ots/paired/Wang_2024/csv/SRR26157716_1_Paired_All.csv.gz",
+    "SRR26157719_1_Paired_All.csv.gz":
+        "https://opig.stats.ox.ac.uk/webapps/ots/paired/Wang_2024/csv/SRR26157719_1_Paired_All.csv.gz",
+    "SRR26157723_1_Paired_All.csv.gz":
+        "https://opig.stats.ox.ac.uk/webapps/ots/paired/Wang_2024/csv/SRR26157723_1_Paired_All.csv.gz",
+    "SRR26157747_1_Paired_All.csv.gz":
+        "https://opig.stats.ox.ac.uk/webapps/ots/paired/Wang_2024/csv/SRR26157747_1_Paired_All.csv.gz",
+    "SRR26157783_1_Paired_All.csv.gz":
+        "https://opig.stats.ox.ac.uk/webapps/ots/paired/Wang_2024/csv/SRR26157783_1_Paired_All.csv.gz",
+    # TheraSAbDab — therapeutic mAb sequences (heavy/light).
+    "therasabdab.csv":
+        "https://opig.stats.ox.ac.uk/webapps/sabdab-sabpred/static/downloads/"
+        "TheraSAbDab_SeqStruc_OnlineDownload.csv",
+    # PLAbDab-nano — nanobody sequences with structure-linked provenance and
+    # published CDR loops (the release archive is the full nanobody set).
+    "plabdab_nano_vhh.csv.gz":
+        "https://opig.stats.ox.ac.uk/webapps/plabdab-nano/static/downloads/all_sequences.csv.gz",
+}
+
+
+def ensure_dataset(dataset: str) -> None:
+    """Download any missing files for ``dataset`` into ``DATA_DIR``.
+
+    No-op if the file already exists. Raises ``FileNotFoundError`` with an
+    actionable message when a URL is not registered.
+    """
+    paths = DATASETS.get(dataset)
+    if paths is None:
+        raise ValueError(f"Unknown dataset: {dataset!r}. Choose from: {list(DATASETS)}")
+    for p in [paths] if isinstance(paths, Path) else paths:
+        if p.exists() and p.stat().st_size > 0:
+            continue
+        url = DOWNLOAD_URLS.get(p.name)
+        if url is None:
+            raise FileNotFoundError(
+                f"Missing dataset file: {p}\n"
+                f"  No download URL registered for {p.name!r}.\n"
+                f"  Fetch manually (OAS: https://opig.stats.ox.ac.uk/webapps/oas/) "
+                f"and place at the path above, or add a URL to DOWNLOAD_URLS in "
+                f"{Path(__file__).relative_to(BENCHMARKS_DIR.parent)}."
+            )
+        _download_file(url, p)
+
+
+def _download_file(url: str, path: Path) -> None:
+    """Stream ``url`` to ``path`` with an atomic rename on success."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".part")
+    print(f"  Downloading {path.name} ← {url}", flush=True)
+    try:
+        with urllib.request.urlopen(url, timeout=120) as r, open(tmp, "wb") as fh:
+            total = int(r.headers.get("Content-Length", 0) or 0)
+            got = 0
+            while True:
+                buf = r.read(1 << 16)
+                if not buf:
+                    break
+                fh.write(buf)
+                got += len(buf)
+                if total:
+                    print(f"\r    {got/1e6:>6.1f} / {total/1e6:.1f} MB",
+                          end="", flush=True)
+        print(flush=True)
+        tmp.rename(path)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 IMGT_REGIONS = {
     "fwr1_aa": (1, 26),
     "cdr1_aa": (27, 38),
@@ -65,7 +183,12 @@ REGION_COLS = list(IMGT_REGIONS.keys())
 
 
 def load_all_sequences(dataset: str) -> list[str]:
-    """Load all amino acid sequences from a dataset as a flat list."""
+    """Load all amino acid sequences from a dataset as a flat list.
+
+    Auto-downloads any missing files listed in ``DATASETS[dataset]`` (see
+    ``ensure_dataset``). Existing files are left untouched.
+    """
+    ensure_dataset(dataset)
     path = DATASETS[dataset]
     if dataset in ("oas_heavy", "oas_kappa", "oas_lambda"):
         df = pd.read_csv(path, skiprows=1, usecols=["sequence_alignment_aa"])
@@ -270,3 +393,69 @@ def silence_fd(fd: int = 1):
     finally:
         os.dup2(saved, fd)
         os.close(saved)
+
+
+# ── Shared bench-script runner helpers ────────────────────────────────────────
+#
+# The speed and germline per-tool ``bench_*.py`` scripts share an identical
+# "for each count, sample, warmup, repeat, report" loop. These helpers keep
+# each per-tool script down to just its imports and a single ``time_*`` fn.
+
+def repeat_time(label: str, fn: Callable[[], float], repeats: int) -> list[float]:
+    """Call ``fn()`` ``repeats`` times, printing per-run and median seconds."""
+    times: list[float] = []
+    print(f"  {label}: ", end="", flush=True)
+    for _ in range(repeats):
+        t = fn()
+        times.append(t)
+        print(f"{t:7.2f}s", end="  ", flush=True)
+    print(f"  median={np.median(times):.2f}s")
+    return times
+
+
+def sweep_counts(
+    dataset: str,
+    counts: Iterable[int],
+    per_count: Callable[[list[str], list[tuple[str, str]]], dict[str, list[float]]],
+) -> dict[int, dict[str, list[float]]]:
+    """For each ``count``, sample the dataset and invoke ``per_count(plain, named)``.
+
+    Handles the shared "load once, skip counts larger than the corpus"
+    boilerplate so per-tool scripts only supply the timing calls.
+    """
+    all_seqs = load_all_sequences(dataset)
+    print(f"  {len(all_seqs):,} sequences available")
+    results: dict[int, dict[str, list[float]]] = {}
+    for count in counts:
+        if count > len(all_seqs):
+            print(f"  Skipping {count:,} — only {len(all_seqs):,} sequences available")
+            continue
+        plain, named = sample_sequences(all_seqs, count)
+        results[count] = per_count(plain, named)
+    return results
+
+
+def save_bench_results(
+    results: dict[int, dict[str, list[float]]], out_dir: Path, filename: str,
+) -> Path:
+    """Serialize per-count timings to JSON under ``out_dir``."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / filename
+    with open(out, "w") as fh:
+        json.dump({str(k): v for k, v in results.items()}, fh, indent=2)
+    print(f"\nData → {out}")
+    return out
+
+
+def make_bench_parser(description: str) -> argparse.ArgumentParser:
+    """Return an argparse parser preloaded with the common bench-CLI knobs."""
+    parser = argparse.ArgumentParser(
+        description=description,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("--dataset", default="oas_heavy", choices=list(DATASETS))
+    parser.add_argument("--counts", nargs="+", type=int, default=[50_000], metavar="N")
+    parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--ncpu", type=int, default=os.cpu_count())
+    parser.add_argument("--outdir", type=Path, default=PERFORMANCE_RESULTS_DIR)
+    return parser

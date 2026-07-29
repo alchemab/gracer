@@ -172,6 +172,41 @@ def test_tsv_and_dataframe_share_columns(tmp_path, annotate_regions):
     )
 
 
+def test_tsv_output_preserves_late_appearing_position_columns(tmp_path):
+    """Insertion positions (111A, 111B, 112A…) that appear in only a subset
+    of sequences must survive to the output. Regression for a pyarrow
+    from_pylist quirk where the schema was inferred from row 0 only.
+    """
+    pytest.importorskip("pandas")
+    import pandas as pd
+    from gracer.annotation.output import airr_tsv_output
+
+    antibody_seqs = [SEQUENCES[i] for i in _ANTIBODY_INDICES]
+    results = run_gracer(antibody_seqs, scheme="imgt")
+
+    # Find a CDR3 insertion position present in some domains — the test is
+    # only meaningful if the input mix actually contains one.
+    insertion_keys: set[str] = set()
+    for r in results._results:
+        for d in r.domains:
+            for (pos, ins), aa in d.numbering:
+                if ins != " " and aa != "-":
+                    insertion_keys.add(f"{pos}{ins}")
+    assert insertion_keys, "test setup: no insertion positions produced by the antibody fixtures"
+
+    out = tmp_path / "out.tsv"
+    airr_tsv_output(
+        ((str(i), r) for i, r in enumerate(results._results)),
+        str(out),
+    )
+    df = pd.read_csv(out, sep="\t", dtype=str, keep_default_na=False, na_values=[""])
+    for key in insertion_keys:
+        assert key in df.columns, f"insertion column {key!r} dropped from output"
+        # And at least one row must carry a real residue there.
+        has_real = df[key].fillna("-").ne("-").any()
+        assert has_real, f"insertion column {key!r} has no real residues in output"
+
+
 def test_vnar_species_set_registered():
     """Sanity check: the guard's shark species set covers all 8 taxa carried by
     IMGT V-QUEST reference under Chondrichthyes/IG/. Guards against a preset

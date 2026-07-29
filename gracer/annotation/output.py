@@ -198,9 +198,9 @@ def _build_result_rows(
     or a single "not annotated" row when result.domains is empty.
 
     row_dict values are native Python types (or None). Position keys are strings
-    like "1" or "111A". Gap positions (aa == '-') are not written to the row,
-    but are still yielded in positions_in_order with is_real=False so the caller
-    can preserve insertion-code ranking across the full scheme.
+    like "1" or "111A". positions_in_order yields (pos, ins, is_real) where
+    is_real is False for scheme-emitted gaps (aa == '-'); the caller uses that
+    flag to prune columns where no domain ever produced a real residue.
     """
     top_score = result.top_score if result.top_score else None
     if not result.domains:
@@ -277,11 +277,9 @@ def _build_result_rows(
 
         positions_in_order: list[tuple[int, str, bool]] = []
         for (pos, ins), aa in domain.numbering:
-            is_real = aa != "-"
-            if is_real:
-                key = str(pos) if ins == " " else f"{pos}{ins}"
-                row[key] = aa
-            positions_in_order.append((pos, ins, is_real))
+            key = str(pos) if ins == " " else f"{pos}{ins}"
+            row[key] = aa
+            positions_in_order.append((pos, ins, aa != "-"))
         rows.append((row, positions_in_order))
     return rows
 
@@ -312,8 +310,13 @@ def _stream_write(
     def _flush_chunk() -> None:
         if not chunk_buf:
             return
+        # Use pandas as intermediate: pa.Table.from_pylist infers the schema
+        # from row 0 only and silently drops keys that appear only in later
+        # rows. Different domains emit different insertion positions (e.g. a
+        # short CDR3 has no 112E), so row 0 rarely carries every key.
+        import pandas as pd
         p = tmpdir / f"chunk_{len(chunk_paths):06d}.parquet"
-        pq.write_table(pa.Table.from_pylist(chunk_buf), p)
+        pq.write_table(pa.Table.from_pandas(pd.DataFrame(chunk_buf), preserve_index=False), p)
         chunk_paths.append(p)
         chunk_buf.clear()
 

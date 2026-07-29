@@ -1,0 +1,39 @@
+build_info:
+  built_at: '2026-07-13T13:20:55Z'
+  gracer_version: 0.1.2
+  hmm_sha256: bc846975ab871ea7ad73a912597b1f80759ed6cbb70e60a261b2536af23cff79
+custom_fasta: []
+filters:
+  exclude_partial: true
+  exclude_pseudogenes: true
+gene_db:
+  enabled: true
+  species:
+  - label: Homo sapiens
+    loci: [TRA, TRB, TRD, TRG]
+    version: '2026-06-29'
+  - label: Vicugna pacos
+    loci: [IGH]
+    version: '2026-06-29'
+ogrdb:
+  enabled: true
+  species:
+  - label: Homo sapiens
+    set_versions:
+      IGHC: 1
+      IGH_VDJ: 10
+      IGKappa_VJ: 5
+      IGLambda_VJ: 4
+  - label: Mus musculus
+    set_versions:
+      C57BL/6 IGH: 5
+    strains:
+    - C57BL/6
+  - label: Mus musculus
+    set_versions:
+      C57BL/6J IGKV: 1
+      C57BL/6J IGLV: 1
+    strains:
+    - C57BL/6J
+schema_version: 1
+source_priority: [ogrdb, gene_db, custom_fasta]

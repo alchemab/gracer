@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import gzip
+import math
 import shutil
 import sys
 import tempfile
@@ -179,9 +180,10 @@ _META_FIELDS = [
     "c_call_species",
     "c_identity",
     "c_aa_mismatch",
-    "junction_aa",
-    "junction_aa_length",
 ]
+
+# junction_aa / junction_aa_length are region-derived and only emitted when
+# annotate_regions=True — they are added alongside the fwrN_aa / cdrN_aa columns.
 
 _TSV_BOOL_FIELDS = frozenset({"annotated", "productive", "stop_codon", "contains_x", "complete_vdj"})
 
@@ -190,13 +192,15 @@ def _build_result_rows(
     result: SequenceResult,
     seq_id: str,
     annotate_regions: bool,
-) -> list[tuple[dict[str, Any], list[tuple[int, str]]]]:
+) -> list[tuple[dict[str, Any], list[tuple[int, str, bool]]]]:
     """
     Convert one SequenceResult into (row_dict, positions_in_order) pairs — one per domain,
     or a single "not annotated" row when result.domains is empty.
 
     row_dict values are native Python types (or None). Position keys are strings
-    like "1" or "111A".
+    like "1" or "111A". Gap positions (aa == '-') are not written to the row,
+    but are still yielded in positions_in_order with is_real=False so the caller
+    can preserve insertion-code ranking across the full scheme.
     """
     top_score = result.top_score if result.top_score else None
     if not result.domains:
@@ -207,7 +211,7 @@ def _build_result_rows(
             "hmm_top_score": top_score,
         }, [])]
 
-    rows: list[tuple[dict[str, Any], list[tuple[int, str]]]] = []
+    rows: list[tuple[dict[str, Any], list[tuple[int, str, bool]]]] = []
     for j, domain in enumerate(result.domains):
         gl = domain.germlines or {}
         v: GermlineHit | None = gl.get("v_gene")
@@ -215,7 +219,6 @@ def _build_result_rows(
         d2g: GermlineHit | None = gl.get("d2_gene")
         jg: GermlineHit | None = gl.get("j_gene")
         cg: GermlineHit | None = gl.get("c_gene")
-        junc = domain.junction_aa
         row: dict[str, Any] = {
             "sequence_id": seq_id,
             "sequence_aa": result.sequence,
@@ -261,19 +264,24 @@ def _build_result_rows(
             "c_call_species": cg.species if cg else None,
             "c_identity": cg.identity if cg else None,
             "c_aa_mismatch": gl.get("c_aa_mismatch"),
-            "junction_aa": junc,
-            "junction_aa_length": len(junc) if junc is not None else None,
         }
         if annotate_regions:
+            # -r gates both the region columns and junction_aa (which is a
+            # region-derived value: last-fwr3 + cdr3 + first-fwr4).
             regions = domain._regions()
             for label in REGION_LABELS:
-                row[f"{label}_aa"] = regions.get(label, "")
+                row[f"{label}_aa"] = regions.get(label) or None
+            junc = domain.junction_aa
+            row["junction_aa"] = junc
+            row["junction_aa_length"] = len(junc) if junc is not None else None
 
-        positions_in_order: list[tuple[int, str]] = []
+        positions_in_order: list[tuple[int, str, bool]] = []
         for (pos, ins), aa in domain.numbering:
-            key = str(pos) if ins == " " else f"{pos}{ins}"
-            row[key] = aa
-            positions_in_order.append((pos, ins))
+            is_real = aa != "-"
+            if is_real:
+                key = str(pos) if ins == " " else f"{pos}{ins}"
+                row[key] = aa
+            positions_in_order.append((pos, ins, is_real))
         rows.append((row, positions_in_order))
     return rows
 
@@ -298,6 +306,7 @@ def _stream_write(
     chunk_paths: list[Path] = []
     pos_ranks: dict[tuple[int, str], int] = {}
     all_pos: set[tuple[int, str]] = set()
+    used_meta_cols: set[str] = set()
     chunk_buf: list[dict[str, Any]] = []
 
     def _flush_chunk() -> None:
@@ -312,9 +321,17 @@ def _stream_write(
         for seq_id, result in labelled_results:
             for row, positions in _build_result_rows(result, seq_id, annotate_regions):
                 chunk_buf.append(row)
+                for k, v in row.items():
+                    # Treat both None and NaN as absent, matching pandas
+                    # dropna(how='all') semantics on the DataFrame path — some
+                    # numeric fields (e.g. evalue) surface as float('nan')
+                    # rather than None from upstream.
+                    if v is None or (isinstance(v, float) and math.isnan(v)):
+                        continue
+                    used_meta_cols.add(k)
                 prev = -1
                 r = 0
-                for pos, ins in positions:
+                for pos, ins, is_real in positions:
                     if pos != prev:
                         prev = pos
                         r = 0
@@ -323,7 +340,8 @@ def _stream_write(
                     key = (pos, ins)
                     if r > pos_ranks.get(key, -1):
                         pos_ranks[key] = r
-                    all_pos.add(key)
+                    if is_real:
+                        all_pos.add(key)
 
             if len(chunk_buf) >= chunk_size:
                 _flush_chunk()
@@ -331,9 +349,10 @@ def _stream_write(
 
         sorted_positions = sorted(all_pos, key=lambda p: (p[0], pos_ranks[p]))
         pos_col_names = [f"{p[0]}{p[1]}".strip() for p in sorted_positions]
-        keep_cols = list(_META_FIELDS)
+        keep_cols = [c for c in _META_FIELDS if c in used_meta_cols]
         if annotate_regions:
-            keep_cols += [f"{label}_aa" for label in REGION_LABELS]
+            keep_cols += [c for c in ("junction_aa", "junction_aa_length") if c in used_meta_cols]
+            keep_cols += [c for c in (f"{label}_aa" for label in REGION_LABELS) if c in used_meta_cols]
         keep_cols += pos_col_names
 
         pos_col_set = frozenset(pos_col_names)
@@ -540,9 +559,15 @@ def airr_parquet_output(
 
 
 def _numbering_to_dict(numbering: list[tuple[tuple[int, str], str]]) -> dict[str, str]:
-    """Convert [((pos, ins), aa), ...] to {"1": "E", "2A": "Q", ...}."""
+    """Convert [((pos, ins), aa), ...] to {"1": "E", "2A": "Q", ...}.
+
+    Gap positions (aa == '-') are skipped so all-gap columns never enter the
+    DataFrame — matches the TSV writer's position-column pruning.
+    """
     out = {}
     for (pos, ins), aa in numbering:
+        if aa == "-":
+            continue
         key = str(pos) if ins == " " else f"{pos}{ins}"
         out[key] = aa
     return out
@@ -623,7 +648,6 @@ def results_to_dataframe(
             d2: GermlineHit | None = g.get("d2_gene")
             j: GermlineHit | None = g.get("j_gene")
             c: GermlineHit | None = g.get("c_gene")
-            junc = dom.junction_aa
             row = {
                 "sequence_id": sid,
                 "sequence_aa": res.sequence,
@@ -669,15 +693,18 @@ def results_to_dataframe(
                 "c_call_species": c.species if c else None,
                 "c_identity": c.identity if c else None,
                 "c_aa_mismatch": g.get("c_aa_mismatch"),
-                "junction_aa": junc,
-                "junction_aa_length": len(junc) if junc is not None else None,
             }
             if annotate_regions:
+                # -r gates both region columns and junction_aa.
                 regions = dom._regions()
-                row.update({f"{k}_aa": rv for k, rv in regions.items()})
+                for label in REGION_LABELS:
+                    row[f"{label}_aa"] = regions.get(label) or None
+                junc = dom.junction_aa
+                row["junction_aa"] = junc
+                row["junction_aa_length"] = len(junc) if junc is not None else None
             meta_rows.append(row)
             numbering_rows.append(_numbering_to_dict(dom.numbering))
 
-    meta_df = pd.DataFrame(meta_rows)
+    meta_df = pd.DataFrame(meta_rows).dropna(axis=1, how="all")
     numbering_df = pd.DataFrame(numbering_rows)
     return pd.concat([meta_df, numbering_df], axis=1)

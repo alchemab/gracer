@@ -209,7 +209,9 @@ def test_cli_parquet_sequence_aa_column(tmp_path):
 @_parquet_available
 def test_cli_parquet_output(fasta_file, tmp_path):
     outfile = tmp_path / "out.parquet"
-    result = runner.invoke(app, ["annotate", str(fasta_file), "--outfile", str(outfile)])
+    # -a assigns V/J germlines so v_call is populated; without it the empty
+    # v_call column is dropped by the writer.
+    result = runner.invoke(app, ["annotate", str(fasta_file), "-a", "--outfile", str(outfile)])
     assert result.exit_code == 0, result.output
     assert outfile.exists()
     df = pd.read_parquet(outfile)

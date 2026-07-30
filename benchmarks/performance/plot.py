@@ -24,7 +24,7 @@ RESULTS_DIR = Path(__file__).parent / "results"
 
 PALETTE = {
     "gracer_hmmer":      "#1565C0",
-    "gracer_profile_nw": "#42A5F5",
+    "gracer_nw": "#42A5F5",
     "anarci":            "#E65100",
     "anarcii":           "#7B1FA2",
     "immunum_polars":    "#2E7D32",
@@ -33,7 +33,7 @@ PALETTE = {
 
 LABELS = {
     "gracer_hmmer":      "GRACER\nHMMER",
-    "gracer_profile_nw": "GRACER\nNW",
+    "gracer_nw": "GRACER\nNW",
     "anarci":            "ANARCI",
     "anarcii":           "ANARCI-II",
     "immunum_polars":    "immunum",
@@ -42,13 +42,13 @@ LABELS = {
 
 KEY_ORDER = [
     "anarci", "anarcii",
-    "gracer_hmmer", "gracer_profile_nw",
+    "gracer_hmmer", "gracer_nw",
     "antpack_batch", "immunum_polars",
 ]
 
 _GERMLINE_PALETTE = {
     "gracer_hmmer_germline":      "#1565C0",
-    "gracer_profile_nw_germline": "#42A5F5",
+    "gracer_nw_germline": "#42A5F5",
     "gracer_igblastp":            "#00695C",
     "anarci_germline":            "#E65100",
     "antpack_germline":           "#AD1457",
@@ -56,7 +56,7 @@ _GERMLINE_PALETTE = {
 
 _GERMLINE_LABELS = {
     "gracer_hmmer_germline":      "GRACER\nHMMER",
-    "gracer_profile_nw_germline": "GRACER\nNW",
+    "gracer_nw_germline": "GRACER\nNW",
     "gracer_igblastp":            "GRACER\nigblastp",
     "anarci_germline":            "ANARCI",
     "antpack_germline":           "antpack",
@@ -64,7 +64,7 @@ _GERMLINE_LABELS = {
 
 _GERMLINE_KEY_ORDER = [
     "anarci_germline",
-    "gracer_hmmer_germline", "gracer_profile_nw_germline", "gracer_igblastp",
+    "gracer_hmmer_germline", "gracer_nw_germline", "gracer_igblastp",
     "antpack_germline",
 ]
 

@@ -126,8 +126,8 @@ def time_anarcii(seqs: list[str]) -> float:
 
 def main() -> None:
     parser = make_bench_parser(__doc__ or "")
-    parser.add_argument("--backends", nargs="+", default=["hmmer", "profile_nw"],
-                        choices=["hmmer", "profile_nw"])
+    parser.add_argument("--backends", nargs="+", default=["hmmer", "nw"],
+                        choices=["hmmer", "nw"])
     parser.add_argument("--anarcii", action="store_true",
                         help="Include ANARCI-II (very slow on CPU)")
     args = parser.parse_args()
@@ -137,9 +137,9 @@ def main() -> None:
     def per_count(plain: list[str], _named) -> dict[str, list[float]]:
         out: dict[str, list[float]] = {}
         if HAS_GRACER:
-            if "profile_nw" in args.backends:
+            if "nw" in args.backends:
                 time_gracer(plain[:min(100, len(plain))], args.ncpu,
-                            "profile_nw", restrict["gracer"])
+                            "nw", restrict["gracer"])
             for backend in args.backends:
                 key = f"gracer_{backend}"
                 out[key] = repeat_time(

@@ -39,8 +39,8 @@ def time_gracer_igblastp(seqs: list[str], ncpu: int, restrict) -> float:
 
 def main() -> None:
     parser = make_bench_parser(__doc__ or "")
-    parser.add_argument("--backends", nargs="+", default=["hmmer", "profile_nw"],
-                        choices=["hmmer", "profile_nw"])
+    parser.add_argument("--backends", nargs="+", default=["hmmer", "nw"],
+                        choices=["hmmer", "nw"])
     args = parser.parse_args()
     if not HAS_GRACER:
         return
@@ -48,9 +48,9 @@ def main() -> None:
     restrict = chain_restrict(args.dataset)["gracer"]
 
     def per_count(plain: list[str], _named) -> dict[str, list[float]]:
-        if "profile_nw" in args.backends:
+        if "nw" in args.backends:
             time_gracer_germline(plain[:min(100, len(plain))], args.ncpu,
-                                 "profile_nw", restrict)
+                                 "nw", restrict)
         out: dict[str, list[float]] = {}
         for backend in args.backends:
             key = f"gracer_{backend}_germline"

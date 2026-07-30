@@ -26,7 +26,7 @@ RESULTS_DIR = Path(__file__).parent / "results"
 
 PALETTE = {
     "gracer_hmmer":      "#1565C0",
-    "gracer_profile_nw": "#42A5F5",
+    "gracer_nw": "#42A5F5",
     "gracer_igblastp":   "#00695C",
     "anarcii":           "#7B1FA2",
     "immunum":           "#2E7D32",
@@ -35,7 +35,7 @@ PALETTE = {
 
 LABELS = {
     "gracer_hmmer":      "GRACER\nHMMER",
-    "gracer_profile_nw": "GRACER\nNW",
+    "gracer_nw": "GRACER\nNW",
     "gracer_igblastp":   "GRACER\nigblastp",
     "anarcii":           "ANARCI-II",
     "immunum":           "immunum",
@@ -44,7 +44,7 @@ LABELS = {
 
 KEY_ORDER = [
     "anarcii",
-    "gracer_hmmer", "gracer_profile_nw", "gracer_igblastp",
+    "gracer_hmmer", "gracer_nw", "gracer_igblastp",
     "antpack", "immunum",
 ]
 

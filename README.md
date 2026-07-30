@@ -59,14 +59,14 @@ Output is written to `gracer_output.tsv` (AIRR-schema-conformant TSV, amino-acid
 **Number sequences in Python:**
 
 ```python
-from gracer import run_gracer
+from gracer import number
 
 sequences = [
     "QVQLVQSGVEVKKPGASVKVSCKASGYTFTNYYMYWVRQAPGQGLEWMGGINPSNGGTNFNEKFKNRVTLTTDSSTTTAYMELKSLQFDDTAVYYCARRDYRFDMGFDYWGQGTTVTVSS",
     "DIEIVLTQSPATLSLSPGERATLSCRASKGVSTSGYSYLHWYQQKPGQAPRLLIYLASYLESGVPARFSGSGSGTDFTLTISSLEPEDFAVYYCQHSRDLPLTFGGGTKVEIK",
 ]
 
-results = run_gracer(sequences, scheme="imgt", assign_germline=True, assign_d_gene=True)
+results = number(sequences, scheme="imgt", assign_germline=True, assign_d_gene=True)
 df = results.to_pandas()
 ```
 

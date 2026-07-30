@@ -62,7 +62,7 @@
 ### Output
 
 - Numbered results written as AIRR-compliant TSV (replaces the custom text format)
-- Results exposed as a `pandas.DataFrame` via `results_to_dataframe()`
+- Results exposed as a `pandas.DataFrame` via `to_dataframe()`
 - `airr_tsv_output()` public function for programmatic use
 
 ### Modules restructured

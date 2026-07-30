@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
-from gracer import run_gracer
+from gracer import number
 
 TESTS_DIR = Path(__file__).parent
 ANARCI_OUTPUT_DIR = TESTS_DIR / "anarci_output"
@@ -72,7 +72,7 @@ def test_numbering_matches_reference_other_schemes(mab, chain, scheme, backend):
     sequences = _parse_fasta(SEQUENCES_DIR / f"{mab}.fasta")
     seq = sequences[chain]
 
-    results = run_gracer([seq], scheme=scheme, backend=backend)
+    results = number([seq], scheme=scheme, backend=backend)
     assert len(results) == 1
 
     reference_domains = _load_reference_numbering(
@@ -107,8 +107,8 @@ def test_tcr_chain_type_and_backend_consistency(tcr_name, expected_chain_type):
     sequences = _parse_fasta(SEQUENCES_DIR / "tcr_1g4.fasta")
     seq = sequences[tcr_name]
 
-    result_hmm = run_gracer([seq], scheme="imgt", backend="hmmer")
-    result_nw = run_gracer([seq], scheme="imgt", backend="nw")
+    result_hmm = number([seq], scheme="imgt", backend="hmmer")
+    result_nw = number([seq], scheme="imgt", backend="nw")
 
     for backend, result in [("hmmer", result_hmm), ("nw", result_nw)]:
         assert len(result[0].domains) == 1, (

@@ -576,7 +576,7 @@ def _numbering_to_dict(numbering: list[tuple[tuple[int, str], str]]) -> dict[str
     return out
 
 
-def results_to_dataframe(
+def to_dataframe(
     results: list[SequenceResult],
     seq_ids: list[str | int] | None = None,
     annotate_regions: bool = False,

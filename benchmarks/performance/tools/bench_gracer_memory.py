@@ -21,7 +21,7 @@ from utils import (
 RESULTS_DIR = Path(__file__).parent.parent / "results"
 
 try:
-    from gracer import stream_gracer as _stream_gracer
+    from gracer import stream as _stream_gracer
     HAS_GRACER = True
 except ImportError:
     HAS_GRACER = False

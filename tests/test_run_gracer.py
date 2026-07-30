@@ -2,7 +2,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from gracer import run_gracer, SequenceResult, SequenceError, DatabaseError
+from gracer import number, SequenceResult, SequenceError, DatabaseError
 
 TESTS_DIR = Path(__file__).parent
 
@@ -35,18 +35,18 @@ _VL_INDICES = [i for i, (_, header, _) in enumerate(_all_entries) if header == "
 
 
 def test_run_gracer_returns_one_result_per_sequence():
-    results = run_gracer(SEQUENCES, scheme="imgt")
+    results = number(SEQUENCES, scheme="imgt")
     assert len(results) == len(SEQUENCES)
 
 
 def test_run_gracer_result_types():
-    results = run_gracer(SEQUENCES, scheme="imgt")
+    results = number(SEQUENCES, scheme="imgt")
     assert all(isinstance(r, SequenceResult) for r in results)
 
 
 @pytest.mark.parametrize("backend", ["hmmer", "nw"])
 def test_run_gracer_antibody_sequences_numbered(backend):
-    results = run_gracer(SEQUENCES, scheme="imgt", backend=backend)
+    results = number(SEQUENCES, scheme="imgt", backend=backend)
     for i in _ANTIBODY_INDICES:
         stem, header, _ = _all_entries[i]
         assert len(results[i].domains) >= 1, (
@@ -56,7 +56,7 @@ def test_run_gracer_antibody_sequences_numbered(backend):
 
 @pytest.mark.parametrize("backend", ["hmmer", "nw"])
 def test_run_gracer_lysozyme_not_numbered(backend):
-    results = run_gracer(SEQUENCES, scheme="imgt", backend=backend)
+    results = number(SEQUENCES, scheme="imgt", backend=backend)
     for i in _LYSOZYME_INDICES:
         assert len(results[i].domains) == 0, (
             f"lysozyme should have no antibody domains (backend={backend})"
@@ -76,13 +76,13 @@ def test_vl_numbered_with_alpaca_in_species(backend):
 
     vl_sequences = [_all_entries[i][2] for i in _VL_INDICES]
 
-    results_default = run_gracer(
+    results_default = number(
         vl_sequences,
         scheme="imgt",
         assign_germline=True,
         backend=backend,
     )
-    results_with_alpaca = run_gracer(
+    results_with_alpaca = number(
         vl_sequences,
         scheme="imgt",
         assign_germline=True,
@@ -101,21 +101,21 @@ def test_vl_numbered_with_alpaca_in_species(backend):
 
 
 def test_empty_sequence_list_returns_empty():
-    results = run_gracer([])
+    results = number([])
     assert len(results) == 0
 
 
 def test_degenerate_amino_acids_do_not_raise():
     # X (any), B (Asp/Asn), Z (Glu/Gln), J (Leu/Ile) are IUPAC codes supported by HMMER
     for seq in ["MKVSX", "EVQLVBSGG", "QVQLZESGG", "QVQLJESGG"]:
-        results = run_gracer([seq])
+        results = number([seq])
         assert len(results) == 1
         assert isinstance(results[0], SequenceResult)
 
 
 def test_truly_invalid_amino_acids_raise_sequence_error():
     with pytest.raises(SequenceError, match="Unknown amino acid"):
-        run_gracer(["MKVS1"])
+        number(["MKVS1"])
 
 
 def test_below_threshold_sequence_returns_empty_domains():
@@ -123,7 +123,7 @@ def test_below_threshold_sequence_returns_empty_domains():
     # ensures even marginal hits are excluded, leaving domains empty.
     lysozyme_seq = [seq for stem, _, seq in _all_entries if stem == "human_lysozyme_c"]
     assert lysozyme_seq, "no lysozyme test sequence found"
-    results = run_gracer(lysozyme_seq, bit_score_threshold=1e6)
+    results = number(lysozyme_seq, bit_score_threshold=1e6)
     for r in results:
         assert len(r.domains) == 0
 
@@ -131,14 +131,14 @@ def test_below_threshold_sequence_returns_empty_domains():
 def test_missing_hmm_database_raises_database_error():
     with patch("gracer.numbering.hmm._get_hmms", side_effect=DatabaseError("HMM database not found")):
         with pytest.raises(DatabaseError, match="HMM database not found"):
-            run_gracer(SEQUENCES[:1], backend="hmmer")
+            number(SEQUENCES[:1], backend="hmmer")
 
 
 @pytest.mark.parametrize("annotate_regions", [False, True])
 def test_tsv_and_dataframe_share_columns(tmp_path, annotate_regions):
     """TSV header and DataFrame columns must stay in lock-step.
 
-    Guards against schema drift between airr_tsv_output and results_to_dataframe.
+    Guards against schema drift between airr_tsv_output and to_dataframe.
     Both outputs are derived from the same SequenceResult objects and should
     expose identical column sets (meta + regions + numbered positions).
     """
@@ -146,12 +146,11 @@ def test_tsv_and_dataframe_share_columns(tmp_path, annotate_regions):
     from gracer.annotation.output import airr_tsv_output
 
     antibody_seqs = [SEQUENCES[i] for i in _ANTIBODY_INDICES[:5]]
-    results = run_gracer(
+    results = number(
         antibody_seqs,
         assign_germline=True,
         assign_d_gene=True,
         assign_c_gene=True,
-        annotate_regions=annotate_regions,
     )
 
     tsv_path = tmp_path / "out.tsv"
@@ -163,7 +162,7 @@ def test_tsv_and_dataframe_share_columns(tmp_path, annotate_regions):
     with tsv_path.open() as fh:
         tsv_cols = set(fh.readline().rstrip("\n").split("\t"))
 
-    df_cols = set(results.to_pandas().columns)
+    df_cols = set(results.to_pandas(annotate_regions=annotate_regions).columns)
 
     only_tsv = tsv_cols - df_cols
     only_df = df_cols - tsv_cols
@@ -182,7 +181,7 @@ def test_tsv_output_preserves_late_appearing_position_columns(tmp_path):
     from gracer.annotation.output import airr_tsv_output
 
     antibody_seqs = [SEQUENCES[i] for i in _ANTIBODY_INDICES]
-    results = run_gracer(antibody_seqs, scheme="imgt")
+    results = number(antibody_seqs, scheme="imgt")
 
     # Find a CDR3 insertion position present in some domains — the test is
     # only meaningful if the input mix actually contains one.
@@ -264,7 +263,7 @@ def test_extract_regions_compact_matches_list_fallback(scheme):
     from gracer.numbering.compact import _CompactNumbering
 
     antibody_seqs = [SEQUENCES[i] for i in _ANTIBODY_INDICES[:5]]
-    results = run_gracer(antibody_seqs, scheme=scheme)
+    results = number(antibody_seqs, scheme=scheme)
 
     checked = 0
     for r in results:
@@ -282,7 +281,7 @@ def test_extract_regions_compact_matches_list_fallback(scheme):
 def test_regions_memoized_on_domain():
     """DomainResult._regions() must cache: two calls return the same object."""
     antibody_seqs = [SEQUENCES[i] for i in _ANTIBODY_INDICES[:2]]
-    results = run_gracer(antibody_seqs, scheme="imgt")
+    results = number(antibody_seqs, scheme="imgt")
     checked = 0
     for r in results:
         for d in r.domains:
@@ -300,7 +299,7 @@ def test_contains_x_stop_codon_fast_path_matches_reference():
     from gracer.numbering.compact import _CompactNumbering
 
     antibody_seqs = [SEQUENCES[i] for i in _ANTIBODY_INDICES[:5]]
-    results = run_gracer(antibody_seqs, scheme="imgt")
+    results = number(antibody_seqs, scheme="imgt")
     checked = 0
     for r in results:
         for d in r.domains:

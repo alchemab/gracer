@@ -107,8 +107,8 @@ def _null_row(seq_id, seq, error):
             **{c: None for c in REGION_COLS}}
 
 
-def run_gracer(seqs, backend, restrict, ncpu=4, species=("Homo sapiens",)):
-    from gracer import run_gracer as _run
+def number(seqs, backend, restrict, ncpu=4, species=("Homo sapiens",)):
+    from gracer import number as _run
     results = _run(seqs, scheme=SCHEME, ncpu=ncpu, backend=backend,
                    assign_germline=True, restrict=restrict or None,
                    species=list(species))
@@ -328,8 +328,8 @@ def main():
             gracer_species = ("Homo sapiens",)
             anarci_species = ("human",)
         tools = [
-            ("gracer_hmmer",    lambda s: run_gracer(s, "hmmer",      restrict["gracer"], args.ncpu, gracer_species)),
-            ("gracer_nw",       lambda s: run_gracer(s, "profile_nw", restrict["gracer"], args.ncpu, gracer_species)),
+            ("gracer_hmmer",    lambda s: number(s, "hmmer",      restrict["gracer"], args.ncpu, gracer_species)),
+            ("gracer_nw",       lambda s: number(s, "profile_nw", restrict["gracer"], args.ncpu, gracer_species)),
             ("anarci",             lambda s: run_anarci(s, restrict["anarci"], args.ncpu, anarci_species)),
             ("anarcii",            lambda s: run_anarcii(s, anarcii_seq_type)),
             ("immunum",            lambda s: run_immunum(s, restrict["antpack_immunum"])),

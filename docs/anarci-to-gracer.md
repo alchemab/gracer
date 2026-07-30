@@ -58,7 +58,7 @@ GRACER is derived from [ANARCI](https://github.com/oxpig/ANARCI). This page docu
 - Numbered sequences in the TSV output are already aligned; no post-processing step is needed
 - Sequence and region columns use the `_aa` suffix (e.g. `sequence_aa`, `cdr1_aa`) for consistency with the AIRR schema
 - FWR and CDR region columns (`fwr1_aa`–`fwr4_aa`, `cdr1_aa`–`cdr3_aa`) appended when `--regions` / `annotate_regions=True` is passed
-- Results exposed as a `pandas.DataFrame` via `results_to_dataframe()`
+- Results exposed as a `pandas.DataFrame` via `to_dataframe()`
 - `airr_tsv_output()` public function for programmatic use
 
 ## Performance

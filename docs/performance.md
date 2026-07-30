@@ -14,8 +14,8 @@ GRACER ships two alignment backends selectable via `backend=` (Python API) or `-
 gracer sequences.fasta --backend hmmer
 
 # Python
-results = run_gracer(sequences, backend="hmmer")
-for result in stream_gracer(sequences, backend="hmmer"):
+results = number(sequences, backend="hmmer")
+for result in stream(sequences, backend="hmmer"):
     ...
 ```
 

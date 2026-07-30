@@ -1,5 +1,5 @@
-"""Tests for the path-input variant of ``stream_gracer`` and for
-``annotate_dataframe``. Covers FASTA / CSV / TSV / Parquet input plus DataFrame
+"""Tests for the path-input variant of ``stream`` and for
+``number_dataframe``. Covers FASTA / CSV / TSV / Parquet input plus DataFrame
 column-preservation and multi-domain row expansion semantics.
 """
 from pathlib import Path
@@ -9,10 +9,10 @@ import pytest
 from gracer import (
     SequenceResult,
     annotate,
-    annotate_dataframe,
-    run_gracer,
-    stream_gracer,
-    stream_gracer_labelled,
+    number_dataframe,
+    number,
+    stream,
+    stream_with_ids,
 )
 from gracer.runner import _stream_sequences_from_file
 
@@ -28,13 +28,13 @@ class TestStreamGracerFromFile:
 
     def test_fasta_path_str(self, tmp_path):
         p = self._write_fasta(tmp_path)
-        results = list(stream_gracer(str(p), backend="nw"))
+        results = list(stream(str(p), backend="nw"))
         assert len(results) == 2
         assert all(isinstance(r, SequenceResult) for r in results)
 
     def test_fasta_path_object(self, tmp_path):
         p = self._write_fasta(tmp_path)
-        results = list(stream_gracer(p, backend="nw"))
+        results = list(stream(p, backend="nw"))
         assert len(results) == 2
 
     def test_fasta_gz(self, tmp_path):
@@ -42,35 +42,35 @@ class TestStreamGracerFromFile:
         p = tmp_path / "in.fasta.gz"
         with gzip.open(p, "wt") as f:
             f.write(f">vh\n{VH}\n>vl\n{VL}\n")
-        results = list(stream_gracer(p, backend="nw"))
+        results = list(stream(p, backend="nw"))
         assert len(results) == 2
 
     def test_csv_path(self, tmp_path):
         import pandas as pd
         p = tmp_path / "in.csv"
         pd.DataFrame({"sequence_aa": [VH, VL]}).to_csv(p, index=False)
-        results = list(stream_gracer(p, backend="nw"))
+        results = list(stream(p, backend="nw"))
         assert len(results) == 2
 
     def test_tsv_path(self, tmp_path):
         import pandas as pd
         p = tmp_path / "in.tsv"
         pd.DataFrame({"sequence_aa": [VH, VL]}).to_csv(p, sep="\t", index=False)
-        results = list(stream_gracer(p, backend="nw"))
+        results = list(stream(p, backend="nw"))
         assert len(results) == 2
 
     def test_parquet_path(self, tmp_path):
         import pandas as pd
         p = tmp_path / "in.parquet"
         pd.DataFrame({"sequence_aa": [VH, VL]}).to_parquet(p, index=False)
-        results = list(stream_gracer(p, backend="nw"))
+        results = list(stream(p, backend="nw"))
         assert len(results) == 2
 
     def test_custom_sequence_column(self, tmp_path):
         import pandas as pd
         p = tmp_path / "in.csv"
         pd.DataFrame({"my_seq": [VH, VL]}).to_csv(p, index=False)
-        results = list(stream_gracer(p, backend="nw", sequence_column="my_seq"))
+        results = list(stream(p, backend="nw", sequence_column="my_seq"))
         assert len(results) == 2
 
     def test_missing_column_raises(self, tmp_path):
@@ -78,20 +78,20 @@ class TestStreamGracerFromFile:
         p = tmp_path / "in.csv"
         pd.DataFrame({"wrong_col": [VH]}).to_csv(p, index=False)
         with pytest.raises(ValueError, match="sequence_aa"):
-            list(stream_gracer(p, backend="nw"))
+            list(stream(p, backend="nw"))
 
     def test_missing_file_raises(self, tmp_path):
         with pytest.raises(FileNotFoundError):
-            list(stream_gracer(tmp_path / "nope.fasta", backend="nw"))
+            list(stream(tmp_path / "nope.fasta", backend="nw"))
 
     def test_iterable_input_still_works(self):
-        results = list(stream_gracer([VH, VL], backend="nw"))
+        results = list(stream([VH, VL], backend="nw"))
         assert len(results) == 2
 
     def test_pandas_series_input(self):
         import pandas as pd
         s = pd.Series([VH, VL])
-        results = list(stream_gracer(s, backend="nw"))
+        results = list(stream(s, backend="nw"))
         assert len(results) == 2
 
 
@@ -99,14 +99,14 @@ class TestAnnotateDataframe:
     def test_preserves_input_columns(self):
         import pandas as pd
         df = pd.DataFrame({"sequence_aa": [VH, VL], "sample_id": ["s1", "s2"]})
-        out = annotate_dataframe(df, backend="nw")
+        out = number_dataframe(df, backend="nw")
         assert "sample_id" in out.columns
         assert list(out["sample_id"]) == ["s1", "s2"]
 
     def test_adds_gracer_columns(self):
         import pandas as pd
         df = pd.DataFrame({"sequence_aa": [VH, VL]})
-        out = annotate_dataframe(df, backend="nw", assign_germline=True)
+        out = number_dataframe(df, backend="nw", assign_germline=True)
         assert "locus" in out.columns
         assert "v_call" in out.columns
         assert out.loc[out.sequence_aa == VH, "locus"].iloc[0] == "IGH"
@@ -114,14 +114,14 @@ class TestAnnotateDataframe:
     def test_regions_flag_adds_region_columns(self):
         import pandas as pd
         df = pd.DataFrame({"sequence_aa": [VH]})
-        out = annotate_dataframe(df, backend="nw", annotate_regions=True)
+        out = number_dataframe(df, backend="nw", annotate_regions=True)
         assert "cdr3_aa" in out.columns
         assert out["cdr3_aa"].iloc[0]  # non-empty
 
     def test_custom_sequence_column(self):
         import pandas as pd
         df = pd.DataFrame({"my_seq": [VH, VL]})
-        out = annotate_dataframe(df, sequence_column="my_seq", backend="nw")
+        out = number_dataframe(df, sequence_column="my_seq", backend="nw")
         assert "my_seq" in out.columns
         assert len(out) == 2
 
@@ -129,14 +129,14 @@ class TestAnnotateDataframe:
         import pandas as pd
         df = pd.DataFrame({"other": [VH]})
         with pytest.raises(ValueError, match="sequence_aa"):
-            annotate_dataframe(df, backend="nw")
+            number_dataframe(df, backend="nw")
 
     def test_row_count_matches_domains(self):
         # nw backend is single-domain — one output row per input row (assuming
         # every sequence gets a hit).
         import pandas as pd
         df = pd.DataFrame({"sequence_aa": [VH, VL]})
-        out = annotate_dataframe(df, backend="nw")
+        out = number_dataframe(df, backend="nw")
         assert len(out) == 2
 
     def test_input_column_collision_keeps_input_value(self):
@@ -144,7 +144,7 @@ class TestAnnotateDataframe:
         # column has the same name, the input value must win.
         import pandas as pd
         df = pd.DataFrame({"sequence_aa": [VH, VL]})
-        out = annotate_dataframe(df, backend="nw")
+        out = number_dataframe(df, backend="nw")
         # exactly one sequence_aa column, equal to input
         assert list(out.columns).count("sequence_aa") == 1
         assert list(out["sequence_aa"]) == [VH, VL]
@@ -235,44 +235,44 @@ class TestStreamGracerLabelled:
     """Order-preserving (id, result) streaming across all input shapes."""
 
     def test_iterable_of_str_uses_index_ids(self):
-        pairs = list(stream_gracer_labelled([VH, VL], backend="nw"))
+        pairs = list(stream_with_ids([VH, VL], backend="nw"))
         assert [i for i, _ in pairs] == ["0", "1"]
         assert all(isinstance(r, SequenceResult) for _, r in pairs)
 
     def test_iterable_of_pairs_passes_ids_through(self):
-        pairs = list(stream_gracer_labelled([("h1", VH), ("l1", VL)], backend="nw"))
+        pairs = list(stream_with_ids([("h1", VH), ("l1", VL)], backend="nw"))
         assert [i for i, _ in pairs] == ["h1", "l1"]
 
     def test_fasta_path_uses_description_token(self, tmp_path):
         p = tmp_path / "in.fasta"
         p.write_text(f">heavy_chain some description\n{VH}\n>light_chain\n{VL}\n")
-        pairs = list(stream_gracer_labelled(p, backend="nw"))
+        pairs = list(stream_with_ids(p, backend="nw"))
         assert [i for i, _ in pairs] == ["heavy_chain", "light_chain"]
 
     def test_csv_path_uses_sequence_id_column_when_present(self, tmp_path):
         import pandas as pd
         p = tmp_path / "in.csv"
         pd.DataFrame({"sequence_id": ["s_H", "s_L"], "sequence_aa": [VH, VL]}).to_csv(p, index=False)
-        pairs = list(stream_gracer_labelled(p, backend="nw"))
+        pairs = list(stream_with_ids(p, backend="nw"))
         assert [i for i, _ in pairs] == ["s_H", "s_L"]
 
     def test_csv_path_falls_back_to_row_index(self, tmp_path):
         import pandas as pd
         p = tmp_path / "in.csv"
         pd.DataFrame({"sequence_aa": [VH, VL]}).to_csv(p, index=False)
-        pairs = list(stream_gracer_labelled(p, backend="nw"))
+        pairs = list(stream_with_ids(p, backend="nw"))
         assert [i for i, _ in pairs] == ["0", "1"]
 
     def test_parquet_path_uses_sequence_id_column_when_present(self, tmp_path):
         import pandas as pd
         p = tmp_path / "in.parquet"
         pd.DataFrame({"sequence_id": ["p_H", "p_L"], "sequence_aa": [VH, VL]}).to_parquet(p, index=False)
-        pairs = list(stream_gracer_labelled(p, backend="nw"))
+        pairs = list(stream_with_ids(p, backend="nw"))
         assert [i for i, _ in pairs] == ["p_H", "p_L"]
 
     def test_order_preserved(self):
         seqs = [(f"s{i}", VH if i % 2 == 0 else VL) for i in range(6)]
-        pairs = list(stream_gracer_labelled(seqs, backend="nw"))
+        pairs = list(stream_with_ids(seqs, backend="nw"))
         assert [i for i, _ in pairs] == [i for i, _ in seqs]
 
 
@@ -342,11 +342,11 @@ class TestAnnotate:
 
 
 class TestRunGracerFromFile:
-    """Path input for run_gracer + ID propagation into GracerResults.to_pandas()."""
+    """Path input for number + ID propagation into GracerResults.to_pandas()."""
 
     def test_list_input_unchanged(self):
         # Backwards compat: list[str] still works exactly as before.
-        results = run_gracer([VH, VL], backend="nw")
+        results = number([VH, VL], backend="nw")
         assert len(results) == 2
         df = results.to_pandas()
         assert list(df["sequence_id"]) == [0, 1]
@@ -354,7 +354,7 @@ class TestRunGracerFromFile:
     def test_fasta_path_carries_descriptions_into_to_pandas(self, tmp_path):
         p = tmp_path / "in.fasta"
         p.write_text(f">alpha\n{VH}\n>beta\n{VL}\n")
-        results = run_gracer(p, backend="nw")
+        results = number(p, backend="nw")
         assert len(results) == 2
         assert list(results.to_pandas()["sequence_id"]) == ["alpha", "beta"]
 
@@ -362,21 +362,21 @@ class TestRunGracerFromFile:
         import pandas as pd
         p = tmp_path / "in.csv"
         pd.DataFrame({"sequence_id": ["s_H", "s_L"], "sequence_aa": [VH, VL]}).to_csv(p, index=False)
-        results = run_gracer(p, backend="nw")
+        results = number(p, backend="nw")
         assert list(results.to_pandas()["sequence_id"]) == ["s_H", "s_L"]
 
     def test_csv_without_sequence_id_uses_row_index(self, tmp_path):
         import pandas as pd
         p = tmp_path / "in.csv"
         pd.DataFrame({"sequence_aa": [VH, VL]}).to_csv(p, index=False)
-        results = run_gracer(p, backend="nw")
+        results = number(p, backend="nw")
         # ids fall back to stringified row index
         assert list(results.to_pandas()["sequence_id"]) == ["0", "1"]
 
     def test_explicit_seq_ids_override_stored(self, tmp_path):
         p = tmp_path / "in.fasta"
         p.write_text(f">alpha\n{VH}\n>beta\n{VL}\n")
-        results = run_gracer(p, backend="nw")
+        results = number(p, backend="nw")
         df = results.to_pandas(seq_ids=["overridden_1", "overridden_2"])
         assert list(df["sequence_id"]) == ["overridden_1", "overridden_2"]
 
@@ -385,7 +385,7 @@ class TestRunGracerFromFile:
         # 2 output rows (order-preserved), each with the correct id.
         p = tmp_path / "in.fasta"
         p.write_text(f">first\n{VH}\n>second\n{VH}\n")
-        results = run_gracer(p, backend="nw")
+        results = number(p, backend="nw")
         assert len(results) == 2
         ids = list(results.to_pandas()["sequence_id"])
         assert ids == ["first", "second"]

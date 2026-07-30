@@ -1,8 +1,52 @@
 from dataclasses import dataclass, field
-from typing import Any, Iterator
+from typing import Any, Iterator, TypedDict
 
+from .annotation.germline import GermlineHit
 from .annotation.output import _REGION_DEFS, extract_regions
 from .annotation.vhh_score import compute_vhh_prob
+
+
+class GermlinesDict(TypedDict, total=False):
+    """Shape of :attr:`DomainResult.germlines`.
+
+    All keys optional — presence depends on the ``assign_germline`` /
+    ``assign_d_gene`` / ``assign_c_gene`` flags and on whether the domain came
+    from the HMM/NW pipeline or from IgBLAST. Prefer the convenience properties
+    on :class:`DomainResult` and :class:`SequenceResult` over reaching into
+    this dict directly.
+    """
+
+    # HMM/NW pipeline — populated by germline assignment.
+    v_gene: GermlineHit
+    j_gene: GermlineHit
+    d_gene: GermlineHit
+    d2_gene: GermlineHit
+    c_gene: GermlineHit
+    v_aa_mismatch: int
+    j_aa_mismatch: int
+    d_aa_mismatch: int
+    d2_aa_mismatch: int
+    c_aa_mismatch: int
+    d_frame: int | None
+    d2_frame: int | None
+    v_cdr3_residues: int  # residues of V germline that extend into CDR3 (K/L only)
+    j_cdr3_residues: int  # residues of J germline that begin in CDR3 (K/L only)
+    d_region_seq: str
+    c_region_seq: str
+
+    # IgBLAST pipeline — populated when routed through igblastp/igblastn.
+    # Underscore-prefixed to signal "internal cache for convenience properties";
+    # documented here so type checkers can see the shape.
+    _igblast_regions: dict[str, str]
+    _igblast_junction_aa: str | None
+    _igblast_contains_x: bool
+    _igblast_stop_codon: bool
+    _igblast_productive: bool
+    _igblast_complete_vdj: bool | None
+    _igblast_v_germline_start: int | None
+    _igblast_v_germline_end: int | None
+    _igblast_j_germline_start: int | None
+    _igblast_j_germline_end: int | None
 
 
 @dataclass
@@ -31,7 +75,7 @@ class DomainResult:
     evalue: float
     bitscore: float
     hmm_top_score: float
-    germlines: dict[str, Any] = field(default_factory=dict)
+    germlines: GermlinesDict = field(default_factory=dict)  # type: ignore[assignment]
     _cached_regions: dict[str, str] | None = field(default=None, init=False, repr=False, compare=False)
 
     def _regions(self) -> dict[str, str]:
@@ -349,6 +393,16 @@ class SequenceResult:
     hit_table: list[dict[str, Any]]  # one entry per HMMER hit above threshold
 
     def _domain0(self) -> "DomainResult | None":
+        if len(self.domains) > 1:
+            import warnings
+            # Warnings dedupe on (module, lineno) by default, so users see this once
+            # per process rather than once per multi-domain SequenceResult.
+            warnings.warn(
+                "SequenceResult has multiple domains; convenience property returns domains[0]. "
+                "Iterate .domains for full coverage.",
+                UserWarning,
+                stacklevel=3,
+            )
         return self.domains[0] if self.domains else None
 
     @property
@@ -612,16 +666,14 @@ class SequenceResult:
 
 
 class GracerResults:
-    """List-like container of SequenceResult objects returned by run_gracer."""
+    """List-like container of SequenceResult objects returned by :func:`gracer.number`."""
 
     def __init__(
         self,
         results: "list[SequenceResult]",
-        annotate_regions: bool = False,
         sequence_ids: "list[str] | None" = None,
     ) -> None:
         self._results = results
-        self._annotate_regions = annotate_regions
         self._sequence_ids = sequence_ids
 
     def __iter__(self) -> "Iterator[SequenceResult]":
@@ -630,26 +682,27 @@ class GracerResults:
     def __len__(self) -> int:
         return len(self._results)
 
-    def __getitem__(self, index: int) -> "SequenceResult":
+    def __getitem__(self, index: "int | slice") -> "SequenceResult | list[SequenceResult]":
         return self._results[index]
 
     def __repr__(self) -> str:
         return f"GracerResults({len(self._results)} sequences)"
 
-    def to_pandas(self, seq_ids: "list[str | int] | None" = None) -> object:
-        """Convert results to a pandas DataFrame. See results_to_dataframe for column docs.
+    def to_pandas(
+        self,
+        seq_ids: "list[str] | None" = None,
+        annotate_regions: bool = False,
+    ) -> object:
+        """Convert results to a pandas DataFrame. See :func:`gracer.to_dataframe` for column docs.
 
         When ``seq_ids`` is omitted, uses IDs captured from the input source
         (FASTA description / tabular ``sequence_id`` column) if
-        :func:`run_gracer` was called with a path — otherwise defaults to
+        :func:`gracer.number` was called with a path — otherwise defaults to
         0-based row indices.
+
+        ``annotate_regions=True`` appends per-region ``fwr1_aa`` … ``fwr4_aa``
+        columns to the output.
         """
-        from .annotation.output import results_to_dataframe
-        ids: "list[str | int] | None"
-        if seq_ids is not None:
-            ids = seq_ids
-        elif self._sequence_ids is not None:
-            ids = list(self._sequence_ids)
-        else:
-            ids = None
-        return results_to_dataframe(self._results, seq_ids=ids, annotate_regions=self._annotate_regions)
+        from .annotation.output import to_dataframe
+        ids = seq_ids if seq_ids is not None else self._sequence_ids
+        return to_dataframe(self._results, seq_ids=ids, annotate_regions=annotate_regions)

@@ -39,13 +39,13 @@ gracer sequences.faa --backend igblastp --regions --restrict-species "Homo sapie
 The Python API still exposes the two engines as separate boolean flags (see below); the single `--backend` value at the CLI simplifies the flag surface without touching the underlying calls.
 
 ```python
-from gracer import run_gracer
+from gracer import number
 
 # Amino-acid input via igblastp
-results = run_gracer(aa_sequences, igblastp=True)
+results = number(aa_sequences, backend="igblastp")
 
 # Nucleotide input via igblastn
-results = run_gracer(nt_sequences, igblastn=True)
+results = number(nt_sequences, backend="igblastn")
 ```
 
 ---

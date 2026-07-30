@@ -10,7 +10,7 @@ require the deleted rescue paths.
 """
 from __future__ import annotations
 
-from gracer import run_gracer
+from gracer import number
 
 
 # Alextatug heavy variable region — therapeutic mAb (TheraSAbDab) with a
@@ -47,7 +47,7 @@ _OAS_HEAVY_INTERNAL_WG = (
 
 def test_alextatug_long_hcdr3_natively_numbered():
     """31-AA HCDR3 antibody is numbered end-to-end with a single-domain hit."""
-    results = run_gracer([_ALEXTATUG_VH], scheme="imgt", ncpu=1, backend="hmmer")
+    results = number([_ALEXTATUG_VH], scheme="imgt", ncpu=1, backend="hmmer")
     assert len(results[0].domains) == 1
     dom = results[0].domains[0]
     assert dom.chain_type == "H"
@@ -61,7 +61,7 @@ def test_oas_heavy_cys_not_misanchored():
     (no boundary correction needed): FWR3 ends at Cys and CDR3 is the full 22-AA
     junction, not a 9-AA truncation.
     """
-    results = run_gracer([_OAS_HEAVY_CYS_MISANCHOR], scheme="imgt", ncpu=1, restrict={"H"}, backend="hmmer")
+    results = number([_OAS_HEAVY_CYS_MISANCHOR], scheme="imgt", ncpu=1, restrict={"H"}, backend="hmmer")
     assert len(results[0].domains) == 1
     dom = results[0].domains[0]
     assert dom.fwr3_aa == "GYAQKFQGRVTMTNMDPVDTATYYC"
@@ -88,7 +88,7 @@ def test_multi_char_insertion_code_survives_compact_pack():
     two-char codes (AA..ZZ) from the scheme, which used to crash the compact
     numbering packer at `ord()`. Regression guard for the SRR6266444 crash.
     """
-    results = run_gracer(
+    results = number(
         [_SYNTHETIC_MULTI_CHAR_INSERTION_VH],
         scheme="imgt", ncpu=1, restrict={"H"}, backend="hmmer",
     )
@@ -110,7 +110,7 @@ def test_aho_long_cdr3_survives():
     Widening the cap to 52 matches AHo's insertion latitude to the full
     A–Z + AA–ZZ alphabet already used by IMGT.
     """
-    results = run_gracer(
+    results = number(
         [_SYNTHETIC_MULTI_CHAR_INSERTION_VH],
         scheme="aho", ncpu=1, restrict={"H"}, backend="hmmer",
     )
@@ -132,7 +132,7 @@ def test_oas_heavy_internal_wg_stays_in_cdr3():
     the pre-tuning failure mode where a fallback picked the internal WG as FW4
     anchor and produced shortened CDR3 + spurious FW4.
     """
-    results = run_gracer([_OAS_HEAVY_INTERNAL_WG], scheme="imgt", ncpu=1, restrict={"H"}, backend="hmmer")
+    results = number([_OAS_HEAVY_INTERNAL_WG], scheme="imgt", ncpu=1, restrict={"H"}, backend="hmmer")
     assert len(results[0].domains) == 1
     dom = results[0].domains[0]
     assert dom.cdr3_aa == "AREGQKWGMDV"

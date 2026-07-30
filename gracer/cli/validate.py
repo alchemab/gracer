@@ -32,7 +32,7 @@ def validate() -> None:
     """
     from Bio import SeqIO
 
-    from gracer.runner import run_gracer
+    from gracer.runner import number
 
     _console.print("Running validation on bundled OAS Jaffe 2022 example sequences...")
 
@@ -42,7 +42,7 @@ def validate() -> None:
         seq_ids.append(rec.id)
         seqs.append(str(rec.seq))
 
-    results = run_gracer(seqs, scheme="imgt", assign_germline=True)
+    results = number(seqs, scheme="imgt", assign_germline=True)
 
     failures: list[str] = []
     for (expected_id, expected_locus, expected_v_prefix), result, sid in zip(

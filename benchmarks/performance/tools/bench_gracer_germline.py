@@ -13,7 +13,7 @@ from utils import (
 )
 
 try:
-    from gracer import run_gracer as _run_gracer
+    from gracer import number as _run_gracer
     HAS_GRACER = True
 except ImportError:
     HAS_GRACER = False
@@ -32,7 +32,7 @@ def time_gracer_germline(seqs: list[str], ncpu: int, backend: str, restrict) -> 
 
 def time_gracer_igblastp(seqs: list[str], ncpu: int, restrict) -> float:
     t0 = time.perf_counter()
-    _run_gracer(seqs, igblastp=True, ncpu=ncpu,
+    _run_gracer(seqs, backend="igblastp", ncpu=ncpu,
                 restrict=restrict, species=["Homo sapiens"])
     return time.perf_counter() - t0
 

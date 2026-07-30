@@ -2,7 +2,7 @@
 
 ## Pipeline Overview
 
-Every call to `run_gracer` or `stream_gracer` executes the same two-phase pipeline:
+Every call to `number` or `stream` executes the same two-phase pipeline:
 
 ```
 Input sequences
@@ -83,11 +83,11 @@ smaller set of germline sequences when species are restricted.
 
 ### Deduplication
 
-Before passing sequences to pyhmmer, `run_gracer` deduplicates globally
+Before passing sequences to pyhmmer, `number` deduplicates globally
 across the entire input. Identical sequences are scanned only once; results
 are mapped back to every occurrence in the original input order. This can
 give substantial speedups when datasets contain repeated sequences (e.g.
-clonally expanded antibodies). `stream_gracer` deduplicates within each
+clonally expanded antibodies). `stream` deduplicates within each
 batch only — a trade-off in favour of bounded memory (see below).
 
 ### Long CDR3 rescue
@@ -217,14 +217,14 @@ memory per batch.
 
 ---
 
-## Streaming: `stream_gracer`
+## Streaming: `stream`
 
-`stream_gracer` is a generator that wraps the same pipeline but **yields
+`stream` is a generator that wraps the same pipeline but **yields
 one `SequenceResult` at a time** as each batch completes, rather than
 collecting all results before returning.
 
 ```python
-for result in stream_gracer(sequences, scheme="imgt", ncpu=4):
+for result in stream(sequences, scheme="imgt", ncpu=4):
     process(result)   # batch memory is released here
 ```
 
@@ -232,17 +232,17 @@ for result in stream_gracer(sequences, scheme="imgt", ncpu=4):
 
 | API | Peak memory |
 |---|---|
-| `run_gracer` | O(total input) — all results held in memory |
-| `stream_gracer` | O(batch_size) — one batch in memory at a time |
+| `number` | O(total input) — all results held in memory |
+| `stream` | O(batch_size) — one batch in memory at a time |
 
-At 100k sequences with default `batch_size=2,000`, `run_gracer` holds
-all 100k results simultaneously, while `stream_gracer` holds at most
+At 100k sequences with default `batch_size=2,000`, `number` holds
+all 100k results simultaneously, while `stream` holds at most
 2,000 at any moment. If the caller discards results as they arrive (e.g.
 writing to a file), peak RSS stays flat regardless of input size.
 
-### Trade-offs vs `run_gracer`
+### Trade-offs vs `number`
 
-| | `run_gracer` | `stream_gracer` |
+| | `number` | `stream` |
 |---|---|---|
 | Input type | `list[str]` | Any `Iterable[str]` (list, generator, file) |
 | Deduplication | Global across all input | Per-batch only |
@@ -252,23 +252,23 @@ writing to a file), peak RSS stays flat regardless of input size.
 The per-batch deduplication trade-off means that if the same sequence
 appears in two different batches it is scanned twice. For typical repertoire
 data (high diversity, clonal expansion within a batch) this has negligible
-impact. For highly redundant datasets, `run_gracer` with global
+impact. For highly redundant datasets, `number` with global
 deduplication will be faster.
 
-### When to use `stream_gracer`
+### When to use `stream`
 
-`stream_gracer` only saves memory if results are **discarded as they
+`stream` only saves memory if results are **discarded as they
 arrive** — i.e. never fully accumulated. Collecting all results into a list
 or DataFrame negates the benefit entirely, because the final collection is
 O(N) regardless.
 
-Use `stream_gracer` only when writing results incrementally to an external
+Use `stream` only when writing results incrementally to an external
 sink without accumulating them in memory:
 
 - Writing to a file row-by-row as each result arrives.
 - Filtering or aggregating results on the fly and discarding originals.
 
 In all other cases — including building a DataFrame, passing results to
-`results_to_dataframe`, or any operation that requires all results at once —
-use `run_gracer` instead. It has global deduplication and a simpler
+`to_dataframe`, or any operation that requires all results at once —
+use `number` instead. It has global deduplication and a simpler
 `list` return type.

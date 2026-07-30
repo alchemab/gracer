@@ -24,7 +24,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from utils import chain_restrict, load_all_sequences, sample_sequences
 
-from gracer import run_gracer
+from gracer import number
 from gracer.numbering.hmm import run_hmmer
 
 SCHEME = "imgt"
@@ -38,14 +38,14 @@ _TARGETS = {
     "number_sequence_from_alignment",
     "_score_germlines",
     "_score_d_genes",
-    "run_gracer",
+    "number",
 }
 
 
 def _profile_run(seqs, restrict, ncpu, label, backend="hmmer"):
     pr = cProfile.Profile()
     pr.enable()
-    run_gracer(seqs, scheme=SCHEME, ncpu=ncpu, restrict=restrict,
+    number(seqs, scheme=SCHEME, ncpu=ncpu, restrict=restrict,
                   species=["Homo sapiens"], backend=backend)
     pr.disable()
 
@@ -76,7 +76,7 @@ def _time_run(seqs, restrict, ncpu, label, repeats=3, backend="hmmer"):
     times = []
     for _ in range(repeats):
         t0 = time.perf_counter()
-        run_gracer(seqs, scheme=SCHEME, ncpu=ncpu, restrict=restrict,
+        number(seqs, scheme=SCHEME, ncpu=ncpu, restrict=restrict,
                       species=["Homo sapiens"], backend=backend)
         times.append(time.perf_counter() - t0)
     median = sorted(times)[len(times) // 2]
@@ -154,7 +154,7 @@ def main():
     # Warmup profile_nw's Numba JIT so first timed run reflects steady-state.
     if args.backend == "profile_nw":
         print("Warming up Numba JIT ...", flush=True)
-        run_gracer(seqs[:min(100, len(seqs))], scheme=SCHEME, ncpu=args.ncpu,
+        number(seqs[:min(100, len(seqs))], scheme=SCHEME, ncpu=args.ncpu,
                    restrict=full_restrict, species=["Homo sapiens"],
                    backend=args.backend)
 

@@ -80,7 +80,7 @@ def _cdr3_length(pairs: dict[str, str]) -> int:
 
 
 def _run_gracer(seqs: list[str], restrict: frozenset[str]) -> list[dict]:
-    from gracer import run_gracer as _run
+    from gracer import number as _run
     results = _run(seqs, scheme="imgt", ncpu=4, backend="hmmer",
                    assign_germline=False, restrict=set(restrict),
                    species=["Homo sapiens"])

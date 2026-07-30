@@ -12,7 +12,7 @@ from utils import (
 )
 
 try:
-    from gracer import run_gracer as _run_gracer
+    from gracer import number as _run_gracer
     HAS_GRACER = True
 except ImportError:
     HAS_GRACER = False

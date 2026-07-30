@@ -17,7 +17,7 @@ import json
 from pathlib import Path
 from typing import Iterable
 
-from gracer import run_gracer
+from gracer import number
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -99,7 +99,7 @@ def evaluate(backends: Iterable[str]) -> list[dict]:
                 ref = load_reference(mab, chain, scheme)
                 ref_positions = sum(1 for _, aa in ref if aa != "-")
                 for backend in backends:
-                    result = run_gracer([seqs[chain]], scheme=scheme, backend=backend)
+                    result = number([seqs[chain]], scheme=scheme, backend=backend)
                     domain = result[0].domains[0]
                     matches, g_positions, _ = count_matches(domain.numbering, ref)
                     exact = (

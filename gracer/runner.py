@@ -30,8 +30,7 @@ from .models import DomainResult, GracerResults, SequenceResult  # noqa: F401 �
 from .annotation.output import airr_csv_output as airr_csv_output  # noqa: F401 — re-exported for cli
 from .annotation.output import airr_parquet_output as airr_parquet_output  # noqa: F401 — re-exported for cli
 from .annotation.output import airr_tsv_output as airr_tsv_output  # noqa: F401 — re-exported for __init__ and cli
-from .annotation.output import extract_regions as extract_regions  # noqa: F401 — re-exported for callers
-from .annotation.output import results_to_dataframe as results_to_dataframe
+from .annotation.output import to_dataframe as to_dataframe
 from .numbering.schemes import (
     number_aho,
     number_chothia_heavy,
@@ -55,6 +54,7 @@ _NumberFn = Callable[
 ]
 
 valid_schemes = frozenset(["imgt", "chothia", "kabat", "martin", "aho"])
+valid_backends = frozenset(["nw", "hmmer", "igblastp", "igblastn"])
 
 # Shark IgNAR/VNAR heavy-chain-only domains have a non-canonical framework
 # (deleted CDR2, extra type-1 CDR1–CDR3 disulfide, shorter FR). The Chothia,
@@ -632,7 +632,7 @@ def _dedup_batch(batch: list[str]) -> tuple[list[tuple[str, str]], list[int]]:
     return unique_seqs, batch_to_unique
 
 
-def run_gracer(
+def number(
     sequences: "list[str] | str | Path",
     ncpu: int | None = None,
     scheme: str = "imgt",
@@ -645,9 +645,6 @@ def run_gracer(
     bit_score_threshold: float = 80,
     batch_size: int = 2_000,
     backend: str = "nw",
-    igblastp: bool = False,
-    igblastn: bool = False,
-    annotate_regions: bool = False,
     sequence_column: str = "sequence_aa",
     id_column: str = "sequence_id",
 ) -> GracerResults:
@@ -663,15 +660,26 @@ def run_gracer(
     populates ``sequence_id`` with them.
 
     backend selects the alignment engine:
-      "nw"    – profile Needleman-Wunsch (default, single domain only).
-      "hmmer" – pyhmmer hmmscan (supports multi-domain).
+      "nw"       – profile Needleman-Wunsch (default, single domain only).
+      "hmmer"    – pyhmmer hmmscan (supports multi-domain).
+      "igblastp" – NCBI IgBLAST protein pipeline (AA input; scheme is ignored).
+      "igblastn" – NCBI IgBLAST nucleotide pipeline (NT input; scheme is ignored).
 
-    igblastp=True routes through igblastp instead of the HMM pipeline (AA input).
-    igblastn=True routes through igblastn instead of the HMM pipeline (NT input).
-    scheme/backend are ignored in igblast modes.
+    ``species=None`` scores germlines against every species present in the
+    loaded database. Pass an explicit list to restrict.
 
-    batch_size controls how many unique sequences are passed to the scanner at once.
+    ``ncpu`` accepts ``None`` or ``0`` to use all available cores.
+
+    ``bit_score_threshold`` is applied to both HMMER bitscores and NW log2-odds
+    (same scale within a small offset). Ignored by igblast backends.
+
+    ``batch_size`` controls how many unique sequences are passed to the scanner at once.
     """
+    if backend not in valid_backends:
+        raise ValueError(
+            f"Unknown backend: {backend!r}. Choose from: {', '.join(sorted(valid_backends))}."
+        )
+
     sequence_ids: list[str] | None = None
     if isinstance(sequences, (str, Path)):
         pairs = list(_stream_id_seq_from_file(
@@ -680,29 +688,24 @@ def run_gracer(
         sequence_ids = [i for i, _ in pairs]
         sequences = [s for _, s in pairs]
 
-    if species is None:
-        species = ["Homo sapiens", "Mus musculus"]
-
-    if ncpu is None:
+    if not ncpu:  # None or 0 both mean "use all cores" — align with CLI's ncpu=0 convention.
         ncpu = os.cpu_count() or 1
 
-    if igblastp:
+    if backend == "igblastp":
         from .annotation.igblast import run_igblastp
         for s in sequences:
             validate_sequence(s)
         named = [(str(i), s) for i, s in enumerate(sequences)]
         return GracerResults(
             run_igblastp(named, species=species, restrict=restrict, ncpu=ncpu),
-            annotate_regions,
             sequence_ids=sequence_ids,
         )
 
-    if igblastn:
+    if backend == "igblastn":
         from .annotation.igblast import run_igblastn
         named = [(str(i), s) for i, s in enumerate(sequences)]
         return GracerResults(
             run_igblastn(named, species=species, restrict=restrict, ncpu=ncpu),
-            annotate_regions,
             sequence_ids=sequence_ids,
         )
 
@@ -711,11 +714,6 @@ def run_gracer(
         raise SchemeError(
             f"Unrecognised scheme: {scheme!r}. Choose from: {', '.join(sorted(valid_schemes))}"
         )
-    # Backward-compat alias: "profile_nw" was renamed to "nw" but external
-    # callers may still pass the old name — without this normalisation the
-    # branch checks below silently take the serial ncpu=1 path.
-    if backend == "profile_nw":
-        backend = "nw"
     _ensure_loaded()
 
     # Validate all sequences before any work so a bad sequence fails fast,
@@ -723,7 +721,7 @@ def run_gracer(
     for s in sequences:
         validate_sequence(s)
 
-    # Global dedup distinguishes run_gracer from stream_gracer (which dedups
+    # Global dedup distinguishes number() from stream() (which dedups
     # per batch only). Identical sequences across the full input are scanned once.
     seen: dict[str, int] = {}
     unique_inputs: list[str] = []
@@ -836,10 +834,10 @@ def run_gracer(
             hit_table=unique_results[unique_idx].hit_table,
         )
         for s, unique_idx in zip(sequences, original_to_unique)
-    ], annotate_regions, sequence_ids=sequence_ids)
+    ], sequence_ids=sequence_ids)
 
 
-def stream_gracer(
+def stream(
     input: "Iterable[str] | str | Path",
     ncpu: int | None = None,
     scheme: str = "imgt",
@@ -852,13 +850,11 @@ def stream_gracer(
     bit_score_threshold: float = 80,
     batch_size: int = 2_000,
     backend: str = "nw",
-    igblastp: bool = False,
-    igblastn: bool = False,
     sequence_column: str = "sequence_aa",
 ) -> Iterator[SequenceResult]:
     """
-    Generator variant of run_gracer. Yields one SequenceResult per input
-    sequence in order, processing in batches of batch_size.
+    Generator variant of :func:`number`. Yields one SequenceResult per input
+    sequence in order, processing in batches of ``batch_size``.
 
     ``input`` may be:
       - an iterable of amino-acid sequence strings (list, generator,
@@ -869,19 +865,27 @@ def stream_gracer(
         (default ``sequence_aa``). FASTA is streamed record-by-record;
         tabular formats are loaded via pandas then iterated.
 
-    Peak memory is O(batch_size) for FASTA and iterable inputs. Tabular
+    Peak memory is O(``batch_size``) for FASTA and iterable inputs. Tabular
     inputs are limited by pandas' whole-file read.
 
-    Trade-off vs run_gracer: deduplication is per-batch only. Identical
+    Trade-off vs :func:`number`: deduplication is per-batch only. Identical
     sequences that land in different batches are each scanned independently.
+    Sequence IDs are not tracked — use :func:`stream_with_ids` if you need
+    ``(id, result)`` pairs (e.g. to preserve FASTA record IDs).
+
+    See :func:`number` for full parameter semantics.
     """
+    if backend not in valid_backends:
+        raise ValueError(
+            f"Unknown backend: {backend!r}. Choose from: {', '.join(sorted(valid_backends))}."
+        )
     if isinstance(input, (str, Path)):
         sequences: Iterable[str] = _stream_sequences_from_file(
             input, sequence_column=sequence_column
         )
     else:
         sequences = input
-    return _stream_gracer_iter(
+    return _stream_iter(
         sequences,
         ncpu=ncpu,
         scheme=scheme,
@@ -894,12 +898,10 @@ def stream_gracer(
         bit_score_threshold=bit_score_threshold,
         batch_size=batch_size,
         backend=backend,
-        igblastp=igblastp,
-        igblastn=igblastn,
     )
 
 
-def _stream_gracer_iter(
+def _stream_iter(
     sequences: Iterable[str],
     ncpu: int | None = None,
     scheme: str = "imgt",
@@ -912,17 +914,12 @@ def _stream_gracer_iter(
     bit_score_threshold: float = 80,
     batch_size: int = 2_000,
     backend: str = "nw",
-    igblastp: bool = False,
-    igblastn: bool = False,
 ) -> Iterator[SequenceResult]:
-    """Internal streaming implementation. Callers should use ``stream_gracer``."""
-    if species is None:
-        species = ["Homo sapiens", "Mus musculus"]
-
-    if ncpu is None:
+    """Internal streaming implementation. Callers should use :func:`stream`."""
+    if not ncpu:  # None or 0 both mean "use all cores" — align with CLI's ncpu=0 convention.
         ncpu = os.cpu_count() or 1
 
-    if igblastp:
+    if backend == "igblastp":
         from .annotation.igblast import run_igblastp
         for batch in _grouper(batch_size, sequences):
             for s in batch:
@@ -931,7 +928,7 @@ def _stream_gracer_iter(
             yield from run_igblastp(named, species=species, restrict=restrict, ncpu=ncpu)
         return
 
-    if igblastn:
+    if backend == "igblastn":
         from .annotation.igblast import run_igblastn
         for batch in _grouper(batch_size, sequences):
             named = [(str(i), s) for i, s in enumerate(batch)]
@@ -943,9 +940,6 @@ def _stream_gracer_iter(
         raise SchemeError(
             f"Unrecognised scheme: {scheme!r}. Choose from: {', '.join(sorted(valid_schemes))}"
         )
-    # Backward-compat alias — see run_gracer.
-    if backend == "profile_nw":
-        backend = "nw"
     _ensure_loaded()
 
     _hmmer_species = species if assign_germline else None
@@ -1046,7 +1040,7 @@ def _stream_gracer_iter(
             yield from _yield_batch(unique_results, batch, batch_to_unique)
 
 
-def annotate_dataframe(
+def number_dataframe(
     df: Any,
     sequence_column: str = "sequence_aa",
     annotate_regions: bool = False,
@@ -1061,10 +1055,8 @@ def annotate_dataframe(
     bit_score_threshold: float = 80,
     batch_size: int = 2_000,
     backend: str = "nw",
-    igblastp: bool = False,
-    igblastn: bool = False,
 ) -> Any:
-    """Annotate a pandas DataFrame and return a new DataFrame with the
+    """Number a pandas DataFrame and return a new DataFrame with the
     original columns joined to gracer's AIRR-style output columns.
 
     ``df`` must contain a column named ``sequence_column`` (default
@@ -1076,8 +1068,6 @@ def annotate_dataframe(
     Column name collisions between the input DataFrame and gracer's output
     are resolved by keeping the input value and dropping the duplicate.
     """
-    import pandas as pd
-
     if sequence_column not in df.columns:
         raise ValueError(f"DataFrame must have a {sequence_column!r} column.")
 
@@ -1086,7 +1076,7 @@ def annotate_dataframe(
     input_df[_row_key] = range(len(input_df))
 
     results = list(
-        stream_gracer(
+        stream(
             input_df[sequence_column],
             ncpu=ncpu,
             scheme=scheme,
@@ -1099,11 +1089,9 @@ def annotate_dataframe(
             bit_score_threshold=bit_score_threshold,
             batch_size=batch_size,
             backend=backend,
-            igblastp=igblastp,
-            igblastn=igblastn,
         )
     )
-    annotated = results_to_dataframe(
+    annotated = to_dataframe(
         results,
         seq_ids=list(range(len(input_df))),
         annotate_regions=annotate_regions,
@@ -1155,7 +1143,7 @@ def _iter_id_seq_pairs(
         yield (str(i), str(seq))
 
 
-def stream_gracer_labelled(
+def stream_with_ids(
     input: "Iterable[str] | Iterable[tuple[str, str]] | str | Path",
     ncpu: int | None = None,
     scheme: str = "imgt",
@@ -1168,17 +1156,15 @@ def stream_gracer_labelled(
     bit_score_threshold: float = 80,
     batch_size: int = 2_000,
     backend: str = "nw",
-    igblastp: bool = False,
-    igblastn: bool = False,
     sequence_column: str = "sequence_aa",
     id_column: str = "sequence_id",
 ) -> Iterator[tuple[str, SequenceResult]]:
-    """Streaming variant of :func:`stream_gracer` that also yields per-sequence
+    """Streaming variant of :func:`stream` that also yields per-sequence
     IDs, so results can be written to AIRR output without buffering an ID list
     up front.
 
-    ``input`` accepts the same shapes as :func:`stream_gracer`, plus an
-    iterable of ``(id, sequence)`` tuples. IDs come from:
+    ``input`` accepts the same shapes as :func:`stream`, plus an iterable of
+    ``(id, sequence)`` tuples. IDs come from:
 
     - FASTA: first whitespace-separated token of the record description.
     - Tabular: ``id_column`` value if present, else a 0-based row index.
@@ -1198,7 +1184,7 @@ def stream_gracer_labelled(
             id_queue.append(id_)
             yield seq
 
-    for result in stream_gracer(
+    for result in stream(
         _seq_gen(),
         ncpu=ncpu,
         scheme=scheme,
@@ -1211,8 +1197,6 @@ def stream_gracer_labelled(
         bit_score_threshold=bit_score_threshold,
         batch_size=batch_size,
         backend=backend,
-        igblastp=igblastp,
-        igblastn=igblastn,
     ):
         yield id_queue.popleft(), result
 
@@ -1249,8 +1233,6 @@ def annotate(
     bit_score_threshold: float = 80,
     batch_size: int = 2_000,
     backend: str = "nw",
-    igblastp: bool = False,
-    igblastn: bool = False,
     sequence_column: str = "sequence_aa",
     id_column: str = "sequence_id",
     annotate_regions: bool = False,
@@ -1273,7 +1255,7 @@ def annotate(
         "parquet": airr_parquet_output,
     }[fmt]
 
-    labelled = stream_gracer_labelled(
+    labelled = stream_with_ids(
         input,
         ncpu=ncpu,
         scheme=scheme,
@@ -1286,8 +1268,6 @@ def annotate(
         bit_score_threshold=bit_score_threshold,
         batch_size=batch_size,
         backend=backend,
-        igblastp=igblastp,
-        igblastn=igblastn,
         sequence_column=sequence_column,
         id_column=id_column,
     )

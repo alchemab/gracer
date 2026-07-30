@@ -183,7 +183,7 @@ def annotate(
         typer.Option(
             "--bit-score-threshold",
             "-t",
-            help="HMMER bit score threshold (only applies to --backend hmmer).",
+            help="Score threshold applied to both HMMER bitscores and NW log2-odds (same scale within a small offset). Ignored by igblast backends.",
             rich_help_panel="Numbering",
         ),
     ] = 80,
@@ -257,7 +257,7 @@ def annotate(
     from gracer.annotation.germline import _ensure_loaded as _load_germlines
     from gracer.runner import (airr_csv_output, airr_parquet_output,
                                   airr_tsv_output, all_species,
-                                  stream_gracer_labelled)
+                                  stream_with_ids)
 
     _load_germlines()
 
@@ -315,13 +315,8 @@ def annotate(
             raise typer.Exit(1)
         species = [match]
 
-    igblastp = backend is Backend.igblastp
-    igblastn = backend is Backend.igblastn
-    igblast_mode = igblastp or igblastn
-    # stream_gracer still validates its own backend against {"nw","hmmer"};
-    # the igblast branch inside the runner short-circuits before that check,
-    # but pass "nw" defensively so a future change there can't trip us up.
-    runner_backend = "nw" if igblast_mode else backend.value
+    igblast_mode = backend in (Backend.igblastp, Backend.igblastn)
+    runner_backend = backend.value
 
     if igblast_mode and scheme_value != "imgt":
         _err.print(
@@ -336,7 +331,7 @@ def annotate(
         assign_germline = True
 
     # Stdin is materialised (auto-detect needs to peek at bytes); file paths
-    # flow through stream_gracer_labelled untouched so tabular chunks stream.
+    # flow through stream_with_ids untouched so tabular chunks stream.
     if input_file == "-":
         try:
             labelled_input: "str | list[tuple[str, str]]" = _stdin_id_seq_pairs(
@@ -356,7 +351,7 @@ def annotate(
             "csv": airr_csv_output,
             "tsv": airr_tsv_output,
         }[output_format]
-        _stream = stream_gracer_labelled(
+        _stream = stream_with_ids(
             labelled_input,
             scheme=scheme_value,
             restrict=resolved_restrict,
@@ -367,8 +362,6 @@ def annotate(
             species=species,
             bit_score_threshold=bit_score_threshold,
             backend=runner_backend,
-            igblastp=igblastp,
-            igblastn=igblastn,
             sequence_column=sequence_column,
         )
         if sys.stderr.isatty():

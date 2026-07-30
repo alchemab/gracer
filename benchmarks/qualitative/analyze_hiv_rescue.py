@@ -56,8 +56,8 @@ def _len_nogap(s):
 
 
 def run_gracer_hmmer(seqs):
-    from gracer import run_gracer
-    results = run_gracer(
+    from gracer import number
+    results = number(
         seqs, scheme=SCHEME, ncpu=8, backend="hmmer",
         assign_germline=False, restrict=["H"], species=["Homo sapiens"],
     )

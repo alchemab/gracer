@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from gracer import run_gracer
+from gracer import number
 
 BASE = Path(__file__).resolve().parent
 POOLS_DIR = BASE / "pools"
@@ -41,7 +41,7 @@ def process_pool(pool_path: Path) -> dict:
     df_in = pd.read_csv(pool_path)
     seqs = df_in["sequence"].tolist()
     t0 = time.time()
-    results = run_gracer(
+    results = number(
         seqs, scheme=SCHEME, ncpu=NCPU, backend=BACKEND,
         assign_germline=True, assign_d_gene=True,
         restrict=RESTRICT, species=SPECIES,

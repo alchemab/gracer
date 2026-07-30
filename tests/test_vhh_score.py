@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from gracer import run_gracer
+from gracer import number
 from gracer.annotation.vhh_score import compute_vhh_prob
 
 
@@ -118,7 +118,7 @@ def test_end_to_end_conventional_vh_scores_low():
     if current_header == "vh":
         vh_seq = "".join(current_lines)
     assert vh_seq is not None
-    results = run_gracer([vh_seq], scheme="imgt", assign_germline=False)
+    results = number([vh_seq], scheme="imgt", assign_germline=False)
     dom = results[0].domains[0]
     assert dom.chain_type == "H"
     assert dom.vhh_prob is not None
@@ -142,7 +142,7 @@ def test_end_to_end_light_chain_returns_none():
     if current_header == "vl":
         vl_seq = "".join(current_lines)
     assert vl_seq is not None
-    results = run_gracer([vl_seq], scheme="imgt", assign_germline=False)
+    results = number([vl_seq], scheme="imgt", assign_germline=False)
     dom = results[0].domains[0]
     assert dom.chain_type in ("K", "L")
     assert dom.vhh_prob is None

@@ -147,7 +147,7 @@ from pathlib import Path
 sys.path.insert(0, {bench_dir!r})
 import pandas as pd
 from utils import DATASETS
-from gracer import run_gracer
+from gracer import number
 
 dataset = {dataset!r}
 n = {n}
@@ -170,7 +170,7 @@ else:
     seqs = df["sequence_alignment_aa"].dropna().tolist()[:n]
 print(f"[infer] loaded {{len(seqs)}} sequences from {{path.name}}", flush=True)
 
-results = run_gracer(
+results = number(
     seqs,
     backend="profile_nw",
     scheme="imgt",

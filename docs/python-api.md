@@ -53,43 +53,47 @@ Returns the `Path` written. Raises `DatabaseError` if no database has been built
 
 ---
 
-## `run_gracer(sequences, ...)`
+## `number(sequences, ...)`
 
 ```python
-from gracer import run_gracer
+from gracer import number
 
-results = run_gracer(sequences, scheme="imgt", assign_germline=True)
+results = number(sequences, scheme="imgt", assign_germline=True)
 ```
 
-Returns `GracerResults` — one `SequenceResult` per input sequence, in the same order. Iterable and indexable like a list; call `.to_pandas()` to get a DataFrame.
+Returns `GracerResults` — one `SequenceResult` per input sequence, in the same order. Iterable, indexable, and sliceable; call `.to_pandas()` to get a DataFrame.
+
+Related entry points share the same parameters:
+
+- `stream(sequences, ...)` — generator variant; yields `SequenceResult` per input (bounded memory).
+- `stream_with_ids(input, ...)` — same, but yields `(id, result)` pairs; also accepts iterables of `(id, seq)` tuples.
+- `number_dataframe(df, ...)` — takes a DataFrame with a `sequence_aa` column, returns a joined DataFrame.
+- `annotate(input, outfile, ...)` — end-to-end file-in-file-out, writes TSV/CSV/Parquet.
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `sequences` | `list[str]` | — | Amino-acid sequences to number (or nucleotide when `igblastn=True`) |
+| `sequences` | `list[str] \| str \| Path` | — | Amino-acid sequences (or nucleotide when `backend="igblastn"`), or path to FASTA/TSV/CSV/Parquet |
 | `scheme` | `str` | `"imgt"` | Numbering scheme: `imgt`, `chothia`, `kabat`, `martin`, `aho` |
 | `assign_germline` | `bool` | `False` | Assign closest V/J germline genes |
 | `assign_d_gene` | `bool` | `False` | Also assign D gene (IGH, TRB, TRD only; requires `assign_germline=True`) |
 | `assign_c_gene` | `bool` | `False` | Also assign C gene / isotype (requires `assign_germline=True`; only useful when the input includes the constant region) |
-| `species` | `list[str] \| None` | `None` | Restrict germline assignment to these species; defaults to `["Homo sapiens", "Mus musculus"]` |
+| `species` | `list[str] \| None` | `None` | Restrict germline assignment to these species; `None` uses every species present in the loaded database |
 | `restrict` | `frozenset` | all chains | Chain types to accept: `H`, `K`, `L`, `A`, `B`, `G`, `D` |
-| `bit_score_threshold` | `float` | `80` | Alignment score threshold for accepting hits |
-| `backend` | `str` | `"nw"` | Alignment backend: `"nw"` (profile Needleman-Wunsch) or `"hmmer"` |
-| `igblastp` | `bool` | `False` | Route through `igblastp` (AA input) instead of HMM pipeline |
-| `igblastn` | `bool` | `False` | Route through `igblastn` (NT input) instead of HMM pipeline |
-| `annotate_regions` | `bool` | `False` | Include `fwr1_aa`/`cdr1_aa`/…/`fwr4_aa` columns when calling `.to_pandas()` |
-| `ncpu` | `int \| None` | `None` | CPU cores; `None` uses all available |
+| `bit_score_threshold` | `float` | `80` | Score threshold applied to both HMMER bitscores and NW log2-odds (same scale within a small offset); ignored by igblast backends |
+| `backend` | `str` | `"nw"` | Alignment backend: `"nw"`, `"hmmer"`, `"igblastp"` (AA input), or `"igblastn"` (NT input). The igblast backends bypass `scheme` |
+| `ncpu` | `int \| None` | `None` | CPU cores; `None` or `0` uses all available |
 | `database` | `str` | `"germline"` | HMM database name (advanced) |
 
 ```text
-input sequence → run_gracer() → SequenceResult
-                                       ├── sequence
-                                       ├── top_score
-                                       ├── hit_table
-                                       └── domains: [DomainResult, ...]
-                                                         ├── chain_type
-                                                         ├── numbering
-                                                         ├── cdr3_aa
-                                                         └── ...
+input sequence → number() → SequenceResult
+                                   ├── sequence
+                                   ├── top_score
+                                   ├── hit_table
+                                   └── domains: [DomainResult, ...]
+                                                     ├── chain_type
+                                                     ├── numbering
+                                                     ├── cdr3_aa
+                                                     └── ...
 ```
 
 Most sequences yield a single `DomainResult`. Multi-domain constructs (scFv, bispecifics) yield more only under `backend="hmmer"`; the default `nw` backend always returns at most one domain.
@@ -99,6 +103,8 @@ Most sequences yield a single `DomainResult`. Multi-domain constructs (scFv, bis
 ## `SequenceResult`
 
 One result per input sequence (`sequence`, `domains`, `top_score`, `hit_table`). All `DomainResult` attributes are also accessible directly on `SequenceResult` as convenience properties that delegate to `domains[0]` and return `None` when no domain was found — `results[0].chain_type` is equivalent to `results[0].domains[0].chain_type`.
+
+For **multi-domain sequences** (scFv, bispecifics under `backend="hmmer"`) the convenience properties still return `domains[0]` only; iterate `.domains` for full coverage. A `UserWarning` is emitted the first time this happens so silent data loss is easy to spot.
 
 ---
 
@@ -114,7 +120,7 @@ One numbered variable domain. Multiple `DomainResult` objects appear in `Sequenc
 | `species` | `str` | HMM-assigned species |
 | `scheme` | `str` | Numbering scheme |
 | `evalue` / `bitscore` | `float` | HMMER statistics for this domain hit |
-| `germlines` | `dict` | Germline assignment data; populated only with `assign_germline=True` |
+| `germlines` | `GermlinesDict` | Germline assignment data (typed dict, keys optional); populated only with `assign_germline=True`. Prefer the convenience properties below |
 | `v_call` / `j_call` | `str \| None` | Germline gene names |
 | `v_call_species` / `j_call_species` | `str \| None` | Species of the assigned germline |
 | `v_call_identity` / `j_call_identity` | `float \| None` | Fractional identity to the assigned germline |
@@ -145,14 +151,14 @@ One numbered variable domain. Multiple `DomainResult` objects appear in `Sequenc
 **Access CDRs and germline calls:**
 
 ```python
-from gracer import run_gracer
+from gracer import number
 
 sequences = [
     "QVQLVQSGVEVKKPGASVKVSCKASGYTFTNYYMYWVRQAPGQGLEWMGGINPSNGGTNFNEKFKNRVTLTTDSSTTTAYMELKSLQFDDTAVYYCARRDYRFDMGFDYWGQGTTVTVSS",
     "DIEIVLTQSPATLSLSPGERATLSCRASKGVSTSGYSYLHWYQQKPGQAPRLLIYLASYLESGVPARFSGSGSGTDFTLTISSLEPEDFAVYYCQHSRDLPLTFGGGTKVEIK",
 ]
 
-results = run_gracer(
+results = number(
     sequences,
     scheme="imgt",
     assign_germline=True,
@@ -178,7 +184,7 @@ for (pos, ins), aa in r.numbering:
 **Multi-domain sequences** (scFv, bispecific, tandem-VH):
 
 ```python
-results = run_gracer([scfv_sequence], scheme="imgt")
+results = number([scfv_sequence], scheme="imgt", backend="hmmer")
 for domain in results[0].domains:
     print(domain.chain_type, domain.start, domain.end, domain.cdr3_aa)
 ```
@@ -186,10 +192,10 @@ for domain in results[0].domains:
 **Export to a DataFrame:**
 
 ```python
-from gracer import run_gracer
+from gracer import number
 
-results = run_gracer(sequences, scheme="imgt", assign_germline=True, annotate_regions=True)
-df = results.to_pandas()
+results = number(sequences, scheme="imgt", assign_germline=True)
+df = results.to_pandas(annotate_regions=True)
 df.to_csv("numbered.csv", index=False)
 ```
 
@@ -204,7 +210,7 @@ GRACER uses the germline database itself to determine the correct boundaries. IM
 For light chains (IGK/IGL), `v_region` and `j_region` therefore include the germline-attributed CDR3 residues:
 
 ```python
-results = run_gracer(
+results = number(
     ["DIEIVLTQSPATLSLSPGERATLSCRASKGVSTSGYSYLHWYQQKPGQAPRLLIYLASYLESGVPARFSGSGSGTDFTLTISSLEPEDFAVYYCQHSRDLPLTFGGGTKVEIK"],
     scheme="imgt",
     assign_germline=True,

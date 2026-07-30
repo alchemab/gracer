@@ -22,9 +22,10 @@ from .annotation.germline import IMGT_N_STATES  # noqa: F401 — re-exported for
 from .annotation.germline import all_germlines  # noqa: F401 — re-exported; cli imports via runner
 from .annotation.germline import _batch_germline_assignment, _DomainSpec, _ensure_loaded
 from .annotation.germline import all_species as all_species  # noqa: F401 — re-exported; cli imports via runner
+from .build_database import label_to_key
 from .numbering import StateVector
 from .numbering.compact import _CompactNumbering
-from .numbering.hmm import HMM_path, run_hmmer  # noqa: F401 — re-exported
+from .numbering.hmm import HMM_path, _get_hmms, run_hmmer  # noqa: F401 — re-exported
 from .numbering.profile_nw import Profile, run_profile_nw, get_filtered_profiles, _process_sequence, predict_chain_types
 from .models import DomainResult, GracerResults, SequenceResult  # noqa: F401 — re-exported
 from .annotation.output import airr_csv_output as airr_csv_output  # noqa: F401 — re-exported for cli
@@ -355,6 +356,113 @@ def _number_worker(
     return number_sequences_from_alignment(
         sequences, alignments, scheme, restrict, assign_germline, assign_d_gene, assign_c_gene, species
     )
+
+
+# ── Combined HMM-scan + numbering worker ─────────────────────────────────────
+# The old parallel HMMer path ran the scan on the main thread and shipped
+# alignments to workers for numbering. Alignment tuples pickle at ~1.6 KB/seq,
+# and main-process pickle/unpickle capped Pool(N) speedup at ~2.3x on 10 cores.
+# Mirroring the NW pattern — each worker does both scan and number on its own
+# chunk — eliminates that IPC; only the SequenceResult return still crosses.
+
+def _hmm_pool_init(
+    database: str,
+    user_restrict: frozenset[str],
+    species_prefix: tuple[str, ...] | None,
+) -> None:
+    """Pre-warm the worker-local HMM cache for the three restricts a worker
+    can see: user's full restrict, H-narrowed, KL-narrowed. Any run_hmmer call
+    inside the worker then hits the module-level cache instead of disk."""
+    for r in (user_restrict, user_restrict & _H_RESTRICT, user_restrict & _KL_RESTRICT):
+        if r:
+            _get_hmms(database, r, species_prefix)
+
+
+def _effective_hmm_restrict(pred: str | None, user: frozenset[str]) -> frozenset[str]:
+    """Narrow user restrict based on pre-classification. Mirrors _hmmer_scan_batch."""
+    if pred == "H":
+        narrowed = user & _H_RESTRICT
+        return narrowed if narrowed else user
+    if pred == "KL":
+        narrowed = user & _KL_RESTRICT
+        return narrowed if narrowed else user
+    return user
+
+
+def _hmm_align_and_number_worker(args: tuple[Any, ...]) -> list[SequenceResult]:
+    """Combined worker: HMM scan (grouped by pre-classification prediction, if
+    supplied) then numbering on the chunk, all in-process."""
+    (
+        chunk_seqs, chunk_preds, database, bit_score_threshold, scheme, restrict,
+        assign_germline, assign_d_gene, assign_c_gene, species, hmmer_species,
+    ) = args
+    user_frozen = frozenset(restrict)
+
+    if any(p is not None for p in chunk_preds):
+        groups: dict[frozenset[str], list[tuple[int, tuple[str, str]]]] = defaultdict(list)
+        for i, (pred, named_seq) in enumerate(zip(chunk_preds, chunk_seqs)):
+            groups[_effective_hmm_restrict(pred, user_frozen)].append((i, named_seq))
+        alignments: list[Any] = [None] * len(chunk_seqs)
+        for eff_restrict, members in groups.items():
+            group_seqs = [ns for _, ns in members]
+            group_alns = run_hmmer(
+                group_seqs, hmm_database=database, ncpu=1,
+                bit_score_threshold=bit_score_threshold,
+                hmmer_species=hmmer_species, restrict=eff_restrict,
+            )
+            for (orig_idx, _), aln in zip(members, group_alns):
+                alignments[orig_idx] = aln
+    else:
+        alignments = run_hmmer(
+            list(chunk_seqs), hmm_database=database, ncpu=1,
+            bit_score_threshold=bit_score_threshold,
+            hmmer_species=hmmer_species, restrict=user_frozen,
+        )
+
+    return number_sequences_from_alignment(
+        chunk_seqs, alignments, scheme, restrict,
+        assign_germline, assign_d_gene, assign_c_gene, species,
+    )
+
+
+def _hmm_pool_batch(
+    batch_seqs: list[tuple[str, str]],
+    pool: Any,
+    ncpu: int,
+    pre_profiles: list[Profile] | None,
+    needs_preclass: bool,
+    database: str,
+    bit_score_threshold: float,
+    scheme: str,
+    restrict: frozenset[str] | set[str],
+    assign_germline: bool,
+    assign_d_gene: bool,
+    assign_c_gene: bool,
+    species: list[str] | None,
+    hmmer_species: list[str] | None,
+) -> list[SequenceResult]:
+    """Dispatch one batch through the combined-worker HMMer path. Runs
+    pre-classification on the main thread (needed only when user restrict spans
+    H+KL), then fans (chunk_seqs, chunk_preds) out to workers."""
+    if needs_preclass:
+        assert pre_profiles is not None
+        preds: list[str | None] = predict_chain_types(
+            [s for _, s in batch_seqs], pre_profiles, bit_score_threshold, ncpu,
+        )
+    else:
+        preds = [None] * len(batch_seqs)
+    chunksize = max(1, math.ceil(len(batch_seqs) / ncpu))
+    chunk_args = [
+        (
+            batch_seqs[i:i + chunksize],
+            preds[i:i + chunksize],
+            database, bit_score_threshold, scheme, restrict,
+            assign_germline, assign_d_gene, assign_c_gene, species,
+            hmmer_species,
+        )
+        for i in range(0, len(batch_seqs), chunksize)
+    ]
+    return list(_chain.from_iterable(pool.map(_hmm_align_and_number_worker, chunk_args)))
 
 
 def _nw_align_and_number_worker(args: tuple[Any, ...]) -> list[SequenceResult]:
@@ -774,28 +882,35 @@ def number(
                 _chain.from_iterable(pool.map(_nw_shared_worker, worker_args))
             )
     elif backend == "hmmer" and ncpu > 1:
-        # restrict=None: fetch all profiles so _hmmer_scan_batch can run NW
-        # pre-classification across the full H/KL space.
-        pre_profiles = get_filtered_profiles(database, _hmmer_species, restrict=None)
-        with _POOL_CTX.Pool(ncpu) as pool:
+        user_frozen = frozenset(restrict)
+        needs_preclass = bool(user_frozen & _H_RESTRICT) and bool(user_frozen & _KL_RESTRICT)
+        pre_profiles = (
+            get_filtered_profiles(database, _hmmer_species, restrict=None)
+            if needs_preclass else None
+        )
+        species_prefix = (
+            tuple(label_to_key(s) for s in _hmmer_species)
+            if _hmmer_species else None
+        )
+        with _POOL_CTX.Pool(
+            ncpu, initializer=_hmm_pool_init,
+            initargs=(database, user_frozen, species_prefix),
+        ) as pool:
             for batch in _grouper(batch_size, unique_inputs):
                 batch_seqs = [(str(i), s) for i, s in enumerate(batch)]
-                alignments = _hmmer_scan_batch(
-                    batch_seqs, pre_profiles, ncpu, database,
-                    bit_score_threshold, _hmmer_species, restrict,
-                )
                 if len(batch_seqs) >= _POOL_THRESHOLD_HMMER:
-                    chunksize = max(1, math.ceil(len(batch_seqs) / ncpu))
-                    num_worker_args = [
-                        (sc, ac, scheme, restrict, assign_germline, assign_d_gene, assign_c_gene, species)
-                        for sc, ac in zip(
-                            _grouper(chunksize, batch_seqs), _grouper(chunksize, alignments)
-                        )
-                    ]
-                    unique_results.extend(
-                        _chain.from_iterable(pool.map(_number_worker, num_worker_args))
-                    )
+                    unique_results.extend(_hmm_pool_batch(
+                        batch_seqs, pool, ncpu, pre_profiles, needs_preclass,
+                        database, bit_score_threshold, scheme, restrict,
+                        assign_germline, assign_d_gene, assign_c_gene, species,
+                        _hmmer_species,
+                    ))
                 else:
+                    # Small batch: skip pool coordination, serial on main.
+                    alignments = _hmmer_scan_batch(
+                        batch_seqs, pre_profiles or [], ncpu, database,
+                        bit_score_threshold, _hmmer_species, restrict,
+                    )
                     unique_results.extend(number_sequences_from_alignment(
                         batch_seqs, alignments, scheme, restrict,
                         assign_germline, assign_d_gene, assign_c_gene, species,
@@ -985,28 +1100,36 @@ def _stream_iter(
                 )
                 yield from _yield_batch(unique_results, batch, batch_to_unique)
     elif backend == "hmmer" and ncpu > 1:
-        pre_profiles = get_filtered_profiles(database, _hmmer_species, restrict=None)
-        with _POOL_CTX.Pool(ncpu) as pool:
+        user_frozen = frozenset(restrict)
+        needs_preclass = bool(user_frozen & _H_RESTRICT) and bool(user_frozen & _KL_RESTRICT)
+        pre_profiles = (
+            get_filtered_profiles(database, _hmmer_species, restrict=None)
+            if needs_preclass else None
+        )
+        species_prefix = (
+            tuple(label_to_key(s) for s in _hmmer_species)
+            if _hmmer_species else None
+        )
+        with _POOL_CTX.Pool(
+            ncpu, initializer=_hmm_pool_init,
+            initargs=(database, user_frozen, species_prefix),
+        ) as pool:
             for batch in _grouper(batch_size, sequences):
                 for s in batch:
                     validate_sequence(s)
                 unique_seqs, batch_to_unique = _dedup_batch(batch)
-                alignments = _hmmer_scan_batch(
-                    unique_seqs, pre_profiles, ncpu, database,
-                    bit_score_threshold, _hmmer_species, restrict,
-                )
                 if len(unique_seqs) >= _POOL_THRESHOLD_HMMER:
-                    chunksize = max(1, math.ceil(len(unique_seqs) / ncpu))
-                    num_worker_args = [
-                        (sc, ac, scheme, restrict, assign_germline, assign_d_gene, assign_c_gene, species)
-                        for sc, ac in zip(
-                            _grouper(chunksize, unique_seqs), _grouper(chunksize, alignments)
-                        )
-                    ]
-                    unique_results = list(
-                        _chain.from_iterable(pool.map(_number_worker, num_worker_args))
+                    unique_results = _hmm_pool_batch(
+                        unique_seqs, pool, ncpu, pre_profiles, needs_preclass,
+                        database, bit_score_threshold, scheme, restrict,
+                        assign_germline, assign_d_gene, assign_c_gene, species,
+                        _hmmer_species,
                     )
                 else:
+                    alignments = _hmmer_scan_batch(
+                        unique_seqs, pre_profiles or [], ncpu, database,
+                        bit_score_threshold, _hmmer_species, restrict,
+                    )
                     unique_results = number_sequences_from_alignment(
                         unique_seqs, alignments, scheme, restrict,
                         assign_germline, assign_d_gene, assign_c_gene, species,

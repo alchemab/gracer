@@ -2,7 +2,6 @@ from importlib.metadata import version as _pkg_version
 from pathlib import Path
 from typing import Annotated
 
-import click
 import typer
 from rich.console import Console
 from typer.core import TyperGroup
@@ -19,7 +18,7 @@ class _OrderedGroup(TyperGroup):
 
     _COMMAND_ORDER = ("annotate", "db", "validate")
 
-    def list_commands(self, ctx: click.Context) -> list[str]:
+    def list_commands(self, ctx: typer.Context) -> list[str]:
         known = set(self.commands)
         ordered = [c for c in self._COMMAND_ORDER if c in known]
         return ordered + [c for c in self.commands if c not in self._COMMAND_ORDER]

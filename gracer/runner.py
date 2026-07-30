@@ -882,39 +882,62 @@ def number(
                 _chain.from_iterable(pool.map(_nw_shared_worker, worker_args))
             )
     elif backend == "hmmer" and ncpu > 1:
+        # Dispatch every unique sequence in a single pool.map — number() keeps
+        # all results in memory anyway, so the per-batch loop only added serial
+        # pool.map coordination overhead. Over-subscribe chunks (4× ncpu) so
+        # Pool's dynamic work-stealing masks per-chunk time variance from long
+        # CDR3s / harder sequences. stream() still batches for bounded memory.
         user_frozen = frozenset(restrict)
         needs_preclass = bool(user_frozen & _H_RESTRICT) and bool(user_frozen & _KL_RESTRICT)
-        pre_profiles = (
-            get_filtered_profiles(database, _hmmer_species, restrict=None)
-            if needs_preclass else None
-        )
-        species_prefix = (
-            tuple(label_to_key(s) for s in _hmmer_species)
-            if _hmmer_species else None
-        )
-        with _POOL_CTX.Pool(
-            ncpu, initializer=_hmm_pool_init,
-            initargs=(database, user_frozen, species_prefix),
-        ) as pool:
-            for batch in _grouper(batch_size, unique_inputs):
-                batch_seqs = [(str(i), s) for i, s in enumerate(batch)]
-                if len(batch_seqs) >= _POOL_THRESHOLD_HMMER:
-                    unique_results.extend(_hmm_pool_batch(
-                        batch_seqs, pool, ncpu, pre_profiles, needs_preclass,
-                        database, bit_score_threshold, scheme, restrict,
-                        assign_germline, assign_d_gene, assign_c_gene, species,
-                        _hmmer_species,
-                    ))
-                else:
-                    # Small batch: skip pool coordination, serial on main.
-                    alignments = _hmmer_scan_batch(
-                        batch_seqs, pre_profiles or [], ncpu, database,
-                        bit_score_threshold, _hmmer_species, restrict,
-                    )
-                    unique_results.extend(number_sequences_from_alignment(
-                        batch_seqs, alignments, scheme, restrict,
-                        assign_germline, assign_d_gene, assign_c_gene, species,
-                    ))
+        all_named = [(str(i), s) for i, s in enumerate(unique_inputs)]
+        if len(all_named) < _POOL_THRESHOLD_HMMER:
+            # Tiny input: Pool spawn cost dominates; run serially on main.
+            pre_profiles = (
+                get_filtered_profiles(database, _hmmer_species, restrict=None)
+                if needs_preclass else []
+            )
+            alignments = _hmmer_scan_batch(
+                all_named, pre_profiles, ncpu, database,
+                bit_score_threshold, _hmmer_species, restrict,
+            )
+            unique_results = number_sequences_from_alignment(
+                all_named, alignments, scheme, restrict,
+                assign_germline, assign_d_gene, assign_c_gene, species,
+            )
+        else:
+            pre_profiles = (
+                get_filtered_profiles(database, _hmmer_species, restrict=None)
+                if needs_preclass else None
+            )
+            species_prefix = (
+                tuple(label_to_key(s) for s in _hmmer_species)
+                if _hmmer_species else None
+            )
+            if needs_preclass:
+                preds: list[str | None] = predict_chain_types(
+                    unique_inputs, pre_profiles, bit_score_threshold, ncpu,
+                )
+            else:
+                preds = [None] * len(all_named)
+            n_chunks = max(ncpu, ncpu * 4)
+            chunksize = max(1, math.ceil(len(all_named) / n_chunks))
+            chunk_args = [
+                (
+                    all_named[i:i + chunksize],
+                    preds[i:i + chunksize],
+                    database, bit_score_threshold, scheme, restrict,
+                    assign_germline, assign_d_gene, assign_c_gene, species,
+                    _hmmer_species,
+                )
+                for i in range(0, len(all_named), chunksize)
+            ]
+            with _POOL_CTX.Pool(
+                ncpu, initializer=_hmm_pool_init,
+                initargs=(database, user_frozen, species_prefix),
+            ) as pool:
+                unique_results = list(
+                    _chain.from_iterable(pool.map(_hmm_align_and_number_worker, chunk_args))
+                )
     else:
         # Serial path: ncpu == 1 (nw or hmmer).
         pre_profiles = (

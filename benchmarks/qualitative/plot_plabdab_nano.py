@@ -9,7 +9,7 @@ Two panels:
       binned as ≤10 / 11-15 / 16-20 / 21-25 / 26-30 / 31+.
 
 Usage (from benchmarks/):
-    conda run -n better_anarci python qualitative/plot_plabdab_nano.py
+    python qualitative/plot_plabdab_nano.py
 """
 from __future__ import annotations
 

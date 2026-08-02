@@ -10,8 +10,8 @@ Reads per-tool CSVs produced by compare.py and generates 4 figure types:
 All figures saved to qualitative/results/plots/.
 
 Usage (from benchmarks/):
-    conda run -n better_anarci python qualitative/visualize.py
-    conda run -n better_anarci python qualitative/visualize.py --datasets therasabdab
+    python qualitative/visualize.py
+    python qualitative/visualize.py --datasets therasabdab
 """
 from __future__ import annotations
 

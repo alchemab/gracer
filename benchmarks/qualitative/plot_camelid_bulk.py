@@ -11,7 +11,7 @@ Three panels:
       an effect.
 
 Usage (from benchmarks/):
-    conda run -n better_anarci python qualitative/plot_camelid_bulk.py
+    python qualitative/plot_camelid_bulk.py
 """
 from __future__ import annotations
 

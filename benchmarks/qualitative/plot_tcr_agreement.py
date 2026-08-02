@@ -9,7 +9,7 @@ vs the GRACER-HMMER reference numbering, bucketed by IMGT region
 FR4 118-128).
 
 Usage (from benchmarks/):
-    conda run -n better_anarci python qualitative/plot_tcr_agreement.py
+    python qualitative/plot_tcr_agreement.py
 """
 from __future__ import annotations
 

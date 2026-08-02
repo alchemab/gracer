@@ -14,7 +14,7 @@ of the tetrad residues, other tools' coverage/annotation is evaluated on
 the same VHH subset regardless of whether they emit a score themselves.
 
 Usage (from benchmarks/):
-    conda run -n better_anarci python qualitative/analyze_camelid_bulk.py
+    python qualitative/analyze_camelid_bulk.py
 """
 from __future__ import annotations
 

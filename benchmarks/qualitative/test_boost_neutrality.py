@@ -11,8 +11,7 @@ The boost is disabled by monkey-patching _IG_CHAINS to an empty frozenset
 and clearing the HMM cache between runs so profiles are re-tuned.
 
 Usage (from benchmarks/):
-    PYTHONPATH=/Users/aretasg/software_projects/gracer conda run -n better_anarci \\
-        python qualitative/test_boost_neutrality.py --n 5000
+    python qualitative/test_boost_neutrality.py --n 5000
 """
 from __future__ import annotations
 

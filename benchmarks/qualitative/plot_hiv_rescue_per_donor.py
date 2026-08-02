@@ -8,7 +8,7 @@ basis) and compute the fraction where GRACER-HMMER emits a canonical FR4
 the pooled rate from Table 9 is overlaid as a horizontal marker per bucket.
 
 Usage (from benchmarks/):
-    conda run -n better_anarci python qualitative/plot_hiv_rescue_per_donor.py
+    python qualitative/plot_hiv_rescue_per_donor.py
 """
 from __future__ import annotations
 

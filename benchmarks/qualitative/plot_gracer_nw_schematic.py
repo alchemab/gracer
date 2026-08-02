@@ -8,7 +8,7 @@ the flow highlight the design choices that distinguish this backend from
 ANARCI's external-hmmscan pipeline.
 
 Usage (from benchmarks/):
-    conda run -n better_anarci python qualitative/plot_gracer_nw_schematic.py
+    python qualitative/plot_gracer_nw_schematic.py
 """
 from __future__ import annotations
 

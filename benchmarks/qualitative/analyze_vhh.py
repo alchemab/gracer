@@ -11,7 +11,7 @@ concordance number would be a self-referential comparison across tools
 drawing from the same tiny reference set.
 
 Usage (from benchmarks/):
-    conda run -n better_anarci python qualitative/analyze_vhh.py
+    python qualitative/analyze_vhh.py
 """
 from __future__ import annotations
 

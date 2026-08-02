@@ -48,8 +48,8 @@ Outputs
 
 Usage
 -----
-    conda run -n better_anarci python qualitative/partial_seq_analysis.py
-    conda run -n better_anarci python qualitative/partial_seq_analysis.py --datasets oas_heavy --n 50000
+    python qualitative/partial_seq_analysis.py
+    python qualitative/partial_seq_analysis.py --datasets oas_heavy --n 50000
 """
 from __future__ import annotations
 

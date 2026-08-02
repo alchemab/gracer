@@ -13,7 +13,7 @@ Split reporting by chain (TRB vs TRA), inferred from seq_id ordering
 (compare.py loads OTS as [beta_0..N/2-1] then [alpha_N/2..N-1]).
 
 Usage (from benchmarks/):
-    conda run -n better_anarci python qualitative/analyze_tcr.py
+    python qualitative/analyze_tcr.py
 """
 from __future__ import annotations
 

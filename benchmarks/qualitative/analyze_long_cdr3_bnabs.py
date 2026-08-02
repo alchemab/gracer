@@ -13,7 +13,7 @@ three stress axes:
   - BLV1H12 / BOV-2        — bovine ultralong CDRH3 (61-63 aa, cysteine knob)
 
 Usage (from benchmarks/):
-    conda run -n better_anarci python qualitative/analyze_long_cdr3_bnabs.py
+    python qualitative/analyze_long_cdr3_bnabs.py
 """
 from __future__ import annotations
 

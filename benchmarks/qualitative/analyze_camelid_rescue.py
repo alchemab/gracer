@@ -11,7 +11,7 @@ naturally long CDR3s — GRACER produces full FR4 annotations for a
 non-trivial fraction of sequences ANARCI leaves truncated.
 
 Usage (from benchmarks/):
-    conda run -n better_anarci python qualitative/analyze_camelid_rescue.py
+    python qualitative/analyze_camelid_rescue.py
 """
 from __future__ import annotations
 

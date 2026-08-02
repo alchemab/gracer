@@ -19,9 +19,9 @@ if a stale backup or stale snapshot directory is present, to avoid clobbering
 work from a prior interrupted run.
 
 Usage (from repo root):
-    conda run -n better_anarci python benchmarks/qualitative/bench_ogrdb_vs_genedb.py
-    conda run -n better_anarci python benchmarks/qualitative/bench_ogrdb_vs_genedb.py --n 5000
-    conda run -n better_anarci python benchmarks/qualitative/bench_ogrdb_vs_genedb.py --skip-build
+    python benchmarks/qualitative/bench_ogrdb_vs_genedb.py
+    python benchmarks/qualitative/bench_ogrdb_vs_genedb.py --n 5000
+    python benchmarks/qualitative/bench_ogrdb_vs_genedb.py --skip-build
 """
 from __future__ import annotations
 

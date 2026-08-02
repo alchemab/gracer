@@ -16,8 +16,8 @@ Outputs (to results/plots/):
   partial_fpr_{dataset}.png             — "false positive" risk: CDR3 assigned on incomplete seqs
 
 Usage:
-    conda run -n better_anarci python qualitative/analyze_partial.py
-    conda run -n better_anarci python qualitative/analyze_partial.py --datasets oas_heavy --n 50000
+    python qualitative/analyze_partial.py
+    python qualitative/analyze_partial.py --datasets oas_heavy --n 50000
 """
 from __future__ import annotations
 

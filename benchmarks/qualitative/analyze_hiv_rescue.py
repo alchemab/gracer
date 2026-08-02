@@ -10,7 +10,7 @@ studies and reports the rescue rate by CDR3 length bucket:
   - Z258   (Huang_2016)    — VRC-PG05 donor
 
 Usage:
-    conda run -n better_anarci python benchmarks/qualitative/analyze_hiv_rescue.py
+    python benchmarks/qualitative/analyze_hiv_rescue.py
 """
 from __future__ import annotations
 

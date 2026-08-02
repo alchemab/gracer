@@ -8,8 +8,8 @@ with columns: seq_id, sequence, chain_type, v_call, j_call, numbering,
 Tools: GRACER-hmmer, GRACER-NW, ANARCI, ANARCI-II, immunum, antpack
 
 Usage (from benchmarks/):
-    conda run -n better_anarci python qualitative/compare.py
-    conda run -n better_anarci python qualitative/compare.py --datasets therasabdab --n 100
+    python qualitative/compare.py
+    python qualitative/compare.py --datasets therasabdab --n 100
 """
 from __future__ import annotations
 

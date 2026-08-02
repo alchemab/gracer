@@ -7,7 +7,7 @@ contaminated reads are excluded by the FR4 canonicalness filter, so any
 residual disagreement reflects genuine numbering differences.
 
 Usage (from benchmarks/):
-    conda run -n better_anarci python qualitative/plot_cdr_lengths_canonical.py
+    python qualitative/plot_cdr_lengths_canonical.py
 """
 from __future__ import annotations
 

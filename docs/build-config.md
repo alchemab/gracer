@@ -8,7 +8,7 @@ For common receptor-class builds, `--preset` skips the YAML step. Presets are re
 
 | Preset | Source | Species | Loci |
 | --- | --- | --- | --- |
-| `antibody` | OGRDB | *Homo sapiens*, *Mus musculus* (C57BL/6, C57BL/6J) | IGH, IGK, IGL |
+| `antibody` | IMGT/GENE-DB | *Homo sapiens*, *Mus musculus* | IGH, IGK, IGL |
 | `tcr` | IMGT/GENE-DB | *Homo sapiens*, *Mus musculus* | TRA, TRB, TRG, TRD |
 | `vhh` | IMGT/GENE-DB | *Vicugna pacos* | IGH |
 | `vnar` | IMGT/V-QUEST reference (bundled) | Chondrichthyes (8 shark taxa) | IGH |
@@ -37,7 +37,7 @@ When you run `gracer db build`, the config is picked from the first source that 
 1. `--preset` — one or more built-in presets (highest priority).
 2. `--build-config PATH` — explicit path to a YAML file.
 3. `./build_config.yml` — a file named `build_config.yml` in the current working directory (picked up implicitly).
-4. Package default — `default_build_config.yml` shipped with gracer (OGRDB: *Homo sapiens*, *Mus musculus* C57BL/6 + C57BL/6J).
+4. Package default — `default_build_config.yml` shipped with gracer (IMGT/GENE-DB: *Homo sapiens*, *Mus musculus*, IG loci only).
 
 `--preset` and `--build-config` cannot be combined; passing both is a hard error. If a stray `build_config.yml` sits in your working directory, step 3 will silently take precedence over the package default — run from a clean directory or pass `--build-config` explicitly to avoid surprises.
 
@@ -48,36 +48,42 @@ filters:
   exclude_pseudogenes: true
   exclude_partial: true
 
-ogrdb:
+gene_db:
   enabled: true
   version: latest
   species:
     - label: "Homo sapiens"
-    - label: "Mus musculus"
-      strains:
-        - "C57BL/6"
-        - "C57BL/6J"
-
-gene_db:
-  enabled: false
-  version: latest
-  species:
-    - label: "Rattus norvegicus_BN; Sprague-Dawley"
-      loci: [IGH]
-    - label: "Rattus norvegicus_BN/SsNHsdMCW"
-      loci: [IGK, IGL]
-    - label: "Oryctolagus cuniculus"
-      loci: [IGH, IGK]
-    - label: "Oryctolagus cuniculus_Thorbecke inbred"
-      loci: [IGL]
-    - label: "Sus scrofa"
       loci: [IGH, IGK, IGL]
-    - label: "Vicugna pacos"
-      loci: [IGH]
-    - label: "Bos taurus_Holstein"
-      loci: [IGH]
-    - label: "Bos taurus_Hereford"
-      loci: [IGK, IGL]
+    - label: "Mus musculus"
+      loci: [IGH, IGK, IGL]
+  # Additional species available in GENE-DB (add to species: above to include):
+  #   - label: "Rattus norvegicus_BN; Sprague-Dawley"
+  #     loci: [IGH]
+  #   - label: "Rattus norvegicus_BN/SsNHsdMCW"
+  #     loci: [IGK, IGL]
+  #   - label: "Oryctolagus cuniculus"
+  #     loci: [IGH, IGK]
+  #   - label: "Oryctolagus cuniculus_Thorbecke inbred"
+  #     loci: [IGL]
+  #   - label: "Sus scrofa"
+  #     loci: [IGH, IGK, IGL]
+  #   - label: "Vicugna pacos"
+  #     loci: [IGH]
+  #   - label: "Bos taurus_Holstein"
+  #     loci: [IGH]
+  #   - label: "Bos taurus_Hereford"
+  #     loci: [IGK, IGL]
+
+# Uncomment to add OGRDB alleles alongside (or instead of) GENE-DB.
+# ogrdb:
+#   enabled: true
+#   version: latest
+#   species:
+#     - label: "Homo sapiens"
+#     - label: "Mus musculus"
+#       strains:
+#         - "C57BL/6"
+#         - "C57BL/6J"
 
 custom_fasta: []
 ```
@@ -106,13 +112,13 @@ gracer.save_build_config("custom/path.yml")   # custom destination
 
 ## Germline sources
 
-**OGRDB** (default) — [Open Germline Receptor Database](https://ogrdb.airr-community.org). Curated, versioned germline sets hosted by the AIRR Community. Currently covers *Homo sapiens*, *Mus musculus*, and *Macaca mulatta*.
+**GENE-DB** (default) — weekly snapshots of IMGT/GENE-DB archived at [JamieHeather/genedb-releases](https://github.com/JamieHeather/genedb-releases). Broad species coverage; canonical IMGT allele nomenclature familiar to users of ANARCI, IgBLAST, and other downstream tools. Fetched as a single static file per release from GitHub.
 
-**GENE-DB** (optional) — weekly snapshots of IMGT/GENE-DB archived at [JamieHeather/genedb-releases](https://github.com/JamieHeather/genedb-releases). Provides broader species coverage. Disabled by default (`enabled: false`); set `enabled: true` to activate.
+**OGRDB** (optional) — [Open Germline Receptor Database](https://ogrdb.airr-community.org). AIRR-Community-stewarded, evidence-based germline sets with monotonic per-set version numbers ideal for exact pinning. Currently covers *Homo sapiens*, *Mus musculus*, and *Macaca mulatta*. Disabled by default (`enabled: false`); set `enabled: true` to activate. Enable when you need evidence-based inclusion criteria or per-set version pinning; concordance with GENE-DB on human V-gene calls is ≥98% (see [publication §3.5](publication_draft3.md#germline-database-choice-ogrdb-vs-imgtgene-db)), so for typical numbering work the two are effectively interchangeable.
 
 **V-QUEST reference** (optional) — [IMGT/V-QUEST reference directory](https://www.imgt.org/download/V-QUEST/IMGT_V-QUEST_reference_directory/). Per-species/group per-locus FASTAs. Covers taxa that GENE-DB does not (Chondrichthyes / shark VNAR, Teleostei, Nonhuman_primates group, etc.). Disabled by default; set `enabled: true` to activate. Unlike GENE-DB, V-QUEST exposes only the current IMGT release — see the reproducibility caveat below. The `vnar` preset short-circuits this by reading from a bundled shark corpus (`v_quest.bundle: "vnar"`, resolved to [gracer/build_database/data/vnar/](../gracer/build_database/data/vnar/)) so its output is byte-deterministic across gracer installs regardless of the live V-QUEST release.
 
-When multiple sources are active, priority is **OGRDB → GENE-DB → V-QUEST → custom_fasta**: any species written by a higher-priority source is skipped by all lower-priority ones.
+When multiple sources are active, tie-break priority on species overlap is **GENE-DB → OGRDB → V-QUEST → custom_fasta**: any species written by a higher-priority source is skipped by all lower-priority ones. Because OGRDB carries only IG loci, a GENE-DB entry that only requested TCR loci for a species does not block OGRDB IG for the same species — so a mixed build like `gene_db: [{label: "Homo sapiens", loci: [TRA, TRB, TRG, TRD]}]` + `ogrdb: [{label: "Homo sapiens"}]` cleanly composes into OGRDB human IG plus GENE-DB human TCR.
 
 ---
 

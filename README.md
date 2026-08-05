@@ -1,6 +1,6 @@
 # GRACER — Germline-Resolved Adaptive receptor Characterization Engine for Repertoires
 
-- **Declarative and versioned germline build pipeline** — driven by a single `build_config.yml`; downloads from OGRDB and IMGT/GENE-DB
+- **Declarative and versioned germline build pipeline** — driven by a single `build_config.yml`; downloads from IMGT/GENE-DB (default) and OGRDB
 - **Build presets** — `gracer db build --preset {antibody,tcr,vhh,vnar}` for frictionless TCR, VHH, and shark VNAR database builds without writing a config
 - **AIRR-schema-conformant TSV (amino-acid subset)** — output follows the [AIRR Community rearrangement schema](https://docs.airr-community.org/en/stable/datarep/rearrangements.html) for the amino-acid-derivable fields; nucleotide-mandatory fields (`sequence`, `sequence_alignment`, `germline_alignment`, `junction`, CIGARs) are unavailable from AA input. This is not equivalent to formal AIRR Software WG endorsement. See [docs/output-format.md](docs/output-format.md#airr-conformance-note).
 - **No external binaries** — HMM operations use [pyhmmer](https://pyhmmer.readthedocs.io); no HMMER3 or muscle installation required
@@ -22,7 +22,7 @@ After installing, build the germline HMM database (required before numbering):
 gracer db build
 ```
 
-This downloads the latest releases from [OGRDB](https://ogrdb.airr-community.org) for *Homo sapiens* and *Mus musculus* (C57BL/6 and C57BL/6J).
+This downloads the latest [IMGT/GENE-DB](https://www.imgt.org/genedb/) release (via the [JamieHeather/genedb-releases](https://github.com/JamieHeather/genedb-releases) archive) for *Homo sapiens* and *Mus musculus* IG (IGH, IGK, IGL). To use [OGRDB](https://ogrdb.airr-community.org) instead — for evidence-based curation and monotonic per-set version pinning — see [Customising the build](docs/build-config.md).
 
 For TCR, VHH, or shark VNAR databases, use `--preset`:
 

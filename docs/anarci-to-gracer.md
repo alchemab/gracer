@@ -33,9 +33,8 @@ GRACER is derived from [ANARCI](https://github.com/oxpig/ANARCI). This page docu
 - Germline database building moved out of install time into an explicit `gracer db build` command
 - Build is configured via `build_config.yml`; a default config ships with the package
 - Two germline sources supported and can be mixed per species:
-  - **OGRDB** (default) — downloads from the [Open Germline Receptor Database](https://ogrdb.airr-community.org) API; per-gene-type versioning; strain-level filtering
-  - **GENE-DB** — downloads IMGT/GENE-DB snapshots from the [genedb-releases](https://github.com/JamieHeather/genedb-releases) archive; supports `date: YYYY-MM-DD` to pin a specific snapshot
-- OGRDB set as the default germline source — it is the AIRR Community-endorsed, curated successor to IMGT/GENE-DB for the species GRACER targets out of the box
+  - **IMGT/GENE-DB** (default) — downloads snapshots from the [genedb-releases](https://github.com/JamieHeather/genedb-releases) GitHub archive; supports `version: YYYY-MM-DD` to pin a specific snapshot. Preserves the canonical IMGT allele nomenclature ANARCI used, so downstream tooling that expects IMGT names (IgBLAST, published pipelines) needs no changes when migrating.
+  - **OGRDB** — downloads from the [Open Germline Receptor Database](https://ogrdb.airr-community.org) API; evidence-based curation; per-set integer versioning; strain-level filtering. Enable for species where OGRDB's stricter inclusion criteria or exact per-set pinning matter.
 - OGRDB nucleotide sequences are translated to amino acid and IMGT-gapped (108-position V-region alignment) within the build pipeline
 - Build pipeline scripts have no CLI interface; `cli.py` imports and calls them directly, passing an explicit `output_dir`/`work_dir` so no files are written to the installed package during the build
 - Validation added: unknown species or unavailable OGRDB versions raise a clear error before any download begins

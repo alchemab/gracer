@@ -2,7 +2,7 @@
 
 ## AIRR conformance note
 
-GRACER is an **amino-acid-first** tool. Its TSV output is **AIRR-schema-conformant for the amino-acid-derivable subset** of the [AIRR Community rearrangement schema](https://docs.airr-community.org/en/stable/datarep/rearrangements.html): field names, types, T/F booleans, empty-string nulls, 1-based coordinates, and locus names (`IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD`) all follow the standard. Germline references are sourced from OGRDB, the AIRR Community-endorsed germline database.
+GRACER is an **amino-acid-first** tool. Its TSV output is **AIRR-schema-conformant for the amino-acid-derivable subset** of the [AIRR Community rearrangement schema](https://docs.airr-community.org/en/stable/datarep/rearrangements.html): field names, types, T/F booleans, empty-string nulls, 1-based coordinates, and locus names (`IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD`) all follow the standard. Germline references default to IMGT/GENE-DB (canonical IMGT allele nomenclature); OGRDB, the AIRR Community-endorsed germline database, is a first-class opt-in source configured via `build_config.yml`.
 
 **This is not equivalent to full AIRR compliance or AIRR Software WG endorsement.** The rearrangement schema marks several nucleotide-level fields as MANDATORY, which GRACER cannot produce from amino-acid input: `sequence` (NT), `rev_comp`, `sequence_alignment`, `germline_alignment`, `junction` (NT), and the CIGAR strings (`v_cigar`, `d_cigar`, `j_cigar`). The `productive` flag likewise has a nucleotide-level definition in AIRR (V-J in-frame, no stop codons, `junction % 3 == 0`) that an AA-only tool can only approximate.
 

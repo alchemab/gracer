@@ -4,9 +4,13 @@
 #   release introduces breaking changes, this number will be incremented and
 #   older configs will be flagged at build time.
 #
-# source_priority: Ordered list of germline sources.  Only [ogrdb, gene_db,
-#   custom_fasta] is supported; this field exists to document intent.  OGRDB
-#   always wins: any species already covered by OGRDB is skipped in gene_db.
+# source_priority: Documents the tie-break order when the same species is
+#   declared under multiple sources.  Only [gene_db, ogrdb, custom_fasta] is
+#   supported (legacy orderings still load for backward compatibility with
+#   older lockfiles); the list is descriptive, not user-tunable.  gene_db wins
+#   on overlap: any species where gene_db wrote IG chains is skipped in
+#   ogrdb.  Because ogrdb is always IG-only, a gene_db entry that only
+#   requested TCR loci for a species leaves that species open for ogrdb IG.
 #
 # Every species entry is a mapping with a required label: key plus optional keys:
 #   label:   (required) Species name as it appears in the source database.
@@ -20,17 +24,21 @@
 #   version: (gene_db only) Per-entry snapshot date ("YYYY-MM-DD" or "latest"),
 #            overriding the global gene_db version.
 #
-# ogrdb    – Open Germline Receptor Database (ogrdb.airr-community.org)
-#             Curated, versioned AIRR-compliant sets.  Default source.
-#             Currently covers Homo sapiens, Mus musculus, and Macaca mulatta.
-#
 # gene_db  – IMGT/GENE-DB snapshots archived at github.com/JamieHeather/genedb-releases
 #             Broad species coverage, weekly snapshots dating back to 2013.
-#             Set enabled: true and version: "latest" or "YYYY-MM-DD" to activate.
+#             Default source: canonical IMGT allele nomenclature, familiar to
+#             users of ANARCI, IgBLAST, and downstream repertoire tools.
 #             Species labels are matched verbatim against the IMGT FASTA header
 #             (field 3); strain suffixes are part of the label (e.g. Bos taurus_Hereford).
-#             Species entries whose base species is already covered by OGRDB
-#             are automatically skipped.
+#
+# ogrdb    – Open Germline Receptor Database (ogrdb.airr-community.org)
+#             AIRR-community-stewarded, evidence-based curation with monotonic
+#             per-set version numbers ideal for exact pinning.  Currently covers
+#             Homo sapiens, Mus musculus, and Macaca mulatta.  Enable this source
+#             when evidence-based inclusion criteria or per-set pinning matter.
+#             When enabled alongside gene_db, gene_db wins on shared species —
+#             so to use OGRDB alleles for a species, either disable that
+#             species in gene_db or restrict gene_db to non-IG loci for it.
 #
 # Species can appear in both sections; sequences are merged into the same FASTA files.
 #
@@ -43,7 +51,7 @@
 #   Custom FASTA not found:  path: /does/not/exist   → hard error before any downloads
 
 schema_version: 1
-source_priority: [ogrdb, gene_db, custom_fasta]
+source_priority: [gene_db, ogrdb, custom_fasta]
 
 # ── Sequence filters ────────────────────────────────────────────────────────
 filters:
@@ -51,31 +59,20 @@ filters:
   exclude_partial: true      # Exclude partial sequences
 
 
-# ── OGRDB settings ──────────────────────────────────────────────────────────
-# version: "latest" resolves to the highest available version for each germline
-# set independently.  An integer (e.g. 5) pins every set to that exact version;
-# any set that does not have that version is skipped with a warning.  The
-# resolved lockfile always uses per-set integer versions (set_versions) to
-# guarantee exact reproducibility.
-ogrdb:
+# ── GENE-DB settings ────────────────────────────────────────────────────────
+# Default source. Labels below cover the standard antibody build (human + mouse
+# IG). Add or uncomment further entries below for broader species coverage; the
+# labelled combinations are the best-coverage per species based on the
+# 2026-04-19 GENE-DB release. Coverage key: V=V-REGION, J=J-REGION, D=D-REGION.
+gene_db:
   enabled: true
   version: latest
   species:
     - label: "Homo sapiens"
+      loci: [IGH, IGK, IGL]
     - label: "Mus musculus"
-      strains:
-        - "C57BL/6"
-        - "C57BL/6J"
-
-# ── GENE-DB settings ────────────────────────────────────────────────────────
-# Labels below are the best-coverage combinations per species based on the
-# 2026-04-19 GENE-DB release.  Coverage key: V=V-REGION, J=J-REGION, D=D-REGION
-gene_db:
-  enabled: false
-  version: latest
-  # Uncomment and set enabled: true to activate. Entries below are the best-coverage
-  # combinations per species based on the 2026-04-19 GENE-DB release.
-  # species:
+      loci: [IGH, IGK, IGL]
+  # Additional species (uncomment and add to species: above to include):
   #   # Rattus norvegicus — no unstrained V/J/D entries exist in GENE-DB.
   #   # BN;Sprague-Dawley is the best source for IGH; BN/SsNHsdMCW adds partial IGK+IGL.
   #   - label: "Rattus norvegicus_BN; Sprague-Dawley"
@@ -102,6 +99,26 @@ gene_db:
   #     loci: [IGH]
   #   - label: "Bos taurus_Hereford"
   #     loci: [IGK, IGL]
+
+# ── OGRDB settings (opt-in) ─────────────────────────────────────────────────
+# Uncomment and set enabled: true to add OGRDB alleles. When enabled alongside
+# gene_db above, gene_db wins on species overlap — to get OGRDB alleles for a
+# species, either remove it from gene_db.species, or restrict gene_db to
+# non-IG loci for that species (OGRDB is IG-only, so a TCR-only gene_db entry
+# does not block OGRDB IG for the same species). version: "latest" resolves to
+# the highest available version for each germline set independently; an integer
+# (e.g. 5) pins every set to that exact version and skips sets without it. The
+# resolved lockfile always uses per-set integer versions (set_versions) for
+# exact reproducibility.
+# ogrdb:
+#   enabled: true
+#   version: latest
+#   species:
+#     - label: "Homo sapiens"
+#     - label: "Mus musculus"
+#       strains:
+#         - "C57BL/6"
+#         - "C57BL/6J"
 
 # ── Custom FASTA files ──────────────────────────────────────────────────────
 # Supply local FASTA files (e.g. downloaded manually from OGRDB or IMGT/GENE-DB)

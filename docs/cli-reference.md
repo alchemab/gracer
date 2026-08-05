@@ -92,7 +92,7 @@ Download germlines and build the HMM database. Also builds IgBLAST BLAST databas
 | Option | Description |
 | --- | --- |
 | `--build-config PATH` | Path to `build_config.yml` to use when building the database |
-| `--preset` | Build preset (repeatable): `antibody` (OGRDB human+mouse IG), `tcr` (GENE-DB human+mouse TCR), `vhh` (GENE-DB alpaca IGH), `vnar` (V-QUEST Chondrichthyes IGH; IMGT scheme only). Mutually exclusive with `--build-config`. |
+| `--preset` | Build preset (repeatable): `antibody` (GENE-DB human+mouse IG), `tcr` (GENE-DB human+mouse TCR), `vhh` (GENE-DB alpaca IGH), `vnar` (V-QUEST Chondrichthyes IGH; IMGT scheme only). Mutually exclusive with `--build-config`. |
 | `--custom-fasta PATH` | Path to a custom IMGT-formatted FASTA to include in the build (repeatable). Sequence type (nt/aa) is auto-detected. Appends to any `custom_fasta` entries in `--build-config`; when used alone, builds a custom-only database with no remote downloads. |
 | `--force`, `-f` | Force rebuild even if database already exists |
 

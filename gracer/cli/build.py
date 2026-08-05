@@ -86,13 +86,13 @@ _VALID_LOCI = {"IGH", "IGK", "IGL", "TRA", "TRB", "TRG", "TRD"}
 
 _PRESETS: dict[str, dict[str, Any]] = {
     "antibody": {
-        "ogrdb": {
+        "ogrdb": {"species": []},
+        "gene_db": {
             "species": [
-                {"label": "Homo sapiens"},
-                {"label": "Mus musculus", "strains": ["C57BL/6", "C57BL/6J"]},
+                {"label": "Homo sapiens", "loci": ["IGH", "IGK", "IGL"]},
+                {"label": "Mus musculus", "loci": ["IGH", "IGK", "IGL"]},
             ],
         },
-        "gene_db": {"species": []},
         "v_quest": {"species": []},
     },
     "tcr": {
@@ -187,7 +187,7 @@ def _expand_presets(presets: list[str]) -> dict[str, Any]:
 
     cfg: dict[str, Any] = {
         "schema_version": 1,
-        "source_priority": ["ogrdb", "gene_db", "v_quest", "custom_fasta"],
+        "source_priority": ["gene_db", "ogrdb", "v_quest", "custom_fasta"],
         "filters": {"exclude_pseudogenes": True, "exclude_partial": True},
         "ogrdb": (
             {"enabled": True, "version": "latest", "species": ogrdb_species}
@@ -350,14 +350,14 @@ def _build_database(
     elif not build_config and not Path("build_config.yml").exists() and cli_custom_fasta:
         cfg = {
             "schema_version": 1,
-            "source_priority": ["ogrdb", "gene_db", "v_quest", "custom_fasta"],
+            "source_priority": ["gene_db", "ogrdb", "v_quest", "custom_fasta"],
             "filters": {"exclude_pseudogenes": True, "exclude_partial": True},
             "ogrdb": {"enabled": False},
             "gene_db": {"enabled": False},
             "v_quest": {"enabled": False},
             "custom_fasta": [],
         }
-        _console.print("Using custom FASTA only (no OGRDB or IMGT/GENE-DB downloads).")
+        _console.print("Using custom FASTA only (no IMGT/GENE-DB or OGRDB downloads).")
     else:
         if build_config:
             config_path = Path(build_config)
@@ -368,7 +368,7 @@ def _build_database(
         else:
             config_path = _gracer_DIR / "build_database" / "default_build_config.yml"
             _console.print(
-                "Using package default build config (OGRDB: human + mouse IG). "
+                "Using package default build config (IMGT/GENE-DB: human + mouse IG). "
                 "[dim]Tip: for TCR, VHH, or shark VNAR builds, try "
                 "--preset tcr / --preset vhh / --preset vnar; "
                 "see `gracer db build --help` for the full list.[/dim]"
@@ -389,15 +389,23 @@ def _build_database(
             "Some fields may be ignored."
         )
 
-    _SUPPORTED_PRIORITY = ["ogrdb", "gene_db", "v_quest", "custom_fasta"]
-    # Accept the pre-v_quest three-source priority list too so old lockfiles
-    # and configs written before v_quest existed still load cleanly.
-    _LEGACY_PRIORITY   = ["ogrdb", "gene_db", "custom_fasta"]
+    _SUPPORTED_PRIORITY = ["gene_db", "ogrdb", "v_quest", "custom_fasta"]
+    # Accept legacy orderings so pre-flip lockfiles and pre-v_quest configs
+    # still load cleanly.  The runtime order is dictated by the current
+    # _SUPPORTED_PRIORITY regardless of what the file says (the field is
+    # documentation-only); a legacy ordering only affects the tie-break for
+    # species declared under multiple sources, which is discussed in
+    # build-config.md.
+    _ACCEPTED_PRIORITIES = [
+        _SUPPORTED_PRIORITY,
+        ["ogrdb", "gene_db", "v_quest", "custom_fasta"],   # pre-flip
+        ["ogrdb", "gene_db", "custom_fasta"],              # pre-v_quest
+    ]
     source_priority = cfg.get("source_priority", _SUPPORTED_PRIORITY)
-    if source_priority not in (_SUPPORTED_PRIORITY, _LEGACY_PRIORITY):
+    if source_priority not in _ACCEPTED_PRIORITIES:
         _console.print(
             f"[yellow]Warning:[/yellow] source_priority {source_priority!r} differs from "
-            f"the only supported order {_SUPPORTED_PRIORITY!r}; using default order."
+            f"the current supported order {_SUPPORTED_PRIORITY!r}; using default order."
         )
 
     gene_db_cfg = cfg.get("gene_db") or {}
@@ -497,14 +505,45 @@ def _build_database(
         ):
             (tmpdir / sub).mkdir(parents=True, exist_ok=True)
 
-        # ── Step 1a: OGRDB (runs first; takes priority over gene_db) ───────
+        # ── Step 1a: GENE-DB (runs first; takes priority over ogrdb) ────────
+        resolved_genedb_entries: list[dict[str, Any]] = []
+        _IG_LOCI: frozenset[str] = frozenset({"IGH", "IGK", "IGL"})
+        genedb_wrote_ig: set[str] = set()
+        if use_genedb:
+            _console.print(
+                "[bold cyan]\\[1a/5][/bold cyan] Downloading from IMGT/GENE-DB..."
+            )
+            resolved_genedb_entries = fetch_genedb.main(
+                species=genedb_entries,
+                output_dir=tmpdir,
+                nt_output_dir=tmpdir,
+            )
+            # OGRDB (step 1b) only carries IG loci, so it collides with gene_db
+            # only where gene_db wrote IG for the same species.  An entry with
+            # no explicit `loci` field means "all loci gene_db has for that
+            # species", which normally includes IG.
+            for entry in resolved_genedb_entries:
+                norm = fetch_genedb.normalise_species(entry["label"])
+                if not norm:
+                    continue
+                loci = entry.get("loci")
+                if not loci or set(loci) & _IG_LOCI:
+                    genedb_wrote_ig.add(norm)
+
+        # ── Step 1b: OGRDB (skipped for species where gene_db wrote IG) ─────
         ogrdb_written: set[str] = set()
         per_entry_set_versions: dict[tuple[str, str | None], dict[str, int]] = {}
-        if ogrdb_species:
-            _console.print("[bold cyan]\\[1a/5][/bold cyan] Downloading from OGRDB...")
+        remaining_ogrdb: list[Any] = [
+            entry for entry in ogrdb_species
+            if fetch_genedb.normalise_species(
+                entry.get("label", "") if isinstance(entry, dict) else entry
+            ) not in genedb_wrote_ig
+        ]
+        if remaining_ogrdb:
+            _console.print("[bold cyan]\\[1b/5][/bold cyan] Downloading from OGRDB...")
             # Extract pinned set versions keyed by (label, strain) from resolved config
             pre_resolved: dict[tuple[str, str | None], dict[str, int]] = {}
-            for item in fetch_ogrdb._expand_species_items(ogrdb_species):
+            for item in fetch_ogrdb._expand_species_items(remaining_ogrdb):
                 if isinstance(item, dict) and "set_versions" in item:
                     label = item.get("label", "")
                     strain = item.get("strains")
@@ -512,7 +551,7 @@ def _build_database(
                         pre_resolved[(label, strain)] = item["set_versions"]
             try:
                 result = fetch_ogrdb.main(
-                    species=ogrdb_species,
+                    species=remaining_ogrdb,
                     version=ogrdb_version,
                     output_dir=tmpdir,
                     nt_output_dir=tmpdir,
@@ -529,31 +568,6 @@ def _build_database(
                 else:
                     _fail(f"OGRDB download failed: {exc}")
             ogrdb_written, per_entry_set_versions = result if result else (set(), {})
-
-        # ── Step 1b: GENE-DB (skipped for species already covered by OGRDB) ─
-        resolved_genedb_entries: list[dict[str, Any]] = []
-        _TCR_LOCI: frozenset[str] = frozenset({"TRA", "TRB", "TRG", "TRD"})
-        if use_genedb:
-            # Drop entries whose species was already fully written by OGRDB,
-            # but keep entries with TCR-only loci (OGRDB only covers IG chains).
-            def _is_tcr_only(entry: dict[str, Any]) -> bool:
-                loci = entry.get("loci")
-                return bool(loci) and frozenset(loci) <= _TCR_LOCI  # type: ignore[arg-type]
-
-            remaining = [
-                entry for entry in genedb_entries
-                if fetch_genedb.normalise_species(entry["label"]) not in ogrdb_written
-                or _is_tcr_only(entry)
-            ]
-            if remaining:
-                _console.print(
-                    "[bold cyan]\\[1b/5][/bold cyan] Downloading from IMGT/GENE-DB..."
-                )
-                resolved_genedb_entries = fetch_genedb.main(
-                    species=remaining,
-                    output_dir=tmpdir,
-                    nt_output_dir=tmpdir,
-                )
 
         # ── Step 1c: V-QUEST reference directory ────────────────────────────
         # Runs after gene_db so higher-priority sources win on species overlap.

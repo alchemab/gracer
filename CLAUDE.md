@@ -26,7 +26,7 @@ mypy gracer                # strict mode (configured in pyproject.toml)
 Building the database manually (needed once before any `gracer` invocation):
 
 ```bash
-gracer db build                           # OGRDB default (human + mouse IG)
+gracer db build                           # IMGT/GENE-DB default (human + mouse IG); OGRDB is opt-in
 gracer db build --preset tcr              # or vhh, vnar, antibody (repeatable)
 gracer db build --build-config foo.yml    # reproducible from a lockfile
 gracer db info                            # show build metadata

@@ -1,0 +1,19 @@
+custom_fasta: []
+filters:
+  exclude_partial: true
+  exclude_pseudogenes: true
+gene_db:
+  enabled: false
+ogrdb:
+  enabled: true
+  species:
+  - label: Homo sapiens
+    set_versions:
+      IGHC: 1
+      IGH_VDJ: 10
+      IGKappa_VJ: 5
+      IGLambda_VJ: 4
+schema_version: 1
+source_priority: [ogrdb, gene_db, v_quest, custom_fasta]
+v_quest:
+  enabled: false

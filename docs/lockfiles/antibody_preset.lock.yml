@@ -1,0 +1,34 @@
+build_info:
+  built_at: '2026-08-05T21:22:56Z'
+  gracer_version: 0.1.2
+  hmm_sha256: ccd401ef7a8ea13ab050801e5a581a2838b4334c3b562308121f915212bc41e1
+custom_fasta: []
+filters:
+  exclude_partial: true
+  exclude_pseudogenes: true
+gene_db:
+  enabled: false
+ogrdb:
+  enabled: true
+  species:
+  - label: Homo sapiens
+    set_versions:
+      IGHC: 1
+      IGH_VDJ: 10
+      IGKappa_VJ: 5
+      IGLambda_VJ: 4
+  - label: Mus musculus
+    set_versions:
+      C57BL/6 IGH: 5
+    strains:
+    - C57BL/6
+  - label: Mus musculus
+    set_versions:
+      C57BL/6J IGKV: 1
+      C57BL/6J IGLV: 1
+    strains:
+    - C57BL/6J
+schema_version: 1
+source_priority: [ogrdb, gene_db, v_quest, custom_fasta]
+v_quest:
+  enabled: false

@@ -38,7 +38,7 @@ STRONG_VHH_THRESHOLD = 0.75
 TOOLS_ORDER = [
     ("antpack",     "AntPack",     "#AD1457"),
     ("immunum",     "immunum",     "#2E7D32"),
-    ("anarcii",     "ANARCI-II",   "#7B1FA2"),
+    ("anarcii",     "ANARCII",   "#7B1FA2"),
     ("anarci",      "ANARCI",      "#E65100"),
     ("gracer_hmmer","GRACER-HMMER","#1565C0"),
     ("gracer_nw",   "GRACER-NW",   "#42A5F5"),

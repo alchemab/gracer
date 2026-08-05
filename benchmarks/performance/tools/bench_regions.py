@@ -3,7 +3,7 @@ End-to-end region annotation timing benchmark.
 
 Measures wall-clock time from raw sequences → CDR/FWR strings for each tool.
 ANARCI is excluded (no region extraction API).
-ANARCI-II is opt-in via --anarcii (very slow on CPU).
+ANARCII is opt-in via --anarcii (very slow on CPU).
 
 Usage:
     python bench_regions.py --dataset oas_heavy --counts 50000 --ncpu 10
@@ -99,7 +99,7 @@ def time_immunum(seqs: list[str], chains: list[str]) -> float:
     return time.perf_counter() - t0
 
 
-# ── ANARCI-II ─────────────────────────────────────────────────────────────────
+# ── ANARCII ─────────────────────────────────────────────────────────────────
 
 try:
     from anarcii import Anarcii as _Anarcii
@@ -129,7 +129,7 @@ def main() -> None:
     parser.add_argument("--backends", nargs="+", default=["hmmer", "nw"],
                         choices=["hmmer", "nw"])
     parser.add_argument("--anarcii", action="store_true",
-                        help="Include ANARCI-II (very slow on CPU)")
+                        help="Include ANARCII (very slow on CPU)")
     args = parser.parse_args()
 
     restrict = chain_restrict(args.dataset)
@@ -174,7 +174,7 @@ def main() -> None:
         if args.anarcii:
             if HAS_ANARCII:
                 out["anarcii"] = repeat_time(
-                    "ANARCI-II", lambda: time_anarcii(plain), args.repeats,
+                    "ANARCII", lambda: time_anarcii(plain), args.repeats,
                 )
             else:
                 print("  WARNING: anarcii not installed; skipping", file=sys.stderr)

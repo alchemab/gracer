@@ -43,7 +43,7 @@ TOOL_ORDER = [
 
 TOOL_LABELS = {
     "anarci":          "ANARCI",
-    "anarcii":         "ANARCI-II",
+    "anarcii":         "ANARCII",
     "gracer_hmmer": "GRACER\nHMMER",
     "gracer_nw":    "GRACER\nNW",
     "immunum":         "immunum",

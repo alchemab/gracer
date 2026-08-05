@@ -37,7 +37,7 @@ LABELS = {
     "gracer_hmmer":      "GRACER\nHMMER",
     "gracer_nw": "GRACER\nNW",
     "gracer_igblastp":   "GRACER\nigblastp",
-    "anarcii":           "ANARCI-II",
+    "anarcii":           "ANARCII",
     "immunum":           "immunum",
     "antpack":           "antpack",
 }

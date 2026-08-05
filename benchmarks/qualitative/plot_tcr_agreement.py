@@ -34,7 +34,7 @@ TOOLS = ["anarci", "anarcii", "gracer_nw", "antpack", "immunum"]
 
 TOOL_LABELS = {
     "anarci":       "ANARCI",
-    "anarcii":      "ANARCI-II",
+    "anarcii":      "ANARCII",
     "gracer_nw":    "GRACER-NW",
     "antpack":      "AntPack",
     "immunum":      "immunum",

@@ -34,7 +34,7 @@ DATASET = "plabdab_nano_vhh"
 TOOLS = [
     ("antpack",     "AntPack",     "#AD1457"),
     ("anarci",      "ANARCI",      "#E65100"),
-    ("anarcii",     "ANARCI-II",   "#7B1FA2"),
+    ("anarcii",     "ANARCII",   "#7B1FA2"),
     ("gracer_hmmer","GRACER-HMMER","#1565C0"),
     ("gracer_nw",   "GRACER-NW",   "#42A5F5"),
     ("immunum",     "immunum",     "#2E7D32"),

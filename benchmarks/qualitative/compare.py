@@ -5,7 +5,7 @@ Runs each tool on the first N sequences from each dataset and writes a per-tool 
 with columns: seq_id, sequence, chain_type, v_call, j_call, numbering,
               fwr1_aa, cdr1_aa, fwr2_aa, cdr2_aa, fwr3_aa, cdr3_aa, fwr4_aa
 
-Tools: GRACER-hmmer, GRACER-NW, ANARCI, ANARCI-II, immunum, antpack
+Tools: GRACER-hmmer, GRACER-NW, ANARCI, ANARCII, immunum, antpack
 
 Usage (from benchmarks/):
     python qualitative/compare.py

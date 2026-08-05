@@ -2,7 +2,7 @@
 §3.4 figure — Behaviour on adapter-contaminated OAS heavy-chain reads.
 Two panels:
   (a) FR4 length distribution per tool on flagged reads.
-  (b) Top FR4 sequences emitted by immunum and ANARCI-II on flagged reads,
+  (b) Top FR4 sequences emitted by immunum and ANARCII on flagged reads,
       shown alongside the canonical J-element tails observed on clean reads.
       Length-only view in (a) hides the mismatch — panel (b) makes the
       translated-primer footprint visible.
@@ -29,7 +29,7 @@ DATASET  = "oas_heavy"
 
 # Tool order matches Table 5 (most-aggressive first, most-conservative last)
 TOOLS = [
-    ("anarcii",      "ANARCI-II",    "#7B1FA2"),
+    ("anarcii",      "ANARCII",    "#7B1FA2"),
     ("immunum",      "immunum",      "#2E7D32"),
     ("anarci",       "ANARCI",       "#E65100"),
     ("gracer_hmmer", "GRACER-HMMER", "#1565C0"),
@@ -38,7 +38,7 @@ TOOLS = [
 
 # Panel (b): tools whose top motifs we show side-by-side (aggressive vs J-tail).
 MOTIF_TOOLS = [
-    ("anarcii", "ANARCI-II", "#7B1FA2"),
+    ("anarcii", "ANARCII", "#7B1FA2"),
     ("immunum", "immunum",   "#2E7D32"),
 ]
 

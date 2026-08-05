@@ -1,4 +1,4 @@
-"""ANARCI-II numbering timing benchmark (very slow on CPU)."""
+"""ANARCII numbering timing benchmark (very slow on CPU)."""
 from __future__ import annotations
 
 import sys
@@ -34,7 +34,7 @@ def main() -> None:
 
     def per_count(plain: list[str], _named) -> dict[str, list[float]]:
         return {"anarcii": repeat_time(
-            "ANARCI-II (CPU)", lambda: time_anarcii(plain), args.repeats,
+            "ANARCII (CPU)", lambda: time_anarcii(plain), args.repeats,
         )}
 
     results = sweep_counts(args.dataset, args.counts, per_count)

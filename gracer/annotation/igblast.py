@@ -5,9 +5,13 @@ Provides an alternative to the HMM + numpy-matching pipeline when
 
 igblastp output format: ``-outfmt "7 <cols>"`` (tabular with comment lines).
 J genes are searched via ``-db J_db`` as a regular BLAST protein database
-(``-germline_db_J`` was dropped in igblastp ≥ 1.22).  FWR/CDR regions are
-derived from the per-query alignment-summary block that igblastp writes above
-the hit table.
+because igblastp is V-only by architectural design — J-gene assignment in
+IgBLAST relies on nucleotide-level junction analysis (via the ``.aux`` file
+encoding CDR3-stop codon positions in nucleotide coordinates) which a
+protein query has already lost.  Verified against every historical
+igblastp release from 1.3.0 through 1.22.0: none exposes
+``-germline_db_J``.  FWR/CDR regions are derived from the per-query
+alignment-summary block that igblastp writes above the hit table.
 
 Database path layout (built by build_igblast_db.build()):
     build_database/database/igblast/
@@ -374,10 +378,13 @@ def _run_igblastp_once(
         "-num_alignments_V", "5",
         "-num_threads", str(ncpu),
     ]
-    # J searched as an auxiliary BLAST database (-germline_db_J was dropped in
-    # igblastp ≥ 1.22). D genes are NOT searched here — wiring would need a
-    # second -db pass. Use --igblastn or the default HMM pipeline for D-gene
-    # assignment.
+    # J searched as an auxiliary BLAST database because igblastp is V-only
+    # by architectural design — J-gene assignment in IgBLAST relies on
+    # nucleotide-level junction analysis (via the .aux file) that a protein
+    # query has already lost.  Verified against igblastp 1.3.0–1.22.0: none
+    # of those versions exposes -germline_db_J.  D genes are NOT searched
+    # here — wiring would need a second -db pass.  Use --igblastn or the
+    # default HMM pipeline for D-gene assignment.
     j_exists = j_db.with_suffix(".pdb").exists() or j_db.with_suffix(".pin").exists()
     if j_exists:
         cmd += ["-db", str(j_db), "-num_alignments", "3"]

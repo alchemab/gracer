@@ -86,7 +86,7 @@ def cmd_speed(args: argparse.Namespace) -> None:
     per_tool_extra = {}
     if args.anarcii:
         per_tool_extra[TOOLS / "bench_anarcii.py"] = []
-        specs = _SPEED_SPECS + [("ANARCI-II", TOOLS / "bench_anarcii.py")]
+        specs = _SPEED_SPECS + [("ANARCII", TOOLS / "bench_anarcii.py")]
     else:
         specs = _SPEED_SPECS
     _run_tool_sweep(args, specs, per_tool_extra=per_tool_extra)
@@ -180,7 +180,7 @@ def _build_parser() -> argparse.ArgumentParser:
         _add_bench_args(sp)
         if name in ("speed", "regions"):
             sp.add_argument("--anarcii", action="store_true",
-                            help="Include ANARCI-II (very slow on CPU)")
+                            help="Include ANARCII (very slow on CPU)")
 
     sp = sub.add_parser("memory", help="Peak-RSS memory benchmark (subprocess-isolated per tool).")
     _add_bench_args(sp)

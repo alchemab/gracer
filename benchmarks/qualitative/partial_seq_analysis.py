@@ -10,7 +10,7 @@ antibodies, inflating false positive rates under standard length-based QC filter
 Methodology
 -----------
 Adapter-contaminated sequences are identified without any reference tool by
-requiring that BOTH immunum AND ANARCI-II — the two tools with the most
+requiring that BOTH immunum AND ANARCII — the two tools with the most
 aggressive extension behaviour — assign an FWR4 of length >= FWR4_MIN_LEN
 that is non-canonical at BOTH ends: it neither starts with the canonical WG
 motif (IMGT positions 118-119 in all known human/mouse IGH J alleles) nor
@@ -27,7 +27,7 @@ fraction that are indistinguishable from complete antibodies under that filter.
 Orthogonal validations
 ----------------------
 Two independent checks confirm the flag captures real contamination, not
-tool-agreement noise between immunum and ANARCI-II:
+tool-agreement noise between immunum and ANARCII:
 
 1. Germline FR4 divergence (NT-independent). For each flagged read, compare
    its C-terminal 11 AA to the last 11 AA of the OAS-IgBLAST-called
@@ -35,7 +35,7 @@ tool-agreement noise between immunum and ANARCI-II:
    AA-only numbering tool). Real antibody FR4 matches germline at ~90-100%
    identity; adapter-contaminated FR4 diverges to near-random identity.
 
-2. Negative control (bulk-vs-clean). Apply the same immunum + ANARCI-II
+2. Negative control (bulk-vs-clean). Apply the same immunum + ANARCII
    consensus criterion to the paired single-cell heavy-chain dataset from
    §3.3 (OAS 1287171 IGH, n=5,000), which cannot contain 3' adapter
    contamination. The flag should fire on ~0% of clean input.
@@ -88,7 +88,7 @@ FWR4_THRESH = 8
 TOOL_ORDER  = ["anarci", "anarcii", "gracer_hmmer", "gracer_nw", "immunum"]
 TOOL_LABELS = {
     "anarci":       "ANARCI",
-    "anarcii":      "ANARCI-II",
+    "anarcii":      "ANARCII",
     "gracer_hmmer": "GRACER-HMMER",
     "gracer_nw":    "GRACER-NW",
     "immunum":      "immunum",
@@ -262,7 +262,7 @@ def validate_flag_via_germline(
 
 def validate_flag_negative_control(data_dir: Path) -> None:
     """
-    Apply the immunum + ANARCI-II consensus criterion to the paired
+    Apply the immunum + ANARCII consensus criterion to the paired
     single-cell heavy-chain dataset (clean, no 3' adapter contamination
     expected). Report the flag rate — should be near-zero.
     """

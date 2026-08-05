@@ -1,5 +1,9 @@
-antpack==0.3.8
-immunum==1.1.0
-matplotlib==3.10.8
+# Pinned benchmark dependencies. Kept in sync with the `bench` extra in ../pyproject.toml.
+# Prefer `uv sync --extra bench` (or `pip install -e .[bench]`) over this file.
+# ANARCI (the original) is not on PyPI — install separately:
+#   conda install bioconda::anarci==2024.05.21
 anarcii==2.0.6
+immunum==1.1.0
+antpack==0.3.8.6.2
+matplotlib==3.10.8
 psutil

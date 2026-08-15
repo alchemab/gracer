@@ -69,7 +69,6 @@ Top-level [gracer/\_\_init\_\_.py](gracer/__init__.py) exports everything via a 
 - **Numbering `Pool` almost never engages at default `batch_size=2_000`.** The threshold `_POOL_THRESHOLD_PER_CPU` is 7_500 unique sequences per CPU, so serial and parallel wall-times are effectively identical at default settings. Alignment `Pool`s do engage. See [docs/how_it_works.md](docs/how_it_works.md#why-gracer-single--gracer-parallel).
 - **Stale package snapshots shadow local edits.** If `pip install .` was run in the past, `site-packages/gracer/` may shadow the working tree when scripts are invoked from other directories. Sanity-check with `python -c "import gracer; print(gracer.__file__)"` or run with `PYTHONPATH=.`.
 - **`mypy` is `strict`** and configured to `ignore_missing_imports` for Bio / pyarrow / yaml / requests only. Don't add per-file `# type: ignore` without checking whether the type could be spelled properly.
-- **`_hmmsearch_pivot_parallel` in [gracer/numbering/hmm.py](gracer/numbering/hmm.py) is the minimum working code for threaded pyhmmer 0.12 — do not "simplify" it.** Empirically verified on 2026-07-28 that `pyhmmer.hmmer.hmmsearch(parallel="targets")`, manual `TopHits.merge` with a shared HMM, and manual `TopHits.merge` with per-worker `hmm.copy()` all segfault (exit 139) at 10 threads. The pivot-per-hit workaround avoids `TopHits.merge` entirely. Retest before touching this if `pyhmmer` is bumped past 0.12.
 
 ## Guidance for proposing changes here
 

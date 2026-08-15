@@ -12,7 +12,7 @@ requires-python = ">=3.10"
 keywords = ["gracer", "anarci", "antibody", "TCR", "VHH", "nanobody", "VNAR", "numbering", "annotation"]
 dependencies = [
     "biopython>=1.83",
-    "pyhmmer>=0.12.0",
+    "pyhmmer>=0.12.2",
     "typer>=0.20.1",
     "pyyaml>=6.0.3",
     "requests>=2.32.4",

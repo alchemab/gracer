@@ -13,7 +13,6 @@ _tune_junction_transitions.
 from __future__ import annotations
 
 import os
-from concurrent.futures import ThreadPoolExecutor
 from typing import Any, NamedTuple
 
 import pyhmmer
@@ -330,77 +329,6 @@ def _parse_hmmer_query(
     return hit_table, state_vectors, top_descriptions, top_score
 
 
-def _residue_balanced_bounds(
-    sequence_list: list[tuple[str, str]], n_chunks: int,
-) -> list[tuple[int, int]]:
-    """Split sequence_list into n_chunks residue-balanced [start, end) index ranges.
-
-    Same balancing rule as pyhmmer's _ReverseSEARCHDispatcher._make_chunks: aim
-    for equal total residues per chunk, not equal sequence counts.
-    """
-    n = len(sequence_list)
-    if n_chunks <= 1 or n <= 1:
-        return [(0, n)] if n else []
-    total = sum(len(s) for _, s in sequence_list)
-    target = (total + n_chunks - 1) // n_chunks
-    boundaries = [0]
-    cur = 0
-    for i, (_, s) in enumerate(sequence_list):
-        cur += len(s)
-        if cur >= target and len(boundaries) < n_chunks:
-            boundaries.append(i + 1)
-            cur = 0
-    while len(boundaries) <= n_chunks:
-        boundaries.append(n)
-    return [(a, b) for a, b in zip(boundaries, boundaries[1:]) if a < b]
-
-
-def _hmmsearch_pivot_parallel(
-    alphabet: pyhmmer.easel.Alphabet,
-    hmms: list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]],
-    digital_seqs: list[pyhmmer.easel.DigitalSequence[pyhmmer.easel.Alphabet]],
-    sequence_list: list[tuple[str, str]],
-    cpus: int,
-    **pipeline_opts: Any,
-) -> list[list[tuple[str, Any]]]:
-    """Target-parallel hmmsearch that bypasses pyhmmer 0.12's dispatcher.
-
-    Pyhmmer's own ``hmmsearch(parallel="targets")`` segfaults on TopHits.merge
-    when partials come from parallel workers, so we roll our own: split the
-    input into residue-balanced chunks (independent DigitalSequenceBlocks —
-    sliced views also crash under threads), run one Pipeline.search_hmm per
-    (hmm, chunk) in a thread pool, and pivot straight into per-sequence lists
-    so we never touch TopHits.merge.
-    """
-    n_workers = max(1, min(cpus, len(sequence_list)))
-    bounds = _residue_balanced_bounds(sequence_list, n_workers)
-    chunk_blocks: list[pyhmmer.easel.DigitalSequenceBlock[pyhmmer.easel.Alphabet]] = []
-    for start, end in bounds:
-        b = pyhmmer.easel.DigitalSequenceBlock(alphabet)
-        for ds in digital_seqs[start:end]:
-            b.append(ds)
-        chunk_blocks.append(b)
-
-    def _search(hmm: pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet], chunk: pyhmmer.easel.DigitalSequenceBlock[pyhmmer.easel.Alphabet]) -> Any:
-        pipeline = pyhmmer.plan7.Pipeline(
-            alphabet,
-            background=pyhmmer.plan7.Background(alphabet),
-            **pipeline_opts,
-        )
-        return pipeline.search_hmm(hmm, chunk)
-
-    name_to_idx = {name: i for i, (name, _) in enumerate(sequence_list)}
-    per_seq: list[list[tuple[str, Any]]] = [[] for _ in sequence_list]
-    with ThreadPoolExecutor(max_workers=n_workers) as pool:
-        for hmm in hmms:
-            hmm_name = _as_str(hmm.name)
-            partials = list(pool.map(lambda ch, _h=hmm: _search(_h, ch), chunk_blocks))
-            for partial in partials:
-                for hit in partial:
-                    per_seq[name_to_idx[hit.name]].append((hmm_name, hit))
-    return per_seq
-
-
 def run_hmmer(
     sequence_list: list[tuple[str, str]],
     hmm_database: str = "germline",
@@ -416,9 +344,9 @@ def run_hmmer(
     one per input sequence.  pyhmmer objects are consumed directly — no adapter layer.
 
     Backend selection: when the filter-narrowed HMM set is small relative to available
-    CPUs (typical single-species / single-chain workload), route through a hand-rolled
-    target-parallel hmmsearch. Otherwise fall back to hmmscan, which parallelises across
-    query sequences and suits the many-HMM regime.
+    CPUs (typical single-species / single-chain workload), route through target-parallel
+    hmmsearch. Otherwise fall back to hmmscan, which parallelises across query sequences
+    and suits the many-HMM regime.
     """
     if hmm_database not in ("germline",):
         raise ValueError(f"Unknown HMM database {hmm_database!r}")
@@ -428,6 +356,11 @@ def run_hmmer(
         pyhmmer.easel.TextSequence(name=name.encode(), sequence=seq).digitize(alphabet)
         for name, seq in sequence_list
     ]
+    seq_block: pyhmmer.easel.DigitalSequenceBlock[pyhmmer.easel.Alphabet] = (
+        pyhmmer.easel.DigitalSequenceBlock(alphabet)
+    )
+    for ds in digital_seqs:
+        seq_block.append(ds)
 
     species_prefix = tuple(label_to_key(s) for s in hmmer_species) if hmmer_species else None
     hmms = _get_hmms(
@@ -436,24 +369,25 @@ def run_hmmer(
         species_prefix,
     )
 
-    # Match pyhmmer's own auto-detection heuristic (_hmmsearch.py:413-419):
-    # few queries + block targets → parallelise on targets. Pyhmmer's built-in
-    # target-parallel dispatcher segfaults on 0.12.x, so we roll our own above.
-    # Pin Z/domZ to len(hmms) so we preserve the pre-existing hmmscan e-value
-    # normalisation (Z = number of profiles) even under target-parallel search.
+    # Pin Z/domZ to len(hmms) under target-parallel hmmsearch so we preserve the
+    # pre-existing hmmscan e-value normalisation (Z = number of profiles).
     effective_cpus = ncpu if ncpu else (os.cpu_count() or 1)
     if hmms and len(hmms) < effective_cpus:
         z_hmms = float(len(hmms))
-        per_seq_pairs = _hmmsearch_pivot_parallel(
-            alphabet, hmms, digital_seqs, sequence_list, effective_cpus,
-            E=1e5, domE=1e5, Z=z_hmms, domZ=z_hmms,
-        )
+        name_to_idx = {name: i for i, (name, _) in enumerate(sequence_list)}
+        per_seq_pairs: list[list[tuple[str, Any]]] = [[] for _ in sequence_list]
+        for hmm, tophits in zip(
+            hmms,
+            pyhmmer.hmmer.hmmsearch(
+                hmms, seq_block,
+                cpus=effective_cpus,
+                E=1e5, domE=1e5, Z=z_hmms, domZ=z_hmms,
+            ),
+        ):
+            hmm_name = _as_str(hmm.name)
+            for hit in tophits:
+                per_seq_pairs[name_to_idx[hit.name]].append((hmm_name, hit))
     else:
-        seq_block: pyhmmer.easel.DigitalSequenceBlock[pyhmmer.easel.Alphabet] = (
-            pyhmmer.easel.DigitalSequenceBlock(alphabet)
-        )
-        for ds in digital_seqs:
-            seq_block.append(ds)
         per_seq_pairs = [
             [(_as_str(hit.name), hit) for hit in tophits]
             for tophits in pyhmmer.hmmer.hmmscan(

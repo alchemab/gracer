@@ -28,16 +28,10 @@ dev = [
     "pytest>=8",
     "mypy>=1.14",
 ]
-# `bench` installs the third-party tools GRACER is compared against in benchmarks/.
-# ANARCI (the original) is not on PyPI — install it separately with:
-#   conda install bioconda::anarci==2024.05.21
-bench = [
-    "anarcii==2.0.6",
-    "immunum==1.1.0",
-    "antpack==0.3.8.6.2",
-    "matplotlib>=3.10",
-    "psutil",
-]
+# Benchmark dependencies (anarcii, immunum, antpack, matplotlib, psutil) are pinned
+# in benchmarks/requirements.txt and intentionally excluded from published metadata
+# — PyPI users never run the comparison benchmarks; devs clone the repo and install
+# from that file directly.
 
 [project.urls]
 Homepage = "https://www.foo.com"

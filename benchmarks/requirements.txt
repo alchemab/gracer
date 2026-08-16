@@ -1,5 +1,7 @@
-# Pinned benchmark dependencies. Kept in sync with the `bench` extra in ../pyproject.toml.
-# Prefer `uv sync --extra bench` (or `pip install -e .[bench]`) over this file.
+# Pinned benchmark dependencies. This file is the source of truth for the
+# third-party tools GRACER is compared against — install alongside an editable
+# gracer with:
+#   pip install -e . -r benchmarks/requirements.txt
 # ANARCI (the original) is not on PyPI — install separately:
 #   conda install bioconda::anarci==2024.05.21
 anarcii==2.0.6

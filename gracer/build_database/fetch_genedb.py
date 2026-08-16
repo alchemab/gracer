@@ -20,6 +20,7 @@ IMGT FASTA headers.  Specifying both ``"Bos taurus"`` and
 same normalised species key).
 """
 
+import gzip
 import re
 from collections import defaultdict
 from pathlib import Path
@@ -242,12 +243,28 @@ def resolve_release(date: str | None = None) -> str:
 
 
 def download_nt_fasta(release_dir: str) -> str:
-    """Download the combined NT-with-gaps FASTA for *release_dir*."""
-    url = f"{RAW_BASE}/{release_dir}/{NT_FASTA_FILE}"
-    print(f"  Downloading {url} ...")
-    resp = _session.get(url, timeout=10)
-    resp.raise_for_status()
-    return str(resp.text)
+    """Download the combined NT-with-gaps FASTA for *release_dir*.
+
+    Newer releases may ship the FASTA gzipped; try ``.gz`` first and fall
+    back to the plain file for older releases. Gzip is detected by magic
+    bytes so a transparently-decompressed response is handled the same
+    as a raw one.
+    """
+    base_url = f"{RAW_BASE}/{release_dir}/{NT_FASTA_FILE}"
+    for suffix in (".gz", ""):
+        url = f"{base_url}{suffix}"
+        resp = _session.get(url, timeout=10)
+        if resp.status_code == 404:
+            continue
+        resp.raise_for_status()
+        print(f"  Downloaded {url}")
+        data = resp.content
+        if data[:2] == b"\x1f\x8b":
+            data = gzip.decompress(data)
+        return data.decode("utf-8")
+    raise FileNotFoundError(
+        f"No FASTA (plain or .gz) found for release {release_dir!r} at {RAW_BASE}."
+    )
 
 
 class _Classified(NamedTuple):

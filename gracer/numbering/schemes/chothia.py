@@ -1,3 +1,4 @@
+# Derived from ANARCI. See LICENSE.ANARCI.
 from ._base import (
     SchemeParams, _apply_scheme, gap_missing, alphabet,
     _renumber_h_fw1, _renumber_h_cdr1_chothia, _renumber_h_cdr2, _renumber_l_cdr2,

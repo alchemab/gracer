@@ -1,6 +1,8 @@
-# Derived from ANARCI (see ANARCI_LICENSE).
 """
 Shared infrastructure for all numbering schemes.
+
+Attribution: ``_number_regions``, ``smooth_insertions``, ``gap_missing``, and the
+``_renumber_h_*`` / ``_renumber_l_cdr2`` helpers derived from ANARCI. See LICENSE.ANARCI.
 """
 
 

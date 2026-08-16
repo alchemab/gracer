@@ -1,4 +1,3 @@
-# Derived from ANARCI (see ANARCI_LICENSE).
 """
 HMM interaction layer: running pyhmmer and parsing hit results into IMGT state
 vectors.
@@ -9,10 +8,14 @@ state I108 (the V-J boundary). We rewrite the I→I transition at position 108
 from the hmmbuild-estimated ~0.46 to 0.95, which lets the HMM natively span
 CDR3s up to ~40 AA without post-hoc rescue heuristics. See
 _tune_junction_transitions.
+
+Attribution: ``_hmm_alignment_to_states`` and the greedy non-overlapping-domain
+selection in ``_parse_hmmer_query`` derived from ANARCI. See LICENSE.ANARCI.
 """
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Any, NamedTuple
 
 import pyhmmer
@@ -31,8 +34,7 @@ def _as_str(val: bytes | str) -> str:
     return val.decode() if isinstance(val, bytes) else val
 
 
-_anarci_path = os.path.split(__file__)[0]
-HMM_path = os.path.join(_anarci_path, "..", "build_database", "database", "hmms")
+HMM_path = Path(__file__).parent.parent / "build_database" / "database" / "hmms"
 
 # Module-level HMM cache: (database, restrict, species_prefix) -> list of pyhmmer HMM objects.
 # Populated lazily on first use so the file is only read once per (database, filter) combination.
@@ -103,8 +105,8 @@ def _get_hmms(
 ) -> list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]]:
     cache_key = (hmm_database, restrict, species_prefix)
     if cache_key not in _hmm_cache:
-        hmm_file_path = os.path.join(HMM_path, f"{hmm_database}.hmm")
-        if not os.path.exists(hmm_file_path):
+        hmm_file_path = HMM_path / f"{hmm_database}.hmm"
+        if not hmm_file_path.exists():
             raise DatabaseError(
                 f"HMM database not found at {hmm_file_path!r}. "
                 "Run 'gracer db build' to build the database first."

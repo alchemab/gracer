@@ -591,7 +591,7 @@ def to_dataframe(
     Parameters
     ----------
     results :
-        Output of :func:`run_anarci`.
+        A list of SequenceResult objects, typically from :func:`gracer.number`.
     seq_ids :
         Optional list of identifiers (strings or ints) aligned with *results*.
         Defaults to 0-based integer indices.

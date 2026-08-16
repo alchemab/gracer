@@ -301,10 +301,10 @@ def annotate(
     elif scheme_value in ("imgt", "aho"):
         resolved_restrict = {"H", "K", "L", "A", "B", "G", "D"}
     else:
-        # Non-IMGT/AHo schemes cannot number TCRs (ANARCI limitation) — default to IG only.
+        # Non-IMGT/AHo scheme definitions cover IG only, not TCRs — default to IG.
         resolved_restrict = {"H", "K", "L"}
 
-    effective_ncpu = ncpu if ncpu > 0 else None  # None → run_anarci uses os.cpu_count()
+    effective_ncpu = ncpu if ncpu > 0 else None  # None → stream_with_ids uses os.cpu_count()
 
     species = None
     if restrict_species:

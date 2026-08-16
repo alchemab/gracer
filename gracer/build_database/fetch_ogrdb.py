@@ -118,7 +118,7 @@ def _expand_species_items(items: list[Any]) -> list[dict[str, Any]]:
 # ── Network helpers ──────────────────────────────────────────────────────────
 
 _session = requests.Session()
-_session.headers["User-Agent"] = "ANARCI-build"
+_session.headers["User-Agent"] = "gracer-build"
 
 
 def _request(url: str) -> dict[str, Any]:

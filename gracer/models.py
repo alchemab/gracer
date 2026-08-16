@@ -331,7 +331,7 @@ class DomainResult:
     def v_germline_start(self) -> int | None:
         """First position covered in the V region, or None if absent.
 
-        In ANARCI mode: IMGT position. In igblast mode: 1-based ungapped germline position.
+        In HMM/NW mode: IMGT position. In igblast mode: 1-based ungapped germline position.
         """
         if "_igblast_v_germline_start" in self.germlines:
             v: int | None = self.germlines["_igblast_v_germline_start"]

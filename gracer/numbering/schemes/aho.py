@@ -1,3 +1,4 @@
+# Derived from ANARCI. See LICENSE.ANARCI.
 from collections.abc import Sequence
 
 from ._base import SchemeParams, _apply_scheme, gap_missing, alphabet, _MAX_INS_LETTERS

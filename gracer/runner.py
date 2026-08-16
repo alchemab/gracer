@@ -46,7 +46,6 @@ from .numbering.schemes import (
 amino_acids = sorted(list("QWERTYIPASDFGHKLCVNM"))
 # IUPAC degenerate codes accepted by HMMER3/pyhmmer: X=any, B=Asp/Asn, Z=Glu/Gln, J=Leu/Ile
 set_amino_acids = set(amino_acids) | {"X", "B", "Z", "J", "*"}
-anarci_path = os.path.split(__file__)[0]
 
 _Numbering = list[tuple[tuple[int, str], str]]
 _NumberFn = Callable[

@@ -1,16 +1,18 @@
-# Derived from ANARCI (see ANARCI_LICENSE).
 """
 Germline database loading and vectorised V/J gene identity scoring.
 
 database.json and numpy matrices are loaded lazily on first use via _ensure_loaded(),
 so importing this module has no RAM cost until germline data is actually needed.
+
+Attribution: ``IMGT_*`` state constants and the identity-scoring approach in
+``_score_germlines`` derived from ANARCI. See LICENSE.ANARCI.
 """
 
 import json as _json
-import os
 import re
 from collections import defaultdict
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -67,7 +69,7 @@ IMGT_J_COMPLETE_STATE = 123
 
 # ── Germline data ─────────────────────────────────────────────────────────────
 
-_germlines_path = os.path.join(os.path.split(__file__)[0], "..", "build_database", "database", "database.json")
+_germlines_path = Path(__file__).parent.parent / "build_database" / "database" / "database.json"
 
 # Mutable containers kept as stable objects so importing modules holding references see
 # the populated data after _ensure_loaded() is called.

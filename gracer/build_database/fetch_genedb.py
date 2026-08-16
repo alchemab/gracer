@@ -208,7 +208,7 @@ def _label_to_key(label: str) -> str:
 
 
 _session = requests.Session()
-_session.headers.update({"User-Agent": "ANARCI-build"})
+_session.headers.update({"User-Agent": "gracer-build"})
 
 
 def list_releases() -> list[tuple[str, str]]:

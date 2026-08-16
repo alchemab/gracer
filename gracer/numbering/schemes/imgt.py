@@ -1,3 +1,4 @@
+# Derived from ANARCI. See LICENSE.ANARCI.
 import functools
 
 from ._base import SchemeParams, _apply_scheme, gap_missing, alphabet
@@ -89,7 +90,7 @@ def number_imgt(
 
     # CDR3
     # CDR3 has a range from 105 (inc.) to 118 (exc.). Insertions are placed on 112 and 111 symetrically. IMGT has a technical
-    # maximum length of 65 (13 positions, 26*2 insertions) . In practice ANARCI will not recognise CDR3s of this length.
+    # maximum length of 65 (13 positions, 26*2 insertions) . In practice gracer will not recognise CDR3s of this length.
     cdr3seq = "".join([x[1] for x in _regions[5] if x[1] != "-"])
     cdr3length = len(cdr3seq)
     if cdr3length > 117:

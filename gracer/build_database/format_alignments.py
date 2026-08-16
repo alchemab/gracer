@@ -1,4 +1,3 @@
-# Derived from ANARCI (see ANARCI_LICENSE).
 """
 Formats IMGT germline V and J gene alignments into the inputs required to build
 the HMM database and germline lookup used at numbering time.
@@ -30,6 +29,10 @@ J genes
 Combined sequences
     The 108-character V and 20-character J windows are concatenated, giving a
     fixed 128-column alignment that matches the IMGT state-space used by the HMMs.
+
+Attribution: ``format_v_genes``, ``format_j_genes``, ``mouse_delta``, ``rhesus_lambda``,
+``mouse_alpha``, ``combine_sequences``, and ``make_putative_alignments`` derived from
+ANARCI. See LICENSE.ANARCI.
 """
 
 import json

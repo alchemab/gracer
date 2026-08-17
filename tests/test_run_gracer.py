@@ -100,6 +100,42 @@ def test_vl_numbered_with_alpaca_in_species(backend):
         )
 
 
+@pytest.mark.parametrize("backend", ["hmmer", "nw"])
+def test_pembrolizumab_vh_germline_call(backend):
+    """Pembrolizumab VH is a well-characterised IGHV1-2 antibody; germline
+    assignment against the human IG database should recover an IGHV1-2 allele
+    with high (~80%) identity. Also guards the species-filter path — with
+    ``species=["Homo sapiens"]`` the chain must classify as human H."""
+    pembro_vh = next(
+        (seq for stem, header, seq in _all_entries
+         if stem == "pembrolizumab" and header == "vh"),
+        None,
+    )
+    assert pembro_vh, "pembrolizumab VH sequence missing from test corpus"
+
+    results = number(
+        [pembro_vh],
+        scheme="imgt",
+        backend=backend,
+        assign_germline=True,
+        species=["Homo sapiens"],
+    )
+    assert len(results[0].domains) == 1
+    d = results[0].domains[0]
+    assert d.chain_type == "H"
+    assert d.species == "Homo sapiens"
+
+    v_hit = d.germlines["v_gene"]
+    assert v_hit.gene.startswith("IGHV1-2"), (
+        f"expected IGHV1-2 family (pembrolizumab germline), got {v_hit.gene!r} (backend={backend})"
+    )
+    # Empirically ~0.796 on both OGRDB and GENE-DB source; 0.75 leaves headroom
+    # for a DB refresh without letting a nonsense identity drift through.
+    assert v_hit.identity >= 0.75, (
+        f"low v_identity {v_hit.identity:.3f} for pembrolizumab VH (backend={backend})"
+    )
+
+
 def test_empty_sequence_list_returns_empty():
     results = number([])
     assert len(results) == 0

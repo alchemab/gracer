@@ -895,11 +895,6 @@ def number(
         )
     _ensure_loaded()
 
-    # Validate all sequences before any work so a bad sequence fails fast,
-    # before any HMM scan or pool spawn.
-    for s in sequences:
-        validate_sequence(s)
-
     # Global dedup distinguishes number() from stream() (which dedups
     # per batch only). Identical sequences across the full input are scanned once.
     seen: dict[str, int] = {}
@@ -910,6 +905,12 @@ def number(
             seen[s] = len(unique_inputs)
             unique_inputs.append(s)
         original_to_unique.append(seen[s])
+
+    # Validate after dedup so heavily-duplicated inputs pay the check once per
+    # distinct sequence, not once per row. Still fails fast — before any HMM
+    # scan or pool spawn.
+    for s in unique_inputs:
+        validate_sequence(s)
 
     n_unique = len(unique_inputs)
     logging.info(
@@ -1186,9 +1187,9 @@ def _stream_iter(
         sp_profiles = get_filtered_profiles(database, _hmmer_species, restrict)
         with _POOL_CTX.Pool(ncpu) as pool:
             for batch in _grouper(batch_size, sequences):
-                for s in batch:
-                    validate_sequence(s)
                 unique_seqs, batch_to_unique = _dedup_batch(batch)
+                for _, s in unique_seqs:
+                    validate_sequence(s)
                 chunksize = max(1, math.ceil(len(unique_seqs) / ncpu))
                 worker_args = [
                     (
@@ -1224,9 +1225,9 @@ def _stream_iter(
             initargs=(database, user_frozen, species_prefix),
         ) as pool:
             for batch in _grouper(batch_size, sequences):
-                for s in batch:
-                    validate_sequence(s)
                 unique_seqs, batch_to_unique = _dedup_batch(batch)
+                for _, s in unique_seqs:
+                    validate_sequence(s)
                 if len(unique_seqs) >= _POOL_THRESHOLD_HMMER:
                     unique_results = _hmm_pool_batch(
                         unique_seqs, pool, ncpu, pre_profiles, needs_preclass,
@@ -1251,9 +1252,9 @@ def _stream_iter(
             if backend == "hmmer" else []
         )
         for batch in _grouper(batch_size, sequences):
-            for s in batch:
-                validate_sequence(s)
             unique_seqs, batch_to_unique = _dedup_batch(batch)
+            for _, s in unique_seqs:
+                validate_sequence(s)
             if backend == "hmmer":
                 alignments = _hmmer_scan_batch(
                     unique_seqs, pre_profiles, 1, database,

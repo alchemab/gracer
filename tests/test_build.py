@@ -1,4 +1,4 @@
-"""Tests for the build pipeline: OGRDB and GENE-DB sources."""
+"""Tests for the build pipeline: OGRDB, GENE-DB, and V-QUEST sources."""
 
 import json
 from pathlib import Path
@@ -330,6 +330,99 @@ class TestFetchGenedbMainReturnShape:
         assert out == [{"label": "Mus musculus", "version": "2026-05-11"}]
 
 
+# ── fetch_vquest pure-function unit tests ────────────────────────────────────
+
+
+class TestResolveRelease:
+    """Guard the pin-form contract: `latest`, IMGT release string, or
+    archive date must all resolve to the same release, and unknown pins
+    raise ValueError.
+    """
+
+    _SAMPLE = [
+        ("2026-08-17", "202631-1", "2026-08-17_VQUEST_202631-1"),
+        ("2026-08-10", "202630-2", "2026-08-10_VQUEST_202630-2"),
+    ]
+
+    @pytest.fixture(autouse=True)
+    def _stub_list(self, monkeypatch):
+        from gracer.build_database import fetch_vquest
+
+        monkeypatch.setattr(
+            fetch_vquest, "list_releases", lambda: sorted(self._SAMPLE)
+        )
+
+    def test_latest_picks_newest(self):
+        from gracer.build_database import fetch_vquest
+
+        assert fetch_vquest.resolve_release(None) == (
+            "2026-08-17_VQUEST_202631-1", "202631-1",
+        )
+        assert fetch_vquest.resolve_release("latest") == (
+            "2026-08-17_VQUEST_202631-1", "202631-1",
+        )
+
+    def test_pin_by_imgt_release(self):
+        from gracer.build_database import fetch_vquest
+
+        assert fetch_vquest.resolve_release("202630-2") == (
+            "2026-08-10_VQUEST_202630-2", "202630-2",
+        )
+
+    def test_pin_by_archive_date(self):
+        from gracer.build_database import fetch_vquest
+
+        assert fetch_vquest.resolve_release("2026-08-10") == (
+            "2026-08-10_VQUEST_202630-2", "202630-2",
+        )
+
+    def test_unknown_pin_raises(self):
+        from gracer.build_database import fetch_vquest
+
+        with pytest.raises(ValueError, match="No V-QUEST release found"):
+            fetch_vquest.resolve_release("9999-01-01")
+
+
+class TestFetchVquestMainReturnShape:
+    """Guard that ``fetch_vquest.main`` rewrites ``version`` to the canonical
+    IMGT release string regardless of input pin form, and accepts bare-string
+    species items for parity with ``fetch_genedb.main``.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _stub_network(self, monkeypatch):
+        from gracer.build_database import fetch_vquest
+
+        monkeypatch.setattr(
+            fetch_vquest, "resolve_release",
+            lambda v: ("2026-08-17_VQUEST_202631-1", "202631-1"),
+        )
+        monkeypatch.setattr(
+            fetch_vquest, "_download_fasta",
+            lambda *a, **k: ">stub|IGHV1*01|Chondrichthyes|F|V-REGION\nACGT\n",
+        )
+        monkeypatch.setattr(fetch_vquest, "_accumulate_buckets", lambda *a, **k: None)
+        monkeypatch.setattr(fetch_vquest, "_write_buckets", lambda *a, **k: None)
+
+    def test_version_rewritten_to_canonical_imgt_string(self, tmp_path):
+        from gracer.build_database import fetch_vquest
+
+        for pin in ("latest", "202631-1", "2026-08-17"):
+            resolved, _ = fetch_vquest.main(
+                species=[{"label": "Chondrichthyes", "loci": ["IGH"], "version": pin}],
+                output_dir=tmp_path,
+            )
+            assert resolved == [{"label": "Chondrichthyes", "version": "202631-1"}]
+
+    def test_string_species_becomes_label_dict(self, tmp_path):
+        from gracer.build_database import fetch_vquest
+
+        resolved, _ = fetch_vquest.main(
+            species=["Chondrichthyes"], output_dir=tmp_path,
+        )
+        assert resolved == [{"label": "Chondrichthyes", "version": "202631-1"}]
+
+
 # ── Preset expansion tests ────────────────────────────────────────────────────
 
 
@@ -461,6 +554,24 @@ def test_build_with_genedb(tmp_path):
     assert (fasta_dir / "Oryctolagus_cuniculus_HV.fasta").exists()
     assert (fasta_dir / "Oryctolagus_cuniculus_HJ.fasta").exists()
     assert "IGHV" in (fasta_dir / "Oryctolagus_cuniculus_HV.fasta").read_text()
+
+
+def test_build_with_vquest(tmp_path):
+    """Download Chondrichthyes IGH from the vquest-releases archive."""
+    from gracer.build_database.fetch_vquest import main as vquest_main
+
+    resolved, written = vquest_main(
+        species=[{"label": "Chondrichthyes", "loci": ["IGH"]}],
+        output_dir=tmp_path,
+    )
+
+    # Chondrichthyes covers 8 elasmobranch taxa; nurse shark is the largest
+    # bucket and a stable name to key the assertion on.
+    fasta_dir = tmp_path / "fasta"
+    assert "Ginglymostoma_cirratum" in written
+    assert (fasta_dir / "Ginglymostoma_cirratum_HV.fasta").exists()
+    assert "IGHV" in (fasta_dir / "Ginglymostoma_cirratum_HV.fasta").read_text()
+    assert resolved and resolved[0]["label"] == "Chondrichthyes"
 
 
 @pytest.mark.usefixtures("preserve_test_database")

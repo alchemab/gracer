@@ -26,19 +26,6 @@ def _fail(msg: str) -> NoReturn:
 _FLOW_SEQUENCE_KEYS = {"loci", "source_priority"}
 
 
-# Bundled V-QUEST source corpora shipped with the package. Preset configs
-# declare ``v_quest.bundle: <name>`` to opt in; the runtime resolves the name
-# to a directory containing per-gene FASTAs plus a SOURCE.txt manifest, which
-# fetch_vquest reads instead of hitting the live V-QUEST endpoint. This exists
-# to give the vnar preset deterministic, offline-capable behaviour — V-QUEST
-# itself exposes no historical archive, so without the bundle every
-# ``--preset vnar`` build would silently follow whatever IMGT ships that day.
-# Add a new entry here to bundle another V-QUEST corpus.
-_BUNDLED_V_QUEST_SOURCES: dict[str, Path] = {
-    "vnar": _gracer_DIR / "build_database" / "data" / "vnar",
-}
-
-
 # Short attribution reminders emitted once per build for each upstream source
 # that actually contributed records. Both OGRDB and IMGT (GENE-DB + V-QUEST
 # reference) are now openly licensed and require attribution rather than
@@ -119,17 +106,10 @@ _PRESETS: dict[str, dict[str, Any]] = {
     # across 8 elasmobranch species, IGHJ, IGHD). Numbering uses conventional
     # heavy-chain schemes — no VNAR-native scheme exists yet — so germline
     # calls are indicative rather than precise.
-    #
-    # The source FASTAs are bundled at gracer/build_database/data/vnar/ rather
-    # than fetched live, because V-QUEST exposes no historical archive: the
-    # bundle pins the shark corpus to a specific release (recorded in that
-    # directory's SOURCE.txt) so a rebuild reproduces byte-for-byte regardless
-    # of what IMGT is serving today. Refresh via scripts/refresh_vnar_bundle.py.
     "vnar": {
         "ogrdb": {"species": []},
         "gene_db": {"species": []},
         "v_quest": {
-            "bundle": "vnar",
             "species": [
                 {"label": "Chondrichthyes", "loci": ["IGH"]},
             ],
@@ -157,31 +137,16 @@ def _expand_presets(presets: list[str]) -> dict[str, Any]:
     ogrdb_species: list[dict[str, Any]] = []
     genedb_species: list[dict[str, Any]] = []
     vquest_species: list[dict[str, Any]] = []
-    vquest_bundles: list[str] = []
     for name in presets:
         p = _PRESETS[name]
         ogrdb_species.extend(p["ogrdb"]["species"])
         genedb_species.extend(p["gene_db"]["species"])
         vq = p.get("v_quest", {})
         vquest_species.extend(vq.get("species", []))
-        bundle = vq.get("bundle")
-        if bundle:
-            vquest_bundles.append(bundle)
-
-    # Combining multiple bundled v_quest presets would require merging distinct
-    # bundle directories, which we don't do today — flag it as an unsupported
-    # combo now rather than silently pick one.
-    if len(set(vquest_bundles)) > 1:
-        _fail(
-            "Cannot combine presets that each pin a different V-QUEST bundle: "
-            f"{sorted(set(vquest_bundles))}."
-        )
 
     v_quest_cfg: dict[str, Any]
     if vquest_species:
         v_quest_cfg = {"enabled": True, "version": "latest", "species": vquest_species}
-        if vquest_bundles:
-            v_quest_cfg["bundle"] = vquest_bundles[0]
     else:
         v_quest_cfg = {"enabled": False}
 
@@ -288,9 +253,8 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
                     f'must be "latest" or "YYYY-MM-DD", got {per_ver_str!r}.'
                 )
 
-    # V-QUEST versions are IMGT release strings like "202625-4"; only "latest"
-    # or an exact match against the current live release is accepted (V-QUEST
-    # does not expose historical releases, so pinning is best-effort audit).
+    # V-QUEST versions accept "latest", an IMGT release string like "202631-1",
+    # or an archive date "YYYY-MM-DD" (the vquest-releases archive dir name).
     for item in v_quest_cfg.get("species") or []:
         if not isinstance(item, dict):
             continue
@@ -306,11 +270,12 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
         if per_ver is not None:
             per_ver_str = str(per_ver)
             if per_ver_str != "latest" and not re.match(
-                r"^\d{6}-\d+$", per_ver_str
+                r"^(\d{6}-\d+|\d{4}-\d{2}-\d{2})$", per_ver_str
             ):
                 _fail(
                     f'v_quest species version for {item.get("label")!r} '
-                    f'must be "latest" or an IMGT release string like "202625-4", got {per_ver_str!r}.'
+                    f'must be "latest", an IMGT release string like "202631-1", '
+                    f'or a date "YYYY-MM-DD", got {per_ver_str!r}.'
                 )
 
 
@@ -418,24 +383,6 @@ def _build_database(
     ogrdb_species = ogrdb_cfg.get("species") or []
     vquest_enabled = bool(v_quest_cfg.get("enabled", False))
     vquest_species = v_quest_cfg.get("species") or [] if vquest_enabled else []
-    # Resolve v_quest.bundle -> filesystem directory. Unknown bundle names are
-    # a hard error rather than silently dropping to live fetch, because that
-    # would defeat the reproducibility promise the bundle is there to provide.
-    vquest_bundle_name = v_quest_cfg.get("bundle") if vquest_enabled else None
-    vquest_local_source: Path | None = None
-    if vquest_bundle_name:
-        if vquest_bundle_name not in _BUNDLED_V_QUEST_SOURCES:
-            _fail(
-                f"Unknown v_quest.bundle {vquest_bundle_name!r}. "
-                f"Known: {sorted(_BUNDLED_V_QUEST_SOURCES)}."
-            )
-        vquest_local_source = _BUNDLED_V_QUEST_SOURCES[vquest_bundle_name]
-        if not vquest_local_source.is_dir():
-            _fail(
-                f"Bundled V-QUEST source for {vquest_bundle_name!r} not found at "
-                f"{vquest_local_source}. Package data may be incomplete; try "
-                "reinstalling gracer."
-            )
     exclude_pseudogenes = bool(filters_cfg.get("exclude_pseudogenes", False))
     exclude_partial = bool(filters_cfg.get("exclude_partial", False))
 
@@ -576,15 +523,9 @@ def _build_database(
         # species; instead fetch_vquest.main drops records for species already
         # written by ogrdb/gene_db before writing.
         resolved_vquest_entries: list[dict[str, str]] = []
-        vquest_written: set[str] = set()
         if vquest_species:
-            step_label = (
-                "Loading bundled IMGT/V-QUEST reference"
-                if vquest_local_source
-                else "Downloading from IMGT/V-QUEST reference"
-            )
             _console.print(
-                f"[bold cyan]\\[1c/5][/bold cyan] {step_label}..."
+                "[bold cyan]\\[1c/5][/bold cyan] Downloading from IMGT/V-QUEST reference..."
             )
             genedb_written = {
                 fetch_genedb.normalise_species(e["label"]) or ""
@@ -592,12 +533,11 @@ def _build_database(
             }
             genedb_written.discard("")
             try:
-                resolved_vquest_entries, vquest_written = fetch_vquest.main(
+                resolved_vquest_entries, _ = fetch_vquest.main(
                     species=vquest_species,
                     output_dir=tmpdir,
                     nt_output_dir=tmpdir,
                     skip_species_keys=ogrdb_written | genedb_written,
-                    local_source_dir=vquest_local_source,
                 )
             except Exception as exc:
                 if isinstance(exc, (requests.ConnectionError, requests.Timeout)):
@@ -734,10 +674,7 @@ def _build_database(
     else:
         resolved_cfg["gene_db"] = {"enabled": False}
     if resolved_vquest_entries:
-        v_quest_resolved: dict[str, Any] = {"enabled": True, "species": resolved_vquest_entries}
-        if vquest_bundle_name:
-            v_quest_resolved["bundle"] = vquest_bundle_name
-        resolved_cfg["v_quest"] = v_quest_resolved
+        resolved_cfg["v_quest"] = {"enabled": True, "species": resolved_vquest_entries}
     else:
         resolved_cfg["v_quest"] = {"enabled": False}
     resolved_cfg["source_priority"] = _SUPPORTED_PRIORITY

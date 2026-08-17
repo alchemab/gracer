@@ -13,8 +13,7 @@ ogrdb:
 schema_version: 1
 source_priority: [ogrdb, gene_db, v_quest, custom_fasta]
 v_quest:
-  bundle: vnar
   enabled: true
   species:
   - label: Chondrichthyes
-    version: 202625-4
+    version: 202631-1

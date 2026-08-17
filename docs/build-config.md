@@ -11,7 +11,7 @@ For common receptor-class builds, `--preset` skips the YAML step. Presets are re
 | `antibody` | IMGT/GENE-DB | *Homo sapiens*, *Mus musculus* | IGH, IGK, IGL |
 | `tcr` | IMGT/GENE-DB | *Homo sapiens*, *Mus musculus* | TRA, TRB, TRG, TRD |
 | `vhh` | IMGT/GENE-DB | *Vicugna pacos* | IGH |
-| `vnar` | IMGT/V-QUEST reference (bundled) | Chondrichthyes (8 shark taxa) | IGH |
+| `vnar` | IMGT/V-QUEST reference | Chondrichthyes (8 shark taxa) | IGH |
 
 ```bash
 gracer db build --preset tcr
@@ -22,7 +22,7 @@ gracer db build --preset antibody --preset tcr    # combine
 
 `--preset` and `--build-config` are mutually exclusive. For anything a preset doesn't cover (other species, other strains, custom FASTA), use `build_config.yml`.
 
-Note: `--preset vhh` covers only *Vicugna pacos* because it is the only camelid with IGH V+J alleles in IMGT/GENE-DB. `--preset tcr` covers only human and mouse for the same reason (see [numbering-schemes.md](numbering-schemes.md) for TCR chain-scheme constraints). `--preset vnar` covers all eight elasmobranch species carried by IMGT/V-QUEST reference (~108 IGHV alleles); shark VNAR domains can only be numbered under the IMGT scheme — Chothia/Kabat/Martin/AHo positions are undefined for VNAR's deleted-CDR2 fold. Unlike the other presets, `vnar` reads its source FASTAs from a bundled copy under [gracer/build_database/data/vnar/](../gracer/build_database/data/vnar/) rather than fetching V-QUEST live — see [V-QUEST reproducibility](#reproducibility-caveat-for-v-quest-sourced-builds) below.
+Note: `--preset vhh` covers only *Vicugna pacos* because it is the only camelid with IGH V+J alleles in IMGT/GENE-DB. `--preset tcr` covers only human and mouse for the same reason (see [numbering-schemes.md](numbering-schemes.md) for TCR chain-scheme constraints). `--preset vnar` covers all eight elasmobranch species carried by IMGT/V-QUEST reference (~108 IGHV alleles); shark VNAR domains can only be numbered under the IMGT scheme — Chothia/Kabat/Martin/AHo positions are undefined for VNAR's deleted-CDR2 fold.
 
 ## Discovering available species
 
@@ -116,7 +116,7 @@ gracer.save_build_config("custom/path.yml")   # custom destination
 
 **OGRDB** (optional) — [Open Germline Receptor Database](https://ogrdb.airr-community.org). AIRR-Community-stewarded, evidence-based germline sets with monotonic per-set version numbers ideal for exact pinning. Currently covers *Homo sapiens*, *Mus musculus*, and *Macaca mulatta*. Disabled by default (`enabled: false`); set `enabled: true` to activate. Enable when you need evidence-based inclusion criteria or per-set version pinning; concordance with GENE-DB on human V-gene calls is ≥98% (see [publication §3.5](publication_draft3.md#germline-database-choice-ogrdb-vs-imgtgene-db)), so for typical numbering work the two are effectively interchangeable.
 
-**V-QUEST reference** (optional) — [IMGT/V-QUEST reference directory](https://www.imgt.org/download/V-QUEST/IMGT_V-QUEST_reference_directory/). Per-species/group per-locus FASTAs. Covers taxa that GENE-DB does not (Chondrichthyes / shark VNAR, Teleostei, Nonhuman_primates group, etc.). Disabled by default; set `enabled: true` to activate. Unlike GENE-DB, V-QUEST exposes only the current IMGT release — see the reproducibility caveat below. The `vnar` preset short-circuits this by reading from a bundled shark corpus (`v_quest.bundle: "vnar"`, resolved to [gracer/build_database/data/vnar/](../gracer/build_database/data/vnar/)) so its output is byte-deterministic across gracer installs regardless of the live V-QUEST release.
+**V-QUEST reference** (optional) — weekly snapshots of the [IMGT/V-QUEST reference directory](https://www.imgt.org/download/V-QUEST/IMGT_V-QUEST_reference_directory/) archived at [aretasg/vquest-releases](https://github.com/aretasg/vquest-releases). Per-species/group per-locus FASTAs. Covers taxa that GENE-DB does not (Chondrichthyes / shark VNAR, Teleostei, Nonhuman_primates group, etc.). Disabled by default; set `enabled: true` to activate. IMGT itself publishes only the current V-QUEST release; the archive backfills historical releases starting from the date of its first automated harvest.
 
 When multiple sources are active, tie-break priority on species overlap is **GENE-DB → OGRDB → V-QUEST → custom_fasta**: any species written by a higher-priority source is skipped by all lower-priority ones. Because OGRDB carries only IG loci, a GENE-DB entry that only requested TCR loci for a species does not block OGRDB IG for the same species — so a mixed build like `gene_db: [{label: "Homo sapiens", loci: [TRA, TRB, TRG, TRD]}]` + `ogrdb: [{label: "Homo sapiens"}]` cleanly composes into OGRDB human IG plus GENE-DB human TCR.
 
@@ -248,28 +248,4 @@ ogrdb:
       C57BL/6 IGH: 5
 ```
 
----
-
-## Reproducibility caveat for V-QUEST-sourced builds
-
-OGRDB and GENE-DB both expose historical releases, so a lockfile with pinned versions is sufficient to re-fetch identical source FASTAs at any later date and reproduce the build. **V-QUEST reference does not** — IMGT only publishes the current release, with no accessible archive of past release strings. The `v_quest.species[*].version` field in the lockfile therefore captures the release *at build time* for audit, but a live rebuild against a newer release will hard-fail if the pinned string no longer matches (or silently drift if pinned to `latest`).
-
-The **`vnar` preset sidesteps this** by pointing at bundled FASTAs shipped inside the package (`v_quest.bundle: "vnar"` → [gracer/build_database/data/vnar/](../gracer/build_database/data/vnar/)) rather than fetching from IMGT at build time. The bundle's `SOURCE.txt` records the pinned release string; a rebuild with the same gracer version is byte-deterministic regardless of what IMGT is serving today. To bump the bundle to a newer V-QUEST release, run [scripts/refresh_vnar_bundle.py](../scripts/refresh_vnar_bundle.py) and commit the resulting FASTAs + `SOURCE.txt`.
-
-For **custom** V-QUEST-sourced builds (species/groups outside the vnar bundle, configured via `build_config.yml` with `v_quest.enabled: true` and no `bundle:` key), the caveat still applies — those builds fetch live and inherit the no-historical-archive limitation. In that case:
-
-If you need to reproduce a V-QUEST-sourced build after its release string has moved on, archive the built database directly rather than trying to re-fetch:
-
-```bash
-# 1. Locate the installed database directory.
-DB_DIR=$(python -c "from gracer.cli.common import _DB_DIR; print(_DB_DIR)")
-
-# 2. Archive everything: the HMM library + pressed indices + database.json +
-#    lockfile + build_info hash. This is the fully-resolved artefact.
-tar czf gracer-db-$(date +%Y%m%d).tar.gz -C "$(dirname "$DB_DIR")" "$(basename "$DB_DIR")"
-
-# 3. To restore on another machine (same gracer version):
-tar xzf gracer-db-YYYYMMDD.tar.gz -C "$(dirname "$DB_DIR")"
-```
-
-The archive is self-contained: the HMM SHA-256 in `build_info.yml` verifies the restored database is byte-identical to the original. This works for builds mixing any combination of sources — OGRDB, GENE-DB, V-QUEST, and custom FASTA — and is the recommended long-term reproducibility artefact for any custom V-QUEST-sourced build. The `--preset vnar` case does not need this workaround because it reads from the bundled shark corpus and reproduces byte-for-byte from the gracer install itself.
+For V-QUEST, `version:` accepts `"latest"`, an IMGT release string like `"202631-1"`, or an archive date `"YYYY-MM-DD"`; the resolved lockfile records the IMGT release string. Historical releases resolve against the [aretasg/vquest-releases](https://github.com/aretasg/vquest-releases) archive — pinning goes back to the archive's first automated harvest date. Live IMGT publishes only the current V-QUEST release, so any pin older than that would fail without the archive.

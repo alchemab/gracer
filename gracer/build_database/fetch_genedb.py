@@ -511,15 +511,30 @@ def main(
 
     # Group labels by their requested version to minimise downloads;
     # also build label_chains mapping for the whole call.
+    #
+    # Duplicate labels (e.g. one entry pinning `Homo sapiens` to IG loci and
+    # another to TCR loci — what happens when antibody+tcr presets combine)
+    # must UNION their chain sets, not overwrite. An entry with no `loci`
+    # means "all chains this species has in GENE-DB" and dominates any
+    # per-locus siblings.
     version_labels: dict[str, list[str]] = defaultdict(list)
     label_chains: dict[str, frozenset[str] | None] = {}
     for item in species:
         label   = item["label"] if isinstance(item, dict) else item
         version = item.get("version", "latest") if isinstance(item, dict) else "latest"
         loci    = item.get("loci") if isinstance(item, dict) else None
-        version_labels[version].append(label)
+        if label not in version_labels[version]:
+            version_labels[version].append(label)
         chains = frozenset(_LOCUS_TO_CHAIN[l] for l in loci if l in _LOCUS_TO_CHAIN) if loci else None
-        label_chains[label] = chains
+        if label in label_chains:
+            prev = label_chains[label]
+            # None (any-chain) subsumes any specific set.
+            if prev is None or chains is None:
+                label_chains[label] = None
+            else:
+                label_chains[label] = prev | chains
+        else:
+            label_chains[label] = chains
 
     aa_buckets = {}
     nt_buckets = {} if nt_output_dir is not None else None

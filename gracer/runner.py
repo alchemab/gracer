@@ -2,6 +2,7 @@ import gzip
 import logging
 import math
 import os
+import sys
 import time
 from collections import defaultdict
 from itertools import chain as _chain
@@ -26,7 +27,14 @@ from .build_database import label_to_key
 from .numbering import StateVector
 from .numbering.compact import _CompactNumbering
 from .numbering.hmm import HMM_path, _get_hmms, run_hmmer  # noqa: F401 — re-exported
-from .numbering.profile_nw import Profile, run_profile_nw, get_filtered_profiles, _process_sequence, predict_chain_types
+from .numbering.profile_nw import (
+    NW_TRUNCATION_FLANK_RESIDUES,
+    Profile,
+    _process_sequence,
+    get_filtered_profiles,
+    predict_chain_types,
+    run_profile_nw,
+)
 from .models import DomainResult, GracerResults, SequenceResult  # noqa: F401 — re-exported
 from .annotation.output import airr_csv_output as airr_csv_output  # noqa: F401 — re-exported for cli
 from .annotation.output import airr_parquet_output as airr_parquet_output  # noqa: F401 — re-exported for cli
@@ -46,6 +54,12 @@ from .numbering.schemes import (
 amino_acids = sorted(list("QWERTYIPASDFGHKLCVNM"))
 # IUPAC degenerate codes accepted by HMMER3/pyhmmer: X=any, B=Asp/Asn, Z=Glu/Gln, J=Leu/Ile
 set_amino_acids = set(amino_acids) | {"X", "B", "Z", "J", "*"}
+
+# Residues that appear in proteins but never in DNA/RNA. Absence of *all* of
+# these from a > 30-char sequence is a very strong nucleotide signal — DNA
+# input to an AA backend would otherwise slip past validate_sequence (A, C,
+# G, T are all valid AAs) and produce garbage numbering silently.
+_aa_only_residues = frozenset("DEFHIKLMPQRSVWY")
 
 _Numbering = list[tuple[tuple[int, str], str]]
 _NumberFn = Callable[
@@ -321,10 +335,30 @@ def validate_sequence(sequence: str) -> bool:
     """
     if len(sequence) >= 10000:
         raise SequenceError("Sequence too long (must be < 10000 residues).")
-    unknown = set(sequence.upper()) - set_amino_acids
+    upper = sequence.upper()
+    unknown = set(upper) - set_amino_acids
     if unknown:
+        # 'U' (uracil) is the only pure-RNA letter not in the AA set, so an
+        # RNA nucleotide input trips this branch — surface a targeted hint
+        # rather than the generic "unknown amino acid" message.
+        if unknown <= {"U"}:
+            raise SequenceError(
+                "Input looks like RNA (contains 'U'). AA backends (nw / hmmer / "
+                "igblastp) expect amino-acid input; use --backend igblastn for "
+                "nucleotide input, or translate to protein first."
+            )
         raise SequenceError(
             f"Unknown amino acid letter found in sequence: {', '.join(sorted(unknown))}"
+        )
+    # DNA input (A/C/G/T/N only) passes the letter-set check because A, C, G,
+    # T, N are all valid AAs. Rule it out by requiring at least one truly
+    # protein-only residue in any sequence of meaningful length.
+    if len(upper) > 30 and not (set(upper) & _aa_only_residues):
+        raise SequenceError(
+            "Input looks like DNA (all characters are A/C/G/T/N, no protein-only "
+            "residues in a > 30-char sequence). AA backends (nw / hmmer / igblastp) "
+            "expect amino-acid input; use --backend igblastn for nucleotide input, "
+            "or translate to protein first."
         )
     return True
 
@@ -340,6 +374,41 @@ _POOL_THRESHOLD_PROFILE = 7_500
 
 _H_RESTRICT  = frozenset({"H"})
 _KL_RESTRICT = frozenset({"K", "L"})
+
+
+# ── NW truncation warning (one per process) ─────────────────────────────────
+# The NW backend is single-domain by design; when a returned domain leaves a
+# long unaligned flank, the user is probably feeding a multi-domain construct
+# (scFv, bispecific) and should switch to --backend hmmer. Scanned on the
+# parent after result aggregation so the module-level flag survives across
+# multiple gracer.number()/stream() calls in the same process.
+_nw_truncation_notified = False
+
+
+def _maybe_notify_nw_truncation(results: list[SequenceResult]) -> None:
+    global _nw_truncation_notified
+    if _nw_truncation_notified:
+        return
+    for r in results:
+        if not r.domains:
+            continue
+        d = r.domains[0]
+        seq_len = len(r.sequence)
+        if d.start is None or d.end is None:
+            continue
+        left = d.start
+        right = seq_len - (d.end + 1)
+        if max(left, right) >= NW_TRUNCATION_FLANK_RESIDUES:
+            _nw_truncation_notified = True
+            print(
+                f"gracer: NW backend aligned only residues {d.start}-{d.end} of a "
+                f"{seq_len}-residue sequence (left flank={left}, right flank={right}). "
+                "The NW backend returns a single domain per sequence; if your input "
+                "contains scFvs, bispecifics, or other multi-domain constructs, "
+                "re-run with --backend hmmer for full multi-domain output.",
+                file=sys.stderr, flush=True,
+            )
+            return
 
 
 def _grouper(n: int, iterable: Iterable[_T]) -> Iterator[list[_T]]:
@@ -772,8 +841,11 @@ def number(
       "igblastp" – NCBI IgBLAST protein pipeline (AA input; scheme is ignored).
       "igblastn" – NCBI IgBLAST nucleotide pipeline (NT input; scheme is ignored).
 
-    ``species=None`` scores germlines against every species present in the
-    loaded database. Pass an explicit list to restrict.
+    ``species=None`` considers every species present in the loaded database
+    for both HMM/NW profile scanning and germline scoring. Pass an explicit
+    list (e.g. ``["Homo sapiens"]``) to restrict both — the scan runs only
+    against the matching profiles, which is faster for multi-species
+    databases and prevents off-species classification.
 
     ``ncpu`` accepts ``None`` or ``0`` to use all available cores.
 
@@ -847,7 +919,12 @@ def number(
     )
     _t_hmm = time.perf_counter()
     unique_results: list[SequenceResult] = []
-    _hmmer_species = species if assign_germline else None
+    # `species` filters both the HMM/NW profile set (scan efficiency + no
+    # off-species classification) and germline scoring. Previously it was
+    # gated on `assign_germline`, which made the scan filter a no-op for
+    # users who wanted to restrict classification without paying for
+    # germline assignment.
+    _hmmer_species = species
 
     if backend == "nw" and ncpu > 1:
         # run_gracer accumulates all results anyway, so the per-batch loop only
@@ -962,6 +1039,9 @@ def number(
             ))
 
     logging.debug("[timing] Total HMM+numbering: %.3fs", time.perf_counter() - _t_hmm)
+
+    if backend == "nw":
+        _maybe_notify_nw_truncation(unique_results)
 
     return GracerResults([
         SequenceResult(
@@ -1079,13 +1159,20 @@ def _stream_iter(
         )
     _ensure_loaded()
 
-    _hmmer_species = species if assign_germline else None
+    # `species` filters both the HMM/NW profile set (scan efficiency + no
+    # off-species classification) and germline scoring. Previously it was
+    # gated on `assign_germline`, which made the scan filter a no-op for
+    # users who wanted to restrict classification without paying for
+    # germline assignment.
+    _hmmer_species = species
 
     def _yield_batch(
         unique_results: list[SequenceResult],
         batch: list[str],
         batch_to_unique: list[int],
     ) -> Iterator[SequenceResult]:
+        if backend == "nw":
+            _maybe_notify_nw_truncation(unique_results)
         for s, unique_idx in zip(batch, batch_to_unique):
             r = unique_results[unique_idx]
             yield SequenceResult(

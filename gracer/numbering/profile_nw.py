@@ -20,7 +20,9 @@ from __future__ import annotations
 
 import math
 import re
+import sys
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any, NamedTuple
 
 import numba
@@ -59,6 +61,57 @@ class Profile(NamedTuple):
 
 
 _profile_cache: dict[str, list[Profile]] = {}
+
+
+# ── Numba first-run JIT notification ─────────────────────────────────────────
+# The @numba.njit(cache=True) kernels below compile on first invocation and
+# persist to __pycache__/*.nbc for subsequent runs. Cold-cache compile takes
+# a few seconds and looks like a hang to unaware users; warm-cache load is
+# effectively instant. We notify only when the cache is cold.
+
+_jit_notified = False
+_JIT_CACHE_DIR = Path(__file__).parent / "__pycache__"
+_JIT_CACHE_MARKERS = ("profile_nw._nw_jit-", "profile_nw._nw_forward-", "profile_nw._traceback-")
+
+
+def _maybe_notify_jit_compile() -> None:
+    """Emit a one-time stderr note if the Numba disk cache is cold.
+
+    Called from every NW entry point; the module-level flag guarantees at
+    most one message per process. Sniffing the cache avoids a false alarm
+    on warm-cache runs, which are effectively instant.
+    """
+    global _jit_notified
+    if _jit_notified:
+        return
+    _jit_notified = True
+    try:
+        cached = _JIT_CACHE_DIR.exists() and any(
+            f.name.startswith(_JIT_CACHE_MARKERS) and f.suffix == ".nbi"
+            for f in _JIT_CACHE_DIR.iterdir()
+        )
+    except OSError:
+        cached = False
+    if not cached:
+        print(
+            "gracer: compiling NW numba kernel on first run "
+            "(usually a few seconds; cached to disk for future runs)...",
+            file=sys.stderr, flush=True,
+        )
+
+
+# ── NW single-domain truncation heuristic ────────────────────────────────────
+# The NW backend picks the single best-scoring profile per sequence and
+# returns only that domain. When the winning alignment leaves a long
+# unaligned flank (leading OR trailing), the sequence is likely multi-domain
+# (scFv, bispecific) and the caller would probably rather use --backend
+# hmmer. The runner scans results after aggregation and emits at most one
+# warning per Python process (see runner._maybe_notify_nw_truncation).
+#
+# Empirical: a single V domain is ~110-130 residues. A leading or trailing
+# >100-residue unaligned flank is a strong signal that another domain sits
+# beyond the aligned region.
+NW_TRUNCATION_FLANK_RESIDUES = 100
 
 
 def _shift_for_jit(arr: np.ndarray) -> np.ndarray:
@@ -116,20 +169,19 @@ def get_filtered_profiles(
     hmmer_species: list[str] | None = None,
     restrict: frozenset[str] | set[str] | None = None,
 ) -> list[Profile]:
-    """Return profiles filtered by species and chain type, for passing to Pool workers."""
+    """Return profiles filtered by species and chain type, for passing to Pool workers.
+
+    Empty filters (species/chain) yield an empty list rather than silently
+    falling back to the unfiltered set — a user who asks for a species not
+    in the DB should see zero hits, not human hits they weren't expecting.
+    """
     profiles = _get_profiles(hmm_database)
     if hmmer_species:
         sp_set = set(hmmer_species)
-        sp_profiles = [p for p in profiles if p.species in sp_set]
-        if not sp_profiles:
-            sp_profiles = profiles
-    else:
-        sp_profiles = profiles
+        profiles = [p for p in profiles if p.species in sp_set]
     if restrict:
-        ct_profiles = [p for p in sp_profiles if p.chain_type in restrict]
-        if ct_profiles:
-            sp_profiles = ct_profiles
-    return sp_profiles
+        profiles = [p for p in profiles if p.chain_type in restrict]
+    return profiles
 
 
 def _classify_seq_nw(seq: str, profiles: list[Profile], threshold: float) -> str | None:
@@ -178,6 +230,7 @@ def predict_chain_types(
     """
     if not profiles:
         return [None] * len(seqs)
+    _maybe_notify_jit_compile()
 
     def _chunk_classify(chunk: list[str]) -> list[str | None]:
         return [_classify_seq_nw(s, profiles, bit_score_threshold) for s in chunk]
@@ -459,6 +512,7 @@ def _process_sequence(
     profiles: list[Profile],
     bit_score_threshold: float,
 ) -> tuple[list[dict[str, Any]], list[StateVector], list[dict[str, Any]], float]:
+    _maybe_notify_jit_compile()
     # Vectorised encoding: ord lookup table replaces per-char dict.get() loop.
     raw = np.frombuffer(seq.upper().encode("ascii"), dtype=np.uint8)
     enc = _AA_TABLE[raw]

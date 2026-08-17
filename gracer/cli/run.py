@@ -313,6 +313,18 @@ def annotate(
         if match is None:
             _err.print(f"[bold red]Error:[/bold red] Unknown species '{restrict_species}'.")
             raise typer.Exit(1)
+        # Shark VNAR has a deleted CDR2 and non-canonical framework, so
+        # Chothia/Kabat/Martin positions are undefined for it. Catch the
+        # mismatch here rather than crashing deep inside the numbering pass.
+        from gracer.runner import _VNAR_SPECIES_LABELS
+        if match in _VNAR_SPECIES_LABELS and scheme_value not in ("imgt", "aho"):
+            _err.print(
+                f"[bold red]Error:[/bold red] Shark VNAR species {match!r} can only be "
+                f"numbered with IMGT or AHo, not {scheme_value!r}. VNAR has a deleted "
+                "CDR2 and non-canonical framework, so Chothia/Kabat/Martin positions "
+                "are undefined."
+            )
+            raise typer.Exit(1)
         species = [match]
 
     igblast_mode = backend in (Backend.igblastp, Backend.igblastn)

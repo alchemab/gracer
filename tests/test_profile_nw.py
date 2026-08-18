@@ -213,11 +213,15 @@ class TestRunProfileNW:
         _, svs, _, _ = run_profile_nw([("0", VH)], restrict=frozenset(["H"]))[0]
         assert len(svs) == 1
 
-    def test_unknown_species_falls_back_to_all_profiles(self):
+    def test_unknown_species_yields_empty_profile_set(self):
+        # Filtering to a species not present in the DB now returns zero
+        # profiles rather than silently falling back to every profile —
+        # matches HMMER's honest "zero hits" behaviour and lets the caller
+        # detect a misconfigured species restriction.
         _, svs, _, _ = run_profile_nw(
             [("0", VH)], hmmer_species=["Nonexistent species XYZ"]
         )[0]
-        assert len(svs) == 1
+        assert svs == []
 
     def test_empty_input_returns_empty(self):
         assert run_profile_nw([]) == []

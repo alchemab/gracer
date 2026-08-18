@@ -21,7 +21,7 @@ pytest tests/test_run_gracer.py::test_name    # single test
 mypy gracer                # strict mode (configured in pyproject.toml)
 ```
 
-**WARNING — `pytest` triggers a full database rebuild.** [tests/conftest.py](tests/conftest.py) is a session-scoped autouse fixture that runs `gracer db build --build-config tests/test_build_config.yml --force` before every test session and restores any pre-existing production database on teardown. Expect the first `pytest` invocation of a session to spend real time downloading from OGRDB/GENE-DB. There is no way to skip this — the tests assume the freshly-built test database exists.
+**WARNING — `pytest` triggers a full database rebuild.** [tests/conftest.py](tests/conftest.py) is a session-scoped autouse fixture that runs `gracer db build --build-config tests/test_build_config.yml --force` before every test session and restores any pre-existing production database on teardown. Expect the first `pytest` invocation of a session to spend real time downloading from IMGT/GENE-DB. There is no way to skip this — the tests assume the freshly-built test database exists.
 
 Building the database manually (needed once before any `gracer` invocation):
 

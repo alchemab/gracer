@@ -1,23 +1,16 @@
-# Minimal build config for testing — uses OGRDB with pinned versions so builds are
-# reproducible. Only Homo sapiens is included to keep build time short.
+# Minimal build config for testing — uses IMGT/GENE-DB with a pinned release so
+# builds are reproducible and match the production `--preset antibody` default
+# (single static GitHub-hosted file, no per-set REST round-trips). Only Homo
+# sapiens is included to keep build time short.
 schema_version: 1
-source_priority: [ogrdb, gene_db, custom_fasta]
-
-ogrdb:
-  species:
-    - label: Homo sapiens
-      set_versions:
-        IGH_VDJ: 9
-        IGHC: 1
-        IGKappa_VJ: 4
-        IGLambda_VJ: 3
+source_priority: [gene_db, ogrdb, v_quest, custom_fasta]
 
 gene_db:
   enabled: true
   version: "2026-05-11"
   species:
     - label: Homo sapiens
-      loci: [TRA, TRB]
+      loci: [IGH, IGK, IGL, TRA, TRB]
 
 filters:
   exclude_pseudogenes: true  # Exclude pseudogenes (non-functional genes)

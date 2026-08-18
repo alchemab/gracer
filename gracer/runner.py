@@ -18,7 +18,7 @@ from Bio import SeqIO
 from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
 
-from .exceptions import SchemeError, SequenceError
+from .exceptions import SchemeError
 from .annotation.germline import IMGT_N_STATES  # noqa: F401 — re-exported for callers
 from .annotation.germline import all_germlines  # noqa: F401 — re-exported; cli imports via runner
 from .annotation.germline import _batch_germline_assignment, _DomainSpec, _ensure_loaded
@@ -50,16 +50,6 @@ from .numbering.schemes import (
     number_martin_heavy,
     number_martin_light,
 )
-
-amino_acids = sorted(list("QWERTYIPASDFGHKLCVNM"))
-# IUPAC degenerate codes accepted by HMMER3/pyhmmer: X=any, B=Asp/Asn, Z=Glu/Gln, J=Leu/Ile
-set_amino_acids = set(amino_acids) | {"X", "B", "Z", "J", "*"}
-
-# Residues that appear in proteins but never in DNA/RNA. Absence of *all* of
-# these from a > 30-char sequence is a very strong nucleotide signal — DNA
-# input to an AA backend would otherwise slip past validate_sequence (A, C,
-# G, T are all valid AAs) and produce garbage numbering silently.
-_aa_only_residues = frozenset("DEFHIKLMPQRSVWY")
 
 _Numbering = list[tuple[tuple[int, str], str]]
 _NumberFn = Callable[
@@ -327,40 +317,6 @@ def write_fasta(sequences: list[tuple[str, str]], f: IO[str]) -> None:
     """
     records = [SeqRecord(Seq(seq), id=name, description="") for name, seq in sequences]
     SeqIO.write(records, f, "fasta")
-
-
-def validate_sequence(sequence: str) -> bool:
-    """
-    Check whether a sequence is a protein sequence or if someone has submitted something nasty.
-    """
-    if len(sequence) >= 10000:
-        raise SequenceError("Sequence too long (must be < 10000 residues).")
-    upper = sequence.upper()
-    unknown = set(upper) - set_amino_acids
-    if unknown:
-        # 'U' (uracil) is the only pure-RNA letter not in the AA set, so an
-        # RNA nucleotide input trips this branch — surface a targeted hint
-        # rather than the generic "unknown amino acid" message.
-        if unknown <= {"U"}:
-            raise SequenceError(
-                "Input looks like RNA (contains 'U'). AA backends (nw / hmmer / "
-                "igblastp) expect amino-acid input; use --backend igblastn for "
-                "nucleotide input, or translate to protein first."
-            )
-        raise SequenceError(
-            f"Unknown amino acid letter found in sequence: {', '.join(sorted(unknown))}"
-        )
-    # DNA input (A/C/G/T/N only) passes the letter-set check because A, C, G,
-    # T, N are all valid AAs. Rule it out by requiring at least one truly
-    # protein-only residue in any sequence of meaningful length.
-    if len(upper) > 30 and not (set(upper) & _aa_only_residues):
-        raise SequenceError(
-            "Input looks like DNA (all characters are A/C/G/T/N, no protein-only "
-            "residues in a > 30-char sequence). AA backends (nw / hmmer / igblastp) "
-            "expect amino-acid input; use --backend igblastn for nucleotide input, "
-            "or translate to protein first."
-        )
-    return True
 
 
 _T = TypeVar("_T")
@@ -872,8 +828,6 @@ def number(
 
     if backend == "igblastp":
         from .annotation.igblast import run_igblastp
-        for s in sequences:
-            validate_sequence(s)
         named = [(str(i), s) for i, s in enumerate(sequences)]
         return GracerResults(
             run_igblastp(named, species=species, restrict=restrict, ncpu=ncpu),
@@ -905,12 +859,6 @@ def number(
             seen[s] = len(unique_inputs)
             unique_inputs.append(s)
         original_to_unique.append(seen[s])
-
-    # Validate after dedup so heavily-duplicated inputs pay the check once per
-    # distinct sequence, not once per row. Still fails fast — before any HMM
-    # scan or pool spawn.
-    for s in unique_inputs:
-        validate_sequence(s)
 
     n_unique = len(unique_inputs)
     logging.info(
@@ -1140,8 +1088,6 @@ def _stream_iter(
     if backend == "igblastp":
         from .annotation.igblast import run_igblastp
         for batch in _grouper(batch_size, sequences):
-            for s in batch:
-                validate_sequence(s)
             named = [(str(i), s) for i, s in enumerate(batch)]
             yield from run_igblastp(named, species=species, restrict=restrict, ncpu=ncpu)
         return
@@ -1188,8 +1134,6 @@ def _stream_iter(
         with _POOL_CTX.Pool(ncpu) as pool:
             for batch in _grouper(batch_size, sequences):
                 unique_seqs, batch_to_unique = _dedup_batch(batch)
-                for _, s in unique_seqs:
-                    validate_sequence(s)
                 chunksize = max(1, math.ceil(len(unique_seqs) / ncpu))
                 worker_args = [
                     (
@@ -1226,8 +1170,6 @@ def _stream_iter(
         ) as pool:
             for batch in _grouper(batch_size, sequences):
                 unique_seqs, batch_to_unique = _dedup_batch(batch)
-                for _, s in unique_seqs:
-                    validate_sequence(s)
                 if len(unique_seqs) >= _POOL_THRESHOLD_HMMER:
                     unique_results = _hmm_pool_batch(
                         unique_seqs, pool, ncpu, pre_profiles, needs_preclass,
@@ -1253,8 +1195,6 @@ def _stream_iter(
         )
         for batch in _grouper(batch_size, sequences):
             unique_seqs, batch_to_unique = _dedup_batch(batch)
-            for _, s in unique_seqs:
-                validate_sequence(s)
             if backend == "hmmer":
                 alignments = _hmmer_scan_batch(
                     unique_seqs, pre_profiles, 1, database,

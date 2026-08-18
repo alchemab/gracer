@@ -2,7 +2,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from gracer import number, SequenceResult, SequenceError, DatabaseError
+from gracer import number, SequenceResult, DatabaseError
 
 TESTS_DIR = Path(__file__).parent
 
@@ -147,11 +147,6 @@ def test_degenerate_amino_acids_do_not_raise():
         results = number([seq])
         assert len(results) == 1
         assert isinstance(results[0], SequenceResult)
-
-
-def test_truly_invalid_amino_acids_raise_sequence_error():
-    with pytest.raises(SequenceError, match="Unknown amino acid"):
-        number(["MKVS1"])
 
 
 def test_below_threshold_sequence_returns_empty_domains():

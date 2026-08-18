@@ -1,6 +1,5 @@
 __all__ = [
     "GracerError",
-    "SequenceError",
     "SchemeError",
     "DatabaseError",
     "AlignmentError",
@@ -10,10 +9,6 @@ __all__ = [
 
 class GracerError(Exception):
     """Base class for all gracer exceptions."""
-
-
-class SequenceError(GracerError):
-    """Raised when an input sequence is invalid or unprocessable."""
 
 
 class SchemeError(GracerError):

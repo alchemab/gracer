@@ -1,6 +1,5 @@
 __all__ = [
     "GracerError",
-    "SequenceError",
     "SchemeError",
     "DatabaseError",
     "AlignmentError",
@@ -27,7 +26,6 @@ from .exceptions import (
     AlignmentError,
     DatabaseError,
     SchemeError,
-    SequenceError,
 )
 
 

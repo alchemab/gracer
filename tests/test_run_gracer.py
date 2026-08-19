@@ -237,6 +237,78 @@ def test_tsv_output_preserves_late_appearing_position_columns(tmp_path):
         assert has_real, f"insertion column {key!r} has no real residues in output"
 
 
+def test_effective_hmm_restrict_narrows_to_bucket():
+    """Regression for the TCR silent-misclassification bug (bit_score_threshold
+    calibration doc, 2026-08-18): the pre-classifier used to only track H and
+    KL buckets and structurally excluded TCR profiles from the HMMER narrowing
+    step. Verify each bucket in CHAIN_BUCKETS is honoured, and that a
+    prediction that intersects nothing in the user restrict falls back to the
+    user restrict unchanged.
+    """
+    from gracer.numbering.profile_nw import CHAIN_BUCKETS
+    from gracer.runner import _effective_hmm_restrict
+
+    assert set(CHAIN_BUCKETS) == {"H", "KL", "TR"}
+    assert CHAIN_BUCKETS["TR"] == frozenset({"A", "B", "G", "D"})
+
+    ig_and_tcr = frozenset({"H", "K", "L", "A", "B", "G", "D"})
+    assert _effective_hmm_restrict("H",  ig_and_tcr) == frozenset({"H"})
+    assert _effective_hmm_restrict("KL", ig_and_tcr) == frozenset({"K", "L"})
+    assert _effective_hmm_restrict("TR", ig_and_tcr) == frozenset({"A", "B", "G", "D"})
+    assert _effective_hmm_restrict(None, ig_and_tcr) == ig_and_tcr
+
+    # Bucket ∩ user is empty → fall back to user unchanged (rather than emit
+    # zero profiles). Prevents pre-classifier misfires from silencing output.
+    ig_only = frozenset({"H", "K", "L"})
+    assert _effective_hmm_restrict("TR", ig_only) == ig_only
+
+
+def test_empty_filter_warns_and_returns_zero_domains(capfd):
+    """Regression for the silent 0-domain bug: --restrict-locus TRA/TRB (or
+    --restrict-species for an unavailable species) against a DB that lacks the
+    requested chain/species used to return ``annotated=F`` with no signal.
+    The one-shot warning fires exactly once per process and only when the
+    filter — not the DB — is at fault.
+    """
+    import gracer.runner as _runner
+
+    igh = (
+        "EVQLVESGGGLVQPGGSLRLSCAASGFTFSSYAMSWVRQAPGKGLEWVSAISGSGGSTYYADSVKG"
+        "RFTISRDNSKNTLYLQMNSLRAEDTAVYYCAKGPYNWNDGFDVWGQGTLVTVSS"
+    )
+
+    # Use TRG/TRD chains: the test build config includes IGH/IGK/IGL/TRA/TRB,
+    # so G and D are guaranteed absent regardless of fixture state.
+    _runner._empty_filter_notified = False
+    try:
+        results = number([igh], restrict=frozenset({"G", "D"}), backend="nw")
+    finally:
+        _runner._empty_filter_notified = False
+    assert len(results[0].domains) == 0
+    err = capfd.readouterr().err
+    assert "profile filter eliminated every HMM" in err
+    assert "'D'" in err and "'G'" in err
+
+    # Second invocation on the same flag state must stay silent — matches the
+    # once-per-process pattern used by _maybe_notify_nw_truncation.
+    _runner._empty_filter_notified = True
+    try:
+        results = number([igh], restrict=frozenset({"G", "D"}), backend="nw")
+    finally:
+        _runner._empty_filter_notified = False
+    assert len(results[0].domains) == 0
+    assert "profile filter eliminated" not in capfd.readouterr().err
+
+    # Valid restrict must not warn.
+    _runner._empty_filter_notified = False
+    try:
+        results = number([igh], backend="nw")
+    finally:
+        _runner._empty_filter_notified = False
+    assert len(results[0].domains) == 1
+    assert "profile filter eliminated" not in capfd.readouterr().err
+
+
 def test_vnar_species_set_registered():
     """Sanity check: the guard's shark species set covers all 8 taxa carried by
     IMGT V-QUEST reference under Chondrichthyes/IG/. Guards against a preset

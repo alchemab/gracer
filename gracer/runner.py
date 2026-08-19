@@ -28,8 +28,10 @@ from .numbering import StateVector
 from .numbering.compact import _CompactNumbering
 from .numbering.hmm import HMM_path, _get_hmms, run_hmmer  # noqa: F401 — re-exported
 from .numbering.profile_nw import (
+    CHAIN_BUCKETS,
     NW_TRUNCATION_FLANK_RESIDUES,
     Profile,
+    _get_profiles,
     _process_sequence,
     get_filtered_profiles,
     predict_chain_types,
@@ -328,8 +330,8 @@ _T = TypeVar("_T")
 _POOL_THRESHOLD_HMMER   = 1_000
 _POOL_THRESHOLD_PROFILE = 7_500
 
-_H_RESTRICT  = frozenset({"H"})
-_KL_RESTRICT = frozenset({"K", "L"})
+# Bucket definitions live in numbering.profile_nw and are shared with the
+# pre-classifier (see CHAIN_BUCKETS there); this module only consumes them.
 
 
 # ── NW truncation warning (one per process) ─────────────────────────────────
@@ -367,6 +369,57 @@ def _maybe_notify_nw_truncation(results: list[SequenceResult]) -> None:
             return
 
 
+# ── Empty-filter warning (one per process) ───────────────────────────────────
+# A ``restrict`` and/or ``species`` combination that intersects nothing in the
+# loaded HMM database yields silent zero-domain output. That is intentional
+# (better than silently falling back to profiles the user didn't ask for; see
+# the docstring on ``get_filtered_profiles``), but with no signal, users blame
+# the sequences instead of the filter. Fires at most once per process, matching
+# the ``_nw_truncation_notified`` pattern.
+_empty_filter_notified = False
+
+
+def _maybe_warn_empty_filter(
+    database: str,
+    hmmer_species: list[str] | None,
+    restrict: frozenset[str] | set[str],
+) -> None:
+    global _empty_filter_notified
+    if _empty_filter_notified:
+        return
+    if get_filtered_profiles(database, hmmer_species, restrict):
+        return
+    all_profiles = _get_profiles(database)
+    if not all_profiles:
+        return  # empty DB — surfaced by DatabaseError paths, not this warning
+    _empty_filter_notified = True
+    db_chains  = sorted({p.chain_type for p in all_profiles})
+    db_species = sorted({p.species    for p in all_profiles})
+    reasons: list[str] = []
+    if hmmer_species and not get_filtered_profiles(database, hmmer_species, None):
+        reasons.append(
+            f"species={sorted(hmmer_species)!r} matches no profile "
+            f"(DB species: {db_species!r})"
+        )
+    if restrict and not get_filtered_profiles(database, None, restrict):
+        reasons.append(
+            f"restrict={sorted(restrict)!r} matches no profile "
+            f"(DB chain_types: {db_chains!r})"
+        )
+    if not reasons:
+        reasons.append(
+            f"species={sorted(hmmer_species or [])!r} × "
+            f"restrict={sorted(restrict)!r} intersection is empty in DB "
+            f"(DB has species={db_species!r}, chain_types={db_chains!r})"
+        )
+    print(
+        "gracer: profile filter eliminated every HMM in the database — every "
+        "sequence will return 0 domains. " + "; ".join(reasons) +
+        ". Rebuild the DB to include the missing profiles, or drop the filter.",
+        file=sys.stderr, flush=True,
+    )
+
+
 def _grouper(n: int, iterable: Iterable[_T]) -> Iterator[list[_T]]:
     it = iter(iterable)
     while chunk := list(islice(it, n)):
@@ -394,23 +447,26 @@ def _hmm_pool_init(
     user_restrict: frozenset[str],
     species_prefix: tuple[str, ...] | None,
 ) -> None:
-    """Pre-warm the worker-local HMM cache for the three restricts a worker
-    can see: user's full restrict, H-narrowed, KL-narrowed. Any run_hmmer call
-    inside the worker then hits the module-level cache instead of disk."""
-    for r in (user_restrict, user_restrict & _H_RESTRICT, user_restrict & _KL_RESTRICT):
-        if r:
+    """Pre-warm the worker-local HMM cache for every restrict a worker can
+    see: the user's full restrict plus each bucket-narrowed intersection. Any
+    run_hmmer call inside the worker then hits the module-level cache instead
+    of disk."""
+    warmed: set[frozenset[str]] = set()
+    for r in (user_restrict, *(user_restrict & b for b in CHAIN_BUCKETS.values())):
+        if r and r not in warmed:
+            warmed.add(r)
             _get_hmms(database, r, species_prefix)
 
 
 def _effective_hmm_restrict(pred: str | None, user: frozenset[str]) -> frozenset[str]:
-    """Narrow user restrict based on pre-classification. Mirrors _hmmer_scan_batch."""
-    if pred == "H":
-        narrowed = user & _H_RESTRICT
-        return narrowed if narrowed else user
-    if pred == "KL":
-        narrowed = user & _KL_RESTRICT
-        return narrowed if narrowed else user
-    return user
+    """Narrow ``user`` restrict to the pre-classifier's winning bucket. Falls
+    back to ``user`` unchanged when the prediction is None (unclassifiable or
+    multi-bucket) or when the bucket intersects nothing in ``user``. Mirrors
+    the narrowing done inside ``_hmmer_scan_batch``."""
+    if pred is None:
+        return user
+    narrowed = user & CHAIN_BUCKETS[pred]
+    return narrowed if narrowed else user
 
 
 def _hmm_align_and_number_worker(args: tuple[Any, ...]) -> list[SequenceResult]:
@@ -552,23 +608,22 @@ def _hmmer_scan_batch(
 ) -> list[Any]:
     """HMMER scan with score-only NW pre-classification to restrict profiles.
 
-    Groups sequences by predicted chain-type class ('H', 'KL', or None) and
-    runs a separate hmmscan per group with a narrowed profile set, then
-    reassembles results in input order.  Sequences whose classification is
-    uncertain (non-antibody, low score, or both H and KL above threshold)
-    fall back to user_restrict unchanged — identical behaviour to no pre-
-    classification.  HMMER multi-domain detection is fully preserved: a
-    pre-classified H sequence can still have multiple H-domain hits.
+    Groups sequences by predicted chain-class bucket (keys of
+    :data:`CHAIN_BUCKETS` — currently 'H', 'KL', 'TR' — or None) and runs a
+    separate hmmscan per group with a narrowed profile set, then reassembles
+    results in input order. Sequences whose classification is uncertain
+    (non-antibody, low score, or more than one bucket above threshold) fall
+    back to user_restrict unchanged — identical behaviour to no pre-
+    classification. HMMER multi-domain detection is fully preserved.
     """
     user_frozen = frozenset(user_restrict)
 
-    # Only pre-classify when the user restrict spans *both* H and KL classes.
-    # If it is already narrowed to one class (e.g. restrict={'H'}), the
-    # classification step would add NW overhead without reducing the HMMER
-    # search space, so we skip it and go straight to a single hmmscan call.
-    h_allowed  = bool(user_frozen & _H_RESTRICT)
-    kl_allowed = bool(user_frozen & _KL_RESTRICT)
-    if not (h_allowed and kl_allowed):
+    # Only pre-classify when the user restrict spans more than one bucket.
+    # If it is already inside a single bucket (e.g. restrict={'H'} or
+    # restrict={'A','B'}), the classification step would add NW overhead
+    # without reducing the HMMER search space, so skip it.
+    active_buckets = sum(1 for b in CHAIN_BUCKETS.values() if user_frozen & b)
+    if active_buckets < 2:
         return run_hmmer(
             batch_seqs,
             hmm_database=database,
@@ -581,18 +636,9 @@ def _hmmer_scan_batch(
     raw_seqs = [seq for _, seq in batch_seqs]
     predictions = predict_chain_types(raw_seqs, pre_profiles, bit_score_threshold, ncpu)
 
-    def _eff_restrict(pred: str | None) -> frozenset[str]:
-        if pred == "H":
-            narrowed = user_frozen & _H_RESTRICT
-            return narrowed if narrowed else user_frozen
-        if pred == "KL":
-            narrowed = user_frozen & _KL_RESTRICT
-            return narrowed if narrowed else user_frozen
-        return user_frozen
-
     groups: dict[frozenset[str], list[tuple[int, tuple[str, str]]]] = defaultdict(list)
     for idx, (pred, named_seq) in enumerate(zip(predictions, batch_seqs)):
-        groups[_eff_restrict(pred)].append((idx, named_seq))
+        groups[_effective_hmm_restrict(pred, user_frozen)].append((idx, named_seq))
 
     alignments: list[Any] = [None] * len(batch_seqs)
     for eff_restrict, members in groups.items():
@@ -874,6 +920,8 @@ def number(
     # users who wanted to restrict classification without paying for
     # germline assignment.
     _hmmer_species = species
+    if backend not in ("igblastp", "igblastn"):
+        _maybe_warn_empty_filter(database, _hmmer_species, frozenset(restrict))
 
     if backend == "nw" and ncpu > 1:
         # run_gracer accumulates all results anyway, so the per-batch loop only
@@ -913,7 +961,7 @@ def number(
         # Pool's dynamic work-stealing masks per-chunk time variance from long
         # CDR3s / harder sequences. stream() still batches for bounded memory.
         user_frozen = frozenset(restrict)
-        needs_preclass = bool(user_frozen & _H_RESTRICT) and bool(user_frozen & _KL_RESTRICT)
+        needs_preclass = sum(1 for b in CHAIN_BUCKETS.values() if user_frozen & b) > 1
         all_named = [(str(i), s) for i, s in enumerate(unique_inputs)]
         if len(all_named) < _POOL_THRESHOLD_HMMER:
             # Tiny input: Pool spawn cost dominates; run serially on main.
@@ -1112,6 +1160,8 @@ def _stream_iter(
     # users who wanted to restrict classification without paying for
     # germline assignment.
     _hmmer_species = species
+    if backend not in ("igblastp", "igblastn"):
+        _maybe_warn_empty_filter(database, _hmmer_species, frozenset(restrict))
 
     def _yield_batch(
         unique_results: list[SequenceResult],
@@ -1155,7 +1205,7 @@ def _stream_iter(
                 yield from _yield_batch(unique_results, batch, batch_to_unique)
     elif backend == "hmmer" and ncpu > 1:
         user_frozen = frozenset(restrict)
-        needs_preclass = bool(user_frozen & _H_RESTRICT) and bool(user_frozen & _KL_RESTRICT)
+        needs_preclass = sum(1 for b in CHAIN_BUCKETS.values() if user_frozen & b) > 1
         pre_profiles = (
             get_filtered_profiles(database, _hmmer_species, restrict=None)
             if needs_preclass else None

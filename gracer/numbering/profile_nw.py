@@ -184,35 +184,48 @@ def get_filtered_profiles(
     return profiles
 
 
-def _classify_seq_nw(seq: str, profiles: list[Profile], threshold: float) -> str | None:
-    """NW chain-type classification for one sequence.
+# Pre-classifier bucket layout. Chains grouped inside one bucket are structurally
+# similar enough that NW score alone can't reliably split them (K vs L, or the
+# TCR chains); the actual within-bucket call is left to the full hmmscan on the
+# narrowed profile set. Order of buckets doesn't matter — narrowing intersects.
+#
+# Note H covers conventional mammalian IGH, camelid VHH, and shark VNAR: all
+# carry chain_type == "H" and are distinguished by species at emit time, not by
+# a distinct bucket here (see runner._VNAR_SPECIES_LABELS for one such split).
+CHAIN_BUCKETS: dict[str, frozenset[str]] = {
+    "H":  frozenset({"H"}),
+    "KL": frozenset({"K", "L"}),
+    "TR": frozenset({"A", "B", "G", "D"}),
+}
+_CHAIN_TO_BUCKET: dict[str, str] = {
+    c: bucket for bucket, chains in CHAIN_BUCKETS.items() for c in chains
+}
 
-    Scores the sequence against each profile using _profile_nw and tracks the
-    best H score and best KL score separately.  H+L multi-domain sequences —
-    where both H and KL exceed threshold — return None so HMMER receives the
-    full profile set and can detect both domains.  Returns 'H', 'KL', or None.
+
+def _classify_seq_nw(seq: str, profiles: list[Profile], threshold: float) -> str | None:
+    """NW chain-class classification for one sequence.
+
+    Scores the sequence against every profile and tracks the best score per
+    bucket in ``CHAIN_BUCKETS`` ('H', 'KL', 'TR'). Returns the winning bucket
+    when exactly one clears ``threshold``. Returns None when zero clear
+    (unclassifiable — non-antibody, short, or below threshold) OR when more
+    than one clears (potential multi-domain construct like an H+L bispecific
+    — HMMER receives the full profile set and can detect all domains).
     """
     raw = np.frombuffer(seq.upper().encode("ascii"), dtype=np.uint8)
     enc = _AA_TABLE[raw]
-    best_h: float = float(_NEG_INF)
-    best_kl: float = float(_NEG_INF)
+    best: dict[str, float] = {b: float(_NEG_INF) for b in CHAIN_BUCKETS}
     for p in profiles:
+        bucket = _CHAIN_TO_BUCKET.get(p.chain_type)
+        if bucket is None:
+            continue
         score, _ = _profile_nw(enc, p)
-        if p.chain_type == "H":
-            if score > best_h:
-                best_h = score
-        elif p.chain_type in ("K", "L"):
-            if score > best_kl:
-                best_kl = score
-    h_above = best_h >= threshold
-    kl_above = best_kl >= threshold
-    if h_above and kl_above:
-        return None   # potential H+L bispecific — full HMMER scan
-    if h_above:
-        return "H"
-    if kl_above:
-        return "KL"
-    return None   # non-antibody or ambiguous
+        if score > best[bucket]:
+            best[bucket] = score
+    above = [b for b, s in best.items() if s >= threshold]
+    if len(above) == 1:
+        return above[0]
+    return None
 
 
 def predict_chain_types(
@@ -221,12 +234,15 @@ def predict_chain_types(
     bit_score_threshold: float = 80.0,
     ncpu: int = 1,
 ) -> list[str | None]:
-    """Predict chain-type class per sequence using score-only NW.
+    """Predict chain-class bucket per sequence using score-only NW.
 
-    Returns a list of 'H', 'KL', or None parallel to seqs.
+    Returns a list parallel to ``seqs`` with each entry drawn from the keys of
+    :data:`CHAIN_BUCKETS` (currently 'H', 'KL', 'TR') or ``None`` when the
+    sequence is unclassifiable or matches multiple buckets (falling back to a
+    full HMMER scan).
     Uses ThreadPoolExecutor — Numba's nogil=True allows true thread parallelism.
     profiles must contain all chain types (not pre-filtered by chain type) so
-    that the H+L bispecific fallback check works correctly.
+    that the multi-bucket fallback check works correctly.
     """
     if not profiles:
         return [None] * len(seqs)

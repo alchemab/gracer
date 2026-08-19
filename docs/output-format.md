@@ -24,7 +24,7 @@ V/J columns are populated with `--assign-germline`. D gene columns (`d_call`, `d
 | `sequence_aa` | Input sequence |
 | `locus` | AIRR locus name (e.g. `IGH`) |
 | `hmm_species` | Species assigned by the HMM hit |
-| `hmm_top_score` | Best bitscore seen for the query, regardless of threshold. See *Score fields* below |
+| `top_score` | Best bitscore seen for the query, regardless of threshold. See *Score fields* below |
 | `bitscore` | Bitscore of the accepted domain. Backend-dependent — see *Score fields* below |
 | `evalue` | E-value of the accepted domain. Empty on the `nw` backend (no null model) |
 | `v_call` | V gene name |
@@ -55,9 +55,9 @@ V/J columns are populated with `--assign-germline`. D gene columns (`d_call`, `d
 
 ## Score fields
 
-`bitscore`, `hmm_top_score`, and `evalue` are backend-dependent — do not compare them across backends without translation.
+`bitscore`, `top_score`, and `evalue` are backend-dependent — do not compare them across backends without translation.
 
-| Backend | `bitscore` / `hmm_top_score` | `evalue` |
+| Backend | `bitscore` / `top_score` | `evalue` |
 | --- | --- | --- |
 | `--backend nw` (default) | NW log2-odds alignment score against the winning germline profile. Runs ~18 bits higher than HMMER bitscores for on-target hits, so `--score-threshold` defaults differ per backend (98 for nw, 80 for hmmer); see [score_threshold_calibration.md](score_threshold_calibration.md). | Empty (no null model exists for a pure alignment score). |
 | `--backend hmmer` | pyhmmer per-domain bitscore: log2 likelihood ratio of the sequence under the germline HMM vs its null model. Roughly length-dependent. | Independent per-domain e-value from pyhmmer. |
@@ -65,3 +65,14 @@ V/J columns are populated with `--assign-germline`. D gene columns (`d_call`, `d
 | `--backend igblastn` | `0.0` — placeholder. IgBLAST's AIRR (outfmt 19) output does not expose the V-hit BLAST score directly, so no real score is currently plumbed through. | `0.0` — placeholder. Same reason. |
 
 Use `bitscore` as a numbering-confidence signal *within* a backend; use `v_identity` / `j_identity` and region completeness for germline-fit QC across backends.
+
+### How `bitscore`, `top_score`, `evalue`, and `--score-threshold` relate
+
+They answer different questions and are only partially redundant:
+
+- **`bitscore`** is the score of *this accepted domain*. Per-domain: an scFv row for the light domain shows the light domain's own bitscore.
+- **`evalue`** is the significance of *this accepted domain* (HMMER: per-domain independent e-value; nw: empty; igblastp: V-gene hit e-value).
+- **`top_score`** is the best score any profile produced for the *whole query*, before threshold filtering. Per-sequence: on multi-domain output the same value is repeated on every domain row. On the `igblast*` backends it is a `0.0` placeholder (no HMM was scanned).
+- **`--score-threshold`** gates whether a candidate domain becomes an accepted domain. It applies to `bitscore` (and its NW analogue). `top_score` is computed *before* the threshold, so it survives filtering — sequences that fail to number emit one row with empty domain fields and a populated `top_score`, so you can see how close the peak came to the cut.
+
+Common single-domain case (no `--hmmer-species` filter, one accepted domain): `top_score == bitscore`. They diverge when: (a) the sequence is multi-domain — each domain has its own `bitscore` but `top_score` is the single per-sequence peak, so `bitscore <= top_score` for every row; (b) the top-scoring HMM hit was filtered out by `--hmmer-species`; or (c) two profiles hit the same query interval and the interval-dedup step (walked by i-evalue) kept a slightly-lower-bitscore hit.

@@ -75,7 +75,7 @@ class DomainResult:
     scheme: str  # imgt, chothia, kabat, etc.
     evalue: float
     bitscore: float
-    hmm_top_score: float
+    top_score: float
     germlines: GermlinesDict = field(default_factory=dict)  # type: ignore[assignment]
     _cached_regions: dict[str, str] | None = field(default=None, init=False, repr=False, compare=False)
 

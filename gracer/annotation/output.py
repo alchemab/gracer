@@ -149,7 +149,7 @@ _META_FIELDS = [
     "vhh_prob",
     "locus",
     "hmm_species",
-    "hmm_top_score",
+    "top_score",
     "evalue",
     "bitscore",
     "sequence_start",
@@ -208,7 +208,7 @@ def _build_result_rows(
             "sequence_id": seq_id,
             "sequence_aa": result.sequence,
             "annotated": False,
-            "hmm_top_score": top_score,
+            "top_score": top_score,
         }, [])]
 
     rows: list[tuple[dict[str, Any], list[tuple[int, str, bool]]]] = []
@@ -233,7 +233,7 @@ def _build_result_rows(
             "vhh_prob": domain.vhh_prob,
             "locus": _CHAIN_TYPE_TO_LOCUS.get(domain.chain_type, domain.chain_type),
             "hmm_species": domain.species,
-            "hmm_top_score": top_score,
+            "top_score": top_score,
             "evalue": domain.evalue,
             "bitscore": domain.bitscore,
             "sequence_start": (domain.start + 1) if domain.start is not None else None,
@@ -402,7 +402,7 @@ def _merge_chunks_to_delimited(
     """
     Read each parquet temp chunk as a pandas DataFrame, apply per-column
     formatting to match legacy TSV semantics (bool → T/F, missing position → '-',
-    missing meta → '', hmm_top_score → %.2f), then append via
+    missing meta → '', top_score → %.2f), then append via
     ``to_csv(sep=sep)`` — TSV when ``sep='\\t'``, CSV when ``sep=','``.
     """
     import numpy as np
@@ -427,7 +427,7 @@ def _merge_chunks_to_delimited(
                     df[col] = s.where(s.notna(), "-")
                 elif col in _TSV_BOOL_FIELDS:
                     df[col] = s.astype(object).map({True: "T", False: "F"}).fillna("")
-                elif col == "hmm_top_score":
+                elif col == "top_score":
                     # Vectorized %.2f via numpy's C-level printf; empty for nulls.
                     arr = s.to_numpy(dtype="float64", na_value=np.nan)
                     mask = ~np.isnan(arr)
@@ -496,7 +496,7 @@ def airr_tsv_output(
 
     Every input sequence yields at least one row. Sequences that did not reach
     the HMM bitscore threshold appear with empty domain columns; their
-    hmm_top_score column shows the best bitscore found.
+    top_score column shows the best bitscore found.
     """
     _stream_write(
         labelled_results,
@@ -607,7 +607,7 @@ def to_dataframe(
         sequence_id, sequence_aa, annotated, domain_idx,
         productive, stop_codon, contains_x, complete_vdj,
         truncation_nterm, truncation_cterm, vhh_prob,
-        locus, hmm_species, hmm_top_score, evalue, bitscore,
+        locus, hmm_species, top_score, evalue, bitscore,
         sequence_start, sequence_end,
         v_call, v_call_species, v_identity, v_aa_mismatch, v_germline_start, v_germline_end,
         d_call, d_call_species, d_identity, d_aa_mismatch, d_frame,
@@ -620,7 +620,7 @@ def to_dataframe(
 
     Sequences that did not reach the bitscore threshold produce one row with
     ``annotated=False`` and NaN for all domain-specific columns.  Their
-    ``hmm_top_score`` shows the best score found (useful for diagnosing
+    ``top_score`` shows the best score found (useful for diagnosing
     near-miss sequences).
     """
     try:
@@ -640,7 +640,7 @@ def to_dataframe(
                 "sequence_id": sid,
                 "sequence_aa": res.sequence,
                 "annotated": False,
-                "hmm_top_score": res.top_score if res.top_score else None,
+                "top_score": res.top_score if res.top_score else None,
             })
             numbering_rows.append({})
             continue
@@ -665,7 +665,7 @@ def to_dataframe(
                 "vhh_prob": dom.vhh_prob,
                 "locus": _CHAIN_TYPE_TO_LOCUS.get(dom.chain_type, dom.chain_type),
                 "hmm_species": dom.species,
-                "hmm_top_score": res.top_score if res.top_score else None,
+                "top_score": res.top_score if res.top_score else None,
                 "evalue": dom.evalue,
                 "bitscore": dom.bitscore,
                 "sequence_start": (dom.start + 1) if dom.start is not None else None,

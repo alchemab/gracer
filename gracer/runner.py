@@ -763,7 +763,7 @@ def number_sequences_from_alignment(
                             scheme=scheme,
                             evalue=details["evalue"],
                             bitscore=details["bitscore"],
-                            hmm_top_score=top_score,
+                            top_score=top_score,
                             germlines={},
                         )
                     )

@@ -313,7 +313,7 @@ def _query_result_to_domain(seq: str, qr: _QueryResult) -> DomainResult | None:
         scheme="imgt",
         evalue=v_hit.evalue,
         bitscore=v_hit.bitscore,
-        hmm_top_score=0.0,
+        top_score=0.0,
         germlines=germlines,
     )
 
@@ -680,7 +680,7 @@ def _airr_row_to_domain(row: dict[str, str], sequence: str) -> DomainResult | No
         scheme="imgt",
         evalue=0.0,
         bitscore=0.0,
-        hmm_top_score=0.0,
+        top_score=0.0,
         germlines=germlines,
     )
 

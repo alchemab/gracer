@@ -56,9 +56,10 @@ class DomainResult:
     ``bitscore`` and ``evalue`` semantics depend on the numbering backend:
 
     - ``--backend nw`` (default): NW log2-odds alignment score against the
-      winning germline profile. On the same scale as HMMER bitscores to
-      within a small offset — the shared ``bit_score_threshold`` is applied
-      to both. There is no null model, so ``evalue`` is NaN.
+      winning germline profile. Runs ~18 bits higher than HMMER bit-scores
+      for on-target hits, so ``--score-threshold`` uses a different default
+      per backend (98 for nw, 80 for hmmer). There is no null model, so
+      ``evalue`` is NaN.
     - ``--backend hmmer``: pyhmmer per-domain bitscore (log2 likelihood
       ratio vs the null model) and per-domain independent e-value.
     - ``--backend igblastp`` / ``--backend igblastn``: BLAST bitscore / e-value from the

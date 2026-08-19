@@ -330,6 +330,25 @@ _T = TypeVar("_T")
 _POOL_THRESHOLD_HMMER   = 1_000
 _POOL_THRESHOLD_PROFILE = 7_500
 
+# Backend-specific score-threshold defaults. HMMER bit-scores and NW log2-odds
+# are on ~18 bits apart in on-target hits (see docs/score_threshold_calibration.md);
+# rather than papering that over with a score-time correction, each backend
+# gets its own default so `--score-threshold` is comparable in stringency:
+# 80 on HMMER corresponds to roughly 98 on NW for typical human IG.
+_DEFAULT_SCORE_THRESHOLD_HMMER = 80.0
+_DEFAULT_SCORE_THRESHOLD_NW    = 98.0
+
+
+def _resolve_score_threshold(threshold: float | None, backend: str) -> float:
+    """Return backend-appropriate default when ``threshold`` is ``None``.
+    igblast backends ignore the threshold; callers on those paths should not
+    invoke this."""
+    if threshold is not None:
+        return float(threshold)
+    if backend == "hmmer":
+        return _DEFAULT_SCORE_THRESHOLD_HMMER
+    return _DEFAULT_SCORE_THRESHOLD_NW
+
 # Bucket definitions live in numbering.profile_nw and are shared with the
 # pre-classifier (see CHAIN_BUCKETS there); this module only consumes them.
 
@@ -473,7 +492,7 @@ def _hmm_align_and_number_worker(args: tuple[Any, ...]) -> list[SequenceResult]:
     """Combined worker: HMM scan (grouped by pre-classification prediction, if
     supplied) then numbering on the chunk, all in-process."""
     (
-        chunk_seqs, chunk_preds, database, bit_score_threshold, scheme, restrict,
+        chunk_seqs, chunk_preds, database, score_threshold, scheme, restrict,
         assign_germline, assign_d_gene, assign_c_gene, species, hmmer_species,
     ) = args
     user_frozen = frozenset(restrict)
@@ -487,7 +506,7 @@ def _hmm_align_and_number_worker(args: tuple[Any, ...]) -> list[SequenceResult]:
             group_seqs = [ns for _, ns in members]
             group_alns = run_hmmer(
                 group_seqs, hmm_database=database, ncpu=1,
-                bit_score_threshold=bit_score_threshold,
+                score_threshold=score_threshold,
                 hmmer_species=hmmer_species, restrict=eff_restrict,
             )
             for (orig_idx, _), aln in zip(members, group_alns):
@@ -495,7 +514,7 @@ def _hmm_align_and_number_worker(args: tuple[Any, ...]) -> list[SequenceResult]:
     else:
         alignments = run_hmmer(
             list(chunk_seqs), hmm_database=database, ncpu=1,
-            bit_score_threshold=bit_score_threshold,
+            score_threshold=score_threshold,
             hmmer_species=hmmer_species, restrict=user_frozen,
         )
 
@@ -512,7 +531,7 @@ def _hmm_pool_batch(
     pre_profiles: list[Profile] | None,
     needs_preclass: bool,
     database: str,
-    bit_score_threshold: float,
+    score_threshold: float,
     scheme: str,
     restrict: frozenset[str] | set[str],
     assign_germline: bool,
@@ -527,7 +546,7 @@ def _hmm_pool_batch(
     if needs_preclass:
         assert pre_profiles is not None
         preds: list[str | None] = predict_chain_types(
-            [s for _, s in batch_seqs], pre_profiles, bit_score_threshold, ncpu,
+            [s for _, s in batch_seqs], pre_profiles, score_threshold, ncpu,
         )
     else:
         preds = [None] * len(batch_seqs)
@@ -536,7 +555,7 @@ def _hmm_pool_batch(
         (
             batch_seqs[i:i + chunksize],
             preds[i:i + chunksize],
-            database, bit_score_threshold, scheme, restrict,
+            database, score_threshold, scheme, restrict,
             assign_germline, assign_d_gene, assign_c_gene, species,
             hmmer_species,
         )
@@ -554,11 +573,11 @@ def _nw_align_and_number_worker(args: tuple[Any, ...]) -> list[SequenceResult]:
     across separate Pool calls.
     """
     (
-        chunk_seqs, sp_profiles, bit_score_threshold, scheme, restrict,
+        chunk_seqs, sp_profiles, score_threshold, scheme, restrict,
         assign_germline, assign_d_gene, assign_c_gene, species,
     ) = args
     alignments = [
-        _process_sequence(seq, sp_profiles, bit_score_threshold)
+        _process_sequence(seq, sp_profiles, score_threshold)
         for _, seq in chunk_seqs
     ]
     return number_sequences_from_alignment(
@@ -583,13 +602,13 @@ def _nw_shared_worker(args: tuple[Any, ...]) -> list[SequenceResult]:
     broadcasts the profiles once at Pool spawn time.
     """
     (
-        chunk_seqs, bit_score_threshold, scheme, restrict,
+        chunk_seqs, score_threshold, scheme, restrict,
         assign_germline, assign_d_gene, assign_c_gene, species,
     ) = args
     sp_profiles = _WORKER_SP_PROFILES
     assert sp_profiles is not None, "_nw_pool_init must set _WORKER_SP_PROFILES"
     alignments = [
-        _process_sequence(seq, sp_profiles, bit_score_threshold)
+        _process_sequence(seq, sp_profiles, score_threshold)
         for _, seq in chunk_seqs
     ]
     return number_sequences_from_alignment(
@@ -602,7 +621,7 @@ def _hmmer_scan_batch(
     pre_profiles: list[Profile],
     ncpu: int,
     database: str,
-    bit_score_threshold: float,
+    score_threshold: float,
     hmmer_species: list[str] | None,
     user_restrict: frozenset[str] | set[str],
 ) -> list[Any]:
@@ -628,13 +647,13 @@ def _hmmer_scan_batch(
             batch_seqs,
             hmm_database=database,
             ncpu=ncpu,
-            bit_score_threshold=bit_score_threshold,
+            score_threshold=score_threshold,
             hmmer_species=hmmer_species,
             restrict=user_restrict,
         )
 
     raw_seqs = [seq for _, seq in batch_seqs]
-    predictions = predict_chain_types(raw_seqs, pre_profiles, bit_score_threshold, ncpu)
+    predictions = predict_chain_types(raw_seqs, pre_profiles, score_threshold, ncpu)
 
     groups: dict[frozenset[str], list[tuple[int, tuple[str, str]]]] = defaultdict(list)
     for idx, (pred, named_seq) in enumerate(zip(predictions, batch_seqs)):
@@ -647,7 +666,7 @@ def _hmmer_scan_batch(
             group_seqs,
             hmm_database=database,
             ncpu=ncpu,
-            bit_score_threshold=bit_score_threshold,
+            score_threshold=score_threshold,
             hmmer_species=hmmer_species,
             restrict=eff_restrict,
         )
@@ -820,7 +839,7 @@ def number(
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,
     species: list[str] | None = None,
-    bit_score_threshold: float = 80,
+    score_threshold: float | None = None,
     batch_size: int = 2_000,
     backend: str = "hmmer",
     sequence_column: str = "sequence_aa",
@@ -851,8 +870,10 @@ def number(
 
     ``ncpu`` accepts ``None`` or ``0`` to use all available cores.
 
-    ``bit_score_threshold`` is applied to both HMMER bitscores and NW log2-odds
-    (same scale within a small offset). Ignored by igblast backends.
+    ``score_threshold`` filters domain hits below the given score. HMMER bit-scores
+    and NW log2-odds are on different scales, so the default is backend-dependent:
+    80 for ``hmmer``, 98 for ``nw`` (equivalent stringency for typical human IG).
+    Ignored by igblast backends. Pass an explicit value to override.
 
     ``batch_size`` controls how many unique sequences are passed to the scanner at once.
     """
@@ -871,6 +892,11 @@ def number(
 
     if not ncpu:  # None or 0 both mean "use all cores" — align with CLI's ncpu=0 convention.
         ncpu = os.cpu_count() or 1
+
+    # Resolve unconditionally so downstream code sees a plain float. igblast
+    # branches early-return before touching the threshold; the resolved value
+    # on that path is harmless.
+    score_threshold = _resolve_score_threshold(score_threshold, backend)
 
     if backend == "igblastp":
         from .annotation.igblast import run_igblastp
@@ -940,7 +966,7 @@ def number(
         worker_args = [
             (
                 all_named[i:i + chunksize],
-                bit_score_threshold,
+                score_threshold,
                 scheme,
                 restrict,
                 assign_germline,
@@ -971,7 +997,7 @@ def number(
             )
             alignments = _hmmer_scan_batch(
                 all_named, pre_profiles, ncpu, database,
-                bit_score_threshold, _hmmer_species, restrict,
+                score_threshold, _hmmer_species, restrict,
             )
             unique_results = number_sequences_from_alignment(
                 all_named, alignments, scheme, restrict,
@@ -988,7 +1014,7 @@ def number(
             )
             if needs_preclass:
                 preds: list[str | None] = predict_chain_types(
-                    unique_inputs, pre_profiles, bit_score_threshold, ncpu,
+                    unique_inputs, pre_profiles, score_threshold, ncpu,
                 )
             else:
                 preds = [None] * len(all_named)
@@ -998,7 +1024,7 @@ def number(
                 (
                     all_named[i:i + chunksize],
                     preds[i:i + chunksize],
-                    database, bit_score_threshold, scheme, restrict,
+                    database, score_threshold, scheme, restrict,
                     assign_germline, assign_d_gene, assign_c_gene, species,
                     _hmmer_species,
                 )
@@ -1022,12 +1048,12 @@ def number(
             if backend == "hmmer":
                 alignments = _hmmer_scan_batch(
                     batch_seqs, pre_profiles, 1, database,
-                    bit_score_threshold, _hmmer_species, restrict,
+                    score_threshold, _hmmer_species, restrict,
                 )
             else:
                 alignments = run_profile_nw(
                     batch_seqs, ncpu=1, hmm_database=database,
-                    bit_score_threshold=bit_score_threshold,
+                    score_threshold=score_threshold,
                     hmmer_species=_hmmer_species, restrict=restrict,
                 )
             unique_results.extend(number_sequences_from_alignment(
@@ -1061,7 +1087,7 @@ def stream(
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,
     species: list[str] | None = None,
-    bit_score_threshold: float = 80,
+    score_threshold: float | None = None,
     batch_size: int = 2_000,
     backend: str = "hmmer",
     sequence_column: str = "sequence_aa",
@@ -1109,7 +1135,7 @@ def stream(
         assign_d_gene=assign_d_gene,
         assign_c_gene=assign_c_gene,
         species=species,
-        bit_score_threshold=bit_score_threshold,
+        score_threshold=score_threshold,
         batch_size=batch_size,
         backend=backend,
     )
@@ -1125,7 +1151,7 @@ def _stream_iter(
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,
     species: list[str] | None = None,
-    bit_score_threshold: float = 80,
+    score_threshold: float | None = None,
     batch_size: int = 2_000,
     backend: str = "hmmer",
 ) -> Iterator[SequenceResult]:
@@ -1153,6 +1179,8 @@ def _stream_iter(
             f"Unrecognised scheme: {scheme!r}. Choose from: {', '.join(sorted(valid_schemes))}"
         )
     _ensure_loaded()
+
+    score_threshold = _resolve_score_threshold(score_threshold, backend)
 
     # `species` filters both the HMM/NW profile set (scan efficiency + no
     # off-species classification) and germline scoring. Previously it was
@@ -1189,7 +1217,7 @@ def _stream_iter(
                     (
                         unique_seqs[i:i + chunksize],
                         sp_profiles,
-                        bit_score_threshold,
+                        score_threshold,
                         scheme,
                         restrict,
                         assign_germline,
@@ -1223,14 +1251,14 @@ def _stream_iter(
                 if len(unique_seqs) >= _POOL_THRESHOLD_HMMER:
                     unique_results = _hmm_pool_batch(
                         unique_seqs, pool, ncpu, pre_profiles, needs_preclass,
-                        database, bit_score_threshold, scheme, restrict,
+                        database, score_threshold, scheme, restrict,
                         assign_germline, assign_d_gene, assign_c_gene, species,
                         _hmmer_species,
                     )
                 else:
                     alignments = _hmmer_scan_batch(
                         unique_seqs, pre_profiles or [], ncpu, database,
-                        bit_score_threshold, _hmmer_species, restrict,
+                        score_threshold, _hmmer_species, restrict,
                     )
                     unique_results = number_sequences_from_alignment(
                         unique_seqs, alignments, scheme, restrict,
@@ -1248,12 +1276,12 @@ def _stream_iter(
             if backend == "hmmer":
                 alignments = _hmmer_scan_batch(
                     unique_seqs, pre_profiles, 1, database,
-                    bit_score_threshold, _hmmer_species, restrict,
+                    score_threshold, _hmmer_species, restrict,
                 )
             else:
                 alignments = run_profile_nw(
                     unique_seqs, ncpu=1, hmm_database=database,
-                    bit_score_threshold=bit_score_threshold,
+                    score_threshold=score_threshold,
                     hmmer_species=_hmmer_species, restrict=restrict,
                 )
             unique_results = number_sequences_from_alignment(
@@ -1275,7 +1303,7 @@ def number_dataframe(
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,
     species: list[str] | None = None,
-    bit_score_threshold: float = 80,
+    score_threshold: float | None = None,
     batch_size: int = 2_000,
     backend: str = "hmmer",
 ) -> Any:
@@ -1309,7 +1337,7 @@ def number_dataframe(
             assign_d_gene=assign_d_gene,
             assign_c_gene=assign_c_gene,
             species=species,
-            bit_score_threshold=bit_score_threshold,
+            score_threshold=score_threshold,
             batch_size=batch_size,
             backend=backend,
         )
@@ -1376,7 +1404,7 @@ def stream_with_ids(
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,
     species: list[str] | None = None,
-    bit_score_threshold: float = 80,
+    score_threshold: float | None = None,
     batch_size: int = 2_000,
     backend: str = "hmmer",
     sequence_column: str = "sequence_aa",
@@ -1417,7 +1445,7 @@ def stream_with_ids(
         assign_d_gene=assign_d_gene,
         assign_c_gene=assign_c_gene,
         species=species,
-        bit_score_threshold=bit_score_threshold,
+        score_threshold=score_threshold,
         batch_size=batch_size,
         backend=backend,
     ):
@@ -1453,7 +1481,7 @@ def annotate(
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,
     species: list[str] | None = None,
-    bit_score_threshold: float = 80,
+    score_threshold: float | None = None,
     batch_size: int = 2_000,
     backend: str = "hmmer",
     sequence_column: str = "sequence_aa",
@@ -1488,7 +1516,7 @@ def annotate(
         assign_d_gene=assign_d_gene,
         assign_c_gene=assign_c_gene,
         species=species,
-        bit_score_threshold=bit_score_threshold,
+        score_threshold=score_threshold,
         batch_size=batch_size,
         backend=backend,
         sequence_column=sequence_column,

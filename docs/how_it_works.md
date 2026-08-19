@@ -143,10 +143,11 @@ GIL, allowing thread-level parallelism via
 - **Single domain per sequence.** The NW backend picks the best-scoring
   profile globally and returns one domain. Multi-domain constructs (scFv,
   bispecifics, tandem VH) are not supported; use `backend="hmmer"` for those.
-- **Score scale.** The threshold applied to NW scores (`bit_score_threshold`)
-  is in log2-odds units rather than HMMER bit-score units. The scales are
-  similar and the default of 80 works well for typical antibody sequences,
-  but may need adjustment for unusual inputs.
+- **Score scale.** The threshold applied to NW scores (`score_threshold`)
+  is in log2-odds units, which run ~18 bits higher than HMMER bit-scores for
+  on-target hits. The default is 98 for `nw` vs 80 for `hmmer` — equivalent
+  stringency on typical human IG. See
+  [score_threshold_calibration.md](score_threshold_calibration.md).
 
 ---
 

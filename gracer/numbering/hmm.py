@@ -260,7 +260,7 @@ class _DomainRecord(NamedTuple):
 def _parse_hmmer_query(
     hit_pairs: list[tuple[str, Any]],
     seq_len: int,
-    bit_score_threshold: float = 80,
+    score_threshold: float = 80,
     hmmer_species: list[str] | None = None,
 ) -> tuple[list[dict[str, object]], list[StateVector], list[dict[str, object]], float]:
     """
@@ -287,7 +287,7 @@ def _parse_hmmer_query(
 
     candidates: list[_DomainRecord] = []
     for name, hit, domain in all_triples:
-        if domain.score < bit_score_threshold:
+        if domain.score < score_threshold:
             continue
         if species_prefix and not name.startswith(species_prefix):
             continue
@@ -352,7 +352,7 @@ def run_hmmer(
     sequence_list: list[tuple[str, str]],
     hmm_database: str = "germline",
     ncpu: int | None = None,
-    bit_score_threshold: float = 80,
+    score_threshold: float = 80,
     hmmer_species: list[str] | None = None,
     restrict: frozenset[str] | set[str] | None = None,
 ) -> list[tuple[list[dict[str, object]], list[StateVector], list[dict[str, object]], float]]:
@@ -422,7 +422,7 @@ def run_hmmer(
         _parse_hmmer_query(
             per_seq_pairs[i],
             len(sequence_list[i][1]),
-            bit_score_threshold,
+            score_threshold,
             hmmer_species,
         )
         for i in range(len(sequence_list))

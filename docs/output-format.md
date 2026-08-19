@@ -59,7 +59,7 @@ V/J columns are populated with `--assign-germline`. D gene columns (`d_call`, `d
 
 | Backend | `bitscore` / `hmm_top_score` | `evalue` |
 | --- | --- | --- |
-| `--backend nw` (default) | NW log2-odds alignment score against the winning germline profile. Same scale as the HMMER bitscore to within a small offset — the shared `--bit-score-threshold` (default 80) is applied to both — but not numerically identical for the same input. | Empty (no null model exists for a pure alignment score). |
+| `--backend nw` (default) | NW log2-odds alignment score against the winning germline profile. Runs ~18 bits higher than HMMER bitscores for on-target hits, so `--score-threshold` defaults differ per backend (98 for nw, 80 for hmmer); see [score_threshold_calibration.md](score_threshold_calibration.md). | Empty (no null model exists for a pure alignment score). |
 | `--backend hmmer` | pyhmmer per-domain bitscore: log2 likelihood ratio of the sequence under the germline HMM vs its null model. Roughly length-dependent. | Independent per-domain e-value from pyhmmer. |
 | `--backend igblastp` | BLAST bitscore of the V-gene hit that anchored the annotation (from IgBLAST's tabular output). | E-value of the same V-gene hit. |
 | `--backend igblastn` | `0.0` — placeholder. IgBLAST's AIRR (outfmt 19) output does not expose the V-hit BLAST score directly, so no real score is currently plumbed through. | `0.0` — placeholder. Same reason. |

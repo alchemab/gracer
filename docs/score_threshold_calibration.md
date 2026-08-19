@@ -1,20 +1,21 @@
-# `--bit-score-threshold` scale investigation
+# `--score-threshold` scale investigation
 
 ## Problem
 
-The CLI flag `--bit-score-threshold` (default 80) and the equivalent Python
-kwarg `bit_score_threshold` are applied uniformly to both alignment backends:
+The `--score-threshold` CLI flag (Python kwarg `score_threshold`) filters
+domain hits below a bit-score cutoff, but the underlying scoring scale
+differs by backend:
 
 - **`--backend hmmer`**: pyhmmer per-domain bit-score (log2 likelihood ratio vs
   the null model).
 - **`--backend nw`**: profile Needleman-Wunsch log2-odds against the winning
   germline PSSM. No null model.
 
-Docstrings in [gracer/cli/run.py:186](../gracer/cli/run.py#L186),
-[gracer/models.py:56-66](../gracer/models.py#L56-L66), and
-[gracer/numbering/profile_nw.py:16-17](../gracer/numbering/profile_nw.py#L16-L17)
-describe the scales as "similar but not identical to within a small offset".
-This document quantifies that offset.
+Historically the same default (80) was applied to both. This document
+quantifies the actual offset between the two scales, which motivated the
+split defaults now in
+[gracer/runner.py](../gracer/runner.py) (`_DEFAULT_SCORE_THRESHOLD_HMMER = 80.0`,
+`_DEFAULT_SCORE_THRESHOLD_NW = 98.0`).
 
 ## Method
 
@@ -22,7 +23,7 @@ Script: [benchmarks/qualitative/nw_hmmer_score_calibration.py](../benchmarks/qua
 
 1. Load N sequences per corpus (default N=2000) from the OAS/OTS/PLAbDab-nano
    datasets already used elsewhere in `benchmarks/`.
-2. Run both backends with `bit_score_threshold=20` so nothing is filtered;
+2. Run both backends with `score_threshold=20` so nothing is filtered;
    extract `d.bitscore` from `domains[0]` for each sequence.
 3. Join on sequence. Keep rows where both backends returned a domain and
    agreed on chain type + species (so both scores come from the same profile
@@ -81,46 +82,38 @@ should be measured against on-target hits only.
   need to bypass the classifier and score sequences directly against a
   specific HMM. Not done yet.
 
-## Calibration options
+## Resolution: per-backend defaults, no score-time calibration
 
-Ranked by cost vs benefit:
+Rather than paper over the ~18 bit gap by mutating emitted scores, the two
+backends now have independent defaults so that `--score-threshold` denotes
+equivalent stringency on typical human IG:
 
-1. **Single global constant, ~+18 bits added to NW scores at emit time
-   in [gracer/numbering/profile_nw.py](../gracer/numbering/profile_nw.py).**
-   Collapses the bulk of the gap. Introduces ±2 bits chain-dependent error
-   and up to ~7 bits length-dependent error on long sequences. Makes
-   `bit_score_threshold=80` mean the same thing on either backend for
-   typical human IG sequences. Docstrings become literally true.
-2. **Per-chain constant + length correction.** `delta ≈ intercept(chain) +
-   slope · length`. Residual ~1-bit noise. More code; still one number per
-   chain class stored alongside the profile.
-3. **Per-profile empirical offset stored in the DB.** One calibration
-   constant per HMM profile, computed at `db build` time from a reference
-   set. Most accurate; most machinery. Probably overkill given the ~2-bit
-   residual from option 1 is already smaller than typical threshold-tuning
-   granularity.
+- `--backend hmmer` → 80 (unchanged)
+- `--backend nw` → 98 (~80 + 18)
 
-Preferred next step: **option 1**, gated on re-measuring against mouse /
-TCR / VHH / VNAR profiles via a direct-score script to check that the ~18
-bit constant generalizes beyond human IG.
+Rationale for this over baking a `+18` constant into NW emit-time scores:
 
-## Related pain points surfaced during this investigation
+- **Honest surface.** Emitted `d.bitscore` remains the raw NW log2-odds; any
+  code that already consumes this field or persists it downstream does not
+  silently shift.
+- **No hidden calibration liability.** The 18 bit constant was measured on
+  human IG only. Applying it uniformly would bake a human-IG assumption into
+  mouse / TCR / VHH / VNAR scores that we haven't validated against.
+- **Zero residual for typical usage.** Users pick a backend and get the
+  default appropriate for that backend; there is nothing to calibrate.
+- **Escape hatch preserved.** Users who genuinely want cross-backend
+  comparability pass explicit `--score-threshold` values.
 
-Documented here because they showed up while measuring but are logically
-separate from the threshold problem.
+Alternatives considered and rejected:
 
-- **TCR sequences silently misclassify to IGK/IGL** in both backends
-  when TCR profiles are also in the DB. 224/2000 (11%) of TCR-α samples
-  get *different* light-chain assignments from NW vs HMMER; the remaining
-  89% get the same (wrong) assignment. Neither the classifier nor the CLI
-  warns that TCR profiles were considered and lost. If the user passes
-  `--restrict A B`, the returned result is 0 domains with no explanation.
-- **`gracer db save-config` doesn't reflect actual DB contents.** During
-  this investigation, the local DB held human IG HMMs on disk but the
-  resolved-config metadata pointed at Chondrichthyes VNAR. `gracer db info`
-  and `gracer db save-config` emitted the stale metadata rather than
-  inspecting the built HMM file. The "reproducible restore" workflow from
-  the README breaks when the resolved metadata drifts from the HMM file.
+1. **Single global +18 bits at NW emit time.** ±2 bits chain-dependent
+   residual, up to 7 bits length-dependent residual; would surprise anyone
+   reading `d.bitscore` for a numerical purpose.
+2. **Per-chain constant + length correction.** ~1-bit residual but more code
+   and still hides the offset inside the score field.
+3. **Per-profile empirical offset stored in the DB.** Most accurate; most
+   machinery. Overkill given the split-default approach has zero residual by
+   construction.
 
 ## Output artefacts
 

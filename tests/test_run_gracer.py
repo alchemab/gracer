@@ -154,7 +154,7 @@ def test_below_threshold_sequence_returns_empty_domains():
     # ensures even marginal hits are excluded, leaving domains empty.
     lysozyme_seq = [seq for stem, _, seq in _all_entries if stem == "human_lysozyme_c"]
     assert lysozyme_seq, "no lysozyme test sequence found"
-    results = number(lysozyme_seq, bit_score_threshold=1e6)
+    results = number(lysozyme_seq, score_threshold=1e6)
     for r in results:
         assert len(r.domains) == 0
 
@@ -238,7 +238,7 @@ def test_tsv_output_preserves_late_appearing_position_columns(tmp_path):
 
 
 def test_effective_hmm_restrict_narrows_to_bucket():
-    """Regression for the TCR silent-misclassification bug (bit_score_threshold
+    """Regression for the TCR silent-misclassification bug (score_threshold
     calibration doc, 2026-08-18): the pre-classifier used to only track H and
     KL buckets and structurally excluded TCR profiles from the HMMER narrowing
     step. Verify each bucket in CHAIN_BUCKETS is honoured, and that a

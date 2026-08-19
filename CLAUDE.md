@@ -63,7 +63,7 @@ Top-level [gracer/\_\_init\_\_.py](gracer/__init__.py) exports everything via a 
 
 ## Non-obvious gotchas
 
-- **`nw` backend is single-domain by design.** If a caller expects multi-domain output (scFv, bispecifics), they must pass `backend="hmmer"`. The threshold argument (`bit_score_threshold`, default 80) is applied to both HMMER bitscores and NW log2-odds — the scales are similar within a small offset, not identical.
+- **`nw` backend is single-domain by design.** If a caller expects multi-domain output (scFv, bispecifics), they must pass `backend="hmmer"`. The threshold argument (`score_threshold`) has a backend-specific default — 80 for `hmmer` (bit-score) vs 98 for `nw` (log2-odds); the scales sit ~18 bits apart, so a single default would filter unevenly. See [docs/score_threshold_calibration.md](docs/score_threshold_calibration.md).
 - **`species` restriction only applies when `assign_germline=True`** in the HMM/NW backends. It's a post-scan filter on the germline database; if no hit clears the threshold the filter is lifted with a warning.
 - **VNAR / shark species are locked to IMGT.** `runner.py` hard-fails on Chothia/Kabat/Martin/Aho for hits classified against `_VNAR_SPECIES_LABELS` because those schemes assume a canonical CDR2 that VNAR lacks.
 - **Numbering `Pool` almost never engages at default `batch_size=2_000`.** The threshold `_POOL_THRESHOLD_PER_CPU` is 7_500 unique sequences per CPU, so serial and parallel wall-times are effectively identical at default settings. Alignment `Pool`s do engage. See [docs/how_it_works.md](docs/how_it_works.md#why-gracer-single--gracer-parallel).

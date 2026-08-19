@@ -1,28 +1,22 @@
 """Measure the score-scale offset between the `nw` and `hmmer` backends.
 
-The `--bit-score-threshold` CLI flag is shared between two different scoring
-scales: NW log2-odds (single-profile Viterbi against the pyhmmer-derived PSSM)
-and HMMER per-domain bit-scores (log2 likelihood ratio vs the null model). The
-in-code docstrings claim the scales are "similar but not identical" and
-"within a small offset" — this script quantifies that offset empirically so a
-single calibration constant can be applied to NW scores at emit time.
+The `--score-threshold` CLI flag operates on two different scoring scales
+depending on backend: NW log2-odds (single-profile Viterbi against the
+pyhmmer-derived PSSM) or HMMER per-domain bit-scores (log2 likelihood ratio
+vs the null model). This script quantifies the offset empirically so that
+each backend's default threshold can be set to equivalent stringency (see
+docs/score_threshold_calibration.md).
 
 Method:
     1. Load N sequences per dataset (default: OAS heavy / kappa / lambda,
        optionally TCR alpha/beta). Filter to plausible-length AA strings.
-    2. Run both backends with `bit_score_threshold` set very low so nothing
+    2. Run both backends with `score_threshold` set very low so nothing
        is filtered; extract `d.bitscore` per sequence from `domains[0]`.
     3. Join on (sequence). Keep only pairs where both backends returned a
        domain and agree on chain type (so the compared scores come from the
        same profile family).
     4. Report per-chain-type and overall stats on `delta = hmmer - nw`, plus
        whether `delta` correlates with sequence length.
-
-If the offset is small and stable across chain types, a single global
-constant can be added to NW scores in `_profile_nw` at emit time so the
-returned `bitscore` field is directly HMMER-comparable and the shared
-threshold flag stops lying. If the offset varies per profile, per-profile
-calibration is needed instead.
 
 Output: benchmarks/qualitative/results/nw_hmmer_score_calibration.tsv (one
 row per matched sequence) + printed summary table.
@@ -82,7 +76,7 @@ def _run_backend(seqs: list[str], backend: str, restrict: set[str] | None, speci
         "scheme": "imgt",
         "backend": backend,
         "assign_germline": False,
-        "bit_score_threshold": LOW_THRESHOLD,
+        "score_threshold": LOW_THRESHOLD,
     }
     if restrict is not None:
         kwargs["restrict"] = frozenset(restrict)

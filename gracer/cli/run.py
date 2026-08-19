@@ -179,15 +179,15 @@ def annotate(
             case_sensitive=False,
         ),
     ] = Backend.hmmer,
-    bit_score_threshold: Annotated[
-        int,
+    score_threshold: Annotated[
+        float | None,
         typer.Option(
-            "--bit-score-threshold",
+            "--score-threshold",
             "-t",
-            help="Score threshold applied to both HMMER bitscores and NW log2-odds (same scale within a small offset). Ignored by igblast backends.",
+            help="Minimum domain score. HMMER bit-scores and NW log2-odds are on different scales; default is 80 for --backend hmmer, 98 for --backend nw (equivalent stringency on typical human IG). Ignored by igblast backends.",
             rich_help_panel="Numbering",
         ),
-    ] = 80,
+    ] = None,
     annotate_regions: Annotated[
         bool,
         typer.Option(
@@ -382,7 +382,7 @@ def annotate(
             assign_d_gene=assign_d_gene,
             assign_c_gene=assign_c_gene,
             species=species,
-            bit_score_threshold=bit_score_threshold,
+            score_threshold=score_threshold,
             backend=runner_backend,
             sequence_column=sequence_column,
         )

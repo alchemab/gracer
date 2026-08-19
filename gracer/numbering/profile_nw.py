@@ -13,8 +13,11 @@ C-state and preventing artefact tails from being absorbed into FWR4.
 Limitations vs the hmmscan backend:
   - Detects at most one domain per sequence; concatenated or bispecific
     sequences will only have their highest-scoring domain returned.
-  - The score threshold (bit_score_threshold) is applied to NW log2-odds
-    scores, which are on a similar but not identical scale to HMMER bit-scores.
+  - ``score_threshold`` here applies to NW log2-odds scores, which run ~18
+    bits higher than HMMER bit-scores for on-target hits (see
+    docs/score_threshold_calibration.md). The runner's per-backend default
+    (98 for NW vs 80 for HMMER) matches stringency on typical human IG;
+    direct callers of this module should pick the NW-scaled value.
 """
 from __future__ import annotations
 
@@ -231,7 +234,7 @@ def _classify_seq_nw(seq: str, profiles: list[Profile], threshold: float) -> str
 def predict_chain_types(
     seqs: list[str],
     profiles: list[Profile],
-    bit_score_threshold: float = 80.0,
+    score_threshold: float = 98.0,
     ncpu: int = 1,
 ) -> list[str | None]:
     """Predict chain-class bucket per sequence using score-only NW.
@@ -249,7 +252,7 @@ def predict_chain_types(
     _maybe_notify_jit_compile()
 
     def _chunk_classify(chunk: list[str]) -> list[str | None]:
-        return [_classify_seq_nw(s, profiles, bit_score_threshold) for s in chunk]
+        return [_classify_seq_nw(s, profiles, score_threshold) for s in chunk]
 
     if ncpu > 1 and len(seqs) > 1:
         chunk_size = max(1, math.ceil(len(seqs) / ncpu))
@@ -526,7 +529,7 @@ def _fix_heavy_fwr4_anchor(sv: StateVector, seq: str) -> None:
 def _process_sequence(
     seq: str,
     profiles: list[Profile],
-    bit_score_threshold: float,
+    score_threshold: float,
 ) -> tuple[list[dict[str, Any]], list[StateVector], list[dict[str, Any]], float]:
     _maybe_notify_jit_compile()
     # Vectorised encoding: ord lookup table replaces per-char dict.get() loop.
@@ -544,7 +547,7 @@ def _process_sequence(
             best_sv = sv
             best_profile = prof
 
-    if best_score < bit_score_threshold or best_profile is None or not best_sv:
+    if best_score < score_threshold or best_profile is None or not best_sv:
         return [], [], [], 0.0
 
     ct = best_profile.chain_type
@@ -580,7 +583,7 @@ def run_profile_nw(
     sequence_list: list[tuple[str, str]],
     hmm_database: str = "germline",
     ncpu: int | None = None,
-    bit_score_threshold: float = 80,
+    score_threshold: float = 98,
     hmmer_species: list[str] | None = None,
     restrict: frozenset[str] | set[str] | None = None,
 ) -> list[tuple[list[dict[str, Any]], list[StateVector], list[dict[str, Any]], float]]:
@@ -594,7 +597,7 @@ def run_profile_nw(
 
     def _chunk_worker(chunk: list[tuple[str, str]]) -> list[tuple[list[dict[str, Any]], list[StateVector], list[dict[str, Any]], float]]:
         return [
-            _process_sequence(ns[1], sp_profiles, bit_score_threshold)
+            _process_sequence(ns[1], sp_profiles, score_threshold)
             for ns in chunk
         ]
 

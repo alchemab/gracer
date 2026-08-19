@@ -36,7 +36,7 @@ AIRR-schema numbering, germline assignment, and region extraction for antibody (
 | Option | Description |
 | --- | --- |
 | `--sequence-column`, `-c` | Column name containing amino acid sequences (default: `sequence_aa`) |
-| `--outfile`, `-o` | Output file: AIRR TSV (`.tsv`[`.gz`]), AIRR CSV (`.csv`[`.gz`]), or Parquet (`.parquet`). Format is inferred from the extension. Pass `-` to write to stdout (TSV/CSV only). Default: `gracer_output.tsv`. |
+| `--outfile`, `-o` | Output file: AIRR TSV (`.tsv`[`.gz`]), AIRR CSV (`.csv`[`.gz`]), or Parquet (`.parquet`). Format is inferred from the extension. Pass `-` to write to stdout (TSV/CSV only). Default: `<input_stem>_gracer_output.tsv` next to the input file (e.g. `foo.csv` → `foo_gracer_output.tsv`); `gracer_output.tsv` when reading from stdin. |
 
 ### Numbering
 
@@ -45,7 +45,7 @@ AIRR-schema numbering, germline assignment, and region extraction for antibody (
 | `--scheme`, `-s` | Numbering scheme: `imgt` (default), `chothia`, `kabat`, `martin`, `aho` (case-insensitive). TCR chains (TRA/TRB/TRG/TRD) support only `imgt` and `aho`; VNAR supports only `imgt`. |
 | `--restrict-locus` | Restrict to AIRR locus names: `IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD` (case-insensitive) |
 | `--restrict-species` | Restrict HMM profiles and germline assignment to specific species (e.g. `Homo sapiens`) |
-| `--bit-score-threshold`, `-t` | HMMER bit score threshold (default: 80) |
+| `--score-threshold`, `-t` | Minimum domain score. Default is backend-specific: 80 for `hmmer` (bit-score), 98 for `nw` (log2-odds) — equivalent stringency on typical human IG. Ignored by igblast backends. See [score_threshold_calibration.md](score_threshold_calibration.md). |
 | `--backend` | Alignment backend: `nw` (default, profile Needleman-Wunsch, single domain per sequence), `hmmer` (multi-domain), `igblastp` (NCBI IgBLAST, AA input), or `igblastn` (NCBI IgBLAST, NT input). `igblastp`/`igblastn` bypass `--scheme`. |
 | `--regions`, `-r` | Add `fwr1`/`cdr1`/`fwr2`/`cdr2`/`fwr3`/`cdr3`/`fwr4` columns to output |
 

@@ -149,33 +149,33 @@ class TestProcessSequence:
         return _get_profiles("germline")
 
     def test_vh_identified_as_heavy_chain(self):
-        _, svs, descs, _ = _process_sequence(VH, self._all_profiles(), bit_score_threshold=10)
+        _, svs, descs, _ = _process_sequence(VH, self._all_profiles(), score_threshold=10)
         assert len(svs) == 1
         assert descs[0]["chain_type"] == "H"
 
     def test_vl_identified_as_light_chain(self):
-        _, svs, descs, _ = _process_sequence(VL, self._all_profiles(), bit_score_threshold=10)
+        _, svs, descs, _ = _process_sequence(VL, self._all_profiles(), score_threshold=10)
         assert len(svs) == 1
         assert descs[0]["chain_type"] in ("K", "L")
 
     def test_lysozyme_rejected_at_default_threshold(self):
         hit_table, svs, descs, score = _process_sequence(
-            LYSOZYME, self._all_profiles(), bit_score_threshold=80
+            LYSOZYME, self._all_profiles(), score_threshold=80
         )
         assert svs == []
         assert hit_table == []
 
     def test_score_above_threshold_for_antibody(self):
-        _, _, _, score = _process_sequence(VH, self._all_profiles(), bit_score_threshold=10)
+        _, _, _, score = _process_sequence(VH, self._all_profiles(), score_threshold=10)
         assert score > 10
 
     def test_details_dict_has_required_keys(self):
-        _, svs, descs, _ = _process_sequence(VH, self._all_profiles(), bit_score_threshold=10)
+        _, svs, descs, _ = _process_sequence(VH, self._all_profiles(), score_threshold=10)
         required = {"id", "chain_type", "species", "evalue", "bitscore", "query_start", "query_end"}
         assert required <= descs[0].keys()
 
     def test_state_vector_is_valid_format(self):
-        _, svs, _, _ = _process_sequence(VH, self._all_profiles(), bit_score_threshold=10)
+        _, svs, _, _ = _process_sequence(VH, self._all_profiles(), score_threshold=10)
         for (pos, state_type), seq_idx in svs[0]:
             assert isinstance(pos, int)
             assert state_type in ("m", "i", "d")

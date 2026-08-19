@@ -54,7 +54,7 @@ docker compose run --rm gracer sequences.fasta --scheme chothia --assign-germlin
 gracer sequences.fasta
 ```
 
-Output is written to `gracer_output.tsv` (AIRR-schema-conformant TSV, amino-acid subset).
+Output is written to `sequences_gracer_output.tsv` next to the input (AIRR-schema-conformant TSV, amino-acid subset). Override with `--outfile`.
 
 **Number sequences in Python:**
 

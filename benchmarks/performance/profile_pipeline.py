@@ -35,7 +35,7 @@ _TARGETS = {
     "_parse_hmmer_query",
     "_batch_germline_assignment",
     "number_sequences_from_alignment",
-    "number_sequence_from_alignment",
+    "_number_sequence_from_alignment",
     "_score_germlines",
     "_score_d_genes",
     "number",

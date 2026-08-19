@@ -129,14 +129,14 @@ def annotate(
         ),
     ] = "sequence_aa",
     outfile: Annotated[
-        str,
+        str | None,
         typer.Option(
             "--outfile",
             "-o",
-            help="Output file: AIRR TSV (.tsv[.gz]), AIRR CSV (.csv[.gz]), or Parquet (.parquet). Format is inferred from the extension. Pass '-' to write TSV to stdout.",
+            help="Output file: AIRR TSV (.tsv[.gz]), AIRR CSV (.csv[.gz]), or Parquet (.parquet). Format is inferred from the extension. Pass '-' to write TSV to stdout. Default: '<input_stem>_gracer_output.tsv' next to the input file, or 'gracer_output.tsv' when reading from stdin.",
             rich_help_panel="Input / Output",
         ),
-    ] = "gracer_output.tsv",
+    ] = None,
     # ── Numbering ───────────────────────────────────────────────────
     scheme: Annotated[
         Scheme,
@@ -254,6 +254,15 @@ def annotate(
     if input_file != "-" and not Path(input_file).is_file():
         _err.print(f"[bold red]Error:[/bold red] Input file not found: {input_file!r}")
         raise typer.Exit(1)
+
+    if outfile is None:
+        if input_file == "-":
+            outfile = "gracer_output.tsv"
+        else:
+            _in_path = Path(input_file)
+            if _in_path.suffix.lower() == ".gz":
+                _in_path = _in_path.with_suffix("")
+            outfile = str(_in_path.with_name(f"{_in_path.stem}_gracer_output.tsv"))
 
     from gracer.annotation.germline import _ensure_loaded as _load_germlines
     from gracer.runner import (airr_csv_output, airr_parquet_output,

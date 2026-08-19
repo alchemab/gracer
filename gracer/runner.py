@@ -822,7 +822,7 @@ def number(
     species: list[str] | None = None,
     bit_score_threshold: float = 80,
     batch_size: int = 2_000,
-    backend: str = "nw",
+    backend: str = "hmmer",
     sequence_column: str = "sequence_aa",
     id_column: str = "sequence_id",
 ) -> GracerResults:
@@ -838,8 +838,8 @@ def number(
     populates ``sequence_id`` with them.
 
     backend selects the alignment engine:
-      "nw"       – profile Needleman-Wunsch (default, single domain only).
-      "hmmer"    – pyhmmer hmmscan (supports multi-domain).
+      "hmmer"    – pyhmmer hmmscan (default, supports multi-domain).
+      "nw"       – profile Needleman-Wunsch (single domain only).
       "igblastp" – NCBI IgBLAST protein pipeline (AA input; scheme is ignored).
       "igblastn" – NCBI IgBLAST nucleotide pipeline (NT input; scheme is ignored).
 
@@ -1063,7 +1063,7 @@ def stream(
     species: list[str] | None = None,
     bit_score_threshold: float = 80,
     batch_size: int = 2_000,
-    backend: str = "nw",
+    backend: str = "hmmer",
     sequence_column: str = "sequence_aa",
 ) -> Iterator[SequenceResult]:
     """
@@ -1127,7 +1127,7 @@ def _stream_iter(
     species: list[str] | None = None,
     bit_score_threshold: float = 80,
     batch_size: int = 2_000,
-    backend: str = "nw",
+    backend: str = "hmmer",
 ) -> Iterator[SequenceResult]:
     """Internal streaming implementation. Callers should use :func:`stream`."""
     if not ncpu:  # None or 0 both mean "use all cores" — align with CLI's ncpu=0 convention.
@@ -1277,7 +1277,7 @@ def number_dataframe(
     species: list[str] | None = None,
     bit_score_threshold: float = 80,
     batch_size: int = 2_000,
-    backend: str = "nw",
+    backend: str = "hmmer",
 ) -> Any:
     """Number a pandas DataFrame and return a new DataFrame with the
     original columns joined to gracer's AIRR-style output columns.
@@ -1378,7 +1378,7 @@ def stream_with_ids(
     species: list[str] | None = None,
     bit_score_threshold: float = 80,
     batch_size: int = 2_000,
-    backend: str = "nw",
+    backend: str = "hmmer",
     sequence_column: str = "sequence_aa",
     id_column: str = "sequence_id",
 ) -> Iterator[tuple[str, SequenceResult]]:
@@ -1455,7 +1455,7 @@ def annotate(
     species: list[str] | None = None,
     bit_score_threshold: float = 80,
     batch_size: int = 2_000,
-    backend: str = "nw",
+    backend: str = "hmmer",
     sequence_column: str = "sequence_aa",
     id_column: str = "sequence_id",
     annotate_regions: bool = False,

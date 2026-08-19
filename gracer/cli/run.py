@@ -170,14 +170,15 @@ def annotate(
         typer.Option(
             "--backend",
             help=(
-                "Alignment backend: 'nw' (profile Needleman-Wunsch, single domain per sequence), "
-                "'hmmer' (multi-domain), 'igblastp' (NCBI IgBLAST, AA input), or "
+                "Alignment backend: 'hmmer' (pyhmmer, multi-domain; default), "
+                "'nw' (profile Needleman-Wunsch, single domain per sequence), "
+                "'igblastp' (NCBI IgBLAST, AA input), or "
                 "'igblastn' (NCBI IgBLAST, NT input). The igblast backends bypass --scheme."
             ),
             rich_help_panel="Numbering",
             case_sensitive=False,
         ),
-    ] = Backend.nw,
+    ] = Backend.hmmer,
     bit_score_threshold: Annotated[
         int,
         typer.Option(

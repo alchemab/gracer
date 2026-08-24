@@ -562,11 +562,11 @@ def _batch_germline_assignment(
     """
     Vectorised germline assignment for a list of _DomainSpec inputs.
 
-    sp_hint is the species resolved during HMM numbering; when provided the V matrix is
-    pre-filtered to that species' rows only, roughly halving the numpy comparison work.
-    Falls back to allowed_species filtering when sp_hint is None.
+    V scoring competes across all allowed_species regardless of sp_hint, so the
+    best-identity V-gene determines the species label independently of what the HMM
+    alignment picked.  J/D/C scoring then follows the winning V species as before.
 
-    Processes all domains in batched numpy operations grouped by (chain_type, sp_hint),
+    Processes all domains in batched numpy operations grouped by chain_type,
     avoiding per-domain Python call overhead and repeated np.frombuffer allocations.
     Chunks of _chunk domains at a time keep peak memory bounded (~50 MB per chunk).
     D/C gene scoring runs per-domain after V/J assignment.
@@ -578,31 +578,21 @@ def _batch_germline_assignment(
     n = len(domain_data)
     results: list[dict[str, Any]] = [{"v_gene": None, "j_gene": None} for _ in range(n)]
 
-    by_chain_sp: dict[tuple[str, str | None], list[int]] = defaultdict(list)
+    by_chain: dict[str, list[int]] = defaultdict(list)
     for idx, entry in enumerate(domain_data):
         if ("V", entry.chain_type) in _germline_np:
-            by_chain_sp[(entry.chain_type, entry.sp_hint)].append(idx)
+            by_chain[entry.chain_type].append(idx)
 
-    for (chain_type, sp_hint), indices in by_chain_sp.items():
+    for chain_type, indices in by_chain.items():
         v_data = _germline_np[("V", chain_type)]
 
-        sp_set = frozenset([sp_hint]) if sp_hint is not None else frozenset(allowed_species)
+        sp_set = frozenset(allowed_species)
         cache_key = (("V", chain_type), sp_set)
         if cache_key not in _species_mask_cache:
             _species_mask_cache[cache_key] = np.array(
                 [sp in sp_set for sp, _ in v_data["names"]], dtype=bool
             )
         sp_indices = np.where(_species_mask_cache[cache_key])[0]
-
-        # If the sp_hint produced no rows (species absent from germline DB), fall back
-        if len(sp_indices) == 0:
-            all_sp_set = frozenset(allowed_species)
-            fallback_key = (("V", chain_type), all_sp_set)
-            if fallback_key not in _species_mask_cache:
-                _species_mask_cache[fallback_key] = np.array(
-                    [sp in all_sp_set for sp, _ in v_data["names"]], dtype=bool
-                )
-            sp_indices = np.where(_species_mask_cache[fallback_key])[0]
 
         v_matrix = v_data["matrix"][sp_indices]
         v_n_nongap = v_data["n_nongap"][sp_indices]

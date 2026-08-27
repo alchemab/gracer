@@ -14,14 +14,14 @@ Dependency management is via [uv](https://docs.astral.sh/uv/) (`uv.lock` is comm
 uv sync --extra dev        # install runtime + dev (pytest, mypy)
 uv pip install -e .        # editable install if not using uv
 
-pytest                     # runs the full suite — see WARNING below
+pytest                     # runs the full suite — see note below on DB rebuild
 pytest tests/test_run_gracer.py -q            # single file
 pytest tests/test_run_gracer.py::test_name    # single test
 
 mypy gracer                # strict mode (configured in pyproject.toml)
 ```
 
-**WARNING — `pytest` triggers a full database rebuild.** [tests/conftest.py](tests/conftest.py) is a session-scoped autouse fixture that runs `gracer db build --build-config tests/test_build_config.yml --force` before every test session and restores any pre-existing production database on teardown. Expect the first `pytest` invocation of a session to spend real time downloading from IMGT/GENE-DB. There is no way to skip this — the tests assume the freshly-built test database exists.
+**Note — `pytest` rebuilds the germline database.** [tests/conftest.py](tests/conftest.py) is a session-scoped autouse fixture that runs `gracer db build --build-config tests/test_build_config.yml --force`, snapshotting and restoring any pre-existing production database on teardown. First run in a fresh checkout also pays numba JIT compilation cost.
 
 Building the database manually (needed once before any `gracer` invocation):
 
@@ -64,7 +64,7 @@ Top-level [gracer/\_\_init\_\_.py](gracer/__init__.py) exports everything via a 
 ## Non-obvious gotchas
 
 - **`nw` backend is single-domain by design.** If a caller expects multi-domain output (scFv, bispecifics), they must pass `backend="hmmer"`. The threshold argument (`score_threshold`) has a backend-specific default — 80 for `hmmer` (bit-score) vs 98 for `nw` (log2-odds); the scales sit ~18 bits apart, so a single default would filter unevenly. See [docs/score_threshold_calibration.md](docs/score_threshold_calibration.md).
-- **`species` restriction only applies when `assign_germline=True`** in the HMM/NW backends. It's a post-scan filter on the germline database; if no hit clears the threshold the filter is lifted with a warning.
+- **`species` restricts the HMM/NW profile scan itself, not just germline assignment.** Profiles/HMMs for excluded species are not loaded, and an empty species×chain intersection errors upfront rather than silently falling back to every profile.
 - **VNAR / shark species are locked to IMGT.** `runner.py` hard-fails on Chothia/Kabat/Martin/Aho for hits classified against `_VNAR_SPECIES_LABELS` because those schemes assume a canonical CDR2 that VNAR lacks.
 - **Numbering `Pool` almost never engages at default `batch_size=2_000`.** The threshold `_POOL_THRESHOLD_PER_CPU` is 7_500 unique sequences per CPU, so serial and parallel wall-times are effectively identical at default settings. Alignment `Pool`s do engage. See [docs/how_it_works.md](docs/how_it_works.md#why-gracer-single--gracer-parallel).
 - **Stale package snapshots shadow local edits.** If `pip install .` was run in the past, `site-packages/gracer/` may shadow the working tree when scripts are invoked from other directories. Sanity-check with `python -c "import gracer; print(gracer.__file__)"` or run with `PYTHONPATH=.`.

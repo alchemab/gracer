@@ -349,10 +349,10 @@ def _number_regions(
             previous_state_id = state_id  # Record the previous state ID, should not be needed (no delete to insert state transition)
 
         # Reset the inssertion index if necessary and allowed. (Means the insertion code is meaningless and will be reannotated)
-        if insertion >= 25 and region in exclude_set:
+        if insertion >= _MAX_INS_LETTERS and region in exclude_set:
             insertion = 0
 
-        if insertion >= 25:
+        if insertion >= _MAX_INS_LETTERS:
             raise AlignmentError("Too many insertions for numbering scheme to handle")
 
     return _regions, start_index, end_index

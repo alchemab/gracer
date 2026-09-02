@@ -1,6 +1,6 @@
 """Compare V/J-gene identity attribution rules on light chains (S14).
 
-Runs GRACER (default `nw` backend), AntPack VJGeneTool, and — if `igblastp`
+Runs GRACER (`nw` backend), AntPack VJGeneTool, and — if `igblastp`
 is on PATH — GRACER's `igblastp` backend on the paired IGK/IGL sequences
 from OAS 1287171, and compares the reported `v_identity` / `j_identity`
 per sequence per tool.

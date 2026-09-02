@@ -41,8 +41,8 @@ The pipeline is strictly two phases and the boundary matters: alignment backends
 ```text
 Phase 1: Alignment           Phase 2: Numbering + germline
 ─────────────────────        ─────────────────────────────
-backend="nw"     (default)   scheme dispatch (imgt/chothia/kabat/martin/aho)
-backend="hmmer"          →   → StateVector →  _batch_germline_assignment
+backend="hmmer"  (default)   scheme dispatch (imgt/chothia/kabat/martin/aho)
+backend="nw"             →   → StateVector →  _batch_germline_assignment
 backend="igblastp"           (batched across a batch's domains)
 backend="igblastn"           igblast bypasses Phase 2 entirely
 ```
@@ -50,8 +50,8 @@ backend="igblastn"           igblast bypasses Phase 2 entirely
 Key modules:
 
 - [gracer/runner.py](gracer/runner.py) — orchestrates the pipeline. Public entry points: `number`, `stream`, `stream_with_ids`, `number_dataframe`, `annotate`. Handles input dispatch (list / FASTA / TSV / CSV / Parquet / stdin), global deduplication (`number` only — `stream` dedups per batch), Pool spawning, and batch dispatch. Contains all four backend-branch code paths — the `_hmmer_scan_batch` helper does an NW-based pre-classification to narrow the HMMER profile set per sequence.
-- [gracer/numbering/profile_nw.py](gracer/numbering/profile_nw.py) — default `nw` backend. Derives a PSSM and position-specific gap costs from the same pyhmmer `HMM` objects the `hmmer` backend uses, runs a semi-global DP compiled with `@numba.njit(cache=True)`. Single-domain only (picks best-scoring profile). Numba's disk cache means first run is slow.
-- [gracer/numbering/hmm.py](gracer/numbering/hmm.py) — `hmmer` backend via pyhmmer. Multi-domain capable. Also owns junction transition tuning (`_tune_junction_transitions` rewrites I108→I108 from ~0.46 to 0.95 so long CDR3s number natively without a rescue pass).
+- [gracer/numbering/hmm.py](gracer/numbering/hmm.py) — default `hmmer` backend via pyhmmer. Multi-domain capable. Also owns junction transition tuning (`_tune_junction_transitions` rewrites I108→I108 from ~0.46 to 0.95 so long CDR3s number natively without a rescue pass).
+- [gracer/numbering/profile_nw.py](gracer/numbering/profile_nw.py) — opt-in `nw` backend (`backend="nw"`). Derives a PSSM and position-specific gap costs from the same pyhmmer `HMM` objects the `hmmer` backend uses, runs a semi-global DP compiled with `@numba.njit(cache=True)`. Single-domain only (picks best-scoring profile). Numba's disk cache means first run is slow.
 - [gracer/numbering/schemes/](gracer/numbering/schemes/) — IMGT / Chothia / Kabat / Martin / Aho scheme implementations, dispatched via `_scheme_dispatch` in `runner.py`. IMGT and Aho are chain-class-agnostic; the others branch on H vs L.
 - [gracer/annotation/germline.py](gracer/annotation/germline.py) — V/J/D/C germline calling. Germline data is loaded lazily via `_ensure_loaded()`; germline scoring is vectorised over a numpy matrix and batched across all domains in a batch (`_batch_germline_assignment`).
 - [gracer/annotation/igblast.py](gracer/annotation/igblast.py) — routes `igblastp`/`igblastn` backends to NCBI IgBLAST binaries and normalises their output into `SequenceResult`s, skipping Phase 2.
@@ -63,7 +63,7 @@ Top-level [gracer/\_\_init\_\_.py](gracer/__init__.py) exports everything via a 
 
 ## Non-obvious gotchas
 
-- **`nw` backend is single-domain by design.** If a caller expects multi-domain output (scFv, bispecifics), they must pass `backend="hmmer"`. The threshold argument (`score_threshold`) has a backend-specific default — 80 for `hmmer` (bit-score) vs 98 for `nw` (log2-odds); the scales sit ~18 bits apart, so a single default would filter unevenly. See [docs/score_threshold_calibration.md](docs/score_threshold_calibration.md).
+- **`nw` backend is single-domain by design.** The default backend is `hmmer` (multi-domain capable); `nw` is opt-in via `backend="nw"` for the speed-conscious single-domain path. If a caller on `nw` feeds a multi-domain construct (scFv, bispecific), only the best-scoring domain is returned — switch back to `hmmer` for those. The threshold argument (`score_threshold`) has a backend-specific default — 80 for `hmmer` (bit-score) vs 98 for `nw` (log2-odds); the scales sit ~18 bits apart, so a single default would filter unevenly. See [docs/score_threshold_calibration.md](docs/score_threshold_calibration.md).
 - **`species` restricts the HMM/NW profile scan itself, not just germline assignment.** Profiles/HMMs for excluded species are not loaded, and an empty species×chain intersection errors upfront rather than silently falling back to every profile.
 - **VNAR / shark species are locked to IMGT.** `runner.py` hard-fails on Chothia/Kabat/Martin/Aho for hits classified against `_VNAR_SPECIES_LABELS` because those schemes assume a canonical CDR2 that VNAR lacks.
 - **Numbering `Pool` almost never engages at default `batch_size=2_000`.** The threshold `_POOL_THRESHOLD_PER_CPU` is 7_500 unique sequences per CPU, so serial and parallel wall-times are effectively identical at default settings. Alignment `Pool`s do engage. See [docs/how_it_works.md](docs/how_it_works.md#why-gracer-single--gracer-parallel).

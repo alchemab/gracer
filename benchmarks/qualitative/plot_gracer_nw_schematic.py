@@ -108,7 +108,7 @@ def main() -> None:
     # ── Backend fork ──────────────────────────────────────
     # Top: NW backend
     draw_stage(ax, back_x, back_y_top, back_w, stage_h_backend,
-               "NW backend (default)",
+               "NW backend",
                "PSSM + gap costs\nderived from HMM →\nsemi-global DP",
                "numba JIT inner loop",
                facecolor=BACKEND_COLOR, edgecolor=BACKEND_EDGE)

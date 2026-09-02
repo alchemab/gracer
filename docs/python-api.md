@@ -96,7 +96,7 @@ input sequence → number() → SequenceResult
                                                      └── ...
 ```
 
-Most sequences yield a single `DomainResult`. Multi-domain constructs (scFv, bispecifics) yield more only under `backend="hmmer"`; the default `nw` backend always returns at most one domain.
+Most sequences yield a single `DomainResult`. Multi-domain constructs (scFv, bispecifics) yield more under the default `backend="hmmer"`; `backend="nw"` always returns at most one domain per sequence.
 
 ---
 

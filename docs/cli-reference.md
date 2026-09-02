@@ -46,7 +46,7 @@ AIRR-schema numbering, germline assignment, and region extraction for antibody (
 | `--restrict-locus` | Restrict to AIRR locus names: `IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD` (case-insensitive) |
 | `--restrict-species` | Restrict HMM profiles and germline assignment to specific species (e.g. `Homo sapiens`) |
 | `--score-threshold`, `-t` | Minimum domain score. Default is backend-specific: 80 for `hmmer` (bit-score), 98 for `nw` (log2-odds) — equivalent stringency on typical human IG. Ignored by igblast backends. See [score_threshold_calibration.md](score_threshold_calibration.md). |
-| `--backend` | Alignment backend: `nw` (default, profile Needleman-Wunsch, single domain per sequence), `hmmer` (multi-domain), `igblastp` (NCBI IgBLAST, AA input), or `igblastn` (NCBI IgBLAST, NT input). `igblastp`/`igblastn` bypass `--scheme`. |
+| `--backend` | Alignment backend: `hmmer` (default, pyhmmer, multi-domain capable), `nw` (profile Needleman-Wunsch, single domain per sequence — faster but single-domain-only), `igblastp` (NCBI IgBLAST, AA input), or `igblastn` (NCBI IgBLAST, NT input). `igblastp`/`igblastn` bypass `--scheme`. |
 | `--regions`, `-r` | Add `fwr1`/`cdr1`/`fwr2`/`cdr2`/`fwr3`/`cdr3`/`fwr4` columns to output |
 
 ### Germline assignment

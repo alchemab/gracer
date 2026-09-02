@@ -6,22 +6,22 @@ GRACER ships two alignment backends selectable via `backend=` (Python API) or `-
 
 | Backend | Speed | Multi-domain | Notes |
 | --- | --- | --- | --- |
-| `nw` (default) | ~4.5× faster end-to-end vs HMMER | No (single domain per sequence) | JIT-compiled via numba |
-| `hmmer` | baseline | Yes | pyhmmer Viterbi HMM scan |
+| `hmmer` (default) | baseline (still ~23× ANARCI) | Yes | pyhmmer Viterbi HMM scan |
+| `nw` | ~4.5× faster end-to-end vs HMMER | No (single domain per sequence) | JIT-compiled via numba |
 
 ```bash
-# CLI
-gracer sequences.fasta --backend hmmer
+# CLI (opt into nw for single-domain speed)
+gracer sequences.fasta --backend nw
 
 # Python
-results = number(sequences, backend="hmmer")
-for result in stream(sequences, backend="hmmer"):
+results = number(sequences, backend="nw")
+for result in stream(sequences, backend="nw"):
     ...
 ```
 
-The default `nw` backend extracts a PSSM and position-specific gap penalties directly from the same HMM objects used by the `hmmer` backend, then runs a semi-global profile NW alignment using a numba JIT-compiled inner loop. End-to-end, `nw` runs in ~4.2s vs ~18.9s for `hmmer` on 50K OAS heavy-chain sequences (≈4.5× faster), with both backends sharing the same post-alignment numbering and germline-assignment phases.
+`hmmer` is the default because it handles multi-domain constructs (scFv, bispecifics, tandem VH) correctly; `nw` would silently return only the best-scoring domain on those inputs. The `nw` backend extracts a PSSM and position-specific gap penalties directly from the same HMM objects used by the `hmmer` backend, then runs a semi-global profile NW alignment using a numba JIT-compiled inner loop. End-to-end, `nw` runs in ~4.2s vs ~18.9s for `hmmer` on 50K OAS heavy-chain sequences (≈4.5× faster), with both backends sharing the same post-alignment numbering and germline-assignment phases.
 
-**Limitation:** the `nw` backend detects at most one domain per sequence. Use `backend="hmmer"` for multi-domain constructs such as scFv or bispecific antibodies.
+**When to opt into `nw`:** when you know your inputs are single-domain (typical repertoire data, single-chain Fv fragments as separate records) and want the extra speed. Do not use `nw` on scFv or bispecific inputs.
 
 ---
 

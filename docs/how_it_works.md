@@ -11,11 +11,11 @@ Input sequences
 ┌─────────────────────────────────────────────────────────┐
 │  Phase 1: Alignment scan (backend-selectable)           │
 │                                                         │
-│  backend="nw" (default)      backend="hmmer"            │
+│  backend="hmmer" (default)   backend="nw"               │
 │  ─────────────────────────   ──────────────────────     │
-│  – build PSSM from HMM       – digitise sequences       │
-│  – semi-global profile NW    – pyhmmer Viterbi scan     │
-│  – traceback → state vecs    – parse hits → state vecs  │
+│  – digitise sequences        – build PSSM from HMM      │
+│  – pyhmmer Viterbi scan      – semi-global profile NW   │
+│  – parse hits → state vecs   – traceback → state vecs   │
 └─────────────────────────────────────────────────────────┘
               │ state vectors + hit metadata
               ▼
@@ -29,7 +29,7 @@ Input sequences
       SequenceResult objects
 ```
 
-The backend is selected by passing `backend="nw"` (default) or `backend="hmmer"`. Both produce identically shaped state vectors consumed by the unchanged Phase 2.
+The backend is selected by passing `backend="hmmer"` (default) or `backend="nw"`. Both produce identically shaped state vectors consumed by the unchanged Phase 2.
 
 ---
 
@@ -45,7 +45,7 @@ germline sequences and compiles the HMM profiles. Each HMM encodes the
 statistical signature of a VDJ or VJ domain under the IMGT reference
 numbering framework (128 match states for heavy chain, 127 for light).
 
-### Backend: `hmmer`
+### Backend: `hmmer` (default)
 
 The HMM scan is performed by [pyhmmer](https://pyhmmer.readthedocs.io),
 a zero-dependency Python binding to the HMMER3 C library. No external
@@ -94,12 +94,14 @@ batch only — a trade-off in favour of bounded memory (see below).
 
 TODO
 
-### Backend: `nw` (default)
+### Backend: `nw`
 
 The profile NW backend replaces the pyhmmer Viterbi scan with a
 semi-global profile Needleman-Wunsch alignment. It is selected by passing
-`backend="nw"` (the default) and is approximately **3× faster per CPU core** for
-the scan phase (and ~1.8× faster end-to-end because Phase 2 is unchanged).
+`backend="nw"` and is approximately **3× faster per CPU core** for the scan
+phase (and ~1.8× faster end-to-end because Phase 2 is unchanged). It is not
+the default because it is single-domain-only (see limitations below); pick
+it when you know your inputs are single-domain and want the extra speed.
 
 #### How it works
 

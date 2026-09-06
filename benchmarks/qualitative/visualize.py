@@ -244,7 +244,7 @@ def plot_vgene_concordance(frames: dict[str, pd.DataFrame], dataset: str, out_di
                               on="seq_id", how="inner")
         if len(merged) == 0:
             continue
-        # Compare at gene-family level (IGHV1-2*01 → IGHV1-2)
+        # Compare at gene level (IGHV1-2*01 → IGHV1-2; allele suffix stripped)
         ref_gene = merged["v_call"].str.split("*").str[0]
         tool_gene = merged["v_call_tool"].str.split("*").str[0]
         concordances.append((ref_gene == tool_gene).mean() * 100)
@@ -262,7 +262,7 @@ def plot_vgene_concordance(frames: dict[str, pd.DataFrame], dataset: str, out_di
     ax.set_xticklabels([TOOL_LABELS[t] for t in valid_tools], fontsize=9)
     ax.set_ylabel("V-gene agreement with GRACER-HMMER (%)")
     ax.set_ylim(0, 108)
-    ax.set_title(f"V-gene concordance — {dataset}\n(gene-family level, vs GRACER-HMMER reference)",
+    ax.set_title(f"V-gene concordance — {dataset}\n(gene level, allele suffix stripped, vs GRACER-HMMER reference)",
                  fontsize=11, fontweight="bold")
     plt.tight_layout()
     out = out_dir / f"vgene_concordance_{dataset}.png"

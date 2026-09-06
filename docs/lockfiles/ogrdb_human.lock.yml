@@ -1,4 +1,3 @@
-custom_fasta: []
 filters:
   exclude_partial: true
   exclude_pseudogenes: true
@@ -14,6 +13,6 @@ ogrdb:
       IGKappa_VJ: 5
       IGLambda_VJ: 4
 schema_version: 1
-source_priority: [ogrdb, gene_db, v_quest, custom_fasta]
+source_priority: [gene_db, ogrdb, v_quest, custom_fasta]
 v_quest:
   enabled: false

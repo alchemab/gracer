@@ -40,7 +40,7 @@ def build(
         typer.Option(
             "--preset",
             help=(
-                "Build preset (repeatable): 'antibody' (OGRDB human+mouse IG), "
+                "Build preset (repeatable): 'antibody' (GENE-DB human+mouse IG), "
                 "'tcr' (GENE-DB human+mouse TCR), 'vhh' (GENE-DB alpaca IGH), "
                 "'vnar' (V-QUEST Chondrichthyes IGH; experimental — shark VNAR "
                 "hits can only be numbered with --scheme imgt). "

@@ -193,7 +193,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--count", type=int, default=500)
     sp.add_argument("--ncpu", type=int, default=1)
     sp.add_argument("--repeats", type=int, default=3)
-    sp.add_argument("--backend", default="hmmer", choices=["hmmer", "profile_nw"])
+    sp.add_argument("--backend", default="hmmer", choices=["hmmer", "nw"])
     sp.add_argument("--no-profile", action="store_true")
     sp.add_argument("--hmmer-only", action="store_true")
     sp.add_argument("--ncpu-sweep", default="1,4,8")

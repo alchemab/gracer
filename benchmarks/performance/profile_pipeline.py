@@ -128,7 +128,7 @@ def main():
     parser.add_argument("--no-profile", action="store_true",
                         help="Skip cProfile; only run timing comparison")
     parser.add_argument("--backend", default="hmmer",
-                        choices=["hmmer", "profile_nw"],
+                        choices=["hmmer", "nw"],
                         help="Alignment backend to profile (default: hmmer)")
     parser.add_argument("--hmmer-only", action="store_true",
                         help="Time run_hmmer directly across --ncpu-sweep, single "
@@ -151,8 +151,8 @@ def main():
     full_restrict = restrict["gracer"]  # e.g. {"H"} for oas_heavy, {"H","K","L"} for paired
     heavy_only = {"H"}
 
-    # Warmup profile_nw's Numba JIT so first timed run reflects steady-state.
-    if args.backend == "profile_nw":
+    # Warmup nw's Numba JIT so first timed run reflects steady-state.
+    if args.backend == "nw":
         print("Warming up Numba JIT ...", flush=True)
         number(seqs[:min(100, len(seqs))], scheme=SCHEME, ncpu=args.ncpu,
                    restrict=full_restrict, species=["Homo sapiens"],

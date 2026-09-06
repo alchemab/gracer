@@ -1,7 +1,7 @@
 build_info:
-  built_at: '2026-07-13T13:20:55Z'
-  gracer_version: 0.1.2
-  hmm_sha256: bc846975ab871ea7ad73a912597b1f80759ed6cbb70e60a261b2536af23cff79
+  built_at: '2026-09-03T00:00:06Z'
+  gracer_version: 0.2.0
+  hmm_sha256: 10c96f0236633faed5d30f02c79a5497287805bb5fca03200f8fe5344b26b72b
 custom_fasta: []
 filters:
   exclude_partial: true
@@ -10,30 +10,20 @@ gene_db:
   enabled: true
   species:
   - label: Homo sapiens
-    loci: [TRA, TRB, TRD, TRG]
-    version: '2026-06-29'
+    loci: [IGH, IGK, IGL, TRA, TRB, TRD, TRG]
+    version: '2026-08-31'
+  - label: Mus musculus
+    loci: [IGH, IGK, IGL]
+    version: '2026-08-31'
   - label: Vicugna pacos
     loci: [IGH]
-    version: '2026-06-29'
+    version: '2026-08-31'
 ogrdb:
+  enabled: false
+schema_version: 1
+source_priority: [gene_db, ogrdb, v_quest, custom_fasta]
+v_quest:
   enabled: true
   species:
-  - label: Homo sapiens
-    set_versions:
-      IGHC: 1
-      IGH_VDJ: 10
-      IGKappa_VJ: 5
-      IGLambda_VJ: 4
-  - label: Mus musculus
-    set_versions:
-      C57BL/6 IGH: 5
-    strains:
-    - C57BL/6
-  - label: Mus musculus
-    set_versions:
-      C57BL/6J IGKV: 1
-      C57BL/6J IGLV: 1
-    strains:
-    - C57BL/6J
-schema_version: 1
-source_priority: [ogrdb, gene_db, custom_fasta]
+  - label: Chondrichthyes
+    version: 202631-1

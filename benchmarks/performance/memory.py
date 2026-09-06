@@ -61,7 +61,7 @@ KEY_ORDER = [
 # like ``--ncpu 1`` wins for that variant (last write of a `store` action).
 _TOOL_SPECS: list[tuple[str, Path, list[str]]] = [
     ("gracer_hmmer",   TOOLS_DIR / "bench_gracer_memory.py",   ["--backend", "hmmer"]),
-    ("gracer_nw",      TOOLS_DIR / "bench_gracer_memory.py",   ["--backend", "profile_nw"]),
+    ("gracer_nw",      TOOLS_DIR / "bench_gracer_memory.py",   ["--backend", "nw"]),
     ("antpack_batch",  TOOLS_DIR / "bench_antpack_memory.py",  []),
     ("immunum_polars", TOOLS_DIR / "bench_immunum_memory.py",  []),
     ("anarci",         TOOLS_DIR / "bench_anarci_memory.py",   []),

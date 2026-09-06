@@ -3,10 +3,10 @@ revision = 3
 requires-python = ">=3.10"
 resolution-markers = [
     "python_full_version >= '3.15' and sys_platform == 'win32'",
-    "python_full_version == '3.14.*' and sys_platform == 'win32'",
     "python_full_version >= '3.15' and sys_platform == 'emscripten'",
-    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version >= '3.15' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.14.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'win32'",
     "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'emscripten'",
@@ -225,7 +225,7 @@ wheels = [
 
 [[package]]
 name = "gracer"
-version = "0.1.2"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "biopython" },
@@ -256,7 +256,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=1.20" },
     { name = "pandas", specifier = ">=2.0" },
     { name = "pyarrow", specifier = ">=14" },
-    { name = "pyhmmer", specifier = ">=0.12.2" },
+    { name = "pyhmmer", specifier = ">=0.12.3" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },
     { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "requests", specifier = ">=2.32.4" },
@@ -600,10 +600,10 @@ version = "2.4.6"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.15' and sys_platform == 'win32'",
-    "python_full_version == '3.14.*' and sys_platform == 'win32'",
     "python_full_version >= '3.15' and sys_platform == 'emscripten'",
-    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version >= '3.15' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.14.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'win32'",
     "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'emscripten'",
@@ -763,10 +763,10 @@ version = "3.0.5"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.15' and sys_platform == 'win32'",
-    "python_full_version == '3.14.*' and sys_platform == 'win32'",
     "python_full_version >= '3.15' and sys_platform == 'emscripten'",
-    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version >= '3.15' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.14.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'win32'",
     "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'emscripten'",
@@ -929,32 +929,32 @@ wheels = [
 
 [[package]]
 name = "pyhmmer"
-version = "0.12.2"
+version = "0.12.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "psutil" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/09/3d/e62ffc4ac144fb0fc5d32d4a540f528bb8ed4011aaf5aafe10811db900d1/pyhmmer-0.12.2.tar.gz", hash = "sha256:47deb276a4e61d8d6d03d25d541fb6114e62e9c76c8ae067a9354c053dcbed80", size = 4654025, upload-time = "2026-08-13T21:56:21.181Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/07/b5/7d102e032dbe4ae8f7a85780428a483485ff6b1a18b56b7e4026bc4a1315/pyhmmer-0.12.3.tar.gz", hash = "sha256:0a4b2f5d8c6c106fce8eb77603387aff94ad8ff8ff1c8094f30fb18cb7694d6e", size = 4654141, upload-time = "2026-08-19T17:45:26.051Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/21/1d/30a09af31b4076087f969fe27b6a6081aa0bf833a8fc537390a4a178b4a5/pyhmmer-0.12.2-cp310-cp310-macosx_10_9_x86_64.whl", hash = "sha256:dcaa8ba78d4fa43394d73951f281aa4e4b1d8cb5e2ca64eef9811879c9d626f2", size = 3862421, upload-time = "2026-08-13T21:55:22.937Z" },
-    { url = "https://files.pythonhosted.org/packages/ee/82/69f9617a30c55b8e2de6e863d29e545cacf9ff30d102827d7ebd139b4e1a/pyhmmer-0.12.2-cp310-cp310-macosx_11_0_arm64.whl", hash = "sha256:62252930f4909b37c141624cf7defdb70d8a54e7619222de30fdd9a538732d4b", size = 3707625, upload-time = "2026-08-13T21:55:25.107Z" },
-    { url = "https://files.pythonhosted.org/packages/66/49/76e6658bc0406490e113804db75d12311cc001302774d2ebdc1269d25aa8/pyhmmer-0.12.2-cp310-cp310-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:60e79a6473b55fc18a91107f4c9727bc4b1d21a53aec267830b956231daf0c79", size = 4087118, upload-time = "2026-08-13T21:55:27.305Z" },
-    { url = "https://files.pythonhosted.org/packages/6d/64/a9d12146f9d9e86a68932582d2a34e739cce2e0bf2e1ba65ccd2abe83c27/pyhmmer-0.12.2-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:1816659c5c5b6cc877681022b5db8aa3e9eef88a0df52bd544cc2522af65b07d", size = 4176934, upload-time = "2026-08-13T21:55:29.031Z" },
-    { url = "https://files.pythonhosted.org/packages/ab/b7/1c9cb31324b75d40b08b60455f1a29af1233d5d1c059879bf4581940ba8e/pyhmmer-0.12.2-cp310-cp310-win_amd64.whl", hash = "sha256:027d5af6aedb051c310d71421599ee40d06cf91cb711e10aac473752e9768f68", size = 4387708, upload-time = "2026-08-13T21:55:30.929Z" },
-    { url = "https://files.pythonhosted.org/packages/cf/d6/419e0547a6f84e0d0fe4f64a6daa415df17c9ce9362c5e1f827d920bc108/pyhmmer-0.12.2-cp311-cp311-macosx_10_9_x86_64.whl", hash = "sha256:be42bd5ff848aabe0aad4134185007a27aa0f6c35b58be9ed3683ca67a41752a", size = 3861050, upload-time = "2026-08-13T21:55:32.739Z" },
-    { url = "https://files.pythonhosted.org/packages/be/e3/544d5d0a954775680deada6e375a7a600836d97c702fc67e02c87b465ab3/pyhmmer-0.12.2-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:3aba4b6963a60e8e6403d53438c525f1687514a369374fc7f526e49380c6b07f", size = 3704572, upload-time = "2026-08-13T21:55:34.764Z" },
-    { url = "https://files.pythonhosted.org/packages/04/b0/a7001a1bc235684fb5632f80628b1f22a389815351bbd59277012b9e538b/pyhmmer-0.12.2-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:3691d6ab3184f725868a5081bc62e730ecc709243752ad215311b730c669b3cf", size = 4084476, upload-time = "2026-08-13T21:55:36.765Z" },
-    { url = "https://files.pythonhosted.org/packages/26/2a/21d2fff13fbb308bcf20fe4e82c374001286217e2a1cab8a860d2e601380/pyhmmer-0.12.2-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:6753a1ebb344f76da9b7628a771b58eff93ebfb8cf67ec7c5bc7a95880da0986", size = 4175182, upload-time = "2026-08-13T21:55:39.239Z" },
-    { url = "https://files.pythonhosted.org/packages/b7/73/623b9f0d0831c81f4280ccd15dc4e5af69d7f837a461be4a5a6ebe6d85b8/pyhmmer-0.12.2-cp311-cp311-win_amd64.whl", hash = "sha256:be2bd6a776a59ffe9b5d6d5a999e90e19b1ab86ef1fc11fb3d870536ce3338d5", size = 4393468, upload-time = "2026-08-13T21:55:41.462Z" },
-    { url = "https://files.pythonhosted.org/packages/d8/5e/baf6eb6a8e71db495a5fbecb73bcfa9714c4637917128f8a2e110ae662cb/pyhmmer-0.12.2-cp312-abi3-macosx_10_13_x86_64.whl", hash = "sha256:98322cb05a978c2731f8b2c8f6a502ec7dbfe604c0aa665ed9018dbe69e2de01", size = 3700791, upload-time = "2026-08-13T21:55:43.545Z" },
-    { url = "https://files.pythonhosted.org/packages/db/ba/c92f6072d47c3f1df706b2132058bc7e7556e409c3e780c4650011e51c1f/pyhmmer-0.12.2-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:b903219b1e27a5d3c1b335edb5fa25c602e05e8607353ae3f537b1e4b3bd99f7", size = 3541788, upload-time = "2026-08-13T21:55:45.425Z" },
-    { url = "https://files.pythonhosted.org/packages/18/84/e058f33c9747c13d61f43bfbaf9b87475018144280eccac33f9f3f6a9f91/pyhmmer-0.12.2-cp312-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:0fb91413cbd35e68241c1ba434cbe6792097cc0419475cf8ecf69308c0397bb5", size = 3879685, upload-time = "2026-08-13T21:55:47.377Z" },
-    { url = "https://files.pythonhosted.org/packages/c9/42/331349eefbd5a898a006b0fbf1a9c683733904edc4d4b1b1b4ca85f0fba4/pyhmmer-0.12.2-cp312-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:adc68aed373a0679fefad42d19b8634f9458d8bea2fbf6f8d45a3347b89d9b08", size = 3991170, upload-time = "2026-08-13T21:55:49.119Z" },
-    { url = "https://files.pythonhosted.org/packages/4f/cb/f7c5f3bce22023698b4a964138c09986704012baeb24a2065f56ad9404a2/pyhmmer-0.12.2-cp312-abi3-win_amd64.whl", hash = "sha256:ad3b841b73f0fd2950844c4cfdb2b5e980df5132f98963075c21fb17bff6373a", size = 4105858, upload-time = "2026-08-13T21:55:51.062Z" },
-    { url = "https://files.pythonhosted.org/packages/b6/15/d33ce890bbf6bd54087cf7b075e21afa3655080f5504fc7811a53eba5b73/pyhmmer-0.12.2-cp314-cp314t-macosx_10_15_x86_64.whl", hash = "sha256:7e47d3c7f7f6ad15974d67dc88429926e40a4ccde83ada896e8a9f35b51831e3", size = 3883843, upload-time = "2026-08-13T21:55:53.489Z" },
-    { url = "https://files.pythonhosted.org/packages/8f/8d/bc155d1eb7d60827245e3b7f80205748238c0e6cc95519e09261731598bf/pyhmmer-0.12.2-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:8f691cb9a28d59f737b0debbb3145ff83aba794ba0638d1cee563dd46cfe61b7", size = 3746560, upload-time = "2026-08-13T21:55:55.455Z" },
-    { url = "https://files.pythonhosted.org/packages/e0/cc/283c7b61bbc619f3e06272c21318c5efbda17ab56c053c47ed1bab2ddf93/pyhmmer-0.12.2-cp314-cp314t-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:386a8ad46745fd9e554cf454aa83c6a492f28e51e9db14c9c49a4932c5b45b5e", size = 4005601, upload-time = "2026-08-13T21:55:57.758Z" },
-    { url = "https://files.pythonhosted.org/packages/f4/b0/6a37a1c00ef0ff5ccd56b79857f4582a8df43f196e30713c2437e8a31516/pyhmmer-0.12.2-cp314-cp314t-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:1610682e6003ca8129fc44c7df49ec277a3b99601db006ceb9b13aae40792d3e", size = 4077234, upload-time = "2026-08-13T21:55:59.625Z" },
+    { url = "https://files.pythonhosted.org/packages/1c/a0/474e48757e0a8fbbe6a7ea2a6fe06826b62fa86a08f748449c25f960653b/pyhmmer-0.12.3-cp310-cp310-macosx_10_9_x86_64.whl", hash = "sha256:7817593a042ca13191c4bcec850a6240056bca9acd2d3fab89da05e2d78707fe", size = 3862421, upload-time = "2026-08-19T17:44:36.435Z" },
+    { url = "https://files.pythonhosted.org/packages/e2/e3/b261655be3148b52f832d2bbb9928461160429af42237502796d78bca6eb/pyhmmer-0.12.3-cp310-cp310-macosx_11_0_arm64.whl", hash = "sha256:3aa59126a211ef4f94413f6192b99376fa0c9ecf93f760c94d3c1c52a8a8e06a", size = 3707628, upload-time = "2026-08-19T17:44:38.682Z" },
+    { url = "https://files.pythonhosted.org/packages/cc/e8/9a1a1b41d81e66e8be53b0e2121b58859e8d53c3bb482ad9faa5dde8e14b/pyhmmer-0.12.3-cp310-cp310-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:a5ecf2de5d46d23113f1eb5d41735e42885edfaf47776902eaca6c587e66d4d3", size = 4087111, upload-time = "2026-08-19T17:44:40.309Z" },
+    { url = "https://files.pythonhosted.org/packages/d1/b9/98ec88fd95fe867864b19bfab6715212b4d460f4c60513cbd2e296ba0883/pyhmmer-0.12.3-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:7148e68ac34f15680a6d93ae986ca9200bf9fa5ad764dce8013cd71aaad1dc56", size = 4176929, upload-time = "2026-08-19T17:44:42.092Z" },
+    { url = "https://files.pythonhosted.org/packages/40/c1/9dbadad3a73d9b38b18b3804454d45a8e229643a3050622f0e91cf0aaa59/pyhmmer-0.12.3-cp310-cp310-win_amd64.whl", hash = "sha256:958c5c902381dd8f84d4c501e0c2cf7c03e9fee8176ca0db86d9f6365f3a7d0d", size = 4387712, upload-time = "2026-08-19T17:44:43.806Z" },
+    { url = "https://files.pythonhosted.org/packages/5f/a7/47ea06e6d0585ae1c7f3fc33b063c009f07af71fd1bb19eb970f7672e637/pyhmmer-0.12.3-cp311-cp311-macosx_10_9_x86_64.whl", hash = "sha256:c70578ceee5847aee80622f830d8c099ef00c1ffa98ac7df28455cfbf5c7973d", size = 3861040, upload-time = "2026-08-19T17:44:45.595Z" },
+    { url = "https://files.pythonhosted.org/packages/3d/bc/16584ac9f4aec888bcdd173e274dc8e5c0a04e9facad198aa1b86298627c/pyhmmer-0.12.3-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:2a947712300e34f5f427c1f46f6ab1672691746bbf2cf0b55edca802b8dd9888", size = 3704573, upload-time = "2026-08-19T17:44:47.211Z" },
+    { url = "https://files.pythonhosted.org/packages/22/8f/840d290f95fe2d6ac220a0b5134c26ecb41a8921081f4aac9eb7cd88314c/pyhmmer-0.12.3-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:11bd5e1feacd9f44c181262e1a82503aae2f88e4988279f3e97f4420a07fcbce", size = 4084464, upload-time = "2026-08-19T17:44:49.216Z" },
+    { url = "https://files.pythonhosted.org/packages/41/57/a3ee775dde9b83260f8f77d5324dc207ae25b24ea03ff00bb23710cd1804/pyhmmer-0.12.3-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:534434ab3ee4cc3c8be472bff2d10a114d917bbb1cce33cfa8fb82c0a35bb118", size = 4175186, upload-time = "2026-08-19T17:44:50.879Z" },
+    { url = "https://files.pythonhosted.org/packages/46/7e/6c51aa0e6f8fb33fa3fcbe47274fc39b41d814167296617929463145fcb5/pyhmmer-0.12.3-cp311-cp311-win_amd64.whl", hash = "sha256:b237c5e8a1b24076ff511642a61dd75a98e8be9b7636ff3d7f38eea78ffa5b1e", size = 4393487, upload-time = "2026-08-19T17:44:52.542Z" },
+    { url = "https://files.pythonhosted.org/packages/b4/b4/7fb4883f3f406d4c4e560878b3bda6e0f6eb1f97f5a9007522bbf485e7b3/pyhmmer-0.12.3-cp312-abi3-macosx_10_13_x86_64.whl", hash = "sha256:c46a74568cce8673cc8461cabcbf35f3f91ab05498d70125d4aa7488a616c415", size = 3700779, upload-time = "2026-08-19T17:44:54.156Z" },
+    { url = "https://files.pythonhosted.org/packages/2d/09/b6f54f9628b732fe222484cebf1b47f9fd0c2a1d6fd7fffedaa0365dff20/pyhmmer-0.12.3-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:fbb25f62b33cbf30aab6dafb4c9f5ffffa110960646846aafea64f3cb7675c26", size = 3541778, upload-time = "2026-08-19T17:44:55.685Z" },
+    { url = "https://files.pythonhosted.org/packages/24/15/e3e2d956bdcfc4a0c08d3d5d6cba459248f3e7d6521c3a335ccb774d3d3b/pyhmmer-0.12.3-cp312-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:4de93dea499bfe65814f35b0377f3cb907f7c0242ab01c08ee61c25e635ed022", size = 3879668, upload-time = "2026-08-19T17:44:57.515Z" },
+    { url = "https://files.pythonhosted.org/packages/b4/20/6fcff868e3f9dfd235548883e9861869e5e6e30248a475208f23544bae13/pyhmmer-0.12.3-cp312-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:60ac192f3ce69d410e3b0a222715c37a7d5ba0f00091d49b7ce63424071d333c", size = 3991159, upload-time = "2026-08-19T17:44:59.364Z" },
+    { url = "https://files.pythonhosted.org/packages/d8/10/c8035f0fb8de0ec343f7f039d2764f91a8a4e4589f6baf5cbab86a4f9d6d/pyhmmer-0.12.3-cp312-abi3-win_amd64.whl", hash = "sha256:f0fe33f09339510d59e5da2cf0a28d945b66e4fb8f425c338e6157404ebfc047", size = 4105872, upload-time = "2026-08-19T17:45:01.031Z" },
+    { url = "https://files.pythonhosted.org/packages/0e/64/81b460c2da7e4a01c3b8d4b8ab733d507b0b98ba3b5e7ee990db5e5c08d9/pyhmmer-0.12.3-cp314-cp314t-macosx_10_15_x86_64.whl", hash = "sha256:2e43e372466a9d68648bff969a262077aca780a2b406097bc4a1075747ba41b2", size = 3883848, upload-time = "2026-08-19T17:45:02.673Z" },
+    { url = "https://files.pythonhosted.org/packages/40/ce/b23592f95b44abbaff6be75257ae37d64a2a5f9ba126edac767b74f92b2d/pyhmmer-0.12.3-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:5ab5c2e5c0e24d0af78a9715f8b99f3c08530c3a07048e4bff9197f929ceb5d0", size = 3746546, upload-time = "2026-08-19T17:45:04.258Z" },
+    { url = "https://files.pythonhosted.org/packages/28/f9/e5f7a164b157a09ea4c46846de1df900baaeeec6ca49cd8826093fffa793/pyhmmer-0.12.3-cp314-cp314t-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:3697be172c5cc59657e3076680909373ea4105ea808eaf25f1ee9549cb6072dc", size = 4005588, upload-time = "2026-08-19T17:45:05.761Z" },
+    { url = "https://files.pythonhosted.org/packages/cc/75/6be40d63ee56022e7f0fdabfffc82cd33e0a86fbd828f2e3006e5d4c724b/pyhmmer-0.12.3-cp314-cp314t-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:703cc10b91a1024228d9290d41aa198445d8224073033b937de31e1d152689c6", size = 4077184, upload-time = "2026-08-19T17:45:07.406Z" },
 ]
 
 [[package]]

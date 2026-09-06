@@ -122,8 +122,13 @@ def number(seqs, backend, restrict, ncpu=4, species=("Homo sapiens",)):
         if d.germlines:
             v_hit = d.germlines.get("v_gene")
             j_hit = d.germlines.get("j_gene")
-            v_call = v_hit.gene if v_hit and hasattr(v_hit, "gene") else None
-            j_call = j_hit.gene if j_hit and hasattr(j_hit, "gene") else None
+            # Use `.call` (AIRR-compliant comma-joined tied set) rather than `.gene`
+            # (single argmax pick) so the CSV reflects what a real user sees in the
+            # AIRR TSV. When multiple alleles share the top identity, GRACER emits
+            # all of them (alphabetically sorted); the concordance metric below must
+            # therefore treat v_call as a set of allele labels, not a single string.
+            v_call = v_hit.call if v_hit and hasattr(v_hit, "call") else None
+            j_call = j_hit.call if j_hit and hasattr(j_hit, "call") else None
         row = {
             "seq_id": i, "sequence": seq,
             "chain_type": d.chain_type,
@@ -329,7 +334,7 @@ def main():
             anarci_species = ("human",)
         tools = [
             ("gracer_hmmer",    lambda s: number(s, "hmmer",      restrict["gracer"], args.ncpu, gracer_species)),
-            ("gracer_nw",       lambda s: number(s, "profile_nw", restrict["gracer"], args.ncpu, gracer_species)),
+            ("gracer_nw",       lambda s: number(s, "nw", restrict["gracer"], args.ncpu, gracer_species)),
             ("anarci",             lambda s: run_anarci(s, restrict["anarci"], args.ncpu, anarci_species)),
             ("anarcii",            lambda s: run_anarcii(s, anarcii_seq_type)),
             ("immunum",            lambda s: run_immunum(s, restrict["antpack_immunum"])),

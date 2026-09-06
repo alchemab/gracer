@@ -172,7 +172,7 @@ print(f"[infer] loaded {{len(seqs)}} sequences from {{path.name}}", flush=True)
 
 results = number(
     seqs,
-    backend="profile_nw",
+    backend="nw",
     scheme="imgt",
     ncpu={ncpu},
     assign_germline=True,

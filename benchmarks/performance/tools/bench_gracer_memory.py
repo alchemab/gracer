@@ -6,7 +6,7 @@ gracer itself needs to allocate as it streams the file. This reflects
 gracer's real advantage: it can process inputs larger than RAM.
 
 Usage:
-    python tools/bench_gracer_memory.py --n 50000 --backend profile_nw
+    python tools/bench_gracer_memory.py --n 50000 --backend nw
 Outputs a single JSON line: {"tool": "gracer_nw", "peak_mb": ..., "elapsed_s": ...}
 """
 from __future__ import annotations
@@ -35,7 +35,7 @@ def main():
     parser.add_argument("--dataset", default="oas_heavy")
     parser.add_argument("--n", type=int, required=True)
     parser.add_argument("--ncpu", type=int, default=10)
-    parser.add_argument("--backend", default="hmmer", choices=["hmmer", "profile_nw"])
+    parser.add_argument("--backend", default="hmmer", choices=["hmmer", "nw"])
     args = parser.parse_args()
 
     restrict = chain_restrict(args.dataset)["gracer"]

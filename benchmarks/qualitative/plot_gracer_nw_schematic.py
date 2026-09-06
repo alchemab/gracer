@@ -135,22 +135,22 @@ def main() -> None:
             "Alignment backends", ha="center", va="top",
             fontsize=12.5, fontweight="bold", color=BACKEND_EDGE)
 
-    # Two columns inside the callout.
+    # Two columns inside the callout (centre-aligned within each column).
     col_w       = (callout_w - 0.6) / 2
-    col_left_x  = callout_x + 0.2
-    col_right_x = callout_x + 0.4 + col_w
+    col_left_cx  = callout_x + 0.2 + col_w / 2
+    col_right_cx = callout_x + 0.4 + col_w + col_w / 2
     col_top_y   = callout_y + callout_h - 0.70
 
     # HMMER column
-    ax.text(col_left_x, col_top_y, "HMMER  ·  default",
-            ha="left", va="top", fontsize=11.5, fontweight="bold",
+    ax.text(col_left_cx, col_top_y, "HMMER  ·  default",
+            ha="center", va="top", fontsize=11.5, fontweight="bold",
             color=BACKEND_EDGE)
-    ax.text(col_left_x, col_top_y - 0.42,
+    ax.text(col_left_cx, col_top_y - 0.42,
             "HMMER3 alignment via pyhmmer\n(in-process, multithreaded)",
-            ha="left", va="top", fontsize=10, color="#212121")
-    ax.text(col_left_x, col_top_y - 1.35,
+            ha="center", va="top", fontsize=10, color="#212121")
+    ax.text(col_left_cx, col_top_y - 1.35,
             "~19,000 seq/s   ·   multi-domain",
-            ha="left", va="top", fontsize=9.5, style="italic",
+            ha="center", va="top", fontsize=9.5, style="italic",
             color=DETAIL_COLOR, family="monospace")
 
     # Divider between the two columns.
@@ -159,15 +159,15 @@ def main() -> None:
             color=BACKEND_EDGE, linewidth=1.0, linestyle=(0, (4, 3)))
 
     # NW column
-    ax.text(col_right_x, col_top_y, "NW  ·  fast path",
-            ha="left", va="top", fontsize=11.5, fontweight="bold",
+    ax.text(col_right_cx, col_top_y, "NW  ·  fast path",
+            ha="center", va="top", fontsize=11.5, fontweight="bold",
             color=BACKEND_EDGE)
-    ax.text(col_right_x, col_top_y - 0.42,
+    ax.text(col_right_cx, col_top_y - 0.42,
             "PSSM + gap costs derived from HMMs\n→ semi-global DP (numba JIT)",
-            ha="left", va="top", fontsize=10, color="#212121")
-    ax.text(col_right_x, col_top_y - 1.35,
+            ha="center", va="top", fontsize=10, color="#212121")
+    ax.text(col_right_cx, col_top_y - 1.35,
             "~25,000 seq/s   ·   single-domain",
-            ha="left", va="top", fontsize=9.5, style="italic",
+            ha="center", va="top", fontsize=9.5, style="italic",
             color=DETAIL_COLOR, family="monospace")
 
     # Connector: Alignment box → callout box (dashed vertical line).

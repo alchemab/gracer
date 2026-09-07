@@ -419,7 +419,7 @@ def _hmmer_scan_batch(
 
     Groups sequences by predicted chain-class bucket (keys of
     :data:`CHAIN_BUCKETS` — currently 'H', 'KL', 'TR' — or None) and runs a
-    separate hmmscan per group with a narrowed profile set, then reassembles
+    separate pyhmmer scan per group with a narrowed profile set, then reassembles
     results in input order. Sequences whose classification is uncertain
     (non-antibody, low score, or more than one bucket above threshold) fall
     back to user_restrict unchanged — identical behaviour to no pre-
@@ -647,7 +647,7 @@ def number(
     populates ``sequence_id`` with them.
 
     backend selects the alignment engine:
-      "hmmer"    – pyhmmer hmmscan (default, supports multi-domain).
+      "hmmer"    – pyhmmer HMMER3 scan (default, supports multi-domain).
       "nw"       – profile Needleman-Wunsch (single domain only).
       "igblastp" – NCBI IgBLAST protein pipeline (AA input; scheme is ignored).
       "igblastn" – NCBI IgBLAST nucleotide pipeline (NT input; scheme is ignored).

@@ -1,6 +1,6 @@
 build_info:
   built_at: '2026-09-03T00:00:06Z'
-  gracer_version: 0.2.0
+  gracer_version: 1.0.0
   hmm_sha256: 10c96f0236633faed5d30f02c79a5497287805bb5fca03200f8fe5344b26b72b
 custom_fasta: []
 filters:

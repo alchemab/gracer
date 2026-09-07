@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gracer"
-version = "0.2.0"
+version = "1.0.0"
 description = "AIRR-compliant numbering of antibody, TCR, VHH, and VNAR sequences"
 license = { text = "BSD-3-Clause" }
 authors = [{ name = "foo", email = "foo@bar.com" }]

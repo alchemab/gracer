@@ -49,9 +49,19 @@ numbering framework (128 match states for heavy chain, 127 for light).
 
 The HMM scan is performed by [pyhmmer](https://pyhmmer.readthedocs.io),
 a zero-dependency Python binding to the HMMER3 C library. No external
-binaries are required. pyhmmer runs `hmmscan` in-process, using native
-C threads for parallelism. The number of threads is controlled by the
-`ncpu` argument and passed directly to `pyhmmer.hmmer.hmmscan(cpus=ncpu)`.
+binaries are required. Parallelism uses native C threads controlled by
+the `ncpu` argument.
+
+GRACER dispatches between two pyhmmer entry points based on the size
+of the filter-narrowed HMM set relative to available CPUs:
+
+- **`hmmsearch` (target-parallel)** — chosen when `len(hmms) < effective_cpus`,
+  which is the common case after species/chain restriction (e.g. `restrict={"H"}`
+  on a single-species database leaves ~1–7 HMMs). pyhmmer parallelises across
+  target sequences per HMM. `Z` and `domZ` are pinned to `len(hmms)` so
+  e-values match the hmmscan branch exactly.
+- **`hmmscan` (query-parallel)** — the fallback for the many-HMM regime.
+  pyhmmer parallelises across query sequences.
 
 ### How restricting chain type speeds things up
 
@@ -64,22 +74,31 @@ hmms = filtered  # only H-chain HMMs remain
 ```
 
 pyhmmer then scores each query sequence against only the H-chain HMMs
-instead of the full database. Because `hmmscan` complexity scales linearly
-with the number of HMMs, scanning against 1 chain type instead of 7
-(H, K, L, A, B, G, D) is roughly 7× faster for the HMM step. If you know
+instead of the full database. HMMER3 scan complexity scales linearly
+with the number of HMMs, so scanning against 1 chain type instead of 7
+(H, K, L, A, B, G, D) is roughly 7× faster for the HMM step. A large
+enough narrowing also flips the dispatch above from `hmmscan` to
+`hmmsearch`. If you know
 your input is heavy-chain only, this is the single most impactful
 performance flag.
 
-### How restricting species speeds things up (germline mode)
+### How restricting species speeds things up
 
-`species` is only applied when `assign_germline=True`. It operates as a
-post-scan filter: after pyhmmer returns hits, only hits matching the specified
-species prefixes are accepted. If no qualifying hit clears the bitscore
-threshold, the filter is lifted and all species are considered (with a printed
-warning). This prevents false negatives on unusual sequences while still
-keeping the germline assignment focused on the expected species. The speed
-benefit comes from the germline assignment step itself, which searches a
-smaller set of germline sequences when species are restricted.
+`species` filters the profile set **before** the scan — profiles for excluded
+species are not loaded. This applies regardless of `assign_germline`; it is
+not gated on germline assignment (that was the older behaviour). Two effects:
+
+1. **Scan speedup.** Fewer profiles → less work per sequence, and — as with
+   `restrict` — a small enough set flips the dispatch from `hmmscan` to
+   `hmmsearch`.
+2. **No off-species classification.** A sequence cannot be classified against
+   a profile that was never loaded, so restricting `species` also prevents
+   misassignment to a related species you didn't ask for.
+
+If the species × chain intersection is empty (e.g. `species=["Danio rerio"]`
+on a human-only build), GRACER raises upfront rather than silently falling
+back to every profile. When `assign_germline=True`, `species` additionally
+narrows the germline pool used for V/J/D/C calling.
 
 ### Deduplication
 
@@ -180,43 +199,44 @@ germline BLAST-style database.
 
 ### Python Pool parallelism
 
-For the numbering step, a `multiprocessing.Pool` is only spawned when:
-
-```
-ncpu > 1  AND  unique sequences in batch ≥ _POOL_THRESHOLD_PER_CPU × ncpu
-```
-
-With the default `_POOL_THRESHOLD_PER_CPU = 7_500` and `ncpu = 10`, Pool
-kicks in only when a single batch contains ≥ 75,000 unique sequences.
-Because the default `batch_size = 2,000`, Pool is effectively never used
-in practice at default settings. All numbering runs single-threaded in the
-main process.
+`number()` dispatches all unique sequences to a single `multiprocessing.Pool`
+when the input clears a small threshold. For the `hmmer` backend the gate is
+`ncpu > 1 AND unique sequences ≥ _POOL_THRESHOLD_HMMER (1,000)`
+([runner.py:120,782](../gracer/runner.py#L120)). Below that, Pool spawn cost
+dominates and the batch runs serially on the main process. The `nw` backend
+uses `ncpu > 1` alone. In both cases chunks are over-subscribed at 4× `ncpu`
+so dynamic work-stealing masks per-chunk variance from long CDR3s. `stream()`
+still batches for bounded memory, so its Pool activates per batch.
 
 ---
 
-## Why GRACER Single ≈ GRACER Parallel
+## How `ncpu` scales with the `hmmer` backend
 
-Benchmarks show essentially identical wall-clock times for `ncpu=1` and
-`ncpu=10` across all sequence counts tested (1k–100k). There are two
-compounding reasons:
+Fresh benchmark on the OAS heavy dataset, `backend="hmmer"`,
+`species=["Homo sapiens"]`, `assign_germline=False`, default `batch_size`,
+3 repeats, current DB (`Homo_sapiens_{H,K,L}` + `Mus_musculus_H` = 4 HMMs):
 
-**1. The numbering Pool never engages at default batch size.**  
-With `batch_size=2,000`, each batch has at most 2,000 unique sequences —
-well below the 75,000 threshold required to spawn Pool workers. Every run,
-regardless of `ncpu`, executes single-threaded Python numbering.
+| N sequences | `ncpu=1` (median) | `ncpu=10` (median) | speedup |
+|---|---|---|---|
+| 5,000 | 3.47s | 1.72s | **2.0×** |
+| 50,000 | 35.64s | 9.15s | **3.9×** |
 
-**2. pyhmmer's C-thread scan is already fast at ncpu=1.**  
-pyhmmer's `hmmscan` uses SIMD-vectorised C code (SSE2/AVX2) internally.
-At `ncpu=1` it processes sequences sequentially but each alignment is
-already highly optimised at the instruction level. The overhead of spawning
-10 C threads for a batch of 2,000 short antibody sequences (~120 residues
-each) does not recover the thread management cost, so wall time stays flat.
+Two mechanisms drive the speedup:
 
-The practical upshot: for datasets up to ~500k sequences, `ncpu=1` and
-`ncpu=10` perform identically. Parallel speedup from the Pool would only
-materialise if `batch_size` is raised above `_POOL_THRESHOLD_PER_CPU × ncpu`
-(e.g. `batch_size=100_000` with `ncpu=10`), at the cost of higher peak
-memory per batch.
+1. **The pyhmmer dispatch flips with `ncpu`.** At `ncpu=1` with 3 HMMs,
+   `3 < 1` is false so the scan falls to `hmmscan(cpus=1)`. At `ncpu=10`,
+   `3 < 10` is true so it takes the target-parallel `hmmsearch(cpus=10)`
+   branch. In the common single-species case, going from 1 → 10 cores also
+   changes the underlying HMMER3 engine.
+2. **The alignment Pool activates.** With 5k / 50k unique sequences and
+   `_POOL_THRESHOLD_HMMER = 1_000`, the `_hmm_align_and_number_worker`
+   pool spawns and parallelises alignment across processes on top of
+   pyhmmer's C-thread parallelism.
+
+Scaling is sub-linear (3.9× on 10 cores at 50k, not 10×) because dedup,
+hit parsing, and the per-batch coordination path stay in the main process.
+Raising `batch_size` further can help when unique-sequence density is high
+per batch, at the cost of higher peak memory.
 
 ---
 

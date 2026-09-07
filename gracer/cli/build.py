@@ -684,14 +684,30 @@ def _build_database(
     )
 
     hmm_file = _DB_DIR / "hmms" / "germline.hmm"
+    new_sha = _hash_file(hmm_file)
+    this_version = _pkg_version("gracer")
     build_info = {
         "built_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "gracer_version": _pkg_version("gracer"),
-        "hmm_sha256": _hash_file(hmm_file),
+        "gracer_version": this_version,
+        "hmm_sha256": new_sha,
     }
     (_DB_DIR / "build_info.yml").write_text(
         yaml.dump(build_info, default_flow_style=False)
     )
+
+    expected = cfg.get("build_info") or {}
+    expected_sha = expected.get("hmm_sha256")
+    if expected_sha and expected_sha != new_sha:
+        expected_ver = expected.get("gracer_version") or "unknown"
+        _console.print(
+            f"[yellow]Warning:[/yellow] rebuilt HMM SHA-256 differs from the "
+            f"value recorded in the supplied lockfile.\n"
+            f"  expected {expected_sha}  (built under gracer {expected_ver})\n"
+            f"  got      {new_sha}  (built under gracer {this_version})\n"
+            f"Numbering will still work, but this database is not byte-identical "
+            f"to the one the lockfile describes. Common causes: gracer, pyhmmer, "
+            f"or upstream germline data changed since the lockfile was written."
+        )
 
     _console.print("[bold green]gracer database built successfully.[/bold green]")
 

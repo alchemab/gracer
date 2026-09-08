@@ -1,4 +1,20 @@
-"""immunum (vectorized Polars) numbering timing benchmark."""
+"""immunum (vectorized Polars) numbering timing benchmark.
+
+Each tool is timed in its *native output form*. For immunum.polars that's a
+pl.Struct column on the input DataFrame — directly consumable in downstream
+DataFrame ops (filter, join, group-by, write_parquet, or .unnest() to flat
+columns) without any per-row Python-object construction. That's the shape
+polars users actually want; forcing materialisation to per-row objects would
+bill immunum for a step polars callers don't take.
+
+For contrast: gracer / anarci / antpack return list[dataclass] because they
+have no columnar API — per-row Python-object construction is their unavoidable
+output shape and is (correctly) included in their bench numbers.
+
+If you want to compare "list-of-Python-objects" against gracer head-to-head
+regardless of native shape, see bench_column_vs_objects.py which quantifies
+the materialisation tax separately (~0.65s / 50k at time of writing).
+"""
 from __future__ import annotations
 
 import sys
@@ -38,7 +54,8 @@ def main() -> None:
 
     def per_count(plain: list[str], _named) -> dict[str, list[float]]:
         return {"immunum_polars": repeat_time(
-            "immunum vectorized", lambda: time_immunum(plain, chains), args.repeats,
+            "immunum vectorized (polars Struct column)",
+            lambda: time_immunum(plain, chains), args.repeats,
         )}
 
     results = sweep_counts(args.dataset, args.counts, per_count)

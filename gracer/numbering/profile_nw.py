@@ -222,9 +222,15 @@ def _classify_seq_nw(seq: str, profiles: list[Profile], threshold: float) -> str
         bucket = _CHAIN_TO_BUCKET.get(p.chain_type)
         if bucket is None:
             continue
-        score, _ = _profile_nw(enc, p)
+        # Score-only: _classify_seq_nw discards the state vector, so bypass
+        # _profile_nw's per-call tuple-list construction.
+        score, *_ = _nw_jit(
+            enc, p.pssm,
+            p.ins_open, p.ins_ext, p.del_open, p.del_ext,
+            p.im_cost, p.dm_cost,
+        )
         if score > best[bucket]:
-            best[bucket] = score
+            best[bucket] = float(score)
     above = [b for b, s in best.items() if s >= threshold]
     if len(above) == 1:
         return above[0]
@@ -460,6 +466,21 @@ def _nw_jit(seq_enc, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm_cos
 _ST_CHARS = ('m', 'i', 'd')
 
 
+def _state_vector_from_paths(
+    j_path: np.ndarray, si_path: np.ndarray, st_path: np.ndarray, path_len: int,
+) -> StateVector:
+    # j_path already has insertion positions shifted (+1) by the Numba kernel.
+    # Convert integer arrays to Python lists in one shot; then zip is cheaper
+    # than per-element int() calls inside the comprehension.
+    j_list  = j_path[:path_len].tolist()
+    si_list = si_path[:path_len].tolist()
+    st_list = st_path[:path_len].tolist()
+    return [
+        ((j, _ST_CHARS[st]), None if si < 0 else si)
+        for j, si, st in zip(j_list, si_list, st_list)
+    ]
+
+
 def _profile_nw(seq_enc: np.ndarray, profile: Profile) -> tuple[float, StateVector]:
     best_score, _start_i, j_path, si_path, st_path, path_len = _nw_jit(
         seq_enc, profile.pssm,
@@ -467,17 +488,7 @@ def _profile_nw(seq_enc: np.ndarray, profile: Profile) -> tuple[float, StateVect
         profile.del_open, profile.del_ext,
         profile.im_cost, profile.dm_cost,
     )
-    # j_path already has insertion positions shifted (+1) by the Numba kernel.
-    # Convert integer arrays to Python lists in one shot; then zip is cheaper
-    # than per-element int() calls inside the comprehension.
-    j_list  = j_path[:path_len].tolist()
-    si_list = si_path[:path_len].tolist()
-    st_list = st_path[:path_len].tolist()
-    out: StateVector = [
-        ((j, _ST_CHARS[st]), None if si < 0 else si)
-        for j, si, st in zip(j_list, si_list, st_list)
-    ]
-    return float(best_score), out
+    return float(best_score), _state_vector_from_paths(j_path, si_path, st_path, path_len)
 
 
 def _fix_lambda_cdr2_orphan(sv: StateVector) -> None:
@@ -536,18 +547,34 @@ def _process_sequence(
     raw = np.frombuffer(seq.upper().encode("ascii"), dtype=np.uint8)
     enc = _AA_TABLE[raw]
 
+    # Loser-skip: call _nw_jit directly so we don't pay _profile_nw's
+    # .tolist() + StateVector tuple-comprehension for profiles that lose the
+    # best-score race. On multi-profile scans this halves-to-quarters the
+    # per-sequence Python-tail cost, which in turn removes GIL contention
+    # from ThreadPoolExecutor fan-out in run_profile_nw.
     best_score: float = float(_NEG_INF)
-    best_sv: StateVector = []
     best_profile: Profile | None = None
+    best_j = best_si = best_st = None
+    best_path_len = 0
 
     for prof in profiles:
-        score, sv = _profile_nw(enc, prof)
+        score, _start_i, j_path, si_path, st_path, path_len = _nw_jit(
+            enc, prof.pssm,
+            prof.ins_open, prof.ins_ext,
+            prof.del_open, prof.del_ext,
+            prof.im_cost, prof.dm_cost,
+        )
         if score > best_score:
-            best_score = score
-            best_sv = sv
+            best_score = float(score)
             best_profile = prof
+            best_j, best_si, best_st, best_path_len = j_path, si_path, st_path, path_len
 
-    if best_score < score_threshold or best_profile is None or not best_sv:
+    if best_score < score_threshold or best_profile is None or best_path_len == 0:
+        return [], [], [], 0.0
+
+    assert best_j is not None and best_si is not None and best_st is not None
+    best_sv = _state_vector_from_paths(best_j, best_si, best_st, best_path_len)
+    if not best_sv:
         return [], [], [], 0.0
 
     ct = best_profile.chain_type

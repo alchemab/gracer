@@ -259,15 +259,6 @@ def _grouper(n: int, iterable: Iterable[_T]) -> Iterator[list[_T]]:
         yield chunk
 
 
-def _number_worker(
-    args: tuple[Any, ...],
-) -> list[SequenceResult]:
-    sequences, alignments, scheme, restrict, assign_germline, assign_d_gene, assign_c_gene, species = args
-    return number_sequences_from_alignment(
-        sequences, alignments, scheme, restrict, assign_germline, assign_d_gene, assign_c_gene, species
-    )
-
-
 # ── Combined HMM-scan + numbering worker ─────────────────────────────────────
 # The old parallel HMMer path ran the scan on the main thread and shipped
 # alignments to workers for numbering. Alignment tuples pickle at ~1.6 KB/seq,
@@ -376,27 +367,6 @@ def _hmm_pool_batch(
         for i in range(0, len(batch_seqs), chunksize)
     ]
     return list(_chain.from_iterable(pool.map(_hmm_align_and_number_worker, chunk_args)))
-
-
-def _nw_align_and_number_worker(args: tuple[Any, ...]) -> list[SequenceResult]:
-    """Combined profile-NW alignment + numbering worker for Pool.map.
-
-    Accepts raw sequences and pre-filtered profiles; returns SequenceResult
-    objects.  Combining both phases in one worker eliminates the ~455 MB
-    state-vector IPC that would result from splitting alignment and numbering
-    across separate Pool calls.
-    """
-    (
-        chunk_seqs, sp_profiles, score_threshold, scheme, restrict,
-        assign_germline, assign_d_gene, assign_c_gene, species,
-    ) = args
-    alignments = [
-        _process_sequence(seq, sp_profiles, score_threshold)
-        for _, seq in chunk_seqs
-    ]
-    return number_sequences_from_alignment(
-        chunk_seqs, alignments, scheme, restrict, assign_germline, assign_d_gene, assign_c_gene, species
-    )
 
 
 # Worker-local sp_profiles cache, set once per worker via Pool initializer so

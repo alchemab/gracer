@@ -186,40 +186,6 @@ def _stream_id_seq_from_file(
                 row_idx += 1
 
 
-def _read_sequences_from_file(
-    filepath: Union[str, "Path"],
-    sequence_column: str = "sequence_aa",
-) -> tuple[list[str] | None, list[str]]:
-    """Read sequences from FASTA, AIRR TSV, CSV, or Parquet at ``filepath``.
-
-    Returns ``(sequence_ids, sequences)``. ``sequence_ids`` is a list of
-    per-sequence IDs (first whitespace-separated token of the FASTA description)
-    for FASTA inputs, and ``None`` for tabular inputs.
-
-    Materialises the full input into memory — for streaming, use
-    ``_stream_sequences_from_file``. Used by the CLI, which needs the id list
-    for FASTA inputs.
-
-    Raises ``FileNotFoundError`` if the path doesn't exist and ``ValueError``
-    if a tabular input lacks the expected sequence column.
-    """
-    path = Path(filepath)
-    if not path.is_file():
-        raise FileNotFoundError(f"Input file not found: {str(filepath)!r}")
-
-    _, base_suffix, _ = _classify_suffix(path)
-
-    if base_suffix in _FASTA_SUFFIXES:
-        ids: list[str] = []
-        seqs: list[str] = []
-        for desc, seq in read_fasta(str(path)):
-            ids.append(desc.split()[0] if desc else "")
-            seqs.append(seq)
-        return ids, seqs
-
-    return None, list(_stream_sequences_from_file(path, sequence_column=sequence_column))
-
-
 def _iter_id_seq_pairs(
     input: "Iterable[str] | Iterable[tuple[str, str]] | str | Path",
     sequence_column: str,

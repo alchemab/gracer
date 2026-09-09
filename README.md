@@ -117,4 +117,4 @@ GRACER started as a fork of [ANARCI](https://github.com/oxpig/ANARCI) (Dunbar & 
 
 ## Licence
 
-GRACER is BSD 3-Clause. See [LICENCE](LICENCE).
+GRACER is BSD 3-Clause. See [LICENSE](LICENSE).

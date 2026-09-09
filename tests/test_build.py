@@ -430,13 +430,24 @@ class TestExpandPresets:
     def test_valid_presets_registered(self):
         assert set(VALID_PRESETS) == {"antibody", "tcr", "vhh", "vnar"}
 
-    def test_antibody_preset_uses_ogrdb_only(self):
+    def test_preset_enum_matches_registry(self):
+        # gracer/cli/db.py declares Preset statically so mypy/typer can see the
+        # members; this pins it to the _PRESETS registry it mirrors.
+        from gracer.cli.db import Preset
+
+        assert {p.value for p in Preset} == set(VALID_PRESETS)
+
+    def test_antibody_preset_uses_genedb_only(self):
+        # The antibody preset was flipped from OGRDB to IMGT/GENE-DB as the
+        # default source; OGRDB is now opt-in via an explicit build config.
         cfg = _expand_presets(["antibody"])
-        assert cfg["ogrdb"]["enabled"] is True
-        assert cfg["gene_db"] == {"enabled": False}
+        assert cfg["ogrdb"] == {"enabled": False}
+        assert cfg["gene_db"]["enabled"] is True
         assert cfg["v_quest"] == {"enabled": False}
-        labels = [s["label"] for s in cfg["ogrdb"]["species"]]
+        labels = [s["label"] for s in cfg["gene_db"]["species"]]
         assert labels == ["Homo sapiens", "Mus musculus"]
+        for entry in cfg["gene_db"]["species"]:
+            assert entry["loci"] == ["IGH", "IGK", "IGL"]
 
     def test_tcr_preset_uses_genedb_only(self):
         cfg = _expand_presets(["tcr"])
@@ -466,11 +477,11 @@ class TestExpandPresets:
 
     def test_combined_presets_merge(self):
         cfg = _expand_presets(["antibody", "tcr", "vhh", "vnar"])
-        assert cfg["ogrdb"]["enabled"] is True
+        assert cfg["ogrdb"] == {"enabled": False}
         assert cfg["gene_db"]["enabled"] is True
         assert cfg["v_quest"]["enabled"] is True
-        assert len(cfg["ogrdb"]["species"]) == 2
-        assert len(cfg["gene_db"]["species"]) == 3
+        # antibody (human, mouse) + tcr (human, mouse) + vhh (alpaca) = 5
+        assert len(cfg["gene_db"]["species"]) == 5
         assert len(cfg["v_quest"]["species"]) == 1
 
     def test_unknown_preset_errors(self):

@@ -1,6 +1,6 @@
 from importlib.metadata import version as _pkg_version
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 from rich.console import Console
@@ -18,7 +18,12 @@ class _OrderedGroup(TyperGroup):
 
     _COMMAND_ORDER = ("annotate", "db", "validate")
 
-    def list_commands(self, ctx: typer.Context) -> list[str]:
+    # ctx is unused. Typed Any rather than typer.Context because the supertype
+    # declares the (vendored) click Context, of which typer.Context is a
+    # subclass — annotating it would narrow the parameter and break LSP. The
+    # vendored class lives at the private typer._click.core, whose path is not
+    # stable across the typer>=0.20.1 range this package supports.
+    def list_commands(self, ctx: Any) -> list[str]:
         known = set(self.commands)
         ordered = [c for c in self._COMMAND_ORDER if c in known]
         return ordered + [c for c in self.commands if c not in self._COMMAND_ORDER]

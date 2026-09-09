@@ -17,8 +17,11 @@ class GermlinesDict(TypedDict, total=False):
     """
 
     # HMM/NW pipeline — populated by germline assignment.
-    v_gene: GermlineHit
-    j_gene: GermlineHit
+    # v_gene/j_gene are seeded as None by _batch_germline_assignment and stay
+    # None when no germline scores above threshold, so they are Optional even
+    # though the key is present; all consumers read them via .get().
+    v_gene: GermlineHit | None
+    j_gene: GermlineHit | None
     d_gene: GermlineHit
     d2_gene: GermlineHit
     c_gene: GermlineHit
@@ -32,6 +35,7 @@ class GermlinesDict(TypedDict, total=False):
     v_cdr3_residues: int  # residues of V germline that extend into CDR3 (K/L only)
     j_cdr3_residues: int  # residues of J germline that begin in CDR3 (K/L only)
     d_region_seq: str
+    d2_region_seq: str
     c_region_seq: str
 
     # IgBLAST pipeline — populated when routed through igblastp/igblastn.

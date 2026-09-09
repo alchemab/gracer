@@ -289,9 +289,9 @@ def _nw_forward(seq_enc, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm
     dp_M = np.full((L + 1, M + 1), _NEG_INF, dtype=np.float32)
     dp_I = np.full((L + 1, M + 1), _NEG_INF, dtype=np.float32)
     dp_D = np.full((L + 1, M + 1), _NEG_INF, dtype=np.float32)
-    tb_M = np.zeros((L + 1, M + 1), dtype=numba.int8)
-    tb_I = np.zeros((L + 1, M + 1), dtype=numba.int8)
-    tb_D = np.zeros((L + 1, M + 1), dtype=numba.int8)
+    tb_M = np.zeros((L + 1, M + 1), dtype=np.int8)
+    tb_I = np.zeros((L + 1, M + 1), dtype=np.int8)
+    tb_D = np.zeros((L + 1, M + 1), dtype=np.int8)
 
     for j in range(M + 1):
         dp_M[0, j] = np.float32(0.0)
@@ -388,7 +388,7 @@ def _traceback(tb_M, tb_I, tb_D, L, M, best_i, best_j, best_state):  # type: ign
     max_path = L + M
     j_path  = np.empty(max_path, dtype=np.int32)
     si_path = np.empty(max_path, dtype=np.int32)
-    st_path = np.empty(max_path, dtype=numba.int8)
+    st_path = np.empty(max_path, dtype=np.int8)
     path_len = numba.int32(0)
 
     i = numba.int32(best_i)

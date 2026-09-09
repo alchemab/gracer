@@ -13,9 +13,12 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from ..models import GermlinesDict
 
 
 @dataclass
@@ -450,7 +453,7 @@ def _compute_mismatch(query: Any, germline: Any) -> Any:
 def _assign_v_genes(
     query_arr: Any,
     chunk_idx: list[int],
-    results: list[dict[str, Any]],
+    results: "list[GermlinesDict]",
     v_matrix: Any,
     v_n_nongap: Any,
     v_names: list[tuple[str, str]],
@@ -499,7 +502,7 @@ def _assign_j_genes(
     query_arr: Any,
     chain_type: str,
     j_groups_by_species: dict[str, list[tuple[int, int]]],
-    results: list[dict[str, Any]],
+    results: "list[GermlinesDict]",
 ) -> None:
     """
     Score each species group in j_groups_by_species against J germlines for chain_type.
@@ -558,7 +561,7 @@ def _batch_germline_assignment(
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,
     _chunk: int = 1024,
-) -> list[dict[str, Any]]:
+) -> "list[GermlinesDict]":
     """
     Vectorised germline assignment for a list of _DomainSpec inputs.
 
@@ -576,7 +579,9 @@ def _batch_germline_assignment(
         allowed_species = all_species
 
     n = len(domain_data)
-    results: list[dict[str, Any]] = [{"v_gene": None, "j_gene": None} for _ in range(n)]
+    results: "list[GermlinesDict]" = [
+        {"v_gene": None, "j_gene": None} for _ in range(n)
+    ]
 
     by_chain: dict[str, list[int]] = defaultdict(list)
     for idx, entry in enumerate(domain_data):

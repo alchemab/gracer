@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from ..exceptions import GracerError
-from ..models import DomainResult, SequenceResult
+from ..models import DomainResult, GermlinesDict, SequenceResult
 from .germline import GermlineHit
 
 _LOCUS_TO_CHAIN = {
@@ -272,7 +272,7 @@ def _query_result_to_domain(seq: str, qr: _QueryResult) -> DomainResult | None:
     locus = locus_match.group(1) if locus_match else ""
     chain_type = _LOCUS_TO_CHAIN.get(locus, "H")
 
-    germlines: dict[str, Any] = {
+    germlines: GermlinesDict = {
         "v_gene": _make_germline_hit(v_hit),
         "v_aa_mismatch": sum(
             1 for a, b in zip(v_hit.qseq, v_hit.sseq)
@@ -647,7 +647,7 @@ def _airr_row_to_domain(row: dict[str, str], sequence: str) -> DomainResult | No
             if a != b and a not in (".", "-") and b not in (".", "-")
         )
 
-    germlines: dict[str, Any] = {}
+    germlines: GermlinesDict = {}
     if v_gene:
         germlines["v_gene"] = v_gene
         germlines["v_aa_mismatch"] = _mismatches(

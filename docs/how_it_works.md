@@ -201,12 +201,34 @@ germline BLAST-style database.
 
 `number()` dispatches all unique sequences to a single `multiprocessing.Pool`
 when the input clears a small threshold. For the `hmmer` backend the gate is
-`ncpu > 1 AND unique sequences ≥ _POOL_THRESHOLD_HMMER (1,000)`
-([runner.py:120,782](../gracer/runner.py#L120)). Below that, Pool spawn cost
-dominates and the batch runs serially on the main process. The `nw` backend
-uses `ncpu > 1` alone. In both cases chunks are over-subscribed at 4× `ncpu`
-so dynamic work-stealing masks per-chunk variance from long CDR3s. `stream()`
-still batches for bounded memory, so its Pool activates per batch.
+`ncpu > 1 AND unique sequences ≥ _POOL_THRESHOLD_HMMER (1,000)`; for `nw` it is
+`ncpu > 1 AND unique sequences ≥ _POOL_THRESHOLD_PROFILE (7,500)`
+([runner.py:117,742,785](../gracer/runner.py#L117)). Below the gate, Pool spawn
+cost dominates and the batch runs serially on the main process.
+
+The `nw` gate is the higher of the two because its Pool is spawned per call and
+broadcasts the profile set through the initializer — a flat ~1.1s tax (measured,
+10-core M-series) that the serial path avoids entirely. Break-even against
+serial is ~2,000 sequences at `ncpu=8`; 7,500 keeps margin for slower disks and
+larger profile sets.
+
+Chunks are over-subscribed at 4× `ncpu` so dynamic work-stealing masks
+per-chunk variance from long CDR3s.
+
+`stream()` cannot use the same gate: it consumes a lazy iterable and guarantees
+O(`batch_size`) peak memory, so it never learns the total input size. Its `nw`
+branch therefore spawns the Pool **lazily** — it accumulates unique sequences
+across batches and spawns on the first batch that pushes the running total past
+`_POOL_THRESHOLD_PROFILE_STREAM (2,000)`, broadcasting the profile set through
+the initializer at that point. The count is cumulative rather than per batch
+because the spawn is paid once per call and amortises over every batch that
+follows; a per-batch gate at 2,000 would never fire at the default
+`batch_size=2_000`.
+
+At the default `batch_size` a large job clears the gate on its first batch, so
+the throughput path is unchanged (4.44s vs 4.58s at 50k × 8 cores — noise). The
+gain is confined to short inputs, which previously paid the full spawn: 100
+sequences went from 1.28s to 0.06s.
 
 ---
 

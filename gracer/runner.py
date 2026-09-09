@@ -8,6 +8,7 @@ from itertools import chain as _chain
 from itertools import islice
 import multiprocessing
 from multiprocessing import Pool
+from multiprocessing.pool import Pool as MPPool
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, TypeVar
 
@@ -117,8 +118,31 @@ _T = TypeVar("_T")
 # Pool startup + IPC pickling overhead only pays off on very large batches.
 # HMMER backend threshold lowered: the pool is now created once outside the batch
 # loop (amortising spawn cost), so the per-batch threshold can be much smaller.
-_POOL_THRESHOLD_HMMER   = 1_000
-_POOL_THRESHOLD_PROFILE = 7_500
+#
+# The NW threshold is higher because its pool is spawned per call with the
+# profile set broadcast through the initializer — a flat ~1.1s tax (measured,
+# 10-core M-series) that a serial run avoids entirely. Break-even against the
+# serial path is ~2k sequences at ncpu=8; 7.5k keeps a margin on slower disks
+# and larger profile sets. Without this gate `number(..., backend="nw")` spawned
+# a full Pool even for a single sequence.
+#
+# stream() gets a lower NW threshold than number()'s 7_500. number() decides
+# once, knowing the whole input, so it can afford to be conservative. stream()
+# never learns the total — that is the streaming contract — so it spawns the
+# Pool lazily and counts cumulatively across batches: the gate is really "has
+# this call shown enough work yet". Counting cumulatively rather than per batch
+# matters because the spawn is paid once per call and amortises over every
+# batch after it; a per-batch gate at this value would never fire at the
+# default batch_size=2_000.
+#
+# 2_000 is chosen so a large job still spawns on its very first batch at the
+# default batch_size — the throughput path is unchanged (measured 4.44s vs
+# 4.58s at 50k/ncpu=8, i.e. noise). The entire win here is on short inputs,
+# which now skip the spawn outright. Break-even for the streaming path is ~2.9k,
+# so inputs landing between 2k and 2.9k pay ≲0.35s more than a serial run.
+_POOL_THRESHOLD_HMMER          = 1_000
+_POOL_THRESHOLD_PROFILE        = 7_500
+_POOL_THRESHOLD_PROFILE_STREAM = 2_000
 
 # Backend-specific score-threshold defaults. HMMER bit-scores and NW log2-odds
 # are on ~18 bits apart in on-target hits (see docs/score_threshold_calibration.md);
@@ -739,7 +763,7 @@ def number(
     if backend not in ("igblastp", "igblastn"):
         _maybe_warn_empty_filter(database, _hmmer_species, frozenset(restrict))
 
-    if backend == "nw" and ncpu > 1:
+    if backend == "nw" and ncpu > 1 and len(unique_inputs) >= _POOL_THRESHOLD_PROFILE:
         # run_gracer accumulates all results anyway, so the per-batch loop only
         # adds serial pool.map overhead here (stream_gracer still batches for
         # bounded memory). Dispatch every unique sequence in a single pool.map;
@@ -794,17 +818,19 @@ def number(
                 assign_germline, assign_d_gene, assign_c_gene, species,
             )
         else:
-            pre_profiles = (
-                get_filtered_profiles(database, _hmmer_species, restrict=None)
-                if needs_preclass else None
-            )
             species_prefix = (
                 tuple(label_to_key(s) for s in _hmmer_species)
                 if _hmmer_species else None
             )
+            # Pre-classification profiles are only ever needed to build `preds`,
+            # so they are fetched inside the branch that consumes them.
+            preds: list[str | None]
             if needs_preclass:
-                preds: list[str | None] = predict_chain_types(
-                    unique_inputs, pre_profiles, score_threshold, ncpu,
+                preds = predict_chain_types(
+                    unique_inputs,
+                    get_filtered_profiles(database, _hmmer_species, restrict=None),
+                    score_threshold,
+                    ncpu,
                 )
             else:
                 preds = [None] * len(all_named)
@@ -998,29 +1024,63 @@ def _stream_iter(
             )
 
     if backend == "nw" and ncpu > 1:
-        sp_profiles = get_filtered_profiles(database, _hmmer_species, restrict)
-        with _POOL_CTX.Pool(ncpu) as pool:
+        # Streaming cannot know the total input size up front, so the Pool is
+        # spawned lazily once enough unique sequences have been *seen* to
+        # amortise it, rather than gated on len(unique_inputs) as number()
+        # does. See _POOL_THRESHOLD_PROFILE_STREAM for why the count is
+        # cumulative and why the value differs from number()'s.
+        nw_pool: "MPPool | None" = None
+        seen_unique = 0
+        try:
             for batch in _grouper(batch_size, sequences):
                 unique_seqs, batch_to_unique = _dedup_batch(batch)
-                chunksize = max(1, math.ceil(len(unique_seqs) / ncpu))
-                worker_args = [
-                    (
-                        unique_seqs[i:i + chunksize],
-                        sp_profiles,
-                        score_threshold,
-                        scheme,
-                        restrict,
-                        assign_germline,
-                        assign_d_gene,
-                        assign_c_gene,
-                        species,
+                seen_unique += len(unique_seqs)
+                if nw_pool is None and seen_unique >= _POOL_THRESHOLD_PROFILE_STREAM:
+                    # Broadcast the profile set once at spawn instead of
+                    # pickling it into every pool.map call, matching the
+                    # hmmer branch below and number()'s nw path.
+                    sp_profiles = get_filtered_profiles(database, _hmmer_species, restrict)
+                    nw_pool = _POOL_CTX.Pool(
+                        ncpu, initializer=_nw_pool_init, initargs=(sp_profiles,),
                     )
-                    for i in range(0, len(unique_seqs), chunksize)
-                ]
-                unique_results = list(
-                    _chain.from_iterable(pool.map(_nw_align_and_number_worker, worker_args))
-                )
+                if nw_pool is not None:
+                    # Over-subscribe chunks (4× ncpu) so dynamic work-stealing
+                    # masks per-chunk variance from long CDR3s.
+                    n_chunks = max(ncpu, ncpu * 4)
+                    chunksize = max(1, math.ceil(len(unique_seqs) / n_chunks))
+                    worker_args = [
+                        (
+                            unique_seqs[i:i + chunksize],
+                            score_threshold,
+                            scheme,
+                            restrict,
+                            assign_germline,
+                            assign_d_gene,
+                            assign_c_gene,
+                            species,
+                        )
+                        for i in range(0, len(unique_seqs), chunksize)
+                    ]
+                    unique_results = list(
+                        _chain.from_iterable(nw_pool.map(_nw_shared_worker, worker_args))
+                    )
+                else:
+                    alignments = run_profile_nw(
+                        unique_seqs, ncpu=1, hmm_database=database,
+                        score_threshold=score_threshold,
+                        hmmer_species=_hmmer_species, restrict=restrict,
+                    )
+                    unique_results = number_sequences_from_alignment(
+                        unique_seqs, alignments, scheme, restrict,
+                        assign_germline, assign_d_gene, assign_c_gene, species,
+                    )
                 yield from _yield_batch(unique_results, batch, batch_to_unique)
+        finally:
+            # Generators can be abandoned mid-iteration; terminate() matches
+            # what `with Pool(...)` would have done on exit.
+            if nw_pool is not None:
+                nw_pool.terminate()
+                nw_pool.join()
     elif backend == "hmmer" and ncpu > 1:
         user_frozen = frozenset(restrict)
         needs_preclass = sum(1 for b in CHAIN_BUCKETS.values() if user_frozen & b) > 1

@@ -10,7 +10,7 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Iterable
+from typing import TYPE_CHECKING, Any, Iterable, Sequence
 
 if TYPE_CHECKING:
     from ..models import SequenceResult
@@ -578,7 +578,9 @@ def _numbering_to_dict(numbering: list[tuple[tuple[int, str], str]]) -> dict[str
 
 def to_dataframe(
     results: list[SequenceResult],
-    seq_ids: list[str | int] | None = None,
+    # Sequence (not list) so covariance accepts a plain list[str] of IDs;
+    # only len() and indexing are used below.
+    seq_ids: Sequence[str | int] | None = None,
     annotate_regions: bool = False,
 ) -> Any:
     """

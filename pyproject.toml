@@ -69,8 +69,10 @@ where = ["."]
 include = ["gracer*"]
 
 [tool.setuptools.package-data]
+# LICENSE and LICENSE.ANARCI live at the repo root and are picked up
+# automatically by setuptools' license-files handling (they land in
+# <dist-info>/licenses/), so they need no entry here.
 "gracer" = [
-    "ANARCI_LICENSE",
     "build_database/database/hmms/*",
     "build_database/database/database.json",
     "build_database/default_build_config.yml",

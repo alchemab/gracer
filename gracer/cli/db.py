@@ -5,7 +5,6 @@ from typing import Annotated
 import typer
 
 from gracer.cli.build import (
-    VALID_PRESETS,
     build_database as _build_database_api,
     get_database_info as _get_database_info,
     save_build_config as _save_build_config,
@@ -14,7 +13,19 @@ from gracer.cli.common import _console, _err
 from gracer.exceptions import DatabaseError
 
 
-Preset = Enum("Preset", {name: name for name in VALID_PRESETS}, type=str)
+class Preset(str, Enum):
+    """Build presets offered by ``--preset``.
+
+    Declared statically (rather than built from ``VALID_PRESETS`` via the
+    functional ``Enum()`` API) so mypy can see the members and typer can
+    render the choices. ``test_preset_enum_matches_registry`` asserts this
+    stays in sync with ``_PRESETS`` in ``gracer/cli/build.py``.
+    """
+
+    antibody = "antibody"
+    tcr = "tcr"
+    vhh = "vhh"
+    vnar = "vnar"
 
 db_app = typer.Typer(
     name="db",

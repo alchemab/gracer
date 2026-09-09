@@ -102,7 +102,7 @@ gracer db build --build-config gracer-build.lock.yml
 
 - Eddy, S.R. (2011). Accelerated Profile HMM Searches. *PLOS Computational Biology*, 7(10), e1002195. [https://doi.org/10.1371/journal.pcbi.1002195](https://doi.org/10.1371/journal.pcbi.1002195)
 - Dunbar, J. & Deane, C.M. (2016). ANARCI: antigen receptor numbering and receptor classification. *Bioinformatics*, 32(2), 298–300. [https://doi.org/10.1093/bioinformatics/btv552](https://doi.org/10.1093/bioinformatics/btv552)
-- Lees, Peres, Klein, Amos *et al.* (2025). The current landscape of adaptive immune receptor genomic and repertoire data: OGRDB and VDJbase. *Nucleic Acids Research*, November 2025.
+- Lees, W.D., Peres, A., Klein, V., Amos, N. *et al.* (2026). The current landscape of adaptive immune receptor genomic and repertoire data: OGRDB and VDJbase. *Nucleic Acids Research*, 54(D1), D932–D937. [https://doi.org/10.1093/nar/gkaf1094](https://doi.org/10.1093/nar/gkaf1094)
 - Larralde, M. & Zeller, G. (2023). pyHMMER: a Python library binding to HMMER for efficient sequence analysis. *Bioinformatics*, 39(5), btad214. [https://doi.org/10.1093/bioinformatics/btad214](https://doi.org/10.1093/bioinformatics/btad214)
 
 ---

@@ -10,13 +10,15 @@ NT sequences are translated codon-by-codon; IMGT gap characters (.) in
 V-REGION sequences are preserved in the AA output.
 """
 
+import codecs
 from pathlib import Path
+from typing import Any, Iterator, TextIO
 
 from Bio import SeqIO
 
 from gracer.exceptions import CustomFastaError
 
-from . import label_to_key
+from . import is_safe_species_key, label_to_key
 from .translate import _translate, _translate_gapped_nt
 
 _ALLELE_CHAIN: dict[str, str] = {
@@ -70,6 +72,100 @@ def _is_nt(sequence: str) -> bool:
     return chars <= {"A", "T", "G", "C", "N"}
 
 
+# Leading bytes that identify a container the user needs to unpack first.
+# A compressed germline FASTA is the most common way this function gets handed
+# something it cannot read.
+_COMPRESSED_MAGIC: tuple[tuple[bytes, str, str], ...] = (
+    (b"\x1f\x8b", "gzip", "gunzip"),
+    (b"BZh", "bzip2", "bunzip2"),
+    (b"\xfd7zXZ\x00", "xz", "unxz"),
+    (b"PK\x03\x04", "zip", "unzip"),
+    (b"\x28\xb5\x2f\xfd", "zstandard", "unzstd"),
+)
+
+_PREFLIGHT_BYTES = 4096
+
+
+def _preflight(path: Path) -> None:
+    """Fail with an actionable message if *path* is not readable UTF-8 text.
+
+    Without this, a compressed or binary file surfaces as a bare
+    UnicodeDecodeError from the codec, and a non-FASTA text file as Biopython's
+    "contains comments at the beginning of the file" — neither of which tells
+    the user what to do.
+    """
+    file_name = path.name
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(_PREFLIGHT_BYTES)
+    except PermissionError:
+        raise CustomFastaError(
+            f"Cannot read {file_name}: permission denied. Check the file's "
+            "permissions and try again."
+        ) from None
+    except OSError as exc:
+        raise CustomFastaError(f"Cannot read {file_name}: {exc.strerror}.") from None
+
+    if not head.strip():
+        raise CustomFastaError(f"{file_name} is empty.")
+
+    for magic, fmt, tool in _COMPRESSED_MAGIC:
+        if head.startswith(magic):
+            raise CustomFastaError(
+                f"{file_name} is {fmt}-compressed, not plain text. "
+                f"Decompress it first (e.g. `{tool} {file_name}`) and pass the "
+                "resulting FASTA."
+            )
+
+    # UTF-16/32 carry a BOM and decode as garbage under UTF-8. A UTF-8 BOM is
+    # fine and is stripped at read time by the utf-8-sig codec.
+    if head.startswith((b"\xff\xfe", b"\xfe\xff")):
+        raise CustomFastaError(
+            f"{file_name} looks UTF-16 encoded. Re-save it as plain UTF-8 text."
+        )
+
+    if b"\x00" in head:
+        raise CustomFastaError(
+            f"{file_name} appears to be a binary file, not a text FASTA."
+        )
+
+    # Decode incrementally so a multi-byte character straddling the 4 KB
+    # boundary is not mistaken for invalid input.
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    try:
+        text = decoder.decode(head, False)
+    except UnicodeDecodeError:
+        raise CustomFastaError(
+            f"{file_name} is not valid UTF-8 text. If it is a FASTA exported "
+            "from another tool, re-save it as plain UTF-8."
+        ) from None
+
+    stripped = text.lstrip("\ufeff \t\r\n")  # \ufeff = UTF-8 BOM
+    if stripped and not stripped.startswith(">"):
+        first_line = stripped.splitlines()[0][:60]
+        raise CustomFastaError(
+            f"{file_name} does not look like a FASTA file: the first non-blank "
+            f"line is {first_line!r}, expected a header starting with '>'."
+        )
+
+
+def _iter_records(handle: TextIO, file_name: str) -> Iterator[Any]:
+    """Yield FASTA records, converting parser blow-ups into CustomFastaError.
+
+    _preflight only inspects the first few KB, so corruption or a bad encoding
+    further into a large file still has to be caught here.
+    """
+    try:
+        yield from SeqIO.parse(handle, "fasta")
+    except UnicodeDecodeError:
+        raise CustomFastaError(
+            f"{file_name} is not valid UTF-8 text beyond its first few "
+            "kilobytes; it may be binary or truncated."
+        ) from None
+    except ValueError as exc:
+        raise CustomFastaError(f"Could not parse {file_name} as FASTA: {exc}") from None
+
+
 def _fmt_examples(items: list[str]) -> str:
     if not items:
         return ""
@@ -93,11 +189,13 @@ def process_custom_fasta(
     Returns the set of species keys (e.g. ``"Homo_sapiens"``) encountered.
 
     Raises ``CustomFastaError`` if any of these conditions hold for *file_path*:
+      * it is unreadable, empty, compressed, binary, or not FASTA at all;
       * no usable records were written;
       * more than 25% of records had unrecognisable headers;
       * any V-REGION lacks the conserved Cys at IMGT position 23 or 104
         (indicates the sequence is not IMGT-gapped);
-      * any J-REGION has an implausible AA length outside 8-30 residues.
+      * any J-REGION has an implausible AA length outside 8-30 residues;
+      * any species field cannot be used as a filename component.
     """
     fasta_dir = Path(output_dir) / "fasta"
     fasta_dir.mkdir(parents=True, exist_ok=True)
@@ -108,9 +206,14 @@ def process_custom_fasta(
     header_skips: list[str] = []
     bad_v: list[str] = []
     bad_j: list[str] = []
+    bad_species: list[str] = []
 
-    with open(file_path, "r") as handle:
-        for record in SeqIO.parse(handle, "fasta"):
+    _preflight(Path(file_path))
+
+    # utf-8-sig transparently strips a UTF-8 BOM, which tools on Windows add and
+    # which would otherwise hide the leading '>' from the parser.
+    with open(file_path, "r", encoding="utf-8-sig") as handle:
+        for record in _iter_records(handle, file_name):
             parts = record.description.split("|")
             fields = dict(zip(_IMGT_FIELDS, parts))
 
@@ -153,6 +256,11 @@ def process_custom_fasta(
                     continue
 
             species_key = label_to_key(species_label)
+            if not is_safe_species_key(species_key):
+                # The key is interpolated into the output filename below, so a
+                # label carrying a path separator would write outside output_dir.
+                bad_species.append(f"{allele} (species={species_label!r})")
+                continue
             custom_species.add(species_key)
 
             target = fasta_dir / f"{species_key}_{chain_type}{gene_type}.fasta"
@@ -162,7 +270,7 @@ def process_custom_fasta(
 
             written += 1
 
-    total_seen = written + len(header_skips) + len(bad_v) + len(bad_j)
+    total_seen = written + len(header_skips) + len(bad_v) + len(bad_j) + len(bad_species)
     errors: list[str] = []
 
     if written == 0:
@@ -193,6 +301,14 @@ def process_custom_fasta(
         errors.append(
             f"{len(bad_j)} J-REGION sequence(s) in {file_name} have implausible length "
             f"(expected {_J_MIN_AA_LEN}-{_J_MAX_AA_LEN} AA). Examples: {_fmt_examples(bad_j)}"
+        )
+
+    if bad_species:
+        errors.append(
+            f"{len(bad_species)} record(s) in {file_name} have a species field that "
+            "cannot be used as a filename. Species names must contain only letters, "
+            "digits, spaces, '.', '-' and '_' — path separators, '..' and leading "
+            f"dots are rejected. Examples: {_fmt_examples(bad_species)}"
         )
 
     if errors:

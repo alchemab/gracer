@@ -642,3 +642,176 @@ class TestCliCustomFastaFlag:
 
         assert result.exit_code != 0
         assert "V-REGION" in result.output or "not IMGT-gapped" in result.output
+
+
+# ── Species field must not escape the output directory ────────────────────────
+
+
+class TestSpeciesKeyPathSafety:
+    """The species field becomes a filename, so it must stay one path component.
+
+    Before this was enforced, a header of ``|/tmp/x|`` or ``|../../x|`` wrote a
+    FASTA outside output_dir and still reported success.
+    """
+
+    @pytest.mark.parametrize(
+        "species",
+        [
+            pytest.param("/tmp/gracer_escape_abs", id="absolute_path"),
+            pytest.param("../../gracer_escape_rel", id="relative_traversal"),
+            pytest.param("../../../../../../tmp/gracer_escape_deep", id="deep_traversal"),
+            pytest.param("Homo/sapiens", id="embedded_slash"),
+            pytest.param("Homo\\sapiens", id="embedded_backslash"),
+            pytest.param("..", id="dotdot_only"),
+            pytest.param(".hidden", id="leading_dot"),
+            # A null byte in the species field is caught earlier, by the binary
+            # check in _preflight; is_safe_species_key still rejects it (see
+            # TestIsSafeSpeciesKey) in case it ever reaches that far.
+        ],
+    )
+    def test_unsafe_species_rejected_and_nothing_escapes(self, tmp_path, species):
+        out_dir = tmp_path / "out"
+        (out_dir / "fasta").mkdir(parents=True)
+        fasta = tmp_path / "in.fasta"
+        fasta.write_text(
+            f">X|IGHV1-1*01|{species}|F|V-REGION|x|x\n{_make_aa_v_seq()}\n"
+        )
+
+        with pytest.raises(CustomFastaError) as excinfo:
+            process_custom_fasta(file_path=str(fasta), output_dir=str(out_dir))
+        assert "cannot be used as a filename" in str(excinfo.value)
+
+        escaped = [
+            p
+            for p in tmp_path.rglob("*")
+            if p.is_file() and p != fasta and out_dir not in p.parents
+        ]
+        assert escaped == [], f"wrote outside the output directory: {escaped}"
+
+    @pytest.mark.parametrize(
+        "species",
+        ["Homo sapiens", "Mus musculus", "Canis lupus-familiaris", "Bos taurus"],
+    )
+    def test_legitimate_species_still_accepted(self, tmp_path, species):
+        """The guard must not reject real binomial names."""
+        out_dir = tmp_path / "out"
+        fasta = tmp_path / "in.fasta"
+        fasta.write_text(
+            f">X|IGHV1-1*01|{species}|F|V-REGION|x|x\n{_make_aa_v_seq()}\n"
+        )
+
+        written = process_custom_fasta(file_path=str(fasta), output_dir=str(out_dir))
+        assert written == {species.replace(" ", "_")}
+        assert (
+            out_dir / "fasta" / f"{species.replace(' ', '_')}_HV.fasta"
+        ).is_file()
+
+
+class TestIsSafeSpeciesKey:
+    @pytest.mark.parametrize(
+        "key", ["Homo_sapiens", "Mus_musculus", "Vicugna_pacos", "X", "a.b-c_1"]
+    )
+    def test_accepts_valid_keys(self, key):
+        from gracer.build_database import is_safe_species_key
+
+        assert is_safe_species_key(key)
+
+    @pytest.mark.parametrize(
+        "key",
+        ["", "..", ".", "./x", "../x", "/abs", "a/b", "a\\b", ".hidden", "a\x00b",
+         "a\nb", "-leading-dash", "x" * 129],
+    )
+    def test_rejects_unsafe_keys(self, key):
+        from gracer.build_database import is_safe_species_key
+
+        assert not is_safe_species_key(key)
+
+
+# ── Unreadable / non-text input must not surface a codec traceback ────────────
+
+
+class TestUnreadableInput:
+    """Compressed, binary or non-FASTA input gets an actionable message.
+
+    These previously escaped as bare UnicodeDecodeError from the codec, or as
+    Biopython's "contains comments at the beginning of the file".
+    """
+
+    def _write(self, tmp_path, payload: bytes) -> Path:
+        f = tmp_path / "in.fasta"
+        f.write_bytes(payload)
+        return f
+
+    def _valid_record(self) -> bytes:
+        return (
+            f">X|IGHV1-1*01|Homo sapiens|F|V-REGION|x|x\n{_make_aa_v_seq()}\n"
+        ).encode()
+
+    @pytest.mark.parametrize(
+        "payload, expected",
+        [
+            pytest.param(b"\x1f\x8b\x08\x00rest", "gzip-compressed", id="gzip"),
+            pytest.param(b"BZh91AY&SY", "bzip2-compressed", id="bzip2"),
+            pytest.param(b"\xfd7zXZ\x00\x00", "xz-compressed", id="xz"),
+            pytest.param(b"PK\x03\x04\x14\x00", "zip-compressed", id="zip"),
+            pytest.param(b"\x28\xb5\x2f\xfd\x00\x00", "zstandard-compressed", id="zstd"),
+        ],
+    )
+    def test_compressed_input_names_the_format(self, tmp_path, payload, expected):
+        f = self._write(tmp_path, payload)
+        with pytest.raises(CustomFastaError) as excinfo:
+            process_custom_fasta(file_path=str(f), output_dir=str(tmp_path / "out"))
+        assert expected in str(excinfo.value)
+
+    def test_real_gzip_file(self, tmp_path):
+        """The realistic case: someone passes a germline .fasta.gz unchanged."""
+        import gzip
+
+        f = self._write(tmp_path, gzip.compress(self._valid_record()))
+        with pytest.raises(CustomFastaError, match="gzip-compressed"):
+            process_custom_fasta(file_path=str(f), output_dir=str(tmp_path / "out"))
+
+    @pytest.mark.parametrize(
+        "payload, expected",
+        [
+            pytest.param(b"\xff\xfe>\x00X\x00", "UTF-16", id="utf16_le_bom"),
+            pytest.param(b"\xfe\xff\x00>\x00X", "UTF-16", id="utf16_be_bom"),
+            pytest.param(bytes(range(256)) * 4, "binary file", id="random_binary"),
+            pytest.param(b">X|A|B|C|D\n\xe9\xff\xfe\n", "not valid UTF-8", id="latin1"),
+            pytest.param(b"", "is empty", id="empty"),
+            pytest.param(b"\n\n \t\n", "is empty", id="whitespace_only"),
+            pytest.param(
+                b"just a text file\nwith lines\n", "does not look like a FASTA", id="plain_text"
+            ),
+        ],
+    )
+    def test_non_fasta_input_explains_the_problem(self, tmp_path, payload, expected):
+        f = self._write(tmp_path, payload)
+        with pytest.raises(CustomFastaError) as excinfo:
+            process_custom_fasta(file_path=str(f), output_dir=str(tmp_path / "out"))
+        assert expected in str(excinfo.value)
+
+    def test_unreadable_file(self, tmp_path):
+        import os
+
+        f = self._write(tmp_path, self._valid_record())
+        os.chmod(f, 0o000)
+        try:
+            with pytest.raises(CustomFastaError, match="permission denied"):
+                process_custom_fasta(file_path=str(f), output_dir=str(tmp_path / "out"))
+        finally:
+            os.chmod(f, 0o644)
+
+    def test_corruption_past_the_preflight_window(self, tmp_path):
+        """Preflight only reads the first few KB; the parser must catch the rest."""
+        f = self._write(tmp_path, self._valid_record() * 40 + b"\xff\xfe\x00\x00" * 50)
+        with pytest.raises(CustomFastaError, match="beyond its first few"):
+            process_custom_fasta(file_path=str(f), output_dir=str(tmp_path / "out"))
+
+    def test_utf8_bom_is_accepted(self, tmp_path):
+        """A UTF-8 BOM (common from Windows tools) must not hide the '>' header."""
+        f = self._write(tmp_path, b"\xef\xbb\xbf" + self._valid_record())
+        written = process_custom_fasta(
+            file_path=str(f), output_dir=str(tmp_path / "out")
+        )
+        assert written == {"Homo_sapiens"}

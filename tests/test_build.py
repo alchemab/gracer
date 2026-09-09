@@ -615,3 +615,181 @@ def test_cli_build_with_genedb(tmp_path):
     assert (
         _gracer_DIR / "build_database" / "database" / "hmms" / "germline.hmm"
     ).exists()
+
+
+# ── Robustness: malformed configs must fail cleanly, never traceback ──────────
+
+
+class TestMalformedBuildConfig:
+    """A bad config is a user error: DatabaseError, not AttributeError/TypeError.
+
+    The CLI only catches DatabaseError, so anything else reaches the user as a
+    raw traceback.
+    """
+
+    @pytest.mark.parametrize(
+        "cfg",
+        [
+            pytest.param(None, id="empty_yaml_document"),
+            pytest.param(["Homo sapiens"], id="top_level_list"),
+            pytest.param("gene_db", id="top_level_string"),
+            pytest.param({"gene_db": "yes"}, id="source_block_is_string"),
+            pytest.param({"gene_db": ["Homo sapiens"]}, id="source_block_is_list"),
+            pytest.param({"ogrdb": 1}, id="source_block_is_number"),
+            pytest.param(
+                {"gene_db": {"enabled": True, "species": "Homo sapiens"}},
+                id="species_is_string",
+            ),
+            pytest.param(
+                {"gene_db": {"enabled": True, "species": 5}}, id="species_is_number"
+            ),
+            pytest.param(
+                {"gene_db": {"enabled": True, "species": [1, 2]}},
+                id="species_item_is_number",
+            ),
+            pytest.param(
+                {"gene_db": {"enabled": True, "species": [None]}},
+                id="species_item_is_null",
+            ),
+            pytest.param(
+                {"gene_db": {"enabled": True, "species": [{"label": "X", "loci": "IGH"}]}},
+                id="loci_is_string",
+            ),
+            pytest.param(
+                {"gene_db": {"enabled": True, "species": [{"label": "X", "loci": 7}]}},
+                id="loci_is_number",
+            ),
+            pytest.param(
+                {"gene_db": {"enabled": True, "species": [{"label": "X", "loci": [["IGH"]]}]}},
+                id="loci_item_unhashable",
+            ),
+            pytest.param({"filters": "yes"}, id="filters_is_string"),
+            pytest.param({"custom_fasta": "/tmp/x.fasta"}, id="custom_fasta_is_string"),
+            pytest.param({"custom_fasta": [42]}, id="custom_fasta_item_is_number"),
+        ],
+    )
+    def test_raises_database_error_not_traceback(self, cfg):
+        from gracer.exceptions import DatabaseError
+        from gracer.cli.build import _validate_build_config
+
+        with pytest.raises(DatabaseError):
+            _validate_build_config(cfg)
+
+    def test_empty_config_file_via_cli(self, tmp_path):
+        """An empty/comment-only build config fails cleanly through the CLI."""
+        cfg = tmp_path / "empty.yml"
+        cfg.write_text("# nothing here\n")
+        result = runner.invoke(app, ["db", "build", "--build-config", str(cfg), "--force"])
+        assert result.exit_code != 0
+        assert "Traceback" not in result.output
+        assert "build config is empty" in result.output
+
+
+class TestDegenerateBuild:
+    """Sources that fetch successfully but yield no alignable V genes."""
+
+    @pytest.mark.usefixtures("preserve_test_database")
+    def test_j_only_custom_fasta_fails_with_actionable_message(self, tmp_path):
+        """A custom FASTA with no V-REGION must not surface a raw pyhmmer error."""
+        fasta = tmp_path / "jonly.fasta"
+        fasta.write_text(">X|IGHJ1*01|Homo sapiens|F|J-REGION|x|x\nWGQGTLVTVSS\n")
+
+        result = runner.invoke(
+            app, ["db", "build", "--custom-fasta", str(fasta), "--force"]
+        )
+        assert result.exit_code != 0
+        assert "Could not determine format" not in result.output
+        assert "no alignments were produced" in result.output
+
+
+class TestFetchNetworkFailure:
+    """Every remote source must report unreachability the same, clean way."""
+
+    @pytest.mark.parametrize("exc_name", ["ConnectionError", "Timeout"])
+    @pytest.mark.parametrize("source", ["gene_db", "ogrdb"])
+    def test_unreachable_source_reports_cleanly(self, tmp_path, source, exc_name):
+        import requests
+        from unittest import mock
+        from gracer.exceptions import DatabaseError
+        from gracer.cli.build import _build_database
+
+        cfg = tmp_path / "cfg.yml"
+        if source == "gene_db":
+            cfg.write_text(
+                "schema_version: 1\n"
+                "gene_db:\n  enabled: true\n  version: '2026-05-11'\n"
+                "  species:\n    - label: Homo sapiens\n      loci: [IGH]\n"
+            )
+            expected = "IMGT/GENE-DB"
+        else:
+            cfg.write_text(
+                "schema_version: 1\n"
+                "gene_db: {enabled: false}\n"
+                "ogrdb:\n  enabled: true\n  version: latest\n"
+                "  species:\n    - label: Homo sapiens\n"
+            )
+            expected = "OGRDB"
+
+        exc = getattr(requests, exc_name)("simulated network failure")
+        with mock.patch("requests.get", side_effect=exc), mock.patch(
+            "requests.Session.get", side_effect=exc
+        ):
+            with pytest.raises(DatabaseError) as excinfo:
+                _build_database(force=True, build_config=str(cfg))
+
+        assert f"Could not reach {expected}" in str(excinfo.value)
+        assert exc_name in str(excinfo.value)
+
+
+class TestInstallIsCrashSafe:
+    """A crash while installing must leave the previous database usable.
+
+    hmms/ and database.json have to move together — new HMMs paired with the
+    previous database.json is as broken as no HMMs at all — and `db info` reads
+    build_info.yml, so a half-installed database would otherwise report the
+    previous build as healthy while numbering fails.
+    """
+
+    def _fingerprint(self):
+        import hashlib
+
+        db = _gracer_DIR / "build_database" / "database"
+        hmm, js = db / "hmms" / "germline.hmm", db / "database.json"
+        return (
+            hashlib.sha256(hmm.read_bytes()).hexdigest() if hmm.exists() else None,
+            hashlib.sha256(js.read_bytes()).hexdigest() if js.exists() else None,
+        )
+
+    def _leftovers(self):
+        db = _gracer_DIR / "build_database" / "database"
+        return sorted(p.name for p in db.iterdir() if p.name.startswith("."))
+
+    @pytest.mark.usefixtures("preserve_test_database")
+    @pytest.mark.parametrize("failing_step", ["staging_copy", "json_swap"])
+    def test_failed_install_rolls_back(self, tmp_path, failing_step):
+        import shutil
+        from unittest import mock
+        from gracer.cli.build import _build_database
+
+        config = _genedb_config(tmp_path)  # different species from the test DB
+        before = self._fingerprint()
+        assert before[0] is not None, "expected an installed database to protect"
+
+        real_copytree = shutil.copytree
+
+        def exploding_copytree(src, dst, *args, **kwargs):
+            if ".hmms.incoming" in str(dst):
+                raise OSError(28, "No space left on device")
+            return real_copytree(src, dst, *args, **kwargs)
+
+        if failing_step == "staging_copy":
+            patcher = mock.patch("shutil.copytree", side_effect=exploding_copytree)
+        else:
+            patcher = mock.patch("os.replace", side_effect=OSError(5, "I/O error"))
+
+        with patcher:
+            with pytest.raises(OSError):
+                _build_database(force=True, build_config=str(config))
+
+        assert self._fingerprint() == before, "database was not restored intact"
+        assert self._leftovers() == [], "staging directories were left behind"

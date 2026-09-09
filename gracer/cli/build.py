@@ -1,4 +1,5 @@
 import hashlib
+import os
 import shutil
 import tempfile
 from datetime import datetime, timezone
@@ -170,13 +171,129 @@ def _expand_presets(presets: list[str]) -> dict[str, Any]:
     return cfg
 
 
+def _describe_type(value: Any) -> str:
+    """Human-readable YAML-ish type name for error messages."""
+    return {
+        dict: "a mapping",
+        list: "a list",
+        str: "a string",
+        int: "a number",
+        float: "a number",
+        bool: "a boolean",
+        type(None): "empty",
+    }.get(type(value), f"a {type(value).__name__}")
+
+
+def _require_mapping(value: Any, what: str) -> dict[str, Any]:
+    """Return *value* as a mapping, or fail with a message naming *what*.
+
+    ``None`` (an absent or empty YAML block) is treated as an empty mapping;
+    any other non-mapping is a config error rather than a traceback.
+    """
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        _fail(f"{what} must be a mapping, got {_describe_type(value)}.")
+    return value
+
+
+def _require_species_list(value: Any, what: str) -> list[Any]:
+    """Return *value* as a list of species entries, or fail cleanly.
+
+    A bare string is rejected explicitly: iterating it would silently yield one
+    entry per character, producing a build that quietly fetches nothing useful.
+    """
+    if value is None:
+        return []
+    if isinstance(value, str):
+        _fail(
+            f"{what} must be a list of species, got a string. "
+            f"Did you mean `{what}:` followed by a `- {value}` list item?"
+        )
+    if not isinstance(value, list):
+        _fail(f"{what} must be a list of species, got {_describe_type(value)}.")
+    return value
+
+
+def _check_species_item(item: Any, what: str) -> None:
+    """Fail unless *item* is a usable species entry (a label string or mapping).
+
+    Anything else (a number, a nested list, ``None``) would otherwise reach the
+    fetchers and raise an AttributeError partway through a build.
+    """
+    if not isinstance(item, (str, dict)):
+        _fail(
+            f"{what} entries must be a species name or a mapping with a "
+            f"'label' key, got {_describe_type(item)} ({item!r})."
+        )
+
+
+def _check_loci(item: dict[str, Any], what: str) -> None:
+    """Validate the optional 'loci' field of a species entry."""
+    loci = item.get("loci")
+    if not loci:
+        return
+    label = item.get("label")
+    if isinstance(loci, str):
+        _fail(
+            f"loci for {label!r} in {what} must be a list, got a string. "
+            f"Did you mean `loci: [{loci}]`?"
+        )
+    if not isinstance(loci, list):
+        _fail(
+            f"loci for {label!r} in {what} must be a list, got "
+            f"{_describe_type(loci)}."
+        )
+    bad = [x for x in loci if not isinstance(x, str)]
+    if bad:
+        _fail(
+            f"loci for {label!r} in {what} must be strings, got "
+            f"{_describe_type(bad[0])} ({bad[0]!r})."
+        )
+    unknown = sorted(set(loci) - _VALID_LOCI)
+    if unknown:
+        _fail(f"Unknown loci {unknown} for {label!r}. Valid: {sorted(_VALID_LOCI)}.")
+
+
 def _validate_build_config(cfg: dict[str, Any]) -> None:
     """Validate build config; raises DatabaseError on hard errors."""
     import re
 
-    ogrdb_cfg = cfg.get("ogrdb") or {}
-    gene_db_cfg = cfg.get("gene_db") or {}
-    v_quest_cfg = cfg.get("v_quest") or {}
+    if cfg is None:
+        _fail(
+            "build config is empty. It must be a mapping with at least one "
+            "enabled source (gene_db, ogrdb, v_quest, or custom_fasta)."
+        )
+    if not isinstance(cfg, dict):
+        _fail(
+            f"build config must be a mapping at the top level, got "
+            f"{_describe_type(cfg)}."
+        )
+
+    ogrdb_cfg = _require_mapping(cfg.get("ogrdb"), "ogrdb")
+    gene_db_cfg = _require_mapping(cfg.get("gene_db"), "gene_db")
+    v_quest_cfg = _require_mapping(cfg.get("v_quest"), "v_quest")
+    _require_mapping(cfg.get("filters"), "filters")
+
+    custom_fasta = cfg.get("custom_fasta")
+    if custom_fasta is not None and not isinstance(custom_fasta, list):
+        _fail(
+            f"custom_fasta must be a list of paths, got "
+            f"{_describe_type(custom_fasta)}."
+        )
+    for item in custom_fasta or []:
+        if not isinstance(item, (str, dict)):
+            _fail(
+                f"custom_fasta entries must be a path or a mapping with a "
+                f"'path' key, got {_describe_type(item)} ({item!r})."
+            )
+
+    for _src_name, _src_cfg in (
+        ("ogrdb", ogrdb_cfg),
+        ("gene_db", gene_db_cfg),
+        ("v_quest", v_quest_cfg),
+    ):
+        _require_species_list(_src_cfg.get("species"), f"{_src_name}.species")
 
     if ogrdb_cfg.get("enabled", False) and not ogrdb_cfg.get("species"):
         _fail("ogrdb.enabled is true but ogrdb.species is empty or missing.")
@@ -220,28 +337,16 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
         )
 
     for item in ogrdb_cfg.get("species") or []:
+        _check_species_item(item, "ogrdb.species")
         if not isinstance(item, dict):
             continue
-        loci = item.get("loci")
-        if loci:
-            unknown = sorted(set(loci) - _VALID_LOCI)
-            if unknown:
-                _fail(
-                    f"Unknown loci {unknown} for {item.get('label')!r}. "
-                    f"Valid: {sorted(_VALID_LOCI)}."
-                )
+        _check_loci(item, "ogrdb.species")
 
     for item in gene_db_cfg.get("species") or []:
+        _check_species_item(item, "gene_db.species")
         if not isinstance(item, dict):
             continue
-        loci = item.get("loci")
-        if loci:
-            unknown = sorted(set(loci) - _VALID_LOCI)
-            if unknown:
-                _fail(
-                    f"Unknown loci {unknown} for {item.get('label')!r}. "
-                    f"Valid: {sorted(_VALID_LOCI)}."
-                )
+        _check_loci(item, "gene_db.species")
         per_ver = item.get("version")
         if per_ver is not None:
             per_ver_str = str(per_ver)
@@ -256,16 +361,10 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
     # V-QUEST versions accept "latest", an IMGT release string like "202631-1",
     # or an archive date "YYYY-MM-DD" (the vquest-releases archive dir name).
     for item in v_quest_cfg.get("species") or []:
+        _check_species_item(item, "v_quest.species")
         if not isinstance(item, dict):
             continue
-        loci = item.get("loci")
-        if loci:
-            unknown = sorted(set(loci) - _VALID_LOCI)
-            if unknown:
-                _fail(
-                    f"Unknown loci {unknown} for {item.get('label')!r}. "
-                    f"Valid: {sorted(_VALID_LOCI)}."
-                )
+        _check_loci(item, "v_quest.species")
         per_ver = item.get("version")
         if per_ver is not None:
             per_ver_str = str(per_ver)
@@ -460,11 +559,22 @@ def _build_database(
             _console.print(
                 "[bold cyan]\\[1a/5][/bold cyan] Downloading from IMGT/GENE-DB..."
             )
-            resolved_genedb_entries = fetch_genedb.main(
-                species=genedb_entries,
-                output_dir=tmpdir,
-                nt_output_dir=tmpdir,
-            )
+            try:
+                resolved_genedb_entries = fetch_genedb.main(
+                    species=genedb_entries,
+                    output_dir=tmpdir,
+                    nt_output_dir=tmpdir,
+                )
+            except Exception as exc:
+                if isinstance(exc, (requests.ConnectionError, requests.Timeout)):
+                    _fail(
+                        f"Could not reach IMGT/GENE-DB ({exc.__class__.__name__}). "
+                        "Check your network connection and try again."
+                    )
+                elif isinstance(exc, ValueError):
+                    _fail(str(exc))
+                else:
+                    _fail(f"IMGT/GENE-DB download failed: {exc}")
             # OGRDB (step 1b) only carries IG loci, so it collides with gene_db
             # only where gene_db wrote IG for the same species.  An entry with
             # no explicit `loci` field means "all loci gene_db has for that
@@ -593,6 +703,24 @@ def _build_database(
         builder = pyhmmer.plan7.Builder(alphabet, architecture="hand")
         hmm_file_path = tmpdir / "hmms" / "germline.hmm"
         stockholm_path = tmpdir / "alignments" / "alignments.stockholm"
+        # A config can be structurally valid yet yield no alignable V genes —
+        # e.g. a custom FASTA holding only J-REGIONs, or a species/loci
+        # combination with nothing left after the pseudogene/partial filters.
+        # Catch that here: pyhmmer would otherwise raise "Could not determine
+        # format of file" against a temp path that no longer exists by the time
+        # the user reads it.
+        if not stockholm_path.exists() or stockholm_path.stat().st_size == 0:
+            _fail(
+                "no alignments were produced, so there is nothing to build HMMs "
+                "from. Every configured source was fetched, but no V-REGION "
+                "survived to the alignment stage.\n"
+                "Common causes: a custom FASTA with no V-REGION records; a "
+                "species/loci combination with no functional genes; or filters "
+                "(exclude_pseudogenes / exclude_partial) removing every entry.\n"
+                "Check the step [2/5] output above for which species and chains "
+                "were written."
+            )
+
         hmms = []
         with pyhmmer.easel.MSAFile(
             str(stockholm_path), digital=True, alphabet=alphabet
@@ -605,6 +733,13 @@ def _build_database(
                 hmm.creation_time = None
                 hmm.command_line = None
                 hmms.append(hmm)
+        if not hmms:
+            _fail(
+                "the alignment file parsed but contained no usable alignments, "
+                "so no HMMs could be built. Check the step [2/5] output above "
+                "for which species and chains were written."
+            )
+
         with open(hmm_file_path, "wb") as fh:
             for hmm in hmms:
                 hmm.write(fh)
@@ -613,16 +748,52 @@ def _build_database(
         pyhmmer.hmmer.hmmpress(hmms, str(hmm_file_path))
 
         # ── Install results ─────────────────────────────────────────────────
+        # Staged, then swapped by rename. Copying straight over the live
+        # database would leave it unusable-but-plausible if the copy died
+        # partway: `db info` reads build_info.yml, so a half-installed database
+        # reports the *previous* build as healthy while numbering fails. The
+        # slow copies below happen off to the side; the live database is only
+        # touched by the same-filesystem renames in the swap block, and a
+        # failure there is rolled back.
         db_data_dir = _DB_DIR
         db_data_dir.mkdir(exist_ok=True)
-        shutil.copy(
-            tmpdir / "alignments" / "database.json",
-            db_data_dir / "database.json",
-        )
 
-        if dat_dir.exists():
-            shutil.rmtree(dat_dir)
-        shutil.copytree(tmpdir / "hmms", dat_dir)
+        staging_hmms = db_data_dir / ".hmms.incoming"
+        staging_json = db_data_dir / ".database.json.incoming"
+        backup_hmms = db_data_dir / ".hmms.backup"
+
+        # Clear leftovers from an earlier interrupted install.
+        for stale_dir in (staging_hmms, backup_hmms):
+            if stale_dir.exists():
+                shutil.rmtree(stale_dir, ignore_errors=True)
+        staging_json.unlink(missing_ok=True)
+
+        shutil.copytree(tmpdir / "hmms", staging_hmms)
+        shutil.copy(tmpdir / "alignments" / "database.json", staging_json)
+
+        # hmms/ and database.json must move together: a new HMM set paired with
+        # the previous database.json is as broken as a missing one. Track how
+        # far the swap got so a partial swap can be unwound in reverse.
+        _SWAP_NOTHING, _SWAP_OLD_MOVED, _SWAP_NEW_IN_PLACE, _SWAP_DONE = range(4)
+        swap_stage = _SWAP_NOTHING
+        try:
+            if dat_dir.exists():
+                dat_dir.rename(backup_hmms)
+            swap_stage = _SWAP_OLD_MOVED
+            staging_hmms.rename(dat_dir)
+            swap_stage = _SWAP_NEW_IN_PLACE
+            os.replace(staging_json, db_data_dir / "database.json")
+            swap_stage = _SWAP_DONE
+        finally:
+            if swap_stage != _SWAP_DONE:
+                # Unwind in reverse so the previous database comes back intact.
+                if swap_stage >= _SWAP_NEW_IN_PLACE:
+                    dat_dir.rename(staging_hmms)
+                if swap_stage >= _SWAP_OLD_MOVED and backup_hmms.exists():
+                    backup_hmms.rename(dat_dir)
+                shutil.rmtree(staging_hmms, ignore_errors=True)
+                staging_json.unlink(missing_ok=True)
+            shutil.rmtree(backup_hmms, ignore_errors=True)
 
     # ── Optional: IgBLAST BLAST databases (reads from installed database.json) ──
     if shutil.which("makeblastdb"):

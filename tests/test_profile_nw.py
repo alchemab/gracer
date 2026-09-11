@@ -63,7 +63,7 @@ class TestGetProfiles:
 
     def test_pssm_shape_matches_hmm_length(self):
         for p in _get_profiles("germline"):
-            assert p.pssm.shape == (p.M, 20), f"bad pssm shape for {p.name}"
+            assert p.pssm.shape == (20, p.M), f"bad pssm shape for {p.name}"
             assert p.ins_open.shape == (p.M,)
             assert p.del_ext.shape == (p.M,)
 

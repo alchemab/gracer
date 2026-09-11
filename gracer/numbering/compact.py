@@ -78,6 +78,58 @@ class _CompactNumbering:
             bytes(aa_buf),
         )
 
+    @classmethod
+    def from_regions(cls, regions: list[NumberingList]) -> "_CompactNumbering":
+        """Build a compact view straight from a scheme's per-region lists.
+
+        Equivalent to ``from_pairs(gap_missing(regions))`` — gaps ``'-'`` are
+        inserted for every missing position so numbering runs continuously
+        from 1 — but writes the byte buffers in a single pass instead of
+        first materialising the gapped list of tuples.
+        """
+        pos_buf = bytearray()
+        ins_buf = bytearray()
+        aa_buf = bytearray()
+        has_multi = False
+        for region in regions:
+            for (_p, c), _a in region:
+                if len(c) > 1:
+                    has_multi = True
+                    break
+            if has_multi:
+                break
+        last = 0
+        if not has_multi:
+            for region in regions:
+                for (p, c), a in region:
+                    if p > last + 1:
+                        for g in range(last + 1, p):
+                            pos_buf.append(g)
+                            ins_buf.append(32)   # ' '
+                            aa_buf.append(45)    # '-'
+                    pos_buf.append(p)
+                    ins_buf.append(ord(c))
+                    aa_buf.append(ord(a))
+                    last = p
+        else:
+            for region in regions:
+                for (p, c), a in region:
+                    if p > last + 1:
+                        for g in range(last + 1, p):
+                            pos_buf.append(g)
+                            ins_buf += b"  "
+                            aa_buf.append(45)
+                    pos_buf.append(p)
+                    ins_buf.append(ord(c[0]))
+                    ins_buf.append(ord(c[1]) if len(c) > 1 else 0)
+                    aa_buf.append(ord(a))
+                    last = p
+        return cls(
+            np.frombuffer(bytes(pos_buf), dtype=np.uint8),
+            bytes(ins_buf),
+            bytes(aa_buf),
+        )
+
     def _reify(self) -> NumberingList:
         r = self._reified
         if r is None:

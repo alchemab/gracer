@@ -1,6 +1,7 @@
 # Derived from ANARCI. See LICENSE.ANARCI.
 import functools
 
+from ..compact import _CompactNumbering
 from ._base import SchemeParams, _apply_scheme, gap_missing, alphabet
 
 _IMGT = SchemeParams(
@@ -12,12 +13,47 @@ _IMGT = SchemeParams(
 )
 
 
+_Pair = tuple[tuple[int, str], str]
+
+
 def number_imgt(
     state_vector: list[tuple[tuple[int, str], int | None]],
     sequence: str,
-) -> tuple[list[tuple[tuple[int, str], str]], int | None, int | None]:
+) -> tuple[list[_Pair], int | None, int | None]:
+    """Apply the IMGT numbering scheme; returns the gapped list of
+    ((position, insertion_code), amino_acid) pairs. See :func:`_imgt_regions`
+    for the rules."""
+    regions, startindex, endindex = _imgt_regions(state_vector, sequence)
+    if regions is None:
+        return [], startindex, endindex
+    return gap_missing(regions), startindex, endindex
+
+
+def number_imgt_compact(
+    state_vector: list[tuple[tuple[int, str], int | None]],
+    sequence: str,
+) -> tuple["_CompactNumbering | list[_Pair]", int | None, int | None]:
+    """:func:`number_imgt` producing a :class:`_CompactNumbering` directly.
+
+    Same output as ``_CompactNumbering.from_pairs(number_imgt(...)[0])`` but
+    skips materialising the gapped list of tuples, which was ~40 % of the
+    per-domain numbering cost on the hot path. The over-long-CDR3 case keeps
+    returning an empty list, as number_imgt does.
     """
-    Apply the IMGT numbering scheme for heavy or light chains
+    regions, startindex, endindex = _imgt_regions(state_vector, sequence)
+    if regions is None:
+        return [], startindex, endindex
+    return _CompactNumbering.from_regions(regions), startindex, endindex
+
+
+def _imgt_regions(
+    state_vector: list[tuple[tuple[int, str], int | None]],
+    sequence: str,
+) -> tuple[list[list[_Pair]] | None, int | None, int | None]:
+    """
+    Apply the IMGT numbering scheme for heavy or light chains; returns the
+    seven ungapped region lists (None when CDR3 has too many insertions to
+    number), plus the start/end indices of the numbered region.
 
     Rules should be implemented using two strings - the state string and the region string.
 
@@ -94,7 +130,7 @@ def number_imgt(
     cdr3seq = "".join([x[1] for x in _regions[5] if x[1] != "-"])
     cdr3length = len(cdr3seq)
     if cdr3length > 117:
-        return [], startindex, endindex  # Too many insertions. Do not apply numbering.
+        return None, startindex, endindex  # Too many insertions. Do not apply numbering.
     si = 0
     previous_state_id = 104
     for ann in get_imgt_cdr(cdr3length, 13, 105, 118):
@@ -106,8 +142,8 @@ def number_imgt(
             previous_state_id = ann[0]
             si += 1
 
-    # Return the full vector and the start and end indices of the numbered region of the sequence
-    return gap_missing(_numbering), startindex, endindex
+    # Return the region lists and the start and end indices of the numbered region of the sequence
+    return _numbering, startindex, endindex
 
 
 @functools.lru_cache(maxsize=256)

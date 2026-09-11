@@ -50,6 +50,7 @@ from .numbering.schemes import (
     number_chothia_heavy,
     number_chothia_light,
     number_imgt,
+    number_imgt_compact,
     number_kabat_heavy,
     number_kabat_light,
     number_martin_heavy,
@@ -511,6 +512,9 @@ def number_sequences_from_alignment(
     results: list[SequenceResult] = []
     # (result_idx, domain_idx, state_vector, seq, chain_type, cdr3_aa, c_tail_aa, sp_hint)
     pending_germline: list[tuple[int, int, StateVector, str, str, str, str, str | None]] = []
+    # IMGT builds the compact store directly from the region lists; the other
+    # schemes go through the list-of-tuples form and are packed afterwards.
+    imgt_direct = scheme.lower() == "imgt"
 
     for (name, seq), (hit_table, state_vectors, details_list, top_score) in zip(
         sequences, alignments
@@ -534,16 +538,22 @@ def number_sequences_from_alignment(
                     )
                 try:
                     ct = details["chain_type"]
-                    numbering, start, end = _number_sequence_from_alignment(
-                        state_vector,
-                        seq,
-                        scheme=scheme,
-                        chain_type=ct,
-                    )
+                    numbering: Any
+                    if imgt_direct:
+                        numbering, start, end = number_imgt_compact(state_vector, seq)
+                    else:
+                        numbering, start, end = _number_sequence_from_alignment(
+                            state_vector,
+                            seq,
+                            scheme=scheme,
+                            chain_type=ct,
+                        )
+                        if numbering:
+                            numbering = _CompactNumbering.from_pairs(numbering)
 
                     domains.append(
                         DomainResult(
-                            numbering=_CompactNumbering.from_pairs(numbering) if numbering else numbering,
+                            numbering=numbering,
                             start=start,
                             end=end,
                             chain_type=details["chain_type"],

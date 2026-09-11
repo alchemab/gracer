@@ -159,6 +159,48 @@ so subsequent invocations skip compilation. The compiled function releases the
 GIL, allowing thread-level parallelism via
 `concurrent.futures.ThreadPoolExecutor` for multi-CPU runs.
 
+Only the traceback needs the full (L+1)×(M+1) history, so the three score
+matrices are kept as two rolling rows each and the three traceback matrices
+are packed into one int8 matrix; the PSSM is stored transposed so the inner
+loop over profile columns reads contiguous memory. That cut the kernel from
+~110 to ~68 µs per call on 104-residue queries and, because per-call
+allocation fell ~5×, lifted Pool parallel efficiency too.
+
+### Chain-class pre-classification
+
+Both backends narrow the HMM / profile set per sequence to one chain-class
+bucket (`H`, `KL`, or `TR`; see `CHAIN_BUCKETS` in `profile_nw.py`) before
+the expensive alignment. Off-target HMMs are not cheap: an IG heavy chain
+passes the K/L HMMs' MSV/Viterbi filters and runs the full Forward/Backward
+pipeline, so scanning 4 HMMs costs ~4× one HMM. The classifier is an
+ungapped local score (the best gap-free diagonal segment, the idea behind
+HMMER's SSV filter) over the same log-odds PSSM the NW kernel uses: ~9 µs per
+profile against ~70 µs for a full DP, no traceback, and its cost is flat in
+database size. `predict_chain_types` batches one numba call per thread chunk
+so the ThreadPoolExecutor fan-out is not serialised on Python dispatch.
+
+Decision rule: best bucket by score, unless the top score is below 30 bits,
+the margin over the runner-up bucket is below 10 bits, or the sequence is
+longer than 170 residues. Any of those yields `None` and the sequence is
+scanned against the full set, exactly as before, so a miss costs speed only.
+The length gate is what keeps multi-domain constructs safe: an ungapped
+score cannot tell a second real domain (scFv, bispecific) from ordinary
+off-target similarity, but two V domains do not fit in 170 residues.
+
+Calibration against the previous full-NW classifier on 122k sequences (OAS
+heavy / kappa / lambda / paired, PLAbDab-nano VHH, OTS TCR): no bucket
+conflicts at any floor/margin in [20, 50] × [10, 25]; decisions differ only as
+bucket↔`None` on ≤0.2 % of antibody sequences, with identical domains,
+numbering and bitscores end to end. One visible consequence of narrowing
+(pre-existing, now affecting a slightly different 0.2 %): pyhmmer normalises
+e-values by the number of HMMs scanned, so a sequence scanned against 2 HMMs
+instead of 4 reports an e-value 2× smaller for the same bitscore.
+
+Only the `hmmer` backend's classifier is skipped when the user's `restrict`
+already sits inside one bucket; the `nw` backend applies the same narrowing
+inside `_process_sequence` whenever its filtered profile set spans more than
+one bucket.
+
 #### Limitations vs the `hmmer` backend
 
 - **Single domain per sequence.** The NW backend picks the best-scoring

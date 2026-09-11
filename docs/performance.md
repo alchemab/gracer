@@ -25,6 +25,55 @@ for result in stream(sequences, backend="nw"):
 
 ---
 
+## Large-input throughput (September 2026)
+
+Measured on 163,052 unique OAS heavy-chain sequences, 10-core M-series
+(8P+2E), `ncpu=10`, IMGT, no germline assignment, 4-HMM GENE-DB build
+(human H/K/L + mouse H). "restricted" passes `restrict={"H"}` and
+`species=["Homo sapiens"]`; "defaults" passes neither.
+
+| path | before | after |
+| --- | --- | --- |
+| `number(backend="hmmer")`, restricted | ~10.9 s | 8.2 s |
+| `number(backend="hmmer")`, defaults | 27.6 s | 13.9 s |
+| `number(backend="nw")`, restricted | 7.8 s | 5.3 s |
+| `number(backend="nw")`, defaults | 13.4 s | 7.6 s |
+| `annotate(fasta → tsv, backend="hmmer")`, restricted | 68.1 s | 27.2 s |
+| `annotate(fasta → tsv, backend="nw")`, restricted | 75.2 s | 28.4 s |
+
+What changed, in order of impact:
+
+1. **AIRR writer** (`annotation/output.py`, `models.py`, `vhh_score.py`):
+   254 → 102 µs per row. The per-row model properties no longer reify the
+   compact numbering, `vhh_prob` uses a precomputed residue table, column
+   bookkeeping runs once per distinct numbering layout, and rows are written
+   through `csv.writer` directly. On the CLI path the backends were only
+   ~15 % of wall time before this.
+2. **Pre-classifier** (`profile_nw.py`): the per-sequence chain-class
+   decision that narrows the HMM/profile set is now an ungapped score
+   (~9 µs/profile) instead of a full NW DP (~70 µs/profile), and the `nw`
+   backend narrows too. See [how_it_works.md](how_it_works.md#chain-class-pre-classification).
+3. **NW kernel**: rolling-row DP with a packed traceback and a transposed
+   PSSM, ~110 → ~68 µs per call.
+4. **IMGT numbering** is built straight into the compact store, skipping the
+   intermediate gapped list of tuples (−20 % on the numbering phase).
+
+Per-sequence cost inside one worker after these changes (serial, restricted):
+`hmmer` ≈ 180 µs C scan + 40 µs hit parsing + 48 µs numbering; `nw` ≈ 68 µs
+kernel + 22 µs state-vector tail + 48 µs numbering. The pyhmmer pipeline
+itself is at HMMER's intrinsic cost (disabling `null2`/`bias_filter` gains
+≤1 % and changes bitscores). The remaining Python share is the
+list-of-tuples `StateVector` / numbering interface; an array-based IMGT
+numbering path is the next lever, estimated at −100 µs/seq per worker.
+
+Every change above was verified output-identical on 122k sequences across six
+datasets for both backends (domains, numbering, bitscores) and byte-identical
+on `annotate()` TSV/CSV/Parquet, with one exception: e-values move by ×2 for
+the ≤0.2 % of sequences whose pre-classification decision changed, because
+pyhmmer's e-value normalisation depends on how many HMMs were scanned.
+
+---
+
 ## Post-processing optimisations
 
 | Area | Change |

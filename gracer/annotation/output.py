@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import contextlib
 import gzip
-import math
 import shutil
 import sys
 import tempfile
@@ -15,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Iterable, Sequence
 if TYPE_CHECKING:
     from ..models import SequenceResult
 
+from ..numbering.compact import _CompactNumbering
 from .germline import GermlineHit  # noqa: F401 — re-exported for type-checking consumers
 
 # CDR/FWR position boundaries (inclusive) per scheme and chain class.
@@ -96,7 +96,6 @@ def extract_regions(numbering: Any, scheme: str, chain_type: str) -> dict[str, s
         chain_class = "H" if chain_type == "H" else "L"
         key = f"{scheme}_{chain_class}"
 
-    from ..numbering.compact import _CompactNumbering
     if isinstance(numbering, _CompactNumbering):
         label_tbl = _POS_TO_LABEL_ID.get(key)
         if label_tbl is None:
@@ -184,23 +183,45 @@ _META_FIELDS = [
 
 # junction_aa / junction_aa_length are region-derived and only emitted when
 # annotate_regions=True — they are added alongside the fwrN_aa / cdrN_aa columns.
+_REGION_META_FIELDS = ["junction_aa", "junction_aa_length"] + [f"{label}_aa" for label in REGION_LABELS]
 
 _TSV_BOOL_FIELDS = frozenset({"annotated", "productive", "stop_codon", "contains_x", "complete_vdj"})
+
+# Position-column keys ("1", "111A", ...) memoised by (pos << 8 | ins_byte) so
+# the compact fast paths below build no strings per row; ~200 distinct keys
+# in practice. _BYTE_CHR maps a byte to its one-character str.
+_POS_KEY_CACHE: dict[int, str] = {}
+_BYTE_CHR = [chr(i) for i in range(256)]
+
+
+# aa byte → 'x' for every residue, '-' kept: the gap pattern of a domain,
+# used to key the per-layout bookkeeping cache in _stream_write.
+_GAP_MASK = bytes(45 if i == 45 else 120 for i in range(256))
+
+
+def _compact_items(numbering: Any) -> "Iterable[tuple[int, int, int]] | None":
+    """(pos, ins_byte, aa_byte) triples straight from a single-byte-mode
+    compact numbering, or None when the caller must fall back to the
+    list-of-tuples protocol (list numbering, or two-char insertion codes)."""
+    if isinstance(numbering, _CompactNumbering) and len(numbering.ins) == len(numbering.pos):
+        return zip(numbering.pos.tolist(), numbering.ins, numbering.aa)
+    return None
 
 
 def _build_result_rows(
     result: SequenceResult,
     seq_id: str,
     annotate_regions: bool,
-) -> list[tuple[dict[str, Any], list[tuple[int, str, bool]]]]:
+) -> list[tuple[dict[str, Any], Any]]:
     """
-    Convert one SequenceResult into (row_dict, positions_in_order) pairs — one per domain,
-    or a single "not annotated" row when result.domains is empty.
+    Convert one SequenceResult into (row_dict, numbering) pairs — one per
+    domain, or a single "not annotated" row (numbering None) when
+    result.domains is empty.
 
-    row_dict values are native Python types (or None). Position keys are strings
-    like "1" or "111A". positions_in_order yields (pos, ins, is_real) where
-    is_real is False for scheme-emitted gaps (aa == '-'); the caller uses that
-    flag to prune columns where no domain ever produced a real residue.
+    row_dict values are native Python types (or None). Position keys are
+    strings like "1" or "111A". The domain's numbering object is handed back
+    so the writer can derive column order / pruning from it (see
+    _positions_in_order).
     """
     top_score = result.top_score if result.top_score else None
     if not result.domains:
@@ -209,9 +230,9 @@ def _build_result_rows(
             "sequence_aa": result.sequence,
             "annotated": False,
             "top_score": top_score,
-        }, [])]
+        }, None)]
 
-    rows: list[tuple[dict[str, Any], list[tuple[int, str, bool]]]] = []
+    rows: list[tuple[dict[str, Any], Any]] = []
     for j, domain in enumerate(result.domains):
         gl = domain.germlines or {}
         v: GermlineHit | None = gl.get("v_gene")
@@ -275,13 +296,42 @@ def _build_result_rows(
             row["junction_aa"] = junc
             row["junction_aa_length"] = len(junc) if junc is not None else None
 
-        positions_in_order: list[tuple[int, str, bool]] = []
-        for (pos, ins), aa in domain.numbering:
-            key = str(pos) if ins == " " else f"{pos}{ins}"
-            row[key] = aa
-            positions_in_order.append((pos, ins, aa != "-"))
-        rows.append((row, positions_in_order))
+        items = _compact_items(domain.numbering)
+        if items is not None:
+            cache = _POS_KEY_CACHE
+            chars = _BYTE_CHR
+            for pos, ins_b, aa_b in items:
+                ck = (pos << 8) | ins_b
+                key = cache.get(ck)
+                if key is None:
+                    key = str(pos) if ins_b == 32 else f"{pos}{chars[ins_b]}"
+                    cache[ck] = key
+                row[key] = chars[aa_b]
+        else:
+            for (pos, ins), aa in domain.numbering:
+                key = str(pos) if ins == " " else f"{pos}{ins}"
+                row[key] = aa
+        rows.append((row, domain.numbering))
     return rows
+
+
+def _positions_in_order(numbering: Any) -> list[tuple[int, str, bool]]:
+    """(pos, ins, is_real) per numbered position, in order; is_real is False
+    for scheme-emitted gaps (aa == '-')."""
+    items = _compact_items(numbering)
+    if items is not None:
+        chars = _BYTE_CHR
+        return [(pos, chars[ins_b], aa_b != 45) for pos, ins_b, aa_b in items]
+    return [(pos, ins, aa != "-") for (pos, ins), aa in numbering]
+
+
+def _layout_key(numbering: Any) -> tuple[bytes, bytes, bytes] | None:
+    """Hashable (positions, insertion codes, gap pattern) signature of a
+    compact numbering; None for the list form. Two domains with the same
+    signature contribute identical column-order / pruning information."""
+    if isinstance(numbering, _CompactNumbering):
+        return numbering.pos.tobytes(), numbering.ins, numbering.aa.translate(_GAP_MASK)
+    return None
 
 
 def _stream_write(
@@ -306,6 +356,11 @@ def _stream_write(
     all_pos: set[tuple[int, str]] = set()
     used_meta_cols: set[str] = set()
     chunk_buf: list[dict[str, Any]] = []
+    # Only these can ever reach keep_cols, so "which meta columns carry a
+    # value" is decided per chunk with one vectorised notna() per candidate
+    # column rather than a Python loop over every key of every row. None
+    # and NaN both count as absent, matching pandas dropna(how='all').
+    candidate_meta = list(_META_FIELDS) + (_REGION_META_FIELDS if annotate_regions else [])
 
     def _flush_chunk() -> None:
         if not chunk_buf:
@@ -315,26 +370,35 @@ def _stream_write(
         # rows. Different domains emit different insertion positions (e.g. a
         # short CDR3 has no 112E), so row 0 rarely carries every key.
         import pandas as pd
+        df = pd.DataFrame(chunk_buf)
+        for col in candidate_meta:
+            if col not in used_meta_cols and col in df.columns and df[col].notna().any():
+                used_meta_cols.add(col)
         p = tmpdir / f"chunk_{len(chunk_paths):06d}.parquet"
-        pq.write_table(pa.Table.from_pandas(pd.DataFrame(chunk_buf), preserve_index=False), p)
+        pq.write_table(pa.Table.from_pandas(df, preserve_index=False), p)
         chunk_paths.append(p)
         chunk_buf.clear()
 
+    # Column order and pruning depend only on a domain's layout (positions,
+    # insertion codes, gap pattern), and repertoires reuse a few thousand
+    # layouts across hundreds of thousands of rows, so the per-position walk
+    # below runs once per distinct layout rather than once per row.
+    layouts_seen: set[tuple[bytes, bytes, bytes]] = set()
+
     try:
         for seq_id, result in labelled_results:
-            for row, positions in _build_result_rows(result, seq_id, annotate_regions):
+            for row, numbering in _build_result_rows(result, seq_id, annotate_regions):
                 chunk_buf.append(row)
-                for k, v in row.items():
-                    # Treat both None and NaN as absent, matching pandas
-                    # dropna(how='all') semantics on the DataFrame path — some
-                    # numeric fields (e.g. evalue) surface as float('nan')
-                    # rather than None from upstream.
-                    if v is None or (isinstance(v, float) and math.isnan(v)):
+                if numbering is None:
+                    continue
+                layout = _layout_key(numbering)
+                if layout is not None:
+                    if layout in layouts_seen:
                         continue
-                    used_meta_cols.add(k)
+                    layouts_seen.add(layout)
                 prev = -1
                 r = 0
-                for pos, ins, is_real in positions:
+                for pos, ins, is_real in _positions_in_order(numbering):
                     if pos != prev:
                         prev = pos
                         r = 0
@@ -354,8 +418,7 @@ def _stream_write(
         pos_col_names = [f"{p[0]}{p[1]}".strip() for p in sorted_positions]
         keep_cols = [c for c in _META_FIELDS if c in used_meta_cols]
         if annotate_regions:
-            keep_cols += [c for c in ("junction_aa", "junction_aa_length") if c in used_meta_cols]
-            keep_cols += [c for c in (f"{label}_aa" for label in REGION_LABELS) if c in used_meta_cols]
+            keep_cols += [c for c in _REGION_META_FIELDS if c in used_meta_cols]
         keep_cols += pos_col_names
 
         pos_col_set = frozenset(pos_col_names)
@@ -402,9 +465,16 @@ def _merge_chunks_to_delimited(
     """
     Read each parquet temp chunk as a pandas DataFrame, apply per-column
     formatting to match legacy TSV semantics (bool → T/F, missing position → '-',
-    missing meta → '', top_score → %.2f), then append via
-    ``to_csv(sep=sep)`` — TSV when ``sep='\\t'``, CSV when ``sep=','``.
+    missing meta → '', top_score → %.2f), then write the rows with
+    ``csv.writer`` — TSV when ``sep='\\t'``, CSV when ``sep=','``.
+
+    ``csv.writer`` (QUOTE_MINIMAL, ``"`` quote char) is what pandas
+    ``to_csv`` uses underneath, and every cell has already been turned into a
+    str here, so the bytes are the same as ``to_csv`` produced — minus the
+    per-column native-type formatting pass that cost ~80 µs per row.
     """
+    import csv
+
     import numpy as np
     import pandas as pd
     import pyarrow.parquet as pq
@@ -417,15 +487,19 @@ def _merge_chunks_to_delimited(
         _out_ctx = gzip.open(outfile, "wt", compresslevel=6)
     else:
         _out_ctx = open(outfile, "w", buffering=1 << 20)
+    pos_cols = [c for c in keep_cols if c in pos_col_set]
+    meta_cols = [c for c in keep_cols if c not in pos_col_set]
     with _out_ctx as out:
         out.write(sep.join(keep_cols) + "\n")
+        writer = csv.writer(out, delimiter=sep, lineterminator="\n")
         for path in chunk_paths:
             df = pq.read_table(path).to_pandas().reindex(columns=keep_cols)
-            for col in keep_cols:
+            if pos_cols:
+                # One fill for every position column instead of ~200 where() calls.
+                df[pos_cols] = df[pos_cols].fillna("-")
+            for col in meta_cols:
                 s = df[col]
-                if col in pos_col_set:
-                    df[col] = s.where(s.notna(), "-")
-                elif col in _TSV_BOOL_FIELDS:
+                if col in _TSV_BOOL_FIELDS:
                     df[col] = s.astype(object).map({True: "T", False: "F"}).fillna("")
                 elif col == "top_score":
                     # Vectorized %.2f via numpy's C-level printf; empty for nulls.
@@ -437,7 +511,7 @@ def _merge_chunks_to_delimited(
                     df[col] = formatted
                 else:
                     df[col] = s.where(s.notna(), "").astype(str)
-            df.to_csv(out, sep=sep, header=False, index=False, lineterminator="\n")
+            writer.writerows(df.to_numpy(dtype=object).tolist())
 
 
 def _merge_chunks_to_parquet(
@@ -561,13 +635,28 @@ def airr_parquet_output(
     )
 
 
-def _numbering_to_dict(numbering: list[tuple[tuple[int, str], str]]) -> dict[str, str]:
-    """Convert [((pos, ins), aa), ...] to {"1": "E", "2A": "Q", ...}.
+def _numbering_to_dict(numbering: Any) -> dict[str, str]:
+    """Convert [((pos, ins), aa), ...] (or a _CompactNumbering) to
+    {"1": "E", "2A": "Q", ...}.
 
     Gap positions (aa == '-') are skipped so all-gap columns never enter the
     DataFrame — matches the TSV writer's position-column pruning.
     """
-    out = {}
+    out: dict[str, str] = {}
+    items = _compact_items(numbering)
+    if items is not None:
+        cache = _POS_KEY_CACHE
+        chars = _BYTE_CHR
+        for pos, ins_b, aa_b in items:
+            if aa_b == 45:  # '-'
+                continue
+            ck = (pos << 8) | ins_b
+            key = cache.get(ck)
+            if key is None:
+                key = str(pos) if ins_b == 32 else f"{pos}{chars[ins_b]}"
+                cache[ck] = key
+            out[key] = chars[aa_b]
+        return out
     for (pos, ins), aa in numbering:
         if aa == "-":
             continue

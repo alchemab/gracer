@@ -67,6 +67,33 @@ def _calibration() -> tuple[tuple[float, float], ...]:
     return tuple(ranges)
 
 
+@lru_cache(maxsize=1)
+def _position_tables() -> tuple[dict[str, float], ...]:
+    """Per tetrad position: residue → its normalised [-1, +1] contribution,
+    precomputed for every residue in the BLOSUM62 alphabet.
+
+    Scoring a domain then costs four dict lookups instead of Biopython
+    matrix indexing per reference residue — that indexing was ~70 µs per
+    output row, a quarter of the whole AIRR row build. The arithmetic is the
+    same expression evaluated once per residue, so results are bit-identical.
+    """
+    m = _blosum62()
+    ranges = _calibration()
+    tables: list[dict[str, float]] = []
+    for i, (vhh_refs, vh_ref) in enumerate(zip(_REF_VHH, _REF_VH)):
+        lo, hi = ranges[i]
+        table: dict[str, float] = {}
+        for aa in m.alphabet:
+            raw = _vhh_score(m, aa, vhh_refs) - float(m[aa, vh_ref])
+            if raw < lo:
+                raw = lo
+            elif raw > hi:
+                raw = hi
+            table[aa] = 2.0 * (raw - lo) / (hi - lo) - 1.0
+        tables.append(table)
+    return tuple(tables)
+
+
 def compute_vhh_prob(numbering: Any, scheme: str, chain_type: str) -> float | None:
     """Calibrated VHH probability from the FR2 tetrad.
 
@@ -88,14 +115,17 @@ def compute_vhh_prob(numbering: Any, scheme: str, chain_type: str) -> float | No
     targets = set(positions)
     residues: dict[int, str] = {}
     if isinstance(numbering, _CompactNumbering):
-        pos_arr = numbering.pos
+        # Last non-gap occurrence of each hallmark position (dict-overwrite
+        # semantics of the list path), located with C-level rfind instead of
+        # a per-element scan.
+        pos_bytes = numbering.pos.tobytes()
         aa_bytes = numbering.aa
-        for i in range(len(pos_arr)):
-            p = int(pos_arr[i])
-            if p in targets:
-                aa_code = aa_bytes[i]
-                if aa_code != 45:  # '-'
-                    residues[p] = chr(aa_code)
+        for p in positions:
+            i = pos_bytes.rfind(p)
+            while i >= 0 and aa_bytes[i] == 45:  # '-'
+                i = pos_bytes.rfind(p, 0, i)
+            if i >= 0:
+                residues[p] = chr(aa_bytes[i])
     else:
         for (pos, _ins), aa in numbering:
             if pos in targets and aa != "-":
@@ -104,21 +134,13 @@ def compute_vhh_prob(numbering: Any, scheme: str, chain_type: str) -> float | No
     if len(residues) != 4:
         return None
 
-    m = _blosum62()
-    ranges = _calibration()
+    tables = _position_tables()
     total = 0.0
     for i, pos in enumerate(positions):
-        aa = residues[pos]
-        try:
-            raw = _vhh_score(m, aa, _REF_VHH[i]) - float(m[aa, _REF_VH[i]])
-        except (KeyError, IndexError):
+        term = tables[i].get(residues[pos])
+        if term is None:  # residue outside the BLOSUM62 alphabet
             return None
-        lo, hi = ranges[i]
-        if raw < lo:
-            raw = lo
-        elif raw > hi:
-            raw = hi
-        total += 2.0 * (raw - lo) / (hi - lo) - 1.0
+        total += term
 
     score = total / 4.0
     return (score + 1.0) / 2.0

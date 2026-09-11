@@ -1,9 +1,12 @@
 from dataclasses import dataclass, field
 from typing import Any, Iterator, TypedDict
 
+import numpy as np
+
 from .annotation.germline import GermlineHit
 from .annotation.output import _REGION_DEFS, extract_regions
 from .annotation.vhh_score import compute_vhh_prob
+from .numbering.compact import _CompactNumbering
 
 
 class GermlinesDict(TypedDict, total=False):
@@ -83,6 +86,28 @@ class DomainResult:
     top_score: float
     germlines: GermlinesDict = field(default_factory=dict)  # type: ignore[assignment]
     _cached_regions: dict[str, str] | None = field(default=None, init=False, repr=False, compare=False)
+    _cached_real_pos: Any = field(default=None, init=False, repr=False, compare=False)
+
+    def _real_positions(self) -> Any:
+        """Positions that carry a residue (gaps excluded), in numbering order,
+        as an int64 numpy array (empty when nothing is numbered).
+
+        Read straight from the compact byte buffers — no reify — and cached,
+        because six of the per-row output properties (complete_vdj,
+        truncation_*, v/j_germline_*) each used to walk the list-of-tuples
+        form on every access, which was the largest single cost of building
+        an AIRR output row.
+        """
+        rp = self._cached_real_pos
+        if rp is None:
+            n = self.numbering
+            if isinstance(n, _CompactNumbering):
+                aa = np.frombuffer(n.aa, dtype=np.uint8)
+                rp = n.pos[aa != 45].astype(np.int64)   # 45 == ord('-')
+            else:
+                rp = np.array([pos for (pos, _), aa in n if aa != "-"], dtype=np.int64)
+            self._cached_real_pos = rp
+        return rp
 
     def _regions(self) -> dict[str, str]:
         cached = self._cached_regions
@@ -241,12 +266,12 @@ class DomainResult:
             return None
         fwr1_start = rd["fwr1"][0]
         fwr4_start, fwr4_end = rd["fwr4"]
-        first_pos = next((pos for (pos, _), aa in self.numbering if aa != "-"), None)
-        if first_pos is None:
+        rp = self._real_positions()
+        if rp.size == 0:
             return None
-        if first_pos > fwr1_start:
+        if int(rp[0]) > fwr1_start:
             return False
-        return any(fwr4_start <= pos <= fwr4_end and aa != "-" for (pos, _), aa in self.numbering)
+        return bool(((rp >= fwr4_start) & (rp <= fwr4_end)).any())
 
     @property
     def truncation_nterm(self) -> str | None:
@@ -269,16 +294,17 @@ class DomainResult:
             return None
         fwr1_start, fwr1_end = rd["fwr1"]
         cdr1_start, cdr1_end = rd["cdr1"]
-        first_pos = next((pos for (pos, _), aa in self.numbering if aa != "-"), None)
-        if first_pos is None:
+        rp = self._real_positions()
+        if rp.size == 0:
             return None
+        first_pos = int(rp[0])
         if first_pos <= fwr1_start:
             return "none"
         if first_pos <= fwr1_end:
             return "fwr1_short"
         if first_pos <= cdr1_end:
             if first_pos <= cdr1_start:
-                cdr1_populated = sum(1 for (pos, _), aa in self.numbering if cdr1_start <= pos <= cdr1_end and aa != "-")
+                cdr1_populated = int(((rp >= cdr1_start) & (rp <= cdr1_end)).sum())
                 if cdr1_populated >= 4:
                     return "fwr1_missing"
             return "cdr1_partial"
@@ -305,16 +331,17 @@ class DomainResult:
             return None
         cdr3_start, cdr3_end = rd["cdr3"]
         fwr4_start, fwr4_end = rd["fwr4"]
-        last_pos = next((pos for (pos, _), aa in reversed(self.numbering) if aa != "-"), None)
-        if last_pos is None:
+        rp = self._real_positions()
+        if rp.size == 0:
             return None
+        last_pos = int(rp[-1])
         if last_pos >= fwr4_end:
             return "none"
         if last_pos >= fwr4_start:
             return "fwr4_short"
         if last_pos >= cdr3_start:
             if last_pos >= cdr3_end:
-                cdr3_populated = sum(1 for (pos, _), aa in self.numbering if cdr3_start <= pos <= cdr3_end and aa != "-")
+                cdr3_populated = int(((rp >= cdr3_start) & (rp <= cdr3_end)).sum())
                 if cdr3_populated >= 4:
                     return "fwr4_missing"
             return "cdr3_partial"
@@ -346,8 +373,9 @@ class DomainResult:
         if rd is None:
             return None
         v_end = rd["fwr3"][1]
-        covered = [pos for (pos, _), aa in self.numbering if aa != "-" and pos <= v_end]
-        return min(covered) if covered else None
+        rp = self._real_positions()
+        covered = rp[rp <= v_end]
+        return int(covered.min()) if covered.size else None
 
     @property
     def v_germline_end(self) -> int | None:
@@ -359,8 +387,9 @@ class DomainResult:
         if rd is None:
             return None
         v_end = rd["fwr3"][1]
-        covered = [pos for (pos, _), aa in self.numbering if aa != "-" and pos <= v_end]
-        return max(covered) if covered else None
+        rp = self._real_positions()
+        covered = rp[rp <= v_end]
+        return int(covered.max()) if covered.size else None
 
     @property
     def j_germline_start(self) -> int | None:
@@ -372,8 +401,9 @@ class DomainResult:
         if rd is None:
             return None
         j_start = rd["fwr4"][0]
-        covered = [pos for (pos, _), aa in self.numbering if aa != "-" and pos >= j_start]
-        return min(covered) if covered else None
+        rp = self._real_positions()
+        covered = rp[rp >= j_start]
+        return int(covered.min()) if covered.size else None
 
     @property
     def j_germline_end(self) -> int | None:
@@ -385,8 +415,9 @@ class DomainResult:
         if rd is None:
             return None
         j_start = rd["fwr4"][0]
-        covered = [pos for (pos, _), aa in self.numbering if aa != "-" and pos >= j_start]
-        return max(covered) if covered else None
+        rp = self._real_positions()
+        covered = rp[rp >= j_start]
+        return int(covered.max()) if covered.size else None
 
 
 @dataclass

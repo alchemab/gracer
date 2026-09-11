@@ -22,6 +22,9 @@ from gracer.numbering.profile_nw import (
     _get_profiles,
     _process_sequence,
     _profile_nw,
+    bucket_profiles,
+    get_filtered_profiles,
+    predict_chain_types,
     run_profile_nw,
 )
 
@@ -234,6 +237,52 @@ class TestRunProfileNW:
         for (_, sv1, d1, s1), (_, svn, dn, sn) in zip(r1, rn):
             if d1:
                 assert d1[0]["chain_type"] == dn[0]["chain_type"]
+
+
+# ── Chain-class pre-classifier ─────────────────────────────────────────────────
+
+
+class TestPreClassifier:
+    """The ungapped-score pre-classifier narrows the HMM/profile set per
+    sequence; a wrong bucket would silently drop domains, so its decisions on
+    the canonical cases are pinned here."""
+
+    def _all(self):
+        return get_filtered_profiles("germline", None, None)
+
+    def test_vh_is_heavy_bucket(self):
+        assert predict_chain_types([VH], self._all()) == ["H"]
+
+    def test_vl_is_light_bucket(self):
+        assert predict_chain_types([VL], self._all()) == ["KL"]
+
+    def test_non_antibody_is_unclassified(self):
+        assert predict_chain_types([LYSOZYME], self._all()) == [None]
+
+    def test_scfv_is_not_narrowed(self):
+        # Two V domains: narrowing to one bucket would lose the other domain
+        # on the hmmer backend, so multi-domain constructs must fall back to
+        # the full set (guaranteed by the length gate).
+        scfv = VH + "GGGGSGGGGSGGGGS" + VL
+        assert predict_chain_types([scfv], self._all()) == [None]
+
+    def test_threads_match_serial(self):
+        seqs = [VH, VL, LYSOZYME] * 4
+        assert predict_chain_types(seqs, self._all(), ncpu=3) == predict_chain_types(seqs, self._all())
+
+    def test_bucket_profiles_none_for_single_bucket(self):
+        assert bucket_profiles(get_filtered_profiles("germline", None, {"H"})) is None
+        groups = bucket_profiles(self._all())
+        assert groups is not None and set(groups) >= {"H", "KL"}
+
+    def test_narrowing_does_not_change_process_sequence(self):
+        profiles = self._all()
+        buckets = bucket_profiles(profiles)
+        for seq in (VH, VL, LYSOZYME):
+            full = _process_sequence(seq, profiles, 98.0)
+            narrowed = _process_sequence(seq, profiles, 98.0, buckets)
+            assert full[1] == narrowed[1]
+            assert [d["id"] for d in full[2]] == [d["id"] for d in narrowed[2]]
 
 
 # ── End-to-end integration ─────────────────────────────────────────────────────

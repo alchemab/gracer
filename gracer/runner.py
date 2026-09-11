@@ -35,6 +35,7 @@ from .numbering.profile_nw import (
     Profile,
     _get_profiles,
     _process_sequence,
+    bucket_profiles,
     get_filtered_profiles,
     predict_chain_types,
     run_profile_nw,
@@ -351,7 +352,7 @@ def _hmm_pool_batch(
     if needs_preclass:
         assert pre_profiles is not None
         preds: list[str | None] = predict_chain_types(
-            [s for _, s in batch_seqs], pre_profiles, score_threshold, ncpu,
+            [s for _, s in batch_seqs], pre_profiles, ncpu,
         )
     else:
         preds = [None] * len(batch_seqs)
@@ -370,13 +371,16 @@ def _hmm_pool_batch(
 
 
 # Worker-local sp_profiles cache, set once per worker via Pool initializer so
-# it isn't pickled into every pool.map call (see _nw_shared_worker).
+# it isn't pickled into every pool.map call (see _nw_shared_worker). The
+# bucket grouping for per-sequence narrowing is derived once alongside it.
 _WORKER_SP_PROFILES: list[Profile] | None = None
+_WORKER_NW_BUCKETS: dict[str, list[Profile]] | None = None
 
 
 def _nw_pool_init(sp_profiles: list[Profile]) -> None:
-    global _WORKER_SP_PROFILES
+    global _WORKER_SP_PROFILES, _WORKER_NW_BUCKETS
     _WORKER_SP_PROFILES = sp_profiles
+    _WORKER_NW_BUCKETS = bucket_profiles(sp_profiles)
 
 
 def _nw_shared_worker(args: tuple[Any, ...]) -> list[SequenceResult]:
@@ -392,7 +396,7 @@ def _nw_shared_worker(args: tuple[Any, ...]) -> list[SequenceResult]:
     sp_profiles = _WORKER_SP_PROFILES
     assert sp_profiles is not None, "_nw_pool_init must set _WORKER_SP_PROFILES"
     alignments = [
-        _process_sequence(seq, sp_profiles, score_threshold)
+        _process_sequence(seq, sp_profiles, score_threshold, _WORKER_NW_BUCKETS)
         for _, seq in chunk_seqs
     ]
     return number_sequences_from_alignment(
@@ -437,7 +441,7 @@ def _hmmer_scan_batch(
         )
 
     raw_seqs = [seq for _, seq in batch_seqs]
-    predictions = predict_chain_types(raw_seqs, pre_profiles, score_threshold, ncpu)
+    predictions = predict_chain_types(raw_seqs, pre_profiles, ncpu)
 
     groups: dict[frozenset[str], list[tuple[int, tuple[str, str]]]] = defaultdict(list)
     for idx, (pred, named_seq) in enumerate(zip(predictions, batch_seqs)):
@@ -799,7 +803,6 @@ def number(
                 preds = predict_chain_types(
                     unique_inputs,
                     get_filtered_profiles(database, _hmmer_species, restrict=None),
-                    score_threshold,
                     ncpu,
                 )
             else:

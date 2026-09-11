@@ -24,6 +24,7 @@ from __future__ import annotations
 import math
 import re
 import sys
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -78,7 +79,10 @@ _profile_cache: dict[str, list[Profile]] = {}
 
 _jit_notified = False
 _JIT_CACHE_DIR = Path(__file__).parent / "__pycache__"
-_JIT_CACHE_MARKERS = ("profile_nw._nw_jit-", "profile_nw._nw_forward-", "profile_nw._traceback-")
+_JIT_CACHE_MARKERS = (
+    "profile_nw._nw_jit-", "profile_nw._nw_forward-", "profile_nw._traceback-",
+    "profile_nw._ungapped_score-", "profile_nw._ungapped_scores_batch-",
+)
 
 
 def _maybe_notify_jit_compile() -> None:
@@ -208,61 +212,186 @@ _CHAIN_TO_BUCKET: dict[str, str] = {
     c: bucket for bucket, chains in CHAIN_BUCKETS.items() for c in chains
 }
 
+# ── Chain-class pre-classifier ───────────────────────────────────────────────
+# Both backends narrow the HMM / profile set per sequence to one bucket before
+# the expensive alignment (off-target HMMs are not cheap: an IG heavy chain
+# passes the MSV/Viterbi filters of the K/L HMMs and runs the full pipeline,
+# ~250 µs each). The classifier is an ungapped local score — the best-scoring
+# gap-free diagonal segment, the idea behind HMMER's SSV filter — over the
+# same log-odds PSSM the NW kernel uses. It costs ~9 µs per profile against
+# ~70 µs for the full NW DP it replaced, needs no traceback, and its cost is
+# flat in DB size where the old one grew linearly.
+#
+# Calibration against the previous full-NW classifier on 122k sequences (OAS
+# heavy 50k / kappa 20k / lambda 20k, OAS paired 20k, PLAbDab-nano VHH 2k, OTS
+# TCR 10k; 4-HMM GENE-DB build): the two never disagree on a bucket at any
+# floor/margin in [20, 50] × [10, 25]. The best-vs-runner-up bucket margin is
+# ≥ 11 bits for 99.9 % of true heavy chains (≥ 4.9 for all of them) and the
+# floor sits just above the weakest on-target score seen on antibody data
+# (27.9). A sequence failing either test gets None and the full set, exactly
+# as before, so a miss costs speed only.
+#
+# Multi-domain safety: an ungapped score cannot tell "a second real domain is
+# present" (scFv, bispecific) from ordinary off-target similarity — a light
+# chain scores 35–60 against the heavy PSSM. The old classifier caught those
+# because gapped NW is far more discriminative. Two V domains cannot fit in
+# fewer than ~230 residues, so sequences longer than _PRECLASS_MAX_LEN are
+# not narrowed at all; a single domain with a long constant-region tail pays
+# the full scan, which is the pre-existing behaviour.
+_PRECLASS_MIN_SCORE  = 30.0
+_PRECLASS_MIN_MARGIN = 10.0
+_PRECLASS_MAX_LEN    = 170
 
-def _classify_seq_nw(seq: str, profiles: list[Profile], threshold: float) -> str | None:
-    """NW chain-class classification for one sequence.
 
-    Scores the sequence against every profile and tracks the best score per
-    bucket in ``CHAIN_BUCKETS`` ('H', 'KL', 'TR'). Returns the winning bucket
-    when exactly one clears ``threshold``. Returns None when zero clear
-    (unclassifiable — non-antibody, short, or below threshold) OR when more
-    than one clears (potential multi-domain construct like an H+L bispecific
-    — HMMER receives the full profile set and can detect all domains).
+@numba.njit(cache=True, nogil=True, fastmath=True)
+def _ungapped_score(seq_enc, pssm):  # type: ignore[no-untyped-def]
+    """Maximum-scoring ungapped local segment of the sequence against the
+    profile (Smith-Waterman with no gap states), over all diagonals.
+
+    pssm is the (20, M) transposed PSSM from Profile. Unknown residues
+    (encoded -1) break every running segment.
     """
-    raw = np.frombuffer(seq.upper().encode("ascii"), dtype=np.uint8)
-    enc = _AA_TABLE[raw]
-    best: dict[str, float] = {b: float(_NEG_INF) for b in CHAIN_BUCKETS}
+    L = len(seq_enc)
+    M = pssm.shape[1]
+    prev = np.zeros(M + 1, dtype=np.float32)
+    cur = np.zeros(M + 1, dtype=np.float32)
+    best = np.float32(0.0)
+    for i in range(L):
+        aa = seq_enc[i]
+        if aa < 0:
+            for j in range(M + 1):
+                cur[j] = np.float32(0.0)
+        else:
+            row = pssm[aa]
+            cur[0] = np.float32(0.0)
+            for j in range(1, M + 1):
+                v = prev[j - 1] + row[j - 1]
+                cur[j] = v if v > np.float32(0.0) else np.float32(0.0)
+            for j in range(1, M + 1):
+                if cur[j] > best:
+                    best = cur[j]
+        prev, cur = cur, prev
+    return best
+
+
+@numba.njit(cache=True, nogil=True, fastmath=True)
+def _ungapped_scores_batch(flat_enc, offsets, pssms, lengths):  # type: ignore[no-untyped-def]
+    """_ungapped_score for every (sequence, profile) pair in one call.
+
+    flat_enc/offsets hold the encoded sequences back to back; pssms is the
+    (P, 20, M_max) stack of transposed PSSMs, zero-padded past lengths[p].
+    One call per thread-chunk keeps the GIL-bound dispatch cost per sequence
+    negligible, which is what lets the ThreadPoolExecutor fan-out scale.
+    """
+    n_seq = len(offsets) - 1
+    n_prof = pssms.shape[0]
+    out = np.empty((n_seq, n_prof), dtype=np.float32)
+    for n in range(n_seq):
+        seq = flat_enc[offsets[n]:offsets[n + 1]]
+        for p in range(n_prof):
+            out[n, p] = _ungapped_score(seq, pssms[p, :, :lengths[p]])
+    return out
+
+
+def _decide_bucket(
+    scores: np.ndarray, seq_len: int, bucket_cols: list[tuple[str, np.ndarray]],
+) -> str | None:
+    """Apply the floor / margin / length rules to one row of per-profile
+    ungapped scores. ``bucket_cols`` maps each bucket to its profile columns."""
+    if seq_len > _PRECLASS_MAX_LEN or not bucket_cols:
+        return None
+    ranked = sorted(
+        ((float(scores[cols].max()), b) for b, cols in bucket_cols),
+        reverse=True,
+    )
+    top, top_bucket = ranked[0]
+    if top < _PRECLASS_MIN_SCORE:
+        return None
+    if len(ranked) > 1 and top - ranked[1][0] < _PRECLASS_MIN_MARGIN:
+        return None
+    return top_bucket
+
+
+def _bucket_columns(profiles: list[Profile]) -> list[tuple[str, np.ndarray]]:
+    cols: dict[str, list[int]] = defaultdict(list)
+    for i, p in enumerate(profiles):
+        bucket = _CHAIN_TO_BUCKET.get(p.chain_type)
+        if bucket is not None:
+            cols[bucket].append(i)
+    return [(b, np.array(ix, dtype=np.intp)) for b, ix in cols.items()]
+
+
+def _stack_pssms(profiles: list[Profile]) -> tuple[np.ndarray, np.ndarray]:
+    """(P, 20, M_max) zero-padded PSSM stack plus per-profile M, for the
+    batched scorer."""
+    lengths = np.array([p.M for p in profiles], dtype=np.int64)
+    stack = np.zeros((len(profiles), len(_AA_ORDER), int(lengths.max())), dtype=np.float32)
+    for i, p in enumerate(profiles):
+        stack[i, :, :p.M] = p.pssm
+    return stack, lengths
+
+
+def _classify_encoded(enc: np.ndarray, profiles: list[Profile]) -> str | None:
+    """Chain-class bucket for one encoded sequence, or None (see the
+    calibration notes above). ``profiles`` must span every bucket the caller
+    wants to be able to choose between. Per-sequence variant used by the NW
+    backend's own narrowing; predict_chain_types batches the same decision."""
+    if len(enc) > _PRECLASS_MAX_LEN:
+        return None
+    scores = np.array([_ungapped_score(enc, p.pssm) for p in profiles], dtype=np.float32)
+    return _decide_bucket(scores, len(enc), _bucket_columns(profiles))
+
+
+def _encode(seq: str) -> np.ndarray:
+    """ord lookup table: ASCII residue → PSSM column index, -1 for unknowns."""
+    return _AA_TABLE[np.frombuffer(seq.upper().encode("ascii"), dtype=np.uint8)]
+
+
+def bucket_profiles(profiles: list[Profile]) -> dict[str, list[Profile]] | None:
+    """Group ``profiles`` by chain-class bucket for per-sequence narrowing.
+
+    Returns None when the set spans fewer than two buckets — nothing to
+    narrow, so callers skip the classifier entirely.
+    """
+    groups: dict[str, list[Profile]] = defaultdict(list)
     for p in profiles:
         bucket = _CHAIN_TO_BUCKET.get(p.chain_type)
-        if bucket is None:
-            continue
-        # Score-only: _classify_seq_nw discards the state vector, so bypass
-        # _profile_nw's per-call tuple-list construction.
-        score, *_ = _nw_jit(
-            enc, p.pssm,
-            p.ins_open, p.ins_ext, p.del_open, p.del_ext,
-            p.im_cost, p.dm_cost,
-        )
-        if score > best[bucket]:
-            best[bucket] = float(score)
-    above = [b for b, s in best.items() if s >= threshold]
-    if len(above) == 1:
-        return above[0]
-    return None
+        if bucket is not None:
+            groups[bucket].append(p)
+    return dict(groups) if len(groups) >= 2 else None
 
 
 def predict_chain_types(
     seqs: list[str],
     profiles: list[Profile],
-    score_threshold: float = 98.0,
     ncpu: int = 1,
 ) -> list[str | None]:
-    """Predict chain-class bucket per sequence using score-only NW.
+    """Predict the chain-class bucket per sequence with the ungapped scorer.
 
     Returns a list parallel to ``seqs`` with each entry drawn from the keys of
     :data:`CHAIN_BUCKETS` (currently 'H', 'KL', 'TR') or ``None`` when the
-    sequence is unclassifiable or matches multiple buckets (falling back to a
-    full HMMER scan).
+    sequence is unclassifiable, too close between two buckets, or long enough
+    to hold more than one domain (falling back to a full HMMER scan).
     Uses ThreadPoolExecutor — Numba's nogil=True allows true thread parallelism.
     profiles must contain all chain types (not pre-filtered by chain type) so
-    that the multi-bucket fallback check works correctly.
+    that the margin test can see the runner-up bucket.
     """
     if not profiles:
         return [None] * len(seqs)
     _maybe_notify_jit_compile()
+    pssms, lengths = _stack_pssms(profiles)
+    bucket_cols = _bucket_columns(profiles)
 
     def _chunk_classify(chunk: list[str]) -> list[str | None]:
-        return [_classify_seq_nw(s, profiles, score_threshold) for s in chunk]
+        encs = [_encode(s) for s in chunk]
+        offsets = np.zeros(len(encs) + 1, dtype=np.int64)
+        np.cumsum([len(e) for e in encs], out=offsets[1:])
+        flat = np.concatenate(encs) if encs else np.empty(0, dtype=np.int32)
+        scores = _ungapped_scores_batch(flat, offsets, pssms, lengths)
+        return [
+            _decide_bucket(scores[i], len(encs[i]), bucket_cols)
+            for i in range(len(encs))
+        ]
 
     if ncpu > 1 and len(seqs) > 1:
         chunk_size = max(1, math.ceil(len(seqs) / ncpu))
@@ -574,11 +703,22 @@ def _process_sequence(
     seq: str,
     profiles: list[Profile],
     score_threshold: float,
+    buckets: dict[str, list[Profile]] | None = None,
 ) -> tuple[list[dict[str, Any]], list[StateVector], list[dict[str, Any]], float]:
+    """Align one sequence against ``profiles`` and return the best domain.
+
+    ``buckets`` (from :func:`bucket_profiles`) enables per-sequence narrowing:
+    the ungapped pre-classifier picks a chain-class bucket and only that
+    bucket's profiles run the full NW DP. None (or an unclassifiable
+    sequence) scans every profile, as before.
+    """
     _maybe_notify_jit_compile()
-    # Vectorised encoding: ord lookup table replaces per-char dict.get() loop.
-    raw = np.frombuffer(seq.upper().encode("ascii"), dtype=np.uint8)
-    enc = _AA_TABLE[raw]
+    enc = _encode(seq)
+
+    if buckets is not None:
+        bucket = _classify_encoded(enc, profiles)
+        if bucket is not None:
+            profiles = buckets.get(bucket, profiles)
 
     # Loser-skip: call _nw_jit directly so we don't pay _profile_nw's
     # .tolist() + StateVector tuple-comprehension for profiles that lose the
@@ -654,10 +794,11 @@ def run_profile_nw(
     one tuple per input sequence, in the same order.
     """
     sp_profiles = get_filtered_profiles(hmm_database, hmmer_species, restrict)
+    buckets = bucket_profiles(sp_profiles)
 
     def _chunk_worker(chunk: list[tuple[str, str]]) -> list[tuple[list[dict[str, Any]], list[StateVector], list[dict[str, Any]], float]]:
         return [
-            _process_sequence(ns[1], sp_profiles, score_threshold)
+            _process_sequence(ns[1], sp_profiles, score_threshold, buckets)
             for ns in chunk
         ]
 

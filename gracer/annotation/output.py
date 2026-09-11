@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import gzip
+import os
 import shutil
 import sys
 import tempfile
@@ -325,13 +326,22 @@ def _positions_in_order(numbering: Any) -> list[tuple[int, str, bool]]:
     return [(pos, ins, aa != "-") for (pos, ins), aa in numbering]
 
 
-def _layout_key(numbering: Any) -> tuple[bytes, bytes, bytes] | None:
+def _layout_key(numbering: Any) -> tuple[bytes, bytes, bytes]:
     """Hashable (positions, insertion codes, gap pattern) signature of a
-    compact numbering; None for the list form. Two domains with the same
-    signature contribute identical column-order / pruning information."""
+    numbering. Two domains with the same signature contribute identical
+    column-order and column-pruning information, so the walk over their
+    positions only has to run for the first of them.
+
+    Content-based for both the compact and the list form (the latter occurs
+    only with two-char insertion codes), so the key is safe to compare across
+    processes.
+    """
     if isinstance(numbering, _CompactNumbering):
         return numbering.pos.tobytes(), numbering.ins, numbering.aa.translate(_GAP_MASK)
-    return None
+    pos = bytes(p & 0xFF for (p, _), _ in numbering)
+    ins = "".join(c for (_, c), _ in numbering).encode()
+    gap = bytes(45 if a == "-" else 120 for _, a in numbering)
+    return pos, ins, gap
 
 
 def _stream_write(
@@ -392,10 +402,9 @@ def _stream_write(
                 if numbering is None:
                     continue
                 layout = _layout_key(numbering)
-                if layout is not None:
-                    if layout in layouts_seen:
-                        continue
-                    layouts_seen.add(layout)
+                if layout in layouts_seen:
+                    continue
+                layouts_seen.add(layout)
                 prev = -1
                 r = 0
                 for pos, ins, is_real in _positions_in_order(numbering):
@@ -487,41 +496,57 @@ def _merge_chunks_to_delimited(
         _out_ctx = gzip.open(outfile, "wt", compresslevel=6)
     else:
         _out_ctx = open(outfile, "w", buffering=1 << 20)
-    pos_cols = [c for c in keep_cols if c in pos_col_set]
-    meta_cols = [c for c in keep_cols if c not in pos_col_set]
     with _out_ctx as out:
         out.write(sep.join(keep_cols) + "\n")
         writer = csv.writer(out, delimiter=sep, lineterminator="\n")
         for path in chunk_paths:
             df = pq.read_table(path).to_pandas().reindex(columns=keep_cols)
-            if pos_cols:
-                # One fill for every position column instead of ~200 where() calls.
-                df[pos_cols] = df[pos_cols].fillna("-")
-            for col in meta_cols:
-                s = df[col]
-                if col in _TSV_BOOL_FIELDS:
-                    df[col] = s.astype(object).map({True: "T", False: "F"}).fillna("")
-                elif col == "top_score":
-                    # Vectorized %.2f via numpy's C-level printf; empty for nulls.
-                    arr = s.to_numpy(dtype="float64", na_value=np.nan)
-                    mask = ~np.isnan(arr)
-                    formatted = np.full(len(arr), "", dtype=object)
-                    if mask.any():
-                        formatted[mask] = np.char.mod("%.2f", arr[mask])
-                    df[col] = formatted
-                else:
-                    df[col] = s.where(s.notna(), "").astype(str)
-            writer.writerows(df.to_numpy(dtype=object).tolist())
+            writer.writerows(_format_frame_cells(df, keep_cols, pos_col_set))
+
+
+def _format_frame_cells(df: Any, keep_cols: list[str], pos_col_set: frozenset[str]) -> list[list[Any]]:
+    """Turn a DataFrame already reindexed to ``keep_cols`` into rows of str
+    cells with the legacy TSV semantics: missing position → '-', bool →
+    T/F, top_score → %.2f, missing meta → '', everything else ``str()``."""
+    import numpy as np
+
+    pos_cols = [c for c in keep_cols if c in pos_col_set]
+    meta_cols = [c for c in keep_cols if c not in pos_col_set]
+    if pos_cols:
+        # One fill for every position column instead of ~200 where() calls.
+        df[pos_cols] = df[pos_cols].fillna("-")
+    for col in meta_cols:
+        s = df[col]
+        if col in _TSV_BOOL_FIELDS:
+            df[col] = s.astype(object).map({True: "T", False: "F"}).fillna("")
+        elif col == "top_score":
+            # Vectorized %.2f via numpy's C-level printf; empty for nulls.
+            arr = s.to_numpy(dtype="float64", na_value=np.nan)
+            mask = ~np.isnan(arr)
+            formatted = np.full(len(arr), "", dtype=object)
+            if mask.any():
+                formatted[mask] = np.char.mod("%.2f", arr[mask])
+            df[col] = formatted
+        else:
+            df[col] = s.where(s.notna(), "").astype(str)
+    cells: list[list[Any]] = df.to_numpy(dtype=object).tolist()
+    return cells
 
 
 def _merge_chunks_to_parquet(
     chunk_paths: list[Path],
     keep_cols: list[str],
     outfile: str,
+    groups: list[int] | None = None,
 ) -> None:
     """
     Unify per-chunk parquet schemas, then stream each chunk through a single
     ParquetWriter with the unified schema. Missing columns become nulls.
+
+    ``groups[i]`` optionally labels which output row group ``chunk_paths[i]``
+    belongs to; consecutive paths sharing a label are concatenated into one
+    ``write_table`` call. The row-batch writer uses this to keep row groups at
+    ``chunk_size`` rows even though it formats much smaller parts in parallel.
     """
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -532,9 +557,21 @@ def _merge_chunks_to_parquet(
         pq.write_table(pa.Table.from_pylist([], schema=final_schema), outfile)
         return
 
+    if groups is None:
+        batched: list[list[Path]] = [[p] for p in chunk_paths]
+    else:
+        batched = []
+        prev: int | None = None
+        for path, g in zip(chunk_paths, groups):
+            if g != prev:
+                batched.append([])
+                prev = g
+            batched[-1].append(path)
+
     with pq.ParquetWriter(outfile, final_schema) as writer:
-        for path in chunk_paths:
-            table = pq.read_table(path)
+        for paths in batched:
+            tables = [pq.read_table(p) for p in paths]
+            table = tables[0] if len(tables) == 1 else pa.concat_tables(tables, promote_options="default")
             arrays = []
             for field in final_schema:
                 if field.name in table.column_names:
@@ -545,6 +582,287 @@ def _merge_chunks_to_parquet(
                 else:
                     arrays.append(pa.nulls(table.num_rows, type=field.type))
             writer.write_table(pa.Table.from_arrays(arrays, schema=final_schema))
+
+
+# ── Row-batch writer (rows built in the pool workers) ─────────────────────────
+#
+# annotate() on the hmmer/nw backends does not stream SequenceResults through
+# airr_*_output; the pool workers build the AIRR row dicts themselves (see
+# runner._rows_from_results) and the main process only merges bookkeeping,
+# spills rows as pickles, and — once the column set is known — formats the
+# spilled parts back in the pool. Output is byte-identical to the
+# SequenceResult path: the parts are formatted by the same pandas-based code
+# on the same 50k-row dtype decisions (see _RowBatch / _format_part_job).
+#
+# The main-process cost per sequence drops from ~150 µs (row build, DataFrame
+# from dicts, parquet spill, formatted merge) to ~10 µs, which is what lets
+# the pool stay busy: overlapping the old writer with the pool via a thread
+# was measured at zero gain because the writer held the GIL.
+
+_SUB_CHUNKS_PER_CHUNK = 25
+
+
+class _RowBatch:
+    """What one pool task (or the serial path) hands the writer for a batch
+    of input sequences, in input order.
+
+    rows        – AIRR row dicts (sequence_id already set).
+    layouts     – (layout_key, positions_in_order) for numbering layouts the
+                  producer had not seen before; drives column order/pruning.
+    present     – meta columns that carried a non-null value in ``rows``.
+    nulls       – meta columns that were missing / None / NaN in some row.
+    floats      – meta columns that carried a float value in some row.
+    ``nulls`` and ``floats`` reproduce pandas' per-50k-chunk dtype decision:
+    an integer column becomes float64 (and prints as ``2.0``) when the chunk
+    holds a null or a float for it. They are merged per spill chunk so parts
+    formatted in the pool print exactly what the whole chunk would have.
+    ``nw_truncation_msg`` carries the NW single-domain warning, if any, for
+    the main process to print once.
+    """
+    __slots__ = ("rows", "layouts", "present", "nulls", "floats", "nw_truncation_msg")
+
+    def __init__(
+        self,
+        rows: list[dict[str, Any]],
+        layouts: list[tuple[tuple[bytes, bytes, bytes], list[tuple[int, str, bool]]]],
+        present: set[str],
+        nulls: set[str],
+        floats: set[str],
+        nw_truncation_msg: str | None = None,
+    ) -> None:
+        self.rows = rows
+        self.layouts = layouts
+        self.present = present
+        self.nulls = nulls
+        self.floats = floats
+        self.nw_truncation_msg = nw_truncation_msg
+
+
+def _meta_candidates(annotate_regions: bool) -> list[str]:
+    return list(_META_FIELDS) + (_REGION_META_FIELDS if annotate_regions else [])
+
+
+def _scan_meta(rows: list[dict[str, Any]], candidates: list[str]) -> tuple[set[str], set[str], set[str]]:
+    """(present, nulls, floats) over ``rows`` for the candidate meta columns.
+
+    Each set only ever grows, so the loops shrink to nothing after the first
+    annotated and first unannotated row.
+    """
+    present: set[str] = set()
+    nulls: set[str] = set()
+    floats: set[str] = set()
+    todo_present = set(candidates)
+    todo_null = set(candidates)
+    todo_float = set(candidates)
+    for row in rows:
+        if todo_present or todo_null or todo_float:
+            for k in list(todo_present | todo_null | todo_float):
+                v = row.get(k)
+                if v is None or (isinstance(v, float) and v != v):
+                    if k in todo_null:
+                        nulls.add(k); todo_null.discard(k)
+                else:
+                    if k in todo_present:
+                        present.add(k); todo_present.discard(k)
+                    if k in todo_float and isinstance(v, float):
+                        floats.add(k); todo_float.discard(k)
+        else:
+            break
+    return present, nulls, floats
+
+
+def _read_part(part_path: str) -> list[dict[str, Any]]:
+    """Load a spilled part and delete it — parts are consumed exactly once, and
+    dropping each as it is read keeps peak temp-disk at the spill size rather
+    than the spill plus everything produced from it."""
+    import pickle
+    import zlib
+
+    with open(part_path, "rb") as fh:
+        blob = fh.read()
+    try:
+        os.unlink(part_path)
+    except OSError:
+        pass
+    rows: list[dict[str, Any]] = pickle.loads(zlib.decompress(blob))
+    return rows
+
+
+def _format_part_job(args: tuple[Any, ...]) -> Any:
+    """Pool task: format one spilled part (a pickled list of row dicts).
+
+    Delimited formats return the text as bytes for the parent to append —
+    writing it to a file first would put a second full copy of the output on
+    disk. Parquet returns a path, since the merge has to re-read the table.
+    """
+    import pandas as pd
+
+    part_path, out_path, fmt, sep, keep_cols, pos_col_set, float_cols = args
+    rows = _read_part(str(part_path))
+    df = pd.DataFrame(rows)
+    # Reproduce the parent chunk's dtype: an int column that saw a null or a
+    # float anywhere in the 50k chunk is float64 there, even if this part
+    # happens to hold only ints.
+    for col in float_cols:
+        if col in df.columns and df[col].dtype.kind in "iu":
+            df[col] = df[col].astype("float64")
+    if fmt == "parquet":
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+        pq.write_table(pa.Table.from_pandas(df, preserve_index=False), str(out_path))
+        return str(out_path)
+    import csv
+    import io
+    df = df.reindex(columns=keep_cols)
+    cells = _format_frame_cells(df, keep_cols, pos_col_set)
+    buf = io.StringIO()
+    csv.writer(buf, delimiter=sep, lineterminator="\n").writerows(cells)
+    return buf.getvalue().encode()
+
+
+def write_row_batches(
+    batches: Iterable[_RowBatch],
+    outfile: str,
+    fmt: str,
+    annotate_regions: bool = False,
+    chunk_size: int = 50_000,
+    pool_holder: dict[str, Any] | None = None,
+) -> None:
+    """Write AIRR output from :class:`_RowBatch` objects (rows built by the
+    pool workers). ``fmt`` is ``'tsv'`` / ``'csv'`` / ``'parquet'`` (see
+    ``io._infer_output_format``). ``pool_holder`` is the dict the producer
+    stores its ``multiprocessing.Pool`` in (under ``"pool"``) once it has
+    spawned one — looked up only after the batches are exhausted, so parts
+    are formatted in parallel whenever the alignment ran in a pool and
+    serially otherwise.
+
+    Peak memory is O(``chunk_size``) rows; parts of ``chunk_size / 10`` rows
+    are spilled as compressed pickles so the final formatting can be split
+    finely across the pool.
+    """
+    import pickle
+    import zlib
+
+    if fmt not in ("tsv", "csv", "parquet"):
+        raise ValueError(f"Unknown output format: {fmt!r}")
+    sep = "," if fmt == "csv" else "\t"
+    part_rows = max(1, chunk_size // _SUB_CHUNKS_PER_CHUNK)
+
+    tmpdir = Path(tempfile.mkdtemp(prefix="gracer_out_"))
+    candidates = _meta_candidates(annotate_regions)
+    pos_ranks: dict[tuple[int, str], int] = {}
+    all_pos: set[tuple[int, str]] = set()
+    used_meta_cols: set[str] = set()
+    layouts_seen: set[tuple[bytes, bytes, bytes]] = set()
+    # part_paths[i] belongs to chunk part_chunk[i]; chunk_float_cols[k] is the
+    # union of nulls|floats over every row of chunk k.
+    part_paths: list[Path] = []
+    part_chunk: list[int] = []
+    chunk_float_cols: list[set[str]] = []
+    buf: list[dict[str, Any]] = []
+    rows_in_chunk = 0
+
+    def _spill(rows: list[dict[str, Any]], chunk_idx: int) -> None:
+        # zlib-1 costs ~6 µs/row here and shrinks the spill ~5× (815 → 164
+        # B/row), matching what the parquet spill this replaced achieved at a
+        # third of its CPU. The spill has to survive until the column set is
+        # known, so its size is what bounds temp-disk for the whole run.
+        p = tmpdir / f"part_{len(part_paths):06d}.pkl"
+        with open(p, "wb") as fh:
+            fh.write(zlib.compress(pickle.dumps(rows, protocol=pickle.HIGHEST_PROTOCOL), 1))
+        part_paths.append(p)
+        part_chunk.append(chunk_idx)
+
+    try:
+        for batch in batches:
+            for key, positions in batch.layouts:
+                if key in layouts_seen:
+                    continue
+                layouts_seen.add(key)
+                prev = -1
+                r = 0
+                for pos, ins, is_real in positions:
+                    if pos != prev:
+                        prev = pos
+                        r = 0
+                    else:
+                        r += 1
+                    pkey = (pos, ins)
+                    if r > pos_ranks.get(pkey, -1):
+                        pos_ranks[pkey] = r
+                    if is_real:
+                        all_pos.add(pkey)
+            used_meta_cols |= batch.present
+
+            rows = batch.rows
+            start = 0
+            while start < len(rows):
+                if not chunk_float_cols or rows_in_chunk == chunk_size:
+                    chunk_float_cols.append(set())
+                    rows_in_chunk = 0
+                room = chunk_size - rows_in_chunk
+                take = rows[start:start + room]
+                if len(take) == len(rows) and start == 0:
+                    # Whole batch lands in this chunk: reuse the producer's scan.
+                    chunk_float_cols[-1] |= batch.nulls
+                    chunk_float_cols[-1] |= batch.floats
+                else:
+                    _, nulls, floats = _scan_meta(take, candidates)
+                    chunk_float_cols[-1] |= nulls
+                    chunk_float_cols[-1] |= floats
+                buf.extend(take)
+                rows_in_chunk += len(take)
+                start += len(take)
+                while len(buf) >= part_rows:
+                    _spill(buf[:part_rows], len(chunk_float_cols) - 1)
+                    del buf[:part_rows]
+                if rows_in_chunk == chunk_size and buf:
+                    _spill(buf, len(chunk_float_cols) - 1)
+                    buf = []
+        if buf:
+            _spill(buf, len(chunk_float_cols) - 1)
+            buf = []
+
+        sorted_positions = sorted(all_pos, key=lambda p: (p[0], pos_ranks[p]))
+        pos_col_names = [f"{p[0]}{p[1]}".strip() for p in sorted_positions]
+        keep_cols = [c for c in _META_FIELDS if c in used_meta_cols]
+        if annotate_regions:
+            keep_cols += [c for c in _REGION_META_FIELDS if c in used_meta_cols]
+        keep_cols += pos_col_names
+        pos_col_set = frozenset(pos_col_names)
+
+        jobs = [
+            (str(p), str(tmpdir / f"out_{i:06d}.parquet"), fmt, sep, keep_cols, pos_col_set,
+             sorted(chunk_float_cols[part_chunk[i]]))
+            for i, p in enumerate(part_paths)
+        ]
+        pool = pool_holder.get("pool") if pool_holder else None
+        if pool is not None and len(jobs) > 1:
+            # imap, not map: results are consumed in order as they arrive, so
+            # the formatted output never accumulates in the parent.
+            formatted: Iterable[Any] = pool.imap(_format_part_job, jobs, chunksize=1)
+        else:
+            formatted = (_format_part_job(j) for j in jobs)
+
+        if fmt == "parquet":
+            # Row groups stay at chunk_size rows: parts are formatted finely
+            # for parallelism, then re-joined by their parent chunk.
+            _merge_chunks_to_parquet(
+                [Path(p) for p in formatted], keep_cols, outfile, groups=part_chunk,
+            )
+        else:
+            if outfile == "-":
+                _out_ctx: Any = contextlib.nullcontext(sys.stdout.buffer)
+            elif outfile.lower().endswith(".gz"):
+                _out_ctx = gzip.open(outfile, "wb", compresslevel=6)
+            else:
+                _out_ctx = open(outfile, "wb", buffering=1 << 20)
+            with _out_ctx as out:
+                out.write((sep.join(keep_cols) + "\n").encode())
+                for blob in formatted:
+                    out.write(blob)
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
 
 
 def airr_tsv_output(

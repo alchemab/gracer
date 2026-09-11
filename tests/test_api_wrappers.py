@@ -389,3 +389,107 @@ class TestRunGracerFromFile:
         assert len(results) == 2
         ids = list(results.to_pandas()["sequence_id"])
         assert ids == ["first", "second"]
+
+
+LYSOZYME = (
+    "MKALIVLGLVLLSVTVQGKVFERCELARTLKRLGMDGYRGISLANWMCLAKWESGYNTRA"
+    "TNYNAGDRSTDYGIFQINSRYWCNDGKTPGAVNACHLSCSALLQDNIADAVACAKRVVRD"
+    "PQGIRAWVAWRNRCQNRDVRQYVQGCGV"
+)
+SCFV = VH + "GGGGSGGGGSGGGGS" + VL
+
+
+def _reference_annotate(seqs, outfile, fmt, annotate_regions=False, **kw):
+    """Write AIRR output through the SequenceResult writer — the path
+    ``annotate`` used before rows moved into the pool workers, and the one
+    igblast still takes."""
+    from gracer.annotation.output import (
+        airr_csv_output,
+        airr_parquet_output,
+        airr_tsv_output,
+    )
+    writer = {"tsv": airr_tsv_output, "csv": airr_csv_output, "parquet": airr_parquet_output}[fmt]
+    writer(stream_with_ids(seqs, **kw), str(outfile), annotate_regions=annotate_regions)
+
+
+def _same_output(a: Path, b: Path, fmt: str) -> bool:
+    if fmt == "parquet":
+        import pyarrow.parquet as pq
+        ta, tb = pq.read_table(a), pq.read_table(b)
+        return bool(ta.equals(tb) and ta.schema.equals(tb.schema, check_metadata=True))
+    return a.read_bytes() == b.read_bytes()
+
+
+class TestAnnotateRowBatchWriter:
+    """``annotate`` builds AIRR rows inside the pool workers; output must stay
+    byte-identical to the SequenceResult writer it replaced."""
+
+    CASES = {
+        "single": [VH],
+        "mixed": [VH, VL, LYSOZYME],
+        "duplicates": [VH, VH, VL, VH, LYSOZYME, VL],
+        "multi_domain": [SCFV, VH],
+        "none_annotated": [LYSOZYME],
+        "empty": [],
+    }
+
+    @pytest.mark.parametrize("case", sorted(CASES))
+    @pytest.mark.parametrize("fmt,suffix", [("tsv", ".tsv"), ("csv", ".csv"), ("parquet", ".parquet")])
+    @pytest.mark.parametrize("backend", ["hmmer", "nw"])
+    def test_matches_sequence_result_writer(self, tmp_path, case, fmt, suffix, backend):
+        seqs = self.CASES[case]
+        a, b = tmp_path / f"new{suffix}", tmp_path / f"ref{suffix}"
+        annotate(seqs, str(a), ncpu=1, backend=backend)
+        _reference_annotate(seqs, b, fmt, ncpu=1, backend=backend)
+        assert _same_output(a, b, fmt)
+
+    @pytest.mark.parametrize("backend", ["hmmer", "nw"])
+    def test_matches_with_regions(self, tmp_path, backend):
+        seqs = self.CASES["mixed"]
+        a, b = tmp_path / "new.tsv", tmp_path / "ref.tsv"
+        annotate(seqs, str(a), ncpu=1, backend=backend, annotate_regions=True)
+        _reference_annotate(seqs, b, "tsv", annotate_regions=True, ncpu=1, backend=backend)
+        assert a.read_bytes() == b.read_bytes()
+
+    def test_matches_across_batch_boundary(self, tmp_path):
+        # Layout/column bookkeeping is merged per batch; a layout first seen in
+        # batch 2 must still reach the writer.
+        seqs = ([VH] * 3 + [VL] * 3) * 4
+        a, b = tmp_path / "new.tsv", tmp_path / "ref.tsv"
+        annotate(seqs, str(a), ncpu=1, backend="nw", batch_size=5)
+        _reference_annotate(seqs, b, "tsv", ncpu=1, backend="nw", batch_size=5)
+        assert a.read_bytes() == b.read_bytes()
+
+    def test_repeated_calls_in_one_process_agree(self, tmp_path):
+        # Regression: the worker-side layout cache is keyed per annotate() call.
+        # A process-wide cache made the second call withhold layouts its writer
+        # had never seen, silently dropping position columns.
+        seqs = [VH, VL, LYSOZYME]
+        ref = tmp_path / "ref.tsv"
+        _reference_annotate(seqs, ref, "tsv", ncpu=1, backend="nw")
+        for i in range(3):
+            out = tmp_path / f"call{i}.tsv"
+            annotate(seqs, str(out), ncpu=1, backend="nw")
+            assert out.read_bytes() == ref.read_bytes(), f"call {i} diverged"
+
+    def test_gzip_output_matches(self, tmp_path):
+        import gzip
+        seqs = self.CASES["mixed"]
+        a, b = tmp_path / "new.tsv.gz", tmp_path / "ref.tsv.gz"
+        annotate(seqs, str(a), ncpu=1, backend="nw")
+        _reference_annotate(seqs, b, "tsv", ncpu=1, backend="nw")
+        assert gzip.open(a, "rb").read() == gzip.open(b, "rb").read()
+
+    def test_stdout_output(self, tmp_path, capsys):
+        annotate([VH], "-", ncpu=1, backend="nw")
+        out = capsys.readouterr().out
+        assert out.startswith("sequence_id\tsequence_aa\tannotated")
+        assert len(out.splitlines()) == 2
+
+    def test_ids_preserved_from_fasta(self, tmp_path):
+        p = tmp_path / "in.fasta"
+        p.write_text(f">alpha\n{VH}\n>beta\n{VL}\n")
+        out = tmp_path / "out.tsv"
+        annotate(str(p), str(out), ncpu=1, backend="nw")
+        rows = out.read_text().splitlines()
+        assert [r.split("\t")[0] for r in rows[1:]] == ["alpha", "beta"]

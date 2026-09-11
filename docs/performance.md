@@ -38,24 +38,37 @@ Measured on 163,052 unique OAS heavy-chain sequences, 10-core M-series
 | `number(backend="hmmer")`, defaults | 27.6 s | 13.9 s |
 | `number(backend="nw")`, restricted | 7.8 s | 5.3 s |
 | `number(backend="nw")`, defaults | 13.4 s | 7.6 s |
-| `annotate(fasta → tsv, backend="hmmer")`, restricted | 68.1 s | 27.2 s |
-| `annotate(fasta → tsv, backend="nw")`, restricted | 75.2 s | 28.4 s |
+| `annotate(fasta → tsv, backend="hmmer")`, restricted | 68.1 s | 15.9 s |
+| `annotate(fasta → tsv, backend="nw")`, restricted | 75.2 s | 13.4 s |
+
+(The two `annotate` rows compare against master measured in the same session
+as the final change; this machine's absolute timings drift by ~30 % with
+thermal state, so only same-session pairs are meaningful.)
 
 What changed, in order of impact:
 
-1. **AIRR writer** (`annotation/output.py`, `models.py`, `vhh_score.py`):
-   254 → 102 µs per row. The per-row model properties no longer reify the
-   compact numbering, `vhh_prob` uses a precomputed residue table, column
-   bookkeeping runs once per distinct numbering layout, and rows are written
-   through `csv.writer` directly. On the CLI path the backends were only
-   ~15 % of wall time before this.
-2. **Pre-classifier** (`profile_nw.py`): the per-sequence chain-class
+1. **AIRR writing moved into the pool workers**
+   (`runner.py`, `annotation/output.py`). Row building, the DataFrame, the
+   spill and the formatted merge all ran serially on the main process — ~25 s
+   of a 35 s run against 9.5 s of pool time. Workers now return AIRR row
+   dicts plus column bookkeeping, the main process only merges bookkeeping and
+   spills compressed parts, and the final formatting runs back in the pool.
+   Main-process peak RSS drops 1426 → 554 MB; whole-tree peak RSS rises a few
+   hundred MB (2322 → 2653 for `hmmer`, 2489 → 2894 for `nw`) because ten
+   workers now do the formatting. Details, the tool-to-tool memory comparison
+   and the trade-offs in [parallel_writer_plan.md](parallel_writer_plan.md).
+2. **AIRR writer per-row cost** (`annotation/output.py`, `models.py`,
+   `vhh_score.py`): 254 → 102 µs per row. The per-row model properties no
+   longer reify the compact numbering, `vhh_prob` uses a precomputed residue
+   table, column bookkeeping runs once per distinct numbering layout, and rows
+   are written through `csv.writer` directly.
+3. **Pre-classifier** (`profile_nw.py`): the per-sequence chain-class
    decision that narrows the HMM/profile set is now an ungapped score
    (~9 µs/profile) instead of a full NW DP (~70 µs/profile), and the `nw`
    backend narrows too. See [how_it_works.md](how_it_works.md#chain-class-pre-classification).
-3. **NW kernel**: rolling-row DP with a packed traceback and a transposed
+4. **NW kernel**: rolling-row DP with a packed traceback and a transposed
    PSSM, ~110 → ~68 µs per call.
-4. **IMGT numbering** is built straight into the compact store, skipping the
+5. **IMGT numbering** is built straight into the compact store, skipping the
    intermediate gapped list of tuples (−20 % on the numbering phase).
 
 Per-sequence cost inside one worker after these changes (serial, restricted):

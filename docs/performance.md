@@ -89,6 +89,48 @@ pyhmmer's e-value normalisation depends on how many HMMs were scanned.
 
 ---
 
+## Memory scaling vs other tools
+
+Peak RSS sampled over the whole process tree (`python -m benchmarks.performance memory`;
+see `benchmarks/performance/results/memory_all.csv`), ncpu=10. gracer rows are
+`stream()`.
+
+HIV bulk heavy, 100k → 2M sequences, MB:
+
+| N | gracer nw | gracer hmmer | antpack | immunum |
+| --- | --- | --- | --- | --- |
+| 100,000 | 1793 | 2130 | 885 | 821 |
+| 250,000 | 1795 | 2383 | 2317 | 1853 |
+| 500,000 | 1795 | 2549 | 3712 | 3705 |
+| 1,000,000 | 1796 | 2709 | 4203 | 4499 |
+| 2,000,000 | 1797 | 2789 | 4393 | 7175 |
+
+**gracer's footprint is flat in input size; the others' is not.** `stream()`
+holds one batch at a time, so its cost is the ten spawned workers each loading
+pyhmmer profiles, numba and the germline database — about 1.8 GB for `nw`,
+rising only to 2.8 GB for `hmmer` at 2M. antpack and immunum materialise the
+whole input, so they start far lighter and cross over between 250k and 500k:
+by 2M, immunum uses 2.6× gracer-nw and antpack 2.4×.
+
+So the comparison depends entirely on scale. Below ~250k sequences gracer is
+the heaviest of the three by a wide margin and the fixed pool cost dominates;
+above ~500k it is the lightest and the only one that does not grow. On the
+same runs gracer is also 2–4× faster than antpack throughout, while immunum
+stays the fastest.
+
+Smaller inputs, OAS heavy (includes ANARCI, which is the tool gracer replaced):
+
+| N | gracer nw | gracer hmmer | antpack | immunum | anarci 10cpu | anarci 1cpu |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1,000 | 1 | 1498 | 4 | 0 | 1244 | 21 |
+| 10,000 | 1791 | 1689 | 82 | 42 | 1677 | 320 |
+| 100,000 | 1795 | 2141 | 625 | 731 | 5066 | 3161 |
+
+`gracer_nw` at N=1,000 is 1 MB because that is below the Pool gate, so the
+backend runs serially in the parent and spawns no workers at all.
+
+---
+
 ## Post-processing optimisations
 
 | Area | Change |

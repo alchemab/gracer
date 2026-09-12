@@ -66,8 +66,19 @@ KEY_ORDER = [
 # after the coordinator's ``--dataset/--n/--ncpu``, so an argparse override
 # like ``--ncpu 1`` wins for that variant (last write of a `store` action).
 _TOOL_SPECS: list[tuple[str, Path, list[str]]] = [
+    # The unsuffixed gracer entries measure stream(); the _number / _annotate
+    # variants are opt-in (they are the same pipeline with different result
+    # handling, so running all six by default would triple the sweep).
     ("gracer_hmmer",   TOOLS_DIR / "bench_gracer_memory.py",   ["--backend", "hmmer"]),
     ("gracer_nw",      TOOLS_DIR / "bench_gracer_memory.py",   ["--backend", "nw"]),
+    ("gracer_hmmer_number",   TOOLS_DIR / "bench_gracer_memory.py",
+     ["--backend", "hmmer", "--api", "number"]),
+    ("gracer_nw_number",      TOOLS_DIR / "bench_gracer_memory.py",
+     ["--backend", "nw", "--api", "number"]),
+    ("gracer_hmmer_annotate", TOOLS_DIR / "bench_gracer_memory.py",
+     ["--backend", "hmmer", "--api", "annotate"]),
+    ("gracer_nw_annotate",    TOOLS_DIR / "bench_gracer_memory.py",
+     ["--backend", "nw", "--api", "annotate"]),
     ("antpack_batch",  TOOLS_DIR / "bench_antpack_memory.py",  []),
     ("immunum_polars", TOOLS_DIR / "bench_immunum_memory.py",  []),
     ("anarci",         TOOLS_DIR / "bench_anarci_memory.py",   []),
@@ -232,11 +243,20 @@ def main() -> None:
     parser.add_argument("--exclude-tools", nargs="+", default=[],
                         choices=all_tool_names, metavar="TOOL",
                         help="Tools to skip (e.g. --exclude-tools antpack_batch)")
+    parser.add_argument("--tools", nargs="+", default=None,
+                        choices=all_tool_names, metavar="TOOL",
+                        help="Run only these tools (default: everything except the "
+                             "gracer _number/_annotate API variants)")
     parser.add_argument("--outdir", type=Path, default=RESULTS_DIR)
     args = parser.parse_args()
 
     args.outdir.mkdir(parents=True, exist_ok=True)
-    exclude = set(args.exclude_tools)
+    if args.tools:
+        exclude = {n for n in all_tool_names if n not in set(args.tools)}
+    else:
+        exclude = {n for n in all_tool_names
+                   if n.endswith(("_number", "_annotate"))}
+    exclude |= set(args.exclude_tools)
     all_frames = []
 
     for dataset in args.datasets:
@@ -256,6 +276,17 @@ def main() -> None:
 
     combined = pd.concat(all_frames, ignore_index=True)
     csv_path = args.outdir / "memory_all.csv"
+    # Merge with whatever is already recorded: a run that sweeps new counts, or
+    # only some tools, should add to the table rather than silently drop every
+    # measurement it did not repeat (anarci at 100k alone costs ~17 minutes).
+    if csv_path.exists():
+        previous = pd.read_csv(csv_path)
+        combined = (
+            pd.concat([previous, combined], ignore_index=True)
+            .drop_duplicates(subset=["tool", "dataset", "n"], keep="last")
+            .sort_values(["dataset", "n", "tool"])
+            .reset_index(drop=True)
+        )
     combined.to_csv(csv_path, index=False)
     print(f"\nCSV → {csv_path}")
 

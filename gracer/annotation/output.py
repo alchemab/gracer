@@ -375,7 +375,9 @@ def _stream_write(
         # rows. Different domains emit different insertion positions (e.g. a
         # short CDR3 has no 112E), so row 0 rarely carries every key.
         import pandas as pd
-        df = pd.DataFrame(chunk_buf)
+        # Nullable dtypes, as in _format_part_job: keeps an integer column
+        # Int64 when some row lacks a value instead of widening it to float64.
+        df = pd.DataFrame(chunk_buf).convert_dtypes()
         for col in candidate_meta:
             if col not in used_meta_cols and col in df.columns and df[col].notna().any():
                 used_meta_cols.add(col)
@@ -523,7 +525,10 @@ def _format_frame_cells(df: Any, keep_cols: list[str], pos_col_set: frozenset[st
                 formatted[mask] = np.char.mod("%.2f", arr[mask])
             df[col] = formatted
         else:
-            df[col] = s.where(s.notna(), "").astype(str)
+            # astype(object) first: a masked column (Int64/Float64/boolean from
+            # convert_dtypes) rejects "" as a value of its own dtype.
+            o = s.astype(object)
+            df[col] = o.where(o.notna(), "").astype(str)
     cells: list[list[Any]] = df.to_numpy(dtype=object).tolist()
     return cells
 
@@ -605,37 +610,24 @@ class _RowBatch:
     layouts     – (layout_key, positions_in_order) for numbering layouts the
                   producer had not seen before; drives column order/pruning.
     present     – meta columns that carried a non-null value in ``rows``.
-    nulls       – meta columns that were missing / None / NaN in some row.
-    floats      – meta columns that carried a float value in some row.
-    ``nulls`` and ``floats`` reproduce pandas' per-50k-chunk dtype decision:
-    an integer column becomes float64 (and prints as ``2.0``) when the chunk
-    holds a null or a float for it. They are merged per spill chunk so parts
-    formatted in the pool print exactly what the whole chunk would have.
     ``nw_truncation_msg`` carries the NW single-domain warning, if any, for
     the main process to print once. ``n_sequences`` is how many *input*
     sequences the batch covers — not ``len(rows)``, which counts domains — so
     a progress display can report input progress.
     """
-    __slots__ = (
-        "rows", "layouts", "present", "nulls", "floats", "nw_truncation_msg",
-        "n_sequences",
-    )
+    __slots__ = ("rows", "layouts", "present", "nw_truncation_msg", "n_sequences")
 
     def __init__(
         self,
         rows: list[dict[str, Any]],
         layouts: list[tuple[tuple[bytes, bytes, bytes], list[tuple[int, str, bool]]]],
         present: set[str],
-        nulls: set[str],
-        floats: set[str],
         nw_truncation_msg: str | None = None,
         n_sequences: int = 0,
     ) -> None:
         self.rows = rows
         self.layouts = layouts
         self.present = present
-        self.nulls = nulls
-        self.floats = floats
         self.nw_truncation_msg = nw_truncation_msg
         self.n_sequences = n_sequences
 
@@ -644,33 +636,23 @@ def _meta_candidates(annotate_regions: bool) -> list[str]:
     return list(_META_FIELDS) + (_REGION_META_FIELDS if annotate_regions else [])
 
 
-def _scan_meta(rows: list[dict[str, Any]], candidates: list[str]) -> tuple[set[str], set[str], set[str]]:
-    """(present, nulls, floats) over ``rows`` for the candidate meta columns.
+def _scan_meta(rows: list[dict[str, Any]], candidates: list[str]) -> set[str]:
+    """Candidate meta columns that carry a non-null value in ``rows``.
 
-    Each set only ever grows, so the loops shrink to nothing after the first
-    annotated and first unannotated row.
+    The set only grows, so the loop shrinks to nothing once every column has
+    been seen populated.
     """
     present: set[str] = set()
-    nulls: set[str] = set()
-    floats: set[str] = set()
-    todo_present = set(candidates)
-    todo_null = set(candidates)
-    todo_float = set(candidates)
+    todo = set(candidates)
     for row in rows:
-        if todo_present or todo_null or todo_float:
-            for k in list(todo_present | todo_null | todo_float):
-                v = row.get(k)
-                if v is None or (isinstance(v, float) and v != v):
-                    if k in todo_null:
-                        nulls.add(k); todo_null.discard(k)
-                else:
-                    if k in todo_present:
-                        present.add(k); todo_present.discard(k)
-                    if k in todo_float and isinstance(v, float):
-                        floats.add(k); todo_float.discard(k)
-        else:
+        if not todo:
             break
-    return present, nulls, floats
+        for k in list(todo):
+            v = row.get(k)
+            if v is not None and not (isinstance(v, float) and v != v):
+                present.add(k)
+                todo.discard(k)
+    return present
 
 
 def _read_part(part_path: str) -> list[dict[str, Any]]:
@@ -699,15 +681,15 @@ def _format_part_job(args: tuple[Any, ...]) -> Any:
     """
     import pandas as pd
 
-    part_path, out_path, fmt, sep, keep_cols, pos_col_set, float_cols = args
+    part_path, out_path, fmt, sep, keep_cols, pos_col_set = args
     rows = _read_part(str(part_path))
-    df = pd.DataFrame(rows)
-    # Reproduce the parent chunk's dtype: an int column that saw a null or a
-    # float anywhere in the 50k chunk is float64 there, even if this part
-    # happens to hold only ints.
-    for col in float_cols:
-        if col in df.columns and df[col].dtype.kind in "iu":
-            df[col] = df[col].astype("float64")
+    # convert_dtypes() gives pandas' nullable extension dtypes, so an integer
+    # column holding a missing value stays Int64 instead of being widened to
+    # float64. Without it a single unannotated row anywhere in a chunk made
+    # every sequence_start in that chunk print as "1.0"; it also kept the
+    # dtype dependent on which rows happened to share a chunk, which the part
+    # formatter then had to reproduce explicitly.
+    df = pd.DataFrame(rows).convert_dtypes()
     if fmt == "parquet":
         import pyarrow as pa
         import pyarrow.parquet as pq
@@ -756,11 +738,11 @@ def write_row_batches(
     all_pos: set[tuple[int, str]] = set()
     used_meta_cols: set[str] = set()
     layouts_seen: set[tuple[bytes, bytes, bytes]] = set()
-    # part_paths[i] belongs to chunk part_chunk[i]; chunk_float_cols[k] is the
-    # union of nulls|floats over every row of chunk k.
+    # part_paths[i] belongs to output chunk part_chunk[i]; the chunk is the
+    # parquet row-group unit, so parts are re-joined by it at merge time.
     part_paths: list[Path] = []
     part_chunk: list[int] = []
-    chunk_float_cols: list[set[str]] = []
+    n_chunks = 0
     buf: list[dict[str, Any]] = []
     rows_in_chunk = 0
 
@@ -799,30 +781,22 @@ def write_row_batches(
             rows = batch.rows
             start = 0
             while start < len(rows):
-                if not chunk_float_cols or rows_in_chunk == chunk_size:
-                    chunk_float_cols.append(set())
+                if n_chunks == 0 or rows_in_chunk == chunk_size:
+                    n_chunks += 1
                     rows_in_chunk = 0
                 room = chunk_size - rows_in_chunk
                 take = rows[start:start + room]
-                if len(take) == len(rows) and start == 0:
-                    # Whole batch lands in this chunk: reuse the producer's scan.
-                    chunk_float_cols[-1] |= batch.nulls
-                    chunk_float_cols[-1] |= batch.floats
-                else:
-                    _, nulls, floats = _scan_meta(take, candidates)
-                    chunk_float_cols[-1] |= nulls
-                    chunk_float_cols[-1] |= floats
                 buf.extend(take)
                 rows_in_chunk += len(take)
                 start += len(take)
                 while len(buf) >= part_rows:
-                    _spill(buf[:part_rows], len(chunk_float_cols) - 1)
+                    _spill(buf[:part_rows], n_chunks - 1)
                     del buf[:part_rows]
                 if rows_in_chunk == chunk_size and buf:
-                    _spill(buf, len(chunk_float_cols) - 1)
+                    _spill(buf, n_chunks - 1)
                     buf = []
         if buf:
-            _spill(buf, len(chunk_float_cols) - 1)
+            _spill(buf, max(n_chunks - 1, 0))
             buf = []
 
         sorted_positions = sorted(all_pos, key=lambda p: (p[0], pos_ranks[p]))
@@ -834,8 +808,7 @@ def write_row_batches(
         pos_col_set = frozenset(pos_col_names)
 
         jobs = [
-            (str(p), str(tmpdir / f"out_{i:06d}.parquet"), fmt, sep, keep_cols, pos_col_set,
-             sorted(chunk_float_cols[part_chunk[i]]))
+            (str(p), str(tmpdir / f"out_{i:06d}.parquet"), fmt, sep, keep_cols, pos_col_set)
             for i, p in enumerate(part_paths)
         ]
         pool = pool_holder.get("pool") if pool_holder else None
@@ -1119,6 +1092,9 @@ def to_dataframe(
             meta_rows.append(row)
             numbering_rows.append(_numbering_to_dict(dom.numbering))
 
-    meta_df = pd.DataFrame(meta_rows).dropna(axis=1, how="all")
+    # convert_dtypes() for the same reason as the file writers: an integer
+    # column stays Int64 when some row has no value, rather than silently
+    # becoming float64 and rendering sequence_start as 1.0.
+    meta_df = pd.DataFrame(meta_rows).dropna(axis=1, how="all").convert_dtypes()
     numbering_df = pd.DataFrame(numbering_rows)
     return pd.concat([meta_df, numbering_df], axis=1)

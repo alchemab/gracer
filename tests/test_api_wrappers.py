@@ -493,3 +493,66 @@ class TestAnnotateRowBatchWriter:
         annotate(str(p), str(out), ncpu=1, backend="nw")
         rows = out.read_text().splitlines()
         assert [r.split("\t")[0] for r in rows[1:]] == ["alpha", "beta"]
+
+
+class TestIntegerColumnsStayIntegers:
+    """Integer meta fields used to render as ``1.0`` and land in Parquet as
+    double, because a chunk containing one unannotated row made pandas widen
+    the whole column to float64. The writers ask for nullable dtypes now, so
+    the missing value is pd.NA in an Int64 column instead.
+    """
+
+    SEQS = [VH, VL, LYSOZYME]  # lysozyme yields no domain → missing ints
+    INT_FIELDS = ("domain_idx", "sequence_start", "sequence_end")
+
+    def _rows(self, path: Path):
+        lines = path.read_text().splitlines()
+        header = lines[0].split("\t")
+        return header, [dict(zip(header, ln.split("\t"))) for ln in lines[1:]]
+
+    @pytest.mark.parametrize("backend", ["hmmer", "nw"])
+    def test_tsv_has_no_trailing_dot_zero(self, tmp_path, backend):
+        out = tmp_path / "out.tsv"
+        annotate(self.SEQS, str(out), ncpu=1, backend=backend)
+        _, rows = self._rows(out)
+        annotated = [r for r in rows if r["annotated"] == "T"]
+        assert annotated, "expected at least one annotated row"
+        for row in annotated:
+            for field in self.INT_FIELDS:
+                assert not row[field].endswith(".0"), f"{field}={row[field]!r}"
+                assert row[field].isdigit()
+
+    def test_missing_values_are_still_blank(self, tmp_path):
+        out = tmp_path / "out.tsv"
+        annotate(self.SEQS, str(out), ncpu=1, backend="nw")
+        _, rows = self._rows(out)
+        unannotated = [r for r in rows if r["annotated"] == "F"]
+        assert unannotated, "expected an unannotated row"
+        for row in unannotated:
+            for field in self.INT_FIELDS:
+                assert row[field] == ""
+
+    def test_parquet_integer_columns_are_integral(self, tmp_path):
+        pq = pytest.importorskip("pyarrow.parquet")
+        out = tmp_path / "out.parquet"
+        annotate(self.SEQS, str(out), ncpu=1, backend="nw")
+        schema = pq.read_table(out).schema
+        for field in self.INT_FIELDS:
+            if field in schema.names:
+                assert "int" in str(schema.field(field).type), (
+                    f"{field} is {schema.field(field).type}, expected an integer type"
+                )
+
+    def test_to_pandas_uses_nullable_integers(self):
+        df = number(self.SEQS, ncpu=1, backend="nw").to_pandas()
+        for field in self.INT_FIELDS:
+            if field in df.columns:
+                assert str(df[field].dtype) == "Int64", f"{field}: {df[field].dtype}"
+
+    def test_floats_are_untouched(self, tmp_path):
+        out = tmp_path / "out.tsv"
+        annotate(self.SEQS, str(out), ncpu=1, backend="nw", assign_germline=True)
+        _, rows = self._rows(out)
+        scored = [r for r in rows if r["annotated"] == "T" and r.get("v_identity")]
+        assert scored, "expected a germline-assigned row"
+        assert any("." in r["v_identity"] for r in scored)

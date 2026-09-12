@@ -342,11 +342,11 @@ def _layouts_seen_for(call_id: str) -> set[tuple[bytes, bytes, bytes]]:
         _LAYOUTS_SEEN = set()
     return _LAYOUTS_SEEN
 
-# (rows per unique sequence, new layouts, present, nulls, floats, nw truncation message)
+# (rows per unique sequence, new layouts, present meta columns, nw truncation message)
 _RowOutput = tuple[
     list[list[dict[str, Any]]],
     list[tuple[tuple[bytes, bytes, bytes], list[tuple[int, str, bool]]]],
-    set[str], set[str], set[str], "str | None",
+    set[str], "str | None",
 ]
 
 
@@ -378,33 +378,29 @@ def _rows_from_results(
                 layouts.append((key, _positions_in_order(numbering)))
         rows_per_unique.append(rows)
         flat.extend(rows)
-    present, nulls, floats = _scan_meta(flat, _meta_candidates(annotate_regions))
+    present = _scan_meta(flat, _meta_candidates(annotate_regions))
     msg = _nw_truncation_message(results) if check_nw_truncation else None
-    return rows_per_unique, layouts, present, nulls, floats, msg
+    return rows_per_unique, layouts, present, msg
 
 
 def _combine_row_outputs(outputs: list[_RowOutput]) -> _RowOutput:
     rows_per_unique: list[list[dict[str, Any]]] = []
     layouts: list[tuple[tuple[bytes, bytes, bytes], list[tuple[int, str, bool]]]] = []
     present: set[str] = set()
-    nulls: set[str] = set()
-    floats: set[str] = set()
     msg: str | None = None
-    for r, l, p, n, f, m in outputs:
+    for r, l, p, m in outputs:
         rows_per_unique.extend(r)
         layouts.extend(l)
         present |= p
-        nulls |= n
-        floats |= f
         msg = msg or m
-    return rows_per_unique, layouts, present, nulls, floats, msg
+    return rows_per_unique, layouts, present, msg
 
 
 def _row_batch(
     out: _RowOutput, ids: list[str], batch_to_unique: list[int],
 ) -> _RowBatch:
     """Assign sequence IDs and expand per-batch duplicates, in input order."""
-    rows_per_unique, layouts, present, nulls, floats, msg = out
+    rows_per_unique, layouts, present, msg = out
     used = [False] * len(rows_per_unique)
     rows: list[dict[str, Any]] = []
     for seq_id, u in zip(ids, batch_to_unique):
@@ -416,7 +412,7 @@ def _row_batch(
         for r in rows_u:
             r["sequence_id"] = seq_id
         rows.extend(rows_u)
-    return _RowBatch(rows, layouts, present, nulls, floats, msg, len(ids))
+    return _RowBatch(rows, layouts, present, msg, len(ids))
 
 
 def _hmm_align_and_number_worker(args: tuple[Any, ...]) -> Any:

@@ -67,13 +67,14 @@ had to come from making the main thread's per-sequence work small.
   return `None` for the list form (two-char insertion codes), which was fine
   for a single-process walk but would have needed a collision-free
   placeholder once keys crossed process boundaries.
-- **Integer columns still print as `2.0`.** That comes from the parquet →
-  pandas round trip: any 50k chunk containing an unannotated row makes the
-  column float64. Parts are much smaller than a chunk, so each part is told
-  the *chunk's* null/float column set and casts to match. Keeping the quirk
-  was deliberate — byte-identical output is what makes the change verifiable.
-  Emitting `2` is the honest AIRR form and remains available as a separate,
-  documented change.
+- **Integer columns printed as `2.0` here, and were fixed afterwards.** The
+  cause was the parquet → pandas round trip: any 50k chunk containing an
+  unannotated row widened the whole column to float64. This change reproduced
+  it deliberately (each part was told its parent chunk's null/float column set
+  and cast to match) because byte-identical output was what made the change
+  verifiable. A follow-up switched the writers to pandas' nullable dtypes via
+  `convert_dtypes()`, which fixed the rendering and deleted that machinery —
+  the per-chunk float tracking existed only to reproduce the coercion.
 - **Formatted text comes back through IPC, not files.** Writing parts to disk
   first put a second full copy of the output there (176 MB of `.txt` at 163k).
 - **Parquet parts are re-joined by parent chunk** so row groups stay at
@@ -134,12 +135,14 @@ The `annotate` rows also do strictly more work than any other row in the
 table: germline-free numbering *plus* building and writing a ~150 MB
 417-column AIRR file.
 
-Note that the repo's own memory benchmark samples the parent process only for
-gracer, antpack and immunum (`peak_rss_mb` defaults to
-`include_children=False`; only the ANARCI script opts in). That reports gracer
-at 2–5 MB, which measures nothing but the parent's bookkeeping — gracer's work
-has lived in Pool workers since well before this change. Any gracer-vs-others
-memory claim should use whole-tree sampling.
+The figures above came from an ad-hoc harness because the repo's own memory
+benchmark was sampling the parent process only for gracer, antpack and
+immunum, reporting gracer at 2–5 MB — the parent's bookkeeping, not the Pool
+workers doing the work. That has since been fixed (`utils.peak_rss_mb` now
+samples the whole tree by default) and the suite re-run, so use
+`python -m benchmarks.performance memory` and
+`benchmarks/performance/results/memory_all.csv` for current numbers rather
+than this table.
 
 With the writer no longer dominant, `annotate` is pool-bound again, which is
 what makes the parked backend-side lever worth revisiting.

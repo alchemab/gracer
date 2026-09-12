@@ -4,7 +4,7 @@ from typing import Annotated
 
 import typer
 
-from gracer.cli.build import (
+from gracer.build_database.pipeline import (
     build_database as _build_database_api,
     get_database_info as _get_database_info,
     save_build_config as _save_build_config,
@@ -19,7 +19,7 @@ class Preset(str, Enum):
     Declared statically (rather than built from ``VALID_PRESETS`` via the
     functional ``Enum()`` API) so mypy can see the members and typer can
     render the choices. ``test_preset_enum_matches_registry`` asserts this
-    stays in sync with ``_PRESETS`` in ``gracer/cli/build.py``.
+    stays in sync with ``_PRESETS`` in ``gracer/build_database/pipeline.py``.
     """
 
     antibody = "antibody"
@@ -89,6 +89,7 @@ def build(
     """
     try:
         _build_database_api(
+            reporter=_console.print,
             preset=[p.value for p in preset] if preset else None,
             build_config=build_config or None,
             custom_fasta=custom_fasta,

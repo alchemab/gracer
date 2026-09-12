@@ -4,6 +4,8 @@ from typing import Annotated, Any
 
 import typer
 from rich.console import Console
+
+from gracer.paths import DB_DIR, GRACER_DIR, PIPELINE_DIR
 from typer.core import TyperGroup
 
 
@@ -41,9 +43,11 @@ app = typer.Typer(
 _console = Console()
 _err = Console(stderr=True)
 
-_gracer_DIR = Path(__file__).parent.parent
-_PIPELINE_DIR = _gracer_DIR / "build_database"
-_DB_DIR = _gracer_DIR / "build_database" / "database"
+# Re-exported under the historical private names; the paths themselves live in
+# gracer.paths so the build pipeline does not have to import from the CLI.
+_gracer_DIR = GRACER_DIR
+_PIPELINE_DIR = PIPELINE_DIR
+_DB_DIR = DB_DIR
 
 _FASTA_SUFFIXES = {".fa", ".fasta", ".faa"}
 

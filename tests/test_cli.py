@@ -334,3 +334,53 @@ class TestAnnotateProgressCallback:
         out = tmp_path / "out.tsv"
         annotate(str(fasta_file), str(out), ncpu=1, backend="nw")
         assert out.exists()
+
+
+def test_library_does_not_import_the_cli():
+    """The CLI is a layer over the API, so nothing under gracer/ outside
+    gracer/cli/ may import from it. The database build pipeline used to live in
+    gracer/cli/build.py while gracer/__init__.py re-exported it as public API,
+    which inverted the dependency.
+    """
+    import re
+    from pathlib import Path
+
+    import gracer
+
+    root = Path(gracer.__file__).parent
+    pattern = re.compile(r"^\s*from\s+(gracer\.cli|\.cli|\.\.cli)\b|^\s*import\s+gracer\.cli\b", re.M)
+    offenders = [
+        str(path.relative_to(root))
+        for path in root.rglob("*.py")
+        if "cli/" not in str(path.relative_to(root)).replace("\\", "/")
+        and pattern.search(path.read_text())
+    ]
+    assert not offenders, f"library modules importing the CLI: {offenders}"
+
+
+def test_build_pipeline_is_free_of_cli_dependencies():
+    """The build pipeline reports progress through an injected callback so it
+    carries no typer/Rich dependency of its own."""
+    from pathlib import Path
+
+    from gracer.build_database import pipeline
+
+    src = Path(pipeline.__file__).read_text()
+    assert "import typer" not in src
+    assert "rich.console" not in src
+    assert "_console." not in src
+
+
+def test_build_database_reporter_receives_steps(monkeypatch):
+    """build_database threads its reporter down to the step messages."""
+    from gracer.build_database import pipeline
+
+    seen: list[str] = []
+
+    with pipeline._reporting(seen.append):
+        pipeline._report("[bold cyan]\\[1/5][/bold cyan] Something")
+    assert seen == ["[bold cyan]\\[1/5][/bold cyan] Something"]
+
+    # Restored afterwards: a library default that discards.
+    pipeline._report("dropped")
+    assert len(seen) == 1

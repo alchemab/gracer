@@ -18,7 +18,7 @@ from gracer.build_database.fetch_ogrdb import (
     write_fastas,
 )
 from gracer.cli import _gracer_DIR, app
-from gracer.cli.build import VALID_PRESETS, _expand_presets
+from gracer.build_database.pipeline import VALID_PRESETS, _expand_presets
 
 runner = CliRunner()
 
@@ -670,7 +670,7 @@ class TestMalformedBuildConfig:
     )
     def test_raises_database_error_not_traceback(self, cfg):
         from gracer.exceptions import DatabaseError
-        from gracer.cli.build import _validate_build_config
+        from gracer.build_database.pipeline import _validate_build_config
 
         with pytest.raises(DatabaseError):
             _validate_build_config(cfg)
@@ -711,7 +711,7 @@ class TestFetchNetworkFailure:
         import requests
         from unittest import mock
         from gracer.exceptions import DatabaseError
-        from gracer.cli.build import _build_database
+        from gracer.build_database.pipeline import _build_database
 
         cfg = tmp_path / "cfg.yml"
         if source == "gene_db":
@@ -769,7 +769,7 @@ class TestInstallIsCrashSafe:
     def test_failed_install_rolls_back(self, tmp_path, failing_step):
         import shutil
         from unittest import mock
-        from gracer.cli.build import _build_database
+        from gracer.build_database.pipeline import _build_database
 
         config = _genedb_config(tmp_path)  # different species from the test DB
         before = self._fingerprint()

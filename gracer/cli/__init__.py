@@ -1,4 +1,4 @@
-from gracer.cli.build import save_build_config
+from gracer.build_database.pipeline import save_build_config
 from gracer.cli.common import _DB_DIR, _FASTA_SUFFIXES, _gracer_DIR, app
 from gracer.cli.db import db_app
 

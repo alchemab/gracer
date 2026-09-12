@@ -5,13 +5,43 @@ import tempfile
 from datetime import datetime, timezone
 from importlib.metadata import version as _pkg_version
 from pathlib import Path
-from typing import Any, NoReturn, Sequence
+from contextlib import contextmanager
+from typing import Any, Callable, Iterator, NoReturn, Sequence
 
 import pyhmmer
 import requests
 import yaml
 
-from gracer.cli.common import (_console, _DB_DIR, _gracer_DIR, _PIPELINE_DIR)
+from gracer.paths import DB_DIR as _DB_DIR
+from gracer.paths import GRACER_DIR as _gracer_DIR
+from gracer.paths import PIPELINE_DIR as _PIPELINE_DIR
+
+# Progress reporting. The pipeline runs long enough that silence is unhelpful,
+# but a library must not decide where its output goes, so steps are announced
+# through an injected callback. _build_database sets it for the duration of a
+# build; the default discards. Messages carry Rich console markup because the
+# CLI is the only caller that renders them — anything else can ignore or strip
+# it. Errors do not go here: they raise DatabaseError (see _fail).
+_Reporter = Callable[[str], None]
+
+
+def _no_report(_message: str) -> None:
+    pass
+
+
+_report: _Reporter = _no_report
+
+
+@contextmanager
+def _reporting(reporter: "_Reporter | None") -> Iterator[None]:
+    global _report
+    previous = _report
+    _report = reporter or _no_report
+    try:
+        yield
+    finally:
+        _report = previous
+
 from gracer.exceptions import DatabaseError
 
 
@@ -391,6 +421,17 @@ def _build_database(
     build_config: str = "",
     presets: list[str] | None = None,
     cli_custom_fasta: list[str] | None = None,
+    reporter: "_Reporter | None" = None,
+) -> None:
+    with _reporting(reporter):
+        _build_database_inner(force, build_config, presets, cli_custom_fasta)
+
+
+def _build_database_inner(
+    force: bool = False,
+    build_config: str = "",
+    presets: list[str] | None = None,
+    cli_custom_fasta: list[str] | None = None,
 ) -> None:
     dat_dir = _DB_DIR / "hmms"
 
@@ -410,7 +451,7 @@ def _build_database(
     # (no remote fetches) — the most likely intent for someone supplying private germlines.
     if presets:
         cfg = _expand_presets(presets)
-        _console.print(f"Using preset(s): {', '.join(presets)}")
+        _report(f"Using preset(s): {', '.join(presets)}")
     elif not build_config and not Path("build_config.yml").exists() and cli_custom_fasta:
         cfg = {
             "schema_version": 1,
@@ -421,17 +462,17 @@ def _build_database(
             "v_quest": {"enabled": False},
             "custom_fasta": [],
         }
-        _console.print("Using custom FASTA only (no IMGT/GENE-DB or OGRDB downloads).")
+        _report("Using custom FASTA only (no IMGT/GENE-DB or OGRDB downloads).")
     else:
         if build_config:
             config_path = Path(build_config)
-            _console.print(f"Using custom build config: {config_path}")
+            _report(f"Using custom build config: {config_path}")
         elif Path("build_config.yml").exists():
             config_path = Path("build_config.yml")
-            _console.print(f"Using custom build config: {config_path.resolve()}")
+            _report(f"Using custom build config: {config_path.resolve()}")
         else:
             config_path = _gracer_DIR / "build_database" / "default_build_config.yml"
-            _console.print(
+            _report(
                 "Using package default build config (IMGT/GENE-DB: human + mouse IG). "
                 "[dim]Tip: for TCR, VHH, or shark VNAR builds, try "
                 "--preset tcr / --preset vhh / --preset vnar; "
@@ -447,7 +488,7 @@ def _build_database(
 
     schema_version = cfg.get("schema_version", 1)
     if schema_version > 1:
-        _console.print(
+        _report(
             f"[yellow]Warning:[/yellow] build config schema_version {schema_version} "
             "is newer than this version of gracer (supports schema_version 1). "
             "Some fields may be ignored."
@@ -467,7 +508,7 @@ def _build_database(
     ]
     source_priority = cfg.get("source_priority", _SUPPORTED_PRIORITY)
     if source_priority not in _ACCEPTED_PRIORITIES:
-        _console.print(
+        _report(
             f"[yellow]Warning:[/yellow] source_priority {source_priority!r} differs from "
             f"the current supported order {_SUPPORTED_PRIORITY!r}; using default order."
         )
@@ -556,7 +597,7 @@ def _build_database(
         _IG_LOCI: frozenset[str] = frozenset({"IGH", "IGK", "IGL"})
         genedb_wrote_ig: set[str] = set()
         if use_genedb:
-            _console.print(
+            _report(
                 "[bold cyan]\\[1a/5][/bold cyan] Downloading from IMGT/GENE-DB..."
             )
             try:
@@ -597,7 +638,7 @@ def _build_database(
             ) not in genedb_wrote_ig
         ]
         if remaining_ogrdb:
-            _console.print("[bold cyan]\\[1b/5][/bold cyan] Downloading from OGRDB...")
+            _report("[bold cyan]\\[1b/5][/bold cyan] Downloading from OGRDB...")
             # Extract pinned set versions keyed by (label, strain) from resolved config
             pre_resolved: dict[tuple[str, str | None], dict[str, int]] = {}
             for item in fetch_ogrdb._expand_species_items(remaining_ogrdb):
@@ -634,7 +675,7 @@ def _build_database(
         # written by ogrdb/gene_db before writing.
         resolved_vquest_entries: list[dict[str, str]] = []
         if vquest_species:
-            _console.print(
+            _report(
                 "[bold cyan]\\[1c/5][/bold cyan] Downloading from IMGT/V-QUEST reference..."
             )
             genedb_written = {
@@ -666,7 +707,7 @@ def _build_database(
                 process_custom_fasta
             from gracer.exceptions import CustomFastaError
 
-            _console.print(
+            _report(
                 "[bold cyan]\\[1d/5][/bold cyan] Processing custom FASTA files..."
             )
             for entry in custom_fasta_list:
@@ -684,12 +725,12 @@ def _build_database(
         # + vnar) does not emit the IMGT line twice. Custom FASTA carries the
         # user's own provenance so no reminder is emitted for it.
         if ogrdb_written:
-            _console.print(_OGRDB_ATTRIBUTION)
+            _report(_OGRDB_ATTRIBUTION)
         if resolved_genedb_entries or resolved_vquest_entries:
-            _console.print(_IMGT_ATTRIBUTION)
+            _report(_IMGT_ATTRIBUTION)
 
         # ── Step 2: format alignments ───────────────────────────────────────
-        _console.print("[bold cyan]\\[2/5][/bold cyan] Formatting alignments...")
+        _report("[bold cyan]\\[2/5][/bold cyan] Formatting alignments...")
         format_alignments.main(
             work_dir=tmpdir,
             exclude_pseudogenes=exclude_pseudogenes,
@@ -697,7 +738,7 @@ def _build_database(
         )
 
         # ── Step 3 & 4: build + press HMMs (pyhmmer, no external binaries) ───
-        _console.print("[bold cyan]\\[3/5][/bold cyan] Building HMM database...")
+        _report("[bold cyan]\\[3/5][/bold cyan] Building HMM database...")
         alphabet = pyhmmer.easel.Alphabet.amino()
         background = pyhmmer.plan7.Background(alphabet)
         builder = pyhmmer.plan7.Builder(alphabet, architecture="hand")
@@ -744,7 +785,7 @@ def _build_database(
             for hmm in hmms:
                 hmm.write(fh)
 
-        _console.print("[bold cyan]\\[4/5][/bold cyan] Pressing HMM database...")
+        _report("[bold cyan]\\[4/5][/bold cyan] Pressing HMM database...")
         pyhmmer.hmmer.hmmpress(hmms, str(hmm_file_path))
 
         # ── Install results ─────────────────────────────────────────────────
@@ -797,7 +838,7 @@ def _build_database(
 
     # ── Optional: IgBLAST BLAST databases (reads from installed database.json) ──
     if shutil.which("makeblastdb"):
-        _console.print(
+        _report(
             "[bold cyan]\\[5/5][/bold cyan] Building IgBLAST databases..."
         )
         try:
@@ -814,11 +855,11 @@ def _build_database(
                 output_dir=_DB_DIR / "igblast_nt",
             )
         except Exception as exc:
-            _console.print(
+            _report(
                 f"[yellow]Warning:[/yellow] IgBLAST database build failed: {exc}"
             )
     else:
-        _console.print(
+        _report(
             "[yellow]makeblastdb not found — skipping IgBLAST database build.[/yellow] "
         )
 
@@ -870,7 +911,7 @@ def _build_database(
     expected_sha = expected.get("hmm_sha256")
     if expected_sha and expected_sha != new_sha:
         expected_ver = expected.get("gracer_version") or "unknown"
-        _console.print(
+        _report(
             f"[yellow]Warning:[/yellow] rebuilt HMM SHA-256 differs from the "
             f"value recorded in the supplied lockfile.\n"
             f"  expected {expected_sha}  (built under gracer {expected_ver})\n"
@@ -880,7 +921,7 @@ def _build_database(
             f"or upstream germline data changed since the lockfile was written."
         )
 
-    _console.print("[bold green]gracer database built successfully.[/bold green]")
+    _report("[bold green]gracer database built successfully.[/bold green]")
 
 
 def build_database(
@@ -888,6 +929,7 @@ def build_database(
     build_config: "str | Path | None" = None,
     custom_fasta: "str | Path | Sequence[str | Path] | None" = None,
     force: bool = False,
+    reporter: "_Reporter | None" = None,
 ) -> dict[str, Any]:
     """Build the HMM germline database from Python.
 
@@ -911,6 +953,11 @@ def build_database(
         the build is custom-only with no remote downloads.
     force:
         Rebuild even if a database already exists.
+
+    reporter:
+        Called with a progress message as each build step starts. Messages
+        carry Rich console markup, which the CLI renders and other callers can
+        ignore. Failures raise :class:`DatabaseError` rather than going here.
 
     Returns
     -------
@@ -941,6 +988,7 @@ def build_database(
         build_config=str(build_config) if build_config else "",
         presets=presets,
         cli_custom_fasta=custom_paths,
+        reporter=reporter,
     )
 
     info_path = _DB_DIR / "build_info.yml"

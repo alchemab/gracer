@@ -86,7 +86,7 @@ def __getattr__(name: str) -> object:
         )
         return globals()[name]
     if name in ("build_database", "save_build_config", "get_database_info"):
-        from .cli.build import build_database, get_database_info, save_build_config
+        from .build_database.pipeline import build_database, get_database_info, save_build_config
         globals().update(
             build_database=build_database,
             save_build_config=save_build_config,

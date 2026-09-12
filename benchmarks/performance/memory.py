@@ -268,7 +268,6 @@ def main() -> None:
             print("  No results collected for this dataset.")
             continue
         all_frames.append(df)
-        plot_results(df, dataset, args.outdir)
 
     if not all_frames:
         print("\nNo results to save.")
@@ -289,6 +288,13 @@ def main() -> None:
         )
     combined.to_csv(csv_path, index=False)
     print(f"\nCSV → {csv_path}")
+
+    # Plot from the merged table, not just this run, so a sweep that fills in a
+    # few counts still produces a figure covering the whole recorded series.
+    for dataset in args.datasets:
+        sub = combined[combined["dataset"] == dataset]
+        if not sub.empty:
+            plot_results(sub, dataset, args.outdir)
 
 
 if __name__ == "__main__":

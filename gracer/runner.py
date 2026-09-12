@@ -128,34 +128,62 @@ class HMMscanError(Exception):
 _T = TypeVar("_T")
 
 
-# Pool startup + IPC pickling overhead only pays off on very large batches.
-# HMMER backend threshold lowered: the pool is now created once outside the batch
-# loop (amortising spawn cost), so the per-batch threshold can be much smaller.
+# ── Pool sizing ──────────────────────────────────────────────────────────────
+# A worker is not free: ~96 MB resident for `hmmer` and ~127 MB for `nw` (the
+# NW kernel JIT-compiles per worker), almost all of it interpreter, numba and
+# numpy rather than gracer data — the germline database, HMMs and NW profiles
+# together are ~1.5 MB. Ten workers therefore cost ~1 GB before any sequence is
+# aligned, and that cost is flat in input size.
 #
-# The NW threshold is higher because its pool is spawned per call with the
-# profile set broadcast through the initializer — a flat ~1.1s tax (measured,
-# 10-core M-series) that a serial run avoids entirely. Break-even against the
-# serial path is ~2k sequences at ncpu=8; 7.5k keeps a margin on slower disks
-# and larger profile sets. Without this gate `number(..., backend="nw")` spawned
-# a full Pool even for a single sequence.
+# Speed, by contrast, saturates early on small inputs. Measured on OAS heavy,
+# 10-core M-series, restrict={"H"}, as (wall time / extra tree RSS):
 #
-# stream() gets a lower NW threshold than number()'s 7_500. number() decides
-# once, knowing the whole input, so it can afford to be conservative. stream()
-# never learns the total — that is the streaming contract — so it spawns the
-# Pool lazily and counts cumulatively across batches: the gate is really "has
-# this call shown enough work yet". Counting cumulatively rather than per batch
-# matters because the spawn is paid once per call and amortises over every
-# batch after it; a per-batch gate at this value would never fire at the
-# default batch_size=2_000.
+#     N        1 worker        2            4            10
+#     1 000    0.30s  36MB     0.45s 237MB  0.41s 411MB  0.48s  960MB
+#     5 000    1.58s  61MB     1.06s 293MB  0.74s 490MB  0.64s 1089MB
+#    10 000    3.27s  55MB     1.83s 347MB  1.15s 534MB  0.86s 1167MB
+#    50 000   15.92s  95MB     7.91s 483MB  4.44s 708MB  2.63s 1495MB
 #
-# 2_000 is chosen so a large job still spawns on its very first batch at the
-# default batch_size — the throughput path is unchanged (measured 4.44s vs
-# 4.58s at 50k/ncpu=8, i.e. noise). The entire win here is on short inputs,
-# which now skip the spawn outright. Break-even for the streaming path is ~2.9k,
-# so inputs landing between 2k and 2.9k pay ≲0.35s more than a serial run.
-_POOL_THRESHOLD_HMMER          = 1_000
-_POOL_THRESHOLD_PROFILE        = 7_500
-_POOL_THRESHOLD_PROFILE_STREAM = 2_000
+# So at 1k sequences a full pool was *slower* than running serially and cost
+# ~1 GB extra, and at 5k the last six workers bought 0.10s for 599 MB.
+# _pool_width therefore scales the worker count with the input instead of
+# jumping straight to ncpu, and returns 1 (meaning "no pool") below the point
+# where a second worker pays for itself.
+#
+# The divisors are set from the table above: one worker per 1,250 sequences for
+# `hmmer`, per 2,500 for `nw` (its workers cost more and its serial path is
+# faster, so it needs more work to justify one). Both reach full width well
+# before the sizes where throughput matters — 12.5k and 25k respectively.
+_POOL_SEQS_PER_WORKER_HMMER = 1_250
+_POOL_SEQS_PER_WORKER_NW    = 2_500
+
+
+def _pool_width(n_unique: int, ncpu: int, backend: str) -> int:
+    """Workers to use for ``n_unique`` sequences; 1 means run serially.
+
+    Only callers that know the whole input can use this — see the streaming
+    gates below for the case where the total is unknowable.
+    """
+    if ncpu <= 1:
+        return 1
+    per = _POOL_SEQS_PER_WORKER_NW if backend == "nw" else _POOL_SEQS_PER_WORKER_HMMER
+    return max(1, min(ncpu, n_unique // per))
+
+
+# stream() never learns the total — that is the streaming contract — so it
+# cannot size the pool by input. It spawns lazily at full width once it has
+# *seen* enough work to justify one, counting cumulatively across batches
+# because the spawn is paid once per call and amortises over every batch after
+# it. Sizing from the count seen so far was rejected: a width chosen from the
+# first few batches is stuck there for the rest of a long stream.
+#
+# The gates are where a full-width pool first beats the serial path in the
+# table above: ~2.5k for `hmmer` (0.48s vs 0.63s at 2k) and ~5k for `nw`, whose
+# pool is still a net loss at 2k (0.66s vs 0.38s serial, for 1.25 GB). The
+# previous values of 1_000 and 2_000 sat below their own break-even, so a
+# stream of that size paid ~1 GB to run *slower*.
+_POOL_THRESHOLD_HMMER_STREAM   = 2_500
+_POOL_THRESHOLD_PROFILE_STREAM = 5_000
 
 # Backend-specific score-threshold defaults. HMMER bit-scores and NW log2-odds
 # are on ~18 bits apart in on-target hits (see docs/score_threshold_calibration.md);
@@ -935,7 +963,11 @@ def number(
     if backend not in ("igblastp", "igblastn"):
         _maybe_warn_empty_filter(database, _hmmer_species, frozenset(restrict))
 
-    if backend == "nw" and ncpu > 1 and len(unique_inputs) >= _POOL_THRESHOLD_PROFILE:
+    # number() knows the whole input, so it can size the pool to it rather than
+    # gating a jump to ncpu; a width of 1 means the serial path below.
+    pool_width = _pool_width(n_unique, ncpu, backend)
+
+    if backend == "nw" and pool_width > 1:
         # run_gracer accumulates all results anyway, so the per-batch loop only
         # adds serial pool.map overhead here (stream_gracer still batches for
         # bounded memory). Dispatch every unique sequence in a single pool.map;
@@ -947,7 +979,7 @@ def number(
         # per-chunk time variance. Single chunk-per-worker leaves the slowest
         # chunk (long CDR3s, harder sequences) on the critical path; finer
         # chunks let idle workers pick up more work while the slow one runs.
-        n_chunks = max(ncpu, ncpu * 4)
+        n_chunks = pool_width * 4
         chunksize = max(1, math.ceil(len(all_named) / n_chunks))
         worker_args = [
             (
@@ -962,11 +994,11 @@ def number(
             )
             for i in range(0, len(all_named), chunksize)
         ]
-        with _POOL_CTX.Pool(ncpu, initializer=_nw_pool_init, initargs=(sp_profiles,)) as pool:
+        with _POOL_CTX.Pool(pool_width, initializer=_nw_pool_init, initargs=(sp_profiles,)) as pool:
             unique_results = list(
                 _chain.from_iterable(pool.map(_nw_shared_worker, worker_args))
             )
-    elif backend == "hmmer" and ncpu > 1:
+    elif backend == "hmmer":
         # Dispatch every unique sequence in a single pool.map — number() keeps
         # all results in memory anyway, so the per-batch loop only added serial
         # pool.map coordination overhead. Over-subscribe chunks (4× ncpu) so
@@ -975,8 +1007,8 @@ def number(
         user_frozen = frozenset(restrict)
         needs_preclass = sum(1 for b in CHAIN_BUCKETS.values() if user_frozen & b) > 1
         all_named = [(str(i), s) for i, s in enumerate(unique_inputs)]
-        if len(all_named) < _POOL_THRESHOLD_HMMER:
-            # Tiny input: Pool spawn cost dominates; run serially on main.
+        if pool_width <= 1:
+            # Too little work to pay for a worker; run serially on main.
             pre_profiles = (
                 get_filtered_profiles(database, _hmmer_species, restrict=None)
                 if needs_preclass else []
@@ -1005,7 +1037,7 @@ def number(
                 )
             else:
                 preds = [None] * len(all_named)
-            n_chunks = max(ncpu, ncpu * 4)
+            n_chunks = pool_width * 4
             chunksize = max(1, math.ceil(len(all_named) / n_chunks))
             chunk_args = [
                 (
@@ -1018,7 +1050,7 @@ def number(
                 for i in range(0, len(all_named), chunksize)
             ]
             with _POOL_CTX.Pool(
-                ncpu, initializer=_hmm_pool_init,
+                pool_width, initializer=_hmm_pool_init,
                 initargs=(database, user_frozen, species_prefix),
             ) as pool:
                 unique_results = list(
@@ -1318,18 +1350,26 @@ def _stream_iter(
             tuple(label_to_key(s) for s in _hmmer_species)
             if _hmmer_species else None
         )
-        pool = _POOL_CTX.Pool(
-            ncpu, initializer=_hmm_pool_init,
-            initargs=(database, user_frozen, species_prefix),
-        )
-        keep = _keep_pool(pool)
+        # Spawned lazily on the same cumulative-count rule as the nw branch
+        # below: a short stream should never pay for ten workers, which cost
+        # ~1 GB and, under ~2.5k sequences, are slower than running serially.
+        hmm_pool: "MPPool | None" = None
+        keep = False
+        seen_unique_h = 0
         try:
             for items in _grouper(batch_size, seq_items):
                 ids, batch = _unpack(items)
                 unique_seqs, batch_to_unique = _dedup_batch(batch)
-                if len(unique_seqs) >= _POOL_THRESHOLD_HMMER:
+                seen_unique_h += len(unique_seqs)
+                if hmm_pool is None and seen_unique_h >= _POOL_THRESHOLD_HMMER_STREAM:
+                    hmm_pool = _POOL_CTX.Pool(
+                        ncpu, initializer=_hmm_pool_init,
+                        initargs=(database, user_frozen, species_prefix),
+                    )
+                    keep = _keep_pool(hmm_pool)
+                if hmm_pool is not None:
                     unique_out = _hmm_pool_batch(
-                        unique_seqs, pool, ncpu, pre_profiles, needs_preclass,
+                        unique_seqs, hmm_pool, ncpu, pre_profiles, needs_preclass,
                         database, score_threshold, scheme, restrict,
                         assign_germline, assign_d_gene, assign_c_gene, species,
                         _hmmer_species, _emit_rows,
@@ -1347,9 +1387,9 @@ def _stream_iter(
         finally:
             # `with Pool()` would terminate on exit; the holder's owner does
             # that instead when the pool is handed over.
-            if not keep:
-                pool.terminate()
-                pool.join()
+            if hmm_pool is not None and not keep:
+                hmm_pool.terminate()
+                hmm_pool.join()
     else:
         # Serial: ncpu == 1.
         pre_profiles = (

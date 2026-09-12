@@ -527,3 +527,61 @@ class TestPublicHelpersReplacePrivateReaches:
 
         assert gracer.CHAIN_TYPE_TO_LOCUS["H"] == "IGH"
         assert gracer.LOCUS_TO_CHAIN["TRB"] == "B"
+
+
+class TestPoolWidthScalesWithInput:
+    """A worker costs ~96-127 MB resident and speed saturates early, so the
+    pool is sized to the input rather than jumping to ncpu. At the old gate
+    (1,000 for hmmer) a full pool was measurably *slower* than running serially
+    and cost ~1 GB extra.
+    """
+
+    def test_small_inputs_run_serially(self):
+        from gracer.runner import _pool_width
+
+        for backend in ("hmmer", "nw"):
+            assert _pool_width(1, 10, backend) == 1
+            assert _pool_width(1_000, 10, backend) == 1
+
+    def test_width_grows_with_input(self):
+        from gracer.runner import _pool_width
+
+        widths = [_pool_width(n, 10, "hmmer") for n in (1_000, 5_000, 10_000, 50_000)]
+        assert widths == sorted(widths), widths
+        assert widths[0] == 1 and widths[-1] == 10
+
+    def test_never_exceeds_ncpu(self):
+        from gracer.runner import _pool_width
+
+        for backend in ("hmmer", "nw"):
+            assert _pool_width(10_000_000, 4, backend) == 4
+            assert _pool_width(10_000_000, 10, backend) == 10
+
+    def test_ncpu_one_never_pools(self):
+        from gracer.runner import _pool_width
+
+        for backend in ("hmmer", "nw"):
+            assert _pool_width(10_000_000, 1, backend) == 1
+
+    def test_nw_needs_more_work_per_worker_than_hmmer(self):
+        # NW workers JIT-compile the kernel, so they cost more to start and its
+        # serial path is faster; it should stay narrower at the same input.
+        from gracer.runner import _pool_width
+
+        for n in (5_000, 10_000):
+            assert _pool_width(n, 10, "nw") <= _pool_width(n, 10, "hmmer")
+
+    @pytest.mark.parametrize("backend", ["hmmer", "nw"])
+    def test_results_identical_across_widths(self, backend):
+        # Whatever width is chosen, the output must not change.
+        _VH = ("QVQLVQSGVEVKKPGASVKVSCKASGYTFTNYYMYWVRQAPGQGLEWMGGINPSNGGTNFNE"
+               "KFKNRVTLTTDSSTTTAYMELKSLQFDDTAVYYCARRDYRFDMGFDYWGQGTTVTVSS")
+        _VL = ("EIVLTQSPATLSLSPGERATLSCRASKGVSTSGYSYLHWYQQKPGQAPRLLIYLASYLESGV"
+               "PARFSGSGSGTDFTLTISSLEPEDFAVYYCQHSRDLPLTFGGGTKVEIK")
+        seqs = [_VH, _VL] * 40
+        serial = number(seqs, ncpu=1, backend=backend)
+        pooled = number(seqs, ncpu=10, backend=backend)
+        assert len(serial) == len(pooled)
+        for a, b in zip(serial, pooled):
+            assert [d.chain_type for d in a.domains] == [d.chain_type for d in b.domains]
+            assert [list(d.numbering) for d in a.domains] == [list(d.numbering) for d in b.domains]

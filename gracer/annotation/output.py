@@ -617,9 +617,14 @@ class _RowBatch:
     holds a null or a float for it. They are merged per spill chunk so parts
     formatted in the pool print exactly what the whole chunk would have.
     ``nw_truncation_msg`` carries the NW single-domain warning, if any, for
-    the main process to print once.
+    the main process to print once. ``n_sequences`` is how many *input*
+    sequences the batch covers — not ``len(rows)``, which counts domains — so
+    a progress display can report input progress.
     """
-    __slots__ = ("rows", "layouts", "present", "nulls", "floats", "nw_truncation_msg")
+    __slots__ = (
+        "rows", "layouts", "present", "nulls", "floats", "nw_truncation_msg",
+        "n_sequences",
+    )
 
     def __init__(
         self,
@@ -629,6 +634,7 @@ class _RowBatch:
         nulls: set[str],
         floats: set[str],
         nw_truncation_msg: str | None = None,
+        n_sequences: int = 0,
     ) -> None:
         self.rows = rows
         self.layouts = layouts
@@ -636,6 +642,7 @@ class _RowBatch:
         self.nulls = nulls
         self.floats = floats
         self.nw_truncation_msg = nw_truncation_msg
+        self.n_sequences = n_sequences
 
 
 def _meta_candidates(annotate_regions: bool) -> list[str]:

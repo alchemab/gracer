@@ -415,7 +415,7 @@ def _row_batch(
         for r in rows_u:
             r["sequence_id"] = seq_id
         rows.extend(rows_u)
-    return _RowBatch(rows, layouts, present, nulls, floats, msg)
+    return _RowBatch(rows, layouts, present, nulls, floats, msg, len(ids))
 
 
 def _hmm_align_and_number_worker(args: tuple[Any, ...]) -> Any:
@@ -1459,6 +1459,35 @@ def stream_with_ids(
         yield id_queue.popleft(), result
 
 
+# Ticks per batch: the hmmer/nw path hands the writer whole _RowBatch objects,
+# so batch_size (default 2_000) is the natural granularity.
+def _tick_batches(
+    batches: "Iterator[_RowBatch]", progress: "Callable[[int], None]",
+) -> "Iterator[_RowBatch]":
+    for batch in batches:
+        yield batch
+        progress(batch.n_sequences)
+
+
+# Ticks in fixed chunks so the callback overhead stays negligible on the
+# per-result igblast path.
+_PROGRESS_TICK = 500
+
+
+def _tick_results(
+    labelled: "Iterator[tuple[str, SequenceResult]]", progress: "Callable[[int], None]",
+) -> "Iterator[tuple[str, SequenceResult]]":
+    pending = 0
+    for pair in labelled:
+        yield pair
+        pending += 1
+        if pending >= _PROGRESS_TICK:
+            progress(pending)
+            pending = 0
+    if pending:
+        progress(pending)
+
+
 def annotate(
     input: "Iterable[str] | Iterable[tuple[str, str]] | str | Path",
     outfile: str,
@@ -1476,6 +1505,7 @@ def annotate(
     sequence_column: str = "sequence_aa",
     id_column: str = "sequence_id",
     annotate_regions: bool = False,
+    progress: "Callable[[int], None] | None" = None,
 ) -> None:
     """End-to-end file-in-file-out: reads ``input`` (FASTA/CSV/TSV/Parquet
     path, iterable of sequences, or iterable of ``(id, seq)`` tuples), streams
@@ -1486,7 +1516,12 @@ def annotate(
     Pass ``"-"`` to write TSV to stdout.
 
     Peak memory is O(``batch_size``) both for input reading and for gracer's
-    compute; the intermediate parquet chunks used by the writer add O(50k) rows.
+    compute; the writer's spilled row parts add O(50k) rows.
+
+    ``progress``, if given, is called with the number of input sequences
+    finished since the last call — once per batch on the hmmer/nw path, in
+    fixed ticks on the igblast path. This is what lets the CLI show a progress
+    display without rebuilding the pipeline.
 
     See :func:`number` for shared parameter semantics (``backend``, ``species``,
     ``score_threshold``, ``ncpu``, ``batch_size``, etc.).
@@ -1515,6 +1550,8 @@ def annotate(
             _emit_rows=(annotate_regions, uuid4().hex),
             _pool_holder=pool_holder,
         )
+        if progress is not None:
+            batches = _tick_batches(batches, progress)
         try:
             write_row_batches(
                 batches, outfile, fmt,
@@ -1549,4 +1586,6 @@ def annotate(
         sequence_column=sequence_column,
         id_column=id_column,
     )
+    if progress is not None:
+        labelled = _tick_results(labelled, progress)
     writer(labelled, outfile, annotate_regions=annotate_regions)

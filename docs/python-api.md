@@ -68,7 +68,7 @@ Related entry points share the same parameters:
 - `stream(sequences, ...)` — generator variant; yields `SequenceResult` per input (bounded memory).
 - `stream_with_ids(input, ...)` — same, but yields `(id, result)` pairs; also accepts iterables of `(id, seq)` tuples.
 - `number_dataframe(df, ...)` — takes a DataFrame with a `sequence_aa` column, returns a joined DataFrame.
-- `annotate(input, outfile, ...)` — end-to-end file-in-file-out, writes TSV/CSV/Parquet.
+- `annotate(input, outfile, ...)` — end-to-end file-in-file-out, writes TSV/CSV/Parquet. This is what the `gracer` CLI runs; the CLI only parses and validates arguments, then calls it. Pass `progress=fn` to be called with the number of input sequences finished since the last call (per batch on the `hmmer`/`nw` backends), which is how the CLI drives its progress display.
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |

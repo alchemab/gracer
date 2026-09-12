@@ -1,12 +1,12 @@
 import sys
+from contextlib import contextmanager
 from enum import Enum
 from pathlib import Path
-from typing import Annotated, Iterator
+from typing import Annotated, Callable, Iterator
 
 import typer
 
 from gracer.cli.common import _err, app
-from gracer.models import SequenceResult
 
 
 class Scheme(str, Enum):
@@ -34,17 +34,23 @@ class Locus(str, Enum):
     TRD = "TRD"
 
 
-def _progress_wrap(
-    labelled_results: Iterator[tuple[str, SequenceResult]],
-    description: str = "Annotating",
-) -> Iterator[tuple[str, SequenceResult]]:
-    """Yield ``(id, result)`` pairs while updating an indeterminate Rich
-    progress display on stderr. Ticks in fixed-size chunks so overhead is
-    negligible."""
+@contextmanager
+def _progress_reporter(
+    enabled: bool, description: str = "Annotating",
+) -> Iterator["Callable[[int], None] | None"]:
+    """Yield a callback that advances an indeterminate Rich progress display on
+    stderr, or ``None`` when ``enabled`` is False.
+
+    ``runner.annotate`` calls the callback with the number of input sequences
+    finished since the last call, so the CLI gets its display without
+    reimplementing the pipeline.
+    """
+    if not enabled:
+        yield None
+        return
+
     from rich.progress import (Progress, SpinnerColumn, TextColumn,
                                TimeElapsedColumn)
-
-    _TICK_EVERY = 500
 
     with Progress(
         SpinnerColumn(),
@@ -55,15 +61,7 @@ def _progress_wrap(
         transient=False,
     ) as progress:
         task_id = progress.add_task(description, total=None)
-        pending = 0
-        for pair in labelled_results:
-            yield pair
-            pending += 1
-            if pending >= _TICK_EVERY:
-                progress.update(task_id, advance=pending)
-                pending = 0
-        if pending:
-            progress.update(task_id, advance=pending)
+        yield lambda n: progress.update(task_id, advance=n)
 
 
 def _stdin_id_seq_pairs(
@@ -265,24 +263,12 @@ def annotate(
             outfile = str(_in_path.with_name(f"{_in_path.stem}_gracer_output.tsv"))
 
     from gracer.annotation.germline import _ensure_loaded as _load_germlines
-    from gracer.runner import (airr_csv_output, airr_parquet_output,
-                                  airr_tsv_output, all_species,
-                                  stream_with_ids)
+    from gracer.runner import all_species
+    from gracer.runner import annotate as _annotate
 
     _load_germlines()
 
     scheme_value = scheme.value
-
-    _out_suffix = Path(outfile).suffix.lower()
-    _out_base_suffix = (
-        Path(Path(outfile).stem).suffix.lower() if _out_suffix == ".gz" else _out_suffix
-    )
-    if _out_base_suffix == ".parquet":
-        output_format = "parquet"
-    elif _out_base_suffix == ".csv":
-        output_format = "csv"
-    else:
-        output_format = "tsv"
 
     if outfile != "-":
         out_dir = Path(outfile).parent
@@ -314,7 +300,7 @@ def annotate(
         # Non-IMGT/AHo scheme definitions cover IG only, not TCRs — default to IG.
         resolved_restrict = {"H", "K", "L"}
 
-    effective_ncpu = ncpu if ncpu > 0 else None  # None → stream_with_ids uses os.cpu_count()
+    effective_ncpu = ncpu if ncpu > 0 else None  # None → annotate() uses os.cpu_count()
 
     species = None
     if restrict_species:
@@ -353,7 +339,7 @@ def annotate(
         assign_germline = True
 
     # Stdin is materialised (auto-detect needs to peek at bytes); file paths
-    # flow through stream_with_ids untouched so tabular chunks stream.
+    # flow through annotate() untouched so tabular chunks stream.
     if input_file == "-":
         try:
             labelled_input: "str | list[tuple[str, str]]" = _stdin_id_seq_pairs(
@@ -368,31 +354,23 @@ def annotate(
         labelled_input = input_file
 
     try:
-        _writer = {
-            "parquet": airr_parquet_output,
-            "csv": airr_csv_output,
-            "tsv": airr_tsv_output,
-        }[output_format]
-        _stream = stream_with_ids(
-            labelled_input,
-            scheme=scheme_value,
-            restrict=resolved_restrict,
-            ncpu=effective_ncpu,
-            assign_germline=assign_germline,
-            assign_d_gene=assign_d_gene,
-            assign_c_gene=assign_c_gene,
-            species=species,
-            score_threshold=score_threshold,
-            backend=runner_backend,
-            sequence_column=sequence_column,
-        )
-        if sys.stderr.isatty():
-            _stream = _progress_wrap(_stream)
-        _writer(
-            _stream,
-            outfile,
-            annotate_regions=annotate_regions or igblast_mode,
-        )
+        with _progress_reporter(enabled=sys.stderr.isatty()) as tick:
+            _annotate(
+                labelled_input,
+                outfile,
+                scheme=scheme_value,
+                restrict=resolved_restrict,
+                ncpu=effective_ncpu,
+                assign_germline=assign_germline,
+                assign_d_gene=assign_d_gene,
+                assign_c_gene=assign_c_gene,
+                species=species,
+                score_threshold=score_threshold,
+                backend=runner_backend,
+                sequence_column=sequence_column,
+                annotate_regions=annotate_regions or igblast_mode,
+                progress=tick,
+            )
 
     except Exception as e:
         _err.print(f"[bold red]Error:[/bold red] {e}")

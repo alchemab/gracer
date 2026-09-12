@@ -278,3 +278,59 @@ def test_cli_strict_airr_flag_removed(fasta_file, tmp_path):
         ["annotate", str(fasta_file), "--outfile", str(tmp_path / "out.tsv"), "--strict-airr"],
     )
     assert result.exit_code != 0
+
+
+class TestCLIIsALayerOverTheAPI:
+    """The CLI must delegate to ``gracer.annotate`` rather than rebuild the
+    pipeline. It used to wire ``stream_with_ids`` to the writers itself, which
+    let the two drift: identical output, but the CLI ran the pre-parallel
+    writer and was ~2x slower on large inputs with nothing to catch it.
+    """
+
+    @pytest.mark.parametrize("suffix", [".tsv", ".csv"])
+    @pytest.mark.parametrize("backend", ["hmmer", "nw"])
+    def test_cli_output_matches_annotate(self, fasta_file, tmp_path, suffix, backend):
+        from gracer import annotate
+
+        cli_out = tmp_path / f"cli{suffix}"
+        api_out = tmp_path / f"api{suffix}"
+        result = runner.invoke(
+            app,
+            ["annotate", str(fasta_file), "--outfile", str(cli_out),
+             "--backend", backend, "--ncpu", "1", "--regions"],
+        )
+        assert result.exit_code == 0, result.output
+        annotate(str(fasta_file), str(api_out), backend=backend, ncpu=1,
+                 annotate_regions=True)
+        assert cli_out.read_bytes() == api_out.read_bytes()
+
+    def test_cli_does_not_rebuild_the_pipeline(self):
+        """Guard the delegation itself: the CLI module should not reach for the
+        writers or the result stream directly."""
+        import inspect
+
+        from gracer.cli import run as cli_run
+
+        src = inspect.getsource(cli_run)
+        for symbol in ("airr_tsv_output", "airr_csv_output", "airr_parquet_output"):
+            assert symbol not in src, f"CLI references {symbol}; it should call annotate()"
+        assert "stream_with_ids(" not in src
+
+
+class TestAnnotateProgressCallback:
+    def test_progress_reports_input_sequence_count(self, fasta_file, tmp_path):
+        from gracer import annotate
+
+        seen: list[int] = []
+        annotate(str(fasta_file), str(tmp_path / "out.tsv"), ncpu=1, backend="nw",
+                 batch_size=2, progress=seen.append)
+        n_input = len(_parse_fasta(fasta_file))
+        assert sum(seen) == n_input
+        assert len(seen) > 1, "batch_size=2 should produce several ticks"
+
+    def test_progress_is_optional(self, fasta_file, tmp_path):
+        from gracer import annotate
+
+        out = tmp_path / "out.tsv"
+        annotate(str(fasta_file), str(out), ncpu=1, backend="nw")
+        assert out.exists()

@@ -63,6 +63,25 @@ Key modules:
 
 Top-level [gracer/\_\_init\_\_.py](gracer/__init__.py) exports everything via a lazy `__getattr__` so that `import gracer` doesn't pay for pyhmmer / numba / germline JSON load until a public function is actually touched. When adding a new public API entry, register it in both `__all__` and the `__getattr__` dispatch.
 
+## Benchmarking
+
+**A performance suite already exists in [benchmarks/performance/](benchmarks/performance/). Use it before writing anything custom.** Run it through the unified entry point from the repo root:
+
+```bash
+python -m benchmarks.performance speed --counts 1000 5000 50000   # wall time, per tool
+python -m benchmarks.performance memory --counts 1000 50000       # peak RSS, per tool
+python -m benchmarks.performance germline                         # V/J call accuracy
+python -m benchmarks.performance regions                          # CDR/FWR agreement
+python -m benchmarks.performance profile --count 500              # cProfile the pipeline
+```
+
+Each tool runs in an isolated subprocess so HMM databases, numba JIT caches and worker pools don't leak between them; results land in `benchmarks/performance/results/` and the plotters run automatically. Comparison tools (antpack, immunum, anarci, anarcii, polars) are **not** in the repo `.venv` — they live in the `gracer` conda env, so invoke the suite with that interpreter.
+
+A throwaway script is justified only for something the suite genuinely cannot express (isolating one function, A/B-ing two git revisions). When that happens, prefer extending the suite. Two properties are easy to get wrong by hand and are already handled there:
+
+- **Memory must be sampled over the whole process tree** (`utils.peak_rss_mb`, `include_children=True` by default). gracer does its work in a spawned Pool, so parent-only sampling reported it at 2–5 MB against a real ~2 GB.
+- **Wall-clock timings on a dev machine drift ~30% with thermal state.** Only same-session, alternating A/B pairs mean anything; the suite's repeat/median handling covers the single-revision case.
+
 ## Non-obvious gotchas
 
 - **`nw` backend is single-domain by design.** The default backend is `hmmer` (multi-domain capable); `nw` is opt-in via `backend="nw"` for the speed-conscious single-domain path. If a caller on `nw` feeds a multi-domain construct (scFv, bispecific), only the best-scoring domain is returned — switch back to `hmmer` for those. The threshold argument (`score_threshold`) has a backend-specific default — 80 for `hmmer` (bit-score) vs 98 for `nw` (log2-odds); the scales sit ~18 bits apart, so a single default would filter unevenly. See [docs/score_threshold_calibration.md](docs/score_threshold_calibration.md).

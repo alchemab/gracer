@@ -4,6 +4,12 @@ Peak RSS memory benchmark coordinator — each tool runs in an isolated subproce
 Each subprocess starts with a clean memory baseline, eliminating GC carry-over
 between tools that caused noisy measurements.
 
+Every tool is sampled over its whole process tree (see ``utils.peak_rss_mb``).
+Parent-only sampling used to be the default for everything except anarci,
+which made the comparison meaningless: gracer runs its work in a spawned
+multiprocessing.Pool, so it was reported at 2-5 MB when the real figure is
+near 2 GB.
+
 Usage (from benchmarks/performance/):
     python memory.py
     python memory.py --datasets oas_heavy --counts 1000 5000 10000 50000 100000

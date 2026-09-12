@@ -327,17 +327,23 @@ def read_fasta_named(path: Path) -> list[tuple[str, str]]:
 def peak_rss_mb(
     fn: Callable[[], None],
     interval: float = 0.05,
-    include_children: bool = False,
+    include_children: bool = True,
 ) -> tuple[float, float]:
     """Run ``fn()`` while sampling RSS in a background thread. Returns
     ``(peak_delta_mb, elapsed_s)``. Baseline is captured after a ``gc.collect()``
     so caller-held state does not leak into the measurement.
 
-    If ``include_children`` is True, each sample sums parent RSS with the RSS
-    of every recursive child process alive at that instant — needed for tools
-    like anarci that Popen ``hmmscan`` and fork worker processes. This
-    over-counts fork-shared pages on macOS (no PSS available), so the number
-    is an upper bound.
+    Each sample sums parent RSS with the RSS of every recursive child process
+    alive at that instant. **This must stay on for any cross-tool comparison.**
+    gracer does its work in a spawned ``multiprocessing.Pool``, so parent-only
+    sampling attributes almost none of its footprint to it — it reported 2-5 MB
+    at 100k sequences, against a real figure near 2 GB — and anarci likewise
+    forks workers and Popens ``hmmscan``. Parent-only numbers are only
+    meaningful for a single-process tool.
+
+    Caveat: summing RSS over a process tree over-counts pages shared by fork on
+    macOS, where psutil exposes no PSS, so a forking tool's number is an upper
+    bound. gracer spawns rather than forks, so little is shared for it.
     """
     import psutil
 

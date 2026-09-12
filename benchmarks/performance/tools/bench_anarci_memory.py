@@ -5,7 +5,7 @@ in-memory list is dropped. The measured ``run()`` re-reads the FASTA into a
 named ``[(id, seq), ...]`` list, then calls ``run_anarci`` which internally
 forks ``ncpu`` Python workers and each Popens ``hmmscan``.
 
-RSS is sampled with ``include_children=True`` so the transient hmmscan
+RSS is sampled over the whole process tree (peak_rss_mb's default) so the hmmscan
 processes and forked Pool workers are captured. Note: on macOS this
 over-counts fork-shared pages (no PSS available), so the reported number is
 an upper bound on true residency.
@@ -68,7 +68,7 @@ def main():
                 _anarci_run(named, scheme=SCHEME, output=False, ncpu=args.ncpu,
                             allow=allow, allowed_species=["human"])
 
-        mem, elapsed = peak_rss_mb(run, include_children=True)
+        mem, elapsed = peak_rss_mb(run)  # whole tree (the default)
 
     print(json.dumps({"tool": args.label, "peak_mb": mem, "elapsed_s": elapsed}))
 

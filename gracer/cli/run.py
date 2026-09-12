@@ -262,11 +262,9 @@ def annotate(
                 _in_path = _in_path.with_suffix("")
             outfile = str(_in_path.with_name(f"{_in_path.stem}_gracer_output.tsv"))
 
-    from gracer.annotation.germline import _ensure_loaded as _load_germlines
-    from gracer.runner import all_species
+    from gracer.loci import LOCUS_TO_CHAIN
     from gracer.runner import annotate as _annotate
-
-    _load_germlines()
+    from gracer.runner import available_species, scheme_supports_species
 
     scheme_value = scheme.value
 
@@ -276,44 +274,32 @@ def annotate(
             _err.print("[bold red]Error:[/bold red] Output directory does not exist.")
             raise typer.Exit(1)
 
-    _LOCUS_TO_CHAIN = {
-        "IGH": "H",
-        "IGK": "K",
-        "IGL": "L",
-        "TRA": "A",
-        "TRB": "B",
-        "TRG": "G",
-        "TRD": "D",
-    }
-    resolved_restrict: set[str]
+    resolved_restrict: set[str] | None
     if restrict:
-        resolved_restrict = {_LOCUS_TO_CHAIN[locus.value] for locus in restrict}
+        resolved_restrict = {LOCUS_TO_CHAIN[locus.value] for locus in restrict}
         if scheme_value not in ("imgt", "aho") and resolved_restrict - {"H", "K", "L"}:
             _err.print(
                 f"[bold red]Error:[/bold red] TCR chains can only be numbered with IMGT or AHo schemes, "
                 f"not {scheme_value!r}."
             )
             raise typer.Exit(1)
-    elif scheme_value in ("imgt", "aho"):
-        resolved_restrict = {"H", "K", "L", "A", "B", "G", "D"}
     else:
-        # Non-IMGT/AHo scheme definitions cover IG only, not TCRs — default to IG.
-        resolved_restrict = {"H", "K", "L"}
+        # Unset: annotate() picks the default, narrowing to IG under schemes
+        # whose position definitions cover IG only (chothia/kabat/martin).
+        resolved_restrict = None
 
     effective_ncpu = ncpu if ncpu > 0 else None  # None → annotate() uses os.cpu_count()
 
     species = None
     if restrict_species:
-        species_lookup = {s.lower(): s for s in all_species}
+        species_lookup = {s.lower(): s for s in available_species()}
         match = species_lookup.get(restrict_species.lower())
         if match is None:
             _err.print(f"[bold red]Error:[/bold red] Unknown species '{restrict_species}'.")
             raise typer.Exit(1)
-        # Shark VNAR has a deleted CDR2 and non-canonical framework, so
-        # Chothia/Kabat/Martin positions are undefined for it. Catch the
-        # mismatch here rather than crashing deep inside the numbering pass.
-        from gracer.runner import _VNAR_SPECIES_LABELS
-        if match in _VNAR_SPECIES_LABELS and scheme_value not in ("imgt", "aho"):
+        # Catch an unsupported scheme/species pair here rather than crashing
+        # deep inside the numbering pass.
+        if not scheme_supports_species(scheme_value, match):
             _err.print(
                 f"[bold red]Error:[/bold red] Shark VNAR species {match!r} can only be "
                 f"numbered with IMGT or AHo, not {scheme_value!r}. VNAR has a deleted "

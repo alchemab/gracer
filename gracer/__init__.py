@@ -12,6 +12,10 @@ __all__ = [
     "annotate",
     "number_dataframe",
     "to_dataframe",
+    "available_species",
+    "scheme_supports_species",
+    "CHAIN_TYPE_TO_LOCUS",
+    "LOCUS_TO_CHAIN",
     "get_genedb_dataframe",
     "get_ogrdb_dataframe",
     "build_database",
@@ -57,6 +61,20 @@ def __getattr__(name: str) -> object:
             annotate=annotate,
             number_dataframe=number_dataframe,
             to_dataframe=to_dataframe,
+        )
+        return globals()[name]
+    if name in ("available_species", "scheme_supports_species"):
+        from .runner import available_species, scheme_supports_species
+        globals().update(
+            available_species=available_species,
+            scheme_supports_species=scheme_supports_species,
+        )
+        return globals()[name]
+    if name in ("CHAIN_TYPE_TO_LOCUS", "LOCUS_TO_CHAIN"):
+        from .loci import CHAIN_TYPE_TO_LOCUS, LOCUS_TO_CHAIN
+        globals().update(
+            CHAIN_TYPE_TO_LOCUS=CHAIN_TYPE_TO_LOCUS,
+            LOCUS_TO_CHAIN=LOCUS_TO_CHAIN,
         )
         return globals()[name]
     if name in ("get_genedb_dataframe", "get_ogrdb_dataframe"):

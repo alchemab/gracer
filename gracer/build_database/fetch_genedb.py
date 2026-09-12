@@ -29,6 +29,7 @@ from typing import Any, NamedTuple
 import requests
 
 from . import key_to_label
+from ..loci import LOCUS_TO_CHAIN
 from .translate import _d_six_frame, _translate, _translate_gapped_nt
 
 
@@ -167,10 +168,7 @@ _NO_LIGHT_CHAIN = frozenset({
 
 _REGION_GENE = {"V-REGION": "V", "J-REGION": "J", "D-REGION": "D"}
 
-_LOCUS_TO_CHAIN = {
-    "IGH": "H", "IGK": "K", "IGL": "L",
-    "TRA": "A", "TRB": "B", "TRG": "G", "TRD": "D",
-}
+_LOCUS_TO_CHAIN = LOCUS_TO_CHAIN
 
 # (species_key, chain, gene_type) → [(header, seq), ...]
 Buckets = dict[tuple[str, str, str], list[tuple[str, str]]]

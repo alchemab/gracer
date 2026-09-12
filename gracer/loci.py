@@ -1,0 +1,34 @@
+"""AIRR locus names and the chain-type codes gracer uses internally.
+
+Leaf module: imports nothing from gracer, so every layer (numbering,
+annotation, build_database, cli) can depend on it. The mapping used to be
+declared separately in four of them.
+
+gracer identifies a chain by a single letter internally (``H``, ``K``, ``L``
+for immunoglobulin; ``A``, ``B``, ``G``, ``D`` for T-cell receptor) because
+that is how the HMM and profile names are suffixed. AIRR output and the CLI
+speak in locus names (``IGH``, ``TRB``, …).
+"""
+from __future__ import annotations
+
+CHAIN_TYPE_TO_LOCUS: dict[str, str] = {
+    "H": "IGH",
+    "K": "IGK",
+    "L": "IGL",
+    "A": "TRA",
+    "B": "TRB",
+    "G": "TRG",
+    "D": "TRD",
+}
+
+LOCUS_TO_CHAIN: dict[str, str] = {locus: chain for chain, locus in CHAIN_TYPE_TO_LOCUS.items()}
+
+#: Chain types carried by immunoglobulin loci. The Chothia, Kabat and Martin
+#: scheme definitions only cover these; IMGT and AHo additionally handle TCR.
+IG_CHAINS: frozenset[str] = frozenset({"H", "K", "L"})
+
+#: Chain types carried by T-cell receptor loci.
+TCR_CHAINS: frozenset[str] = frozenset({"A", "B", "G", "D"})
+
+#: Every chain type gracer can number.
+ALL_CHAINS: frozenset[str] = IG_CHAINS | TCR_CHAINS

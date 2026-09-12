@@ -27,6 +27,7 @@ from .annotation.germline import all_germlines  # noqa: F401 — re-exported; cl
 from .annotation.germline import _batch_germline_assignment, _DomainSpec, _ensure_loaded
 from .annotation.germline import all_species as all_species  # noqa: F401 — re-exported; cli imports via runner
 from .build_database import label_to_key
+from .loci import ALL_CHAINS, IG_CHAINS, LOCUS_TO_CHAIN  # noqa: F401 — LOCUS_TO_CHAIN re-exported for cli
 from .numbering import StateVector
 from .numbering.compact import _CompactNumbering
 from .numbering.hmm import HMM_path, _get_hmms, run_hmmer  # noqa: F401 — re-exported
@@ -632,7 +633,57 @@ def _number_sequence_from_alignment(
     return fn(state_vector, sequence, chain_type)
 
 
-_DEFAULT_ALLOW = frozenset(["H", "K", "L", "A", "B", "G", "D"])
+# Every chain type gracer can number. Public entry points default `restrict`
+# to None ("unspecified") and resolve it through _resolve_restrict, which picks
+# this or the IG subset depending on the scheme.
+_DEFAULT_ALLOW = frozenset(ALL_CHAINS)
+
+# Schemes whose position definitions cover TCR as well as immunoglobulin.
+_TCR_CAPABLE_SCHEMES = frozenset({"imgt", "aho"})
+
+
+def available_species() -> list[str]:
+    """Species present in the loaded germline database, loading it if needed.
+
+    The CLI validates ``--restrict-species`` against this before starting work;
+    exposing it publicly saves callers reaching for the private loader that
+    populates ``all_species``.
+    """
+    _ensure_loaded()
+    return list(all_species)
+
+
+def scheme_supports_species(scheme: str, species: str) -> bool:
+    """Whether ``scheme`` can number domains from ``species``.
+
+    Only shark VNAR is restricted: it has a deleted CDR2 and a non-canonical
+    framework, so Chothia/Kabat/Martin positions are undefined for it and
+    :func:`number` hard-fails on such a hit. Callers that know the species up
+    front (the CLI does, from --restrict-species) can check first and give a
+    better error than a mid-run exception.
+    """
+    return not (species in _VNAR_SPECIES_LABELS and scheme.lower() not in _TCR_CAPABLE_SCHEMES)
+
+
+def _resolve_restrict(
+    restrict: "frozenset[str] | set[str] | None", scheme: str,
+) -> "frozenset[str] | set[str]":
+    """Pick the chain types to accept when the caller did not say.
+
+    ``None`` means unspecified, and narrows to immunoglobulin under a scheme
+    that cannot number TCR chains.
+
+    Chothia, Kabat and Martin define positions for IG only, so a TCR domain has
+    nowhere to go under them. Left at the full default, such a domain used to
+    reach the scheme dispatch and raise SchemeError, failing the whole run
+    because of one off-target hit. Skipping those chains matches what the CLI
+    has always done and treats the scheme choice as the statement of intent it
+    is. An explicit ``restrict`` is always honoured — asking for a TCR chain
+    under Chothia still raises, which is the right answer for a direct request.
+    """
+    if restrict is not None:
+        return restrict
+    return _DEFAULT_ALLOW if scheme.lower() in _TCR_CAPABLE_SCHEMES else IG_CHAINS
 
 
 def number_sequences_from_alignment(
@@ -772,7 +823,7 @@ def number(
     ncpu: int | None = None,
     scheme: str = "imgt",
     database: str = "germline",
-    restrict: frozenset[str] | set[str] = _DEFAULT_ALLOW,
+    restrict: frozenset[str] | set[str] | None = None,
     assign_germline: bool = False,
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,
@@ -857,6 +908,7 @@ def number(
         raise SchemeError(
             f"Unrecognised scheme: {scheme!r}. Choose from: {', '.join(sorted(valid_schemes))}"
         )
+    restrict = _resolve_restrict(restrict, scheme)
     _ensure_loaded()
 
     # Global dedup distinguishes number() from stream() (which dedups
@@ -1021,7 +1073,7 @@ def stream(
     ncpu: int | None = None,
     scheme: str = "imgt",
     database: str = "germline",
-    restrict: frozenset[str] | set[str] = _DEFAULT_ALLOW,
+    restrict: frozenset[str] | set[str] | None = None,
     assign_germline: bool = False,
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,
@@ -1085,7 +1137,7 @@ def _stream_iter(
     ncpu: int | None = None,
     scheme: str = "imgt",
     database: str = "germline",
-    restrict: frozenset[str] | set[str] = _DEFAULT_ALLOW,
+    restrict: frozenset[str] | set[str] | None = None,
     assign_germline: bool = False,
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,
@@ -1130,6 +1182,7 @@ def _stream_iter(
         raise SchemeError(
             f"Unrecognised scheme: {scheme!r}. Choose from: {', '.join(sorted(valid_schemes))}"
         )
+    restrict = _resolve_restrict(restrict, scheme)
     _ensure_loaded()
 
     score_threshold = _resolve_score_threshold(score_threshold, backend)
@@ -1335,7 +1388,7 @@ def number_dataframe(
     ncpu: int | None = None,
     scheme: str = "imgt",
     database: str = "germline",
-    restrict: frozenset[str] | set[str] = _DEFAULT_ALLOW,
+    restrict: frozenset[str] | set[str] | None = None,
     assign_germline: bool = False,
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,
@@ -1403,7 +1456,7 @@ def stream_with_ids(
     ncpu: int | None = None,
     scheme: str = "imgt",
     database: str = "germline",
-    restrict: frozenset[str] | set[str] = _DEFAULT_ALLOW,
+    restrict: frozenset[str] | set[str] | None = None,
     assign_germline: bool = False,
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,
@@ -1494,7 +1547,7 @@ def annotate(
     ncpu: int | None = None,
     scheme: str = "imgt",
     database: str = "germline",
-    restrict: frozenset[str] | set[str] = _DEFAULT_ALLOW,
+    restrict: frozenset[str] | set[str] | None = None,
     assign_germline: bool = False,
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,

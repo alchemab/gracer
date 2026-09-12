@@ -36,13 +36,11 @@ from pathlib import Path
 from typing import Any
 
 from ..exceptions import GracerError
+from ..loci import LOCUS_TO_CHAIN
 from ..models import DomainResult, GermlinesDict, SequenceResult
 from .germline import GermlineHit
 
-_LOCUS_TO_CHAIN = {
-    "IGH": "H", "IGK": "K", "IGL": "L",
-    "TRA": "A", "TRB": "B", "TRG": "G", "TRD": "D",
-}
+_LOCUS_TO_CHAIN = LOCUS_TO_CHAIN
 
 _SPECIES_TO_IGBLAST_ORG: dict[str, str] = {
     "Homo_sapiens": "human",

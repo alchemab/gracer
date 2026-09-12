@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Iterable, Sequence
 if TYPE_CHECKING:
     from ..models import SequenceResult
 
+from ..loci import CHAIN_TYPE_TO_LOCUS
 from ..numbering.compact import _CompactNumbering
 from .germline import GermlineHit  # noqa: F401 — re-exported for type-checking consumers
 
@@ -124,15 +125,9 @@ def extract_regions(numbering: Any, scheme: str, chain_type: str) -> dict[str, s
     return {label: "".join(aas) for label, aas in buckets_l.items()}
 
 
-_CHAIN_TYPE_TO_LOCUS = {
-    "H": "IGH",
-    "K": "IGK",
-    "L": "IGL",
-    "A": "TRA",
-    "B": "TRB",
-    "G": "TRG",
-    "D": "TRD",
-}
+# Re-exported under the historical private name; the mapping itself lives in
+# gracer.loci so every layer shares one declaration.
+_CHAIN_TYPE_TO_LOCUS = CHAIN_TYPE_TO_LOCUS
 
 # Meta fields output in non-strict mode (preserves all GRACER extensions).
 _META_FIELDS = [

@@ -447,3 +447,83 @@ def test_vnar_hits_accept_imgt_scheme():
         assert "IMGT scheme" not in str(exc), (
             f"IMGT was rejected for shark species by the VNAR guard: {exc}"
         )
+
+
+class TestRestrictDefaultFollowsScheme:
+    """Chothia/Kabat/Martin define positions for IG only. Left unspecified,
+    `restrict` narrows to IG under those schemes so an off-target TCR hit is
+    skipped rather than failing the run — matching what the CLI has always
+    done. An explicit restrict is honoured either way.
+    """
+
+    def test_imgt_and_aho_keep_every_chain(self):
+        from gracer.runner import _DEFAULT_ALLOW, _resolve_restrict
+
+        for scheme in ("imgt", "aho"):
+            assert _resolve_restrict(None, scheme) == _DEFAULT_ALLOW
+
+    @pytest.mark.parametrize("scheme", ["chothia", "kabat", "martin"])
+    def test_ig_only_schemes_narrow_to_ig(self, scheme):
+        from gracer.runner import _resolve_restrict
+
+        assert set(_resolve_restrict(None, scheme)) == {"H", "K", "L"}
+
+    def test_explicit_restrict_is_honoured(self):
+        from gracer.runner import _resolve_restrict
+
+        assert _resolve_restrict({"A", "B"}, "chothia") == {"A", "B"}
+        assert _resolve_restrict({"H"}, "imgt") == {"H"}
+
+    def test_case_insensitive_scheme(self):
+        from gracer.runner import _resolve_restrict
+
+        assert set(_resolve_restrict(None, "Chothia")) == {"H", "K", "L"}
+
+
+class TestLocusMappingIsSharedNotCopied:
+    """The locus/chain mapping lived in four modules; they must all be the one
+    declaration in gracer.loci so adding a locus is a single edit."""
+
+    def test_all_consumers_share_one_object(self):
+        from gracer.annotation.igblast import _LOCUS_TO_CHAIN as igblast_map
+        from gracer.annotation.output import _CHAIN_TYPE_TO_LOCUS as output_map
+        from gracer.build_database.fetch_genedb import _LOCUS_TO_CHAIN as genedb_map
+        from gracer.loci import CHAIN_TYPE_TO_LOCUS, LOCUS_TO_CHAIN
+
+        assert output_map is CHAIN_TYPE_TO_LOCUS
+        assert igblast_map is LOCUS_TO_CHAIN
+        assert genedb_map is LOCUS_TO_CHAIN
+
+    def test_mappings_are_inverses(self):
+        from gracer.loci import CHAIN_TYPE_TO_LOCUS, LOCUS_TO_CHAIN
+
+        assert {v: k for k, v in CHAIN_TYPE_TO_LOCUS.items()} == LOCUS_TO_CHAIN
+
+    def test_chain_sets_partition_all_chains(self):
+        from gracer.loci import ALL_CHAINS, CHAIN_TYPE_TO_LOCUS, IG_CHAINS, TCR_CHAINS
+
+        assert IG_CHAINS | TCR_CHAINS == ALL_CHAINS
+        assert not IG_CHAINS & TCR_CHAINS
+        assert set(ALL_CHAINS) == set(CHAIN_TYPE_TO_LOCUS)
+
+
+class TestPublicHelpersReplacePrivateReaches:
+    def test_available_species_loads_and_returns(self):
+        import gracer
+
+        species = gracer.available_species()
+        assert species and "Homo sapiens" in species
+
+    def test_scheme_supports_species(self):
+        import gracer
+
+        assert gracer.scheme_supports_species("imgt", "Homo sapiens")
+        assert gracer.scheme_supports_species("chothia", "Homo sapiens")
+        assert gracer.scheme_supports_species("imgt", "Ginglymostoma cirratum")
+        assert not gracer.scheme_supports_species("chothia", "Ginglymostoma cirratum")
+
+    def test_locus_maps_are_public(self):
+        import gracer
+
+        assert gracer.CHAIN_TYPE_TO_LOCUS["H"] == "IGH"
+        assert gracer.LOCUS_TO_CHAIN["TRB"] == "B"

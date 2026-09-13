@@ -585,3 +585,62 @@ class TestPoolWidthScalesWithInput:
         for a, b in zip(serial, pooled):
             assert [d.chain_type for d in a.domains] == [d.chain_type for d in b.domains]
             assert [list(d.numbering) for d in a.domains] == [list(d.numbering) for d in b.domains]
+
+
+class TestNumbaIsNotImportedEagerly:
+    """numba costs ~44 MB resident — 44% of a fully-loaded pool worker — and
+    the hmmer workers never call a numba path, because pre-classification runs
+    in the parent. Keeping it out of the eager import graph saves ~395 MB at
+    ncpu=10, so an accidental module-scope import is a real regression.
+    """
+
+    def _in_subprocess(self, code: str) -> str:
+        import subprocess
+        import sys
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parent.parent
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True,
+                           text=True, cwd=root)
+        assert r.returncode == 0, r.stderr
+        return r.stdout.strip()
+
+    def test_importing_runner_does_not_pull_numba(self):
+        out = self._in_subprocess(
+            "import sys, gracer.runner; print('numba' in sys.modules)"
+        )
+        assert out == "False", "gracer.runner imported numba at module scope"
+
+    def test_worker_spawn_path_does_not_pull_numba(self):
+        # What an hmmer pool worker runs at spawn.
+        out = self._in_subprocess(
+            "import sys\n"
+            "from gracer.runner import _hmm_pool_init\n"
+            "_hmm_pool_init('germline', frozenset({'H'}), None)\n"
+            "print('numba' in sys.modules)"
+        )
+        assert out == "False", "the hmmer worker spawn path imported numba"
+
+    def test_numba_arrives_when_an_nw_path_is_used(self):
+        out = self._in_subprocess(
+            "import sys\n"
+            "from gracer.numbering.profile_nw import predict_chain_types\n"
+            "print('numba' in sys.modules)"
+        )
+        assert out == "True", "profile_nw should own the numba dependency"
+
+    def test_profiles_module_is_numba_free(self):
+        out = self._in_subprocess(
+            "import sys, gracer.numbering.profiles; print('numba' in sys.modules)"
+        )
+        assert out == "False"
+
+    def test_profile_nw_still_re_exports_moved_names(self):
+        # Tests and benchmarks import these from profile_nw; the split must not
+        # break that.
+        from gracer.numbering import profile_nw
+
+        for name in ("Profile", "CHAIN_BUCKETS", "get_filtered_profiles",
+                     "bucket_profiles", "_get_profiles", "_AA_IDX",
+                     "NW_TRUNCATION_FLANK_RESIDUES"):
+            assert hasattr(profile_nw, name), name

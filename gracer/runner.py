@@ -31,16 +31,18 @@ from .loci import ALL_CHAINS, IG_CHAINS, LOCUS_TO_CHAIN  # noqa: F401 — LOCUS_
 from .numbering import StateVector
 from .numbering.compact import _CompactNumbering
 from .numbering.hmm import HMM_path, _get_hmms, run_hmmer  # noqa: F401 — re-exported
-from .numbering.profile_nw import (
+# Numba-free: safe to import eagerly. The three names that do need numba
+# (predict_chain_types, _process_sequence, run_profile_nw) are imported inside
+# the functions that call them, so a process that never touches an NW kernel
+# never pays numba's ~44 MB. hmmer pool workers are exactly that case —
+# pre-classification runs in the parent — which saves ~395 MB at ncpu=10.
+from .numbering.profiles import (
     CHAIN_BUCKETS,
     NW_TRUNCATION_FLANK_RESIDUES,
     Profile,
     _get_profiles,
-    _process_sequence,
     bucket_profiles,
     get_filtered_profiles,
-    predict_chain_types,
-    run_profile_nw,
 )
 from .models import DomainResult, GracerResults, SequenceResult  # noqa: F401 — re-exported
 from .annotation.output import airr_csv_output as airr_csv_output  # noqa: F401 — re-exported for cli
@@ -506,6 +508,9 @@ def _hmm_pool_batch(
     pre-classification on the main thread (needed only when user restrict spans
     H+KL), then fans (chunk_seqs, chunk_preds) out to workers. Returns
     list[SequenceResult], or a combined _RowOutput when ``emit_rows`` is set."""
+    # Imported here, not at module scope: this pulls numba (~44 MB).
+    from .numbering.profile_nw import predict_chain_types
+
     if needs_preclass:
         assert pre_profiles is not None
         preds: list[str | None] = predict_chain_types(
@@ -551,6 +556,9 @@ def _nw_shared_worker(args: tuple[Any, ...]) -> Any:
     list[SequenceResult], or the AIRR-row output when ``emit_rows`` (the
     optional 9th element: annotate_regions flag) is not None.
     """
+    # Imported here, not at module scope: this pulls numba (~44 MB).
+    from .numbering.profile_nw import _process_sequence
+
     (
         chunk_seqs, score_threshold, scheme, restrict,
         assign_germline, assign_d_gene, assign_c_gene, species,
@@ -589,6 +597,9 @@ def _hmmer_scan_batch(
     back to user_restrict unchanged — identical behaviour to no pre-
     classification. HMMER multi-domain detection is fully preserved.
     """
+    # Imported here, not at module scope: this pulls numba (~44 MB).
+    from .numbering.profile_nw import predict_chain_types
+
     user_frozen = frozenset(user_restrict)
 
     # Only pre-classify when the user restrict spans more than one bucket.
@@ -933,6 +944,9 @@ def number(
             f"Unrecognised scheme: {scheme!r}. Choose from: {', '.join(sorted(valid_schemes))}"
         )
     restrict = _resolve_restrict(restrict, scheme)
+    # Imported here, not at module scope: this pulls numba (~44 MB).
+    from .numbering.profile_nw import predict_chain_types, run_profile_nw
+
     _ensure_loaded()
 
     # Global dedup distinguishes number() from stream() (which dedups
@@ -1211,6 +1225,9 @@ def _stream_iter(
             f"Unrecognised scheme: {scheme!r}. Choose from: {', '.join(sorted(valid_schemes))}"
         )
     restrict = _resolve_restrict(restrict, scheme)
+    # Imported here, not at module scope: this pulls numba (~44 MB).
+    from .numbering.profile_nw import predict_chain_types, run_profile_nw
+
     _ensure_loaded()
 
     score_threshold = _resolve_score_threshold(score_threshold, backend)

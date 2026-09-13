@@ -13,7 +13,6 @@ from typing import Any
 import numpy as np
 
 from ...exceptions import AlignmentError, SchemeError
-from Bio.Align import substitution_matrices
 
 alphabet = (
     list("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
@@ -34,8 +33,6 @@ _SMOOTH_BUF_REGION[117:120] = 5  # 116 < state_id <= 119 (nterm fw4)
 _SMOOTH_BUF_REGION_LIST: list[int] = _SMOOTH_BUF_REGION.tolist()
 
 _MAX_INS_LETTERS = 52  # A–Z + AA–ZZ insertion codes supported per position
-
-blosum62: Any = substitution_matrices.load("BLOSUM62")
 
 def _make_region_dict(chars: str) -> dict[str, int]:
     """Map each character in chars to its index: e.g. '1234' → {'1':0,'2':1,'3':2,'4':3}."""

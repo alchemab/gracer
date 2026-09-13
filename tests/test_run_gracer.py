@@ -621,6 +621,32 @@ class TestNumbaIsNotImportedEagerly:
         )
         assert out == "False", "the hmmer worker spawn path imported numba"
 
+    def test_single_bucket_hmmer_run_never_imports_numba(self):
+        # End to end: restrict inside one chain bucket means no
+        # pre-classification, so nothing on the path needs a numba kernel.
+        out = self._in_subprocess(
+            "import sys, gracer\n"
+            "VH = ('QVQLVQSGVEVKKPGASVKVSCKASGYTFTNYYMYWVRQAPGQGLEWMGGINPSNGGTNFNE'\n"
+            "      'KFKNRVTLTTDSSTTTAYMELKSLQFDDTAVYYCARRDYRFDMGFDYWGQGTTVTVSS')\n"
+            "gracer.number([VH] * 20, ncpu=1, backend='hmmer', restrict={'H'},\n"
+            "              species=['Homo sapiens'])\n"
+            "print('numba' in sys.modules)"
+        )
+        assert out == "False", "a single-bucket hmmer run imported numba"
+
+    def test_multi_bucket_hmmer_run_does_import_numba(self):
+        # The converse: spanning buckets needs the ungapped pre-classifier,
+        # which is a numba kernel. Pinned so the guard above cannot pass by
+        # accidentally disabling pre-classification.
+        out = self._in_subprocess(
+            "import sys, gracer\n"
+            "VH = ('QVQLVQSGVEVKKPGASVKVSCKASGYTFTNYYMYWVRQAPGQGLEWMGGINPSNGGTNFNE'\n"
+            "      'KFKNRVTLTTDSSTTTAYMELKSLQFDDTAVYYCARRDYRFDMGFDYWGQGTTVTVSS')\n"
+            "gracer.number([VH] * 20, ncpu=1, backend='hmmer')\n"
+            "print('numba' in sys.modules)"
+        )
+        assert out == "True"
+
     def test_numba_arrives_when_an_nw_path_is_used(self):
         out = self._in_subprocess(
             "import sys\n"

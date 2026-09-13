@@ -508,10 +508,11 @@ def _hmm_pool_batch(
     pre-classification on the main thread (needed only when user restrict spans
     H+KL), then fans (chunk_seqs, chunk_preds) out to workers. Returns
     list[SequenceResult], or a combined _RowOutput when ``emit_rows`` is set."""
-    # Imported here, not at module scope: this pulls numba (~44 MB).
-    from .numbering.profile_nw import predict_chain_types
-
     if needs_preclass:
+        # Imported here, not at module scope: this pulls numba (~44 MB),
+        # which nothing else on the hmmer path needs.
+        from .numbering.profile_nw import predict_chain_types
+
         assert pre_profiles is not None
         preds: list[str | None] = predict_chain_types(
             [s for _, s in batch_seqs], pre_profiles, ncpu,
@@ -597,9 +598,6 @@ def _hmmer_scan_batch(
     back to user_restrict unchanged — identical behaviour to no pre-
     classification. HMMER multi-domain detection is fully preserved.
     """
-    # Imported here, not at module scope: this pulls numba (~44 MB).
-    from .numbering.profile_nw import predict_chain_types
-
     user_frozen = frozenset(user_restrict)
 
     # Only pre-classify when the user restrict spans more than one bucket.
@@ -616,6 +614,11 @@ def _hmmer_scan_batch(
             hmmer_species=hmmer_species,
             restrict=user_restrict,
         )
+
+    # Imported here, not at module scope: this pulls numba (~44 MB). Only the
+    # multi-bucket path above reaches it; a single-bucket restrict returns
+    # before this line and never loads numba at all.
+    from .numbering.profile_nw import predict_chain_types
 
     raw_seqs = [seq for _, seq in batch_seqs]
     predictions = predict_chain_types(raw_seqs, pre_profiles, ncpu)
@@ -944,9 +947,6 @@ def number(
             f"Unrecognised scheme: {scheme!r}. Choose from: {', '.join(sorted(valid_schemes))}"
         )
     restrict = _resolve_restrict(restrict, scheme)
-    # Imported here, not at module scope: this pulls numba (~44 MB).
-    from .numbering.profile_nw import predict_chain_types, run_profile_nw
-
     _ensure_loaded()
 
     # Global dedup distinguishes number() from stream() (which dedups
@@ -1044,6 +1044,8 @@ def number(
             # so they are fetched inside the branch that consumes them.
             preds: list[str | None]
             if needs_preclass:
+                from .numbering.profile_nw import \
+                    predict_chain_types  # noqa: E501 — see module header
                 preds = predict_chain_types(
                     unique_inputs,
                     get_filtered_profiles(database, _hmmer_species, restrict=None),
@@ -1084,6 +1086,7 @@ def number(
                     score_threshold, _hmmer_species, restrict,
                 )
             else:
+                from .numbering.profile_nw import run_profile_nw
                 alignments = run_profile_nw(
                     batch_seqs, ncpu=1, hmm_database=database,
                     score_threshold=score_threshold,
@@ -1225,9 +1228,6 @@ def _stream_iter(
             f"Unrecognised scheme: {scheme!r}. Choose from: {', '.join(sorted(valid_schemes))}"
         )
     restrict = _resolve_restrict(restrict, scheme)
-    # Imported here, not at module scope: this pulls numba (~44 MB).
-    from .numbering.profile_nw import predict_chain_types, run_profile_nw
-
     _ensure_loaded()
 
     score_threshold = _resolve_score_threshold(score_threshold, backend)
@@ -1340,6 +1340,7 @@ def _stream_iter(
                         else list(_chain.from_iterable(outputs))
                     )
                 else:
+                    from .numbering.profile_nw import run_profile_nw
                     alignments = run_profile_nw(
                         unique_seqs, ncpu=1, hmm_database=database,
                         score_threshold=score_threshold,
@@ -1422,6 +1423,7 @@ def _stream_iter(
                     score_threshold, _hmmer_species, restrict,
                 )
             else:
+                from .numbering.profile_nw import run_profile_nw
                 alignments = run_profile_nw(
                     unique_seqs, ncpu=1, hmm_database=database,
                     score_threshold=score_threshold,

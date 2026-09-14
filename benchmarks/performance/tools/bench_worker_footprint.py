@@ -1,0 +1,149 @@
+"""Attribute one pool worker's resident set size to what it loads.
+
+gracer's peak memory below the pool-sizing crossover is the per-worker cost
+times the worker count, so "why is gracer heavier than AntPack at 10k
+sequences" is really "what is in a worker". This walks the load in the order a
+worker hits it, sampling RSS after each step, then scans one sequence and a
+thousand more to separate the fixed first-use allocation from the marginal
+per-sequence cost.
+
+Two things are deliberate. Load order is significant, because whatever imports
+numpy first is charged for it. And the sample FASTA is written by a *separate*
+process and re-read here with a minimal parser, because ``benchmarks.utils``
+imports pandas: pulling that into this interpreter would put ~90 MB into the
+baseline and leave the "+ numpy" row reading 0.0 MB.
+
+Usage (from the repository root):
+    python -m benchmarks.performance.tools.bench_worker_footprint --backend hmmer
+    python -m benchmarks.performance.tools.bench_worker_footprint --backend nw
+    python -m benchmarks.performance.tools.bench_worker_footprint --fasta my.fasta
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import psutil
+
+_PROC = psutil.Process(os.getpid())
+_REPO = Path(__file__).resolve().parents[3]
+
+
+def _rss_mb() -> float:
+    return _PROC.memory_info().rss / 2**20
+
+
+def _read_fasta(path: Path) -> list[str]:
+    """Minimal parser — avoids importing Bio or pandas into this process."""
+    seqs, cur = [], []
+    with open(path) as fh:
+        for line in fh:
+            if line.startswith(">"):
+                if cur:
+                    seqs.append("".join(cur))
+                    cur = []
+            else:
+                cur.append(line.strip())
+    if cur:
+        seqs.append("".join(cur))
+    return seqs
+
+
+def _write_sample(dataset: str, n: int, dest: Path) -> None:
+    """Materialise the sample in a subprocess, so pandas stays out of here."""
+    code = (
+        "import sys; sys.path.insert(0, %r)\n"
+        "from utils import load_all_sequences, sample_sequences\n"
+        "seqs, _ = sample_sequences(load_all_sequences(%r), %d)\n"
+        "open(%r, 'w').write(''.join('>s%%d\\n%%s\\n' %% (i, s) for i, s in enumerate(seqs)))\n"
+        % (str(_REPO / "benchmarks"), dataset, n, str(dest))
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--backend", default="hmmer", choices=["hmmer", "nw"])
+    parser.add_argument("--dataset", default="oas_heavy")
+    parser.add_argument("--database", default="germline")
+    parser.add_argument("--fasta", type=Path, default=None,
+                        help="Sequences to scan; sampled from --dataset if omitted")
+    args = parser.parse_args()
+
+    tmpdir = tempfile.mkdtemp()
+    fasta = args.fasta
+    if fasta is None:
+        fasta = Path(tmpdir) / "sample.fasta"
+        _write_sample(args.dataset, 1_001, fasta)
+    seqs = _read_fasta(fasta)
+    if len(seqs) < 2:
+        sys.exit(f"{fasta} has {len(seqs)} sequences; need at least 2")
+
+    rows: list[tuple[str, float]] = [("bare interpreter", _rss_mb())]
+
+    def step(label: str, fn) -> None:
+        fn()
+        rows.append((label, _rss_mb()))
+
+    def _numpy() -> None:
+        import numpy  # noqa: F401
+
+    def _pyhmmer() -> None:
+        import pyhmmer  # noqa: F401
+
+    def _runner() -> None:
+        import gracer.runner  # noqa: F401
+
+    def _numba() -> None:
+        import numba  # noqa: F401
+
+    def _profiles() -> None:
+        from gracer.numbering.profiles import get_filtered_profiles
+
+        get_filtered_profiles(args.database, None, None)
+
+    def _hmms() -> None:
+        from gracer.loci import IG_CHAINS
+        from gracer.runner import _hmm_pool_init
+
+        _hmm_pool_init(args.database, IG_CHAINS, None)
+
+    def _germline() -> None:
+        from gracer.annotation import germline
+
+        germline._ensure_loaded()
+
+    step("+ numpy", _numpy)
+    step("+ pyhmmer", _pyhmmer)
+    step("+ gracer.runner", _runner)
+    if args.backend == "nw":
+        step("+ numba", _numba)
+        step("+ NW profiles", _profiles)
+    else:
+        step("+ HMMs", _hmms)
+    step("+ germline database", _germline)
+
+    import gracer
+
+    def _scan(subset: list[str]):
+        return lambda: list(
+            gracer.stream(subset, backend=args.backend, ncpu=1,
+                          database=args.database)
+        )
+
+    step("+ first sequence scanned", _scan(seqs[:1]))
+    step(f"+ {len(seqs) - 1:,} more sequences", _scan(seqs[1:]))
+
+    print(f"\n=== {args.backend} worker footprint ({len(seqs):,} sequences) ===")
+    print(f"{'step':<30} {'delta MB':>9} {'total MB':>9}")
+    for i, (label, total) in enumerate(rows):
+        delta = total if i == 0 else total - rows[i - 1][1]
+        print(f"{label:<30} {delta:>9.1f} {total:>9.1f}")
+
+
+if __name__ == "__main__":
+    main()

@@ -211,9 +211,9 @@ def plot_results(df: pd.DataFrame, dataset: str, out_dir: Path) -> None:
     fig, axes = plt.subplots(1, 2, figsize=(14, 5))
     handles = []
 
-    for ax, (y_col, ylabel, title) in zip(axes, [
-        ("peak_mb", "Peak RSS delta (MB)", "Peak memory usage"),
-        ("peak_mb", "MB per 1k sequences", "Memory efficiency"),
+    for ax, (y_col, ylabel, panel, title) in zip(axes, [
+        ("peak_mb", "Peak RSS delta (MB)", "a", "Peak memory usage"),
+        ("peak_mb", "MB per 1k sequences", "b", "Memory efficiency"),
     ]):
         for tool in present:
             sub = df[df["tool"] == tool].sort_values("n")
@@ -231,10 +231,12 @@ def plot_results(df: pd.DataFrame, dataset: str, out_dir: Path) -> None:
         ax.set_ylabel(ylabel)
         ax.set_xscale("log")
         ax.set_yscale("log")
-        ax.set_title(title)
+        # Panel letters rather than a figure title: this goes into the paper,
+        # where the caption names the dataset and refers to (a) and (b). The
+        # dataset stays identifiable here through the output filename.
+        ax.set_title(f"{panel}) {title}", loc="left", fontweight="bold")
         ax.grid(True, alpha=0.3)
 
-    fig.suptitle(f"Memory benchmark — {dataset}", fontsize=11)
     fig.legend(
         handles=handles,
         labels=[DISPLAY_LABELS.get(t, t) for t in present],

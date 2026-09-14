@@ -129,6 +129,32 @@ Smaller inputs, OAS heavy (includes ANARCI, which is the tool gracer replaced):
 `gracer_nw` at N=1,000 is 1 MB because that is below the Pool gate, so the
 backend runs serially in the parent and spawns no workers at all.
 
+### ANARCI's fork cost, on HIV-donor bulk heavy (September 2026)
+
+ANARCI was re-measured on `hiv_bulk_heavy` so the paper's Figure 2 could show
+it without splicing two datasets. Only the 10-core series is published there,
+since every other tool in that figure runs at `ncpu=10`; the 1-core run is kept
+here because it is what isolates the fork cost.
+
+| N | anarci 10cpu | anarci 1cpu | 10cpu / 1cpu |
+| ---: | ---: | ---: | ---: |
+| 1,000 | 1,158 | 20 | 58× |
+| 5,000 | 1,235 | 25 | 49× |
+| 10,000 | 1,549 | 69 | 22× |
+| 50,000 | 2,694 | 750 | 3.6× |
+| 100,000 | 4,070 | 2,684 | 1.5× |
+
+Peak RSS in MB, whole process tree, single runs. Nearly all of ANARCI's
+small-input footprint is the fork: ten workers each take a copy of the HMM
+database before a sequence is read, so at 1,000 sequences it holds 1,158 MB
+where one worker holds 20 MB. The ratio collapses as N grows and real per-input
+work starts to dominate. Note that on macOS this summation counts fork-shared
+pages once per process, so the 10-core column is an upper bound; gracer spawns
+rather than forks, so its own figures are not inflated this way.
+
+The 1-core column is also ~10× slower (1,472 s against 179 s at 100,000), so it
+is not a practical way to run ANARCI — it is a measurement device.
+
 ### Pool sizing removed the cliff at the gate (September 2026)
 
 The tables above were measured when the streaming path spawned at **full

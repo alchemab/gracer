@@ -129,6 +129,49 @@ Smaller inputs, OAS heavy (includes ANARCI, which is the tool gracer replaced):
 `gracer_nw` at N=1,000 is 1 MB because that is below the Pool gate, so the
 backend runs serially in the parent and spawns no workers at all.
 
+### Pool sizing removed the cliff at the gate (September 2026)
+
+The tables above were measured when the streaming path spawned at **full
+width** the moment a cumulative gate was crossed, while `number()` sized its
+pool to the input. That put a cliff in the memory curve rather than a step, and
+it sat exactly where a reader first looks:
+
+| N | hmmer `stream` before | after | nw `stream` before | after |
+| ---: | ---: | ---: | ---: | ---: |
+| 2,000 | 12 | 13 | 3 | 2 |
+| 2,500 | 1,128 | 236 | 3 | 3 |
+| 4,000 | 1,192 | 378 | 5 | 5 |
+| 5,000 | 1,216 | 507 | 1,776 | 368 |
+| 8,000 | 1,266 | 784 | 1,791 | 548 |
+| 10,000 | 1,295 | 1,070 | 1,792 | 725 |
+| 50,000 | 1,633 | 1,630 | 1,797 | 1,795 |
+| 100,000 | 1,772 | 1,776 | 1,797 | 1,796 |
+
+Peak RSS in MB, whole process tree, medians of three on an idle machine.
+hmmer went 94× between 2,000 and 2,500 sequences, for 25% more input; nw went
+355× between 4,000 and 5,000. Ten workers were doing two workers' work.
+
+The fix was to stop treating the total as unknowable. `stream()` and
+`annotate()` now count the input when counting is cheap — `len()` for a list,
+one scan for an uncompressed FASTA/CSV/TSV/Parquet path — and size the pool
+with the same `_pool_width` rule `number()` uses. Only a genuinely unsized
+input (a generator, a gzipped file) keeps the old gate, and it then *grows* the
+pool with `_GrowingPool` instead of jumping to full width.
+
+Wall time is unchanged where throughput matters. Alternating A/B against the
+previous revision in one session, `stream()` at ncpu=10:
+
+| N | hmmer | nw |
+| ---: | ---: | ---: |
+| 10,000 | 1.15× | 1.07× |
+| 50,000 | 0.98× | 0.99× |
+| 100,000 | 1.02× | 0.99× |
+
+`annotate()` at 100,000 is 1.01× (hmmer) and 1.00× (nw), with byte-identical
+output. The residual at 10,000 is not overhead: it is `_pool_width`
+deliberately choosing 8 and 4 workers rather than 10, which is the same trade
+`number()` has always made, and it buys 225 MB on hmmer and 1,067 MB on nw.
+
 ---
 
 ## Post-processing optimisations

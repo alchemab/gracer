@@ -172,20 +172,232 @@ def _pool_width(n_unique: int, ncpu: int, backend: str) -> int:
     return max(1, min(ncpu, n_unique // per))
 
 
+class _GrowingPool:
+    """A worker pool that can gain workers without discarding the ones it has.
+
+    ``multiprocessing.Pool`` has a fixed width, which left ``stream()`` with
+    only bad options: spawn at full width the moment a pool is justified (ten
+    hmmer workers cost ~1.1 GB, and a 2,500-sequence stream is served by two),
+    or size once from the first few batches and stay there for the rest of a
+    long stream. Growing by *adding* a pool keeps the already-warm workers and
+    pays only for the new ones.
+
+    All segments share one initializer and the worker functions are stateless,
+    so which segment runs a chunk cannot affect the result. Work is split
+    across segments in proportion to their width.
+    """
+
+    __slots__ = ("_ctx", "_initializer", "_initargs", "_segments", "_warming")
+
+    def __init__(
+        self,
+        ctx: Any,
+        width: int,
+        initializer: Any = None,
+        initargs: tuple[Any, ...] = (),
+    ) -> None:
+        self._ctx = ctx
+        self._initializer = initializer
+        self._initargs = initargs
+        self._segments: list[tuple[MPPool, int]] = []
+        # Segments added by grow_to() are still importing gracer in their
+        # workers. Handing them a proportional share of the very next batch
+        # would block that batch on a cold interpreter, which is most of what
+        # a spawn costs. They sit out one dispatch and warm up in the
+        # background instead; from the batch after, they carry full weight.
+        self._warming: set[int] = set()
+        self._add(width)
+
+    def _add(self, width: int) -> None:
+        if width <= 0:
+            return
+        pool = self._ctx.Pool(
+            width, initializer=self._initializer, initargs=self._initargs,
+        )
+        self._segments.append((pool, width))
+
+    @property
+    def width(self) -> int:
+        return sum(w for _, w in self._segments)
+
+    def grow_to(self, target: int) -> None:
+        """Add workers until the pool is ``target`` wide. Never shrinks."""
+        if target <= self.width:
+            return
+        self._add(target - self.width)
+        self._warming.add(len(self._segments) - 1)
+
+    def _weights(self) -> list[int]:
+        """Per-segment share, counting a warming segment as zero."""
+        return [0 if i in self._warming else w
+                for i, (_, w) in enumerate(self._segments)]
+
+    def _split(self, items: list[Any]) -> list[list[Any]]:
+        """Deal ``items`` out to segments in proportion to their weight."""
+        weights = self._weights()
+        total = sum(weights)
+        if total == 0:                      # every segment is still warming
+            weights = [w for _, w in self._segments]
+            total = sum(weights)
+        out: list[list[Any]] = []
+        start = 0
+        last = max(i for i, w in enumerate(weights) if w)
+        for i, w in enumerate(weights):
+            end = len(items) if i == last else start + (len(items) * w) // total
+            out.append(items[start:end] if w else [])
+            start = end if w else start
+        return out
+
+    def map(self, fn: Any, args: list[Any]) -> list[Any]:
+        if len(self._segments) == 1:
+            return list(self._segments[0][0].map(fn, args))
+        parts = self._split(list(args))
+        handles = [
+            pool.map_async(fn, part)
+            for (pool, _), part in zip(self._segments, parts) if part
+        ]
+        out: list[Any] = []
+        for h in handles:
+            out.extend(h.get())
+        self._warming.clear()
+        return out
+
+    def imap(self, fn: Any, jobs: Any, chunksize: int = 1) -> Iterator[Any]:
+        """Ordered, streaming, like ``Pool.imap``.
+
+        Jobs are dealt round-robin so every segment starts working
+        immediately, then yielded back in their original order.
+        """
+        job_list = list(jobs)
+        self._warming.clear()   # imap is the tail of a run; every worker is warm
+        if len(self._segments) == 1:
+            yield from self._segments[0][0].imap(fn, job_list, chunksize=chunksize)
+            return
+        n = len(self._segments)
+        buckets: list[list[Any]] = [[] for _ in range(n)]
+        for i, job in enumerate(job_list):
+            buckets[i % n].append(job)
+        iters = [
+            iter(pool.imap(fn, bucket, chunksize=chunksize))
+            for (pool, _), bucket in zip(self._segments, buckets)
+        ]
+        for i in range(len(job_list)):
+            yield next(iters[i % n])
+
+    def terminate(self) -> None:
+        for pool, _ in self._segments:
+            pool.terminate()
+
+    def join(self) -> None:
+        for pool, _ in self._segments:
+            pool.join()
+
+
 # stream() never learns the total — that is the streaming contract — so it
-# cannot size the pool by input. It spawns lazily at full width once it has
-# *seen* enough work to justify one, counting cumulatively across batches
-# because the spawn is paid once per call and amortises over every batch after
-# it. Sizing from the count seen so far was rejected: a width chosen from the
-# first few batches is stuck there for the rest of a long stream.
+# cannot size the pool from the input the way number() does. It spawns lazily
+# once it has *seen* enough work to justify a pool, counting cumulatively
+# across batches because the spawn is paid once per call and amortises over
+# every batch after it.
 #
-# The gates are where a full-width pool first beats the serial path in the
-# table above: ~2.5k for `hmmer` (0.48s vs 0.63s at 2k) and ~5k for `nw`, whose
-# pool is still a net loss at 2k (0.66s vs 0.38s serial, for 1.25 GB). The
-# previous values of 1_000 and 2_000 sat below their own break-even, so a
-# stream of that size paid ~1 GB to run *slower*.
+# The gates are where a pool first beats the serial path: ~2.5k for `hmmer`
+# (0.48s vs 0.63s at 2k) and ~5k for `nw`, whose pool is still a net loss at 2k
+# (0.66s vs 0.38s serial). The previous values of 1_000 and 2_000 sat below
+# their own break-even, so a stream of that size paid ~1 GB to run *slower*.
+#
+# Width is then the same _pool_width() rule number() uses, applied to the count
+# seen so far and re-applied as the stream goes on: a _GrowingPool adds workers
+# instead of being stuck at the width the first few batches suggested. Spawning
+# at full width on the gate crossing used to put a cliff in the memory curve —
+# 12 MB at 2,000 hmmer sequences against 1,128 MB at 2,500, ten workers doing
+# two workers' work. Growth is staged at doublings rather than on every
+# increment so a stream crossing the gate pays a handful of spawns, not one per
+# batch; see docs/performance.md.
 _POOL_THRESHOLD_HMMER_STREAM   = 2_500
 _POOL_THRESHOLD_PROFILE_STREAM = 5_000
+
+
+def _count_input_sequences(input: Any) -> int | None:
+    """Cheap upper bound on how many sequences ``input`` holds, or None.
+
+    Free for an already-materialised list or tuple; for a seekable,
+    uncompressed path it costs one scan of a file the run is about to read
+    anyway. Knowing the total turns the
+    streaming pool from a ramp into the same one-shot sizing number() does, so
+    annotate() on a file neither over-provisions at 5k nor spends the first
+    20k sequences climbing to full width. A gzip member would have to be
+    decompressed to be counted, which is not cheap, so it returns None and the
+    ramp takes over.
+
+    Duplicates are not discounted — dedup happens per batch — so this is an
+    upper bound, the same direction the old full-width spawn erred in.
+    """
+    if isinstance(input, (list, tuple)):
+        # Already materialised, so the total is free. A generator has no
+        # length and keeps the ramp.
+        return len(input)
+    if not isinstance(input, (str, Path)):
+        return None
+    path = Path(input)
+    suffix = path.suffix.lower()
+    if suffix == ".gz" or not path.is_file():
+        return None
+    try:
+        if suffix == ".parquet":
+            import pyarrow.parquet as pq
+
+            return int(pq.ParquetFile(path).metadata.num_rows)
+        if suffix in (".fa", ".fasta", ".fna", ".faa"):
+            # Records are "\n>" plus the one at byte 0. Carry the last byte
+            # between chunks so a delimiter split across the boundary counts.
+            total = 0
+            with open(path, "rb") as fh:
+                prev = b""
+                first = True
+                while True:
+                    chunk = fh.read(1 << 20)
+                    if not chunk:
+                        break
+                    if first and chunk.startswith(b">"):
+                        total += 1
+                    first = False
+                    total += (prev + chunk).count(b"\n>")
+                    prev = chunk[-1:]
+            return total
+        if suffix in (".csv", ".tsv", ".txt"):
+            total = 0
+            with open(path, "rb") as fh:
+                last = b""
+                while True:
+                    chunk = fh.read(1 << 20)
+                    if not chunk:
+                        break
+                    total += chunk.count(b"\n")
+                    last = chunk[-1:]
+            if last and last != b"\n":       # unterminated final line
+                total += 1
+            return max(0, total - 1)          # header
+    except Exception:
+        return None
+    return None
+
+
+def _grow_stream_pool(
+    pool: _GrowingPool, seen_unique: int, ncpu: int, backend: str,
+) -> None:
+    """Widen a streaming pool if the work seen so far now justifies it.
+
+    Growth is staged at doublings, plus a final step to full width. Following
+    _pool_width() exactly would add one worker at a time — eight spawn events
+    between the hmmer gate and full width — and each spawn pays a fresh
+    interpreter import. Doubling costs three, and the width is never worse
+    than half the ideal.
+    """
+    target = _pool_width(seen_unique, ncpu, backend)
+    current = pool.width
+    if target >= ncpu > current:
+        pool.grow_to(ncpu)
+    elif target >= current * 2:
+        pool.grow_to(target)
 
 # Backend-specific score-threshold defaults. HMMER bit-scores and NW log2-odds
 # are on ~18 bits apart in on-target hits (see docs/score_threshold_calibration.md);
@@ -1174,6 +1386,10 @@ def stream(
         score_threshold=score_threshold,
         batch_size=batch_size,
         backend=backend,
+        # A path can be counted before the walk starts, which lets the pool be
+        # sized once rather than ramped. An iterable or generator cannot, and
+        # falls back to the ramp.
+        _total_hint=_count_input_sequences(input),
     )
 
 
@@ -1192,6 +1408,7 @@ def _stream_iter(
     backend: str = "hmmer",
     _emit_rows: tuple[bool, str] | None = None,
     _pool_holder: dict[str, Any] | None = None,
+    _total_hint: int | None = None,
 ) -> Iterator[Any]:
     """Internal streaming implementation. Callers should use :func:`stream`.
 
@@ -1285,7 +1502,7 @@ def _stream_iter(
                 _notify_nw_truncation(rb.nw_truncation_msg)
             yield rb
 
-    def _keep_pool(pool: "MPPool") -> bool:
+    def _keep_pool(pool: _GrowingPool) -> bool:
         """Hand the pool to the caller instead of terminating it on exit."""
         if _pool_holder is None:
             return False
@@ -1298,7 +1515,7 @@ def _stream_iter(
         # amortise it, rather than gated on len(unique_inputs) as number()
         # does. See _POOL_THRESHOLD_PROFILE_STREAM for why the count is
         # cumulative and why the value differs from number()'s.
-        nw_pool: "MPPool | None" = None
+        nw_pool: _GrowingPool | None = None
         seen_unique = 0
         try:
             for items in _grouper(batch_size, seq_items):
@@ -1310,10 +1527,14 @@ def _stream_iter(
                     # pickling it into every pool.map call, matching the
                     # hmmer branch below and number()'s nw path.
                     sp_profiles = get_filtered_profiles(database, _hmmer_species, restrict)
-                    nw_pool = _POOL_CTX.Pool(
-                        ncpu, initializer=_nw_pool_init, initargs=(sp_profiles,),
+                    nw_pool = _GrowingPool(
+                        _POOL_CTX,
+                        _pool_width(_total_hint or seen_unique, ncpu, "nw"),
+                        _nw_pool_init, (sp_profiles,),
                     )
                     _keep_pool(nw_pool)
+                elif nw_pool is not None and _total_hint is None:
+                    _grow_stream_pool(nw_pool, seen_unique, ncpu, "nw")
                 unique_out: Any
                 if nw_pool is not None:
                     # Over-subscribe chunks (4× ncpu) so dynamic work-stealing
@@ -1371,7 +1592,7 @@ def _stream_iter(
         # Spawned lazily on the same cumulative-count rule as the nw branch
         # below: a short stream should never pay for ten workers, which cost
         # ~1 GB and, under ~2.5k sequences, are slower than running serially.
-        hmm_pool: "MPPool | None" = None
+        hmm_pool: _GrowingPool | None = None
         keep = False
         seen_unique_h = 0
         try:
@@ -1380,11 +1601,14 @@ def _stream_iter(
                 unique_seqs, batch_to_unique = _dedup_batch(batch)
                 seen_unique_h += len(unique_seqs)
                 if hmm_pool is None and seen_unique_h >= _POOL_THRESHOLD_HMMER_STREAM:
-                    hmm_pool = _POOL_CTX.Pool(
-                        ncpu, initializer=_hmm_pool_init,
-                        initargs=(database, user_frozen, species_prefix),
+                    hmm_pool = _GrowingPool(
+                        _POOL_CTX,
+                        _pool_width(_total_hint or seen_unique_h, ncpu, "hmmer"),
+                        _hmm_pool_init, (database, user_frozen, species_prefix),
                     )
                     keep = _keep_pool(hmm_pool)
+                elif hmm_pool is not None and _total_hint is None:
+                    _grow_stream_pool(hmm_pool, seen_unique_h, ncpu, "hmmer")
                 if hmm_pool is not None:
                     unique_out = _hmm_pool_batch(
                         unique_seqs, hmm_pool, ncpu, pre_profiles, needs_preclass,
@@ -1656,6 +1880,7 @@ def annotate(
             batch_size=batch_size,
             backend=backend,
             _emit_rows=(annotate_regions, uuid4().hex),
+            _total_hint=_count_input_sequences(input),
             _pool_holder=pool_holder,
         )
         if progress is not None:

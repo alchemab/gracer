@@ -14,11 +14,19 @@ Usage (from benchmarks/performance/):
     python memory.py
     python memory.py --datasets oas_heavy --counts 1000 5000 10000 50000 100000
     python memory.py --exclude-tools anarci --ncpu 8
+    python memory.py --tools gracer_hmmer gracer_nw --repeats 3
+
+``--repeats`` records the median of N runs per point rather than a single
+measurement. gracer's peak depends on how many pool workers happen to be
+concurrently active, so a point measured while the machine is busy reads
+low; a single run of the multiprocessing tools is not reproducible enough
+to quote on its own.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import statistics
 import subprocess
 import sys
 from pathlib import Path
@@ -151,6 +159,7 @@ def run_memory_benchmark(
     counts: list[int],
     ncpu: int,
     exclude_tools: set[str],
+    repeats: int = 1,
 ) -> pd.DataFrame:
     rows = []
 
@@ -162,18 +171,32 @@ def run_memory_benchmark(
         for tool_name, script, extra_args in specs:
             label = f"{tool_name} (N={n:,})"
             print(f"  {label:<35}  ", end="", flush=True)
-            data = run_tool_subprocess(script, dataset, n, ncpu, extra_args)
-            if data is None:
+            mems: list[float] = []
+            secs: list[float] = []
+            for _ in range(repeats):
+                data = run_tool_subprocess(script, dataset, n, ncpu, extra_args)
+                if data is None:
+                    break
+                mems.append(data["peak_mb"])
+                secs.append(data["elapsed_s"])
+            if not mems:
                 continue
-            mem = data["peak_mb"]
-            elapsed = data["elapsed_s"]
-            print(f"{mem:7.1f} MB  {elapsed:.1f}s", flush=True)
+            mem = statistics.median(mems)
+            elapsed = statistics.median(secs)
+            if repeats > 1:
+                spread = max(mems) - min(mems)
+                print(f"{mem:7.1f} MB  {elapsed:.1f}s   "
+                      f"(median of {len(mems)}, spread {spread:.0f} MB)", flush=True)
+            else:
+                print(f"{mem:7.1f} MB  {elapsed:.1f}s", flush=True)
             rows.append({
                 "tool": tool_name,
                 "dataset": dataset,
                 "n": n,
                 "peak_mb": mem,
                 "elapsed_s": elapsed,
+                "repeats": len(mems),
+                "spread_mb": max(mems) - min(mems),
             })
 
     return pd.DataFrame(rows)
@@ -247,6 +270,9 @@ def main() -> None:
                         choices=all_tool_names, metavar="TOOL",
                         help="Run only these tools (default: everything except the "
                              "gracer _number/_annotate API variants)")
+    parser.add_argument("--repeats", type=int, default=1, metavar="N",
+                        help="Run each point N times and record the median "
+                             "(recommended: 3 for the gracer/anarci pool tools)")
     parser.add_argument("--outdir", type=Path, default=RESULTS_DIR)
     args = parser.parse_args()
 
@@ -263,7 +289,8 @@ def main() -> None:
         print(f"\n{'='*60}\nDataset: {dataset}\n{'='*60}")
         print(f"  ncpu={args.ncpu}, counts={args.counts}")
 
-        df = run_memory_benchmark(dataset, args.counts, args.ncpu, exclude)
+        df = run_memory_benchmark(dataset, args.counts, args.ncpu, exclude,
+                                  repeats=args.repeats)
         if df.empty:
             print("  No results collected for this dataset.")
             continue

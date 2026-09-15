@@ -54,6 +54,17 @@ class Profile(NamedTuple):
 
 _profile_cache: dict[str, list[Profile]] = {}
 
+# ── NW single-domain truncation heuristic ────────────────────────────────────
+# The NW backend picks the single best-scoring profile per sequence and
+# returns only that domain. When the winning alignment leaves a long
+# unaligned flank (leading OR trailing), the sequence is likely multi-domain
+# (scFv, bispecific) and the caller would probably rather use --backend
+# hmmer. The runner scans results after aggregation and emits at most one
+# warning per Python process (see runner._maybe_notify_nw_truncation).
+#
+# Empirical: a single V domain is ~110-130 residues. A leading or trailing
+# >100-residue unaligned flank is a strong signal that another domain sits
+# beyond the aligned region.
 NW_TRUNCATION_FLANK_RESIDUES = 100
 
 def _shift_for_jit(arr: np.ndarray) -> np.ndarray:
@@ -133,6 +144,7 @@ def get_filtered_profiles(
 #
 # Note H covers conventional mammalian IGH, camelid VHH, and shark VNAR: all
 # carry chain_type == "H" and are distinguished by species at emit time, not by
+# a distinct bucket here (see runner._VNAR_SPECIES_LABELS for one such split).
 
 CHAIN_BUCKETS: dict[str, frozenset[str]] = {
     "H":  frozenset({"H"}),

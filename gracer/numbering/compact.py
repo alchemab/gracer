@@ -166,8 +166,6 @@ class _CompactNumbering:
             )
         return self._reify() == other
 
-    def __ne__(self, other: object) -> bool:
-        return not self.__eq__(other)
 
     def __bool__(self) -> bool:
         return len(self.pos) > 0

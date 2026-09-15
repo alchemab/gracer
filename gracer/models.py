@@ -47,7 +47,6 @@ class GermlinesDict(TypedDict, total=False):
     _igblast_regions: dict[str, str]
     _igblast_junction_aa: str | None
     _igblast_contains_x: bool
-    _igblast_stop_codon: bool
     _igblast_productive: bool
     _igblast_complete_vdj: bool | None
     _igblast_v_germline_start: int | None
@@ -223,7 +222,6 @@ class DomainResult:
         """True if an ambiguous amino acid (X) appears anywhere in the numbered domain."""
         if "_igblast_contains_x" in self.germlines:
             return bool(self.germlines["_igblast_contains_x"])
-        from .numbering.compact import _CompactNumbering
         n = self.numbering
         if isinstance(n, _CompactNumbering):
             return b"X" in n.aa
@@ -232,9 +230,6 @@ class DomainResult:
     @property
     def stop_codon(self) -> bool:
         """True if the numbered domain contains a stop codon (*)."""
-        if "_igblast_stop_codon" in self.germlines:
-            return bool(self.germlines["_igblast_stop_codon"])
-        from .numbering.compact import _CompactNumbering
         n = self.numbering
         if isinstance(n, _CompactNumbering):
             return b"*" in n.aa
@@ -245,7 +240,6 @@ class DomainResult:
         """True if the numbered domain contains no stop codon (*)."""
         if "_igblast_productive" in self.germlines:
             return bool(self.germlines["_igblast_productive"])
-        from .numbering.compact import _CompactNumbering
         n = self.numbering
         if isinstance(n, _CompactNumbering):
             return b"*" not in n.aa

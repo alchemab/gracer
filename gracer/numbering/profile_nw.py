@@ -24,10 +24,9 @@ from __future__ import annotations
 import math
 import re
 import sys
-from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any
 
 import numba
 import numpy as np
@@ -101,20 +100,6 @@ def _maybe_notify_jit_compile() -> None:
             file=sys.stderr, flush=True,
         )
 
-
-# ── NW single-domain truncation heuristic ────────────────────────────────────
-# The NW backend picks the single best-scoring profile per sequence and
-# returns only that domain. When the winning alignment leaves a long
-# unaligned flank (leading OR trailing), the sequence is likely multi-domain
-# (scFv, bispecific) and the caller would probably rather use --backend
-# hmmer. The runner scans results after aggregation and emits at most one
-# warning per Python process (see runner._maybe_notify_nw_truncation).
-#
-# Empirical: a single V domain is ~110-130 residues. A leading or trailing
-# >100-residue unaligned flank is a strong signal that another domain sits
-# beyond the aligned region.
-
-# a distinct bucket here (see runner._VNAR_SPECIES_LABELS for one such split).
 
 
 @numba.njit(cache=True, nogil=True, fastmath=True)

@@ -153,14 +153,6 @@ def read_alignment(
     return records
 
 
-def read_fasta(filename: str | Path) -> list[list[str]]:
-    with open(filename, "r") as handle:
-        return [
-            [s.description, str(s.seq).replace(" ", "")]
-            for s in SeqIO.parse(handle, "fasta")
-        ]
-
-
 _SHORT_J_CHAINS = frozenset({"K", "L", "B"})  # IMGT positions 1–127 (10-residue FR4)
 
 

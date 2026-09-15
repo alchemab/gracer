@@ -5,7 +5,8 @@ database.json and numpy matrices are loaded lazily on first use via _ensure_load
 so importing this module has no RAM cost until germline data is actually needed.
 
 Attribution: ``IMGT_*`` state constants and the identity-scoring approach in
-``_score_germlines`` derived from ANARCI. See LICENSE.ANARCI.
+``_assign_v_genes`` / ``_assign_j_genes`` derived from ANARCI. See
+LICENSE.ANARCI.
 """
 
 import json as _json
@@ -61,12 +62,6 @@ class _DomainSpec(NamedTuple):
 
 # IMGT defines 128 match states; germline sequences are padded/trimmed to this length.
 IMGT_N_STATES = 128
-# Conserved Cys at IMGT position 104 marks the end of V-region / start of CDR3.
-IMGT_CDR3_START_STATE = 104
-# IMGT position 116 is the last CDR3 insertion anchor state.
-IMGT_CDR3_INSERTION_STATE = 116
-# IMGT states >=117 belong to framework 4 / J-region.
-IMGT_FW4_START_STATE = 117
 # IMGT state >=123 signals the J-region end is fully covered.
 IMGT_J_COMPLETE_STATE = 123
 
@@ -206,50 +201,6 @@ def _build_state_bytes(state_vector: list[tuple[tuple[int, str], int | None]], s
         if t == "m" and si is not None and 1 <= i <= IMGT_N_STATES:
             state_arr[i - 1] = ord(sequence[si]) & 0xDF  # uppercase ASCII
     return bytes(state_arr)
-
-
-# ── Single-domain scoring ─────────────────────────────────────────────────────
-
-def _score_germlines(
-    state_bytes: bytes, gene_type: str, chain_type: str, allowed_species: list[str] | None = None
-) -> tuple[tuple[str, str] | None, float, int, list[tuple[str, str]]]:
-    """
-    Vectorised germline identity scoring via numpy.
-    Returns (best_name_tuple, best_identity, best_idx, all_tied_names) or (None, 0.0, -1, []).
-    all_tied_names contains all alleles sharing the best identity score.
-    """
-    key = (gene_type, chain_type)
-    if key not in _germline_np:
-        return None, 0.0, -1, []
-
-    data = _germline_np[key]
-    matrix = data["matrix"]  # (n_genes, 128) uint8
-    n_nongap = data["n_nongap"]  # (n_genes,)     float32
-    names = data["names"]
-
-    query = np.frombuffer(state_bytes, dtype=np.uint8)  # (128,)
-    matches = ((matrix == query) & (matrix != ord("-"))).sum(axis=1)
-    identities = np.where(n_nongap > 0, matches / n_nongap, 0.0)
-
-    if allowed_species is not None:
-        sp_set = frozenset(allowed_species)
-        cache_key = (key, sp_set)
-        if cache_key not in _species_mask_cache:
-            _species_mask_cache[cache_key] = np.array(
-                [sp in sp_set for sp, _ in names], dtype=bool
-            )
-        identities[~_species_mask_cache[cache_key]] = -1.0
-
-    best_idx = int(np.argmax(identities))
-    best_raw = float(identities[best_idx])
-    best_id = float(max(0.0, best_raw))
-
-    if best_raw <= 0.0:
-        return names[best_idx], best_id, best_idx, []
-
-    tied_indices = np.where(identities == best_raw)[0]
-    all_tied = sorted([names[i] for i in tied_indices], key=lambda x: x[1])
-    return names[best_idx], best_id, best_idx, all_tied
 
 
 # ── D / C gene scoring ────────────────────────────────────────────────────────

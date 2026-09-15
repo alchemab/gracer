@@ -481,8 +481,6 @@ def _merge_chunks_to_delimited(
     """
     import csv
 
-    import numpy as np
-    import pandas as pd
     import pyarrow.parquet as pq
 
     if outfile == "-":
@@ -733,7 +731,6 @@ def write_row_batches(
     part_rows = max(1, chunk_size // _SUB_CHUNKS_PER_CHUNK)
 
     tmpdir = Path(tempfile.mkdtemp(prefix="gracer_out_"))
-    candidates = _meta_candidates(annotate_regions)
     pos_ranks: dict[tuple[int, str], int] = {}
     all_pos: set[tuple[int, str]] = set()
     used_meta_cols: set[str] = set()

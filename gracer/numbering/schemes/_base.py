@@ -367,7 +367,6 @@ def gap_missing(numbering: list[list[tuple[tuple[int, str], str]]]) -> list[tupl
     return num[1:]
 
 _AZ = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-_ZA = "ZYXWVUTSRQPONMLKJIHGFEDCBA"
 
 def _chothia_kabat_cdr3(
     length: int,
@@ -385,36 +384,10 @@ def _chothia_kabat_cdr3(
 
 
 def get_cdr3_annotations(
-    length: int, scheme: str = "imgt", chain_type: str = ""
+    length: int, scheme: str, chain_type: str = ""
 ) -> list[tuple[int, str]]:
     """Return the (position, insertion_code) labels for a CDR3 of the given length."""
-    if scheme == "imgt":
-        start, end = 105, 118  # start (inclusive) end (exclusive)
-        if (length - 13) >= 50:
-            raise AlignmentError("Too many insertions for numbering scheme to handle")
-        annotations: list[tuple[int, str] | None] = [None] * max(length, 13)
-        front = 0
-        back = -1
-        # Alternate filling from the front (105, 106, …) and back (117, 116, …)
-        # until all 13 canonical positions are assigned.
-        for i in range(min(length, 13)):
-            if i % 2:
-                annotations[back] = (end + back, " ")
-                back -= 1
-            else:
-                annotations[front] = (start + front, " ")
-                front += 1
-        # Extra residues become lettered insertions alternating on 111 and 112.
-        for i in range(max(0, length - 13)):
-            if i % 2:
-                annotations[back] = (112, _ZA[back + 6])
-                back -= 1
-            else:
-                annotations[front] = (111, _AZ[front - 7])
-                front += 1
-        return annotations  # type: ignore[return-value]
-
-    elif scheme in ("chothia", "kabat") and chain_type == "heavy":
+    if scheme in ("chothia", "kabat") and chain_type == "heavy":
         return _chothia_kabat_cdr3(
             length,
             ordered_deletions=[

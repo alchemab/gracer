@@ -162,8 +162,7 @@ def get_germline_set(set_id: str, version: str = "latest") -> dict[str, Any]:
 
 
 def _infer_frame(seq_type: str, j_codon_frame: str | None = None) -> int:
-    if seq_type in ("V", "D", "C"):
-        return 0
+    # Only J carries a frame offset; V/D/C are already in frame.
     if seq_type == "J":
         return int(j_codon_frame) - 1 if j_codon_frame is not None else 0
     return 0

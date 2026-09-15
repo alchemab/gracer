@@ -33,7 +33,6 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 from ..exceptions import GracerError
 from ..loci import LOCUS_TO_CHAIN
@@ -103,7 +102,6 @@ def _parse_tabular(output: str) -> dict[str, _QueryResult]:
     current_qid: str | None = None
     current_qr: _QueryResult | None = None
     in_summary = False
-    col_names: list[str] | None = None
 
     for line in output.splitlines():
         if line.startswith("# Query:"):
@@ -111,7 +109,6 @@ def _parse_tabular(output: str) -> dict[str, _QueryResult]:
             current_qr = _QueryResult()
             results[current_qid] = current_qr
             in_summary = False
-            col_names = None
 
         elif line.startswith("# Alignment summary"):
             in_summary = True
@@ -127,12 +124,6 @@ def _parse_tabular(output: str) -> dict[str, _QueryResult]:
                 current_qr.region_coords[name] = (int(m.group(2)), int(m.group(3)))
             elif line.startswith("Total"):
                 in_summary = False
-
-        elif line.startswith("# Fields:"):
-            # "# Fields: query id, subject id, % identity, ..."
-            # We don't need these verbose names — we rely on positional order
-            # of _TABULAR_COLS. The first real data column is the hit-type prefix.
-            col_names = [c.strip() for c in line.split(":", 1)[1].split(",")]
 
         elif not line.startswith("#") and line.strip() and current_qr is not None:
             parts = line.split("\t")

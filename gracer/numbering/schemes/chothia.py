@@ -133,13 +133,7 @@ def number_chothia_light(
     )  # Eleven positions can be accounted for, the remainder are insertions
     # Delete forward from 31
     annotations = [
-        (24, " "),
-        (25, " "),
-        (26, " "),
-        (27, " "),
-        (28, " "),
-        (29, " "),
-        (30, " "),
+        (24, " "), (25, " "), (26, " "), (27, " "), (28, " "), (29, " "), (30, " "),
     ][: max(0, length)]
     annotations += [(30, alphabet[i]) for i in range(insertions)]
     annotations += [(31, " "), (32, " "), (33, " "), (34, " ")][

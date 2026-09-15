@@ -131,13 +131,7 @@ def number_kabat_light(
     annotations = [(24, " "), (25, " "), (26, " "), (27, " ")][: max(0, length)]
     annotations += [(27, alphabet[i]) for i in range(insertions)]
     annotations += [
-        (28, " "),
-        (29, " "),
-        (30, " "),
-        (31, " "),
-        (32, " "),
-        (33, " "),
-        (34, " "),
+        (28, " "), (29, " "), (30, " "), (31, " "), (32, " "), (33, " "), (34, " "),
     ][abs(min(0, length - 11)) :]
     _numbering[1] = [(annotations[i], _regions[1][i][1]) for i in range(length)]
 

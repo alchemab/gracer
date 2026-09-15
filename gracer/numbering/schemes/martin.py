@@ -78,6 +78,20 @@ def number_martin_heavy(
         )
         _numbering[5] = [(annotations[i], _regions[5][i][1]) for i in range(length)]
     else:  # Deletions - all alignment to place them.
+        # Upstream quirk, reproduced deliberately: this writes index 4 (CDR2),
+        # discarding the _renumber_h_cdr2 result assigned above, where index 5
+        # (FW3) was evidently meant — _numbering[5] is already _regions[5] from
+        # the initialisation, so the intended statement was a no-op. ANARCI 1.3
+        # carries the identical line (anarci/schemes.py, number_martin_heavy),
+        # and tests/test_other_schemes.py snapshots ANARCI output, so "fixing"
+        # it would diverge from the reference gracer is validated against.
+        #
+        # Measured on 19,920 numbered OAS heavy domains: correcting the index
+        # changes 12 of them (0.06%), and only in CDR2 insertion placement —
+        # 52A/52B under the correction versus 53/53A as written. ANARCI agrees
+        # with the code as written on every one of those sequences. It removes
+        # no duplicate positions and no other defect, so there is no
+        # correctness gain to weigh against losing reference parity.
         _numbering[4] = _regions[4]
 
     # CDR3

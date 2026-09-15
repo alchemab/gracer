@@ -91,10 +91,11 @@ def number_martin_heavy(
         #     insertions on 52". Upstream's line puts them on 53.
         #   * chothia.py and kabat.py keep their _renumber_h_cdr2 result;
         #     only Martin throws it away, and only on this branch.
-        #   * antpack (independent implementation, scheme="martin") agrees
-        #     with the corrected placement on 8 of the 12 and with upstream on
-        #     0 of 12. The other 4 are whole-alignment disagreements where
-        #     antpack numbers different residues entirely, so they bear on
+        #   * antpack and immunum (>=1.3.1, which added Martin) are
+        #     independent implementations, and both agree with the corrected
+        #     placement on 8 of the 12 and with upstream on 0 of 12 — the same
+        #     8, identically. The other 4 are whole-alignment disagreements
+        #     where they number different residues entirely, so they bear on
         #     neither.
         #   * ANARCI matches upstream 12 of 12 — but it contains the identical
         #     line, so that is the same bug agreeing with itself, not

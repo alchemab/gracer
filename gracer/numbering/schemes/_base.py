@@ -369,14 +369,29 @@ def gap_missing(numbering: list[list[tuple[tuple[int, str], str]]]) -> list[tupl
     Place gaps when a number is missing. All supported schemes are continuously numbered
 
     Also enforces the invariant every consumer depends on: a numbering never
-    carries the same ``(position, insertion_code)`` twice. Adjacent regions can
-    collide at their seam — Chothia/Kabat/Martin heavy do it on ~0.08% of real
-    repertoires, where a truncated FW3 runs to 93 and the CDR3 annotation also
-    starts at 93 — and a duplicate key is not merely cosmetic: the AIRR writer
-    and every other dict-shaped consumer key on the position, so one of the two
-    residues was silently dropped from the output. The second residue is given
-    the first free insertion code at that position instead, which preserves it
-    and keeps keys unique. ANARCI emits the duplicate; antpack never does.
+    carries the same ``(position, insertion_code)`` twice. A duplicate key is
+    not cosmetic — the AIRR writer and every other dict-shaped consumer keys on
+    the position, so one of the two residues was silently dropped from the
+    output. The second residue is given the first free insertion code at that
+    position instead, which preserves it and keeps keys unique. ANARCI emits the
+    duplicate; neither antpack nor immunum ever does.
+
+    This is a safety net, not the cure. Chothia/Kabat/Martin heavy collide on
+    ~0.08% of real repertoires, and every instance measured was a heavily
+    truncated fragment (50-57 aa against a corpus median of 105) that starts
+    part-way into FW3. The underlying cause is in ``_number_regions``:
+    ``rels_list[region]`` is a *running* correction decremented as "I" states
+    are traversed, so an alignment that begins mid-region never applies the
+    earlier decrements and every position in that region lands one too high.
+    FW3 then ends at 93, where the Chothia/Kabat CDR3 annotation also starts.
+    The visible symptom is the collision; the numbering is shifted whether or
+    not it happens to collide. gracer puts the conserved Cys at 92 in 19,586 of
+    19,770 domains but at 93 in all 14 that collide, and immunum puts it at 92
+    for those same sequences — so this disagrees with gracer's own norm as well
+    as with an independent tool. Correcting the offset means reworking ANARCI's
+    core region machinery and is deliberately out of scope here; it would also
+    have to be weighed against the ~6.7% of sequences whose positions already
+    differ between gracer and immunum for unrelated reasons.
     """
     num = [((0, " "), "-")]
     taken: set[tuple[int, str]] = set()

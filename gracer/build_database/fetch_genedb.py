@@ -24,13 +24,28 @@ import gzip
 import re
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, Iterator, NamedTuple
 
 import requests
 
 from . import key_to_label
 from ..loci import LOCUS_TO_CHAIN
 from .translate import _d_six_frame, _translate, _translate_gapped_nt
+
+
+def _iter_fasta(text: str) -> "Iterator[tuple[str, str]]":
+    """Yield ``(header_without_'>', joined_sequence)`` for each record in *text*."""
+    header: str | None = None
+    parts: list[str] = []
+    for line in text.splitlines():
+        if line.startswith(">"):
+            if header is not None:
+                yield header, "".join(parts)
+            header, parts = line[1:], []
+        else:
+            parts.append(line.strip())
+    if header is not None:
+        yield header, "".join(parts)
 
 
 def get_genedb_dataframe(
@@ -66,32 +81,10 @@ def get_genedb_dataframe(
     nt_fasta_text = download_nt_fasta(release_dir)
 
     rows: list[dict[str, Any]] = []
-    header: str | None = None
-    nt_parts: list[str] = []
-    for line in nt_fasta_text.splitlines():
-        if line.startswith(">"):
-            if header is not None:
-                hparts = header.split("|")
-                partial = bool(hparts[13].strip()) if len(hparts) > 13 else False
-                for out_hdr, aa_seq, sp_key, chain, gene_type in _parse_nt_record(header, "".join(nt_parts), lc):
-                    if gene_type != "D":
-                        rows.append({
-                            "gene_type":  gene_type,
-                            "chain_type": chain,
-                            "species":    sp_key,
-                            "gene_name":  out_hdr.split("|")[1],
-                            "sequence":   aa_seq,
-                            "functional": out_hdr.split("|")[3],
-                            "partial":    partial,
-                        })
-            header   = line[1:]
-            nt_parts = []
-        else:
-            nt_parts.append(line.strip())
-    if header is not None:
+    for header, raw_nt in _iter_fasta(nt_fasta_text):
         hparts = header.split("|")
         partial = bool(hparts[13].strip()) if len(hparts) > 13 else False
-        for out_hdr, aa_seq, sp_key, chain, gene_type in _parse_nt_record(header, "".join(nt_parts), lc):
+        for out_hdr, aa_seq, sp_key, chain, gene_type in _parse_nt_record(header, raw_nt, lc):
             if gene_type != "D":
                 rows.append({
                     "gene_type":  gene_type,
@@ -411,23 +404,7 @@ def _accumulate_buckets(
     nt_buckets: Buckets | None,
 ) -> None:
     """Parse *nt_fasta_text* and accumulate matching records into *aa_buckets* / *nt_buckets*."""
-    header: str | None = None
-    nt_parts: list[str] = []
-    for line in nt_fasta_text.splitlines():
-        if line.startswith(">"):
-            if header is not None:
-                raw_nt = "".join(nt_parts)
-                for out_hdr, aa_seq, sp_key, chain, gene_type in _parse_nt_record(header, raw_nt, label_chains):
-                    aa_buckets.setdefault((sp_key, chain, gene_type), []).append((out_hdr, aa_seq))
-                if nt_buckets is not None:
-                    for out_hdr, nt_seq, sp_key, chain, gene_type in _parse_nt_for_db(header, raw_nt, label_chains):
-                        nt_buckets.setdefault((sp_key, chain, gene_type), []).append((out_hdr, nt_seq))
-            header   = line[1:]
-            nt_parts = []
-        else:
-            nt_parts.append(line.strip())
-    if header is not None:
-        raw_nt = "".join(nt_parts)
+    for header, raw_nt in _iter_fasta(nt_fasta_text):
         for out_hdr, aa_seq, sp_key, chain, gene_type in _parse_nt_record(header, raw_nt, label_chains):
             aa_buckets.setdefault((sp_key, chain, gene_type), []).append((out_hdr, aa_seq))
         if nt_buckets is not None:

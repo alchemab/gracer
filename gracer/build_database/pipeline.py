@@ -104,33 +104,27 @@ _VALID_LOCI = {"IGH", "IGK", "IGL", "TRA", "TRB", "TRG", "TRD"}
 
 _PRESETS: dict[str, dict[str, Any]] = {
     "antibody": {
-        "ogrdb": {"species": []},
         "gene_db": {
             "species": [
                 {"label": "Homo sapiens", "loci": ["IGH", "IGK", "IGL"]},
                 {"label": "Mus musculus", "loci": ["IGH", "IGK", "IGL"]},
             ],
         },
-        "v_quest": {"species": []},
     },
     "tcr": {
-        "ogrdb": {"species": []},
         "gene_db": {
             "species": [
                 {"label": "Homo sapiens", "loci": ["TRA", "TRB", "TRG", "TRD"]},
                 {"label": "Mus musculus", "loci": ["TRA", "TRB", "TRG", "TRD"]},
             ],
         },
-        "v_quest": {"species": []},
     },
     "vhh": {
-        "ogrdb": {"species": []},
         "gene_db": {
             "species": [
                 {"label": "Vicugna pacos", "loci": ["IGH"]},
             ],
         },
-        "v_quest": {"species": []},
     },
     # Shark IgNAR/VNAR heavy-chain-only domains. IMGT/GENE-DB does not carry
     # any Chondrichthyes germlines; V-QUEST reference does (108 IGHV alleles
@@ -138,8 +132,6 @@ _PRESETS: dict[str, dict[str, Any]] = {
     # heavy-chain schemes — no VNAR-native scheme exists yet — so germline
     # calls are indicative rather than precise.
     "vnar": {
-        "ogrdb": {"species": []},
-        "gene_db": {"species": []},
         "v_quest": {
             "species": [
                 {"label": "Chondrichthyes", "loci": ["IGH"]},
@@ -170,10 +162,9 @@ def _expand_presets(presets: list[str]) -> dict[str, Any]:
     vquest_species: list[dict[str, Any]] = []
     for name in presets:
         p = _PRESETS[name]
-        ogrdb_species.extend(p["ogrdb"]["species"])
-        genedb_species.extend(p["gene_db"]["species"])
-        vq = p.get("v_quest", {})
-        vquest_species.extend(vq.get("species", []))
+        for _key, _dest in (("ogrdb", ogrdb_species), ("gene_db", genedb_species),
+                            ("v_quest", vquest_species)):
+            _dest.extend(p.get(_key, {}).get("species", []))
 
     v_quest_cfg: dict[str, Any]
     if vquest_species:
@@ -285,6 +276,26 @@ def _check_loci(item: dict[str, Any], what: str) -> None:
         _fail(f"Unknown loci {unknown} for {label!r}. Valid: {sorted(_VALID_LOCI)}.")
 
 
+@contextmanager
+def _fetch_errors(reachable_as: str, failed_as: str) -> Iterator[None]:
+    """Translate a fetcher's exceptions into DatabaseError naming the source.
+
+    ``reachable_as`` names the service in the network-unreachable message,
+    ``failed_as`` in the generic one — V-QUEST spells those differently.
+    """
+    try:
+        yield
+    except (requests.ConnectionError, requests.Timeout) as exc:
+        _fail(
+            f"Could not reach {reachable_as} ({exc.__class__.__name__}). "
+            "Check your network connection and try again."
+        )
+    except ValueError as exc:
+        _fail(str(exc))
+    except Exception as exc:
+        _fail(f"{failed_as} download failed: {exc}")
+
+
 def _validate_build_config(cfg: dict[str, Any]) -> None:
     """Validate build config; raises DatabaseError on hard errors."""
     import re
@@ -324,15 +335,11 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
         ("v_quest", v_quest_cfg),
     ):
         _require_species_list(_src_cfg.get("species"), f"{_src_name}.species")
-
-    if ogrdb_cfg.get("enabled", False) and not ogrdb_cfg.get("species"):
-        _fail("ogrdb.enabled is true but ogrdb.species is empty or missing.")
-
-    if gene_db_cfg.get("enabled", False) and not gene_db_cfg.get("species"):
-        _fail("gene_db.enabled is true but gene_db.species is empty or missing.")
-
-    if v_quest_cfg.get("enabled", False) and not v_quest_cfg.get("species"):
-        _fail("v_quest.enabled is true but v_quest.species is empty or missing.")
+        if _src_cfg.get("enabled", False) and not _src_cfg.get("species"):
+            _fail(
+                f"{_src_name}.enabled is true but {_src_name}.species "
+                "is empty or missing."
+            )
 
     # Reverse trap: species listed but not enabled. Under current semantics
     # this silently downloads nothing, which is almost always a config mistake.
@@ -366,45 +373,34 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
             f'gene_db.version must be "latest" or "YYYY-MM-DD", got {genedb_global_version!r}.'
         )
 
-    for item in ogrdb_cfg.get("species") or []:
-        _check_species_item(item, "ogrdb.species")
-        if not isinstance(item, dict):
-            continue
-        _check_loci(item, "ogrdb.species")
-
-    for item in gene_db_cfg.get("species") or []:
-        _check_species_item(item, "gene_db.species")
-        if not isinstance(item, dict):
-            continue
-        _check_loci(item, "gene_db.species")
-        per_ver = item.get("version")
-        if per_ver is not None:
+    # Per-item checks, in source order. ogrdb has no per-species version syntax
+    # to police; gene_db and v_quest differ only in the accepted spelling —
+    # v_quest also takes an IMGT release string like "202631-1" alongside the
+    # archive date (the vquest-releases archive dir name).
+    for _src_name, _src_cfg, _ver_re, _ver_hint in (
+        ("ogrdb", ogrdb_cfg, "", ""),
+        ("gene_db", gene_db_cfg, r"^\d{4}-\d{2}-\d{2}$", '"latest" or "YYYY-MM-DD"'),
+        (
+            "v_quest",
+            v_quest_cfg,
+            r"^(\d{6}-\d+|\d{4}-\d{2}-\d{2})$",
+            '"latest", an IMGT release string like "202631-1", '
+            'or a date "YYYY-MM-DD"',
+        ),
+    ):
+        for item in _src_cfg.get("species") or []:
+            _check_species_item(item, f"{_src_name}.species")
+            if not isinstance(item, dict):
+                continue
+            _check_loci(item, f"{_src_name}.species")
+            per_ver = item.get("version")
+            if not _ver_re or per_ver is None:
+                continue
             per_ver_str = str(per_ver)
-            if per_ver_str != "latest" and not re.match(
-                r"^\d{4}-\d{2}-\d{2}$", per_ver_str
-            ):
+            if per_ver_str != "latest" and not re.match(_ver_re, per_ver_str):
                 _fail(
-                    f'gene_db species version for {item.get("label")!r} '
-                    f'must be "latest" or "YYYY-MM-DD", got {per_ver_str!r}.'
-                )
-
-    # V-QUEST versions accept "latest", an IMGT release string like "202631-1",
-    # or an archive date "YYYY-MM-DD" (the vquest-releases archive dir name).
-    for item in v_quest_cfg.get("species") or []:
-        _check_species_item(item, "v_quest.species")
-        if not isinstance(item, dict):
-            continue
-        _check_loci(item, "v_quest.species")
-        per_ver = item.get("version")
-        if per_ver is not None:
-            per_ver_str = str(per_ver)
-            if per_ver_str != "latest" and not re.match(
-                r"^(\d{6}-\d+|\d{4}-\d{2}-\d{2})$", per_ver_str
-            ):
-                _fail(
-                    f'v_quest species version for {item.get("label")!r} '
-                    f'must be "latest", an IMGT release string like "202631-1", '
-                    f'or a date "YYYY-MM-DD", got {per_ver_str!r}.'
+                    f'{_src_name} species version for {item.get("label")!r} '
+                    f"must be {_ver_hint}, got {per_ver_str!r}."
                 )
 
 
@@ -453,15 +449,8 @@ def _build_database_inner(
         cfg = _expand_presets(presets)
         _report(f"Using preset(s): {', '.join(presets)}")
     elif not build_config and not Path("build_config.yml").exists() and cli_custom_fasta:
-        cfg = {
-            "schema_version": 1,
-            "source_priority": ["gene_db", "ogrdb", "v_quest", "custom_fasta"],
-            "filters": {"exclude_pseudogenes": True, "exclude_partial": True},
-            "ogrdb": {"enabled": False},
-            "gene_db": {"enabled": False},
-            "v_quest": {"enabled": False},
-            "custom_fasta": [],
-        }
+        # No presets means every source disabled — exactly this config.
+        cfg = _expand_presets([])
         _report("Using custom FASTA only (no IMGT/GENE-DB or OGRDB downloads).")
     else:
         if build_config:
@@ -600,22 +589,12 @@ def _build_database_inner(
             _report(
                 "[bold cyan]\\[1a/5][/bold cyan] Downloading from IMGT/GENE-DB..."
             )
-            try:
+            with _fetch_errors("IMGT/GENE-DB", "IMGT/GENE-DB"):
                 resolved_genedb_entries = fetch_genedb.main(
                     species=genedb_entries,
                     output_dir=tmpdir,
                     nt_output_dir=tmpdir,
                 )
-            except Exception as exc:
-                if isinstance(exc, (requests.ConnectionError, requests.Timeout)):
-                    _fail(
-                        f"Could not reach IMGT/GENE-DB ({exc.__class__.__name__}). "
-                        "Check your network connection and try again."
-                    )
-                elif isinstance(exc, ValueError):
-                    _fail(str(exc))
-                else:
-                    _fail(f"IMGT/GENE-DB download failed: {exc}")
             # OGRDB (step 1b) only carries IG loci, so it collides with gene_db
             # only where gene_db wrote IG for the same species.  An entry with
             # no explicit `loci` field means "all loci gene_db has for that
@@ -647,7 +626,7 @@ def _build_database_inner(
                     strain = item.get("strains")
                     if label:
                         pre_resolved[(label, strain)] = item["set_versions"]
-            try:
+            with _fetch_errors("OGRDB", "OGRDB"):
                 result = fetch_ogrdb.main(
                     species=remaining_ogrdb,
                     version=ogrdb_version,
@@ -655,16 +634,6 @@ def _build_database_inner(
                     nt_output_dir=tmpdir,
                     pre_resolved=pre_resolved or None,
                 )
-            except Exception as exc:
-                if isinstance(exc, (requests.ConnectionError, requests.Timeout)):
-                    _fail(
-                        f"Could not reach OGRDB ({exc.__class__.__name__}). "
-                        "Check your network connection and try again."
-                    )
-                elif isinstance(exc, ValueError):
-                    _fail(str(exc))
-                else:
-                    _fail(f"OGRDB download failed: {exc}")
             ogrdb_written, per_entry_set_versions = result if result else (set(), {})
 
         # ── Step 1c: V-QUEST reference directory ────────────────────────────
@@ -683,23 +652,13 @@ def _build_database_inner(
                 for e in resolved_genedb_entries
             }
             genedb_written.discard("")
-            try:
+            with _fetch_errors("IMGT V-QUEST", "V-QUEST"):
                 resolved_vquest_entries, _ = fetch_vquest.main(
                     species=vquest_species,
                     output_dir=tmpdir,
                     nt_output_dir=tmpdir,
                     skip_species_keys=ogrdb_written | genedb_written,
                 )
-            except Exception as exc:
-                if isinstance(exc, (requests.ConnectionError, requests.Timeout)):
-                    _fail(
-                        f"Could not reach IMGT V-QUEST ({exc.__class__.__name__}). "
-                        "Check your network connection and try again."
-                    )
-                elif isinstance(exc, ValueError):
-                    _fail(str(exc))
-                else:
-                    _fail(f"V-QUEST download failed: {exc}")
 
         # ── Step 1d: custom FASTA files ────────────────────────────────────
         if custom_fasta_list:

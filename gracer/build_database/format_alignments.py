@@ -419,138 +419,78 @@ def main(
     ig_species = list(all_species) + custom_ig
     tr_species = list(all_tr_species) + custom_tr
 
-    print("IGs")
-    for species in ig_species:
-        for chain_type in "HKL":
-            if not (fasta_path / f"{species}_{chain_type}V.fasta").is_file():
-                continue
+    # IG and TR differ only in the species list, the chain letters, and whether
+    # read_alignment is told which region to expect. TR deliberately passes no
+    # region_name, which leaves read_alignment's mixed-region guard armed for it.
+    for species_list, chains, banner, empty_note, use_region in (
+        (ig_species, "HKL", "IGs", "", True),
+        (tr_species, "ABGD", "\nTRs", "  No TR species specified — skipping\n", False),
+    ):
+        print(banner)
+        found = False
+        for species in species_list:
+            for chain_type in chains:
+                if not (fasta_path / f"{species}_{chain_type}V.fasta").is_file():
+                    continue
+                found = True
 
-            print(species, chain_type)
-            valignments[(species, chain_type)] = read_alignment(
-                fasta_path / f"{species}_{chain_type}V.fasta",
-                region_name="V-REGION",
-                exclude_pseudogenes=exclude_pseudogenes,
-                exclude_partial=exclude_partial,
-            )
-            jalignments[(species, chain_type)] = read_alignment(
-                fasta_path / f"{species}_{chain_type}J.fasta",
-                region_name="J-REGION",
-                exclude_pseudogenes=exclude_pseudogenes,
-                exclude_partial=exclude_partial,
-            )
-            all_valignments[(species, chain_type)] = read_alignment(
-                fasta_path / f"{species}_{chain_type}V.fasta",
-                region_name="V-REGION",
-                read_all=True,
-                exclude_pseudogenes=exclude_pseudogenes,
-                exclude_partial=exclude_partial,
-            )
-            all_jalignments[(species, chain_type)] = read_alignment(
-                fasta_path / f"{species}_{chain_type}J.fasta",
-                region_name="J-REGION",
-                read_all=True,
-                exclude_pseudogenes=exclude_pseudogenes,
-                exclude_partial=exclude_partial,
-            )
-
-    tr_found = any(
-        (fasta_path / f"{species}_{chain_type}V.fasta").is_file()
-        for species in tr_species
-        for chain_type in "ABGD"
-    )
-    print("\nTRs")
-    if not tr_found:
-        print("  No TR species specified — skipping\n")
-    for species in tr_species:
-        for chain_type in "ABGD":
-            if not (fasta_path / f"{species}_{chain_type}V.fasta").is_file():
-                continue
-
-            print(species, chain_type)
-            valignments[(species, chain_type)] = read_alignment(
-                fasta_path / f"{species}_{chain_type}V.fasta",
-                exclude_pseudogenes=exclude_pseudogenes,
-                exclude_partial=exclude_partial,
-            )
-            jalignments[(species, chain_type)] = read_alignment(
-                fasta_path / f"{species}_{chain_type}J.fasta",
-                exclude_pseudogenes=exclude_pseudogenes,
-                exclude_partial=exclude_partial,
-            )
-            all_valignments[(species, chain_type)] = read_alignment(
-                fasta_path / f"{species}_{chain_type}V.fasta",
-                read_all=True,
-                exclude_pseudogenes=exclude_pseudogenes,
-                exclude_partial=exclude_partial,
-            )
-            all_jalignments[(species, chain_type)] = read_alignment(
-                fasta_path / f"{species}_{chain_type}J.fasta",
-                read_all=True,
-                exclude_pseudogenes=exclude_pseudogenes,
-                exclude_partial=exclude_partial,
-            )
+                print(species, chain_type)
+                for gene, single, every in (
+                    ("V", valignments, all_valignments),
+                    ("J", jalignments, all_jalignments),
+                ):
+                    gene_fasta = fasta_path / f"{species}_{chain_type}{gene}.fasta"
+                    region_name = f"{gene}-REGION" if use_region else ""
+                    single[(species, chain_type)] = read_alignment(
+                        gene_fasta,
+                        region_name=region_name,
+                        exclude_pseudogenes=exclude_pseudogenes,
+                        exclude_partial=exclude_partial,
+                    )
+                    every[(species, chain_type)] = read_alignment(
+                        gene_fasta,
+                        region_name=region_name,
+                        read_all=True,
+                        exclude_pseudogenes=exclude_pseudogenes,
+                        exclude_partial=exclude_partial,
+                    )
+        if empty_note and not found:
+            print(empty_note)
 
     # D genes (V-D-J chains only: IGH=H, TRB=B, TRD=D)
     print("\nD genes")
-    d_chains_ig = ["H"]
-    d_chains_tr = ["B", "D"]
-    for species in ig_species:
-        for chain_type in d_chains_ig:
-            d_fasta = fasta_path / f"{species}_{chain_type}D.fasta"
-            if not d_fasta.is_file():
-                continue
-            print(species, chain_type)
-            all_dalignments[(species, chain_type)] = read_alignment(
-                d_fasta,
-                region_name="D-REGION",
-                read_all=True,
-                exclude_pseudogenes=exclude_pseudogenes,
-                exclude_partial=exclude_partial,
-                allow_stops=True,
-            )
-    for species in tr_species:
-        for chain_type in d_chains_tr:
-            d_fasta = fasta_path / f"{species}_{chain_type}D.fasta"
-            if not d_fasta.is_file():
-                continue
-            print(species, chain_type)
-            all_dalignments[(species, chain_type)] = read_alignment(
-                d_fasta,
-                region_name="D-REGION",
-                read_all=True,
-                exclude_pseudogenes=exclude_pseudogenes,
-                exclude_partial=exclude_partial,
-                allow_stops=True,
-            )
+    for species_list, d_chains in ((ig_species, "H"), (tr_species, "BD")):
+        for species in species_list:
+            for chain_type in d_chains:
+                d_fasta = fasta_path / f"{species}_{chain_type}D.fasta"
+                if not d_fasta.is_file():
+                    continue
+                print(species, chain_type)
+                all_dalignments[(species, chain_type)] = read_alignment(
+                    d_fasta,
+                    region_name="D-REGION",
+                    read_all=True,
+                    exclude_pseudogenes=exclude_pseudogenes,
+                    exclude_partial=exclude_partial,
+                    allow_stops=True,
+                )
 
     # C genes (all chains)
     print("\nC genes")
-    for species in ig_species:
-        for chain_type in "HKL":
-            c_fasta = fasta_path / f"{species}_{chain_type}C.fasta"
-            if not c_fasta.is_file():
-                continue
-            print(species, chain_type)
-            all_calignments[(species, chain_type)] = read_alignment(
-                c_fasta,
-                region_name="C",
-                read_all=True,
-                exclude_pseudogenes=exclude_pseudogenes,
-                exclude_partial=exclude_partial,
-            )
-    for species in tr_species:
-        for chain_type in "ABGD":
-            c_fasta = fasta_path / f"{species}_{chain_type}C.fasta"
-            if not c_fasta.is_file():
-                continue
-            print(species, chain_type)
-            all_calignments[(species, chain_type)] = read_alignment(
-                c_fasta,
-                region_name="C",
-                read_all=True,
-                exclude_pseudogenes=exclude_pseudogenes,
-                exclude_partial=exclude_partial,
-            )
+    for species_list, chains in ((ig_species, "HKL"), (tr_species, "ABGD")):
+        for species in species_list:
+            for chain_type in chains:
+                c_fasta = fasta_path / f"{species}_{chain_type}C.fasta"
+                if not c_fasta.is_file():
+                    continue
+                print(species, chain_type)
+                all_calignments[(species, chain_type)] = read_alignment(
+                    c_fasta,
+                    region_name="C",
+                    read_all=True,
+                    exclude_pseudogenes=exclude_pseudogenes,
+                    exclude_partial=exclude_partial,
+                )
 
     valignments, _ = format_v_genes(valignments)
     jalignments = format_j_genes(jalignments)

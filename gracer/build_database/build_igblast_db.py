@@ -83,6 +83,34 @@ def _species_key(species_label: str) -> str:
     return species_label.replace(" ", "_")
 
 
+def _run_makeblastdb(
+    makeblastdb: str,
+    groups: list[tuple[list[str], str]],
+    output_dir: Path,
+    dbtype: str,
+) -> None:
+    """Write each non-empty group to a FASTA and makeblastdb it into *output_dir*."""
+    label = "" if dbtype == "prot" else f" ({dbtype})"
+    with tempfile.TemporaryDirectory() as _tmp:
+        tmp = Path(_tmp)
+        for entries, name in groups:
+            if not entries:
+                continue
+            fasta = tmp / f"{name}.fasta"
+            fasta.write_text("\n".join(entries) + "\n")
+            result = subprocess.run(
+                [makeblastdb, "-parse_seqids", "-in", str(fasta), "-dbtype", dbtype, "-out", str(tmp / name)],
+                capture_output=True,
+                text=True,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(
+                    f"makeblastdb{label} failed for {name} genes:\n{result.stderr.strip()}"
+                )
+            for db_file in tmp.glob(f"{name}.*"):
+                shutil.copy(db_file, output_dir / db_file.name)
+
+
 def build(
     db_json_path: Path | None = None,
     output_dir: Path | None = None,
@@ -150,24 +178,7 @@ def build(
                         if ungapped:
                             d_entries.append(f">{header}\n{ungapped}")
 
-    with tempfile.TemporaryDirectory() as _tmp:
-        tmp = Path(_tmp)
-        for entries, name in [(v_entries, "V"), (j_entries, "J"), (d_entries, "D")]:
-            if not entries:
-                continue
-            fasta = tmp / f"{name}.fasta"
-            fasta.write_text("\n".join(entries) + "\n")
-            result = subprocess.run(
-                [makeblastdb, "-parse_seqids", "-in", str(fasta), "-dbtype", "prot", "-out", str(tmp / name)],
-                capture_output=True,
-                text=True,
-            )
-            if result.returncode != 0:
-                raise RuntimeError(
-                    f"makeblastdb failed for {name} genes:\n{result.stderr.strip()}"
-                )
-            for db_file in tmp.glob(f"{name}.*"):
-                shutil.copy(db_file, output_dir / db_file.name)
+    _run_makeblastdb(makeblastdb, [(v_entries, "V"), (j_entries, "J"), (d_entries, "D")], output_dir, "prot")
 
     (output_dir / "auxiliary.txt").write_text("\n".join(aux_lines) + "\n")
 
@@ -237,23 +248,6 @@ def build_nt(
                         f"\t{(c2s-1)*3+1}\t{c2e*3}\t{(c3s-1)*3+1}"
                     )
 
-    with tempfile.TemporaryDirectory() as _tmp:
-        tmp = Path(_tmp)
-        for entries, name in [(v_entries, "V"), (j_entries, "J"), (d_entries, "D")]:
-            if not entries:
-                continue
-            fasta = tmp / f"{name}.fasta"
-            fasta.write_text("\n".join(entries) + "\n")
-            result = subprocess.run(
-                [makeblastdb, "-parse_seqids", "-in", str(fasta), "-dbtype", "nucl", "-out", str(tmp / name)],
-                capture_output=True,
-                text=True,
-            )
-            if result.returncode != 0:
-                raise RuntimeError(
-                    f"makeblastdb (nucl) failed for {name} genes:\n{result.stderr.strip()}"
-                )
-            for db_file in tmp.glob(f"{name}.*"):
-                shutil.copy(db_file, output_dir / db_file.name)
+    _run_makeblastdb(makeblastdb, [(v_entries, "V"), (j_entries, "J"), (d_entries, "D")], output_dir, "nucl")
 
     (output_dir / "auxiliary.txt").write_text("\n".join(aux_lines) + "\n")

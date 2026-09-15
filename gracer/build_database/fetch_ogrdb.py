@@ -583,44 +583,32 @@ def main(
     all_nt_buckets: Buckets = {}
     per_entry_set_versions: dict[tuple[str, str | None], dict[str, int]] = {}
 
-    if species_items:
-        for item in species_items:
-            label, strain = _parse_species_item(item)
-            if label is None:
-                continue
-            strain_desc = f" (strain={strain})" if strain else ""
-            print(f"  Fetching OGRDB: {label}{strain_desc}")
-            pinned = (pre_resolved or {}).get((label, strain))
-            loci = item.get("loci") if isinstance(item, dict) else None
-            buckets, set_vers = fetch_species(
-                label,
-                version=version,
-                strain=strain,
-                pinned_set_versions=pinned,
-                nt_buckets=all_nt_buckets if nt_output_dir is not None else None,
-                allowed_loci=set(loci) if loci else None,
-            )
-            for k, v in buckets.items():
-                all_buckets.setdefault(k, []).extend(v)
-            if set_vers:
-                per_entry_set_versions[(label, strain)] = set_vers
-    else:
-        for sp in all_sp:
-            label_val = sp.get("label")
-            if not isinstance(label_val, str):
-                continue
-            print(f"  Fetching OGRDB: {label_val}")
-            pinned = (pre_resolved or {}).get((label_val, None))
-            buckets, set_vers = fetch_species(
-                label_val,
-                version=version,
-                pinned_set_versions=pinned,
-                nt_buckets=all_nt_buckets if nt_output_dir is not None else None,
-            )
-            for k, v in buckets.items():
-                all_buckets.setdefault(k, []).extend(v)
-            if set_vers:
-                per_entry_set_versions[(label_val, None)] = set_vers
+    # No explicit list means "every species OGRDB advertises". Plain string
+    # items carry neither a strain nor a loci restriction, so the two cases
+    # differ only in where the labels come from.
+    if not species_items:
+        species_items = [s["label"] for s in all_sp if isinstance(s.get("label"), str)]
+
+    for item in species_items:
+        label, strain = _parse_species_item(item)
+        if label is None:
+            continue
+        strain_desc = f" (strain={strain})" if strain else ""
+        print(f"  Fetching OGRDB: {label}{strain_desc}")
+        pinned = (pre_resolved or {}).get((label, strain))
+        loci = item.get("loci") if isinstance(item, dict) else None
+        buckets, set_vers = fetch_species(
+            label,
+            version=version,
+            strain=strain,
+            pinned_set_versions=pinned,
+            nt_buckets=all_nt_buckets if nt_output_dir is not None else None,
+            allowed_loci=set(loci) if loci else None,
+        )
+        for k, v in buckets.items():
+            all_buckets.setdefault(k, []).extend(v)
+        if set_vers:
+            per_entry_set_versions[(label, strain)] = set_vers
 
     written_species = write_fastas(all_buckets, output_dir=output_dir)
     if nt_output_dir is not None and all_nt_buckets:

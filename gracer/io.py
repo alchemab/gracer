@@ -230,9 +230,7 @@ def _infer_output_format(outfile: str) -> str:
     """
     if outfile == "-":
         return "tsv"
-    suffix = Path(outfile).suffix.lower()
-    is_gz = suffix == ".gz"
-    base = Path(Path(outfile).stem).suffix.lower() if is_gz else suffix
+    _, base, _ = _classify_suffix(Path(outfile))
     if base == ".parquet":
         return "parquet"
     if base == ".csv":

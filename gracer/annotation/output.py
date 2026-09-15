@@ -43,14 +43,6 @@ _REGION_DEFS: dict[str, dict[str, tuple[int, int]]] = {
         "fwr1": (1, 23), "cdr1": (24, 34), "fwr2": (35, 49),
         "cdr2": (50, 56), "fwr3": (57, 88), "cdr3": (89, 97), "fwr4": (98, 107),
     },
-    "martin_H": {
-        "fwr1": (1, 25), "cdr1": (26, 32), "fwr2": (33, 51),
-        "cdr2": (52, 56), "fwr3": (57, 94), "cdr3": (95, 102), "fwr4": (103, 113),
-    },
-    "martin_L": {
-        "fwr1": (1, 23), "cdr1": (24, 34), "fwr2": (35, 49),
-        "cdr2": (50, 56), "fwr3": (57, 88), "cdr3": (89, 97), "fwr4": (98, 109),
-    },
     "aho": {
         "fwr1": (1, 25), "cdr1": (26, 42), "fwr2": (43, 57),
         "cdr2": (58, 77), "fwr3": (78, 106), "cdr3": (107, 138), "fwr4": (139, 149),
@@ -58,6 +50,12 @@ _REGION_DEFS: dict[str, dict[str, tuple[int, int]]] = {
 }
 
 REGION_LABELS = ("fwr1", "cdr1", "fwr2", "cdr2", "fwr3", "cdr3", "fwr4")
+
+# Martin's region boundaries are identical to Chothia's at every one of the
+# seven region edges; one shared (read-only) dict rather than a second copy.
+_REGION_DEFS["martin_H"] = _REGION_DEFS["chothia_H"]
+_REGION_DEFS["martin_L"] = _REGION_DEFS["chothia_L"]
+
 
 # Pre-built pos→label lookup per scheme key — avoids an O(7) scan per position at call time.
 _POS_TO_REGION: dict[str, dict[int, str]] = {}
@@ -204,6 +202,87 @@ def _compact_items(numbering: Any) -> "Iterable[tuple[int, int, int]] | None":
     return None
 
 
+def _domain_meta_row(
+    result: "SequenceResult",
+    seq_id: Any,
+    domain: Any,
+    domain_idx: int,
+    top_score: float | None,
+    annotate_regions: bool,
+) -> dict[str, Any]:
+    """Build the AIRR metadata columns for one domain — every column except
+    the numbered positions.
+
+    Shared by the writer (`_build_result_rows`, which folds the position keys
+    into the same dict) and `to_dataframe` (which keeps positions in a second
+    frame). These were two verbatim copies of the same 44-field literal;
+    `tests/test_run_gracer.py` carries a column-parity test precisely because
+    they could drift apart.
+    """
+    gl = domain.germlines or {}
+    v: GermlineHit | None = gl.get("v_gene")
+    dg: GermlineHit | None = gl.get("d_gene")
+    d2g: GermlineHit | None = gl.get("d2_gene")
+    jg: GermlineHit | None = gl.get("j_gene")
+    cg: GermlineHit | None = gl.get("c_gene")
+    row: dict[str, Any] = {
+        "sequence_id": seq_id,
+        "sequence_aa": result.sequence,
+        "annotated": True,
+        "domain_idx": domain_idx,
+        "productive": domain.productive,
+        "stop_codon": domain.stop_codon,
+        "contains_x": domain.contains_x,
+        "complete_vdj": domain.complete_vdj,
+        "truncation_nterm": domain.truncation_nterm,
+        "truncation_cterm": domain.truncation_cterm,
+        "vhh_prob": domain.vhh_prob,
+        "locus": _CHAIN_TYPE_TO_LOCUS.get(domain.chain_type, domain.chain_type),
+        "hmm_species": domain.species,
+        "top_score": top_score,
+        "evalue": domain.evalue,
+        "bitscore": domain.bitscore,
+        "sequence_start": (domain.start + 1) if domain.start is not None else None,
+        "sequence_end": (domain.end + 1) if domain.end is not None else None,
+        "v_call": v.call if v else None,
+        "v_call_species": v.species if v else None,
+        "v_identity": v.identity if v else None,
+        "v_aa_mismatch": gl.get("v_aa_mismatch"),
+        "v_germline_start": domain.v_germline_start,
+        "v_germline_end": domain.v_germline_end,
+        "d_call": dg.call if dg else None,
+        "d_call_species": dg.species if dg else None,
+        "d_identity": dg.identity if dg else None,
+        "d_aa_mismatch": gl.get("d_aa_mismatch"),
+        "d_frame": gl.get("d_frame"),
+        "d2_call": d2g.call if d2g else None,
+        "d2_call_species": d2g.species if d2g else None,
+        "d2_identity": d2g.identity if d2g else None,
+        "d2_aa_mismatch": gl.get("d2_aa_mismatch"),
+        "d2_frame": gl.get("d2_frame"),
+        "j_call": jg.call if jg else None,
+        "j_call_species": jg.species if jg else None,
+        "j_identity": jg.identity if jg else None,
+        "j_aa_mismatch": gl.get("j_aa_mismatch"),
+        "j_germline_start": domain.j_germline_start,
+        "j_germline_end": domain.j_germline_end,
+        "c_call": cg.call if cg else None,
+        "c_call_species": cg.species if cg else None,
+        "c_identity": cg.identity if cg else None,
+        "c_aa_mismatch": gl.get("c_aa_mismatch"),
+    }
+    if annotate_regions:
+        # -r gates both the region columns and junction_aa (which is a
+        # region-derived value: last-fwr3 + cdr3 + first-fwr4).
+        regions = domain._regions()
+        for label in REGION_LABELS:
+            row[f"{label}_aa"] = regions.get(label) or None
+        junc = domain.junction_aa
+        row["junction_aa"] = junc
+        row["junction_aa_length"] = len(junc) if junc is not None else None
+    return row
+
+
 def _build_result_rows(
     result: SequenceResult,
     seq_id: str,
@@ -230,68 +309,7 @@ def _build_result_rows(
 
     rows: list[tuple[dict[str, Any], Any]] = []
     for j, domain in enumerate(result.domains):
-        gl = domain.germlines or {}
-        v: GermlineHit | None = gl.get("v_gene")
-        dg: GermlineHit | None = gl.get("d_gene")
-        d2g: GermlineHit | None = gl.get("d2_gene")
-        jg: GermlineHit | None = gl.get("j_gene")
-        cg: GermlineHit | None = gl.get("c_gene")
-        row: dict[str, Any] = {
-            "sequence_id": seq_id,
-            "sequence_aa": result.sequence,
-            "annotated": True,
-            "domain_idx": j,
-            "productive": domain.productive,
-            "stop_codon": domain.stop_codon,
-            "contains_x": domain.contains_x,
-            "complete_vdj": domain.complete_vdj,
-            "truncation_nterm": domain.truncation_nterm,
-            "truncation_cterm": domain.truncation_cterm,
-            "vhh_prob": domain.vhh_prob,
-            "locus": _CHAIN_TYPE_TO_LOCUS.get(domain.chain_type, domain.chain_type),
-            "hmm_species": domain.species,
-            "top_score": top_score,
-            "evalue": domain.evalue,
-            "bitscore": domain.bitscore,
-            "sequence_start": (domain.start + 1) if domain.start is not None else None,
-            "sequence_end": (domain.end + 1) if domain.end is not None else None,
-            "v_call": v.call if v else None,
-            "v_call_species": v.species if v else None,
-            "v_identity": v.identity if v else None,
-            "v_aa_mismatch": gl.get("v_aa_mismatch"),
-            "v_germline_start": domain.v_germline_start,
-            "v_germline_end": domain.v_germline_end,
-            "d_call": dg.call if dg else None,
-            "d_call_species": dg.species if dg else None,
-            "d_identity": dg.identity if dg else None,
-            "d_aa_mismatch": gl.get("d_aa_mismatch"),
-            "d_frame": gl.get("d_frame"),
-            "d2_call": d2g.call if d2g else None,
-            "d2_call_species": d2g.species if d2g else None,
-            "d2_identity": d2g.identity if d2g else None,
-            "d2_aa_mismatch": gl.get("d2_aa_mismatch"),
-            "d2_frame": gl.get("d2_frame"),
-            "j_call": jg.call if jg else None,
-            "j_call_species": jg.species if jg else None,
-            "j_identity": jg.identity if jg else None,
-            "j_aa_mismatch": gl.get("j_aa_mismatch"),
-            "j_germline_start": domain.j_germline_start,
-            "j_germline_end": domain.j_germline_end,
-            "c_call": cg.call if cg else None,
-            "c_call_species": cg.species if cg else None,
-            "c_identity": cg.identity if cg else None,
-            "c_aa_mismatch": gl.get("c_aa_mismatch"),
-        }
-        if annotate_regions:
-            # -r gates both the region columns and junction_aa (which is a
-            # region-derived value: last-fwr3 + cdr3 + first-fwr4).
-            regions = domain._regions()
-            for label in REGION_LABELS:
-                row[f"{label}_aa"] = regions.get(label) or None
-            junc = domain.junction_aa
-            row["junction_aa"] = junc
-            row["junction_aa_length"] = len(junc) if junc is not None else None
-
+        row = _domain_meta_row(result, seq_id, domain, j, top_score, annotate_regions)
         items = _compact_items(domain.numbering)
         if items is not None:
             cache = _POS_KEY_CACHE
@@ -1004,10 +1022,7 @@ def to_dataframe(
     ``top_score`` shows the best score found (useful for diagnosing
     near-miss sequences).
     """
-    try:
-        import pandas as pd
-    except ImportError:
-        raise ImportError("pandas is required: pip install pandas")
+    import pandas as pd
 
     if seq_ids is not None and len(seq_ids) != len(results):
         raise ValueError("seq_ids length must match results length")
@@ -1026,66 +1041,11 @@ def to_dataframe(
             numbering_rows.append({})
             continue
         for d_idx, dom in enumerate(res.domains):
-            g = dom.germlines
-            v: GermlineHit | None = g.get("v_gene")
-            d: GermlineHit | None = g.get("d_gene")
-            d2: GermlineHit | None = g.get("d2_gene")
-            j: GermlineHit | None = g.get("j_gene")
-            c: GermlineHit | None = g.get("c_gene")
-            row = {
-                "sequence_id": sid,
-                "sequence_aa": res.sequence,
-                "annotated": True,
-                "domain_idx": d_idx,
-                "productive": dom.productive,
-                "stop_codon": dom.stop_codon,
-                "contains_x": dom.contains_x,
-                "complete_vdj": dom.complete_vdj,
-                "truncation_nterm": dom.truncation_nterm,
-                "truncation_cterm": dom.truncation_cterm,
-                "vhh_prob": dom.vhh_prob,
-                "locus": _CHAIN_TYPE_TO_LOCUS.get(dom.chain_type, dom.chain_type),
-                "hmm_species": dom.species,
-                "top_score": res.top_score if res.top_score else None,
-                "evalue": dom.evalue,
-                "bitscore": dom.bitscore,
-                "sequence_start": (dom.start + 1) if dom.start is not None else None,
-                "sequence_end": (dom.end + 1) if dom.end is not None else None,
-                "v_call": v.call if v else None,
-                "v_call_species": v.species if v else None,
-                "v_identity": v.identity if v else None,
-                "v_aa_mismatch": g.get("v_aa_mismatch"),
-                "v_germline_start": dom.v_germline_start,
-                "v_germline_end": dom.v_germline_end,
-                "d_call": d.call if d else None,
-                "d_call_species": d.species if d else None,
-                "d_identity": d.identity if d else None,
-                "d_aa_mismatch": g.get("d_aa_mismatch"),
-                "d_frame": g.get("d_frame"),
-                "d2_call": d2.call if d2 else None,
-                "d2_call_species": d2.species if d2 else None,
-                "d2_identity": d2.identity if d2 else None,
-                "d2_aa_mismatch": g.get("d2_aa_mismatch"),
-                "d2_frame": g.get("d2_frame"),
-                "j_call": j.call if j else None,
-                "j_call_species": j.species if j else None,
-                "j_identity": j.identity if j else None,
-                "j_aa_mismatch": g.get("j_aa_mismatch"),
-                "j_germline_start": dom.j_germline_start,
-                "j_germline_end": dom.j_germline_end,
-                "c_call": c.call if c else None,
-                "c_call_species": c.species if c else None,
-                "c_identity": c.identity if c else None,
-                "c_aa_mismatch": g.get("c_aa_mismatch"),
-            }
-            if annotate_regions:
-                # -r gates both region columns and junction_aa.
-                regions = dom._regions()
-                for label in REGION_LABELS:
-                    row[f"{label}_aa"] = regions.get(label) or None
-                junc = dom.junction_aa
-                row["junction_aa"] = junc
-                row["junction_aa_length"] = len(junc) if junc is not None else None
+            row = _domain_meta_row(
+                res, sid, dom, d_idx,
+                res.top_score if res.top_score else None,
+                annotate_regions,
+            )
             meta_rows.append(row)
             numbering_rows.append(_numbering_to_dict(dom.numbering))
 

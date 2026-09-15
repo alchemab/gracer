@@ -309,21 +309,12 @@ def _query_result_to_domain(seq: str, qr: _QueryResult) -> DomainResult | None:
 
 # ── igblastp runner ───────────────────────────────────────────────────────────
 
-def check_igblast_available() -> None:
-    """Raise GracerError if igblastp is not found in PATH."""
-    if not shutil.which("igblastp"):
+def _check_available(tool: str) -> None:
+    """Raise GracerError if *tool* (igblastp / igblastn) is not found in PATH."""
+    if not shutil.which(tool):
         raise GracerError(
-            "igblastp not found in PATH. Install NCBI IgBLAST "
-            "(https://ncbi.github.io/igblast/) to use the --igblastp engine."
-        )
-
-
-def check_igblastn_available() -> None:
-    """Raise GracerError if igblastn is not found in PATH."""
-    if not shutil.which("igblastn"):
-        raise GracerError(
-            "igblastn not found in PATH. Install NCBI IgBLAST "
-            "(https://ncbi.github.io/igblast/) to use the --igblastn engine."
+            f"{tool} not found in PATH. Install NCBI IgBLAST "
+            f"(https://ncbi.github.io/igblast/) to use the --{tool} engine."
         )
 
 
@@ -425,7 +416,7 @@ def run_igblastp(
     (subprocess.run releases the GIL), and merge results.  On 5k oas_heavy this
     takes 6.1 s vs 18.9 s for one process with -num_threads 10 (3.1× faster).
     """
-    check_igblast_available()
+    _check_available("igblastp")
 
     if db_dir is None:
         db_dir = _igblast_db_dir()
@@ -708,7 +699,7 @@ def run_igblastn(
     -num_threads 10 scales ~5.5×; running ncpu single-threaded processes over
     ncpu chunks recovers a further ~27% (10.19 s → 13.94 s on 5k oas_heavy).
     """
-    check_igblastn_available()
+    _check_available("igblastn")
 
     if db_dir is None:
         db_dir = _igblast_nt_db_dir()

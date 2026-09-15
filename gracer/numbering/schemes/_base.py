@@ -354,15 +354,40 @@ def _number_regions(
 
     return _regions, start_index, end_index
 
+def _free_insertion_code(pos: int, taken: set[tuple[int, str]]) -> tuple[int, str]:
+    """The first ``(pos, code)`` at *pos* not already in *taken*."""
+    for code in alphabet:
+        if (pos, code) not in taken:
+            return pos, code
+    raise AlignmentError(
+        f"No free insertion code left at position {pos} for numbering scheme to handle"
+    )
+
+
 def gap_missing(numbering: list[list[tuple[tuple[int, str], str]]]) -> list[tuple[tuple[int, str], str]]:
     """
     Place gaps when a number is missing. All supported schemes are continuously numbered
+
+    Also enforces the invariant every consumer depends on: a numbering never
+    carries the same ``(position, insertion_code)`` twice. Adjacent regions can
+    collide at their seam — Chothia/Kabat/Martin heavy do it on ~0.08% of real
+    repertoires, where a truncated FW3 runs to 93 and the CDR3 annotation also
+    starts at 93 — and a duplicate key is not merely cosmetic: the AIRR writer
+    and every other dict-shaped consumer key on the position, so one of the two
+    residues was silently dropped from the output. The second residue is given
+    the first free insertion code at that position instead, which preserves it
+    and keeps keys unique. ANARCI emits the duplicate; antpack never does.
     """
     num = [((0, " "), "-")]
+    taken: set[tuple[int, str]] = set()
     for p, a in itertools.chain.from_iterable(numbering):
         if p[0] > num[-1][0][0] + 1:
             for _i in range(num[-1][0][0] + 1, p[0]):
                 num.append(((_i, " "), "-"))
+                taken.add((_i, " "))
+        if p in taken:
+            p = _free_insertion_code(p[0], taken)
+        taken.add(p)
         num.append((p, a))
     return num[1:]
 

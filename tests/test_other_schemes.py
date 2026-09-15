@@ -165,3 +165,61 @@ def test_martin_heavy_cdr2_renumbering_survives_the_fw3_branch():
             if a == "-" and 50 <= p <= 58]
     assert not gaps, f"unexpected CDR2 gap: {gaps}"
 
+
+# ── Numbering keys must be unique ─────────────────────────────────────────────
+
+# OAS heavy (ERR220445) whose FW3 is truncated and runs to IMGT 93, where the
+# Chothia/Kabat CDR3 annotation also starts. Before the seam guard in
+# gap_missing, both the conserved Cys and the first CDR3 residue were emitted
+# as (93, " "), and the AIRR writer — which keys rows on the position — kept
+# only the second, silently dropping a residue.
+_FW3_CDR3_SEAM_COLLISION = (
+    "GRFTISRDNSKNTLSLQMNSLTTEDTATYYCAREDYSEYTIDYWGQGTLVTVSS"
+)
+
+
+@pytest.mark.parametrize("scheme", ["chothia", "kabat", "martin"])
+def test_fw3_cdr3_seam_does_not_reuse_a_position(scheme):
+    """Both residues survive and the keys stay unique."""
+    from gracer import number
+
+    res = number([_FW3_CDR3_SEAM_COLLISION], scheme=scheme, ncpu=1,
+                 backend="hmmer", restrict={"H"})
+    pairs = list(res[0].domains[0].numbering)
+    keys = [p for p, _ in pairs]
+    assert len(keys) == len(set(keys)), \
+        f"duplicate positions: {[k for k in keys if keys.count(k) > 1]}"
+    # The Cys keeps the bare position; the CDR3 residue takes an insertion code.
+    window = [(p, c, a) for (p, c), a in pairs if 92 <= p <= 94 and a != "-"]
+    assert ("C" in [a for _p, _c, a in window]), window
+    assert any(c != " " for _p, c, _a in window), \
+        f"expected an insertion code at the seam, got {window}"
+
+
+@pytest.mark.parametrize("scheme", ["imgt", "chothia", "kabat", "martin", "aho"])
+def test_numbering_positions_are_unique(scheme):
+    """No scheme may emit the same (position, insertion_code) twice — every
+    dict-shaped consumer (AIRR rows, region extraction) keys on it."""
+    from gracer import number
+
+    seqs = [_FW3_CDR3_SEAM_COLLISION, _MARTIN_CDR2_NO_FW3_INSERTIONS]
+    for r in number(seqs, scheme=scheme, ncpu=1, backend="hmmer", restrict={"H"}):
+        for d in r.domains:
+            keys = [p for p, _ in d.numbering]
+            assert len(keys) == len(set(keys)), (scheme, sorted(
+                k for k in set(keys) if keys.count(k) > 1))
+
+
+def test_gap_missing_resolves_a_seam_collision_directly():
+    """Unit-level: two regions whose seam positions collide."""
+    from gracer.numbering.schemes._base import gap_missing
+
+    regions = [[((92, " "), "Y"), ((93, " "), "C")],
+               [((93, " "), "A"), ((94, " "), "R")]]
+    out = gap_missing(regions)
+    keys = [p for p, _ in out]
+    assert len(keys) == len(set(keys)), out
+    # gap_missing back-fills 1..91 as gaps; the residues are what matter here.
+    residues = [(p, a) for p, a in out if a != "-"]
+    assert [a for _p, a in residues] == ["Y", "C", "A", "R"], residues
+    assert [p for p, _a in residues] == [(92, " "), (93, " "), (93, "A"), (94, " ")], residues

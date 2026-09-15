@@ -48,7 +48,7 @@ V/J columns are populated with `--assign-germline`. D gene columns (`d_call`, `d
 | `c_call` | C gene (isotype) name; populated when the input includes the constant region |
 | `c_call_species` | Species of the assigned C gene |
 | `c_identity` | Fractional identity of the post-J tail to the C germline |
-| `c_region_mismatch` | Mismatch count in the scored C region |
+| `c_aa_mismatch` | Mismatch count in the scored C region |
 | `junction_aa` | FWR3 C-anchor + CDR3 + FWR4 N-anchor |
 | `<position columns>` | One column per numbered position (e.g. `1`, `2`, `111A`) |
 | `fwr1_aa`–`fwr4_aa`, `cdr1_aa`–`cdr3_aa` | Region sequences (present when `--regions` is used) |

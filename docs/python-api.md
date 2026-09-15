@@ -138,7 +138,7 @@ One numbered variable domain. Multiple `DomainResult` objects appear in `Sequenc
 | `c_call` | `str \| None` | C gene (isotype) name — populated when the input includes the constant region |
 | `c_call_species` | `str \| None` | Species of the assigned C gene |
 | `c_call_identity` | `float \| None` | Fractional identity of the post-J tail to the C germline |
-| `c_region_mismatch` | `int \| None` | Mismatch count in the scored C region |
+| `c_aa_mismatch` | `int \| None` | Mismatch count in the scored C region |
 | `c_region` | `str \| None` | Post-J tail sequence used for C gene scoring |
 | `fwr1_aa` … `fwr4_aa` | `str \| None` | Framework region sequences |
 | `cdr1_aa` … `cdr3_aa` | `str \| None` | CDR sequences |

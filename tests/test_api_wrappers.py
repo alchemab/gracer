@@ -556,3 +556,59 @@ class TestIntegerColumnsStayIntegers:
         scored = [r for r in rows if r["annotated"] == "T" and r.get("v_identity")]
         assert scored, "expected a germline-assigned row"
         assert any("." in r["v_identity"] for r in scored)
+
+
+# ── Germline call accessors live on the domain ────────────────────────────────
+
+_GENE_CALL_ATTRS = (
+    "v_call", "v_call_identity", "v_call_species",
+    "j_call", "j_call_identity", "j_call_species",
+    "d_call", "d_call_identity", "d_call_species",
+    "d2_call", "d2_call_identity", "d2_call_species",
+    "c_call", "c_call_identity", "c_call_species",
+    "v_aa_mismatch", "j_aa_mismatch", "d_aa_mismatch",
+    "d2_aa_mismatch", "c_aa_mismatch", "d_frame", "d2_frame",
+)
+
+_VH = ("EVQLVESGGGLVQPGGSLRLSCAASGFTFSSYAMSWVRQAPGKGLEWVSAISGSGGSTYYADSVKGRFTISRDNSK"
+       "NTLYLQMNSLRAEDTAVYYCAKDLGWSDYWGQGTLVTVSS")
+_VL = ("DIQMTQSPSSLSASVGDRVTITCRASQSISSYLNWYQQKPGKAPKLLIYAASSLQSGVPSRFSGSGSGTDFTLTIS"
+       "SLQPEDFATYYCQQSYSTPPTFGQGTKVEIK")
+
+
+class TestGermlineCallAccessors:
+    """Germline assignment is per-domain data, so the accessors belong on
+    DomainResult. docs/python-api.md documents them there; they used to exist
+    only on SequenceResult, which made the documented multi-domain idiom
+    (`for d in result.domains: d.v_call`) raise AttributeError.
+    """
+
+    def test_all_accessors_exist_on_domain_result(self):
+        from gracer.models import DomainResult
+        missing = [a for a in _GENE_CALL_ATTRS if not hasattr(DomainResult, a)]
+        assert not missing, f"missing from DomainResult: {missing}"
+
+    def test_sequence_result_delegates_to_first_domain(self):
+        from gracer import number
+        res = number([_VH], scheme="imgt", ncpu=1, backend="hmmer",
+                     assign_germline=True)[0]
+        assert res.domains
+        for attr in _GENE_CALL_ATTRS:
+            assert getattr(res, attr) == getattr(res.domains[0], attr), attr
+
+    def test_multi_domain_calls_are_reachable_per_domain(self):
+        """On an scFv the second domain's calls must be reachable as properties,
+        not only through the raw germlines dict."""
+        from gracer import number
+        scfv = _VH + "GGGGSGGGGSGGGGS" + _VL
+        res = number([scfv], scheme="imgt", ncpu=1, backend="hmmer",
+                     assign_germline=True)[0]
+        assert len(res.domains) == 2, "expected a two-domain scFv hit"
+        heavy, light = res.domains
+        assert heavy.chain_type == "H" and light.chain_type == "K"
+        assert heavy.v_call and light.v_call
+        assert heavy.v_call != light.v_call
+        # SequenceResult still reports only the first domain.
+        assert res.v_call == heavy.v_call
+        # And the property agrees with the underlying dict.
+        assert light.v_call == light.germlines["v_gene"].call

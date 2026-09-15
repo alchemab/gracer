@@ -121,6 +121,118 @@ class DomainResult:
         self._cached_regions = r
         return r
 
+    # ── Germline call accessors ───────────────────────────────────────────
+    # Germline assignment is per-domain data, so these read this domain's own
+    # `germlines`. SequenceResult carries the same names and delegates them to
+    # domains[0]; on a multi-domain construct (scFv, bispecific) go through
+    # `.domains[i]` to reach anything but the first.
+    def _hit(self, key: str) -> Any:
+        """The GermlineHit stored under *key*, or None when unassigned."""
+        return self.germlines.get(key)
+
+    @property
+    def v_call(self) -> str | None:
+        h = self._hit("v_gene")
+        return h.call if h else None
+
+    @property
+    def v_call_identity(self) -> float | None:
+        h = self._hit("v_gene")
+        return h.identity if h else None
+
+    @property
+    def v_call_species(self) -> str | None:
+        h = self._hit("v_gene")
+        return h.species if h else None
+
+    @property
+    def j_call(self) -> str | None:
+        h = self._hit("j_gene")
+        return h.call if h else None
+
+    @property
+    def j_call_identity(self) -> float | None:
+        h = self._hit("j_gene")
+        return h.identity if h else None
+
+    @property
+    def j_call_species(self) -> str | None:
+        h = self._hit("j_gene")
+        return h.species if h else None
+
+    @property
+    def d_call(self) -> str | None:
+        h = self._hit("d_gene")
+        return h.call if h else None
+
+    @property
+    def d_call_identity(self) -> float | None:
+        h = self._hit("d_gene")
+        return h.identity if h else None
+
+    @property
+    def d_call_species(self) -> str | None:
+        h = self._hit("d_gene")
+        return h.species if h else None
+
+    @property
+    def d2_call(self) -> str | None:
+        h = self._hit("d2_gene")
+        return h.call if h else None
+
+    @property
+    def d2_call_identity(self) -> float | None:
+        h = self._hit("d2_gene")
+        return h.identity if h else None
+
+    @property
+    def d2_call_species(self) -> str | None:
+        h = self._hit("d2_gene")
+        return h.species if h else None
+
+    @property
+    def c_call(self) -> str | None:
+        h = self._hit("c_gene")
+        return h.call if h else None
+
+    @property
+    def c_call_identity(self) -> float | None:
+        h = self._hit("c_gene")
+        return h.identity if h else None
+
+    @property
+    def c_call_species(self) -> str | None:
+        h = self._hit("c_gene")
+        return h.species if h else None
+
+    @property
+    def v_aa_mismatch(self) -> int | None:
+        return self.germlines.get("v_aa_mismatch")
+
+    @property
+    def j_aa_mismatch(self) -> int | None:
+        return self.germlines.get("j_aa_mismatch")
+
+    @property
+    def d_aa_mismatch(self) -> int | None:
+        return self.germlines.get("d_aa_mismatch")
+
+    @property
+    def d2_aa_mismatch(self) -> int | None:
+        return self.germlines.get("d2_aa_mismatch")
+
+    @property
+    def c_aa_mismatch(self) -> int | None:
+        return self.germlines.get("c_aa_mismatch")
+
+    @property
+    def d_frame(self) -> int | None:
+        return self.germlines.get("d_frame")
+
+    @property
+    def d2_frame(self) -> int | None:
+        return self.germlines.get("d2_frame")
+
     @property
     def v_region(self) -> str | None:
         """Sequence of the V-gene region, gaps excluded.
@@ -476,114 +588,115 @@ class SequenceResult:
         d = self._domain0()
         return d.bitscore if d else None
 
-    def _hit(self, key: str) -> Any:
+    @property
+    def v_call(self) -> str | None:
         d = self._domain0()
-        return d.germlines.get(key) if d else None
+        return d.v_call if d else None
 
     @property
-    def v_call(self) -> object:
-        h = self._hit("v_gene")
-        return h.call if h else None
-
-    @property
-    def v_call_identity(self) -> object:
-        h = self._hit("v_gene")
-        return h.identity if h else None
-
-    @property
-    def v_call_species(self) -> object:
-        h = self._hit("v_gene")
-        return h.species if h else None
-
-    @property
-    def j_call(self) -> object:
-        h = self._hit("j_gene")
-        return h.call if h else None
-
-    @property
-    def j_call_identity(self) -> object:
-        h = self._hit("j_gene")
-        return h.identity if h else None
-
-    @property
-    def j_call_species(self) -> object:
-        h = self._hit("j_gene")
-        return h.species if h else None
-
-    @property
-    def v_aa_mismatch(self) -> object:
+    def v_call_identity(self) -> float | None:
         d = self._domain0()
-        return d.germlines.get("v_aa_mismatch") if d else None
+        return d.v_call_identity if d else None
 
     @property
-    def j_aa_mismatch(self) -> object:
+    def v_call_species(self) -> str | None:
         d = self._domain0()
-        return d.germlines.get("j_aa_mismatch") if d else None
+        return d.v_call_species if d else None
 
     @property
-    def d_aa_mismatch(self) -> object:
+    def j_call(self) -> str | None:
         d = self._domain0()
-        return d.germlines.get("d_aa_mismatch") if d else None
+        return d.j_call if d else None
 
     @property
-    def c_aa_mismatch(self) -> object:
+    def j_call_identity(self) -> float | None:
         d = self._domain0()
-        return d.germlines.get("c_aa_mismatch") if d else None
+        return d.j_call_identity if d else None
 
     @property
-    def d_call(self) -> object:
-        h = self._hit("d_gene")
-        return h.call if h else None
-
-    @property
-    def d_call_identity(self) -> object:
-        h = self._hit("d_gene")
-        return h.identity if h else None
-
-    @property
-    def d_call_species(self) -> object:
-        h = self._hit("d_gene")
-        return h.species if h else None
-
-    @property
-    def d_frame(self) -> object:
+    def j_call_species(self) -> str | None:
         d = self._domain0()
-        return d.germlines.get("d_frame") if d else None
+        return d.j_call_species if d else None
 
     @property
-    def d2_call(self) -> object:
-        h = self._hit("d2_gene")
-        return h.call if h else None
-
-    @property
-    def d2_call_identity(self) -> object:
-        h = self._hit("d2_gene")
-        return h.identity if h else None
-
-    @property
-    def d2_call_species(self) -> object:
-        h = self._hit("d2_gene")
-        return h.species if h else None
-
-    @property
-    def d2_aa_mismatch(self) -> object:
+    def d_call(self) -> str | None:
         d = self._domain0()
-        return d.germlines.get("d2_aa_mismatch") if d else None
+        return d.d_call if d else None
 
     @property
-    def d2_frame(self) -> object:
+    def d_call_identity(self) -> float | None:
         d = self._domain0()
-        return d.germlines.get("d2_frame") if d else None
+        return d.d_call_identity if d else None
 
     @property
-    def c_call(self) -> object:
-        h = self._hit("c_gene")
-        return h.call if h else None
+    def d_call_species(self) -> str | None:
+        d = self._domain0()
+        return d.d_call_species if d else None
 
     @property
-    def c_call_identity(self) -> object:
-        h = self._hit("c_gene")
-        return h.identity if h else None
+    def d2_call(self) -> str | None:
+        d = self._domain0()
+        return d.d2_call if d else None
+
+    @property
+    def d2_call_identity(self) -> float | None:
+        d = self._domain0()
+        return d.d2_call_identity if d else None
+
+    @property
+    def d2_call_species(self) -> str | None:
+        d = self._domain0()
+        return d.d2_call_species if d else None
+
+    @property
+    def c_call(self) -> str | None:
+        d = self._domain0()
+        return d.c_call if d else None
+
+    @property
+    def c_call_identity(self) -> float | None:
+        d = self._domain0()
+        return d.c_call_identity if d else None
+
+    @property
+    def c_call_species(self) -> str | None:
+        d = self._domain0()
+        return d.c_call_species if d else None
+
+    @property
+    def v_aa_mismatch(self) -> int | None:
+        d = self._domain0()
+        return d.v_aa_mismatch if d else None
+
+    @property
+    def j_aa_mismatch(self) -> int | None:
+        d = self._domain0()
+        return d.j_aa_mismatch if d else None
+
+    @property
+    def d_aa_mismatch(self) -> int | None:
+        d = self._domain0()
+        return d.d_aa_mismatch if d else None
+
+    @property
+    def d2_aa_mismatch(self) -> int | None:
+        d = self._domain0()
+        return d.d2_aa_mismatch if d else None
+
+    @property
+    def c_aa_mismatch(self) -> int | None:
+        d = self._domain0()
+        return d.c_aa_mismatch if d else None
+
+    @property
+    def d_frame(self) -> int | None:
+        d = self._domain0()
+        return d.d_frame if d else None
+
+    @property
+    def d2_frame(self) -> int | None:
+        d = self._domain0()
+        return d.d2_frame if d else None
 
     @property
     def v_region(self) -> str | None:

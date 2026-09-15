@@ -370,11 +370,18 @@ def gap_missing(numbering: list[list[tuple[tuple[int, str], str]]]) -> list[tupl
 
     Also enforces the invariant every consumer depends on: a numbering never
     carries the same ``(position, insertion_code)`` twice. A duplicate key is
-    not cosmetic — the AIRR writer and every other dict-shaped consumer keys on
-    the position, so one of the two residues was silently dropped from the
-    output. The second residue is given the first free insertion code at that
-    position instead, which preserves it and keeps keys unique. ANARCI emits the
-    duplicate; neither antpack nor immunum ever does.
+    not cosmetic — any dict-shaped consumer keys on the position, so one of the
+    two residues was silently dropped. The second residue is given the first
+    free insertion code at that position instead, which preserves it and keeps
+    keys unique. ANARCI emits the duplicate; neither antpack nor immunum ever
+    does.
+
+    The damage was confined to the AIRR row. ``extract_regions`` walks this
+    list, so it always saw both colliding residues and placed both in FWR3 —
+    FWR/CDR boundaries were never affected, and the region strings are
+    byte-identical before and after the guard (measured: zero region changes
+    across 20,000 domains for chothia, kabat, imgt and aho). It is the writer,
+    which builds each row as ``row[position] = residue``, that lost one.
 
     This is a safety net, not the cure. Chothia/Kabat/Martin heavy collide on
     ~0.08% of real repertoires, and every instance measured was a heavily

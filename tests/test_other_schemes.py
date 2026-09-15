@@ -223,3 +223,36 @@ def test_gap_missing_resolves_a_seam_collision_directly():
     residues = [(p, a) for p, a in out if a != "-"]
     assert [a for _p, a in residues] == ["Y", "C", "A", "R"], residues
     assert [p for p, _a in residues] == [(92, " "), (93, " "), (93, "A"), (94, " ")], residues
+
+
+@pytest.mark.parametrize("scheme", ["chothia", "kabat", "martin"])
+def test_seam_collision_loses_no_residue_in_airr_output(scheme, tmp_path):
+    """The seam collision's actual damage was in the AIRR row, not the regions.
+
+    extract_regions walks the numbering list, so it always saw both colliding
+    residues and placed both in FWR3 — region strings were never affected. The
+    AIRR writer builds each row as a dict keyed on the position, so the second
+    residue overwrote the first and the row came out one residue short. All
+    three views must now carry the same number of residues.
+    """
+    import csv
+    from gracer import annotate, number
+
+    d = number([_FW3_CDR3_SEAM_COLLISION], scheme=scheme, ncpu=1,
+               backend="hmmer", restrict={"H"})[0].domains[0]
+    n_numbering = sum(1 for _p, a in d.numbering if a != "-")
+    regions = d._regions()
+    n_regions = sum(len(regions.get(k) or "") for k in
+                    ("fwr1", "cdr1", "fwr2", "cdr2", "fwr3", "cdr3", "fwr4"))
+
+    out = tmp_path / f"{scheme}.tsv"
+    annotate([_FW3_CDR3_SEAM_COLLISION], str(out), scheme=scheme, ncpu=1,
+             backend="hmmer", restrict={"H"})
+    with open(out) as fh:
+        row = next(iter(csv.DictReader(fh, delimiter="\t")))
+    n_row = sum(1 for k, v in row.items()
+                if k and k[0].isdigit() and v not in ("", "-"))
+
+    assert n_numbering == n_regions == n_row, (
+        f"{scheme}: numbering={n_numbering} regions={n_regions} airr_row={n_row}"
+    )

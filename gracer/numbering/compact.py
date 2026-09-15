@@ -117,7 +117,9 @@ class _CompactNumbering:
                     if p > last + 1:
                         for g in range(last + 1, p):
                             pos_buf.append(g)
-                            ins_buf += b"  "
+                            # Space + NUL: the odd byte is the second char
+                            # slot, and _reify treats non-zero there as real.
+                            ins_buf += b" \x00"
                             aa_buf.append(45)
                     pos_buf.append(p)
                     ins_buf.append(ord(c[0]))

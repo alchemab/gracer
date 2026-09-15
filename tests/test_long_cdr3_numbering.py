@@ -137,3 +137,30 @@ def test_oas_heavy_internal_wg_stays_in_cdr3():
     dom = results[0].domains[0]
     assert dom.cdr3_aa == "AREGQKWGMDV"
     assert dom.fwr4_aa == "WAKG"
+
+
+def test_compact_from_regions_gap_matches_from_pairs_in_two_byte_mode():
+    """`from_regions` must agree with `from_pairs(gap_missing(...))`, which is
+    what its docstring promises — including for gap positions in two-byte mode.
+
+    Two-byte mode stores each insertion code as (first char, second char or
+    0x00). The gap fill wrote two spaces instead of a space and a NUL, so
+    `_reify` read the padding as a real second character and handed back
+    ``'  '`` where every other path yields ``' '``. Needs both a gap and a
+    two-char code (>26 insertions at one anchor) in the same domain.
+    """
+    from gracer.numbering.compact import _CompactNumbering
+    from gracer.numbering.schemes._base import gap_missing
+
+    # Position 2 is missing -> gap; 111AA forces two-byte mode.
+    regions = [
+        [((1, " "), "Q"), ((3, " "), "V")],
+        [((111, " "), "G"), ((111, "AA"), "Y"), ((112, " "), "D")],
+    ]
+    from_regions = list(_CompactNumbering.from_regions(regions))
+    from_pairs = list(_CompactNumbering.from_pairs(gap_missing(regions)))
+
+    assert from_regions == from_pairs
+    gaps = [(p, c) for (p, c), a in from_regions if a == "-"]
+    assert gaps, "test did not produce a gap position"
+    assert all(c == " " for _p, c in gaps), f"gap insertion codes corrupted: {gaps}"

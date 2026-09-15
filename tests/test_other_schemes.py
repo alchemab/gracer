@@ -124,3 +124,44 @@ def test_tcr_chain_type_and_backend_consistency(tcr_name, expected_chain_type):
     assert result_hmm[0].domains[0].numbering == result_nw[0].domains[0].numbering, (
         f"{tcr_name}: hmmer/nw numbering mismatch"
     )
+
+
+# ── Martin heavy FW3 branch ───────────────────────────────────────────────────
+
+# OAS heavy (ERR220445) with a 9-residue Martin CDR2 and no FW3 insertions —
+# the branch where ANARCI 1.3 writes _numbering[4] (CDR2) instead of
+# _numbering[5] (FW3), discarding the CDR2 renumbering. gracer corrects it.
+_MARTIN_CDR2_NO_FW3_INSERTIONS = (
+    "SETLSLTCTISGGTITNDRYYWGWIRQPPGKGLECIGSIYYSGSTYDNPSLKSRVTISVSSVTAADTAVYY"
+    "CARHGMVGEWTYDYYGMDVWGQGTTVTVSS"
+)
+
+
+def test_martin_heavy_cdr2_renumbering_survives_the_fw3_branch():
+    """Martin heavy must keep its _renumber_h_cdr2 result when FW3 carries no
+    insertions.
+
+    ANARCI 1.3 overwrites index 4 (CDR2) rather than index 5 (FW3) on this
+    branch, so the CDR2 renumbering is thrown away and a 9-residue CDR2 comes
+    back as 52/52A/53 with a gap at 54. gracer numbers it 52/53/54, which is
+    what this module's own docstring specifies ("put insertions on 52" — the
+    upstream result puts them on 53) and what antpack produces independently.
+    Regression guard: the whole point is that we do NOT match ANARCI here.
+    """
+    from gracer import number
+
+    res = number([_MARTIN_CDR2_NO_FW3_INSERTIONS], scheme="martin", ncpu=1,
+                 backend="hmmer", restrict={"H"})
+    assert len(res[0].domains) == 1
+    cdr2 = [(p, c, a) for (p, c), a in res[0].domains[0].numbering
+            if a != "-" and 50 <= p <= 58]
+    assert cdr2 == [
+        (50, " ", "S"), (51, " ", "I"), (52, " ", "Y"), (53, " ", "Y"),
+        (54, " ", "S"), (55, " ", "G"), (56, " ", "S"), (57, " ", "T"),
+        (58, " ", "Y"),
+    ], cdr2
+    # No gap inside the CDR2 window, which the discarded-renumbering path left.
+    gaps = [(p, c) for (p, c), a in res[0].domains[0].numbering
+            if a == "-" and 50 <= p <= 58]
+    assert not gaps, f"unexpected CDR2 gap: {gaps}"
+

@@ -91,12 +91,23 @@ def number_martin_heavy(
         #     insertions on 52". Upstream's line puts them on 53.
         #   * chothia.py and kabat.py keep their _renumber_h_cdr2 result;
         #     only Martin throws it away, and only on this branch.
-        #   * antpack and immunum (>=1.3.1, which added Martin) are
-        #     independent implementations, and both agree with the corrected
-        #     placement on 8 of the 12 and with upstream on 0 of 12 — the same
-        #     8, identically. The other 4 are whole-alignment disagreements
-        #     where they number different residues entirely, so they bear on
-        #     neither.
+        #   * anarcii, from the same authors as ANARCI, writes this branch as
+        #     `regions[4] = regions[4]` — a self-assignment. It mutates a
+        #     single `regions` list, so that is a genuine no-op and its CDR2
+        #     renumbering survives. ANARCI keeps `_numbering` and `_regions`
+        #     apart, which turns the identical-looking line into an overwrite.
+        #     The upstream lineage therefore documents a no-op as the intent,
+        #     which is what the line below is.
+        #   * Three independent implementations, none of them matching upstream
+        #     on a single sequence of the 12:
+        #         tool      as-written  corrected  neither
+        #         antpack            0          8        4
+        #         immunum            0          8        4
+        #         anarcii            0         10        2
+        #         anarci            12          0        0
+        #     "neither" is a whole-alignment disagreement where the tool numbers
+        #     different residues entirely, so those bear on neither placement.
+        #     immunum needs >=1.3.1, which added Martin.
         #   * ANARCI matches upstream 12 of 12 — but it contains the identical
         #     line, so that is the same bug agreeing with itself, not
         #     independent corroboration.

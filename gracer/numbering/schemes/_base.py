@@ -385,13 +385,22 @@ def gap_missing(numbering: list[list[tuple[tuple[int, str], str]]]) -> list[tupl
     earlier decrements and every position in that region lands one too high.
     FW3 then ends at 93, where the Chothia/Kabat CDR3 annotation also starts.
     The visible symptom is the collision; the numbering is shifted whether or
-    not it happens to collide. gracer puts the conserved Cys at 92 in 19,586 of
-    19,770 domains but at 93 in all 14 that collide, and immunum puts it at 92
-    for those same sequences — so this disagrees with gracer's own norm as well
-    as with an independent tool. Correcting the offset means reworking ANARCI's
-    core region machinery and is deliberately out of scope here; it would also
-    have to be weighed against the ~6.7% of sequences whose positions already
-    differ between gracer and immunum for unrelated reasons.
+    not it happens to collide. On the conserved pre-CDR3 Cys, for the 14
+    colliding sequences:
+
+        gracer   93  (and collides there)      immunum  92
+        anarci   93  (collides identically)    anarcii  92
+
+    gracer also puts that Cys at 92 in 19,586 of 19,770 domains generally, so
+    the colliding cases disagree with gracer's own norm as well as with both
+    independent tools; only ANARCI, which this code is a port of, agrees.
+
+    Correcting the offset means reworking `_number_regions` and is deliberately
+    out of scope for the seam guard. It is a real change of reference, not a
+    tidy-up: over 553 sequences where gracer, ANARCI, anarcii and immunum all
+    number the same residues, gracer agrees with all three on 93.3% and with
+    ANARCI alone against both independent tools on 2.5%. Those 2.5% are where
+    the port is probably wrong, and the collisions are the loud tail of it.
     """
     num = [((0, " "), "-")]
     taken: set[tuple[int, str]] = set()

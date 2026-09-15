@@ -110,128 +110,81 @@ def _stdin_id_seq_pairs(
     context_settings={"help_option_names": ["-h", "--help"]},
 )
 def annotate(
-    input_file: Annotated[
-        str | None,
-        typer.Argument(
-            help="Input file: FASTA (.fa/.fasta/.faa[.gz]), AIRR TSV (.tsv[.gz]), CSV (.csv[.gz]), or Parquet (.parquet). Omit or pass '-' to read FASTA or AIRR TSV from stdin (auto-detected)."
-        ),
-    ] = None,
+    input_file: Annotated[str | None, typer.Argument(
+        help="Input file: FASTA (.fa/.fasta/.faa[.gz]), AIRR TSV (.tsv[.gz]), CSV (.csv[.gz]), or Parquet (.parquet). Omit or pass '-' to read FASTA or AIRR TSV from stdin (auto-detected)."
+    )] = None,
     # ── Input / Output ──────────────────────────────────────────────
-    sequence_column: Annotated[
-        str,
-        typer.Option(
-            "--sequence-column",
-            "-c",
-            help="Column name containing amino acid sequences",
-            rich_help_panel="Input / Output",
-        ),
-    ] = "sequence_aa",
-    outfile: Annotated[
-        str | None,
-        typer.Option(
-            "--outfile",
-            "-o",
-            help="Output file: AIRR TSV (.tsv[.gz]), AIRR CSV (.csv[.gz]), or Parquet (.parquet). Format is inferred from the extension. Pass '-' to write TSV to stdout. Default: '<input_stem>_gracer_output.tsv' next to the input file, or 'gracer_output.tsv' when reading from stdin.",
-            rich_help_panel="Input / Output",
-        ),
-    ] = None,
+    sequence_column: Annotated[str, typer.Option(
+        "--sequence-column", "-c",
+        help="Column name containing amino acid sequences",
+        rich_help_panel="Input / Output",
+    )] = "sequence_aa",
+    outfile: Annotated[str | None, typer.Option(
+        "--outfile", "-o",
+        help="Output file: AIRR TSV (.tsv[.gz]), AIRR CSV (.csv[.gz]), or Parquet (.parquet). Format is inferred from the extension. Pass '-' to write TSV to stdout. Default: '<input_stem>_gracer_output.tsv' next to the input file, or 'gracer_output.tsv' when reading from stdin.",
+        rich_help_panel="Input / Output",
+    )] = None,
     # ── Numbering ───────────────────────────────────────────────────
-    scheme: Annotated[
-        Scheme,
-        typer.Option(
-            "--scheme",
-            "-s",
-            help="Numbering scheme (TCR chains support only imgt and aho; VNAR supports only imgt).",
-            rich_help_panel="Numbering",
-            case_sensitive=False,
+    scheme: Annotated[Scheme, typer.Option(
+        "--scheme", "-s",
+        help="Numbering scheme (TCR chains support only imgt and aho; VNAR supports only imgt).",
+        rich_help_panel="Numbering",
+        case_sensitive=False,
+    )] = Scheme.imgt,
+    restrict: Annotated[list[Locus] | None, typer.Option(
+        "--restrict-locus",
+        help="Restrict to AIRR locus (repeatable).",
+        rich_help_panel="Numbering",
+        case_sensitive=False,
+    )] = None,
+    restrict_species: Annotated[str | None, typer.Option(
+        "--restrict-species",
+        help="Restrict HMM profiles and germline assignment to specific species (e.g. 'Homo sapiens')",
+        rich_help_panel="Numbering",
+    )] = None,
+    backend: Annotated[Backend, typer.Option(
+        "--backend",
+        help=(
+            "Alignment backend: 'hmmer' (pyhmmer, multi-domain; default), "
+            "'nw' (profile Needleman-Wunsch, single domain per sequence), "
+            "'igblastp' (NCBI IgBLAST, AA input), or "
+            "'igblastn' (NCBI IgBLAST, NT input). The igblast backends bypass --scheme."
         ),
-    ] = Scheme.imgt,
-    restrict: Annotated[
-        list[Locus] | None,
-        typer.Option(
-            "--restrict-locus",
-            help="Restrict to AIRR locus (repeatable).",
-            rich_help_panel="Numbering",
-            case_sensitive=False,
-        ),
-    ] = None,
-    restrict_species: Annotated[
-        str | None,
-        typer.Option(
-            "--restrict-species",
-            help="Restrict HMM profiles and germline assignment to specific species (e.g. 'Homo sapiens')",
-            rich_help_panel="Numbering",
-        ),
-    ] = None,
-    backend: Annotated[
-        Backend,
-        typer.Option(
-            "--backend",
-            help=(
-                "Alignment backend: 'hmmer' (pyhmmer, multi-domain; default), "
-                "'nw' (profile Needleman-Wunsch, single domain per sequence), "
-                "'igblastp' (NCBI IgBLAST, AA input), or "
-                "'igblastn' (NCBI IgBLAST, NT input). The igblast backends bypass --scheme."
-            ),
-            rich_help_panel="Numbering",
-            case_sensitive=False,
-        ),
-    ] = Backend.hmmer,
-    score_threshold: Annotated[
-        float | None,
-        typer.Option(
-            "--score-threshold",
-            "-t",
-            help="Minimum domain score. HMMER bit-scores and NW log2-odds are on different scales; default is 80 for --backend hmmer, 98 for --backend nw (equivalent stringency on typical human IG). Ignored by igblast backends.",
-            rich_help_panel="Numbering",
-        ),
-    ] = None,
-    annotate_regions: Annotated[
-        bool,
-        typer.Option(
-            "--regions",
-            "-r",
-            help="Add fwr1/cdr1/fwr2/cdr2/fwr3/cdr3/fwr4 columns to output",
-            rich_help_panel="Numbering",
-        ),
-    ] = False,
+        rich_help_panel="Numbering",
+        case_sensitive=False,
+    )] = Backend.hmmer,
+    score_threshold: Annotated[float | None, typer.Option(
+        "--score-threshold", "-t",
+        help="Minimum domain score. HMMER bit-scores and NW log2-odds are on different scales; default is 80 for --backend hmmer, 98 for --backend nw (equivalent stringency on typical human IG). Ignored by igblast backends.",
+        rich_help_panel="Numbering",
+    )] = None,
+    annotate_regions: Annotated[bool, typer.Option(
+        "--regions", "-r",
+        help="Add fwr1/cdr1/fwr2/cdr2/fwr3/cdr3/fwr4 columns to output",
+        rich_help_panel="Numbering",
+    )] = False,
     # ── Germline assignment ─────────────────────────────────────────
-    assign_germline: Annotated[
-        bool,
-        typer.Option(
-            "--assign-germline",
-            "-a",
-            help="Assign the closest V/J germline genes (implied by --assign-d-gene / --assign-c-gene)",
-            rich_help_panel="Germline assignment",
-        ),
-    ] = False,
-    assign_d_gene: Annotated[
-        bool,
-        typer.Option(
-            "--assign-d-gene",
-            "-d",
-            help="Assign D and D2 genes (heavy/TRB/TRD only; implies --assign-germline)",
-            rich_help_panel="Germline assignment",
-        ),
-    ] = False,
-    assign_c_gene: Annotated[
-        bool,
-        typer.Option(
-            "--assign-c-gene",
-            help="Assign C gene (implies --assign-germline)",
-            rich_help_panel="Germline assignment",
-        ),
-    ] = False,
+    assign_germline: Annotated[bool, typer.Option(
+        "--assign-germline", "-a",
+        help="Assign the closest V/J germline genes (implied by --assign-d-gene / --assign-c-gene)",
+        rich_help_panel="Germline assignment",
+    )] = False,
+    assign_d_gene: Annotated[bool, typer.Option(
+        "--assign-d-gene", "-d",
+        help="Assign D and D2 genes (heavy/TRB/TRD only; implies --assign-germline)",
+        rich_help_panel="Germline assignment",
+    )] = False,
+    assign_c_gene: Annotated[bool, typer.Option(
+        "--assign-c-gene",
+        help="Assign C gene (implies --assign-germline)",
+        rich_help_panel="Germline assignment",
+    )] = False,
     # ── Execution ───────────────────────────────────────────────────
-    ncpu: Annotated[
-        int,
-        typer.Option(
-            "--ncpu",
-            "-p",
-            help="Number of parallel workers (0 = all CPU cores)",
-            rich_help_panel="Execution",
-        ),
-    ] = 0,
+    ncpu: Annotated[int, typer.Option(
+        "--ncpu", "-p",
+        help="Number of parallel workers (0 = all CPU cores)",
+        rich_help_panel="Execution",
+    )] = 0,
 ) -> None:
     """Number sequences and write AIRR-formatted output.
 

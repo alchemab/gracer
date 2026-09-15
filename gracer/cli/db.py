@@ -38,49 +38,36 @@ db_app = typer.Typer(
 
 @db_app.command("build")
 def build(
-    build_config: Annotated[
-        str,
-        typer.Option(
-            "--build-config",
-            metavar="PATH",
-            help="Path to build_config.yml to use when building the database",
+    build_config: Annotated[str, typer.Option(
+        "--build-config",
+        metavar="PATH",
+        help="Path to build_config.yml to use when building the database",
+    )] = "",
+    preset: Annotated[list[Preset] | None, typer.Option(
+        "--preset",
+        help=(
+            "Build preset (repeatable): 'antibody' (GENE-DB human+mouse IG), "
+            "'tcr' (GENE-DB human+mouse TCR), 'vhh' (GENE-DB alpaca IGH), "
+            "'vnar' (V-QUEST Chondrichthyes IGH; experimental — shark VNAR "
+            "hits can only be numbered with --scheme imgt). "
+            "Mutually exclusive with --build-config."
         ),
-    ] = "",
-    preset: Annotated[
-        list[Preset] | None,
-        typer.Option(
-            "--preset",
-            help=(
-                "Build preset (repeatable): 'antibody' (GENE-DB human+mouse IG), "
-                "'tcr' (GENE-DB human+mouse TCR), 'vhh' (GENE-DB alpaca IGH), "
-                "'vnar' (V-QUEST Chondrichthyes IGH; experimental — shark VNAR "
-                "hits can only be numbered with --scheme imgt). "
-                "Mutually exclusive with --build-config."
-            ),
-            case_sensitive=False,
+        case_sensitive=False,
+    )] = None,
+    custom_fasta: Annotated[list[str] | None, typer.Option(
+        "--custom-fasta",
+        metavar="PATH",
+        help=(
+            "Path to a custom IMGT-formatted FASTA to include in the build "
+            "(repeatable). Sequence type (nt/aa) is auto-detected. Appends to "
+            "any custom_fasta entries in --build-config; when used alone, "
+            "builds a custom-only database with no remote downloads."
         ),
-    ] = None,
-    custom_fasta: Annotated[
-        list[str] | None,
-        typer.Option(
-            "--custom-fasta",
-            metavar="PATH",
-            help=(
-                "Path to a custom IMGT-formatted FASTA to include in the build "
-                "(repeatable). Sequence type (nt/aa) is auto-detected. Appends to "
-                "any custom_fasta entries in --build-config; when used alone, "
-                "builds a custom-only database with no remote downloads."
-            ),
-        ),
-    ] = None,
-    force: Annotated[
-        bool,
-        typer.Option(
-            "--force",
-            "-f",
-            help="Force rebuild even if database already exists",
-        ),
-    ] = False,
+    )] = None,
+    force: Annotated[bool, typer.Option(
+        "--force", "-f",
+        help="Force rebuild even if database already exists",
+    )] = False,
 ) -> None:
     """Download germlines and build the HMM database.
 
@@ -154,12 +141,9 @@ def _format_source_entry(source: str, entry: object) -> str:
 
 @db_app.command("save-config")
 def save_config(
-    path: Annotated[
-        Path | None,
-        typer.Argument(
-            help="Destination lockfile path (default: ./gracer-build.lock.yml)",
-        ),
-    ] = None,
+    path: Annotated[Path | None, typer.Argument(
+        help="Destination lockfile path (default: ./gracer-build.lock.yml)",
+    )] = None,
 ) -> None:
     """Save the resolved build config (lockfile) for reproducible rebuilds."""
     try:

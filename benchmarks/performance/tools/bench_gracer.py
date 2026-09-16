@@ -30,10 +30,15 @@ APIS = ("number", "stream", "annotate")
 
 
 def time_gracer(seqs: list[str], ncpu: int, backend: str, restrict,
-                api: str = "number") -> float:
+                api: str = "number", scheme: str = SCHEME) -> float:
     """Wall time for one gracer call. ``annotate`` writes to a temp file that
-    is discarded, so the measurement includes output formatting and IO."""
-    kw = dict(scheme=SCHEME, ncpu=ncpu, backend=backend,
+    is discarded, so the measurement includes output formatting and IO.
+
+    ``scheme`` defaults to IMGT. The non-IMGT schemes take a different code
+    path — IMGT numbers through ``number_imgt_compact`` while the others go
+    through ``_scheme_dispatch`` and ``gap_missing`` — so they need measuring
+    separately when that path changes."""
+    kw = dict(scheme=scheme, ncpu=ncpu, backend=backend,
               restrict=restrict, species=["Homo sapiens"])
     if api == "annotate":
         with tempfile.TemporaryDirectory(prefix="gracer_speed_") as td:
@@ -56,6 +61,10 @@ def main() -> None:
                         choices=["hmmer", "nw"])
     parser.add_argument("--apis", nargs="+", default=["number"], choices=APIS,
                         help="Entry points to time (default: number)")
+    parser.add_argument("--schemes", nargs="+", default=[SCHEME],
+                        choices=["imgt", "chothia", "kabat", "martin", "aho"],
+                        help="Numbering schemes to time (default: imgt). Non-IMGT "
+                             "schemes use a different numbering path.")
     args = parser.parse_args()
     if not HAS_GRACER:
         return
@@ -69,15 +78,21 @@ def main() -> None:
         out: dict[str, list[float]] = {}
         for backend in args.backends:
             for api in args.apis:
-                # "gracer_hmmer" stays the key for number(), so existing result
-                # files and plots keep working; other APIs get a suffix.
-                key = f"gracer_{backend}" + ("" if api == "number" else f"_{api}")
-                label = f"GRACER-{backend} {api}() (ncpu={args.ncpu})"
-                out[key] = repeat_time(
-                    label,
-                    lambda b=backend, a=api: time_gracer(plain, args.ncpu, b, restrict, a),
-                    args.repeats,
-                )
+                for scheme in args.schemes:
+                    # "gracer_hmmer" stays the key for number() under imgt, so
+                    # existing result files and plots keep working; other APIs
+                    # and schemes get a suffix.
+                    key = (f"gracer_{backend}"
+                           + ("" if api == "number" else f"_{api}")
+                           + ("" if scheme == SCHEME else f"_{scheme}"))
+                    label = (f"GRACER-{backend} {api}() "
+                             f"[{scheme}] (ncpu={args.ncpu})")
+                    out[key] = repeat_time(
+                        label,
+                        lambda b=backend, a=api, s=scheme: time_gracer(
+                            plain, args.ncpu, b, restrict, a, s),
+                        args.repeats,
+                    )
         return out
 
     results = sweep_counts(args.dataset, args.counts, per_count)

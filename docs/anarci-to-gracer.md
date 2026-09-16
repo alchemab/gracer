@@ -2,6 +2,8 @@
 
 GRACER is derived from [ANARCI](https://github.com/oxpig/ANARCI). This page documents the improvements and changes made during the initial development of GRACER before the project moved to git.
 
+The final section, [Deliberate divergences from ANARCI](#deliberate-divergences-from-anarci), is different: it records cases where GRACER's numbering output intentionally differs from ANARCI's, and is maintained as new ones are found.
+
 ## Package and project structure
 
 - Renamed package from `anarci` to `gracer`; CLI entry point changed from `ANARCI` to `gracer`
@@ -74,3 +76,139 @@ GRACER is derived from [ANARCI](https://github.com/oxpig/ANARCI). This page docu
 - Test sequences read from FASTA files rather than inline string literals
 - Test suite covers FASTA, CSV, and AIRR TSV input paths, as well as numbering-only and numbering-with-germline modes
 - Dedicated tests for the build pipeline covering germline fetching, alignment formatting, and HMM construction
+
+## Deliberate divergences from ANARCI
+
+Cases where GRACER's numbering **output** intentionally differs from ANARCI's. Each
+is a defect inherited with the port, corrected only where independent
+implementations corroborate the corrected behaviour. Elsewhere GRACER matches
+ANARCI, and `tests/test_other_schemes.py` pins that with output snapshots.
+
+### Martin heavy: CDR2 renumbering is no longer discarded
+
+`number_martin_heavy` computes its CDR2 renumbering, then throws it away when FW3
+carries no insertions:
+
+```python
+# both implementations compute the renumbering first
+_numbering[4] = _renumber_h_cdr2(_regions[4])
+...
+else:                              # FW3 has no insertions — the common case
+    _numbering[4] = _regions[4]    # ANARCI: overwrites the value computed above
+```
+
+```python
+else:                              # same branch in GRACER
+    _numbering[5] = _regions[5]    # a no-op, so the renumbering survives
+```
+
+Index 5 (FW3) was evidently meant — `_numbering[5]` is already `_regions[5]` from
+the initialisation, so the intended statement did nothing. The effect of the
+overwrite is that a CDR2 whose raw alignment carries a spurious insertion plus a
+compensating deletion is left as-is instead of being normalised:
+
+| | CDR2 numbering, 8 residues (the canonical length) | reads as |
+|---|---|---|
+| ANARCI | `50=S 51=I 52=Y 52A=Y 53=S 55=G 56=S 57=T` | an insertion at 52A **and** a deletion at 54 |
+| GRACER | `50=S 51=I 52=Y 53=Y 54=S 55=G 56=S 57=T` | eight consecutive positions, 50–57 |
+
+Eight residues in an eight-slot region need neither an insertion nor a deletion, so
+the raw alignment's pairing of the two is spurious and `_renumber_h_cdr2` exists to
+remove it.
+
+Grounds for treating this as an ANARCI defect and not a convention:
+
+- `martin.py`'s own docstring specifies "CDRH2 — 52 (inc) 58 (exc) put insertions
+  on 52". ANARCI's line puts them on 53.
+- `chothia.py` and `kabat.py` keep their `_renumber_h_cdr2` result. Only Martin
+  discards it, and only on this branch.
+- anarcii, from the same authors as ANARCI, writes the branch as
+  `regions[4] = regions[4]`. It mutates a single `regions` list, so that is a
+  genuine no-op and its renumbering survives — the upstream lineage documents a
+  no-op as the intent.
+- On the 12 of 19,920 OAS heavy domains where the index changes the answer, no
+  independent tool matches ANARCI on a single sequence:
+
+  | tool | agrees with ANARCI | agrees with GRACER | neither |
+  |---|---|---|---|
+  | antpack | 0 | 8 | 4 |
+  | immunum (>= 1.3.1) | 0 | 8 | 4 |
+  | anarcii | 0 | 10 | 2 |
+
+  "neither" is a whole-alignment disagreement, where the tool numbers different
+  residues entirely and so bears on neither placement.
+
+**Scope.** 12 of 19,920 heavy domains (0.06%). Region annotations (`cdr2_aa`,
+`fwr3_aa`, …) are **unchanged** for 10 of the 12, because every relocated residue
+stays inside `cdr2`'s 52–56 span; the 2 that shift are degenerate alignments, one
+of which previously had an empty `cdr2`. Only consumers reading raw numbering
+positions see a difference.
+
+The ANARCI snapshots still pass, and for two independent reasons. None of the four
+Martin-heavy therapeutic VHs in the suite reaches this branch at all — each has
+FW3 of 38 residues, i.e. 3 insertions, so all four take the `if` arm. And even if
+they did reach it, each already has a 9-residue CDR2 whose raw alignment matches
+what `_renumber_h_cdr2` would produce, so the overwrite would be a no-op for them.
+Therapeutic mAbs being doubly insulated like this is how the defect survived both
+the port and the test suite. The branch is now covered by
+`test_martin_heavy_cdr2_renumbering_survives_the_fw3_branch`, written explicitly
+as a guard against matching ANARCI here.
+
+### Duplicate numbering positions are no longer emitted
+
+ANARCI can emit two residues under the same `(position, insertion_code)` key,
+where a truncated FW3 runs to 93 and the Chothia/Kabat CDR3 annotation also starts
+at 93. GRACER's `gap_missing` gives the second residue the first free insertion
+code at that position instead, so keys stay unique. antpack never produces a
+duplicate in 20,000 sequences and immunum's dict-shaped API cannot represent one;
+ANARCI duplicates on 15 of 15 of the same sequences.
+
+This matters because any dict-keyed consumer silently drops one of the two — in
+GRACER the AIRR writer did, losing a residue from the written row while
+`.numbering` and the region properties kept both.
+
+**Scope.** ~0.08% of heavy domains (15 chothia, 15 kabat, 14 martin per 19,920).
+No region annotation changes.
+
+Since the FW3 offset below is now corrected, this guard fires zero times across
+20,000 OAS heavy domains on all five schemes. It is kept as defence in depth: the
+cost is +1.2% end-to-end on chothia and nothing on the default IMGT path, and the
+failure mode it prevents is silent residue loss in written output rather than an
+error.
+
+### FW3 positions no longer shift when an alignment starts mid-region
+
+`_number_regions` corrects `rels_list[region]` by one for each `"I"` state of that
+region, applied as the state arrives — in the match branch, or in the deletion
+branch when the alignment gaps it. HMMER emits states only from the alignment's
+first state onward, so a state *before* the alignment begins arrives as neither
+and its correction was silently lost, leaving every position in that region one
+too high.
+
+Demonstrated by truncating a full-length VH from the N-terminus one residue at a
+time and tracking the same physical residue — the conserved pre-CDR3 Cys:
+
+| truncation | 0–64 | **65** | 66–68 |
+|---|---|---|---|
+| ANARCI behaviour | 92 | **93** | 93 |
+| GRACER | 92 | 92 | 92 |
+
+k=65 is exactly the truncation that starts the alignment after Chothia FW3's
+first `"I"` state (73). At k=64 state 73 arrives as a deletion and its correction
+is applied; at k=65 HMMER's vector starts at state 74 and state 73 is absent.
+
+GRACER pre-applies the corrections for `"I"` states preceding the alignment's
+first state. Only the region the alignment starts in can be short, because
+HMMER's span is contiguous and every later region is entered at its own start.
+
+**Scope.** 14 of 19,920 heavy domains (0.07%) under chothia, kabat and martin;
+IMGT and AHo unchanged. On the full numbering of those 14, GRACER went from
+matching **no** reference tool to matching immunum 14/14 and anarcii 12/14;
+ANARCI matches neither before nor after. Region annotations are unchanged for
+chothia and martin; kabat shifts 7 domains, where the corrected leading residue
+moves from position 66 to 65 and kabat's `cdr2` span reaches 65 (chothia's stops
+at 56). 8 domains still number that Cys at 93 — correctly, since immunum agrees
+with 93 on all 8.
+
+This also removes the collisions at source, which is why the guard above is now
+dormant.

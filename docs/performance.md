@@ -79,7 +79,7 @@ itself is at HMMER's intrinsic cost (disabling `null2`/`bias_filter` gains
 list-of-tuples `StateVector` / numbering interface; an array-based IMGT
 numbering path is the next lever inside the backends (~−95 µs/seq per
 worker, ~1.6–2 s per `number()` call at 163k). It is sized and designed but
-parked in [array_imgt_numbering_plan.md](array_imgt_numbering_plan.md).
+parked in [array_imgt_numbering_plan.md](../ideas/array_imgt_numbering_plan.md).
 
 Every change above was verified output-identical on 122k sequences across six
 datasets for both backends (domains, numbering, bitscores) and byte-identical

@@ -4,7 +4,7 @@ Status: **implemented** (September 2026). This note keeps the measurements
 that motivated the change and the design decisions that are not obvious from
 the code. Companion notes:
 [performance.md](performance.md#large-input-throughput-september-2026) and
-[array_imgt_numbering_plan.md](array_imgt_numbering_plan.md) (the remaining
+[array_imgt_numbering_plan.md](../ideas/array_imgt_numbering_plan.md) (the remaining
 backend-side lever, still parked).
 
 ## The problem

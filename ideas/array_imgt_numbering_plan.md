@@ -3,8 +3,8 @@
 Status: **investigated and sized, not implemented** (September 2026). This
 note records the measurements and the design so the work can be picked up
 without redoing the analysis. Companion context: the September 2026
-throughput pass in [performance.md](performance.md#large-input-throughput-september-2026)
-and the pre-classifier section of [how_it_works.md](how_it_works.md#chain-class-pre-classification).
+throughput pass in [performance.md](../docs/performance.md#large-input-throughput-september-2026)
+and the pre-classifier section of [how_it_works.md](../docs/how_it_works.md#chain-class-pre-classification).
 
 ## Why it exists
 

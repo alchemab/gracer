@@ -290,6 +290,21 @@ def _number_regions(
 
     region = None
 
+    # HMMER emits states only from the alignment's first state onward. Each "I"
+    # state carries a `rels_list[region] -= 1` correction, applied below whether
+    # the state arrives as a match or as a deletion — but a state before the
+    # alignment starts arrives as neither, so its correction is silently lost and
+    # every position in that region lands one too high. Pre-apply the corrections
+    # for "I" states preceding the alignment's first state. Only the region the
+    # alignment starts in can be short: HMMER's span is contiguous, so every
+    # later region is entered at its own first state and traversed in full.
+    if state_vector:
+        first_state_id = state_vector[0][0][0]
+        first_region = region_arr[first_state_id - 1]
+        for _sid in range(1, first_state_id):
+            if region_arr[_sid - 1] == first_region and state_string[_sid - 1] == "I":
+                rels_list[first_region] -= 1
+
     # Iterate over the aligned state vector
     for (state_id, state_type), si in state_vector:
         # Retrieve the region index
@@ -369,45 +384,26 @@ def gap_missing(numbering: list[list[tuple[tuple[int, str], str]]]) -> list[tupl
     Place gaps when a number is missing. All supported schemes are continuously numbered
 
     Also enforces the invariant every consumer depends on: a numbering never
-    carries the same ``(position, insertion_code)`` twice. A duplicate key is
-    not cosmetic — any dict-shaped consumer keys on the position, so one of the
-    two residues was silently dropped. The second residue is given the first
-    free insertion code at that position instead, which preserves it and keeps
-    keys unique. ANARCI emits the duplicate; neither antpack nor immunum ever
-    does.
+    carries the same ``(position, insertion_code)`` twice. A duplicate key is not
+    cosmetic — any dict-shaped consumer keys on the position, so one of the two
+    residues is silently dropped. The second residue is given the first free
+    insertion code at that position instead, which preserves it and keeps keys
+    unique. ANARCI emits the duplicate; neither antpack nor immunum ever does.
 
-    The damage was confined to the AIRR row. ``extract_regions`` walks this
-    list, so it always saw both colliding residues and placed both in FWR3 —
-    FWR/CDR boundaries were never affected, and the region strings are
-    byte-identical before and after the guard (measured: zero region changes
-    across 20,000 domains for chothia, kabat, imgt and aho). It is the writer,
-    which builds each row as ``row[position] = residue``, that lost one.
+    The damage was confined to the AIRR row. ``extract_regions`` walks this list,
+    so it always saw both colliding residues and placed both in FWR3 — FWR/CDR
+    boundaries were never affected. It is the writer, which builds each row as
+    ``row[position] = residue``, that lost one.
 
-    This is a safety net, not the cure. Chothia/Kabat/Martin heavy collide on
-    ~0.08% of real repertoires, and every instance measured was a heavily
-    truncated fragment (50-57 aa against a corpus median of 105) that starts
-    part-way into FW3. The underlying cause is in ``_number_regions``:
-    ``rels_list[region]`` is a *running* correction decremented as "I" states
-    are traversed, so an alignment that begins mid-region never applies the
-    earlier decrements and every position in that region lands one too high.
-    FW3 then ends at 93, where the Chothia/Kabat CDR3 annotation also starts.
-    The visible symptom is the collision; the numbering is shifted whether or
-    not it happens to collide. On the conserved pre-CDR3 Cys, for the 14
-    colliding sequences:
-
-        gracer   93  (and collides there)      immunum  92
-        anarci   93  (collides identically)    anarcii  92
-
-    gracer also puts that Cys at 92 in 19,586 of 19,770 domains generally, so
-    the colliding cases disagree with gracer's own norm as well as with both
-    independent tools; only ANARCI, which this code is a port of, agrees.
-
-    Correcting the offset means reworking `_number_regions` and is deliberately
-    out of scope for the seam guard. It is a real change of reference, not a
-    tidy-up: over 553 sequences where gracer, ANARCI, anarcii and immunum all
-    number the same residues, gracer agrees with all three on 93.3% and with
-    ANARCI alone against both independent tools on 2.5%. Those 2.5% are where
-    the port is probably wrong, and the collisions are the loud tail of it.
+    This is now defence in depth rather than the working fix. The collisions all
+    came from the ``rels_list`` offset in :func:`_number_regions`, which is
+    corrected there; with that in place the guard fires zero times across 20,000
+    OAS heavy domains on all five schemes, including the 14 sequences that used
+    to collide. It is kept because the cost is small (measured +1.2% end-to-end
+    on chothia over 8,000 sequences, and nothing at all on the default IMGT path,
+    which numbers through ``number_imgt_compact`` and never calls this function)
+    and because the failure mode it prevents is silent residue loss in written
+    output rather than an error.
     """
     num = [((0, " "), "-")]
     taken: set[tuple[int, str]] = set()

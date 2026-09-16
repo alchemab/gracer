@@ -179,8 +179,16 @@ _FW3_CDR3_SEAM_COLLISION = (
 
 
 @pytest.mark.parametrize("scheme", ["chothia", "kabat", "martin"])
-def test_fw3_cdr3_seam_does_not_reuse_a_position(scheme):
-    """Both residues survive and the keys stay unique."""
+def test_fw3_cdr3_seam_does_not_collide(scheme):
+    """The FW3/CDR3 seam no longer collides, because FW3 is numbered correctly.
+
+    This sequence is truncated into FW3. Before the `_number_regions` offset fix
+    its FW3 ran one position high, so the conserved Cys landed on 93 where the
+    Chothia/Kabat CDR3 annotation also starts, and `gap_missing` had to give the
+    second residue an insertion code to keep the keys unique. With FW3 numbered
+    correctly the Cys sits at 92 and no repair is needed. immunum and anarcii
+    both number this sequence the same way.
+    """
     from gracer import number
 
     res = number([_FW3_CDR3_SEAM_COLLISION], scheme=scheme, ncpu=1,
@@ -189,11 +197,48 @@ def test_fw3_cdr3_seam_does_not_reuse_a_position(scheme):
     keys = [p for p, _ in pairs]
     assert len(keys) == len(set(keys)), \
         f"duplicate positions: {[k for k in keys if keys.count(k) > 1]}"
-    # The Cys keeps the bare position; the CDR3 residue takes an insertion code.
     window = [(p, c, a) for (p, c), a in pairs if 92 <= p <= 94 and a != "-"]
-    assert ("C" in [a for _p, _c, a in window]), window
-    assert any(c != " " for _p, c, _a in window), \
-        f"expected an insertion code at the seam, got {window}"
+    assert window == [(92, " ", "C"), (93, " ", "A"), (94, " ", "R")], window
+
+
+_TRUNCATION_VH = (
+    "EVQLVESGGGLVQPGGSLRLSCAASGFTFSSYAMSWVRQAPGKGLEWVSAISGSGGSTYYADSVKG"
+    "RFTISRDNSKNTLYLQMNSLRAEDTAVYYCAKDLGWSDYWGQGTLVTVSS"
+)
+
+
+@pytest.mark.parametrize("scheme", ["chothia", "kabat", "martin"])
+def test_fw3_numbering_is_invariant_to_n_terminal_truncation(scheme):
+    """Removing N-terminal residues must not shift FW3 positions.
+
+    `_number_regions` applies a `rels_list[region] -= 1` correction for each "I"
+    state of a region, as that state arrives as a match or a deletion. HMMER emits
+    states only from the alignment's first onward, so an alignment starting after
+    one of those states used to lose its correction and number the whole region
+    one position high — for this sequence the conserved Cys moved 92 -> 93 at
+    exactly the truncation that skips Chothia FW3's first "I" state (73).
+    """
+    from gracer import number
+
+    def cys_position(seq):
+        res = number([seq], scheme=scheme, ncpu=1, backend="hmmer", restrict={"H"})
+        if not res[0].domains:
+            return None
+        return next(
+            (p for p, a in res[0].domains[0].numbering
+             if a == "C" and 85 <= p[0] <= 96),
+            None,
+        )
+
+    full = cys_position(_TRUNCATION_VH)
+    assert full == (92, " "), full
+    seen = {}
+    for k in range(60, 69):          # spans the state-73 boundary at k=65
+        pos = cys_position(_TRUNCATION_VH[k:])
+        if pos is not None:
+            seen[k] = pos
+    assert seen, "no truncation produced a numbered domain"
+    assert set(seen.values()) == {(92, " ")}, seen
 
 
 @pytest.mark.parametrize("scheme", ["imgt", "chothia", "kabat", "martin", "aho"])

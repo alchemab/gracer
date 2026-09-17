@@ -1,7 +1,9 @@
 # Derived from ANARCI. See LICENSE.ANARCI.
 from collections.abc import Sequence
 
-from ._base import SchemeParams, _apply_scheme, gap_missing, alphabet, _MAX_INS_LETTERS
+from ._base import (
+    SchemeParams, _apply_scheme, cdr_is_bounded, gap_missing, alphabet, _MAX_INS_LETTERS,
+)
 
 _AHO = SchemeParams(
     state_string="XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
@@ -228,10 +230,13 @@ def number_aho(
         123, 124, 122, 125, 121, 126, 120, 127, 119, 128, 118, 129, 117, 130, 116, 131,
         115, 132, 114, 133, 113, 134, 112, 135, 111, 136, 110, 137, 109, 138, 108, 107,
     ]
-    _cdr3 = _annotate_aho_region(_regions[9], ordered_deletions, 32, 123)
-    if _cdr3 is None:
-        return [], startindex, endindex
-    _numbering[9] = _cdr3
+    if _regions[9] and not cdr_is_bounded(_regions, 9):
+        _numbering[9] = list(_regions[9])
+    else:
+        _cdr3 = _annotate_aho_region(_regions[9], ordered_deletions, 32, 123)
+        if _cdr3 is None:
+            return [], startindex, endindex
+        _numbering[9] = _cdr3
 
     # AHo includes one extra position than IMGT in what it considers the variable domain for light chains.
     # If the last state is 148 and there is at least one more residue left, then add the residue to the numbering.

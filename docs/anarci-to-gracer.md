@@ -212,3 +212,71 @@ with 93 on all 8.
 
 This also removes the collisions at source, which is why the guard above is now
 dormant.
+
+### A partially aligned CDR is no longer relabelled as a short complete one
+
+Every scheme places a CDR from its **length**, gapping or inserting around a fixed
+anchor and holding both ends of the loop. That is right for a CDR the alignment saw
+in full. It is wrong when the alignment started or stopped *inside* the CDR: the
+length is then an artefact of where HMMER ran out, and relabelling asserts an extent
+never observed — inventing interior gaps and pushing the surviving tail onto the
+positions that abut FR4.
+
+The commonest trigger is a bulk read whose CDR3 is complete but whose FR4 is a
+translated library primer, so there is no FR4 for HMMER to align through:
+
+```text
+...AVYYC ARDETI VGTPNPFNWFDP VGPGNPGHRLL      # CDR3 ends on the canonical WFDP
+```
+
+`_apply_scheme` hands the scheme HMMER's own assignment, which is already correct:
+
+| | 104 | 105 | 106 | 107 | 108 | 109 | 110 |
+|---|---|---|---|---|---|---|---|
+| `_regions[5]` from HMMER | C | A | R | D | E | T | I |
+
+ANARCI then relabels it as a six-residue CDR3 — `105 A`, `106 R`, `107 D`, seven
+gaps, `115 E`, `116 T`, `117 I`. GRACER keeps HMMER's assignment whenever the CDR is
+not bounded by an aligned state on both sides (`cdr_is_bounded` in
+[`schemes/_base.py`](../gracer/numbering/schemes/_base.py)). The test is
+non-emptiness of the flanking regions, which holds even when the anchor residue
+itself is a deletion, because HMMER's span is contiguous in state space.
+
+The same rule fixes the mirror case at the other end: where the alignment *starts*
+inside a CDR the correct anchoring is to the right, and HMMER's assignment gives
+that too, so one rule covers both directions.
+
+**Correctness.** Judged against a reference that is not another numbering tool: OAS
+ships `cdr3_aa` from IgBLAST's nucleotide-level V(D)J alignment, which fixes the
+CDR3 residue set and hence its length, and IMGT's gap rule then fixes each
+residue's canonical position. On 5,971 OAS heavy domains (ERR220445):
+
+| | before | after |
+|---|---:|---:|
+| CDR3 residues at the IMGT-canonical position | 98.57% | **99.09%** |
+| Domains with the whole CDR3 correctly numbered | 94.93% | **97.49%** |
+| Misplaced CDR3 residues | 1,258 | **801** (−36%) |
+
+Per domain: 211 improved, 33 regressed. The regressions are CDR3s that are genuinely
+short *and* unbounded, where the length-based guess happened to be right — a 6:1
+trade, not a clean win. Second, independent check against IMGT's own 128-column
+reference gapping on 298 human IGHV germlines, whose CDR3 is unbounded by
+construction: the V-CDR3 tail (105–108) goes from **47.6%** to **93.8%** agreement,
+with FR1/CDR1/FR2/CDR2 at 100% and FR3 at 99.98% throughout.
+
+**Scope.** Numbering only: FWR/CDR region content and lengths are byte-identical on
+every changed domain (1,298 across five schemes), and germline V/J/D calls, chain
+type and bit score are unchanged. Affected domains per 5,972 OAS heavy: imgt 325,
+chothia/kabat/martin 241, aho 250; light chains 0 of 5,999. **This does not recover
+the dropped residues** — `cdr3` still reads `ARDETI` rather than
+`ARDETIVGTPNPFNWFDP`. The truncation is an alignment-coverage problem; this change
+only stops GRACER from also mislabelling the residues it did keep.
+
+**Deliberately not applied to CDR1/CDR2 outside IMGT.** The defect is identical in
+the Chothia/Kabat/Martin CDR1 and CDR2 helpers, but their CDR *blocks* are wider
+than the regions `_REGION_DEFS` annotates — the Chothia CDR1 block spans 23–33
+against a `cdr1` of 26–32 — so guarding them moves residues across region
+boundaries (97–155 domains per 5,972), which needs its own ground truth before it
+can be justified. AHo needs care for a second reason: its `region_string` contains
+no `G`, so region index 6 is structurally always empty and an index-arithmetic
+bounded test fires unconditionally on its CDR2.

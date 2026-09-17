@@ -301,3 +301,84 @@ def test_seam_collision_loses_no_residue_in_airr_output(scheme, tmp_path):
     assert n_numbering == n_regions == n_row, (
         f"{scheme}: numbering={n_numbering} regions={n_regions} airr_row={n_row}"
     )
+
+
+# A bulk read whose CDR3 is complete (it ends on the canonical `WFDP`) but whose
+# FR4 is a translated library primer (`VGPGNPGHRLL`), so HMMER's alignment stops
+# inside the CDR3. ~3.8% of OAS heavy domains look like this.
+_UNBOUNDED_CDR3_READ = (
+    "WVRQAPGQGLEWMGGIIPIFGTANYAQKFQGRVTITADKSTSTAYMELSSLRSEDTAVYYC"
+    "ARDETIVGTPNPFNWFDPVGPGNPGHRLL"
+)
+
+# IGHV1-18*01 with IMGT's gaps removed. IMGT's own 128-column reference numbers
+# the trailing C-A-R as 104-105-106; a V gene carries no J context, so its CDR3 is
+# unbounded and the length-based relabelling used to push the R out to 117.
+_V_GERMLINE = (
+    "QVQLVQSGAEVKKPGASVKVSCKASGYTFTSYGISWVRQAPGQGLEWMGWISAYNGNTNYAQK"
+    "LQGRVTMTTDTSTSTAYMELRSLRSDDTAVYYCAR"
+)
+
+# A complete read whose CDR3 is genuinely short: FR4 is present, so the scheme's
+# gap pattern is the right answer and the guard must not fire.
+_SHORT_COMPLETE_CDR3 = (
+    "QVQLVQSGAEVKKPGASVKVSCKASGYTFTSYYMHWVRQAPGQGLEWMGIINPSGGSTSYAQK"
+    "FQGRVTMTRDTSTSTVYMELSSLRSEDTAVYYCARDYWGQGTLVTVSS"
+)
+
+_ALL_SCHEMES = ["imgt", "chothia", "kabat", "martin", "aho"]
+
+
+def _numbered(seq, scheme):
+    res = number([seq], scheme=scheme, ncpu=1, backend="hmmer", restrict={"H"})
+    assert res[0].domains, f"{scheme}: no numbered domain"
+    return [(p, a) for p, a in res[0].domains[0].numbering if a != "-"]
+
+
+@pytest.mark.parametrize("scheme", _ALL_SCHEMES)
+def test_unbounded_cdr3_keeps_the_hmm_contiguous_numbering(scheme):
+    """An alignment that stops inside the CDR3 must not be relabelled by length.
+
+    The schemes place a CDR3 from its length, anchoring both ends — right for a
+    complete short CDR3, wrong when the alignment simply ran out mid-loop, where it
+    invents interior gaps and pushes the surviving tail onto the positions that
+    abut FR4. HMMER's own assignment is contiguous and is what should survive.
+    """
+    numbering = _numbered(_UNBOUNDED_CDR3_READ, scheme)
+    cys = max(i for i, (_p, aa) in enumerate(numbering) if aa == "C")
+    tail = numbering[cys:]
+    assert all(not p[1].strip() for p, _a in tail), tail
+    positions = [p[0] for p, _a in tail]
+    assert positions == list(range(positions[0], positions[0] + len(positions))), tail
+
+
+@pytest.mark.parametrize("scheme", _ALL_SCHEMES)
+def test_unbounded_cdr3_regions_keep_every_numbered_residue(scheme):
+    """Relabelling moves positions only — region extraction must lose nothing."""
+    from gracer.annotation.output import extract_regions
+
+    res = number([_UNBOUNDED_CDR3_READ], scheme=scheme, ncpu=1,
+                 backend="hmmer", restrict={"H"})
+    domain = res[0].domains[0]
+    regions = extract_regions(domain.numbering, scheme, "H")
+    rebuilt = "".join(
+        regions.get(k, "")
+        for k in ("fwr1", "cdr1", "fwr2", "cdr2", "fwr3", "cdr3", "fwr4")
+    )
+    assert rebuilt == "".join(a for _p, a in domain.numbering if a != "-")
+
+
+def test_complete_short_cdr3_still_gets_the_imgt_gap_pattern():
+    """The guard must not fire when FR4 is present: a short CDR3 is still gapped."""
+    got = [(p, a) for p, a in _numbered(_SHORT_COMPLETE_CDR3, "imgt")
+           if 104 <= p[0] <= 118]
+    assert got == [
+        ((104, " "), "C"), ((105, " "), "A"), ((106, " "), "R"),
+        ((116, " "), "D"), ((117, " "), "Y"), ((118, " "), "W"),
+    ], got
+
+
+def test_v_germline_cdr3_tail_matches_the_imgt_reference():
+    """IMGT's own gapping of IGHV1-18*01 ends ...C(104) A(105) R(106)."""
+    got = [(p, a) for p, a in _numbered(_V_GERMLINE, "imgt") if p[0] >= 104]
+    assert got == [((104, " "), "C"), ((105, " "), "A"), ((106, " "), "R")], got

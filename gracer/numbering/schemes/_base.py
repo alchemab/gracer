@@ -76,6 +76,28 @@ def _apply_scheme(
         params._n_regions,
     )
 
+
+def cdr_is_bounded(
+    regions: list[list[tuple[tuple[int, str], str]]], index: int
+) -> bool:
+    """True when the alignment extends past the CDR at ``index`` on both sides.
+
+    The schemes relabel each CDR from its *length*, gapping or inserting around a
+    fixed anchor. That is only meaningful for a CDR the alignment saw in full: an
+    alignment that starts or stops inside a CDR knows one edge and not the other,
+    and relabelling then asserts an extent that was never observed — the classic
+    symptom being a truncated CDR3 whose tail is pushed out to 116/117 with
+    invented gaps before it. In that case the state vector's own contiguous
+    assignment is what should survive.
+
+    HMMER's aligned span is contiguous in state space, so one aligned state on
+    either side of the CDR fixes that edge; the flanking region being non-empty is
+    therefore the whole test, and it stays true when the anchor residue itself is a
+    deletion.
+    """
+    return bool(regions[index - 1]) and bool(regions[index + 1])
+
+
 def _renumber_h_fw1(
     region: list[tuple[tuple[int, str], str]],
     insert_at: int,

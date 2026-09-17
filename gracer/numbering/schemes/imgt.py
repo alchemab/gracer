@@ -2,7 +2,7 @@
 import functools
 
 from ..compact import _CompactNumbering
-from ._base import SchemeParams, _apply_scheme, gap_missing, alphabet
+from ._base import SchemeParams, _apply_scheme, cdr_is_bounded, gap_missing, alphabet
 
 _IMGT = SchemeParams(
     state_string="XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
@@ -91,56 +91,33 @@ def _imgt_regions(
     # The alignment from HMMER should be correct for CDRs 1 and 2. Testing has shown not always the case and 'manual' renumbering
     # is required as with the other schemes.
 
-    # CDR1
-    # CDR1 has a range from 27 (inc.) to 39 (exc.) and has a theoretical maximum length of 12.
-    cdr1seq = "".join([x[1] for x in _regions[1] if x[1] != "-"])
-    cdr1length = len(cdr1seq)
-    si = 0
-    prev_state = 26
-    for ann in get_imgt_cdr(cdr1length, 12, 27, 39):
-        if not ann:
-            _numbering[1].append(((prev_state + 1, " "), "-"))
-            prev_state += 1
-        else:
-            _numbering[1].append((ann, cdr1seq[si]))
-            prev_state = ann[0]
-            si += 1
-
-    # CDR2
-    # CDR2 has a range from 56 (inc.) to 66 (exc.) and has a theoretical length of 10.
-    cdr2seq = "".join([x[1] for x in _regions[3] if x[1] != "-"])
-    cdr2length = len(cdr2seq)
-    si = 0
-    prev_state = 55
-    for ann in get_imgt_cdr(cdr2length, 10, 56, 66):
-        if not ann:
-            _numbering[3].append(((prev_state + 1, " "), "-"))
-            prev_state += 1
-        else:
-            _numbering[3].append((ann, cdr2seq[si]))
-            prev_state = ann[0]
-            si += 1
-
-    # FW3. We allow the HMM to place insertions. Technically all insertion points are taken care of but in reality insertions can
-    # and do occur. No specification of where the insertions should be placed.
-
-    # CDR3
-    # CDR3 has a range from 105 (inc.) to 118 (exc.). Insertions are placed on 112 and 111 symetrically. IMGT has a technical
-    # maximum length of 65 (13 positions, 26*2 insertions) . In practice gracer will not recognise CDR3s of this length.
-    cdr3seq = "".join([x[1] for x in _regions[5] if x[1] != "-"])
-    cdr3length = len(cdr3seq)
-    if cdr3length > 117:
-        return None, startindex, endindex  # Too many insertions. Do not apply numbering.
-    si = 0
-    previous_state_id = 104
-    for ann in get_imgt_cdr(cdr3length, 13, 105, 118):
-        if ann is None:
-            _numbering[5].append(((previous_state_id + 1, " "), "-"))
-            previous_state_id += 1
-        else:
-            _numbering[5].append((ann, cdr3seq[si]))
-            previous_state_id = ann[0]
-            si += 1
+    # CDR1 runs 27 (inc.) to 39 (exc.), theoretical maximum length 12; CDR2 56 to
+    # 66, length 10; CDR3 105 to 118, with insertions placed on 112 and 111
+    # symmetrically. IMGT's technical CDR3 maximum is 65 (13 positions, 26*2
+    # insertions); in practice gracer will not recognise CDR3s of this length.
+    # FW3 is left alone: we allow the HMM to place its insertions, since all
+    # insertion points are technically accounted for but insertions do occur and
+    # there is no specification of where they should go.
+    for idx, maxlength, start, end in ((1, 12, 27, 39), (3, 10, 56, 66), (5, 13, 105, 118)):
+        if _regions[idx] and not cdr_is_bounded(_regions, idx):
+            # Alignment starts or stops inside this CDR — keep the HMM's own
+            # contiguous assignment rather than relabelling from a length we
+            # cannot know. See cdr_is_bounded.
+            _numbering[idx] = list(_regions[idx])
+            continue
+        cdrseq = "".join([x[1] for x in _regions[idx] if x[1] != "-"])
+        if idx == 5 and len(cdrseq) > 117:
+            return None, startindex, endindex  # Too many insertions. Do not apply numbering.
+        si = 0
+        prev_state = start - 1
+        for ann in get_imgt_cdr(len(cdrseq), maxlength, start, end):
+            if ann is None:
+                _numbering[idx].append(((prev_state + 1, " "), "-"))
+                prev_state += 1
+            else:
+                _numbering[idx].append((ann, cdrseq[si]))
+                prev_state = ann[0]
+                si += 1
 
     # Return the region lists and the start and end indices of the numbered region of the sequence
     return _numbering, startindex, endindex

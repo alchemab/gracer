@@ -2,8 +2,9 @@
 Session-scoped fixture that builds a fresh germline database from
 ``tests/test_build_config.yml`` before each test session and removes it
 afterward.  If a database already exists (e.g. a user's production build)
-it is saved to a temporary directory and restored on teardown so nothing
-is lost.
+the whole database directory — germline data, HMMs, build metadata and any
+IgBLAST databases — is saved to a temporary directory and restored on
+teardown, so a test session leaves the user's build exactly as it found it.
 """
 
 import shutil
@@ -46,11 +47,15 @@ def build_database():
     """Always build a fresh test database; restore any pre-existing one on teardown."""
     db_present = _DATABASE_JSON.exists() and (_HMMS_DIR / "germline.hmm").exists()
 
-    cache_dir: Path | None = None
+    # Snapshot the whole directory, not just database.json + hmms/. The build also
+    # writes build_info.yml, gracer-build.lock.yml, build_config_resolved.yml and
+    # the igblast*/ BLAST databases; restoring only the germline data leaves the
+    # *test* build's metadata describing the user's germlines, so `gracer db info`
+    # and any exported lock file then report a build that is not on disk.
+    cache_root: Path | None = None
     if db_present:
-        cache_dir = Path(tempfile.mkdtemp(prefix="gracer_db_cache_"))
-        shutil.copy(_DATABASE_JSON, cache_dir / "database.json")
-        shutil.copytree(_HMMS_DIR, cache_dir / "hmms")
+        cache_root = Path(tempfile.mkdtemp(prefix="gracer_db_cache_"))
+        _snapshot_db(cache_root / "db")
 
     runner = CliRunner()
     result = runner.invoke(
@@ -66,15 +71,13 @@ def build_database():
     try:
         yield
     finally:
-        if _DATABASE_JSON.exists():
-            _DATABASE_JSON.unlink()
-        if _HMMS_DIR.exists():
-            shutil.rmtree(_HMMS_DIR)
-
-        if cache_dir is not None:
-            shutil.copy(cache_dir / "database.json", _DATABASE_JSON)
-            shutil.copytree(cache_dir / "hmms", _HMMS_DIR)
-            shutil.rmtree(cache_dir)
+        if cache_root is not None:
+            _restore_db(cache_root / "db")
+            shutil.rmtree(cache_root)
+        elif _DB_DIR.exists():
+            # Nothing to put back: the whole directory is build output (gitignored),
+            # so leaving the test build behind would masquerade as a real database.
+            shutil.rmtree(_DB_DIR)
 
 
 @pytest.fixture

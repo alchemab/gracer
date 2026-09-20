@@ -68,6 +68,14 @@ def build(
         "--force", "-f",
         help="Force rebuild even if database already exists",
     )] = False,
+    latest: Annotated[bool, typer.Option(
+        "--latest",
+        help=(
+            "With --preset, fetch the newest upstream germline release instead "
+            "of the versions the presets pin. Presets are pinned so that the "
+            "same gracer version always builds the same database."
+        ),
+    )] = False,
 ) -> None:
     """Download germlines and build the HMM database.
 
@@ -81,6 +89,7 @@ def build(
             build_config=build_config or None,
             custom_fasta=custom_fasta,
             force=force,
+            latest=latest,
         )
     except DatabaseError as exc:
         _err.print(f"[bold red]Error:[/bold red] {exc}")

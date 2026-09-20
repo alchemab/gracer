@@ -793,3 +793,98 @@ class TestInstallIsCrashSafe:
 
         assert self._fingerprint() == before, "database was not restored intact"
         assert self._leftovers() == [], "staging directories were left behind"
+
+
+class TestExportedLockfileDescribesTheBuild:
+    """The exported lockfile must describe the database beside it.
+
+    ``resolved_cfg`` starts as a copy of the supplied config, so the lockfile used
+    to inherit that config's ``build_info`` verbatim — giving it a hash the new
+    database does not have. Rebuilding from a lockfile and diffing it against the
+    exported one then matched tautologically, while genuine drift (upstream
+    germline data, pyhmmer, gracer) stayed recorded as the old hash in the very
+    file people share to reproduce a build.
+    """
+
+    @pytest.mark.usefixtures("preserve_test_database")
+    def test_supplied_hash_is_not_echoed_into_the_exported_lockfile(self, tmp_path):
+        bogus = "deadbeef" + "0" * 56
+        cfg = yaml.safe_load(_genedb_config(tmp_path).read_text())
+        cfg["build_info"] = {
+            "built_at": "2000-01-01T00:00:00Z",
+            "gracer_version": "0.0.1",
+            "hmm_sha256": bogus,
+        }
+        config = tmp_path / "stale.lock.yml"
+        config.write_text(yaml.dump(cfg))
+
+        result = runner.invoke(
+            app, ["db", "build", "--build-config", str(config), "--force"]
+        )
+        # Failing to reproduce a lockfile exits non-zero, but the database is
+        # installed first — the lockfile beside it must still be truthful.
+        assert result.exit_code == 1, result.output
+        assert bogus in result.output
+        assert "does not reproduce" in result.output
+
+        db = _gracer_DIR / "build_database" / "database"
+        exported = yaml.safe_load((db / "gracer-build.lock.yml").read_text())
+        actual = yaml.safe_load((db / "build_info.yml").read_text())
+
+        assert exported["build_info"]["hmm_sha256"] == actual["hmm_sha256"], (
+            "exported lockfile records a hash the database does not have"
+        )
+        assert exported["build_info"]["hmm_sha256"] != bogus
+        assert exported["build_info"]["built_at"] == actual["built_at"]
+        assert exported["build_info"]["gracer_version"] == actual["gracer_version"]
+
+    @pytest.mark.usefixtures("preserve_test_database")
+    def test_version_difference_is_warned_about_alongside_the_error(self, tmp_path):
+        """A lockfile from another gracer explains the mismatch but does not excuse it."""
+        cfg = yaml.safe_load(_genedb_config(tmp_path).read_text())
+        cfg["build_info"] = {
+            "built_at": "2000-01-01T00:00:00Z",
+            "gracer_version": "0.0.1",
+            "hmm_sha256": "deadbeef" + "0" * 56,
+        }
+        config = tmp_path / "old.lock.yml"
+        config.write_text(yaml.dump(cfg))
+
+        result = runner.invoke(
+            app, ["db", "build", "--build-config", str(config), "--force"]
+        )
+        assert result.exit_code == 1, result.output
+        assert "0.0.1" in result.output
+        # Names the cause rather than leaving the user to guess.
+        assert "different" in result.output and "gracer" in result.output
+
+
+class TestPresetsArePinned:
+    """Two people on the same gracer must get the same database from a preset.
+
+    Tracking "latest" made a preset build a different database every upstream
+    release, with nothing to warn either party — the pin only used to come into
+    existence once somebody exported and shared a lockfile.
+    """
+
+    def test_preset_versions_are_pinned_not_latest(self):
+        from gracer.build_database.pipeline import (
+            _PRESET_GENEDB_VERSION,
+            _PRESET_VQUEST_VERSION,
+        )
+
+        assert _expand_presets(["antibody"])["gene_db"]["version"] == _PRESET_GENEDB_VERSION
+        assert _expand_presets(["vnar"])["v_quest"]["version"] == _PRESET_VQUEST_VERSION
+        assert _PRESET_GENEDB_VERSION != "latest"
+        assert _PRESET_VQUEST_VERSION != "latest"
+
+    def test_latest_opts_out_of_the_pin(self):
+        assert _expand_presets(["antibody"], latest=True)["gene_db"]["version"] == "latest"
+        assert _expand_presets(["vnar"], latest=True)["v_quest"]["version"] == "latest"
+
+    def test_latest_without_a_preset_errors(self):
+        # A build config or lockfile carries its own versions; --latest there would
+        # silently contradict them.
+        result = runner.invoke(app, ["db", "build", "--latest", "--force"])
+        assert result.exit_code == 1, result.output
+        assert "preset" in result.output

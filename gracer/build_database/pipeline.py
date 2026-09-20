@@ -144,12 +144,24 @@ _PRESETS: dict[str, dict[str, Any]] = {
 VALID_PRESETS: tuple[str, ...] = tuple(_PRESETS)
 
 
-def _expand_presets(presets: list[str]) -> dict[str, Any]:
+#: Germline releases the presets pin to, bumped with each gracer release. Pinning
+#: rather than tracking "latest" means two people on the same gracer get the same
+#: database from the same preset, without having to exchange a lockfile first —
+#: otherwise a preset build is silently a different database every release cycle.
+#: ``latest=True`` (``--latest``) opts out when currency matters more.
+_PRESET_GENEDB_VERSION = "2026-09-14"
+_PRESET_VQUEST_VERSION = "202631-1"
+
+
+def _expand_presets(presets: list[str], latest: bool = False) -> dict[str, Any]:
     """Merge one or more presets into an in-memory build config dict.
 
     Presets are opaque: each contributes fixed OGRDB, GENE-DB, and/or V-QUEST
     species lists. Duplicates across presets are silently allowed (no preset
     overlaps today; merging preserves order).
+
+    *latest* resolves germlines against the newest upstream release instead of the
+    versions pinned above.
     """
     unknown = [p for p in presets if p not in _PRESETS]
     if unknown:
@@ -166,9 +178,12 @@ def _expand_presets(presets: list[str]) -> dict[str, Any]:
                             ("v_quest", vquest_species)):
             _dest.extend(p.get(_key, {}).get("species", []))
 
+    genedb_version = "latest" if latest else _PRESET_GENEDB_VERSION
+    vquest_version = "latest" if latest else _PRESET_VQUEST_VERSION
+
     v_quest_cfg: dict[str, Any]
     if vquest_species:
-        v_quest_cfg = {"enabled": True, "version": "latest", "species": vquest_species}
+        v_quest_cfg = {"enabled": True, "version": vquest_version, "species": vquest_species}
     else:
         v_quest_cfg = {"enabled": False}
 
@@ -182,7 +197,7 @@ def _expand_presets(presets: list[str]) -> dict[str, Any]:
             else {"enabled": False}
         ),
         "gene_db": (
-            {"enabled": True, "version": "latest", "species": genedb_species}
+            {"enabled": True, "version": genedb_version, "species": genedb_species}
             if genedb_species
             else {"enabled": False}
         ),
@@ -418,9 +433,10 @@ def _build_database(
     presets: list[str] | None = None,
     cli_custom_fasta: list[str] | None = None,
     reporter: "_Reporter | None" = None,
+    latest: bool = False,
 ) -> None:
     with _reporting(reporter):
-        _build_database_inner(force, build_config, presets, cli_custom_fasta)
+        _build_database_inner(force, build_config, presets, cli_custom_fasta, latest)
 
 
 def _build_database_inner(
@@ -428,6 +444,7 @@ def _build_database_inner(
     build_config: str = "",
     presets: list[str] | None = None,
     cli_custom_fasta: list[str] | None = None,
+    latest: bool = False,
 ) -> None:
     dat_dir = _DB_DIR / "hmms"
 
@@ -440,13 +457,19 @@ def _build_database_inner(
     if presets and build_config:
         _fail("preset and build_config are mutually exclusive.")
 
+    if latest and not presets:
+        _fail(
+            "latest only applies to --preset builds. A build config or lockfile "
+            "carries its own germline versions; edit them there instead."
+        )
+
     cli_custom_fasta = cli_custom_fasta or []
 
     # Resolve config: --preset > --build-config > cwd/build_config.yml > package default.
     # Special case: --custom-fasta with no other source flag builds a custom-only config
     # (no remote fetches) — the most likely intent for someone supplying private germlines.
     if presets:
-        cfg = _expand_presets(presets)
+        cfg = _expand_presets(presets, latest)
         _report(f"Using preset(s): {', '.join(presets)}")
     elif not build_config and not Path("build_config.yml").exists() and cli_custom_fasta:
         # No presets means every source disabled — exactly this config.
@@ -849,10 +872,6 @@ def _build_database_inner(
     else:
         resolved_cfg["v_quest"] = {"enabled": False}
     resolved_cfg["source_priority"] = _SUPPORTED_PRIORITY
-    resolved_config_path = _DB_DIR / "gracer-build.lock.yml"
-    resolved_config_path.write_text(
-        yaml.dump(resolved_cfg, Dumper=_LockFileDumper, default_flow_style=False, allow_unicode=True)
-    )
 
     hmm_file = _DB_DIR / "hmms" / "germline.hmm"
     new_sha = _hash_file(hmm_file)
@@ -866,18 +885,57 @@ def _build_database_inner(
         yaml.dump(build_info, default_flow_style=False)
     )
 
+    # Stamp the build that just happened, not the one we were asked to reproduce.
+    # `resolved_cfg` starts as a copy of the supplied config, so echoing its
+    # build_info would give the exported lockfile a hash this database does not
+    # have: rebuilding from a lockfile and diffing it against the exported one
+    # would then always match, hiding exactly the drift the hash exists to catch.
+    # With the real values here, the two lockfiles are identical if and only if
+    # the rebuild genuinely reproduced the database.
+    resolved_cfg["build_info"] = build_info
+    resolved_config_path = _DB_DIR / "gracer-build.lock.yml"
+    resolved_config_path.write_text(
+        yaml.dump(resolved_cfg, Dumper=_LockFileDumper, default_flow_style=False, allow_unicode=True)
+    )
+
+    # A lockfile that does not reproduce is the failure the hash exists to catch,
+    # so it exits non-zero rather than warning. The database is still built and
+    # usable — it simply is not the one that was asked for. Adopting it needs no
+    # flag: the lockfile written above describes *this* build, so committing it
+    # makes the next build from it match and exit 0.
     expected = cfg.get("build_info") or {}
     expected_sha = expected.get("hmm_sha256")
-    if expected_sha and expected_sha != new_sha:
-        expected_ver = expected.get("gracer_version") or "unknown"
+    expected_ver = expected.get("gracer_version")
+
+    # Fires whether or not the hash matches: an identical database says nothing
+    # about the code that consumes it, and numbering or annotation may have moved.
+    if expected_ver and expected_ver != this_version:
         _report(
-            f"[yellow]Warning:[/yellow] rebuilt HMM SHA-256 differs from the "
-            f"value recorded in the supplied lockfile.\n"
-            f"  expected {expected_sha}  (built under gracer {expected_ver})\n"
-            f"  got      {new_sha}  (built under gracer {this_version})\n"
-            f"Numbering will still work, but this database is not byte-identical "
-            f"to the one the lockfile describes. Common causes: gracer, pyhmmer, "
-            f"or upstream germline data changed since the lockfile was written."
+            f"[yellow]Warning:[/yellow] this lockfile was written by gracer "
+            f"{expected_ver} and you are running {this_version}. Results may differ "
+            f"even where the database is byte-identical, because the code that "
+            f"reads it has changed."
+        )
+
+    if expected_sha and expected_sha != new_sha:
+        if expected_ver and expected_ver != this_version:
+            cause = (
+                f"The lockfile was written by gracer {expected_ver}; a different "
+                f"gracer cannot be expected to reproduce it."
+            )
+        else:
+            cause = (
+                "gracer versions match, so an upstream germline release changed "
+                "since the lockfile was written."
+            )
+        _fail(
+            f"this database does not reproduce the supplied lockfile.\n"
+            f"  expected {expected_sha}\n"
+            f"  got      {new_sha}\n"
+            f"{cause}\n"
+            f"The database is built and usable. To adopt it as the new reference, "
+            f"commit the lockfile just written to {resolved_config_path}, which "
+            f"records this build."
         )
 
     _report("[bold green]gracer database built successfully.[/bold green]")
@@ -889,6 +947,7 @@ def build_database(
     custom_fasta: "str | Path | Sequence[str | Path] | None" = None,
     force: bool = False,
     reporter: "_Reporter | None" = None,
+    latest: bool = False,
 ) -> dict[str, Any]:
     """Build the HMM germline database from Python.
 
@@ -912,6 +971,10 @@ def build_database(
         the build is custom-only with no remote downloads.
     force:
         Rebuild even if a database already exists.
+    latest:
+        Resolve preset germlines against the newest upstream release instead of
+        the versions the presets pin. ``preset`` only — a build config or lockfile
+        carries its own versions.
 
     reporter:
         Called with a progress message as each build step starts. Messages
@@ -926,7 +989,9 @@ def build_database(
     ------
     DatabaseError
         On any build failure — invalid config, unreachable source, missing
-        custom FASTA, existing database without ``force=True``, etc.
+        custom FASTA, existing database without ``force=True``, etc. Also when a
+        supplied lockfile records an ``hmm_sha256`` the rebuild does not
+        reproduce; the database is built and installed before this is raised.
     """
     if isinstance(preset, str):
         presets: list[str] | None = [preset]
@@ -948,6 +1013,7 @@ def build_database(
         presets=presets,
         cli_custom_fasta=custom_paths,
         reporter=reporter,
+        latest=latest,
     )
 
     info_path = _DB_DIR / "build_info.yml"

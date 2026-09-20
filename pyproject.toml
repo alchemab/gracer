@@ -22,7 +22,10 @@ keywords = [
 ]
 dependencies = [
     "biopython>=1.83",
-    "pyhmmer>=0.12.3",
+    # Exact pin, not a floor: pyhmmer builds the HMMs, so its version is part of
+    # what `hmm_sha256` in a build lockfile certifies. A floor would let two
+    # installs of the same gracer produce different databases.
+    "pyhmmer==0.12.3",
     "typer>=0.20.1",
     "pyyaml>=6.0.3",
     "requests>=2.32.4",

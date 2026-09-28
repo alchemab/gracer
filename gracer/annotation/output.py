@@ -51,8 +51,14 @@ _REGION_DEFS: dict[str, dict[str, tuple[int, int]]] = {
 
 REGION_LABELS = ("fwr1", "cdr1", "fwr2", "cdr2", "fwr3", "cdr3", "fwr4")
 
-# Martin's region boundaries are identical to Chothia's at every one of the
-# seven region edges; one shared (read-only) dict rather than a second copy.
+# GRACER pairs Martin numbering with Chothia's region boundaries. Martin is an
+# enhanced Chothia numbering, so the Chothia spans are the natural pairing, but
+# this is a convention choice rather than a derivation: tools that pair Martin
+# numbering with the AbM spans (CDR-H1 26-35, CDR-H2 50-58) annotate different
+# regions from identical numbering, immunum among them. One shared read-only
+# dict rather than a second copy, which means editing chothia_* moves martin_*
+# with it — intended, and pinned by tests/test_region_definitions.py. See the
+# manuscript's S3 for the provenance of the Chothia spans themselves.
 _REGION_DEFS["martin_H"] = _REGION_DEFS["chothia_H"]
 _REGION_DEFS["martin_L"] = _REGION_DEFS["chothia_L"]
 

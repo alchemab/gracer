@@ -32,18 +32,23 @@ TOOLS = HERE / "tools"
 
 # ── Per-command tool specs ────────────────────────────────────────────────────
 
-_SPEED_SPECS: list[tuple[str, Path]] = [
-    ("GRACER",    TOOLS / "bench_gracer.py"),
-    ("ANARCI",    TOOLS / "bench_anarci.py"),
-    ("antpack",   TOOLS / "bench_antpack.py"),
-    ("immunum",   TOOLS / "bench_immunum.py"),
+# (tool key for --exclude-tools, banner, script). The key is what a caller
+# names to skip a tool; skipping does not delete its result JSON, so the plot
+# still redraws that tool from the last measurement of it.
+_SPEED_SPECS: list[tuple[str, str, Path]] = [
+    ("gracer",  "GRACER",    TOOLS / "bench_gracer.py"),
+    ("anarci",  "ANARCI",    TOOLS / "bench_anarci.py"),
+    ("antpack", "antpack",   TOOLS / "bench_antpack.py"),
+    ("immunum", "immunum",   TOOLS / "bench_immunum.py"),
 ]
 
-_GERMLINE_SPECS: list[tuple[str, Path]] = [
-    ("GRACER germline",  TOOLS / "bench_gracer_germline.py"),
-    ("ANARCI germline",  TOOLS / "bench_anarci_germline.py"),
-    ("antpack germline", TOOLS / "bench_antpack_germline.py"),
+_GERMLINE_SPECS: list[tuple[str, str, Path]] = [
+    ("gracer",  "GRACER germline",  TOOLS / "bench_gracer_germline.py"),
+    ("anarci",  "ANARCI germline",  TOOLS / "bench_anarci_germline.py"),
+    ("antpack", "antpack germline", TOOLS / "bench_antpack_germline.py"),
 ]
+
+_SPEED_TOOL_KEYS = ["gracer", "anarci", "antpack", "immunum", "anarcii"]
 
 
 def _run_subprocess(cmd: list[str], banner: str) -> int:
@@ -69,12 +74,16 @@ def _forwarded_bench_args(args: argparse.Namespace, *, ncpu: bool = True) -> lis
 
 def _run_tool_sweep(
     args: argparse.Namespace,
-    specs: list[tuple[str, Path]],
+    specs: list[tuple[str, str, Path]],
     *,
     per_tool_extra: dict[Path, list[str]] | None = None,
 ) -> None:
     per_tool_extra = per_tool_extra or {}
-    for banner, script in specs:
+    excluded = set(getattr(args, "exclude_tools", ()) or ())
+    for key, banner, script in specs:
+        if key in excluded:
+            print(f"\n=== {banner}: skipped (--exclude-tools) ===", flush=True)
+            continue
         cmd = [sys.executable, str(script), *_forwarded_bench_args(args)]
         cmd += per_tool_extra.get(script, [])
         rc = _run_subprocess(cmd, banner)
@@ -86,7 +95,7 @@ def cmd_speed(args: argparse.Namespace) -> None:
     per_tool_extra = {}
     if args.anarcii:
         per_tool_extra[TOOLS / "bench_anarcii.py"] = []
-        specs = _SPEED_SPECS + [("ANARCII", TOOLS / "bench_anarcii.py")]
+        specs = _SPEED_SPECS + [("anarcii", "ANARCII", TOOLS / "bench_anarcii.py")]
     else:
         specs = _SPEED_SPECS
     _run_tool_sweep(args, specs, per_tool_extra=per_tool_extra)
@@ -181,6 +190,13 @@ def _build_parser() -> argparse.ArgumentParser:
         if name in ("speed", "regions"):
             sp.add_argument("--anarcii", action="store_true",
                             help="Include ANARCII (very slow on CPU)")
+        if name in ("speed", "germline"):
+            # Not offered for `regions`: that command writes every tool into one
+            # JSON in a single process, so there is no per-tool result to keep.
+            sp.add_argument("--exclude-tools", nargs="+", default=[],
+                            choices=_SPEED_TOOL_KEYS, metavar="TOOL",
+                            help="Tools to skip; their existing result JSON is "
+                                 "still plotted (e.g. --exclude-tools anarci)")
 
     sp = sub.add_parser("memory", help="Peak-RSS memory benchmark (subprocess-isolated per tool).")
     _add_bench_args(sp)

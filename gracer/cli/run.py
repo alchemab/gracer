@@ -272,12 +272,6 @@ def annotate(
             "(IgBLAST does not produce per-residue numbering)."
         )
 
-    # -d / -c imply --assign-germline; the underlying assignment step is a
-    # prerequisite for D- and C-gene calls, so requiring the flag explicitly
-    # was pure friction.
-    if (assign_d_gene or assign_c_gene) and not assign_germline:
-        assign_germline = True
-
     # Stdin is materialised (auto-detect needs to peek at bytes); file paths
     # flow through annotate() untouched so tabular chunks stream.
     if input_file == "-":

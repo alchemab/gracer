@@ -74,9 +74,9 @@ Related entry points share the same parameters:
 | --- | --- | --- | --- |
 | `sequences` | `list[str] \| str \| Path` | — | Amino-acid sequences (or nucleotide when `backend="igblastn"`), or path to FASTA/TSV/CSV/Parquet |
 | `scheme` | `str` | `"imgt"` | Numbering scheme: `imgt`, `chothia`, `chothia_legacy`, `kabat`, `martin`, `aho`. `chothia_legacy` numbers as `chothia` but keeps the pre-June-2021 CDR boundaries (see `docs/cli-reference.md`) |
-| `assign_germline` | `bool` | `False` | Assign closest V/J germline genes |
-| `assign_d_gene` | `bool` | `False` | Also assign D gene (IGH, TRB, TRD only; requires `assign_germline=True`) |
-| `assign_c_gene` | `bool` | `False` | Also assign C gene / isotype (requires `assign_germline=True`; only useful when the input includes the constant region) |
+| `assign_germline` | `bool` | `False` | Assign closest V/J germline genes (implied by `assign_d_gene` / `assign_c_gene`) |
+| `assign_d_gene` | `bool` | `False` | Also assign D gene (IGH, TRB, TRD only; implies `assign_germline=True`) |
+| `assign_c_gene` | `bool` | `False` | Also assign C gene / isotype (implies `assign_germline=True`; only useful when the input includes the constant region) |
 | `species` | `list[str] \| None` | `None` | Restrict both the HMM/NW profile scan and germline assignment to these species; `None` uses every species present in the loaded database |
 | `restrict` | `frozenset` | all chains | Chain types to accept: `H`, `K`, `L`, `A`, `B`, `G`, `D` |
 | `score_threshold` | `float \| None` | `None` (→ backend default) | Minimum domain score. Default is 80 for `hmmer` (bit-score), 98 for `nw` (log2-odds) — equivalent stringency on typical human IG. Ignored by igblast backends. See [score_threshold_calibration.md](score_threshold_calibration.md). |

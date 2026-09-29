@@ -202,6 +202,20 @@ def test_tsv_and_dataframe_share_columns(tmp_path, annotate_regions):
     )
 
 
+@pytest.mark.parametrize("backend", ["hmmer", "nw"])
+@pytest.mark.parametrize("flag", ["assign_d_gene", "assign_c_gene"])
+def test_d_and_c_gene_flags_imply_assign_germline(backend, flag):
+    """As on the CLI, asking for D or C genes implies V/J assignment rather
+    than being silently ignored without assign_germline=True."""
+    antibody_seqs = [SEQUENCES[i] for i in _ANTIBODY_INDICES[:5]]
+    implied = number(antibody_seqs, backend=backend, **{flag: True})
+    explicit = number(antibody_seqs, backend=backend, assign_germline=True, **{flag: True})
+
+    implied_germlines = [d.germlines for r in implied for d in r.domains]
+    assert any(g.get("v_gene") for g in implied_germlines), "no V calls: flag was ignored"
+    assert implied_germlines == [d.germlines for r in explicit for d in r.domains]
+
+
 def test_tsv_output_preserves_late_appearing_position_columns(tmp_path):
     """Insertion positions (111A, 111B, 112A…) that appear in only a subset
     of sequences must survive to the output. Regression for a pyarrow

@@ -949,7 +949,12 @@ def number_sequences_from_alignment(
     """
     Apply a numbering scheme to sequences already aligned by run_hmmer.
     Returns list[SequenceResult].
+
+    ``assign_d_gene`` and ``assign_c_gene`` imply ``assign_germline``: D and C
+    calls are scored against the species of the winning V gene, so they need
+    V/J assignment to run first.
     """
+    assign_germline = assign_germline or assign_d_gene or assign_c_gene
     results: list[SequenceResult] = []
     # (result_idx, domain_idx, state_vector, seq, chain_type, cdr3_aa, c_tail_aa, sp_hint)
     pending_germline: list[tuple[int, int, StateVector, str, str, str, str, str | None]] = []

@@ -26,10 +26,11 @@ from utils import load_all_sequences, sample_sequences  # noqa: E402
 
 import numpy as np  # noqa: E402
 from gracer.numbering.profile_nw import (  # noqa: E402
-    _AA_TABLE, _NEG_INF, _ST_CHARS, _nw_jit, _profile_nw,
-    get_filtered_profiles,
+    _NEG_INF, _ST_CHARS, _nw_jit, _profile_nw,
 )
-from gracer.numbering.profile_nw import Profile  # noqa: E402
+from gracer.numbering.profiles import (  # noqa: E402
+    _AA_TABLE, Profile, get_filtered_profiles,
+)
 
 
 def bench(label: str, fn, repeats: int = 3) -> None:

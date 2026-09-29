@@ -1,11 +1,10 @@
 from importlib.metadata import version as _pkg_version
-from pathlib import Path
 from typing import Annotated, Any
 
 import typer
 from rich.console import Console
 
-from gracer.paths import DB_DIR, GRACER_DIR, PIPELINE_DIR
+from gracer.paths import GRACER_DIR
 from typer.core import TyperGroup
 
 
@@ -43,13 +42,9 @@ app = typer.Typer(
 _console = Console()
 _err = Console(stderr=True)
 
-# Re-exported under the historical private names; the paths themselves live in
-# gracer.paths so the build pipeline does not have to import from the CLI.
+# Kept under its historical private name: tests and `validate` import it from
+# here. The path itself lives in gracer.paths.
 _gracer_DIR = GRACER_DIR
-_PIPELINE_DIR = PIPELINE_DIR
-_DB_DIR = DB_DIR
-
-_FASTA_SUFFIXES = {".fa", ".fasta", ".faa"}
 
 
 def _version_callback(value: bool) -> None:

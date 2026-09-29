@@ -18,14 +18,16 @@ from typer.testing import CliRunner
 from gracer import SequenceResult, number, stream
 from gracer.cli import app
 from gracer.numbering.profile_nw import (
-    _AA_IDX,
-    _get_profiles,
     _process_sequence,
     _profile_nw,
-    bucket_profiles,
-    get_filtered_profiles,
     predict_chain_types,
     run_profile_nw,
+)
+from gracer.numbering.profiles import (
+    _AA_IDX,
+    _get_profiles,
+    bucket_profiles,
+    get_filtered_profiles,
 )
 
 # ── Shared test sequences ──────────────────────────────────────────────────────

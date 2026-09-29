@@ -5,11 +5,9 @@ I/O in its module.
 """
 import gzip
 from pathlib import Path
-from typing import IO, Any, Generator, Iterable, Iterator, Union
+from typing import Any, Generator, Iterable, Iterator, Union
 
 from Bio import SeqIO
-from Bio.Seq import Seq
-from Bio.SeqRecord import SeqRecord
 
 
 _FASTA_SUFFIXES = frozenset({".fa", ".fasta", ".faa"})
@@ -29,14 +27,6 @@ def read_fasta(filename: str) -> Generator[tuple[str, str], None, None]:
     with opener as fh:
         for r in SeqIO.parse(fh, "fasta"):
             yield (r.description, str(r.seq))
-
-
-def write_fasta(sequences: list[tuple[str, str]], f: IO[str]) -> None:
-    """
-    Write a list of (name, sequence) tuples to an open file handle.
-    """
-    records = [SeqRecord(Seq(seq), id=name, description="") for name, seq in sequences]
-    SeqIO.write(records, f, "fasta")
 
 
 def _classify_suffix(path: Path) -> tuple[str, str, bool]:

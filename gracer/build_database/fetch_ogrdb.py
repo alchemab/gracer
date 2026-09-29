@@ -31,23 +31,12 @@ import warnings
 from pathlib import Path
 from typing import Any
 
-import requests
-
 from . import label_to_key
+from ._http import session
+from ..loci import LOCUS_TO_CHAIN
 from .translate import _d_six_frame, _translate, _translate_gapped_nt
 
 OGRDB_BASE = "https://ogrdb.airr-community.org/api_v2/germline"
-
-# ── OGRDB locus → chain_type ─────────────────────────────────────────────────
-_LOCUS_CHAIN = {
-    "IGH": "H",
-    "IGK": "K",
-    "IGL": "L",
-    "TRA": "A",
-    "TRB": "B",
-    "TRG": "G",
-    "TRD": "D",
-}
 
 # Known-good OGRDB species used as an offline fallback when the /species
 # endpoint is unreachable. The live endpoint is source of truth — this is only
@@ -117,12 +106,8 @@ def _expand_species_items(items: list[Any]) -> list[dict[str, Any]]:
 
 # ── Network helpers ──────────────────────────────────────────────────────────
 
-_session = requests.Session()
-_session.headers["User-Agent"] = "gracer-build"
-
-
 def _request(url: str) -> dict[str, Any]:
-    r = _session.get(url, timeout=10)
+    r = session.get(url, timeout=10)
     r.raise_for_status()
     result: dict[str, Any] = r.json()
     return result
@@ -174,7 +159,7 @@ def _infer_frame(seq_type: str, j_codon_frame: str | None = None) -> int:
 def _fetch_gapped_fasta(gset_id: str, version: str) -> dict[str, str]:
     """Return {allele_label: gapped_nt_seq} from the OGRDB gapped-FASTA endpoint."""
     url = f"{OGRDB_BASE}/set/{gset_id}/{version}/gapped"
-    r = _session.get(url, timeout=10)
+    r = session.get(url, timeout=10)
     r.raise_for_status()
     seqs: dict[str, str] = {}
     label: str | None = None
@@ -300,7 +285,7 @@ def fetch_species(
 
     for gset_meta in all_sets:
         locus = gset_meta.get("locus", "")
-        chain = _LOCUS_CHAIN.get(locus[:3])
+        chain = LOCUS_TO_CHAIN.get(locus[:3])
         if chain is None:
             continue
 
@@ -478,11 +463,6 @@ def write_fastas(buckets: Buckets, output_dir: str | Path | None = None) -> set[
     return _write_bucket_dir(buckets, output_dir, "fasta")
 
 
-def write_fastas_nt(buckets: Buckets, output_dir: str | Path | None = None) -> None:
-    """Write per-species per-chain NT FASTA files from *buckets* to ``fasta_nt/``."""
-    _write_bucket_dir(buckets, output_dir, "fasta_nt")
-
-
 def get_ogrdb_dataframe(
     species: list[Any] | None = None,
     version: str | int = "latest",
@@ -612,5 +592,5 @@ def main(
 
     written_species = write_fastas(all_buckets, output_dir=output_dir)
     if nt_output_dir is not None and all_nt_buckets:
-        write_fastas_nt(all_nt_buckets, output_dir=nt_output_dir)
+        _write_bucket_dir(all_nt_buckets, nt_output_dir, "fasta_nt")
     return written_species, per_entry_set_versions

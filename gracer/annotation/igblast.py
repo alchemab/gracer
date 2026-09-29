@@ -35,11 +35,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..exceptions import GracerError
-from ..loci import LOCUS_TO_CHAIN
+from ..loci import IG_CHAINS, LOCUS_TO_CHAIN, TCR_CHAINS
 from ..models import DomainResult, GermlinesDict, SequenceResult
 from .germline import GermlineHit
-
-_LOCUS_TO_CHAIN = LOCUS_TO_CHAIN
 
 _SPECIES_TO_IGBLAST_ORG: dict[str, str] = {
     "Homo_sapiens": "human",
@@ -259,7 +257,7 @@ def _query_result_to_domain(seq: str, qr: _QueryResult) -> DomainResult | None:
     # Locus from V gene name prefix (IGHV → IGH → H)
     locus_match = _GENE_PREFIX.match(v_gene_name)
     locus = locus_match.group(1) if locus_match else ""
-    chain_type = _LOCUS_TO_CHAIN.get(locus, "H")
+    chain_type = LOCUS_TO_CHAIN.get(locus, "H")
 
     germlines: GermlinesDict = {
         "v_gene": _make_germline_hit(v_hit),
@@ -434,10 +432,8 @@ def run_igblastp(
             break
 
     # Skip Ig or TCR run when restrict unambiguously excludes that lineage
-    _IG_CHAINS  = {"H", "K", "L"}
-    _TCR_CHAINS = {"A", "B", "G", "D"}
-    run_ig  = not restrict or bool(restrict & _IG_CHAINS)
-    run_tcr = not restrict or bool(restrict & _TCR_CHAINS)
+    run_ig  = not restrict or bool(restrict & IG_CHAINS)
+    run_tcr = not restrict or bool(restrict & TCR_CHAINS)
 
     ig_qrs: dict[str, _QueryResult] = {}
     tcr_qrs: dict[str, _QueryResult] = {}
@@ -478,7 +474,7 @@ def run_igblastp(
                 continue
             _, gene = _parse_species_gene(qr.v_hits[0].sseqid)
             lm = _GENE_PREFIX.match(gene)
-            chain = _LOCUS_TO_CHAIN.get(lm.group(1) if lm else "", "")
+            chain = LOCUS_TO_CHAIN.get(lm.group(1) if lm else "", "")
             if chain not in restrict:
                 del merged[seq_id]
 
@@ -598,7 +594,7 @@ def _airr_row_to_domain(row: dict[str, str], sequence: str) -> DomainResult | No
         return None
 
     locus = _str_field(row.get("locus", ""))
-    chain_type = _LOCUS_TO_CHAIN.get(locus or "", "H")
+    chain_type = LOCUS_TO_CHAIN.get(locus or "", "H")
 
     v_gene = _parse_gene_call(v_call, row.get("v_identity", ""))
     j_gene = _parse_gene_call(row.get("j_call", ""), row.get("j_identity", ""))
@@ -753,7 +749,7 @@ def run_igblastn(
     if restrict:
         for seq_id, row in list(merged.items()):
             locus = row.get("locus", "")
-            chain = _LOCUS_TO_CHAIN.get(locus, "")
+            chain = LOCUS_TO_CHAIN.get(locus, "")
             if chain not in restrict:
                 del merged[seq_id]
 

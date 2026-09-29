@@ -2,7 +2,7 @@
 import functools
 
 from ..compact import _CompactNumbering
-from ._base import SchemeParams, _apply_scheme, cdr_is_bounded, gap_missing, alphabet
+from ._base import SchemeParams, _number_regions, cdr_is_bounded, gap_missing, alphabet
 
 _IMGT = SchemeParams(
     state_string="XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
@@ -72,7 +72,7 @@ def _imgt_regions(
 
     """
 
-    _regions, startindex, endindex = _apply_scheme(state_vector, sequence, _IMGT)
+    _regions, startindex, endindex = _number_regions(sequence, state_vector, _IMGT)
 
     ###############
     # Renumbering #

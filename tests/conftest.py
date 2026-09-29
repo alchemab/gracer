@@ -37,9 +37,9 @@ def _restore_db(src: Path) -> None:
     # In-memory HMM/profile caches hold objects parsed from the prior HMM file;
     # they must be cleared so the next call re-reads the restored file.
     from gracer.numbering import hmm as _hmm_mod
-    from gracer.numbering import profile_nw as _pnw_mod
+    from gracer.numbering import profiles as _profiles_mod
     _hmm_mod._hmm_cache.clear()
-    _pnw_mod._profile_cache.clear()
+    _profiles_mod._profile_cache.clear()
 
 
 @pytest.fixture(scope="session", autouse=True)

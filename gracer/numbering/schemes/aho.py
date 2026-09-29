@@ -2,7 +2,7 @@
 from collections.abc import Sequence
 
 from ._base import (
-    SchemeParams, _apply_scheme, cdr_is_bounded, gap_missing, alphabet, _MAX_INS_LETTERS,
+    SchemeParams, _number_regions, cdr_is_bounded, gap_missing, alphabet, _MAX_INS_LETTERS,
 )
 
 _AHO = SchemeParams(
@@ -75,7 +75,7 @@ def number_aho(
     if chain_type is None:
         raise ValueError("chain_type is required for AHo numbering")
 
-    _regions, startindex, endindex = _apply_scheme(state_vector, sequence, _AHO)
+    _regions, startindex, endindex = _number_regions(sequence, state_vector, _AHO)
 
     ###############
     # Renumbering #

@@ -32,6 +32,7 @@ def validate() -> None:
     """
     from Bio import SeqIO
 
+    from gracer.loci import CHAIN_TYPE_TO_LOCUS
     from gracer.runner import number
 
     _console.print("Running validation on bundled OAS Jaffe 2022 example sequences...")
@@ -57,8 +58,7 @@ def validate() -> None:
             continue
 
         dom = result.domains[0]
-        from gracer.annotation.output import _CHAIN_TYPE_TO_LOCUS
-        locus = _CHAIN_TYPE_TO_LOCUS.get(dom.chain_type, dom.chain_type)
+        locus = CHAIN_TYPE_TO_LOCUS.get(dom.chain_type, dom.chain_type)
         if locus != expected_locus:
             failures.append(f"{sid}: locus {locus!r} != expected {expected_locus!r}")
 

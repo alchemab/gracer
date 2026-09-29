@@ -245,7 +245,7 @@ def test_effective_hmm_restrict_narrows_to_bucket():
     prediction that intersects nothing in the user restrict falls back to the
     user restrict unchanged.
     """
-    from gracer.numbering.profile_nw import CHAIN_BUCKETS
+    from gracer.numbering.profiles import CHAIN_BUCKETS
     from gracer.runner import _effective_hmm_restrict
 
     assert set(CHAIN_BUCKETS) == {"H", "KL", "TR"}
@@ -485,14 +485,13 @@ class TestLocusMappingIsSharedNotCopied:
     declaration in gracer.loci so adding a locus is a single edit."""
 
     def test_all_consumers_share_one_object(self):
-        from gracer.annotation.igblast import _LOCUS_TO_CHAIN as igblast_map
-        from gracer.annotation.output import _CHAIN_TYPE_TO_LOCUS as output_map
-        from gracer.build_database.fetch_genedb import _LOCUS_TO_CHAIN as genedb_map
+        from gracer.annotation import igblast, output
+        from gracer.build_database import fetch_genedb, fetch_ogrdb
         from gracer.loci import CHAIN_TYPE_TO_LOCUS, LOCUS_TO_CHAIN
 
-        assert output_map is CHAIN_TYPE_TO_LOCUS
-        assert igblast_map is LOCUS_TO_CHAIN
-        assert genedb_map is LOCUS_TO_CHAIN
+        assert output.CHAIN_TYPE_TO_LOCUS is CHAIN_TYPE_TO_LOCUS
+        for module in (igblast, fetch_genedb, fetch_ogrdb):
+            assert module.LOCUS_TO_CHAIN is LOCUS_TO_CHAIN, module.__name__
 
     def test_mappings_are_inverses(self):
         from gracer.loci import CHAIN_TYPE_TO_LOCUS, LOCUS_TO_CHAIN
@@ -660,13 +659,3 @@ class TestNumbaIsNotImportedEagerly:
             "import sys, gracer.numbering.profiles; print('numba' in sys.modules)"
         )
         assert out == "False"
-
-    def test_profile_nw_still_re_exports_moved_names(self):
-        # Tests and benchmarks import these from profile_nw; the split must not
-        # break that.
-        from gracer.numbering import profile_nw
-
-        for name in ("Profile", "CHAIN_BUCKETS", "get_filtered_profiles",
-                     "bucket_profiles", "_get_profiles", "_AA_IDX",
-                     "NW_TRUNCATION_FLANK_RESIDUES"):
-            assert hasattr(profile_nw, name), name

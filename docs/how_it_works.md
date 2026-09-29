@@ -218,19 +218,17 @@ one bucket.
 
 The state vector from pyhmmer (a list of `(IMGT_position, sequence_index)`
 pairs) is passed to a scheme-specific numbering function. GRACER supports
-IMGT, Chothia, Kabat, Martin, and Aho. The dispatch is a simple
-dict lookup keyed on `(scheme, chain_class)`:
+IMGT, Chothia, Kabat, Martin, and Aho. IMGT and Aho do not depend on chain
+class and are called directly; the others are a dict lookup that picks the
+heavy or light function by chain class (H vs K/L):
 
 ```python
 _scheme_dispatch = {
-    ("imgt",    None ): number_imgt,
-    ("chothia", "H"  ): number_chothia_heavy,
-    ("chothia", "L"  ): number_chothia_light,
+    "chothia": (number_chothia_heavy, number_chothia_light),
+    "kabat":   (number_kabat_heavy,   number_kabat_light),
     ...
 }
 ```
-
-IMGT and Aho do not depend on chain class; all others branch on H vs L.
 
 ### Germline assignment
 

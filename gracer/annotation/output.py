@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 from ..loci import CHAIN_TYPE_TO_LOCUS
 from ..numbering.compact import _CompactNumbering
-from .germline import GermlineHit  # noqa: F401 — re-exported for type-checking consumers
+from .germline import GermlineHit
 
 # CDR/FWR position boundaries (inclusive) per scheme and chain class.
 # Insertion positions (e.g. (31, 'A')) belong to whichever region their
@@ -148,10 +148,6 @@ def extract_regions(numbering: Any, scheme: str, chain_type: str) -> dict[str, s
     return {label: "".join(aas) for label, aas in buckets_l.items()}
 
 
-# Re-exported under the historical private name; the mapping itself lives in
-# gracer.loci so every layer shares one declaration.
-_CHAIN_TYPE_TO_LOCUS = CHAIN_TYPE_TO_LOCUS
-
 # Meta fields output in non-strict mode (preserves all GRACER extensions).
 _META_FIELDS = [
     "sequence_id",
@@ -262,7 +258,7 @@ def _domain_meta_row(
         "truncation_nterm": domain.truncation_nterm,
         "truncation_cterm": domain.truncation_cterm,
         "vhh_prob": domain.vhh_prob,
-        "locus": _CHAIN_TYPE_TO_LOCUS.get(domain.chain_type, domain.chain_type),
+        "locus": CHAIN_TYPE_TO_LOCUS.get(domain.chain_type, domain.chain_type),
         "hmm_species": domain.species,
         "top_score": top_score,
         "evalue": domain.evalue,

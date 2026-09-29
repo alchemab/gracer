@@ -8,7 +8,6 @@ Attribution: ``_number_regions``, ``smooth_insertions``, ``gap_missing``, and th
 
 import itertools
 from dataclasses import dataclass, field
-from typing import Any
 
 import numpy as np
 
@@ -58,23 +57,6 @@ class SchemeParams:
         self._exclude_set = frozenset(self.exclude_deletions)
         self._n_regions = len(self.region_alphabet)
         self._rels_base = [self.rels[i] for i in range(self._n_regions)]
-
-
-def _apply_scheme(
-    state_vector: list[tuple[tuple[int, str], int | None]],
-    sequence: str,
-    params: SchemeParams,
-) -> tuple[list[list[tuple[tuple[int, str], str]]], int | None, int | None]:
-    """Invoke _number_regions with a SchemeParams constant."""
-    return _number_regions(
-        sequence,
-        state_vector,
-        params.state_string,
-        params._region_arr,
-        params._exclude_set,
-        list(params._rels_base),
-        params._n_regions,
-    )
 
 
 def cdr_is_bounded(
@@ -289,16 +271,16 @@ def smooth_insertions(state_vector: list[tuple[tuple[int, str], int | None]]) ->
 def _number_regions(
     sequence: str,
     state_vector: list[tuple[tuple[int, str], int | None]],
-    state_string: str,
-    region_arr: list[int],
-    exclude_set: frozenset[int],
-    rels_list: list[int],
-    n_regions: int,
+    params: SchemeParams,
 ) -> tuple[list[list[tuple[tuple[int, str], str]]], int | None, int | None]:
     """
     General function to number a sequence and divide it into different regions.
-    Callers must pass precomputed region_arr, exclude_set, and a fresh mutable rels_list copy.
     """
+    state_string = params.state_string
+    region_arr = params._region_arr
+    exclude_set = params._exclude_set
+    rels_list = list(params._rels_base)  # mutated below; the scheme constant must not be
+    n_regions = params._n_regions
 
     state_vector = smooth_insertions(state_vector)
 

@@ -27,6 +27,7 @@ from ..annotation.germline import (
 )
 from ..build_database import key_to_label, label_to_key
 from ..exceptions import AlignmentError, DatabaseError
+from ..loci import IG_CHAINS
 from . import StateVector
 
 
@@ -62,7 +63,7 @@ _hmm_cache: dict[tuple[Any, ...], list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]
 _JUNCTION_STATE = 108  # V-J boundary in the concatenated 108+20 HMM
 _JUNCTION_II   = 0.92  # I→I probability at the V-J boundary (see sweep above)
 _JUNCTION_IM   = 1.0 - _JUNCTION_II
-_IG_CHAINS = frozenset({"H", "K", "L"})
+_IG_CHAINS = IG_CHAINS  # module-level so benchmarks can patch the boost off
 
 
 def _tune_junction_transitions(hmm: pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]) -> None:

@@ -1,6 +1,6 @@
 # Derived from ANARCI. See LICENSE.ANARCI.
 from ._base import (
-    SchemeParams, _apply_scheme, cdr_is_bounded, gap_missing, alphabet,
+    SchemeParams, _number_regions, cdr_is_bounded, gap_missing, alphabet,
     _renumber_h_fw1, _renumber_h_cdr1_chothia, _renumber_h_cdr2,
     get_cdr3_annotations,
 )
@@ -46,7 +46,7 @@ def number_martin_heavy(
 
     # Set up the numbering
 
-    _regions, startindex, endindex = _apply_scheme(state_vector, sequence, _MARTIN_HEAVY)
+    _regions, startindex, endindex = _number_regions(sequence, state_vector, _MARTIN_HEAVY)
 
     ###############
     # Renumbering #
@@ -100,35 +100,8 @@ def number_martin_heavy(
     return gap_missing(_numbering), startindex, endindex
 
 
-# Light chains
-def number_martin_light(
-    state_vector: list[tuple[tuple[int, str], int | None]],
-    sequence: str,
-) -> tuple[list[tuple[tuple[int, str], str]], int | None, int | None]:
-    """
-    Apply the Martin numbering scheme for light chains
-
-    Rules should be implemented using two strings - the state string and the region string.
-
-    There are 128 states in the HMMs. Treat X as a direct match in Martin scheme, I is an insertion.
-    XXXXXXXXXXXXXXXXXXXXXXXXXXXXX IIIIIIX XXXXXXXXXXXXXXXXXXXX XIIIIIIIXXX XXXXXIXXXXXXXIIXXXXXXXXXXXXXXXXXXXXXX XXXXXIIIIXX XXXXXXXXXXXXX
-    11111111111111111111111111111 2222222 33333333333333333333 44444444444 5555555555555555555555555555555555555 66666666666 7777777777777
-
-
-    Regions - (N.B These do not match up with any particular definition of CDR)
-     1  -  Simple mapping (treat "I" states as inserts and not own match states)
-     2  -  CDRL1 - 30 (inc) to 31 (exc) put insertions on 30
-     3  -  Simple mapping (treat "I" states as inserts and not own match states)
-     4  -  CDRL2 - 51 (inc) 55 (exc) put insertions on 52
-     5  -  Simple mapping (treat "I" states as inserts and not own match states)
-     6  -  CDRL3 89 (inc) to 96 (exc) put insertion on 95
-     7  -  Simple mapping (treat "I" states as inserts and not own match states)
-
-    Region 2, 3 and 5 are renumbered
-
-    """
-
-    # The Martin and Chothia specification for light chains are very similar. Martin is more explicit in the location of indels
-    # but unlike the heavy chain these are additional instead of changes to the Chothia scheme. Thus, Chothia light is implemented
-    # as martin light.
-    return number_chothia_light(state_vector, sequence)
+# Light chains. The Martin and Chothia light-chain specifications are very
+# similar: Martin is more explicit about where indels go, but unlike the heavy
+# chain these are additions to the Chothia scheme rather than changes, so
+# Chothia light numbering is Martin light numbering.
+number_martin_light = number_chothia_light

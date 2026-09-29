@@ -20,16 +20,14 @@ IMGT FASTA headers.  Specifying both ``"Bos taurus"`` and
 same normalised species key).
 """
 
-import gzip
 import re
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Iterator, NamedTuple
 
-import requests
-
 from . import key_to_label
-from ..loci import LOCUS_TO_CHAIN
+from ._http import fetch_text, list_archive_dirs
+from ..loci import LOCUS_TO_CHAIN, TCR_CHAINS
 from .translate import _d_six_frame, _translate, _translate_gapped_nt
 
 
@@ -142,7 +140,6 @@ _GENE_MAP = {
     "TRDV": ("D", "V"), "TRDJ": ("D", "J"), "TRDD": ("D", "D"),
 }
 
-_TCR_CHAINS     = frozenset("ABGD")
 _TCR_SPECIES    = frozenset({"Homo_sapiens", "Mus_musculus"})
 # Species/taxa whose curated germlines are heavy-chain only. Camelid VHH and
 # shark VNAR/IgNAR loci carry no light-chain counterpart, so any stray K/L
@@ -160,8 +157,6 @@ _NO_LIGHT_CHAIN = frozenset({
 })
 
 _REGION_GENE = {"V-REGION": "V", "J-REGION": "J", "D-REGION": "D"}
-
-_LOCUS_TO_CHAIN = LOCUS_TO_CHAIN
 
 # (species_key, chain, gene_type) → [(header, seq), ...]
 Buckets = dict[tuple[str, str, str], list[tuple[str, str]]]
@@ -199,18 +194,9 @@ def _label_to_key(label: str) -> str:
     return re.sub(r"[^A-Za-z0-9]+", "_", label.strip()).strip("_")
 
 
-_session = requests.Session()
-_session.headers.update({"User-Agent": "gracer-build"})
-
-
 def list_releases() -> list[tuple[str, str]]:
     """Return sorted list of (date_str, dir_name) tuples from the GitHub repo."""
-    resp = _session.get(GITHUB_API, headers={"Accept": "application/vnd.github.v3+json"}, timeout=10)
-    resp.raise_for_status()
-    entries = resp.json()
-    releases = [(e["name"].split("_")[0], e["name"]) for e in entries if e["type"] == "dir"]
-    releases.sort()
-    return releases
+    return sorted((name.split("_")[0], name) for name in list_archive_dirs(GITHUB_API))
 
 
 def resolve_release(date: str | None = None) -> str:
@@ -244,15 +230,11 @@ def download_nt_fasta(release_dir: str) -> str:
     base_url = f"{RAW_BASE}/{release_dir}/{NT_FASTA_FILE}"
     for suffix in (".gz", ""):
         url = f"{base_url}{suffix}"
-        resp = _session.get(url, timeout=10)
-        if resp.status_code == 404:
+        text = fetch_text(url)
+        if text is None:
             continue
-        resp.raise_for_status()
         print(f"  Downloaded {url}")
-        data = resp.content
-        if data[:2] == b"\x1f\x8b":
-            data = gzip.decompress(data)
-        return data.decode("utf-8")
+        return text
     raise FileNotFoundError(
         f"No FASTA (plain or .gz) found for release {release_dir!r} at {RAW_BASE}."
     )
@@ -280,7 +262,7 @@ def _classify_record(
 
     *label_chains* maps exact FASTA species label → frozenset of allowed chain
     letters (or ``None`` = all chains for that label).  Pass ``None`` to include
-    all species/chains (subject to the default ``_TCR_CHAINS`` heuristic).
+    all species/chains (subject to the default ``TCR_CHAINS`` heuristic).
     """
     parts = header.split("|")
     if len(parts) < 5:
@@ -317,7 +299,7 @@ def _classify_record(
         if chain not in allowed_chains:
             return None
     else:
-        if chain in _TCR_CHAINS and species_key not in _TCR_SPECIES:
+        if chain in TCR_CHAINS and species_key not in _TCR_SPECIES:
             return None
     if chain in ("K", "L") and species_key in _NO_LIGHT_CHAIN:
         return None
@@ -442,19 +424,6 @@ def _write_buckets(
     print(f"  Wrote {len(aa_buckets)} per-species/chain FASTA files.")
 
 
-def split_and_write(
-    nt_fasta_text: str,
-    label_chains: "dict[str, frozenset[str] | None] | None" = None,
-    output_dir: str | Path | None = None,
-    nt_output_dir: str | Path | None = None,
-) -> None:
-    """Parse *nt_fasta_text*, translate, and write per-species/chain FASTA files."""
-    aa_buckets: Buckets = {}
-    nt_buckets: Buckets = {} if nt_output_dir is not None else None  # type: ignore[assignment]
-    _accumulate_buckets(nt_fasta_text, label_chains, aa_buckets, nt_buckets)
-    _write_buckets(aa_buckets, output_dir, nt_buckets, nt_output_dir)
-
-
 def main(
     species: list[dict[str, Any]] | None = None,
     output_dir: str | Path | None = None,
@@ -500,7 +469,7 @@ def main(
         loci    = item.get("loci") if isinstance(item, dict) else None
         if label not in version_labels[version]:
             version_labels[version].append(label)
-        chains = frozenset(_LOCUS_TO_CHAIN[l] for l in loci if l in _LOCUS_TO_CHAIN) if loci else None
+        chains = frozenset(LOCUS_TO_CHAIN[l] for l in loci if l in LOCUS_TO_CHAIN) if loci else None
         if label in label_chains:
             prev = label_chains[label]
             # None (any-chain) subsumes any specific set.

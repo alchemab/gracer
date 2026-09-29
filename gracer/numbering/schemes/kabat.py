@@ -1,6 +1,6 @@
 # Derived from ANARCI. See LICENSE.ANARCI.
 from ._base import (
-    SchemeParams, _apply_scheme, cdr_is_bounded, gap_missing, alphabet,
+    SchemeParams, _number_regions, cdr_is_bounded, gap_missing, alphabet,
     _renumber_h_fw1, _renumber_h_cdr2, _renumber_l_cdr2,
     get_cdr3_annotations,
 )
@@ -48,7 +48,7 @@ def number_kabat_heavy(
 
     """
 
-    _regions, startindex, endindex = _apply_scheme(state_vector, sequence, _KABAT_HEAVY)
+    _regions, startindex, endindex = _number_regions(sequence, state_vector, _KABAT_HEAVY)
 
     ###############
     # Renumbering #
@@ -120,7 +120,7 @@ def number_kabat_light(
 
     """
 
-    _regions, startindex, endindex = _apply_scheme(state_vector, sequence, _KABAT_LIGHT)
+    _regions, startindex, endindex = _number_regions(sequence, state_vector, _KABAT_LIGHT)
 
     _numbering = [_regions[0], [], _regions[2], [], _regions[4], [], _regions[6]]
 

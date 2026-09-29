@@ -25,14 +25,13 @@ the label become underscores in the URL path. ``version`` accepts ``"latest"``
 
 from __future__ import annotations
 
-import gzip
 import re
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-import requests
-
+from . import label_to_key
+from ._http import fetch_text, list_archive_dirs
 from .fetch_genedb import (
     Buckets,
     _accumulate_buckets,
@@ -58,10 +57,6 @@ _LOCUS_GENES: dict[str, tuple[str, ...]] = {
 _ALL_LOCI: tuple[str, ...] = tuple(_LOCUS_GENES)
 
 
-_session = requests.Session()
-_session.headers.update({"User-Agent": "gracer-build"})
-
-
 # Archive release directory name, e.g. "2026-08-17_VQUEST_202631-1".
 _RELEASE_DIR_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})_VQUEST_(\d{6}-\d+)$")
 
@@ -71,20 +66,11 @@ def list_releases() -> list[tuple[str, str, str]]:
 
     Sorted ascending by date so the newest release is last.
     """
-    resp = _session.get(
-        GITHUB_API,
-        headers={"Accept": "application/vnd.github.v3+json"},
-        timeout=10,
-    )
-    resp.raise_for_status()
-    entries = resp.json()
     releases: list[tuple[str, str, str]] = []
-    for e in entries:
-        if e.get("type") != "dir":
-            continue
-        m = _RELEASE_DIR_RE.match(e["name"])
+    for name in list_archive_dirs(GITHUB_API):
+        m = _RELEASE_DIR_RE.match(name)
         if m:
-            releases.append((m.group(1), m.group(2), e["name"]))
+            releases.append((m.group(1), m.group(2), name))
     releases.sort()
     return releases
 
@@ -115,29 +101,15 @@ def resolve_release(pinned: str | None = None) -> tuple[str, str]:
     )
 
 
-def _dir_from_label(label: str) -> str:
-    """Convert a config label to a V-QUEST directory path segment."""
-    return label.strip().replace(" ", "_")
-
-
 def _download_fasta(
     release_dir: str, dir_name: str, ig_or_tr: str, gene_prefix: str
 ) -> str | None:
     """Return the FASTA text at the archive URL, or ``None`` on 404.
 
-    Files are stored gzipped in the archive; the response is auto-decompressed
-    by magic-byte detection so a transparently-decompressed reply is handled
-    the same as a raw one.
+    Files are stored gzipped in the archive; see :func:`._http.fetch_text`.
     """
     url = f"{RAW_BASE}/{release_dir}/{dir_name}/{ig_or_tr}/{gene_prefix}.fasta.gz"
-    resp = _session.get(url, timeout=30)
-    if resp.status_code == 404:
-        return None
-    resp.raise_for_status()
-    data = resp.content
-    if data[:2] == b"\x1f\x8b":
-        data = gzip.decompress(data)
-    return data.decode("utf-8")
+    return fetch_text(url, timeout=30)
 
 
 def main(
@@ -201,7 +173,7 @@ def main(
             loci = item.get("loci")
             loci_tuple: tuple[str, ...] = tuple(loci) if loci else _ALL_LOCI
 
-            dir_name = _dir_from_label(label)
+            dir_name = label_to_key(label.strip())
 
             any_hit = False
             for locus in loci_tuple:

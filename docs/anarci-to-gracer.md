@@ -229,7 +229,7 @@ translated library primer, so there is no FR4 for HMMER to align through:
 ...AVYYC ARDETI VGTPNPFNWFDP VGPGNPGHRLL      # CDR3 ends on the canonical WFDP
 ```
 
-`_apply_scheme` hands the scheme HMMER's own assignment, which is already correct:
+`_number_regions` hands the scheme HMMER's own assignment, which is already correct:
 
 | | 104 | 105 | 106 | 107 | 108 | 109 | 110 |
 |---|---|---|---|---|---|---|---|

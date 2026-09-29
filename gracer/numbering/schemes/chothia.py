@@ -1,6 +1,6 @@
 # Derived from ANARCI. See LICENSE.ANARCI.
 from ._base import (
-    SchemeParams, _apply_scheme, cdr_is_bounded, gap_missing, alphabet,
+    SchemeParams, _number_regions, cdr_is_bounded, gap_missing, alphabet,
     _renumber_h_fw1, _renumber_h_cdr1_chothia, _renumber_h_cdr2, _renumber_l_cdr2,
     get_cdr3_annotations,
 )
@@ -51,7 +51,7 @@ def number_chothia_heavy(
 
     """
 
-    _regions, startindex, endindex = _apply_scheme(state_vector, sequence, _CHOTHIA_HEAVY)
+    _regions, startindex, endindex = _number_regions(sequence, state_vector, _CHOTHIA_HEAVY)
 
     ###############
     # Renumbering #
@@ -119,7 +119,7 @@ def number_chothia_light(
 
     """
 
-    _regions, startindex, endindex = _apply_scheme(state_vector, sequence, _CHOTHIA_LIGHT)
+    _regions, startindex, endindex = _number_regions(sequence, state_vector, _CHOTHIA_LIGHT)
 
     _numbering = [_regions[0], [], _regions[2], [], _regions[4], [], _regions[6]]
 

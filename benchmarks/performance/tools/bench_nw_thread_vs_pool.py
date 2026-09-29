@@ -28,10 +28,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from utils import load_all_sequences, sample_sequences  # noqa: E402
 
 from gracer import number as _gracer_number  # noqa: E402
-from gracer.numbering.profile_nw import (  # noqa: E402
-    _process_sequence,
-    get_filtered_profiles,
-)
+from gracer.numbering.profile_nw import _process_sequence  # noqa: E402
+from gracer.numbering.profiles import get_filtered_profiles  # noqa: E402
 from gracer.runner import number_sequences_from_alignment  # noqa: E402
 
 

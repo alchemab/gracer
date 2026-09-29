@@ -32,33 +32,16 @@ import numba
 import numpy as np
 
 from . import StateVector
-# Re-exported so callers importing them from this module keep working. They
-# live in `profiles` because they need no numba, and importing numba costs
-# ~44 MB that the hmmer pool workers never use — see that module's docstring.
-from .profiles import (  # noqa: F401
-    _AA_IDX,
-    _AA_ORDER,
-    _AA_TABLE,
-    _MAX_GAP,
+from .profiles import (
     _PRECLASS_MAX_LEN,
-    _PRECLASS_MIN_MARGIN,
-    _PRECLASS_MIN_SCORE,
     _bucket_columns,
-    _build_profiles,
-    _CHAIN_TO_BUCKET,
     _decide_bucket,
     _encode,
-    _get_profiles,
-    _profile_cache,
-    _shift_for_jit,
     _stack_pssms,
     bucket_profiles,
-    CHAIN_BUCKETS,
     get_filtered_profiles,
-    NW_TRUNCATION_FLANK_RESIDUES,
     Profile,
 )
-
 
 
 # ── Numba first-run JIT notification ─────────────────────────────────────────

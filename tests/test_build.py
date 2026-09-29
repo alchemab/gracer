@@ -7,7 +7,11 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
-from gracer.build_database.fetch_genedb import normalise_species, split_and_write
+from gracer.build_database.fetch_genedb import (
+    _accumulate_buckets,
+    _write_buckets,
+    normalise_species,
+)
 from gracer.build_database.fetch_ogrdb import (
     _expand_species_items,
     _make_header,
@@ -240,6 +244,14 @@ class TestNormaliseSpecies:
         assert normalise_species("  Homo sapiens  ") == "Homo_sapiens"
 
 
+def _split_and_write(nt_fasta_text, label_chains=None, output_dir=None):
+    """Parse, translate and write per-species/chain FASTA files, as
+    fetch_genedb.main does for each release."""
+    buckets = {}
+    _accumulate_buckets(nt_fasta_text, label_chains, buckets, None)
+    _write_buckets(buckets, output_dir, None, None)
+
+
 class TestSplitAndWrite:
     # NT sequences: V uses gapped NT (IMGT-style), J uses plain NT with codon_start=1 (field 7)
     _FASTA = (
@@ -251,25 +263,25 @@ class TestSplitAndWrite:
     )
 
     def test_writes_fasta_files(self, tmp_path):
-        split_and_write(self._FASTA, output_dir=tmp_path)
+        _split_and_write(self._FASTA, output_dir=tmp_path)
         outdir = tmp_path / "fasta"
         assert len(list(outdir.glob("*.fasta"))) > 0
 
     def test_correct_species_in_filename(self, tmp_path):
-        split_and_write(self._FASTA, output_dir=tmp_path)
+        _split_and_write(self._FASTA, output_dir=tmp_path)
         outdir = tmp_path / "fasta"
         names = {f.name for f in outdir.glob("*.fasta")}
         assert any("Rattus_norvegicus" in n for n in names)
 
     def test_species_filter_includes(self, tmp_path):
-        split_and_write(
+        _split_and_write(
             self._FASTA, label_chains={"Rattus norvegicus": None}, output_dir=tmp_path
         )
         outdir = tmp_path / "fasta"
         assert any("Rattus_norvegicus" in f.name for f in outdir.glob("*.fasta"))
 
     def test_species_filter_excludes(self, tmp_path):
-        split_and_write(
+        _split_and_write(
             self._FASTA, label_chains={"Homo sapiens": None}, output_dir=tmp_path
         )
         outdir = tmp_path / "fasta"

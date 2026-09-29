@@ -19,6 +19,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from . import label_to_key
+
 _DB_JSON_PATH = Path(__file__).parent / "database" / "database.json"
 _IGBLAST_DB_DIR = Path(__file__).parent / "database" / "igblast"
 
@@ -76,11 +78,6 @@ def _cdr_positions_from_gapped(gapped_128: str) -> tuple[int, int, int, int, int
         return None
 
     return cdr1_start, cdr1_end, cdr2_start, cdr2_end, cdr3_start  # type: ignore[return-value]
-
-
-def _species_key(species_label: str) -> str:
-    """Convert 'Homo sapiens' → 'Homo_sapiens'."""
-    return species_label.replace(" ", "_")
 
 
 def _run_makeblastdb(
@@ -154,7 +151,7 @@ def build(
             continue
         for _chain_type, species_data in chain_data.items():
             for species_label, alleles in species_data.items():
-                sp = _species_key(species_label)
+                sp = label_to_key(species_label)
                 for allele, seq in alleles.items():
                     header = f"{sp}_{allele}"
                     if gene_type == "V":
@@ -229,7 +226,7 @@ def build_nt(
     for nt_section, entries in (("V_nt", v_entries), ("J_nt", j_entries), ("D_nt", d_entries)):
         for _chain_type, species_data in db.get(nt_section, {}).items():
             for species_label, alleles in species_data.items():
-                sp = _species_key(species_label)
+                sp = label_to_key(species_label)
                 for allele, nt_seq in alleles.items():
                     if nt_seq:
                         entries.append(f">{sp}_{allele}\n{nt_seq}")
@@ -238,7 +235,7 @@ def build_nt(
     aux_lines: list[str] = []
     for _chain_data in db.get("V", {}).values():
         for species_label, alleles in _chain_data.items():
-            sp = _species_key(species_label)
+            sp = label_to_key(species_label)
             for allele, seq in alleles.items():
                 positions = _cdr_positions_from_gapped(seq)
                 if positions:

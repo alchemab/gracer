@@ -8,13 +8,13 @@ The split exists so importing ``gracer.runner`` does not pull numba. A numba
 import costs ~44 MB resident — 44% of a fully-loaded worker — and the hmmer
 pool workers never call a numba path: pre-classification runs in the parent,
 and the workers only scan with pyhmmer and number the result. At ncpu=10 that
-is ~395 MB saved on every hmmer run. ``profile_nw`` re-exports these names, so
-existing imports of them keep working.
+is ~395 MB saved on every hmmer run. Import these names from here, not from
+``profile_nw``.
 """
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import Any, NamedTuple
+from typing import NamedTuple
 
 import numpy as np
 import pyhmmer.plan7

@@ -22,15 +22,12 @@ from .io import (
     _stream_id_seq_from_file,
     _stream_sequences_from_file,
 )
-from .annotation.germline import IMGT_N_STATES  # noqa: F401 — re-exported for callers
-from .annotation.germline import all_germlines  # noqa: F401 — re-exported; cli imports via runner
-from .annotation.germline import _batch_germline_assignment, _DomainSpec, _ensure_loaded
-from .annotation.germline import all_species as all_species  # noqa: F401 — re-exported; cli imports via runner
+from .annotation.germline import _batch_germline_assignment, _DomainSpec, _ensure_loaded, all_species
 from .build_database import label_to_key
-from .loci import ALL_CHAINS, IG_CHAINS, LOCUS_TO_CHAIN  # noqa: F401 — LOCUS_TO_CHAIN re-exported for cli
+from .loci import ALL_CHAINS, IG_CHAINS
 from .numbering import StateVector
 from .numbering.compact import _CompactNumbering
-from .numbering.hmm import HMM_path, _get_hmms, run_hmmer  # noqa: F401 — re-exported
+from .numbering.hmm import _get_hmms, run_hmmer
 # Numba-free: safe to import eagerly. The three names that do need numba
 # (predict_chain_types, _process_sequence, run_profile_nw) are imported inside
 # the functions that call them, so a process that never touches an NW kernel
@@ -44,13 +41,13 @@ from .numbering.profiles import (
     bucket_profiles,
     get_filtered_profiles,
 )
-from .models import DomainResult, GracerResults, SequenceResult  # noqa: F401 — re-exported
-from .annotation.output import airr_csv_output as airr_csv_output  # noqa: F401 — re-exported for cli
-from .annotation.output import airr_parquet_output as airr_parquet_output  # noqa: F401 — re-exported for cli
-from .annotation.output import airr_tsv_output as airr_tsv_output  # noqa: F401 — re-exported for __init__ and cli
+from .models import DomainResult, GracerResults, SequenceResult
 from .annotation.output import to_dataframe as to_dataframe
 from .annotation.output import (
     _RowBatch,
+    airr_csv_output,
+    airr_parquet_output,
+    airr_tsv_output,
     _build_result_rows,
     _layout_key,
     _meta_candidates,
@@ -72,7 +69,7 @@ from .numbering.schemes import (
 
 _Numbering = list[tuple[tuple[int, str], str]]
 _NumberFn = Callable[
-    [StateVector, str, str | None],
+    [StateVector, str],
     tuple[_Numbering, int | None, int | None],
 ]
 
@@ -100,37 +97,15 @@ _VNAR_SPECIES_LABELS = frozenset({
     "Raja eglanteria",
 })
 
-chain_type_to_class = {
-    "H": "H",
-    "K": "L",
-    "L": "L",
-    "A": "A",
-    "B": "B",
-    "G": "G",
-    "D": "D",
+# (heavy, light) numbering functions for the schemes that branch on chain
+# class. IMGT and AHo are chain-class-agnostic and are called directly in
+# _number_sequence_from_alignment.
+_scheme_dispatch: dict[str, tuple[_NumberFn, _NumberFn]] = {
+    "chothia": (number_chothia_heavy, number_chothia_light),
+    "chothia_legacy": (number_chothia_heavy, number_chothia_light),
+    "kabat": (number_kabat_heavy, number_kabat_light),
+    "martin": (number_martin_heavy, number_martin_light),
 }
-
-_scheme_dispatch: dict[tuple[str, str | None], _NumberFn] = {
-    ("imgt", None): lambda sv, seq, ct: number_imgt(sv, seq),
-    ("chothia", "H"): lambda sv, seq, ct: number_chothia_heavy(sv, seq),
-    ("chothia", "K"): lambda sv, seq, ct: number_chothia_light(sv, seq),
-    ("chothia", "L"): lambda sv, seq, ct: number_chothia_light(sv, seq),
-    ("chothia_legacy", "H"): lambda sv, seq, ct: number_chothia_heavy(sv, seq),
-    ("chothia_legacy", "K"): lambda sv, seq, ct: number_chothia_light(sv, seq),
-    ("chothia_legacy", "L"): lambda sv, seq, ct: number_chothia_light(sv, seq),
-    ("kabat", "H"): lambda sv, seq, ct: number_kabat_heavy(sv, seq),
-    ("kabat", "K"): lambda sv, seq, ct: number_kabat_light(sv, seq),
-    ("kabat", "L"): lambda sv, seq, ct: number_kabat_light(sv, seq),
-    ("martin", "H"): lambda sv, seq, ct: number_martin_heavy(sv, seq),
-    ("martin", "K"): lambda sv, seq, ct: number_martin_light(sv, seq),
-    ("martin", "L"): lambda sv, seq, ct: number_martin_light(sv, seq),
-    ("aho", None): lambda sv, seq, ct: number_aho(sv, seq, ct),
-}
-
-
-class HMMscanError(Exception):
-    def __init__(self, message: str) -> None:
-        super(HMMscanError, self).__init__(message)
 
 
 _T = TypeVar("_T")
@@ -634,12 +609,12 @@ def _hmm_align_and_number_worker(args: tuple[Any, ...]) -> Any:
     """Combined worker: HMM scan (grouped by pre-classification prediction, if
     supplied) then numbering on the chunk, all in-process. Returns
     list[SequenceResult], or the AIRR-row output when ``emit_rows`` (the
-    optional 12th element: annotate_regions flag) is not None."""
+    optional 11th element: annotate_regions flag) is not None."""
     (
         chunk_seqs, chunk_preds, database, score_threshold, scheme, restrict,
-        assign_germline, assign_d_gene, assign_c_gene, species, hmmer_species,
-    ) = args[:11]
-    emit_rows = args[11] if len(args) > 11 else None
+        assign_germline, assign_d_gene, assign_c_gene, species,
+    ) = args[:10]
+    emit_rows = args[10] if len(args) > 10 else None
     user_frozen = frozenset(restrict)
 
     if any(p is not None for p in chunk_preds):
@@ -652,7 +627,7 @@ def _hmm_align_and_number_worker(args: tuple[Any, ...]) -> Any:
             group_alns = run_hmmer(
                 group_seqs, hmm_database=database, ncpu=1,
                 score_threshold=score_threshold,
-                hmmer_species=hmmer_species, restrict=eff_restrict,
+                hmmer_species=species, restrict=eff_restrict,
             )
             for (orig_idx, _), aln in zip(members, group_alns):
                 alignments[orig_idx] = aln
@@ -660,7 +635,7 @@ def _hmm_align_and_number_worker(args: tuple[Any, ...]) -> Any:
         alignments = run_hmmer(
             list(chunk_seqs), hmm_database=database, ncpu=1,
             score_threshold=score_threshold,
-            hmmer_species=hmmer_species, restrict=user_frozen,
+            hmmer_species=species, restrict=user_frozen,
         )
 
     results = number_sequences_from_alignment(
@@ -687,7 +662,6 @@ def _hmm_pool_batch(
     assign_d_gene: bool,
     assign_c_gene: bool,
     species: list[str] | None,
-    hmmer_species: list[str] | None,
     emit_rows: tuple[bool, str] | None = None,
 ) -> Any:
     """Dispatch one batch through the combined-worker HMMer path. Runs
@@ -721,7 +695,7 @@ def _hmm_pool_batch(
             preds[i:i + chunksize],
             database, score_threshold, scheme, restrict,
             assign_germline, assign_d_gene, assign_c_gene, species,
-            hmmer_species, emit_rows,
+            emit_rows,
         )
         for i in range(0, len(batch_seqs), chunksize)
     ]
@@ -851,7 +825,6 @@ def _align_and_number_serial(
     assign_d_gene: bool,
     assign_c_gene: bool,
     species: list[str] | None,
-    hmmer_species: list[str] | None,
 ) -> list[SequenceResult]:
     """Align one batch on the main process, then number it — the no-pool path.
 
@@ -864,7 +837,7 @@ def _align_and_number_serial(
     if backend == "hmmer":
         alignments = _hmmer_scan_batch(
             batch_seqs, pre_profiles or [], ncpu, database,
-            score_threshold, hmmer_species, restrict,
+            score_threshold, species, restrict,
         )
     else:
         # Imported here, not at module scope: this pulls numba (~44 MB).
@@ -872,7 +845,7 @@ def _align_and_number_serial(
         alignments = run_profile_nw(
             batch_seqs, ncpu=1, hmm_database=database,
             score_threshold=score_threshold,
-            hmmer_species=hmmer_species, restrict=restrict,
+            hmmer_species=species, restrict=restrict,
         )
     return number_sequences_from_alignment(
         batch_seqs, alignments, scheme, restrict,
@@ -897,15 +870,17 @@ def _number_sequence_from_alignment(
     @return: A list of numbering identifier / amino acids tuples over the domain that has been numbered. The indices of the start (inclusive) and end point (exclusive) in the sequence for the numbering
     """
     scheme = scheme.lower()
-
-    # Schemes that don't depend on chain_type use a None key
-    lookup_key = (scheme, None if scheme in ("imgt", "aho") else chain_type)
-    fn = _scheme_dispatch.get(lookup_key)
-    if fn is None:
+    if scheme == "imgt":
+        return number_imgt(state_vector, sequence)
+    if scheme == "aho":
+        return number_aho(state_vector, sequence, chain_type)
+    fns = _scheme_dispatch.get(scheme)
+    if fns is None or chain_type not in IG_CHAINS:
         raise SchemeError(
             f"Unimplemented numbering scheme {scheme!r} for chain {chain_type!r}"
         )
-    return fn(state_vector, sequence, chain_type)
+    heavy, light = fns
+    return (heavy if chain_type == "H" else light)(state_vector, sequence)
 
 
 # Every chain type gracer can number. Public entry points default `restrict`
@@ -1002,53 +977,50 @@ def number_sequences_from_alignment(
                         "Martin/AHo positions are undefined for it. Re-run with "
                         "-s imgt, or filter shark sequences out of the input."
                     )
-                try:
-                    ct = details["chain_type"]
-                    numbering: Any
-                    if imgt_direct:
-                        numbering, start, end = number_imgt_compact(state_vector, seq)
-                    else:
-                        numbering, start, end = _number_sequence_from_alignment(
+                ct = details["chain_type"]
+                numbering: Any
+                if imgt_direct:
+                    numbering, start, end = number_imgt_compact(state_vector, seq)
+                else:
+                    numbering, start, end = _number_sequence_from_alignment(
+                        state_vector,
+                        seq,
+                        scheme=scheme,
+                        chain_type=ct,
+                    )
+                    if numbering:
+                        numbering = _CompactNumbering.from_pairs(numbering)
+
+                domains.append(
+                    DomainResult(
+                        numbering=numbering,
+                        start=start,
+                        end=end,
+                        chain_type=details["chain_type"],
+                        species=details["species"],
+                        scheme=scheme,
+                        evalue=details["evalue"],
+                        bitscore=details["bitscore"],
+                        top_score=top_score,
+                        germlines={},
+                    )
+                )
+                if assign_germline:
+                    domain = domains[-1]
+                    cdr3 = domain.cdr3_aa or ""
+                    c_tail = seq[end + 1:] if end is not None else ""
+                    pending_germline.append(
+                        (
+                            len(results),
+                            len(domains) - 1,
                             state_vector,
                             seq,
-                            scheme=scheme,
-                            chain_type=ct,
-                        )
-                        if numbering:
-                            numbering = _CompactNumbering.from_pairs(numbering)
-
-                    domains.append(
-                        DomainResult(
-                            numbering=numbering,
-                            start=start,
-                            end=end,
-                            chain_type=details["chain_type"],
-                            species=details["species"],
-                            scheme=scheme,
-                            evalue=details["evalue"],
-                            bitscore=details["bitscore"],
-                            top_score=top_score,
-                            germlines={},
+                            details["chain_type"],
+                            cdr3,
+                            c_tail,
+                            details["species"],
                         )
                     )
-                    if assign_germline:
-                        domain = domains[-1]
-                        cdr3 = domain.cdr3_aa or ""
-                        c_tail = seq[end + 1:] if end is not None else ""
-                        pending_germline.append(
-                            (
-                                len(results),
-                                len(domains) - 1,
-                                state_vector,
-                                seq,
-                                details["chain_type"],
-                                cdr3,
-                                c_tail,
-                                details["species"],
-                            )
-                        )
-                except Exception:
-                    raise
 
         results.append(
             SequenceResult(
@@ -1205,14 +1177,9 @@ def number(
     )
     _t_hmm = time.perf_counter()
     unique_results: list[SequenceResult] = []
-    # `species` filters both the HMM/NW profile set (scan efficiency + no
-    # off-species classification) and germline scoring. Previously it was
-    # gated on `assign_germline`, which made the scan filter a no-op for
-    # users who wanted to restrict classification without paying for
-    # germline assignment.
-    _hmmer_species = species
+    # `species` filters the HMM/NW profile set as well as germline scoring.
     # The igblast backends returned above, so this is only ever the HMM/NW path.
-    _maybe_warn_empty_filter(database, _hmmer_species, frozenset(restrict))
+    _maybe_warn_empty_filter(database, species, frozenset(restrict))
 
     # number() knows the whole input, so it can size the pool to it rather than
     # gating a jump to ncpu; a width of 1 means the serial path below.
@@ -1224,7 +1191,7 @@ def number(
         # bounded memory). Dispatch every unique sequence in a single pool.map;
         # sp_profiles is broadcast once via Pool initializer instead of being
         # re-pickled into each worker call.
-        sp_profiles = get_filtered_profiles(database, _hmmer_species, restrict)
+        sp_profiles = get_filtered_profiles(database, species, restrict)
         all_named = [(str(i), s) for i, s in enumerate(unique_inputs)]
         # Over-subscribe chunks (4× ncpu) so Pool's dynamic work-stealing masks
         # per-chunk time variance. Single chunk-per-worker leaves the slowest
@@ -1260,24 +1227,23 @@ def number(
         if pool_width <= 1:
             # Too little work to pay for a worker; run serially on main.
             pre_profiles = (
-                get_filtered_profiles(database, _hmmer_species, restrict=None)
+                get_filtered_profiles(database, species, restrict=None)
                 if needs_preclass else []
             )
             unique_results = _align_and_number_serial(
                 all_named, backend, pre_profiles, ncpu,
                 database, score_threshold, scheme, restrict,
                 assign_germline, assign_d_gene, assign_c_gene, species,
-                _hmmer_species,
             )
         else:
             species_prefix = (
-                tuple(label_to_key(s) for s in _hmmer_species)
-                if _hmmer_species else None
+                tuple(label_to_key(s) for s in species)
+                if species else None
             )
             # Pre-classification profiles are only ever needed to build the
             # predictions, so they are fetched only when the pre-classifier runs.
             pre_profiles = (
-                get_filtered_profiles(database, _hmmer_species, restrict=None)
+                get_filtered_profiles(database, species, restrict=None)
                 if needs_preclass else []
             )
             with _POOL_CTX.Pool(
@@ -1289,7 +1255,6 @@ def number(
                     pre_profiles, needs_preclass,
                     database, score_threshold, scheme, restrict,
                     assign_germline, assign_d_gene, assign_c_gene, species,
-                    _hmmer_species,
                 )
     else:
         # Serial nw path: the `elif` above catches hmmer, so backend is "nw"
@@ -1300,7 +1265,6 @@ def number(
                 batch_seqs, backend, None, 1,
                 database, score_threshold, scheme, restrict,
                 assign_germline, assign_d_gene, assign_c_gene, species,
-                _hmmer_species,
             ))
 
     logging.debug("[timing] Total HMM+numbering: %.3fs", time.perf_counter() - _t_hmm)
@@ -1443,14 +1407,9 @@ def _stream_iter(
 
     score_threshold = _resolve_score_threshold(score_threshold, backend)
 
-    # `species` filters both the HMM/NW profile set (scan efficiency + no
-    # off-species classification) and germline scoring. Previously it was
-    # gated on `assign_germline`, which made the scan filter a no-op for
-    # users who wanted to restrict classification without paying for
-    # germline assignment.
-    _hmmer_species = species
+    # `species` filters the HMM/NW profile set as well as germline scoring.
     # The igblast backends returned above, so this is only ever the HMM/NW path.
-    _maybe_warn_empty_filter(database, _hmmer_species, frozenset(restrict))
+    _maybe_warn_empty_filter(database, species, frozenset(restrict))
 
     def _yield_batch(
         unique_results: list[SequenceResult],
@@ -1520,7 +1479,7 @@ def _stream_iter(
                     # Broadcast the profile set once at spawn instead of
                     # pickling it into every pool.map call, matching the
                     # hmmer branch below and number()'s nw path.
-                    sp_profiles = get_filtered_profiles(database, _hmmer_species, restrict)
+                    sp_profiles = get_filtered_profiles(database, species, restrict)
                     nw_pool = _GrowingPool(
                         _POOL_CTX,
                         _pool_width(_total_hint or seen_unique, ncpu, "nw"),
@@ -1559,7 +1518,6 @@ def _stream_iter(
                         unique_seqs, backend, None, 1,
                         database, score_threshold, scheme, restrict,
                         assign_germline, assign_d_gene, assign_c_gene, species,
-                        _hmmer_species,
                     ))
                 yield from _finish(unique_out, batch, batch_to_unique, ids)
         finally:
@@ -1573,12 +1531,12 @@ def _stream_iter(
         user_frozen = frozenset(restrict)
         needs_preclass = sum(1 for b in CHAIN_BUCKETS.values() if user_frozen & b) > 1
         pre_profiles = (
-            get_filtered_profiles(database, _hmmer_species, restrict=None)
+            get_filtered_profiles(database, species, restrict=None)
             if needs_preclass else None
         )
         species_prefix = (
-            tuple(label_to_key(s) for s in _hmmer_species)
-            if _hmmer_species else None
+            tuple(label_to_key(s) for s in species)
+            if species else None
         )
         # Spawned lazily on the same cumulative-count rule as the nw branch
         # below: a short stream should never pay for ten workers, which cost
@@ -1606,14 +1564,13 @@ def _stream_iter(
                         pre_profiles, needs_preclass,
                         database, score_threshold, scheme, restrict,
                         assign_germline, assign_d_gene, assign_c_gene, species,
-                        _hmmer_species, _emit_rows,
+                        _emit_rows,
                     )
                 else:
                     unique_out = _serial_out(_align_and_number_serial(
                         unique_seqs, backend, pre_profiles, ncpu,
                         database, score_threshold, scheme, restrict,
                         assign_germline, assign_d_gene, assign_c_gene, species,
-                        _hmmer_species,
                     ))
                 yield from _finish(unique_out, batch, batch_to_unique, ids)
         finally:
@@ -1625,7 +1582,7 @@ def _stream_iter(
     else:
         # Serial: ncpu == 1.
         pre_profiles = (
-            get_filtered_profiles(database, _hmmer_species, restrict=None)
+            get_filtered_profiles(database, species, restrict=None)
             if backend == "hmmer" else []
         )
         for items in _grouper(batch_size, seq_items):
@@ -1635,7 +1592,6 @@ def _stream_iter(
                 unique_seqs, backend, pre_profiles, 1,
                 database, score_threshold, scheme, restrict,
                 assign_germline, assign_d_gene, assign_c_gene, species,
-                _hmmer_species,
             ))
             yield from _finish(unique_out, batch, batch_to_unique, ids)
 

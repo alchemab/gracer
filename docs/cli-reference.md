@@ -42,7 +42,7 @@ AIRR-schema numbering, germline assignment, and region extraction for antibody (
 
 | Option | Description |
 | --- | --- |
-| `--scheme`, `-s` | Numbering scheme: `imgt` (default), `chothia`, `kabat`, `martin`, `aho` (case-insensitive). TCR chains (TRA/TRB/TRG/TRD) support only `imgt` and `aho`; VNAR supports only `imgt`. |
+| `--scheme`, `-s` | Numbering scheme: `imgt` (default), `chothia`, `chothia_legacy`, `kabat`, `martin`, `aho` (case-insensitive). TCR chains (TRA/TRB/TRG/TRD) support only `imgt` and `aho`; VNAR supports only `imgt`. `chothia_legacy` numbers identically to `chothia` but uses the wider CDR boundaries that bioinf.org.uk superseded in June 2021 — pick it to match ANARCI-derived tooling such as AbNumber. |
 | `--restrict-locus` | Restrict to AIRR locus names: `IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD` (case-insensitive) |
 | `--restrict-species` | Restrict HMM profiles and germline assignment to specific species (e.g. `Homo sapiens`) |
 | `--score-threshold`, `-t` | Minimum domain score. Default is backend-specific: 80 for `hmmer` (bit-score), 98 for `nw` (log2-odds) — equivalent stringency on typical human IG. Ignored by igblast backends. See [score_threshold_calibration.md](score_threshold_calibration.md). |

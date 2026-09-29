@@ -21,9 +21,10 @@ from gracer.annotation.output import (
     extract_regions,
 )
 
-# Transcribed from Supplementary Table S3. Provenance of the chothia spans is in
-# §S3: H1/H2 are Al-Lazikani's structural loops, H3 and the light chain are the
-# Kabat-coincident spans.
+# Transcribed from Supplementary Table S3. Provenance is in §S3: `chothia` is
+# the bioinf.org.uk consensus published since its 2021-06-28 revision,
+# `chothia_legacy` the wider interpretation that revision superseded, and `martin`
+# the AbM definitions.
 EXPECTED: dict[str, dict[str, tuple[int, int]]] = {
     "imgt": {
         "fwr1": (1, 26), "cdr1": (27, 38), "fwr2": (39, 55), "cdr2": (56, 65),
@@ -31,9 +32,17 @@ EXPECTED: dict[str, dict[str, tuple[int, int]]] = {
     },
     "chothia_H": {
         "fwr1": (1, 25), "cdr1": (26, 32), "fwr2": (33, 51), "cdr2": (52, 56),
-        "fwr3": (57, 94), "cdr3": (95, 102), "fwr4": (103, 113),
+        "fwr3": (57, 95), "cdr3": (96, 101), "fwr4": (102, 113),
     },
     "chothia_L": {
+        "fwr1": (1, 25), "cdr1": (26, 32), "fwr2": (33, 49), "cdr2": (50, 52),
+        "fwr3": (53, 90), "cdr3": (91, 96), "fwr4": (97, 109),
+    },
+    "chothia_legacy_H": {
+        "fwr1": (1, 25), "cdr1": (26, 32), "fwr2": (33, 51), "cdr2": (52, 56),
+        "fwr3": (57, 94), "cdr3": (95, 102), "fwr4": (103, 113),
+    },
+    "chothia_legacy_L": {
         "fwr1": (1, 23), "cdr1": (24, 34), "fwr2": (35, 49), "cdr2": (50, 56),
         "fwr3": (57, 88), "cdr3": (89, 97), "fwr4": (98, 109),
     },
@@ -45,21 +54,29 @@ EXPECTED: dict[str, dict[str, tuple[int, int]]] = {
         "fwr1": (1, 23), "cdr1": (24, 34), "fwr2": (35, 49), "cdr2": (50, 56),
         "fwr3": (57, 88), "cdr3": (89, 97), "fwr4": (98, 107),
     },
-    "aho": {
-        "fwr1": (1, 25), "cdr1": (26, 42), "fwr2": (43, 57), "cdr2": (58, 77),
-        "fwr3": (78, 106), "cdr3": (107, 138), "fwr4": (139, 149),
-    },
-    # Martin reuses Chothia's boundaries by convention, not by derivation; see
-    # TestMartinDeliberatelySharesChothia and §S3.
     "martin_H": {
-        "fwr1": (1, 25), "cdr1": (26, 32), "fwr2": (33, 51), "cdr2": (52, 56),
-        "fwr3": (57, 94), "cdr3": (95, 102), "fwr4": (103, 113),
+        "fwr1": (1, 25), "cdr1": (26, 35), "fwr2": (36, 49), "cdr2": (50, 58),
+        "fwr3": (59, 94), "cdr3": (95, 102), "fwr4": (103, 113),
     },
     "martin_L": {
         "fwr1": (1, 23), "cdr1": (24, 34), "fwr2": (35, 49), "cdr2": (50, 56),
         "fwr3": (57, 88), "cdr3": (89, 97), "fwr4": (98, 109),
     },
+    "aho": {
+        "fwr1": (1, 25), "cdr1": (26, 42), "fwr2": (43, 57), "cdr2": (58, 77),
+        "fwr3": (78, 106), "cdr3": (107, 138), "fwr4": (139, 149),
+    },
 }
+
+# bioinf.org.uk/abs/info.html, "CDR definitions" table. The AbM column is what
+# `martin` implements; the Chothia column is what `chothia` implements; the set
+# that page's 2021-06-28 changelog records as superseded is `chothia_legacy`.
+BIOINF_CHOTHIA = {"H": {"cdr1": (26, 32), "cdr2": (52, 56), "cdr3": (96, 101)},
+                  "L": {"cdr1": (26, 32), "cdr2": (50, 52), "cdr3": (91, 96)}}
+BIOINF_ABM     = {"H": {"cdr1": (26, 35), "cdr2": (50, 58), "cdr3": (95, 102)},
+                  "L": {"cdr1": (24, 34), "cdr2": (50, 56), "cdr3": (89, 97)}}
+BIOINF_PRE2021 = {"H": {"cdr1": (26, 32), "cdr2": (52, 56), "cdr3": (95, 102)},
+                  "L": {"cdr1": (24, 34), "cdr2": (50, 56), "cdr3": (89, 97)}}
 
 
 class TestBoundariesArePinned:
@@ -125,22 +142,41 @@ class TestDerivedLookupsAgreeWithTheTable:
             assert table[pos] == 0xFF, f"{key}: position {pos} maps to {table[pos]}"
 
 
-class TestMartinDeliberatelySharesChothia:
-    """Martin aliases Chothia. This is a convention choice, so it gets a test.
+class TestPairingsMatchTheirPublishedSource:
+    """Each non-IMGT key implements a *named* definition from bioinf.org.uk.
 
-    Tools that pair Martin numbering with the AbM spans (CDRH1 26-35,
-    CDRH2 50-58) disagree with GRACER here; immunum 1.3.1 is one. The alias is
-    shared state, so editing chothia_H silently moves martin_H too — that is
-    intended, and this test is where someone changing it will find out.
+    `martin` used to alias `chothia`, which silently produced Chothia spans on
+    the heavy chain and AbM spans on the light — a hybrid nobody chose. The
+    keys are now independent dicts, so this checks each against its source.
     """
 
     @pytest.mark.parametrize("chain", ["H", "L"])
-    def test_martin_is_the_same_object_as_chothia(self, chain):
-        assert _REGION_DEFS[f"martin_{chain}"] is _REGION_DEFS[f"chothia_{chain}"]
+    def test_chothia_is_the_current_bioinf_consensus(self, chain):
+        got = {r: _REGION_DEFS[f"chothia_{chain}"][r] for r in ("cdr1", "cdr2", "cdr3")}
+        assert got == BIOINF_CHOTHIA[chain]
 
-    def test_martin_h1_h2_are_the_chothia_loops_not_the_abm_spans(self):
-        assert _REGION_DEFS["martin_H"]["cdr1"] == (26, 32)
-        assert _REGION_DEFS["martin_H"]["cdr2"] == (52, 56)
+    @pytest.mark.parametrize("chain", ["H", "L"])
+    def test_chothia_legacy_is_the_superseded_interpretation(self, chain):
+        got = {r: _REGION_DEFS[f"chothia_legacy_{chain}"][r] for r in ("cdr1", "cdr2", "cdr3")}
+        assert got == BIOINF_PRE2021[chain]
+
+    @pytest.mark.parametrize("chain", ["H", "L"])
+    def test_martin_is_abm(self, chain):
+        got = {r: _REGION_DEFS[f"martin_{chain}"][r] for r in ("cdr1", "cdr2", "cdr3")}
+        assert got == BIOINF_ABM[chain]
+
+    @pytest.mark.parametrize("chain", ["H", "L"])
+    def test_no_key_shares_a_dict_with_another(self, chain):
+        """Independent objects: editing one definition must not move another."""
+        keys = [f"chothia_{chain}", f"chothia_legacy_{chain}",
+                f"martin_{chain}", f"kabat_{chain}"]
+        ids = [id(_REGION_DEFS[k]) for k in keys]
+        assert len(set(ids)) == len(ids), "two scheme keys share one dict"
+
+    def test_chothia_and_chothia_legacy_actually_differ(self):
+        """If these ever coincide, one of them is pointless — fail loudly."""
+        for chain in ("H", "L"):
+            assert _REGION_DEFS[f"chothia_{chain}"] != _REGION_DEFS[f"chothia_legacy_{chain}"]
 
 
 class TestExtractRegionsHonoursTheBoundaries:
@@ -155,6 +191,9 @@ class TestExtractRegionsHonoursTheBoundaries:
             ("chothia", "L", "chothia_L"),
             ("kabat", "H", "kabat_H"), ("kabat", "L", "kabat_L"),
             ("martin", "H", "martin_H"), ("martin", "K", "martin_L"),
+            ("chothia_legacy", "H", "chothia_legacy_H"),
+            ("chothia_legacy", "K", "chothia_legacy_L"),
+            ("chothia_legacy", "L", "chothia_legacy_L"),
         ],
     )
     def test_each_residue_lands_in_the_region_its_position_defines(

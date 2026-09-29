@@ -27,6 +27,7 @@ _TETRAD_BY_SCHEME: dict[str, tuple[int, int, int, int]] = {
     "imgt": (42, 49, 50, 52),
     "kabat": (37, 44, 45, 47),
     "chothia": (37, 44, 45, 47),
+    "chothia_legacy": (37, 44, 45, 47),
     "martin": (37, 44, 45, 47),
 }
 

@@ -73,7 +73,7 @@ Related entry points share the same parameters:
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
 | `sequences` | `list[str] \| str \| Path` | — | Amino-acid sequences (or nucleotide when `backend="igblastn"`), or path to FASTA/TSV/CSV/Parquet |
-| `scheme` | `str` | `"imgt"` | Numbering scheme: `imgt`, `chothia`, `kabat`, `martin`, `aho` |
+| `scheme` | `str` | `"imgt"` | Numbering scheme: `imgt`, `chothia`, `chothia_legacy`, `kabat`, `martin`, `aho`. `chothia_legacy` numbers as `chothia` but keeps the pre-June-2021 CDR boundaries (see `docs/cli-reference.md`) |
 | `assign_germline` | `bool` | `False` | Assign closest V/J germline genes |
 | `assign_d_gene` | `bool` | `False` | Also assign D gene (IGH, TRB, TRD only; requires `assign_germline=True`) |
 | `assign_c_gene` | `bool` | `False` | Also assign C gene / isotype (requires `assign_germline=True`; only useful when the input includes the constant region) |

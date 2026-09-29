@@ -12,6 +12,7 @@ from gracer.cli.common import _err, app
 class Scheme(str, Enum):
     imgt = "imgt"
     chothia = "chothia"
+    chothia_legacy = "chothia_legacy"
     kabat = "kabat"
     martin = "martin"
     aho = "aho"

@@ -76,7 +76,10 @@ _NumberFn = Callable[
     tuple[_Numbering, int | None, int | None],
 ]
 
-valid_schemes = frozenset(["imgt", "chothia", "kabat", "martin", "aho"])
+# `chothia_legacy` numbers identically to `chothia` and differs only in its CDR
+# region boundaries (the pre-2021 bioinf.org.uk interpretation), so it shares
+# the chothia numbering functions below and diverges only in _REGION_DEFS.
+valid_schemes = frozenset(["imgt", "chothia", "chothia_legacy", "kabat", "martin", "aho"])
 valid_backends = frozenset(["nw", "hmmer", "igblastp", "igblastn"])
 
 # Shark IgNAR/VNAR heavy-chain-only domains have a non-canonical framework
@@ -112,6 +115,9 @@ _scheme_dispatch: dict[tuple[str, str | None], _NumberFn] = {
     ("chothia", "H"): lambda sv, seq, ct: number_chothia_heavy(sv, seq),
     ("chothia", "K"): lambda sv, seq, ct: number_chothia_light(sv, seq),
     ("chothia", "L"): lambda sv, seq, ct: number_chothia_light(sv, seq),
+    ("chothia_legacy", "H"): lambda sv, seq, ct: number_chothia_heavy(sv, seq),
+    ("chothia_legacy", "K"): lambda sv, seq, ct: number_chothia_light(sv, seq),
+    ("chothia_legacy", "L"): lambda sv, seq, ct: number_chothia_light(sv, seq),
     ("kabat", "H"): lambda sv, seq, ct: number_kabat_heavy(sv, seq),
     ("kabat", "K"): lambda sv, seq, ct: number_kabat_light(sv, seq),
     ("kabat", "L"): lambda sv, seq, ct: number_kabat_light(sv, seq),

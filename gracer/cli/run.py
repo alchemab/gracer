@@ -256,9 +256,9 @@ def annotate(
         if not scheme_supports_species(scheme_value, match):
             _err.print(
                 f"[bold red]Error:[/bold red] Shark VNAR species {match!r} can only be "
-                f"numbered with IMGT or AHo, not {scheme_value!r}. VNAR has a deleted "
-                "CDR2 and non-canonical framework, so Chothia/Kabat/Martin positions "
-                "are undefined."
+                f"numbered with IMGT, not {scheme_value!r}. VNAR has a deleted "
+                "CDR2 and non-canonical framework, so Chothia/Kabat/Martin/AHo "
+                "positions are undefined."
             )
             raise typer.Exit(1)
         species = [match]

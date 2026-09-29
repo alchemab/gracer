@@ -518,8 +518,12 @@ class TestPublicHelpersReplacePrivateReaches:
 
         assert gracer.scheme_supports_species("imgt", "Homo sapiens")
         assert gracer.scheme_supports_species("chothia", "Homo sapiens")
+        assert gracer.scheme_supports_species("aho", "Homo sapiens")
         assert gracer.scheme_supports_species("imgt", "Ginglymostoma cirratum")
-        assert not gracer.scheme_supports_species("chothia", "Ginglymostoma cirratum")
+        assert gracer.scheme_supports_species("IMGT", "Ginglymostoma cirratum")
+        # VNAR is IMGT-only: AHo handles TCR chains but not VNAR's deleted CDR2.
+        for scheme in ("chothia", "chothia_legacy", "kabat", "martin", "aho"):
+            assert not gracer.scheme_supports_species(scheme, "Ginglymostoma cirratum"), scheme
 
     def test_locus_maps_are_public(self):
         import gracer

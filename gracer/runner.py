@@ -906,13 +906,13 @@ def available_species() -> list[str]:
 def scheme_supports_species(scheme: str, species: str) -> bool:
     """Whether ``scheme`` can number domains from ``species``.
 
-    Only shark VNAR is restricted: it has a deleted CDR2 and a non-canonical
-    framework, so Chothia/Kabat/Martin positions are undefined for it and
-    :func:`number` hard-fails on such a hit. Callers that know the species up
-    front (the CLI does, from --restrict-species) can check first and give a
-    better error than a mid-run exception.
+    Only shark VNAR is restricted, to IMGT: it has a deleted CDR2 and a
+    non-canonical framework, so Chothia/Kabat/Martin/AHo positions are
+    undefined for it and :func:`number` hard-fails on such a hit. Callers that
+    know the species up front (the CLI does, from --restrict-species) can
+    check first and give a better error than a mid-run exception.
     """
-    return not (species in _VNAR_SPECIES_LABELS and scheme.lower() not in _TCR_CAPABLE_SCHEMES)
+    return species not in _VNAR_SPECIES_LABELS or scheme.lower() == "imgt"
 
 
 def _resolve_restrict(
@@ -965,10 +965,7 @@ def number_sequences_from_alignment(
             details["scheme"] = scheme
 
             if state_vector and details["chain_type"] in restrict:
-                if (
-                    scheme != "imgt"
-                    and details.get("species") in _VNAR_SPECIES_LABELS
-                ):
+                if not scheme_supports_species(scheme, details.get("species")):
                     raise SchemeError(
                         f"Shark VNAR domain (top HMM hit: "
                         f"{details['species']!r}) can only be numbered with the "

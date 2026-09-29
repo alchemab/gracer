@@ -271,6 +271,38 @@ def test_cli_tcr_restrict_with_non_imgt_scheme_errors(fasta_file, tmp_path):
     assert result.exit_code != 0
 
 
+@pytest.mark.parametrize("scheme", ["aho", "chothia", "kabat", "martin"])
+def test_cli_vnar_species_with_non_imgt_scheme_errors(fasta_file, tmp_path, monkeypatch, scheme):
+    """--restrict-species naming a shark (VNAR) species must be rejected up
+    front for every scheme but IMGT, before any numbering runs."""
+    import gracer.runner
+
+    monkeypatch.setattr(
+        gracer.runner, "available_species", lambda: ["Ginglymostoma cirratum"],
+    )
+
+    def _must_not_run(*args, **kwargs):
+        raise AssertionError("annotate() ran; the VNAR check should have stopped it")
+
+    monkeypatch.setattr(gracer.runner, "annotate", _must_not_run)
+    result = runner.invoke(
+        app,
+        [
+            "annotate",
+            str(fasta_file),
+            "--outfile",
+            str(tmp_path / "out.tsv"),
+            "--restrict-species",
+            "Ginglymostoma cirratum",
+            "--scheme",
+            scheme,
+        ],
+    )
+    assert result.exit_code == 1
+    message = " ".join(result.output.split())  # Rich wraps long lines
+    assert f"can only be numbered with IMGT, not {scheme!r}" in message
+
+
 def test_cli_strict_airr_flag_removed(fasta_file, tmp_path):
     """The --strict-airr flag was removed and should no longer be accepted."""
     result = runner.invoke(

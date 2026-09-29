@@ -42,44 +42,23 @@ _hmm_cache: dict[tuple[Any, ...], list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]
 
 # ── Junction transition tuning ───────────────────────────────────────────────
 # The germline HMMs concatenate 108 V-region columns + 20 J-region columns (128
-# states for VH/TCR, 127 for VK/VL). Position 108 is the V-J boundary and the
-# residues between V-end and J-start (i.e. CDR3) are modelled as insertions
-# emitted from state I108. The default I→I transition estimated by hmmbuild
-# from the training MSA is ~0.46, giving a geometric distribution with mean
-# insertion length ~1.9 residues — far shorter than a real CDR3 (median 15 AA,
-# tail up to 40+). Long CDR3s therefore accumulate more insertion penalty than
-# the J alignment score can offset, so hmmscan prefers a V-only local alignment
-# and drops J. Historically this was patched post-hoc by a rescue heuristic.
+# states for VH/TCR, 127 for VK/VL); CDR3 is modelled as insertions emitted from
+# state I108. hmmbuild estimates I→I there at ~0.46 (mean insertion ~1.9
+# residues), far shorter than a real HCDR3 (median 15 AA, tail 40+), so long
+# CDR3s cost more than the J score offsets and hmmscan drops J. Boosting I→I at
+# position 108, and nowhere else, lets the HMM span them natively.
 #
-# Boosting I→I at position 108 lets the HMM span long CDR3s natively. Only the
-# position-108 row is modified; interior V and J columns keep their trained
-# transitions.
+# The usable window depends on training-set breadth. Swept against the two guard
+# sequences in tests/test_long_cdr3_numbering.py (an OAS heavy that misanchors
+# the Cys at IMGT 104; a 63-AA synthetic CDR3):
+#   * below 0.91 Viterbi truncates at hmm_to=108 and drops J (both DBs);
+#   * GENE-DB (~298 IGHV alleles) misanchors the Cys from 0.95 up, while
+#     OGRDB (~196) tolerates ~0.99.
+# 0.92 sits inside [0.91, 0.94]. If a larger DB misanchors at 0.92, re-run the
+# sweep and lower toward 0.91.
 #
-# **Sweet-spot bounds depend on training-set breadth.** A joint sweep against
-# the two guard sequences in tests/test_long_cdr3_numbering.py — the OAS
-# heavy misanchor (needs Cys correctly anchored at IMGT 104) and the 63-AA
-# synthetic CDR3 (needs the full V-J span aligned as insertions) — shows:
-#
-#   * Lower bound (both DBs cliff at 0.905→0.91): if II < 0.91, insertion
-#     extension is too costly and Viterbi truncates 63-AA CDR3 alignments at
-#     hmm_to=108, dropping J entirely.
-#   * Upper bound: OGRDB (~196 IGHV alleles) tolerates up to ~0.99. GENE-DB
-#     (~298 IGHV alleles) starts letting Viterbi skip the conserved Cys and
-#     anchor an alternate residue at IMGT 104 at II ≥ 0.95, because its
-#     broader emissions make the wrong-anchor path competitive with the
-#     correct one.
-#
-# The overlap window is [0.91, 0.94]; 0.92 is the safest interior point. The
-# initial 0.95 was calibrated against OGRDB alone and doesn't generalise to
-# richer training corpora. If a future DB expansion re-introduces misanchor
-# behaviour at 0.92, re-run the sweep and lower toward 0.91 — below that the
-# long-CDR3 tests fail.
-#
-# The boost is calibrated for IG HCDR3 lengths (median ~15 AA, tail up to 40+)
-# and only applies to IG chains. TCR CDR3 length distributions are narrower
-# (TRB median ~13 AA, TRA median ~12 AA), so the same boost over-inserts at
-# the V-J boundary and shifts CDR3/FWR4 residues by one IMGT position. TCR
-# HMMs therefore keep their default hmmbuild transitions.
+# IG chains only: TCR CDR3s are shorter (TRB median ~13, TRA ~12), and the same
+# boost shifts their CDR3/FWR4 residues by one IMGT position.
 _JUNCTION_STATE = 108  # V-J boundary in the concatenated 108+20 HMM
 _JUNCTION_II   = 0.92  # I→I probability at the V-J boundary (see sweep above)
 _JUNCTION_IM   = 1.0 - _JUNCTION_II

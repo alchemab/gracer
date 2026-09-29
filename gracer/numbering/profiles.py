@@ -157,30 +157,22 @@ _CHAIN_TO_BUCKET: dict[str, str] = {
 
 # ── Chain-class pre-classifier ───────────────────────────────────────────────
 # Both backends narrow the HMM / profile set per sequence to one bucket before
-# the expensive alignment (off-target HMMs are not cheap: an IG heavy chain
-# passes the MSV/Viterbi filters of the K/L HMMs and runs the full pipeline,
-# ~250 µs each). The classifier is an ungapped local score — the best-scoring
-# gap-free diagonal segment, the idea behind HMMER's SSV filter — over the
-# same log-odds PSSM the NW kernel uses. It costs ~9 µs per profile against
-# ~70 µs for the full NW DP it replaced, needs no traceback, and its cost is
-# flat in DB size where the old one grew linearly.
+# the expensive alignment (an IG heavy chain passes the K/L HMMs' MSV/Viterbi
+# filters and runs their full pipeline, ~250 µs each). The classifier is an
+# ungapped local score (the idea behind HMMER's SSV filter) over the same
+# log-odds PSSM the NW kernel uses: ~9 µs per profile, no traceback.
 #
-# Calibration against the previous full-NW classifier on 122k sequences (OAS
-# heavy 50k / kappa 20k / lambda 20k, OAS paired 20k, PLAbDab-nano VHH 2k, OTS
-# TCR 10k; 4-HMM GENE-DB build): the two never disagree on a bucket at any
-# floor/margin in [20, 50] × [10, 25]. The best-vs-runner-up bucket margin is
-# ≥ 11 bits for 99.9 % of true heavy chains (≥ 4.9 for all of them) and the
-# floor sits just above the weakest on-target score seen on antibody data
-# (27.9). A sequence failing either test gets None and the full set, exactly
-# as before, so a miss costs speed only.
+# Calibrated on 122k sequences (OAS heavy/kappa/lambda/paired, PLAbDab-nano VHH,
+# OTS TCR; 4-HMM GENE-DB build), it matches a full gapped-NW classifier on every
+# bucket across floor/margin in [20, 50] × [10, 25]. The margin is ≥ 11 bits for
+# 99.9 % of heavy chains (≥ 4.9 for all); the floor sits just above the weakest
+# on-target antibody score (27.9). A sequence failing either test gets None and
+# the full set, so a miss costs speed only.
 #
-# Multi-domain safety: an ungapped score cannot tell "a second real domain is
-# present" (scFv, bispecific) from ordinary off-target similarity — a light
-# chain scores 35–60 against the heavy PSSM. The old classifier caught those
-# because gapped NW is far more discriminative. Two V domains cannot fit in
-# fewer than ~230 residues, so sequences longer than _PRECLASS_MAX_LEN are
-# not narrowed at all; a single domain with a long constant-region tail pays
-# the full scan, which is the pre-existing behaviour.
+# An ungapped score cannot tell a second real domain (scFv, bispecific) from
+# off-target similarity: a light chain scores 35–60 against the heavy PSSM. Two V
+# domains need ~230+ residues, so sequences longer than _PRECLASS_MAX_LEN are not
+# narrowed.
 _PRECLASS_MIN_SCORE  = 30.0
 _PRECLASS_MIN_MARGIN = 10.0
 _PRECLASS_MAX_LEN    = 170

@@ -79,38 +79,9 @@ def number_martin_heavy(
         _numbering[5] = [(annotations[i], _regions[5][i][1]) for i in range(length)]
     else:  # Deletions - all alignment to place them.
         # Diverges from ANARCI 1.3 deliberately. Upstream writes
-        # `_numbering[4] = _regions[4]` here, which is CDR2 — discarding the
-        # _renumber_h_cdr2 result assigned above — where index 5 (FW3) was
-        # evidently meant; _numbering[5] is already _regions[5] from the
-        # initialisation, so the intended statement was the no-op below.
-        #
-        # Evidence for treating it as an upstream bug rather than a
-        # convention, measured on 19,920 numbered OAS heavy domains (the
-        # branch changes 12 of them, 0.06%, all in CDR2 insertion placement):
-        #   * This module's own docstring says "CDRH2 - 52 (inc) 58 (exc) put
-        #     insertions on 52". Upstream's line puts them on 53.
-        #   * chothia.py and kabat.py keep their _renumber_h_cdr2 result;
-        #     only Martin throws it away, and only on this branch.
-        #   * anarcii, from the same authors as ANARCI, writes this branch as
-        #     `regions[4] = regions[4]` — a self-assignment. It mutates a
-        #     single `regions` list, so that is a genuine no-op and its CDR2
-        #     renumbering survives. ANARCI keeps `_numbering` and `_regions`
-        #     apart, which turns the identical-looking line into an overwrite.
-        #     The upstream lineage therefore documents a no-op as the intent,
-        #     which is what the line below is.
-        #   * Three independent implementations, none of them matching upstream
-        #     on a single sequence of the 12:
-        #         tool      as-written  corrected  neither
-        #         antpack            0          8        4
-        #         immunum            0          8        4
-        #         anarcii            0         10        2
-        #         anarci            12          0        0
-        #     "neither" is a whole-alignment disagreement where the tool numbers
-        #     different residues entirely, so those bear on neither placement.
-        #     immunum needs >=1.3.1, which added Martin.
-        #   * ANARCI matches upstream 12 of 12 — but it contains the identical
-        #     line, so that is the same bug agreeing with itself, not
-        #     independent corroboration.
+        # `_numbering[4] = _regions[4]` here, discarding the _renumber_h_cdr2
+        # result above; index 5 (FW3) was evidently meant, which makes this a
+        # no-op. Evidence: docs/anarci-to-gracer.md, "Martin heavy".
         _numbering[5] = _regions[5]
 
     # CDR3

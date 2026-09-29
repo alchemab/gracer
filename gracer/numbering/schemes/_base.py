@@ -406,26 +406,14 @@ def gap_missing(numbering: list[list[tuple[tuple[int, str], str]]]) -> list[tupl
     Place gaps when a number is missing. All supported schemes are continuously numbered
 
     Also enforces the invariant every consumer depends on: a numbering never
-    carries the same ``(position, insertion_code)`` twice. A duplicate key is not
-    cosmetic — any dict-shaped consumer keys on the position, so one of the two
-    residues is silently dropped. The second residue is given the first free
-    insertion code at that position instead, which preserves it and keeps keys
-    unique. ANARCI emits the duplicate; neither antpack nor immunum ever does.
+    carries the same ``(position, insertion_code)`` twice, since any dict-shaped
+    consumer (the AIRR writer among them) would silently drop one residue. A
+    duplicate gets the first free insertion code at that position instead.
 
-    The damage was confined to the AIRR row. ``extract_regions`` walks this list,
-    so it always saw both colliding residues and placed both in FWR3 — FWR/CDR
-    boundaries were never affected. It is the writer, which builds each row as
-    ``row[position] = residue``, that lost one.
-
-    This is now defence in depth rather than the working fix. The collisions all
-    came from the ``rels_list`` offset in :func:`_number_regions`, which is
-    corrected there; with that in place the guard fires zero times across 20,000
-    OAS heavy domains on all five schemes, including the 14 sequences that used
-    to collide. It is kept because the cost is small (measured +1.2% end-to-end
-    on chothia over 8,000 sequences, and nothing at all on the default IMGT path,
-    which numbers through ``number_imgt_compact`` and never calls this function)
-    and because the failure mode it prevents is silent residue loss in written
-    output rather than an error.
+    This is a guard, not the fix: the collisions came from the ``rels_list``
+    offset corrected in :func:`_number_regions`, and it no longer fires on OAS
+    heavy data. It stays because it is cheap (the IMGT path never calls it) and
+    the failure it prevents is silent residue loss. See docs/anarci-to-gracer.md.
     """
     num = [((0, " "), "-")]
     taken: set[tuple[int, str]] = set()

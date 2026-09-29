@@ -63,9 +63,7 @@ _REGION_DEFS: dict[str, dict[str, tuple[int, int]]] = {
     # own (AbM was Oxford Molecular's antibody-modelling package).
     # bioinf.org.uk lists no "Martin" CDR definition — Martin is a numbering
     # convention and any definition may be paired with it — so AbM is the
-    # pairing its author's own tooling implies. These previously aliased
-    # chothia_*, which silently gave the heavy chain Chothia spans and the
-    # light chain AbM ones.
+    # pairing its author's own tooling implies.
     "martin_H": {
         "fwr1": (1, 25), "cdr1": (26, 35), "fwr2": (36, 49),
         "cdr2": (50, 58), "fwr3": (59, 94), "cdr3": (95, 102), "fwr4": (103, 113),
@@ -636,11 +634,7 @@ def _merge_chunks_to_parquet(
 # spilled parts back in the pool. Output is byte-identical to the
 # SequenceResult path: the parts are formatted by the same pandas-based code
 # on the same 50k-row dtype decisions (see _RowBatch / _format_part_job).
-#
-# The main-process cost per sequence drops from ~150 µs (row build, DataFrame
-# from dicts, parquet spill, formatted merge) to ~10 µs, which is what lets
-# the pool stay busy: overlapping the old writer with the pool via a thread
-# was measured at zero gain because the writer held the GIL.
+# Why the work moved off the main process: docs/parallel_writer_plan.md.
 
 _SUB_CHUNKS_PER_CHUNK = 25
 

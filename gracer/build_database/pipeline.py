@@ -57,13 +57,9 @@ def _fail(msg: str) -> NoReturn:
 _FLOW_SEQUENCE_KEYS = {"loci", "source_priority"}
 
 
-# Short attribution reminders emitted once per build for each upstream source
-# that actually contributed records. Both OGRDB and IMGT (GENE-DB + V-QUEST
-# reference) are now openly licensed and require attribution rather than
-# commercial-use warnings — OGRDB has always been permissively licensed; IMGT
-# broadened to CC BY-4.0 on 1 July 2026 with its ELIXIR Core Data Resource
-# designation. The prior CC BY-NC-ND commercial-use warning is therefore
-# obsolete and has been removed.
+# Attribution reminders, emitted once per build for each upstream source that
+# contributed records. OGRDB and IMGT (GENE-DB + V-QUEST; CC BY 4.0 since
+# 1 July 2026) both require attribution, not commercial-use restrictions.
 _OGRDB_ATTRIBUTION = (
     "[yellow]Please cite OGRDB in derivative works: "
     "https://ogrdb.airr-community.org[/yellow]"

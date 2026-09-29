@@ -137,31 +137,13 @@ _T = TypeVar("_T")
 
 
 # ── Pool sizing ──────────────────────────────────────────────────────────────
-# A worker is not free: ~96 MB resident for `hmmer` and ~127 MB for `nw` (the
-# NW kernel JIT-compiles per worker), almost all of it interpreter, numba and
-# numpy rather than gracer data — the germline database, HMMs and NW profiles
-# together are ~1.5 MB. Ten workers therefore cost ~1 GB before any sequence is
-# aligned, and that cost is flat in input size.
-#
-# Speed, by contrast, saturates early on small inputs. Measured on OAS heavy,
-# 10-core M-series, restrict={"H"}, as (wall time / extra tree RSS):
-#
-#     N        1 worker        2            4            10
-#     1 000    0.30s  36MB     0.45s 237MB  0.41s 411MB  0.48s  960MB
-#     5 000    1.58s  61MB     1.06s 293MB  0.74s 490MB  0.64s 1089MB
-#    10 000    3.27s  55MB     1.83s 347MB  1.15s 534MB  0.86s 1167MB
-#    50 000   15.92s  95MB     7.91s 483MB  4.44s 708MB  2.63s 1495MB
-#
-# So at 1k sequences a full pool was *slower* than running serially and cost
-# ~1 GB extra, and at 5k the last six workers bought 0.10s for 599 MB.
-# _pool_width therefore scales the worker count with the input instead of
-# jumping straight to ncpu, and returns 1 (meaning "no pool") below the point
-# where a second worker pays for itself.
-#
-# The divisors are set from the table above: one worker per 1,250 sequences for
-# `hmmer`, per 2,500 for `nw` (its workers cost more and its serial path is
-# faster, so it needs more work to justify one). Both reach full width well
-# before the sizes where throughput matters — 12.5k and 25k respectively.
+# A worker costs ~96 MB resident on `hmmer` and ~127 MB on `nw` (the NW kernel
+# JIT-compiles per worker), almost none of it gracer data, so ten workers cost
+# ~1 GB before any sequence is aligned. Speed saturates early on small inputs:
+# at 1k sequences a full pool was slower than serial. _pool_width therefore
+# scales the width with the input and returns 1 ("no pool") below the point where
+# a second worker pays for itself: one worker per 1,250 sequences on `hmmer`, per
+# 2,500 on `nw`. Measurements: docs/how_it_works.md#python-pool-parallelism.
 _POOL_SEQS_PER_WORKER_HMMER = 1_250
 _POOL_SEQS_PER_WORKER_NW    = 2_500
 
@@ -299,25 +281,12 @@ class _GrowingPool:
             pool.join()
 
 
-# stream() never learns the total — that is the streaming contract — so it
-# cannot size the pool from the input the way number() does. It spawns lazily
-# once it has *seen* enough work to justify a pool, counting cumulatively
-# across batches because the spawn is paid once per call and amortises over
-# every batch after it.
-#
-# The gates are where a pool first beats the serial path: ~2.5k for `hmmer`
-# (0.48s vs 0.63s at 2k) and ~5k for `nw`, whose pool is still a net loss at 2k
-# (0.66s vs 0.38s serial). The previous values of 1_000 and 2_000 sat below
-# their own break-even, so a stream of that size paid ~1 GB to run *slower*.
-#
-# Width is then the same _pool_width() rule number() uses, applied to the count
-# seen so far and re-applied as the stream goes on: a _GrowingPool adds workers
-# instead of being stuck at the width the first few batches suggested. Spawning
-# at full width on the gate crossing used to put a cliff in the memory curve —
-# 12 MB at 2,000 hmmer sequences against 1,128 MB at 2,500, ten workers doing
-# two workers' work. Growth is staged at doublings rather than on every
-# increment so a stream crossing the gate pays a handful of spawns, not one per
-# batch; see docs/performance.md.
+# stream()/annotate() spawn lazily, once the cumulative unique count crosses a
+# gate where a pool first beats serial: ~2.5k for `hmmer`, ~5k for `nw`. Width is
+# _pool_width() of the counted total when _count_input_sequences has one. For a
+# generator or .gz file it is the count seen so far, and a _GrowingPool adds
+# workers at doublings rather than spawning full width at the gate, which put a
+# ~1 GB cliff in the memory curve. See docs/performance.md.
 _POOL_THRESHOLD_HMMER_STREAM   = 2_500
 _POOL_THRESHOLD_PROFILE_STREAM = 5_000
 
@@ -535,11 +504,9 @@ def _grouper(n: int, iterable: Iterable[_T]) -> Iterator[list[_T]]:
 
 
 # ── Combined HMM-scan + numbering worker ─────────────────────────────────────
-# The old parallel HMMer path ran the scan on the main thread and shipped
-# alignments to workers for numbering. Alignment tuples pickle at ~1.6 KB/seq,
-# and main-process pickle/unpickle capped Pool(N) speedup at ~2.3x on 10 cores.
-# Mirroring the NW pattern — each worker does both scan and number on its own
-# chunk — eliminates that IPC; only the SequenceResult return still crosses.
+# Each worker both scans and numbers its own chunk, as on the NW path, so
+# alignments (~1.6 KB/seq pickled) never cross IPC. Pickling them through the
+# main process capped Pool(10) at ~2.3x.
 
 def _hmm_pool_init(
     database: str,
@@ -1537,11 +1504,10 @@ def _stream_iter(
         return True
 
     if backend == "nw" and ncpu > 1:
-        # Streaming cannot know the total input size up front, so the Pool is
-        # spawned lazily once enough unique sequences have been *seen* to
-        # amortise it, rather than gated on len(unique_inputs) as number()
-        # does. See _POOL_THRESHOLD_PROFILE_STREAM for why the count is
-        # cumulative and why the value differs from number()'s.
+        # The Pool is spawned lazily once the cumulative unique count crosses
+        # the gate, sized from _total_hint when the input could be counted and
+        # grown with the stream when it could not. See
+        # _POOL_THRESHOLD_PROFILE_STREAM.
         nw_pool: _GrowingPool | None = None
         keep = False
         seen_unique = 0

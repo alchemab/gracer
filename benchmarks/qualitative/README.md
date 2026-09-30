@@ -54,6 +54,7 @@ which change.
 | `mutated_cdr2_audit.py` | Test B: CDR2 gap pattern on somatically mutated sequences vs their germline | §S15.2 |
 | `cdr2_disagreement_audit.py` | CDR2 gap pattern on the OAS heavy sequences where the tools disagree, scored against the called germline | regression check, not in the paper |
 | `light_chain_vj_attribution.py` | V/J identity attribution on light chains, GRACER vs AntPack vs igblastp | §S14 |
+| `d_call_agreement.py` | D/D2 calls vs IgBLAST's nucleotide `d_call` in OAS (gene and CDR3 position, stratified by IgBLAST's D length), plus the call rate on shuffled junctions. Results merge into `results/d_call_agreement_<dataset>.json` by `--label` | regression check, not in the paper |
 | `plot_gracer_nw_schematic.py` | Pipeline diagram | Figure 1 |
 | `nw_hmmer_score_calibration.py` | Score offset between the `nw` and `hmmer` backends | [docs/score_threshold_calibration.md](../../docs/score_threshold_calibration.md) |
 | `test_boost_neutrality.py` | Numbering agreement with the I108 junction boost on vs off, by CDR3 length | regression check, not in the paper |
@@ -84,7 +85,13 @@ Run the steps in order:
    confirmation).
 
 The summary `.tsv` files and `plots/` in that folder are the committed
-results the paper cites.
+results the paper cites. They were regenerated after the D-calling rewrite
+that fixed issues 02/03 (D confined to the junction V and J leave
+unexplained, local alignment, minimum scores), which cut D-D calls about
+sevenfold. `run_gracer.py` skips pools whose output already exists, so
+delete `gracer_results/` before re-running after a caller change.
+`analyse.py`, `length_stratified.py`, `shuffle_null.py` and
+`nt_validation.py` need matplotlib (see the benchmarks README setup).
 
 ## Germline pinning
 

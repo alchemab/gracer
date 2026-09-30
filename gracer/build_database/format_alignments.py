@@ -172,6 +172,22 @@ def format_j_genes(jalignments: Alignments) -> Alignments:
     }
 
 
+def j_cdr3_heads(jalignments: Alignments) -> Alignments:
+    """The CDR3 part of each J (everything before FR4, IMGT 118 onward).
+
+    format_j_genes keeps only the last 14 residues, which drops most of a long
+    J's CDR3 contribution (IGHJ6's YYYYYGMDV becomes MDV). D calling needs
+    all of it to tell J-encoded residues from D.
+    """
+    return {
+        (species, chain_type): {
+            key: seq.replace(".", "")[: -(10 if chain_type in _SHORT_J_CHAINS else 11)]
+            for key, seq in genes.items()
+        }
+        for (species, chain_type), genes in jalignments.items()
+    }
+
+
 def format_v_genes(valignments: Alignments) -> tuple[Alignments, list[str]]:
     new_valignments: Alignments = {}
     skipped: list[str] = []
@@ -274,6 +290,7 @@ def write_germlines(
     v_nt: Alignments | None = None,
     j_nt: Alignments | None = None,
     d_nt: Alignments | None = None,
+    j_cdr3: Alignments | None = None,
     curated_path: str | Path | None = None,
 ) -> None:
     all_gene_alignments: dict[str, Any] = {"J": {}, "V": {}}
@@ -330,19 +347,19 @@ def write_germlines(
             for (_, gene), seq in genes.items():
                 c_genes[gene] = seq.replace(".", "-")
 
-    for nt_section, nt_data in (("V_nt", v_nt), ("J_nt", j_nt), ("D_nt", d_nt)):
-        if not nt_data:
+    for section, section_data in (("V_nt", v_nt), ("J_nt", j_nt), ("D_nt", d_nt), ("J_cdr3", j_cdr3)):
+        if not section_data:
             continue
-        for (species, chain_type), genes in nt_data.items():
+        for (species, chain_type), genes in section_data.items():
             species_label = key_to_label(species)
-            nt_genes = (
-                all_gene_alignments.setdefault(nt_section, {})
+            section_genes = (
+                all_gene_alignments.setdefault(section, {})
                 .setdefault(chain_type, {})
                 .setdefault(species_label, {})
             )
             for (_, allele), seq in genes.items():
                 if seq:
-                    nt_genes[allele] = seq
+                    section_genes[allele] = seq
 
     output_json_lookup(all_gene_alignments, path=curated_path)
 
@@ -497,6 +514,7 @@ def main(
     jalignments = format_j_genes(jalignments)
 
     all_valignments, skipped = format_v_genes(all_valignments)
+    j_cdr3 = j_cdr3_heads(all_jalignments)
     all_jalignments = format_j_genes(all_jalignments)
 
     if skipped:
@@ -543,6 +561,7 @@ def main(
         v_nt=v_nt_alignments or None,
         j_nt=j_nt_alignments or None,
         d_nt=d_nt_alignments or None,
+        j_cdr3=j_cdr3 or None,
         curated_path=curated_path,
     )
 

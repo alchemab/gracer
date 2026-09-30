@@ -10,9 +10,10 @@ D-D fusion rate denominator = sequences with a d_call (any D1 hit).
 Sequences without a D1 hit are excluded because they can't have a D-D fusion
 by definition.
 
-GRACER D-D detection threshold (locked from source): d2_call is populated only
-when the second-D hit has ≥70% identity over ≥4 aa flank window.
-See gracer/annotation/germline.py:245-247.
+d2_call is populated when two non-overlapping D stretches each score
+_D2_MIN_SCORE (gracer/annotation/germline.py) and together beat the best
+single D. Rates are reported per sequence and per unique CDR3, since bulk
+pools carry expanded clones.
 """
 from __future__ import annotations
 
@@ -95,9 +96,17 @@ def per_cell_rates(df: pd.DataFrame) -> pd.DataFrame:
         n_dd = int((with_d1 & with_d2).sum())
         rate = n_dd / n_d1 if n_d1 else math.nan
         lo, hi = wilson_ci(n_dd, n_d1)
+        # Bulk pools carry expanded clones, which one D-D CDR3 can dominate;
+        # the unique-CDR3 rate counts each junction once.
+        u_d1 = g.loc[with_d1, "cdr3_aa"].nunique()
+        u_dd = g.loc[with_d1 & with_d2, "cdr3_aa"].nunique()
+        u_lo, u_hi = wilson_ci(u_dd, u_d1)
         rows.append({
             "cell": cell, "n_total": len(g), "n_with_d1": n_d1, "n_dd": n_dd,
             "rate": rate, "rate_lo95": lo, "rate_hi95": hi,
+            "unique_cdr3_with_d1": u_d1, "unique_cdr3_dd": u_dd,
+            "unique_rate": u_dd / u_d1 if u_d1 else math.nan,
+            "unique_rate_lo95": u_lo, "unique_rate_hi95": u_hi,
         })
     return pd.DataFrame(rows).set_index("cell").loc[CELL_ORDER].reset_index()
 

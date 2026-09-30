@@ -31,12 +31,12 @@ V/J columns are populated with `--assign-germline`. D gene columns (`d_call`, `d
 | `v_call_species` | Species of the assigned V gene |
 | `v_identity` | Fractional identity of the V region to the assigned germline |
 | `v_aa_mismatch` | Mismatch count in the V region |
-| `d_call` | D gene name (IGH, TRB, TRD only) |
+| `d_call` | D gene name (IGH, TRB, TRD only); empty when no stretch of the junction scores high enough. See the D-call note in [python-api.md](python-api.md#domainresult) |
 | `d_call_species` | Species of the assigned D gene |
-| `d_identity` | Fractional identity of the best CDR3 window to the D germline |
-| `d_aa_mismatch` | Mismatch count in the matched CDR3 window |
-| `d_frame` | Reading frame of the D gene (1/2/3 forward, -1/-2/-3 reverse complement) |
-| `d2_call` | Second D gene; present when a candidate D-D fusion is flagged at AA level in the CDR3 flanks (≥70% AA identity over ≥4 aa, non-overlapping with the primary D). NT-level validation is recommended before treating any specific call as a confirmed D-D fusion |
+| `d_identity` | Fractional identity of the matched CDR3 stretch to the D germline |
+| `d_aa_mismatch` | Mismatch count in the matched CDR3 stretch |
+| `d_frame` | Reading frame of the D gene (1/2/3 forward, -1/-2/-3 inverted, i.e. reverse complement) |
+| `d2_call` | Second D gene of a candidate D-D fusion, 3' of `d_call` and not overlapping it. NT-level validation is recommended before treating any specific call as a confirmed D-D fusion |
 | `d2_call_species` | Species of the assigned second D gene |
 | `d2_identity` | Fractional identity of the second D gene CDR3 window |
 | `d2_aa_mismatch` | Mismatch count in the second D gene window |

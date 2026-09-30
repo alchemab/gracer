@@ -1,10 +1,12 @@
 """CDR3 shuffle null: estimate the false-positive D-D fusion rate by
-shuffling the amino acid order within each real CDR3 (preserving length and
-composition) and re-scoring against GRACER's D-gene database.
+shuffling the amino acid order of each real junction and re-scoring against
+GRACER's D-gene database.
 
-The shuffle destroys V(D)J junction structure but keeps AA usage. If the
-shuffled D-D rate is comparable to the observed rate, our calls are mostly
-chance. If much lower, the observed calls reflect real recombination signal.
+Only the residues between the V- and J-explained ends are shuffled (the part
+D calling searches), so length, composition and the germline ends are kept
+and only the D/N structure is destroyed. If the shuffled D-D rate is
+comparable to the observed rate, our calls are mostly chance. If much lower,
+the observed calls reflect real recombination signal.
 
 Outputs:
   - shuffle_null_rates.tsv: per-cell observed vs shuffled D-D rates
@@ -21,7 +23,13 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from gracer.annotation.germline import _score_d_genes, _ensure_loaded
+from gracer.annotation.germline import (
+    GermlineHit,
+    _cdr3_germline_ends,
+    _ensure_loaded,
+    _germline_explained,
+    _score_d_genes,
+)
 
 BASE = Path(__file__).resolve().parent
 RESULTS_DIR = BASE / "gracer_results"
@@ -55,12 +63,18 @@ def wilson_ci(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
     return (center - half, center + half)
 
 
-def shuffle_score(cdr3: str, rng: random.Random) -> tuple[bool, bool]:
-    """Shuffle a CDR3 and re-score. Returns (has_d1, has_d2)."""
-    chars = list(cdr3)
-    rng.shuffle(chars)
-    shuf = "".join(chars)
-    d1, d2 = _score_d_genes(shuf, "H", "Homo sapiens")
+def shuffle_score(cdr3: str, v_gene: str, j_gene: str, rng: random.Random) -> tuple[bool, bool]:
+    """Shuffle a CDR3's junction interior and re-score. Returns (has_d1, has_d2)."""
+    v_tail, j_head = _cdr3_germline_ends(
+        "H", GermlineHit("Homo sapiens", v_gene, 1.0, []),
+        GermlineHit("Homo sapiens", j_gene, 1.0, []) if isinstance(j_gene, str) else None,
+    )
+    lo = _germline_explained(cdr3, v_tail, from_end=False)
+    hi = len(cdr3) - _germline_explained(cdr3[lo:], j_head, from_end=True)
+    mid = list(cdr3[lo:hi])
+    rng.shuffle(mid)
+    shuf = cdr3[:lo] + "".join(mid) + cdr3[hi:]
+    d1, d2 = _score_d_genes(shuf, "H", "Homo sapiens", v_tail, j_head)
     return d1 is not None, d2 is not None
 
 
@@ -80,8 +94,8 @@ def main():
     has_d1_shuf = np.zeros(len(df), dtype=bool)
     has_d2_shuf = np.zeros(len(df), dtype=bool)
     cdr3s = df["cdr3_aa"].tolist()
-    for i, c in enumerate(cdr3s):
-        has_d1_shuf[i], has_d2_shuf[i] = shuffle_score(c, rng)
+    for i, (c, v, j) in enumerate(zip(cdr3s, df["v_call"], df["j_call"])):
+        has_d1_shuf[i], has_d2_shuf[i] = shuffle_score(c, v, j, rng)
         if (i + 1) % 50_000 == 0:
             print(f"  {i+1:,}/{len(cdr3s):,}")
     df["shuf_has_d1"] = has_d1_shuf

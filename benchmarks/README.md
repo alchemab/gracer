@@ -80,6 +80,7 @@ listed.
 | | `qualitative/germline_numbering_audit.py`, `qualitative/mutated_cdr2_audit.py` | the §S15.1 and §S15.2 tables |
 | | `qualitative/cdr2_disagreement_audit.py` | per-tool match rates on the cross-tool CDR2 disagreement subset unchanged from the previous run |
 | Germline calling (`annotation/germline.py`) | `qualitative/light_chain_vj_attribution.py` | the §S14 table |
+| | `qualitative/d_call_agreement.py --dataset <ds> --n <n> --label <name>` | D called on real / shuffled junctions, D2 real / shuffled, right gene and window where IgBLAST's D is ≥12 nt with ≤1 mismatch: oas_heavy n=20000 37.9% / 9.6%, 0.06% / 0%, 77.9%; paired n=10000 62.4% / 14.4%, 0.11% / 0%, 93.4%; ots_paired n=10000 25.6% / 11.9%, 0% / 0%, 97.6% |
 | | `qualitative/compare.py --datasets paired --n 10000 --outdir <scratch>`, then `visualize.py --data-dir <scratch>` | §3.3 coverage and concordance |
 | Throughput or memory (runner, pools, writer) | `performance speed` / `memory --repeats 3` | same-session A/B against the previous revision, idle machine |
 

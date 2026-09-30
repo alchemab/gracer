@@ -128,10 +128,10 @@ One numbered variable domain. Multiple `DomainResult` objects appear in `Sequenc
 | `v_region` / `j_region` | `str \| None` | V/J gene region sequences |
 | `d_call` | `str \| None` | D gene name — IGH, TRB, TRD only (see note below) |
 | `d_call_species` | `str \| None` | Species of the assigned D gene |
-| `d_call_identity` | `float \| None` | Fractional identity of the best CDR3 window to the D germline |
-| `d_aa_mismatch` | `int \| None` | Mismatch count in the matched CDR3 window |
-| `d_region` | `str \| None` | CDR3 substring that best matched the D germline |
-| `d2_call` | `str \| None` | Second D gene flagged in the CDR3 flanks as an AA-level candidate D-D fusion (≥70% AA identity over ≥4 aa, non-overlapping with the primary D); `None` when absent. NT-level validation is recommended before treating any specific call as a confirmed D-D fusion |
+| `d_call_identity` | `float \| None` | Fractional identity of the matched CDR3 stretch to the D germline |
+| `d_aa_mismatch` | `int \| None` | Mismatch count in the matched CDR3 stretch |
+| `d_region` | `str \| None` | CDR3 stretch matched to the D germline |
+| `d2_call` | `str \| None` | Second D gene of a candidate D-D fusion, 3' of `d_call` and not overlapping it; `None` when absent. NT-level validation is recommended before treating any specific call as a confirmed D-D fusion |
 | `d2_call_species` | `str \| None` | Species of the assigned second D gene |
 | `d2_call_identity` | `float \| None` | Fractional identity of the second D gene CDR3 window |
 | `d2_aa_mismatch` | `int \| None` | Mismatch count in the second D gene window |
@@ -143,6 +143,22 @@ One numbered variable domain. Multiple `DomainResult` objects appear in `Sequenc
 | `fwr1_aa` … `fwr4_aa` | `str \| None` | Framework region sequences |
 | `cdr1_aa` … `cdr3_aa` | `str \| None` | CDR sequences |
 | `junction_aa` | `str \| None` | FWR3 anchor + CDR3 + FWR4 anchor |
+
+**D calls are made on amino acids and are left empty without enough evidence.**
+The CDR3 is read as V tail, N, D, N, J head. Residues the assigned V and J
+germlines explain are set aside, and each D translation, in all six frames,
+is aligned ungapped to the rest, scoring +1 per matching residue and -1 per
+mismatch over its best stretch (so trimmed D ends cost nothing). An inverted
+D (reverse-complement frame, negative `d_frame`) scores 1 less, so it needs
+one more matching residue than a forward D and loses ties to one. `d_call` is
+the best stretch scoring at least 4 (IGH) or 3 (TRB, TRD, whose D genes
+translate to only 3-5 residues). A D-D fusion is reported only when two
+non-overlapping stretches each score at least 5 and together outscore the
+best single one; `d_call` is then the 5' D and `d2_call` the 3' one. Tied
+alleles in `d_call`/`d2_call` are those scoring as well on a stretch
+overlapping that D. At these thresholds about one shuffled junction in ten
+still gets a D, and a D-D fusion almost never does; `benchmarks/qualitative/d_call_agreement.py`
+measures this and agreement with IgBLAST's nucleotide calls.
 
 ---
 

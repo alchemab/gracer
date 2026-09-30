@@ -110,34 +110,138 @@ class TestNoCReferencesWarning:
         assert "for species ['Mus musculus']" in capfd.readouterr().err
 
 
-class TestSecondDGene:
-    """D-D fusions: a second D segment in the CDR3 flanks is reported as d2."""
+def _forward_translations(allele: str) -> list[str]:
+    germline._ensure_loaded()
+    human_d = germline.all_germlines["D"]["H"]["Homo sapiens"]
+    return [seq for key, seq in human_d.items() if key.startswith(allele + "_f")]
 
-    # Exact translations of two human IGHD genes, in frame, joined by a linker.
-    D_A = "GYSSGWY"       # IGHD6-19*01, frame 2
-    D_B = "YYYDSSGYYY"    # IGHD3-22*01, frame 1
 
-    def _vh_with_cdr3_body(self, body: str) -> str:
-        start = VH.index("YYCAR") + len("YYCAR")
-        return VH[:start] + body + VH[VH.index("WGQG"):]
+def _vh_with_cdr3_body(body: str) -> str:
+    """Pembrolizumab VH with everything between CAR and WGQG replaced."""
+    start = VH.index("YYCAR") + len("YYCAR")
+    return VH[:start] + body + VH[VH.index("WGQG"):]
 
-    def test_two_planted_d_segments_are_both_reported(self):
-        seq = self._vh_with_cdr3_body("R" + self.D_B + "GG" + self.D_A + "FDY")
-        dom = number([seq], ncpu=1, assign_d_gene=True)[0].domains[0]
-        assert dom.d_call and dom.d2_call
+
+class TestDGeneCall:
+    """D1/D2 calling: where each D sits, which alleles tie, and when none is called."""
+
+    # Exact forward-frame translations of human IGHD genes.
+    D_A = "GYSSGWY"       # IGHD6-19*01, frame 1
+    D_B = "YYYDSSGYYY"    # IGHD3-22*01, frame 2
+    # Planted CDR3s end in N + IGHJ4's FDY. A D ending in Y right before FDY
+    # would lose that Y to IGHJ4, whose CDR3 head is YFDY.
+    J = "GFDY"
+
+    def _number(self, body: str):
+        return number([_vh_with_cdr3_body(body)], ncpu=1, assign_d_gene=True)[0].domains[0]
+
+    def test_two_planted_d_segments_are_reported_5_prime_first(self):
+        dom = self._number("R" + self.D_B + "GG" + self.D_A + self.J)
+        assert dom.germlines["d_region_seq"] == self.D_B
+        assert dom.germlines["d2_region_seq"] == self.D_A
         assert dom.d_call_identity == dom.d2_call_identity == 1.0
-        assert {dom.germlines["d_region_seq"], dom.germlines["d2_region_seq"]} == {self.D_A, self.D_B}
-        assert dom.d_frame is not None and dom.d2_frame is not None
         assert dom.d_aa_mismatch == dom.d2_aa_mismatch == 0
+        assert (dom.d_frame, dom.d2_frame) == (2, 1)
+
+        swapped = self._number("R" + self.D_A + "GG" + self.D_B + self.J)
+        assert swapped.germlines["d_region_seq"] == self.D_A
+        assert swapped.germlines["d2_region_seq"] == self.D_B
+
+    def test_tie_lists_hold_only_alleles_matching_their_own_window(self):
+        # Issue 02: d_call used to list IGHD3-22 too, whose match is the D2 window.
+        dom = self._number("R" + self.D_B + "GG" + self.D_A + self.J)
+        assert dom.d_call == "IGHD3-22*01,IGHD3-22*02"
+        assert dom.d2_call == "IGHD6-19*01"
+        for call, window in ((dom.d_call, self.D_B), (dom.d2_call, self.D_A)):
+            for allele in call.split(","):
+                assert any(window in t for t in _forward_translations(allele)), allele
+
+    def test_full_length_d_beats_a_short_fragment(self):
+        # Issue 03: D1 used to be TSCYT, a reverse-frame 5-mer inside the IGHD2-2 match.
+        dom = self._number("R" + "YYYGSGSYYN" + "GG" + "GYCSSTSCYT" + self.J)
+        assert dom.germlines["d_region_seq"] == "YYYGSGSYYN"
+        assert dom.d_call.startswith("IGHD3-10*01")
+        assert dom.germlines["d2_region_seq"] == "GYCSSTSCYT"
+        assert "IGHD2-2*02" in dom.d2_call.split(",")
+        assert dom.d_frame > 0 and dom.d2_frame > 0
 
     def test_single_d_segment_reports_no_d2(self):
-        seq = self._vh_with_cdr3_body("R" + self.D_B + "FDY")
-        dom = number([seq], ncpu=1, assign_d_gene=True)[0].domains[0]
+        dom = self._number("R" + self.D_B + self.J)
         assert dom.germlines["d_region_seq"] == self.D_B
         assert dom.d2_call is None
+
+    def test_trimmed_d_is_reported_over_the_matching_stretch_only(self):
+        # IGHD3-22 frame 2 with three residues trimmed from each end.
+        dom = self._number("RGP" + self.D_B[3:-3] + "P" + self.J)
+        assert dom.germlines["d_region_seq"] == self.D_B[3:-3]
+        assert dom.d_call_identity == 1.0
+
+    def test_inverted_d_is_called_in_its_reverse_frame(self):
+        dom = self._number("R" + "SSSYHHYNI" + self.J)  # IGHD2-15*01, reverse-complement frame 3
+        assert dom.d_call == "IGHD2-15*01"
+        assert dom.d_frame == -3
+        assert dom.germlines["d_region_seq"] == "SSSYHHYNI"
+
+    def test_inverted_d_needs_one_residue_more_than_forward(self):
+        # Four exact residues call a forward D (score 4) but not an inverted one (4 - 1).
+        assert self._number("RGP" + "SYHH" + "P" + self.J).d_call is None
+        assert self._number("RGP" + "SYHHY" + "P" + self.J).d_frame == -3
+
+    def test_j_encoded_residues_are_not_called_d(self):
+        # IGHJ6 contributes YYYYYGMDV to the CDR3; IGHD3 frames are Y-rich too.
+        dom = number(
+            [_vh_with_cdr3_body("RGGS" + "YYYYYGMDV")], ncpu=1, assign_d_gene=True,
+        )[0].domains[0]
+        assert dom.j_call.startswith("IGHJ6")
+        assert dom.d_call is None
+
+    def test_no_d_without_enough_evidence(self):
+        # Pembrolizumab's own CDR3 has no D stretch scoring >= 4.
+        dom = number([VH], ncpu=1, assign_d_gene=True)[0].domains[0]
+        assert dom.d_call is None and dom.d2_call is None
+
+    def test_trb_uses_its_lower_threshold(self):
+        d1, d2 = germline._score_d_genes(
+            "ASSLGTGGSYEQY", "B", "Homo sapiens", v_tail="ASS", j_head="SYEQY",
+        )
+        assert d1 is not None and d1.allele == "TRBD1*01" and d1.window == "GTGG"
+        assert d2 is None
 
     def test_light_chains_get_no_d(self):
         from _data import VL
 
         dom = number([VL], ncpu=1, assign_d_gene=True)[0].domains[0]
         assert dom.d_call is None and dom.d2_call is None
+
+
+class TestGermlineEnds:
+    def test_one_mutation_does_not_end_the_j_stretch(self):
+        assert germline._germline_explained("ARGGSYFDY", "YFDY", from_end=True) == 4
+        assert germline._germline_explained("ARGGSYFDH", "YFDY", from_end=True) == 4
+
+    def test_n_additions_end_the_v_stretch(self):
+        assert germline._germline_explained("ARGGSYFDY", "AR", from_end=False) == 2
+        assert germline._germline_explained("PRGGSYFDY", "AR", from_end=False) == 0
+
+    def test_full_j_head_comes_from_the_j_cdr3_section(self):
+        germline._ensure_loaded()
+        v = germline.GermlineHit("Homo sapiens", "IGHV3-23*01", 1.0, [])
+        j = germline.GermlineHit("Homo sapiens", "IGHJ6*02", 1.0, [])
+        assert germline._cdr3_germline_ends("H", v, j) == ("AK", "YYYYYGMDV")
+
+    def test_older_databases_fall_back_to_the_truncated_j(self, monkeypatch):
+        germline._ensure_loaded()
+        monkeypatch.delitem(germline.all_germlines, "J_cdr3")
+        v = germline.GermlineHit("Homo sapiens", "IGHV3-23*01", 1.0, [])
+        j = germline.GermlineHit("Homo sapiens", "IGHJ6*02", 1.0, [])
+        assert germline._cdr3_germline_ends("H", v, j) == ("AK", "MDV")
+
+    def test_j_cdr3_heads_stop_at_fr4(self):
+        from gracer.build_database.format_alignments import j_cdr3_heads
+
+        heads = j_cdr3_heads({
+            ("Homo_sapiens", "H"): {("Homo_sapiens", "IGHJ6*02"): "YYYYYGMDVWGQGTTVTVSS"},
+            ("Homo_sapiens", "K"): {("Homo_sapiens", "IGKJ1*01"): "WTFGQGTKVEIK"},
+        })
+        assert heads[("Homo_sapiens", "H")][("Homo_sapiens", "IGHJ6*02")] == "YYYYYGMDV"
+        assert heads[("Homo_sapiens", "K")][("Homo_sapiens", "IGKJ1*01")] == "WT"

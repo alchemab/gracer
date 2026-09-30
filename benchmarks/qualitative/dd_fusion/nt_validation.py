@@ -2,9 +2,13 @@
 
 For every sequence GRACER flagged as a D-D candidate (d2_call non-null at AA
 level), we recover the original nucleotide CDR3 from the OAS source file and
-ask: does a sliding NT scan against the IGHD nucleotide germline find two
-distinct, non-overlapping germline-D hits that each pass ≥80% NT identity over
-≥12 nt?
+ask: does an ungapped NT scan against the IGHD nucleotide germline find two
+distinct, non-overlapping germline-D stretches of ≥12 nt with at most one
+mismatch and no gaps (the bar Prabakaran et al. 2025, Commun. Biol. 8:133,
+used for D identification)? A stretch may be any part of the germline D
+(trimming removes the ends). An earlier version required 80% identity over
+the full germline length, which no trimmed D could meet; 80% over any 12 nt
+was also tried and is too loose: synonymous-codon shuffles passed 32-71%.
 
 Two null distributions:
   - codon-preserving shuffle: per codon, replace with a synonymous codon.
@@ -25,6 +29,7 @@ import gzip
 import math
 import random
 from collections import defaultdict
+from typing import Any, Callable
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -57,7 +62,7 @@ CELL_COLOR = {
 }
 
 MIN_NT_LEN = 12
-MIN_NT_IDENTITY = 0.80
+MAX_NT_MISMATCH = 1
 OVERLAP_TOL = 2     # nt — allow up to 2 nt overlap (P-nucleotide)
 N_SHUFFLES = 10     # reps for null estimation
 SEED = 42
@@ -113,6 +118,35 @@ def load_ighd_nt() -> list[tuple[str, np.ndarray]]:
 
 
 # ── NT sliding scan (D1 + masked D2) ──────────────────────────────────────────
+def _best_stretch(
+    cdr3_arr: np.ndarray, d_arr: np.ndarray, allowed: Callable[[np.ndarray, int], Any],
+) -> tuple[int, float, int, int] | None:
+    """Longest stretch of *d_arr* aligned ungapped inside the CDR3 with
+    ≤ MAX_NT_MISMATCH mismatches over ≥ MIN_NT_LEN nt, restricted to CDR3 starts where
+    ``allowed(starts, length)`` holds. Ties go to the higher identity.
+
+    Returns (length, identity, start, end) in CDR3 coordinates, or None.
+    """
+    n, L = len(cdr3_arr), len(d_arr)
+    pad = np.zeros(L, dtype=np.uint8)
+    padded = np.concatenate([pad, cdr3_arr, pad])
+    # Diagonal o puts germline position k on padded position o + k.
+    diag = np.lib.stride_tricks.sliding_window_view(padded, L)  # (n + L + 1, L)
+    match = (diag == d_arr).astype(np.int32)
+    cum = np.concatenate([np.zeros((match.shape[0], 1), np.int32), np.cumsum(match, axis=1)], axis=1)
+    for w in range(L, MIN_NT_LEN - 1, -1):
+        hits = cum[:, w:] - cum[:, :-w]  # (n_diag, L - w + 1): matches over germline [a, a + w)
+        starts = np.arange(match.shape[0])[:, None] + np.arange(L - w + 1)[None, :] - L
+        ok = (hits >= w - MAX_NT_MISMATCH) & (starts >= 0) & (starts + w <= n)
+        ok &= allowed(starts, w)
+        if ok.any():
+            best = np.where(ok, hits, -1)
+            o, a = np.unravel_index(int(best.argmax()), best.shape)
+            s = int(starts[o, a])
+            return w, float(hits[o, a]) / w, s, s + w
+    return None
+
+
 def nt_score(
     cdr3_nt: str,
     ighd: list[tuple[str, np.ndarray]],
@@ -122,68 +156,30 @@ def nt_score(
 ]:
     """Return (d1_name, d1_id, d1_start, d1_end, d2_name, d2_id, d2_start, d2_end).
 
-    Returns Nones / zeros where a hit doesn't pass the threshold.
-    A hit passes if window length ≥ MIN_NT_LEN AND identity ≥ MIN_NT_IDENTITY.
+    A hit is any stretch of a germline D of ≥ MIN_NT_LEN nt with ≤
+    MAX_NT_MISMATCH mismatches, since trimming leaves only part of the gene. D1 is the
+    longest hit; D2 the longest hit elsewhere, overlapping D1 by at most
+    OVERLAP_TOL nt (P-nucleotides). Nones / zeros where there is no hit.
     """
-    cdr3 = cdr3_nt.upper()
-    cdr3_arr = np.frombuffer(cdr3.encode("ascii"), dtype=np.uint8)
-    cdr3_len = len(cdr3_arr)
+    cdr3_arr = np.frombuffer(cdr3_nt.upper().encode("ascii"), dtype=np.uint8)
 
-    # ── Pass 1: D1 ─────────────────────────────────────────────────────────────
-    d1_name = None
-    d1_id = 0.0
-    d1_start = 0
-    d1_end = 0
-    per_allele_scores: list[tuple[str, int, np.ndarray]] = []  # (name, d_len, score_per_window)
-    for name, d_arr in ighd:
-        d_len = len(d_arr)
-        if d_len < MIN_NT_LEN or d_len > cdr3_len:
-            continue
-        windows = np.lib.stride_tricks.sliding_window_view(cdr3_arr, d_len)
-        scores = (windows == d_arr).sum(axis=1) / d_len
-        per_allele_scores.append((name, d_len, scores))
-        wi = int(scores.argmax())
-        if scores[wi] > d1_id:
-            d1_id = float(scores[wi])
-            d1_name = name
-            d1_start = wi
-            d1_end = wi + d_len
+    def best(allowed) -> tuple[str | None, int, float, int, int]:
+        top: tuple[str | None, int, float, int, int] = (None, 0, 0.0, 0, 0)
+        for name, d_arr in ighd:
+            hit = _best_stretch(cdr3_arr, d_arr, allowed)
+            if hit is not None and (hit[0], hit[1]) > (top[1], top[2]):
+                top = (name, *hit)
+        return top
 
-    if d1_id < MIN_NT_IDENTITY:
+    d1_name, _, d1_id, d1_s, d1_e = best(lambda starts, w: True)
+    if d1_name is None:
         return (None, 0.0, 0, 0, None, 0.0, 0, 0)
-
-    # ── Pass 2: D2 in flanks (mask D1 window with OVERLAP_TOL relaxation) ─────
-    mask_left = max(0, d1_start - (- OVERLAP_TOL))     # = d1_start + OVERLAP_TOL
-    mask_right = max(0, d1_end - OVERLAP_TOL)
-    # Above is wrong: we want to mask the D1 footprint MINUS the tol on each side,
-    # so that a D2 window can overlap D1 by up to OVERLAP_TOL nt.
-    # A D2 hit at start s and length L overlaps D1 iff s < d1_end AND s+L > d1_start.
-    # Allow up to OVERLAP_TOL overlap → require either (s + L) ≤ d1_start + OVERLAP_TOL
-    # OR s ≥ d1_end - OVERLAP_TOL.
-    d2_name = None
-    d2_id = 0.0
-    d2_start = 0
-    d2_end = 0
-    for name, d_len, scores in per_allele_scores:
-        # Build mask of valid window starts: True if non-overlapping (with tol).
-        n_wins = scores.shape[0]
-        starts = np.arange(n_wins)
-        ends = starts + d_len
-        valid = (ends <= d1_start + OVERLAP_TOL) | (starts >= d1_end - OVERLAP_TOL)
-        if not valid.any():
-            continue
-        masked_scores = np.where(valid, scores, -1.0)
-        wi = int(masked_scores.argmax())
-        if masked_scores[wi] > d2_id:
-            d2_id = float(masked_scores[wi])
-            d2_name = name
-            d2_start = wi
-            d2_end = wi + d_len
-
-    if d2_id < MIN_NT_IDENTITY:
-        return (d1_name, d1_id, d1_start, d1_end, None, 0.0, 0, 0)
-
-    return (d1_name, d1_id, d1_start, d1_end, d2_name, d2_id, d2_start, d2_end)
+    d2_name, _, d2_id, d2_s, d2_e = best(
+        lambda starts, w: (starts + w <= d1_s + OVERLAP_TOL) | (starts >= d1_e - OVERLAP_TOL)
+    )
+    if d2_name is None:
+        return (d1_name, d1_id, d1_s, d1_e, None, 0.0, 0, 0)
+    return (d1_name, d1_id, d1_s, d1_e, d2_name, d2_id, d2_s, d2_e)
 
 
 # ── Null shuffles ─────────────────────────────────────────────────────────────

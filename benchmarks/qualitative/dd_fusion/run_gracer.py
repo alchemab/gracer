@@ -7,9 +7,9 @@ Output: dd_fusion/gracer_results/<cell>__<donor>.csv.gz
                  chain_type, v_call, j_call, d_call, d_call_identity,
                  d2_call, d2_call_identity, cdr3_aa, cdr3_aa_len
 
-D-D fusion detection threshold is GRACER's compiled-in default
-(_D2_MIN_IDENTITY = 0.70, _D2_MIN_COVERAGE = 4 aa) — see
-gracer/annotation/germline.py:245-247.
+D-D fusion detection uses GRACER's compiled-in defaults (_D2_MIN_SCORE and
+_D_MIN_SCORE in gracer/annotation/germline.py). Outputs that already exist
+are skipped, so delete gracer_results/ after changing the caller.
 """
 from __future__ import annotations
 

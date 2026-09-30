@@ -78,14 +78,12 @@ all_species: list[str] = []
 #                                                   'n_nongap': ndarray (n_genes,)}
 _germline_np: dict[tuple[str, str], Any] = {}
 
-# D/C genes use variable-length raw AA sequences, scored by sliding window
-# rather than against the 128-state IMGT matrices used for V/J. Grouped by
-# allele length so each group scores in one numpy call.
-# Layout: _dc_germlines_np[("D", chain_type, species)] = list of dicts (one per unique d_len):
-#   {"d_len": int, "base_alleles": [str, ...], "frames": [int|None, ...],
-#    "d_matrix": (n, d_len) uint8, "x_masks": (n, d_len) bool,
-#    "scored_lens": (n,) float32, "stop_penalties": (n,) float32}
-# and _dc_germlines_np[("C", chain_type, species)] = list of
+# D/C genes use variable-length raw AA sequences rather than the 128-state
+# IMGT matrices used for V/J.
+# Layout: _dc_germlines_np[("D", chain_type, species)] = [one dict] (see _d_table):
+#   {"alleles": [[(allele, frame), ...] per row], "inverted": (n,) bool,
+#    "matrix_t": (d_max, n) uint8, "miss_t": (d_max, n, 1) int8}
+# and _dc_germlines_np[("C", chain_type, species)] = list of dicts (one per unique c_len):
 #   {"c_len": int, "alleles": [str, ...], "c_matrix": (n, c_len) uint8}
 _dc_germlines_np: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
 
@@ -118,7 +116,7 @@ def _ensure_loaded() -> None:
             entry = _vj_matrix(gene_type, by_species)
             if entry is not None:
                 _germline_np[(gene_type, chain_type)] = entry
-    for gene_type, build in (("D", _d_length_groups), ("C", _c_length_groups)):
+    for gene_type, build in (("D", _d_table), ("C", _c_length_groups)):
         for chain_type, by_species in all_germlines.get(gene_type, {}).items():
             for species, alleles in by_species.items():
                 _dc_germlines_np[(gene_type, chain_type, species)] = build(alleles)
@@ -154,38 +152,40 @@ def _vj_matrix(gene_type: str, by_species: dict[str, dict[str, str]]) -> dict[st
     }
 
 
-def _d_length_groups(alleles: dict[str, str]) -> list[dict[str, Any]]:
-    """D alleles of one chain type and species, grouped by length.
+def _d_table(alleles: dict[str, str]) -> list[dict[str, Any]]:
+    """D translations of one chain type and species in all six frames
+    (``_f1`` … ``_rf3``, see translate._d_six_frame), as one padded matrix with
+    one row per distinct (translation, orientation).
 
-    Each allele is one reading frame of a D gene (``_f1`` … ``_rf3`` suffix,
-    see translate._d_six_frame); stop codons are stored as X, masked out of
-    the match count and penalised 0.95 per stop.
+    ``inverted`` marks reverse-complement rows, which _score_d_genes holds to a
+    higher bar (_D_INVERTED_PENALTY). ``miss`` is what a non-matching position
+    scores: -1, or -d_max at a stop codon so that no stretch runs through one.
+    Padding is 0 and stops are 1, so neither ever matches a residue.
     """
-    by_len: dict[int, list[tuple[str, Any, Any, int, float, int | None]]] = defaultdict(list)
+    by_seq: dict[tuple[str, bool], list[tuple[str, int]]] = defaultdict(list)
     for allele, d_seq in alleles.items():
         m = _D_ALLELE_FRAME_RE.search(allele)
-        frame: int | None = None
-        if m:
-            tag = m.group(1)
-            frame = int(tag[-1]) if tag.startswith("f") else -int(tag[-1])
-        d_arr = np.frombuffer(d_seq.encode("ascii"), dtype=np.uint8)
-        n_stops = d_seq.count("X")
-        by_len[len(d_arr)].append((
-            _D_ALLELE_FRAME_RE.sub("", allele), d_arr, d_arr != ord("X"),
-            len(d_seq) - n_stops, 0.95 ** n_stops, frame,
-        ))
-    return [
-        {
-            "d_len": d_len,
-            "base_alleles": [g[0] for g in grp],
-            "frames":       [g[5] for g in grp],
-            "d_matrix":     np.vstack([g[1] for g in grp]),
-            "x_masks":      np.vstack([g[2] for g in grp]),
-            "scored_lens":  np.array([g[3] for g in grp], dtype=np.float32),
-            "stop_penalties": np.array([g[4] for g in grp], dtype=np.float32),
-        }
-        for d_len, grp in sorted(by_len.items())
-    ]
+        if m is None:
+            continue
+        tag = m.group(1)
+        inverted = tag.startswith("r")
+        frame = -int(tag[-1]) if inverted else int(tag[-1])
+        by_seq[(d_seq, inverted)].append((_D_ALLELE_FRAME_RE.sub("", allele), frame))
+    if not by_seq:
+        return []
+    rows = sorted((sorted(hits), d_seq, inverted) for (d_seq, inverted), hits in by_seq.items())
+    d_max = max(len(d_seq) for _, d_seq, _ in rows)
+    matrix = np.zeros((len(rows), d_max), dtype=np.uint8)
+    for i, (_, d_seq, _) in enumerate(rows):
+        matrix[i, : len(d_seq)] = np.frombuffer(d_seq.replace("X", "\x01").encode("ascii"), dtype=np.uint8)
+    miss = np.where(matrix == 1, -d_max, -1).astype(np.int8)
+    # Stored transposed, (d_max, n_rows): see _d_scores.
+    return [{
+        "alleles": [hits for hits, _, _ in rows],
+        "inverted": np.array([inverted for _, _, inverted in rows]),
+        "matrix_t": np.ascontiguousarray(matrix.T),
+        "miss_t": np.ascontiguousarray(miss.T)[:, :, None],
+    }]
 
 
 def _c_length_groups(alleles: dict[str, str]) -> list[dict[str, Any]]:
@@ -220,123 +220,182 @@ def _build_state_bytes(state_vector: list[tuple[tuple[int, str], int | None]], s
 _D_CHAINS = frozenset(("H", "B", "D"))
 _D_ALLELE_FRAME_RE = re.compile(r"_(r?f[123])$")
 
-# Minimum thresholds for reporting a second D segment (D-D fusion).
-_D2_MIN_IDENTITY: float = 0.7
-_D2_MIN_COVERAGE: int = 4  # minimum D allele length considered for D2
+# A D segment scores +1 per residue matching the germline and -1 per mismatch,
+# over the best-scoring stretch of the allele, so trimmed ends cost nothing.
+# The minimums leave about one shuffled junction in ten with a D
+# (benchmarks/qualitative/d_call_agreement.py); TRB/TRD D genes translate to
+# only 3-5 residues and could never reach the IGH bar.
+_D_MIN_SCORE = {"H": 4, "B": 3, "D": 3}
+# Each D of a D-D pair must reach this on its own. At 4, real repertoires get
+# D-D calls about as often as shuffled junctions do.
+_D2_MIN_SCORE = 5
+# Inverted D (reverse-complement frames) scores this much less, so it needs one
+# more matching residue than a forward D and loses ties to one. Scored equally
+# it won 8% of calls; inverted D is 0.07-1.2% of repertoires (Prabakaran et al.
+# 2025, Commun. Biol. 8:133).
+_D_INVERTED_PENALTY = 1
+# V/J anchoring scores -2 per mismatch, so one somatic mutation does not end
+# the germline-explained stretch but a run of N additions does.
+_EDGE_MISMATCH = 2
 
 
-def _tied_alleles(
-    group_scores: list[tuple[dict[str, Any], int, Any]], identity: float, species: str,
-) -> list[tuple[str, str]]:
-    """(species, allele) for every allele whose best window scores *identity*,
-    sorted by allele name."""
-    names: dict[str, None] = {}
-    for group, _d_len, scores in group_scores:
-        for ai in np.where(scores.max(axis=1) == identity)[0]:
-            names.setdefault(group["base_alleles"][int(ai)])
-    return sorted([(species, a) for a in names], key=lambda x: x[1])
+def _germline_explained(cdr3: str, germline: str, from_end: bool) -> int:
+    """How many CDR3 residues, from its start (V) or end (J), *germline* explains:
+    the best-scoring stretch anchored at that end."""
+    if from_end:
+        cdr3, germline = cdr3[::-1], germline[::-1]
+    best = best_k = run = 0
+    for k, (a, g) in enumerate(zip(cdr3, germline), 1):
+        run += 1 if a == g else -_EDGE_MISMATCH
+        if run > best:
+            best, best_k = run, k
+    return best_k
+
+
+def _cdr3_germline_ends(chain_type: str, v_hit: GermlineHit, j_hit: GermlineHit | None) -> tuple[str, str]:
+    """The assigned V germline's CDR3 tail and J germline's CDR3 head.
+
+    The 128-state J rows keep only the last 14 J residues (IMGT 115-128), so the
+    full head comes from the ``J_cdr3`` section; databases built before it
+    existed fall back to the truncated one.
+    """
+    v_seq = all_germlines["V"][chain_type][v_hit.species].get(v_hit.gene, "")
+    v_tail = v_seq[_CDR3_SLICE["V"]].replace("-", "")
+    if j_hit is None:
+        return v_tail, ""
+    j_head = all_germlines.get("J_cdr3", {}).get(chain_type, {}).get(j_hit.species, {}).get(j_hit.gene)
+    if j_head is None:
+        j_seq = all_germlines["J"][chain_type][j_hit.species].get(j_hit.gene, "")
+        j_head = j_seq[_CDR3_SLICE["J"]].replace("-", "")
+    return v_tail, j_head
+
+
+def _d_scores(region: str, table: dict[str, Any]) -> tuple[Any, Any]:
+    """Score of the best ungapped stretch of every D translation on every
+    diagonal of *region*: ``(score, cumulative)``, score (n_rows, n_diagonals).
+
+    Max-subarray by prefix sums: the best stretch ending at k scores
+    ``P[k] - min(P[:k + 1])`` with ``P`` the running sum and ``P[-1] = 0``.
+    Position along the allele is the leading axis so that every accumulate
+    sweeps whole contiguous (row, diagonal) planes.
+    """
+    d_max = table["matrix_t"].shape[0]
+    pad = b"\x02" * (d_max - 1)  # matches neither residues nor padding
+    padded = np.frombuffer(pad + region.encode("ascii") + pad, dtype=np.uint8)
+    windows_t = np.lib.stride_tricks.sliding_window_view(padded, d_max).T  # (d_max, n_diagonals)
+    steps = np.where(windows_t[:, None, :] == table["matrix_t"][:, :, None], 1, table["miss_t"])
+    cumulative = np.cumsum(steps, axis=0, dtype=np.int16)
+    run_min = np.minimum(np.minimum.accumulate(cumulative, axis=0), 0)
+    return (cumulative - run_min).max(axis=0), cumulative
+
+
+def _d_spans(cumulative: Any, rows: Any, cols: Any) -> tuple[Any, Any]:
+    """[start, end) in region coordinates of the best stretch in each (row, col)
+    cell; the shortest one when several share the score."""
+    d_max = cumulative.shape[0]
+    prefix = np.zeros((len(rows), d_max + 1), dtype=np.int16)
+    prefix[:, 1:] = cumulative[:, rows, cols].T
+    run_min = np.minimum.accumulate(prefix, axis=1)
+    end = (prefix - run_min).argmax(axis=1)
+    min_at = np.maximum.accumulate(np.where(prefix == run_min, np.arange(d_max + 1), 0), axis=1)
+    start = min_at[np.arange(len(rows)), end]
+    offset = cols - (d_max - 1)
+    return start + offset, end + offset
+
+
+def _best(rank: Any, allowed: Any) -> int:
+    """Index of the top-ranked allowed candidate (see _score_d_genes), or -1
+    when none is allowed."""
+    key = np.where(allowed, rank, -1)
+    k = int(key.argmax())
+    return k if key[k] >= 0 else -1
+
+
+def _best_pair(
+    score: Any, start: Any, end: Any, rank: Any, single: int, region_len: int,
+) -> tuple[int, int] | None:
+    """The best two non-overlapping candidates, 5' first, when each reaches
+    _D2_MIN_SCORE and together they outscore the best single one."""
+    ok = score >= _D2_MIN_SCORE
+    if np.count_nonzero(ok) < 2:
+        return None
+    # Best score of a candidate ending at or before each cut, and starting at or after it.
+    ends_by = np.full(region_len + 1, -1, dtype=np.int32)
+    np.maximum.at(ends_by, end[ok], score[ok])
+    ends_by = np.maximum.accumulate(ends_by)
+    starts_from = np.full(region_len + 1, -1, dtype=np.int32)
+    np.maximum.at(starts_from, start[ok], score[ok])
+    starts_from = np.maximum.accumulate(starts_from[::-1])[::-1]
+    total = np.where((ends_by >= 0) & (starts_from >= 0), ends_by + starts_from, -1)
+    cut = int(total.argmax())
+    if total[cut] <= single:
+        return None
+    return _best(rank, ok & (end <= cut)), _best(rank, ok & (start >= cut))
 
 
 def _score_d_genes(
     cdr3_aa: str,
     chain_type: str,
     species: str,
+    v_tail: str = "",
+    j_head: str = "",
 ) -> tuple[_DHit | None, _DHit | None]:
-    """Single-pass CDR3 scan for D1 (global best) followed by D2 (best in flanks).
+    """D segments of a CDR3, 5' first: ``(d1, d2)``.
 
-    Shared setup (cdr3.upper(), allele lookup) runs once for both passes.
-    Returns (d1, d2). d2 is None when no second D segment meets _D2_MIN_IDENTITY/_D2_MIN_COVERAGE.
+    The CDR3 is read as V tail, N, D, N, J head, so residues the assigned V
+    and J germlines already explain (*v_tail*, *j_head*) are set aside first and
+    D is sought only in the junction between them. Every D allele, in all six
+    frames, is aligned ungapped and locally: its best-scoring stretch on each
+    diagonal, since exonuclease trimming removes D ends. Inverted frames score
+    _D_INVERTED_PENALTY less. The call is the best single
+    stretch, or two non-overlapping stretches when both reach _D2_MIN_SCORE
+    and together outscore the single one (a D-D fusion is two D genes joined,
+    so they cannot share residues).
+
+    Each hit's tie list holds every allele that scores as well on a stretch
+    overlapping that hit, never one that matched elsewhere in the CDR3.
     """
     if chain_type not in _D_CHAINS or not cdr3_aa:
         return None, None
-
-    length_groups = _dc_germlines_np.get(("D", chain_type, species))
-    if not length_groups:
+    tables = _dc_germlines_np.get(("D", chain_type, species))
+    if not tables:
         return None, None
+    table = tables[0]
 
-    cdr3_upper = cdr3_aa.upper()
-    cdr3_len = len(cdr3_upper)
-    cdr3_arr = np.frombuffer(cdr3_upper.encode("ascii"), dtype=np.uint8)
-
-    # ── Score every length group via 3D tensor comparison ────────────────────
-    # windows: (n_windows, d_len)  d_matrix: (n_alleles, d_len)
-    # → scores: (n_alleles, n_windows) in one numpy call per length group
-    group_scores: list[tuple[dict[str, Any], int, Any]] = []
-    for group in length_groups:
-        d_len = group["d_len"]
-        if d_len > cdr3_len:
-            continue
-        windows = np.lib.stride_tricks.sliding_window_view(cdr3_arr, d_len)
-        matches = ((windows[None] == group["d_matrix"][:, None]) & group["x_masks"][:, None]).sum(axis=2)
-        scores = matches / group["scored_lens"][:, None] * group["stop_penalties"][:, None]
-        group_scores.append((group, d_len, scores))
-
-    if not group_scores:
+    cdr3 = cdr3_aa.upper()
+    lo = _germline_explained(cdr3, v_tail, from_end=False)
+    hi = len(cdr3) - _germline_explained(cdr3[lo:], j_head, from_end=True)
+    min_score = _D_MIN_SCORE[chain_type]
+    if hi - lo < min_score:
         return None, None
-
-    # ── Find global D1 best ───────────────────────────────────────────────────
-    d1_allele: str | None = None
-    d1_identity = 0.0
-    d1_window = ""
-    d1_frame: int | None = None
-    d1_start = 0
-    d1_end = 0
-
-    for group, d_len, scores in group_scores:
-        ai, wi = np.unravel_index(int(scores.argmax()), scores.shape)
-        identity = float(scores[ai, wi])
-        if identity > d1_identity:
-            d1_identity = identity
-            d1_allele   = group["base_alleles"][int(ai)]
-            d1_start    = int(wi)
-            d1_end      = d1_start + d_len
-            d1_window   = cdr3_upper[d1_start:d1_end]
-            d1_frame    = group["frames"][int(ai)]
-
-    if d1_allele is None:
+    region = cdr3[lo:hi]
+    raw_matrix, cumulative = _d_scores(region, table)
+    inverted = table["inverted"]
+    rows, cols = np.nonzero(raw_matrix - _D_INVERTED_PENALTY * inverted[:, None] >= min_score)
+    if not len(rows):
         return None, None
+    raw = raw_matrix[rows, cols].astype(np.int32)
+    forward = ~inverted[rows]
+    score = raw - _D_INVERTED_PENALTY * ~forward
+    start, end = _d_spans(cumulative, rows, cols)
+    # Higher score first; at equal score forward before inverted, then the
+    # longer stretch, then the row that sorts first (argmax takes the first).
+    rank = ((score * 2 + forward) * 64 + (end - start)).astype(np.int64)
 
-    d1 = _DHit(
-        d1_allele, d1_identity, d1_window, d1_frame,
-        _tied_alleles(group_scores, d1_identity, species),
-    )
+    def hit(k: int) -> _DHit:
+        s, e = int(start[k]), int(end[k])
+        tied = (score == score[k]) & (start < e) & (end > s)
+        names = sorted({a for r in rows[tied] for a, _ in table["alleles"][r]})
+        allele, frame = table["alleles"][rows[k]][0]
+        # Every position inside a stretch is a match (+1) or a mismatch (-1).
+        identity = (int(raw[k]) + e - s) / (2 * (e - s))
+        return _DHit(allele, identity, region[s:e], frame, [(species, a) for a in names])
 
-    # ── Pass 2: flank scan (D2, D-D fusion) ───────────────────────────────────
-    if d1_start < _D2_MIN_COVERAGE and cdr3_len - d1_end < _D2_MIN_COVERAGE:
-        return d1, None
-
-    d2_allele: str | None = None
-    d2_identity = 0.0
-    d2_window = ""
-    d2_frame: int | None = None
-    d2_group_scores: list[tuple[dict[str, Any], int, Any]] = []
-
-    for group, d_len, scores in group_scores:
-        if d_len < _D2_MIN_COVERAGE:
-            continue
-        scores_flank = scores.copy()
-        left_end    = max(0, d1_start - d_len + 1)
-        right_start = min(scores.shape[1], d1_end)
-        if left_end < right_start:
-            scores_flank[:, left_end:right_start] = -1.0
-        d2_group_scores.append((group, d_len, scores_flank))
-        ai, wi = np.unravel_index(int(scores_flank.argmax()), scores_flank.shape)
-        identity = float(scores_flank[ai, wi])
-        if identity > d2_identity:
-            d2_identity = identity
-            d2_allele   = group["base_alleles"][int(ai)]
-            d2_start    = int(wi)
-            d2_window   = cdr3_upper[d2_start:d2_start + d_len]
-            d2_frame    = group["frames"][int(ai)]
-
-    if d2_identity < _D2_MIN_IDENTITY or d2_allele is None:
-        return d1, None
-
-    d2 = _DHit(
-        d2_allele, d2_identity, d2_window, d2_frame,
-        _tied_alleles(d2_group_scores, d2_identity, species),
-    )
-    return d1, d2
+    single = _best(rank, np.ones(len(score), dtype=bool))
+    pair = _best_pair(score, start, end, rank, int(score[single]), len(region))
+    if pair is None:
+        return hit(single), None
+    return hit(pair[0]), hit(pair[1])
 
 
 def _score_c_gene(
@@ -572,7 +631,8 @@ def _batch_germline_assignment(
             continue
         v_species = v_hit.species
         if assign_d_gene and chain_type in _D_CHAINS and cdr3_aa:
-            d1, d2 = _score_d_genes(cdr3_aa, chain_type, v_species)
+            v_tail, j_head = _cdr3_germline_ends(chain_type, v_hit, results[idx]["j_gene"])
+            d1, d2 = _score_d_genes(cdr3_aa, chain_type, v_species, v_tail, j_head)
             if d1 is not None:
                 results[idx]["d_gene"] = GermlineHit(v_species, d1.allele, d1.identity, d1.tied)
                 results[idx]["d_region_seq"] = d1.window

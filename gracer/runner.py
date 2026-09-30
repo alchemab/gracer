@@ -11,7 +11,7 @@ from uuid import uuid4
 from multiprocessing import Pool
 from multiprocessing.pool import Pool as MPPool
 from pathlib import Path
-from typing import Any, Callable, Iterable, Iterator, TypeVar
+from typing import Any, Callable, Iterable, Iterator, NamedTuple, TypeVar
 
 _POOL_CTX = multiprocessing.get_context("spawn")
 
@@ -607,6 +607,19 @@ def _row_batch(
     return _RowBatch(rows, layouts, present, msg, len(ids))
 
 
+class _NumberOpts(NamedTuple):
+    """How to number and annotate aligned domains: the arguments of
+    :func:`number_sequences_from_alignment` after the alignments, in its
+    order. One picklable value, so it travels to pool workers intact."""
+
+    scheme: str
+    restrict: frozenset[str] | set[str]
+    assign_germline: bool
+    assign_d_gene: bool
+    assign_c_gene: bool
+    species: list[str] | None
+
+
 def _run_hmmer_grouped(
     seqs: list[tuple[str, str]],
     preds: list[str | None],
@@ -640,24 +653,19 @@ def _run_hmmer_grouped(
     return alignments
 
 
-def _hmm_align_and_number_worker(args: tuple[Any, ...]) -> Any:
+def _hmm_align_and_number_worker(
+    args: tuple[list[tuple[str, str]], list[str | None], str, float, _NumberOpts,
+                "tuple[bool, str] | None"],
+) -> Any:
     """Combined worker: HMM scan (grouped by pre-classification prediction, if
     supplied) then numbering on the chunk, all in-process. Returns
-    list[SequenceResult], or the AIRR-row output when ``emit_rows`` (the
-    optional 11th element: annotate_regions flag) is not None."""
-    (
-        chunk_seqs, chunk_preds, database, score_threshold, scheme, restrict,
-        assign_germline, assign_d_gene, assign_c_gene, species,
-    ) = args[:10]
-    emit_rows = args[10] if len(args) > 10 else None
+    list[SequenceResult], or the AIRR-row output when ``emit_rows`` is set."""
+    chunk_seqs, chunk_preds, database, score_threshold, opts, emit_rows = args
     alignments = _run_hmmer_grouped(
-        chunk_seqs, chunk_preds, frozenset(restrict), 1,
-        database, score_threshold, species,
+        chunk_seqs, chunk_preds, frozenset(opts.restrict), 1,
+        database, score_threshold, opts.species,
     )
-    results = number_sequences_from_alignment(
-        chunk_seqs, alignments, scheme, restrict,
-        assign_germline, assign_d_gene, assign_c_gene, species,
-    )
+    results = number_sequences_from_alignment(chunk_seqs, alignments, *opts)
     if emit_rows is not None:
         return _rows_from_results(results, emit_rows)
     return results
@@ -672,12 +680,7 @@ def _hmm_pool_batch(
     needs_preclass: bool,
     database: str,
     score_threshold: float,
-    scheme: str,
-    restrict: frozenset[str] | set[str],
-    assign_germline: bool,
-    assign_d_gene: bool,
-    assign_c_gene: bool,
-    species: list[str] | None,
+    opts: _NumberOpts,
     emit_rows: tuple[bool, str] | None = None,
 ) -> Any:
     """Dispatch one batch through the combined-worker HMMer path. Runs
@@ -709,9 +712,7 @@ def _hmm_pool_batch(
         (
             batch_seqs[i:i + chunksize],
             preds[i:i + chunksize],
-            database, score_threshold, scheme, restrict,
-            assign_germline, assign_d_gene, assign_c_gene, species,
-            emit_rows,
+            database, score_threshold, opts, emit_rows,
         )
         for i in range(0, len(batch_seqs), chunksize)
     ]
@@ -734,31 +735,26 @@ def _nw_pool_init(sp_profiles: list[Profile]) -> None:
     _WORKER_NW_BUCKETS = bucket_profiles(sp_profiles)
 
 
-def _nw_shared_worker(args: tuple[Any, ...]) -> Any:
+def _nw_shared_worker(
+    args: tuple[list[tuple[str, str]], float, _NumberOpts, "tuple[bool, str] | None"],
+) -> Any:
     """profile-NW worker that reads sp_profiles from the worker-init global.
 
     Avoids re-pickling sp_profiles into every pool.map call; the initializer
     broadcasts the profiles once at Pool spawn time. Returns
-    list[SequenceResult], or the AIRR-row output when ``emit_rows`` (the
-    optional 9th element: annotate_regions flag) is not None.
+    list[SequenceResult], or the AIRR-row output when ``emit_rows`` is set.
     """
     # Imported here, not at module scope: this pulls numba (~44 MB).
     from .numbering.profile_nw import _process_sequence
 
-    (
-        chunk_seqs, score_threshold, scheme, restrict,
-        assign_germline, assign_d_gene, assign_c_gene, species,
-    ) = args[:8]
-    emit_rows = args[8] if len(args) > 8 else None
+    chunk_seqs, score_threshold, opts, emit_rows = args
     sp_profiles = _WORKER_SP_PROFILES
     assert sp_profiles is not None, "_nw_pool_init must set _WORKER_SP_PROFILES"
     alignments = [
         _process_sequence(seq, sp_profiles, score_threshold, _WORKER_NW_BUCKETS)
         for _, seq in chunk_seqs
     ]
-    results = number_sequences_from_alignment(
-        chunk_seqs, alignments, scheme, restrict, assign_germline, assign_d_gene, assign_c_gene, species
-    )
+    results = number_sequences_from_alignment(chunk_seqs, alignments, *opts)
     if emit_rows is not None:
         return _rows_from_results(results, emit_rows, check_nw_truncation=True)
     return results
@@ -769,12 +765,7 @@ def _nw_pool_batch(
     pool: Any,
     n_chunks: int,
     score_threshold: float,
-    scheme: str,
-    restrict: frozenset[str] | set[str],
-    assign_germline: bool,
-    assign_d_gene: bool,
-    assign_c_gene: bool,
-    species: list[str] | None,
+    opts: _NumberOpts,
     emit_rows: tuple[bool, str] | None = None,
 ) -> Any:
     """Dispatch one batch through the profile-NW pool (workers set up by
@@ -784,12 +775,7 @@ def _nw_pool_batch(
     combined _RowOutput when ``emit_rows`` is set."""
     chunksize = max(1, math.ceil(len(batch_seqs) / n_chunks))
     chunk_args = [
-        (
-            batch_seqs[i:i + chunksize],
-            score_threshold, scheme, restrict,
-            assign_germline, assign_d_gene, assign_c_gene, species,
-            emit_rows,
-        )
+        (batch_seqs[i:i + chunksize], score_threshold, opts, emit_rows)
         for i in range(0, len(batch_seqs), chunksize)
     ]
     outputs = pool.map(_nw_shared_worker, chunk_args)
@@ -839,12 +825,7 @@ def _align_and_number_serial(
     ncpu: int,
     database: str,
     score_threshold: float,
-    scheme: str,
-    restrict: frozenset[str] | set[str],
-    assign_germline: bool,
-    assign_d_gene: bool,
-    assign_c_gene: bool,
-    species: list[str] | None,
+    opts: _NumberOpts,
 ) -> list[SequenceResult]:
     """Align one batch on the main process, then number it — the no-pool path.
 
@@ -857,7 +838,7 @@ def _align_and_number_serial(
     if backend == "hmmer":
         alignments = _hmmer_scan_batch(
             batch_seqs, pre_profiles or [], ncpu, database,
-            score_threshold, species, restrict,
+            score_threshold, opts.species, opts.restrict,
         )
     else:
         # Imported here, not at module scope: this pulls numba (~44 MB).
@@ -865,12 +846,9 @@ def _align_and_number_serial(
         alignments = run_profile_nw(
             batch_seqs, ncpu=1, hmm_database=database,
             score_threshold=score_threshold,
-            hmmer_species=species, restrict=restrict,
+            hmmer_species=opts.species, restrict=opts.restrict,
         )
-    return number_sequences_from_alignment(
-        batch_seqs, alignments, scheme, restrict,
-        assign_germline, assign_d_gene, assign_c_gene, species,
-    )
+    return number_sequences_from_alignment(batch_seqs, alignments, *opts)
 
 
 def _number_sequence_from_alignment(
@@ -1197,6 +1175,7 @@ def number(
     score_threshold = _resolve_score_threshold(score_threshold, backend)
     scheme = _validate_scheme(scheme)
     restrict = _resolve_restrict(restrict, scheme)
+    opts = _NumberOpts(scheme, restrict, assign_germline, assign_d_gene, assign_c_gene, species)
     _ensure_loaded()
 
     # Global dedup distinguishes number() from stream() (which dedups
@@ -1230,8 +1209,7 @@ def number(
         with _POOL_CTX.Pool(pool_width, initializer=_nw_pool_init, initargs=(sp_profiles,)) as pool:
             unique_results = _nw_pool_batch(
                 all_named, pool, pool_width * 4,
-                score_threshold, scheme, restrict,
-                assign_germline, assign_d_gene, assign_c_gene, species,
+                score_threshold, opts,
             )
     elif backend == "hmmer":
         needs_preclass = _spans_buckets(restrict)
@@ -1244,8 +1222,7 @@ def number(
         if pool_width <= 1:
             unique_results = _align_and_number_serial(
                 all_named, backend, pre_profiles, ncpu,
-                database, score_threshold, scheme, restrict,
-                assign_germline, assign_d_gene, assign_c_gene, species,
+                database, score_threshold, opts,
             )
         else:
             with _POOL_CTX.Pool(
@@ -1255,8 +1232,7 @@ def number(
                 unique_results = _hmm_pool_batch(
                     all_named, pool, ncpu, pool_width * 4,
                     pre_profiles, needs_preclass,
-                    database, score_threshold, scheme, restrict,
-                    assign_germline, assign_d_gene, assign_c_gene, species,
+                    database, score_threshold, opts,
                 )
     else:
         # Serial nw path: the `elif` above catches hmmer, so backend is "nw"
@@ -1264,8 +1240,7 @@ def number(
         for batch_seqs in _grouper(batch_size, all_named):
             unique_results.extend(_align_and_number_serial(
                 batch_seqs, backend, None, 1,
-                database, score_threshold, scheme, restrict,
-                assign_germline, assign_d_gene, assign_c_gene, species,
+                database, score_threshold, opts,
             ))
 
     logging.debug("[timing] Total HMM+numbering: %.3fs", time.perf_counter() - _t_hmm)
@@ -1384,6 +1359,7 @@ def _stream_iter(
 
     scheme = _validate_scheme(scheme)
     restrict = _resolve_restrict(restrict, scheme)
+    opts = _NumberOpts(scheme, restrict, assign_germline, assign_d_gene, assign_c_gene, species)
     _ensure_loaded()
 
     score_threshold = _resolve_score_threshold(score_threshold, backend)
@@ -1441,15 +1417,11 @@ def _stream_iter(
             return _hmm_pool_batch(
                 unique_seqs, pool, ncpu, ncpu,
                 pre_profiles, needs_preclass,
-                database, score_threshold, scheme, restrict,
-                assign_germline, assign_d_gene, assign_c_gene, species,
-                _emit_rows,
+                database, score_threshold, opts, _emit_rows,
             )
         return _nw_pool_batch(
             unique_seqs, pool, ncpu * 4,
-            score_threshold, scheme, restrict,
-            assign_germline, assign_d_gene, assign_c_gene, species,
-            _emit_rows,
+            score_threshold, opts, _emit_rows,
         )
 
     gate = _POOL_THRESHOLD_HMMER_STREAM if backend == "hmmer" else _POOL_THRESHOLD_PROFILE_STREAM
@@ -1478,8 +1450,7 @@ def _stream_iter(
             else:
                 results = _align_and_number_serial(
                     unique_seqs, backend, pre_profiles, serial_ncpu,
-                    database, score_threshold, scheme, restrict,
-                    assign_germline, assign_d_gene, assign_c_gene, species,
+                    database, score_threshold, opts,
                 )
                 unique_out = (
                     results if _emit_rows is None

@@ -941,9 +941,26 @@ def scheme_supports_species(scheme: str, species: str) -> bool:
     return species not in _VNAR_SPECIES_LABELS or scheme.lower() == "imgt"
 
 
-def _resolve_restrict(
-    restrict: "frozenset[str] | set[str] | None", scheme: str,
-) -> "frozenset[str] | set[str]":
+def _as_chain_set(restrict: Iterable[str] | None) -> frozenset[str] | None:
+    """``restrict`` as given by a caller — any array-like of chain letters
+    (list, tuple, set, numpy array, pandas Series) — as a frozenset.
+
+    Everything past the public entry points does set algebra on it
+    (``restrict & IG_CHAINS``), which a list does not support. A bare string
+    is rejected rather than read letter by letter: ``"heavy"`` would silently
+    become {h, e, a, v, y} and match nothing.
+    """
+    if restrict is None:
+        return None
+    if isinstance(restrict, (str, bytes)):
+        raise TypeError(
+            f"restrict must be a collection of chain types such as ['H', 'K'], "
+            f"not a string ({restrict!r})"
+        )
+    return frozenset(restrict)
+
+
+def _resolve_restrict(restrict: Iterable[str] | None, scheme: str) -> frozenset[str]:
     """Pick the chain types to accept when the caller did not say.
 
     ``None`` means unspecified, and narrows to immunoglobulin under a scheme
@@ -957,8 +974,9 @@ def _resolve_restrict(
     is. An explicit ``restrict`` is always honoured — asking for a TCR chain
     under Chothia still raises, which is the right answer for a direct request.
     """
-    if restrict is not None:
-        return restrict
+    chains = _as_chain_set(restrict)
+    if chains is not None:
+        return chains
     return _DEFAULT_ALLOW if scheme.lower() in _TCR_CAPABLE_SCHEMES else IG_CHAINS
 
 
@@ -1138,7 +1156,7 @@ def number(
     ncpu: int | None = None,
     scheme: str = "imgt",
     database: str = "germline",
-    restrict: frozenset[str] | set[str] | None = None,
+    restrict: Iterable[str] | None = None,
     assign_germline: bool = False,
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,
@@ -1196,7 +1214,8 @@ def number(
     if backend in ("igblastp", "igblastn"):
         named = [(str(i), s) for i, s in enumerate(sequences)]
         return GracerResults(
-            _igblast_runner(backend)(named, species=species, restrict=restrict, ncpu=ncpu),
+            _igblast_runner(backend)(named, species=species,
+                                     restrict=_as_chain_set(restrict), ncpu=ncpu),
             sequence_ids=sequence_ids,
         )
 
@@ -1220,7 +1239,7 @@ def number(
     unique_results: list[SequenceResult] = []
     # `species` filters the HMM/NW profile set as well as germline scoring.
     # The igblast backends returned above, so this is only ever the HMM/NW path.
-    _maybe_warn_empty_filter(database, species, frozenset(restrict))
+    _maybe_warn_empty_filter(database, species, restrict)
     _maybe_warn_no_c_genes(assign_c_gene, species)
 
     # number() knows the whole input, so it can size the pool to it rather than
@@ -1256,7 +1275,7 @@ def number(
         else:
             with _POOL_CTX.Pool(
                 pool_width, initializer=_hmm_pool_init,
-                initargs=(database, frozenset(restrict), species_key_prefixes(species)),
+                initargs=(database, restrict, species_key_prefixes(species)),
             ) as pool:
                 unique_results = _hmm_pool_batch(
                     all_named, pool, ncpu, pool_width * 4,
@@ -1288,7 +1307,7 @@ def stream(
     ncpu: int | None = None,
     scheme: str = "imgt",
     database: str = "germline",
-    restrict: frozenset[str] | set[str] | None = None,
+    restrict: Iterable[str] | None = None,
     assign_germline: bool = False,
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,
@@ -1353,7 +1372,7 @@ def _stream_iter(
     ncpu: int | None = None,
     scheme: str = "imgt",
     database: str = "germline",
-    restrict: frozenset[str] | set[str] | None = None,
+    restrict: Iterable[str] | None = None,
     assign_germline: bool = False,
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,
@@ -1381,9 +1400,10 @@ def _stream_iter(
     # routes only hmmer/nw there — so they take plain sequences.
     if backend in ("igblastp", "igblastn"):
         run_igblast = _igblast_runner(backend)
+        chains = _as_chain_set(restrict)
         for ig_batch in _grouper(batch_size, sequences):
             named = [(str(i), str(s)) for i, s in enumerate(ig_batch)]
-            yield from run_igblast(named, species=species, restrict=restrict, ncpu=ncpu)
+            yield from run_igblast(named, species=species, restrict=chains, ncpu=ncpu)
         return
 
     scheme = _validate_scheme(scheme)
@@ -1395,7 +1415,7 @@ def _stream_iter(
 
     # `species` filters the HMM/NW profile set as well as germline scoring.
     # The igblast backends returned above, so this is only ever the HMM/NW path.
-    _maybe_warn_empty_filter(database, species, frozenset(restrict))
+    _maybe_warn_empty_filter(database, species, restrict)
     _maybe_warn_no_c_genes(assign_c_gene, species)
 
     def _unpack(items: list[Any]) -> tuple[list[str] | None, list[str]]:
@@ -1433,7 +1453,7 @@ def _stream_iter(
         if backend == "hmmer":
             return _GrowingPool(
                 _POOL_CTX, width, _hmm_pool_init,
-                (database, frozenset(restrict), species_key_prefixes(species)),
+                (database, restrict, species_key_prefixes(species)),
             )
         # Broadcast the profile set once at spawn instead of pickling it into
         # every pool.map call.
@@ -1503,7 +1523,7 @@ def number_dataframe(
     ncpu: int | None = None,
     scheme: str = "imgt",
     database: str = "germline",
-    restrict: frozenset[str] | set[str] | None = None,
+    restrict: Iterable[str] | None = None,
     assign_germline: bool = False,
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,
@@ -1571,7 +1591,7 @@ def stream_with_ids(
     ncpu: int | None = None,
     scheme: str = "imgt",
     database: str = "germline",
-    restrict: frozenset[str] | set[str] | None = None,
+    restrict: Iterable[str] | None = None,
     assign_germline: bool = False,
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,
@@ -1662,7 +1682,7 @@ def annotate(
     ncpu: int | None = None,
     scheme: str = "imgt",
     database: str = "germline",
-    restrict: frozenset[str] | set[str] | None = None,
+    restrict: Iterable[str] | None = None,
     assign_germline: bool = False,
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,

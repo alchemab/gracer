@@ -1,5 +1,6 @@
 from unittest.mock import patch
 
+import numpy as np
 import pytest
 from gracer import number, SequenceResult, DatabaseError
 
@@ -461,6 +462,45 @@ class TestRestrictDefaultFollowsScheme:
         from gracer.runner import _resolve_restrict
 
         assert set(_resolve_restrict(None, "Chothia")) == {"H", "K", "L"}
+
+
+class TestRestrictAcceptsAnyIterable:
+    """`restrict` takes any array-like of chain letters. A list used to reach
+    `_spans_buckets` and the igblast path unconverted and fail on `list &
+    frozenset`; spanning several chain classes is the case that hit it. A bare
+    string is refused rather than split into letters."""
+
+    _VH = next(s for _, h, s in _all_entries if h == "vh")
+    _VL = next(s for _, h, s in _all_entries if h == "vl")
+
+    @pytest.mark.parametrize("restrict", [
+        {"H", "K", "L"}, ["H", "K", "L"], ("H", "K", "L"),
+        np.array(["H", "K", "L"]),
+    ], ids=["set", "list", "tuple", "ndarray"])
+    def test_number_and_stream_accept_it(self, restrict):
+        from gracer import stream
+
+        seqs = [self._VH, self._VL]
+        by_number = [r.chain_type for r in number(seqs, ncpu=1, restrict=restrict)]
+        by_stream = [r.chain_type for r in stream(seqs, ncpu=1, restrict=restrict)]
+        assert by_number == by_stream
+        assert by_number[0] == "H" and by_number[1] in {"K", "L"}
+
+    def test_list_still_filters(self):
+        results = number([self._VH, self._VL], ncpu=1, restrict=["H"])
+        assert results[0].chain_type == "H"
+        assert not results[1].domains
+
+    def test_resolved_to_frozenset(self):
+        from gracer.runner import _resolve_restrict
+
+        assert _resolve_restrict(["A", "B"], "imgt") == frozenset({"A", "B"})
+        assert isinstance(_resolve_restrict(["A"], "imgt"), frozenset)
+
+    @pytest.mark.parametrize("restrict", ["H", "HKL", b"H"])
+    def test_string_is_rejected(self, restrict):
+        with pytest.raises(TypeError, match="not a string"):
+            number([self._VH], ncpu=1, restrict=restrict)
 
 
 class TestLocusMappingIsSharedNotCopied:

@@ -1,10 +1,9 @@
 from importlib.metadata import version as _pkg_version
-from typing import Annotated, Any
+from typing import Annotated, Any, NoReturn
 
 import typer
 from rich.console import Console
 
-from gracer.paths import GRACER_DIR
 from typer.core import TyperGroup
 
 
@@ -42,10 +41,11 @@ app = typer.Typer(
 _console = Console()
 _err = Console(stderr=True)
 
-# Kept under its historical private name: tests and `validate` import it from
-# here. The path itself lives in gracer.paths.
-_gracer_DIR = GRACER_DIR
 
+def _die(message: str) -> NoReturn:
+    """Print ``Error: <message>`` to stderr and exit with status 1."""
+    _err.print(f"[bold red]Error:[/bold red] {message}")
+    raise typer.Exit(1)
 
 def _version_callback(value: bool) -> None:
     if value:

@@ -1,12 +1,14 @@
 from dataclasses import dataclass, field
-from typing import Any, Iterator, TypedDict
+from typing import Any, Generic, Iterator, NoReturn, TypedDict, TypeVar, overload
 
 import numpy as np
 
 from .annotation.germline import GermlineHit
-from .annotation.output import _REGION_DEFS, extract_regions
+from .annotation.output import _REGION_DEFS, _region_key, extract_regions
 from .annotation.vhh_score import compute_vhh_prob
-from .numbering.compact import _CompactNumbering
+from .numbering.compact import NumberingList, _CompactNumbering
+
+_T = TypeVar("_T")
 
 
 class GermlinesDict(TypedDict, total=False):
@@ -53,6 +55,70 @@ class GermlinesDict(TypedDict, total=False):
     _igblast_v_germline_end: int | None
     _igblast_j_germline_start: int | None
     _igblast_j_germline_end: int | None
+
+
+# ── Read-only accessors ───────────────────────────────────────────────────────
+# Most of the result API is one-line reads: a field of a germline hit, a region
+# sequence, or (on SequenceResult) the same attribute of the first domain. These
+# descriptors let each be declared in one line instead of a five-line property,
+# while type checkers still see the value type (``_T | None``).
+
+
+class _Accessor(Generic[_T]):
+    """Read-only computed attribute; subclasses implement ``_read``."""
+
+    name = ""
+
+    def __set_name__(self, owner: type, name: str) -> None:
+        self.name = name
+
+    @overload
+    def __get__(self, obj: None, owner: type) -> "_Accessor[_T]": ...
+    @overload
+    def __get__(self, obj: object, owner: type) -> "_T | None": ...
+    def __get__(self, obj: object, owner: type) -> Any:
+        return self if obj is None else self._read(obj)
+
+    # Defining __set__ makes this a data descriptor, so assignment raises instead
+    # of silently shadowing the attribute; typing ``value`` as NoReturn makes
+    # type checkers reject the assignment too, as they would for a property.
+    def __set__(self, obj: object, value: NoReturn) -> None:
+        raise AttributeError(f"{self.name!r} is read-only")
+
+    def _read(self, obj: Any) -> "_T | None":
+        raise NotImplementedError
+
+
+class _Germline(_Accessor[_T]):
+    """``germlines[key]``, or with *attr* that attribute of the GermlineHit stored
+    there; None when unassigned."""
+
+    def __init__(self, key: str, attr: str | None = None) -> None:
+        self.key = key
+        self.attr = attr
+
+    def _read(self, obj: "DomainResult") -> Any:
+        value = obj.germlines.get(self.key)
+        if self.attr is None or value is None:
+            return value
+        return getattr(value, self.attr)
+
+
+class _RegionAA(_Accessor[str]):
+    """The sequence of the region this attribute is named after (``fwr1_aa`` →
+    fwr1), gaps excluded; None when the scheme has no region definition."""
+
+    def _read(self, obj: "DomainResult") -> str | None:
+        regions = obj._regions()
+        return regions[self.name.removesuffix("_aa")] if regions else None
+
+
+class _FromDomain0(_Accessor[_T]):
+    """The same-named attribute of ``domains[0]``; None when there are none."""
+
+    def _read(self, obj: "SequenceResult") -> Any:
+        d = obj._domain0()
+        return getattr(d, self.name) if d else None
 
 
 @dataclass
@@ -121,117 +187,42 @@ class DomainResult:
         self._cached_regions = r
         return r
 
-    # ── Germline call accessors ───────────────────────────────────────────
+    # ── Germline calls ────────────────────────────────────────────────────
     # Germline assignment is per-domain data, so these read this domain's own
     # `germlines`. SequenceResult carries the same names and delegates them to
     # domains[0]; on a multi-domain construct (scFv, bispecific) go through
     # `.domains[i]` to reach anything but the first.
-    def _hit(self, key: str) -> Any:
-        """The GermlineHit stored under *key*, or None when unassigned."""
-        return self.germlines.get(key)
+    v_call = _Germline[str]("v_gene", "call")
+    v_call_identity = _Germline[float]("v_gene", "identity")
+    v_call_species = _Germline[str]("v_gene", "species")
+    j_call = _Germline[str]("j_gene", "call")
+    j_call_identity = _Germline[float]("j_gene", "identity")
+    j_call_species = _Germline[str]("j_gene", "species")
+    d_call = _Germline[str]("d_gene", "call")
+    d_call_identity = _Germline[float]("d_gene", "identity")
+    d_call_species = _Germline[str]("d_gene", "species")
+    d2_call = _Germline[str]("d2_gene", "call")
+    d2_call_identity = _Germline[float]("d2_gene", "identity")
+    d2_call_species = _Germline[str]("d2_gene", "species")
+    c_call = _Germline[str]("c_gene", "call")
+    c_call_identity = _Germline[float]("c_gene", "identity")
+    c_call_species = _Germline[str]("c_gene", "species")
+    v_aa_mismatch = _Germline[int]("v_aa_mismatch")
+    j_aa_mismatch = _Germline[int]("j_aa_mismatch")
+    d_aa_mismatch = _Germline[int]("d_aa_mismatch")
+    d2_aa_mismatch = _Germline[int]("d2_aa_mismatch")
+    c_aa_mismatch = _Germline[int]("c_aa_mismatch")
+    d_frame = _Germline[int]("d_frame")
+    d2_frame = _Germline[int]("d2_frame")
 
-    @property
-    def v_call(self) -> str | None:
-        h = self._hit("v_gene")
-        return h.call if h else None
-
-    @property
-    def v_call_identity(self) -> float | None:
-        h = self._hit("v_gene")
-        return h.identity if h else None
-
-    @property
-    def v_call_species(self) -> str | None:
-        h = self._hit("v_gene")
-        return h.species if h else None
-
-    @property
-    def j_call(self) -> str | None:
-        h = self._hit("j_gene")
-        return h.call if h else None
-
-    @property
-    def j_call_identity(self) -> float | None:
-        h = self._hit("j_gene")
-        return h.identity if h else None
-
-    @property
-    def j_call_species(self) -> str | None:
-        h = self._hit("j_gene")
-        return h.species if h else None
-
-    @property
-    def d_call(self) -> str | None:
-        h = self._hit("d_gene")
-        return h.call if h else None
-
-    @property
-    def d_call_identity(self) -> float | None:
-        h = self._hit("d_gene")
-        return h.identity if h else None
-
-    @property
-    def d_call_species(self) -> str | None:
-        h = self._hit("d_gene")
-        return h.species if h else None
-
-    @property
-    def d2_call(self) -> str | None:
-        h = self._hit("d2_gene")
-        return h.call if h else None
-
-    @property
-    def d2_call_identity(self) -> float | None:
-        h = self._hit("d2_gene")
-        return h.identity if h else None
-
-    @property
-    def d2_call_species(self) -> str | None:
-        h = self._hit("d2_gene")
-        return h.species if h else None
-
-    @property
-    def c_call(self) -> str | None:
-        h = self._hit("c_gene")
-        return h.call if h else None
-
-    @property
-    def c_call_identity(self) -> float | None:
-        h = self._hit("c_gene")
-        return h.identity if h else None
-
-    @property
-    def c_call_species(self) -> str | None:
-        h = self._hit("c_gene")
-        return h.species if h else None
-
-    @property
-    def v_aa_mismatch(self) -> int | None:
-        return self.germlines.get("v_aa_mismatch")
-
-    @property
-    def j_aa_mismatch(self) -> int | None:
-        return self.germlines.get("j_aa_mismatch")
-
-    @property
-    def d_aa_mismatch(self) -> int | None:
-        return self.germlines.get("d_aa_mismatch")
-
-    @property
-    def d2_aa_mismatch(self) -> int | None:
-        return self.germlines.get("d2_aa_mismatch")
-
-    @property
-    def c_aa_mismatch(self) -> int | None:
-        return self.germlines.get("c_aa_mismatch")
-
-    @property
-    def d_frame(self) -> int | None:
-        return self.germlines.get("d_frame")
-
-    @property
-    def d2_frame(self) -> int | None:
-        return self.germlines.get("d2_frame")
+    # ── Regions ───────────────────────────────────────────────────────────
+    fwr1_aa = _RegionAA()
+    cdr1_aa = _RegionAA()
+    fwr2_aa = _RegionAA()
+    cdr2_aa = _RegionAA()
+    fwr3_aa = _RegionAA()
+    cdr3_aa = _RegionAA()
+    fwr4_aa = _RegionAA()
 
     @property
     def v_region(self) -> str | None:
@@ -269,53 +260,15 @@ class DomainResult:
                 return cdr3[max(0, len(cdr3) - n):] + r["fwr4"]
         return r["fwr4"]
 
-    def _region_aa(self, label: str) -> str | None:
-        r = self._regions()
-        return r[label] if r else None
-
-    @property
-    def fwr1_aa(self) -> str | None:
-        return self._region_aa("fwr1")
-
-    @property
-    def cdr1_aa(self) -> str | None:
-        return self._region_aa("cdr1")
-
-    @property
-    def fwr2_aa(self) -> str | None:
-        return self._region_aa("fwr2")
-
-    @property
-    def cdr2_aa(self) -> str | None:
-        return self._region_aa("cdr2")
-
-    @property
-    def fwr3_aa(self) -> str | None:
-        return self._region_aa("fwr3")
-
-    @property
-    def cdr3_aa(self) -> str | None:
-        return self._region_aa("cdr3")
-
-    @property
-    def fwr4_aa(self) -> str | None:
-        return self._region_aa("fwr4")
-
     @property
     def d_region(self) -> str | None:
         """The CDR3 window that best matched the assigned D germline, or None."""
-        if not self.germlines:
-            return None
-        seq = self.germlines.get("d_region_seq")
-        return seq if seq else None
+        return self.germlines.get("d_region_seq") or None
 
     @property
     def c_region(self) -> str | None:
         """The post-J tail prefix used when scoring the assigned C germline, or None."""
-        if not self.germlines:
-            return None
-        seq = self.germlines.get("c_region_seq")
-        return seq if seq else None
+        return self.germlines.get("c_region_seq") or None
 
     @property
     def junction_aa(self) -> str | None:
@@ -352,14 +305,10 @@ class DomainResult:
         """True if the numbered domain contains no stop codon (*)."""
         if "_igblast_productive" in self.germlines:
             return bool(self.germlines["_igblast_productive"])
-        n = self.numbering
-        if isinstance(n, _CompactNumbering):
-            return b"*" not in n.aa
-        return not any(aa == "*" for _, aa in n)
+        return not self.stop_codon
 
     def _region_def(self) -> dict[str, Any] | None:
-        key = self.scheme if self.scheme in ("imgt", "aho") else f"{self.scheme}_{'H' if self.chain_type == 'H' else 'L'}"
-        return _REGION_DEFS.get(key)
+        return _REGION_DEFS.get(_region_key(self.scheme, self.chain_type))
 
     @property
     def complete_vdj(self) -> bool | None:
@@ -466,6 +415,15 @@ class DomainResult:
         """
         return compute_vhh_prob(self.numbering, self.scheme, self.chain_type)
 
+    def _covered(self, gene: str) -> Any:
+        """Real positions in the V region (up to the end of FWR3) or the J
+        region (from the start of FWR4); None without a region definition."""
+        rd = self._region_def()
+        if rd is None:
+            return None
+        rp = self._real_positions()
+        return rp[rp <= rd["fwr3"][1]] if gene == "v" else rp[rp >= rd["fwr4"][0]]
+
     @property
     def v_germline_start(self) -> int | None:
         """First position covered in the V region, or None if absent.
@@ -473,62 +431,44 @@ class DomainResult:
         In HMM/NW mode: IMGT position. In igblast mode: 1-based ungapped germline position.
         """
         if "_igblast_v_germline_start" in self.germlines:
-            v: int | None = self.germlines["_igblast_v_germline_start"]
-            return v
-        rd = self._region_def()
-        if rd is None:
-            return None
-        v_end = rd["fwr3"][1]
-        rp = self._real_positions()
-        covered = rp[rp <= v_end]
-        return int(covered.min()) if covered.size else None
+            return self.germlines["_igblast_v_germline_start"]
+        covered = self._covered("v")
+        return int(covered.min()) if covered is not None and covered.size else None
 
     @property
     def v_germline_end(self) -> int | None:
         """Last position covered in the V region, or None if absent."""
         if "_igblast_v_germline_end" in self.germlines:
-            v: int | None = self.germlines["_igblast_v_germline_end"]
-            return v
-        rd = self._region_def()
-        if rd is None:
-            return None
-        v_end = rd["fwr3"][1]
-        rp = self._real_positions()
-        covered = rp[rp <= v_end]
-        return int(covered.max()) if covered.size else None
+            return self.germlines["_igblast_v_germline_end"]
+        covered = self._covered("v")
+        return int(covered.max()) if covered is not None and covered.size else None
 
     @property
     def j_germline_start(self) -> int | None:
         """First position covered in the J region, or None if absent."""
         if "_igblast_j_germline_start" in self.germlines:
-            v: int | None = self.germlines["_igblast_j_germline_start"]
-            return v
-        rd = self._region_def()
-        if rd is None:
-            return None
-        j_start = rd["fwr4"][0]
-        rp = self._real_positions()
-        covered = rp[rp >= j_start]
-        return int(covered.min()) if covered.size else None
+            return self.germlines["_igblast_j_germline_start"]
+        covered = self._covered("j")
+        return int(covered.min()) if covered is not None and covered.size else None
 
     @property
     def j_germline_end(self) -> int | None:
         """Last position covered in the J region, or None if absent."""
         if "_igblast_j_germline_end" in self.germlines:
-            v: int | None = self.germlines["_igblast_j_germline_end"]
-            return v
-        rd = self._region_def()
-        if rd is None:
-            return None
-        j_start = rd["fwr4"][0]
-        rp = self._real_positions()
-        covered = rp[rp >= j_start]
-        return int(covered.max()) if covered.size else None
+            return self.germlines["_igblast_j_germline_end"]
+        covered = self._covered("j")
+        return int(covered.max()) if covered is not None and covered.size else None
 
 
 @dataclass
 class SequenceResult:
-    """All numbering results for a single input sequence."""
+    """All numbering results for a single input sequence.
+
+    Every public attribute of :class:`DomainResult` is also readable here and
+    reports ``domains[0]`` (None when there are no domains), warning once when
+    a multi-domain result makes that ambiguous. Iterate ``domains`` for the
+    rest of a multi-domain construct.
+    """
 
     sequence: str
     domains: list[DomainResult]  # empty when the sequence was not numbered
@@ -544,269 +484,63 @@ class SequenceResult:
                 "SequenceResult has multiple domains; convenience property returns domains[0]. "
                 "Iterate .domains for full coverage.",
                 UserWarning,
-                stacklevel=3,
+                stacklevel=4,  # warn ← _domain0 ← _read ← __get__ ← caller
             )
         return self.domains[0] if self.domains else None
 
-    @property
-    def numbering(self) -> list[tuple[tuple[int, str], str]] | None:
-        d = self._domain0()
-        return d.numbering if d else None
-
-    @property
-    def chain_type(self) -> str | None:
-        d = self._domain0()
-        return d.chain_type if d else None
-
-    @property
-    def species(self) -> str | None:
-        d = self._domain0()
-        return d.species if d else None
-
-    @property
-    def scheme(self) -> str | None:
-        d = self._domain0()
-        return d.scheme if d else None
-
-    @property
-    def start(self) -> int | None:
-        d = self._domain0()
-        return d.start if d else None
-
-    @property
-    def end(self) -> int | None:
-        d = self._domain0()
-        return d.end if d else None
-
-    @property
-    def evalue(self) -> float | None:
-        d = self._domain0()
-        return d.evalue if d else None
-
-    @property
-    def bitscore(self) -> float | None:
-        d = self._domain0()
-        return d.bitscore if d else None
-
-    @property
-    def v_call(self) -> str | None:
-        d = self._domain0()
-        return d.v_call if d else None
-
-    @property
-    def v_call_identity(self) -> float | None:
-        d = self._domain0()
-        return d.v_call_identity if d else None
-
-    @property
-    def v_call_species(self) -> str | None:
-        d = self._domain0()
-        return d.v_call_species if d else None
-
-    @property
-    def j_call(self) -> str | None:
-        d = self._domain0()
-        return d.j_call if d else None
-
-    @property
-    def j_call_identity(self) -> float | None:
-        d = self._domain0()
-        return d.j_call_identity if d else None
-
-    @property
-    def j_call_species(self) -> str | None:
-        d = self._domain0()
-        return d.j_call_species if d else None
-
-    @property
-    def d_call(self) -> str | None:
-        d = self._domain0()
-        return d.d_call if d else None
-
-    @property
-    def d_call_identity(self) -> float | None:
-        d = self._domain0()
-        return d.d_call_identity if d else None
-
-    @property
-    def d_call_species(self) -> str | None:
-        d = self._domain0()
-        return d.d_call_species if d else None
-
-    @property
-    def d2_call(self) -> str | None:
-        d = self._domain0()
-        return d.d2_call if d else None
-
-    @property
-    def d2_call_identity(self) -> float | None:
-        d = self._domain0()
-        return d.d2_call_identity if d else None
-
-    @property
-    def d2_call_species(self) -> str | None:
-        d = self._domain0()
-        return d.d2_call_species if d else None
-
-    @property
-    def c_call(self) -> str | None:
-        d = self._domain0()
-        return d.c_call if d else None
-
-    @property
-    def c_call_identity(self) -> float | None:
-        d = self._domain0()
-        return d.c_call_identity if d else None
-
-    @property
-    def c_call_species(self) -> str | None:
-        d = self._domain0()
-        return d.c_call_species if d else None
-
-    @property
-    def v_aa_mismatch(self) -> int | None:
-        d = self._domain0()
-        return d.v_aa_mismatch if d else None
-
-    @property
-    def j_aa_mismatch(self) -> int | None:
-        d = self._domain0()
-        return d.j_aa_mismatch if d else None
-
-    @property
-    def d_aa_mismatch(self) -> int | None:
-        d = self._domain0()
-        return d.d_aa_mismatch if d else None
-
-    @property
-    def d2_aa_mismatch(self) -> int | None:
-        d = self._domain0()
-        return d.d2_aa_mismatch if d else None
-
-    @property
-    def c_aa_mismatch(self) -> int | None:
-        d = self._domain0()
-        return d.c_aa_mismatch if d else None
-
-    @property
-    def d_frame(self) -> int | None:
-        d = self._domain0()
-        return d.d_frame if d else None
-
-    @property
-    def d2_frame(self) -> int | None:
-        d = self._domain0()
-        return d.d2_frame if d else None
-
-    @property
-    def v_region(self) -> str | None:
-        d = self._domain0()
-        return d.v_region if d else None
-
-    @property
-    def j_region(self) -> str | None:
-        d = self._domain0()
-        return d.j_region if d else None
-
-    @property
-    def d_region(self) -> str | None:
-        d = self._domain0()
-        return d.d_region if d else None
-
-    @property
-    def c_region(self) -> str | None:
-        d = self._domain0()
-        return d.c_region if d else None
-
-    @property
-    def fwr1_aa(self) -> str | None:
-        d = self._domain0()
-        return d.fwr1_aa if d else None
-
-    @property
-    def cdr1_aa(self) -> str | None:
-        d = self._domain0()
-        return d.cdr1_aa if d else None
-
-    @property
-    def fwr2_aa(self) -> str | None:
-        d = self._domain0()
-        return d.fwr2_aa if d else None
-
-    @property
-    def cdr2_aa(self) -> str | None:
-        d = self._domain0()
-        return d.cdr2_aa if d else None
-
-    @property
-    def fwr3_aa(self) -> str | None:
-        d = self._domain0()
-        return d.fwr3_aa if d else None
-
-    @property
-    def cdr3_aa(self) -> str | None:
-        d = self._domain0()
-        return d.cdr3_aa if d else None
-
-    @property
-    def fwr4_aa(self) -> str | None:
-        d = self._domain0()
-        return d.fwr4_aa if d else None
-
-    @property
-    def junction_aa(self) -> str | None:
-        d = self._domain0()
-        return d.junction_aa if d else None
-
-    @property
-    def contains_x(self) -> bool | None:
-        d = self._domain0()
-        return d.contains_x if d else None
-
-    @property
-    def productive(self) -> bool | None:
-        d = self._domain0()
-        return d.productive if d else None
-
-    @property
-    def complete_vdj(self) -> bool | None:
-        d = self._domain0()
-        return d.complete_vdj if d else None
-
-    @property
-    def truncation_nterm(self) -> str | None:
-        d = self._domain0()
-        return d.truncation_nterm if d else None
-
-    @property
-    def truncation_cterm(self) -> str | None:
-        d = self._domain0()
-        return d.truncation_cterm if d else None
-
-    @property
-    def vhh_prob(self) -> float | None:
-        d = self._domain0()
-        return d.vhh_prob if d else None
-
-    @property
-    def v_germline_start(self) -> int | None:
-        d = self._domain0()
-        return d.v_germline_start if d else None
-
-    @property
-    def v_germline_end(self) -> int | None:
-        d = self._domain0()
-        return d.v_germline_end if d else None
-
-    @property
-    def j_germline_start(self) -> int | None:
-        d = self._domain0()
-        return d.j_germline_start if d else None
-
-    @property
-    def j_germline_end(self) -> int | None:
-        d = self._domain0()
-        return d.j_germline_end if d else None
+    numbering = _FromDomain0["NumberingList | _CompactNumbering"]()
+    chain_type = _FromDomain0[str]()
+    species = _FromDomain0[str]()
+    scheme = _FromDomain0[str]()
+    start = _FromDomain0[int]()
+    end = _FromDomain0[int]()
+    evalue = _FromDomain0[float]()
+    bitscore = _FromDomain0[float]()
+    v_call = _FromDomain0[str]()
+    v_call_identity = _FromDomain0[float]()
+    v_call_species = _FromDomain0[str]()
+    j_call = _FromDomain0[str]()
+    j_call_identity = _FromDomain0[float]()
+    j_call_species = _FromDomain0[str]()
+    d_call = _FromDomain0[str]()
+    d_call_identity = _FromDomain0[float]()
+    d_call_species = _FromDomain0[str]()
+    d2_call = _FromDomain0[str]()
+    d2_call_identity = _FromDomain0[float]()
+    d2_call_species = _FromDomain0[str]()
+    c_call = _FromDomain0[str]()
+    c_call_identity = _FromDomain0[float]()
+    c_call_species = _FromDomain0[str]()
+    v_aa_mismatch = _FromDomain0[int]()
+    j_aa_mismatch = _FromDomain0[int]()
+    d_aa_mismatch = _FromDomain0[int]()
+    d2_aa_mismatch = _FromDomain0[int]()
+    c_aa_mismatch = _FromDomain0[int]()
+    d_frame = _FromDomain0[int]()
+    d2_frame = _FromDomain0[int]()
+    v_region = _FromDomain0[str]()
+    j_region = _FromDomain0[str]()
+    d_region = _FromDomain0[str]()
+    c_region = _FromDomain0[str]()
+    fwr1_aa = _FromDomain0[str]()
+    cdr1_aa = _FromDomain0[str]()
+    fwr2_aa = _FromDomain0[str]()
+    cdr2_aa = _FromDomain0[str]()
+    fwr3_aa = _FromDomain0[str]()
+    cdr3_aa = _FromDomain0[str]()
+    fwr4_aa = _FromDomain0[str]()
+    junction_aa = _FromDomain0[str]()
+    contains_x = _FromDomain0[bool]()
+    stop_codon = _FromDomain0[bool]()
+    productive = _FromDomain0[bool]()
+    complete_vdj = _FromDomain0[bool]()
+    truncation_nterm = _FromDomain0[str]()
+    truncation_cterm = _FromDomain0[str]()
+    vhh_prob = _FromDomain0[float]()
+    v_germline_start = _FromDomain0[int]()
+    v_germline_end = _FromDomain0[int]()
+    j_germline_start = _FromDomain0[int]()
+    j_germline_end = _FromDomain0[int]()
 
 
 class GracerResults:

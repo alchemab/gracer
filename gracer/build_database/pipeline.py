@@ -12,8 +12,10 @@ import pyhmmer
 import requests
 import yaml
 
+from gracer.exceptions import DatabaseError
+from gracer.loci import ALL_LOCI, IG_LOCI
 from gracer.paths import DB_DIR as _DB_DIR
-from gracer.paths import GRACER_DIR as _gracer_DIR
+from gracer.paths import HMM_DIR as _HMM_DIR
 from gracer.paths import PIPELINE_DIR as _PIPELINE_DIR
 
 # Progress reporting. The pipeline runs long enough that silence is unhelpful,
@@ -41,8 +43,6 @@ def _reporting(reporter: "_Reporter | None") -> Iterator[None]:
         yield
     finally:
         _report = previous
-
-from gracer.exceptions import DatabaseError
 
 
 def _fail(msg: str) -> NoReturn:
@@ -95,7 +95,20 @@ def _hash_file(path: Path) -> str:
     return h.hexdigest()
 
 
-_VALID_LOCI = {"IGH", "IGK", "IGL", "TRA", "TRB", "TRG", "TRD"}
+_VALID_LOCI = frozenset(ALL_LOCI)
+
+
+_SUPPORTED_PRIORITY = ["gene_db", "ogrdb", "v_quest", "custom_fasta"]
+# Accept legacy orderings so pre-flip lockfiles and pre-v_quest configs still
+# load cleanly. The runtime order is _SUPPORTED_PRIORITY whatever the file says
+# (the field is documentation-only); a legacy ordering only affects the
+# tie-break for species declared under multiple sources, which is discussed in
+# build-config.md.
+_ACCEPTED_PRIORITIES = [
+    _SUPPORTED_PRIORITY,
+    ["ogrdb", "gene_db", "v_quest", "custom_fasta"],   # pre-flip
+    ["ogrdb", "gene_db", "custom_fasta"],              # pre-v_quest
+]
 
 
 _PRESETS: dict[str, dict[str, Any]] = {
@@ -352,21 +365,20 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
                 "is empty or missing."
             )
 
-    # Reverse trap: species listed but not enabled. Under current semantics
-    # this silently downloads nothing, which is almost always a config mistake.
-    if gene_db_cfg.get("species") and not gene_db_cfg.get("enabled", False):
-        _fail(
-            "gene_db.species is populated but gene_db.enabled is not true; "
-            "IMGT/GENE-DB would be silently skipped. Add `enabled: true` under gene_db, or remove "
-            "the species list if this section is intentionally disabled."
-        )
-
-    if v_quest_cfg.get("species") and not v_quest_cfg.get("enabled", False):
-        _fail(
-            "v_quest.species is populated but v_quest.enabled is not true; "
-            "V-QUEST reference would be silently skipped. Add `enabled: true` under v_quest, or remove "
-            "the species list if this section is intentionally disabled."
-        )
+    # Reverse trap: species listed but not enabled. A disabled source is
+    # skipped, so this is almost always a config mistake.
+    for _src_name, _src_cfg, _src_label in (
+        ("ogrdb", ogrdb_cfg, "OGRDB"),
+        ("gene_db", gene_db_cfg, "IMGT/GENE-DB"),
+        ("v_quest", v_quest_cfg, "V-QUEST reference"),
+    ):
+        if _src_cfg.get("species") and not _src_cfg.get("enabled", False):
+            _fail(
+                f"{_src_name}.species is populated but {_src_name}.enabled is not true; "
+                f"{_src_label} would be silently skipped. Add `enabled: true` under "
+                f"{_src_name}, or remove the species list if this section is "
+                "intentionally disabled."
+            )
 
     ogrdb_version = ogrdb_cfg.get("version", "latest")
     if ogrdb_version != "latest" and not (
@@ -415,14 +427,6 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
                 )
 
 
-def _import_pipeline() -> tuple[Any, Any, Any, Any]:
-    """Import build pipeline modules from the build_database package."""
-    from gracer.build_database import (fetch_genedb, fetch_ogrdb,
-                                          fetch_vquest, format_alignments)
-
-    return fetch_genedb, fetch_ogrdb, fetch_vquest, format_alignments
-
-
 def _build_database(
     force: bool = False,
     build_config: str = "",
@@ -442,7 +446,7 @@ def _build_database_inner(
     cli_custom_fasta: list[str] | None = None,
     latest: bool = False,
 ) -> None:
-    dat_dir = _DB_DIR / "hmms"
+    dat_dir = _HMM_DIR
 
     if dat_dir.exists() and not force:
         _fail(
@@ -479,7 +483,7 @@ def _build_database_inner(
             config_path = Path("build_config.yml")
             _report(f"Using custom build config: {config_path.resolve()}")
         else:
-            config_path = _gracer_DIR / "build_database" / "default_build_config.yml"
+            config_path = _PIPELINE_DIR / "default_build_config.yml"
             _report(
                 "Using package default build config (IMGT/GENE-DB: human + mouse IG). "
                 "[dim]Tip: for TCR, VHH, or shark VNAR builds, try "
@@ -502,18 +506,6 @@ def _build_database_inner(
             "Some fields may be ignored."
         )
 
-    _SUPPORTED_PRIORITY = ["gene_db", "ogrdb", "v_quest", "custom_fasta"]
-    # Accept legacy orderings so pre-flip lockfiles and pre-v_quest configs
-    # still load cleanly.  The runtime order is dictated by the current
-    # _SUPPORTED_PRIORITY regardless of what the file says (the field is
-    # documentation-only); a legacy ordering only affects the tie-break for
-    # species declared under multiple sources, which is discussed in
-    # build-config.md.
-    _ACCEPTED_PRIORITIES = [
-        _SUPPORTED_PRIORITY,
-        ["ogrdb", "gene_db", "v_quest", "custom_fasta"],   # pre-flip
-        ["ogrdb", "gene_db", "custom_fasta"],              # pre-v_quest
-    ]
     source_priority = cfg.get("source_priority", _SUPPORTED_PRIORITY)
     if source_priority not in _ACCEPTED_PRIORITIES:
         _report(
@@ -528,7 +520,8 @@ def _build_database_inner(
     genedb_enabled = bool(gene_db_cfg.get("enabled", False))
     genedb_global_version = gene_db_cfg.get("version", "latest")
     genedb_species_raw = gene_db_cfg.get("species") or []
-    ogrdb_species = ogrdb_cfg.get("species") or []
+    ogrdb_enabled = bool(ogrdb_cfg.get("enabled", False))
+    ogrdb_species = ogrdb_cfg.get("species") or [] if ogrdb_enabled else []
     vquest_enabled = bool(v_quest_cfg.get("enabled", False))
     vquest_species = v_quest_cfg.get("species") or [] if vquest_enabled else []
     exclude_pseudogenes = bool(filters_cfg.get("exclude_pseudogenes", False))
@@ -584,10 +577,10 @@ def _build_database_inner(
             "v_quest.species, or custom_fasta."
         )
 
-    if not _PIPELINE_DIR.is_dir():
-        _fail("build_database not found in installed package.")
-
-    fetch_genedb, fetch_ogrdb, fetch_vquest, format_alignments = _import_pipeline()
+    # Imported here rather than at module scope: they pull in Biopython, which
+    # `db info` and `save_build_config` never need.
+    from gracer.build_database import (fetch_genedb, fetch_ogrdb, fetch_vquest,
+                                       format_alignments)
 
     with tempfile.TemporaryDirectory() as _tmpdir:
         tmpdir = Path(_tmpdir)
@@ -602,7 +595,6 @@ def _build_database_inner(
 
         # ── Step 1a: GENE-DB (runs first; takes priority over ogrdb) ────────
         resolved_genedb_entries: list[dict[str, Any]] = []
-        _IG_LOCI: frozenset[str] = frozenset({"IGH", "IGK", "IGL"})
         genedb_wrote_ig: set[str] = set()
         if use_genedb:
             _report(
@@ -623,7 +615,7 @@ def _build_database_inner(
                 if not norm:
                     continue
                 loci = entry.get("loci")
-                if not loci or set(loci) & _IG_LOCI:
+                if not loci or set(loci) & IG_LOCI:
                     genedb_wrote_ig.add(norm)
 
         # ── Step 1b: OGRDB (skipped for species where gene_db wrote IG) ─────
@@ -824,14 +816,8 @@ def _build_database_inner(
                 build as _build_igblast
             from gracer.build_database.build_igblast_db import \
                 build_nt as _build_igblast_nt
-            _build_igblast(
-                db_json_path=_DB_DIR / "database.json",
-                output_dir=_DB_DIR / "igblast",
-            )
-            _build_igblast_nt(
-                db_json_path=_DB_DIR / "database.json",
-                output_dir=_DB_DIR / "igblast_nt",
-            )
+            _build_igblast()
+            _build_igblast_nt()
         except Exception as exc:
             _report(
                 f"[yellow]Warning:[/yellow] IgBLAST database build failed: {exc}"
@@ -869,7 +855,7 @@ def _build_database_inner(
         resolved_cfg["v_quest"] = {"enabled": False}
     resolved_cfg["source_priority"] = _SUPPORTED_PRIORITY
 
-    hmm_file = _DB_DIR / "hmms" / "germline.hmm"
+    hmm_file = _HMM_DIR / "germline.hmm"
     new_sha = _hash_file(hmm_file)
     this_version = _pkg_version("gracer")
     build_info = {

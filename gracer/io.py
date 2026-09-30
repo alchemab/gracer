@@ -10,9 +10,9 @@ from typing import Any, Generator, Iterable, Iterator, Union
 from Bio import SeqIO
 
 
-_FASTA_SUFFIXES = frozenset({".fa", ".fasta", ".faa"})
+_FASTA_SUFFIXES = frozenset({".fa", ".fasta", ".faa", ".fna"})
 # Rows read per pandas / pyarrow chunk when streaming tabular inputs. Decoupled
-# from stream_gracer's compute batch_size — this is pure I/O and can be larger.
+# from stream()'s compute batch_size — this is pure I/O and can be larger.
 _TABULAR_READ_CHUNK = 10_000
 
 
@@ -43,62 +43,20 @@ def _stream_sequences_from_file(
     chunk_size: int = _TABULAR_READ_CHUNK,
 ) -> Iterator[str]:
     """Yield sequences one-by-one from FASTA, CSV/TSV, or Parquet at
-    ``filepath``. Peak memory is O(``chunk_size``) rows for tabular inputs
-    (pandas ``chunksize`` for CSV/TSV, pyarrow ``iter_batches`` for Parquet);
-    FASTA streams record-by-record via ``read_fasta``. Path used by
-    ``stream_gracer`` when a path is passed instead of an iterable.
-
-    Raises ``FileNotFoundError`` if the path doesn't exist and ``ValueError``
-    if a tabular input lacks ``sequence_column``.
+    ``filepath``: :func:`_stream_id_seq_from_file` without the IDs, so no ID
+    column is read. Used by :func:`gracer.stream` when a path is passed
+    instead of an iterable.
     """
-    path = Path(filepath)
-    if not path.is_file():
-        raise FileNotFoundError(f"Input file not found: {str(filepath)!r}")
-
-    suffix, base_suffix, _ = _classify_suffix(path)
-
-    if base_suffix in _FASTA_SUFFIXES:
-        for _desc, seq in read_fasta(str(path)):
-            yield seq
-        return
-
-    if suffix == ".parquet":
-        import pyarrow.parquet as pq
-
-        pf = pq.ParquetFile(path)
-        if sequence_column not in pf.schema_arrow.names:
-            raise ValueError(
-                f"Tabular input {str(filepath)!r} must have a {sequence_column!r} column."
-            )
-        for batch in pf.iter_batches(batch_size=chunk_size, columns=[sequence_column]):
-            yield from batch.column(sequence_column).to_pylist()
-        return
-
-    import pandas as pd
-
-    delimiter = "\t" if base_suffix == ".tsv" else ","
-    # Cheap header peek so the missing-column error fires before any body read
-    # and before pandas' own KeyError (which would surface as an opaque
-    # 'usecols' complaint from inside chunksize).
-    header = pd.read_csv(path, delimiter=delimiter, nrows=0)
-    if sequence_column not in header.columns:
-        raise ValueError(
-            f"Tabular input {str(filepath)!r} must have a {sequence_column!r} column."
-        )
-    reader = pd.read_csv(
-        path,
-        delimiter=delimiter,
-        usecols=[sequence_column],
-        chunksize=chunk_size,
-    )
-    for chunk in reader:
-        yield from chunk[sequence_column].tolist()
+    for _, seq in _stream_id_seq_from_file(
+        filepath, sequence_column, id_column=None, chunk_size=chunk_size,
+    ):
+        yield seq
 
 
 def _stream_id_seq_from_file(
     filepath: Union[str, "Path"],
     sequence_column: str = "sequence_aa",
-    id_column: str = "sequence_id",
+    id_column: str | None = "sequence_id",
     chunk_size: int = _TABULAR_READ_CHUNK,
 ) -> Iterator[tuple[str, str]]:
     """Yield ``(sequence_id, sequence)`` pairs from FASTA / CSV / TSV / Parquet.
@@ -106,9 +64,14 @@ def _stream_id_seq_from_file(
     ID sources:
     - FASTA: first whitespace-separated token of the record description.
     - Tabular: ``id_column`` value if that column exists in the file, else a
-      stringified 0-based row index.
+      stringified 0-based row index. ``id_column=None`` skips reading it.
 
-    Same chunk-size semantics as :func:`_stream_sequences_from_file`.
+    Peak memory is O(``chunk_size``) rows for tabular inputs (pandas
+    ``chunksize`` for CSV/TSV, pyarrow ``iter_batches`` for Parquet); FASTA
+    streams record-by-record via ``read_fasta``.
+
+    Raises ``FileNotFoundError`` if the path doesn't exist and ``ValueError``
+    if a tabular input lacks ``sequence_column``.
     """
     path = Path(filepath)
     if not path.is_file():
@@ -121,59 +84,48 @@ def _stream_id_seq_from_file(
             yield ((desc.split()[0] if desc else str(i)), seq)
         return
 
-    if suffix == ".parquet":
-        import pyarrow.parquet as pq
-
-        pf = pq.ParquetFile(path)
-        names = pf.schema_arrow.names
+    def _columns(available: Iterable[str]) -> list[str]:
+        """Columns to read, failing early if the sequence column is absent."""
+        names = set(available)
         if sequence_column not in names:
             raise ValueError(
                 f"Tabular input {str(filepath)!r} must have a {sequence_column!r} column."
             )
-        has_id = id_column in names
-        columns = [sequence_column, id_column] if has_id else [sequence_column]
-        row_idx = 0
+        if id_column is not None and id_column in names:
+            return [sequence_column, id_column]
+        return [sequence_column]
+
+    row_idx = 0
+
+    def _pairs(seqs: list[Any], ids: list[Any] | None) -> Iterator[tuple[str, str]]:
+        nonlocal row_idx
+        for k, seq in enumerate(seqs):
+            id_ = ids[k] if ids is not None else None
+            yield (str(id_) if id_ is not None else str(row_idx)), seq
+            row_idx += 1
+
+    if suffix == ".parquet":
+        import pyarrow.parquet as pq
+
+        pf = pq.ParquetFile(path)
+        columns = _columns(pf.schema_arrow.names)
         for batch in pf.iter_batches(batch_size=chunk_size, columns=columns):
-            seqs = batch.column(sequence_column).to_pylist()
-            if has_id:
-                ids = batch.column(id_column).to_pylist()
-                for id_, seq in zip(ids, seqs):
-                    yield ((str(id_) if id_ is not None else str(row_idx)), seq)
-                    row_idx += 1
-            else:
-                for seq in seqs:
-                    yield (str(row_idx), seq)
-                    row_idx += 1
+            ids = batch.column(id_column).to_pylist() if len(columns) > 1 else None
+            yield from _pairs(batch.column(sequence_column).to_pylist(), ids)
         return
 
     import pandas as pd
 
     delimiter = "\t" if base_suffix == ".tsv" else ","
+    # Cheap header peek so the missing-column error fires before any body read
+    # and before pandas' own KeyError (which would surface as an opaque
+    # 'usecols' complaint from inside chunksize).
     header = pd.read_csv(path, delimiter=delimiter, nrows=0)
-    if sequence_column not in header.columns:
-        raise ValueError(
-            f"Tabular input {str(filepath)!r} must have a {sequence_column!r} column."
-        )
-    has_id = id_column in header.columns
-    usecols = [sequence_column, id_column] if has_id else [sequence_column]
-    reader = pd.read_csv(
-        path,
-        delimiter=delimiter,
-        usecols=usecols,
-        chunksize=chunk_size,
-    )
-    row_idx = 0
+    columns = _columns(header.columns)
+    reader = pd.read_csv(path, delimiter=delimiter, usecols=columns, chunksize=chunk_size)
     for chunk in reader:
-        seqs = chunk[sequence_column].tolist()
-        if has_id:
-            ids = chunk[id_column].tolist()
-            for id_, seq in zip(ids, seqs):
-                yield ((str(id_) if id_ is not None else str(row_idx)), seq)
-                row_idx += 1
-        else:
-            for seq in seqs:
-                yield (str(row_idx), seq)
-                row_idx += 1
+        ids = chunk[id_column].tolist() if len(columns) > 1 else None
+        yield from _pairs(chunk[sequence_column].tolist(), ids)
 
 
 def _iter_id_seq_pairs(

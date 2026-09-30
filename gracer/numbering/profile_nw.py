@@ -24,14 +24,14 @@ from __future__ import annotations
 import math
 import re
 import sys
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 import numba
 import numpy as np
 
-from . import StateVector
+from .._parallel import map_chunks
+from . import AlignmentResult, StateVector
 from .profiles import (
     _PRECLASS_MAX_LEN,
     _bucket_columns,
@@ -159,7 +159,7 @@ def predict_chain_types(
     :data:`CHAIN_BUCKETS` (currently 'H', 'KL', 'TR') or ``None`` when the
     sequence is unclassifiable, too close between two buckets, or long enough
     to hold more than one domain (falling back to a full HMMER scan).
-    Uses ThreadPoolExecutor — Numba's nogil=True allows true thread parallelism.
+    Fans out over threads — Numba's nogil=True allows true thread parallelism.
     profiles must contain all chain types (not pre-filtered by chain type) so
     that the margin test can see the runner-up bucket.
     """
@@ -180,12 +180,7 @@ def predict_chain_types(
             for i in range(len(encs))
         ]
 
-    if ncpu > 1 and len(seqs) > 1:
-        chunk_size = max(1, math.ceil(len(seqs) / ncpu))
-        chunks = [seqs[i : i + chunk_size] for i in range(0, len(seqs), chunk_size)]
-        with ThreadPoolExecutor(max_workers=ncpu) as ex:
-            return [r for chunk_res in ex.map(_chunk_classify, chunks) for r in chunk_res]
-    return _chunk_classify(seqs)
+    return [r for part in map_chunks(_chunk_classify, seqs, ncpu) for r in part]
 
 
 _NEG_INF = np.float32(-1e30)
@@ -431,6 +426,12 @@ def _state_vector_from_paths(
 
 
 def _profile_nw(seq_enc: np.ndarray, profile: Profile) -> tuple[float, StateVector]:
+    """Score and state vector for one sequence against one profile.
+
+    The production path (_process_sequence) inlines this so it can skip
+    building state vectors for losing profiles; this is the single-profile
+    entry point the kernel tests call.
+    """
     best_score, _start_i, j_path, si_path, st_path, path_len = _nw_jit(
         seq_enc, profile.pssm,
         profile.ins_open, profile.ins_ext,
@@ -491,7 +492,7 @@ def _process_sequence(
     profiles: list[Profile],
     score_threshold: float,
     buckets: dict[str, list[Profile]] | None = None,
-) -> tuple[list[dict[str, Any]], list[StateVector], list[dict[str, Any]], float]:
+) -> AlignmentResult:
     """Align one sequence against ``profiles`` and return the best domain.
 
     ``buckets`` (from :func:`bucket_profiles`) enables per-sequence narrowing:
@@ -507,8 +508,8 @@ def _process_sequence(
         if bucket is not None:
             profiles = buckets.get(bucket, profiles)
 
-    # Loser-skip: call _nw_jit directly so we don't pay _profile_nw's
-    # .tolist() + StateVector tuple-comprehension for profiles that lose the
+    # Loser-skip: build the StateVector (.tolist() + tuple comprehension) only
+    # for the winning profile, not for every profile that loses the
     # best-score race. On multi-profile scans this halves-to-quarters the
     # per-sequence Python-tail cost, which in turn removes GIL contention
     # from ThreadPoolExecutor fan-out in run_profile_nw.
@@ -573,7 +574,7 @@ def run_profile_nw(
     score_threshold: float = 98,
     hmmer_species: list[str] | None = None,
     restrict: frozenset[str] | set[str] | None = None,
-) -> list[tuple[list[dict[str, Any]], list[StateVector], list[dict[str, Any]], float]]:
+) -> list[AlignmentResult]:
     """
     Profile NW batch runner — drop-in replacement for run_hmmer().
 
@@ -583,24 +584,11 @@ def run_profile_nw(
     sp_profiles = get_filtered_profiles(hmm_database, hmmer_species, restrict)
     buckets = bucket_profiles(sp_profiles)
 
-    def _chunk_worker(chunk: list[tuple[str, str]]) -> list[tuple[list[dict[str, Any]], list[StateVector], list[dict[str, Any]], float]]:
+    def _chunk_worker(chunk: list[tuple[str, str]]) -> list[AlignmentResult]:
         return [
             _process_sequence(ns[1], sp_profiles, score_threshold, buckets)
             for ns in chunk
         ]
 
-    if ncpu and ncpu > 1 and len(sequence_list) > 1:
-        # Numba releases the GIL, so threads run the JIT kernel in true parallel.
-        # Submitting one task per sequence causes high thread-dispatch overhead at
-        # scale; chunking into ncpu tasks eliminates that cost.
-        chunk_size = max(1, math.ceil(len(sequence_list) / ncpu))
-        chunks = [
-            sequence_list[i : i + chunk_size]
-            for i in range(0, len(sequence_list), chunk_size)
-        ]
-        with ThreadPoolExecutor(max_workers=ncpu) as ex:
-            results = [r for chunk_res in ex.map(_chunk_worker, chunks) for r in chunk_res]
-    else:
-        results = _chunk_worker(sequence_list)
-
-    return results
+    # Numba releases the GIL, so threads run the JIT kernel in true parallel.
+    return [r for part in map_chunks(_chunk_worker, sequence_list, ncpu) for r in part]

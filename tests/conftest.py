@@ -14,11 +14,11 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from gracer.cli import _gracer_DIR, app
+from gracer.cli import app
+from gracer.paths import DB_DIR as _DB_DIR
+from gracer.paths import GERMLINE_JSON as _DATABASE_JSON
+from gracer.paths import HMM_DIR as _HMMS_DIR
 
-_DB_DIR = _gracer_DIR / "build_database" / "database"
-_DATABASE_JSON = _DB_DIR / "database.json"
-_HMMS_DIR = _DB_DIR / "hmms"
 _TEST_CONFIG = Path(__file__).parent / "test_build_config.yml"
 
 

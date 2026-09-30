@@ -21,7 +21,8 @@ from gracer.build_database.fetch_ogrdb import (
     validate_species,
     write_fastas,
 )
-from gracer.cli import _gracer_DIR, app
+from gracer.cli import app
+from gracer.paths import DB_DIR, GERMLINE_JSON, HMM_DIR
 from gracer.build_database.pipeline import VALID_PRESETS, _expand_presets
 
 runner = CliRunner()
@@ -605,11 +606,11 @@ def test_cli_build_with_ogrdb(tmp_path):
     assert result.exit_code == 0, result.output
 
     germlines = json.loads(
-        (_gracer_DIR / "build_database" / "database" / "database.json").read_text()
+        (GERMLINE_JSON).read_text()
     )
     assert "Homo sapiens" in germlines["V"]["H"]
     assert (
-        _gracer_DIR / "build_database" / "database" / "hmms" / "germline.hmm"
+        HMM_DIR / "germline.hmm"
     ).exists()
 
 
@@ -621,11 +622,11 @@ def test_cli_build_with_genedb(tmp_path):
     assert result.exit_code == 0, result.output
 
     germlines = json.loads(
-        (_gracer_DIR / "build_database" / "database" / "database.json").read_text()
+        (GERMLINE_JSON).read_text()
     )
     assert "Oryctolagus cuniculus" in germlines["V"]["H"]
     assert (
-        _gracer_DIR / "build_database" / "database" / "hmms" / "germline.hmm"
+        HMM_DIR / "germline.hmm"
     ).exists()
 
 
@@ -675,6 +676,14 @@ class TestMalformedBuildConfig:
                 {"gene_db": {"enabled": True, "species": [{"label": "X", "loci": [["IGH"]]}]}},
                 id="loci_item_unhashable",
             ),
+            pytest.param(
+                {"ogrdb": {"enabled": False, "species": ["Homo sapiens"]}},
+                id="ogrdb_species_but_disabled",
+            ),
+            pytest.param(
+                {"ogrdb": {"species": ["Homo sapiens"]}},
+                id="ogrdb_species_without_enabled",
+            ),
             pytest.param({"filters": "yes"}, id="filters_is_string"),
             pytest.param({"custom_fasta": "/tmp/x.fasta"}, id="custom_fasta_is_string"),
             pytest.param({"custom_fasta": [42]}, id="custom_fasta_item_is_number"),
@@ -695,6 +704,29 @@ class TestMalformedBuildConfig:
         assert result.exit_code != 0
         assert "Traceback" not in result.output
         assert "build config is empty" in result.output
+
+
+class TestShippedConfigs:
+    """Configs gracer ships must load without warnings or errors."""
+
+    def test_default_config_is_valid_and_priority_accepted(self):
+        import yaml
+
+        from gracer.build_database.pipeline import (
+            _ACCEPTED_PRIORITIES, _validate_build_config,
+        )
+        from gracer.paths import PIPELINE_DIR
+
+        cfg = yaml.safe_load((PIPELINE_DIR / "default_build_config.yml").read_text())
+        _validate_build_config(cfg)
+        assert cfg["source_priority"] in _ACCEPTED_PRIORITIES
+
+    def test_preset_priority_accepted(self):
+        from gracer.build_database.pipeline import (
+            _ACCEPTED_PRIORITIES, _expand_presets,
+        )
+
+        assert _expand_presets(["antibody"])["source_priority"] in _ACCEPTED_PRIORITIES
 
 
 class TestDegenerateBuild:
@@ -765,7 +797,7 @@ class TestInstallIsCrashSafe:
     def _fingerprint(self):
         import hashlib
 
-        db = _gracer_DIR / "build_database" / "database"
+        db = DB_DIR
         hmm, js = db / "hmms" / "germline.hmm", db / "database.json"
         return (
             hashlib.sha256(hmm.read_bytes()).hexdigest() if hmm.exists() else None,
@@ -773,7 +805,7 @@ class TestInstallIsCrashSafe:
         )
 
     def _leftovers(self):
-        db = _gracer_DIR / "build_database" / "database"
+        db = DB_DIR
         return sorted(p.name for p in db.iterdir() if p.name.startswith("."))
 
     @pytest.mark.usefixtures("preserve_test_database")
@@ -839,7 +871,7 @@ class TestExportedLockfileDescribesTheBuild:
         assert bogus in result.output
         assert "does not reproduce" in result.output
 
-        db = _gracer_DIR / "build_database" / "database"
+        db = DB_DIR
         exported = yaml.safe_load((db / "gracer-build.lock.yml").read_text())
         actual = yaml.safe_load((db / "build_info.yml").read_text())
 

@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from ...exceptions import AlignmentError, SchemeError
+from ...exceptions import AlignmentError
 
 alphabet = (
     list("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
@@ -144,17 +144,20 @@ def _renumber_l_cdr2(region: list[tuple[tuple[int, str], str]]) -> list[tuple[tu
 
 def smooth_insertions(state_vector: list[tuple[tuple[int, str], int | None]]) -> list[tuple[tuple[int, str], int | None]]:
     """
-    The function aims to correct to the expected imgt alignment. Renumbering functions then translate from the imgt scheme to the
-    appropriate scheme.
+    Correct the alignment towards the expected IMGT placement; the scheme
+    renumbering functions then translate from IMGT to their own scheme.
 
-    Handle insertions made by HMMER that we suspect may be in the wrong position.
-    Edge cases include:
-        - Insertions at the C terminal of fw1, fw3 and fw3 regions. Can occur when 'conserved' residues have been mutated and the
-          same amino acid appears in the the following CDR (e.g. mutate cysteine at 104 but the CDR3 has one or more cysteines)
-        - Same as above possible (but not observed in structure seqs) for N terminal of fw2, fw3 and fw4... TODO
-        - Heavily mutated N terminal regions that are partially recognised (e.g. 3gk8 chain H). Insertions should not be allowed
-          before N terminal deletions have been used. Preserve deletion locations that are not N terminal (e.g. 10 in IMGT H) if
-          the gap has been placed by the alignment.
+    Moves insertions the aligner probably put in the wrong place:
+        - Insertions at the C terminus of fw1, fw2 and fw3. These occur when a
+          'conserved' residue is mutated and the same amino acid appears in the
+          following CDR (e.g. the Cys at 104 mutated while CDR3 carries one or
+          more cysteines).
+        - The same at the N terminus of fw2, fw3 and fw4 (possible, though not
+          observed in structure sequences).
+        - Heavily mutated, partially recognised N termini (e.g. 3gk8 chain H).
+          Insertions are not allowed before the N-terminal deletions have been
+          used. Deletions that are not N-terminal (e.g. 10 in IMGT H) are kept
+          where the alignment placed them.
 
     """
     # Fast path: if no insertion falls in a buffer zone, return input unchanged.
@@ -164,7 +167,7 @@ def smooth_insertions(state_vector: list[tuple[tuple[int, str], int | None]]) ->
     else:
         return state_vector
 
-    # Enforce insertion patterns as below. The CDRs are renumbered in each case so that insertions are placed accoring to the scheme
+    # Enforce insertion patterns as below. The CDRs are renumbered in each case so that insertions are placed according to the scheme
     #  '11111111111111111111111111222222222222333333333333333334444444444555555555555555555555555555555555555555666666666666677777777777'
     #  '                        mmmi                         mmmi                                             mmmi                      '
     #  '                        mmmi        immm             mmmi      immm                                   mmmi         immm         '
@@ -199,7 +202,7 @@ def smooth_insertions(state_vector: list[tuple[tuple[int, str], int | None]]) ->
                 ):  # FW1, only adjust if there are the same or more N terminal deletions than insertions
                     nt_dels = state_buffer[0][0][0] - 1  # Missing states
                     for (_id, _type), _si in state_buffer:  # Explicit deletion states.
-                        if _type == "d" or _si == None:
+                        if _type == "d" or _si is None:
                             nt_dels += 1
                         else:  # First residue found
                             break
@@ -364,7 +367,7 @@ def _number_regions(
             insertion = -1  # Reset the insertions
             previous_state_id = state_id  # Record the previous state ID, should not be needed (no delete to insert state transition)
 
-        # Reset the inssertion index if necessary and allowed. (Means the insertion code is meaningless and will be reannotated)
+        # Reset the insertion index if necessary and allowed. (Means the insertion code is meaningless and will be reannotated)
         if insertion >= _MAX_INS_LETTERS and region in exclude_set:
             insertion = 0
 
@@ -410,50 +413,41 @@ def gap_missing(numbering: list[list[tuple[tuple[int, str], str]]]) -> list[tupl
         num.append((p, a))
     return num[1:]
 
-_AZ = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+# Chothia/Kabat/Martin CDR3 layout per chain class: the anchor that takes the
+# insertion codes (100 heavy, 95 light) and the base positions in the order a
+# shorter CDR3 gives them up. The base length is len(positions).
+_CDR3_LAYOUT: dict[str, tuple[int, list[tuple[int, str]]]] = {
+    "heavy": (100, [
+        (100, " "), (99, " "), (98, " "), (97, " "), (96, " "),
+        (95, " "), (101, " "), (102, " "), (94, " "), (93, " "),
+    ]),
+    "light": (95, [
+        (95, " "), (94, " "), (93, " "), (92, " "), (91, " "),
+        (96, " "), (97, " "), (90, " "), (89, " "),
+    ]),
+}
 
-def _chothia_kabat_cdr3(
-    length: int,
-    ordered_deletions: list[tuple[int, str]],
-    base_len: int,
-    anchor: int,
-) -> list[tuple[int, str]]:
-    insertions = max(length - base_len, 0)
-    if insertions >= 27:
-        raise AlignmentError("Too many insertions for numbering scheme to handle")
-    return sorted(
-        ordered_deletions[max(0, base_len - length) :]
-        + [(anchor, a) for a in _AZ[:insertions]]
+
+def relabel_cdr3(
+    regions: list[list[tuple[tuple[int, str], str]]], index: int, chain_type: str,
+) -> list[tuple[tuple[int, str], str]] | None:
+    """Chothia/Kabat/Martin CDR3 at ``regions[index]``, relabelled from its length.
+
+    Keeps the aligner's labels when the alignment starts or stops inside the
+    CDR (see :func:`cdr_is_bounded`). Returns None when the CDR3 needs more
+    insertions than the 26 single-letter codes on the anchor, i.e. it cannot be
+    numbered.
+    """
+    region = regions[index]
+    if region and not cdr_is_bounded(regions, index):
+        return list(region)
+    anchor, ordered = _CDR3_LAYOUT[chain_type]
+    length = len(region)
+    insertions = max(length - len(ordered), 0)
+    if insertions > 26:
+        return None
+    labels = sorted(
+        ordered[max(0, len(ordered) - length):]
+        + [(anchor, a) for a in alphabet[:insertions]]
     )
-
-
-def get_cdr3_annotations(
-    length: int, scheme: str, chain_type: str = ""
-) -> list[tuple[int, str]]:
-    """Return the (position, insertion_code) labels for a CDR3 of the given length."""
-    if scheme in ("chothia", "kabat") and chain_type == "heavy":
-        return _chothia_kabat_cdr3(
-            length,
-            ordered_deletions=[
-                (100, " "), (99, " "), (98, " "), (97, " "), (96, " "),
-                (95, " "), (101, " "), (102, " "), (94, " "), (93, " "),
-            ],
-            base_len=10,
-            anchor=100,
-        )
-
-    elif scheme in ("chothia", "kabat") and chain_type == "light":
-        return _chothia_kabat_cdr3(
-            length,
-            ordered_deletions=[
-                (95, " "), (94, " "), (93, " "), (92, " "), (91, " "),
-                (96, " "), (97, " "), (90, " "), (89, " "),
-            ],
-            base_len=9,
-            anchor=95,
-        )
-
-    else:
-        raise SchemeError(
-            f"Unimplemented scheme {scheme!r} for chain_type {chain_type!r}"
-        )
+    return [(labels[i], region[i][1]) for i in range(length)]

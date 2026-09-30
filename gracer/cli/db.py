@@ -9,7 +9,7 @@ from gracer.build_database.pipeline import (
     get_database_info as _get_database_info,
     save_build_config as _save_build_config,
 )
-from gracer.cli.common import _console, _err
+from gracer.cli.common import _console, _die
 from gracer.exceptions import DatabaseError
 
 
@@ -92,8 +92,7 @@ def build(
             latest=latest,
         )
     except DatabaseError as exc:
-        _err.print(f"[bold red]Error:[/bold red] {exc}")
-        raise typer.Exit(1)
+        _die(str(exc))
 
 
 @db_app.command("info")
@@ -104,8 +103,7 @@ def info() -> None:
     try:
         metadata = _get_database_info()
     except DatabaseError as exc:
-        _err.print(f"[bold red]Error:[/bold red] {exc}")
-        raise typer.Exit(1)
+        _die(str(exc))
 
     meta_table = Table(show_header=False, box=None, pad_edge=False)
     meta_table.add_column(style="bold")
@@ -158,8 +156,7 @@ def save_config(
     try:
         out = _save_build_config(dest=path)
     except DatabaseError as exc:
-        _err.print(f"[bold red]Error:[/bold red] {exc}")
-        raise typer.Exit(1)
+        _die(str(exc))
     _console.print(f"Build config saved to [bold]{out}[/bold]")
 
 

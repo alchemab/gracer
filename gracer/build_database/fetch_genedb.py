@@ -27,6 +27,7 @@ from typing import Any, Iterator, NamedTuple
 
 from . import key_to_label
 from ._http import fetch_text, list_archive_dirs
+from ..paths import PIPELINE_DIR
 from ..loci import LOCUS_TO_CHAIN, TCR_CHAINS
 from .translate import _d_six_frame, _translate, _translate_gapped_nt
 
@@ -394,33 +395,39 @@ def _accumulate_buckets(
                 nt_buckets.setdefault((sp_key, chain, gene_type), []).append((out_hdr, nt_seq))
 
 
+def _write_bucket_dir(
+    buckets: Buckets,
+    output_dir: str | Path | None,
+    subdir: str,
+    mode: str = "a",
+) -> set[str]:
+    """Write per-species per-chain FASTA records into ``<output_dir>/<subdir>/``.
+
+    ``mode`` is the file open mode: ``"a"`` merges with records an earlier
+    source wrote, ``"w"`` replaces them. Returns the species keys written.
+    """
+    base = Path(output_dir) if output_dir else PIPELINE_DIR
+    outpath = base / subdir
+    outpath.mkdir(parents=True, exist_ok=True)
+    written: set[str] = set()
+    for (species_key, chain, gene_type), records in buckets.items():
+        with open(outpath / f"{species_key}_{chain}{gene_type}.fasta", mode) as f:
+            for header, seq in records:
+                print(f">{header}", file=f)
+                print(seq, file=f)
+        written.add(species_key)
+    return written
+
+
 def _write_buckets(
     aa_buckets: Buckets,
     output_dir: str | Path | None,
     nt_buckets: Buckets | None,
     nt_output_dir: str | Path | None,
 ) -> None:
-    base    = Path(output_dir) if output_dir else Path(__file__).parent
-    outpath = base / "fasta"
-    outpath.mkdir(parents=True, exist_ok=True)
-
-    for (species_key, chain, gene_type), records in aa_buckets.items():
-        fname = outpath / f"{species_key}_{chain}{gene_type}.fasta"
-        with open(fname, "w") as f:
-            for h, s in records:
-                print(f">{h}", file=f)
-                print(s, file=f)
-
+    _write_bucket_dir(aa_buckets, output_dir, "fasta", mode="w")
     if nt_buckets and nt_output_dir:
-        nt_base = Path(nt_output_dir) / "fasta_nt"
-        nt_base.mkdir(parents=True, exist_ok=True)
-        for (species_key, chain, gene_type), records in nt_buckets.items():
-            fname = nt_base / f"{species_key}_{chain}{gene_type}.fasta"
-            with open(fname, "a") as f:
-                for h, s in records:
-                    print(f">{h}", file=f)
-                    print(s, file=f)
-
+        _write_bucket_dir(nt_buckets, nt_output_dir, "fasta_nt")
     print(f"  Wrote {len(aa_buckets)} per-species/chain FASTA files.")
 
 

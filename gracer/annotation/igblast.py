@@ -1,7 +1,7 @@
 """IgBLAST (igblastp / igblastn) runner for antibody/TCR annotation.
 
 Provides an alternative to the HMM + numpy-matching pipeline when
-``--igblastp`` is passed on the CLI.
+``--backend igblastp`` or ``--backend igblastn`` is passed on the CLI.
 
 igblastp output format: ``-outfmt "7 <cols>"`` (tabular with comment lines).
 J genes are searched via ``-db J_db`` as a regular BLAST protein database
@@ -25,17 +25,19 @@ Gene names in the BLAST databases are prefixed with species:
 
 from __future__ import annotations
 
-import math
 import re
 import shutil
 import subprocess
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable, Iterator, TypeVar
 
+from .._parallel import map_chunks
 from ..exceptions import GracerError
 from ..loci import IG_CHAINS, LOCUS_TO_CHAIN, TCR_CHAINS
+from ..paths import IGBLAST_DB_DIR, IGBLAST_NT_DB_DIR
 from ..models import DomainResult, GermlinesDict, SequenceResult
 from .germline import GermlineHit
 
@@ -53,6 +55,8 @@ _SPECIES_TO_IGBLAST_ORG: dict[str, str] = {
     "Sus_scrofa": "pig",
     "Sus scrofa": "pig",
 }
+
+_R = TypeVar("_R")
 
 # Tabular fields requested from igblastp / igblastn.
 # outfmt 7 also prepends a chain-type column (V/D/J/N/A) which we read explicitly.
@@ -157,12 +161,11 @@ def _parse_tabular(output: str) -> dict[str, _QueryResult]:
             else:
                 # N/A — came from the auxiliary -db (J or D genes searched as plain BLAST)
                 gene_name = hit.sseqid.split("_", 2)[-1] if "_" in hit.sseqid else hit.sseqid
-                if re.search(r"[VDJ]", gene_name[3:4]):
-                    segment = gene_name[3]  # 4th char of e.g. IGHJ = J
-                    if segment == "J":
-                        current_qr.j_hits.append(hit)
-                    elif segment == "D":
-                        current_qr.d_hits.append(hit)
+                segment = gene_name[3:4]  # 4th char of e.g. IGHJ = J
+                if segment == "J":
+                    current_qr.j_hits.append(hit)
+                elif segment == "D":
+                    current_qr.d_hits.append(hit)
 
     return results
 
@@ -242,6 +245,11 @@ def _parse_species_gene(prefixed: str) -> tuple[str, str]:
     return "", prefixed
 
 
+def _count_mismatches(query: str, germline: str, gaps: str = "-") -> int:
+    """Aligned positions where both sides carry a residue and they differ."""
+    return sum(1 for a, b in zip(query, germline) if a != b and a not in gaps and b not in gaps)
+
+
 def _make_germline_hit(hit: _Hit) -> GermlineHit:
     species, gene = _parse_species_gene(hit.sseqid)
     return GermlineHit(species, gene, hit.pident / 100.0, [(species, hit.sseqid)])
@@ -261,18 +269,12 @@ def _query_result_to_domain(seq: str, qr: _QueryResult) -> DomainResult | None:
 
     germlines: GermlinesDict = {
         "v_gene": _make_germline_hit(v_hit),
-        "v_aa_mismatch": sum(
-            1 for a, b in zip(v_hit.qseq, v_hit.sseq)
-            if a != b and a != "-" and b != "-"
-        ),
+        "v_aa_mismatch": _count_mismatches(v_hit.qseq, v_hit.sseq),
     }
     if qr.j_hits:
         j_hit = qr.j_hits[0]
         germlines["j_gene"] = _make_germline_hit(j_hit)
-        germlines["j_aa_mismatch"] = sum(
-            1 for a, b in zip(j_hit.qseq, j_hit.sseq)
-            if a != b and a != "-" and b != "-"
-        )
+        germlines["j_aa_mismatch"] = _count_mismatches(j_hit.qseq, j_hit.sseq)
     if qr.d_hits:
         germlines["d_gene"] = _make_germline_hit(qr.d_hits[0])
 
@@ -305,24 +307,91 @@ def _query_result_to_domain(seq: str, qr: _QueryResult) -> DomainResult | None:
     )
 
 
-# ── igblastp runner ───────────────────────────────────────────────────────────
+# ── Shared runner plumbing ────────────────────────────────────────────────────
 
 def _check_available(tool: str) -> None:
     """Raise GracerError if *tool* (igblastp / igblastn) is not found in PATH."""
     if not shutil.which(tool):
         raise GracerError(
             f"{tool} not found in PATH. Install NCBI IgBLAST "
-            f"(https://ncbi.github.io/igblast/) to use the --{tool} engine."
+            f"(https://ncbi.github.io/igblast/) to use --backend {tool}."
         )
 
 
 def _igblast_db_dir() -> Path:
-    return Path(__file__).parent.parent / "build_database" / "database" / "igblast"
+    return IGBLAST_DB_DIR
 
 
 def _igblast_nt_db_dir() -> Path:
-    return Path(__file__).parent.parent / "build_database" / "database" / "igblast_nt"
+    return IGBLAST_NT_DB_DIR
 
+
+def _organism(species: list[str] | None) -> str:
+    """IgBLAST ``-organism`` for the first species it knows; human otherwise."""
+    for sp in species or []:
+        if sp in _SPECIES_TO_IGBLAST_ORG:
+            return _SPECIES_TO_IGBLAST_ORG[sp]
+    return "human"
+
+
+@contextmanager
+def _temp_fasta(seqs: list[tuple[str, str]], suffix: str) -> Iterator[Path]:
+    """*seqs* written to a temporary FASTA, deleted on exit."""
+    with tempfile.NamedTemporaryFile(mode="w", suffix=suffix, delete=False) as fh:
+        for seq_id, seq in seqs:
+            fh.write(f">{seq_id}\n{seq}\n")
+    path = Path(fh.name)
+    try:
+        yield path
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def _fan_out(
+    sequences: list[tuple[str, str]],
+    ncpu: int,
+    run_chunk: Callable[[list[tuple[str, str]]], tuple[dict[str, _R], dict[str, _R]]],
+) -> tuple[dict[str, _R], dict[str, _R]]:
+    """Run *run_chunk* over ncpu chunks and merge its (Ig, TCR) results.
+
+    Each chunk runs single-threaded IgBLAST subprocesses; ``-num_threads``
+    scales poorly (igblastp 1.22.0: 2.2× on 10 threads), while ncpu
+    concurrent single-threaded processes scale near-linearly. The threads
+    here only wait on subprocesses, so the GIL is not a bottleneck.
+    """
+    ig: dict[str, _R] = {}
+    tcr: dict[str, _R] = {}
+    if sequences:
+        for ig_part, tcr_part in map_chunks(run_chunk, sequences, ncpu):
+            ig.update(ig_part)
+            tcr.update(tcr_part)
+    return ig, tcr
+
+
+def _merge_ig_tcr(
+    ig: dict[str, _R], tcr: dict[str, _R],
+    has_v: Callable[[_R], bool], v_identity: Callable[[_R], float],
+) -> dict[str, _R]:
+    """Per sequence, the Ig or TCR result with the higher V identity; Ig wins
+    ties. Results without a V hit are dropped."""
+    merged = {seq_id: r for seq_id, r in ig.items() if has_v(r)}
+    for seq_id, r in tcr.items():
+        if not has_v(r):
+            continue
+        existing = merged.get(seq_id)
+        if existing is None or v_identity(r) > v_identity(existing):
+            merged[seq_id] = r
+    return merged
+
+
+def _sequence_result(sequence: str, domain: DomainResult | None) -> SequenceResult:
+    return SequenceResult(
+        sequence=sequence, domains=[domain] if domain is not None else [],
+        top_score=0.0, hit_table=[],
+    )
+
+
+# ── igblastp runner ───────────────────────────────────────────────────────────
 
 def _run_igblastp_once(
     fasta_path: Path,
@@ -335,18 +404,14 @@ def _run_igblastp_once(
 
     ncpu is passed to igblastp via -num_threads; leave at 1 when the caller is
     already parallelising by fanning out multiple igblastp processes (see
-    _run_igblastp_chunk).  igblastp 1.22.0's internal threading scales poorly
+    _fan_out).  igblastp 1.22.0's internal threading scales poorly
     (~2.2× on 10 threads); external chunk-parallelism recovers near-linear.
     """
-    igblastp = shutil.which("igblastp")
-    if not igblastp:
-        raise GracerError("igblastp not found in PATH")
-
     v_db = db_dir / "V"
     j_db = db_dir / "J"
 
     cmd = [
-        igblastp,
+        "igblastp",
         "-query", str(fasta_path),
         "-germline_db_V", str(v_db),
         "-organism", organism,
@@ -361,8 +426,8 @@ def _run_igblastp_once(
     # nucleotide-level junction analysis (via the .aux file) that a protein
     # query has already lost.  Verified against igblastp 1.3.0–1.22.0: none
     # of those versions exposes -germline_db_J.  D genes are NOT searched
-    # here — wiring would need a second -db pass.  Use --igblastn or the
-    # default HMM pipeline for D-gene assignment.
+    # here — wiring would need a second -db pass.  Use --backend igblastn or
+    # the default HMM pipeline for D-gene assignment.
     j_exists = j_db.with_suffix(".pdb").exists() or j_db.with_suffix(".pin").exists()
     if j_exists:
         cmd += ["-db", str(j_db), "-num_alignments", "3"]
@@ -375,25 +440,6 @@ def _run_igblastp_once(
 
     return _parse_tabular(result.stdout)
 
-
-def _run_igblastp_chunk(
-    chunk_seqs: list[tuple[str, str]],
-    db_dir: Path,
-    organism: str,
-    run_ig: bool,
-    run_tcr: bool,
-) -> tuple[dict[str, _QueryResult], dict[str, _QueryResult]]:
-    """Write chunk to a temp FASTA, run igblastp (Ig and/or TCR), return parsed dicts."""
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".faa", delete=False) as fh:
-        for seq_id, seq in chunk_seqs:
-            fh.write(f">{seq_id}\n{seq}\n")
-        fasta_path = Path(fh.name)
-    try:
-        ig_qrs  = _run_igblastp_once(fasta_path, db_dir, "Ig",  organism, 1) if run_ig  else {}
-        tcr_qrs = _run_igblastp_once(fasta_path, db_dir, "TCR", organism, 1) if run_tcr else {}
-    finally:
-        fasta_path.unlink(missing_ok=True)
-    return ig_qrs, tcr_qrs
 
 
 def run_igblastp(
@@ -408,11 +454,8 @@ def run_igblastp(
     Runs once for Ig chains and once for TCR chains, keeping the hit with the
     higher V identity per sequence.  Returns list[SequenceResult] in input order.
 
-    Parallelism model: igblastp 1.22.0's -num_threads scales poorly (2.2× on
-    10 threads).  Instead we split sequences into ncpu chunks, run ncpu
-    single-threaded igblastp subprocesses concurrently via a ThreadPoolExecutor
-    (subprocess.run releases the GIL), and merge results.  On 5k oas_heavy this
-    takes 6.1 s vs 18.9 s for one process with -num_threads 10 (3.1× faster).
+    Parallelism model: see :func:`_fan_out`. On 5k oas_heavy, ten single-threaded
+    processes take 6.1 s vs 18.9 s for one process with -num_threads 10 (3.1×).
     """
     _check_available("igblastp")
 
@@ -425,78 +468,44 @@ def run_igblastp(
             "Run 'gracer db build' to build them."
         )
 
-    organism = "human"
-    for sp in (species or []):
-        if sp in _SPECIES_TO_IGBLAST_ORG:
-            organism = _SPECIES_TO_IGBLAST_ORG[sp]
-            break
-
+    organism = _organism(species)
     # Skip Ig or TCR run when restrict unambiguously excludes that lineage
     run_ig  = not restrict or bool(restrict & IG_CHAINS)
     run_tcr = not restrict or bool(restrict & TCR_CHAINS)
 
-    ig_qrs: dict[str, _QueryResult] = {}
-    tcr_qrs: dict[str, _QueryResult] = {}
-    if sequences:
-        chunk_size = max(1, math.ceil(len(sequences) / max(ncpu, 1)))
-        chunks = [sequences[i:i + chunk_size] for i in range(0, len(sequences), chunk_size)]
-        if ncpu > 1 and len(chunks) > 1:
-            with ThreadPoolExecutor(max_workers=ncpu) as ex:
-                chunk_results = list(ex.map(
-                    lambda c: _run_igblastp_chunk(c, db_dir, organism, run_ig, run_tcr),
-                    chunks,
-                ))
-        else:
-            chunk_results = [_run_igblastp_chunk(chunks[0], db_dir, organism, run_ig, run_tcr)]
-        for i_qrs, t_qrs in chunk_results:
-            ig_qrs.update(i_qrs)
-            tcr_qrs.update(t_qrs)
+    def _run_chunk(
+        chunk: list[tuple[str, str]],
+    ) -> tuple[dict[str, _QueryResult], dict[str, _QueryResult]]:
+        with _temp_fasta(chunk, ".faa") as fasta_path:
+            ig_qrs  = _run_igblastp_once(fasta_path, db_dir, "Ig",  organism, 1) if run_ig  else {}
+            tcr_qrs = _run_igblastp_once(fasta_path, db_dir, "TCR", organism, 1) if run_tcr else {}
+        return ig_qrs, tcr_qrs
 
-    def _v_pident(qr: _QueryResult) -> float:
-        return qr.v_hits[0].pident if qr.v_hits else 0.0
+    ig_qrs, tcr_qrs = _fan_out(sequences, ncpu, _run_chunk)
+    merged = _merge_ig_tcr(
+        ig_qrs, tcr_qrs,
+        has_v=lambda qr: bool(qr.v_hits),
+        v_identity=lambda qr: qr.v_hits[0].pident,
+    )
 
-    # Merge: prefer higher V identity; Ig wins ties
-    merged: dict[str, _QueryResult] = {}
-    for seq_id, qr in ig_qrs.items():
-        if qr.v_hits:
-            merged[seq_id] = qr
-    for seq_id, qr in tcr_qrs.items():
-        if not qr.v_hits:
-            continue
-        existing = merged.get(seq_id)
-        if existing is None or _v_pident(qr) > _v_pident(existing):
-            merged[seq_id] = qr
+    def _v_chain(qr: _QueryResult) -> str:
+        _, gene = _parse_species_gene(qr.v_hits[0].sseqid)
+        lm = _GENE_PREFIX.match(gene)
+        return LOCUS_TO_CHAIN.get(lm.group(1) if lm else "", "")
 
-    # Filter by chain restrict
     if restrict:
-        for seq_id, qr in list(merged.items()):
-            if not qr.v_hits:
-                continue
-            _, gene = _parse_species_gene(qr.v_hits[0].sseqid)
-            lm = _GENE_PREFIX.match(gene)
-            chain = LOCUS_TO_CHAIN.get(lm.group(1) if lm else "", "")
-            if chain not in restrict:
-                del merged[seq_id]
-
-    # Filter by species
+        merged = {k: qr for k, qr in merged.items() if _v_chain(qr) in restrict}
     if species:
         allowed_prefixes = tuple(sp.replace(" ", "_") for sp in species)
-        for seq_id, qr in list(merged.items()):
-            if not qr.v_hits:
-                continue
-            if not any(qr.v_hits[0].sseqid.startswith(pfx) for pfx in allowed_prefixes):
-                del merged[seq_id]
+        merged = {
+            k: qr for k, qr in merged.items()
+            if qr.v_hits[0].sseqid.startswith(allowed_prefixes)
+        }
 
     results: list[SequenceResult] = []
     for seq_id, seq in sequences:
-        qr_opt = merged.get(seq_id)
-        if qr_opt is None:
-            results.append(SequenceResult(sequence=seq, domains=[], top_score=0.0, hit_table=[]))
-            continue
-        domain = _query_result_to_domain(seq, qr_opt)
-        domains = [domain] if domain is not None else []
-        results.append(SequenceResult(sequence=seq, domains=domains, top_score=0.0, hit_table=[]))
-
+        qr = merged.get(seq_id)
+        results.append(_sequence_result(seq, _query_result_to_domain(seq, qr) if qr else None))
     return results
 
 
@@ -510,17 +519,13 @@ def _run_igblastn_once(
     ncpu: int,
 ) -> dict[str, dict[str, str]]:
     """Run igblastn for one seqtype. Returns {sequence_id → AIRR row dict}."""
-    igblastn = shutil.which("igblastn")
-    if not igblastn:
-        raise GracerError("igblastn not found in PATH")
-
     v_db = db_dir / "V"
     j_db = db_dir / "J"
     d_db = db_dir / "D"
     aux = db_dir / "auxiliary.txt"
 
     cmd = [
-        igblastn,
+        "igblastn",
         "-query", str(fasta_path),
         "-germline_db_V", str(v_db),
         "-germline_db_J", str(j_db),
@@ -618,10 +623,7 @@ def _airr_row_to_domain(row: dict[str, str], sequence: str) -> DomainResult | No
     regions = {r: _region(r) for r in ("fwr1", "cdr1", "fwr2", "cdr2", "fwr3", "cdr3", "fwr4")}
 
     def _mismatches(q_key: str, g_key: str) -> int:
-        return sum(
-            1 for a, b in zip(row.get(q_key, ""), row.get(g_key, ""))
-            if a != b and a not in (".", "-") and b not in (".", "-")
-        )
+        return _count_mismatches(row.get(q_key, ""), row.get(g_key, ""), gaps=".-")
 
     germlines: GermlinesDict = {}
     if v_gene:
@@ -661,24 +663,6 @@ def _airr_row_to_domain(row: dict[str, str], sequence: str) -> DomainResult | No
     )
 
 
-def _run_igblastn_chunk(
-    chunk_seqs: list[tuple[str, str]],
-    db_dir: Path,
-    organism: str,
-) -> tuple[dict[str, dict[str, str]], dict[str, dict[str, str]]]:
-    """Write chunk to a temp FASTA, run igblastn for Ig and TCR, return parsed rows."""
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".fna", delete=False) as fh:
-        for seq_id, seq in chunk_seqs:
-            fh.write(f">{seq_id}\n{seq}\n")
-        fasta_path = Path(fh.name)
-    try:
-        ig_rows  = _run_igblastn_once(fasta_path, db_dir, "Ig",  organism, 1)
-        tcr_rows = _run_igblastn_once(fasta_path, db_dir, "TCR", organism, 1)
-    finally:
-        fasta_path.unlink(missing_ok=True)
-    return ig_rows, tcr_rows
-
-
 def run_igblastn(
     sequences: list[tuple[str, str]],
     db_dir: Path | None = None,
@@ -691,9 +675,9 @@ def run_igblastn(
     igblastn still supports -outfmt 19 (AIRR) for nucleotide mode, so we keep
     the AIRR parser here.  Returns list[SequenceResult] in input order.
 
-    Parallelism model: same chunk-fanning strategy as run_igblastp.  igblastn's
-    -num_threads 10 scales ~5.5×; running ncpu single-threaded processes over
-    ncpu chunks recovers a further ~27% (10.19 s → 13.94 s on 5k oas_heavy).
+    Parallelism model: see :func:`_fan_out`. igblastn's -num_threads 10 scales
+    ~5.5×; running ncpu single-threaded processes over ncpu chunks recovers a
+    further ~27% (13.94 s → 10.19 s on 5k oas_heavy).
     """
     _check_available("igblastn")
 
@@ -706,28 +690,15 @@ def run_igblastn(
             "Run 'gracer db build' to build them."
         )
 
-    organism = "human"
-    for sp in (species or []):
-        if sp in _SPECIES_TO_IGBLAST_ORG:
-            organism = _SPECIES_TO_IGBLAST_ORG[sp]
-            break
+    organism = _organism(species)
 
-    ig_rows: dict[str, dict[str, str]] = {}
-    tcr_rows: dict[str, dict[str, str]] = {}
-    if sequences:
-        chunk_size = max(1, math.ceil(len(sequences) / max(ncpu, 1)))
-        chunks = [sequences[i:i + chunk_size] for i in range(0, len(sequences), chunk_size)]
-        if ncpu > 1 and len(chunks) > 1:
-            with ThreadPoolExecutor(max_workers=ncpu) as ex:
-                chunk_results = list(ex.map(
-                    lambda c: _run_igblastn_chunk(c, db_dir, organism),
-                    chunks,
-                ))
-        else:
-            chunk_results = [_run_igblastn_chunk(chunks[0], db_dir, organism)]
-        for i_rows, t_rows in chunk_results:
-            ig_rows.update(i_rows)
-            tcr_rows.update(t_rows)
+    def _run_chunk(
+        chunk: list[tuple[str, str]],
+    ) -> tuple[dict[str, dict[str, str]], dict[str, dict[str, str]]]:
+        with _temp_fasta(chunk, ".fna") as fasta_path:
+            ig_rows  = _run_igblastn_once(fasta_path, db_dir, "Ig",  organism, 1)
+            tcr_rows = _run_igblastn_once(fasta_path, db_dir, "TCR", organism, 1)
+        return ig_rows, tcr_rows
 
     def _identity(row: dict[str, str]) -> float:
         try:
@@ -735,40 +706,31 @@ def run_igblastn(
         except (ValueError, TypeError):
             return 0.0
 
-    merged: dict[str, dict[str, str]] = {}
-    for seq_id, row in ig_rows.items():
-        if row.get("v_call", "").strip():
-            merged[seq_id] = row
-    for seq_id, row in tcr_rows.items():
-        if not row.get("v_call", "").strip():
-            continue
-        existing = merged.get(seq_id)
-        if existing is None or _identity(row) > _identity(existing):
-            merged[seq_id] = row
+    ig_rows, tcr_rows = _fan_out(sequences, ncpu, _run_chunk)
+    merged = _merge_ig_tcr(
+        ig_rows, tcr_rows,
+        has_v=lambda row: bool(row.get("v_call", "").strip()),
+        v_identity=_identity,
+    )
 
     if restrict:
-        for seq_id, row in list(merged.items()):
-            locus = row.get("locus", "")
-            chain = LOCUS_TO_CHAIN.get(locus, "")
-            if chain not in restrict:
-                del merged[seq_id]
-
+        merged = {
+            k: row for k, row in merged.items()
+            if LOCUS_TO_CHAIN.get(row.get("locus", ""), "") in restrict
+        }
     if species:
         allowed_prefixes = tuple(sp.replace(" ", "_") for sp in species)
-        for seq_id, row in list(merged.items()):
-            v_call = row.get("v_call", "")
-            if not any(v_call.startswith(pfx) for pfx in allowed_prefixes):
-                del merged[seq_id]
+        merged = {
+            k: row for k, row in merged.items()
+            if row.get("v_call", "").startswith(allowed_prefixes)
+        }
 
     results: list[SequenceResult] = []
     for seq_id, nt_seq in sequences:
-        row_opt = merged.get(seq_id)
-        if row_opt is None:
-            results.append(SequenceResult(sequence=nt_seq, domains=[], top_score=0.0, hit_table=[]))
-            continue
-        aa_seq = _str_field(row_opt.get("sequence_aa", "")) or nt_seq
-        domain = _airr_row_to_domain(row_opt, aa_seq)
-        domains = [domain] if domain is not None else []
-        results.append(SequenceResult(sequence=nt_seq, domains=domains, top_score=0.0, hit_table=[]))
-
+        row = merged.get(seq_id)
+        domain = None
+        if row is not None:
+            aa_seq = _str_field(row.get("sequence_aa", "")) or nt_seq
+            domain = _airr_row_to_domain(row, aa_seq)
+        results.append(_sequence_result(nt_seq, domain))
     return results

@@ -1,6 +1,7 @@
 """Build IgBLAST BLAST databases and auxiliary files from the germline database.json.
 
-Called from cli._build_database() if makeblastdb is available. Produces:
+Called from the build pipeline (pipeline._build_database) when makeblastdb is
+on PATH. Produces:
 
     database/igblast/
         V         – makeblastdb prot BLAST database for all V genes (all species combined)
@@ -20,9 +21,8 @@ from pathlib import Path
 from typing import Any
 
 from . import label_to_key
+from ..paths import GERMLINE_JSON, IGBLAST_DB_DIR, IGBLAST_NT_DB_DIR
 
-_DB_JSON_PATH = Path(__file__).parent / "database" / "database.json"
-_IGBLAST_DB_DIR = Path(__file__).parent / "database" / "igblast"
 
 # IMGT positions for CDR boundaries (1-based, inclusive)
 _IMGT_CDR1_START = 27
@@ -74,10 +74,9 @@ def _cdr_positions_from_gapped(gapped_128: str) -> tuple[int, int, int, int, int
     # CDR3 starts at IMGT 105; if that position is a gap, use end-of-V + 1
     cdr3_start = imgt_to_ungap.get(_IMGT_CDR3_START, ungap_pos + 1)
 
-    if None in (cdr1_start, cdr1_end, cdr2_start, cdr2_end):
+    if cdr1_start is None or cdr1_end is None or cdr2_start is None or cdr2_end is None:
         return None
-
-    return cdr1_start, cdr1_end, cdr2_start, cdr2_end, cdr3_start  # type: ignore[return-value]
+    return cdr1_start, cdr1_end, cdr2_start, cdr2_end, cdr3_start
 
 
 def _run_makeblastdb(
@@ -108,6 +107,21 @@ def _run_makeblastdb(
                 shutil.copy(db_file, output_dir / db_file.name)
 
 
+def _load_db(db_json_path: Path) -> tuple[str, dict[str, Any]]:
+    """The makeblastdb path and the parsed database.json, failing early when
+    either is missing."""
+    if not db_json_path.is_file():
+        raise FileNotFoundError(f"database.json not found at {db_json_path}")
+    makeblastdb = shutil.which("makeblastdb")
+    if not makeblastdb:
+        raise RuntimeError(
+            "makeblastdb not found in PATH. Install NCBI BLAST+ to build IgBLAST databases."
+        )
+    with open(db_json_path) as fh:
+        db: dict[str, Any] = json.load(fh)
+    return makeblastdb, db
+
+
 def build(
     db_json_path: Path | None = None,
     output_dir: Path | None = None,
@@ -122,23 +136,8 @@ def build(
         FileNotFoundError: if database.json is missing
         RuntimeError:      if makeblastdb fails
     """
-    if db_json_path is None:
-        db_json_path = _DB_JSON_PATH
-    if output_dir is None:
-        output_dir = _IGBLAST_DB_DIR
-
-    if not db_json_path.is_file():
-        raise FileNotFoundError(f"database.json not found at {db_json_path}")
-
-    makeblastdb = shutil.which("makeblastdb")
-    if not makeblastdb:
-        raise RuntimeError(
-            "makeblastdb not found in PATH. Install NCBI BLAST+ to build IgBLAST databases."
-        )
-
-    with open(db_json_path) as fh:
-        db: dict[str, Any] = json.load(fh)
-
+    output_dir = output_dir or IGBLAST_DB_DIR
+    makeblastdb, db = _load_db(db_json_path or GERMLINE_JSON)
     output_dir.mkdir(parents=True, exist_ok=True)
 
     v_entries: list[str] = []
@@ -194,22 +193,8 @@ def build_nt(
         db_json_path: path to database.json (defaults to installed package database).
         output_dir:   destination for igblast_nt/ databases.
     """
-    if db_json_path is None:
-        db_json_path = _DB_JSON_PATH
-    if output_dir is None:
-        output_dir = Path(__file__).parent / "database" / "igblast_nt"
-
-    if not db_json_path.is_file():
-        raise FileNotFoundError(f"database.json not found at {db_json_path}")
-
-    makeblastdb = shutil.which("makeblastdb")
-    if not makeblastdb:
-        raise RuntimeError(
-            "makeblastdb not found in PATH. Install NCBI BLAST+ to build IgBLAST databases."
-        )
-
-    with open(db_json_path) as fh:
-        db: dict[str, Any] = json.load(fh)
+    output_dir = output_dir or IGBLAST_NT_DB_DIR
+    makeblastdb, db = _load_db(db_json_path or GERMLINE_JSON)
 
     if "V_nt" not in db:
         raise RuntimeError(

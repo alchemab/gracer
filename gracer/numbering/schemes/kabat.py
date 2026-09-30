@@ -1,8 +1,8 @@
 # Derived from ANARCI. See LICENSE.ANARCI.
 from ._base import (
-    SchemeParams, _number_regions, cdr_is_bounded, gap_missing, alphabet,
+    SchemeParams, _number_regions, gap_missing, alphabet,
     _renumber_h_fw1, _renumber_h_cdr2, _renumber_l_cdr2,
-    get_cdr3_annotations,
+    relabel_cdr3,
 )
 
 _KABAT_HEAVY = SchemeParams(
@@ -79,16 +79,10 @@ def number_kabat_heavy(
     # CDR3
     # Chothia H region 7 (index 6)
     # put insertions onto 100
-    if _regions[6] and not cdr_is_bounded(_regions, 6):
-        _numbering[6] = list(_regions[6])
-    else:
-        length = len(_regions[6])
-        if length > 36:
-            return [], startindex, endindex  # Too many insertions. Do not apply numbering.
-        annotations = get_cdr3_annotations(
-            length, scheme="kabat", chain_type="heavy"
-        )  #  Chothia and Kabat the same here
-        _numbering[6] = [(annotations[i], _regions[6][i][1]) for i in range(length)]
+    cdr3 = relabel_cdr3(_regions, 6, "heavy")
+    if cdr3 is None:
+        return [], startindex, endindex  # Too many insertions. Do not apply numbering.
+    _numbering[6] = cdr3
 
     # Return the full vector and the start and end indices of the numbered region of the sequence
     return gap_missing(_numbering), startindex, endindex
@@ -149,14 +143,9 @@ def number_kabat_light(
     # CDR3
     # Chothia L region 6 (index 5)
     # put insertions onto 95
-    if _regions[5] and not cdr_is_bounded(_regions, 5):
-        _numbering[5] = list(_regions[5])
-    else:
-        length = len(_regions[5])
-
-        if length > 35:
-            return [], startindex, endindex  # Too many insertions. Do not apply numbering.
-        annotations = get_cdr3_annotations(length, scheme="kabat", chain_type="light")
-        _numbering[5] = [(annotations[i], _regions[5][i][1]) for i in range(length)]
+    cdr3 = relabel_cdr3(_regions, 5, "light")
+    if cdr3 is None:
+        return [], startindex, endindex  # Too many insertions. Do not apply numbering.
+    _numbering[5] = cdr3
 
     return gap_missing(_numbering), startindex, endindex

@@ -6,27 +6,25 @@ _CODON_TABLE = {**_bt.forward_table, **{c: "*" for c in _bt.stop_codons}}
 _RC_TABLE = str.maketrans("ACGTacgt", "TGCAtgca")
 
 
+def _codons(nt: str) -> list[str]:
+    """Consecutive complete codons of *nt*; a trailing partial codon is dropped."""
+    return [nt[i : i + 3] for i in range(0, len(nt) - 2, 3)]
+
+
+def _ungapped(nt: str, frame: int) -> str:
+    return nt[frame:].upper().replace("-", "").replace(".", "")
+
+
 def _translate(nt: str, frame: int = 0) -> str:
-    nt = nt[frame:].upper().replace("-", "").replace(".", "")
-    aa = []
-    for i in range(0, len(nt) - 2, 3):
-        codon = nt[i : i + 3]
-        aa.append(_CODON_TABLE.get(codon, "X"))
-    peptide = "".join(aa)
-    if "*" in peptide:
-        peptide = peptide[: peptide.index("*")]
-    return peptide
+    """Translate NT (gaps stripped), truncating at the first stop codon."""
+    peptide = "".join(_CODON_TABLE.get(c, "X") for c in _codons(_ungapped(nt, frame)))
+    return peptide.split("*", 1)[0]
 
 
 def _translate_with_stops(nt: str, frame: int = 0) -> str:
     """Translate without truncating at stop codons; stop codons become 'X'."""
-    nt = nt[frame:].upper().replace("-", "").replace(".", "")
-    aa = []
-    for i in range(0, len(nt) - 2, 3):
-        codon = nt[i : i + 3]
-        aa_char = _CODON_TABLE.get(codon, "X")
-        aa.append("X" if aa_char == "*" else aa_char)
-    return "".join(aa)
+    peptide = "".join(_CODON_TABLE.get(c, "X") for c in _codons(_ungapped(nt, frame)))
+    return peptide.replace("*", "X")
 
 
 def _reverse_complement(nt: str) -> str:
@@ -53,17 +51,7 @@ def _d_six_frame(allele: str, nt_seq: str) -> list[tuple[str, str]]:
 
 def _translate_gapped_nt(nt: str, frame: int = 0) -> str:
     """Translate IMGT-gapped NT to gapped AA, mapping '...' codons to '.'."""
-    nt = nt[frame:].upper()
-    aa = []
-    i = 0
-    while i + 2 < len(nt):
-        codon = nt[i : i + 3]
-        if "." in codon:
-            aa.append(".")
-        else:
-            aa.append(_CODON_TABLE.get(codon, "X"))
-        i += 3
-    result = "".join(aa)
-    if "*" in result:
-        result = result[: result.index("*")]
-    return result
+    peptide = "".join(
+        "." if "." in c else _CODON_TABLE.get(c, "X") for c in _codons(nt[frame:].upper())
+    )
+    return peptide.split("*", 1)[0]

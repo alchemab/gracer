@@ -12,25 +12,11 @@ from collections import defaultdict
 from typing import Any
 
 from . import fetch_genedb, fetch_ogrdb
-
-
-# IMGT FASTA allele prefix → AIRR locus. Field 4 of the header is the region
-# (V-/J-/D-REGION); the allele prefix carries the locus we care about.
-_GENEDB_PREFIX_TO_LOCUS: dict[str, str] = {
-    "IGHV": "IGH", "IGHJ": "IGH", "IGHD": "IGH",
-    "IGKV": "IGK", "IGKJ": "IGK",
-    "IGLV": "IGL", "IGLJ": "IGL",
-    "TRAV": "TRA", "TRAJ": "TRA",
-    "TRBV": "TRB", "TRBJ": "TRB", "TRBD": "TRB",
-    "TRGV": "TRG", "TRGJ": "TRG",
-    "TRDV": "TRD", "TRDJ": "TRD", "TRDD": "TRD",
-}
-
-_LOCUS_ORDER = ["IGH", "IGK", "IGL", "TRA", "TRB", "TRG", "TRD"]
+from ..loci import ALL_LOCI
 
 
 def _sorted_loci(loci: set[str]) -> list[str]:
-    return [x for x in _LOCUS_ORDER if x in loci]
+    return [x for x in ALL_LOCI if x in loci]
 
 
 def _is_buildable(counts: dict[str, int]) -> bool:
@@ -67,7 +53,7 @@ def list_ogrdb_available() -> list[dict[str, Any]]:
             continue
         for gset in fetch_ogrdb.list_germline_sets(sp_id):
             locus = (gset.get("locus") or "")[:3]
-            if locus not in _LOCUS_ORDER:
+            if locus not in ALL_LOCI:
                 continue
             strain = (gset.get("species_subgroup") or "").strip() or None
             jobs.append((gset["germline_set_id"], label, strain, locus))
@@ -137,8 +123,6 @@ def list_genedb_available(
     resolved_date = release_dir.split("_")[0]
     fasta_text = fetch_genedb.download_nt_fasta(release_dir)
 
-    _REGION_TO_GENE = {"V-REGION": "V", "J-REGION": "J", "D-REGION": "D"}
-
     # (species, locus, gene_type) → count
     counts: dict[tuple[str, str, str], int] = defaultdict(int)
     for line in fasta_text.splitlines():
@@ -150,13 +134,12 @@ def list_genedb_available(
         allele = parts[1].strip()
         species = parts[2].strip()
         region = parts[4].strip()
-        gene_type = _REGION_TO_GENE.get(region)
-        if gene_type is None:
+        gene_type = fetch_genedb._REGION_GENE.get(region)
+        # The allele prefix (IGHV, TRBJ, ...) carries the locus; field 4 of the
+        # header is only the region.
+        if gene_type is None or allele[:4] not in fetch_genedb._GENE_MAP:
             continue
-        for prefix, locus in _GENEDB_PREFIX_TO_LOCUS.items():
-            if allele.startswith(prefix):
-                counts[(species, locus, gene_type)] += 1
-                break
+        counts[(species, allele[:3], gene_type)] += 1
 
     # Reshape counts → per-species per-locus dict
     per_species: dict[str, dict[str, dict[str, int]]] = defaultdict(

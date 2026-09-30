@@ -6,7 +6,7 @@ from typing import Annotated, Callable, Iterator
 
 import typer
 
-from gracer.cli.common import _err, app
+from gracer.cli.common import _die, _err, app
 
 
 class Scheme(str, Enum):
@@ -77,11 +77,10 @@ def _stdin_id_seq_pairs(
     first = next((line for line in data.splitlines() if line.strip()), "")
 
     if not first:
-        _err.print(
-            "[bold red]Error:[/bold red] stdin is empty. "
+        _die(
+            "stdin is empty. "
             "Pipe FASTA or AIRR TSV data, pass a file path, or see `gracer annotate --help`."
         )
-        raise typer.Exit(1)
 
     if first.startswith(">"):
         from Bio import SeqIO
@@ -93,11 +92,10 @@ def _stdin_id_seq_pairs(
 
     df = pd.read_csv(StringIO(data), delimiter="\t")
     if sequence_column not in df.columns:
-        _err.print(
-            f"[bold red]Error:[/bold red] Input from stdin must have a '{sequence_column}' column "
+        _die(
+            f"Input from stdin must have a '{sequence_column}' column "
             "(FASTA must start with '>', otherwise stdin is parsed as AIRR TSV)."
         )
-        raise typer.Exit(1)
 
     seqs = df[sequence_column].tolist()
     if id_column in df.columns:
@@ -112,7 +110,7 @@ def _stdin_id_seq_pairs(
 )
 def annotate(
     input_file: Annotated[str | None, typer.Argument(
-        help="Input file: FASTA (.fa/.fasta/.faa[.gz]), AIRR TSV (.tsv[.gz]), CSV (.csv[.gz]), or Parquet (.parquet). Omit or pass '-' to read FASTA or AIRR TSV from stdin (auto-detected)."
+        help="Input file: FASTA (.fa/.fasta/.faa/.fna[.gz]), AIRR TSV (.tsv[.gz]), CSV (.csv[.gz]), or Parquet (.parquet). Omit or pass '-' to read FASTA or AIRR TSV from stdin (auto-detected)."
     )] = None,
     # ── Input / Output ──────────────────────────────────────────────
     sequence_column: Annotated[str, typer.Option(
@@ -196,16 +194,14 @@ def annotate(
 
     if input_file is None:
         if sys.stdin.isatty():
-            _err.print(
-                "[bold red]Error:[/bold red] No input file provided and stdin is a TTY. "
+            _die(
+                "No input file provided and stdin is a TTY. "
                 "Pass a file path, '-' for stdin, or see `gracer annotate --help`."
             )
-            raise typer.Exit(1)
         input_file = "-"
 
     if input_file != "-" and not Path(input_file).is_file():
-        _err.print(f"[bold red]Error:[/bold red] Input file not found: {input_file!r}")
-        raise typer.Exit(1)
+        _die(f"Input file not found: {input_file!r}")
 
     if outfile is None:
         if input_file == "-":
@@ -216,7 +212,7 @@ def annotate(
                 _in_path = _in_path.with_suffix("")
             outfile = str(_in_path.with_name(f"{_in_path.stem}_gracer_output.tsv"))
 
-    from gracer.loci import LOCUS_TO_CHAIN
+    from gracer.loci import IG_CHAINS, LOCUS_TO_CHAIN
     from gracer.runner import annotate as _annotate
     from gracer.runner import available_species, scheme_supports_species
 
@@ -225,18 +221,16 @@ def annotate(
     if outfile != "-":
         out_dir = Path(outfile).parent
         if str(out_dir) != "." and not out_dir.exists():
-            _err.print("[bold red]Error:[/bold red] Output directory does not exist.")
-            raise typer.Exit(1)
+            _die("Output directory does not exist.")
 
     resolved_restrict: set[str] | None
     if restrict:
         resolved_restrict = {LOCUS_TO_CHAIN[locus.value] for locus in restrict}
-        if scheme_value not in ("imgt", "aho") and resolved_restrict - {"H", "K", "L"}:
-            _err.print(
-                f"[bold red]Error:[/bold red] TCR chains can only be numbered with IMGT or AHo schemes, "
+        if scheme_value not in ("imgt", "aho") and resolved_restrict - IG_CHAINS:
+            _die(
+                f"TCR chains can only be numbered with IMGT or AHo schemes, "
                 f"not {scheme_value!r}."
             )
-            raise typer.Exit(1)
     else:
         # Unset: annotate() picks the default, narrowing to IG under schemes
         # whose position definitions cover IG only (chothia/kabat/martin).
@@ -249,18 +243,16 @@ def annotate(
         species_lookup = {s.lower(): s for s in available_species()}
         match = species_lookup.get(restrict_species.lower())
         if match is None:
-            _err.print(f"[bold red]Error:[/bold red] Unknown species '{restrict_species}'.")
-            raise typer.Exit(1)
+            _die(f"Unknown species '{restrict_species}'.")
         # Catch an unsupported scheme/species pair here rather than crashing
         # deep inside the numbering pass.
         if not scheme_supports_species(scheme_value, match):
-            _err.print(
-                f"[bold red]Error:[/bold red] Shark VNAR species {match!r} can only be "
+            _die(
+                f"Shark VNAR species {match!r} can only be "
                 f"numbered with IMGT, not {scheme_value!r}. VNAR has a deleted "
                 "CDR2 and non-canonical framework, so Chothia/Kabat/Martin/AHo "
                 "positions are undefined."
             )
-            raise typer.Exit(1)
         species = [match]
 
     igblast_mode = backend in (Backend.igblastp, Backend.igblastn)
@@ -307,8 +299,7 @@ def annotate(
             )
 
     except Exception as e:
-        _err.print(f"[bold red]Error:[/bold red] {e}")
-        raise typer.Exit(1)
+        _die(str(e))
 
     if outfile != "-":
         _err.print(f"[bold green]Wrote[/bold green] {outfile}")

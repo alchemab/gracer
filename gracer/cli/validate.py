@@ -1,8 +1,9 @@
 import typer
 
-from gracer.cli.common import _console, _err, _gracer_DIR, app
+from gracer.cli.common import _console, _err, app
+from gracer.paths import GRACER_DIR
 
-_EXAMPLE_FASTA = _gracer_DIR / "example_data" / "OAS_Jaffe2022_subset.fasta"
+_EXAMPLE_FASTA = GRACER_DIR / "example_data" / "OAS_Jaffe2022_subset.fasta"
 
 # Per-sequence expected values: (sequence_id, expected_locus, expected_v_gene_prefix)
 # v_gene_prefix matches the first two dash-separated components of the v_call
@@ -62,11 +63,10 @@ def validate() -> None:
         if locus != expected_locus:
             failures.append(f"{sid}: locus {locus!r} != expected {expected_locus!r}")
 
-        v_hit = dom.germlines.get("v_gene")
-        if v_hit is None:
+        v_call = dom.v_call
+        if v_call is None:
             failures.append(f"{sid}: no v_call assigned")
         else:
-            v_call = v_hit.call
             v_gene = v_call.split("*")[0]
             if v_gene != expected_v_prefix:
                 failures.append(

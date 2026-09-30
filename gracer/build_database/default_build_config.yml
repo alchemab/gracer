@@ -1,13 +1,14 @@
-# ANARCI germline database build configuration
+# gracer germline database build configuration
 #
 # schema_version: Configuration schema version (currently 1).  If a future
 #   release introduces breaking changes, this number will be incremented and
 #   older configs will be flagged at build time.
 #
 # source_priority: Documents the tie-break order when the same species is
-#   declared under multiple sources.  Only [gene_db, ogrdb, custom_fasta] is
-#   supported (legacy orderings still load for backward compatibility with
-#   older lockfiles); the list is descriptive, not user-tunable.  gene_db wins
+#   declared under multiple sources.  Only [gene_db, ogrdb, v_quest,
+#   custom_fasta] is supported (legacy orderings still load for backward
+#   compatibility with older lockfiles); the list is descriptive, not
+#   user-tunable.  gene_db wins
 #   on overlap: any species where gene_db wrote IG chains is skipped in
 #   ogrdb.  Because ogrdb is always IG-only, a gene_db entry that only
 #   requested TCR loci for a species leaves that species open for ogrdb IG.
@@ -51,7 +52,7 @@
 #   Custom FASTA not found:  path: /does/not/exist   → hard error before any downloads
 
 schema_version: 1
-source_priority: [gene_db, ogrdb, custom_fasta]
+source_priority: [gene_db, ogrdb, v_quest, custom_fasta]
 
 # ── Sequence filters ────────────────────────────────────────────────────────
 filters:

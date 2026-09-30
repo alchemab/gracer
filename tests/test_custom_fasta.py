@@ -14,7 +14,8 @@ from gracer.build_database.custom_fasta import (
 )
 from gracer.build_database.translate import _translate as _translate_ungapped_nt
 from gracer.build_database.translate import _translate_gapped_nt
-from gracer.cli import _gracer_DIR, app
+from gracer.cli import app
+from gracer.paths import GERMLINE_JSON
 from gracer.exceptions import CustomFastaError
 
 runner = CliRunner()
@@ -435,7 +436,7 @@ class TestCliCustomFastaConfig:
 
         assert result.exit_code == 0, result.output
         germlines = json.loads(
-            (_gracer_DIR / "build_database" / "database" / "database.json").read_text()
+            (GERMLINE_JSON).read_text()
         )
         assert "Felis catus" in germlines["V"]["H"]
 
@@ -456,7 +457,7 @@ class TestCliCustomFastaConfig:
 
         assert result.exit_code == 0, result.output
         germlines = json.loads(
-            (_gracer_DIR / "build_database" / "database" / "database.json").read_text()
+            (GERMLINE_JSON).read_text()
         )
         assert "Felis catus" in germlines["V"]["H"]
 
@@ -583,7 +584,7 @@ class TestCliCustomFastaFlag:
 
         assert result.exit_code == 0, result.output
         germlines = json.loads(
-            (_gracer_DIR / "build_database" / "database" / "database.json").read_text()
+            (GERMLINE_JSON).read_text()
         )
         assert "Felis catus" in germlines["V"]["H"]
 
@@ -601,7 +602,7 @@ class TestCliCustomFastaFlag:
         assert result.exit_code == 0, result.output
         assert "custom FASTA only" in result.output
         germlines = json.loads(
-            (_gracer_DIR / "build_database" / "database" / "database.json").read_text()
+            (GERMLINE_JSON).read_text()
         )
         assert "Canis lupus" in germlines["V"]["H"]
 
@@ -624,7 +625,7 @@ class TestCliCustomFastaFlag:
 
         assert result.exit_code == 0, result.output
         germlines = json.loads(
-            (_gracer_DIR / "build_database" / "database" / "database.json").read_text()
+            (GERMLINE_JSON).read_text()
         )
         assert "Felis catus" in germlines["V"]["H"]
         assert "Canis lupus" in germlines["V"]["H"]

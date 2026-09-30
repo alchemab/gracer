@@ -29,7 +29,7 @@ AIRR-schema numbering, germline assignment, and region extraction for antibody (
 
 | Argument | Description |
 | --- | --- |
-| `INPUT_FILE` | FASTA (`.fa`/`.fasta`/`.faa`[`.gz`]), AIRR TSV (`.tsv`[`.gz`]), CSV (`.csv`[`.gz`]), or Parquet (`.parquet`). TSV/CSV/Parquet files must contain a `sequence_aa` column. Omit (or pass `-`) to read FASTA or AIRR TSV from stdin (auto-detected: streams starting with `>` are parsed as FASTA, otherwise TSV). |
+| `INPUT_FILE` | FASTA (`.fa`/`.fasta`/`.faa`/`.fna`[`.gz`]), AIRR TSV (`.tsv`[`.gz`]), CSV (`.csv`[`.gz`]), or Parquet (`.parquet`). TSV/CSV/Parquet files must contain a `sequence_aa` column. Omit (or pass `-`) to read FASTA or AIRR TSV from stdin (auto-detected: streams starting with `>` are parsed as FASTA, otherwise TSV). |
 
 ### Input / Output
 

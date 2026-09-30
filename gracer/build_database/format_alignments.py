@@ -42,11 +42,12 @@ from typing import IO, Any
 from Bio import SeqIO
 
 from . import key_to_label, label_to_key
+from ..paths import PIPELINE_DIR
 
 amino_acids = sorted(list("QWERTYIPASDFGHKLCVNM"))
 acid_set = set(amino_acids + ["."])
 
-_DEFAULT_BASE = Path(__file__).parent
+_DEFAULT_BASE = PIPELINE_DIR
 
 all_species = [
     "Homo_sapiens",

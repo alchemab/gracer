@@ -45,6 +45,17 @@ class TestStreamGracerFromFile:
         results = list(stream(p, backend="nw"))
         assert len(results) == 2
 
+    @pytest.mark.parametrize("suffix", [".fa", ".faa", ".fna"])
+    def test_every_fasta_suffix_reads_as_fasta(self, tmp_path, suffix):
+        """Suffixes the reader and the pool-size counter treat as FASTA must
+        agree; .fna used to be counted as FASTA but parsed as CSV."""
+        from gracer.runner import _count_input_sequences
+
+        p = tmp_path / f"in{suffix}"
+        p.write_text(f">vh\n{VH}\n>vl\n{VL}\n")
+        assert len(list(stream(p, backend="nw"))) == 2
+        assert _count_input_sequences(p) == 2
+
     def test_csv_path(self, tmp_path):
         import pandas as pd
         p = tmp_path / "in.csv"
@@ -587,6 +598,20 @@ class TestGermlineCallAccessors:
         from gracer.models import DomainResult
         missing = [a for a in _GENE_CALL_ATTRS if not hasattr(DomainResult, a)]
         assert not missing, f"missing from DomainResult: {missing}"
+
+    def test_sequence_result_exposes_every_domain_attribute(self):
+        """SequenceResult's forwarding list is hand-written, so it can drift:
+        it once lacked stop_codon. germlines and top_score are per-domain
+        data SequenceResult deliberately does not forward (it has its own
+        top_score)."""
+        from gracer.models import DomainResult, SequenceResult
+        public = {a for a in dir(DomainResult) if not a.startswith("_")}
+        public |= {f for f in DomainResult.__dataclass_fields__ if not f.startswith("_")}
+        missing = sorted(
+            a for a in public - {"germlines", "top_score"}
+            if not hasattr(SequenceResult, a)
+        )
+        assert not missing, f"missing from SequenceResult: {missing}"
 
     def test_sequence_result_delegates_to_first_domain(self):
         from gracer import number

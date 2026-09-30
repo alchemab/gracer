@@ -16,3 +16,13 @@ PIPELINE_DIR = GRACER_DIR / "build_database"
 
 #: Where ``gracer db build`` writes the built database.
 DB_DIR = PIPELINE_DIR / "database"
+
+#: The pressed germline HMMs the ``hmmer`` and ``nw`` backends load.
+HMM_DIR = DB_DIR / "hmms"
+
+#: Germline sequences (IMGT-gapped V/J, raw D/C) used for germline assignment.
+GERMLINE_JSON = DB_DIR / "database.json"
+
+#: BLAST databases for the ``igblastp`` and ``igblastn`` backends.
+IGBLAST_DB_DIR = DB_DIR / "igblast"
+IGBLAST_NT_DB_DIR = DB_DIR / "igblast_nt"

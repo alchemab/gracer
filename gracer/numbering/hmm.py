@@ -15,7 +15,6 @@ selection in ``_parse_hmmer_query`` derived from ANARCI. See LICENSE.ANARCI.
 from __future__ import annotations
 
 import os
-from pathlib import Path
 from typing import Any, NamedTuple
 
 import pyhmmer
@@ -28,14 +27,27 @@ from ..annotation.germline import (
 from ..build_database import key_to_label, label_to_key
 from ..exceptions import AlignmentError, DatabaseError
 from ..loci import IG_CHAINS
-from . import StateVector
+from ..paths import HMM_DIR
+from . import AlignmentResult, StateVector
 
 
 def _as_str(val: bytes | str) -> str:
     return val.decode() if isinstance(val, bytes) else val
 
 
-HMM_path = Path(__file__).parent.parent / "build_database" / "database" / "hmms"
+def species_key_prefixes(species: list[str] | None) -> tuple[str, ...] | None:
+    """HMM-name prefixes for *species* labels (``'Homo sapiens'`` →
+    ``'Homo_sapiens'``), for ``str.startswith``; None means no filter."""
+    return tuple(label_to_key(s) for s in species) if species else None
+
+
+def _split_hmm_name(name: str) -> tuple[str, str]:
+    """``'Homo_sapiens_H'`` → ``('Homo sapiens', 'H')``. Every germline HMM is
+    named ``<species key>_<chain type>``."""
+    key, _, chain = name.rpartition("_")
+    return key_to_label(key), chain
+
+
 
 # Module-level HMM cache: (database, restrict, species_prefix) -> list of pyhmmer HMM objects.
 # Populated lazily on first use so the file is only read once per (database, filter) combination.
@@ -75,8 +87,7 @@ def _tune_junction_transitions(hmm: pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]) -
     """
     if hmm.M < _JUNCTION_STATE + 1:
         return
-    chain = _as_str(hmm.name).split("_")[-1]
-    if chain not in _IG_CHAINS:
+    if _split_hmm_name(_as_str(hmm.name))[1] not in _IG_CHAINS:
         return
     t = hmm.transition_probabilities  # type: ignore[attr-defined]
     t[_JUNCTION_STATE][3] = _JUNCTION_IM  # I → M
@@ -102,7 +113,7 @@ def _get_hmms(
 ) -> list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]]:
     cache_key = (hmm_database, restrict, species_prefix)
     if cache_key not in _hmm_cache:
-        hmm_file_path = HMM_path / f"{hmm_database}.hmm"
+        hmm_file_path = HMM_DIR / f"{hmm_database}.hmm"
         if not hmm_file_path.exists():
             raise DatabaseError(
                 f"HMM database not found at {hmm_file_path!r}. "
@@ -112,7 +123,7 @@ def _get_hmms(
             hmms: list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]] = []
             for hmm in hmm_file:
                 name = _as_str(hmm.name)
-                if restrict and name.split("_")[-1] not in restrict:
+                if restrict and _split_hmm_name(name)[1] not in restrict:
                     continue
                 if species_prefix and not name.startswith(species_prefix):
                     continue
@@ -242,7 +253,7 @@ def _parse_hmmer_query(
     seq_len: int,
     score_threshold: float = 80,
     hmmer_species: list[str] | None = None,
-) -> tuple[list[dict[str, object]], list[StateVector], list[dict[str, object]], float]:
+) -> AlignmentResult:
     """
     Extract numbered domains from a list of (hmm_name, hit) pairs for one query sequence.
 
@@ -261,9 +272,7 @@ def _parse_hmmer_query(
     if not all_triples:
         return [], [], [], top_score
 
-    species_prefix = (
-        tuple(label_to_key(s) for s in hmmer_species) if hmmer_species else None
-    )
+    species_prefix = species_key_prefixes(hmmer_species)
 
     candidates: list[_DomainRecord] = []
     for name, hit, domain in all_triples:
@@ -271,8 +280,7 @@ def _parse_hmmer_query(
             continue
         if species_prefix and not name.startswith(species_prefix):
             continue
-        parts = name.split("_")
-        species, chain = key_to_label("_".join(parts[:-1])), parts[-1]
+        species, chain = _split_hmm_name(name)
         aln = domain.alignment
         candidates.append(
             _DomainRecord(
@@ -335,7 +343,7 @@ def run_hmmer(
     score_threshold: float = 80,
     hmmer_species: list[str] | None = None,
     restrict: frozenset[str] | set[str] | None = None,
-) -> list[tuple[list[dict[str, object]], list[StateVector], list[dict[str, object]], float]]:
+) -> list[AlignmentResult]:
     """
     Run sequences against the HMM database using pyhmmer (no external binaries required).
 
@@ -361,7 +369,7 @@ def run_hmmer(
     for ds in digital_seqs:
         seq_block.append(ds)
 
-    species_prefix = tuple(label_to_key(s) for s in hmmer_species) if hmmer_species else None
+    species_prefix = species_key_prefixes(hmmer_species)
     hmms = _get_hmms(
         hmm_database,
         frozenset(restrict) if restrict is not None else None,

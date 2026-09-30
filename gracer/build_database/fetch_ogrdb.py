@@ -32,8 +32,9 @@ from pathlib import Path
 from typing import Any
 
 from . import label_to_key
+from .fetch_genedb import _write_bucket_dir
 from ._http import session
-from ..loci import LOCUS_TO_CHAIN
+from ..loci import IG_LOCI, LOCUS_TO_CHAIN
 from .translate import _d_six_frame, _translate, _translate_gapped_nt
 
 OGRDB_BASE = "https://ogrdb.airr-community.org/api_v2/germline"
@@ -418,9 +419,7 @@ def fetch_species(
         resolved_set_versions[set_name] = set_ver
         seen_loci.add(locus)
 
-    expected_ig = (
-        allowed_loci if allowed_loci is not None else {"IGH", "IGK", "IGL"}
-    ) & {"IGH", "IGK", "IGL"}
+    expected_ig = IG_LOCI if allowed_loci is None else IG_LOCI & allowed_loci
     missing_ig = expected_ig - seen_loci
     if missing_ig:
         strain_desc = f" (strain={strain})" if strain else ""
@@ -430,29 +429,6 @@ def fetch_species(
         )
 
     return buckets, resolved_set_versions
-
-
-def _write_bucket_dir(
-    buckets: Buckets,
-    output_dir: str | Path | None,
-    subdir: str,
-) -> set[str]:
-    """Append per-species per-chain FASTA records into ``<output_dir>/<subdir>/``.
-
-    Returns the set of species keys that had at least one record written.
-    """
-    base = Path(output_dir) if output_dir else Path(__file__).parent
-    outpath = base / subdir
-    outpath.mkdir(parents=True, exist_ok=True)
-    written: set[str] = set()
-    for (species_key, chain, gene_type), records in buckets.items():
-        fname = outpath / f"{species_key}_{chain}{gene_type}.fasta"
-        with open(fname, "a") as f:
-            for header, seq in records:
-                print(f">{header}", file=f)
-                print(seq, file=f)
-        written.add(species_key)
-    return written
 
 
 def write_fastas(buckets: Buckets, output_dir: str | Path | None = None) -> set[str]:

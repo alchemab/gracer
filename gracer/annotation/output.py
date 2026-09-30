@@ -104,6 +104,14 @@ for _key, _pos_to_region in _POS_TO_REGION.items():
     _POS_TO_LABEL_ID[_key] = bytes(_tbl)
 
 
+def _region_key(scheme: str, chain_type: str) -> str:
+    """The _REGION_DEFS key: IMGT and AHo are chain-agnostic, the other
+    schemes split heavy from light (any non-H chain uses the light set)."""
+    if scheme in ("imgt", "aho"):
+        return scheme
+    return f"{scheme}_{'H' if chain_type == 'H' else 'L'}"
+
+
 def extract_regions(numbering: Any, scheme: str, chain_type: str) -> dict[str, str]:
     """
     Extract FWR/CDR sequences from a numbered domain.
@@ -115,11 +123,7 @@ def extract_regions(numbering: Any, scheme: str, chain_type: str) -> dict[str, s
     Accepts either the historical list-of-tuples numbering or a
     `_CompactNumbering` view; the compact fast-path skips reification.
     """
-    if scheme in ("imgt", "aho"):
-        key = scheme
-    else:
-        chain_class = "H" if chain_type == "H" else "L"
-        key = f"{scheme}_{chain_class}"
+    key = _region_key(scheme, chain_type)
 
     if isinstance(numbering, _CompactNumbering):
         label_tbl = _POS_TO_LABEL_ID.get(key)
@@ -210,7 +214,7 @@ _BYTE_CHR = [chr(i) for i in range(256)]
 
 
 # aa byte → 'x' for every residue, '-' kept: the gap pattern of a domain,
-# used to key the per-layout bookkeeping cache in _stream_write.
+# part of the layout key (see _layout_key) both writers cache on.
 _GAP_MASK = bytes(45 if i == 45 else 120 for i in range(256))
 
 
@@ -304,6 +308,17 @@ def _domain_meta_row(
     return row
 
 
+def _unannotated_row(result: "SequenceResult", seq_id: Any) -> dict[str, Any]:
+    """The single row a sequence without domains gets; top_score still shows
+    the best score found, useful for diagnosing near misses."""
+    return {
+        "sequence_id": seq_id,
+        "sequence_aa": result.sequence,
+        "annotated": False,
+        "top_score": result.top_score or None,
+    }
+
+
 def _build_result_rows(
     result: SequenceResult,
     seq_id: str,
@@ -319,14 +334,9 @@ def _build_result_rows(
     so the writer can derive column order / pruning from it (see
     _positions_in_order).
     """
-    top_score = result.top_score if result.top_score else None
     if not result.domains:
-        return [({
-            "sequence_id": seq_id,
-            "sequence_aa": result.sequence,
-            "annotated": False,
-            "top_score": top_score,
-        }, None)]
+        return [(_unannotated_row(result, seq_id), None)]
+    top_score = result.top_score or None
 
     rows: list[tuple[dict[str, Any], Any]] = []
     for j, domain in enumerate(result.domains):
@@ -378,6 +388,57 @@ def _layout_key(numbering: Any) -> tuple[bytes, bytes, bytes]:
     return pos, ins, gap
 
 
+def _record_layout(
+    positions: Iterable[tuple[int, str, bool]],
+    pos_ranks: dict[tuple[int, str], int],
+    all_pos: set[tuple[int, str]],
+) -> None:
+    """Fold one numbering layout into the writer's column bookkeeping.
+
+    ``pos_ranks`` keeps, per (position, insertion code), the highest rank it
+    has been seen at among the codes sharing its position, which is what
+    orders the insertion columns. ``all_pos`` collects the positions that
+    carried a residue in some domain; gap-only positions get no column.
+    """
+    prev = -1
+    r = 0
+    for pos, ins, is_real in positions:
+        if pos != prev:
+            prev = pos
+            r = 0
+        else:
+            r += 1
+        key = (pos, ins)
+        if r > pos_ranks.get(key, -1):
+            pos_ranks[key] = r
+        if is_real:
+            all_pos.add(key)
+
+
+def _final_columns(
+    pos_ranks: dict[tuple[int, str], int],
+    all_pos: set[tuple[int, str]],
+    used_meta_cols: set[str],
+    annotate_regions: bool,
+) -> tuple[list[str], frozenset[str]]:
+    """Output column order (meta columns that carried a value, then numbered
+    positions by (position, insertion rank)) and the set of position columns."""
+    sorted_positions = sorted(all_pos, key=lambda p: (p[0], pos_ranks[p]))
+    pos_col_names = [f"{p[0]}{p[1]}".strip() for p in sorted_positions]
+    keep_cols = [c for c in _meta_candidates(annotate_regions) if c in used_meta_cols]
+    return keep_cols + pos_col_names, frozenset(pos_col_names)
+
+
+def _open_output(outfile: str, binary: bool) -> Any:
+    """Context manager for a delimited output: stdout for ``"-"``, gzip for a
+    ``.gz`` path (level 6, gzip(1)'s default), else a buffered file."""
+    if outfile == "-":
+        return contextlib.nullcontext(sys.stdout.buffer if binary else sys.stdout)
+    if outfile.lower().endswith(".gz"):
+        return gzip.open(outfile, "wb" if binary else "wt", compresslevel=6)
+    return open(outfile, "wb" if binary else "w", buffering=1 << 20)
+
+
 def _stream_write(
     labelled_results: Iterable[tuple[str, "SequenceResult"]],
     outfile: str,
@@ -387,8 +448,9 @@ def _stream_write(
 ) -> None:
     """
     Stream (id, result) pairs into parquet chunk files in a stdlib tempdir, then
-    merge to the final output — either concatenated parquet, or per-chunk pandas
-    → to_csv('\\t') for TSV. Peak memory is bounded by chunk_size (in rows).
+    merge to the final output — either concatenated parquet, or per-chunk
+    formatting through ``csv.writer`` for TSV/CSV. Peak memory is bounded by
+    chunk_size (in rows).
     Types are inferred from the data by pyarrow, never hardcoded.
     """
     import pyarrow as pa
@@ -404,7 +466,7 @@ def _stream_write(
     # value" is decided per chunk with one vectorised notna() per candidate
     # column rather than a Python loop over every key of every row. None
     # and NaN both count as absent, matching pandas dropna(how='all').
-    candidate_meta = list(_META_FIELDS) + (_REGION_META_FIELDS if annotate_regions else [])
+    candidate_meta = _meta_candidates(annotate_regions)
 
     def _flush_chunk() -> None:
         if not chunk_buf:
@@ -441,32 +503,15 @@ def _stream_write(
                 if layout in layouts_seen:
                     continue
                 layouts_seen.add(layout)
-                prev = -1
-                r = 0
-                for pos, ins, is_real in _positions_in_order(numbering):
-                    if pos != prev:
-                        prev = pos
-                        r = 0
-                    else:
-                        r += 1
-                    key = (pos, ins)
-                    if r > pos_ranks.get(key, -1):
-                        pos_ranks[key] = r
-                    if is_real:
-                        all_pos.add(key)
+                _record_layout(_positions_in_order(numbering), pos_ranks, all_pos)
 
             if len(chunk_buf) >= chunk_size:
                 _flush_chunk()
         _flush_chunk()
 
-        sorted_positions = sorted(all_pos, key=lambda p: (p[0], pos_ranks[p]))
-        pos_col_names = [f"{p[0]}{p[1]}".strip() for p in sorted_positions]
-        keep_cols = [c for c in _META_FIELDS if c in used_meta_cols]
-        if annotate_regions:
-            keep_cols += [c for c in _REGION_META_FIELDS if c in used_meta_cols]
-        keep_cols += pos_col_names
-
-        pos_col_set = frozenset(pos_col_names)
+        keep_cols, pos_col_set = _final_columns(
+            pos_ranks, all_pos, used_meta_cols, annotate_regions,
+        )
 
         if fmt == "tsv":
             _merge_chunks_to_delimited(chunk_paths, keep_cols, pos_col_set, outfile, sep="\t")
@@ -522,15 +567,7 @@ def _merge_chunks_to_delimited(
 
     import pyarrow.parquet as pq
 
-    if outfile == "-":
-        _out_ctx: Any = contextlib.nullcontext(sys.stdout)
-    elif outfile.lower().endswith(".gz"):
-        # gzip.open with mode "wt" gives a text stream; compresslevel=6 matches
-        # gzip(1)'s default — a reasonable throughput/size trade-off.
-        _out_ctx = gzip.open(outfile, "wt", compresslevel=6)
-    else:
-        _out_ctx = open(outfile, "w", buffering=1 << 20)
-    with _out_ctx as out:
+    with _open_output(outfile, binary=False) as out:
         out.write(sep.join(keep_cols) + "\n")
         writer = csv.writer(out, delimiter=sep, lineterminator="\n")
         for path in chunk_paths:
@@ -795,19 +832,7 @@ def write_row_batches(
                 if key in layouts_seen:
                     continue
                 layouts_seen.add(key)
-                prev = -1
-                r = 0
-                for pos, ins, is_real in positions:
-                    if pos != prev:
-                        prev = pos
-                        r = 0
-                    else:
-                        r += 1
-                    pkey = (pos, ins)
-                    if r > pos_ranks.get(pkey, -1):
-                        pos_ranks[pkey] = r
-                    if is_real:
-                        all_pos.add(pkey)
+                _record_layout(positions, pos_ranks, all_pos)
             used_meta_cols |= batch.present
 
             rows = batch.rows
@@ -831,13 +856,9 @@ def write_row_batches(
             _spill(buf, max(n_chunks - 1, 0))
             buf = []
 
-        sorted_positions = sorted(all_pos, key=lambda p: (p[0], pos_ranks[p]))
-        pos_col_names = [f"{p[0]}{p[1]}".strip() for p in sorted_positions]
-        keep_cols = [c for c in _META_FIELDS if c in used_meta_cols]
-        if annotate_regions:
-            keep_cols += [c for c in _REGION_META_FIELDS if c in used_meta_cols]
-        keep_cols += pos_col_names
-        pos_col_set = frozenset(pos_col_names)
+        keep_cols, pos_col_set = _final_columns(
+            pos_ranks, all_pos, used_meta_cols, annotate_regions,
+        )
 
         jobs = [
             (str(p), str(tmpdir / f"out_{i:06d}.parquet"), fmt, sep, keep_cols, pos_col_set)
@@ -858,13 +879,7 @@ def write_row_batches(
                 [Path(p) for p in formatted], keep_cols, outfile, groups=part_chunk,
             )
         else:
-            if outfile == "-":
-                _out_ctx: Any = contextlib.nullcontext(sys.stdout.buffer)
-            elif outfile.lower().endswith(".gz"):
-                _out_ctx = gzip.open(outfile, "wb", compresslevel=6)
-            else:
-                _out_ctx = open(outfile, "wb", buffering=1 << 20)
-            with _out_ctx as out:
+            with _open_output(outfile, binary=True) as out:
                 out.write((sep.join(keep_cols) + "\n").encode())
                 for blob in formatted:
                     out.write(blob)
@@ -886,9 +901,9 @@ def airr_tsv_output(
     Parameters
     ----------
     labelled_results : iterable of ``(sequence_id, SequenceResult)`` pairs.
-                       Typically produced by :func:`stream_gracer_labelled` or
+                       Typically produced by :func:`gracer.stream_with_ids` or
                        by zipping a caller-supplied ID stream onto
-                       :func:`stream_gracer` output.
+                       :func:`gracer.stream` output.
     outfile          : destination path, or ``"-"`` for stdout.
     annotate_regions : when True, append fwr1_aa … fwr4_aa columns.
     chunk_size       : rows buffered per intermediate spill (memory/IO tradeoff).
@@ -1000,8 +1015,8 @@ def to_dataframe(
     """
     Flatten a list of SequenceResult objects into a pandas DataFrame.
 
-    One row per domain.  Sequences with no hits produce no rows.
-    Numbered positions are expanded into individual columns (e.g. ``"1"``,
+    One row per domain; a sequence with no hits gets a single
+    ``annotated=False`` row (see below). Numbered positions are expanded into individual columns (e.g. ``"1"``,
     ``"2"``, ``"111A"``); positions absent in a given domain are ``NaN``.
 
     Parameters
@@ -1049,19 +1064,12 @@ def to_dataframe(
     for i, res in enumerate(results):
         sid = seq_ids[i] if seq_ids is not None else i
         if not res.domains:
-            meta_rows.append({
-                "sequence_id": sid,
-                "sequence_aa": res.sequence,
-                "annotated": False,
-                "top_score": res.top_score if res.top_score else None,
-            })
+            meta_rows.append(_unannotated_row(res, sid))
             numbering_rows.append({})
             continue
         for d_idx, dom in enumerate(res.domains):
             row = _domain_meta_row(
-                res, sid, dom, d_idx,
-                res.top_score if res.top_score else None,
-                annotate_regions,
+                res, sid, dom, d_idx, res.top_score or None, annotate_regions,
             )
             meta_rows.append(row)
             numbering_rows.append(_numbering_to_dict(dom.numbering))

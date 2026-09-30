@@ -19,8 +19,7 @@ from typing import NamedTuple
 import numpy as np
 import pyhmmer.plan7
 
-from ..build_database import key_to_label
-from .hmm import _get_hmms
+from .hmm import _as_str, _get_hmms, _split_hmm_name
 
 _AA_ORDER = "ACDEFGHIKLMNPQRSTVWY"
 _AA_IDX: dict[str, int] = {c: i for i, c in enumerate(_AA_ORDER)}
@@ -85,10 +84,8 @@ def _build_profiles(hmm_database: str) -> list[Profile]:
     for hmm in hmms:
         if bg is None:
             bg = np.array(pyhmmer.plan7.Background(hmm.alphabet).residue_frequencies, dtype=np.float64)
-        name = hmm.name.decode() if isinstance(hmm.name, bytes) else str(hmm.name)
-        parts = name.split("_")
-        chain_type = parts[-1]
-        species = key_to_label("_".join(parts[:-1]))
+        name = _as_str(hmm.name)
+        species, chain_type = _split_hmm_name(name)
         M = hmm.M
         mat = np.array(hmm.match_emissions, dtype=np.float64)[1:]  # type: ignore[attr-defined]
         trans = np.array(hmm.transition_probabilities, dtype=np.float64)[1:]  # type: ignore[attr-defined]

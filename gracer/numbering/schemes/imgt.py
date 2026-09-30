@@ -125,11 +125,12 @@ def _imgt_regions(
 
 @functools.lru_cache(maxsize=256)
 def get_imgt_cdr(length: int, maxlength: int, start: int, end: int) -> list[tuple[int, str] | None]:
-    """
-    Symmetrically number a CDR loop (e.g. CDRL1/CDRH2 for IMGT)
-    @param length:      Define the length of target CDR
-    @param maxlength:   Define the theoretical limit (e.g. L1 = 12 for the IMGT scheme)
-    @param start, end:  Start and end position numbers
+    """Symmetric IMGT labels for a CDR of ``length`` residues.
+
+    ``maxlength`` is the CDR's position count before insertions (12 for CDR1,
+    10 for CDR2, 13 for CDR3); ``start`` and ``end`` are its first and
+    one-past-last positions. Residues fill from both ends inwards, then
+    insertions go either side of the centre. A ``None`` entry is a gap.
     """
     annotations: list[tuple[int, str] | None] = [None] * max(length, maxlength)
     if length == 0:
@@ -139,9 +140,6 @@ def get_imgt_cdr(length: int, maxlength: int, start: int, end: int) -> list[tupl
         return annotations
 
     front, back = 0, -1
-    # az = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-    # za = "ZYXWVUTSRQPONMLKJIHGFEDCBA"
-
     az = alphabet[:-1]
     za = az[::-1]
 
@@ -154,7 +152,7 @@ def get_imgt_cdr(length: int, maxlength: int, start: int, end: int) -> list[tupl
             front += 1
 
     # Add insertions around the centre point
-    centrepoint = [i for i, v in enumerate(annotations) if v == None]
+    centrepoint = [i for i, v in enumerate(annotations) if v is None]
     if not centrepoint:
         return annotations
 

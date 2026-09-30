@@ -32,3 +32,9 @@ TCR_CHAINS: frozenset[str] = frozenset({"A", "B", "G", "D"})
 
 #: Every chain type gracer can number.
 ALL_CHAINS: frozenset[str] = IG_CHAINS | TCR_CHAINS
+
+#: Every AIRR locus gracer knows, in display order (IG first, then TCR).
+ALL_LOCI: tuple[str, ...] = tuple(CHAIN_TYPE_TO_LOCUS.values())
+
+#: The immunoglobulin loci.
+IG_LOCI: frozenset[str] = frozenset(CHAIN_TYPE_TO_LOCUS[c] for c in IG_CHAINS)

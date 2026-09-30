@@ -17,17 +17,17 @@ _POOL_CTX = multiprocessing.get_context("spawn")
 
 from .exceptions import SchemeError
 from .io import (
+    _FASTA_SUFFIXES,
     _infer_output_format,
     _iter_id_seq_pairs,
     _stream_id_seq_from_file,
     _stream_sequences_from_file,
 )
 from .annotation.germline import _batch_germline_assignment, _DomainSpec, _ensure_loaded, all_species
-from .build_database import label_to_key
 from .loci import ALL_CHAINS, IG_CHAINS
 from .numbering import StateVector
 from .numbering.compact import _CompactNumbering
-from .numbering.hmm import _get_hmms, run_hmmer
+from .numbering.hmm import _get_hmms, run_hmmer, species_key_prefixes
 # Numba-free: safe to import eagerly. The three names that do need numba
 # (predict_chain_types, _process_sequence, run_profile_nw) are imported inside
 # the functions that call them, so a process that never touches an NW kernel
@@ -296,7 +296,7 @@ def _count_input_sequences(input: Any) -> int | None:
             import pyarrow.parquet as pq
 
             return int(pq.ParquetFile(path).metadata.num_rows)
-        if suffix in (".fa", ".fasta", ".fna", ".faa"):
+        if suffix in _FASTA_SUFFIXES:
             # Records are "\n>" plus the one at byte 0. Carry the last byte
             # between chunks so a delimiter split across the boundary counts.
             total = 0
@@ -368,9 +368,6 @@ def _resolve_score_threshold(threshold: float | None, backend: str) -> float:
         return _DEFAULT_SCORE_THRESHOLD_HMMER
     return _DEFAULT_SCORE_THRESHOLD_NW
 
-# Bucket definitions live in numbering.profile_nw and are shared with the
-# pre-classifier (see CHAIN_BUCKETS there); this module only consumes them.
-
 
 # ── NW truncation warning (one per process) ─────────────────────────────────
 # The NW backend is single-domain by design; when a returned domain leaves a
@@ -405,20 +402,18 @@ def _nw_truncation_message(results: list[SequenceResult]) -> str | None:
     return None
 
 
-def _notify_nw_truncation(message: str) -> None:
+def _notify_nw_truncation(message: str | None) -> None:
+    """Print *message* to stderr, once per process."""
     global _nw_truncation_notified
-    if _nw_truncation_notified:
+    if message is None or _nw_truncation_notified:
         return
     _nw_truncation_notified = True
     print(message, file=sys.stderr, flush=True)
 
 
 def _maybe_notify_nw_truncation(results: list[SequenceResult]) -> None:
-    if _nw_truncation_notified:
-        return
-    message = _nw_truncation_message(results)
-    if message:
-        _notify_nw_truncation(message)
+    if not _nw_truncation_notified:   # skip the scan once the notice is out
+        _notify_nw_truncation(_nw_truncation_message(results))
 
 
 # ── Empty-filter warning (one per process) ───────────────────────────────────
@@ -499,11 +494,18 @@ def _hmm_pool_init(
             _get_hmms(database, r, species_prefix)
 
 
+def _spans_buckets(restrict: frozenset[str] | set[str]) -> bool:
+    """Whether *restrict* reaches more than one chain-class bucket, the only
+    case where pre-classification can narrow the HMMER search. Inside a
+    single bucket (e.g. restrict={'H'} or {'A','B'}) it would add NW
+    overhead without removing a single HMM."""
+    return sum(1 for b in CHAIN_BUCKETS.values() if restrict & b) > 1
+
+
 def _effective_hmm_restrict(pred: str | None, user: frozenset[str]) -> frozenset[str]:
     """Narrow ``user`` restrict to the pre-classifier's winning bucket. Falls
     back to ``user`` unchanged when the prediction is None (unclassifiable or
-    multi-bucket) or when the bucket intersects nothing in ``user``. Mirrors
-    the narrowing done inside ``_hmmer_scan_batch``."""
+    multi-bucket) or when the bucket intersects nothing in ``user``."""
     if pred is None:
         return user
     narrowed = user & CHAIN_BUCKETS[pred]
@@ -605,6 +607,39 @@ def _row_batch(
     return _RowBatch(rows, layouts, present, msg, len(ids))
 
 
+def _run_hmmer_grouped(
+    seqs: list[tuple[str, str]],
+    preds: list[str | None],
+    user_restrict: frozenset[str],
+    ncpu: int,
+    database: str,
+    score_threshold: float,
+    species: list[str] | None,
+) -> list[Any]:
+    """HMMER scan of *seqs*, one scan per predicted chain-class bucket with
+    the profile set narrowed to it, reassembled in input order.
+
+    ``preds`` comes from the pre-classifier (keys of :data:`CHAIN_BUCKETS`,
+    or None). A None prediction keeps ``user_restrict`` unchanged, so with
+    every prediction None this is one plain scan. HMMER multi-domain
+    detection is unaffected: narrowing only drops profiles of the wrong
+    chain class.
+    """
+    groups: dict[frozenset[str], list[tuple[int, tuple[str, str]]]] = defaultdict(list)
+    for i, (pred, named_seq) in enumerate(zip(preds, seqs)):
+        groups[_effective_hmm_restrict(pred, user_restrict)].append((i, named_seq))
+    alignments: list[Any] = [None] * len(seqs)
+    for eff_restrict, members in groups.items():
+        group_alns = run_hmmer(
+            [ns for _, ns in members], hmm_database=database, ncpu=ncpu,
+            score_threshold=score_threshold,
+            hmmer_species=species, restrict=eff_restrict,
+        )
+        for (orig_idx, _), aln in zip(members, group_alns):
+            alignments[orig_idx] = aln
+    return alignments
+
+
 def _hmm_align_and_number_worker(args: tuple[Any, ...]) -> Any:
     """Combined worker: HMM scan (grouped by pre-classification prediction, if
     supplied) then numbering on the chunk, all in-process. Returns
@@ -615,29 +650,10 @@ def _hmm_align_and_number_worker(args: tuple[Any, ...]) -> Any:
         assign_germline, assign_d_gene, assign_c_gene, species,
     ) = args[:10]
     emit_rows = args[10] if len(args) > 10 else None
-    user_frozen = frozenset(restrict)
-
-    if any(p is not None for p in chunk_preds):
-        groups: dict[frozenset[str], list[tuple[int, tuple[str, str]]]] = defaultdict(list)
-        for i, (pred, named_seq) in enumerate(zip(chunk_preds, chunk_seqs)):
-            groups[_effective_hmm_restrict(pred, user_frozen)].append((i, named_seq))
-        alignments: list[Any] = [None] * len(chunk_seqs)
-        for eff_restrict, members in groups.items():
-            group_seqs = [ns for _, ns in members]
-            group_alns = run_hmmer(
-                group_seqs, hmm_database=database, ncpu=1,
-                score_threshold=score_threshold,
-                hmmer_species=species, restrict=eff_restrict,
-            )
-            for (orig_idx, _), aln in zip(members, group_alns):
-                alignments[orig_idx] = aln
-    else:
-        alignments = run_hmmer(
-            list(chunk_seqs), hmm_database=database, ncpu=1,
-            score_threshold=score_threshold,
-            hmmer_species=species, restrict=user_frozen,
-        )
-
+    alignments = _run_hmmer_grouped(
+        chunk_seqs, chunk_preds, frozenset(restrict), 1,
+        database, score_threshold, species,
+    )
     results = number_sequences_from_alignment(
         chunk_seqs, alignments, scheme, restrict,
         assign_germline, assign_d_gene, assign_c_gene, species,
@@ -748,6 +764,40 @@ def _nw_shared_worker(args: tuple[Any, ...]) -> Any:
     return results
 
 
+def _nw_pool_batch(
+    batch_seqs: list[tuple[str, str]],
+    pool: Any,
+    n_chunks: int,
+    score_threshold: float,
+    scheme: str,
+    restrict: frozenset[str] | set[str],
+    assign_germline: bool,
+    assign_d_gene: bool,
+    assign_c_gene: bool,
+    species: list[str] | None,
+    emit_rows: tuple[bool, str] | None = None,
+) -> Any:
+    """Dispatch one batch through the profile-NW pool (workers set up by
+    :func:`_nw_pool_init`), cut into ``n_chunks`` pieces. Callers
+    over-subscribe (4× the pool width) so dynamic work-stealing masks the
+    per-chunk variance long CDR3s cause. Returns list[SequenceResult], or a
+    combined _RowOutput when ``emit_rows`` is set."""
+    chunksize = max(1, math.ceil(len(batch_seqs) / n_chunks))
+    chunk_args = [
+        (
+            batch_seqs[i:i + chunksize],
+            score_threshold, scheme, restrict,
+            assign_germline, assign_d_gene, assign_c_gene, species,
+            emit_rows,
+        )
+        for i in range(0, len(batch_seqs), chunksize)
+    ]
+    outputs = pool.map(_nw_shared_worker, chunk_args)
+    if emit_rows is not None:
+        return _combine_row_outputs(outputs)
+    return list(_chain.from_iterable(outputs))
+
+
 def _hmmer_scan_batch(
     batch_seqs: list[tuple[str, str]],
     pre_profiles: list[Profile],
@@ -757,24 +807,10 @@ def _hmmer_scan_batch(
     hmmer_species: list[str] | None,
     user_restrict: frozenset[str] | set[str],
 ) -> list[Any]:
-    """HMMER scan with score-only NW pre-classification to restrict profiles.
-
-    Groups sequences by predicted chain-class bucket (keys of
-    :data:`CHAIN_BUCKETS` — currently 'H', 'KL', 'TR' — or None) and runs a
-    separate pyhmmer scan per group with a narrowed profile set, then reassembles
-    results in input order. Sequences whose classification is uncertain
-    (non-antibody, low score, or more than one bucket above threshold) fall
-    back to user_restrict unchanged — identical behaviour to no pre-
-    classification. HMMER multi-domain detection is fully preserved.
-    """
-    user_frozen = frozenset(user_restrict)
-
-    # Only pre-classify when the user restrict spans more than one bucket.
-    # If it is already inside a single bucket (e.g. restrict={'H'} or
-    # restrict={'A','B'}), the classification step would add NW overhead
-    # without reducing the HMMER search space, so skip it.
-    active_buckets = sum(1 for b in CHAIN_BUCKETS.values() if user_frozen & b)
-    if active_buckets < 2:
+    """HMMER scan on the main process, narrowed per sequence by the
+    ungapped pre-classifier when ``user_restrict`` spans more than one
+    chain-class bucket (see :func:`_run_hmmer_grouped`)."""
+    if not _spans_buckets(user_restrict):
         return run_hmmer(
             batch_seqs,
             hmm_database=database,
@@ -785,31 +821,15 @@ def _hmmer_scan_batch(
         )
 
     # Imported here, not at module scope: this pulls numba (~44 MB). Only the
-    # multi-bucket path above reaches it; a single-bucket restrict returns
-    # before this line and never loads numba at all.
+    # multi-bucket path reaches it; a single-bucket restrict returns above and
+    # never loads numba at all.
     from .numbering.profile_nw import predict_chain_types
 
-    raw_seqs = [seq for _, seq in batch_seqs]
-    predictions = predict_chain_types(raw_seqs, pre_profiles, ncpu)
-
-    groups: dict[frozenset[str], list[tuple[int, tuple[str, str]]]] = defaultdict(list)
-    for idx, (pred, named_seq) in enumerate(zip(predictions, batch_seqs)):
-        groups[_effective_hmm_restrict(pred, user_frozen)].append((idx, named_seq))
-
-    alignments: list[Any] = [None] * len(batch_seqs)
-    for eff_restrict, members in groups.items():
-        group_seqs = [ns for _, ns in members]
-        group_alns = run_hmmer(
-            group_seqs,
-            hmm_database=database,
-            ncpu=ncpu,
-            score_threshold=score_threshold,
-            hmmer_species=hmmer_species,
-            restrict=eff_restrict,
-        )
-        for (orig_idx, _), aln in zip(members, group_alns):
-            alignments[orig_idx] = aln
-    return alignments
+    predictions = predict_chain_types([seq for _, seq in batch_seqs], pre_profiles, ncpu)
+    return _run_hmmer_grouped(
+        batch_seqs, predictions, frozenset(user_restrict), ncpu,
+        database, score_threshold, hmmer_species,
+    )
 
 
 def _align_and_number_serial(
@@ -859,15 +879,15 @@ def _number_sequence_from_alignment(
     scheme: str = "imgt",
     chain_type: str | None = None,
 ) -> tuple[_Numbering, int | None, int | None]:
-    """
-    Given you have an alignment. Give back the numbering
+    """Number one aligned domain under ``scheme``.
 
-    @param state_vector: List of states from the hmm. Effectively these are imgt columns but CDR3 has not been redone.
-    @param sequence: The original sequence string or list.
-    @param scheme: The numbering scheme to apply
-    @param chain_type: The type of chain to apply numbering for. Some schemes do not require this (IMGT). Others (e.g. Chothia) do.
+    ``state_vector`` is the backend's IMGT state path (CDR3 not yet
+    renumbered). ``chain_type`` selects the heavy or light variant for the
+    schemes that branch on it; IMGT and AHo ignore it.
 
-    @return: A list of numbering identifier / amino acids tuples over the domain that has been numbered. The indices of the start (inclusive) and end point (exclusive) in the sequence for the numbering
+    Returns ``(numbering, start, end)``: the ``((position, insertion), aa)``
+    pairs, and the 0-based inclusive start and end of the numbered stretch in
+    ``sequence``.
     """
     scheme = scheme.lower()
     if scheme == "imgt":
@@ -1047,6 +1067,46 @@ def number_sequences_from_alignment(
     return results
 
 
+def _validate_backend(backend: str) -> None:
+    if backend not in valid_backends:
+        raise ValueError(
+            f"Unknown backend: {backend!r}. Choose from: {', '.join(sorted(valid_backends))}."
+        )
+
+
+def _validate_scheme(scheme: str) -> str:
+    """*scheme* lower-cased, or SchemeError if gracer does not implement it."""
+    scheme = scheme.lower()
+    if scheme not in valid_schemes:
+        raise SchemeError(
+            f"Unrecognised scheme: {scheme!r}. Choose from: {', '.join(sorted(valid_schemes))}"
+        )
+    return scheme
+
+
+def _resolve_ncpu(ncpu: int | None) -> int:
+    """None or 0 both mean "use all cores", matching the CLI's ncpu=0."""
+    return ncpu or os.cpu_count() or 1
+
+
+def _igblast_runner(backend: str) -> Callable[..., list[SequenceResult]]:
+    """run_igblastp or run_igblastn. The igblast backends bypass numbering and
+    germline assignment entirely, so they share no code path with hmmer/nw."""
+    from .annotation.igblast import run_igblastn, run_igblastp
+
+    return run_igblastp if backend == "igblastp" else run_igblastn
+
+
+def _for_input(result: SequenceResult, sequence: str) -> SequenceResult:
+    """*result* as its own object for one input occurrence; duplicates in the
+    input were aligned once and share their domains. Built directly rather
+    than with dataclasses.replace, which costs ~3x as much per sequence."""
+    return SequenceResult(
+        sequence=sequence, domains=result.domains,
+        top_score=result.top_score, hit_table=result.hit_table,
+    )
+
+
 def _dedup_batch(batch: list[str]) -> tuple[list[tuple[str, str]], list[int]]:
     """Deduplicate a batch of sequences.
 
@@ -1085,7 +1145,7 @@ def number(
 ) -> GracerResults:
     """
     Accepts a list of amino-acid sequence strings, or a ``str`` / ``pathlib.Path``
-    pointing to a FASTA (.fa/.fasta/.faa[.gz]), AIRR TSV (.tsv), CSV (.csv), or
+    pointing to a FASTA (.fa/.fasta/.faa/.fna[.gz]), AIRR TSV (.tsv), CSV (.csv), or
     Parquet (.parquet) file. Returns GracerResults, one SequenceResult per
     input sequence in the same order.
 
@@ -1115,10 +1175,7 @@ def number(
 
     ``batch_size`` controls how many unique sequences are passed to the scanner at once.
     """
-    if backend not in valid_backends:
-        raise ValueError(
-            f"Unknown backend: {backend!r}. Choose from: {', '.join(sorted(valid_backends))}."
-        )
+    _validate_backend(backend)
 
     sequence_ids: list[str] | None = None
     if isinstance(sequences, (str, Path)):
@@ -1128,50 +1185,25 @@ def number(
         sequence_ids = [i for i, _ in pairs]
         sequences = [s for _, s in pairs]
 
-    if not ncpu:  # None or 0 both mean "use all cores" — align with CLI's ncpu=0 convention.
-        ncpu = os.cpu_count() or 1
+    ncpu = _resolve_ncpu(ncpu)
 
-    # Resolve unconditionally so downstream code sees a plain float. igblast
-    # branches early-return before touching the threshold; the resolved value
-    # on that path is harmless.
+    if backend in ("igblastp", "igblastn"):
+        named = [(str(i), s) for i, s in enumerate(sequences)]
+        return GracerResults(
+            _igblast_runner(backend)(named, species=species, restrict=restrict, ncpu=ncpu),
+            sequence_ids=sequence_ids,
+        )
+
     score_threshold = _resolve_score_threshold(score_threshold, backend)
-
-    if backend == "igblastp":
-        from .annotation.igblast import run_igblastp
-        named = [(str(i), s) for i, s in enumerate(sequences)]
-        return GracerResults(
-            run_igblastp(named, species=species, restrict=restrict, ncpu=ncpu),
-            sequence_ids=sequence_ids,
-        )
-
-    if backend == "igblastn":
-        from .annotation.igblast import run_igblastn
-        named = [(str(i), s) for i, s in enumerate(sequences)]
-        return GracerResults(
-            run_igblastn(named, species=species, restrict=restrict, ncpu=ncpu),
-            sequence_ids=sequence_ids,
-        )
-
-    scheme = scheme.lower()
-    if scheme not in valid_schemes:
-        raise SchemeError(
-            f"Unrecognised scheme: {scheme!r}. Choose from: {', '.join(sorted(valid_schemes))}"
-        )
+    scheme = _validate_scheme(scheme)
     restrict = _resolve_restrict(restrict, scheme)
     _ensure_loaded()
 
     # Global dedup distinguishes number() from stream() (which dedups
     # per batch only). Identical sequences across the full input are scanned once.
-    seen: dict[str, int] = {}
-    unique_inputs: list[str] = []
-    original_to_unique: list[int] = []
-    for s in sequences:
-        if s not in seen:
-            seen[s] = len(unique_inputs)
-            unique_inputs.append(s)
-        original_to_unique.append(seen[s])
+    all_named, original_to_unique = _dedup_batch(list(sequences))
 
-    n_unique = len(unique_inputs)
+    n_unique = len(all_named)
     logging.info(
         "[1/2] Scanning %d unique sequence(s) with HMM (batch_size=%d)...",
         n_unique,
@@ -1184,73 +1216,41 @@ def number(
     _maybe_warn_empty_filter(database, species, frozenset(restrict))
 
     # number() knows the whole input, so it can size the pool to it rather than
-    # gating a jump to ncpu; a width of 1 means the serial path below.
+    # gating a jump to ncpu; a width of 1 means the serial path below. With a
+    # pool, every unique sequence goes out in a single dispatch: number() keeps
+    # all results in memory anyway, so batching would only add serial pool.map
+    # overhead (stream() still batches, for bounded memory). Chunks are
+    # over-subscribed 4× the pool width; see _hmm_pool_batch.
     pool_width = _pool_width(n_unique, ncpu, backend)
 
     if backend == "nw" and pool_width > 1:
-        # run_gracer accumulates all results anyway, so the per-batch loop only
-        # adds serial pool.map overhead here (stream_gracer still batches for
-        # bounded memory). Dispatch every unique sequence in a single pool.map;
-        # sp_profiles is broadcast once via Pool initializer instead of being
-        # re-pickled into each worker call.
+        # sp_profiles is broadcast once via the Pool initializer instead of
+        # being re-pickled into each worker call.
         sp_profiles = get_filtered_profiles(database, species, restrict)
-        all_named = [(str(i), s) for i, s in enumerate(unique_inputs)]
-        # Over-subscribe chunks (4× ncpu) so Pool's dynamic work-stealing masks
-        # per-chunk time variance. Single chunk-per-worker leaves the slowest
-        # chunk (long CDR3s, harder sequences) on the critical path; finer
-        # chunks let idle workers pick up more work while the slow one runs.
-        n_chunks = pool_width * 4
-        chunksize = max(1, math.ceil(len(all_named) / n_chunks))
-        worker_args = [
-            (
-                all_named[i:i + chunksize],
-                score_threshold,
-                scheme,
-                restrict,
-                assign_germline,
-                assign_d_gene,
-                assign_c_gene,
-                species,
-            )
-            for i in range(0, len(all_named), chunksize)
-        ]
         with _POOL_CTX.Pool(pool_width, initializer=_nw_pool_init, initargs=(sp_profiles,)) as pool:
-            unique_results = list(
-                _chain.from_iterable(pool.map(_nw_shared_worker, worker_args))
+            unique_results = _nw_pool_batch(
+                all_named, pool, pool_width * 4,
+                score_threshold, scheme, restrict,
+                assign_germline, assign_d_gene, assign_c_gene, species,
             )
     elif backend == "hmmer":
-        # Dispatch every unique sequence in a single pool.map — number() keeps
-        # all results in memory anyway, so the per-batch loop only added serial
-        # pool.map coordination overhead. stream() still batches for bounded
-        # memory. See _hmm_pool_batch for the chunk over-subscription rationale.
-        user_frozen = frozenset(restrict)
-        needs_preclass = sum(1 for b in CHAIN_BUCKETS.values() if user_frozen & b) > 1
-        all_named = [(str(i), s) for i, s in enumerate(unique_inputs)]
+        needs_preclass = _spans_buckets(restrict)
+        # Pre-classification profiles are only ever needed to build the
+        # predictions, so they are fetched only when the pre-classifier runs.
+        pre_profiles = (
+            get_filtered_profiles(database, species, restrict=None)
+            if needs_preclass else []
+        )
         if pool_width <= 1:
-            # Too little work to pay for a worker; run serially on main.
-            pre_profiles = (
-                get_filtered_profiles(database, species, restrict=None)
-                if needs_preclass else []
-            )
             unique_results = _align_and_number_serial(
                 all_named, backend, pre_profiles, ncpu,
                 database, score_threshold, scheme, restrict,
                 assign_germline, assign_d_gene, assign_c_gene, species,
             )
         else:
-            species_prefix = (
-                tuple(label_to_key(s) for s in species)
-                if species else None
-            )
-            # Pre-classification profiles are only ever needed to build the
-            # predictions, so they are fetched only when the pre-classifier runs.
-            pre_profiles = (
-                get_filtered_profiles(database, species, restrict=None)
-                if needs_preclass else []
-            )
             with _POOL_CTX.Pool(
                 pool_width, initializer=_hmm_pool_init,
-                initargs=(database, user_frozen, species_prefix),
+                initargs=(database, frozenset(restrict), species_key_prefixes(species)),
             ) as pool:
                 unique_results = _hmm_pool_batch(
                     all_named, pool, ncpu, pool_width * 4,
@@ -1261,8 +1261,7 @@ def number(
     else:
         # Serial nw path: the `elif` above catches hmmer, so backend is "nw"
         # here and no pre-classification profiles are ever needed.
-        for batch in _grouper(batch_size, unique_inputs):
-            batch_seqs = [(str(i), s) for i, s in enumerate(batch)]
+        for batch_seqs in _grouper(batch_size, all_named):
             unique_results.extend(_align_and_number_serial(
                 batch_seqs, backend, None, 1,
                 database, score_threshold, scheme, restrict,
@@ -1275,12 +1274,7 @@ def number(
         _maybe_notify_nw_truncation(unique_results)
 
     return GracerResults([
-        SequenceResult(
-            sequence=s,
-            domains=unique_results[unique_idx].domains,
-            top_score=unique_results[unique_idx].top_score,
-            hit_table=unique_results[unique_idx].hit_table,
-        )
+        _for_input(unique_results[unique_idx], s)
         for s, unique_idx in zip(sequences, original_to_unique)
     ], sequence_ids=sequence_ids)
 
@@ -1307,7 +1301,7 @@ def stream(
     ``input`` may be:
       - an iterable of amino-acid sequence strings (list, generator,
         pandas Series, etc.), or
-      - a ``str`` / ``pathlib.Path`` pointing to a FASTA (.fa/.fasta/.faa,
+      - a ``str`` / ``pathlib.Path`` pointing to a FASTA (.fa/.fasta/.faa/.fna,
         optionally .gz), AIRR TSV (.tsv), CSV (.csv), or Parquet (.parquet)
         file. Tabular inputs must contain a ``sequence_column`` column
         (default ``sequence_aa``). FASTA is streamed record-by-record;
@@ -1323,10 +1317,7 @@ def stream(
 
     See :func:`number` for full parameter semantics.
     """
-    if backend not in valid_backends:
-        raise ValueError(
-            f"Unknown backend: {backend!r}. Choose from: {', '.join(sorted(valid_backends))}."
-        )
+    _validate_backend(backend)
     if isinstance(input, (str, Path)):
         sequences: Iterable[str] = _stream_sequences_from_file(
             input, sequence_column=sequence_column
@@ -1380,30 +1371,18 @@ def _stream_iter(
     ``"pool"`` and left running for the caller to reuse (for formatting the
     output parts) and terminate.
     """
-    if not ncpu:  # None or 0 both mean "use all cores" — align with CLI's ncpu=0 convention.
-        ncpu = os.cpu_count() or 1
+    ncpu = _resolve_ncpu(ncpu)
 
     # The igblast backends never see the (id, sequence) rows mode — annotate()
     # routes only hmmer/nw there — so they take plain sequences.
-    if backend == "igblastp":
-        from .annotation.igblast import run_igblastp
+    if backend in ("igblastp", "igblastn"):
+        run_igblast = _igblast_runner(backend)
         for ig_batch in _grouper(batch_size, sequences):
             named = [(str(i), str(s)) for i, s in enumerate(ig_batch)]
-            yield from run_igblastp(named, species=species, restrict=restrict, ncpu=ncpu)
+            yield from run_igblast(named, species=species, restrict=restrict, ncpu=ncpu)
         return
 
-    if backend == "igblastn":
-        from .annotation.igblast import run_igblastn
-        for ig_batch in _grouper(batch_size, sequences):
-            named = [(str(i), str(s)) for i, s in enumerate(ig_batch)]
-            yield from run_igblastn(named, species=species, restrict=restrict, ncpu=ncpu)
-        return
-
-    scheme = scheme.lower()
-    if scheme not in valid_schemes:
-        raise SchemeError(
-            f"Unrecognised scheme: {scheme!r}. Choose from: {', '.join(sorted(valid_schemes))}"
-        )
+    scheme = _validate_scheme(scheme)
     restrict = _resolve_restrict(restrict, scheme)
     _ensure_loaded()
 
@@ -1413,189 +1392,107 @@ def _stream_iter(
     # The igblast backends returned above, so this is only ever the HMM/NW path.
     _maybe_warn_empty_filter(database, species, frozenset(restrict))
 
-    def _yield_batch(
-        unique_results: list[SequenceResult],
-        batch: list[str],
-        batch_to_unique: list[int],
-    ) -> Iterator[SequenceResult]:
-        if backend == "nw":
-            _maybe_notify_nw_truncation(unique_results)
-        for s, unique_idx in zip(batch, batch_to_unique):
-            r = unique_results[unique_idx]
-            yield SequenceResult(
-                sequence=s,
-                domains=r.domains,
-                top_score=r.top_score,
-                hit_table=r.hit_table,
-            )
-
-    # From here on the input is walked through a single loose-typed handle:
-    # in rows mode it yields (id, sequence) pairs, otherwise plain sequences.
-    seq_items: Iterable[Any] = sequences
-
     def _unpack(items: list[Any]) -> tuple[list[str] | None, list[str]]:
         """Rows mode carries (id, seq) pairs; the result mode plain sequences."""
         if _emit_rows is None:
             return None, items
         return [i for i, _ in items], [s for _, s in items]
 
-    def _serial_out(unique_results: list[SequenceResult]) -> Any:
-        """Main-process equivalent of what a worker returns in each mode."""
-        if _emit_rows is None:
-            return unique_results
-        return _rows_from_results(unique_results, _emit_rows, backend == "nw")
-
     def _finish(
         unique_out: Any, batch: list[str], batch_to_unique: list[int], ids: list[str] | None,
     ) -> Iterator[Any]:
+        """Expand one batch's unique results back to input order."""
         if _emit_rows is None:
-            yield from _yield_batch(unique_out, batch, batch_to_unique)
+            if backend == "nw":
+                _maybe_notify_nw_truncation(unique_out)
+            for s, unique_idx in zip(batch, batch_to_unique):
+                yield _for_input(unique_out[unique_idx], s)
         else:
             assert ids is not None
             rb = _row_batch(unique_out, ids, batch_to_unique)
-            if rb.nw_truncation_msg:
-                _notify_nw_truncation(rb.nw_truncation_msg)
+            _notify_nw_truncation(rb.nw_truncation_msg)
             yield rb
 
-    def _keep_pool(pool: _GrowingPool) -> bool:
-        """Hand the pool to the caller instead of terminating it on exit."""
-        if _pool_holder is None:
-            return False
-        _pool_holder["pool"] = pool
-        return True
+    # Pre-classification narrows the hmmer scan only when restrict spans more
+    # than one chain-class bucket; nw narrows inside its own kernel call.
+    needs_preclass = backend == "hmmer" and _spans_buckets(restrict)
+    pre_profiles = (
+        get_filtered_profiles(database, species, restrict=None) if needs_preclass else None
+    )
 
-    if backend == "nw" and ncpu > 1:
-        # The Pool is spawned lazily once the cumulative unique count crosses
-        # the gate, sized from _total_hint when the input could be counted and
-        # grown with the stream when it could not. See
-        # _POOL_THRESHOLD_PROFILE_STREAM.
-        nw_pool: _GrowingPool | None = None
-        keep = False
-        seen_unique = 0
-        try:
-            for items in _grouper(batch_size, seq_items):
-                ids, batch = _unpack(items)
-                unique_seqs, batch_to_unique = _dedup_batch(batch)
-                seen_unique += len(unique_seqs)
-                if nw_pool is None and seen_unique >= _POOL_THRESHOLD_PROFILE_STREAM:
-                    # Broadcast the profile set once at spawn instead of
-                    # pickling it into every pool.map call, matching the
-                    # hmmer branch below and number()'s nw path.
-                    sp_profiles = get_filtered_profiles(database, species, restrict)
-                    nw_pool = _GrowingPool(
-                        _POOL_CTX,
-                        _pool_width(_total_hint or seen_unique, ncpu, "nw"),
-                        _nw_pool_init, (sp_profiles,),
-                    )
-                    keep = _keep_pool(nw_pool)
-                elif nw_pool is not None and _total_hint is None:
-                    _grow_stream_pool(nw_pool, seen_unique, ncpu, "nw")
-                unique_out: Any
-                if nw_pool is not None:
-                    # Over-subscribe chunks (4× ncpu) so dynamic work-stealing
-                    # masks per-chunk variance from long CDR3s.
-                    n_chunks = max(ncpu, ncpu * 4)
-                    chunksize = max(1, math.ceil(len(unique_seqs) / n_chunks))
-                    worker_args = [
-                        (
-                            unique_seqs[i:i + chunksize],
-                            score_threshold,
-                            scheme,
-                            restrict,
-                            assign_germline,
-                            assign_d_gene,
-                            assign_c_gene,
-                            species,
-                            _emit_rows,
-                        )
-                        for i in range(0, len(unique_seqs), chunksize)
-                    ]
-                    outputs = nw_pool.map(_nw_shared_worker, worker_args)
-                    unique_out = (
-                        _combine_row_outputs(outputs) if _emit_rows is not None
-                        else list(_chain.from_iterable(outputs))
-                    )
-                else:
-                    unique_out = _serial_out(_align_and_number_serial(
-                        unique_seqs, backend, None, 1,
-                        database, score_threshold, scheme, restrict,
-                        assign_germline, assign_d_gene, assign_c_gene, species,
-                    ))
-                yield from _finish(unique_out, batch, batch_to_unique, ids)
-        finally:
-            # Generators can be abandoned mid-iteration; terminate() matches
-            # what `with Pool(...)` would have done on exit. When the pool was
-            # handed to a holder, its owner terminates it instead.
-            if nw_pool is not None and not keep:
-                nw_pool.terminate()
-                nw_pool.join()
-    elif backend == "hmmer" and ncpu > 1:
-        user_frozen = frozenset(restrict)
-        needs_preclass = sum(1 for b in CHAIN_BUCKETS.values() if user_frozen & b) > 1
-        pre_profiles = (
-            get_filtered_profiles(database, species, restrict=None)
-            if needs_preclass else None
-        )
-        species_prefix = (
-            tuple(label_to_key(s) for s in species)
-            if species else None
-        )
-        # Spawned lazily on the same cumulative-count rule as the nw branch
-        # below: a short stream should never pay for ten workers, which cost
-        # ~1 GB and, under ~2.5k sequences, are slower than running serially.
-        hmm_pool: _GrowingPool | None = None
-        keep = False
-        seen_unique_h = 0
-        try:
-            for items in _grouper(batch_size, seq_items):
-                ids, batch = _unpack(items)
-                unique_seqs, batch_to_unique = _dedup_batch(batch)
-                seen_unique_h += len(unique_seqs)
-                if hmm_pool is None and seen_unique_h >= _POOL_THRESHOLD_HMMER_STREAM:
-                    hmm_pool = _GrowingPool(
-                        _POOL_CTX,
-                        _pool_width(_total_hint or seen_unique_h, ncpu, "hmmer"),
-                        _hmm_pool_init, (database, user_frozen, species_prefix),
-                    )
-                    keep = _keep_pool(hmm_pool)
-                elif hmm_pool is not None and _total_hint is None:
-                    _grow_stream_pool(hmm_pool, seen_unique_h, ncpu, "hmmer")
-                if hmm_pool is not None:
-                    unique_out = _hmm_pool_batch(
-                        unique_seqs, hmm_pool, ncpu, ncpu,
-                        pre_profiles, needs_preclass,
-                        database, score_threshold, scheme, restrict,
-                        assign_germline, assign_d_gene, assign_c_gene, species,
-                        _emit_rows,
-                    )
-                else:
-                    unique_out = _serial_out(_align_and_number_serial(
-                        unique_seqs, backend, pre_profiles, ncpu,
-                        database, score_threshold, scheme, restrict,
-                        assign_germline, assign_d_gene, assign_c_gene, species,
-                    ))
-                yield from _finish(unique_out, batch, batch_to_unique, ids)
-        finally:
-            # `with Pool()` would terminate on exit; the holder's owner does
-            # that instead when the pool is handed over.
-            if hmm_pool is not None and not keep:
-                hmm_pool.terminate()
-                hmm_pool.join()
-    else:
-        # Serial: ncpu == 1.
-        pre_profiles = (
-            get_filtered_profiles(database, species, restrict=None)
-            if backend == "hmmer" else []
-        )
-        for items in _grouper(batch_size, seq_items):
-            ids, batch = _unpack(items)
-            unique_seqs, batch_to_unique = _dedup_batch(batch)
-            unique_out = _serial_out(_align_and_number_serial(
-                unique_seqs, backend, pre_profiles, 1,
+    # The Pool is spawned lazily once the cumulative unique count crosses the
+    # backend's gate, sized from _total_hint when the input could be counted
+    # and grown with the stream when it could not; see _POOL_THRESHOLD_*.
+    def _spawn_pool(width: int) -> _GrowingPool:
+        if backend == "hmmer":
+            return _GrowingPool(
+                _POOL_CTX, width, _hmm_pool_init,
+                (database, frozenset(restrict), species_key_prefixes(species)),
+            )
+        # Broadcast the profile set once at spawn instead of pickling it into
+        # every pool.map call.
+        sp_profiles = get_filtered_profiles(database, species, restrict)
+        return _GrowingPool(_POOL_CTX, width, _nw_pool_init, (sp_profiles,))
+
+    def _pool_dispatch(unique_seqs: list[tuple[str, str]], pool: _GrowingPool) -> Any:
+        if backend == "hmmer":
+            # One chunk per ncpu here, where number() over-subscribes; see
+            # _hmm_pool_batch for why the policy differs.
+            return _hmm_pool_batch(
+                unique_seqs, pool, ncpu, ncpu,
+                pre_profiles, needs_preclass,
                 database, score_threshold, scheme, restrict,
                 assign_germline, assign_d_gene, assign_c_gene, species,
-            ))
+                _emit_rows,
+            )
+        return _nw_pool_batch(
+            unique_seqs, pool, ncpu * 4,
+            score_threshold, scheme, restrict,
+            assign_germline, assign_d_gene, assign_c_gene, species,
+            _emit_rows,
+        )
+
+    gate = _POOL_THRESHOLD_HMMER_STREAM if backend == "hmmer" else _POOL_THRESHOLD_PROFILE_STREAM
+    # pyhmmer threads its own scan on the main process; the nw kernel call is
+    # single-threaded, so the serial nw path always runs at ncpu=1.
+    serial_ncpu = ncpu if backend == "hmmer" else 1
+    pool: _GrowingPool | None = None
+    keep = False
+    seen_unique = 0
+    try:
+        for items in _grouper(batch_size, sequences):
+            ids, batch = _unpack(items)
+            unique_seqs, batch_to_unique = _dedup_batch(batch)
+            seen_unique += len(unique_seqs)
+            if pool is None and ncpu > 1 and seen_unique >= gate:
+                pool = _spawn_pool(_pool_width(_total_hint or seen_unique, ncpu, backend))
+                if _pool_holder is not None:
+                    # Hand the pool to the caller instead of terminating it on exit.
+                    _pool_holder["pool"] = pool
+                    keep = True
+            elif pool is not None and _total_hint is None:
+                _grow_stream_pool(pool, seen_unique, ncpu, backend)
+            unique_out: Any
+            if pool is not None:
+                unique_out = _pool_dispatch(unique_seqs, pool)
+            else:
+                results = _align_and_number_serial(
+                    unique_seqs, backend, pre_profiles, serial_ncpu,
+                    database, score_threshold, scheme, restrict,
+                    assign_germline, assign_d_gene, assign_c_gene, species,
+                )
+                unique_out = (
+                    results if _emit_rows is None
+                    else _rows_from_results(results, _emit_rows, backend == "nw")
+                )
             yield from _finish(unique_out, batch, batch_to_unique, ids)
+    finally:
+        # Generators can be abandoned mid-iteration; terminate() matches what
+        # `with Pool(...)` would have done on exit. When the pool was handed
+        # to a holder, its owner terminates it instead.
+        if pool is not None and not keep:
+            pool.terminate()
+            pool.join()
 
 
 def number_dataframe(

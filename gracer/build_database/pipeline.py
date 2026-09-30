@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from importlib.metadata import version as _pkg_version
 from pathlib import Path
 from contextlib import contextmanager
-from typing import Any, Callable, Iterator, NoReturn, Sequence
+from typing import Any, Callable, Iterator, NamedTuple, NoReturn, Sequence
 
 import pyhmmer
 import requests
@@ -320,6 +320,18 @@ def _fetch_errors(reachable_as: str, failed_as: str) -> Iterator[None]:
         _fail(f"{failed_as} download failed: {exc}")
 
 
+# Version spellings each source accepts besides "latest": gene_db pins by
+# archive date; v_quest also takes the IMGT release string ("202631-1") that
+# names the vquest-releases archive directory.
+_VERSION_FORMATS: dict[str, tuple[str, str]] = {
+    "gene_db": (r"^\d{4}-\d{2}-\d{2}$", '"latest" or "YYYY-MM-DD"'),
+    "v_quest": (
+        r"^(\d{6}-\d+|\d{4}-\d{2}-\d{2})$",
+        '"latest", an IMGT release string like "202631-1", or a date "YYYY-MM-DD"',
+    ),
+}
+
+
 def _validate_build_config(cfg: dict[str, Any]) -> None:
     """Validate build config; raises DatabaseError on hard errors."""
     import re
@@ -388,28 +400,16 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
             f'ogrdb.version must be a positive integer or "latest", got {ogrdb_version!r}.'
         )
 
-    genedb_global_version = str(gene_db_cfg.get("version", "latest"))
-    if genedb_global_version != "latest" and not re.match(
-        r"^\d{4}-\d{2}-\d{2}$", genedb_global_version
-    ):
-        _fail(
-            f'gene_db.version must be "latest" or "YYYY-MM-DD", got {genedb_global_version!r}.'
-        )
+    for _src_name, _src_cfg in (("gene_db", gene_db_cfg), ("v_quest", v_quest_cfg)):
+        _ver_re, _ver_hint = _VERSION_FORMATS[_src_name]
+        _version = str(_src_cfg.get("version", "latest"))
+        if _version != "latest" and not re.match(_ver_re, _version):
+            _fail(f"{_src_name}.version must be {_ver_hint}, got {_version!r}.")
 
     # Per-item checks, in source order. ogrdb has no per-species version syntax
-    # to police; gene_db and v_quest differ only in the accepted spelling —
-    # v_quest also takes an IMGT release string like "202631-1" alongside the
-    # archive date (the vquest-releases archive dir name).
-    for _src_name, _src_cfg, _ver_re, _ver_hint in (
-        ("ogrdb", ogrdb_cfg, "", ""),
-        ("gene_db", gene_db_cfg, r"^\d{4}-\d{2}-\d{2}$", '"latest" or "YYYY-MM-DD"'),
-        (
-            "v_quest",
-            v_quest_cfg,
-            r"^(\d{6}-\d+|\d{4}-\d{2}-\d{2})$",
-            '"latest", an IMGT release string like "202631-1", '
-            'or a date "YYYY-MM-DD"',
-        ),
+    # to police.
+    for _src_name, _src_cfg in (
+        ("ogrdb", ogrdb_cfg), ("gene_db", gene_db_cfg), ("v_quest", v_quest_cfg),
     ):
         for item in _src_cfg.get("species") or []:
             _check_species_item(item, f"{_src_name}.species")
@@ -417,8 +417,9 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
                 continue
             _check_loci(item, f"{_src_name}.species")
             per_ver = item.get("version")
-            if not _ver_re or per_ver is None:
+            if _src_name not in _VERSION_FORMATS or per_ver is None:
                 continue
+            _ver_re, _ver_hint = _VERSION_FORMATS[_src_name]
             per_ver_str = str(per_ver)
             if per_ver_str != "latest" and not re.match(_ver_re, per_ver_str):
                 _fail(
@@ -435,43 +436,48 @@ def _build_database(
     reporter: "_Reporter | None" = None,
     latest: bool = False,
 ) -> None:
+    """Resolve the config, fetch every source, build and install the HMM
+    database, then write the lockfile and check it against the one supplied."""
     with _reporting(reporter):
-        _build_database_inner(force, build_config, presets, cli_custom_fasta, latest)
+        if _HMM_DIR.exists() and not force:
+            _fail(
+                f"HMM database already exists at {_HMM_DIR}. Rebuild with --force "
+                "(CLI) or force=True (Python)."
+            )
+        if presets and build_config:
+            _fail("preset and build_config are mutually exclusive.")
+        if latest and not presets:
+            _fail(
+                "latest only applies to --preset builds. A build config or lockfile "
+                "carries its own germline versions; edit them there instead."
+            )
+
+        cfg = _resolve_config(build_config, presets, bool(cli_custom_fasta), latest)
+        plan = _plan_sources(cfg, cli_custom_fasta or [])
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            fetched = _fetch_sources(plan, tmpdir)
+            _build_hmms(tmpdir, plan)
+            _install(tmpdir)
+        _build_igblast_dbs()
+        _write_lockfile_and_verify(cfg, fetched)
+        _report("[bold green]gracer database built successfully.[/bold green]")
 
 
-def _build_database_inner(
-    force: bool = False,
-    build_config: str = "",
-    presets: list[str] | None = None,
-    cli_custom_fasta: list[str] | None = None,
-    latest: bool = False,
-) -> None:
-    dat_dir = _HMM_DIR
+def _resolve_config(
+    build_config: str, presets: list[str] | None, has_cli_custom_fasta: bool, latest: bool,
+) -> dict[str, Any]:
+    """The build config to use, validated.
 
-    if dat_dir.exists() and not force:
-        _fail(
-            f"HMM database already exists at {dat_dir}. Rebuild with --force "
-            "(CLI) or force=True (Python)."
-        )
-
-    if presets and build_config:
-        _fail("preset and build_config are mutually exclusive.")
-
-    if latest and not presets:
-        _fail(
-            "latest only applies to --preset builds. A build config or lockfile "
-            "carries its own germline versions; edit them there instead."
-        )
-
-    cli_custom_fasta = cli_custom_fasta or []
-
-    # Resolve config: --preset > --build-config > cwd/build_config.yml > package default.
-    # Special case: --custom-fasta with no other source flag builds a custom-only config
-    # (no remote fetches) — the most likely intent for someone supplying private germlines.
+    Precedence: --preset > --build-config > cwd/build_config.yml > package
+    default. --custom-fasta with no other source flag builds a custom-only
+    config (no remote fetches) — the most likely intent for someone supplying
+    private germlines.
+    """
     if presets:
         cfg = _expand_presets(presets, latest)
         _report(f"Using preset(s): {', '.join(presets)}")
-    elif not build_config and not Path("build_config.yml").exists() and cli_custom_fasta:
+    elif not build_config and not Path("build_config.yml").exists() and has_cli_custom_fasta:
         # No presets means every source disabled — exactly this config.
         cfg = _expand_presets([])
         _report("Using custom FASTA only (no IMGT/GENE-DB or OGRDB downloads).")
@@ -512,351 +518,351 @@ def _build_database_inner(
             f"[yellow]Warning:[/yellow] source_priority {source_priority!r} differs from "
             f"the current supported order {_SUPPORTED_PRIORITY!r}; using default order."
         )
+    return cfg
 
+
+class _SourcePlan(NamedTuple):
+    """What a validated config asks the fetch step for."""
+
+    genedb_entries: list[dict[str, Any]]   # each with a resolved version
+    ogrdb_species: list[Any]
+    ogrdb_version: Any
+    vquest_species: list[Any]
+    custom_fasta: list[tuple[str, bool | None]]   # (path, is_nt; None = detect)
+    exclude_pseudogenes: bool
+    exclude_partial: bool
+
+
+def _plan_sources(cfg: dict[str, Any], cli_custom_fasta: list[str]) -> _SourcePlan:
+    """Flatten the validated config into per-source fetch lists; fails when
+    nothing is configured or a custom FASTA path is missing."""
     gene_db_cfg = cfg.get("gene_db") or {}
     ogrdb_cfg = cfg.get("ogrdb") or {}
     v_quest_cfg = cfg.get("v_quest") or {}
     filters_cfg = cfg.get("filters") or {}
-    genedb_enabled = bool(gene_db_cfg.get("enabled", False))
-    genedb_global_version = gene_db_cfg.get("version", "latest")
-    genedb_species_raw = gene_db_cfg.get("species") or []
-    ogrdb_enabled = bool(ogrdb_cfg.get("enabled", False))
-    ogrdb_species = ogrdb_cfg.get("species") or [] if ogrdb_enabled else []
-    vquest_enabled = bool(v_quest_cfg.get("enabled", False))
-    vquest_species = v_quest_cfg.get("species") or [] if vquest_enabled else []
-    exclude_pseudogenes = bool(filters_cfg.get("exclude_pseudogenes", False))
-    exclude_partial = bool(filters_cfg.get("exclude_partial", False))
 
-    ogrdb_version = ogrdb_cfg.get("version", "latest")
-
-    # Build resolved genedb entries: each item gets a version (per-species or global).
-    # Preserve the 'loci' field so TCR-only entries can be distinguished from IG entries.
+    # Each gene_db entry gets a version (per-species or global). The 'loci'
+    # field is kept so TCR-only entries can be told apart from IG entries.
     genedb_entries: list[dict[str, Any]] = []
-    if genedb_enabled:
-        for item in genedb_species_raw:
-            label     = item if isinstance(item, str) else item.get("label", "")
-            per_ver   = None if isinstance(item, str) else item.get("version")
-            loci      = None if isinstance(item, str) else item.get("loci")
-            resolved_v = per_ver or genedb_global_version
-            entry: dict[str, Any] = {"label": label, "version": str(resolved_v)}
-            if loci:
-                entry["loci"] = loci
+    if gene_db_cfg.get("enabled", False):
+        global_version = gene_db_cfg.get("version", "latest")
+        for item in gene_db_cfg.get("species") or []:
+            if isinstance(item, str):
+                item = {"label": item}
+            entry: dict[str, Any] = {
+                "label": item.get("label", ""),
+                "version": str(item.get("version") or global_version),
+            }
+            if item.get("loci"):
+                entry["loci"] = item["loci"]
             genedb_entries.append(entry)
 
-    use_genedb = bool(genedb_entries)
-
-    # Parse custom_fasta entries; each item may be a plain path string or a dict
-    # with 'path' and optional 'sequence_type' ("nt"/"aa") keys.
-    # The legacy 'is_nt' boolean key is also accepted for backward compatibility.
-    _raw_custom = cfg.get("custom_fasta") or []
-    custom_fasta_list: list[dict[str, object]] = []
-    for item in _raw_custom:
+    # custom_fasta items are a path, or a mapping with 'path' and an optional
+    # 'sequence_type' ("nt"/"aa"); the legacy 'is_nt' boolean is still read.
+    # CLI --custom-fasta paths always auto-detect.
+    custom_fasta: list[tuple[str, bool | None]] = []
+    for item in cfg.get("custom_fasta") or []:
         if isinstance(item, str):
-            custom_fasta_list.append({"path": item, "is_nt": None})
+            custom_fasta.append((item, None))
         elif isinstance(item, dict):
             seq_type = item.get("sequence_type")
-            if seq_type is not None:
-                is_nt: bool | None = seq_type == "nt"
-            else:
-                is_nt = item.get("is_nt")
-            custom_fasta_list.append({"path": item.get("path", ""), "is_nt": is_nt})
+            is_nt = seq_type == "nt" if seq_type is not None else item.get("is_nt")
+            custom_fasta.append((str(item.get("path", "")), is_nt))
+    custom_fasta += [(path, None) for path in cli_custom_fasta]
+    for path, _ in custom_fasta:
+        if not Path(path).is_file():
+            _fail(f"custom_fasta path not found: {Path(path)}")
 
-    # Append CLI --custom-fasta paths (auto-detect sequence type).
-    for cli_path in cli_custom_fasta:
-        custom_fasta_list.append({"path": cli_path, "is_nt": None})
-
-    # Validate custom FASTA paths up-front
-    for entry in custom_fasta_list:
-        p = Path(str(entry["path"]))
-        if not p.is_file():
-            _fail(f"custom_fasta path not found: {p}")
-
-    if not use_genedb and not ogrdb_species and not vquest_species and not custom_fasta_list:
+    plan = _SourcePlan(
+        genedb_entries=genedb_entries,
+        ogrdb_species=(ogrdb_cfg.get("species") or []) if ogrdb_cfg.get("enabled", False) else [],
+        ogrdb_version=ogrdb_cfg.get("version", "latest"),
+        vquest_species=(v_quest_cfg.get("species") or []) if v_quest_cfg.get("enabled", False) else [],
+        custom_fasta=custom_fasta,
+        exclude_pseudogenes=bool(filters_cfg.get("exclude_pseudogenes", False)),
+        exclude_partial=bool(filters_cfg.get("exclude_partial", False)),
+    )
+    if not (plan.genedb_entries or plan.ogrdb_species or plan.vquest_species or plan.custom_fasta):
         _fail(
             "no species configured. Set ogrdb.species, gene_db.species, "
             "v_quest.species, or custom_fasta."
         )
+    return plan
 
+
+class _Fetched(NamedTuple):
+    """What each source actually contributed, pinned for the lockfile."""
+
+    genedb_entries: list[dict[str, Any]]
+    ogrdb_set_versions: dict[tuple[str, str | None], dict[str, int]]
+    vquest_entries: list[dict[str, str]]
+
+
+def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
+    """Step 1: write every source's germline FASTAs under *tmpdir*, higher
+    priority sources first so they win on species overlap."""
     # Imported here rather than at module scope: they pull in Biopython, which
     # `db info` and `save_build_config` never need.
-    from gracer.build_database import (fetch_genedb, fetch_ogrdb, fetch_vquest,
-                                       format_alignments)
+    from gracer.build_database import fetch_genedb, fetch_ogrdb, fetch_vquest
 
-    with tempfile.TemporaryDirectory() as _tmpdir:
-        tmpdir = Path(_tmpdir)
+    for sub in ("fasta", "fasta_nt", "alignments", "hmms"):
+        (tmpdir / sub).mkdir(parents=True, exist_ok=True)
 
-        for sub in (
-            "fasta",
-            "fasta_nt",
-            "alignments",
-            "hmms",
-        ):
-            (tmpdir / sub).mkdir(parents=True, exist_ok=True)
-
-        # ── Step 1a: GENE-DB (runs first; takes priority over ogrdb) ────────
-        resolved_genedb_entries: list[dict[str, Any]] = []
-        genedb_wrote_ig: set[str] = set()
-        if use_genedb:
-            _report(
-                "[bold cyan]\\[1a/5][/bold cyan] Downloading from IMGT/GENE-DB..."
+    # ── Step 1a: GENE-DB (runs first; takes priority over ogrdb) ────────────
+    resolved_genedb_entries: list[dict[str, Any]] = []
+    genedb_wrote_ig: set[str] = set()
+    if plan.genedb_entries:
+        _report("[bold cyan]\\[1a/5][/bold cyan] Downloading from IMGT/GENE-DB...")
+        with _fetch_errors("IMGT/GENE-DB", "IMGT/GENE-DB"):
+            resolved_genedb_entries = fetch_genedb.main(
+                species=plan.genedb_entries,
+                output_dir=tmpdir,
+                nt_output_dir=tmpdir,
             )
-            with _fetch_errors("IMGT/GENE-DB", "IMGT/GENE-DB"):
-                resolved_genedb_entries = fetch_genedb.main(
-                    species=genedb_entries,
-                    output_dir=tmpdir,
-                    nt_output_dir=tmpdir,
-                )
-            # OGRDB (step 1b) only carries IG loci, so it collides with gene_db
-            # only where gene_db wrote IG for the same species.  An entry with
-            # no explicit `loci` field means "all loci gene_db has for that
-            # species", which normally includes IG.
-            for entry in resolved_genedb_entries:
-                norm = fetch_genedb.normalise_species(entry["label"])
-                if not norm:
-                    continue
-                loci = entry.get("loci")
-                if not loci or set(loci) & IG_LOCI:
-                    genedb_wrote_ig.add(norm)
+        # OGRDB (step 1b) only carries IG loci, so it collides with gene_db
+        # only where gene_db wrote IG for the same species.  An entry with
+        # no explicit `loci` field means "all loci gene_db has for that
+        # species", which normally includes IG.
+        for entry in resolved_genedb_entries:
+            norm = fetch_genedb.normalise_species(entry["label"])
+            if not norm:
+                continue
+            loci = entry.get("loci")
+            if not loci or set(loci) & IG_LOCI:
+                genedb_wrote_ig.add(norm)
 
-        # ── Step 1b: OGRDB (skipped for species where gene_db wrote IG) ─────
-        ogrdb_written: set[str] = set()
-        per_entry_set_versions: dict[tuple[str, str | None], dict[str, int]] = {}
-        remaining_ogrdb: list[Any] = [
-            entry for entry in ogrdb_species
-            if fetch_genedb.normalise_species(
-                entry.get("label", "") if isinstance(entry, dict) else entry
-            ) not in genedb_wrote_ig
-        ]
-        if remaining_ogrdb:
-            _report("[bold cyan]\\[1b/5][/bold cyan] Downloading from OGRDB...")
-            # Extract pinned set versions keyed by (label, strain) from resolved config
-            pre_resolved: dict[tuple[str, str | None], dict[str, int]] = {}
-            for item in fetch_ogrdb._expand_species_items(remaining_ogrdb):
-                if isinstance(item, dict) and "set_versions" in item:
-                    label = item.get("label", "")
-                    strain = item.get("strains")
-                    if label:
-                        pre_resolved[(label, strain)] = item["set_versions"]
-            with _fetch_errors("OGRDB", "OGRDB"):
-                result = fetch_ogrdb.main(
-                    species=remaining_ogrdb,
-                    version=ogrdb_version,
-                    output_dir=tmpdir,
-                    nt_output_dir=tmpdir,
-                    pre_resolved=pre_resolved or None,
-                )
-            ogrdb_written, per_entry_set_versions = result if result else (set(), {})
-
-        # ── Step 1c: V-QUEST reference directory ────────────────────────────
-        # Runs after gene_db so higher-priority sources win on species overlap.
-        # Entry-level dedupe (as gene_db does against ogrdb) isn't sufficient
-        # here because V-QUEST entries can be taxonomic groups covering many
-        # species; instead fetch_vquest.main drops records for species already
-        # written by ogrdb/gene_db before writing.
-        resolved_vquest_entries: list[dict[str, str]] = []
-        if vquest_species:
-            _report(
-                "[bold cyan]\\[1c/5][/bold cyan] Downloading from IMGT/V-QUEST reference..."
+    # ── Step 1b: OGRDB (skipped for species where gene_db wrote IG) ─────────
+    ogrdb_written: set[str] = set()
+    ogrdb_set_versions: dict[tuple[str, str | None], dict[str, int]] = {}
+    remaining_ogrdb: list[Any] = [
+        entry for entry in plan.ogrdb_species
+        if fetch_genedb.normalise_species(
+            entry.get("label", "") if isinstance(entry, dict) else entry
+        ) not in genedb_wrote_ig
+    ]
+    if remaining_ogrdb:
+        _report("[bold cyan]\\[1b/5][/bold cyan] Downloading from OGRDB...")
+        # Extract pinned set versions keyed by (label, strain) from resolved config
+        pre_resolved: dict[tuple[str, str | None], dict[str, int]] = {}
+        for item in fetch_ogrdb._expand_species_items(remaining_ogrdb):
+            if isinstance(item, dict) and "set_versions" in item:
+                label = item.get("label", "")
+                strain = item.get("strains")
+                if label:
+                    pre_resolved[(label, strain)] = item["set_versions"]
+        with _fetch_errors("OGRDB", "OGRDB"):
+            result = fetch_ogrdb.main(
+                species=remaining_ogrdb,
+                version=plan.ogrdb_version,
+                output_dir=tmpdir,
+                nt_output_dir=tmpdir,
+                pre_resolved=pre_resolved or None,
             )
-            genedb_written = {
-                fetch_genedb.normalise_species(e["label"]) or ""
-                for e in resolved_genedb_entries
-            }
-            genedb_written.discard("")
-            with _fetch_errors("IMGT V-QUEST", "V-QUEST"):
-                resolved_vquest_entries, _ = fetch_vquest.main(
-                    species=vquest_species,
-                    output_dir=tmpdir,
-                    nt_output_dir=tmpdir,
-                    skip_species_keys=ogrdb_written | genedb_written,
-                )
+        ogrdb_written, ogrdb_set_versions = result if result else (set(), {})
 
-        # ── Step 1d: custom FASTA files ────────────────────────────────────
-        if custom_fasta_list:
-            from gracer.build_database.custom_fasta import \
-                process_custom_fasta
-            from gracer.exceptions import CustomFastaError
-
-            _report(
-                "[bold cyan]\\[1d/5][/bold cyan] Processing custom FASTA files..."
-            )
-            for entry in custom_fasta_list:
-                try:
-                    process_custom_fasta(
-                        file_path=str(entry["path"]),
-                        output_dir=tmpdir,
-                        is_nt=entry["is_nt"],  # type: ignore[arg-type]
-                    )
-                except CustomFastaError as exc:
-                    _fail(str(exc))
-
-        # ── Attribution reminders: one line per upstream source used ─────────
-        # Deduped across gene_db + v_quest so a combined preset (e.g. antibody
-        # + vnar) does not emit the IMGT line twice. Custom FASTA carries the
-        # user's own provenance so no reminder is emitted for it.
-        if ogrdb_written:
-            _report(_OGRDB_ATTRIBUTION)
-        if resolved_genedb_entries or resolved_vquest_entries:
-            _report(_IMGT_ATTRIBUTION)
-
-        # ── Step 2: format alignments ───────────────────────────────────────
-        _report("[bold cyan]\\[2/5][/bold cyan] Formatting alignments...")
-        format_alignments.main(
-            work_dir=tmpdir,
-            exclude_pseudogenes=exclude_pseudogenes,
-            exclude_partial=exclude_partial,
-        )
-
-        # ── Step 3 & 4: build + press HMMs (pyhmmer, no external binaries) ───
-        _report("[bold cyan]\\[3/5][/bold cyan] Building HMM database...")
-        alphabet = pyhmmer.easel.Alphabet.amino()
-        background = pyhmmer.plan7.Background(alphabet)
-        builder = pyhmmer.plan7.Builder(alphabet, architecture="hand")
-        hmm_file_path = tmpdir / "hmms" / "germline.hmm"
-        stockholm_path = tmpdir / "alignments" / "alignments.stockholm"
-        # A config can be structurally valid yet yield no alignable V genes —
-        # e.g. a custom FASTA holding only J-REGIONs, or a species/loci
-        # combination with nothing left after the pseudogene/partial filters.
-        # Catch that here: pyhmmer would otherwise raise "Could not determine
-        # format of file" against a temp path that no longer exists by the time
-        # the user reads it.
-        if not stockholm_path.exists() or stockholm_path.stat().st_size == 0:
-            _fail(
-                "no alignments were produced, so there is nothing to build HMMs "
-                "from. Every configured source was fetched, but no V-REGION "
-                "survived to the alignment stage.\n"
-                "Common causes: a custom FASTA with no V-REGION records; a "
-                "species/loci combination with no functional genes; or filters "
-                "(exclude_pseudogenes / exclude_partial) removing every entry.\n"
-                "Check the step [2/5] output above for which species and chains "
-                "were written."
-            )
-
-        hmms = []
-        with pyhmmer.easel.MSAFile(
-            str(stockholm_path), digital=True, alphabet=alphabet
-        ) as msa_file:
-            for msa in msa_file:
-                hmm, _, _ = builder.build_msa(msa, background)
-                # Strip build-time metadata so the resulting HMM database is
-                # byte-deterministic given identical inputs, preserving the
-                # reproducibility claim of --save-build-config (§2.2).
-                hmm.creation_time = None
-                hmm.command_line = None
-                hmms.append(hmm)
-        if not hmms:
-            _fail(
-                "the alignment file parsed but contained no usable alignments, "
-                "so no HMMs could be built. Check the step [2/5] output above "
-                "for which species and chains were written."
-            )
-
-        with open(hmm_file_path, "wb") as fh:
-            for hmm in hmms:
-                hmm.write(fh)
-
-        _report("[bold cyan]\\[4/5][/bold cyan] Pressing HMM database...")
-        pyhmmer.hmmer.hmmpress(hmms, str(hmm_file_path))
-
-        # ── Install results ─────────────────────────────────────────────────
-        # Staged, then swapped by rename. Copying straight over the live
-        # database would leave it unusable-but-plausible if the copy died
-        # partway: `db info` reads build_info.yml, so a half-installed database
-        # reports the *previous* build as healthy while numbering fails. The
-        # slow copies below happen off to the side; the live database is only
-        # touched by the same-filesystem renames in the swap block, and a
-        # failure there is rolled back.
-        db_data_dir = _DB_DIR
-        db_data_dir.mkdir(exist_ok=True)
-
-        staging_hmms = db_data_dir / ".hmms.incoming"
-        staging_json = db_data_dir / ".database.json.incoming"
-        backup_hmms = db_data_dir / ".hmms.backup"
-
-        # Clear leftovers from an earlier interrupted install.
-        for stale_dir in (staging_hmms, backup_hmms):
-            if stale_dir.exists():
-                shutil.rmtree(stale_dir, ignore_errors=True)
-        staging_json.unlink(missing_ok=True)
-
-        shutil.copytree(tmpdir / "hmms", staging_hmms)
-        shutil.copy(tmpdir / "alignments" / "database.json", staging_json)
-
-        # hmms/ and database.json must move together: a new HMM set paired with
-        # the previous database.json is as broken as a missing one. Track how
-        # far the swap got so a partial swap can be unwound in reverse.
-        _SWAP_NOTHING, _SWAP_OLD_MOVED, _SWAP_NEW_IN_PLACE, _SWAP_DONE = range(4)
-        swap_stage = _SWAP_NOTHING
-        try:
-            if dat_dir.exists():
-                dat_dir.rename(backup_hmms)
-            swap_stage = _SWAP_OLD_MOVED
-            staging_hmms.rename(dat_dir)
-            swap_stage = _SWAP_NEW_IN_PLACE
-            os.replace(staging_json, db_data_dir / "database.json")
-            swap_stage = _SWAP_DONE
-        finally:
-            if swap_stage != _SWAP_DONE:
-                # Unwind in reverse so the previous database comes back intact.
-                if swap_stage >= _SWAP_NEW_IN_PLACE:
-                    dat_dir.rename(staging_hmms)
-                if swap_stage >= _SWAP_OLD_MOVED and backup_hmms.exists():
-                    backup_hmms.rename(dat_dir)
-                shutil.rmtree(staging_hmms, ignore_errors=True)
-                staging_json.unlink(missing_ok=True)
-            shutil.rmtree(backup_hmms, ignore_errors=True)
-
-    # ── Optional: IgBLAST BLAST databases (reads from installed database.json) ──
-    if shutil.which("makeblastdb"):
+    # ── Step 1c: V-QUEST reference directory ────────────────────────────────
+    # Runs after gene_db so higher-priority sources win on species overlap.
+    # Entry-level dedupe (as gene_db does against ogrdb) isn't sufficient
+    # here because V-QUEST entries can be taxonomic groups covering many
+    # species; instead fetch_vquest.main drops records for species already
+    # written by ogrdb/gene_db before writing.
+    resolved_vquest_entries: list[dict[str, str]] = []
+    if plan.vquest_species:
         _report(
-            "[bold cyan]\\[5/5][/bold cyan] Building IgBLAST databases..."
+            "[bold cyan]\\[1c/5][/bold cyan] Downloading from IMGT/V-QUEST reference..."
         )
-        try:
-            from gracer.build_database.build_igblast_db import \
-                build as _build_igblast
-            from gracer.build_database.build_igblast_db import \
-                build_nt as _build_igblast_nt
-            _build_igblast()
-            _build_igblast_nt()
-        except Exception as exc:
-            _report(
-                f"[yellow]Warning:[/yellow] IgBLAST database build failed: {exc}"
+        genedb_written = {
+            fetch_genedb.normalise_species(e["label"]) or ""
+            for e in resolved_genedb_entries
+        }
+        genedb_written.discard("")
+        with _fetch_errors("IMGT V-QUEST", "V-QUEST"):
+            resolved_vquest_entries, _ = fetch_vquest.main(
+                species=plan.vquest_species,
+                output_dir=tmpdir,
+                nt_output_dir=tmpdir,
+                skip_species_keys=ogrdb_written | genedb_written,
             )
-    else:
+
+    # ── Step 1d: custom FASTA files ─────────────────────────────────────────
+    if plan.custom_fasta:
+        from gracer.build_database.custom_fasta import process_custom_fasta
+        from gracer.exceptions import CustomFastaError
+
+        _report("[bold cyan]\\[1d/5][/bold cyan] Processing custom FASTA files...")
+        for path, is_nt in plan.custom_fasta:
+            try:
+                process_custom_fasta(file_path=path, output_dir=tmpdir, is_nt=is_nt)
+            except CustomFastaError as exc:
+                _fail(str(exc))
+
+    # ── Attribution reminders: one line per upstream source used ────────────
+    # Deduped across gene_db + v_quest so a combined preset (e.g. antibody
+    # + vnar) does not emit the IMGT line twice. Custom FASTA carries the
+    # user's own provenance so no reminder is emitted for it.
+    if ogrdb_written:
+        _report(_OGRDB_ATTRIBUTION)
+    if resolved_genedb_entries or resolved_vquest_entries:
+        _report(_IMGT_ATTRIBUTION)
+
+    return _Fetched(resolved_genedb_entries, ogrdb_set_versions, resolved_vquest_entries)
+
+
+def _build_hmms(tmpdir: Path, plan: _SourcePlan) -> None:
+    """Steps 2-4: align the fetched germlines, build one HMM per alignment
+    with pyhmmer (no external binaries) and press them, all under *tmpdir*."""
+    from gracer.build_database import format_alignments
+
+    _report("[bold cyan]\\[2/5][/bold cyan] Formatting alignments...")
+    format_alignments.main(
+        work_dir=tmpdir,
+        exclude_pseudogenes=plan.exclude_pseudogenes,
+        exclude_partial=plan.exclude_partial,
+    )
+
+    _report("[bold cyan]\\[3/5][/bold cyan] Building HMM database...")
+    alphabet = pyhmmer.easel.Alphabet.amino()
+    background = pyhmmer.plan7.Background(alphabet)
+    builder = pyhmmer.plan7.Builder(alphabet, architecture="hand")
+    hmm_file_path = tmpdir / "hmms" / "germline.hmm"
+    stockholm_path = tmpdir / "alignments" / "alignments.stockholm"
+    # A config can be structurally valid yet yield no alignable V genes —
+    # e.g. a custom FASTA holding only J-REGIONs, or a species/loci
+    # combination with nothing left after the pseudogene/partial filters.
+    # Catch that here: pyhmmer would otherwise raise "Could not determine
+    # format of file" against a temp path that no longer exists by the time
+    # the user reads it.
+    if not stockholm_path.exists() or stockholm_path.stat().st_size == 0:
+        _fail(
+            "no alignments were produced, so there is nothing to build HMMs "
+            "from. Every configured source was fetched, but no V-REGION "
+            "survived to the alignment stage.\n"
+            "Common causes: a custom FASTA with no V-REGION records; a "
+            "species/loci combination with no functional genes; or filters "
+            "(exclude_pseudogenes / exclude_partial) removing every entry.\n"
+            "Check the step [2/5] output above for which species and chains "
+            "were written."
+        )
+
+    hmms = []
+    with pyhmmer.easel.MSAFile(
+        str(stockholm_path), digital=True, alphabet=alphabet
+    ) as msa_file:
+        for msa in msa_file:
+            hmm, _, _ = builder.build_msa(msa, background)
+            # Strip build-time metadata so the resulting HMM database is
+            # byte-deterministic given identical inputs, preserving the
+            # reproducibility claim of --save-build-config (§2.2).
+            hmm.creation_time = None
+            hmm.command_line = None
+            hmms.append(hmm)
+    if not hmms:
+        _fail(
+            "the alignment file parsed but contained no usable alignments, "
+            "so no HMMs could be built. Check the step [2/5] output above "
+            "for which species and chains were written."
+        )
+
+    with open(hmm_file_path, "wb") as fh:
+        for hmm in hmms:
+            hmm.write(fh)
+
+    _report("[bold cyan]\\[4/5][/bold cyan] Pressing HMM database...")
+    pyhmmer.hmmer.hmmpress(hmms, str(hmm_file_path))
+
+
+def _install(tmpdir: Path) -> None:
+    """Move the built hmms/ and database.json from *tmpdir* into the live
+    database directory.
+
+    Staged, then swapped by rename. Copying straight over the live database
+    would leave it unusable-but-plausible if the copy died partway: `db info`
+    reads build_info.yml, so a half-installed database reports the *previous*
+    build as healthy while numbering fails. The slow copies happen off to the
+    side; the live database is only touched by the same-filesystem renames in
+    the swap block, and a failure there is rolled back.
+    """
+    _DB_DIR.mkdir(exist_ok=True)
+    staging_hmms = _DB_DIR / ".hmms.incoming"
+    staging_json = _DB_DIR / ".database.json.incoming"
+    backup_hmms = _DB_DIR / ".hmms.backup"
+
+    # Clear leftovers from an earlier interrupted install.
+    for stale_dir in (staging_hmms, backup_hmms):
+        if stale_dir.exists():
+            shutil.rmtree(stale_dir, ignore_errors=True)
+    staging_json.unlink(missing_ok=True)
+
+    shutil.copytree(tmpdir / "hmms", staging_hmms)
+    shutil.copy(tmpdir / "alignments" / "database.json", staging_json)
+
+    # hmms/ and database.json must move together: a new HMM set paired with
+    # the previous database.json is as broken as a missing one. Track how
+    # far the swap got so a partial swap can be unwound in reverse.
+    _SWAP_NOTHING, _SWAP_OLD_MOVED, _SWAP_NEW_IN_PLACE, _SWAP_DONE = range(4)
+    swap_stage = _SWAP_NOTHING
+    try:
+        if _HMM_DIR.exists():
+            _HMM_DIR.rename(backup_hmms)
+        swap_stage = _SWAP_OLD_MOVED
+        staging_hmms.rename(_HMM_DIR)
+        swap_stage = _SWAP_NEW_IN_PLACE
+        os.replace(staging_json, _DB_DIR / "database.json")
+        swap_stage = _SWAP_DONE
+    finally:
+        if swap_stage != _SWAP_DONE:
+            # Unwind in reverse so the previous database comes back intact.
+            if swap_stage >= _SWAP_NEW_IN_PLACE:
+                _HMM_DIR.rename(staging_hmms)
+            if swap_stage >= _SWAP_OLD_MOVED and backup_hmms.exists():
+                backup_hmms.rename(_HMM_DIR)
+            shutil.rmtree(staging_hmms, ignore_errors=True)
+            staging_json.unlink(missing_ok=True)
+        shutil.rmtree(backup_hmms, ignore_errors=True)
+
+
+def _build_igblast_dbs() -> None:
+    """Step 5 (optional): IgBLAST BLAST databases from the installed
+    database.json. A failure here only warns: the HMM database is complete."""
+    if not shutil.which("makeblastdb"):
         _report(
             "[yellow]makeblastdb not found — skipping IgBLAST database build.[/yellow] "
         )
+        return
+    _report("[bold cyan]\\[5/5][/bold cyan] Building IgBLAST databases...")
+    try:
+        from gracer.build_database.build_igblast_db import build, build_nt
+        build()
+        build_nt()
+    except Exception as exc:
+        _report(f"[yellow]Warning:[/yellow] IgBLAST database build failed: {exc}")
 
-    # ── Save resolved build config for reproducibility ──────────────────
-    # Each source block is rewritten from scratch: used sources get
-    # {enabled: true, species: [...pinned...]}; unused sources collapse to
-    # {enabled: false} so an unpinned "version: latest" never appears in the lockfile.
+
+def _source_block(species: list[Any]) -> dict[str, Any]:
+    """A lockfile source block: the pinned species, or disabled when the source
+    contributed nothing, so an unpinned "version: latest" never appears."""
+    return {"enabled": True, "species": species} if species else {"enabled": False}
+
+
+def _write_lockfile_and_verify(cfg: dict[str, Any], fetched: _Fetched) -> None:
+    """Write build_info.yml and the resolved lockfile for the build just
+    installed, then fail if *cfg* was a lockfile this build does not reproduce."""
+    ogrdb_species: list[dict[str, object]] = []
+    for (label, strain), set_vers in fetched.ogrdb_set_versions.items():
+        entry: dict[str, object] = {"label": label}
+        if strain:
+            entry["strains"] = [strain]
+        if set_vers:
+            entry["set_versions"] = set_vers
+        ogrdb_species.append(entry)
     resolved_cfg = cfg.copy()
     resolved_cfg["schema_version"] = 1
-    if per_entry_set_versions:
-        resolved_species = []
-        for (label, strain), set_vers in per_entry_set_versions.items():
-            resolved_entry: dict[str, object] = {"label": label}
-            if strain:
-                resolved_entry["strains"] = [strain]
-            if set_vers:
-                resolved_entry["set_versions"] = set_vers
-            resolved_species.append(resolved_entry)
-        resolved_cfg["ogrdb"] = {"enabled": True, "species": resolved_species}
-    else:
-        resolved_cfg["ogrdb"] = {"enabled": False}
-    if resolved_genedb_entries:
-        resolved_cfg["gene_db"] = {"enabled": True, "species": resolved_genedb_entries}
-    else:
-        resolved_cfg["gene_db"] = {"enabled": False}
-    if resolved_vquest_entries:
-        resolved_cfg["v_quest"] = {"enabled": True, "species": resolved_vquest_entries}
-    else:
-        resolved_cfg["v_quest"] = {"enabled": False}
+    resolved_cfg["ogrdb"] = _source_block(ogrdb_species)
+    resolved_cfg["gene_db"] = _source_block(fetched.genedb_entries)
+    resolved_cfg["v_quest"] = _source_block(fetched.vquest_entries)
     resolved_cfg["source_priority"] = _SUPPORTED_PRIORITY
 
-    hmm_file = _HMM_DIR / "germline.hmm"
-    new_sha = _hash_file(hmm_file)
+    new_sha = _hash_file(_HMM_DIR / "germline.hmm")
     this_version = _pkg_version("gracer")
     build_info = {
         "built_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -875,7 +881,7 @@ def _build_database_inner(
     # With the real values here, the two lockfiles are identical if and only if
     # the rebuild genuinely reproduced the database.
     resolved_cfg["build_info"] = build_info
-    resolved_config_path = _DB_DIR / "gracer-build.lock.yml"
+    resolved_config_path = _DB_DIR / _LOCKFILE_NAME
     resolved_config_path.write_text(
         yaml.dump(resolved_cfg, Dumper=_LockFileDumper, default_flow_style=False, allow_unicode=True)
     )
@@ -919,8 +925,6 @@ def _build_database_inner(
             f"commit the lockfile just written to {resolved_config_path}, which "
             f"records this build."
         )
-
-    _report("[bold green]gracer database built successfully.[/bold green]")
 
 
 def build_database(
@@ -1009,6 +1013,19 @@ def build_database(
     }
 
 
+_LOCKFILE_NAME = "gracer-build.lock.yml"
+
+
+def _installed_lockfile() -> Path | None:
+    """The installed database's lockfile, or None when there is none.
+    Databases built before v2 named it build_config_resolved.yml."""
+    for name in (_LOCKFILE_NAME, "build_config_resolved.yml"):
+        path = _DB_DIR / name
+        if path.exists():
+            return path
+    return None
+
+
 def save_build_config(dest: str | Path | None = None) -> Path:
     """Export the resolved build lockfile to *dest* (default: ./gracer-build.lock.yml).
 
@@ -1016,11 +1033,8 @@ def save_build_config(dest: str | Path | None = None) -> Path:
     versions and the HMM SHA-256 is not a lockfile.  Merges build_info (hash,
     timestamp, version) as a top-level key.
     """
-    resolved = _DB_DIR / "gracer-build.lock.yml"
-    resolved_legacy = _DB_DIR / "build_config_resolved.yml"  # pre-v2 name
-    if not resolved.exists() and resolved_legacy.exists():
-        resolved = resolved_legacy
-    if not resolved.exists():
+    resolved = _installed_lockfile()
+    if resolved is None:
         _fail(
             f"no built database found at {_DB_DIR}. Run `gracer db build` (or "
             "`gracer.build_database(...)`) first."
@@ -1060,10 +1074,8 @@ def get_database_info() -> dict[str, Any]:
         )
     info: dict[str, Any] = yaml.safe_load(info_path.read_text()) or {}
 
-    lock_path = _DB_DIR / "gracer-build.lock.yml"
-    lock_path_legacy = _DB_DIR / "build_config_resolved.yml"  # pre-v2 name
-    lock_file = lock_path if lock_path.exists() else lock_path_legacy
-    if lock_file.exists():
+    lock_file = _installed_lockfile()
+    if lock_file is not None:
         cfg = yaml.safe_load(lock_file.read_text()) or {}
         sources: dict[str, Any] = {}
         for src in ("ogrdb", "gene_db", "v_quest"):

@@ -684,6 +684,8 @@ class TestMalformedBuildConfig:
                 {"ogrdb": {"species": ["Homo sapiens"]}},
                 id="ogrdb_species_without_enabled",
             ),
+            pytest.param({"gene_db": {"version": "May 2026"}}, id="gene_db_version_malformed"),
+            pytest.param({"v_quest": {"version": "2026/05"}}, id="v_quest_version_malformed"),
             pytest.param({"filters": "yes"}, id="filters_is_string"),
             pytest.param({"custom_fasta": "/tmp/x.fasta"}, id="custom_fasta_is_string"),
             pytest.param({"custom_fasta": [42]}, id="custom_fasta_item_is_number"),

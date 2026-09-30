@@ -1,95 +1,11 @@
-"""Regression tests: chothia/kabat/martin schemes and TCR IMGT numbering vs ANARCI snapshots."""
-
-import json
-from pathlib import Path
+"""Scheme numbering regressions beyond the ANARCI snapshots: TCR chain typing,
+and hand-picked sequences that pin fixes where gracer deliberately differs from
+ANARCI 1.3 (Martin CDR2, FW3 seam, truncation, unbounded CDR3)."""
 
 import pytest
 from gracer import number
 
-TESTS_DIR = Path(__file__).parent
-ANARCI_OUTPUT_DIR = TESTS_DIR / "anarci_output"
-SEQUENCES_DIR = TESTS_DIR / "test_sequences"
-
-
-def _parse_fasta(path: Path) -> dict[str, str]:
-    sequences: dict[str, str] = {}
-    name, seq_parts = None, []
-    for line in path.read_text().splitlines():
-        if line.startswith(">"):
-            if name is not None:
-                sequences[name] = "".join(seq_parts)
-            name, seq_parts = line[1:], []
-        else:
-            seq_parts.append(line.strip())
-    if name is not None:
-        sequences[name] = "".join(seq_parts)
-    return sequences
-
-
-def _load_reference_numbering(json_path: Path) -> list[list[tuple[tuple[int, str], str]]]:
-    """Return list of domains; each domain is a list of ((pos, ins), aa) tuples."""
-    data = json.loads(json_path.read_text())
-    domains_raw = data[0][0]
-    result = []
-    for domain in domains_raw:
-        numbering_raw, _start, _end = domain[0], domain[1], domain[2]
-        numbering = [((pos, ins), aa) for (pos, ins), aa in numbering_raw]
-        result.append(numbering)
-    return result
-
-
-@pytest.mark.parametrize("backend", ["hmmer", "nw"])
-@pytest.mark.parametrize(
-    "mab,chain,scheme",
-    [
-        ("adalimumab",   "vh", "chothia"),
-        ("adalimumab",   "vl", "chothia"),
-        ("evolocumab",   "vh", "chothia"),
-        ("evolocumab",   "vl", "chothia"),
-        ("lecanemab",    "vh", "chothia"),
-        ("lecanemab",    "vl", "chothia"),
-        ("pembrolizumab","vh", "chothia"),
-        ("pembrolizumab","vl", "chothia"),
-        ("adalimumab",   "vh", "kabat"),
-        ("adalimumab",   "vl", "kabat"),
-        ("evolocumab",   "vh", "kabat"),
-        ("evolocumab",   "vl", "kabat"),
-        ("lecanemab",    "vh", "kabat"),
-        ("lecanemab",    "vl", "kabat"),
-        ("pembrolizumab","vh", "kabat"),
-        ("pembrolizumab","vl", "kabat"),
-        ("adalimumab",   "vh", "martin"),
-        ("adalimumab",   "vl", "martin"),
-        ("evolocumab",   "vh", "martin"),
-        ("evolocumab",   "vl", "martin"),
-        ("lecanemab",    "vh", "martin"),
-        ("lecanemab",    "vl", "martin"),
-        ("pembrolizumab","vh", "martin"),
-        ("pembrolizumab","vl", "martin"),
-    ],
-)
-def test_numbering_matches_reference_other_schemes(mab, chain, scheme, backend):
-    sequences = _parse_fasta(SEQUENCES_DIR / f"{mab}.fasta")
-    seq = sequences[chain]
-
-    results = number([seq], scheme=scheme, backend=backend)
-    assert len(results) == 1
-
-    reference_domains = _load_reference_numbering(
-        ANARCI_OUTPUT_DIR / f"{mab}_{chain}_{scheme}_anarci_output.json"
-    )
-
-    assert len(results[0].domains) == len(reference_domains), (
-        f"{mab} {chain} {scheme} backend={backend}: expected {len(reference_domains)} domain(s), "
-        f"got {len(results[0].domains)}"
-    )
-
-    for domain_idx, (domain, ref_numbering) in enumerate(
-        zip(results[0].domains, reference_domains)
-    ):
-        assert domain.numbering == ref_numbering, (
-            f"{mab} {chain} {scheme} domain {domain_idx} backend={backend}: numbering mismatch"
-        )
+from _data import corpus_sequence
 
 
 @pytest.mark.parametrize(
@@ -104,8 +20,7 @@ def test_tcr_chain_type_and_backend_consistency(tcr_name, expected_chain_type):
     across backends.  We do not compare against ANARCI reference because GRACER builds its
     TCR HMMs from IMGT/GENE-DB (not ANARCI's bundled profiles), so CDR3 gap placement may
     differ legitimately."""
-    sequences = _parse_fasta(SEQUENCES_DIR / "tcr_1g4.fasta")
-    seq = sequences[tcr_name]
+    seq = corpus_sequence("tcr_1g4", tcr_name)
 
     result_hmm = number([seq], scheme="imgt", backend="hmmer")
     result_nw = number([seq], scheme="imgt", backend="nw")
@@ -148,8 +63,6 @@ def test_martin_heavy_cdr2_renumbering_survives_the_fw3_branch():
     upstream result puts them on 53) and what antpack produces independently.
     Regression guard: the whole point is that we do NOT match ANARCI here.
     """
-    from gracer import number
-
     res = number([_MARTIN_CDR2_NO_FW3_INSERTIONS], scheme="martin", ncpu=1,
                  backend="hmmer", restrict={"H"})
     assert len(res[0].domains) == 1
@@ -189,8 +102,6 @@ def test_fw3_cdr3_seam_does_not_collide(scheme):
     correctly the Cys sits at 92 and no repair is needed. immunum and anarcii
     both number this sequence the same way.
     """
-    from gracer import number
-
     res = number([_FW3_CDR3_SEAM_COLLISION], scheme=scheme, ncpu=1,
                  backend="hmmer", restrict={"H"})
     pairs = list(res[0].domains[0].numbering)
@@ -218,8 +129,6 @@ def test_fw3_numbering_is_invariant_to_n_terminal_truncation(scheme):
     one position high — for this sequence the conserved Cys moved 92 -> 93 at
     exactly the truncation that skips Chothia FW3's first "I" state (73).
     """
-    from gracer import number
-
     def cys_position(seq):
         res = number([seq], scheme=scheme, ncpu=1, backend="hmmer", restrict={"H"})
         if not res[0].domains:
@@ -245,8 +154,6 @@ def test_fw3_numbering_is_invariant_to_n_terminal_truncation(scheme):
 def test_numbering_positions_are_unique(scheme):
     """No scheme may emit the same (position, insertion_code) twice — every
     dict-shaped consumer (AIRR rows, region extraction) keys on it."""
-    from gracer import number
-
     seqs = [_FW3_CDR3_SEAM_COLLISION, _MARTIN_CDR2_NO_FW3_INSERTIONS]
     for r in number(seqs, scheme=scheme, ncpu=1, backend="hmmer", restrict={"H"}):
         for d in r.domains:
@@ -281,7 +188,7 @@ def test_seam_collision_loses_no_residue_in_airr_output(scheme, tmp_path):
     three views must now carry the same number of residues.
     """
     import csv
-    from gracer import annotate, number
+    from gracer import annotate
 
     d = number([_FW3_CDR3_SEAM_COLLISION], scheme=scheme, ncpu=1,
                backend="hmmer", restrict={"H"})[0].domains[0]

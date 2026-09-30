@@ -1,5 +1,5 @@
 """
-Tests for the profile Needleman-Wunsch backend (gracer/profile_nw.py).
+Tests for the profile Needleman-Wunsch backend (gracer/numbering/profile_nw.py).
 
 Covers:
   - Profile loading and caching
@@ -7,16 +7,12 @@ Covers:
   - Per-sequence scoring and chain-type identification
   - Batch runner (run_profile_nw) interface
   - End-to-end integration via number / stream
-  - CLI --backend profile_nw
-"""
-from pathlib import Path
 
+The CLI's --backend nw path is covered by test_cli.py::TestCLIIsALayerOverTheAPI.
+"""
 import numpy as np
-import pytest
-from typer.testing import CliRunner
 
 from gracer import SequenceResult, number, stream
-from gracer.cli import app
 from gracer.numbering.profile_nw import (
     _process_sequence,
     _profile_nw,
@@ -30,19 +26,7 @@ from gracer.numbering.profiles import (
     get_filtered_profiles,
 )
 
-# ── Shared test sequences ──────────────────────────────────────────────────────
-
-# Pembrolizumab VH and VL — same sequences used in test_anarci_output.py
-VH = "QVQLVQSGVEVKKPGASVKVSCKASGYTFTNYYMYWVRQAPGQGLEWMGGINPSNGGTNFNEKFKNRVTLTTDSSTTTAYMELKSLQFDDTAVYYCARRDYRFDMGFDYWGQGTTVTVSS"
-VL = "EIVLTQSPATLSLSPGERATLSCRASKGVSTSGYSYLHWYQQKPGQAPRLLIYLASYLESGVPARFSGSGSGTDFTLTISSLEPEDFAVYYCQHSRDLPLTFGGGTKVEIK"
-# Human lysozyme C — non-antibody negative control
-LYSOZYME = (
-    "MKALIVLGLVLLSVTVQGKVFERCELARTLKRLGMDGYRGISLANWMCLAKWESGYNTRA"
-    "TNYNAGDRSTDYGIFQINSRYWCNDGKTPGAVNACHLSCSALLQDNIADAVACAKRVVRD"
-    "PQGIRAWVAWRNRCQNRDVRQYVQGCGV"
-)
-
-_cli_runner = CliRunner()
+from _data import LYSOZYME, VH, VL
 
 
 def _encode(seq: str) -> np.ndarray:
@@ -231,14 +215,10 @@ class TestRunProfileNW:
     def test_empty_input_returns_empty(self):
         assert run_profile_nw([]) == []
 
-    @pytest.mark.parametrize("ncpu", [1, 2])
-    def test_ncpu_does_not_change_results(self, ncpu):
-        seqs = [("0", VH), ("1", VL)]
-        r1 = run_profile_nw(seqs, ncpu=1)
-        rn = run_profile_nw(seqs, ncpu=ncpu)
-        for (_, sv1, d1, s1), (_, svn, dn, sn) in zip(r1, rn):
-            if d1:
-                assert d1[0]["chain_type"] == dn[0]["chain_type"]
+    def test_ncpu_does_not_change_results(self):
+        # ncpu=2 splits the two sequences across threads (map_chunks).
+        seqs = [("0", VH), ("1", VL), ("2", LYSOZYME)]
+        assert run_profile_nw(seqs, ncpu=2) == run_profile_nw(seqs, ncpu=1)
 
 
 # ── Chain-class pre-classifier ─────────────────────────────────────────────────
@@ -290,7 +270,7 @@ class TestPreClassifier:
 # ── End-to-end integration ─────────────────────────────────────────────────────
 
 
-class TestRunAirrnarciProfileNW:
+class TestNumberAndStreamNW:
     def test_returns_one_result_per_sequence(self):
         results = number([VH, VL], backend="nw")
         assert len(results) == 2
@@ -348,49 +328,3 @@ class TestRunAirrnarciProfileNW:
         results = list(stream([VH, VL], backend="nw"))
         assert results[0].domains[0].chain_type == "H"
         assert results[1].domains[0].chain_type in ("K", "L")
-
-
-# ── CLI --backend flag ─────────────────────────────────────────────────────────
-
-
-class TestCLIBackend:
-    def _fasta(self, tmp_path: Path) -> Path:
-        p = tmp_path / "seqs.fasta"
-        p.write_text(f">vh\n{VH}\n>vl\n{VL}\n")
-        return p
-
-    def test_profile_nw_backend_runs_without_error(self, tmp_path):
-        outfile = tmp_path / "out.tsv"
-        result = _cli_runner.invoke(
-            app,
-            ["annotate", str(self._fasta(tmp_path)), "--outfile", str(outfile), "--backend", "nw"],
-        )
-        assert result.exit_code == 0, result.output
-
-    def test_profile_nw_backend_produces_output_file(self, tmp_path):
-        outfile = tmp_path / "out.tsv"
-        _cli_runner.invoke(
-            app,
-            ["annotate", str(self._fasta(tmp_path)), "--outfile", str(outfile), "--backend", "nw"],
-        )
-        assert outfile.exists()
-
-    def test_profile_nw_backend_row_count(self, tmp_path):
-        import csv
-
-        outfile = tmp_path / "out.tsv"
-        _cli_runner.invoke(
-            app,
-            ["annotate", str(self._fasta(tmp_path)), "--outfile", str(outfile), "--backend", "nw"],
-        )
-        with outfile.open(newline="") as fh:
-            rows = list(csv.DictReader(fh, delimiter="\t"))
-        assert len(rows) == 2
-
-    def test_hmmer_backend_flag_still_works(self, tmp_path):
-        outfile = tmp_path / "out.tsv"
-        result = _cli_runner.invoke(
-            app,
-            ["annotate", str(self._fasta(tmp_path)), "--outfile", str(outfile), "--backend", "hmmer"],
-        )
-        assert result.exit_code == 0, result.output

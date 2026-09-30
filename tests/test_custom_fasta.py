@@ -212,22 +212,34 @@ class TestProcessCustomFasta:
         assert _make_nt_v_seq() not in v_content
 
     def test_is_nt_true_forces_translation(self, tmp_path):
+        """An ambiguity code (R) puts this NT sequence outside the auto-detect
+        alphabet, so only the override gets it translated."""
+        nt = "AAR" + _make_nt_v_seq()[3:]
+        header = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
         fasta = tmp_path / "genes.fasta"
-        _write_fasta(fasta, "Felis catus", "H", use_nt=True)
+        fasta.write_text(f">{header}\n{nt}\n")
+
+        with pytest.raises(CustomFastaError, match="V-REGION"):
+            process_custom_fasta(fasta, tmp_path / "auto")  # read as AA: no Cys at 23
 
         process_custom_fasta(fasta, tmp_path, is_nt=True)
-
         content = (tmp_path / "fasta" / "Felis_catus_HV.fasta").read_text()
-        assert _make_aa_v_seq() in content
+        assert "X" + _make_aa_v_seq()[1:] in content
 
     def test_is_nt_false_skips_translation(self, tmp_path):
+        """An AA V gene written only in A/C looks like NT to auto-detection, so
+        only the override keeps it untranslated."""
+        aa = _make_aa_v_seq().replace("K", "A")
+        header = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
         fasta = tmp_path / "genes.fasta"
-        _write_fasta(fasta, "Felis catus", "H", use_nt=False)
+        fasta.write_text(f">{header}\n{aa}\n")
+
+        with pytest.raises(CustomFastaError, match="V-REGION"):
+            process_custom_fasta(fasta, tmp_path / "auto")  # translated to 36 AA
 
         process_custom_fasta(fasta, tmp_path, is_nt=False)
-
         content = (tmp_path / "fasta" / "Felis_catus_HV.fasta").read_text()
-        assert _make_aa_v_seq() in content
+        assert aa in content
 
     def test_multiple_species_in_one_file(self, tmp_path):
         fasta = tmp_path / "multi.fasta"
@@ -313,7 +325,7 @@ class TestProcessCustomFasta:
 
 
 class TestFormatAlignmentsCustomSpecies:
-    def test_custom_species_processed(self, tmp_path):
+    def test_custom_species_reaches_database_and_stockholm(self, tmp_path):
         from gracer.build_database.format_alignments import main as fmt_main
 
         fasta_dir = tmp_path / "fasta"
@@ -334,25 +346,6 @@ class TestFormatAlignmentsCustomSpecies:
         db = json.loads((tmp_path / "alignments" / "database.json").read_text())
         assert "Felis catus" in db["V"]["H"]
         assert "Felis catus" in db["J"]["H"]
-
-    def test_custom_species_in_stockholm(self, tmp_path):
-        from gracer.build_database.format_alignments import main as fmt_main
-
-        fasta_dir = tmp_path / "fasta"
-        fasta_dir.mkdir()
-        (tmp_path / "alignments").mkdir()
-
-        v_hdr = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
-        j_hdr = _imgt_header("X2", "IGHJ1*01", "Felis catus", "J-REGION")
-        (fasta_dir / "Felis_catus_HV.fasta").write_text(
-            f">{v_hdr}\n{_make_aa_v_seq()}\n"
-        )
-        (fasta_dir / "Felis_catus_HJ.fasta").write_text(
-            f">{j_hdr}\n{_make_aa_j_seq()}\n"
-        )
-
-        fmt_main(work_dir=tmp_path)
-
         stockholm = (tmp_path / "alignments" / "alignments.stockholm").read_text()
         assert "Felis_catus_H" in stockholm
 

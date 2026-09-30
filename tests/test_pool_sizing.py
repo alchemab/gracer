@@ -8,16 +8,18 @@ it is not.
 """
 from __future__ import annotations
 
-import multiprocessing
-
 import pytest
 
+import gracer.runner as runner
+from gracer import number
 from gracer.runner import (
     _POOL_CTX,
     _GrowingPool,
     _count_input_sequences,
     _pool_width,
 )
+
+from _data import VH, VL
 
 
 def _square(x: int) -> int:
@@ -68,23 +70,81 @@ class TestCountInputSequences:
 
 
 class TestPoolWidth:
-    def test_serial_below_one_worker(self):
-        assert _pool_width(1_000, 10, "hmmer") == 1
+    """A worker costs ~96-127 MB resident and speed saturates early, so the
+    pool is sized to the input rather than jumping to ncpu. At the old gate
+    (1,000 for hmmer) a full pool was measurably *slower* than running serially
+    and cost ~1 GB extra.
+    """
+
+    @pytest.mark.parametrize("backend", ["hmmer", "nw"])
+    def test_serial_below_one_worker(self, backend):
+        assert _pool_width(1, 10, backend) == 1
+        assert _pool_width(1_000, 10, backend) == 1
         assert _pool_width(4_000, 10, "nw") == 1
 
     def test_scales_then_caps(self):
-        assert _pool_width(2_500, 10, "hmmer") == 2
-        assert _pool_width(12_500, 10, "hmmer") == 10
-        assert _pool_width(10_000_000, 10, "hmmer") == 10
+        widths = [_pool_width(n, 10, "hmmer") for n in (1_000, 2_500, 5_000, 12_500, 50_000)]
+        assert widths == sorted(widths), widths
+        assert widths[0] == 1 and widths[1] == 2 and widths[-1] == 10
 
-    def test_single_cpu_never_pools(self):
-        assert _pool_width(10_000_000, 1, "hmmer") == 1
+    @pytest.mark.parametrize("backend", ["hmmer", "nw"])
+    def test_never_exceeds_ncpu(self, backend):
+        assert _pool_width(10_000_000, 4, backend) == 4
+        assert _pool_width(10_000_000, 10, backend) == 10
+
+    @pytest.mark.parametrize("backend", ["hmmer", "nw"])
+    def test_single_cpu_never_pools(self, backend):
+        assert _pool_width(10_000_000, 1, backend) == 1
+
+    def test_nw_needs_more_work_per_worker_than_hmmer(self):
+        # NW workers JIT-compile the kernel, so they cost more to start and its
+        # serial path is faster; it should stay narrower at the same input.
+        for n in (5_000, 10_000):
+            assert _pool_width(n, 10, "nw") <= _pool_width(n, 10, "hmmer")
 
 
-@pytest.mark.skipif(
-    multiprocessing.get_start_method(allow_none=True) not in (None, "spawn"),
-    reason="pool test assumes the spawn context gracer uses",
-)
+def _point_mutants(seq: str, motif: str, n: int) -> list[str]:
+    """``n`` distinct variants of ``seq`` with one residue of ``motif`` substituted."""
+    i = seq.index(motif) + 2
+    return [seq[:i] + aa + seq[i + 1:] for aa in "ACDEFGHIKLMNPQRSTVWY"[:n]]
+
+
+class TestPooledNumberMatchesSerial:
+    """Whatever width is chosen, the output must not change.
+
+    number() deduplicates before sizing the pool, so repeating a couple of
+    sequences never leaves the serial path. The per-worker threshold is lowered
+    instead, which lets 40 unique sequences exercise a real 4-worker pool.
+    """
+
+    SEQS = _point_mutants(VH, "RRDYRFDMGFDY", 20) + _point_mutants(VL, "QHSRDLPLT", 20)
+
+    @pytest.mark.parametrize("backend", ["hmmer", "nw"])
+    def test_results_identical_across_widths(self, monkeypatch, backend):
+        assert len(set(self.SEQS)) == 40
+        serial = number(self.SEQS, ncpu=1, backend=backend)
+
+        monkeypatch.setattr(runner, "_POOL_SEQS_PER_WORKER_HMMER", 10)
+        monkeypatch.setattr(runner, "_POOL_SEQS_PER_WORKER_NW", 10)
+        widths: list[int] = []
+
+        def recording_pool_width(*args):
+            widths.append(_pool_width(*args))
+            return widths[-1]
+
+        monkeypatch.setattr(runner, "_pool_width", recording_pool_width)
+        pooled = number(self.SEQS, ncpu=4, backend=backend)
+        assert widths == [4], f"expected one 4-worker pool, got widths {widths}"
+
+        assert len(serial) == len(pooled)
+        for a, b in zip(serial, pooled):
+            assert a.domains, "every input is an antibody chain"
+            assert [(d.chain_type, d.species) for d in a.domains] == \
+                [(d.chain_type, d.species) for d in b.domains]
+            assert [list(d.numbering) for d in a.domains] == \
+                [list(d.numbering) for d in b.domains]
+
+
 class TestGrowingPool:
     def test_grows_without_losing_results(self):
         pool = _GrowingPool(_POOL_CTX, 2)

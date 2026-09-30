@@ -1,30 +1,13 @@
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 from gracer import number, SequenceResult, DatabaseError
 
-TESTS_DIR = Path(__file__).parent
-
-
-def _parse_fasta(path: Path) -> list[tuple[str, str]]:
-    entries: list[tuple[str, str]] = []
-    name, seq_parts = None, []
-    for line in path.read_text().splitlines():
-        if line.startswith(">"):
-            if name is not None:
-                entries.append((name, "".join(seq_parts)))
-            name, seq_parts = line[1:], []
-        else:
-            seq_parts.append(line.strip())
-    if name is not None:
-        entries.append((name, "".join(seq_parts)))
-    return entries
-
+from _data import SEQUENCES_DIR, parse_fasta
 
 _all_entries: list[tuple[str, str, str]] = []
-for _fasta in sorted((TESTS_DIR / "test_sequences").glob("*.fasta")):
-    for _header, _seq in _parse_fasta(_fasta):
+for _fasta in sorted(SEQUENCES_DIR.glob("*.fasta")):
+    for _header, _seq in parse_fasta(_fasta):
         _all_entries.append((_fasta.stem, _header, _seq))
 
 SEQUENCES = [seq for _, _, seq in _all_entries]
@@ -173,7 +156,6 @@ def test_tsv_and_dataframe_share_columns(tmp_path, annotate_regions):
     Both outputs are derived from the same SequenceResult objects and should
     expose identical column sets (meta + regions + numbered positions).
     """
-    pytest.importorskip("pandas")
     from gracer.annotation.output import airr_tsv_output
 
     antibody_seqs = [SEQUENCES[i] for i in _ANTIBODY_INDICES[:5]]
@@ -221,7 +203,6 @@ def test_tsv_output_preserves_late_appearing_position_columns(tmp_path):
     of sequences must survive to the output. Regression for a pyarrow
     from_pylist quirk where the schema was inferred from row 0 only.
     """
-    pytest.importorskip("pandas")
     import pandas as pd
     from gracer.annotation.output import airr_tsv_output
 
@@ -277,7 +258,7 @@ def test_effective_hmm_restrict_narrows_to_bucket():
     assert _effective_hmm_restrict("TR", ig_only) == ig_only
 
 
-def test_empty_filter_warns_and_returns_zero_domains(capfd):
+def test_empty_filter_warns_and_returns_zero_domains(capfd, monkeypatch):
     """Regression for the silent 0-domain bug: --restrict-locus TRA/TRB (or
     --restrict-species for an unavailable species) against a DB that lacks the
     requested chain/species used to return ``annotated=F`` with no signal.
@@ -293,11 +274,8 @@ def test_empty_filter_warns_and_returns_zero_domains(capfd):
 
     # Use TRG/TRD chains: the test build config includes IGH/IGK/IGL/TRA/TRB,
     # so G and D are guaranteed absent regardless of fixture state.
-    _runner._empty_filter_notified = False
-    try:
-        results = number([igh], restrict=frozenset({"G", "D"}), backend="nw")
-    finally:
-        _runner._empty_filter_notified = False
+    monkeypatch.setattr(_runner, "_empty_filter_notified", False)
+    results = number([igh], restrict=frozenset({"G", "D"}), backend="nw")
     assert len(results[0].domains) == 0
     err = capfd.readouterr().err
     assert "profile filter eliminated every HMM" in err
@@ -305,20 +283,14 @@ def test_empty_filter_warns_and_returns_zero_domains(capfd):
 
     # Second invocation on the same flag state must stay silent — matches the
     # once-per-process pattern used by _maybe_notify_nw_truncation.
-    _runner._empty_filter_notified = True
-    try:
-        results = number([igh], restrict=frozenset({"G", "D"}), backend="nw")
-    finally:
-        _runner._empty_filter_notified = False
+    monkeypatch.setattr(_runner, "_empty_filter_notified", True)
+    results = number([igh], restrict=frozenset({"G", "D"}), backend="nw")
     assert len(results[0].domains) == 0
     assert "profile filter eliminated" not in capfd.readouterr().err
 
     # Valid restrict must not warn.
-    _runner._empty_filter_notified = False
-    try:
-        results = number([igh], backend="nw")
-    finally:
-        _runner._empty_filter_notified = False
+    monkeypatch.setattr(_runner, "_empty_filter_notified", False)
+    results = number([igh], backend="nw")
     assert len(results[0].domains) == 1
     assert "profile filter eliminated" not in capfd.readouterr().err
 
@@ -343,6 +315,26 @@ def test_vnar_species_set_registered():
     assert _VNAR_SPECIES_LABELS == expected
 
 
+_SHARK_QUERY = "ARQVQLVESGGGLVQPGGSLRLSCAASGFTFS"
+
+
+def _fake_shark_alignment() -> tuple:
+    """A hand-built alignment whose top hit is a shark species, in the
+    ``(hit_table, state_vectors, details, top_score)`` shape run_hmmer returns.
+    The state vector matches every residue to IMGT 1..n, so IMGT numbering of it
+    runs to completion rather than failing on a malformed input."""
+    state_vector = [((i + 1, "m"), i) for i in range(len(_SHARK_QUERY))]
+    details = {
+        "species": "Ginglymostoma cirratum",
+        "chain_type": "H",
+        "evalue": 1e-40,
+        "bitscore": 200.0,
+        "query_start": 0,
+        "query_end": len(_SHARK_QUERY),
+    }
+    return ([], [state_vector], [details], 200.0)
+
+
 @pytest.mark.parametrize("scheme", ["chothia", "kabat", "martin", "aho"])
 def test_vnar_hits_reject_non_imgt_schemes(scheme):
     """Directly exercise the guard in number_sequences_from_alignment: any
@@ -353,19 +345,10 @@ def test_vnar_hits_reject_non_imgt_schemes(scheme):
     from gracer.exceptions import SchemeError
     from gracer.runner import number_sequences_from_alignment
 
-    fake_state_vector = [(1, "m")]  # non-empty so the guard block executes
-    fake_details = {
-        "species": "Ginglymostoma cirratum",
-        "chain_type": "H",
-        "evalue": 1e-40,
-        "bitscore": 200.0,
-    }
-    fake_alignment = ([], [fake_state_vector], [fake_details], 200.0)
-
     with pytest.raises(SchemeError, match="only be numbered with the IMGT scheme"):
         number_sequences_from_alignment(
-            sequences=[("shark_query", "ARQVQLVESGGGLVQPGGSLRLSCAASGFTFS")],
-            alignments=[fake_alignment],
+            sequences=[("shark_query", _SHARK_QUERY)],
+            alignments=[_fake_shark_alignment()],
             scheme=scheme,
         )
 
@@ -433,34 +416,20 @@ def test_contains_x_stop_codon_fast_path_matches_reference():
 
 
 def test_vnar_hits_accept_imgt_scheme():
-    """Symmetric to the reject test: IMGT scheme passes the guard even for a
-    shark top-hit. (The subsequent numbering call may still no-op if the
-    fabricated state_vector isn't consistent — the point is the guard doesn't
-    fire.)
-    """
+    """Symmetric to the reject test: IMGT passes the guard for a shark top hit
+    and the domain is numbered."""
     from gracer.runner import number_sequences_from_alignment
 
-    fake_state_vector = [(1, "m")]
-    fake_details = {
-        "species": "Ginglymostoma cirratum",
-        "chain_type": "H",
-        "evalue": 1e-40,
-        "bitscore": 200.0,
-    }
-    fake_alignment = ([], [fake_state_vector], [fake_details], 200.0)
-
-    # Should not raise — the guard permits IMGT for shark species.
-    try:
-        number_sequences_from_alignment(
-            sequences=[("shark_query", "ARQVQLVESGGGLVQPGGSLRLSCAASGFTFS")],
-            alignments=[fake_alignment],
-            scheme="imgt",
-        )
-    except Exception as exc:
-        # Any exception here must not be about the scheme rejection.
-        assert "IMGT scheme" not in str(exc), (
-            f"IMGT was rejected for shark species by the VNAR guard: {exc}"
-        )
+    results = number_sequences_from_alignment(
+        sequences=[("shark_query", _SHARK_QUERY)],
+        alignments=[_fake_shark_alignment()],
+        scheme="imgt",
+    )
+    assert len(results[0].domains) == 1
+    domain = results[0].domains[0]
+    assert domain.species == "Ginglymostoma cirratum"
+    assert domain.scheme == "imgt"
+    assert "".join(aa for _p, aa in domain.numbering if aa != "-") == _SHARK_QUERY
 
 
 class TestRestrictDefaultFollowsScheme:
@@ -544,64 +513,6 @@ class TestPublicHelpersReplacePrivateReaches:
 
         assert gracer.CHAIN_TYPE_TO_LOCUS["H"] == "IGH"
         assert gracer.LOCUS_TO_CHAIN["TRB"] == "B"
-
-
-class TestPoolWidthScalesWithInput:
-    """A worker costs ~96-127 MB resident and speed saturates early, so the
-    pool is sized to the input rather than jumping to ncpu. At the old gate
-    (1,000 for hmmer) a full pool was measurably *slower* than running serially
-    and cost ~1 GB extra.
-    """
-
-    def test_small_inputs_run_serially(self):
-        from gracer.runner import _pool_width
-
-        for backend in ("hmmer", "nw"):
-            assert _pool_width(1, 10, backend) == 1
-            assert _pool_width(1_000, 10, backend) == 1
-
-    def test_width_grows_with_input(self):
-        from gracer.runner import _pool_width
-
-        widths = [_pool_width(n, 10, "hmmer") for n in (1_000, 5_000, 10_000, 50_000)]
-        assert widths == sorted(widths), widths
-        assert widths[0] == 1 and widths[-1] == 10
-
-    def test_never_exceeds_ncpu(self):
-        from gracer.runner import _pool_width
-
-        for backend in ("hmmer", "nw"):
-            assert _pool_width(10_000_000, 4, backend) == 4
-            assert _pool_width(10_000_000, 10, backend) == 10
-
-    def test_ncpu_one_never_pools(self):
-        from gracer.runner import _pool_width
-
-        for backend in ("hmmer", "nw"):
-            assert _pool_width(10_000_000, 1, backend) == 1
-
-    def test_nw_needs_more_work_per_worker_than_hmmer(self):
-        # NW workers JIT-compile the kernel, so they cost more to start and its
-        # serial path is faster; it should stay narrower at the same input.
-        from gracer.runner import _pool_width
-
-        for n in (5_000, 10_000):
-            assert _pool_width(n, 10, "nw") <= _pool_width(n, 10, "hmmer")
-
-    @pytest.mark.parametrize("backend", ["hmmer", "nw"])
-    def test_results_identical_across_widths(self, backend):
-        # Whatever width is chosen, the output must not change.
-        _VH = ("QVQLVQSGVEVKKPGASVKVSCKASGYTFTNYYMYWVRQAPGQGLEWMGGINPSNGGTNFNE"
-               "KFKNRVTLTTDSSTTTAYMELKSLQFDDTAVYYCARRDYRFDMGFDYWGQGTTVTVSS")
-        _VL = ("EIVLTQSPATLSLSPGERATLSCRASKGVSTSGYSYLHWYQQKPGQAPRLLIYLASYLESGV"
-               "PARFSGSGSGTDFTLTISSLEPEDFAVYYCQHSRDLPLTFGGGTKVEIK")
-        seqs = [_VH, _VL] * 40
-        serial = number(seqs, ncpu=1, backend=backend)
-        pooled = number(seqs, ncpu=10, backend=backend)
-        assert len(serial) == len(pooled)
-        for a, b in zip(serial, pooled):
-            assert [d.chain_type for d in a.domains] == [d.chain_type for d in b.domains]
-            assert [list(d.numbering) for d in a.domains] == [list(d.numbering) for d in b.domains]
 
 
 class TestNumbaIsNotImportedEagerly:

@@ -6,6 +6,8 @@ import pytest
 from gracer import number
 from gracer.annotation.vhh_score import compute_vhh_prob
 
+from _data import corpus_sequence
+
 
 def _numbering_with_tetrad(pos1: int, pos2: int, pos3: int, pos4: int,
                             aa1: str, aa2: str, aa3: str, aa4: str) -> list:
@@ -103,22 +105,7 @@ def test_symmetric_intermediate():
 
 def test_end_to_end_conventional_vh_scores_low():
     """adalimumab VH (humanized IgG1, conventional VH) should score p_vhh <= 0.25."""
-    from pathlib import Path
-    vh_seq = None
-    current_header = None
-    current_lines: list[str] = []
-    for line in (Path(__file__).parent / "test_sequences" / "adalimumab.fasta").read_text().splitlines():
-        if line.startswith(">"):
-            if current_header == "vh":
-                vh_seq = "".join(current_lines)
-            current_header = line[1:].strip().lower()
-            current_lines = []
-        elif line.strip():
-            current_lines.append(line.strip())
-    if current_header == "vh":
-        vh_seq = "".join(current_lines)
-    assert vh_seq is not None
-    results = number([vh_seq], scheme="imgt", assign_germline=False)
+    results = number([corpus_sequence("adalimumab", "vh")], scheme="imgt", assign_germline=False)
     dom = results[0].domains[0]
     assert dom.chain_type == "H"
     assert dom.vhh_prob is not None
@@ -127,22 +114,7 @@ def test_end_to_end_conventional_vh_scores_low():
 
 def test_end_to_end_light_chain_returns_none():
     """VL (kappa) should never get a vhh_prob."""
-    from pathlib import Path
-    vl_seq = None
-    current_header = None
-    current_lines: list[str] = []
-    for line in (Path(__file__).parent / "test_sequences" / "adalimumab.fasta").read_text().splitlines():
-        if line.startswith(">"):
-            if current_header == "vl":
-                vl_seq = "".join(current_lines)
-            current_header = line[1:].strip().lower()
-            current_lines = []
-        elif line.strip():
-            current_lines.append(line.strip())
-    if current_header == "vl":
-        vl_seq = "".join(current_lines)
-    assert vl_seq is not None
-    results = number([vl_seq], scheme="imgt", assign_germline=False)
+    results = number([corpus_sequence("adalimumab", "vl")], scheme="imgt", assign_germline=False)
     dom = results[0].domains[0]
     assert dom.chain_type in ("K", "L")
     assert dom.vhh_prob is None

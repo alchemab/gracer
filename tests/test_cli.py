@@ -5,39 +5,15 @@ import pandas as pd
 import pytest
 from typer.testing import CliRunner
 
-_parquet_available = pytest.mark.skipif(
-    not any(
-        __import__("importlib").util.find_spec(m) is not None
-        for m in ("pyarrow", "fastparquet")
-    ),
-    reason="no parquet engine (pyarrow or fastparquet) installed",
-)
-
 from gracer.cli import app
+
+from _data import SEQUENCES_DIR, parse_fasta
 
 runner = CliRunner()
 
-TESTS_DIR = Path(__file__).parent
-
-
-def _parse_fasta(path: Path) -> list[tuple[str, str]]:
-    entries: list[tuple[str, str]] = []
-    name, seq_parts = None, []
-    for line in path.read_text().splitlines():
-        if line.startswith(">"):
-            if name is not None:
-                entries.append((name, "".join(seq_parts)))
-            name, seq_parts = line[1:], []
-        else:
-            seq_parts.append(line.strip())
-    if name is not None:
-        entries.append((name, "".join(seq_parts)))
-    return entries
-
-
 _all_entries: list[tuple[str, str]] = []
-for _fasta in sorted((TESTS_DIR / "test_sequences").glob("*.fasta")):
-    for _header, _seq in _parse_fasta(_fasta):
+for _fasta in sorted(SEQUENCES_DIR.glob("*.fasta")):
+    for _header, _seq in parse_fasta(_fasta):
         _all_entries.append((f"{_fasta.stem}_{_header.split()[0]}", _seq))
 
 NAMES = [name for name, _ in _all_entries]
@@ -95,7 +71,6 @@ def tsv_gz_file(tmp_path):
 
 @pytest.fixture()
 def parquet_file(tmp_path):
-    pytest.importorskip("pyarrow", reason="pyarrow required for parquet tests")
     p = tmp_path / "input.parquet"
     df = pd.DataFrame({"sequence_id": NAMES, "sequence_aa": SEQUENCES})
     df.to_parquet(p, index=False)
@@ -110,6 +85,11 @@ def _run_cli(
     result = runner.invoke(app, args)
     assert result.exit_code == 0, result.output
     return outfile
+
+
+def _message(result) -> str:
+    """CLI output with Rich's box drawing and line wrapping flattened away."""
+    return " ".join(result.output.replace("│", " ").split())
 
 
 def _row_count(tsv_path: Path) -> int:
@@ -149,7 +129,6 @@ def test_cli_tsv_gz_input(tsv_gz_file, tmp_path):
     assert _row_count(outfile) == len(SEQUENCES)
 
 
-@_parquet_available
 def test_cli_parquet_input(parquet_file, tmp_path):
     outfile = _run_cli(parquet_file, tmp_path)
     assert outfile.exists()
@@ -160,53 +139,20 @@ def test_cli_tsv_missing_sequence_column(tmp_path):
     bad_tsv = tmp_path / "bad.tsv"
     bad_tsv.write_text("sequence_id\tother_col\nseq1\tAAA\n")
     result = runner.invoke(app, ["annotate", str(bad_tsv), "--outfile", str(tmp_path / "out.tsv")])
-    assert result.exit_code != 0
+    assert result.exit_code == 1
+    assert "must have a 'sequence_aa' column" in _message(result)
 
 
-@_parquet_available
 def test_cli_parquet_missing_sequence_column(tmp_path):
     bad_parquet = tmp_path / "bad.parquet"
     pd.DataFrame({"sequence_id": ["s1"], "other_col": ["AAA"]}).to_parquet(bad_parquet)
     result = runner.invoke(
         app, ["annotate", str(bad_parquet), "--outfile", str(tmp_path / "out.tsv")]
     )
-    assert result.exit_code != 0
+    assert result.exit_code == 1
+    assert "must have a 'sequence_aa' column" in _message(result)
 
 
-def test_cli_tsv_sequence_aa_column(tmp_path):
-    p = tmp_path / "input_aa.tsv"
-    with p.open("w", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=["sequence_id", "sequence_aa"], delimiter="\t")
-        writer.writeheader()
-        for name, seq in zip(NAMES, SEQUENCES):
-            writer.writerow({"sequence_id": name, "sequence_aa": seq})
-    outfile = _run_cli(p, tmp_path)
-    assert outfile.exists()
-    assert _row_count(outfile) == len(SEQUENCES)
-
-
-def test_cli_csv_sequence_aa_column(tmp_path):
-    p = tmp_path / "input_aa.csv"
-    with p.open("w", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=["sequence_id", "sequence_aa"])
-        writer.writeheader()
-        for name, seq in zip(NAMES, SEQUENCES):
-            writer.writerow({"sequence_id": name, "sequence_aa": seq})
-    outfile = _run_cli(p, tmp_path)
-    assert outfile.exists()
-    assert _row_count(outfile) == len(SEQUENCES)
-
-
-@_parquet_available
-def test_cli_parquet_sequence_aa_column(tmp_path):
-    p = tmp_path / "input_aa.parquet"
-    pd.DataFrame({"sequence_id": NAMES, "sequence_aa": SEQUENCES}).to_parquet(p, index=False)
-    outfile = _run_cli(p, tmp_path)
-    assert outfile.exists()
-    assert _row_count(outfile) == len(SEQUENCES)
-
-
-@_parquet_available
 def test_cli_parquet_output(fasta_file, tmp_path):
     outfile = tmp_path / "out.parquet"
     # -a assigns V/J germlines so v_call is populated; without it the empty
@@ -232,7 +178,8 @@ def test_cli_sequence_column_rejected(tmp_path):
         for name, seq in zip(NAMES, SEQUENCES):
             writer.writerow({"sequence_id": name, "sequence": seq})
     result = runner.invoke(app, ["annotate", str(p), "--outfile", str(tmp_path / "out.tsv")])
-    assert result.exit_code != 0
+    assert result.exit_code == 1
+    assert "must have a 'sequence_aa' column" in _message(result)
 
 
 def test_cli_restrict_rejects_legacy_shortcut(fasta_file, tmp_path):
@@ -241,7 +188,8 @@ def test_cli_restrict_rejects_legacy_shortcut(fasta_file, tmp_path):
         app,
         ["annotate", str(fasta_file), "--outfile", str(tmp_path / "out.tsv"), "--restrict-locus", "heavy"],
     )
-    assert result.exit_code != 0
+    assert result.exit_code == 2
+    assert "'heavy' is not one of" in _message(result)
 
 
 def test_cli_restrict_flag_renamed(fasta_file, tmp_path):
@@ -250,7 +198,8 @@ def test_cli_restrict_flag_renamed(fasta_file, tmp_path):
         app,
         ["annotate", str(fasta_file), "--outfile", str(tmp_path / "out.tsv"), "--restrict", "IGH"],
     )
-    assert result.exit_code != 0
+    assert result.exit_code == 2
+    assert "No such option: --restrict " in _message(result)
 
 
 def test_cli_tcr_restrict_with_non_imgt_scheme_errors(fasta_file, tmp_path):
@@ -268,7 +217,8 @@ def test_cli_tcr_restrict_with_non_imgt_scheme_errors(fasta_file, tmp_path):
             "chothia",
         ],
     )
-    assert result.exit_code != 0
+    assert result.exit_code == 1
+    assert "TCR chains can only be numbered with IMGT or AHo schemes, not 'chothia'" in _message(result)
 
 
 @pytest.mark.parametrize("scheme", ["aho", "chothia", "kabat", "martin"])
@@ -309,7 +259,8 @@ def test_cli_strict_airr_flag_removed(fasta_file, tmp_path):
         app,
         ["annotate", str(fasta_file), "--outfile", str(tmp_path / "out.tsv"), "--strict-airr"],
     )
-    assert result.exit_code != 0
+    assert result.exit_code == 2
+    assert "No such option: --strict-airr" in _message(result)
 
 
 class TestCLIIsALayerOverTheAPI:
@@ -356,7 +307,7 @@ class TestAnnotateProgressCallback:
         seen: list[int] = []
         annotate(str(fasta_file), str(tmp_path / "out.tsv"), ncpu=1, backend="nw",
                  batch_size=2, progress=seen.append)
-        n_input = len(_parse_fasta(fasta_file))
+        n_input = len(parse_fasta(fasta_file))
         assert sum(seen) == n_input
         assert len(seen) > 1, "batch_size=2 should produce several ticks"
 
@@ -401,18 +352,3 @@ def test_build_pipeline_is_free_of_cli_dependencies():
     assert "import typer" not in src
     assert "rich.console" not in src
     assert "_console." not in src
-
-
-def test_build_database_reporter_receives_steps(monkeypatch):
-    """build_database threads its reporter down to the step messages."""
-    from gracer.build_database import pipeline
-
-    seen: list[str] = []
-
-    with pipeline._reporting(seen.append):
-        pipeline._report("[bold cyan]\\[1/5][/bold cyan] Something")
-    assert seen == ["[bold cyan]\\[1/5][/bold cyan] Something"]
-
-    # Restored afterwards: a library default that discards.
-    pipeline._report("dropped")
-    assert len(seen) == 1

@@ -16,8 +16,6 @@ from gracer.build_database.fetch_ogrdb import (
     _expand_species_items,
     _make_header,
     _parse_species_item,
-    _translate,
-    _translate_gapped_nt,
     validate_species,
     write_fastas,
 )
@@ -28,100 +26,7 @@ from gracer.build_database.pipeline import VALID_PRESETS, _expand_presets
 runner = CliRunner()
 
 
-# ── Synthetic FASTA helpers ───────────────────────────────────────────────────
-
-
-def _make_v_seq() -> str:
-    """108 AA V-gene sequence with C at IMGT positions 23 (idx 22) and 104 (idx 103)."""
-    seq = ["A"] * 108
-    seq[22] = "C"
-    seq[103] = "C"
-    return "".join(seq)
-
-
-def _make_j_seq() -> str:
-    """14 AA J-gene sequence (right-justified to 20 by format_j_genes)."""
-    return "WGQGTLVTVSSATK"
-
-
-def _imgt_header(accession: str, allele: str, species: str, region: str) -> str:
-    """Build a 15-field IMGT pipe-separated FASTA header."""
-    return "|".join(
-        [
-            accession,
-            allele,
-            species,
-            "F",
-            region,
-            "",
-            "",
-            "",
-            "",
-            "",
-            "",
-            "",
-            "",
-            " ",
-            " ",
-        ]
-    )
-
-
-def _write_synthetic_fastas(
-    output_dir: Path, species_key: str, chain: str, species_label: str
-) -> None:
-    """Write minimal V and J FASTA files suitable for format_alignments.main."""
-    fasta_dir = output_dir / "fasta"
-    fasta_dir.mkdir(parents=True, exist_ok=True)
-
-    v_header = _imgt_header("X12345", f"IG{chain}V1-1*01", species_label, "V-REGION")
-    (fasta_dir / f"{species_key}_{chain}V.fasta").write_text(
-        f">{v_header}\n{_make_v_seq()}\n"
-    )
-
-    j_header = _imgt_header("X67890", f"IG{chain}J1*01", species_label, "J-REGION")
-    (fasta_dir / f"{species_key}_{chain}J.fasta").write_text(
-        f">{j_header}\n{_make_j_seq()}\n"
-    )
-
-
 # ── fetch_ogrdb pure-function unit tests ─────────────────────────────────────
-
-
-class TestTranslateGappedNt:
-    def test_simple_codon(self):
-        assert _translate_gapped_nt("ATG") == "M"
-
-    def test_gap_codon_becomes_dot(self):
-        assert _translate_gapped_nt("...") == "."
-
-    def test_mixed_gap_and_real(self):
-        assert _translate_gapped_nt("ATG...TTT") == "M.F"
-
-    def test_stop_codon_truncates(self):
-        assert _translate_gapped_nt("ATGTAATTT") == "M"
-
-    def test_frame_offset(self):
-        # frame=1 skips the first nucleotide: CATG → ATG = M
-        assert _translate_gapped_nt("XATG", frame=1) == "M"
-
-
-class TestTranslate:
-    def test_basic(self):
-        assert _translate("ATGTTT") == "MF"
-
-    def test_strips_dashes(self):
-        assert _translate("ATG-TTT") == "MF"
-
-    def test_strips_dots(self):
-        assert _translate("ATG.TTT") == "MF"
-
-    def test_stop_truncates(self):
-        assert _translate("ATGTAATTT") == "M"
-
-    def test_frame_offset(self):
-        # frame=1 skips first base: XATGTTT → ATGTTT = MF
-        assert _translate("XATGTTT", frame=1) == "MF"
 
 
 class TestMakeHeader:
@@ -360,6 +265,21 @@ def test_archive_listing_is_fetched_once_per_process():
     assert get.call_count == 1
 
 
+def test_build_database_reporter_receives_steps():
+    """build_database threads its reporter down to the step messages."""
+    from gracer.build_database import pipeline
+
+    seen: list[str] = []
+
+    with pipeline._reporting(seen.append):
+        pipeline._report("[bold cyan]\\[1/5][/bold cyan] Something")
+    assert seen == ["[bold cyan]\\[1/5][/bold cyan] Something"]
+
+    # Restored afterwards: a library default that discards.
+    pipeline._report("dropped")
+    assert len(seen) == 1
+
+
 # ── fetch_vquest pure-function unit tests ────────────────────────────────────
 
 
@@ -538,9 +458,9 @@ class TestBuildPresetCli:
 
 
 # ── Build integration tests ───────────────────────────────────────────────────
-# These tests make real HTTP requests and modify the installed germlines/HMMs.
-# Run after `pip install` when a build has not yet been performed, or with
-# --force to trigger a fresh download.
+# These make real HTTP requests. The CLI builds replace the installed test
+# database, so they run under preserve_test_database. V-QUEST has no CLI build
+# test here, so its fetcher is exercised directly.
 
 
 def _ogrdb_config(tmp_path: Path) -> Path:
@@ -565,36 +485,6 @@ def _genedb_config(tmp_path: Path) -> Path:
     p = tmp_path / "build_config.yml"
     p.write_text(yaml.dump(cfg))
     return p
-
-
-def test_build_with_ogrdb(tmp_path):
-    """Download Homo sapiens germlines from OGRDB and verify FASTA output."""
-    from gracer.build_database.fetch_ogrdb import main as ogrdb_main
-
-    written, _ = ogrdb_main(
-        species=["Homo sapiens"], version="latest", output_dir=tmp_path
-    )
-
-    fasta_dir = tmp_path / "fasta"
-    assert "Homo_sapiens" in written
-    assert (fasta_dir / "Homo_sapiens_HV.fasta").exists()
-    assert (fasta_dir / "Homo_sapiens_HJ.fasta").exists()
-    assert "IGHV" in (fasta_dir / "Homo_sapiens_HV.fasta").read_text()
-
-
-def test_build_with_genedb(tmp_path):
-    """Download Oryctolagus cuniculus germlines from GENE-DB and verify FASTA output."""
-    from gracer.build_database.fetch_genedb import main as genedb_main
-
-    genedb_main(
-        species=[{"label": "Oryctolagus cuniculus", "version": "latest"}],
-        output_dir=tmp_path,
-    )
-
-    fasta_dir = tmp_path / "fasta"
-    assert (fasta_dir / "Oryctolagus_cuniculus_HV.fasta").exists()
-    assert (fasta_dir / "Oryctolagus_cuniculus_HJ.fasta").exists()
-    assert "IGHV" in (fasta_dir / "Oryctolagus_cuniculus_HV.fasta").read_text()
 
 
 def test_build_with_vquest(tmp_path):

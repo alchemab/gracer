@@ -16,8 +16,7 @@ from gracer import (
 )
 from gracer.io import _stream_sequences_from_file
 
-VH = "QVQLVQSGVEVKKPGASVKVSCKASGYTFTNYYMYWVRQAPGQGLEWMGGINPSNGGTNFNEKFKNRVTLTTDSSTTTAYMELKSLQFDDTAVYYCARRDYRFDMGFDYWGQGTTVTVSS"
-VL = "EIVLTQSPATLSLSPGERATLSCRASKGVSTSGYSYLHWYQQKPGQAPRLLIYLASYLESGVPARFSGSGSGTDFTLTISSLEPEDFAVYYCQHSRDLPLTFGGGTKVEIK"
+from _data import LYSOZYME, VH, VL
 
 
 class TestStreamGracerFromFile:
@@ -319,15 +318,6 @@ class TestAnnotate:
         df = pd.read_parquet(outp)
         assert set(df["sequence_id"]) == {"vh", "vl"}
 
-    def test_ids_come_from_fasta_descriptions(self, tmp_path):
-        outp = tmp_path / "out.tsv"
-        annotate(self._fasta(tmp_path), str(outp), backend="nw")
-        rows = [ln.split("\t") for ln in outp.read_text().splitlines()]
-        header = rows[0]
-        id_idx = header.index("sequence_id")
-        ids = {row[id_idx] for row in rows[1:]}
-        assert ids == {"vh", "vl"}
-
     def test_csv_input_uses_sequence_id_column(self, tmp_path):
         import pandas as pd
         inp = tmp_path / "in.csv"
@@ -402,11 +392,6 @@ class TestRunGracerFromFile:
         assert ids == ["first", "second"]
 
 
-LYSOZYME = (
-    "MKALIVLGLVLLSVTVQGKVFERCELARTLKRLGMDGYRGISLANWMCLAKWESGYNTRA"
-    "TNYNAGDRSTDYGIFQINSRYWCNDGKTPGAVNACHLSCSALLQDNIADAVACAKRVVRD"
-    "PQGIRAWVAWRNRCQNRDVRQYVQGCGV"
-)
 SCFV = VH + "GGGGSGGGGSGGGGS" + VL
 
 
@@ -544,7 +529,7 @@ class TestIntegerColumnsStayIntegers:
                 assert row[field] == ""
 
     def test_parquet_integer_columns_are_integral(self, tmp_path):
-        pq = pytest.importorskip("pyarrow.parquet")
+        import pyarrow.parquet as pq
         out = tmp_path / "out.parquet"
         annotate(self.SEQS, str(out), ncpu=1, backend="nw")
         schema = pq.read_table(out).schema
@@ -614,7 +599,6 @@ class TestGermlineCallAccessors:
         assert not missing, f"missing from SequenceResult: {missing}"
 
     def test_sequence_result_delegates_to_first_domain(self):
-        from gracer import number
         res = number([_VH], scheme="imgt", ncpu=1, backend="hmmer",
                      assign_germline=True)[0]
         assert res.domains
@@ -624,7 +608,6 @@ class TestGermlineCallAccessors:
     def test_multi_domain_calls_are_reachable_per_domain(self):
         """On an scFv the second domain's calls must be reachable as properties,
         not only through the raw germlines dict."""
-        from gracer import number
         scfv = _VH + "GGGGSGGGGSGGGGS" + _VL
         res = number([scfv], scheme="imgt", ncpu=1, backend="hmmer",
                      assign_germline=True)[0]

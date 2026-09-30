@@ -107,10 +107,6 @@ class TestTableIsStructurallySound:
         for (_, end), (next_start, _) in zip(spans, spans[1:]):
             assert next_start == end + 1, f"{key}: {end} -> {next_start} is not contiguous"
 
-    @pytest.mark.parametrize("key", sorted(EXPECTED))
-    def test_numbering_starts_at_one(self, key):
-        assert _REGION_DEFS[key]["fwr1"][0] == 1
-
 
 class TestDerivedLookupsAgreeWithTheTable:
     """The two precomputed lookups are caches of _REGION_DEFS, built at import.
@@ -147,7 +143,8 @@ class TestPairingsMatchTheirPublishedSource:
 
     `martin` used to alias `chothia`, which silently produced Chothia spans on
     the heavy chain and AbM spans on the light — a hybrid nobody chose. The
-    keys are now independent dicts, so this checks each against its source.
+    literal pin above would now catch any aliasing; this records where each
+    definition comes from.
     """
 
     @pytest.mark.parametrize("chain", ["H", "L"])
@@ -164,19 +161,6 @@ class TestPairingsMatchTheirPublishedSource:
     def test_martin_is_abm(self, chain):
         got = {r: _REGION_DEFS[f"martin_{chain}"][r] for r in ("cdr1", "cdr2", "cdr3")}
         assert got == BIOINF_ABM[chain]
-
-    @pytest.mark.parametrize("chain", ["H", "L"])
-    def test_no_key_shares_a_dict_with_another(self, chain):
-        """Independent objects: editing one definition must not move another."""
-        keys = [f"chothia_{chain}", f"chothia_legacy_{chain}",
-                f"martin_{chain}", f"kabat_{chain}"]
-        ids = [id(_REGION_DEFS[k]) for k in keys]
-        assert len(set(ids)) == len(ids), "two scheme keys share one dict"
-
-    def test_chothia_and_chothia_legacy_actually_differ(self):
-        """If these ever coincide, one of them is pointless — fail loudly."""
-        for chain in ("H", "L"):
-            assert _REGION_DEFS[f"chothia_{chain}"] != _REGION_DEFS[f"chothia_legacy_{chain}"]
 
 
 class TestExtractRegionsHonoursTheBoundaries:

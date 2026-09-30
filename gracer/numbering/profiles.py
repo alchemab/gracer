@@ -193,6 +193,33 @@ def _decide_bucket(
     return top_bucket
 
 
+def _decide_buckets(
+    scores: np.ndarray, seq_lens: np.ndarray, bucket_cols: list[tuple[str, np.ndarray]],
+) -> list[str | None]:
+    """:func:`_decide_bucket` for every row of a (sequences, profiles) score
+    matrix at once, without a Python sort per sequence. An exact tie between
+    buckets fails the margin rule in both, so which one ranks first never
+    matters. Scores are compared in float64, as the per-row version does."""
+    n = len(seq_lens)
+    if not bucket_cols or n == 0:
+        return [None] * n
+    names = [b for b, _ in bucket_cols]
+    best = np.stack(
+        [scores[:, cols].max(axis=1) for _, cols in bucket_cols], axis=1,
+    ).astype(np.float64)
+    top_idx = best.argmax(axis=1)
+    top = best[np.arange(n), top_idx]
+    if best.shape[1] > 1:
+        masked = best.copy()
+        masked[np.arange(n), top_idx] = -np.inf
+        runner_up = masked.max(axis=1)
+    else:
+        runner_up = np.full(n, -np.inf)
+    ok = ((seq_lens <= _PRECLASS_MAX_LEN) & (top >= _PRECLASS_MIN_SCORE)
+          & (top - runner_up >= _PRECLASS_MIN_MARGIN))
+    return [names[i] if keep else None for i, keep in zip(top_idx.tolist(), ok.tolist())]
+
+
 def _bucket_columns(profiles: list[Profile]) -> list[tuple[str, np.ndarray]]:
     cols: dict[str, list[int]] = defaultdict(list)
     for i, p in enumerate(profiles):

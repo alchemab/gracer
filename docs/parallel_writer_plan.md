@@ -48,11 +48,30 @@ had to come from making the main thread's per-sequence work small.
    the public `stream()` contract is untouched, and igblast still takes the
    `SequenceResult` path.
 2. **Main keeps bookkeeping and a cheap spill.** `write_row_batches` merges
-   the layouts and column sets, assigns sequence IDs (expanding per-batch
-   duplicates), and spills parts of `chunk_size / 25` rows as zlib-1 pickles.
+   the layouts and column sets and spills parts of `chunk_size / 25` rows.
+   Since 2026-09-30 it never touches a row: each producer returns its rows
+   as one zlib-1 pickled blob, and a part is the blobs it needs plus each
+   input's `(sequence_id, unique_index)` and a row range (see `_Segment`).
+   The part reader assigns IDs and copies duplicates. Unpickling rows,
+   stamping IDs and re-pickling them had cost the parent ~4 s per 100K and
+   made it the bottleneck of a restricted nw run (workers ~70% busy).
+   Part boundaries still fall on exactly the same rows, because the
+   formatter's dtype inference sees one part at a time.
 3. **Formatting runs in the pool.** Once `keep_cols` is known the parts are
    formatted by the same pool via `imap` (ordered), and the parent appends
    each result as it arrives.
+4. **Rows carry numbering as bytes, and TSV/CSV skip pandas.** In this mode
+   a domain's numbering travels as its compact `(pos, ins, aa)` bytes under
+   `_NUMBERING_KEY` rather than ~130 position keys. The delimited formatter
+   fills position cells straight from those bytes and prints metadata cells
+   with `_format_meta_cells`, a plain-Python copy of what
+   `convert_dtypes()` + `_format_frame_cells` print. That covers the
+   part-dependent cases, such as a part whose identities are all 1.0
+   printing "1". It returns None for any mix of types it does not model, and
+   the pandas path then runs. Parquet expands the bytes back to keys and
+   keeps pandas. The parity rules are pinned in
+   `tests/test_output_formatting.py`, and every part of seven 20K–100K runs
+   was compared against the pandas path, with no mismatch and no fallback.
 
 ## Decisions worth keeping
 

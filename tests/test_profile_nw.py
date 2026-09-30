@@ -16,12 +16,15 @@ from gracer import SequenceResult, number, stream
 from gracer.numbering.profile_nw import (
     _process_sequence,
     _profile_nw,
+    _ungapped_score,
+    _ungapped_scores_batch,
     predict_chain_types,
     run_profile_nw,
 )
 from gracer.numbering.profiles import (
     _AA_IDX,
     _get_profiles,
+    _stack_pssms,
     bucket_profiles,
     get_filtered_profiles,
 )
@@ -256,6 +259,57 @@ class TestPreClassifier:
         assert bucket_profiles(get_filtered_profiles("germline", None, {"H"})) is None
         groups = bucket_profiles(self._all())
         assert groups is not None and set(groups) >= {"H", "KL"}
+
+    @staticmethod
+    def _reference_ungapped(enc: np.ndarray, pssm: np.ndarray) -> np.float32:
+        """Row-at-a-time numpy restatement of the ungapped local score, in the
+        same float32 operation order, so equality with the kernel is exact."""
+        m = pssm.shape[1]
+        prev = np.zeros(m + 1, dtype=np.float32)
+        best = np.float32(0.0)
+        for aa in enc:
+            cur = np.zeros(m + 1, dtype=np.float32)
+            if aa >= 0:
+                cur[1:] = np.maximum(prev[:-1] + pssm[aa], np.float32(0.0))
+                best = max(best, cur.max())
+            prev = cur
+        return best
+
+    def test_ungapped_score_matches_reference_exactly(self):
+        # The kernel's inner loops are written for SIMD (a per-column running
+        # max, reduced once); they must still give bit-identical scores, since
+        # the floor/margin rules compare them directly.
+        profiles = self._all()
+        seqs = [VH, VL, LYSOZYME, VH[:40] + "X" + VH[41:], "", "W"]
+        for seq in seqs:
+            enc = _encode(seq)
+            for p in profiles:
+                assert _ungapped_score(enc, p.pssm) == self._reference_ungapped(enc, p.pssm), (seq[:12], p.name)
+
+    def test_batch_scores_match_per_sequence(self):
+        profiles = self._all()
+        encs = [_encode(s) for s in (VH, VL, LYSOZYME, VH + "X" + VL)]
+        offsets = np.zeros(len(encs) + 1, dtype=np.int64)
+        np.cumsum([len(e) for e in encs], out=offsets[1:])
+        pssms, lengths = _stack_pssms(profiles)
+        batch = _ungapped_scores_batch(np.concatenate(encs), offsets, pssms, lengths)
+        for i, enc in enumerate(encs):
+            for j, p in enumerate(profiles):
+                assert batch[i, j] == _ungapped_score(enc, p.pssm)
+
+    def test_vectorised_bucket_decision_matches_per_row(self):
+        # Random scores around the floor and margin, plus exact ties and
+        # over-length sequences, must decide exactly as the per-row rule does.
+        from gracer.numbering.profiles import _bucket_columns, _decide_bucket, _decide_buckets
+
+        cols = _bucket_columns(self._all())
+        rng = np.random.default_rng(0)
+        scores = rng.uniform(0, 60, size=(5000, len(self._all()))).astype(np.float32)
+        scores[:50] = 35.0                                   # every bucket tied
+        scores[50:100, cols[0][1]] = scores[50:100, cols[1][1]].max(axis=1, keepdims=True) + 10.0
+        lens = rng.integers(80, 200, size=5000)
+        expected = [_decide_bucket(scores[i], int(lens[i]), cols) for i in range(5000)]
+        assert _decide_buckets(scores, lens, cols) == expected
 
     def test_narrowing_does_not_change_process_sequence(self):
         profiles = self._all()

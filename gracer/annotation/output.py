@@ -12,6 +12,8 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterable, Sequence
 
+import numpy as np
+
 if TYPE_CHECKING:
     from ..models import SequenceResult
 
@@ -227,6 +229,39 @@ def _compact_items(numbering: Any) -> "Iterable[tuple[int, int, int]] | None":
     return None
 
 
+# Rows built for annotate() carry a domain's numbering under this key as its
+# compact (positions, insertion codes, residues) bytes instead of one dict key
+# per position. It cannot collide with a column name. See _build_result_rows.
+_NUMBERING_KEY = "\x00numbering"
+
+
+def _position_keys(pos_b: bytes, ins_b: bytes) -> list[str]:
+    """Column names, in numbering order, for a single-byte compact layout."""
+    cache = _POS_KEY_CACHE
+    codes = ((np.frombuffer(pos_b, dtype=np.uint8).astype(np.int32) << 8)
+             | np.frombuffer(ins_b, dtype=np.uint8)).tolist()
+    return [cache.get(ck) or _pos_key(ck) for ck in codes]
+
+
+def _expand_positions(rows: list[dict[str, Any]]) -> None:
+    """Turn compact numbering entries back into one key per position, in
+    place, appended after the metadata keys exactly as the writer used to
+    build them."""
+    for r in rows:
+        comp = r.pop(_NUMBERING_KEY, None)
+        if comp is not None:
+            pos_b, ins_b, aa_b = comp
+            r.update(zip(_position_keys(pos_b, ins_b), aa_b.decode("latin-1")))
+
+
+def _pos_key(ck: int) -> str:
+    """Column name for a (position << 8 | insertion byte) code, cached."""
+    pos, ins_b = ck >> 8, ck & 0xFF
+    key = str(pos) if ins_b == 32 else f"{pos}{_BYTE_CHR[ins_b]}"
+    _POS_KEY_CACHE[ck] = key
+    return key
+
+
 def _domain_meta_row(
     result: "SequenceResult",
     seq_id: Any,
@@ -323,6 +358,7 @@ def _build_result_rows(
     result: SequenceResult,
     seq_id: str,
     annotate_regions: bool,
+    compact_positions: bool = False,
 ) -> list[tuple[dict[str, Any], Any]]:
     """
     Convert one SequenceResult into (row_dict, numbering) pairs — one per
@@ -333,6 +369,13 @@ def _build_result_rows(
     strings like "1" or "111A". The domain's numbering object is handed back
     so the writer can derive column order / pruning from it (see
     _positions_in_order).
+
+    With ``compact_positions`` a single-byte compact numbering is stored as
+    its bytes under :data:`_NUMBERING_KEY` instead of as position keys. The
+    annotate() writer does this: positions are ~130 of a row's ~180 keys,
+    and carrying them as keys cost a dict insert, a pickle round trip and a
+    lookup per position. Its formatter reads the bytes directly, and the
+    Parquet path expands them first (:func:`_expand_positions`).
     """
     if not result.domains:
         return [(_unannotated_row(result, seq_id), None)]
@@ -341,17 +384,13 @@ def _build_result_rows(
     rows: list[tuple[dict[str, Any], Any]] = []
     for j, domain in enumerate(result.domains):
         row = _domain_meta_row(result, seq_id, domain, j, top_score, annotate_regions)
-        items = _compact_items(domain.numbering)
-        if items is not None:
-            cache = _POS_KEY_CACHE
-            chars = _BYTE_CHR
-            for pos, ins_b, aa_b in items:
-                ck = (pos << 8) | ins_b
-                key = cache.get(ck)
-                if key is None:
-                    key = str(pos) if ins_b == 32 else f"{pos}{chars[ins_b]}"
-                    cache[ck] = key
-                row[key] = chars[aa_b]
+        numbering = domain.numbering
+        if isinstance(numbering, _CompactNumbering) and len(numbering.ins) == len(numbering.pos):
+            if compact_positions:
+                row[_NUMBERING_KEY] = (numbering.pos.tobytes(), numbering.ins, numbering.aa)
+            else:
+                row.update(zip(_position_keys(numbering.pos.tobytes(), numbering.ins),
+                               numbering.aa.decode("latin-1")))
         else:
             for (pos, ins), aa in domain.numbering:
                 key = str(pos) if ins == " " else f"{pos}{ins}"
@@ -673,31 +712,45 @@ _SUB_CHUNKS_PER_CHUNK = 25
 
 
 class _RowBatch:
-    """What one pool task (or the serial path) hands the writer for a batch
+    """What the pool tasks (or the serial path) hand the writer for a batch
     of input sequences, in input order.
 
-    rows        – AIRR row dicts (sequence_id already set).
+    The AIRR rows themselves stay where the producer put them: ``blobs`` are
+    zlib-compressed pickles of per-unique-sequence row lists, blob ``j``
+    holding unique sequences from ``offsets[j]`` on. The main process never
+    unpickles a row. It passes blobs through to the spilled parts, and the
+    part reader expands them (:func:`_read_part`).
+
+    order       – ``(sequence_id, unique_index)`` per input sequence.
+    row_counts  – rows (domains) each input sequence contributes.
     layouts     – (layout_key, positions_in_order) for numbering layouts the
                   producer had not seen before; drives column order/pruning.
-    present     – meta columns that carried a non-null value in ``rows``.
+    present     – meta columns that carried a non-null value in the rows.
     ``nw_truncation_msg`` carries the NW single-domain warning, if any, for
     the main process to print once. ``n_sequences`` is how many *input*
-    sequences the batch covers — not ``len(rows)``, which counts domains — so
+    sequences the batch covers — not the row count, which counts domains — so
     a progress display can report input progress. ``unnumbered`` says whether
     the scheme left any domain unnumbered, for the main process to report once.
     """
-    __slots__ = ("rows", "layouts", "present", "nw_truncation_msg", "n_sequences", "unnumbered")
+    __slots__ = ("blobs", "offsets", "order", "row_counts", "layouts", "present",
+                 "nw_truncation_msg", "n_sequences", "unnumbered")
 
     def __init__(
         self,
-        rows: list[dict[str, Any]],
+        blobs: list[bytes],
+        offsets: list[int],
+        order: list[tuple[str, int]],
+        row_counts: list[int],
         layouts: list[tuple[tuple[bytes, bytes, bytes], list[tuple[int, str, bool]]]],
         present: set[str],
         nw_truncation_msg: str | None = None,
         n_sequences: int = 0,
         unnumbered: bool = False,
     ) -> None:
-        self.rows = rows
+        self.blobs = blobs
+        self.offsets = offsets
+        self.order = order
+        self.row_counts = row_counts
         self.layouts = layouts
         self.present = present
         self.nw_truncation_msg = nw_truncation_msg
@@ -728,20 +781,57 @@ def _scan_meta(rows: list[dict[str, Any]], candidates: list[str]) -> set[str]:
     return present
 
 
-def _read_part(part_path: str) -> list[dict[str, Any]]:
-    """Load a spilled part and delete it — parts are consumed exactly once, and
-    dropping each as it is read keeps peak temp-disk at the spill size rather
-    than the spill plus everything produced from it."""
+# One spilled part is a list of segments, each a row range of one batch:
+# (blobs it needs, keyed by blob index; that batch's blob offsets; the
+# (sequence_id, unique_index) of the inputs the range touches; and the range
+# start/end within those inputs' rows).
+_Segment = tuple[dict[int, bytes], list[int], list[tuple[str, int]], int, int]
+
+
+def _segment_rows(segment: _Segment) -> list[dict[str, Any]]:
+    """Expand one segment to its AIRR rows, in input order: the rows each
+    unique sequence produced, with the input's sequence_id set, and a fresh
+    copy for every repeat of a sequence."""
+    import bisect
     import pickle
     import zlib
 
+    blobs, offsets, order, start, end = segment
+    unpacked: dict[int, list[list[dict[str, Any]]]] = {}
+    used: set[int] = set()
+    rows: list[dict[str, Any]] = []
+    for seq_id, u in order:
+        j = bisect.bisect_right(offsets, u) - 1
+        if j not in unpacked:
+            unpacked[j] = pickle.loads(zlib.decompress(blobs[j]))
+        rows_u = unpacked[j][u - offsets[j]]
+        if u in used:
+            rows_u = [dict(r) for r in rows_u]
+        else:
+            used.add(u)
+        for r in rows_u:
+            r["sequence_id"] = seq_id
+        rows.extend(rows_u)
+    return rows[start:end]
+
+
+def _read_part(part_path: str) -> list[dict[str, Any]]:
+    """Load a spilled part, expand it to rows, and delete it — parts are
+    consumed exactly once, and dropping each as it is read keeps peak
+    temp-disk at the spill size rather than the spill plus everything produced
+    from it."""
+    import pickle
+
     with open(part_path, "rb") as fh:
-        blob = fh.read()
+        data = fh.read()
     try:
         os.unlink(part_path)
     except OSError:
         pass
-    rows: list[dict[str, Any]] = pickle.loads(zlib.decompress(blob))
+    segments: list[_Segment] = pickle.loads(data)
+    rows: list[dict[str, Any]] = []
+    for seg in segments:
+        rows.extend(_segment_rows(seg))
     return rows
 
 
@@ -751,17 +841,31 @@ def _format_part_job(args: tuple[Any, ...]) -> Any:
     Delimited formats return the text as bytes for the parent to append —
     writing it to a file first would put a second full copy of the output on
     disk. Parquet returns a path, since the merge has to re-read the table.
+    Delimited parts are formatted without pandas whenever
+    :func:`_format_delimited_rows` can (every real run so far), so a TSV/CSV
+    run never pays its ~0.3 s import.
     """
-    import pandas as pd
-
     part_path, out_path, fmt, sep, keep_cols, pos_col_set = args
     rows = _read_part(str(part_path))
+    if fmt == "parquet":
+        _expand_positions(rows)
+    else:
+        fast = _format_delimited_rows(rows, keep_cols, pos_col_set)
+        if fast is not None:
+            import csv
+            import io
+            buf = io.StringIO()
+            csv.writer(buf, delimiter=sep, lineterminator="\n").writerows(fast)
+            return buf.getvalue().encode()
+        _expand_positions(rows)
     # convert_dtypes() gives pandas' nullable extension dtypes, so an integer
     # column holding a missing value stays Int64 instead of being widened to
     # float64. Without it a single unannotated row anywhere in a chunk made
     # every sequence_start in that chunk print as "1.0"; it also kept the
     # dtype dependent on which rows happened to share a chunk, which the part
     # formatter then had to reproduce explicitly.
+    import pandas as pd
+
     df = pd.DataFrame(rows).convert_dtypes()
     if fmt == "parquet":
         import pyarrow as pa
@@ -775,6 +879,116 @@ def _format_part_job(args: tuple[Any, ...]) -> Any:
     buf = io.StringIO()
     csv.writer(buf, delimiter=sep, lineterminator="\n").writerows(cells)
     return buf.getvalue().encode()
+
+
+_INT64_MAX = 2 ** 63
+
+
+def _meta_column_cells(values: list[Any], col: str) -> list[str] | None:
+    """Cells for one metadata column of one part, as the pandas frame path
+    prints them, or None when the values are of a mix this does not model.
+
+    The frame path runs ``convert_dtypes()`` over the part, which types each
+    column from its non-missing values: all bool gives ``boolean``, all
+    numbers give ``Int64`` when every value is integral and ``Float64``
+    otherwise (so a part whose identities are all 1.0 prints "1"), all str
+    gives ``string``. :func:`_format_frame_cells` then prints booleans in
+    _TSV_BOOL_FIELDS as T/F, top_score as %.2f, missing as "", and every
+    other value with ``str()``. None and NaN are both missing.
+    """
+    kinds: set[str] = set()
+    missing = [v is None or (isinstance(v, (float, np.floating)) and v != v) for v in values]
+    for v, m in zip(values, missing):
+        if m:
+            continue
+        if isinstance(v, (bool, np.bool_)):
+            kinds.add("bool")
+        elif isinstance(v, (int, np.integer)):
+            kinds.add("int")
+        elif isinstance(v, (float, np.floating)):
+            f = float(v)
+            kinds.add("float" if not f.is_integer() or abs(f) >= _INT64_MAX else "intfloat")
+        elif isinstance(v, str):
+            kinds.add("str")
+        else:
+            return None
+        if len(kinds) > 1 and not kinds <= {"int", "float", "intfloat"}:
+            return None
+    if col == "top_score":
+        if not kinds <= {"int", "float", "intfloat"}:
+            return None
+        return ["" if m else "%.2f" % float(v) for v, m in zip(values, missing)]
+    if col in _TSV_BOOL_FIELDS:
+        if kinds - {"bool"}:
+            return None
+        return ["" if m else ("T" if v else "F") for v, m in zip(values, missing)]
+    if kinds <= {"int", "intfloat"}:
+        return ["" if m else str(int(v)) for v, m in zip(values, missing)]
+    if kinds <= {"int", "float", "intfloat"}:
+        return ["" if m else str(float(v)) for v, m in zip(values, missing)]
+    if kinds == {"bool"}:
+        return ["" if m else str(bool(v)) for v, m in zip(values, missing)]
+    return ["" if m else str(v) for v, m in zip(values, missing)]
+
+
+def _format_meta_cells(rows: list[dict[str, Any]], meta_cols: list[str]) -> list[list[str]] | None:
+    """Metadata cells for a part without pandas (see _meta_column_cells), or
+    None if any column holds a mix of types the frame path must decide."""
+    columns = []
+    for col in meta_cols:
+        cells = _meta_column_cells([r.get(col) for r in rows], col)
+        if cells is None:
+            return None
+        columns.append(cells)
+    return [list(row) for row in zip(*columns)] if columns else [[] for _ in rows]
+
+
+def _format_delimited_rows(
+    rows: list[dict[str, Any]], keep_cols: list[str], pos_col_set: frozenset[str],
+) -> list[list[Any]] | None:
+    """Cells for ``rows`` with pandas used only for the metadata columns.
+
+    Position columns hold one residue character each (gaps included, as
+    "-"), so their cells need no type inference: a missing key is exactly
+    what the frame path fills with "-". They are ~190 of ~230 columns, and
+    building and formatting them through pandas was most of the part
+    formatter's time. Metadata columns keep the frame path, whose
+    convert_dtypes() inference decides how each value prints. Returns None
+    when the columns are not metadata-then-positions, for the caller to fall
+    back on the frame path.
+    """
+    meta_cols = [c for c in keep_cols if c not in pos_col_set]
+    pos_cols = keep_cols[len(meta_cols):]
+    if any(c not in pos_col_set for c in pos_cols):
+        return None
+    meta_cells = _format_meta_cells(rows, meta_cols)
+    if meta_cells is None:
+        import pandas as pd
+
+        meta = pd.DataFrame.from_records(rows, columns=meta_cols).convert_dtypes()
+        meta_cells = _format_frame_cells(meta, meta_cols, frozenset())
+    dashes = ["-"] * len(pos_cols)
+    col_of = {c: i for i, c in enumerate(pos_cols)}
+    # Per layout: (column index, residue offset) for each numbered position
+    # that has a column. Positions that are gaps in every domain have none.
+    targets: dict[tuple[bytes, bytes], list[tuple[int, int]]] = {}
+    out: list[list[Any]] = []
+    for m, r in zip(meta_cells, rows):
+        comp = r.get(_NUMBERING_KEY)
+        if comp is None:
+            out.append(m + list(map(r.get, pos_cols, dashes)))
+            continue
+        pos_b, ins_b, aa_b = comp
+        tgt = targets.get((pos_b, ins_b))
+        if tgt is None:
+            tgt = [(col_of[k], i) for i, k in enumerate(_position_keys(pos_b, ins_b)) if k in col_of]
+            targets[(pos_b, ins_b)] = tgt
+        cells = dashes.copy()
+        aa = aa_b.decode("latin-1")
+        for ci, i in tgt:
+            cells[ci] = aa[i]
+        out.append(m + cells)
+    return out
 
 
 def write_row_batches(
@@ -793,12 +1007,16 @@ def write_row_batches(
     are formatted in parallel whenever the alignment ran in a pool and
     serially otherwise.
 
-    Peak memory is O(``chunk_size``) rows; parts of ``chunk_size / 10`` rows
-    are spilled as compressed pickles so the final formatting can be split
-    finely across the pool.
+    Peak memory is O(``chunk_size``) rows; parts of ``chunk_size /
+    _SUB_CHUNKS_PER_CHUNK`` rows are spilled so the final formatting can be
+    split finely across the pool. A part holds the producers' compressed row
+    blobs plus where each input's rows sit in them, never re-pickled rows;
+    part boundaries fall on exactly the same rows as when rows were spilled
+    one by one, because the formatter's dtype inference sees one part at a
+    time.
     """
+    import bisect
     import pickle
-    import zlib
 
     if fmt not in ("tsv", "csv", "parquet"):
         raise ValueError(f"Unknown output format: {fmt!r}")
@@ -815,17 +1033,46 @@ def write_row_batches(
     part_paths: list[Path] = []
     part_chunk: list[int] = []
     n_chunks = 0
-    buf: list[dict[str, Any]] = []
+    # Pending row ranges, each (batch, row prefix sums per input, start, end)
+    # over that batch's rows in input order.
+    buf: list[tuple[_RowBatch, list[int], int, int]] = []
+    buf_rows = 0
     rows_in_chunk = 0
 
-    def _spill(rows: list[dict[str, Any]], chunk_idx: int) -> None:
-        # zlib-1 costs ~6 µs/row here and shrinks the spill ~5× (815 → 164
-        # B/row), matching what the parquet spill this replaced achieved at a
-        # third of its CPU. The spill has to survive until the column set is
-        # known, so its size is what bounds temp-disk for the whole run.
+    def _segment(batch: _RowBatch, cum: list[int], start: int, end: int) -> _Segment:
+        # The inputs whose rows overlap [start, end), and only the blobs
+        # holding those inputs' unique sequences.
+        i0 = bisect.bisect_right(cum, start) - 1
+        i1 = bisect.bisect_left(cum, end)
+        order = batch.order[i0:i1]
+        needed = {bisect.bisect_right(batch.offsets, u) - 1 for _, u in order}
+        return ({j: batch.blobs[j] for j in needed}, batch.offsets, order,
+                start - cum[i0], end - cum[i0])
+
+    def _take(n: int) -> list[_Segment]:
+        """Remove the first ``n`` pending rows from ``buf`` as segments."""
+        nonlocal buf_rows
+        out: list[_Segment] = []
+        while n > 0:
+            batch, cum, start, end = buf[0]
+            k = min(n, end - start)
+            out.append(_segment(batch, cum, start, start + k))
+            if start + k == end:
+                buf.pop(0)
+            else:
+                buf[0] = (batch, cum, start + k, end)
+            n -= k
+            buf_rows -= k
+        return out
+
+    def _spill(segments: list[_Segment], chunk_idx: int) -> None:
+        # The blobs are already zlib-compressed by their producers (~164
+        # B/row), so the part is written as a plain pickle. The spill has to
+        # survive until the column set is known, so its size is what bounds
+        # temp-disk for the whole run.
         p = tmpdir / f"part_{len(part_paths):06d}.pkl"
         with open(p, "wb") as fh:
-            fh.write(zlib.compress(pickle.dumps(rows, protocol=pickle.HIGHEST_PROTOCOL), 1))
+            fh.write(pickle.dumps(segments, protocol=pickle.HIGHEST_PROTOCOL))
         part_paths.append(p)
         part_chunk.append(chunk_idx)
 
@@ -838,26 +1085,26 @@ def write_row_batches(
                 _record_layout(positions, pos_ranks, all_pos)
             used_meta_cols |= batch.present
 
-            rows = batch.rows
+            cum = [0]
+            for c in batch.row_counts:
+                cum.append(cum[-1] + c)
+            n_rows = cum[-1]
             start = 0
-            while start < len(rows):
+            while start < n_rows:
                 if n_chunks == 0 or rows_in_chunk == chunk_size:
                     n_chunks += 1
                     rows_in_chunk = 0
-                room = chunk_size - rows_in_chunk
-                take = rows[start:start + room]
-                buf.extend(take)
-                rows_in_chunk += len(take)
-                start += len(take)
-                while len(buf) >= part_rows:
-                    _spill(buf[:part_rows], n_chunks - 1)
-                    del buf[:part_rows]
-                if rows_in_chunk == chunk_size and buf:
-                    _spill(buf, n_chunks - 1)
-                    buf = []
-        if buf:
-            _spill(buf, max(n_chunks - 1, 0))
-            buf = []
+                take = min(chunk_size - rows_in_chunk, n_rows - start)
+                buf.append((batch, cum, start, start + take))
+                buf_rows += take
+                rows_in_chunk += take
+                start += take
+                while buf_rows >= part_rows:
+                    _spill(_take(part_rows), n_chunks - 1)
+                if rows_in_chunk == chunk_size and buf_rows:
+                    _spill(_take(buf_rows), n_chunks - 1)
+        if buf_rows:
+            _spill(_take(buf_rows), max(n_chunks - 1, 0))
 
         keep_cols, pos_col_set = _final_columns(
             pos_ranks, all_pos, used_meta_cols, annotate_regions,

@@ -12,6 +12,7 @@ python -m benchmarks.performance germline
 python -m benchmarks.performance regions
 python -m benchmarks.performance memory   --counts 1000 50000 --repeats 3
 python -m benchmarks.performance profile  --count 500
+python -m benchmarks.performance profile-workers --inputs oas_heavy:20000
 ```
 
 Each command runs every tool in its own fresh interpreter, then redraws the
@@ -26,14 +27,16 @@ plot from everything recorded so far. Results land in [results/](results/).
 | `regions` | Raw sequence → CDR/FWR strings | gracer, AntPack, immunum; ANARCII with `--anarcii` (ANARCI has no region API) | `regions_<dataset>.json`, `regions_<dataset>.png` |
 | `memory` | Peak RSS over the whole process tree | as `speed`, plus ANARCI at `ncpu=1` | `memory_all.csv`, `memory_<dataset>.png` |
 | `profile` | cProfile of `number()`, or `run_hmmer` across an ncpu sweep | gracer | stdout |
+| `profile-workers` | Per-stage time inside the pool workers and the parent, worker busy %, straggler and format tails, GC pauses | gracer | stdout, `--out` JSON |
 
 `speed`, `germline` and `regions` share `--dataset`, `--counts`, `--repeats`,
 `--ncpu` (default 10) and `--outdir`. `speed` and `germline` also take
 `--exclude-tools`. An excluded tool's earlier results are kept and still
 plotted.
 
-`memory` and `profile` pass every argument through to
-[memory.py](memory.py) and [profile_pipeline.py](profile_pipeline.py); run
+`memory`, `profile` and `profile-workers` pass every argument through to
+[memory.py](memory.py), [profile_pipeline.py](profile_pipeline.py) and
+[profile_workers.py](profile_workers.py); run
 `python -m benchmarks.performance memory -h` for the options.
 Memory-specific notes:
 
@@ -76,6 +79,10 @@ python benchmarks/performance/plot.py --kind speed    # redraw without re-runnin
   too.
 - [profile_pipeline.py](profile_pipeline.py): cProfile. Keep `--ncpu 1` (the
   default), because cProfile cannot see inside pool workers.
+- [profile_workers.py](profile_workers.py): wall-clock timers wrapped around
+  the pipeline's functions at import time. Spawned workers re-import the
+  script, so the timers run inside every worker too. Use it with a pool;
+  timers are inclusive and cost ~1 µs per call.
 - [tools/](tools/): one script per tool and measurement.
   `bench_<tool>.py` is speed, `bench_<tool>_germline.py` germline,
   `bench_<tool>_memory.py` memory, and `bench_regions.py` covers every tool's

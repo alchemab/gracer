@@ -35,6 +35,7 @@ from . import AlignmentResult, StateVector
 from .profiles import (
     _PRECLASS_MAX_LEN,
     _bucket_columns,
+    _decide_buckets,
     _decide_bucket,
     _encode,
     _stack_pssms,
@@ -97,23 +98,21 @@ def _ungapped_score(seq_enc, pssm):  # type: ignore[no-untyped-def]
     M = pssm.shape[1]
     prev = np.zeros(M + 1, dtype=np.float32)
     cur = np.zeros(M + 1, dtype=np.float32)
-    best = np.float32(0.0)
+    # Per-column running max, reduced once at the end: a scalar
+    # `if cur[j] > best` carries a dependency that blocks SIMD.
+    bestv = np.zeros(M, dtype=np.float32)
     for i in range(L):
         aa = seq_enc[i]
         if aa < 0:
-            for j in range(M + 1):
-                cur[j] = np.float32(0.0)
+            cur[:] = np.float32(0.0)
         else:
             row = pssm[aa]
-            cur[0] = np.float32(0.0)
-            for j in range(1, M + 1):
-                v = prev[j - 1] + row[j - 1]
-                cur[j] = v if v > np.float32(0.0) else np.float32(0.0)
-            for j in range(1, M + 1):
-                if cur[j] > best:
-                    best = cur[j]
+            for j in range(M):
+                v = max(prev[j] + row[j], np.float32(0.0))
+                cur[j + 1] = v
+                bestv[j] = max(bestv[j], v)
         prev, cur = cur, prev
-    return best
+    return bestv.max() if M > 0 else np.float32(0.0)
 
 
 @numba.njit(cache=True, nogil=True, fastmath=True)
@@ -128,10 +127,13 @@ def _ungapped_scores_batch(flat_enc, offsets, pssms, lengths):  # type: ignore[n
     n_seq = len(offsets) - 1
     n_prof = pssms.shape[0]
     out = np.empty((n_seq, n_prof), dtype=np.float32)
+    # Contiguous copies once per call: a strided pssms[p, :, :M] slice keeps
+    # the inner loop from vectorising.
+    mats = [np.ascontiguousarray(pssms[p, :, :lengths[p]]) for p in range(n_prof)]
     for n in range(n_seq):
         seq = flat_enc[offsets[n]:offsets[n + 1]]
         for p in range(n_prof):
-            out[n, p] = _ungapped_score(seq, pssms[p, :, :lengths[p]])
+            out[n, p] = _ungapped_score(seq, mats[p])
     return out
 
 
@@ -175,10 +177,7 @@ def predict_chain_types(
         np.cumsum([len(e) for e in encs], out=offsets[1:])
         flat = np.concatenate(encs) if encs else np.empty(0, dtype=np.int32)
         scores = _ungapped_scores_batch(flat, offsets, pssms, lengths)
-        return [
-            _decide_bucket(scores[i], len(encs[i]), bucket_cols)
-            for i in range(len(encs))
-        ]
+        return _decide_buckets(scores, np.diff(offsets), bucket_cols)
 
     return [r for part in map_chunks(_chunk_classify, seqs, ncpu) for r in part]
 

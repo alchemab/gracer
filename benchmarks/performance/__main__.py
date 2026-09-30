@@ -9,13 +9,15 @@ Usage (from repo root):
     python -m benchmarks.performance memory --datasets hiv_bulk_heavy --repeats 3
     python -m benchmarks.performance regions
     python -m benchmarks.performance profile --count 500
+    python -m benchmarks.performance profile-workers --inputs oas_heavy:20000
 
 Each speed/germline/regions subcommand runs the per-tool ``bench_*.py``
 scripts in isolated Python subprocesses (so HMM databases, Numba JIT caches,
 and worker pools don't leak between tools), then invokes the plotter.
 
-``memory`` and ``profile`` hand every argument after the subcommand to
-``memory.py`` / ``profile_pipeline.py`` unchanged, so their options are
+``memory``, ``profile`` and ``profile-workers`` hand every argument after the
+subcommand to ``memory.py`` / ``profile_pipeline.py`` / ``profile_workers.py``
+unchanged, so their options are
 exactly those scripts' options (``memory -h`` prints them). Re-declaring them
 here is how ``--datasets``, ``--tools`` and ``--repeats`` once went missing.
 
@@ -119,6 +121,7 @@ def cmd_regions(args: argparse.Namespace) -> None:
 _PASSTHROUGH = {
     "memory":  (HERE / "memory.py", "Peak-RSS memory benchmark"),
     "profile": (HERE / "profile_pipeline.py", "Pipeline profile"),
+    "profile-workers": (HERE / "profile_workers.py", "Worker-level pipeline profile"),
 }
 
 

@@ -255,7 +255,9 @@ but they can usually learn it without walking. `_count_input_sequences` returns
 `len()` for an already-materialised list or tuple, and counts records in one
 scan for an uncompressed FASTA/CSV/TSV/Parquet path, which is cheap next to
 the run that follows. Either way the pool is sized once, exactly as
-`number()` would size it.
+`number()` would size it, and spawned before the first batch rather than after
+the cumulative gate below, so the first 2,000 (`hmmer`) or 4,000 (`nw`)
+sequences no longer run on one core while the total is already known.
 
 When the total is genuinely unknowable — a generator, or a gzipped file, where
 counting would mean decompressing it twice — the streaming path falls back to
@@ -264,8 +266,11 @@ the first batch that pushes the running total past
 `_POOL_THRESHOLD_HMMER_STREAM` (2,500) or `_POOL_THRESHOLD_PROFILE_STREAM`
 (5,000). The count is cumulative rather than per batch because the spawn is
 paid once per call and amortises over every batch that follows. The `nw` gate
-is the higher of the two because its Pool broadcasts the profile set through
-the initializer, a flat ~1.1s tax the serial path avoids.
+is the higher of the two because an `nw` worker costs more to start (it
+JIT-loads the kernel). Its workers build their profile set in the initializer
+(~5 ms each) rather than receiving it: passed as `initargs`, the ~230 KB
+payload made spawn write each child's pipe until that child had imported numpy,
+so ten children started one after another and blocked the parent ~1.6 s.
 
 From that gate the pool *grows* rather than sitting at whatever width the
 first batches suggested. `_GrowingPool` adds a second Pool alongside the first
@@ -282,6 +287,26 @@ workers' work. Sizing from the input removes it: 236 MB at 2,500, rising to
 
 Chunks are over-subscribed at 4× `ncpu` so dynamic work-stealing masks
 per-chunk variance from long CDR3s.
+
+Dispatch is pipelined. The streaming path queues batch *k+1* on the pool before
+it collects batch *k*, so the parent's own per-batch work (reading and dedup,
+`hmmer` pre-classification, unpickling results, and whatever the consumer does
+with the yielded batch, such as `annotate()`'s spill) overlaps the workers'
+compute instead of idling them between synchronous `map` calls. Batches are
+still yielded in input order. `number()` does the same on `hmmer`: it
+pre-classifies and queues one slice per worker in turn instead of classifying
+all sequences before queueing any.
+
+Garbage collection is tuned in two places. Pool workers load the germline
+data in their initializer, `gc.freeze()` everything they hold at that point,
+and raise the young-generation threshold to 10,000. Workers are gracer's own
+processes, and their full collections had re-traversed the germline tables
+and HMMs. Summed over the workers, collection time per 100K restricted
+sequences fell from ~4.5 s to ~0.4–1.3 s. `number()` also pauses the
+collector in the parent while it gathers pooled results. Unpickling 100K
+results had triggered ~2.5 s of full collections, most of it after the
+workers had finished. The serial path is left alone, because at `ncpu=1` it
+does all the work in the caller's process.
 
 ---
 

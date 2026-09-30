@@ -1,8 +1,12 @@
+import contextlib
+import gc
 import logging
 import math
 import os
+import pickle
 import sys
 import time
+import zlib
 from collections import defaultdict
 from itertools import chain as _chain
 from itertools import islice
@@ -218,18 +222,30 @@ class _GrowingPool:
         return out
 
     def map(self, fn: Any, args: list[Any]) -> list[Any]:
+        return self.map_async(fn, args)()
+
+    def map_async(self, fn: Any, args: list[Any]) -> Callable[[], list[Any]]:
+        """Queue ``fn`` over ``args`` and return a zero-argument collector
+        that blocks for the results, in order. Lets a caller queue the next
+        batch before collecting this one, so the workers never wait on the
+        caller's own per-batch work."""
         if len(self._segments) == 1:
-            return list(self._segments[0][0].map(fn, args))
+            handle = self._segments[0][0].map_async(fn, args)
+            return lambda: list(handle.get())
         parts = self._split(list(args))
         handles = [
             pool.map_async(fn, part)
             for (pool, _), part in zip(self._segments, parts) if part
         ]
-        out: list[Any] = []
-        for h in handles:
-            out.extend(h.get())
+        # A segment that was warming has now been handed work of its own.
         self._warming.clear()
-        return out
+
+        def collect() -> list[Any]:
+            out: list[Any] = []
+            for h in handles:
+                out.extend(h.get())
+            return out
+        return collect
 
     def imap(self, fn: Any, jobs: Any, chunksize: int = 1) -> Iterator[Any]:
         """Ordered, streaming, like ``Pool.imap``.
@@ -543,6 +559,50 @@ def _grouper(n: int, iterable: Iterable[_T]) -> Iterator[list[_T]]:
 # alignments (~1.6 KB/seq pickled) never cross IPC. Pickling them through the
 # main process capped Pool(10) at ~2.3x.
 
+# Pool workers raise the young-generation threshold from CPython's 700: they
+# allocate ~30K short-lived containers per 100K sequences, and at 700 they paid
+# for ~30K young collections (~1 s of worker time per 100K on hmmer). Workers
+# are gracer's own processes, so tuning their collector affects nobody else.
+_WORKER_GC_THRESHOLD0 = 10_000
+
+
+@contextlib.contextmanager
+def _gc_paused() -> Iterator[None]:
+    """Hold off cyclic garbage collection while the parent gathers pooled
+    results.
+
+    Unpickling 100K SequenceResults grows the parent's heap quickly, and each
+    growth step triggered a full collection over everything already received:
+    ~2.5 s of generation-2 passes per 100K, most of it after the workers had
+    finished. The results form no reference cycles, so nothing is lost by
+    deferring; the collector is restored (if it was on) on exit, and its next
+    pass sees the whole heap once.
+    """
+    was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if was_enabled:
+            gc.enable()
+
+
+def _freeze_worker_heap() -> None:
+    """Load the germline data, then move everything the worker holds so far
+    into the collector's permanent generation.
+
+    A worker's long-lived state (imports, HMMs or profiles, the germline
+    tables) never becomes garbage, but every full collection re-traversed it:
+    ~0.25 s of each worker's time per 100K sequences went to generation-2
+    passes. Freezing takes it out of those passes. Loading the germline data
+    here rather than lazily in the first task is what puts it under the
+    freeze.
+    """
+    _ensure_loaded()
+    gc.freeze()
+    gc.set_threshold(_WORKER_GC_THRESHOLD0, *gc.get_threshold()[1:])
+
+
 def _hmm_pool_init(
     database: str,
     user_restrict: frozenset[str],
@@ -557,6 +617,7 @@ def _hmm_pool_init(
         if r and r not in warmed:
             warmed.add(r)
             _get_hmms(database, r, species_prefix)
+    _freeze_worker_heap()
 
 
 def _spans_buckets(restrict: frozenset[str] | set[str]) -> bool:
@@ -601,8 +662,13 @@ def _layouts_seen_for(call_id: str) -> set[tuple[bytes, bytes, bytes]]:
 
 # (rows per unique sequence, new layouts, present meta columns, nw truncation
 # message, whether the scheme left any domain unnumbered)
+# (row blobs, first unique index of each blob, rows per unique sequence,
+#  new layouts, present meta columns, nw truncation message, unnumbered).
+# Each blob is one producer's rows_per_unique, pickled and zlib-compressed in
+# the producer, so the main process never unpickles or re-pickles a row: it
+# only records where each input's rows live (see output._RowBatch).
 _RowOutput = tuple[
-    list[list[dict[str, Any]]],
+    list[bytes], list[int], list[int],
     list[tuple[tuple[bytes, bytes, bytes], list[tuple[int, str, bool]]]],
     set[str], "str | None", bool,
 ]
@@ -627,7 +693,7 @@ def _rows_from_results(
     flat: list[dict[str, Any]] = []
     for res in results:
         rows: list[dict[str, Any]] = []
-        for row, numbering in _build_result_rows(res, "", annotate_regions):
+        for row, numbering in _build_result_rows(res, "", annotate_regions, compact_positions=True):
             rows.append(row)
             if numbering is None:
                 continue
@@ -640,41 +706,42 @@ def _rows_from_results(
     present = _scan_meta(flat, _meta_candidates(annotate_regions))
     msg = _nw_truncation_message(results) if check_nw_truncation else None
     unnumbered = any(r.unnumbered_domains for r in results)
-    return rows_per_unique, layouts, present, msg, unnumbered
+    blob = zlib.compress(pickle.dumps(rows_per_unique, protocol=pickle.HIGHEST_PROTOCOL), 1)
+    counts = [len(r) for r in rows_per_unique]
+    return [blob], [0], counts, layouts, present, msg, unnumbered
 
 
 def _combine_row_outputs(outputs: list[_RowOutput]) -> _RowOutput:
-    rows_per_unique: list[list[dict[str, Any]]] = []
+    blobs: list[bytes] = []
+    offsets: list[int] = []
+    counts: list[int] = []
     layouts: list[tuple[tuple[bytes, bytes, bytes], list[tuple[int, str, bool]]]] = []
     present: set[str] = set()
     msg: str | None = None
     unnumbered = False
-    for r, l, p, m, u in outputs:
-        rows_per_unique.extend(r)
+    for b, o, c, l, p, m, u in outputs:
+        blobs.extend(b)
+        offsets.extend(len(counts) + x for x in o)
+        counts.extend(c)
         layouts.extend(l)
         present |= p
         msg = msg or m
         unnumbered = unnumbered or u
-    return rows_per_unique, layouts, present, msg, unnumbered
+    return blobs, offsets, counts, layouts, present, msg, unnumbered
 
 
 def _row_batch(
     out: _RowOutput, ids: list[str], batch_to_unique: list[int],
 ) -> _RowBatch:
-    """Assign sequence IDs and expand per-batch duplicates, in input order."""
-    rows_per_unique, layouts, present, msg, unnumbered = out
-    used = [False] * len(rows_per_unique)
-    rows: list[dict[str, Any]] = []
-    for seq_id, u in zip(ids, batch_to_unique):
-        rows_u = rows_per_unique[u]
-        if used[u]:
-            rows_u = [dict(r) for r in rows_u]
-        else:
-            used[u] = True
-        for r in rows_u:
-            r["sequence_id"] = seq_id
-        rows.extend(rows_u)
-    return _RowBatch(rows, layouts, present, msg, len(ids), unnumbered)
+    """Map each input sequence, in input order, to its ID and its unique
+    sequence's rows. The rows stay in their blobs; the part reader assigns
+    IDs and copies duplicates (see output._read_part)."""
+    blobs, offsets, counts, layouts, present, msg, unnumbered = out
+    return _RowBatch(
+        blobs, offsets, list(zip(ids, batch_to_unique)),
+        [counts[u] for u in batch_to_unique],
+        layouts, present, msg, len(ids), unnumbered,
+    )
 
 
 class _NumberOpts(NamedTuple):
@@ -752,11 +819,11 @@ def _hmm_pool_batch(
     score_threshold: float,
     opts: _NumberOpts,
     emit_rows: tuple[bool, str] | None = None,
-) -> Any:
-    """Dispatch one batch through the combined-worker HMMer path. Runs
+) -> Callable[[], Any]:
+    """Queue one batch on the combined-worker HMMer path. Runs
     pre-classification on the main thread (needed only when user restrict spans
-    H+KL), then fans (chunk_seqs, chunk_preds) out to workers. Returns
-    list[SequenceResult], or a combined _RowOutput when ``emit_rows`` is set.
+    H+KL), then fans (chunk_seqs, chunk_preds) out to workers. Returns a
+    collector (see :func:`_collector`); calling it blocks for the results.
 
     ``ncpu`` sizes the pre-classification scan; ``n_chunks`` is how many pieces
     the batch is cut into for ``pool.map``. They are separate because callers
@@ -786,10 +853,27 @@ def _hmm_pool_batch(
         )
         for i in range(0, len(batch_seqs), chunksize)
     ]
-    outputs = pool.map(_hmm_align_and_number_worker, chunk_args)
-    if emit_rows is not None:
-        return _combine_row_outputs(outputs)
-    return list(_chain.from_iterable(outputs))
+    return _collector(pool, _hmm_align_and_number_worker, chunk_args, emit_rows)
+
+
+def _collector(
+    pool: Any, fn: Any, chunk_args: list[Any], emit_rows: "tuple[bool, str] | None",
+) -> Callable[[], Any]:
+    """Queue ``chunk_args`` on ``pool`` and return a collector that merges the
+    per-chunk outputs: list[SequenceResult], or a combined _RowOutput when
+    ``emit_rows`` is set."""
+    if isinstance(pool, _GrowingPool):
+        get = pool.map_async(fn, chunk_args)
+    else:
+        handle = pool.map_async(fn, chunk_args)
+        get = handle.get
+
+    def collect() -> Any:
+        outputs = get()
+        if emit_rows is not None:
+            return _combine_row_outputs(outputs)
+        return list(_chain.from_iterable(outputs))
+    return collect
 
 
 # Worker-local sp_profiles cache, set once per worker via Pool initializer so
@@ -799,10 +883,21 @@ _WORKER_SP_PROFILES: list[Profile] | None = None
 _WORKER_NW_BUCKETS: dict[str, list[Profile]] | None = None
 
 
-def _nw_pool_init(sp_profiles: list[Profile]) -> None:
+def _nw_pool_init(
+    database: str, species: list[str] | None, restrict: frozenset[str] | set[str],
+) -> None:
+    """Build the profile set inside the worker rather than receiving it.
+
+    Building costs ~5 ms per worker, paid in parallel. Passing the profiles as
+    initargs (~230 KB pickled) cost ~1.6 s of blocked parent at ncpu=10: spawn
+    writes each child's payload into a pipe, and past the pipe buffer that
+    write waits for the child to import numpy and unpickle, so the children
+    started one after another.
+    """
     global _WORKER_SP_PROFILES, _WORKER_NW_BUCKETS
-    _WORKER_SP_PROFILES = sp_profiles
-    _WORKER_NW_BUCKETS = bucket_profiles(sp_profiles)
+    _WORKER_SP_PROFILES = get_filtered_profiles(database, species, restrict)
+    _WORKER_NW_BUCKETS = bucket_profiles(_WORKER_SP_PROFILES)
+    _freeze_worker_heap()
 
 
 def _nw_shared_worker(
@@ -837,21 +932,18 @@ def _nw_pool_batch(
     score_threshold: float,
     opts: _NumberOpts,
     emit_rows: tuple[bool, str] | None = None,
-) -> Any:
-    """Dispatch one batch through the profile-NW pool (workers set up by
+) -> Callable[[], Any]:
+    """Queue one batch on the profile-NW pool (workers set up by
     :func:`_nw_pool_init`), cut into ``n_chunks`` pieces. Callers
     over-subscribe (4× the pool width) so dynamic work-stealing masks the
-    per-chunk variance long CDR3s cause. Returns list[SequenceResult], or a
-    combined _RowOutput when ``emit_rows`` is set."""
+    per-chunk variance long CDR3s cause. Returns a collector (see
+    :func:`_collector`); calling it blocks for the results."""
     chunksize = max(1, math.ceil(len(batch_seqs) / n_chunks))
     chunk_args = [
         (batch_seqs[i:i + chunksize], score_threshold, opts, emit_rows)
         for i in range(0, len(batch_seqs), chunksize)
     ]
-    outputs = pool.map(_nw_shared_worker, chunk_args)
-    if emit_rows is not None:
-        return _combine_row_outputs(outputs)
-    return list(_chain.from_iterable(outputs))
+    return _collector(pool, _nw_shared_worker, chunk_args, emit_rows)
 
 
 def _hmmer_scan_batch(
@@ -1300,16 +1392,16 @@ def number(
     # overhead (stream() still batches, for bounded memory). Chunks are
     # over-subscribed 4× the pool width; see _hmm_pool_batch.
     pool_width = _pool_width(n_unique, ncpu, backend)
-
     if backend == "nw" and pool_width > 1:
-        # sp_profiles is broadcast once via the Pool initializer instead of
-        # being re-pickled into each worker call.
-        sp_profiles = get_filtered_profiles(database, species, restrict)
-        with _POOL_CTX.Pool(pool_width, initializer=_nw_pool_init, initargs=(sp_profiles,)) as pool:
+        # Each worker builds the profile set once in its initializer instead
+        # of having it pickled into every call (or into the spawn payload).
+        with _POOL_CTX.Pool(
+            pool_width, initializer=_nw_pool_init, initargs=(database, species, restrict),
+        ) as pool, _gc_paused():
             unique_results = _nw_pool_batch(
                 all_named, pool, pool_width * 4,
                 score_threshold, opts,
-            )
+            )()
     elif backend == "hmmer":
         needs_preclass = _spans_buckets(restrict)
         # Pre-classification profiles are only ever needed to build the
@@ -1328,11 +1420,21 @@ def number(
                 pool_width, initializer=_hmm_pool_init,
                 initargs=(database, restrict, species_key_prefixes(species)),
             ) as pool:
-                unique_results = _hmm_pool_batch(
-                    all_named, pool, ncpu, pool_width * 4,
-                    pre_profiles, needs_preclass,
-                    database, score_threshold, opts,
-                )
+                # Pre-classify and queue one slice per worker in turn, rather
+                # than classifying every sequence before queueing any: the
+                # workers start on the first slice while the parent classifies
+                # the rest. Four chunks per slice keeps the over-subscription.
+                slice_len = max(1, math.ceil(len(all_named) / pool_width))
+                collectors = [
+                    _hmm_pool_batch(
+                        all_named[i:i + slice_len], pool, ncpu, 4,
+                        pre_profiles, needs_preclass,
+                        database, score_threshold, opts,
+                    )
+                    for i in range(0, len(all_named), slice_len)
+                ]
+                with _gc_paused():
+                    unique_results = [r for collect in collectors for r in collect()]
     else:
         # Serial nw path: the `elif` above catches hmmer, so backend is "nw"
         # here and no pre-classification profiles are ever needed.
@@ -1348,10 +1450,13 @@ def number(
         _maybe_notify_nw_truncation(unique_results)
     _maybe_notify_unnumbered(unique_results, scheme)
 
-    return GracerResults([
-        _for_input(unique_results[unique_idx], s)
-        for s, unique_idx in zip(sequences, original_to_unique)
-    ], sequence_ids=sequence_ids)
+    # Pooled results were all unpickled in this process; expanding them to
+    # input order allocates as much again, so it gets the same GC guard.
+    with _gc_paused() if pool_width > 1 else contextlib.nullcontext():
+        return GracerResults([
+            _for_input(unique_results[unique_idx], s)
+            for s, unique_idx in zip(sequences, original_to_unique)
+        ], sequence_ids=sequence_ids)
 
 
 def stream(
@@ -1509,12 +1614,12 @@ def _stream_iter(
                 _POOL_CTX, width, _hmm_pool_init,
                 (database, restrict, species_key_prefixes(species)),
             )
-        # Broadcast the profile set once at spawn instead of pickling it into
-        # every pool.map call.
-        sp_profiles = get_filtered_profiles(database, species, restrict)
-        return _GrowingPool(_POOL_CTX, width, _nw_pool_init, (sp_profiles,))
+        # Workers build the profile set in their initializer; see _nw_pool_init.
+        return _GrowingPool(_POOL_CTX, width, _nw_pool_init, (database, species, restrict))
 
-    def _pool_dispatch(unique_seqs: list[tuple[str, str]], pool: _GrowingPool) -> Any:
+    def _pool_dispatch(
+        unique_seqs: list[tuple[str, str]], pool: _GrowingPool,
+    ) -> Callable[[], Any]:
         if backend == "hmmer":
             # One chunk per ncpu here, where number() over-subscribes; see
             # _hmm_pool_batch for why the policy differs.
@@ -1529,18 +1634,29 @@ def _stream_iter(
         )
 
     gate = _POOL_THRESHOLD_HMMER_STREAM if backend == "hmmer" else _POOL_THRESHOLD_PROFILE_STREAM
+    # A counted input that justifies a pool gets it before the first batch.
+    # Waiting for the cumulative gate ran the first one or two batches on a
+    # single core (2,000 sequences on hmmer, 4,000 on nw) with the total
+    # already known. The count includes duplicates, as the width always has.
+    spawn_now = _total_hint is not None and _pool_width(_total_hint, ncpu, backend) > 1
     # pyhmmer threads its own scan on the main process; the nw kernel call is
     # single-threaded, so the serial nw path always runs at ncpu=1.
     serial_ncpu = ncpu if backend == "hmmer" else 1
     pool: _GrowingPool | None = None
     keep = False
     seen_unique = 0
+    # One pooled batch stays queued while the previous one is collected and
+    # yielded, so reading, pre-classifying and dedup of the next batch, and
+    # whatever the consumer does with this one (the writer's spill), overlap
+    # the workers' compute instead of idling them. Batches still come out in
+    # input order.
+    pending: tuple[Callable[[], Any], list[str], list[int], list[str] | None] | None = None
     try:
         for items in _grouper(batch_size, sequences):
             ids, batch = _unpack(items)
             unique_seqs, batch_to_unique = _dedup_batch(batch)
             seen_unique += len(unique_seqs)
-            if pool is None and ncpu > 1 and seen_unique >= gate:
+            if pool is None and ncpu > 1 and (spawn_now or seen_unique >= gate):
                 pool = _spawn_pool(_pool_width(_total_hint or seen_unique, ncpu, backend))
                 if _pool_holder is not None:
                     # Hand the pool to the caller instead of terminating it on exit.
@@ -1548,19 +1664,27 @@ def _stream_iter(
                     keep = True
             elif pool is not None and _total_hint is None:
                 _grow_stream_pool(pool, seen_unique, ncpu, backend)
-            unique_out: Any
             if pool is not None:
-                unique_out = _pool_dispatch(unique_seqs, pool)
-            else:
-                results = _align_and_number_serial(
-                    unique_seqs, backend, pre_profiles, serial_ncpu,
-                    database, score_threshold, opts,
-                )
-                unique_out = (
-                    results if _emit_rows is None
-                    else _rows_from_results(results, _emit_rows, backend == "nw")
-                )
+                queued = (_pool_dispatch(unique_seqs, pool), batch, batch_to_unique, ids)
+                if pending is not None:
+                    collect, p_batch, p_to_unique, p_ids = pending
+                    yield from _finish(collect(), p_batch, p_to_unique, p_ids)
+                pending = queued
+                continue
+            # The pool, once spawned, is never dropped, so nothing is ever
+            # pending on the serial path.
+            results = _align_and_number_serial(
+                unique_seqs, backend, pre_profiles, serial_ncpu,
+                database, score_threshold, opts,
+            )
+            unique_out = (
+                results if _emit_rows is None
+                else _rows_from_results(results, _emit_rows, backend == "nw")
+            )
             yield from _finish(unique_out, batch, batch_to_unique, ids)
+        if pending is not None:
+            collect, p_batch, p_to_unique, p_ids = pending
+            yield from _finish(collect(), p_batch, p_to_unique, p_ids)
     finally:
         # Generators can be abandoned mid-iteration; terminate() matches what
         # `with Pool(...)` would have done on exit. When the pool was handed

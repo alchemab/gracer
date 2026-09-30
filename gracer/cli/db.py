@@ -4,11 +4,9 @@ from typing import Annotated
 
 import typer
 
-from gracer.build_database.pipeline import (
-    build_database as _build_database_api,
-    get_database_info as _get_database_info,
-    save_build_config as _save_build_config,
-)
+# The build pipeline is imported inside the commands that use it: it pulls in
+# requests and yaml (~90 ms), which every `gracer annotate` run paid for at
+# CLI start-up without ever building anything.
 from gracer.cli.common import _console, _die
 from gracer.exceptions import DatabaseError
 
@@ -83,6 +81,8 @@ def build(
     ``makeblastdb`` is found in PATH.
     """
     try:
+        from gracer.build_database.pipeline import build_database as _build_database_api
+
         _build_database_api(
             reporter=_console.print,
             preset=[p.value for p in preset] if preset else None,
@@ -101,6 +101,8 @@ def info() -> None:
     from rich.table import Table
 
     try:
+        from gracer.build_database.pipeline import get_database_info as _get_database_info
+
         metadata = _get_database_info()
     except DatabaseError as exc:
         _die(str(exc))
@@ -154,6 +156,8 @@ def save_config(
 ) -> None:
     """Save the resolved build config (lockfile) for reproducible rebuilds."""
     try:
+        from gracer.build_database.pipeline import save_build_config as _save_build_config
+
         out = _save_build_config(dest=path)
     except DatabaseError as exc:
         _die(str(exc))

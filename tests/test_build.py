@@ -343,6 +343,23 @@ class TestFetchGenedbMainReturnShape:
         assert out == [{"label": "Mus musculus", "version": "2026-05-11"}]
 
 
+def test_archive_listing_is_fetched_once_per_process():
+    """Every build lists the archive, even a pinned one; unauthenticated GitHub
+    API calls are limited to 60 an hour, so the listing must be cached."""
+    from unittest import mock
+    from gracer.build_database import _http
+
+    resp = mock.Mock(json=lambda: [{"name": "2026-05-11_x", "type": "dir"}])
+    # mock.patch.object, not monkeypatch: monkeypatch's undo leaves the bound
+    # method set on the instance, shadowing later patches of requests.Session.get.
+    with mock.patch.object(_http.session, "get", return_value=resp) as get:
+        # A URL no build uses, so the real cached listings are left alone.
+        url = "https://api.github.com/repos/example/cache-test/contents"
+        assert _http.list_archive_dirs(url) == ("2026-05-11_x",)
+        assert _http.list_archive_dirs(url) == ("2026-05-11_x",)
+    assert get.call_count == 1
+
+
 # ── fetch_vquest pure-function unit tests ────────────────────────────────────
 
 

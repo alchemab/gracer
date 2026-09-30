@@ -6,6 +6,7 @@ importing ``requests``.
 """
 from __future__ import annotations
 
+import functools
 import gzip
 
 import requests
@@ -14,13 +15,19 @@ session = requests.Session()
 session.headers["User-Agent"] = "gracer-build"
 
 
-def list_archive_dirs(api_url: str) -> list[str]:
-    """Names of the directories listed by a GitHub contents-API URL."""
+@functools.cache
+def list_archive_dirs(api_url: str) -> tuple[str, ...]:
+    """Names of the directories listed by a GitHub contents-API URL.
+
+    Cached for the process: unauthenticated GitHub API calls are limited to 60
+    an hour, and every build resolves its release through this listing, even a
+    pinned one. A tuple, so a caller cannot mutate the cached value.
+    """
     resp = session.get(
         api_url, headers={"Accept": "application/vnd.github.v3+json"}, timeout=10,
     )
     resp.raise_for_status()
-    return [e["name"] for e in resp.json() if e.get("type") == "dir"]
+    return tuple(e["name"] for e in resp.json() if e.get("type") == "dir")
 
 
 def fetch_text(url: str, timeout: float = 10) -> str | None:

@@ -55,7 +55,7 @@ AIRR-schema numbering, germline assignment, and region extraction for antibody (
 | --- | --- |
 | `--assign-germline`, `-a` | Assign the closest V/J germline genes (implied by `--assign-d-gene` / `--assign-c-gene`) |
 | `--assign-d-gene`, `-d` | Assign D and D2 genes (heavy/TRB/TRD only; implies `--assign-germline`) |
-| `--assign-c-gene` | Assign C gene (implies `--assign-germline`; only useful when the input includes the constant region) |
+| `--assign-c-gene` | Assign C gene (implies `--assign-germline`; only useful when the input includes the constant region and the database has C genes — IMGT/GENE-DB builds don't, so add an OGRDB source or a custom FASTA with C-REGION records; gracer warns once when none are available) |
 
 ### Execution
 

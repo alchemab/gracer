@@ -352,3 +352,197 @@ def test_build_pipeline_is_free_of_cli_dependencies():
     assert "import typer" not in src
     assert "rich.console" not in src
     assert "_console." not in src
+
+
+# ── `gracer file.fasta` shortcut ──────────────────────────────────────────────
+
+
+class _Stdin:
+    def __init__(self, tty: bool):
+        self._tty = tty
+
+    def isatty(self) -> bool:
+        return self._tty
+
+
+class TestDefaultToAnnotate:
+    """`gracer <file>` is documented as a shortcut for `gracer annotate <file>`."""
+
+    @pytest.fixture(autouse=True)
+    def _tty_stdin(self, monkeypatch):
+        monkeypatch.setattr("sys.stdin", _Stdin(tty=True))
+
+    def _rewrite(self, *args: str) -> list[str]:
+        from gracer.cli.__main__ import _default_to_annotate
+
+        return _default_to_annotate(["gracer", *args])
+
+    def test_bare_file_becomes_annotate(self):
+        assert self._rewrite("in.fasta") == ["gracer", "annotate", "in.fasta"]
+
+    def test_options_before_the_file(self):
+        assert self._rewrite("--regions", "in.fasta") == ["gracer", "annotate", "--regions", "in.fasta"]
+
+    @pytest.mark.parametrize("sub", [["annotate", "x.fa"], ["db", "info"], ["validate"]])
+    def test_subcommands_are_left_alone(self, sub):
+        assert self._rewrite(*sub) == ["gracer", *sub]
+
+    @pytest.mark.parametrize("flag", ["--help", "-h", "--version", "-v"])
+    def test_root_exit_flags_are_left_alone(self, flag):
+        assert self._rewrite(flag) == ["gracer", flag]
+
+    def test_no_arguments_is_left_alone(self):
+        assert self._rewrite() == ["gracer"]
+
+    def test_options_only_with_a_tty_is_left_alone(self):
+        assert self._rewrite("--regions") == ["gracer", "--regions"]
+
+    def test_options_only_with_piped_stdin_becomes_annotate(self, monkeypatch):
+        monkeypatch.setattr("sys.stdin", _Stdin(tty=False))
+        assert self._rewrite("--regions") == ["gracer", "annotate", "--regions"]
+
+    def test_main_runs_annotate(self, fasta_file, tmp_path, monkeypatch):
+        from gracer.cli.__main__ import main
+
+        out = tmp_path / "out.tsv"
+        monkeypatch.setattr("sys.argv", ["gracer", str(fasta_file), "--outfile", str(out), "--ncpu", "1"])
+        with pytest.raises(SystemExit) as exc:
+            main()
+        assert exc.value.code == 0
+        assert _row_count(out) == len(SEQUENCES)
+
+
+# ── Reading from stdin ────────────────────────────────────────────────────────
+
+
+class TestStdinInput:
+    def _run(self, tmp_path, stdin: str, *args: str):
+        out = tmp_path / "out.tsv"
+        result = runner.invoke(app, ["annotate", *args, "--outfile", str(out), "--ncpu", "1"], input=stdin)
+        return result, out
+
+    def _ids(self, out: Path) -> list[str]:
+        with out.open(newline="") as fh:
+            return [r["sequence_id"] for r in csv.DictReader(fh, delimiter="\t")]
+
+    @pytest.mark.parametrize("args", [["-"], []], ids=["dash", "implicit"])
+    def test_fasta(self, tmp_path, args):
+        stdin = "".join(f">{n}\n{s}\n" for n, s in zip(NAMES, SEQUENCES))
+        result, out = self._run(tmp_path, stdin, *args)
+        assert result.exit_code == 0, result.output
+        assert self._ids(out) == NAMES
+
+    def test_tsv_with_ids(self, tmp_path):
+        stdin = "sequence_id\tsequence_aa\n" + "".join(f"{n}\t{s}\n" for n, s in zip(NAMES, SEQUENCES))
+        result, out = self._run(tmp_path, stdin, "-")
+        assert result.exit_code == 0, result.output
+        assert self._ids(out) == NAMES
+
+    def test_tsv_without_ids_uses_row_index(self, tmp_path):
+        stdin = "sequence_aa\n" + "".join(f"{s}\n" for s in SEQUENCES[:3])
+        result, out = self._run(tmp_path, stdin, "-")
+        assert result.exit_code == 0, result.output
+        assert self._ids(out) == ["0", "1", "2"]
+
+    def test_empty_stdin_errors(self, tmp_path):
+        result, _ = self._run(tmp_path, "\n\n", "-")
+        assert result.exit_code == 1
+        assert "stdin is empty" in _message(result)
+
+    def test_tsv_without_sequence_column_errors(self, tmp_path):
+        result, _ = self._run(tmp_path, "sequence_id\tseq\nx\tAAA\n", "-")
+        assert result.exit_code == 1
+        assert "must have a 'sequence_aa' column" in _message(result)
+
+
+# ── Paths ─────────────────────────────────────────────────────────────────────
+
+
+class TestAnnotatePaths:
+    def test_default_outfile_sits_beside_the_input(self, fasta_file):
+        result = runner.invoke(app, ["annotate", str(fasta_file), "--ncpu", "1"])
+        assert result.exit_code == 0, result.output
+        assert _row_count(fasta_file.with_name("input_gracer_output.tsv")) == len(SEQUENCES)
+
+    def test_default_outfile_drops_the_gz_suffix(self, tsv_gz_file):
+        result = runner.invoke(app, ["annotate", str(tsv_gz_file), "--ncpu", "1"])
+        assert result.exit_code == 0, result.output
+        assert tsv_gz_file.with_name("input_gracer_output.tsv").is_file()
+
+    def test_default_outfile_for_stdin_is_in_the_working_directory(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        result = runner.invoke(app, ["annotate", "-", "--ncpu", "1"], input=f">a\n{SEQUENCES[0]}\n")
+        assert result.exit_code == 0, result.output
+        assert (tmp_path / "gracer_output.tsv").is_file()
+
+    def test_missing_input_file_errors(self, tmp_path):
+        result = runner.invoke(app, ["annotate", str(tmp_path / "nope.fasta")])
+        assert result.exit_code == 1
+        assert "Input file not found" in _message(result)
+
+    def test_missing_output_directory_errors(self, fasta_file, tmp_path):
+        out = tmp_path / "no_such_dir" / "out.tsv"
+        result = runner.invoke(app, ["annotate", str(fasta_file), "--outfile", str(out)])
+        assert result.exit_code == 1
+        assert "Output directory does not exist" in _message(result)
+
+    def test_unknown_species_errors(self, fasta_file, tmp_path):
+        result = runner.invoke(app, ["annotate", str(fasta_file), "--outfile",
+                                     str(tmp_path / "out.tsv"), "--restrict-species", "Felis catus"])
+        assert result.exit_code == 1
+        assert "Unknown species 'Felis catus'" in _message(result)
+
+
+# ── validate / db info / db save-config ───────────────────────────────────────
+
+
+class TestValidateCommand:
+    """`gracer validate` is the install self-check the README points users to."""
+
+    def test_passes_on_the_test_database(self):
+        result = runner.invoke(app, ["validate"])
+        assert result.exit_code == 0, result.output
+        assert "VALIDATION PASSED" in _message(result)
+
+    def test_reports_a_wrong_call(self, monkeypatch):
+        from gracer.cli import validate as validate_mod
+
+        expected = list(validate_mod._VALIDATE_EXPECTED)
+        sid, locus, _v = expected[0]
+        expected[0] = (sid, locus, "IGHV9-99")
+        monkeypatch.setattr(validate_mod, "_VALIDATE_EXPECTED", expected)
+        result = runner.invoke(app, ["validate"])
+        assert result.exit_code == 1
+        message = _message(result)
+        assert "VALIDATION FAILED" in message
+        assert "IGHV9-99" in message
+
+
+class TestDbCommands:
+    def test_info_reports_the_installed_build(self):
+        import yaml
+
+        from gracer.paths import DB_DIR
+
+        info = yaml.safe_load((DB_DIR / "build_info.yml").read_text())
+        result = runner.invoke(app, ["db", "info"])
+        assert result.exit_code == 0, result.output
+        message = _message(result)
+        assert info["hmm_sha256"] in result.output.replace("\n", "")
+        assert "gene_db" in message and "Homo sapiens" in message
+        assert "2026-05-11" in message  # the pinned release in test_build_config.yml
+
+    def test_save_config_writes_a_reusable_lockfile(self, tmp_path):
+        import yaml
+
+        from gracer.build_database.pipeline import _validate_build_config
+
+        dest = tmp_path / "lock.yml"
+        result = runner.invoke(app, ["db", "save-config", str(dest)])
+        assert result.exit_code == 0, result.output
+        cfg = yaml.safe_load(dest.read_text())
+        _validate_build_config(cfg)
+        assert [(s["label"], s["version"]) for s in cfg["gene_db"]["species"]] == [
+            ("Homo sapiens", "2026-05-11"),
+        ]
+        assert cfg["build_info"]["hmm_sha256"]

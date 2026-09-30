@@ -124,6 +124,17 @@ def _ensure_loaded() -> None:
                 _dc_germlines_np[(gene_type, chain_type, species)] = build(alleles)
 
 
+def has_c_references(species: list[str] | None = None) -> bool:
+    """Whether the database carries C-gene references for any of *species*
+    (any species when None). IMGT/GENE-DB builds hold V/J/D only; C genes come
+    from OGRDB or a custom FASTA with C-REGION records."""
+    _ensure_loaded()
+    return any(
+        gene_type == "C" and (species is None or sp in species)
+        for gene_type, _chain, sp in _dc_germlines_np
+    )
+
+
 def _vj_matrix(gene_type: str, by_species: dict[str, dict[str, str]]) -> dict[str, Any] | None:
     """The (n_genes, 128) matrix and per-gene counts for one V or J chain type."""
     names: list[tuple[str, str]] = []

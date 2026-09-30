@@ -51,3 +51,10 @@ VH = corpus_sequence("pembrolizumab", "vh")
 VL = corpus_sequence("pembrolizumab", "vl")
 # Human lysozyme C: the non-antibody negative control.
 LYSOZYME = parse_fasta(SEQUENCES_DIR / "human_lysozyme_c.fasta")[0][1]
+
+
+def point_mutants(seq: str, motif: str, n: int, offset: int = 2) -> list[str]:
+    """``n`` distinct variants of ``seq``, each substituting the residue
+    ``offset`` places into ``motif`` (at most 20, one per amino acid)."""
+    i = seq.index(motif) + offset
+    return [seq[:i] + aa + seq[i + 1:] for aa in "ACDEFGHIKLMNPQRSTVWY"[:n]]

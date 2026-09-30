@@ -1,0 +1,201 @@
+"""Scheme branches that the therapeutic-antibody snapshots never reach.
+
+The first group are real sequences, mined from the OAS repertoires and
+TheraSAbDab under ``benchmarks/data`` for reaching a scheme branch nothing else
+did, and pinned to ANARCI's numbering of them (the scheme code is derived from
+ANARCI's, and the snapshots were generated with ANARCI 1.3). The rest drive the
+same code with hand-built state vectors, for branches real data reaches too
+rarely to mine; where a value is pinned, it was checked against ANARCI's own
+function on the same input.
+"""
+import pytest
+
+from gracer import number
+from gracer.numbering.schemes import _base
+from gracer.runner import _number_sequence_from_alignment
+
+from _data import ANARCI_OUTPUT_DIR, load_reference_numbering
+
+# name -> (sequence, schemes pinned to ANARCI, leading residues ANARCI leaves unaligned)
+EDGE_CASES = {
+    # TheraSAbDab solitomab VH: an FW1 insertion (EVQLLEQSG), which Chothia,
+    # Kabat and Martin renumber in _renumber_h_fw1 after smooth_insertions keeps
+    # it. IMGT is left out: it has no fixed FW1 insertion site, so the position
+    # follows whichever HMM aligned it (ANARCI 3A, gracer 4A).
+    "solitomab_vh": (
+        "EVQLLEQSGAELVRPGTSVKISCKASGYAFTNYWLGWVKQRPGHGLEWIGDIFPGSGNIHYNEKFKGKATLTADKS"
+        "SSTAYMQLSSLTFEDSAVYFCARLRNWDEPMDYWGQGTTVTVSS",
+        ["chothia", "kabat", "martin", "aho"], 0,
+    ),
+    # OAS ERR220445 heavy with insertions at the CDR/framework junctions, which
+    # smooth_insertions moves into the CDRs by its enforced patterns. ANARCI
+    # leaves the leading ASREGT unaligned; every residue both number agrees.
+    "err220445_vh_junctions": (
+        "ASREGTSCKDVLGYTFHPLLTMHWVRQAPGQGLEWMGWLNPYSGDTNYAQKFQGRVTMTRDTSISTAYMHLTSVT"
+        "AADTAVYFCASCGLRSFDWSWGQGTLVTVSS",
+        ["imgt", "chothia", "kabat", "martin", "aho"], 6,
+    ),
+    # OAS 1287171 lambda light: insertions in CDRL2 (_renumber_l_cdr2) and in
+    # Chothia light FW3 (placed on 68).
+    "oas1287171_vl": (
+        "QAVLTQPSSLSASPGASASLTCTLRSGINVGTYRIYWYQQKPGSPPQYLLRYKSDSDKQQGSGVPSRFSGSKDASA"
+        "NAGILLISGLQSEDEADYYCMIWHSSAGWVFGGGTKLTVL",
+        ["imgt", "chothia", "kabat", "martin", "aho"], 0,
+    ),
+    # OAS SRR26157716 TCR alpha: AHo's alpha-specific CDR2 deletion order.
+    "srr26157716_tra": (
+        "AQSVSQHNHHVILSEAASLELGCNYSYGGTVNLFWYVQYPGQHLQLLLKYFSGDPLVKGIKGFEAEFIKSKFSFNL"
+        "RKPSVQWSDTAEYFCAVNAWNAGNMLTFGGGTRLMVKP",
+        ["imgt", "aho"], 0,
+    ),
+}
+
+
+def _snapshot(name: str, scheme: str):
+    suffix = "" if scheme == "imgt" else f"_{scheme}"
+    return load_reference_numbering(ANARCI_OUTPUT_DIR / f"{name}{suffix}_anarci_output.json")
+
+
+@pytest.mark.parametrize("backend", ["hmmer", "nw"])
+@pytest.mark.parametrize(
+    "name,scheme",
+    [(name, scheme) for name, (_s, schemes, _n) in EDGE_CASES.items() for scheme in schemes],
+)
+def test_edge_case_matches_anarci(name, scheme, backend):
+    seq, _schemes, n_unaligned = EDGE_CASES[name]
+    (reference,) = _snapshot(name, scheme)
+    domains = number([seq], scheme=scheme, backend=backend, ncpu=1)[0].domains
+    assert len(domains) == 1
+    got = list(domains[0].numbering)
+
+    if n_unaligned:
+        # gracer numbers residues ANARCI's HMM left out; exactly those differ,
+        # and they are the sequence's first n residues.
+        extra = [(g, r) for g, r in zip(got, reference) if g != r]
+        assert [g[1] for g, _r in extra] == list(seq[:n_unaligned])
+        assert all(r[1] == "-" for _g, r in extra)
+        got = [r if (g, r) in extra else g for g, r in zip(got, reference)]
+    assert got == reference
+
+
+@pytest.mark.parametrize("name", ["solitomab_vh", "err220445_vh_junctions"])
+def test_edge_cases_take_the_smoothing_path(name, monkeypatch):
+    """Guards the cases above against an HMM change that stops them reaching
+    smooth_insertions: each must carry an insertion in a buffered zone, and the
+    junction case must actually be rewritten."""
+    calls = []
+    real = _base.smooth_insertions
+
+    def spy(state_vector):
+        out = real(state_vector)
+        calls.append((state_vector, out))
+        return out
+
+    monkeypatch.setattr(_base, "smooth_insertions", spy)
+    number([EDGE_CASES[name][0]], scheme="chothia", ncpu=1)
+    assert calls
+    state_vector, out = calls[0]
+    assert any(t == "i" and _base._SMOOTH_BUF_REGION_LIST[s] != -2 for (s, t), _ in state_vector)
+    if name == "err220445_vh_junctions":
+        assert out != state_vector
+
+
+# ── smooth_insertions on hand-built state vectors ─────────────────────────────
+
+
+def _matched_from(prefix: list, start: int) -> list:
+    """*prefix* followed by match states start..128, sequence indices continuing."""
+    sv = list(prefix)
+    idx = sum(1 for _s, si in prefix if si is not None)
+    for i in range(start, 129):
+        sv.append(((i, "m"), idx))
+        idx += 1
+    return sv
+
+
+class TestSmoothInsertionsFw1:
+    """An FW1 insertion is only allowed while the N terminus has no unused
+    deletions; otherwise it is read as a misalignment and the residues are
+    shifted back onto the deleted positions."""
+
+    def test_nterm_deletions_absorb_the_insertion(self):
+        prefix = ([((i, "d"), None) for i in (1, 2, 3)]
+                  + [((i, "m"), i - 4) for i in range(4, 9)] + [((8, "i"), 5)])
+        sv = _matched_from(prefix, 9)
+        # Matches ANARCI 1.3's smooth_insertions on the same input.
+        expected = [((3 + k, "m"), k) for k in range(6)] + sv[9:]
+        assert _base.smooth_insertions(sv) == expected
+
+    def test_insertion_kept_without_nterm_deletions(self):
+        prefix = [((i, "m"), i - 1) for i in range(1, 9)] + [((8, "i"), 8)]
+        sv = _matched_from(prefix, 9)
+        assert _base.smooth_insertions(sv) == sv  # as ANARCI 1.3
+
+    def test_buffer_without_match_states_is_left_as_aligned(self):
+        """ANARCI 1.3 raises IndexError here (it indexes new_states[0] of an
+        empty list); gracer keeps the alignment's placement instead."""
+        prefix = [((i, "d"), None) for i in range(1, 23)] + [((22, "i"), 0)]
+        sv = _matched_from(prefix, 23)
+        assert _base.smooth_insertions(sv) == sv
+
+
+# ── Chothia light FW3 ─────────────────────────────────────────────────────────
+
+
+def _light_state_vector(extra_deletions=()):
+    """Light-chain states: every Chothia 'X' column matched, the 'I' columns
+    (empty in a typical light chain) and *extra_deletions* deleted."""
+    from gracer.numbering.schemes.chothia import _CHOTHIA_LIGHT
+
+    i_cols = {i + 1 for i, c in enumerate(_CHOTHIA_LIGHT.state_string) if c == "I"}
+    sv, idx = [], 0
+    for i in range(1, 129):
+        if i in i_cols or i in extra_deletions:
+            sv.append(((i, "d"), None))
+        else:
+            sv.append(((i, "m"), idx))
+            idx += 1
+    return sv, "".join("ACDEFGHIKLMNPQRSTVWY"[k % 20] for k in range(idx))
+
+
+@pytest.mark.parametrize("deleted,gap_at_68", [((), False), ((74,), True)])
+def test_chothia_light_fw3_first_deletion_goes_on_68(deleted, gap_at_68):
+    """A 33-residue FW3 takes its one deletion at 68 wherever the alignment put
+    it (IMGT 74 here). Matches ANARCI 1.3's number_chothia_light."""
+    sv, seq = _light_state_vector(deleted)
+    numbering, _s, _e = _number_sequence_from_alignment(sv, seq, "chothia", "K")
+    fw3 = {p: a for p, a in numbering if 55 <= p[0] <= 88}
+    assert (fw3[(68, " ")] == "-") is gap_at_68
+    assert all(a != "-" for p, a in fw3.items() if p != (68, " "))
+
+
+# ── Too many insertions: the scheme declines the domain ───────────────────────
+
+
+def _cdr3_insertions(n: int):
+    sv, idx = [], 0
+    for i in range(1, 129):
+        sv.append(((i, "m"), idx))
+        idx += 1
+        if i == 111:
+            for _ in range(n):
+                sv.append(((111, "i"), idx))
+                idx += 1
+    return sv, "".join("ACDEFGHIKLMNPQRSTVWY"[k % 20] for k in range(idx))
+
+
+# Chothia/Kabat/Martin place CDR3 insertions on one anchor with the 26 single
+# letters, as ANARCI does; IMGT and AHo also have the two-letter codes (AHo's cap
+# was widened past ANARCI's, which drops at 60). Thresholds match ANARCI 1.3
+# otherwise.
+@pytest.mark.parametrize(
+    "scheme,kept,declined",
+    [("chothia", 20, 25), ("kabat", 20, 25), ("martin", 20, 25),
+     ("imgt", 60, 120), ("aho", 60, 120)],
+)
+def test_overlong_cdr3_is_declined_by_the_scheme(scheme, kept, declined):
+    sv, seq = _cdr3_insertions(kept)
+    assert _number_sequence_from_alignment(sv, seq, scheme, "H")[0]
+
+    sv, seq = _cdr3_insertions(declined)
+    assert _number_sequence_from_alignment(sv, seq, scheme, "H")[0] == []

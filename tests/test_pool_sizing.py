@@ -19,7 +19,7 @@ from gracer.runner import (
     _pool_width,
 )
 
-from _data import VH, VL
+from _data import LYSOZYME, VH, VL, point_mutants
 
 
 def _square(x: int) -> int:
@@ -103,12 +103,6 @@ class TestPoolWidth:
             assert _pool_width(n, 10, "nw") <= _pool_width(n, 10, "hmmer")
 
 
-def _point_mutants(seq: str, motif: str, n: int) -> list[str]:
-    """``n`` distinct variants of ``seq`` with one residue of ``motif`` substituted."""
-    i = seq.index(motif) + 2
-    return [seq[:i] + aa + seq[i + 1:] for aa in "ACDEFGHIKLMNPQRSTVWY"[:n]]
-
-
 class TestPooledNumberMatchesSerial:
     """Whatever width is chosen, the output must not change.
 
@@ -117,7 +111,7 @@ class TestPooledNumberMatchesSerial:
     instead, which lets 40 unique sequences exercise a real 4-worker pool.
     """
 
-    SEQS = _point_mutants(VH, "RRDYRFDMGFDY", 20) + _point_mutants(VL, "QHSRDLPLT", 20)
+    SEQS = point_mutants(VH, "RRDYRFDMGFDY", 20) + point_mutants(VL, "QHSRDLPLT", 20)
 
     @pytest.mark.parametrize("backend", ["hmmer", "nw"])
     def test_results_identical_across_widths(self, monkeypatch, backend):
@@ -187,3 +181,120 @@ class TestGrowingPool:
         finally:
             pool.terminate()
             pool.join()
+
+
+class _RecordingPool(_GrowingPool):
+    """_GrowingPool that logs its spawn width, growth and teardown."""
+
+    events: list[tuple[str, int]] = []
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _RecordingPool.events.append(("spawn", self.width))
+
+    def grow_to(self, target: int) -> None:
+        super().grow_to(target)
+        _RecordingPool.events.append(("grow", self.width))
+
+    def terminate(self) -> None:
+        super().terminate()
+        _RecordingPool.events.append(("terminate", self.width))
+
+
+@pytest.fixture
+def small_stream_pool(monkeypatch):
+    """Let a few dozen sequences drive stream()/annotate() into a real pool:
+    the spawn gates and per-worker sizes drop from thousands to 10, and every
+    pool the stream builds is recorded."""
+    for name in ("_POOL_THRESHOLD_HMMER_STREAM", "_POOL_THRESHOLD_PROFILE_STREAM",
+                 "_POOL_SEQS_PER_WORKER_HMMER", "_POOL_SEQS_PER_WORKER_NW"):
+        monkeypatch.setattr(runner, name, 10)
+    monkeypatch.setattr(runner, "_GrowingPool", _RecordingPool)
+    _RecordingPool.events = []
+    return _RecordingPool.events
+
+
+# ~60 unique antibody chains (each mutant set also contains its unmutated
+# parent, so VH recurs as a duplicate), plus the shapes the row writer
+# special-cases: an unannotated protein and a two-domain scFv.
+_STREAM_SEQS = (
+    point_mutants(VH, "RRDYRFDMGFDY", 20)
+    + point_mutants(VH, "RRDYRFDMGFDY", 20, offset=5)
+    + point_mutants(VL, "QHSRDLPLT", 20)
+    + [VH, LYSOZYME, VH + "GGGGSGGGGSGGGGS" + VL]
+)
+
+
+class TestPooledStreamMatchesSerial:
+    """stream()/annotate() over a pool must produce exactly what ncpu=1 does.
+
+    This is the path the CLI takes above 2,500 sequences: rows are built inside
+    the workers and only merged by the writer, so a worker-side bug (the
+    per-call layout cache was one) shows up nowhere else.
+    """
+
+    @pytest.mark.parametrize("annotate_regions", [False, True])
+    @pytest.mark.parametrize("backend", ["hmmer", "nw"])
+    def test_annotate_counted_input(self, tmp_path, small_stream_pool, backend, annotate_regions):
+        from gracer import annotate
+
+        kw = dict(backend=backend, annotate_regions=annotate_regions,
+                  assign_germline=True, batch_size=25)
+        serial, pooled = tmp_path / "serial.tsv", tmp_path / "pooled.tsv"
+        annotate(_STREAM_SEQS, str(serial), ncpu=1, **kw)
+        assert small_stream_pool == []
+        annotate(_STREAM_SEQS, str(pooled), ncpu=4, **kw)
+
+        # A list is counted, so the pool is sized once from the total.
+        assert small_stream_pool == [("spawn", 4), ("terminate", 4)]
+        assert pooled.read_bytes() == serial.read_bytes()
+
+    @pytest.mark.parametrize("backend", ["hmmer", "nw"])
+    def test_annotate_generator_grows_the_pool(self, tmp_path, small_stream_pool, backend):
+        from gracer import annotate
+
+        serial, pooled = tmp_path / "serial.tsv", tmp_path / "pooled.tsv"
+        annotate(_STREAM_SEQS, str(serial), ncpu=1, backend=backend, batch_size=10)
+        annotate(iter(_STREAM_SEQS), str(pooled), ncpu=4, backend=backend, batch_size=10)
+
+        # Uncountable input: spawn at the gate sized to what has been seen,
+        # then grow at doublings up to ncpu.
+        assert small_stream_pool[0] == ("spawn", 1)
+        assert [w for e, w in small_stream_pool if e == "grow"] == [2, 4]
+        assert small_stream_pool[-1] == ("terminate", 4)
+        assert pooled.read_bytes() == serial.read_bytes()
+
+    def test_repeated_pooled_annotate_calls_agree(self, tmp_path, small_stream_pool):
+        """The worker-side layout cache must be keyed per annotate() call; a
+        process-wide key made later calls drop position columns."""
+        from gracer import annotate
+
+        ref = tmp_path / "ref.tsv"
+        annotate(_STREAM_SEQS, str(ref), ncpu=1, backend="nw", batch_size=25)
+        for i in range(3):
+            out = tmp_path / f"call{i}.tsv"
+            annotate(_STREAM_SEQS, str(out), ncpu=4, backend="nw", batch_size=25)
+            assert out.read_bytes() == ref.read_bytes(), f"pooled call {i} diverged"
+
+    @pytest.mark.parametrize("backend", ["hmmer", "nw"])
+    def test_stream_with_ids_generator(self, small_stream_pool, backend):
+        from gracer import stream_with_ids
+
+        pairs = [(f"s{i}", s) for i, s in enumerate(_STREAM_SEQS)]
+        serial = list(stream_with_ids(pairs, ncpu=1, backend=backend, batch_size=10))
+        pooled = list(stream_with_ids(iter(pairs), ncpu=4, backend=backend, batch_size=10))
+
+        assert ("grow", 4) in small_stream_pool
+        assert [i for i, _ in pooled] == [i for i, _ in pairs]
+        for (_, a), (_, b) in zip(serial, pooled):
+            assert [(d.chain_type, d.start, d.end, list(d.numbering)) for d in a.domains] == \
+                [(d.chain_type, d.start, d.end, list(d.numbering)) for d in b.domains]
+
+    def test_abandoned_stream_terminates_its_pool(self, small_stream_pool):
+        from gracer import stream
+
+        gen = stream(iter(_STREAM_SEQS), ncpu=4, backend="nw", batch_size=10)
+        next(gen)
+        assert small_stream_pool and small_stream_pool[0][0] == "spawn"
+        gen.close()
+        assert small_stream_pool[-1][0] == "terminate"

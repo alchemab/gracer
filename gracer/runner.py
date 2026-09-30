@@ -23,7 +23,13 @@ from .io import (
     _stream_id_seq_from_file,
     _stream_sequences_from_file,
 )
-from .annotation.germline import _batch_germline_assignment, _DomainSpec, _ensure_loaded, all_species
+from .annotation.germline import (
+    _batch_germline_assignment,
+    _DomainSpec,
+    _ensure_loaded,
+    all_species,
+    has_c_references,
+)
 from .loci import ALL_CHAINS, IG_CHAINS
 from .numbering import StateVector
 from .numbering.compact import _CompactNumbering
@@ -414,6 +420,28 @@ def _notify_nw_truncation(message: str | None) -> None:
 def _maybe_notify_nw_truncation(results: list[SequenceResult]) -> None:
     if not _nw_truncation_notified:   # skip the scan once the notice is out
         _notify_nw_truncation(_nw_truncation_message(results))
+
+
+# ── Missing C-gene references (one per process) ──────────────────────────────
+# IMGT/GENE-DB — the default source — carries V/J/D only, so assign_c_gene on a
+# default build returns an empty c_call for every sequence with nothing to say
+# why. Fires at most once per process, like the warnings around it.
+_no_c_genes_notified = False
+
+
+def _maybe_warn_no_c_genes(assign_c_gene: bool, species: list[str] | None) -> None:
+    global _no_c_genes_notified
+    if not assign_c_gene or _no_c_genes_notified or has_c_references(species):
+        return
+    _no_c_genes_notified = True
+    scope = f" for species {sorted(species)!r}" if species else ""
+    print(
+        f"gracer: C-gene assignment was requested but the germline database has "
+        f"no C-gene references{scope}, so c_call will be empty. IMGT/GENE-DB "
+        "builds carry V/J/D genes only; add an OGRDB source or a custom FASTA "
+        "with C-REGION records to the build config.",
+        file=sys.stderr, flush=True,
+    )
 
 
 # ── Empty-filter warning (one per process) ───────────────────────────────────
@@ -1193,6 +1221,7 @@ def number(
     # `species` filters the HMM/NW profile set as well as germline scoring.
     # The igblast backends returned above, so this is only ever the HMM/NW path.
     _maybe_warn_empty_filter(database, species, frozenset(restrict))
+    _maybe_warn_no_c_genes(assign_c_gene, species)
 
     # number() knows the whole input, so it can size the pool to it rather than
     # gating a jump to ncpu; a width of 1 means the serial path below. With a
@@ -1367,6 +1396,7 @@ def _stream_iter(
     # `species` filters the HMM/NW profile set as well as germline scoring.
     # The igblast backends returned above, so this is only ever the HMM/NW path.
     _maybe_warn_empty_filter(database, species, frozenset(restrict))
+    _maybe_warn_no_c_genes(assign_c_gene, species)
 
     def _unpack(items: list[Any]) -> tuple[list[str] | None, list[str]]:
         """Rows mode carries (id, seq) pairs; the result mode plain sequences."""

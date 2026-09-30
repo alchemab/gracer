@@ -20,24 +20,13 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from utils import DATASETS, REGION_COLS
+from utils import DATASETS, REGION_COLS, parse_numbering
 
 import pandas as pd
 
 DATA_DIR = Path(__file__).parent / "results" / "data"
 TOOLS = ["gracer_hmmer", "gracer_nw", "anarci", "anarcii", "antpack", "immunum"]
 REFERENCE = "gracer_hmmer"
-
-
-def parse_numbering(s):
-    if pd.isna(s) or not s:
-        return {}
-    d = {}
-    for tok in str(s).split("|"):
-        if ":" in tok:
-            pos, aa = tok.split(":", 1)
-            d[pos] = aa
-    return d
 
 
 def load_tool(tool: str) -> pd.DataFrame:

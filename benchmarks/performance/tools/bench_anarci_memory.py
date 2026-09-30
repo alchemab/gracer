@@ -23,7 +23,6 @@ from utils import (
     read_fasta_named, sample_sequences, silence_fd, write_fasta_sample,
 )
 
-RESULTS_DIR = Path(__file__).parent.parent / "results"
 
 try:
     from anarci import run_anarci as _anarci_run

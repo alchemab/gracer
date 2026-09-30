@@ -10,11 +10,12 @@ which made the comparison meaningless: gracer runs its work in a spawned
 multiprocessing.Pool, so it was reported at 2-5 MB when the real figure is
 near 2 GB.
 
-Usage (from benchmarks/performance/):
-    python memory.py
-    python memory.py --datasets oas_heavy --counts 1000 5000 10000 50000 100000
-    python memory.py --exclude-tools anarci --ncpu 8
-    python memory.py --tools gracer_hmmer gracer_nw --repeats 3
+Usage (from the repository root; ``python benchmarks/performance/memory.py``
+takes the same arguments):
+    python -m benchmarks.performance memory
+    python -m benchmarks.performance memory --datasets oas_heavy --counts 1000 5000 10000 50000 100000
+    python -m benchmarks.performance memory --exclude-tools anarci --ncpu 8
+    python -m benchmarks.performance memory --tools gracer_hmmer gracer_nw --repeats 3
 
 ``--repeats`` records the median of N runs per point rather than a single
 measurement. gracer's peak depends on how many pool workers happen to be
@@ -40,30 +41,15 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import pandas as pd
 
+from plot import colours_for, label_for, ordered_keys
+
 RESULTS_DIR = Path(__file__).parent / "results"
 TOOLS_DIR = Path(__file__).parent / "tools"
 
-# ── Styling ───────────────────────────────────────────────────────────────────
-
-PALETTE = {
-    "gracer_hmmer":   "#1565C0",
-    "gracer_nw":      "#42A5F5",
-    "immunum_polars": "#2E7D32",
-    "antpack_batch":  "#AD1457",
-    "anarci":         "#616161",
-    "anarci_1cpu":    "#BDBDBD",
-}
-
-DISPLAY_LABELS = {
-    "gracer_hmmer":   "GRACER HMMER",
-    "gracer_nw":      "GRACER NW",
-    "immunum_polars": "immunum",
-    "antpack_batch":  "antpack",
-    "anarci":         "ANARCI (ncpu=10)",
-    "anarci_1cpu":    "ANARCI (ncpu=1)",
-}
-
-KEY_ORDER = [
+# Legend order. Colours and labels are shared with the speed plots (plot.py);
+# tools not listed here, such as the opt-in _number/_annotate variants, are
+# appended rather than dropped.
+LEGEND_ORDER = [
     "gracer_hmmer", "gracer_nw", "antpack_batch", "immunum_polars",
     "anarci", "anarci_1cpu",
 ]
@@ -206,7 +192,8 @@ def run_memory_benchmark(
 
 def plot_results(df: pd.DataFrame, dataset: str, out_dir: Path) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
-    present = [k for k in KEY_ORDER if k in df["tool"].values]
+    present = ordered_keys(df["tool"].unique(), LEGEND_ORDER)
+    colour = colours_for(present)
 
     fig, axes = plt.subplots(1, 2, figsize=(14, 5))
     handles = []
@@ -222,8 +209,8 @@ def plot_results(df: pd.DataFrame, dataset: str, out_dir: Path) -> None:
                 y = y / (sub["n"] / 1000)
             line, = ax.plot(
                 sub["n"], y, marker="o",
-                label=DISPLAY_LABELS.get(tool, tool),
-                color=PALETTE.get(tool, "grey"),
+                label=label_for(tool).replace("\n", " "),
+                color=colour[tool],
             )
             if ax is axes[0]:
                 handles.append(line)
@@ -239,7 +226,7 @@ def plot_results(df: pd.DataFrame, dataset: str, out_dir: Path) -> None:
 
     fig.legend(
         handles=handles,
-        labels=[DISPLAY_LABELS.get(t, t) for t in present],
+        labels=[label_for(t).replace("\n", " ") for t in present],
         loc="center right",
         bbox_to_anchor=(1.15, 0.5),
         fontsize=8,

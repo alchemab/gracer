@@ -19,15 +19,14 @@ if a stale backup or stale snapshot directory is present, to avoid clobbering
 work from a prior interrupted run.
 
 Usage (from repo root):
-    python benchmarks/qualitative/bench_ogrdb_vs_genedb.py
-    python benchmarks/qualitative/bench_ogrdb_vs_genedb.py --n 5000
-    python benchmarks/qualitative/bench_ogrdb_vs_genedb.py --skip-build
+    python benchmarks/databases/bench_ogrdb_vs_genedb.py
+    python benchmarks/databases/bench_ogrdb_vs_genedb.py --n 5000
+    python benchmarks/databases/bench_ogrdb_vs_genedb.py --skip-build
 """
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -128,7 +127,7 @@ def build_snapshots(force: bool) -> None:
             print(f"[build] {name}: building from {meta['config'].name}")
             _clear_db()
             subprocess.run(
-                ["gracer", "--build", "--build-config", str(meta["config"]), "--force"],
+                ["gracer", "db", "build", "--build-config", str(meta["config"]), "--force"],
                 check=True,
             )
             if not DB_DIR.exists():
@@ -260,7 +259,6 @@ def _classify(call: str | None, exclusive: set[str], shared_set: set[str]) -> st
 def _compare_one_chain(frames: dict, outdir: Path, chain: str) -> dict:
     """Run the full comparison on sequences of a single chain type. Returns summary."""
     from collections import Counter
-    import pandas as pd
 
     out = outdir / chain
     out.mkdir(parents=True, exist_ok=True)

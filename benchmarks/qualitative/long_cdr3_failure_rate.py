@@ -1,6 +1,6 @@
 """Measure the §S4 raw-HMM long-CDR3 alignment failure rate at swept I→I values.
 
-Reproduces paper/publication_draft3.md §S4 "Empirical validation". For each
+Reproduces publication/publication_draft.md §S4 "Empirical validation". For each
 requested `_JUNCTION_II` value, counts how many sequences exhibit the
 truncation-with-Cys-anchor pattern the tuning is designed to eliminate.
 
@@ -38,6 +38,7 @@ from gracer.numbering import hmm as hmm_mod  # noqa: E402
 
 
 PAIRED_1287156 = DATA_DIR / "1287156_1_Paired_All.csv.gz"
+_ORIGINAL_IG_CHAINS = hmm_mod._IG_CHAINS
 
 
 def _filter_and_take(seqs: list[str], n: int) -> list[str]:
@@ -85,24 +86,17 @@ def _apply_junction(ii: float | None) -> None:
     """Configure `_tune_junction_transitions` for the next `_get_hmms` call.
 
     `ii=None` disables tuning entirely (baseline hmmbuild transitions).
+
+    Sets the module globals `_tune_junction_transitions` reads at call time, so
+    the production tuning function runs unmodified. This only reaches HMMs
+    loaded in this process, which holds because `run_hmmer` is called
+    directly (pyhmmer threads, no spawned pool).
     """
     hmm_mod._hmm_cache.clear()
-    if ii is None:
-        hmm_mod._tune_junction_transitions = lambda hmm: None  # type: ignore[assignment]
-        return
-    js, ig, as_str = hmm_mod._JUNCTION_STATE, hmm_mod._IG_CHAINS, hmm_mod._as_str
-    im = 1.0 - ii
-
-    def _tune(hmm):
-        if hmm.M < js + 1:
-            return
-        if as_str(hmm.name).split("_")[-1] not in ig:
-            return
-        t = hmm.transition_probabilities
-        t[js][3] = im
-        t[js][4] = ii
-
-    hmm_mod._tune_junction_transitions = _tune  # type: ignore[assignment]
+    hmm_mod._IG_CHAINS = frozenset() if ii is None else _ORIGINAL_IG_CHAINS
+    if ii is not None:
+        hmm_mod._JUNCTION_II = ii
+        hmm_mod._JUNCTION_IM = 1.0 - ii
 
 
 def _count_failures(seqs: list[str], ncpu: int) -> int:

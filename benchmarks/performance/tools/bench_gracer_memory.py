@@ -18,7 +18,6 @@ from utils import (
     sample_sequences, write_fasta_sample,
 )
 
-RESULTS_DIR = Path(__file__).parent.parent / "results"
 
 try:
     import gracer

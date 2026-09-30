@@ -73,4 +73,4 @@ benchmarks/qualitative/dd_fusion/nt_validation_per_candidate.tsv
 ideas.md
 
 # Paper build artefacts (regenerated from the markdown source)
-paper/*.docx
+publication/*.docx

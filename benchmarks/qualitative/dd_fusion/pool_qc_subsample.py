@@ -114,7 +114,7 @@ def process_group(cell: str, donor: str, rows: list[dict]) -> dict:
     kind = rows[0]["kind"]
     frames = []
     for r in rows:
-        local = Path(r["local_path"])
+        local = DATA_DIR / r["local_path"]
         if not local.exists():
             print(f"  MISSING: {local}", file=sys.stderr)
             continue

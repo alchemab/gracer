@@ -182,40 +182,74 @@ IMGT_REGIONS = {
 REGION_COLS = list(IMGT_REGIONS.keys())
 
 
-def load_all_sequences(dataset: str) -> list[str]:
-    """Load all amino acid sequences from a dataset as a flat list.
+def load_sequences(dataset: str, n: int | None = None) -> list[str]:
+    """Load up to ``n`` amino acid sequences from a dataset (all when ``None``).
+
+    The qualitative scripts compare tools row by row on the first ``n``
+    sequences, so the order and composition returned here for a given ``n``
+    is part of every result CSV they write:
+
+    - ``paired`` / ``ots_paired`` return all heavy (beta) chains, then all
+      light (alpha) chains, from the same ``(n + 1) // 2`` pairs.
+    - ``ots_paired`` keeps only complete pairs and, when ``n`` is given, takes
+      a seeded random sample of them rather than the first rows.
+    - ``plabdab_nano_vhh`` and the multi-file bulk datasets deduplicate
+      before slicing, so ``n`` is not spent on repeats.
 
     Auto-downloads any missing files listed in ``DATASETS[dataset]`` (see
     ``ensure_dataset``). Existing files are left untouched.
     """
     ensure_dataset(dataset)
     path = DATASETS[dataset]
+    rows = None if n is None else (n + 1) // 2
     if dataset in ("oas_heavy", "oas_kappa", "oas_lambda"):
-        df = pd.read_csv(path, skiprows=1, usecols=["sequence_alignment_aa"])
-        return df["sequence_alignment_aa"].dropna().drop_duplicates().tolist()
+        df = pd.read_csv(path, skiprows=1, usecols=["sequence_alignment_aa"], nrows=n)
+        seqs = df["sequence_alignment_aa"].dropna().tolist()
     elif dataset == "paired":
         df = pd.read_csv(
             path,
             skiprows=1,
             usecols=["sequence_alignment_aa_heavy", "sequence_alignment_aa_light"],
+            nrows=rows,
         )
-        heavy = df["sequence_alignment_aa_heavy"].dropna().tolist()
-        light = df["sequence_alignment_aa_light"].dropna().tolist()
-        return heavy + light
+        seqs = (df["sequence_alignment_aa_heavy"].dropna().tolist()
+                + df["sequence_alignment_aa_light"].dropna().tolist())
+    elif dataset == "ots_paired":
+        cols = ["sequence_alignment_aa_beta", "sequence_alignment_aa_alpha"]
+        df = pd.concat([pd.read_csv(p, skiprows=1, usecols=cols) for p in path],
+                       ignore_index=True).dropna(subset=cols)
+        if rows is not None:
+            df = df.sample(n=min(rows, len(df)), random_state=42).reset_index(drop=True)
+        seqs = (df["sequence_alignment_aa_beta"].tolist()
+                + df["sequence_alignment_aa_alpha"].tolist())
+    elif dataset == "plabdab_nano_vhh":
+        # ~4.5k rows but only ~2k unique sequences.
+        df = pd.read_csv(path, usecols=["sequence"]).dropna()
+        seqs = df["sequence"].drop_duplicates().tolist()
+    elif dataset in ("oas_camelid_heavy", "hiv_bulk_heavy"):
+        # Raw sequence_alignment_aa only: OAS's own ANARCI-derived annotations
+        # are what each tool recomputes.
+        df = pd.concat([pd.read_csv(p, skiprows=1, usecols=["sequence_alignment_aa"])
+                        for p in path], ignore_index=True)
+        seqs = df["sequence_alignment_aa"].dropna().drop_duplicates().tolist()
     elif dataset == "therasabdab":
         df = pd.read_csv(path)
-        heavy = df["HeavySequence"].dropna().tolist()
-        light = df["LightSequence"].dropna().tolist()
-        return (heavy + light)
-    elif dataset == "hiv_bulk_heavy":
-        all_seqs: list[str] = []
-        for p in path:
-            df = pd.read_csv(p, skiprows=1, usecols=["sequence_alignment_aa"])
-            all_seqs.extend(df["sequence_alignment_aa"].dropna().tolist())
-        # De-dup across files
-        return list(dict.fromkeys(all_seqs))
+        # Single-chain entries carry a literal "na" in the missing chain's column.
+        seqs = [s for col in ("HeavySequence", "LightSequence")
+                for s in df[col].dropna() if s.lower() != "na"]
     else:
         raise ValueError(f"Unknown dataset: {dataset!r}. Choose from: {list(DATASETS)}")
+    return seqs if n is None else seqs[:n]
+
+
+def load_all_sequences(dataset: str) -> list[str]:
+    """Every unique sequence in a dataset, in file order.
+
+    Deduplicated for every dataset: gracer's ``number()`` deduplicates its
+    input and the other tools do not, so repeats in a speed sample would
+    flatter gracer.
+    """
+    return list(dict.fromkeys(load_sequences(dataset)))
 
 
 def sample_sequences(
@@ -275,6 +309,32 @@ def numbering_str(pairs: list[tuple]) -> str:
             label = str(pos)
         parts.append(f"{label}:{aa}")
     return "|".join(parts)
+
+
+def parse_numbering(s) -> dict[str, str]:
+    """Inverse of ``numbering_str``: 'pos:aa|pos:aa|...' → ``{pos: aa}``.
+
+    NaN or empty (a tool that numbered nothing) gives ``{}``.
+    """
+    if pd.isna(s) or not s:
+        return {}
+    out: dict[str, str] = {}
+    for tok in str(s).split("|"):
+        if ":" in tok:
+            pos, aa = tok.split(":", 1)
+            out[pos] = aa
+    return out
+
+
+def len_nogap(s) -> int:
+    """Residues in a region string, not counting '-' or '.' gap characters.
+
+    NaN or empty gives 0. The HIV rescue table and its figure both bucket by
+    this, so they must count the same way.
+    """
+    if pd.isna(s) or not s:
+        return 0
+    return len(str(s).replace("-", "").replace(".", ""))
 
 
 def write_fasta_sample(seqs: Iterable[str], path: Path) -> Path:
@@ -444,11 +504,22 @@ def sweep_counts(
 def save_bench_results(
     results: dict[int, dict[str, list[float]]], out_dir: Path, filename: str,
 ) -> Path:
-    """Serialize per-count timings to JSON under ``out_dir``."""
+    """Merge per-count timings into the JSON under ``out_dir``.
+
+    Merged rather than overwritten, the same policy as memory.py: a run over a
+    new count or a subset of backends adds to what is recorded instead of
+    dropping every measurement it did not repeat (a ``--counts 1000`` run used
+    to wipe the 100k timings behind the published table).
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / filename
+    merged: dict[str, dict[str, list[float]]] = (
+        json.loads(out.read_text()) if out.exists() else {}
+    )
+    for count, timings in results.items():
+        merged.setdefault(str(count), {}).update(timings)
     with open(out, "w") as fh:
-        json.dump({str(k): v for k, v in results.items()}, fh, indent=2)
+        json.dump(dict(sorted(merged.items(), key=lambda kv: int(kv[0]))), fh, indent=2)
     print(f"\nData → {out}")
     return out
 

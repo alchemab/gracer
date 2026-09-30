@@ -1,9 +1,9 @@
 """
-Figure — §3.8 pooled HIV-donor long-CDR3 rescue rate as a curve over CDR3 length.
+Figure 5 — §3.8 pooled HIV-donor long-CDR3 rescue rate as a curve over CDR3 length.
 
-Companion to `plot_hiv_rescue_per_donor.py`: same underlying merged data,
-but pooled across the three donors and plotted as the aggregate rescue-rate
-curve that matches Table 9 in the draft. Wilson 95% CIs are drawn as a
+Pools the three donors' merged GRACER/ANARCI results (from
+`analyze_hiv_rescue.py`) into the aggregate rescue-rate curve that matches
+Table 9 in the draft. Wilson 95% CIs are drawn as a
 ribbon; unique-CDR3 counts per bucket appear as a faint log-scale
 background bar for scale context.
 
@@ -12,7 +12,11 @@ Usage (from benchmarks/):
 """
 from __future__ import annotations
 
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+from utils import len_nogap  # noqa: E402
 
 import matplotlib
 matplotlib.use("Agg")
@@ -35,12 +39,6 @@ BUCKETS = [
 ]
 
 
-def _len_nogap(s):
-    if pd.isna(s) or not s:
-        return 0
-    return sum(1 for c in str(s) if c != "-")
-
-
 def _wilson(k: float, n: float, z: float = 1.96):
     if n == 0:
         return (0.0, 0.0)
@@ -60,9 +58,9 @@ def load_pooled() -> pd.DataFrame:
         m["donor"] = donor
         frames.append(m)
     m = pd.concat(frames, ignore_index=True)
-    m["gh_cdr3_len"] = m["gh_cdr3"].apply(_len_nogap)
-    m["gh_fr4_len"] = m["gh_fwr4"].apply(_len_nogap)
-    m["an_fr4_len"] = m["an_fwr4"].apply(_len_nogap)
+    m["gh_cdr3_len"] = m["gh_cdr3"].apply(len_nogap)
+    m["gh_fr4_len"] = m["gh_fwr4"].apply(len_nogap)
+    m["an_fr4_len"] = m["an_fwr4"].apply(len_nogap)
     m["gh_full"] = m["gh_fr4_len"] >= FR4_MIN
     m["an_full"] = m["an_fr4_len"] >= FR4_MIN
     return m

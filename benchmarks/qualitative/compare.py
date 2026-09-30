@@ -23,7 +23,7 @@ from utils import (
     REGION_COLS,
     SCHEME,
     chain_restrict,
-    ensure_dataset,
+    load_sequences,
     numbering_str,
     region_from_pos_aa,
     silence_fd,
@@ -32,72 +32,6 @@ from utils import (
 import pandas as pd
 
 RESULTS_DIR = Path(__file__).parent / "results" / "data"
-
-# ── Dataset loading (qualitative: load first N, keep order) ──────────────────
-
-def load_sequences_ordered(dataset: str, n: int) -> list[str]:
-    """Load first n sequences from a dataset in order (no dedup / shuffle)."""
-    ensure_dataset(dataset)
-    path = DATASETS[dataset]
-    if dataset in ("oas_heavy", "oas_kappa", "oas_lambda"):
-        df = pd.read_csv(path, skiprows=1, usecols=["sequence_alignment_aa"], nrows=n)
-        return df["sequence_alignment_aa"].dropna().tolist()[:n]
-    elif dataset == "paired":
-        rows_needed = (n + 1) // 2
-        df = pd.read_csv(
-            path,
-            skiprows=1,
-            usecols=["sequence_alignment_aa_heavy", "sequence_alignment_aa_light"],
-            nrows=rows_needed,
-        )
-        heavy = df["sequence_alignment_aa_heavy"].dropna().tolist()
-        light = df["sequence_alignment_aa_light"].dropna().tolist()
-        seqs = heavy + light
-        return seqs[:n]
-    elif dataset == "ots_paired":
-        # 5 OTS files aggregated → deterministic subsample of complete TRA/TRB pairs.
-        rows_needed = (n + 1) // 2
-        dfs = []
-        for p in path:  # list of paths
-            dfs.append(pd.read_csv(
-                p,
-                skiprows=1,
-                usecols=["sequence_alignment_aa_beta", "sequence_alignment_aa_alpha"],
-            ))
-        df = pd.concat(dfs, ignore_index=True)
-        df = df.dropna(subset=["sequence_alignment_aa_beta", "sequence_alignment_aa_alpha"])
-        rows_needed = min(rows_needed, len(df))
-        df = df.sample(n=rows_needed, random_state=42).reset_index(drop=True)
-        beta = df["sequence_alignment_aa_beta"].tolist()
-        alpha = df["sequence_alignment_aa_alpha"].tolist()
-        seqs = beta + alpha
-        return seqs[:n]
-    elif dataset == "plabdab_nano_vhh":
-        # Deduplicate by sequence before slicing so we don't waste n on duplicates
-        # (PLAbDab-nano has ~4.5k rows, ~2k unique sequences).
-        df = pd.read_csv(path, usecols=["sequence"]).dropna()
-        seqs = df["sequence"].drop_duplicates().tolist()
-        return seqs[:n]
-    elif dataset == "oas_camelid_heavy":
-        # Concat multiple OAS camelid Heavy_Bulk files, use raw sequence_alignment_aa
-        # (ignoring OAS's ANARCI-derived annotations which are re-computed by
-        # each tool). Preserve order across files; dedup only by identical raw seq.
-        dfs = []
-        for p in path:  # list of paths
-            dfs.append(pd.read_csv(p, skiprows=1, usecols=["sequence_alignment_aa"]))
-        df = pd.concat(dfs, ignore_index=True)
-        df = df["sequence_alignment_aa"].dropna().drop_duplicates()
-        seqs = df.tolist()
-        return seqs[:n]
-    elif dataset == "therasabdab":
-        df = pd.read_csv(path)
-        heavy = df["HeavySequence"].dropna().pipe(lambda s: s[s.str.lower() != "na"]).tolist()
-        light = df["LightSequence"].dropna().pipe(lambda s: s[s.str.lower() != "na"]).tolist()
-        seqs = heavy + light
-        return seqs[:n]
-    else:
-        raise ValueError(f"Unknown dataset: {dataset!r}")
-
 
 # ── Per-tool runners ──────────────────────────────────────────────────────────
 
@@ -321,7 +255,7 @@ def main():
 
     for dataset in args.datasets:
         print(f"\n{'='*60}\nDataset: {dataset} — first {args.n:,} sequences\n{'='*60}")
-        seqs = load_sequences_ordered(dataset, args.n)
+        seqs = load_sequences(dataset, args.n)
         print(f"  Loaded {len(seqs):,} sequences")
         restrict = chain_restrict(dataset)
 

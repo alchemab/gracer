@@ -6,7 +6,6 @@ Parallel: 8 concurrent downloads (polite to OAS).
 from __future__ import annotations
 
 import csv
-import os
 import sys
 import time
 import urllib.request
@@ -15,6 +14,7 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
 MANIFEST = BASE / "download_manifest.tsv"
+DATA_DIR = BASE.parent.parent / "data"  # manifest local_path is relative to this
 WORKERS = 8
 
 
@@ -24,7 +24,7 @@ def load_manifest() -> list[dict]:
 
 
 def download_one(row: dict) -> tuple[str, str, int]:
-    local = Path(row["local_path"])
+    local = DATA_DIR / row["local_path"]
     if local.exists() and local.stat().st_size > 0:
         return row["file"], "skip", local.stat().st_size
     local.parent.mkdir(parents=True, exist_ok=True)

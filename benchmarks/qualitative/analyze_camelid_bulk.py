@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from utils import REGION_COLS  # noqa: E402
+from utils import REGION_COLS, parse_numbering  # noqa: E402
 
 import pandas as pd  # noqa: E402
 
@@ -33,17 +33,6 @@ DATASET = "oas_camelid_heavy"
 TOOLS = ["gracer_hmmer", "gracer_nw", "anarci", "anarcii", "antpack", "immunum"]
 REFERENCE = "gracer_nw"
 STRONG_VHH_THRESHOLD = 0.75
-
-
-def parse_numbering(s):
-    if pd.isna(s) or not s:
-        return {}
-    d = {}
-    for tok in str(s).split("|"):
-        if ":" in tok:
-            pos, aa = tok.split(":", 1)
-            d[pos] = aa
-    return d
 
 
 def numbering_str_to_tuples(s):

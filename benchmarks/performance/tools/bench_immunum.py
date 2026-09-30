@@ -11,9 +11,9 @@ For contrast: gracer / anarci / antpack return list[dataclass] because they
 have no columnar API — per-row Python-object construction is their unavoidable
 output shape and is (correctly) included in their bench numbers.
 
-If you want to compare "list-of-Python-objects" against gracer head-to-head
-regardless of native shape, see bench_column_vs_objects.py which quantifies
-the materialisation tax separately (~0.65s / 50k at time of writing).
+Materialising the Struct column into per-row Python objects afterwards (the
+head-to-head "list of objects" comparison) was measured once at ~0.65 s per
+50k sequences, so it does not change immunum's ranking.
 """
 from __future__ import annotations
 

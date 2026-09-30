@@ -63,7 +63,6 @@ from utils import DATASETS
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import numpy as np
 import pandas as pd
 
 # ── Configuration ─────────────────────────────────────────────────────────────
@@ -175,7 +174,7 @@ def compute_pass_rate(df: pd.DataFrame, mask: pd.Series) -> float:
 def load_oas_germline_ref(dataset: str, n: int) -> pd.DataFrame | None:
     """
     Load the OAS source file for `dataset` and return a DataFrame aligned
-    row-by-row with the tool CSVs (which use compare.load_sequences_ordered:
+    row-by-row with the tool CSVs (which use utils.load_sequences:
     first n non-null sequence_alignment_aa rows in file order).
 
     Returns None if the source is not a single-file OAS dump (i.e., we cannot

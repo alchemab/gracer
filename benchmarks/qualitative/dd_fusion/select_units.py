@@ -6,7 +6,7 @@ Inputs: oas_Jaffe_2022_inventory.json, oas_Rubelt_2016_inventory.json
 Outputs:
     download_manifest.tsv: tab-separated list of files to download
         columns: cell, donor, study, kind (paired|unpaired), btype, isotype,
-                 unique_n, url, local_path
+                 unique_n, url, local_path (relative to benchmarks/data/)
 
 Cells of the 2x2 design:
     naive_sc       — Jaffe BType=Naive-B-Cells, all isotypes (cell sorted)
@@ -119,7 +119,8 @@ def select() -> list[dict]:
     for r in out:
         study_dir = "jaffe_2022" if r["study"] == "Jaffe_2022" else "rubelt_2016"
         r["url"] = URL.format(kind=r["kind"], study=r["study"], file=r["file"])
-        r["local_path"] = str(DATA_DIR / study_dir / r["file"])
+        # Relative to benchmarks/data/ so the committed manifest works on any checkout.
+        r["local_path"] = f"{study_dir}/{r['file']}"
     return out
 
 

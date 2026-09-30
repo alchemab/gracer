@@ -18,7 +18,6 @@ from utils import (
     read_fasta_seqs, sample_sequences, write_fasta_sample,
 )
 
-RESULTS_DIR = Path(__file__).parent.parent / "results"
 
 try:
     import immunum.polars as _imp

@@ -1,0 +1,88 @@
+# Performance benchmarks
+
+Wall time, peak memory and profiles for GRACER and the tools it is compared
+against (ANARCI, ANARCII, AntPack, immunum). Setup and shared conventions are
+in the [benchmarks README](../README.md).
+
+Everything runs through one entry point, from the repository root:
+
+```bash
+python -m benchmarks.performance speed    --counts 1000 5000 50000
+python -m benchmarks.performance germline
+python -m benchmarks.performance regions
+python -m benchmarks.performance memory   --counts 1000 50000 --repeats 3
+python -m benchmarks.performance profile  --count 500
+```
+
+Each command runs every tool in its own fresh interpreter, then redraws the
+plot from everything recorded so far. Results land in [results/](results/).
+
+## Commands
+
+| Command | Measures | Tools | Output |
+| --- | --- | --- | --- |
+| `speed` | Numbering wall time | gracer (hmmer, nw), ANARCI, AntPack, immunum; ANARCII with `--anarcii` | `speed_<tool>_<dataset>.json`, `speed_<dataset>.png` |
+| `germline` | Numbering + V/J assignment wall time | gracer (hmmer, nw, igblastp if on PATH), ANARCI, AntPack | `germline_<tool>_<dataset>.json`, `germline_<dataset>.png` |
+| `regions` | Raw sequence → CDR/FWR strings | gracer, AntPack, immunum; ANARCII with `--anarcii` (ANARCI has no region API) | `regions_<dataset>.json`, `regions_<dataset>.png` |
+| `memory` | Peak RSS over the whole process tree | as `speed`, plus ANARCI at `ncpu=1` | `memory_all.csv`, `memory_<dataset>.png` |
+| `profile` | cProfile of `number()`, or `run_hmmer` across an ncpu sweep | gracer | stdout |
+
+`speed`, `germline` and `regions` share `--dataset`, `--counts`, `--repeats`,
+`--ncpu` (default 10) and `--outdir`. `speed` and `germline` also take
+`--exclude-tools`. An excluded tool's earlier results are kept and still
+plotted.
+
+`memory` and `profile` pass every argument through to
+[memory.py](memory.py) and [profile_pipeline.py](profile_pipeline.py); run
+`python -m benchmarks.performance memory -h` for the options.
+Memory-specific notes:
+
+- `--tools` picks tools. The `gracer_*_number` and `gracer_*_annotate`
+  variants measure `number()` and `annotate()` instead of `stream()`, and
+  are opt-in.
+- `--repeats N` records the median of N runs. Use 3 for anything you quote:
+  gracer's peak depends on how many pool workers happen to be active, and a
+  busy machine reads low.
+- On macOS, summing RSS over a forked process tree double-counts shared
+  pages (there is no PSS). ANARCI forks, so its figures are an upper bound.
+  gracer spawns its workers rather than forking, so it is unaffected.
+
+For gracer variants outside the defaults, call the tool script directly.
+Its results are merged into the same JSON and plotted next to the rest:
+
+```bash
+python benchmarks/performance/tools/bench_gracer.py --apis number stream annotate
+python benchmarks/performance/tools/bench_gracer.py --schemes imgt chothia
+python benchmarks/performance/plot.py --kind speed    # redraw without re-running
+```
+
+## Reproducing the paper
+
+| Paper | Command |
+| --- | --- |
+| Table 1, numbering column | `python -m benchmarks.performance speed --counts 100000` |
+| Table 1, germline / region columns | `germline --counts 100000`, `regions --counts 100000` |
+| Table 3, Figure 2, §S8 | `python -m benchmarks.performance memory --datasets hiv_bulk_heavy --counts 1000 5000 10000 50000 100000 250000 500000 1000000 2000000 --repeats 3` |
+| Table 3, ANARCI row | the same with `--tools anarci --counts 1000 5000 10000 50000 100000` |
+| Table S8 (per-worker footprint) | `python -m benchmarks.performance.tools.bench_worker_footprint --backend hmmer` (and `--backend nw`) |
+
+## Layout
+
+- [\_\_main\_\_.py](__main__.py): the entry point above.
+- [memory.py](memory.py): memory coordinator. Runs `tools/bench_*_memory.py`
+  per tool and point, then merges into `memory_all.csv`.
+- [plot.py](plot.py): box plots for speed, germline and regions. It is also
+  the one place tool colours and labels are defined; `memory.py` uses them
+  too.
+- [profile_pipeline.py](profile_pipeline.py): cProfile. Keep `--ncpu 1` (the
+  default), because cProfile cannot see inside pool workers.
+- [tools/](tools/): one script per tool and measurement.
+  `bench_<tool>.py` is speed, `bench_<tool>_germline.py` germline,
+  `bench_<tool>_memory.py` memory, and `bench_regions.py` covers every tool's
+  region extraction. `bench_worker_footprint.py` breaks one worker's RSS down
+  by what it loads.
+
+Before adding a new script, check whether a new option on an existing
+`tools/bench_*.py` would do. Throwaway scripts are for questions the suite
+can't express (isolating one function, A/B-ing two git revisions); delete
+them once the decision has landed.

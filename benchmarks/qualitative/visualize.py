@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from utils import DATASETS, REGION_COLS
+from utils import DATASETS, parse_numbering
 
 import matplotlib
 
@@ -87,18 +87,6 @@ def load_tool_data(dataset: str, data_dir: Path) -> dict[str, pd.DataFrame]:
     return frames
 
 
-def parse_numbering(s: str) -> dict[str, str]:
-    """Parse 'pos:aa|pos:aa|...' string into {pos: aa} dict."""
-    if pd.isna(s) or not s:
-        return {}
-    result = {}
-    for token in s.split("|"):
-        if ":" in token:
-            pos, aa = token.split(":", 1)
-            result[pos] = aa
-    return result
-
-
 # ── Figure 1: Coverage ────────────────────────────────────────────────────────
 
 def plot_coverage(frames: dict[str, pd.DataFrame], dataset: str, out_dir: Path):
@@ -133,7 +121,6 @@ def plot_numbering_agreement(frames: dict[str, pd.DataFrame], dataset: str, out_
         return
 
     ref_df = frames[REFERENCE_TOOL]
-    ref_num = ref_df["numbering"].apply(parse_numbering)
 
     tools = [t for t in TOOL_ORDER if t in frames and t != REFERENCE_TOOL]
     disagree_pcts = []
@@ -385,17 +372,6 @@ def plot_combined(frames: dict[str, pd.DataFrame], dataset: str, out_dir: Path):
     plt.savefig(out, dpi=150, bbox_inches="tight")
     plt.close(fig)
     print(f"  Combined → {out}")
-
-
-def parse_numbering(s):
-    if pd.isna(s) or not s:
-        return {}
-    result = {}
-    for token in str(s).split("|"):
-        if ":" in token:
-            pos, aa = token.split(":", 1)
-            result[pos] = aa
-    return result
 
 
 # ── CLI ───────────────────────────────────────────────────────────────────────

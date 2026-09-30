@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from utils import ensure_dataset, silence_fd
+from utils import ensure_dataset, len_nogap, silence_fd
 
 import pandas as pd
 
@@ -47,12 +47,6 @@ def load_sequences(path: Path, n: int) -> list[str]:
         if 80 <= len(s) <= 250 and "*" not in s and "X" not in s
     ]
     return seqs[:n]
-
-
-def _len_nogap(s):
-    if pd.isna(s) or not s:
-        return 0
-    return len(str(s).replace("-", "").replace(".", ""))
 
 
 def run_gracer_hmmer(seqs):
@@ -106,10 +100,10 @@ def run_anarci_on(seqs):
 
 def summarize(name: str, seqs: list[str], gh: pd.DataFrame, an: pd.DataFrame) -> dict:
     m = gh.merge(an, on="seq_id")
-    m["gh_cdr3_len"] = m["gh_cdr3"].apply(_len_nogap)
-    m["gh_fr4_len"] = m["gh_fwr4"].apply(_len_nogap)
-    m["an_cdr3_len"] = m["an_cdr3"].apply(_len_nogap)
-    m["an_fr4_len"] = m["an_fwr4"].apply(_len_nogap)
+    m["gh_cdr3_len"] = m["gh_cdr3"].apply(len_nogap)
+    m["gh_fr4_len"] = m["gh_fwr4"].apply(len_nogap)
+    m["an_cdr3_len"] = m["an_cdr3"].apply(len_nogap)
+    m["an_fr4_len"] = m["an_fwr4"].apply(len_nogap)
     m["gh_full"] = m["gh_fr4_len"] >= FR4_MIN
     m["an_full"] = m["an_fr4_len"] >= FR4_MIN
 

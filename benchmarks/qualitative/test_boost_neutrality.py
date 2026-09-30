@@ -21,7 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from utils import chain_restrict
+from utils import parse_numbering
 
 import pandas as pd
 
@@ -51,17 +51,6 @@ def _load_sequences(name: str, n: int) -> list[str]:
     raise ValueError(f"Unknown dataset: {name}")
 
 
-def _parse_numbering(s: str) -> dict[str, str]:
-    if pd.isna(s) or not s:
-        return {}
-    d = {}
-    for tok in str(s).split("|"):
-        if ":" in tok:
-            p, a = tok.split(":", 1)
-            d[p] = a
-    return d
-
-
 def _cdr3_length(pairs: dict[str, str]) -> int:
     """Count non-gap CDR3 residues (IMGT positions 105-117 inclusive, plus
     any insertion codes like 111.1, 111A, 112.1)."""
@@ -80,7 +69,11 @@ def _cdr3_length(pairs: dict[str, str]) -> int:
 
 def _run_gracer(seqs: list[str], restrict: frozenset[str]) -> list[dict]:
     from gracer import number as _run
-    results = _run(seqs, scheme="imgt", ncpu=4, backend="hmmer",
+    # ncpu=1 keeps the scan in this process. The boost is switched off by
+    # patching module state here, and spawned pool workers re-import hmm.py
+    # with the boost on — so with a pool both runs would be boosted and the
+    # comparison would report 100% agreement whatever the boost does.
+    results = _run(seqs, scheme="imgt", ncpu=1, backend="hmmer",
                    assign_germline=False, restrict=set(restrict),
                    species=["Homo sapiens"])
     rows = []
@@ -103,8 +96,8 @@ def _compare(rows_a: list[dict], rows_b: list[dict]) -> tuple[list[float], list[
     for a, b in zip(rows_a, rows_b):
         if a["numbering"] is None or b["numbering"] is None:
             continue
-        da = _parse_numbering(a["numbering"])
-        db = _parse_numbering(b["numbering"])
+        da = parse_numbering(a["numbering"])
+        db = parse_numbering(b["numbering"])
         common = set(da) & set(db)
         if not common:
             continue

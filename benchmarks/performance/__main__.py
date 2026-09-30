@@ -6,13 +6,18 @@ Usage (from repo root):
     python -m benchmarks.performance speed --counts 1000 5000 --dataset oas_heavy
     python -m benchmarks.performance germline --anarcii
     python -m benchmarks.performance memory --counts 1000 10000 50000
+    python -m benchmarks.performance memory --datasets hiv_bulk_heavy --repeats 3
     python -m benchmarks.performance regions
     python -m benchmarks.performance profile --count 500
 
 Each speed/germline/regions subcommand runs the per-tool ``bench_*.py``
 scripts in isolated Python subprocesses (so HMM databases, Numba JIT caches,
-and worker pools don't leak between tools), then invokes the plotter. The
-memory subcommand delegates to ``memory.py`` for the same isolation reason.
+and worker pools don't leak between tools), then invokes the plotter.
+
+``memory`` and ``profile`` hand every argument after the subcommand to
+``memory.py`` / ``profile_pipeline.py`` unchanged, so their options are
+exactly those scripts' options (``memory -h`` prints them). Re-declaring them
+here is how ``--datasets``, ``--tools`` and ``--repeats`` once went missing.
 
 Missing OAS files are auto-downloaded into ``benchmarks/data/`` on first use.
 Delete files there to reclaim disk space.
@@ -57,66 +62,48 @@ def _run_subprocess(cmd: list[str], banner: str) -> int:
     return result.returncode
 
 
-def _forwarded_bench_args(args: argparse.Namespace, *, ncpu: bool = True) -> list[str]:
+def _forwarded_bench_args(args: argparse.Namespace) -> list[str]:
     """Reproduce the shared bench CLI knobs on a downstream command line."""
-    out = [
+    return [
         "--dataset", args.dataset,
         "--counts", *(str(c) for c in args.counts),
         "--repeats", str(args.repeats),
+        "--ncpu", str(args.ncpu),
         "--outdir", str(args.outdir),
     ]
-    if ncpu:
-        out += ["--ncpu", str(args.ncpu)]
-    return out
 
 
 # ── speed / germline / regions ────────────────────────────────────────────────
 
-def _run_tool_sweep(
-    args: argparse.Namespace,
-    specs: list[tuple[str, str, Path]],
-    *,
-    per_tool_extra: dict[Path, list[str]] | None = None,
-) -> None:
-    per_tool_extra = per_tool_extra or {}
+def _run_tool_sweep(args: argparse.Namespace, specs: list[tuple[str, str, Path]]) -> None:
     excluded = set(getattr(args, "exclude_tools", ()) or ())
     for key, banner, script in specs:
         if key in excluded:
             print(f"\n=== {banner}: skipped (--exclude-tools) ===", flush=True)
             continue
         cmd = [sys.executable, str(script), *_forwarded_bench_args(args)]
-        cmd += per_tool_extra.get(script, [])
         rc = _run_subprocess(cmd, banner)
         if rc != 0:
             print(f"  {banner}: exit {rc} — continuing", file=sys.stderr)
 
 
-def cmd_speed(args: argparse.Namespace) -> None:
-    per_tool_extra = {}
-    if args.anarcii:
-        per_tool_extra[TOOLS / "bench_anarcii.py"] = []
-        specs = _SPEED_SPECS + [("anarcii", "ANARCII", TOOLS / "bench_anarcii.py")]
-    else:
-        specs = _SPEED_SPECS
-    _run_tool_sweep(args, specs, per_tool_extra=per_tool_extra)
+def _replot(kind: str, args: argparse.Namespace) -> None:
+    from plot import replot
+    if not replot(kind, args.dataset, args.outdir, ncpu=args.ncpu):
+        print(f"No {kind} result JSON found; skipping plot.", file=sys.stderr)
 
-    from plot import load_results, plot_results
-    results = load_results(args.dataset, args.outdir, germline=False)
-    if results:
-        plot_results(results, args.dataset, args.outdir, ncpu=args.ncpu, germline=False)
-    else:
-        print("No result JSON found; skipping plot.", file=sys.stderr)
+
+def cmd_speed(args: argparse.Namespace) -> None:
+    specs = _SPEED_SPECS
+    if args.anarcii:
+        specs = specs + [("anarcii", "ANARCII", TOOLS / "bench_anarcii.py")]
+    _run_tool_sweep(args, specs)
+    _replot("speed", args)
 
 
 def cmd_germline(args: argparse.Namespace) -> None:
     _run_tool_sweep(args, _GERMLINE_SPECS)
-
-    from plot import load_results, plot_results
-    results = load_results(args.dataset, args.outdir, germline=True)
-    if results:
-        plot_results(results, args.dataset, args.outdir, ncpu=args.ncpu, germline=True)
-    else:
-        print("No result JSON found; skipping plot.", file=sys.stderr)
+    _replot("germline", args)
 
 
 def cmd_regions(args: argparse.Namespace) -> None:
@@ -124,42 +111,15 @@ def cmd_regions(args: argparse.Namespace) -> None:
     if args.anarcii:
         cmd.append("--anarcii")
     _run_subprocess(cmd, "Region annotation benchmark")
-
-    from plot_regions import plot_results
-    import json
-    path = args.outdir / f"regions_{args.dataset}.json"
-    if not path.exists():
-        print(f"No results file at {path}; skipping plot.", file=sys.stderr)
-        return
-    with open(path) as fh:
-        raw = json.load(fh)
-    plot_results({int(k): v for k, v in raw.items()},
-                 args.dataset, args.outdir, ncpu=args.ncpu)
+    _replot("regions", args)
 
 
-# ── memory / profile — pass-through to existing coordinator modules ───────────
+# ── memory / profile — pass-through to their own scripts ─────────────────────
 
-def cmd_memory(args: argparse.Namespace) -> None:
-    cmd = [sys.executable, str(HERE / "memory.py"),
-           "--datasets", args.dataset,
-           "--counts", *(str(c) for c in args.counts),
-           "--ncpu", str(args.ncpu),
-           "--outdir", str(args.outdir)]
-    if args.exclude_tools:
-        cmd += ["--exclude-tools", *args.exclude_tools]
-    _run_subprocess(cmd, "Peak-RSS memory benchmark")
-
-
-def cmd_profile(args: argparse.Namespace) -> None:
-    cmd = [sys.executable, str(HERE / "profile_pipeline.py"),
-           "--dataset", args.dataset, "--count", str(args.count),
-           "--ncpu", str(args.ncpu), "--repeats", str(args.repeats),
-           "--backend", args.backend]
-    if args.no_profile:
-        cmd.append("--no-profile")
-    if args.hmmer_only:
-        cmd += ["--hmmer-only", "--ncpu-sweep", args.ncpu_sweep]
-    _run_subprocess(cmd, "Pipeline profile")
+_PASSTHROUGH = {
+    "memory":  (HERE / "memory.py", "Peak-RSS memory benchmark"),
+    "profile": (HERE / "profile_pipeline.py", "Pipeline profile"),
+}
 
 
 # ── CLI ───────────────────────────────────────────────────────────────────────
@@ -198,35 +158,22 @@ def _build_parser() -> argparse.ArgumentParser:
                             help="Tools to skip; their existing result JSON is "
                                  "still plotted (e.g. --exclude-tools anarci)")
 
-    sp = sub.add_parser("memory", help="Peak-RSS memory benchmark (subprocess-isolated per tool).")
-    _add_bench_args(sp)
-    sp.set_defaults(counts=[1_000, 5_000, 10_000, 50_000, 100_000])
-    sp.add_argument("--exclude-tools", nargs="+", default=[], metavar="TOOL")
-
-    sp = sub.add_parser("profile", help="cProfile + optional run_hmmer sweep on the pipeline.")
-    sp.add_argument("--dataset", default="therasabdab",
-                    choices=["oas_heavy", "paired", "therasabdab"])
-    sp.add_argument("--count", type=int, default=500)
-    sp.add_argument("--ncpu", type=int, default=1)
-    sp.add_argument("--repeats", type=int, default=3)
-    sp.add_argument("--backend", default="hmmer", choices=["hmmer", "nw"])
-    sp.add_argument("--no-profile", action="store_true")
-    sp.add_argument("--hmmer-only", action="store_true")
-    sp.add_argument("--ncpu-sweep", default="1,4,8")
+    for name, (script, doc) in _PASSTHROUGH.items():
+        # add_help=False so -h reaches the script and prints its real options.
+        sub.add_parser(name, help=f"{doc} (options: {script.name} -h).",
+                       add_help=False)
 
     return parser
 
 
 def main() -> None:
-    args = _build_parser().parse_args()
-    dispatch = {
-        "speed":    cmd_speed,
-        "germline": cmd_germline,
-        "regions":  cmd_regions,
-        "memory":   cmd_memory,
-        "profile":  cmd_profile,
-    }
-    dispatch[args.cmd](args)
+    args, rest = _build_parser().parse_known_args()
+    if args.cmd in _PASSTHROUGH:
+        script, banner = _PASSTHROUGH[args.cmd]
+        sys.exit(_run_subprocess([sys.executable, str(script), *rest], banner))
+    if rest:
+        _build_parser().error(f"unrecognized arguments: {' '.join(rest)}")
+    {"speed": cmd_speed, "germline": cmd_germline, "regions": cmd_regions}[args.cmd](args)
 
 
 if __name__ == "__main__":

@@ -1,9 +1,14 @@
 """
 Merge per-tool JSON results and produce a combined comparison plot.
 
+Also the single source of tool colours and labels: memory.py draws its
+figure with ``colours_for`` / ``label_for`` from here, so a tool looks the same
+in every plot.
+
 Usage:
     python benchmarks/performance/plot.py --dataset oas_heavy
-    python benchmarks/performance/plot.py --dataset oas_heavy --germline
+    python benchmarks/performance/plot.py --dataset oas_heavy --kind germline
+    python benchmarks/performance/plot.py --dataset oas_heavy --kind regions
 """
 from __future__ import annotations
 
@@ -22,96 +27,117 @@ import numpy as np
 
 RESULTS_DIR = Path(__file__).parent / "results"
 
+# One entry per result key any bench_*.py script writes. Keys differ by
+# command (antpack is "antpack_batch" in speed, "antpack_germline" in
+# germline, "antpack" in regions) but share a tool colour.
 PALETTE = {
-    "gracer_hmmer":      "#1565C0",
-    "gracer_nw": "#42A5F5",
-    "anarci":            "#E65100",
-    "anarcii":           "#7B1FA2",
-    "immunum_polars":    "#2E7D32",
-    "antpack_batch":     "#AD1457",
+    "gracer_hmmer":          "#1565C0",
+    "gracer_hmmer_germline": "#1565C0",
+    "gracer_nw":             "#42A5F5",
+    "gracer_nw_germline":    "#42A5F5",
+    "gracer_igblastp":       "#00695C",
+    "anarci":                "#E65100",
+    "anarci_germline":       "#E65100",
+    "anarci_1cpu":           "#FFB74D",
+    "anarcii":               "#7B1FA2",
+    "antpack_batch":         "#AD1457",
+    "antpack_germline":      "#AD1457",
+    "antpack":               "#AD1457",
+    "immunum_polars":        "#2E7D32",
+    "immunum":               "#2E7D32",
 }
 
 LABELS = {
-    "gracer_hmmer":      "GRACER\nHMMER",
-    "gracer_nw": "GRACER\nNW",
-    "anarci":            "ANARCI",
-    "anarcii":           "ANARCII",
-    "immunum_polars":    "immunum",
-    "antpack_batch":     "antpack",
+    "gracer_hmmer":          "GRACER\nHMMER",
+    "gracer_hmmer_germline": "GRACER\nHMMER",
+    "gracer_nw":             "GRACER\nNW",
+    "gracer_nw_germline":    "GRACER\nNW",
+    "gracer_igblastp":       "GRACER\nigblastp",
+    "anarci":                "ANARCI",
+    "anarci_germline":       "ANARCI",
+    "anarci_1cpu":           "ANARCI\n(ncpu=1)",
+    "anarcii":               "ANARCII",
+    "antpack_batch":         "antpack",
+    "antpack_germline":      "antpack",
+    "antpack":               "antpack",
+    "immunum_polars":        "immunum",
+    "immunum":               "immunum",
 }
 
 KEY_ORDER = [
-    "anarci", "anarcii",
-    "gracer_hmmer", "gracer_nw",
-    "antpack_batch", "immunum_polars",
+    "anarci", "anarci_germline", "anarci_1cpu", "anarcii",
+    "gracer_hmmer", "gracer_hmmer_germline", "gracer_nw", "gracer_nw_germline",
+    "gracer_igblastp",
+    "antpack_batch", "antpack_germline", "antpack",
+    "immunum_polars", "immunum",
 ]
 
-_GERMLINE_PALETTE = {
-    "gracer_hmmer_germline":      "#1565C0",
-    "gracer_nw_germline": "#42A5F5",
-    "gracer_igblastp":            "#00695C",
-    "anarci_germline":            "#E65100",
-    "antpack_germline":           "#AD1457",
+# Colours for keys outside PALETTE — the opt-in variants such as
+# gracer_hmmer_stream or gracer_nw_chothia, which are recorded and must
+# still be drawn rather than silently filtered out.
+_EXTRA_COLOURS = ["#6D4C41", "#546E7A", "#C0CA33", "#8E24AA", "#00ACC1", "#F4511E"]
+
+# kind -> result file patterns. speed/germline write one file per tool;
+# regions writes every tool into one file.
+_RESULT_FILES = {
+    "speed": [f"speed_{tool}_{{dataset}}.json"
+              for tool in ("gracer", "anarci", "anarcii", "antpack", "immunum")],
+    "germline": [f"germline_{tool}_{{dataset}}.json"
+                 for tool in ("gracer", "anarci", "antpack")],
+    "regions": ["regions_{dataset}.json"],
 }
 
-_GERMLINE_LABELS = {
-    "gracer_hmmer_germline":      "GRACER\nHMMER",
-    "gracer_nw_germline": "GRACER\nNW",
-    "gracer_igblastp":            "GRACER\nigblastp",
-    "anarci_germline":            "ANARCI",
-    "antpack_germline":           "antpack",
+_TITLES = {
+    "speed": "Numbering speed",
+    "germline": "Germline assignment speed",
+    "regions": "Region annotation speed",
 }
 
-_GERMLINE_KEY_ORDER = [
-    "anarci_germline",
-    "gracer_hmmer_germline", "gracer_nw_germline", "gracer_igblastp",
-    "antpack_germline",
-]
 
-# Maps tool name → JSON file stem (speed)
-_TOOL_FILES = {
-    "gracer":   "speed_gracer_{dataset}.json",
-    "anarci":   "speed_anarci_{dataset}.json",
-    "anarcii":  "speed_anarcii_{dataset}.json",
-    "antpack":  "speed_antpack_{dataset}.json",
-    "immunum":  "speed_immunum_{dataset}.json",
-}
+def ordered_keys(keys, preferred: list[str] = KEY_ORDER) -> list[str]:
+    """``keys`` in ``preferred`` order, then any unlisted keys sorted."""
+    keys = set(keys)
+    return [k for k in preferred if k in keys] + sorted(keys - set(preferred))
 
-# Maps tool name → JSON file stem (germline)
-_GERMLINE_TOOL_FILES = {
-    "gracer":   "germline_gracer_{dataset}.json",
-    "anarci":   "germline_anarci_{dataset}.json",
-    "antpack":  "germline_antpack_{dataset}.json",
-}
+
+def colours_for(keys: list[str]) -> dict[str, str]:
+    """Colour per key: PALETTE, then _EXTRA_COLOURS for unlisted keys."""
+    extras = [k for k in keys if k not in PALETTE]
+    return {**{k: PALETTE[k] for k in keys if k in PALETTE},
+            **{k: _EXTRA_COLOURS[i % len(_EXTRA_COLOURS)] for i, k in enumerate(extras)}}
+
+
+def label_for(key: str) -> str:
+    """LABELS entry, or for a variant key (gracer_hmmer_stream,
+    gracer_nw_annotate_chothia) its base tool's label plus the suffix."""
+    if key in LABELS:
+        return LABELS[key]
+    base = max((k for k in LABELS if key.startswith(k + "_")), key=len, default=None)
+    if base is None:
+        return key
+    return f"{LABELS[base]}\n{key[len(base) + 1:].replace('_', ' ')}"
 
 
 def load_results(dataset: str, results_dir: Path,
-                 germline: bool = False) -> dict[int, dict[str, list[float]]]:
-    tool_files = _GERMLINE_TOOL_FILES if germline else _TOOL_FILES
+                 kind: str = "speed") -> dict[int, dict[str, list[float]]]:
     merged: dict[int, dict[str, list[float]]] = {}
-    for tool, pattern in tool_files.items():
+    for pattern in _RESULT_FILES[kind]:
         path = results_dir / pattern.format(dataset=dataset)
         if not path.exists():
             continue
         with open(path) as fh:
             data = json.load(fh)
         for count_str, r in data.items():
-            count = int(count_str)
-            merged.setdefault(count, {}).update(r)
+            merged.setdefault(int(count_str), {}).update(r)
     return merged
 
 
 def plot_results(results: dict, dataset: str, out_dir: Path, ncpu: int | None = None,
-                 germline: bool = False):
+                 kind: str = "speed") -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
-    palette   = _GERMLINE_PALETTE   if germline else PALETTE
-    labels_map = _GERMLINE_LABELS   if germline else LABELS
-    key_order  = _GERMLINE_KEY_ORDER if germline else KEY_ORDER
-    out_stem   = f"germline_{dataset}" if germline else f"speed_{dataset}"
-    title_prefix = "Germline assignment speed" if germline else "Numbering speed"
-
     counts = sorted(results.keys())
-    present = [k for k in key_order if any(k in results[c] for c in counts)]
+    present = ordered_keys({k for c in counts for k in results[c]})
+    colour = colours_for(present)
 
     fig, axes = plt.subplots(1, len(counts), figsize=(5 * len(counts), 6), sharey=False)
     if len(counts) == 1:
@@ -119,7 +145,7 @@ def plot_results(results: dict, dataset: str, out_dir: Path, ncpu: int | None = 
 
     ncpu_str = f"ncpu={ncpu}" if ncpu else "parallel"
     fig.suptitle(
-        f"{title_prefix} — {dataset} — IMGT  ({ncpu_str})",
+        f"{_TITLES[kind]} — {dataset} — IMGT  ({ncpu_str})",
         fontsize=11, fontweight="bold", y=1.03,
     )
 
@@ -127,8 +153,8 @@ def plot_results(results: dict, dataset: str, out_dir: Path, ncpu: int | None = 
         data_here = results[count]
         keys = [k for k in present if k in data_here]
         data = [data_here[k] for k in keys]
-        colors = [palette[k] for k in keys]
-        labels = [labels_map[k] for k in keys]
+        colors = [colour[k] for k in keys]
+        labels = [label_for(k) for k in keys]
 
         bp = ax.boxplot(
             data, patch_artist=True, widths=0.55,
@@ -156,27 +182,33 @@ def plot_results(results: dict, dataset: str, out_dir: Path, ncpu: int | None = 
         ax.yaxis.set_minor_locator(matplotlib.ticker.AutoMinorLocator())
 
     plt.tight_layout()
-    out = out_dir / f"{out_stem}.png"
+    out = out_dir / f"{kind}_{dataset}.png"
     plt.savefig(out, dpi=150, bbox_inches="tight")
     plt.close(fig)
     print(f"Plot → {out}")
+
+
+def replot(kind: str, dataset: str, results_dir: Path, ncpu: int | None = None) -> bool:
+    """Plot whatever is recorded for ``kind``; False when nothing is."""
+    results = load_results(dataset, results_dir, kind)
+    if not results:
+        return False
+    plot_results(results, dataset, results_dir, ncpu=ncpu, kind=kind)
+    return True
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dataset", default="oas_heavy")
+    parser.add_argument("--kind", default="speed", choices=list(_RESULT_FILES))
     parser.add_argument("--ncpu", type=int, default=None)
-    parser.add_argument("--germline", action="store_true", default=False)
     parser.add_argument("--outdir", type=Path, default=RESULTS_DIR)
     args = parser.parse_args()
 
-    results = load_results(args.dataset, args.outdir, germline=args.germline)
-    if not results:
-        print(f"No result JSON files found in {args.outdir} for dataset {args.dataset!r}")
+    if not replot(args.kind, args.dataset, args.outdir, ncpu=args.ncpu):
+        print(f"No {args.kind} result JSON in {args.outdir} for dataset {args.dataset!r}")
         sys.exit(1)
-
-    plot_results(results, args.dataset, args.outdir, ncpu=args.ncpu, germline=args.germline)
 
 
 if __name__ == "__main__":

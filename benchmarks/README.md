@@ -1,0 +1,94 @@
+# Benchmarks
+
+Everything used to measure GRACER against other numbering tools, and to
+produce the tables and figures in
+[publication/publication_draft.md](../publication/publication_draft.md).
+
+| Folder | What it answers | Entry point |
+| --- | --- | --- |
+| [performance/](performance/) | How fast, and how much memory, per tool | `python -m benchmarks.performance <command>` |
+| [qualitative/](qualitative/) | Is the numbering / annotation right, and where do tools disagree | one script per analysis |
+| [databases/](databases/) | Do OGRDB and IMGT/GENE-DB builds give the same V-gene calls (§3.5, §S1) | `python benchmarks/databases/bench_ogrdb_vs_genedb.py` |
+
+Each subfolder has its own README with the per-script details.
+
+## Setup
+
+```bash
+uv sync --extra dev                        # or: pip install -e .
+pip install -r benchmarks/requirements.txt # anarcii, immunum, antpack, matplotlib, psutil
+conda install bioconda::anarci==2024.05.21 # ANARCI is not on PyPI
+conda install bioconda::igblast            # optional: enables the igblastp rows
+gracer db build                            # the germline database (human + mouse IG)
+```
+
+Install gracer **editable**. A non-editable `pip install .` leaves a copy in
+`site-packages` that shadows both the code and the germline database, so
+benchmarks would silently measure an old build. Check with
+`python -c "import gracer; print(gracer.__file__)"`.
+
+To reproduce the paper's germline pinning exactly, build from its lockfile:
+
+```bash
+gracer db build --build-config benchmarks/qualitative/gracer-build-publication.lock.yml --force
+```
+
+Any tool that isn't installed is skipped with a warning. Its previously
+recorded results are still plotted.
+
+## Data
+
+Datasets are registered in `DATASETS` in [utils.py](utils.py) and
+downloaded into `benchmarks/data/` the first time they are used (see
+`DOWNLOAD_URLS`). The folder is gitignored and can grow to several GB; delete
+files to reclaim space.
+
+| Name | Source | Used by |
+| --- | --- | --- |
+| `oas_heavy`, `oas_kappa`, `oas_lambda` | OAS bulk (Bashford-Rogers 2013, Corcoran 2016) | speed / memory / germline / regions; §3.1, §3.4 |
+| `paired` | OAS paired, Jaffe 2022 (1287171) | §3.3, §S14, §S15 |
+| `ots_paired` | OTS paired TCR, Wang 2024 | §3.6 |
+| `plabdab_nano_vhh` | PLAbDab-nano | §S5 |
+| `oas_camelid_heavy` | OAS bulk bactrian camel, Li 2017 | §3.7, §S10 |
+| `hiv_bulk_heavy` | OAS bulk HIV donors (3 studies, ~2.6M unique) | memory scaling (§3.2); §3.8 |
+| `therasabdab` | Thera-SAbDab therapeutics | `profile` default, quick checks |
+
+Load datasets with the two loaders in `utils.py`:
+
+- `load_sequences(dataset, n)` returns the first `n` sequences in file order.
+  The qualitative scripts compare tools row by row, so this order is part of
+  their results.
+- `load_all_sequences(dataset)` returns every unique sequence. The performance
+  suite samples from it. It is deduplicated because gracer deduplicates its
+  input and the other tools don't, so repeated sequences would flatter gracer.
+
+## Shared helpers ([utils.py](utils.py))
+
+- `peak_rss_mb`: samples peak RSS over the **whole process tree**. gracer
+  works in a spawned pool, so sampling the parent process alone reports it at
+  a few MB when the real figure is near 2 GB. Never turn `include_children` off
+  for a cross-tool comparison.
+- `numbering_str` / `parse_numbering`: the `pos:aa|pos:aa|…` numbering format
+  every per-tool CSV uses.
+- `region_from_pos_aa`, `IMGT_REGIONS`, `len_nogap`: region extraction and
+  gap-free lengths, shared so that a table and the figure drawn from it count
+  the same way.
+- `chain_restrict`: the chain types each tool is allowed per dataset.
+
+## Conventions
+
+- **Run from the repository root.** Scripts resolve their own paths, so
+  other directories work too, but the examples assume the root.
+- **One tool per fresh interpreter** for timing and memory, so HMM databases,
+  numba JIT caches and worker pools don't leak between tools. The performance
+  suite does this for you.
+- **Wall-clock time drifts ~30% with a laptop's thermal state.** Only
+  same-session, alternating A/B comparisons mean anything. Memory is
+  sensitive too: a busy machine starves gracer's pool and reads *low*. Use
+  `--repeats 3` on an idle machine for numbers you intend to quote.
+- **Results are merged, not overwritten.** A run over new counts or a subset
+  of tools adds to the recorded JSON/CSV, so a quick small run won't erase
+  the measurements behind a published table.
+- Anything that starts a gracer pool (`ncpu > 1` on more than ~1,250
+  sequences) must run from a script with an `if __name__ == "__main__":`
+  guard, not from stdin or a heredoc.

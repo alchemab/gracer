@@ -19,8 +19,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
+from utils import len_nogap  # noqa: E402
 
-import pandas as pd
+import pandas as pd  # noqa: E402
 
 DATA_DIR = Path(__file__).parent / "results" / "data"
 
@@ -30,19 +31,13 @@ DATA_DIR = Path(__file__).parent / "results" / "data"
 _FR4_MIN = 8
 
 
-def _len_nogap(s):
-    if pd.isna(s):
-        return 0
-    return len(str(s).replace("-", "").replace(".", ""))
-
-
 def analyze():
     gh = pd.read_csv(DATA_DIR / "gracer_hmmer_oas_camelid_heavy.csv")
     an = pd.read_csv(DATA_DIR / "anarci_oas_camelid_heavy.csv")
 
     for name, df in (("GRACER-HMMER", gh), ("ANARCI", an)):
-        df["_cdr3_len"] = df["cdr3_aa"].apply(_len_nogap)
-        df["_fr4_len"]  = df["fwr4_aa"].apply(_len_nogap)
+        df["_cdr3_len"] = df["cdr3_aa"].apply(len_nogap)
+        df["_fr4_len"]  = df["fwr4_aa"].apply(len_nogap)
         df["_full"]     = df["_fr4_len"] >= _FR4_MIN
 
     m = gh[["seq_id", "sequence", "_cdr3_len", "_full"]].rename(

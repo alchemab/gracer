@@ -98,7 +98,7 @@ def _germline_cdr2_pattern(chain: str, gene_call: str) -> str | None:
 def _run_gracer(seqs: list[str], backend: str) -> list[dict]:
     result = gracer.number(
         seqs, scheme="imgt", backend=backend, assign_germline=True,
-        species=["Homo sapiens"], restrict=["H"],
+        species=["Homo sapiens"], restrict={"H"},
     )
     out = []
     for sr in result:

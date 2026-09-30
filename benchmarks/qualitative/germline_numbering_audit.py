@@ -89,7 +89,7 @@ def _reference_map(gapped_128: str) -> dict[int, str]:
 def _gracer_run(seqs: list[str], backend: str) -> list[dict[int, str] | None]:
     result = gracer.number(
         seqs, scheme="imgt", backend=backend, assign_germline=False,
-        species=["Homo sapiens"], restrict=["H"],
+        species=["Homo sapiens"], restrict={"H"},
     )
     out = []
     for sr in result:

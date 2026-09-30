@@ -62,6 +62,35 @@ Load datasets with the two loaders in `utils.py`:
   suite samples from it. It is deduplicated because gracer deduplicates its
   input and the other tools don't, so repeated sequences would flatter gracer.
 
+## Regression checks
+
+The benchmarks also back up the test suite. `pytest` covers what is small and
+fast, including the long-CDR3 bnAb and bovine ultralong cases in
+`tests/test_long_cdr3_numbering.py`. The checks below need full datasets or
+the comparison tools, so they only run when someone runs them. Run the rows
+that match what you changed, and compare the output with the reference
+listed.
+
+| Change touches | Run | Unchanged looks like |
+| --- | --- | --- |
+| Anything in the pipeline | `pytest` | all green |
+| HMM construction, junction tuning (`numbering/hmm.py`) | `qualitative/long_cdr3_failure_rate.py --outfile <scratch>.tsv` | failure counts at baseline / 0.92 / 0.95: paired_1287156 24 / 0 / 0 (§S4), oas_heavy 5,992 / 5,966 / 5,967 |
+| | `qualitative/test_boost_neutrality.py` | 100% agreement below CDR3 20 aa bar a handful of sequences; disagreement concentrated in the ≥20 aa bucket |
+| Numbering schemes, region boundaries | `qualitative/scheme_fidelity.py --json-out <scratch>.json --md-out <scratch>.md` | every scheme matches ANARCI on every shared position (§S2) |
+| | `qualitative/germline_numbering_audit.py`, `qualitative/mutated_cdr2_audit.py` | the §S15.1 and §S15.2 tables |
+| | `qualitative/cdr2_disagreement_audit.py` | per-tool match rates on the cross-tool CDR2 disagreement subset unchanged from the previous run |
+| Germline calling (`annotation/germline.py`) | `qualitative/light_chain_vj_attribution.py` | the §S14 table |
+| | `qualitative/compare.py --datasets paired --n 10000 --outdir <scratch>`, then `visualize.py --data-dir <scratch>` | §3.3 coverage and concordance |
+| Throughput or memory (runner, pools, writer) | `performance speed` / `memory --repeats 3` | same-session A/B against the previous revision, idle machine |
+
+Most qualitative scripts write straight into `qualitative/results/`, where
+the published numbers live, and several have no output option. Copy
+`results/` aside before re-running one, or restore it afterwards.
+
+`profile` and cProfile show where time goes but not whether output
+changed. For a byte-identity check across two revisions, number the same
+input on both (`git worktree add`) and diff the AIRR output.
+
 ## Shared helpers ([utils.py](utils.py))
 
 - `peak_rss_mb`: samples peak RSS over the **whole process tree**. gracer

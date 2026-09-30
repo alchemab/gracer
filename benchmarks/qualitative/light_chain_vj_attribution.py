@@ -96,7 +96,7 @@ def _identity_over_span(numbering_map: dict[int, str], template: str,
 def _gracer_identities(seqs: list[str], backend: str, label: str) -> list[dict]:
     """Run GRACER, capture full and truncated V/J identity per sequence."""
     kwargs = dict(scheme="imgt", assign_germline=True,
-                  species=["Homo sapiens"], restrict=["K", "L"])
+                  species=["Homo sapiens"], restrict={"K", "L"})
     if backend == "igblastp":
         # igblastp expects restrict as a set (not list); different call signature
         kwargs = dict(assign_germline=True, species=["Homo sapiens"], restrict={"K", "L"})

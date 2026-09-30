@@ -53,7 +53,7 @@ def run_gracer_hmmer(seqs):
     from gracer import number
     results = number(
         seqs, scheme=SCHEME, ncpu=8, backend="hmmer",
-        assign_germline=False, restrict=["H"], species=["Homo sapiens"],
+        assign_germline=False, restrict={"H"}, species=["Homo sapiens"],
     )
     rows = []
     for i, r in enumerate(results):

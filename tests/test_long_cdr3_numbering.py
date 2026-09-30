@@ -10,6 +10,8 @@ require the deleted rescue paths.
 """
 from __future__ import annotations
 
+import pytest
+
 from gracer import number
 
 
@@ -164,3 +166,42 @@ def test_compact_from_regions_gap_matches_from_pairs_in_two_byte_mode():
     gaps = [(p, c) for (p, c), a in from_regions if a == "-"]
     assert gaps, "test did not produce a gap position"
     assert all(c == " " for _p, c in gaps), f"gap insertion codes corrupted: {gaps}"
+
+
+# Curated VH domains (PDB SEQRES, trimmed to the VH) with their published IMGT
+# CDR3 lengths. Three stress axes: HIV bnAbs with 26-33 aa CDRH3s, VRC01-class
+# heavily mutated VH1-2 antibodies, and bovine ultralong CDRH3s (61-63 aa,
+# disulfide-rich knob) — twice the ~40 aa the junction tuning was calibrated
+# for. Moved from the benchmarks spot check so a regression fails CI rather
+# than waiting for someone to re-run a script.
+_BNAB_VH: list[tuple[str, str, int]] = [
+    ("PG9_3U2S",   "QRLVESGGGVVQPGSSLRLSCAASGFDFSRQGMHWVRQAPGQGLEWVAFIKYDGSEKYHADSVWGRLSISRDNSKDTLYLQMNSLRVEDTATYFCVREAGGPDYRNGYNYYDFYDGYYNYHYMDVWGKGTTVTVSS", 30),
+    ("PG16_4DQO",  "QEQLVESGGGVVQPGGSLRLSCLASGFTFHKYGMHWVRQAPGKGLEWVALISDDGMRKYHSDSMWGRVTISRDNSKNTLYLQFSSLKVEDTAMFFCAREAGGPIWHDDVKYYDFNDGYYNYHYMDVWGKGTTVTVSS", 30),
+    ("PGT121_4FQ1", "QMQLQESGPGLVKPSETLSLTCSVSGASISDSYWSWIRRSPGKGLEWIGYVHKSGDTNYSPSLKSRVNLSLDTSKNQVSLSLVAATAADSGKYYCARTLHGRRIYGIVAFNEWFTYFYMDVWGNGTQVTVSS", 26),
+    ("PGT145_3U1S", "QVQLVQSGAEVKKPGSSVKVSCKASGNSFSNHDVHWVRQATGQGLEWMGWMSHEGDKTGLAQKFQGRVTITRDSGASTVYMELRGLTADDTAIYYCLTGSKHRLRDYFLYNEYGPNYEEWGDYLATLDVWGHGTAVTVSS", 33),
+    ("VRC01_3NGB", "QVQLVQSGGQMKKPGESMRISCRASGYEFIDCTLNWIRLAPGKRPEWMGWLKPRGGAVNYARPLQGRVTMTRDVYSDTAFLELRSLTVDDTAVYFCTRGKNCDYNWDFEHWGRGTPVIVSS", 14),
+    ("VRC03_3SE8", "QVQLVQSGAVIKTPGSSVKISCRASGYNFRDYSIHWVRLIPDKGFEWIGWIKPLWGAVSYARQLQGRVSMTRQLSQDPDDPDWGVAYMEFSGLTPADTAEYFCVRRGSCDYCGDFPWQYWCQGTVVVVSS", 16),
+    ("3BNC117_4JPV", "QVQLLQSGAAVTKPGASVRVSCEASGYNIRDYFIHWWRQAPGQGLQWVGWINPKTGQPNNPRQFQGRVSLTRHASWDFDTYSFYMDLKALRSDDTAVYFCARQRSDYWDFDVWGSGTQVTVSS", 12),
+    ("BLV1H12_4K3D_bovine", "QVQLRESGPSLVKPSQTLSLTCTASGFSLSDKAVGWVRQAPGKALEWLGSIDTGGNTGYNPGLKSRLSITKDNSKSQVSLSVSSVTTEDSATYYCTSVHQETKKYQSCPDGYRERSDCSNRPACGTSDCCRVSVFGNCLTTLPVSYSYTYNYEWHVDVWGQGLLVTVSS", 63),
+    ("BOV2_6E9G_bovine", "QVQLRESGPSLVKPSQTLSLTCTASGFSLSDKAVGWVRQAPGKALEWLGSIDTGGNAGYNPGLKSRLSITQDNSKSQVSLSVSTVTTEDSATYYCTTVQQKTKKSCPDGYTYDCGAARRTCCSRYDFCGYSMYARADWDWYCTANYINTYEFYVDAWGQGLLVTVSS", 61),
+]
+
+
+@pytest.mark.parametrize("backend", ["hmmer", "nw"])
+@pytest.mark.parametrize(
+    "seq,cdr3_len", [(s, n) for _, s, n in _BNAB_VH], ids=[name for name, _, _ in _BNAB_VH],
+)
+def test_bnab_and_bovine_ultralong_cdr3(seq: str, cdr3_len: int, backend: str):
+    """Published CDR3 length, anchored on the conserved Cys (IMGT 104) and a
+    full FR4 running to the end of the VH — a truncated alignment, a CDR3
+    swallowing FR4, or a Cys mis-anchor each break one of these."""
+    results = number([seq], scheme="imgt", ncpu=1, restrict={"H"}, backend=backend)
+    assert len(results[0].domains) == 1
+    dom = results[0].domains[0]
+    assert dom.chain_type == "H"
+    assert len(dom.cdr3_aa) == cdr3_len
+    cdr3_start = seq.index(dom.cdr3_aa)
+    assert seq[cdr3_start - 1] == "C"
+    assert seq[cdr3_start + cdr3_len:] == dom.fwr4_aa
+    assert len(dom.fwr4_aa) == 11
+    assert dom.end == len(seq) - 1

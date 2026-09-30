@@ -40,7 +40,9 @@ index, never on matching residue strings.
 
 ## Self-contained analyses
 
-These scripts run the tools themselves:
+These scripts run the tools themselves. Several double as regression checks;
+see [Regression checks](../README.md#regression-checks) for what to run after
+which change.
 
 | Script | What it does | Paper |
 | --- | --- | --- |
@@ -50,10 +52,11 @@ These scripts run the tools themselves:
 | `scheme_fidelity.py` | Per-scheme match vs ANARCI on the therapeutic mAbs in `tests/anarci_output/` | §S2 |
 | `germline_numbering_audit.py` | Test A: numbering of every shipped IGHV germline vs IMGT's own gapping | §S15.1 |
 | `mutated_cdr2_audit.py` | Test B: CDR2 gap pattern on somatically mutated sequences vs their germline | §S15.2 |
+| `cdr2_disagreement_audit.py` | CDR2 gap pattern on the OAS heavy sequences where the tools disagree, scored against the called germline | regression check, not in the paper |
 | `light_chain_vj_attribution.py` | V/J identity attribution on light chains, GRACER vs AntPack vs igblastp | §S14 |
 | `plot_gracer_nw_schematic.py` | Pipeline diagram | Figure 1 |
 | `nw_hmmer_score_calibration.py` | Score offset between the `nw` and `hmmer` backends | [docs/score_threshold_calibration.md](../../docs/score_threshold_calibration.md) |
-| `test_boost_neutrality.py` | Numbering agreement with the I108 junction boost on vs off, by CDR3 length | sanity check, not in the paper |
+| `test_boost_neutrality.py` | Numbering agreement with the I108 junction boost on vs off, by CDR3 length | regression check, not in the paper |
 
 Two scripts change gracer's HMM tuning by editing module globals in
 `gracer.numbering.hmm`: `long_cdr3_failure_rate.py` and

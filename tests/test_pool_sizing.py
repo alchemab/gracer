@@ -19,7 +19,7 @@ from gracer.runner import (
     _pool_width,
 )
 
-from _data import LYSOZYME, VH, VL, point_mutants
+from _data import BLV1H12_VH, BOV2_VH, LYSOZYME, VH, VL, point_mutants
 
 
 def _square(x: int) -> int:
@@ -263,6 +263,32 @@ class TestPooledStreamMatchesSerial:
         assert [w for e, w in small_stream_pool if e == "grow"] == [2, 4]
         assert small_stream_pool[-1] == ("terminate", 4)
         assert pooled.read_bytes() == serial.read_bytes()
+
+    @pytest.mark.parametrize("backend", ["hmmer", "nw"])
+    def test_annotate_long_cdr3_under_chothia(
+        self, tmp_path, small_stream_pool, backend, monkeypatch, capsys,
+    ):
+        """Workers drop the domain Chothia declines (BLV1H12, 63-residue CDR3)
+        and number BOV2's 61 with two-letter codes, exactly as ncpu=1 does,
+        and the main process still hears about the dropped domain."""
+        from gracer import annotate
+
+        seqs = _STREAM_SEQS + [BOV2_VH, BLV1H12_VH]
+        kw = dict(backend=backend, scheme="chothia", assign_germline=True, batch_size=25)
+        serial, pooled = tmp_path / "serial.tsv", tmp_path / "pooled.tsv"
+        monkeypatch.setattr(runner, "_unnumbered_notified", True)
+        annotate(seqs, str(serial), ncpu=1, **kw)
+        monkeypatch.setattr(runner, "_unnumbered_notified", False)
+        capsys.readouterr()
+        annotate(seqs, str(pooled), ncpu=4, **kw)
+
+        assert capsys.readouterr().err.count("could not number") == 1
+        assert ("spawn", 4) in small_stream_pool
+        assert pooled.read_bytes() == serial.read_bytes()
+        last = serial.read_text().splitlines()[-1].split("\t")
+        header = serial.read_text().splitlines()[0].split("\t")
+        assert last[header.index("annotated")] == "F"
+        assert "100YY" in header
 
     def test_repeated_pooled_annotate_calls_agree(self, tmp_path, small_stream_pool):
         """The worker-side layout cache must be keyed per annotate() call; a

@@ -184,18 +184,34 @@ def _cdr3_insertions(n: int):
     return sv, "".join("ACDEFGHIKLMNPQRSTVWY"[k % 20] for k in range(idx))
 
 
-# Chothia/Kabat/Martin place CDR3 insertions on one anchor with the 26 single
-# letters, as ANARCI does; IMGT and AHo also have the two-letter codes (AHo's cap
-# was widened past ANARCI's, which drops at 60). Thresholds match ANARCI 1.3
-# otherwise.
+# Every scheme has the 52 insertion codes A-Z, AA-ZZ per anchor. Chothia,
+# Kabat and Martin put all CDR3 insertions on one anchor (H100, L95), so they
+# stop at a CDR3 of 62 residues heavy / 61 light; ANARCI 1.3 stops at 36 / 35,
+# having only the single letters there. AHo stops at 84 (ANARCI: 58). IMGT
+# splits them over 111 and 112 and stops at 117, as ANARCI does. The CDR3 here
+# is IMGT's (105-117), 13 residues plus the insertions.
+@pytest.mark.parametrize("chain", ["H", "K"])
 @pytest.mark.parametrize(
-    "scheme,kept,declined",
-    [("chothia", 20, 25), ("kabat", 20, 25), ("martin", 20, 25),
-     ("imgt", 60, 120), ("aho", 60, 120)],
+    "scheme,longest",
+    [("chothia", {"H": 62, "K": 61}), ("kabat", {"H": 62, "K": 61}),
+     ("martin", {"H": 62, "K": 61}), ("aho", 84), ("imgt", 117)],
 )
-def test_overlong_cdr3_is_declined_by_the_scheme(scheme, kept, declined):
-    sv, seq = _cdr3_insertions(kept)
-    assert _number_sequence_from_alignment(sv, seq, scheme, "H")[0]
+def test_overlong_cdr3_is_declined_by_the_scheme(scheme, longest, chain):
+    if isinstance(longest, dict):
+        longest = longest[chain]
+    sv, seq = _cdr3_insertions(longest - 13)
+    assert _number_sequence_from_alignment(sv, seq, scheme, chain)[0]
 
-    sv, seq = _cdr3_insertions(declined)
-    assert _number_sequence_from_alignment(sv, seq, scheme, "H")[0] == []
+    sv, seq = _cdr3_insertions(longest - 13 + 1)
+    assert _number_sequence_from_alignment(sv, seq, scheme, chain)[0] == []
+
+
+@pytest.mark.parametrize("chain,anchor,base", [("H", 100, 10), ("K", 95, 9)])
+@pytest.mark.parametrize("scheme", ["chothia", "kabat", "martin"])
+def test_cdr3_insertion_codes_continue_past_z_in_order(scheme, chain, anchor, base):
+    """Past Z the anchor's codes run AA, BB, ... in sequence order. A string
+    sort of the labels would put AA straight after A."""
+    sv, seq = _cdr3_insertions(40)   # a 53-residue CDR3
+    numbering = _number_sequence_from_alignment(sv, seq, scheme, chain)[0]
+    codes = [c for (p, c), a in numbering if p == anchor and c != " " and a != "-"]
+    assert codes == _base.alphabet[:53 - base]

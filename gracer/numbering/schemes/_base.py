@@ -435,8 +435,12 @@ def relabel_cdr3(
 
     Keeps the aligner's labels when the alignment starts or stops inside the
     CDR (see :func:`cdr_is_bounded`). Returns None when the CDR3 needs more
-    insertions than the 26 single-letter codes on the anchor, i.e. it cannot be
-    numbered.
+    insertions than the anchor has codes for (``_MAX_INS_LETTERS``), i.e. it
+    cannot be numbered.
+
+    Past Z the codes continue AA, BB … ZZ, as IMGT and AHo already do here and
+    as AntPack does for Kabat/Martin. ANARCI declines these CDR3s instead: no
+    published scheme defines codes beyond the single letters.
     """
     region = regions[index]
     if region and not cdr_is_bounded(regions, index):
@@ -444,10 +448,11 @@ def relabel_cdr3(
     anchor, ordered = _CDR3_LAYOUT[chain_type]
     length = len(region)
     insertions = max(length - len(ordered), 0)
-    if insertions > 26:
+    if insertions > _MAX_INS_LETTERS:
         return None
-    labels = sorted(
-        ordered[max(0, len(ordered) - length):]
-        + [(anchor, a) for a in alphabet[:insertions]]
-    )
+    labels = sorted(ordered[max(0, len(ordered) - length):])
+    if insertions:
+        # Spliced in, not sorted: a string sort would put AA between A and B.
+        at = labels.index((anchor, " ")) + 1
+        labels[at:at] = [(anchor, a) for a in alphabet[:insertions]]
     return [(labels[i], region[i][1]) for i in range(length)]

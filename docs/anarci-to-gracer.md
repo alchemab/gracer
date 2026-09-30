@@ -84,6 +84,26 @@ is a defect inherited with the port, corrected only where independent
 implementations corroborate the corrected behaviour. Elsewhere GRACER matches
 ANARCI, and `tests/test_other_schemes.py` pins that with output snapshots.
 
+### Long CDR3s are numbered with two-letter insertion codes
+
+ANARCI declines a domain whose CDR3 needs more insertions than its scheme has
+single-letter codes for. That happens above 26 insertions on H100/L95 under
+Chothia, Kabat and Martin (an IMGT CDR3 over 36 heavy / 35 light), and above 26
+on AHo's CDR3 site (over 58). GRACER continues with `AA`–`ZZ`, as ANARCI's own
+IMGT numbering already does, which raises the limits to 62 / 61 and 84. The
+[limits table](numbering-schemes.md#long-cdrs-and-insertion-codes) has the rest.
+
+Up to 26 insertions, the output is unchanged. Beyond that, ANARCI returns no
+numbering, so there is nothing of ANARCI's to disagree with. The labels match
+AntPack's Kabat and Martin numbering position for position. AntPack goes further,
+with `AAA`–`ZZZ`. immunum instead continues through the ASCII characters after
+`Z` (`100[`, `100\`, …, `100a`), which gracer does not copy.
+
+When a CDR3 is too long even for the two-letter codes, GRACER leaves the domain
+out rather than returning it with empty numbering. ANARCI returns `([], start,
+end)` for it, and gracer used to write that as an `annotated=T` row with no
+positions. It is now counted in `SequenceResult.unnumbered_domains`.
+
 ### Martin heavy: CDR2 renumbering is no longer discarded
 
 `number_martin_heavy` computes its CDR2 renumbering, then throws it away when FW3

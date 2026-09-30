@@ -683,9 +683,10 @@ class _RowBatch:
     ``nw_truncation_msg`` carries the NW single-domain warning, if any, for
     the main process to print once. ``n_sequences`` is how many *input*
     sequences the batch covers — not ``len(rows)``, which counts domains — so
-    a progress display can report input progress.
+    a progress display can report input progress. ``unnumbered`` says whether
+    the scheme left any domain unnumbered, for the main process to report once.
     """
-    __slots__ = ("rows", "layouts", "present", "nw_truncation_msg", "n_sequences")
+    __slots__ = ("rows", "layouts", "present", "nw_truncation_msg", "n_sequences", "unnumbered")
 
     def __init__(
         self,
@@ -694,12 +695,14 @@ class _RowBatch:
         present: set[str],
         nw_truncation_msg: str | None = None,
         n_sequences: int = 0,
+        unnumbered: bool = False,
     ) -> None:
         self.rows = rows
         self.layouts = layouts
         self.present = present
         self.nw_truncation_msg = nw_truncation_msg
         self.n_sequences = n_sequences
+        self.unnumbered = unnumbered
 
 
 def _meta_candidates(annotate_regions: bool) -> list[str]:

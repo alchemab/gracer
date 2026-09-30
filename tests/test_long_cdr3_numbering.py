@@ -10,9 +10,15 @@ require the deleted rescue paths.
 """
 from __future__ import annotations
 
+import csv
+
 import pytest
 
-from gracer import number
+import gracer.runner as runner
+from gracer import annotate, number
+from gracer.numbering.schemes._base import alphabet
+
+from _data import BLV1H12_VH, BOV2_VH
 
 
 # Alextatug heavy variable region — therapeutic mAb (TheraSAbDab) with a
@@ -182,8 +188,8 @@ _BNAB_VH: list[tuple[str, str, int]] = [
     ("VRC01_3NGB", "QVQLVQSGGQMKKPGESMRISCRASGYEFIDCTLNWIRLAPGKRPEWMGWLKPRGGAVNYARPLQGRVTMTRDVYSDTAFLELRSLTVDDTAVYFCTRGKNCDYNWDFEHWGRGTPVIVSS", 14),
     ("VRC03_3SE8", "QVQLVQSGAVIKTPGSSVKISCRASGYNFRDYSIHWVRLIPDKGFEWIGWIKPLWGAVSYARQLQGRVSMTRQLSQDPDDPDWGVAYMEFSGLTPADTAEYFCVRRGSCDYCGDFPWQYWCQGTVVVVSS", 16),
     ("3BNC117_4JPV", "QVQLLQSGAAVTKPGASVRVSCEASGYNIRDYFIHWWRQAPGQGLQWVGWINPKTGQPNNPRQFQGRVSLTRHASWDFDTYSFYMDLKALRSDDTAVYFCARQRSDYWDFDVWGSGTQVTVSS", 12),
-    ("BLV1H12_4K3D_bovine", "QVQLRESGPSLVKPSQTLSLTCTASGFSLSDKAVGWVRQAPGKALEWLGSIDTGGNTGYNPGLKSRLSITKDNSKSQVSLSVSSVTTEDSATYYCTSVHQETKKYQSCPDGYRERSDCSNRPACGTSDCCRVSVFGNCLTTLPVSYSYTYNYEWHVDVWGQGLLVTVSS", 63),
-    ("BOV2_6E9G_bovine", "QVQLRESGPSLVKPSQTLSLTCTASGFSLSDKAVGWVRQAPGKALEWLGSIDTGGNAGYNPGLKSRLSITQDNSKSQVSLSVSTVTTEDSATYYCTTVQQKTKKSCPDGYTYDCGAARRTCCSRYDFCGYSMYARADWDWYCTANYINTYEFYVDAWGQGLLVTVSS", 61),
+    ("BLV1H12_4K3D_bovine", BLV1H12_VH, 63),
+    ("BOV2_6E9G_bovine", BOV2_VH, 61),
 ]
 
 
@@ -205,3 +211,72 @@ def test_bnab_and_bovine_ultralong_cdr3(seq: str, cdr3_len: int, backend: str):
     assert seq[cdr3_start + cdr3_len:] == dom.fwr4_aa
     assert len(dom.fwr4_aa) == 11
     assert dom.end == len(seq) - 1
+
+
+# ── Past the single-letter codes under Chothia/Kabat/Martin ──────────────────
+# These schemes put every CDR3 insertion on H100. After Z the codes continue
+# AA, BB ... ZZ, so a heavy CDR3 of up to 62 residues is numbered; a longer one
+# is declined, and its domain dropped rather than reported with no numbering.
+
+
+@pytest.mark.parametrize("backend", ["hmmer", "nw"])
+@pytest.mark.parametrize("scheme", ["chothia", "kabat", "martin"])
+def test_bovine_cdr3_numbered_with_two_letter_codes(scheme: str, backend: str):
+    """BOV2's 61-residue CDR3 takes 51 insertions on H100: A-Z, then AA-YY,
+    in sequence order."""
+    r = number([BOV2_VH], scheme=scheme, ncpu=1, restrict={"H"}, backend=backend)[0]
+    assert r.unnumbered_domains == 0
+    (dom,) = r.domains
+    codes = [c for (p, c), a in dom.numbering if p == 100 and c != " " and a != "-"]
+    assert codes == alphabet[:51]
+    assert "".join(a for _p, a in dom.numbering if a != "-") == BOV2_VH[dom.start:dom.end + 1]
+
+
+@pytest.mark.parametrize("backend", ["hmmer", "nw"])
+@pytest.mark.parametrize(
+    "scheme,numbered",
+    [("chothia", False), ("kabat", False), ("martin", False), ("aho", True), ("imgt", True)],
+)
+def test_cdr3_past_the_scheme_limit_drops_the_domain(scheme, numbered, backend, monkeypatch):
+    """BLV1H12's 63-residue CDR3 is one past what Chothia/Kabat/Martin can
+    number. The domain is counted, not returned; AHo and IMGT number it."""
+    monkeypatch.setattr(runner, "_unnumbered_notified", True)
+    r = number([BLV1H12_VH], scheme=scheme, ncpu=1, restrict={"H"},
+               backend=backend, assign_germline=True)[0]
+    assert len(r.domains) == int(numbered)
+    assert r.unnumbered_domains == int(not numbered)
+    if numbered:
+        assert len(r.domains[0].cdr3_aa) == 63
+
+
+def test_declined_domain_writes_one_unannotated_row(tmp_path, monkeypatch):
+    """The AIRR row for a declined domain says annotated=F and keeps the
+    score, instead of annotated=T with no numbering."""
+    monkeypatch.setattr(runner, "_unnumbered_notified", True)
+    out = tmp_path / "out.tsv"
+    annotate([BLV1H12_VH, BOV2_VH], str(out), scheme="chothia", ncpu=1, assign_germline=True)
+    with open(out) as fh:
+        rows = list(csv.DictReader(fh, delimiter="\t"))
+    assert [(r["sequence_id"], r["annotated"]) for r in rows] == [("0", "F"), ("1", "T")]
+    assert rows[0]["top_score"] and not rows[0]["locus"] and not rows[0]["v_call"]
+    assert rows[1]["100Z"] and rows[1]["100AA"] and rows[1]["100YY"]
+
+
+def test_unnumbered_notice_prints_once(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(runner, "_unnumbered_notified", False)
+    number([BOV2_VH], scheme="kabat", ncpu=1)
+    assert "could not number" not in capsys.readouterr().err
+
+    number([BLV1H12_VH], scheme="kabat", ncpu=1)
+    number([BLV1H12_VH], scheme="kabat", ncpu=1)
+    err = capsys.readouterr().err
+    assert err.count("could not number") == 1
+    assert "kabat" in err and "62 residues" in err and "-s imgt" in err
+
+
+def test_unnumbered_notice_reaches_annotate(tmp_path, capsys, monkeypatch):
+    """annotate() builds rows without handing SequenceResults back, so the
+    flag travels on the row batch."""
+    monkeypatch.setattr(runner, "_unnumbered_notified", False)
+    annotate([BLV1H12_VH], str(tmp_path / "out.tsv"), scheme="martin", ncpu=1)
+    assert capsys.readouterr().err.count("could not number") == 1

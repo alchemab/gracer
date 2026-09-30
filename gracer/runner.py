@@ -422,6 +422,43 @@ def _maybe_notify_nw_truncation(results: list[SequenceResult]) -> None:
         _notify_nw_truncation(_nw_truncation_message(results))
 
 
+# ── Domains the scheme could not number (one per process) ───────────────────
+# A domain whose CDR needs more insertion codes than the scheme has is dropped
+# (counted in SequenceResult.unnumbered_domains). Like the NW notice, the main
+# process prints it: annotate()'s pool workers build the rows and hand back a
+# flag instead.
+_unnumbered_notified = False
+
+# Longest heavy CDR3 (IMGT definition) each scheme can number. Light chains get
+# one residue less under Chothia/Kabat/Martin, whose CDR-L3 has 9 base positions.
+_CDR3_LIMIT = {"chothia": 62, "kabat": 62, "martin": 62, "aho": 84, "imgt": 117}
+
+
+def _notify_unnumbered(found: bool, scheme: str) -> None:
+    global _unnumbered_notified
+    if not found or _unnumbered_notified:
+        return
+    _unnumbered_notified = True
+    scheme = scheme.lower()
+    hint = (
+        "" if scheme == "imgt"
+        else f" Re-run with -s imgt, which numbers CDR3s up to {_CDR3_LIMIT['imgt']} residues."
+    )
+    print(
+        f"gracer: the {scheme} scheme could not number some domains, so they were "
+        "left out; a sequence with no other domain is reported as not annotated. "
+        f"A CDR needed more insertion codes than {scheme} has (A-Z, then AA-ZZ): "
+        f"it numbers a heavy CDR3 of up to {_CDR3_LIMIT.get(scheme, '?')} residues "
+        f"(IMGT definition).{hint}",
+        file=sys.stderr, flush=True,
+    )
+
+
+def _maybe_notify_unnumbered(results: list[SequenceResult], scheme: str) -> None:
+    if not _unnumbered_notified:   # skip the scan once the notice is out
+        _notify_unnumbered(any(r.unnumbered_domains for r in results), scheme)
+
+
 # ── Missing C-gene references (one per process) ──────────────────────────────
 # IMGT/GENE-DB — the default source — carries V/J/D only, so assign_c_gene on a
 # default build returns an empty c_call for every sequence with nothing to say
@@ -562,11 +599,12 @@ def _layouts_seen_for(call_id: str) -> set[tuple[bytes, bytes, bytes]]:
         _LAYOUTS_SEEN = set()
     return _LAYOUTS_SEEN
 
-# (rows per unique sequence, new layouts, present meta columns, nw truncation message)
+# (rows per unique sequence, new layouts, present meta columns, nw truncation
+# message, whether the scheme left any domain unnumbered)
 _RowOutput = tuple[
     list[list[dict[str, Any]]],
     list[tuple[tuple[bytes, bytes, bytes], list[tuple[int, str, bool]]]],
-    set[str], "str | None",
+    set[str], "str | None", bool,
 ]
 
 
@@ -580,7 +618,8 @@ def _rows_from_results(
     needs: first-seen numbering layouts and the meta-column scan. ``emit_rows``
     is ``(annotate_regions, call_id)``. With ``check_nw_truncation`` the NW
     single-domain warning text is returned too, for the main process to print
-    once."""
+    once. The last item says whether the scheme left any domain unnumbered,
+    for the same reason."""
     annotate_regions, call_id = emit_rows
     seen = _layouts_seen_for(call_id)
     rows_per_unique: list[list[dict[str, Any]]] = []
@@ -600,7 +639,8 @@ def _rows_from_results(
         flat.extend(rows)
     present = _scan_meta(flat, _meta_candidates(annotate_regions))
     msg = _nw_truncation_message(results) if check_nw_truncation else None
-    return rows_per_unique, layouts, present, msg
+    unnumbered = any(r.unnumbered_domains for r in results)
+    return rows_per_unique, layouts, present, msg, unnumbered
 
 
 def _combine_row_outputs(outputs: list[_RowOutput]) -> _RowOutput:
@@ -608,19 +648,21 @@ def _combine_row_outputs(outputs: list[_RowOutput]) -> _RowOutput:
     layouts: list[tuple[tuple[bytes, bytes, bytes], list[tuple[int, str, bool]]]] = []
     present: set[str] = set()
     msg: str | None = None
-    for r, l, p, m in outputs:
+    unnumbered = False
+    for r, l, p, m, u in outputs:
         rows_per_unique.extend(r)
         layouts.extend(l)
         present |= p
         msg = msg or m
-    return rows_per_unique, layouts, present, msg
+        unnumbered = unnumbered or u
+    return rows_per_unique, layouts, present, msg, unnumbered
 
 
 def _row_batch(
     out: _RowOutput, ids: list[str], batch_to_unique: list[int],
 ) -> _RowBatch:
     """Assign sequence IDs and expand per-batch duplicates, in input order."""
-    rows_per_unique, layouts, present, msg = out
+    rows_per_unique, layouts, present, msg, unnumbered = out
     used = [False] * len(rows_per_unique)
     rows: list[dict[str, Any]] = []
     for seq_id, u in zip(ids, batch_to_unique):
@@ -632,7 +674,7 @@ def _row_batch(
         for r in rows_u:
             r["sequence_id"] = seq_id
         rows.extend(rows_u)
-    return _RowBatch(rows, layouts, present, msg, len(ids))
+    return _RowBatch(rows, layouts, present, msg, len(ids), unnumbered)
 
 
 class _NumberOpts(NamedTuple):
@@ -1010,6 +1052,7 @@ def number_sequences_from_alignment(
         sequences, alignments
     ):
         domains = []
+        unnumbered = 0
         for state_vector, details in zip(state_vectors, details_list):
             details["scheme"] = scheme
 
@@ -1036,6 +1079,12 @@ def number_sequences_from_alignment(
                     )
                     if numbering:
                         numbering = _CompactNumbering.from_pairs(numbering)
+                if not numbering:
+                    # The scheme declined the domain: a CDR needs more
+                    # insertion codes than it has. Drop it rather than report
+                    # an empty domain as annotated.
+                    unnumbered += 1
+                    continue
 
                 domains.append(
                     DomainResult(
@@ -1074,6 +1123,7 @@ def number_sequences_from_alignment(
                 domains=domains,
                 top_score=top_score,
                 hit_table=hit_table,
+                unnumbered_domains=unnumbered,
             )
         )
 
@@ -1128,6 +1178,7 @@ def _for_input(result: SequenceResult, sequence: str) -> SequenceResult:
     return SequenceResult(
         sequence=sequence, domains=result.domains,
         top_score=result.top_score, hit_table=result.hit_table,
+        unnumbered_domains=result.unnumbered_domains,
     )
 
 
@@ -1295,6 +1346,7 @@ def number(
 
     if backend == "nw":
         _maybe_notify_nw_truncation(unique_results)
+    _maybe_notify_unnumbered(unique_results, scheme)
 
     return GracerResults([
         _for_input(unique_results[unique_idx], s)
@@ -1431,12 +1483,14 @@ def _stream_iter(
         if _emit_rows is None:
             if backend == "nw":
                 _maybe_notify_nw_truncation(unique_out)
+            _maybe_notify_unnumbered(unique_out, scheme)
             for s, unique_idx in zip(batch, batch_to_unique):
                 yield _for_input(unique_out[unique_idx], s)
         else:
             assert ids is not None
             rb = _row_batch(unique_out, ids, batch_to_unique)
             _notify_nw_truncation(rb.nw_truncation_msg)
+            _notify_unnumbered(rb.unnumbered, scheme)
             yield rb
 
     # Pre-classification narrows the hmmer scan only when restrict spans more

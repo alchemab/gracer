@@ -31,9 +31,9 @@ class _CompactNumbering:
     """
     __slots__ = ("pos", "ins", "aa", "_reified")
 
-    # `ins` layout depends on whether any position carries a two-char IMGT
-    # insertion code (AA..ZZ, emitted only for >26 insertions at a single
-    # anchor — see numbering/schemes/_base.py::alphabet):
+    # `ins` layout depends on whether any position carries a two-char
+    # insertion code (AA..ZZ, emitted by every scheme only for >26 insertions
+    # at a single anchor — see numbering/schemes/_base.py::alphabet):
     #   single-byte mode: len(ins) == len(pos); each byte = ord(code).
     #   two-byte mode:    len(ins) == 2*len(pos); even = first char,
     #                     odd = second char or 0x00.

@@ -102,7 +102,7 @@ Most sequences yield a single `DomainResult`. Multi-domain constructs (scFv, bis
 
 ## `SequenceResult`
 
-One result per input sequence (`sequence`, `domains`, `top_score`, `hit_table`). All `DomainResult` attributes are also accessible directly on `SequenceResult` as convenience properties that delegate to `domains[0]` and return `None` when no domain was found — `results[0].chain_type` is equivalent to `results[0].domains[0].chain_type`.
+One result per input sequence (`sequence`, `domains`, `top_score`, `hit_table`, `unnumbered_domains`). `unnumbered_domains` counts domains the aligner found but the numbering scheme could not number: a CDR needed more insertion codes than the scheme has (see [long CDRs](numbering-schemes.md#long-cdrs-and-insertion-codes)). They are not in `domains`. All `DomainResult` attributes are also accessible directly on `SequenceResult` as convenience properties that delegate to `domains[0]` and return `None` when no domain was found — `results[0].chain_type` is equivalent to `results[0].domains[0].chain_type`.
 
 For **multi-domain sequences** (scFv, bispecifics under `backend="hmmer"`) the convenience properties still return `domains[0]` only; iterate `.domains` for full coverage. A `UserWarning` is emitted the first time this happens so silent data loss is easy to spot.
 

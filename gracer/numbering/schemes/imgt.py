@@ -93,8 +93,8 @@ def _imgt_regions(
 
     # CDR1 runs 27 (inc.) to 39 (exc.), theoretical maximum length 12; CDR2 56 to
     # 66, length 10; CDR3 105 to 118, with insertions placed on 112 and 111
-    # symmetrically. IMGT's technical CDR3 maximum is 65 (13 positions, 26*2
-    # insertions); in practice gracer will not recognise CDR3s of this length.
+    # symmetrically. The CDR3 maximum is 117: 13 positions plus 52 insertion
+    # codes (A–Z, AA–ZZ) on each of 111 and 112.
     # FW3 is left alone: we allow the HMM to place its insertions, since all
     # insertion points are technically accounted for but insertions do occur and
     # there is no specification of where they should go.

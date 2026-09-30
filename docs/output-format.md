@@ -50,6 +50,7 @@ V/J columns are populated with `--assign-germline`. D gene columns (`d_call`, `d
 | `c_identity` | Fractional identity of the post-J tail to the C germline |
 | `c_aa_mismatch` | Mismatch count in the scored C region |
 | `junction_aa` | FWR3 C-anchor + CDR3 + FWR4 N-anchor |
+| `annotated` | `T` for a numbered domain. `F` for a sequence with no numbered domain: no hit above the threshold, or a hit whose CDR was too long for the scheme's insertion codes (see [long CDRs](numbering-schemes.md#long-cdrs-and-insertion-codes)). An `F` row keeps `top_score` |
 | `<position columns>` | One column per numbered position (e.g. `1`, `2`, `111A`) |
 | `fwr1_aa`–`fwr4_aa`, `cdr1_aa`–`cdr3_aa` | Region sequences (present when `--regions` is used) |
 

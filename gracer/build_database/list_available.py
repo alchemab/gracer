@@ -108,11 +108,16 @@ def list_genedb_available(
 
     Downloads the combined NT FASTA for *date* (or the latest release when
     *date* is ``None`` or ``"latest"``) and enumerates every species label that
-    contributes at least one V/J/D allele.
+    contributes at least one V/J/D allele, plus each bare species whose records
+    are all strain-labelled.  Counts are what the label would build: a bare
+    species row sums its own records and every strain's, matching how
+    ``gene_db.species[*].label`` selects records.
 
     Returns ``(resolved_date, entries)`` where each entry has keys:
-        label:  verbatim species string from IMGT FASTA field 3, strain suffix
-                included (e.g. ``"Bos taurus_Hereford"``)
+        label:  species string as written in IMGT FASTA field 3, strain suffix
+                included (e.g. ``"Bos taurus_Hereford"``), or a bare species
+        strains: number of strain-suffixed labels folded into this row (0 for
+                a strain row)
         loci:   sorted AIRR loci that contribute at least one allele
         counts: ``{locus: {"V": n, "J": n, "D": n}}`` — allele counts per locus
                 and gene type. Missing gene types are absent from the inner
@@ -125,6 +130,7 @@ def list_genedb_available(
 
     # (species, locus, gene_type) → count
     counts: dict[tuple[str, str, str], int] = defaultdict(int)
+    strains: dict[str, set[str]] = defaultdict(set)
     for line in fasta_text.splitlines():
         if not line.startswith(">"):
             continue
@@ -139,7 +145,10 @@ def list_genedb_available(
         # header is only the region.
         if gene_type is None or allele[:4] not in fetch_genedb._GENE_MAP:
             continue
-        counts[(species, allele[:3], gene_type)] += 1
+        for label in fetch_genedb.matching_labels(species):
+            counts[(label, allele[:3], gene_type)] += 1
+            if label != species:
+                strains[label].add(species)
 
     # Reshape counts → per-species per-locus dict
     per_species: dict[str, dict[str, dict[str, int]]] = defaultdict(
@@ -154,6 +163,7 @@ def list_genedb_available(
         entries.append(
             {
                 "label": species,
+                "strains": len(strains.get(species, ())),
                 "loci": _sorted_loci(set(locus_counts.keys())),
                 "counts": {k: dict(v) for k, v in locus_counts.items()},
             }
@@ -232,7 +242,10 @@ def print_available_species(genedb_date: str | None = None) -> None:
                 loc for loc in e["loci"] if _is_buildable(e["counts"][loc])
             ]
             if buildable_loci:
-                shown.append((e["label"], buildable_loci, e["counts"]))
+                label = e["label"]
+                if e["strains"]:
+                    label += f" [dim](+{e['strains']} strains)[/dim]"
+                shown.append((label, buildable_loci, e["counts"]))
         hidden = len(genedb) - len(shown)
         console.print(
             f"  labels: showing [bold green]{len(shown)}[/bold green] buildable "
@@ -249,9 +262,9 @@ def print_available_species(genedb_date: str | None = None) -> None:
 
     console.print()
     console.print(
-        "[dim]Species labels are matched verbatim in build_config.yml. "
-        "For OGRDB species with strain-specific sets, `strains:` is required; "
-        "for GENE-DB, strain is part of the label string.\n"
+        "[dim]For OGRDB species with strain-specific sets, `strains:` is required. "
+        "For GENE-DB, strain is part of the label string; a bare species label "
+        "(e.g. Mus musculus) selects all of its strains, and its counts include them.\n"
         "GENE-DB counts show V/J/D alleles per locus. Only loci with V ≥ 1 and J ≥ 1 "
         "are shown; use gracer.list_genedb_available() to inspect fragmentary entries.[/dim]"
     )

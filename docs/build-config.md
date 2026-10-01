@@ -26,7 +26,7 @@ Note: `--preset vhh` covers only *Vicugna pacos* because it is the only camelid 
 
 ## Discovering available species
 
-`gracer db list-species` prints the species and loci exposed by OGRDB and IMGT/GENE-DB (latest release). Labels are shown exactly as they must appear under `ogrdb.species[*].label` / `gene_db.species[*].label` — including any strain suffix for GENE-DB (e.g. `Bos taurus_Hereford`).
+`gracer db list-species` prints the species and loci exposed by OGRDB and IMGT/GENE-DB (latest release). Labels are shown exactly as they must appear under `ogrdb.species[*].label` / `gene_db.species[*].label`. GENE-DB rows come in two kinds: a strain row (e.g. `Bos taurus_Hereford`) counts that strain's alleles only, and a bare species row (e.g. `Mus musculus (+64 strains)`) counts everything the bare label builds, which is its own records plus every strain's. Write the label without the `(+N strains)` note.
 
 Each entry is annotated with per-locus `V/J/D` allele counts. The listing only shows loci that are **buildable** (V ≥ 1 and J ≥ 1); entries whose loci are all fragmentary (e.g. a strain with a single J allele) are hidden entirely — a summary line reports how many were skipped. For OGRDB, one row is emitted per (species, strain), so you can see which mouse strains actually have a complete germline set. Use `gracer.list_ogrdb_available()` / `gracer.list_genedb_available()` in Python if you need to inspect the fragmentary entries (for example, to combine V from one entry with J from another).
 
@@ -56,23 +56,18 @@ gene_db:
       loci: [IGH, IGK, IGL]
     - label: "Mus musculus"
       loci: [IGH, IGK, IGL]
-  # Additional species available in GENE-DB (add to species: above to include):
-  #   - label: "Rattus norvegicus_BN; Sprague-Dawley"
-  #     loci: [IGH]
-  #   - label: "Rattus norvegicus_BN/SsNHsdMCW"
-  #     loci: [IGK, IGL]
+  # Additional species available in GENE-DB (add to species: above to include).
+  # A bare species label pulls in all of its strains:
+  #   - label: "Rattus norvegicus"
+  #     loci: [IGH, IGK, IGL]
   #   - label: "Oryctolagus cuniculus"
-  #     loci: [IGH, IGK]
-  #   - label: "Oryctolagus cuniculus_Thorbecke inbred"
-  #     loci: [IGL]
+  #     loci: [IGH, IGK, IGL]
   #   - label: "Sus scrofa"
+  #     loci: [IGH, IGK, IGL]
+  #   - label: "Bos taurus"
   #     loci: [IGH, IGK, IGL]
   #   - label: "Vicugna pacos"
   #     loci: [IGH]
-  #   - label: "Bos taurus_Holstein"
-  #     loci: [IGH]
-  #   - label: "Bos taurus_Hereford"
-  #     loci: [IGK, IGL]
 
 # Uncomment to add OGRDB alleles alongside (or instead of) GENE-DB.
 # ogrdb:
@@ -124,7 +119,7 @@ When multiple sources are active, tie-break priority on species overlap is **GEN
 
 ## Adding species only available in GENE-DB
 
-GENE-DB species labels are matched **verbatim** against the IMGT FASTA header field 3. Strain suffixes are part of the label (e.g. `Bos taurus_Hereford`). Use the optional `loci:` key to restrict which chain types are downloaded.
+GENE-DB species labels are matched against the IMGT FASTA header field 3, where IMGT labels most alleles with a strain (`Mus musculus_C57BL/6`, `Bos taurus_Hereford`). A bare species label such as `Mus musculus` selects all of its strains; a strain label such as `Bos taurus_Hereford` selects that strain only. Subspecies are separate labels (`Mus musculus castaneus`), and a bare species does not include them. Merging strains is safe: IMGT gives each allele one reference record, so the same allele name never comes from two strains. Use the optional `loci:` key to restrict which chain types are downloaded. A requested label and locus that ends up without both V and J genes builds no HMM, and the build warns about it.
 
 ```yaml
 ogrdb:
@@ -143,9 +138,7 @@ gene_db:
   version: latest
   species:
     - label: "Oryctolagus cuniculus"
-      loci: [IGH, IGK]
-    - label: "Oryctolagus cuniculus_Thorbecke inbred"
-      loci: [IGL]
+      loci: [IGH, IGK, IGL]
     - label: "Sus scrofa"
       loci: [IGH, IGK, IGL]
 ```
@@ -184,7 +177,16 @@ For species with strain-specific germline sets in OGRDB (currently *Mus musculus
     - "BALB/c"
 ```
 
-For GENE-DB, strains are part of the label string (e.g. `"Bos taurus_Hereford"`).
+For GENE-DB, strains are part of the label string (e.g. `"Bos taurus_Hereford"`), and no `strains:` key is used. A bare species label (`"Mus musculus"`) selects every strain. If a config lists both a bare species and one of its strains, a strain record is kept when either entry asks for its locus:
+
+```yaml
+gene_db:
+  species:
+    - label: "Bos taurus"            # IGK from every strain
+      loci: [IGK]
+    - label: "Bos taurus_Holstein"   # plus Holstein IGH
+      loci: [IGH]
+```
 
 ---
 

@@ -14,13 +14,18 @@ a ``label`` key and a ``version`` key (both already resolved by the caller):
     {"label": "Rattus norvegicus", "version": "2026-04-19"}
     {"label": "Bos taurus_Holstein", "version": "2024-01-15"}
 
-The ``label`` is matched verbatim against the third pipe-delimited field in
-IMGT FASTA headers.  Specifying both ``"Bos taurus"`` and
-``"Bos taurus_Holstein"`` writes both to the same output file (they share the
-same normalised species key).
+The ``label`` is matched against the third pipe-delimited field in IMGT FASTA
+headers.  IMGT labels most records with a strain (``"Mus musculus_BALB/c"``), so
+a bare species label also matches every ``<label>_<strain>`` record, and a
+strain label matches that strain only.  Subspecies are written with a space
+(``"Mus musculus castaneus"``), so ``"Mus musculus"`` does not pull them in.
+Merging strains needs no conflict rule: IMGT gives each allele a single
+reference record, so an allele name never appears under two labels.  All
+strains of a species share one normalised species key and one output file.
 """
 
 import re
+import warnings
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Iterator, NamedTuple
@@ -28,7 +33,7 @@ from typing import Any, Iterator, NamedTuple
 from . import key_to_label
 from ._http import fetch_text, list_archive_dirs
 from ..paths import PIPELINE_DIR
-from ..loci import LOCUS_TO_CHAIN, TCR_CHAINS
+from ..loci import CHAIN_TYPE_TO_LOCUS, LOCUS_TO_CHAIN, TCR_CHAINS
 from .translate import _d_six_frame, _translate, _translate_gapped_nt
 
 
@@ -57,8 +62,9 @@ def get_genedb_dataframe(
     Parameters
     ----------
     species :
-        Exact IMGT FASTA species labels to include, e.g.
-        ``["Homo sapiens", "Bos taurus_Holstein"]``.  Defaults to all species.
+        IMGT FASTA species labels to include, e.g.
+        ``["Homo sapiens", "Bos taurus_Holstein"]``.  A bare species label
+        includes all of its strains.  Defaults to all species.
     date :
         Release date as ``"YYYY-MM-DD"``, ``"latest"``, or ``None`` for the
         latest release.
@@ -169,7 +175,7 @@ def normalise_species(raw: str) -> str | None:
     Strips strain suffixes (everything after the last ``_`` when the base name
     is in ``_SPECIES_MAP``) so that ``"Mus musculus_BALB/c"`` → ``"Mus_musculus"``.
     Used only for output-filename routing and OGRDB-exclusion checks — *not* for
-    record filtering, which uses exact label matching.
+    record filtering, which is :func:`_requested_chains`.
     """
     raw = raw.strip()
     key = _SPECIES_MAP.get(raw)
@@ -241,6 +247,43 @@ def download_nt_fasta(release_dir: str) -> str:
     )
 
 
+def matching_labels(species_raw: str) -> list[str]:
+    """Every requestable label that selects a record labelled *species_raw*:
+    the label itself, then each prefix ending at a ``_`` strain separator.
+
+    ``"Mus musculus_C57BL/6"`` → ``["Mus musculus_C57BL/6", "Mus musculus"]``.
+    """
+    labels = [species_raw]
+    i = species_raw.find("_")
+    while i != -1:
+        labels.append(species_raw[:i].strip())
+        i = species_raw.find("_", i + 1)
+    return labels
+
+
+def _requested_chains(
+    species_raw: str,
+    label_chains: "dict[str, frozenset[str] | None]",
+) -> "tuple[bool, frozenset[str] | None]":
+    """Return ``(requested, allowed_chains)`` for a record labelled *species_raw*.
+
+    A requested label matches the record's label exactly or as a prefix ending
+    at a ``_`` strain separator, so ``"Mus musculus"`` matches
+    ``"Mus musculus_C57BL/6"``.  When several requested labels match (a bare
+    species and one of its strains), their chain sets are unioned; ``None``
+    (all chains) wins.
+    """
+    matched = [label_chains[c] for c in matching_labels(species_raw) if c in label_chains]
+    if not matched:
+        return False, None
+    allowed: frozenset[str] = frozenset()
+    for chains in matched:
+        if chains is None:
+            return True, None
+        allowed |= chains
+    return True, allowed
+
+
 class _Classified(NamedTuple):
     allele:        str
     species_key:   str
@@ -261,7 +304,8 @@ def _classify_record(
     dropped (unparseable header, unknown region or allele prefix, species not in
     *label_chains*, chain disallowed for the species, etc).
 
-    *label_chains* maps exact FASTA species label → frozenset of allowed chain
+    *label_chains* maps a requested species label (bare species, or with a
+    strain suffix; see :func:`_requested_chains`) → frozenset of allowed chain
     letters (or ``None`` = all chains for that label).  Pass ``None`` to include
     all species/chains (subject to the default ``TCR_CHAINS`` heuristic).
     """
@@ -288,9 +332,9 @@ def _classify_record(
     chain, _ = chain_gene
 
     if label_chains is not None:
-        if species_raw not in label_chains:
+        requested, allowed_chains = _requested_chains(species_raw, label_chains)
+        if not requested:
             return None
-        allowed_chains = label_chains[species_raw]
     else:
         allowed_chains = None
 
@@ -431,6 +475,42 @@ def _write_buckets(
     print(f"  Wrote {len(aa_buckets)} per-species/chain FASTA files.")
 
 
+def _warn_unbuildable(
+    label_chains: "dict[str, frozenset[str] | None]",
+    aa_buckets: Buckets,
+) -> None:
+    """Warn for each requested label and locus that ended up without both V and
+    J genes, since no HMM can be built for it.  Checked per species key, which is
+    what an HMM is built from, so strains that only complement each other pass.
+    """
+    for label, chains in label_chains.items():
+        key = _label_to_key(label)
+        present = {
+            chain: {g for g in "VJ" if (key, chain, g) in aa_buckets}
+            for chain in CHAIN_TYPE_TO_LOCUS
+        }
+        if chains is None:
+            if not any(gs == {"V", "J"} for gs in present.values()):
+                warnings.warn(
+                    f"GENE-DB label {label!r} matched no locus with both V and J "
+                    f"genes, so it contributes no HMM. Run `gracer db list-species` "
+                    f"to see the labels this release carries.",
+                    stacklevel=2,
+                )
+            continue
+        for chain in sorted(chains):
+            missing = [g for g in "VJ" if g not in present[chain]]
+            if missing:
+                warnings.warn(
+                    f"GENE-DB label {label!r} produced no {' or '.join(missing)} "
+                    f"genes for {CHAIN_TYPE_TO_LOCUS[chain]}, so no "
+                    f"{CHAIN_TYPE_TO_LOCUS[chain]} HMM is built for it. Run "
+                    f"`gracer db list-species` to see the labels this release "
+                    f"carries.",
+                    stacklevel=2,
+                )
+
+
 def main(
     species: list[dict[str, Any]] | None = None,
     output_dir: str | Path | None = None,
@@ -438,8 +518,8 @@ def main(
 ) -> list[dict[str, Any]]:
     """Download GENE-DB and write per-species/chain FASTA files.
 
-    *species* is a list of dicts, each with ``"label"`` (exact IMGT FASTA
-    species string) and ``"version"`` (``"YYYY-MM-DD"`` or ``"latest"``) keys.
+    *species* is a list of dicts, each with ``"label"`` (IMGT FASTA species
+    string; a bare species includes all its strains) and ``"version"`` (``"YYYY-MM-DD"`` or ``"latest"``) keys.
     Multiple labels may share the same version; each unique version is downloaded
     once.  If *species* is ``None`` or empty, all species in the latest release
     are included.
@@ -499,6 +579,7 @@ def main(
         version_label_chains = {l: label_chains[l] for l in labels}
         _accumulate_buckets(nt_fasta_text, version_label_chains, aa_buckets, nt_buckets)
 
+    _warn_unbuildable(label_chains, aa_buckets)
     _write_buckets(aa_buckets, output_dir, nt_buckets, nt_output_dir)
     print("Done.")
 

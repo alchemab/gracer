@@ -29,8 +29,9 @@
 #             Broad species coverage, weekly snapshots dating back to 2013.
 #             Default source: canonical IMGT allele nomenclature, familiar to
 #             users of ANARCI, IgBLAST, and downstream repertoire tools.
-#             Species labels are matched verbatim against the IMGT FASTA header
-#             (field 3); strain suffixes are part of the label (e.g. Bos taurus_Hereford).
+#             Species labels are matched against the IMGT FASTA header (field 3).
+#             A bare species (Mus musculus) selects all of its strains; a strain
+#             label (Bos taurus_Hereford) selects that strain only.
 #
 # ogrdb    – Open Germline Receptor Database (ogrdb.airr-community.org)
 #             AIRR-community-stewarded, evidence-based curation with monotonic
@@ -62,9 +63,11 @@ filters:
 
 # ── GENE-DB settings ────────────────────────────────────────────────────────
 # Default source. Labels below cover the standard antibody build (human + mouse
-# IG). Add or uncomment further entries below for broader species coverage; the
-# labelled combinations are the best-coverage per species based on the
-# 2026-04-19 GENE-DB release. Coverage key: V=V-REGION, J=J-REGION, D=D-REGION.
+# IG). A bare species label pulls in all of its strains (IMGT labels most mouse
+# alleles by strain, e.g. Mus musculus_C57BL/6), so one entry per species gives
+# full coverage. Add or uncomment further entries below for broader species
+# coverage; all of these build IGH, IGK and IGL from the 2026-09-14 GENE-DB
+# release. `gracer db list-species` shows per-locus counts for any release.
 gene_db:
   enabled: true
   version: latest
@@ -74,32 +77,22 @@ gene_db:
     - label: "Mus musculus"
       loci: [IGH, IGK, IGL]
   # Additional species (uncomment and add to species: above to include):
-  #   # Rattus norvegicus — no unstrained V/J/D entries exist in GENE-DB.
-  #   # BN;Sprague-Dawley is the best source for IGH; BN/SsNHsdMCW adds partial IGK+IGL.
-  #   - label: "Rattus norvegicus_BN; Sprague-Dawley"
-  #     loci: [IGH]
-  #   - label: "Rattus norvegicus_BN/SsNHsdMCW"
-  #     loci: [IGK, IGL]
-  #
-  #   # Oryctolagus cuniculus — base covers IGH+IGK; Thorbecke inbred adds IGL.
+  #   - label: "Rattus norvegicus"
+  #     loci: [IGH, IGK, IGL]
   #   - label: "Oryctolagus cuniculus"
-  #     loci: [IGH, IGK]
-  #   - label: "Oryctolagus cuniculus_Thorbecke inbred"
-  #     loci: [IGL]
-  #
-  #   # Sus scrofa — IG chains only; base has complete IGH+IGK+IGL coverage.
+  #     loci: [IGH, IGK, IGL]
   #   - label: "Sus scrofa"
+  #     loci: [IGH, IGK, IGL]
+  #   - label: "Bos taurus"
   #     loci: [IGH, IGK, IGL]
   #
   #   # Vicugna pacos — camelid; IGH only by design (no light chains).
   #   - label: "Vicugna pacos"
   #     loci: [IGH]
   #
-  #   # Bos taurus — Holstein for IGH; Hereford for IGK+IGL.
+  #   # A strain label selects that strain only:
   #   - label: "Bos taurus_Holstein"
   #     loci: [IGH]
-  #   - label: "Bos taurus_Hereford"
-  #     loci: [IGK, IGL]
 
 # ── OGRDB settings (opt-in) ─────────────────────────────────────────────────
 # Uncomment and set enabled: true to add OGRDB alleles. When enabled alongside

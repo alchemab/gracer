@@ -194,6 +194,122 @@ class TestSplitAndWrite:
         assert not any("Rattus_norvegicus" in f.name for f in outdir.glob("*.fasta"))
 
 
+class TestStrainLabels:
+    """IMGT labels most alleles with a strain (``Mus musculus_C57BL/6``), so a
+    bare species label must select every strain. Exact matching kept 7 of 678
+    mouse IGHV and no IGLJ, and the default build shipped no mouse K/L HMMs."""
+
+    _FASTA = (
+        ">A|IGHV1-1*01|Mus musculus_C57BL/6|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+        ">B|IGHV1-2*01|Mus musculus_BALB/c|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+        ">C|IGHV1-3*01|Mus musculus|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+        ">D|IGKV1-1*01|Mus musculus_BALB/c|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+        ">E|IGHV9-9*01|Mus musculus castaneus|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+        ">F|IGHV8-8*01|Mustela putorius furo|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+    )
+
+    @staticmethod
+    def _alleles(fasta, label_chains):
+        buckets = {}
+        _accumulate_buckets(fasta, label_chains, buckets, None)
+        return {hdr.split("|")[1] for recs in buckets.values() for hdr, _ in recs}
+
+    def test_bare_species_selects_all_strains(self):
+        got = self._alleles(self._FASTA, {"Mus musculus": None})
+        assert got == {"IGHV1-1*01", "IGHV1-2*01", "IGHV1-3*01", "IGKV1-1*01"}
+
+    def test_strain_label_selects_that_strain_only(self):
+        got = self._alleles(self._FASTA, {"Mus musculus_BALB/c": None})
+        assert got == {"IGHV1-2*01", "IGKV1-1*01"}
+
+    def test_subspecies_and_shared_prefix_taxa_are_not_strains(self):
+        got = self._alleles(self._FASTA, {"Mus musculus": None})
+        assert "IGHV9-9*01" not in got  # Mus musculus castaneus
+        assert "IGHV8-8*01" not in got  # Mustela putorius furo
+
+    def test_bare_and_strain_entries_union_their_loci(self):
+        got = self._alleles(
+            self._FASTA,
+            {"Mus musculus": frozenset({"K"}), "Mus musculus_BALB/c": frozenset({"H"})},
+        )
+        # BALB/c H from its own entry, every strain's K from the bare entry.
+        assert got == {"IGHV1-2*01", "IGKV1-1*01"}
+
+    def test_strains_share_the_species_output_key(self):
+        buckets = {}
+        _accumulate_buckets(self._FASTA, {"Mus musculus": None}, buckets, None)
+        assert {key for key, _, _ in buckets} == {"Mus_musculus"}
+
+
+class TestWarnUnbuildable:
+    def _warn(self, label_chains, keys):
+        from gracer.build_database.fetch_genedb import _warn_unbuildable
+        buckets = {k: [("h", "S")] for k in keys}
+        _warn_unbuildable(label_chains, buckets)
+
+    def test_warns_for_locus_missing_j(self):
+        with pytest.warns(UserWarning, match=r"'Mus musculus' produced no J genes for IGL"):
+            self._warn(
+                {"Mus musculus": frozenset({"H", "L"})},
+                [("Mus_musculus", "H", "V"), ("Mus_musculus", "H", "J"),
+                 ("Mus_musculus", "L", "V")],
+            )
+
+    def test_silent_when_every_locus_has_v_and_j(self, recwarn):
+        self._warn(
+            {"Mus musculus": frozenset({"H"})},
+            [("Mus_musculus", "H", "V"), ("Mus_musculus", "H", "J")],
+        )
+        assert not recwarn.list
+
+    def test_strains_that_complement_each_other_pass(self, recwarn):
+        # One strain brings V and another J; both land in one species key,
+        # which is what an HMM is built from.
+        self._warn(
+            {"Bos taurus_Holstein": frozenset({"H"}), "Bos taurus_Hereford": frozenset({"H"})},
+            [("Bos_taurus", "H", "V"), ("Bos_taurus", "H", "J")],
+        )
+        assert not recwarn.list
+
+    def test_all_chain_entry_warns_only_when_nothing_is_buildable(self):
+        with pytest.warns(UserWarning, match="matched no locus with both V and J"):
+            self._warn({"Sus scrofa": None}, [("Sus_scrofa", "H", "V")])
+
+
+def test_list_genedb_available_folds_strains_into_bare_species(monkeypatch):
+    from gracer.build_database import fetch_genedb
+    from gracer.build_database.list_available import list_genedb_available
+
+    monkeypatch.setattr(fetch_genedb, "resolve_release", lambda d: "2026-09-14_stub")
+    monkeypatch.setattr(
+        fetch_genedb, "download_nt_fasta", lambda d: TestStrainLabels._FASTA
+    )
+    _, entries = list_genedb_available()
+    by_label = {e["label"]: e for e in entries}
+    assert by_label["Mus musculus"]["counts"]["IGH"] == {"V": 3}
+    assert by_label["Mus musculus"]["strains"] == 2
+    assert by_label["Mus musculus_BALB/c"]["counts"]["IGH"] == {"V": 1}
+    assert by_label["Mus musculus_BALB/c"]["strains"] == 0
+    # A subspecies is its own row and does not feed the species row.
+    assert by_label["Mus musculus castaneus"]["counts"]["IGH"] == {"V": 1}
+
+
+def test_skipped_igblast_build_removes_stale_databases(monkeypatch, tmp_path):
+    """Without makeblastdb the previous build's BLAST databases must go: the
+    igblast backends would otherwise run against different germlines."""
+    from gracer.build_database import pipeline
+
+    nt, aa = tmp_path / "igblast_nt", tmp_path / "igblast"
+    for d in (nt, aa):
+        d.mkdir()
+        (d / "V.pin").write_text("stale")
+    monkeypatch.setattr(pipeline, "_IGBLAST_DB_DIR", aa)
+    monkeypatch.setattr(pipeline, "_IGBLAST_NT_DB_DIR", nt)
+    monkeypatch.setattr(pipeline.shutil, "which", lambda name: None)
+    pipeline._build_igblast_dbs()
+    assert not aa.exists() and not nt.exists()
+
+
 class TestFetchGenedbMainReturnShape:
     """Guard the contract that `fetch_genedb.main` preserves optional per-entry
     fields (notably ``loci``) in its returned resolved entries.
@@ -214,6 +330,7 @@ class TestFetchGenedbMainReturnShape:
         monkeypatch.setattr(fetch_genedb, "download_nt_fasta", lambda d: "")
         monkeypatch.setattr(fetch_genedb, "_accumulate_buckets", lambda *a, **k: None)
         monkeypatch.setattr(fetch_genedb, "_write_buckets", lambda *a, **k: None)
+        monkeypatch.setattr(fetch_genedb, "_warn_unbuildable", lambda *a, **k: None)
 
     def test_preserves_loci_field(self, tmp_path):
         from gracer.build_database import fetch_genedb
@@ -503,6 +620,26 @@ def test_build_with_vquest(tmp_path):
     assert (fasta_dir / "Ginglymostoma_cirratum_HV.fasta").exists()
     assert "IGHV" in (fasta_dir / "Ginglymostoma_cirratum_HV.fasta").read_text()
     assert resolved and resolved[0]["label"] == "Chondrichthyes"
+
+
+def test_genedb_mouse_ig_is_complete(tmp_path):
+    """The antibody preset's bare ``Mus musculus`` label must reach the
+    strain-labelled records: every IG locus gets V and J genes."""
+    from gracer.build_database import fetch_genedb
+    from gracer.build_database.pipeline import _PRESET_GENEDB_VERSION
+
+    fetch_genedb.main(
+        species=[{"label": "Mus musculus", "loci": ["IGH", "IGK", "IGL"],
+                  "version": _PRESET_GENEDB_VERSION}],
+        output_dir=tmp_path,
+    )
+    fasta_dir = tmp_path / "fasta"
+    for chain, min_v in (("H", 300), ("K", 100), ("L", 3)):
+        for gene in ("V", "J"):
+            path = fasta_dir / f"Mus_musculus_{chain}{gene}.fasta"
+            assert path.exists(), path.name
+        n_v = (fasta_dir / f"Mus_musculus_{chain}V.fasta").read_text().count(">")
+        assert n_v >= min_v, (chain, n_v)
 
 
 @pytest.mark.usefixtures("preserve_test_database")

@@ -16,6 +16,8 @@ from gracer.exceptions import DatabaseError
 from gracer.loci import ALL_LOCI, IG_LOCI
 from gracer.paths import DB_DIR as _DB_DIR
 from gracer.paths import HMM_DIR as _HMM_DIR
+from gracer.paths import IGBLAST_DB_DIR as _IGBLAST_DB_DIR
+from gracer.paths import IGBLAST_NT_DB_DIR as _IGBLAST_NT_DB_DIR
 from gracer.paths import PIPELINE_DIR as _PIPELINE_DIR
 
 # Progress reporting. The pipeline runs long enough that silence is unhelpful,
@@ -823,10 +825,17 @@ def _install(tmpdir: Path) -> None:
 
 def _build_igblast_dbs() -> None:
     """Step 5 (optional): IgBLAST BLAST databases from the installed
-    database.json. A failure here only warns: the HMM database is complete."""
+    database.json. A failure here only warns: the HMM database is complete.
+
+    The previous build's BLAST databases are removed first, so a skipped or
+    failed build leaves none rather than ones made from different germlines,
+    which the igblast backends would otherwise use without complaint."""
+    for stale in (_IGBLAST_DB_DIR, _IGBLAST_NT_DB_DIR):
+        shutil.rmtree(stale, ignore_errors=True)
     if not shutil.which("makeblastdb"):
         _report(
             "[yellow]makeblastdb not found — skipping IgBLAST database build.[/yellow] "
+            "The igblastp/igblastn backends need NCBI BLAST+ on PATH and a rebuild."
         )
         return
     _report("[bold cyan]\\[5/5][/bold cyan] Building IgBLAST databases...")
@@ -885,6 +894,8 @@ def _write_lockfile_and_verify(cfg: dict[str, Any], fetched: _Fetched) -> None:
     resolved_config_path.write_text(
         yaml.dump(resolved_cfg, Dumper=_LockFileDumper, default_flow_style=False, allow_unicode=True)
     )
+    # A pre-v2 build's lockfile describes germlines that are no longer on disk.
+    (_DB_DIR / "build_config_resolved.yml").unlink(missing_ok=True)
 
     # A lockfile that does not reproduce is the failure the hash exists to catch,
     # so it exits non-zero rather than warning. The database is still built and

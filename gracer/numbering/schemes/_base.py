@@ -269,6 +269,10 @@ def smooth_insertions(state_vector: list[tuple[tuple[int, str], int | None]]) ->
         else:  # Simply append
             sv.append(((state_id, state_type), si))
 
+    # An alignment that ends inside a buffered zone (e.g. on 117-119) leaves it
+    # unflushed; with no following state to re-anchor on, keep it as aligned
+    # rather than dropping its residues.
+    sv += state_buffer
     return sv
 
 def _number_regions(

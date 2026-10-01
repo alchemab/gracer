@@ -1,0 +1,80 @@
+"""extend_cdr3_to_j_motif on hand-built state vectors."""
+
+from gracer.numbering.cdr3_tail import extend_cdr3_to_j_motif
+
+# 104 C, then CDR3 A R D aligned to 105-107; the read goes on with G Y F D Y.
+_SEQ = "CARDGYFDY"
+_SV = [((104, "m"), 0), ((105, "m"), 1), ((106, "m"), 2), ((107, "m"), 3)]
+_MOTIFS = frozenset({"FDY"})
+
+
+def _numbered(sv):
+    return [(state, _SEQ[si]) for state, si in sv if si is not None]
+
+
+def test_short_tail_lands_its_motif_on_117_with_gaps_before():
+    sv = extend_cdr3_to_j_motif(_SV, _SEQ, _MOTIFS)
+    assert sv is not None
+    assert _numbered(sv)[-5:] == [
+        ((113, "m"), "G"), ((114, "m"), "Y"), ((115, "m"), "F"),
+        ((116, "m"), "D"), ((117, "m"), "Y"),
+    ]
+    assert [s for (s, kind), _ in sv if kind == "d"] == list(range(108, 113))
+
+
+def test_long_tail_inserts_after_the_last_kept_state():
+    seq = "CAR" + "G" * 12 + "FDY"
+    sv = [((104, "m"), 0), ((105, "m"), 1), ((106, "m"), 2)]
+    out = extend_cdr3_to_j_motif(sv, seq, _MOTIFS)
+    assert out is not None
+    assert [si for _, si in out] == list(range(len(seq)))
+    assert out[-1] == ((117, "m"), len(seq) - 1)
+    assert sum(1 for (s, kind), _ in out if kind == "i") == 15 - 11
+
+
+def test_j_columns_past_111_are_re_laid():
+    # The aligner put Y on 112; it rejoins the tail so FDY still ends on 117.
+    sv = _SV + [((108, "m"), 4), ((112, "m"), 5)]
+    out = extend_cdr3_to_j_motif(sv, _SEQ, _MOTIFS)
+    assert out is not None
+    assert ((112, "m"), 5) not in out
+    assert out[-1] == ((117, "m"), 8)
+
+
+def test_residues_after_the_motif_stay_unnumbered():
+    seq = _SEQ + "VGPGNPGHRLL"
+    out = extend_cdr3_to_j_motif(_SV, seq, _MOTIFS)
+    assert out is not None
+    assert max(si for _, si in out if si is not None) == len(_SEQ) - 1
+
+
+def test_no_motif_in_the_tail_is_a_no_op():
+    assert extend_cdr3_to_j_motif(_SV, "CARDGYSSG", _MOTIFS) is None
+
+
+def test_alignment_ending_in_fwr4_is_a_no_op():
+    sv = [((116, "m"), 0), ((117, "m"), 1), ((118, "m"), 2)]
+    assert extend_cdr3_to_j_motif(sv, "DYWFDY", _MOTIFS) is None
+
+
+def test_alignment_reaching_the_read_end_is_a_no_op():
+    assert extend_cdr3_to_j_motif(_SV, _SEQ[:4], _MOTIFS) is None
+
+
+def test_motif_must_end_after_the_aligned_residues():
+    # FDY sits inside the aligned stretch; the unaligned tail has no motif.
+    seq = "CFDYGGG"
+    sv = [((104, "m"), 0), ((105, "m"), 1), ((106, "m"), 2), ((107, "m"), 3)]
+    assert extend_cdr3_to_j_motif(sv, seq, _MOTIFS) is None
+
+
+def test_smooth_insertions_keeps_a_trailing_buffered_zone():
+    # An insertion in a buffered zone (FW1) forces the slow path; the vector
+    # then ends on 117-119, another buffered zone, with nothing after it to
+    # flush it. Those residues used to vanish from the numbering.
+    from gracer.numbering.schemes._base import smooth_insertions
+
+    sv = [((26, "m"), 0), ((27, "m"), 1), ((27, "i"), 2), ((28, "m"), 3),
+          ((116, "m"), 4), ((117, "m"), 5), ((118, "m"), 6), ((119, "m"), 7)]
+    out = smooth_insertions(sv)
+    assert [si for _, si in out if si is not None] == list(range(8))

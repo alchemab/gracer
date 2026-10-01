@@ -80,6 +80,28 @@ class TestFwr4MissingNeedsAnIntactCdr3:
         assert d.truncation_cterm == "cdr3_partial"
 
 
+class TestReadsCutBeforeFwr4:
+    """A read that ends where FWR4 would start is numbered to its last residue:
+    its CDR3 ends on the J motif, so nothing is left for the C-terminal flank."""
+
+    @pytest.mark.parametrize("backend", ["hmmer", "nw"])
+    def test_complete_cdr3_without_fwr4(self, backend):
+        full = number([VH], ncpu=1, backend=backend, restrict={"H"})[0].domains[0]
+        cut = VH[:VH.index("WGQG")]
+        d = number([cut], ncpu=1, backend=backend, restrict={"H"})[0].domains[0]
+        assert d.end == len(cut) - 1
+        assert d.cdr3_aa == full.cdr3_aa
+        assert d.truncation_cterm == "fwr4_missing"
+
+    def test_mid_cdr3_cut_stays_partial(self):
+        # No J motif in the read, so nothing says where its CDR3 ends. hmmer
+        # only: nw aligns this read to its end and puts the last residue on
+        # 117, so it already reports fwr4_missing without any extension.
+        cut = VH[:VH.index("WGQG") - 4]
+        d = number([cut], ncpu=1, backend="hmmer", restrict={"H"})[0].domains[0]
+        assert d.truncation_cterm == "cdr3_partial"
+
+
 class TestVJRegionSplit:
     """v_region / j_region: heavy chains split at CDR3 (it holds N/D additions);
     light chains hand each germline its own share of CDR3."""

@@ -270,6 +270,30 @@ def _cdr3_germline_ends(chain_type: str, v_hit: GermlineHit, j_hit: GermlineHit 
     return v_tail, j_head
 
 
+# Residues of each J allele's CDR3 share that make up its end motif (FDY, MDV, ...).
+# IGK/IGL J genes contribute only one or two CDR3 residues, too few to anchor on.
+_J_MOTIF_LEN = 3
+_j_motif_cache: dict[tuple[str, str], frozenset[str]] = {}
+
+
+def j_cdr3_end_motifs(chain_type: str, species: str) -> frozenset[str]:
+    """The last ``_J_MOTIF_LEN`` CDR3 residues of every *species* J allele for
+    *chain_type*; empty when the database has no such J genes or they end CDR3
+    on fewer residues. Used to anchor CDR3's end on reads the alignment stopped
+    short of FWR4 on (see :mod:`gracer.numbering.cdr3_tail`)."""
+    key = (chain_type, species)
+    cached = _j_motif_cache.get(key)
+    if cached is not None:
+        return cached
+    _ensure_loaded()
+    heads = dict(all_germlines.get("J_cdr3", {}).get(chain_type, {}).get(species, {}))
+    for gene, seq in all_germlines.get("J", {}).get(chain_type, {}).get(species, {}).items():
+        heads.setdefault(gene, seq[_CDR3_SLICE["J"]].replace("-", ""))
+    motifs = frozenset(h[-_J_MOTIF_LEN:] for h in heads.values() if len(h) >= _J_MOTIF_LEN)
+    _j_motif_cache[key] = motifs
+    return motifs
+
+
 def _d_scores(region: str, table: dict[str, Any]) -> tuple[Any, Any]:
     """Score of the best ungapped stretch of every D translation on every
     diagonal of *region*: ``(score, cumulative)``, score (n_rows, n_diagonals).

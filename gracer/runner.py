@@ -33,9 +33,11 @@ from .annotation.germline import (
     _ensure_loaded,
     all_species,
     has_c_references,
+    j_cdr3_end_motifs,
 )
 from .loci import ALL_CHAINS, IG_CHAINS
 from .numbering import StateVector
+from .numbering.cdr3_tail import extend_cdr3_to_j_motif
 from .numbering.compact import _CompactNumbering
 from .numbering.hmm import _get_hmms, run_hmmer, species_key_prefixes
 # Numba-free: safe to import eagerly. The three names that do need numba
@@ -1145,7 +1147,7 @@ def number_sequences_from_alignment(
     ):
         domains = []
         unnumbered = 0
-        for state_vector, details in zip(state_vectors, details_list):
+        for d_idx, (state_vector, details) in enumerate(zip(state_vectors, details_list)):
             details["scheme"] = scheme
 
             if state_vector and details["chain_type"] in restrict:
@@ -1159,6 +1161,16 @@ def number_sequences_from_alignment(
                         "-s imgt, or filter shark sequences out of the input."
                     )
                 ct = details["chain_type"]
+                # Heavy reads that stop inside CDR3 (no FWR4 to anchor on) get
+                # their CDR3 tail back up to the J motif; see cdr3_tail. Only
+                # the last domain owns the read's tail.
+                if (ct == "H" and d_idx == len(state_vectors) - 1
+                        and details["species"] not in _VNAR_SPECIES_LABELS):
+                    extended = extend_cdr3_to_j_motif(
+                        state_vector, seq, j_cdr3_end_motifs(ct, details["species"]),
+                    )
+                    if extended is not None:
+                        state_vector = extended
                 numbering: Any
                 if imgt_direct:
                     numbering, start, end = number_imgt_compact(state_vector, seq)

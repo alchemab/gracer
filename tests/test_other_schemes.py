@@ -210,13 +210,16 @@ def test_seam_collision_loses_no_residue_in_airr_output(scheme, tmp_path):
     )
 
 
-# A bulk read whose CDR3 is complete (it ends on the canonical `WFDP`) but whose
-# FR4 is a translated library primer (`VGPGNPGHRLL`), so HMMER's alignment stops
-# inside the CDR3. ~3.8% of OAS heavy domains look like this.
+# A bulk read whose CDR3 is complete (it ends on IGHJ5's `WFDP`) but whose FR4 is
+# frameshifted (`VGPGNPGHRLL` is WGQGTLVTVSS read out of frame), so HMMER's
+# alignment stops inside the CDR3. The J motif recovers the CDR3 up to `FDP`.
 _UNBOUNDED_CDR3_READ = (
     "WVRQAPGQGLEWMGGIIPIFGTANYAQKFQGRVTITADKSTSTAYMELSSLRSEDTAVYYC"
     "ARDETIVGTPNPFNWFDPVGPGNPGHRLL"
 )
+# The same read with its J motif mutated (FDP -> FDA): nothing marks where the
+# CDR3 ends, so the alignment's own stopping point must stand.
+_UNANCHORED_CDR3_READ = _UNBOUNDED_CDR3_READ.replace("WFDP", "WFDA")
 
 # IGHV1-18*01 with IMGT's gaps removed. IMGT's own 128-column reference numbers
 # the trailing C-A-R as 104-105-106; a V gene carries no J context, so its CDR3 is
@@ -251,12 +254,25 @@ def test_unbounded_cdr3_keeps_the_hmm_contiguous_numbering(scheme):
     invents interior gaps and pushes the surviving tail onto the positions that
     abut FR4. HMMER's own assignment is contiguous and is what should survive.
     """
-    numbering = _numbered(_UNBOUNDED_CDR3_READ, scheme)
+    numbering = _numbered(_UNANCHORED_CDR3_READ, scheme)
     cys = max(i for i, (_p, aa) in enumerate(numbering) if aa == "C")
     tail = numbering[cys:]
     assert all(not p[1].strip() for p, _a in tail), tail
     positions = [p[0] for p, _a in tail]
     assert positions == list(range(positions[0], positions[0] + len(positions))), tail
+
+
+@pytest.mark.parametrize("backend", ["hmmer", "nw"])
+def test_unbounded_cdr3_is_numbered_through_its_j_motif(backend):
+    """The CDR3 runs to IGHJ5's FDP, whose P is IMGT 117; the frameshifted tail
+    after it stays unnumbered rather than being passed as CDR3 or FR4."""
+    d = number([_UNBOUNDED_CDR3_READ], ncpu=1, backend=backend,
+               restrict={"H"})[0].domains[0]
+    assert d.cdr3_aa == "ARDETIVGTPNPFNWFDP"
+    assert d.fwr4_aa == ""
+    assert d.end == _UNBOUNDED_CDR3_READ.index("WFDP") + 3
+    assert [p for p, a in d.numbering if a != "-"][-1] == (117, " ")
+    assert d.truncation_cterm == "fwr4_missing"
 
 
 @pytest.mark.parametrize("scheme", _ALL_SCHEMES)

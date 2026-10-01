@@ -5,7 +5,7 @@ import numpy as np
 
 from .annotation.germline import GermlineHit
 from .annotation.output import _REGION_DEFS, _region_key, extract_regions
-from .annotation.vhh_score import compute_vhh_prob
+from .annotation.vhh_score import compute_vhh_score
 from .numbering.compact import NumberingList, _CompactNumbering
 
 _T = TypeVar("_T")
@@ -403,17 +403,18 @@ class DomainResult:
         return "cdr3_missing"
 
     @property
-    def vhh_prob(self) -> float | None:
-        """Calibrated VHH probability from the FR2 hallmark tetrad.
+    def vhh_score(self) -> float | None:
+        """VHH score from the FR2 hallmark tetrad.
 
-        Returns a value in [0, 1] where 1 = perfect VHH tetrad (F/E/R/G at
-        IMGT 42/49/50/52) and 0 = perfect classical VH tetrad (V/G/L/W).
+        Returns a score in [0, 1], not a probability, where 1 = perfect VHH
+        tetrad (F/E/R/G at IMGT 42/49/50/52) and 0 = perfect classical VH
+        tetrad (V/G/L/W).
         Scored with BLOSUM62 against both references and normalized per position,
         so a single unusual residue can't dominate the four-position average.
         Only defined for heavy chains in IMGT/Kabat/Chothia/Martin schemes;
         returns None otherwise or when any hallmark position is missing.
         """
-        return compute_vhh_prob(self.numbering, self.scheme, self.chain_type)
+        return compute_vhh_score(self.numbering, self.scheme, self.chain_type)
 
     def _covered(self, gene: str) -> Any:
         """Real positions in the V region (up to the end of FWR3) or the J
@@ -540,7 +541,7 @@ class SequenceResult:
     complete_vdj = _FromDomain0[bool]()
     truncation_nterm = _FromDomain0[str]()
     truncation_cterm = _FromDomain0[str]()
-    vhh_prob = _FromDomain0[float]()
+    vhh_score = _FromDomain0[float]()
     v_germline_start = _FromDomain0[int]()
     v_germline_end = _FromDomain0[int]()
     j_germline_start = _FromDomain0[int]()

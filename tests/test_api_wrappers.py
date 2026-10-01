@@ -468,6 +468,33 @@ class TestAnnotateRowBatchWriter:
             annotate(seqs, str(out), ncpu=1, backend="nw")
             assert out.read_bytes() == ref.read_bytes(), f"call {i} diverged"
 
+    @pytest.mark.parametrize("suffix", [".tsv", ".tsv.gz"])
+    def test_pooled_formatting_matches_serial(self, tmp_path, suffix):
+        # 3,000 inputs at ncpu=2 spawn an hmmer pool (one worker per 1,250;
+        # nw would need 5,000) and spill more than one part, so the parts are
+        # formatted in a fresh pool and come back compressed (gzip members for
+        # .gz, zlib otherwise). The text must not change.
+        import gzip
+
+        from gracer.annotation import output as output_module
+
+        calls: list[int] = []
+        real = output_module._windowed_imap
+
+        def spy(pool, fn, jobs):
+            calls.append(len(jobs))
+            return real(pool, fn, jobs)
+
+        seqs = [VH, VL, LYSOZYME] * 1000
+        pooled, serial = tmp_path / f"pooled{suffix}", tmp_path / "serial.tsv"
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(output_module, "_windowed_imap", spy)
+            annotate(seqs, str(pooled), ncpu=2, backend="hmmer")
+        annotate(seqs, str(serial), ncpu=1, backend="hmmer")
+        assert calls and calls[0] > 1, "the pooled formatting path did not run"
+        text = gzip.open(pooled, "rb").read() if suffix.endswith(".gz") else pooled.read_bytes()
+        assert text == serial.read_bytes()
+
     def test_gzip_output_matches(self, tmp_path):
         import gzip
         seqs = self.CASES["mixed"]

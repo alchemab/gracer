@@ -59,7 +59,7 @@ What changed, in order of impact:
    and the trade-offs in [parallel_writer_plan.md](parallel_writer_plan.md).
 2. **AIRR writer per-row cost** (`annotation/output.py`, `models.py`,
    `vhh_score.py`): 254 → 102 µs per row. The per-row model properties no
-   longer reify the compact numbering, `vhh_prob` uses a precomputed residue
+   longer reify the compact numbering, `vhh_score` uses a precomputed residue
    table, column bookkeeping runs once per distinct numbering layout, and rows
    are written through `csv.writer` directly.
 3. **Pre-classifier** (`profile_nw.py`): the per-sequence chain-class

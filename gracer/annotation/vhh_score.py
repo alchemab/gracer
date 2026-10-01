@@ -1,4 +1,4 @@
-"""Calibrated BLOSUM62 FR2-tetrad score for VHH vs conventional VH discrimination.
+"""BLOSUM62 FR2-tetrad score for VHH vs conventional VH discrimination.
 
 The four heavy-chain FR2 hallmark positions (IMGT 42/49/50/52; Kabat/Chothia/
 Martin 37/44/45/47) carry residues that consistently differ between camelid
@@ -12,8 +12,10 @@ use a single canonical VHH reference.
 Each per-position raw margin (VHH score − VH score) is normalized to [−1, +1]
 using its actual extremes over the 20 standard amino acids, then averaged
 across the four positions so a single unusual residue can't dominate. Output
-is a probability in [0, 1] where values near 1 indicate a VHH tetrad and
-values near 0 indicate a classical VH tetrad.
+is a score in [0, 1] where values near 1 indicate a VHH tetrad and values near
+0 indicate a classical VH tetrad. It is a ranking score, not a calibrated
+probability: on labelled data, scores of 0.5-0.75 are already ~99% VHH
+(benchmarks/qualitative/vhh_classifier_eval.py).
 
 Intended use: filtering VHH sequences out of bulk heavy-chain repertoires
 where conventional VH contamination is common.
@@ -58,7 +60,7 @@ def _vhh_score(m: Any, aa: str, refs: tuple[str, ...]) -> float:
 
 
 @lru_cache(maxsize=1)
-def _calibration() -> tuple[tuple[float, float], ...]:
+def _margin_ranges() -> tuple[tuple[float, float], ...]:
     """Per-position (min_margin, max_margin) over the 20 std amino acids."""
     m = _blosum62()
     ranges: list[tuple[float, float]] = []
@@ -79,7 +81,7 @@ def _position_tables() -> tuple[dict[str, float], ...]:
     same expression evaluated once per residue, so results are bit-identical.
     """
     m = _blosum62()
-    ranges = _calibration()
+    ranges = _margin_ranges()
     tables: list[dict[str, float]] = []
     for i, (vhh_refs, vh_ref) in enumerate(zip(_REF_VHH, _REF_VH)):
         lo, hi = ranges[i]
@@ -95,8 +97,8 @@ def _position_tables() -> tuple[dict[str, float], ...]:
     return tuple(tables)
 
 
-def compute_vhh_prob(numbering: Any, scheme: str, chain_type: str) -> float | None:
-    """Calibrated VHH probability from the FR2 tetrad.
+def compute_vhh_score(numbering: Any, scheme: str, chain_type: str) -> float | None:
+    """VHH score from the FR2 tetrad.
 
     Returns a value in [0, 1] where 1 = perfect VHH tetrad (F/E/R at IMGT
     42/49/50 and any of G/L/F at IMGT 52) and 0 = perfect classical VH

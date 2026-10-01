@@ -68,13 +68,18 @@ def _progress_reporter(
 def _stdin_id_seq_pairs(
     sequence_column: str,
     id_column: str,
-) -> list[tuple[str, str]]:
-    """Materialise ``(id, seq)`` pairs from stdin, auto-detecting FASTA vs
-    AIRR TSV by peeking at the first non-blank line."""
-    from io import StringIO
+) -> "Iterator[tuple[str, str]]":
+    """Stream ``(id, seq)`` pairs from stdin, auto-detecting FASTA vs AIRR TSV
+    from the first non-blank line.
 
-    data = sys.stdin.read()
-    first = next((line for line in data.splitlines() if line.strip()), "")
+    Only that line is read before returning, so an empty stream or a TSV
+    without the sequence column still fails before numbering starts. The rest
+    is consumed lazily, so a piped input of any length is never held in memory.
+    """
+    import itertools
+
+    lines = iter(sys.stdin)
+    first = next((line for line in lines if line.strip()), "")
 
     if not first:
         _die(
@@ -83,25 +88,32 @@ def _stdin_id_seq_pairs(
         )
 
     if first.startswith(">"):
-        from Bio import SeqIO
+        from Bio.SeqIO.FastaIO import SimpleFastaParser
 
-        records = list(SeqIO.parse(StringIO(data), "fasta"))
-        return [(r.id, str(r.seq)) for r in records]
+        def _fasta() -> "Iterator[tuple[str, str]]":
+            for title, seq in SimpleFastaParser(itertools.chain([first], lines)):
+                yield (title.split(None, 1)[0] if title.strip() else ""), seq
 
-    import pandas as pd
+        return _fasta()
 
-    df = pd.read_csv(StringIO(data), delimiter="\t")
-    if sequence_column not in df.columns:
+    import csv
+
+    header = next(csv.reader([first], delimiter="\t"))
+    if sequence_column not in header:
         _die(
             f"Input from stdin must have a '{sequence_column}' column "
             "(FASTA must start with '>', otherwise stdin is parsed as AIRR TSV)."
         )
+    seq_at = header.index(sequence_column)
+    id_at = header.index(id_column) if id_column in header else None
 
-    seqs = df[sequence_column].tolist()
-    if id_column in df.columns:
-        ids = df[id_column].tolist()
-        return [(str(i) if i is not None else str(idx), s) for idx, (i, s) in enumerate(zip(ids, seqs))]
-    return [(str(i), s) for i, s in enumerate(seqs)]
+    def _tsv() -> "Iterator[tuple[str, str]]":
+        rows = (r for r in csv.reader(lines, delimiter="\t") if r)
+        for idx, row in enumerate(rows):
+            ident = row[id_at] if id_at is not None and row[id_at] else str(idx)
+            yield ident, row[seq_at]
+
+    return _tsv()
 
 
 @app.command(
@@ -264,11 +276,11 @@ def annotate(
             "(IgBLAST does not produce per-residue numbering)."
         )
 
-    # Stdin is materialised (auto-detect needs to peek at bytes); file paths
-    # flow through annotate() untouched so tabular chunks stream.
+    # Stdin streams as a lazy (id, seq) iterator after a one-line peek for
+    # format detection; file paths flow through annotate() untouched.
     if input_file == "-":
         try:
-            labelled_input: "str | list[tuple[str, str]]" = _stdin_id_seq_pairs(
+            labelled_input: "str | Iterator[tuple[str, str]]" = _stdin_id_seq_pairs(
                 sequence_column, id_column="sequence_id",
             )
         except typer.Exit:

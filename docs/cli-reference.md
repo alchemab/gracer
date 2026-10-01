@@ -77,6 +77,12 @@ Pass `-` explicitly to read from stdin with an output file:
 gracer - -o output.tsv < sequences.fasta
 ```
 
+Stdin is streamed rather than read up front, so an input never has to be stored locally, for example a remote file decompressed on the fly:
+
+```bash
+curl -s https://example.org/reads.fasta.gz | gunzip | gracer - -o output.parquet
+```
+
 ---
 
 ## `gracer db` — manage the germline HMM database

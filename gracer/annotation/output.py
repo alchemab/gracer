@@ -10,7 +10,7 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Iterable, Sequence
+from typing import TYPE_CHECKING, Any, Iterable, Iterator, Sequence
 
 import numpy as np
 
@@ -166,7 +166,7 @@ _META_FIELDS = [
     "complete_vdj",
     "truncation_nterm",
     "truncation_cterm",
-    "vhh_prob",
+    "vhh_score",
     "locus",
     "hmm_species",
     "top_score",
@@ -296,7 +296,7 @@ def _domain_meta_row(
         "complete_vdj": domain.complete_vdj,
         "truncation_nterm": domain.truncation_nterm,
         "truncation_cterm": domain.truncation_cterm,
-        "vhh_prob": domain.vhh_prob,
+        "vhh_score": domain.vhh_score,
         "locus": CHAIN_TYPE_TO_LOCUS.get(domain.chain_type, domain.chain_type),
         "hmm_species": domain.species,
         "top_score": top_score,
@@ -872,8 +872,14 @@ def _format_part_job(args: tuple[Any, ...]) -> Any:
     Delimited parts are formatted without pandas whenever
     :func:`_format_delimited_rows` can (every real run so far), so a TSV/CSV
     run never pays its ~0.3 s import.
+
+    An optional seventh argument, ``"gzip"``, returns the delimited text as
+    one gzip member for a ``.gz`` output: the parent concatenates the members,
+    which is a valid gzip file, so compression runs in the pool rather than
+    in the parent.
     """
-    part_path, out_path, fmt, sep, keep_cols, pos_col_set = args
+    part_path, out_path, fmt, sep, keep_cols, pos_col_set, *rest = args
+    compress = rest[0] if rest else None
     rows = _read_part(str(part_path))
     if fmt == "parquet":
         _expand_positions(rows)
@@ -884,7 +890,7 @@ def _format_part_job(args: tuple[Any, ...]) -> Any:
             import io
             buf = io.StringIO()
             csv.writer(buf, delimiter=sep, lineterminator="\n").writerows(fast)
-            return buf.getvalue().encode()
+            return _encode_part(buf.getvalue(), compress)
         _expand_positions(rows)
     # convert_dtypes() gives pandas' nullable extension dtypes, so an integer
     # column holding a missing value stays Int64 instead of being widened to
@@ -905,7 +911,16 @@ def _format_part_job(args: tuple[Any, ...]) -> Any:
     cells = _format_frame_cells(df, keep_cols, pos_col_set)
     buf = io.StringIO()
     csv.writer(buf, delimiter=sep, lineterminator="\n").writerows(cells)
-    return buf.getvalue().encode()
+    return _encode_part(buf.getvalue(), compress)
+
+
+def _encode_part(text: str, compress: str | None) -> bytes:
+    """A formatted part as bytes: raw, or one gzip member."""
+    data = text.encode()
+    if compress == "gzip":
+        # mtime=0 keeps the output byte-reproducible across runs.
+        return gzip.compress(data, compresslevel=6, mtime=0)
+    return data
 
 
 _INT64_MAX = 2 ** 63
@@ -1016,6 +1031,27 @@ def _format_delimited_rows(
             cells[ci] = aa[i]
         out.append(m + cells)
     return out
+
+
+def _windowed_imap(pool: Any, fn: Any, jobs: list[Any]) -> Iterator[Any]:
+    """``pool.imap`` over ``jobs``, in order, with a bounded backlog.
+
+    A single ``imap`` queues every job at once, and when the workers format
+    parts faster than the parent writes them the finished parts pile up in
+    the parent — measured at ~0.25 MB per 1,000 input sequences. Submitting
+    windows of one pool width, the next queued before the current one is
+    drained, keeps every worker busy while capping the backlog at two
+    windows (each part ~2.4 MB of text) regardless of input size.
+    """
+    width = getattr(pool, "width", None) or getattr(pool, "_processes", None) or 4
+    window = max(2, int(width))
+    chunks = [jobs[i:i + window] for i in range(0, len(jobs), window)]
+    current = iter(pool.imap(fn, chunks[0], chunksize=1))
+    for following in chunks[1:]:
+        queued = iter(pool.imap(fn, following, chunksize=1))
+        yield from current
+        current = queued
+    yield from current
 
 
 def write_row_batches(
@@ -1137,29 +1173,56 @@ def write_row_batches(
             pos_ranks, all_pos, used_meta_cols, annotate_regions,
         )
 
+        pool = pool_holder.get("pool") if pool_holder else None
+        pooled = pool is not None and len(part_paths) > 1
+        # In the pool, parts for a .gz output come back as gzip members written
+        # straight into the file, so compression runs across the pool: it cut
+        # the formatting phase of a 2M-sequence run from ~50 s to ~20 s.
+        gz_out = outfile != "-" and outfile.lower().endswith(".gz")
+        compress = "gzip" if (pooled and gz_out and fmt != "parquet") else None
         jobs = [
-            (str(p), str(tmpdir / f"out_{i:06d}.parquet"), fmt, sep, keep_cols, pos_col_set)
+            (str(p), str(tmpdir / f"out_{i:06d}.parquet"), fmt, sep, keep_cols, pos_col_set, compress)
             for i, p in enumerate(part_paths)
         ]
-        pool = pool_holder.get("pool") if pool_holder else None
-        if pool is not None and len(jobs) > 1:
-            # imap, not map: results are consumed in order as they arrive, so
-            # the formatted output never accumulates in the parent.
-            formatted: Iterable[Any] = pool.imap(_format_part_job, jobs, chunksize=1)
+        format_pool = None
+        if pooled and pool is not None:
+            # Numbering is finished, so its workers are released before
+            # formatting starts and a fresh pool of the same width formats the
+            # parts. Formatting in the numbering workers ran on top of the heap
+            # numbering had churned, which the allocator does not return: on a
+            # 2M-sequence nw run this lowered the peak from ~4.25 to ~3.4 GB.
+            width = getattr(pool, "width", None) or getattr(pool, "_processes", None) or 4
+            pool.terminate()
+            pool.join()
+            if pool_holder is not None:
+                pool_holder["pool"] = None
+            from ..runner import _POOL_CTX
+            format_pool = _POOL_CTX.Pool(int(width))
+            formatted: Iterable[Any] = _windowed_imap(format_pool, _format_part_job, jobs)
         else:
             formatted = (_format_part_job(j) for j in jobs)
 
-        if fmt == "parquet":
-            # Row groups stay at chunk_size rows: parts are formatted finely
-            # for parallelism, then re-joined by their parent chunk.
-            _merge_chunks_to_parquet(
-                [Path(p) for p in formatted], keep_cols, outfile, groups=part_chunk,
-            )
-        else:
-            with _open_output(outfile, binary=True) as out:
-                out.write((sep.join(keep_cols) + "\n").encode())
-                for blob in formatted:
-                    out.write(blob)
+        try:
+            if fmt == "parquet":
+                # Row groups stay at chunk_size rows: parts are formatted finely
+                # for parallelism, then re-joined by their parent chunk.
+                _merge_chunks_to_parquet(
+                    [Path(p) for p in formatted], keep_cols, outfile, groups=part_chunk,
+                )
+            elif compress == "gzip":
+                with open(outfile, "wb", buffering=1 << 20) as raw:
+                    raw.write(_encode_part(sep.join(keep_cols) + "\n", "gzip"))
+                    for blob in formatted:
+                        raw.write(blob)
+            else:
+                with _open_output(outfile, binary=True) as out:
+                    out.write((sep.join(keep_cols) + "\n").encode())
+                    for blob in formatted:
+                        out.write(blob)
+        finally:
+            if format_pool is not None:
+                format_pool.terminate()
+                format_pool.join()
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
 
@@ -1314,7 +1377,7 @@ def to_dataframe(
 
         sequence_id, sequence_aa, annotated, domain_idx,
         productive, stop_codon, contains_x, complete_vdj,
-        truncation_nterm, truncation_cterm, vhh_prob,
+        truncation_nterm, truncation_cterm, vhh_score,
         locus, hmm_species, top_score, evalue, bitscore,
         sequence_start, sequence_end,
         v_call, v_call_species, v_identity, v_aa_mismatch, v_germline_start, v_germline_end,

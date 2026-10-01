@@ -1,7 +1,7 @@
 """
-Compute §3.6 TCR concordance table numbers from compare.py output.
+Compute §3.8 TCR concordance table numbers from compare.py output.
 
-Mirrors the §3.3 methodology (§3.3 numbers come from visualize.py):
+Mirrors the §3.1 methodology (§3.1 numbers come from visualize.py):
   - Coverage: fraction of sequences with chain_type != null
   - Numbering concordance: per-position AA agreement vs GRACER-HMMER,
     on the intersection of positions numbered by both

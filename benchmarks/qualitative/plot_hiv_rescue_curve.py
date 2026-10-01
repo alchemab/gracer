@@ -1,10 +1,11 @@
 """
-Figure 5 — §3.8 pooled HIV-donor long-CDR3 rescue rate as a curve over CDR3 length.
+Figure 3 — §3.6 long-CDR3 ablation, pooled over three HIV-donor bulk repertoires.
 
-Pools the three donors' merged GRACER/ANARCI results (from
-`analyze_hiv_rescue.py`) into the aggregate rescue-rate curve that matches
-Table 9 in the draft. Wilson 95% CIs are drawn as a
-ribbon; unique-CDR3 counts per bucket appear as a faint log-scale
+For each CDR3 length bucket (IgBLAST CDR3 length from the OAS export), the
+share of unique CDR3s that GRACER-HMMER numbers with a full FR4, with the
+§2.6 retune on and off. Reads the per-read results written by
+`analyze_hiv_rescue.py`; matches Supplementary Table S6 in the draft. Wilson 95% CIs are drawn
+as ribbons; unique-CDR3 counts per bucket appear as a faint log-scale
 background bar for scale context.
 
 Usage (from benchmarks/):
@@ -50,37 +51,29 @@ def _wilson(k: float, n: float, z: float = 1.96):
 
 
 def load_pooled() -> pd.DataFrame:
-    frames = []
-    for donor in DONORS:
-        gh = pd.read_csv(DATA_DIR / f"gracer_hmmer_{donor}.csv")
-        an = pd.read_csv(DATA_DIR / f"anarci_{donor}.csv")
-        m = gh.merge(an, on="seq_id")
-        m["donor"] = donor
-        frames.append(m)
+    frames = [pd.read_csv(DATA_DIR / f"ablation_{d}.csv").assign(donor=d) for d in DONORS]
     m = pd.concat(frames, ignore_index=True)
-    m["gh_cdr3_len"] = m["gh_cdr3"].apply(len_nogap)
-    m["gh_fr4_len"] = m["gh_fwr4"].apply(len_nogap)
-    m["an_fr4_len"] = m["an_fwr4"].apply(len_nogap)
-    m["gh_full"] = m["gh_fr4_len"] >= FR4_MIN
-    m["an_full"] = m["an_fr4_len"] >= FR4_MIN
+    m["cdr3_len"] = m["igblast_cdr3"].apply(len_nogap)
+    m["on_full"] = m["on_fwr4"].apply(len_nogap) >= FR4_MIN
+    m["off_full"] = m["off_fwr4"].apply(len_nogap) >= FR4_MIN
     return m
 
 
 def compute_buckets(m: pd.DataFrame) -> pd.DataFrame:
-    # Unique-CDR3 basis: dedup by GRACER-called CDR3 within each bucket.
+    # Unique-CDR3 basis per donor, summed across donors (as in Supplementary Table S6): a
+    # unique IgBLAST CDR3 counts as full if any read carrying it is.
     rows = []
     for label, lo, hi in BUCKETS:
-        sub = m[(m["gh_cdr3_len"] >= lo) & (m["gh_cdr3_len"] <= hi)].copy()
-        uniq_all = sub["gh_cdr3"].dropna().nunique()
-        rescued = sub[sub["gh_full"] & ~sub["an_full"]]
-        uniq_rescued = rescued["gh_cdr3"].dropna().nunique()
-        rate = uniq_rescued / uniq_all if uniq_all else 0.0
-        lo_ci, hi_ci = _wilson(uniq_rescued, uniq_all)
-        rows.append({
-            "bucket": label, "uniq_all": uniq_all,
-            "uniq_rescued": uniq_rescued, "rate": rate,
-            "lo": lo_ci, "hi": hi_ci,
-        })
+        sub = m[(m["cdr3_len"] >= lo) & (m["cdr3_len"] <= hi)]
+        g = sub.groupby(["donor", "igblast_cdr3"])[["on_full", "off_full"]].any()
+        n = len(g)
+        row = {"bucket": label, "uniq_all": n}
+        for key in ("on", "off"):
+            k = int(g[f"{key}_full"].sum())
+            lo_ci, hi_ci = _wilson(k, n)
+            row.update({f"{key}_k": k, f"{key}_rate": k / n if n else 0.0,
+                        f"{key}_lo": lo_ci, f"{key}_hi": hi_ci})
+        rows.append(row)
     return pd.DataFrame(rows)
 
 
@@ -92,11 +85,7 @@ def main() -> None:
     print(buckets.to_string(index=False))
 
     xpos = np.arange(len(buckets))
-    rate = buckets["rate"].to_numpy() * 100
-    lo = buckets["lo"].to_numpy() * 100
-    hi = buckets["hi"].to_numpy() * 100
     n_uniq = buckets["uniq_all"].to_numpy(dtype=float)
-    n_res = buckets["uniq_rescued"].to_numpy()
 
     fig, ax = plt.subplots(figsize=(7.4, 4.4))
     ax_bg = ax.twinx()
@@ -108,28 +97,28 @@ def main() -> None:
     ax_bg.tick_params(axis="y", colors="#607D8B", labelsize=8)
     ax_bg.set_ylim(1, max(5e5, n_uniq.max() * 2))
 
-    ax.fill_between(xpos, lo, hi, color="#C62828", alpha=0.18, zorder=2)
-    ax.plot(xpos, rate, "o-", color="#C62828", lw=2.0, ms=7, zorder=3,
-            label="rescue rate (unique CDR3s)")
-    for x, r, n in zip(xpos, rate, n_res):
-        ax.annotate(f"{r:.2f}%\n(n={int(n)})",
-                    xy=(x, r), xytext=(0, 10), textcoords="offset points",
-                    ha="center", fontsize=8, color="#B71C1C")
+    for key, label, color, dy in (("on", "retune on", "#1565C0", 8),
+                                  ("off", "retune off", "#9E9E9E", -16)):
+        rate = buckets[f"{key}_rate"].to_numpy() * 100
+        ax.fill_between(xpos, buckets[f"{key}_lo"] * 100, buckets[f"{key}_hi"] * 100,
+                        color=color, alpha=0.18, zorder=2)
+        ax.plot(xpos, rate, "o-", color=color, lw=2.0, ms=6, zorder=3, label=label)
+        for x, r in zip(xpos, rate):
+            # Labels below a point near zero would sit on the x-axis.
+            ax.annotate(f"{r:.0f}%", xy=(x, r), xytext=(0, dy if r > 8 else 8),
+                        textcoords="offset points", ha="center", fontsize=8,
+                        color=color)
 
     ax.set_xticks(xpos)
     ax.set_xticklabels(buckets["bucket"].tolist())
     ax.set_xlabel("CDR3 length (aa)")
-    ax.set_ylabel("rescue rate (%)", color="#C62828")
-    ax.tick_params(axis="y", colors="#C62828")
-    ax.set_ylim(0, max(22, hi.max() + 4))
+    ax.set_ylabel("unique CDR3s with full FR4 (%)")
+    ax.set_ylim(0, 105)
     ax.set_zorder(ax_bg.get_zorder() + 1)
     ax.patch.set_visible(False)
     ax.spines["top"].set_visible(False)
     ax_bg.spines["top"].set_visible(False)
-
-    ax.axvspan(1.5, 4.5, color="#FFF3E0", alpha=0.35, zorder=0)
-    ax.text(3.0, ax.get_ylim()[1] * 0.95, "§2.6 boost regime",
-            ha="center", fontsize=8.5, color="#E65100")
+    ax.legend(loc="lower left", frameon=False, fontsize=9)
 
     fig.tight_layout()
     fig.savefig(OUT, dpi=160)

@@ -1,16 +1,14 @@
 """
-Figure 1 — GRACER numbering pipeline overview.
+Figure 1 — GRACER pipeline overview.
 
-Compact single-line pipeline with the two-backend choice shown as an inset
-callout below the "Alignment" box:
+    Sequences ─┬─▶ HMMER      ─┬─▶ Annotate ─▶ AIRR table
+               ├─▶ Profile NW ─┘                   ▲
+               └─▶ IgBLAST ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┘ (bypasses numbering)
 
-    Input → HMMs → Alignment → State vector → Numbering + Output
-                       ┆
-                       └── callout: HMMER (default) │ NW (fast path)
-
-Both backends share the same HMM library, the same state-vector representation,
-and the same downstream numbering + AIRR-output phase; only the alignment
-kernel differs.
+An example AIRR row sits underneath. The pinned germline
+database feeds all three backends. HMMER and profile NW
+share the numbering + germline phase; IgBLAST returns its own calls and skips
+it. Drawn at print width (7 in) so font sizes are what the reader sees.
 
 Usage (from benchmarks/):
     python qualitative/plot_gracer_nw_schematic.py
@@ -22,167 +20,128 @@ from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
-from matplotlib.patches import FancyBboxPatch  # noqa: E402
+from matplotlib.patches import FancyBboxPatch, Rectangle  # noqa: E402
 
 PLOTS_DIR = Path(__file__).parent / "results" / "plots"
 
 # Publication palette.
 STAGE_COLOR   = "#E8F1FB"   # pale blue for shared pipeline stages
 STAGE_EDGE    = "#1E4A82"   # deep blue border
-BACKEND_COLOR = "#FFF4E1"   # pale amber for the alignment / backend elements
+BACKEND_COLOR = "#FFF4E1"   # pale amber for the alignment backends
 BACKEND_EDGE  = "#B85F00"   # deep amber border
+DB_COLOR      = "#E8F5E9"   # pale green for the germline database
+DB_EDGE       = "#2E7D32"
 ARROW_COLOR   = "#37474F"
-DETAIL_COLOR  = "#455A64"
-TITLE_COLOR   = "#0D47A1"
+INK           = "#212121"
+MUTED         = "#546E7A"
 
 
-def draw_stage(ax, x, y, w, h, title, body, detail,
-               facecolor=STAGE_COLOR, edgecolor=STAGE_EDGE,
-               title_size=13, body_size=10.5, detail_size=9.5,
-               title_offset=0.20, body_offset=0.70, detail_offset=0.22):
-    box = FancyBboxPatch((x, y), w, h,
-                         boxstyle="round,pad=0.02,rounding_size=0.08",
-                         linewidth=1.5, edgecolor=edgecolor,
-                         facecolor=facecolor, alpha=0.95)
-    ax.add_patch(box)
-    ax.text(x + w / 2, y + h - title_offset, title,
-            ha="center", va="top", fontsize=title_size, fontweight="bold",
-            color=edgecolor)
+def draw_box(ax, x, y, w, h, title, body=None,
+             facecolor=STAGE_COLOR, edgecolor=STAGE_EDGE,
+             title_size=10, body_size=8.5):
+    ax.add_patch(FancyBboxPatch((x, y), w, h,
+                                boxstyle="round,pad=0,rounding_size=0.08",
+                                lw=1.3, ec=edgecolor, fc=facecolor))
     if body:
-        ax.text(x + w / 2, y + h - body_offset, body,
-                ha="center", va="top", fontsize=body_size, color="#212121")
-    if detail:
-        ax.text(x + w / 2, y + detail_offset, detail,
-                ha="center", va="bottom", fontsize=detail_size, style="italic",
-                color=DETAIL_COLOR, family="monospace")
+        ax.text(x + w / 2, y + h * 0.66, title, ha="center", va="center",
+                fontsize=title_size, fontweight="bold", color=edgecolor)
+        ax.text(x + w / 2, y + h * 0.30, body, ha="center", va="center",
+                fontsize=body_size, color=INK, linespacing=1.25)
+    else:
+        ax.text(x + w / 2, y + h / 2, title, ha="center", va="center",
+                fontsize=title_size, fontweight="bold", color=edgecolor)
 
 
-def draw_arrow(ax, x1, y1, x2, y2, lw=1.8):
-    """Straight arrow with the arrowhead exactly at (x2, y2). Callers set the
-    endpoints just outside the source/target boxes."""
+def draw_arrow(ax, x1, y1, x2, y2, color=ARROW_COLOR, ls="-"):
+    """Straight arrow with the arrowhead exactly at (x2, y2)."""
     ax.annotate("", xy=(x2, y2), xytext=(x1, y1),
-                arrowprops=dict(arrowstyle="->", lw=lw, color=ARROW_COLOR,
-                                shrinkA=0, shrinkB=0))
+                arrowprops=dict(arrowstyle="-|>", lw=1.4, color=color, ls=ls,
+                                shrinkA=0, shrinkB=0, mutation_scale=10))
 
 
 def main() -> None:
     PLOTS_DIR.mkdir(parents=True, exist_ok=True)
 
-    fig, ax = plt.subplots(figsize=(15.0, 7.0))
-    ax.set_xlim(0, 15.0)
-    ax.set_ylim(0, 7.0)
-    ax.set_aspect("equal")
+    # Axes span the whole figure in inches, so fontsize is true print size.
+    width, height = 7.0, 3.55
+    fig = plt.figure(figsize=(width, height))
+    ax = fig.add_axes([0, 0, 1, 1])
+    ax.set_xlim(0, width)
+    ax.set_ylim(0, height)
     ax.axis("off")
 
-    # ── Main pipeline row (top) ──────────────────────────
-    stage_h = 2.2
-    y_main  = 5.0                        # y-centre of main row
-    y_bot   = y_main - stage_h / 2
+    row_h = 0.8                   # space reserved below for the example row
+    yc = 1.15 + row_h             # centre line of the main row
+    in_h, stage_h = 0.8, 0.68
 
-    box_specs = [
-        ("Input",
-         "AA sequence\n(FASTA / CSV /\nAPI / stdin)",
-         "EVQLV…VTVSS",
-         STAGE_COLOR, STAGE_EDGE),
-        ("Germline HMMs",
-         "Shared, pyhmmer-loaded\nspecies × chain library\n(lock-file pinned)",
-         "IMGT/GENE-DB (default)\nOGRDB (opt-in)",
-         STAGE_COLOR, STAGE_EDGE),
-        ("Alignment",
-         "One of two backends\n(see below)",
-         "shared HMMs",
-         BACKEND_COLOR, BACKEND_EDGE),
-        ("State vector",
-         "((pos, kind),\nseq_index)\ntuples",
-         "backend-agnostic",
-         STAGE_COLOR, STAGE_EDGE),
-        ("Numbering\n+ Output",
-         "Scheme mapping\nV/J/D · FWR/CDR\n→ AIRR TSV",
-         "IMGT · Chothia\nKabat · Martin · AHo",
-         STAGE_COLOR, STAGE_EDGE),
-    ]
-    widths = [2.4, 2.7, 2.4, 2.2, 2.2]
-    gap    = 0.55
+    draw_box(ax, 0.05, yc - in_h / 2, 1.15, in_h, "Sequences",
+             "FASTA · CSV\nTSV · Parquet")
 
-    x = 0.35
-    box_positions: list[tuple[float, float]] = []
-    for (title, body, detail, fc, ec), w in zip(box_specs, widths):
-        draw_stage(ax, x, y_bot, w, stage_h, title, body, detail,
-                   facecolor=fc, edgecolor=ec,
-                   title_size=12 if "\n" in title else 13)
-        box_positions.append((x, w))
-        x += w + gap
+    # Backends, stacked; the database sits above and feeds all of them.
+    bx, bw, bh = 1.75, 2.15, 0.4
+    backends = [("HMMER", "default · multi-domain", yc + 0.5),
+                ("Profile NW", "fast path · single-domain", yc),
+                ("IgBLAST", "nt or aa · no numbering", yc - 0.5)]
+    draw_box(ax, bx, 2.1 + row_h, bw, 0.6, "Pinned germline database",
+             "reproducible with a lock file",
+             facecolor=DB_COLOR, edgecolor=DB_EDGE, title_size=9, body_size=7.5)
+    draw_arrow(ax, bx + bw / 2, 2.1 + row_h, bx + bw / 2, yc + 0.5 + bh / 2 + 0.02,
+               color=DB_EDGE)
+    for name, note, y in backends:
+        draw_box(ax, bx, y - bh / 2, bw, bh, "",
+                 facecolor=BACKEND_COLOR, edgecolor=BACKEND_EDGE)
+        ax.text(bx + 0.1, y, name, va="center", fontsize=9, fontweight="bold",
+                color=BACKEND_EDGE)
+        ax.text(bx + bw - 0.08, y, note, va="center", ha="right",
+                fontsize=6.5, color=MUTED)
+        draw_arrow(ax, 1.22, yc, bx - 0.02, y)
 
-    # Straight horizontal arrows between adjacent boxes.
-    arrow_gap = 0.08
-    for (x1, w1), (x2, _) in zip(box_positions, box_positions[1:]):
-        draw_arrow(ax, x1 + w1 + arrow_gap, y_main, x2 - arrow_gap, y_main)
+    # HMMER and profile NW share the numbering + germline phase.
+    ann_x, ann_w = 4.4, 1.25
+    draw_arrow(ax, bx + bw + 0.02, yc + 0.5, ann_x - 0.02, yc + 0.15)
+    draw_arrow(ax, bx + bw + 0.02, yc, ann_x - 0.02, yc - 0.05)
+    draw_box(ax, ann_x, yc - stage_h / 2, ann_w, stage_h, "Annotate",
+             "IMGT numbering*\nV(D)J · CDR/FR")
+    ax.text(ann_x + ann_w / 2, yc + stage_h / 2 + 0.05,
+            "*or Chothia, Kabat, Martin, AHo",
+            ha="center", va="bottom", fontsize=6.5, color=MUTED)
 
-    # ── Backend callout (below Alignment) ────────────────
-    algn_x, algn_w = box_positions[2]
-    algn_cx = algn_x + algn_w / 2
+    out_x, out_w = 5.85, 1.1
+    draw_arrow(ax, ann_x + ann_w + 0.02, yc, out_x - 0.02, yc)
+    draw_box(ax, out_x, yc - stage_h / 2, out_w, stage_h, "AIRR table",
+             "one row\nper domain")
 
-    callout_w, callout_h = 6.4, 2.4
-    callout_x = algn_cx - callout_w / 2
-    callout_y = 0.5
+    # IgBLAST returns its own calls and skips the numbering phase.
+    yi = yc - 0.58
+    ax.plot([bx + bw, out_x + out_w / 2], [yi, yi],
+            color=BACKEND_EDGE, lw=1.3, ls=(0, (4, 2)))
+    draw_arrow(ax, out_x + out_w / 2, yi, out_x + out_w / 2,
+               yc - stage_h / 2 - 0.02, color=BACKEND_EDGE, ls="--")
+    ax.text((bx + bw + out_x) / 2 + 0.2, yi - 0.05, "bypasses numbering",
+            ha="center", va="top", fontsize=7, color=BACKEND_EDGE,
+            style="italic")
 
-    outer = FancyBboxPatch((callout_x, callout_y), callout_w, callout_h,
-                           boxstyle="round,pad=0.03,rounding_size=0.10",
-                           linewidth=1.5, edgecolor=BACKEND_EDGE,
-                           facecolor=BACKEND_COLOR, alpha=0.95)
-    ax.add_patch(outer)
-    ax.text(callout_x + callout_w / 2, callout_y + callout_h - 0.20,
-            "Alignment backends", ha="center", va="top",
-            fontsize=12.5, fontweight="bold", color=BACKEND_EDGE)
+    # Example output row.
+    cols = [("v_call", "IGHV3-9*01"), ("j_call", "IGHJ4*02"),
+            ("cdr3_aa", "AKVSYLSTASSLDY"), ("fwr4_aa", "WGQGTLVTVSS"),
+            ("productive", "T")]
+    col_w = [1.15, 1.0, 1.75, 1.45, 0.9]
+    x, top = 0.05, 0.6
+    ax.text(x, top + 0.08, "Example AIRR row", fontsize=8,
+            fontweight="bold", color=STAGE_EDGE, va="bottom")
+    for (key, value), w in zip(cols, col_w):
+        ax.add_patch(Rectangle((x, top - 0.25), w, 0.25, fc="#ECEFF1", ec="white"))
+        ax.add_patch(Rectangle((x, top - 0.52), w, 0.27, fc="white", ec="#ECEFF1"))
+        ax.text(x + 0.06, top - 0.125, key, fontsize=7.5, family="monospace",
+                color=MUTED, va="center")
+        ax.text(x + 0.06, top - 0.385, value, fontsize=7.5, family="monospace",
+                color=INK, va="center")
+        x += w
+    ax.text(x + 0.05, top - 0.385, "…", fontsize=9, color=MUTED, va="center")
 
-    # Two columns inside the callout (centre-aligned within each column).
-    col_w       = (callout_w - 0.6) / 2
-    col_left_cx  = callout_x + 0.2 + col_w / 2
-    col_right_cx = callout_x + 0.4 + col_w + col_w / 2
-    col_top_y   = callout_y + callout_h - 0.70
-
-    # HMMER column
-    ax.text(col_left_cx, col_top_y, "HMMER  ·  default",
-            ha="center", va="top", fontsize=11.5, fontweight="bold",
-            color=BACKEND_EDGE)
-    ax.text(col_left_cx, col_top_y - 0.42,
-            "HMMER3 alignment via pyhmmer\n(in-process, multithreaded)",
-            ha="center", va="top", fontsize=10, color="#212121")
-    ax.text(col_left_cx, col_top_y - 1.35,
-            "~19,000 seq/s   ·   multi-domain",
-            ha="center", va="top", fontsize=9.5, style="italic",
-            color=DETAIL_COLOR, family="monospace")
-
-    # Divider between the two columns.
-    ax.plot([callout_x + callout_w / 2, callout_x + callout_w / 2],
-            [callout_y + 0.20, callout_y + callout_h - 0.55],
-            color=BACKEND_EDGE, linewidth=1.0, linestyle=(0, (4, 3)))
-
-    # NW column
-    ax.text(col_right_cx, col_top_y, "NW  ·  fast path",
-            ha="center", va="top", fontsize=11.5, fontweight="bold",
-            color=BACKEND_EDGE)
-    ax.text(col_right_cx, col_top_y - 0.42,
-            "PSSM + gap costs derived from HMMs\n→ semi-global DP (numba JIT)",
-            ha="center", va="top", fontsize=10, color="#212121")
-    ax.text(col_right_cx, col_top_y - 1.35,
-            "~25,000 seq/s   ·   single-domain",
-            ha="center", va="top", fontsize=9.5, style="italic",
-            color=DETAIL_COLOR, family="monospace")
-
-    # Connector: Alignment box → callout box (dashed vertical line).
-    ax.plot([algn_cx, algn_cx],
-            [y_bot - 0.05, callout_y + callout_h + 0.05],
-            color=BACKEND_EDGE, linewidth=1.2, linestyle=(0, (5, 3)))
-
-    # ── Title ───────────────────────────────────────────
-    ax.text(7.5, 6.75, "GRACER numbering pipeline",
-            ha="center", va="center", fontsize=15, fontweight="bold",
-            color=TITLE_COLOR)
-
-    plt.tight_layout()
     out = PLOTS_DIR / "gracer_nw_schematic.png"
-    plt.savefig(out, dpi=200, bbox_inches="tight")
+    plt.savefig(out, dpi=220, bbox_inches="tight", pad_inches=0.05,
+                facecolor="white")
     plt.close(fig)
     print(f"  Schematic → {out}")
 

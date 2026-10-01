@@ -1,15 +1,15 @@
 """
-Figure — §3.7 vhh_prob distribution on OAS bactrian camel bulk heavy reads.
+Figure — §3.7 vhh_score distribution on OAS bactrian camel bulk heavy reads.
 
 Reads GRACER-NW numbering from
     benchmarks/qualitative/results/data/gracer_nw_oas_camelid_heavy.csv
-and derives vhh_prob per sequence from the FR2 tetrad (same procedure as
+and derives vhh_score per sequence from the FR2 tetrad (same procedure as
 `analyze_camelid_bulk.py`). Plots the resulting histogram with the VH /
 ambiguous / VHH-likely bands shaded and the strong-VHH threshold (p ≥ 0.75)
 overlaid.
 
 Usage (from benchmarks/):
-    python qualitative/plot_vhh_prob_distribution.py
+    python qualitative/plot_vhh_score_distribution.py
 """
 from __future__ import annotations
 
@@ -24,12 +24,12 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from gracer.annotation.vhh_score import compute_vhh_prob  # noqa: E402
+from gracer.annotation.vhh_score import compute_vhh_score  # noqa: E402
 
 DATA_DIR = Path(__file__).parent / "results" / "data"
 PLOTS_DIR = Path(__file__).parent / "results" / "plots"
 INPUT_CSV = DATA_DIR / "gracer_nw_oas_camelid_heavy.csv"
-OUT = PLOTS_DIR / "vhh_prob_distribution_oas_camelid_heavy.png"
+OUT = PLOTS_DIR / "vhh_score_distribution_oas_camelid_heavy.png"
 
 STRONG_VHH_THRESHOLD = 0.75
 
@@ -50,23 +50,23 @@ def _numbering_str_to_tuples(s):
     return out
 
 
-def _vhh_prob(row):
+def _vhh_score(row):
     if pd.isna(row["chain_type"]) or pd.isna(row["numbering"]):
         return None
     numbering = _numbering_str_to_tuples(row["numbering"])
-    return compute_vhh_prob(numbering, scheme="imgt", chain_type=row["chain_type"])
+    return compute_vhh_score(numbering, scheme="imgt", chain_type=row["chain_type"])
 
 
 def main() -> None:
     PLOTS_DIR.mkdir(parents=True, exist_ok=True)
 
     df = pd.read_csv(INPUT_CSV)
-    df["vhh_prob"] = df.apply(_vhh_prob, axis=1)
-    probs = df["vhh_prob"].dropna().to_numpy()
+    df["vhh_score"] = df.apply(_vhh_score, axis=1)
+    probs = df["vhh_score"].dropna().to_numpy()
     n_total = len(df)
     n_scored = len(probs)
 
-    # Fractions are reported as a share of input (matches Table 8 convention);
+    # Fractions are reported as a share of input (matches Supplementary Table S5 convention);
     # unscored sequences (chain_type/numbering missing) are counted in the
     # denominator but not attributed to any band.
     vh_frac  = float(np.sum(probs <= 0.25) / n_total)
@@ -101,7 +101,7 @@ def main() -> None:
             f"strong VHH\np ≥ {STRONG_VHH_THRESHOLD}\n({strong_frac*100:.1f}%)",
             ha="left", fontsize=8.5, color="#AD1457")
 
-    ax.set_xlabel("vhh_prob (GRACER-NW, per-domain FR2 tetrad score)")
+    ax.set_xlabel("vhh_score (GRACER-NW, per-domain FR2 tetrad score)")
     ax.set_ylabel(f"reads (bin width 0.02, n={n_scored:,})")
     ax.set_xlim(0, 1)
     ax.spines["top"].set_visible(False)

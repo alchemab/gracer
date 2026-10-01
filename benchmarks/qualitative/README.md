@@ -28,13 +28,17 @@ index, never on matching residue strings.
 
 | Script | Reads | Paper |
 | --- | --- | --- |
-| `visualize.py` | all datasets | §3.3 coverage / concordance (plus overview plots) |
-| `partial_seq_analysis.py` | `oas_heavy` (+ `paired` negative control) | §3.4 Table 5, §S9 |
-| `plot_adapter_fr4_lengths.py` | `results/adapter_analysis_oas_heavy.csv` from the above | Figure 3 |
-| `analyze_tcr.py` | `ots_paired` | §3.6 Table 7 |
+| `visualize.py` | all datasets | §3.1 coverage / concordance (plus overview plots) |
+| `partial_seq_analysis.py` | `oas_heavy` (+ `paired` clean control) | §3.2, §S9.1–§S9.4 |
+| `j_frameshift_replication.py` | `oas_heavy` + the three `hiv_bulk_heavy` runs | §3.2 Table 2, Supplementary Table S13 |
+| `plot_j_frameshift_fr4.py` | `results/j_frameshift_analysis_oas_heavy.csv` from `partial_seq_analysis.py` | Supplementary Figure S4 |
+| `oas_frameshift_prevalence.py` | every OAS human heavy-chain unit (ENA platform lookup, sampled runs; needs network) | §3.2, §S9.6, Supplementary Table S14 |
+| `oas_artefact_survey.py` | 40 sampled OAS Illumina heavy-chain studies, every tool (needs network) | not reported in the paper |
+| `vhh_classifier_eval.py` | `plabdab_nano_vhh`, `paired`, `therasabdab`, OAS mouse heavy, Li 2016 camelid libraries (needs network) | §3.7, Supplementary Table S4 |
+| `analyze_tcr.py` | `ots_paired` | §3.8, Supplementary Table S7 |
 | `analyze_camelid_bulk.py` | `oas_camelid_heavy` | §3.7 |
-| `plot_vhh_prob_distribution.py` | `oas_camelid_heavy` (GRACER-NW) | Figure 4 |
-| `analyze_camelid_rescue.py` | `oas_camelid_heavy` | §S10 |
+| `plot_vhh_score_distribution.py` | `oas_camelid_heavy` (GRACER-NW) | Supplementary Figure S3 |
+| `analyze_camelid_rescue.py` | `oas_camelid_heavy` | not reported in the paper |
 | `analyze_vhh.py` | `plabdab_nano_vhh` | §S5 |
 | `plot_plabdab_nano.py` | `plabdab_nano_vhh` | Supplementary Figure S2 |
 
@@ -46,14 +50,14 @@ which change.
 
 | Script | What it does | Paper |
 | --- | --- | --- |
-| `analyze_hiv_rescue.py` | Long-CDR3 rescue, GRACER-HMMER vs ANARCI, on the three HIV-donor bulk repertoires. Caches per-donor CSVs in `results/data/hiv_bulk/` | §3.8 Table 9, §S6 |
-| `plot_hiv_rescue_curve.py` | Pooled rescue-rate curve from those cached CSVs | Figure 5 |
+| `analyze_hiv_rescue.py` | Long-CDR3 retune ablation (GRACER-HMMER, retune on vs off) on the three HIV-donor bulk repertoires, plus every tool on the long-CDR3 subset. Caches per-donor CSVs in `results/data/hiv_bulk/` | §3.6 Table 7, §S6 |
+| `plot_hiv_rescue_curve.py` | Full-FR4 share by CDR3 length, retune on vs off, from those cached CSVs | Figure 3 |
 | `long_cdr3_failure_rate.py` | HMM truncation rate at swept I→I junction values | §S4 |
 | `scheme_fidelity.py` | Per-scheme match vs ANARCI on the therapeutic mAbs in `tests/anarci_output/` | §S2 |
-| `germline_numbering_audit.py` | Test A: numbering of every shipped IGHV germline vs IMGT's own gapping | §S15.1 |
-| `mutated_cdr2_audit.py` | Test B: CDR2 gap pattern on somatically mutated sequences vs their germline | §S15.2 |
+| `germline_numbering_audit.py` | Test A: numbering of every shipped IGHV germline vs IMGT's own gapping | not reported in the paper |
+| `mutated_cdr2_audit.py` | Test B: CDR2 gap pattern on somatically mutated sequences vs their germline | not reported in the paper |
 | `cdr2_disagreement_audit.py` | CDR2 gap pattern on the OAS heavy sequences where the tools disagree, scored against the called germline | regression check, not in the paper |
-| `light_chain_vj_attribution.py` | V/J identity attribution on light chains, GRACER vs AntPack vs igblastp | §S14 |
+| `light_chain_vj_attribution.py` | V/J identity attribution on light chains, GRACER vs AntPack vs igblastp | §S12 |
 | `d_call_agreement.py` | D/D2 calls vs IgBLAST's nucleotide `d_call` in OAS (gene and CDR3 position, stratified by IgBLAST's D length), plus the call rate on shuffled junctions. Results merge into `results/d_call_agreement_<dataset>.json` by `--label` | regression check, not in the paper |
 | `plot_gracer_nw_schematic.py` | Pipeline diagram | Figure 1 |
 | `nw_hmmer_score_calibration.py` | Score offset between the `nw` and `hmmer` backends | [docs/score_threshold_calibration.md](../../docs/score_threshold_calibration.md) |
@@ -67,7 +71,7 @@ process, so both keep the scan in-process: `run_hmmer` directly, or
 defaults, and a comparison run through them would compare the default
 against itself.
 
-## D–D fusion study: `dd_fusion/` (§S13)
+## D–D fusion study: `dd_fusion/` (§S11)
 
 A self-contained pipeline over OAS Jaffe 2022 and Rubelt 2016 files.
 Run the steps in order:
@@ -97,5 +101,5 @@ delete `gracer_results/` before re-running after a caller change.
 
 For the paper's exact germline set, build from
 [gracer-build-publication.lock.yml](gracer-build-publication.lock.yml) first
-(see the benchmarks README). The §3.5 / §S1 OGRDB comparison uses its own
+(see the benchmarks README). The §3.3 / §S1 OGRDB comparison uses its own
 builds, driven by [databases/](../databases/).

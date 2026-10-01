@@ -45,7 +45,7 @@ DATASETS = {
         DATA_DIR / "SRR3544220_1_Heavy_Bulk.csv.gz",
         DATA_DIR / "SRR3544222_1_Heavy_Bulk.csv.gz",
     ],
-    # HIV donor bulk heavy — used for large-N memory scaling tests (§3.2).
+    # HIV donor bulk heavy — used for large-N memory scaling tests (§3.5).
     # Concatenation of 3 donor samples yielding ~2.6M unique sequences.
     "hiv_bulk_heavy": [
         DATA_DIR / "hiv_bulk" / "SRR4417619_Z258_Heavy_Bulk.csv.gz",

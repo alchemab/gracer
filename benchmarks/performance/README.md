@@ -63,11 +63,12 @@ python benchmarks/performance/plot.py --kind speed    # redraw without re-runnin
 
 | Paper | Command |
 | --- | --- |
-| Table 1, numbering column | `python -m benchmarks.performance speed --counts 100000` |
-| Table 1, germline / region columns | `germline --counts 100000`, `regions --counts 100000` |
-| Table 3, Figure 2, §S8 | `python -m benchmarks.performance memory --datasets hiv_bulk_heavy --counts 1000 5000 10000 50000 100000 250000 500000 1000000 2000000 --repeats 3` |
-| Table 3, ANARCI row | the same with `--tools anarci --counts 1000 5000 10000 50000 100000` |
-| Table S8 (per-worker footprint) | `python -m benchmarks.performance.tools.bench_worker_footprint --backend hmmer` (and `--backend nw`) |
+| Table 3, numbering column | `python -m benchmarks.performance speed --counts 100000` |
+| Table 3, germline / region columns | `germline --counts 100000`, `regions --counts 100000` |
+| Figure 2, Supplementary Table S9, §S8 | `python -m benchmarks.performance memory --datasets hiv_bulk_heavy --counts 1000 5000 10000 50000 100000 250000 500000 1000000 2000000 --repeats 3` |
+| Supplementary Table S9, ANARCI row | the same with `--tools anarci --counts 1000 5000 10000 50000 100000` |
+| Supplementary Table S10 (per-worker footprint) | `python -m benchmarks.performance.tools.bench_worker_footprint --backend hmmer` (and `--backend nw`) |
+| Supplementary Table S11 (`annotate` memory) | `python -m benchmarks.performance memory --datasets hiv_bulk_heavy --tools gracer_hmmer_annotate gracer_nw_annotate --counts 1000 5000 10000 50000 100000 250000 500000 1000000 2000000 --repeats 3` |
 
 ## Layout
 

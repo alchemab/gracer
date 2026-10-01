@@ -27,7 +27,7 @@ DATA_DIR = Path(__file__).parent / "results" / "data"
 
 # FR4 length threshold below which we consider it truncated / incomplete.
 # Canonical VHH FR4 is 11 residues (WGXGTQVTVSS-like); 8 is the same QC
-# threshold used in §3.4 for adapter-contaminated reads.
+# threshold used in §3.2 for J-frameshifted reads.
 _FR4_MIN = 8
 
 

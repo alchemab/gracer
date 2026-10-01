@@ -1,6 +1,6 @@
 """Test B — CDR2 numbering audit on somatically-mutated sequences.
 
-Extends Test A (germline audit, §S15) to real B-cell sequences that carry
+Extends Test A (germline audit, `germline_numbering_audit.py`) to real B-cell sequences that carry
 somatic mutations. The ground truth is per-sequence: each sequence's called
 V-germline has a canonical IMGT gap pattern in CDR2 (positions 56–65 — which
 positions carry residues vs. which are gaps under IMGT's reference gapping).

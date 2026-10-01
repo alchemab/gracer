@@ -1,5 +1,5 @@
 """
-Supplementary Figure S2 — PLAbDab-nano VHH benchmarks (extended detail for §3.8).
+Supplementary Figure S2 — PLAbDab-nano VHH benchmarks (extended detail for §3.7).
 
 Two panels:
   (a) Per-tool CDRH3 exact-match rate against the PLAbDab-nano-published

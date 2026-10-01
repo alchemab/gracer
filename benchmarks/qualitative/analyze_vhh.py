@@ -1,7 +1,7 @@
 """
 Compute §3.7 VHH benchmark numbers from compare.py output on plabdab_nano_vhh.
 
-Mirrors the §3.6 analysis structure with two additions:
+Mirrors the §3.8 analysis structure with two additions:
   - CDRH3 concordance vs the PLAbDab-nano-published (structure-linked) CDR
   - CDR3 length distribution split for the §2.7 long-CDR3 tuning story
 

@@ -554,6 +554,94 @@ class TestIntegerColumnsStayIntegers:
         assert any("." in r["v_identity"] for r in scored)
 
 
+class TestParquetPartsWithDisagreeingTypes:
+    """Parquet parts are typed independently by ``convert_dtypes()`` and
+    unified at the end (issue 07). Two ways a part used to disagree:
+
+    - a column all-missing in a part that also holds an unannotated row
+      (which lacks the key, so pandas fills NaN beside the others' None)
+      comes out ``int64``, and a rare string column such as d2_call then
+      fails to unify with ``large_string``;
+    - a float column whose values in a part are all integral (j_identity
+      1.0) comes out ``int64`` against ``double`` elsewhere.
+
+    Two-row parts, each pairing LYSOZYME with an annotated row, make both
+    happen on a handful of sequences."""
+
+    RARE = "IGHD3-10*01"
+    SEQS = [LYSOZYME, VL, LYSOZYME, VH, LYSOZYME, VL]
+
+    @pytest.fixture
+    def two_row_parts(self, monkeypatch):
+        from gracer.annotation import output
+        monkeypatch.setattr(output, "_SUB_CHUNKS_PER_CHUNK", 25_000)
+
+    @pytest.fixture
+    def rare_d2_call(self, monkeypatch):
+        # The test DB makes no D-D calls on these sequences; give VH one so
+        # d2_call is populated in exactly one part.
+        from gracer.annotation import output
+        original = output._domain_meta_row
+
+        def patched(result, *args, **kwargs):
+            row = original(result, *args, **kwargs)
+            if result.sequence == VH:
+                row["d2_call"] = self.RARE
+            return row
+
+        monkeypatch.setattr(output, "_domain_meta_row", patched)
+
+    def _expected_d2(self):
+        return [self.RARE if s == VH else None for s in self.SEQS]
+
+    @pytest.mark.parametrize("backend", ["hmmer", "nw"])
+    def test_rare_string_column(self, tmp_path, two_row_parts, rare_d2_call, backend):
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+        out = tmp_path / "out.parquet"
+        annotate(self.SEQS, str(out), ncpu=1, backend=backend, assign_germline=True)
+        table = pq.read_table(out)
+        d2_type = table.schema.field("d2_call").type
+        assert pa.types.is_string(d2_type) or pa.types.is_large_string(d2_type)
+        assert table.column("d2_call").to_pylist() == self._expected_d2()
+
+    def test_rare_string_column_sequence_result_writer(self, tmp_path, rare_d2_call):
+        import pyarrow.parquet as pq
+        from gracer.annotation.output import airr_parquet_output
+        out = tmp_path / "out.parquet"
+        airr_parquet_output(
+            stream_with_ids(self.SEQS, ncpu=1, backend="nw", assign_germline=True),
+            str(out), chunk_size=2,
+        )
+        assert pq.read_table(out).column("d2_call").to_pylist() == self._expected_d2()
+
+    def test_integral_floats_in_one_part(self, tmp_path, two_row_parts):
+        # VL's J identity is exactly 1.0 against the test DB, VH's is not.
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+        out = tmp_path / "out.parquet"
+        annotate(self.SEQS, str(out), ncpu=1, backend="nw", assign_germline=True)
+        table = pq.read_table(out)
+        assert pa.types.is_floating(table.schema.field("j_identity").type)
+        assert 1.0 in table.column("j_identity").to_pylist()
+
+    def test_column_populated_nowhere_stays_absent(self, tmp_path, two_row_parts):
+        import pyarrow.parquet as pq
+        out = tmp_path / "out.parquet"
+        annotate(self.SEQS, str(out), ncpu=1, backend="nw", assign_germline=True)
+        assert "d2_call" not in pq.read_table(out).schema.names
+
+    def test_matches_sequence_result_writer(self, tmp_path, two_row_parts, rare_d2_call):
+        from gracer.annotation.output import airr_parquet_output
+        a, b = tmp_path / "new.parquet", tmp_path / "ref.parquet"
+        annotate(self.SEQS, str(a), ncpu=1, backend="nw", assign_germline=True)
+        airr_parquet_output(
+            stream_with_ids(self.SEQS, ncpu=1, backend="nw", assign_germline=True),
+            str(b), chunk_size=2,
+        )
+        assert _same_output(a, b, "parquet")
+
+
 # ── Germline call accessors live on the domain ────────────────────────────────
 
 _GENE_CALL_ATTRS = (

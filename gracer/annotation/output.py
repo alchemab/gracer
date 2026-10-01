@@ -522,7 +522,7 @@ def _stream_write(
             if col not in used_meta_cols and col in df.columns and df[col].notna().any():
                 used_meta_cols.add(col)
         p = tmpdir / f"chunk_{len(chunk_paths):06d}.parquet"
-        pq.write_table(pa.Table.from_pandas(df, preserve_index=False), p)
+        pq.write_table(_part_table(df), p)
         chunk_paths.append(p)
         chunk_buf.clear()
 
@@ -564,17 +564,45 @@ def _stream_write(
         shutil.rmtree(tmpdir, ignore_errors=True)
 
 
+def _part_table(df: Any) -> Any:
+    """Arrow table for one spilled part, minus its all-missing columns.
+
+    Every part is typed on its own by ``convert_dtypes()``. A column that is
+    all-missing in a part holding an unannotated row (which lacks the key,
+    so pandas fills NaN beside the other rows' None) comes out ``Int64``. A
+    rarely populated string column (d2_call under ``-d``, c_call under
+    ``-c``) is all-missing in most parts, and ``int64`` against
+    ``large_string`` cannot be unified, even permissively. Left out of the
+    part, the column takes its type from the parts that hold a value and is
+    null-filled in the others by :func:`_merge_chunks_to_parquet`; the
+    delimited merge reindexes it back to blanks, as before.
+    """
+    import pyarrow as pa
+
+    table = pa.Table.from_pandas(df, preserve_index=False)
+    empty = [name for name, col in zip(table.column_names, table.columns)
+             if col.null_count == table.num_rows]
+    return table.drop_columns(empty) if empty else table
+
+
 def _build_final_schema(chunk_paths: list[Path], keep_cols: list[str]) -> Any:
     """
     Unify per-chunk parquet schemas into one schema whose columns are ordered
     by keep_cols. Position columns (and anything never observed in a chunk)
     default to pa.string() — position values are always AA characters.
+
+    Unification is permissive because a float column whose values in one
+    part are all integral (every v_identity 1.0) is typed ``Int64`` there by
+    ``convert_dtypes()``; int64 and double promote to double.
     """
     import pyarrow as pa
     import pyarrow.parquet as pq
 
     chunk_schemas = [pq.read_schema(p) for p in chunk_paths]
-    unified = pa.unify_schemas(chunk_schemas) if chunk_schemas else pa.schema([])
+    unified = (
+        pa.unify_schemas(chunk_schemas, promote_options="permissive")
+        if chunk_schemas else pa.schema([])
+    )
     fields = []
     for col in keep_cols:
         if col in unified.names:
@@ -684,7 +712,7 @@ def _merge_chunks_to_parquet(
     with pq.ParquetWriter(outfile, final_schema) as writer:
         for paths in batched:
             tables = [pq.read_table(p) for p in paths]
-            table = tables[0] if len(tables) == 1 else pa.concat_tables(tables, promote_options="default")
+            table = tables[0] if len(tables) == 1 else pa.concat_tables(tables, promote_options="permissive")
             arrays = []
             for field in final_schema:
                 if field.name in table.column_names:
@@ -868,9 +896,8 @@ def _format_part_job(args: tuple[Any, ...]) -> Any:
 
     df = pd.DataFrame(rows).convert_dtypes()
     if fmt == "parquet":
-        import pyarrow as pa
         import pyarrow.parquet as pq
-        pq.write_table(pa.Table.from_pandas(df, preserve_index=False), str(out_path))
+        pq.write_table(_part_table(df), str(out_path))
         return str(out_path)
     import csv
     import io

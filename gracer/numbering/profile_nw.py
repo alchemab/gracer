@@ -42,6 +42,7 @@ from .profiles import (
     bucket_profiles,
     get_filtered_profiles,
     Profile,
+    ProfileBuckets,
 )
 
 
@@ -138,15 +139,18 @@ def _ungapped_scores_batch(flat_enc, offsets, pssms, lengths):  # type: ignore[n
 
 
 
-def _classify_encoded(enc: np.ndarray, profiles: list[Profile]) -> str | None:
+def _classify_encoded(
+    enc: np.ndarray, profiles: list[Profile], bucket_cols: list[tuple[str, np.ndarray]],
+) -> str | None:
     """Chain-class bucket for one encoded sequence, or None (see the
     calibration notes above). ``profiles`` must span every bucket the caller
-    wants to be able to choose between. Per-sequence variant used by the NW
+    wants to be able to choose between, and ``bucket_cols`` must be
+    ``_bucket_columns(profiles)``. Per-sequence variant used by the NW
     backend's own narrowing; predict_chain_types batches the same decision."""
     if len(enc) > _PRECLASS_MAX_LEN:
         return None
     scores = np.array([_ungapped_score(enc, p.pssm) for p in profiles], dtype=np.float32)
-    return _decide_bucket(scores, len(enc), _bucket_columns(profiles))
+    return _decide_bucket(scores, len(enc), bucket_cols)
 
 
 
@@ -457,11 +461,12 @@ def _process_sequence(
     seq: str,
     profiles: list[Profile],
     score_threshold: float,
-    buckets: dict[str, list[Profile]] | None = None,
+    buckets: ProfileBuckets | None = None,
 ) -> AlignmentResult:
     """Align one sequence against ``profiles`` and return the best domain.
 
-    ``buckets`` (from :func:`bucket_profiles`) enables per-sequence narrowing:
+    ``buckets`` (from :func:`bucket_profiles` on this same ``profiles``
+    list) enables per-sequence narrowing:
     the ungapped pre-classifier picks a chain-class bucket and only that
     bucket's profiles run the full NW DP. None (or an unclassifiable
     sequence) scans every profile, as before.
@@ -470,9 +475,9 @@ def _process_sequence(
     enc = _encode(seq)
 
     if buckets is not None:
-        bucket = _classify_encoded(enc, profiles)
+        bucket = _classify_encoded(enc, profiles, buckets.cols)
         if bucket is not None:
-            profiles = buckets.get(bucket, profiles)
+            profiles = buckets.groups.get(bucket, profiles)
 
     # Loser-skip: build the StateVector (.tolist() + tuple comprehension) only
     # for the winning profile, not for every profile that loses the

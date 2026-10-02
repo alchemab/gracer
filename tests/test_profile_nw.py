@@ -267,8 +267,8 @@ class TestPreClassifier:
 
     def test_bucket_profiles_none_for_single_bucket(self):
         assert bucket_profiles(get_filtered_profiles("germline", None, {"H"})) is None
-        groups = bucket_profiles(self._all())
-        assert groups is not None and set(groups) >= {"H", "KL"}
+        buckets = bucket_profiles(self._all())
+        assert buckets is not None and set(buckets.groups) >= {"H", "KL"}
 
     @staticmethod
     def _reference_ungapped(enc: np.ndarray, pssm: np.ndarray) -> np.float32:

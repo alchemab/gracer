@@ -49,6 +49,7 @@ from .numbering.profiles import (
     CHAIN_BUCKETS,
     NW_TRUNCATION_FLANK_RESIDUES,
     Profile,
+    ProfileBuckets,
     _get_profiles,
     bucket_profiles,
     get_filtered_profiles,
@@ -882,7 +883,7 @@ def _collector(
 # it isn't pickled into every pool.map call (see _nw_shared_worker). The
 # bucket grouping for per-sequence narrowing is derived once alongside it.
 _WORKER_SP_PROFILES: list[Profile] | None = None
-_WORKER_NW_BUCKETS: dict[str, list[Profile]] | None = None
+_WORKER_NW_BUCKETS: ProfileBuckets | None = None
 
 
 def _nw_pool_init(

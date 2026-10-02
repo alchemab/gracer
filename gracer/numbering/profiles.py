@@ -258,7 +258,17 @@ def _encode(seq: str) -> np.ndarray:
     return _AA_TABLE[np.frombuffer(seq.upper().encode("ascii"), dtype=np.uint8)]
 
 
-def bucket_profiles(profiles: list[Profile]) -> dict[str, list[Profile]] | None:
+class ProfileBuckets(NamedTuple):
+    """Per-sequence narrowing state for one profile list, built once per run.
+
+    ``cols`` indexes into the list ``bucket_profiles`` was given, so the
+    classifier must score that same list in the same order.
+    """
+    groups: dict[str, list[Profile]]
+    cols: list[tuple[str, np.ndarray]]
+
+
+def bucket_profiles(profiles: list[Profile]) -> ProfileBuckets | None:
     """Group ``profiles`` by chain-class bucket for per-sequence narrowing.
 
     Returns None when the set spans fewer than two buckets — nothing to
@@ -269,4 +279,6 @@ def bucket_profiles(profiles: list[Profile]) -> dict[str, list[Profile]] | None:
         bucket = _CHAIN_TO_BUCKET.get(p.chain_type)
         if bucket is not None:
             groups[bucket].append(p)
-    return dict(groups) if len(groups) >= 2 else None
+    if len(groups) < 2:
+        return None
+    return ProfileBuckets(dict(groups), _bucket_columns(profiles))

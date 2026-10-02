@@ -59,8 +59,16 @@ class SchemeParams:
         self._rels_base = [self.rels[i] for i in range(self._n_regions)]
 
 
+# IMGT 117 closes CDR3 in every scheme's region map (Chothia/Kabat H102 and
+# L97, AHo's last CDR3 state); 118 opens FR4.
+CDR3_LAST_STATE = 117
+
+
 def cdr_is_bounded(
-    regions: list[list[tuple[tuple[int, str], str]]], index: int
+    regions: list[list[tuple[tuple[int, str], str]]],
+    index: int,
+    state_vector: list[tuple[tuple[int, str], int | None]] | None = None,
+    last_state: int | None = None,
 ) -> bool:
     """True when the alignment extends past the CDR at ``index`` on both sides.
 
@@ -76,8 +84,21 @@ def cdr_is_bounded(
     either side of the CDR fixes that edge; the flanking region being non-empty is
     therefore the whole test, and it stays true when the anchor residue itself is a
     deletion.
+
+    A residue matched to the CDR's own last state (``last_state``, an IMGT
+    state, read from ``state_vector``) fixes the C-terminal edge as well as one
+    after it would. That is how a CDR3 ends when FR4 is lost: the J-motif tail
+    extension (:mod:`gracer.numbering.cdr3_tail`) lays the motif's last residue
+    on 117, and the aligner does too on a read cut at the CDR3 end. Its CDR3 is
+    then complete and takes the scheme's own labels, as it would with FR4.
     """
-    return bool(regions[index - 1]) and bool(regions[index + 1])
+    if not regions[index - 1]:
+        return False
+    if regions[index + 1]:
+        return True
+    return state_vector is not None and any(
+        state == (last_state, "m") for state, _ in state_vector
+    )
 
 
 def _renumber_h_fw1(
@@ -405,8 +426,9 @@ def gap_missing(numbering: list[list[tuple[tuple[int, str], str]]]) -> list[tupl
 
     This is a guard, not the fix: the collisions came from the ``rels_list``
     offset corrected in :func:`_number_regions`, and it no longer fires on OAS
-    heavy data. It stays because it is cheap (the IMGT path never calls it) and
-    the failure it prevents is silent residue loss. See docs/anarci-to-gracer.md.
+    heavy data. It stays because it is cheap and the failure it prevents is
+    silent residue loss; the compact IMGT path routes here only when a label
+    repeats. See docs/anarci-to-gracer.md.
     """
     num = [((0, " "), "-")]
     taken: set[tuple[int, str]] = set()
@@ -437,7 +459,10 @@ _CDR3_LAYOUT: dict[str, tuple[int, list[tuple[int, str]]]] = {
 
 
 def relabel_cdr3(
-    regions: list[list[tuple[tuple[int, str], str]]], index: int, chain_type: str,
+    regions: list[list[tuple[tuple[int, str], str]]],
+    index: int,
+    chain_type: str,
+    state_vector: list[tuple[tuple[int, str], int | None]],
 ) -> list[tuple[tuple[int, str], str]] | None:
     """Chothia/Kabat/Martin CDR3 at ``regions[index]``, relabelled from its length.
 
@@ -451,7 +476,7 @@ def relabel_cdr3(
     published scheme defines codes beyond the single letters.
     """
     region = regions[index]
-    if region and not cdr_is_bounded(regions, index):
+    if region and not cdr_is_bounded(regions, index, state_vector, CDR3_LAST_STATE):
         return list(region)
     anchor, ordered = _CDR3_LAYOUT[chain_type]
     length = len(region)

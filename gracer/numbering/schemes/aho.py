@@ -2,7 +2,7 @@
 from collections.abc import Sequence
 
 from ._base import (
-    SchemeParams, _number_regions, cdr_is_bounded, gap_missing, alphabet, _MAX_INS_LETTERS,
+    CDR3_LAST_STATE, SchemeParams, _number_regions, cdr_is_bounded, gap_missing, alphabet, _MAX_INS_LETTERS,
 )
 
 _AHO = SchemeParams(
@@ -230,7 +230,7 @@ def number_aho(
         123, 124, 122, 125, 121, 126, 120, 127, 119, 128, 118, 129, 117, 130, 116, 131,
         115, 132, 114, 133, 113, 134, 112, 135, 111, 136, 110, 137, 109, 138, 108, 107,
     ]
-    if _regions[9] and not cdr_is_bounded(_regions, 9):
+    if _regions[9] and not cdr_is_bounded(_regions, 9, state_vector, CDR3_LAST_STATE):
         _numbering[9] = list(_regions[9])
     else:
         _cdr3 = _annotate_aho_region(_regions[9], ordered_deletions, 32, 123)

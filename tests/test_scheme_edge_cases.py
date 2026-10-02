@@ -234,3 +234,19 @@ def test_cdr3_insertion_codes_continue_past_z_in_order(scheme, chain, anchor, ba
     numbering = _number_sequence_from_alignment(sv, seq, scheme, chain)[0]
     codes = [c for (p, c), a in numbering if p == anchor and c != " " and a != "-"]
     assert codes == _base.alphabet[:53 - base]
+
+
+def test_compact_imgt_recodes_a_repeated_label_like_number_imgt():
+    # A repeated match state in a CDR3 the alignment stops inside keeps its
+    # raw labels, so (110, " ") would appear twice. number_imgt re-codes the
+    # repeat in gap_missing; the runner's compact path must agree, or the
+    # writer drops a residue.
+    from gracer.numbering.schemes.imgt import number_imgt, number_imgt_compact
+
+    sv = [((s, "m"), s - 100) for s in range(100, 111)] + [((110, "m"), 11)]
+    seq = "A" * 12
+    expected, _, _ = number_imgt(sv, seq)
+    got, _, _ = number_imgt_compact(sv, seq)
+    assert list(got) == expected
+    labels = [pos for pos, aa in expected if aa != "-"]
+    assert len(labels) == len(set(labels)) == 12

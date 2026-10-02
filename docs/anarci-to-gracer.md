@@ -266,6 +266,18 @@ The same rule fixes the mirror case at the other end: where the alignment *start
 inside a CDR the correct anchoring is to the right, and HMMER's assignment gives
 that too, so one rule covers both directions.
 
+One exception completes a CDR3 the flank test would call open: a residue matched
+to IMGT 117, the last CDR3 state in every scheme, fixes the C-terminal edge just as
+a residue on 118 would. Reads with a frameshifted FR4 end this way, either through
+the J-motif tail extension (`cdr3_tail`), which lays the motif's last residue on
+117, or because the aligner itself ends on the J. Their CDR3 then takes the scheme's
+own labels and numbers exactly as the same read with an intact FR4 would. Raw labels
+had given it non-IMGT codes (`106A`, `110A`, `111A–E` in place of `111A … 112A`) and,
+in Chothia/Kabat/Martin, put up to seven CDR3 residues on FR3 insertion codes
+(`94A–94G`). On the 100K mixed OAS set this changes 874 hmmer and 467 nw heavy
+domains. Region boundaries move only between FR3 and CDR3, with residue totals
+unchanged, and no domain is declined in any scheme.
+
 **Correctness.** Judged against a reference that is not another numbering tool: OAS
 ships `cdr3_aa` from IgBLAST's nucleotide-level V(D)J alignment, which fixes the
 CDR3 residue set and hence its length, and IMGT's gap rule then fixes each

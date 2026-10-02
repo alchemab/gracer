@@ -87,7 +87,7 @@ def number_martin_heavy(
     # CDR3
     # Chothia H region 7 (index 6)
     # put insertions onto 100
-    cdr3 = relabel_cdr3(_regions, 6, "heavy")
+    cdr3 = relabel_cdr3(_regions, 6, "heavy", state_vector)
     if cdr3 is None:
         return [], startindex, endindex  # Too many insertions. Do not apply numbering.
     _numbering[6] = cdr3

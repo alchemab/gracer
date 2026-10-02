@@ -78,7 +78,7 @@ def number_chothia_heavy(
     # CDR3
     # Chothia H region 7 (index 6)
     # put insertions onto 100
-    cdr3 = relabel_cdr3(_regions, 6, "heavy")
+    cdr3 = relabel_cdr3(_regions, 6, "heavy", state_vector)
     if cdr3 is None:
         return [], startindex, endindex  # Too many insertions. Do not apply numbering.
     _numbering[6] = cdr3
@@ -165,7 +165,7 @@ def number_chothia_light(
     # CDR3
     # Chothia L region 6 (index 5)
     # put insertions onto 95
-    cdr3 = relabel_cdr3(_regions, 5, "light")
+    cdr3 = relabel_cdr3(_regions, 5, "light", state_vector)
     if cdr3 is None:
         return [], startindex, endindex  # Too many insertions. Do not apply numbering.
     _numbering[5] = cdr3

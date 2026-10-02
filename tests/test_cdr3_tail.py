@@ -1,4 +1,7 @@
-"""extend_cdr3_to_j_motif on hand-built state vectors."""
+"""extend_cdr3_to_j_motif on hand-built state vectors, and the numbering of
+the CDR3s it completes."""
+
+import pytest
 
 from gracer.numbering.cdr3_tail import extend_cdr3_to_j_motif
 
@@ -119,3 +122,30 @@ def test_smooth_insertions_keeps_a_trailing_buffered_zone():
           ((116, "m"), 4), ((117, "m"), 5), ((118, "m"), 6), ((119, "m"), 7)]
     out = smooth_insertions(sv)
     assert [si for _, si in out if si is not None] == list(range(8))
+
+
+@pytest.mark.parametrize("backend", ["hmmer", "nw"])
+@pytest.mark.parametrize("scheme", ["imgt", "chothia", "kabat", "martin", "aho"])
+def test_frameshifted_fr4_numbers_cdr3_like_an_intact_one(backend, scheme):
+    # Once the CDR3 ends on 117 (the J-motif tail extension, or a read cut at
+    # the CDR3 end), both edges are known and the scheme's own CDR3 labels
+    # apply. Raw labels used to differ from the intact read's and, in
+    # Chothia/Kabat/Martin, put CDR3 residues on FW3 insertion codes.
+    from gracer import number
+
+    from _data import VH
+
+    # Pembrolizumab's 13-residue CDR3 fills 105-117 exactly, where raw and
+    # scheme labels coincide; lengthened to 19 it needs insertion codes.
+    vh = VH.replace("CARRDYRFDMGFDYW", "CARRDYRGSSYSGFDMGFDYW")
+    fr4 = vh.index("WGQG")
+    intact = number([vh], backend=backend, scheme=scheme, ncpu=1)[0].domains[0]
+    shifted = number([vh[:fr4] + "VGPRDHGHRLL"], backend=backend, scheme=scheme,
+                     ncpu=1)[0].domains[0]
+
+    def through_cdr3(d):
+        return [(pos, aa) for pos, aa in d.numbering if aa != "-"][:fr4]
+
+    assert through_cdr3(shifted) == through_cdr3(intact)
+    assert shifted.cdr3_aa == intact.cdr3_aa
+    assert shifted.fwr3_aa == intact.fwr3_aa

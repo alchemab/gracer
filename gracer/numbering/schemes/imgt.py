@@ -2,7 +2,7 @@
 import functools
 
 from ..compact import _CompactNumbering
-from ._base import SchemeParams, _number_regions, cdr_is_bounded, gap_missing, alphabet
+from ._base import CDR3_LAST_STATE, SchemeParams, _number_regions, cdr_is_bounded, gap_missing, alphabet
 
 _IMGT = SchemeParams(
     state_string="XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
@@ -39,10 +39,17 @@ def number_imgt_compact(
     skips materialising the gapped list of tuples, which was ~40 % of the
     per-domain numbering cost on the hot path. The over-long-CDR3 case keeps
     returning an empty list, as number_imgt does.
+
+    A numbering that repeats a ``(position, code)`` goes through
+    :func:`gap_missing`, whose re-coding keeps that output identical: the
+    writer keys columns by label and would drop all but one residue of each
+    repeat. The check costs ~5 µs a domain; no read in 100K OAS repeats one.
     """
     regions, startindex, endindex = _imgt_regions(state_vector, sequence)
     if regions is None:
         return [], startindex, endindex
+    if len({pos for region in regions for pos, _ in region}) != sum(map(len, regions)):
+        return _CompactNumbering.from_pairs(gap_missing(regions)), startindex, endindex
     return _CompactNumbering.from_regions(regions), startindex, endindex
 
 
@@ -99,7 +106,8 @@ def _imgt_regions(
     # insertion points are technically accounted for but insertions do occur and
     # there is no specification of where they should go.
     for idx, maxlength, start, end in ((1, 12, 27, 39), (3, 10, 56, 66), (5, 13, 105, 118)):
-        if _regions[idx] and not cdr_is_bounded(_regions, idx):
+        last_state = CDR3_LAST_STATE if idx == 5 else None
+        if _regions[idx] and not cdr_is_bounded(_regions, idx, state_vector, last_state):
             # Alignment starts or stops inside this CDR — keep the HMM's own
             # contiguous assignment rather than relabelling from a length we
             # cannot know. See cdr_is_bounded.

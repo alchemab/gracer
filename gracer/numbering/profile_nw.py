@@ -233,7 +233,10 @@ def _nw_forward(seq_enc, pssm, ins_open, ins_ext, del_open, del_ext, im_cost, dm
     best_i = numba.int32(0)
     best_j = numba.int32(0)
     best_state = numba.int8(_ST_M)
-    unknown_emit = np.float32(-100.0)
+    # An unknown residue (X) scores neutrally. A large penalty made the DP route
+    # around it: two X's in FW1 became one CDR1 insertion run and the alignment
+    # started inside CDR1. hmmer scores X near zero too (background-weighted).
+    unknown_emit = np.float32(0.0)
 
     for i in range(1, L + 1):
         aa = seq_enc[i - 1]

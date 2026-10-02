@@ -461,8 +461,14 @@ def _final_columns(
     annotate_regions: bool,
 ) -> tuple[list[str], frozenset[str]]:
     """Output column order (meta columns that carried a value, then numbered
-    positions by (position, insertion rank)) and the set of position columns."""
-    sorted_positions = sorted(all_pos, key=lambda p: (p[0], pos_ranks[p]))
+    positions by (position, insertion rank)) and the set of position columns.
+
+    Ranks tie when domains disagree on the order of codes within a position;
+    the code itself (``AA`` after ``Z``) breaks the tie, since ``all_pos`` is a
+    set and its iteration order varies with ``PYTHONHASHSEED``."""
+    sorted_positions = sorted(
+        all_pos, key=lambda p: (p[0], pos_ranks[p], len(p[1].strip()), p[1]),
+    )
     pos_col_names = [f"{p[0]}{p[1]}".strip() for p in sorted_positions]
     keep_cols = [c for c in _meta_candidates(annotate_regions) if c in used_meta_cols]
     return keep_cols + pos_col_names, frozenset(pos_col_names)

@@ -132,6 +132,16 @@ class TestProfileNW:
         score, _ = _profile_nw(_encode("EVQLX" + VH[5:]), _h_profile())
         assert np.isfinite(score)
 
+    def test_unknown_residues_in_fw1_do_not_move_the_start_into_cdr1(self):
+        # An N-terminally truncated VH with two X's in FW1. Penalised X's were
+        # routed into one CDR1 insertion run, starting the alignment at ~28.
+        trimmed = VH[10:]
+        with_x = trimmed[:6] + "X" + trimmed[7:12] + "X" + trimmed[13:]
+        _, ref = _profile_nw(_encode(trimmed), _h_profile())
+        _, got = _profile_nw(_encode(with_x), _h_profile())
+        assert got[0] == ref[0]
+        assert [s for s in got if s[0][1] == "i"] == [s for s in ref if s[0][1] == "i"]
+
 
 # ── Per-sequence scoring ───────────────────────────────────────────────────────
 

@@ -74,3 +74,29 @@ def test_several_columns_together():
 ])
 def test_unmodelled_mixes_fall_back(values):
     assert _format_meta_cells(_column("v_call", values), ["v_call"]) is None
+
+
+def test_position_columns_do_not_depend_on_the_hash_seed():
+    # Two layouts that disagree on the order within 33 tie on rank: 33 and 33D
+    # both reach rank 4, 33A and 33C rank 3. The column order used to fall
+    # back to set iteration order, which varies with PYTHONHASHSEED.
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    code = (
+        "from gracer.annotation.output import _final_columns, _record_layout\n"
+        "ranks, pos = {}, set()\n"
+        "for codes in ('DCBA ', ' ABCD'):\n"
+        "    _record_layout([(33, c, True) for c in codes], ranks, pos)\n"
+        "print(_final_columns(ranks, pos, set(), False)[0])\n"
+    )
+    root = Path(__file__).resolve().parent.parent
+    outs = set()
+    for seed in ("0", "1", "2", "3"):
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                           cwd=root, env={**os.environ, "PYTHONHASHSEED": seed})
+        assert r.returncode == 0, r.stderr
+        outs.add(r.stdout.strip())
+    assert len(outs) == 1, outs

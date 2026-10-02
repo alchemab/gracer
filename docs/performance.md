@@ -45,6 +45,14 @@ Measured on 163,052 unique OAS heavy-chain sequences, 10-core M-series
 as the final change; this machine's absolute timings drift by ~30 % with
 thermal state, so only same-session pairs are meaningful.)
 
+Since 2026-10-01 the default build also carries mouse IGK and IGL (6 HMMs),
+because GENE-DB labels mouse alleles by strain and a bare species label now
+selects every strain. The restricted rows load human HMMs only and are
+unaffected. At defaults, alternating 4-HMM and 6-HMM pairs in one session
+(medians of three, current code) gave `hmmer` 12.6 → 13.2 s and `nw`
+8.0 → 8.3 s, about 5 % slower, with 8 (`hmmer`) and 26 (`nw`) more
+sequences numbered.
+
 What changed, in order of impact:
 
 1. **AIRR writing moved into the pool workers**

@@ -314,7 +314,7 @@ does all the work in the caller's process.
 
 Fresh benchmark on the OAS heavy dataset, `backend="hmmer"`,
 `species=["Homo sapiens"]`, `assign_germline=False`, default `batch_size`,
-3 repeats, current DB (`Homo_sapiens_{H,K,L}` + `Mus_musculus_H` = 4 HMMs):
+3 repeats, on the human HMMs the species restriction loads (`Homo_sapiens_{H,K,L}`):
 
 | N sequences | `ncpu=1` (median) | `ncpu=10` (median) | speedup |
 |---|---|---|---|

@@ -19,42 +19,15 @@ from Bio import SeqIO
 from gracer.exceptions import CustomFastaError
 
 from . import is_safe_species_key, label_to_key
+from ._imgt import GENE_PREFIXES, IMGT_FIELDS, REGION_GENE
 from .translate import _translate, _translate_gapped_nt
 
+# Custom FASTA may also carry heavy-chain C genes, which no remote source
+# supplies through this path.
 _ALLELE_CHAIN: dict[str, str] = {
-    "IGHV": "H", "IGHJ": "H", "IGHD": "H", "IGHC": "H",
-    "IGKV": "K", "IGKJ": "K",
-    "IGLV": "L", "IGLJ": "L",
-    "TRAV": "A", "TRAJ": "A",
-    "TRBV": "B", "TRBJ": "B", "TRBD": "B",
-    "TRGV": "G", "TRGJ": "G",
-    "TRDV": "D", "TRDJ": "D", "TRDD": "D",
+    **{prefix: chain for prefix, (chain, _) in GENE_PREFIXES.items()}, "IGHC": "H",
 }
-
-_REGION_GENE: dict[str, str] = {
-    "V-REGION": "V",
-    "J-REGION": "J",
-    "D-REGION": "D",
-    "C-REGION": "C",
-}
-
-_IMGT_FIELDS = [
-    "accession_number",
-    "allele",
-    "species",
-    "functionality",
-    "region",
-    "start_and_end_positions_IMGT/LIGM-DB_accession_number",
-    "number_of_nucleotides",
-    "codon_start",
-    "number_nucleotides_added_in_5'_compared_IMGT/LIGM-DB",
-    "number_nucleotides_added_in_3'_compared_IMGT/LIGM-DB",
-    "number_nucleotides_to_correct_sequencing_errors",
-    "number_of_amino_acids",
-    "number_of_characters",
-    "partial",
-    "reverse",
-]
+_REGION_GENE: dict[str, str] = {**REGION_GENE, "C-REGION": "C"}
 
 # Validation thresholds
 _HEADER_SKIP_MAX_RATIO = 0.25  # fail if >25% of records have unusable headers
@@ -215,7 +188,7 @@ def process_custom_fasta(
     with open(file_path, "r", encoding="utf-8-sig") as handle:
         for record in _iter_records(handle, file_name):
             parts = record.description.split("|")
-            fields = dict(zip(_IMGT_FIELDS, parts))
+            fields = dict(zip(IMGT_FIELDS, parts))
 
             allele = fields.get("allele", "").strip()
             species_label = fields.get("species", "").strip()

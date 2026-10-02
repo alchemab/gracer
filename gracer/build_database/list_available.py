@@ -12,6 +12,7 @@ from collections import defaultdict
 from typing import Any
 
 from . import fetch_genedb, fetch_ogrdb
+from ._imgt import GENE_PREFIXES, REGION_GENE
 from ..loci import ALL_LOCI
 
 
@@ -140,10 +141,10 @@ def list_genedb_available(
         allele = parts[1].strip()
         species = parts[2].strip()
         region = parts[4].strip()
-        gene_type = fetch_genedb._REGION_GENE.get(region)
+        gene_type = REGION_GENE.get(region)
         # The allele prefix (IGHV, TRBJ, ...) carries the locus; field 4 of the
         # header is only the region.
-        if gene_type is None or allele[:4] not in fetch_genedb._GENE_MAP:
+        if gene_type is None or allele[:4] not in GENE_PREFIXES:
             continue
         for label in fetch_genedb.matching_labels(species):
             counts[(label, allele[:3], gene_type)] += 1

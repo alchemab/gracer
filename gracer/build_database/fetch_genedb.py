@@ -32,6 +32,7 @@ from typing import Any, Iterator, NamedTuple
 
 from . import key_to_label
 from ._http import fetch_text, list_archive_dirs
+from ._imgt import GENE_PREFIXES, REGION_GENE, make_header
 from ..paths import PIPELINE_DIR
 from ..loci import CHAIN_TYPE_TO_LOCUS, LOCUS_TO_CHAIN, TCR_CHAINS
 from .translate import _d_six_frame, _translate, _translate_gapped_nt
@@ -87,19 +88,21 @@ def get_genedb_dataframe(
 
     rows: list[dict[str, Any]] = []
     for header, raw_nt in _iter_fasta(nt_fasta_text):
+        c = _classify_record(header, lc)
+        if c is None or c.gene_type == "D":
+            continue
         hparts = header.split("|")
         partial = bool(hparts[13].strip()) if len(hparts) > 13 else False
-        for out_hdr, aa_seq, sp_key, chain, gene_type in _parse_nt_record(header, raw_nt, lc):
-            if gene_type != "D":
-                rows.append({
-                    "gene_type":  gene_type,
-                    "chain_type": chain,
-                    "species":    sp_key,
-                    "gene_name":  out_hdr.split("|")[1],
-                    "sequence":   aa_seq,
-                    "functional": out_hdr.split("|")[3],
-                    "partial":    partial,
-                })
+        for _, aa_seq in _aa_records(c, raw_nt):
+            rows.append({
+                "gene_type":  c.gene_type,
+                "chain_type": c.chain,
+                "species":    c.species_key,
+                "gene_name":  c.allele,
+                "sequence":   aa_seq,
+                "functional": c.functional,
+                "partial":    partial,
+            })
 
     return pd.DataFrame(rows)
 
@@ -136,17 +139,6 @@ _SPECIES_MAP = {
     "Raja eglanteria":         "Raja_eglanteria",
 }
 
-# IMGT allele prefix → (chain_type, gene_type)
-_GENE_MAP = {
-    "IGHV": ("H", "V"), "IGHJ": ("H", "J"), "IGHD": ("H", "D"),
-    "IGKV": ("K", "V"), "IGKJ": ("K", "J"),
-    "IGLV": ("L", "V"), "IGLJ": ("L", "J"),
-    "TRAV": ("A", "V"), "TRAJ": ("A", "J"),
-    "TRBV": ("B", "V"), "TRBJ": ("B", "J"), "TRBD": ("B", "D"),
-    "TRGV": ("G", "V"), "TRGJ": ("G", "J"),
-    "TRDV": ("D", "V"), "TRDJ": ("D", "J"), "TRDD": ("D", "D"),
-}
-
 _TCR_SPECIES    = frozenset({"Homo_sapiens", "Mus_musculus"})
 # Species/taxa whose curated germlines are heavy-chain only. Camelid VHH and
 # shark VNAR/IgNAR loci carry no light-chain counterpart, so any stray K/L
@@ -162,8 +154,6 @@ _NO_LIGHT_CHAIN = frozenset({
     "Orectolobus_maculatus",
     "Raja_eglanteria",
 })
-
-_REGION_GENE = {"V-REGION": "V", "J-REGION": "J", "D-REGION": "D"}
 
 # (species_key, chain, gene_type) → [(header, seq), ...]
 Buckets = dict[tuple[str, str, str], list[tuple[str, str]]]
@@ -318,15 +308,11 @@ def _classify_record(
     functional  = parts[3].strip()
     region      = parts[4].strip()
 
-    gene_type = _REGION_GENE.get(region)
+    gene_type = REGION_GENE.get(region)
     if gene_type is None:
         return None
 
-    chain_gene = None
-    for prefix, cg in _GENE_MAP.items():
-        if allele.startswith(prefix):
-            chain_gene = cg
-            break
+    chain_gene = GENE_PREFIXES.get(allele[:4])
     if chain_gene is None:
         return None
     chain, _ = chain_gene
@@ -366,62 +352,25 @@ def _classify_record(
     )
 
 
-def _parse_nt_record(
-    header: str,
-    nt_seq: str,
-    label_chains: "dict[str, frozenset[str] | None] | None",
-) -> list[tuple[str, str, str, str, str]]:
-    """Parse one IMGT NT FASTA record into AA records.
+def _aa_records(c: _Classified, nt_seq: str) -> list[tuple[str, str]]:
+    """``(out_header, aa_seq)`` for one classified IMGT NT record.
 
-    Returns a list of (out_header, aa_seq, species_key, chain, gene_type) tuples.
     D genes yield up to six entries (3 forward + 3 reverse-complement frames);
     V and J genes yield at most one.
     """
-    c = _classify_record(header, label_chains)
-    if c is None:
-        return []
-
+    region = f"{c.gene_type}-REGION"
+    if c.gene_type == "D":
+        return [
+            (make_header("GENEDB", allele_f, c.species_label, c.functional, region), aa_seq)
+            for allele_f, aa_seq in _d_six_frame(c.allele, nt_seq)
+        ]
     if c.gene_type == "V":
         aa_seq = _translate_gapped_nt(nt_seq)
-        if not aa_seq:
-            return []
-        out_header = f"GENEDB|{c.allele}|{c.species_label}|{c.functional}|V-REGION||||||||||| | |"
-        return [(out_header, aa_seq, c.species_key, c.chain, "V")]
-
-    if c.gene_type == "J":
+    else:
         aa_seq = _translate(nt_seq, c.j_frame)
-        if not aa_seq:
-            return []
-        out_header = f"GENEDB|{c.allele}|{c.species_label}|{c.functional}|J-REGION||||||||||| | |"
-        return [(out_header, aa_seq, c.species_key, c.chain, "J")]
-
-    # D-REGION: 6-frame translation (forward + reverse complement × 3 frames)
-    return [
-        (f"GENEDB|{allele_f}|{c.species_label}|{c.functional}|D-REGION||||||||||| | |",
-         aa_seq, c.species_key, c.chain, "D")
-        for allele_f, aa_seq in _d_six_frame(c.allele, nt_seq)
-    ]
-
-
-def _parse_nt_for_db(
-    header: str,
-    nt_seq: str,
-    label_chains: "dict[str, frozenset[str] | None] | None",
-) -> list[tuple[str, str, str, str, str]]:
-    """Return (out_header, ungapped_nt, species_key, chain, gene_type) for NT database building.
-
-    Unlike _parse_nt_record, D genes return one entry (forward ungapped NT, no 6-frame expansion).
-    """
-    c = _classify_record(header, label_chains)
-    if c is None:
+    if not aa_seq:
         return []
-
-    ungapped = nt_seq.replace(".", "").replace("-", "")
-    if not ungapped:
-        return []
-
-    out_header = f"GENEDB|{c.allele}|{c.species_label}|{c.functional}|{c.gene_type}-REGION||||||||||| | |"
-    return [(out_header, ungapped, c.species_key, c.chain, c.gene_type)]
+    return [(make_header("GENEDB", c.allele, c.species_label, c.functional, region), aa_seq)]
 
 
 def _accumulate_buckets(
@@ -430,13 +379,23 @@ def _accumulate_buckets(
     aa_buckets: Buckets,
     nt_buckets: Buckets | None,
 ) -> None:
-    """Parse *nt_fasta_text* and accumulate matching records into *aa_buckets* / *nt_buckets*."""
+    """Parse *nt_fasta_text* and accumulate matching records into *aa_buckets*
+    and, when given, the ungapped NT records into *nt_buckets* (D genes as one
+    forward record there, not six frames)."""
     for header, raw_nt in _iter_fasta(nt_fasta_text):
-        for out_hdr, aa_seq, sp_key, chain, gene_type in _parse_nt_record(header, raw_nt, label_chains):
-            aa_buckets.setdefault((sp_key, chain, gene_type), []).append((out_hdr, aa_seq))
+        c = _classify_record(header, label_chains)
+        if c is None:
+            continue
+        key = (c.species_key, c.chain, c.gene_type)
+        for record in _aa_records(c, raw_nt):
+            aa_buckets.setdefault(key, []).append(record)
         if nt_buckets is not None:
-            for out_hdr, nt_seq, sp_key, chain, gene_type in _parse_nt_for_db(header, raw_nt, label_chains):
-                nt_buckets.setdefault((sp_key, chain, gene_type), []).append((out_hdr, nt_seq))
+            ungapped = raw_nt.replace(".", "").replace("-", "")
+            if ungapped:
+                nt_header = make_header(
+                    "GENEDB", c.allele, c.species_label, c.functional, f"{c.gene_type}-REGION",
+                )
+                nt_buckets.setdefault(key, []).append((nt_header, ungapped))
 
 
 def _write_bucket_dir(
@@ -529,13 +488,20 @@ def main(
     Optional per-entry fields such as ``loci`` are preserved so the resolved
     lockfile round-trips exactly.
     """
+    aa_buckets: Buckets = {}
+    nt_buckets: Buckets | None = {} if nt_output_dir is not None else None
+
+    def fetch_release(
+        version: str, label_chains: "dict[str, frozenset[str] | None] | None",
+    ) -> str:
+        """Download one release and bucket its matching records; returns
+        the release's resolved YYYY-MM-DD date."""
+        release_dir = resolve_release(None if version == "latest" else version)
+        _accumulate_buckets(download_nt_fasta(release_dir), label_chains, aa_buckets, nt_buckets)
+        return release_dir.split("_")[0]
+
     if not species:
-        release_dir   = resolve_release(None)
-        resolved_date = release_dir.split("_")[0]
-        nt_fasta_text = download_nt_fasta(release_dir)
-        aa_buckets: Buckets = {}
-        nt_buckets: Buckets | None = {} if nt_output_dir is not None else None
-        _accumulate_buckets(nt_fasta_text, None, aa_buckets, nt_buckets)
+        resolved_date = fetch_release("latest", None)
         _write_buckets(aa_buckets, output_dir, nt_buckets, nt_output_dir)
         print("Done.")
         return [{"label": "*", "version": resolved_date}]
@@ -567,17 +533,10 @@ def main(
         else:
             label_chains[label] = chains
 
-    aa_buckets = {}
-    nt_buckets = {} if nt_output_dir is not None else None
-
-    resolved: dict[str, str] = {}  # requested_version → resolved_date
-    for version, labels in version_labels.items():
-        release_dir   = resolve_release(None if version == "latest" else version)
-        resolved_date = release_dir.split("_")[0]
-        resolved[version] = resolved_date
-        nt_fasta_text = download_nt_fasta(release_dir)
-        version_label_chains = {l: label_chains[l] for l in labels}
-        _accumulate_buckets(nt_fasta_text, version_label_chains, aa_buckets, nt_buckets)
+    resolved: dict[str, str] = {  # requested_version → resolved_date
+        version: fetch_release(version, {l: label_chains[l] for l in labels})
+        for version, labels in version_labels.items()
+    }
 
     _warn_unbuildable(label_chains, aa_buckets)
     _write_buckets(aa_buckets, output_dir, nt_buckets, nt_output_dir)

@@ -34,6 +34,7 @@ from typing import Any
 from . import label_to_key
 from .fetch_genedb import _write_bucket_dir
 from ._http import session
+from ._imgt import make_header
 from ..loci import IG_LOCI, LOCUS_TO_CHAIN
 from .translate import _d_six_frame, _translate, _translate_gapped_nt
 
@@ -203,9 +204,8 @@ def _lookup_gapped(gapped_nt: dict[str, str], label: str) -> str | None:
 def _make_header(
     allele: str, species_label: str, seq_type: str, functional: bool
 ) -> str:
-    func_str = "F" if functional else "ORF"
     region = f"{seq_type}-REGION" if seq_type in ("V", "J", "D") else seq_type
-    return f"OGRDB|{allele}|{species_label}|{func_str}|{region}||||||||||| | |"
+    return make_header("OGRDB", allele, species_label, "F" if functional else "ORF", region)
 
 
 # ── Validation ───────────────────────────────────────────────────────────────
@@ -230,6 +230,30 @@ def validate_species(labels: list[str], available: set[str] | None = None) -> No
 # ── Core download logic ──────────────────────────────────────────────────────
 
 
+def _resolve_set_version(
+    gset_id: str, set_name: str, version: str | int, pinned: dict[str, int] | None,
+) -> int | None:
+    """The version of one germline set to fetch: a pin from a resolved config,
+    else the newest (*version* "latest") or *version* itself. None, with a
+    warning, when OGRDB does not carry what was asked for."""
+    if pinned and set_name in pinned:
+        return pinned[set_name]
+    available = {int(v) for v in get_germline_set_versions(gset_id)}
+    if str(version).lower() == "latest":
+        if not available:
+            warnings.warn(f"No versions found for {set_name}; skipping", stacklevel=3)
+            return None
+        return max(available)
+    if int(version) not in available:
+        warnings.warn(
+            f"Version {int(version)} not available for {set_name} "
+            f"(available: {sorted(available)}); skipping",
+            stacklevel=3,
+        )
+        return None
+    return int(version)
+
+
 def fetch_species(
     species_label: str,
     version: str | int = "latest",
@@ -237,6 +261,7 @@ def fetch_species(
     pinned_set_versions: dict[str, int] | None = None,
     nt_buckets: "Buckets | None" = None,
     allowed_loci: set[str] | None = None,
+    species_id: str | None = None,
 ) -> tuple[Buckets, dict[str, int]]:
     """
     Fetch all germline sets for *species_label*, optionally filtered by *strain*.
@@ -247,14 +272,19 @@ def fetch_species(
     *pinned_set_versions* – germline_set_name → pinned version, taking priority
                             over *version*.  Intended for reproducing a previous
                             build from a resolved config.
+    *species_id*        – OGRDB's id for *species_label*, when the caller already
+                          has the species list; looked up otherwise.
 
     Returns (buckets, resolved_set_versions) where resolved_set_versions maps
     germline_set_name → integer version actually used.
     """
     species_key = label_to_key(species_label)
 
-    all_sp = list_ogrdb_species()
-    sp_id = next((s["id"] for s in all_sp if s["label"] == species_label), None)
+    sp_id = species_id
+    if sp_id is None:
+        sp_id = next(
+            (s["id"] for s in list_ogrdb_species() if s["label"] == species_label), None,
+        )
     if sp_id is None:
         warnings.warn(f"Species {species_label!r} not found in OGRDB.", stacklevel=2)
         return {}, {}
@@ -301,31 +331,10 @@ def fetch_species(
 
         gset_id = gset_meta["germline_set_id"]
         set_name = gset_meta.get("germline_set_name", gset_id)
-
-        if pinned_set_versions and set_name in pinned_set_versions:
-            set_ver = pinned_set_versions[set_name]
-        elif str(version).lower() == "latest":
-            available = get_germline_set_versions(gset_id)
-            if not available:
-                warnings.warn(
-                    f"No versions found for {set_name}; skipping", stacklevel=2
-                )
-                continue
-            set_ver = max(int(v) for v in available)
-        else:
-            set_ver = int(version)
-            available = get_germline_set_versions(gset_id)
-            available_int = {int(v) for v in available}
-            if set_ver not in available_int:
-                warnings.warn(
-                    f"Version {set_ver} not available for {set_name} "
-                    f"(available: {sorted(available_int)}); skipping",
-                    stacklevel=2,
-                )
-                continue
-
+        set_ver = _resolve_set_version(gset_id, set_name, version, pinned_set_versions)
+        if set_ver is None:
+            continue
         ver = str(set_ver)
-        set_record_count = 0
 
         # Fetch the set JSON once; reuse for all gene types.
         try:
@@ -348,67 +357,53 @@ def fetch_species(
                     stacklevel=2,
                 )
 
-        for gene_type in _GENE_TYPES:
-            for allele in allele_descs:
-                if allele.get("sequence_type") != gene_type:
-                    continue
-                label = allele["label"]
-                functional = allele.get("functional", False)
+        # One pass in allele order. Every bucket key carries the gene type, so
+        # each output file holds its alleles in the order OGRDB lists them.
+        set_record_count = 0
+        for allele in allele_descs:
+            gene_type = allele.get("sequence_type")
+            if gene_type not in _GENE_TYPES:
+                continue
+            label = allele["label"]
+            functional = allele.get("functional", False)
+            header = _make_header(label, species_label, gene_type, functional)
+            key = (species_key, chain, gene_type)
 
-                if gene_type == "V":
-                    gapped = _lookup_gapped(gapped_nt, label)
-                    if not gapped:
-                        continue
-                    aa_seq = _translate_gapped_nt(gapped)
-                    if not aa_seq:
-                        continue
-                    header = _make_header(label, species_label, gene_type, functional)
-                    buckets.setdefault((species_key, chain, gene_type), []).append(
-                        (header, aa_seq)
+            if gene_type == "V":
+                gapped = _lookup_gapped(gapped_nt, label)
+                if not gapped:
+                    continue
+                aa_seq = _translate_gapped_nt(gapped)
+                if not aa_seq:
+                    continue
+                buckets.setdefault(key, []).append((header, aa_seq))
+                ungapped_nt = gapped.replace(".", "").replace("-", "")
+                if nt_buckets is not None and ungapped_nt:
+                    nt_buckets.setdefault(key, []).append((header, ungapped_nt))
+                set_record_count += 1
+                continue
+
+            nt_seq = allele.get("coding_sequence", "")
+            if not nt_seq:
+                continue
+            if gene_type == "D":
+                if nt_buckets is not None:
+                    nt_buckets.setdefault(key, []).append((header, nt_seq))
+                for allele_f, aa_seq in _d_six_frame(label, nt_seq):
+                    buckets.setdefault(key, []).append(
+                        (_make_header(allele_f, species_label, gene_type, functional), aa_seq)
                     )
-                    if nt_buckets is not None:
-                        ungapped_nt = gapped.replace(".", "").replace("-", "")
-                        if ungapped_nt:
-                            nt_buckets.setdefault(
-                                (species_key, chain, gene_type), []
-                            ).append((header, ungapped_nt))
                     set_record_count += 1
-                elif gene_type == "D":
-                    nt_seq = allele.get("coding_sequence", "")
-                    if not nt_seq:
-                        continue
-                    if nt_buckets is not None:
-                        d_header = _make_header(
-                            label, species_label, gene_type, functional
-                        )
-                        nt_buckets.setdefault(
-                            (species_key, chain, gene_type), []
-                        ).append((d_header, nt_seq))
-                    for allele_f, aa_seq in _d_six_frame(label, nt_seq):
-                        header = _make_header(
-                            allele_f, species_label, gene_type, functional
-                        )
-                        buckets.setdefault(
-                            (species_key, chain, gene_type), []
-                        ).append((header, aa_seq))
-                        set_record_count += 1
-                else:
-                    nt_seq = allele.get("coding_sequence", "")
-                    frame = _infer_frame(gene_type, allele.get("j_codon_frame"))
-                    if not nt_seq:
-                        continue
-                    aa_seq = _translate(nt_seq, frame)
-                    if not aa_seq:
-                        continue
-                    header = _make_header(label, species_label, gene_type, functional)
-                    buckets.setdefault((species_key, chain, gene_type), []).append(
-                        (header, aa_seq)
-                    )
-                    if nt_buckets is not None and gene_type == "J":
-                        nt_buckets.setdefault(
-                            (species_key, chain, gene_type), []
-                        ).append((header, nt_seq))
-                    set_record_count += 1
+                continue
+
+            # J and C: translate in frame (only J carries an offset).
+            aa_seq = _translate(nt_seq, _infer_frame(gene_type, allele.get("j_codon_frame")))
+            if not aa_seq:
+                continue
+            buckets.setdefault(key, []).append((header, aa_seq))
+            if nt_buckets is not None and gene_type == "J":
+                nt_buckets.setdefault(key, []).append((header, nt_seq))
+            set_record_count += 1
 
         if set_record_count == 0:
             warnings.warn(
@@ -475,12 +470,13 @@ def get_ogrdb_dataframe(
     else:
         items_to_fetch = [s["label"] for s in all_sp]
 
+    ids = {s["label"]: s["id"] for s in all_sp}
     rows = []
     for item in items_to_fetch:
         label, strain = _parse_species_item(item)
         if label is None:
             continue
-        buckets, _ = fetch_species(label, version=version, strain=strain)
+        buckets, _ = fetch_species(label, version=version, strain=strain, species_id=ids.get(label))
         for (species_key, chain, gene_type), records in buckets.items():
             for header, aa_seq in records:
                 parts = header.split("|")
@@ -533,6 +529,7 @@ def main(
     labels_str: list[str] = [l for l in labels_raw if l is not None]
 
     all_sp = list_ogrdb_species()
+    species_ids = {s["label"]: s["id"] for s in all_sp}
     if labels_str:
         validate_species(labels_str, available={s["label"] for s in all_sp})
     all_buckets: Buckets = {}
@@ -560,6 +557,7 @@ def main(
             pinned_set_versions=pinned,
             nt_buckets=all_nt_buckets if nt_output_dir is not None else None,
             allowed_loci=set(loci) if loci else None,
+            species_id=species_ids.get(label),
         )
         for k, v in buckets.items():
             all_buckets.setdefault(k, []).extend(v)

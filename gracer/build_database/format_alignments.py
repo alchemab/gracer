@@ -42,6 +42,7 @@ from typing import IO, Any
 from Bio import SeqIO
 
 from . import key_to_label, label_to_key
+from ._imgt import IMGT_FIELDS
 from ..paths import PIPELINE_DIR
 
 amino_acids = sorted(list("QWERTYIPASDFGHKLCVNM"))
@@ -49,6 +50,11 @@ acid_set = set(amino_acids + ["."])
 
 _DEFAULT_BASE = PIPELINE_DIR
 
+# Known species in a fixed order, ahead of any other species found in fasta/
+# (see main). The order is load-bearing: it sets the order of database.json and
+# of the HMMs in germline.hmm, and so the hmm_sha256 every lockfile records.
+# Deriving the list from the directory instead would reorder the output and
+# break reproduction of existing lockfiles.
 all_species = [
     "Homo_sapiens",
     "Mus_musculus",
@@ -76,30 +82,22 @@ def read_alignment(
     exclude_partial: bool = False,
     allow_stops: bool = False,
 ) -> GeneDict:
-    imgt_fields = [
-        "accession_number",
-        "allele",
-        "species",
-        "functionality",
-        "region",
-        "start_and_end_positions_IMGT/LIGM-DB_accession_number",
-        "number_of_nucleotides",
-        "codon_start",
-        "number_nucleotides_added_in_5'_compared_IMGT/LIGM-DB",
-        "number_nucleotides_added_in_3'_compared_IMGT/LIGM-DB",
-        "number_nucleotides_to_correct_sequencing_errors",
-        "number_of_amino_acids",
-        "number_of_characters",
-        "partial",
-        "reverse",
-    ]
+    """Read one per-species/chain/gene FASTA into ``{(species, allele): seq}``.
 
+    *region_name* is the region every record is expected to carry. A record
+    with a different region is an error, unless all records so far shared
+    that region (TR files pass ``""`` and so accept any one region), or the
+    file holds C genes, whose records span several regions (CH1, CH2, ...)
+    and are kept only when near-complete. *read_all* keeps every allele
+    rather than only ``*01``.
+    """
+    allowed = acid_set | {"X"} if allow_stops else acid_set
     records: GeneDict = {}
     try:
         with open(input_file, "r") as handle:
             region = ""
             for record in SeqIO.parse(handle, "fasta"):
-                fields = dict(zip(imgt_fields, record.description.split("|")))
+                fields = dict(zip(IMGT_FIELDS, record.description.split("|")))
                 sequence = str(record.seq)
                 try:
                     if fields["accession_number"] == "None":
@@ -115,7 +113,6 @@ def read_alignment(
                         continue
                     if not read_all and fields["allele"].split("*")[-1].strip() != "01":
                         continue
-                    allowed = acid_set | {"X"} if allow_stops else acid_set
                     if set(sequence) - allowed:
                         continue
                     if allow_stops:
@@ -123,17 +120,16 @@ def read_alignment(
                         if n_stops >= 2 or (n_stops == 1 and len(sequence) - 1 < 4):
                             continue
 
-                    if fields["region"] == region_name:
-                        records[(fields["species"], fields["allele"])] = sequence
-                    elif region_name.startswith("C"):
-                        if len(sequence) < 100:
-                            continue
-                    elif region and fields["region"] != region:
-                        raise RuntimeError(
-                            f"The region for some entries is different: expected {region!r}, got {fields['region']!r}"
-                        )
-
-                    region = fields["region"]
+                    record_region = fields["region"]
+                    if record_region != region_name:
+                        if region_name.startswith("C"):
+                            if len(sequence) < 100:
+                                continue
+                        elif region and record_region != region:
+                            raise RuntimeError(
+                                f"The region for some entries is different: expected {region!r}, got {record_region!r}"
+                            )
+                    region = record_region
                     records[(fields["species"], fields["allele"])] = sequence
                 except KeyError:
                     print(f"Something wrong with the file {input_file}")
@@ -191,11 +187,10 @@ def j_cdr3_heads(jalignments: Alignments) -> Alignments:
 def format_v_genes(valignments: Alignments) -> tuple[Alignments, list[str]]:
     new_valignments: Alignments = {}
     skipped: list[str] = []
-    for entry in valignments:
+    for entry, genes in valignments.items():
         species, chain_type = entry
         new_valignments[entry] = {}
-        for seq in valignments[entry]:
-            sequence = valignments[entry][seq]
+        for seq, sequence in genes.items():
             if chain_type == "L" and species == "Macaca_mulatta":
                 sequence = rhesus_lambda(sequence)
             elif chain_type == "A" and species == "Mus_musculus":
@@ -293,15 +288,21 @@ def write_germlines(
     j_cdr3: Alignments | None = None,
     curated_path: str | Path | None = None,
 ) -> None:
+    # J before V: the key order is part of database.json, and so of every
+    # lockfile's reproducibility.
     all_gene_alignments: dict[str, Any] = {"J": {}, "V": {}}
 
-    for species, chain_type in vsequences:
-        species_key = key_to_label(species)
-        v_genes = (
-            all_gene_alignments["V"]
+    def genes_for(section: str, chain_type: str, species: str) -> dict[str, str]:
+        """The ``section → chain → species label`` dict that holds alleles."""
+        genes: dict[str, str] = (
+            all_gene_alignments.setdefault(section, {})
             .setdefault(chain_type, {})
-            .setdefault(species_key, {})
+            .setdefault(key_to_label(species), {})
         )
+        return genes
+
+    for species, chain_type in vsequences:
+        v_genes = genes_for("V", chain_type, species)
         for (_, gene), seq in vsequences[(species, chain_type)].items():
             if len(seq) != 108:
                 raise RuntimeError(
@@ -309,11 +310,7 @@ def write_germlines(
                 )
             v_genes[gene] = seq.replace(".", "-") + "-" * 20
 
-        j_genes = (
-            all_gene_alignments["J"]
-            .setdefault(chain_type, {})
-            .setdefault(species_key, {})
-        )
+        j_genes = genes_for("J", chain_type, species)
         _expected_j_len = 19 if chain_type in _SHORT_J_CHAINS else 20
         for (_, gene), seq in jsequences.get((species, chain_type), {}).items():
             if len(seq) != _expected_j_len:
@@ -325,41 +322,20 @@ def write_germlines(
                 j_seq += "-"  # pad to 128 so get_hmm_length strips to 127
             j_genes[gene] = j_seq
 
-    if dsequences:
-        for (species, chain_type), genes in dsequences.items():
-            species_key = key_to_label(species)
-            d_genes = (
-                all_gene_alignments.setdefault("D", {})
-                .setdefault(chain_type, {})
-                .setdefault(species_key, {})
-            )
+    # D and C keep every allele, gaps as '-'; the NT and CDR3 sections are
+    # ungapped and skip empty sequences.
+    for section, section_data in (("D", dsequences), ("C", csequences)):
+        for (species, chain_type), genes in (section_data or {}).items():
+            target = genes_for(section, chain_type, species)
             for (_, gene), seq in genes.items():
-                d_genes[gene] = seq.replace(".", "-")
-
-    if csequences:
-        for (species, chain_type), genes in csequences.items():
-            species_key = key_to_label(species)
-            c_genes = (
-                all_gene_alignments.setdefault("C", {})
-                .setdefault(chain_type, {})
-                .setdefault(species_key, {})
-            )
-            for (_, gene), seq in genes.items():
-                c_genes[gene] = seq.replace(".", "-")
+                target[gene] = seq.replace(".", "-")
 
     for section, section_data in (("V_nt", v_nt), ("J_nt", j_nt), ("D_nt", d_nt), ("J_cdr3", j_cdr3)):
-        if not section_data:
-            continue
-        for (species, chain_type), genes in section_data.items():
-            species_label = key_to_label(species)
-            section_genes = (
-                all_gene_alignments.setdefault(section, {})
-                .setdefault(chain_type, {})
-                .setdefault(species_label, {})
-            )
+        for (species, chain_type), genes in (section_data or {}).items():
+            target = genes_for(section, chain_type, species)
             for (_, allele), seq in genes.items():
                 if seq:
-                    section_genes[allele] = seq
+                    target[allele] = seq
 
     output_json_lookup(all_gene_alignments, path=curated_path)
 
@@ -457,58 +433,45 @@ def main(
                     ("V", valignments, all_valignments),
                     ("J", jalignments, all_jalignments),
                 ):
-                    gene_fasta = fasta_path / f"{species}_{chain_type}{gene}.fasta"
-                    region_name = f"{gene}-REGION" if use_region else ""
-                    single[(species, chain_type)] = read_alignment(
-                        gene_fasta,
-                        region_name=region_name,
+                    # Every allele goes to database.json; the HMMs are built
+                    # from the *01 alleles alone.
+                    alleles = read_alignment(
+                        fasta_path / f"{species}_{chain_type}{gene}.fasta",
+                        region_name=f"{gene}-REGION" if use_region else "",
+                        read_all=True,
                         exclude_pseudogenes=exclude_pseudogenes,
                         exclude_partial=exclude_partial,
                     )
-                    every[(species, chain_type)] = read_alignment(
+                    every[(species, chain_type)] = alleles
+                    single[(species, chain_type)] = {
+                        key: seq for key, seq in alleles.items()
+                        if key[1].split("*")[-1].strip() == "01"
+                    }
+        if empty_note and not found:
+            print(empty_note)
+
+    # D genes exist on the V-D-J chains only (IGH=H, TRB=B, TRD=D); C genes on
+    # all. D-REGIONs are six-frame translations, so stop codons are allowed.
+    for gene, ig_chains, tr_chains, region_name, store in (
+        ("D", "H", "BD", "D-REGION", all_dalignments),
+        ("C", "HKL", "ABGD", "C", all_calignments),
+    ):
+        print(f"\n{gene} genes")
+        for species_list, chains in ((ig_species, ig_chains), (tr_species, tr_chains)):
+            for species in species_list:
+                for chain_type in chains:
+                    gene_fasta = fasta_path / f"{species}_{chain_type}{gene}.fasta"
+                    if not gene_fasta.is_file():
+                        continue
+                    print(species, chain_type)
+                    store[(species, chain_type)] = read_alignment(
                         gene_fasta,
                         region_name=region_name,
                         read_all=True,
                         exclude_pseudogenes=exclude_pseudogenes,
                         exclude_partial=exclude_partial,
+                        allow_stops=gene == "D",
                     )
-        if empty_note and not found:
-            print(empty_note)
-
-    # D genes (V-D-J chains only: IGH=H, TRB=B, TRD=D)
-    print("\nD genes")
-    for species_list, d_chains in ((ig_species, "H"), (tr_species, "BD")):
-        for species in species_list:
-            for chain_type in d_chains:
-                d_fasta = fasta_path / f"{species}_{chain_type}D.fasta"
-                if not d_fasta.is_file():
-                    continue
-                print(species, chain_type)
-                all_dalignments[(species, chain_type)] = read_alignment(
-                    d_fasta,
-                    region_name="D-REGION",
-                    read_all=True,
-                    exclude_pseudogenes=exclude_pseudogenes,
-                    exclude_partial=exclude_partial,
-                    allow_stops=True,
-                )
-
-    # C genes (all chains)
-    print("\nC genes")
-    for species_list, chains in ((ig_species, "HKL"), (tr_species, "ABGD")):
-        for species in species_list:
-            for chain_type in chains:
-                c_fasta = fasta_path / f"{species}_{chain_type}C.fasta"
-                if not c_fasta.is_file():
-                    continue
-                print(species, chain_type)
-                all_calignments[(species, chain_type)] = read_alignment(
-                    c_fasta,
-                    region_name="C",
-                    read_all=True,
-                    exclude_pseudogenes=exclude_pseudogenes,
-                    exclude_partial=exclude_partial,
-                )
 
     valignments, _ = format_v_genes(valignments)
     jalignments = format_j_genes(jalignments)

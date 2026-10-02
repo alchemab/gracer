@@ -250,8 +250,12 @@ def smooth_insertions(state_vector: list[tuple[tuple[int, str], int | None]]) ->
                             0, len(state_buffer) - 3
                         ) + enforced_patterns[reg][max(4 - len(state_buffer), 1) :]
                     else:  # cterm fw
+                        # Surplus residues become insertions in the CDR, not
+                        # repeats of its first match state: a CDR the alignment
+                        # starts or stops inside keeps these labels (see
+                        # cdr_is_bounded), and repeats would be duplicates.
                         new_states = enforced_patterns[reg][:3] + [
-                            enforced_patterns[reg][2]
+                            enforced_patterns[reg][3]
                         ] * max(0, len(state_buffer) - 3)
                     # Assign them preserving the order of the sequence.
                     for i in range(len(state_buffer)):

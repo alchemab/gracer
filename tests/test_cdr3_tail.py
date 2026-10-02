@@ -32,6 +32,47 @@ def test_long_tail_inserts_after_the_last_kept_state():
     assert sum(1 for (s, kind), _ in out if kind == "i") == 15 - 11
 
 
+def test_surplus_takes_the_state_after_the_anchor():
+    # Insertions are labelled with the state that follows them, as both
+    # aligners do: after a head ending on 106, the surplus sits on 107.
+    seq = "CAR" + "G" * 12 + "FDY"
+    sv = [((104, "m"), 0), ((105, "m"), 1), ((106, "m"), 2)]
+    out = extend_cdr3_to_j_motif(sv, seq, _MOTIFS)
+    assert out is not None
+    assert {s for (s, kind), _ in out if kind == "i"} == {107}
+
+
+def test_head_ending_on_an_insertion_keeps_its_label():
+    # The aligner already inserted after 106; the surplus joins that run and
+    # state 107 is still laid, not skipped.
+    seq = "CARG" + "G" * 12 + "FDY"
+    sv = [((104, "m"), 0), ((105, "m"), 1), ((106, "m"), 2), ((107, "i"), 3)]
+    out = extend_cdr3_to_j_motif(sv, seq, _MOTIFS)
+    assert out is not None
+    assert {s for (s, kind), _ in out if kind == "i"} == {107}
+    assert (107, "m") in [state for state, _ in out]
+    assert [si for _, si in out if si is not None] == list(range(len(seq)))
+    assert out[-1] == ((117, "m"), len(seq) - 1)
+
+
+def test_long_tail_after_105_numbers_without_duplicate_labels():
+    # Alignment stops on 105, the first CDR3 state, inside smooth_insertions'
+    # 103-105 buffer. Surplus labelled 105 was turned into extra 105 matches,
+    # and the writer kept one residue of each run of duplicates. Checked on
+    # _imgt_regions: number_imgt's gap_missing re-codes duplicates, but the
+    # runner's number_imgt_compact does not.
+    from gracer.numbering.schemes.imgt import _imgt_regions
+
+    seq = "Q" * 81 + "A" * 16 + "FDY"
+    sv = [((s, "m"), s - 24) for s in range(24, 106)]
+    out = extend_cdr3_to_j_motif(sv, seq, _MOTIFS)
+    assert out is not None
+    regions, _, _ = _imgt_regions(out, seq)
+    assert regions is not None
+    labels = [pos for region in regions for pos, aa in region if aa != "-"]
+    assert len(labels) == len(set(labels)) == len(seq)
+
+
 def test_j_columns_past_111_are_re_laid():
     # The aligner put Y on 112; it rejoins the tail so FDY still ends on 117.
     sv = _SV + [((108, "m"), 4), ((112, "m"), 5)]

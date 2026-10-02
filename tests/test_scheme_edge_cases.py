@@ -139,6 +139,25 @@ class TestSmoothInsertionsFw1:
         assert _base.smooth_insertions(sv) == sv
 
 
+def test_fw3_end_surplus_becomes_cdr3_insertions_not_repeated_105():
+    # OAS mixed_100k seq39014 (hmmer): an extra residue before C104 and a read
+    # that stops inside CDR3. The surplus used to become a second 105 match,
+    # which the unbounded-CDR3 branch kept as a duplicate (105, " ") label.
+    from gracer.numbering.schemes.imgt import _imgt_regions
+
+    sv = ([((s, "m"), s - 100) for s in range(100, 104)]
+          + [((104, "i"), 4), ((104, "m"), 5)]
+          + [((s, "m"), s - 99) for s in range(105, 108)])
+    out = _base.smooth_insertions(sv)
+    assert [state for state, _ in out][3:] == [
+        (103, "m"), (104, "m"), (105, "m"), (106, "i"), (106, "m"), (107, "m"),
+    ]
+    regions, _, _ = _imgt_regions(out, "A" * 9)
+    assert regions is not None
+    labels = [pos for region in regions for pos, aa in region if aa != "-"]
+    assert len(labels) == len(set(labels)) == 9
+
+
 # ── Chothia light FW3 ─────────────────────────────────────────────────────────
 
 

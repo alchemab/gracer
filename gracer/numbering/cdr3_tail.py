@@ -81,12 +81,16 @@ def extend_cdr3_to_j_motif(
         keep -= 1
     head = state_vector[:keep]
     resume = next((si + 1 for (_, si) in reversed(head) if si is not None), cdr3_si)
-    anchor = head[-1][0][0] if head else _CDR3_FIRST - 1
+    # The last kept match or deletion state. Both aligners label an insertion
+    # with the state that follows it, so the surplus goes on anchor + 1; on
+    # the anchor itself, smooth_insertions turns insertions at 105 into
+    # duplicate 105 matches.
+    anchor = next((s for (s, kind), _ in reversed(head) if kind != "i"), _CDR3_FIRST - 1)
     n_tail = end + 1 - resume
     n_match = min(n_tail, _CDR3_LAST - anchor)
     n_ins = n_tail - n_match
 
-    tail: StateVector = [((anchor, "i"), resume + k) for k in range(n_ins)]
+    tail: StateVector = [((anchor + 1, "i"), resume + k) for k in range(n_ins)]
     tail += [((s, "d"), None) for s in range(anchor + 1, _CDR3_LAST + 1 - n_match)]
     first_match = _CDR3_LAST + 1 - n_match
     tail += [((first_match + k, "m"), resume + n_ins + k) for k in range(n_match)]

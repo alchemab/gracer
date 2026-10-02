@@ -14,6 +14,7 @@ selection in ``_parse_hmmer_query`` derived from ANARCI. See LICENSE.ANARCI.
 """
 from __future__ import annotations
 
+import functools
 import os
 from typing import Any, NamedTuple
 
@@ -46,7 +47,6 @@ def _split_hmm_name(name: str) -> tuple[str, str]:
     named ``<species key>_<chain type>``."""
     key, _, chain = name.rpartition("_")
     return key_to_label(key), chain
-
 
 
 # Module-level HMM cache: (database, restrict, species_prefix) -> list of pyhmmer HMM objects.
@@ -93,17 +93,10 @@ def _tune_junction_transitions(hmm: pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]) -
     t[_JUNCTION_STATE][3] = _JUNCTION_IM  # I → M
     t[_JUNCTION_STATE][4] = _JUNCTION_II  # I → I
 
-# IMGT reference match states 1–128 (used to slice aligned HMM positions).
-all_reference_states: list[int] = list(range(1, IMGT_N_STATES + 1))
 
-# Translation table: maps every byte to ord('x'), except '.' (46) → ord(' ') (32).
-# Used to convert a pyhmmer hmm_sequence string to a reference byte string in one C call.
-_HMM_REF_TRANS = bytes.maketrans(
-    bytes(range(256)),
-    bytes([32 if i == 46 else 120 for i in range(256)]),
-)
-_ORD_X   = 120  # ord('x') — match/insert byte in the translated reference
-_ORD_DOT = 46   # ord('.') — deletion byte in the posterior-probabilities string
+# '.' is the gap byte in both alignment rows: in hmm_sequence it marks an
+# insertion (no model state), in posterior_probabilities a deletion (no residue).
+_ORD_DOT = ord(".")
 
 
 def _get_hmms(
@@ -133,24 +126,16 @@ def _get_hmms(
     return _hmm_cache[cache_key]
 
 
-_hmm_length_cache: dict[tuple[str, str], int] = {}
-
-
+@functools.cache
 def get_hmm_length(species: str, ctype: str) -> int:
     """
     Return the number of non-insertion positions in the HMM for a given species/chain type.
     This is typically 127 or 128 under IMGT.
     """
-    key = (species, ctype)
-    cached = _hmm_length_cache.get(key)
-    if cached is not None:
-        return cached
     try:
-        length = len(next(iter(all_germlines["J"][ctype][species].values())).rstrip("-"))
+        return len(next(iter(all_germlines["J"][ctype][species].values())).rstrip("-"))
     except KeyError:
-        length = IMGT_N_STATES
-    _hmm_length_cache[key] = length
-    return length
+        return IMGT_N_STATES
 
 
 def _hmm_alignment_to_states(
@@ -166,8 +151,7 @@ def _hmm_alignment_to_states(
     """
     # Cache the Cython alignment object to avoid repeated property dispatch.
     aln = domain.alignment
-    # Single C-level lookup: '.' → ' ' (deletion), everything else → 'x' (match/insert).
-    ref_bytes = aln.hmm_sequence.encode("ascii").translate(_HMM_REF_TRANS)
+    ref_bytes = aln.hmm_sequence.encode("ascii")
     state_bytes = aln.posterior_probabilities.encode("ascii")
 
     if len(ref_bytes) != len(state_bytes):
@@ -199,34 +183,25 @@ def _hmm_alignment_to_states(
         seq_end += n_pad
         hmm_end += n_pad
 
-    hmm_states = all_reference_states[hmm_start:hmm_end]
-    n_states = len(hmm_states)
+    # IMGT states run 1..IMGT_N_STATES; columns past the last one are dropped.
+    n_states = min(hmm_end, IMGT_N_STATES) - hmm_start
     state_vector: StateVector = []
-    h, s = 0, 0
+    h, s = 0, 0  # model states / residues consumed so far
 
     for ref_b, state_b in zip(ref_bytes, state_bytes):
-        if state_b == _ORD_DOT:
-            state_type, sequence_index = "d", None
-        elif ref_b == _ORD_X:
-            state_type, sequence_index = "m", seq_start + s
-        else:
-            state_type, sequence_index = "i", seq_start + s
-
         if h >= n_states:
-            # Trailing insertions after the last IMGT position consume the residue
-            # but are dropped from the state vector.
-            if state_type == "i":
-                s += 1
-            continue
-
-        state_vector.append(((hmm_states[h], state_type), sequence_index))
-        if state_type == "m":
+            break
+        state = hmm_start + h + 1
+        if state_b == _ORD_DOT:  # deletion
+            state_vector.append(((state, "d"), None))
+            h += 1
+        elif ref_b == _ORD_DOT:  # insertion
+            state_vector.append(((state, "i"), seq_start + s))
+            s += 1
+        else:  # match
+            state_vector.append(((state, "m"), seq_start + s))
             h += 1
             s += 1
-        elif state_type == "i":
-            s += 1
-        else:  # "d"
-            h += 1
 
     return state_vector
 
@@ -293,9 +268,7 @@ def _parse_hmmer_query(
     # Walk candidates in i_evalue order; keep every above-threshold hit in
     # hit_table but only the first occupant of each query interval as a domain.
     hit_table: list[dict[str, object]] = []
-    accepted: list[_DomainRecord] = []
-    top_descriptions: list[dict[str, object]] = []
-    accepted_intervals: list[tuple[int, int]] = []
+    accepted: list[tuple[_DomainRecord, dict[str, object]]] = []
 
     for rec in sorted(candidates, key=lambda r: r.i_evalue):
         d_start = rec.target_from - 1
@@ -310,28 +283,22 @@ def _parse_hmmer_query(
             "query_end": d_end,
         }
         hit_table.append(entry)
-        if any(s < d_end and d_start < e for s, e in accepted_intervals):
+        if any(a.target_from - 1 < d_end and d_start < a.target_to for a, _ in accepted):
             continue
-        accepted_intervals.append((d_start, d_end))
-        accepted.append(rec)
-        top_descriptions.append(dict(entry))
+        accepted.append((rec, dict(entry)))
 
     # Reorder accepted domains by target position (N-to-C) for downstream consumers.
-    paired = sorted(
-        zip(accepted, top_descriptions),
-        key=lambda x: x[0].target_from,
-    )
-    accepted = [r for r, _ in paired]
-    top_descriptions = [d for _, d in paired]
+    accepted.sort(key=lambda pair: pair[0].target_from)
 
-    ndomains = len(accepted)
     state_vectors: list[StateVector] = []
-    for i, rec in enumerate(accepted):
-        sv = _hmm_alignment_to_states(rec.domain, i, ndomains, seq_len, rec.hmm_length)
+    top_descriptions: list[dict[str, object]] = []
+    for i, (rec, desc) in enumerate(accepted):
+        sv = _hmm_alignment_to_states(rec.domain, i, len(accepted), seq_len, rec.hmm_length)
+        desc["species"] = rec.species
+        desc["chain_type"] = rec.chain
+        desc["query_start"] = sv[0][-1]
         state_vectors.append(sv)
-        top_descriptions[i]["species"] = rec.species
-        top_descriptions[i]["chain_type"] = rec.chain
-        top_descriptions[i]["query_start"] = sv[0][-1]
+        top_descriptions.append(desc)
 
     return hit_table, state_vectors, top_descriptions, top_score
 
@@ -359,15 +326,11 @@ def run_hmmer(
         raise ValueError(f"Unknown HMM database {hmm_database!r}")
 
     alphabet = pyhmmer.easel.Alphabet.amino()
-    digital_seqs: list[pyhmmer.easel.DigitalSequence[pyhmmer.easel.Alphabet]] = [
+    seq_block: pyhmmer.easel.DigitalSequenceBlock[pyhmmer.easel.Alphabet]
+    seq_block = pyhmmer.easel.DigitalSequenceBlock(alphabet, (
         pyhmmer.easel.TextSequence(name=name.encode(), sequence=seq).digitize(alphabet)
         for name, seq in sequence_list
-    ]
-    seq_block: pyhmmer.easel.DigitalSequenceBlock[pyhmmer.easel.Alphabet] = (
-        pyhmmer.easel.DigitalSequenceBlock(alphabet)
-    )
-    for ds in digital_seqs:
-        seq_block.append(ds)
+    ))
 
     species_prefix = species_key_prefixes(hmmer_species)
     hmms = _get_hmms(
@@ -407,13 +370,8 @@ def run_hmmer(
         ]
 
     return [
-        _parse_hmmer_query(
-            per_seq_pairs[i],
-            len(sequence_list[i][1]),
-            score_threshold,
-            hmmer_species,
-        )
-        for i in range(len(sequence_list))
+        _parse_hmmer_query(pairs, len(seq), score_threshold, hmmer_species)
+        for pairs, (_, seq) in zip(per_seq_pairs, sequence_list)
     ]
 
 

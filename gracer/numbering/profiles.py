@@ -72,6 +72,17 @@ _profile_cache: dict[str, list[Profile]] = {}
 # beyond the aligned region.
 NW_TRUNCATION_FLANK_RESIDUES = 100
 
+# Column order of pyhmmer's HMM.transition_probabilities (HMMER's Plan7 layout).
+_T_MM, _T_MI, _T_MD, _T_IM, _T_II, _T_DM, _T_DD = range(7)
+_EPS = 1e-9  # probability floor before taking logs
+
+
+def _gap_cost(trans: np.ndarray, col: int) -> np.ndarray:
+    """-log2 of one transition column, capped at _MAX_GAP."""
+    cost: np.ndarray = np.minimum(-np.log2(np.maximum(trans[:, col], _EPS)), _MAX_GAP)
+    return cost.astype(np.float32)
+
+
 def _shift_for_jit(arr: np.ndarray) -> np.ndarray:
     # del_open[k] encodes P(M(k+1)→D(k+2)) but the JIT uses del_open[j-1] for
     # dp_D[i,j], which should be P(M(j-1)→D(j)) = del_open[j-2].  Shift by one
@@ -84,31 +95,27 @@ def _shift_for_jit(arr: np.ndarray) -> np.ndarray:
 
 def _build_profiles(hmm_database: str) -> list[Profile]:
     hmms = _get_hmms(hmm_database)
-    bg: np.ndarray | None = None
+    if not hmms:
+        return []
+    bg = np.array(pyhmmer.plan7.Background(hmms[0].alphabet).residue_frequencies, dtype=np.float64)
     profiles: list[Profile] = []
-    eps = 1e-9
     for hmm in hmms:
-        if bg is None:
-            bg = np.array(pyhmmer.plan7.Background(hmm.alphabet).residue_frequencies, dtype=np.float64)
         name = _as_str(hmm.name)
         species, chain_type = _split_hmm_name(name)
-        M = hmm.M
         mat = np.array(hmm.match_emissions, dtype=np.float64)[1:]  # type: ignore[attr-defined]
         trans = np.array(hmm.transition_probabilities, dtype=np.float64)[1:]  # type: ignore[attr-defined]
-        pssm = np.log2(np.maximum(mat, eps) / bg).astype(np.float32)  # (M, 20) log2-odds
-        def _gap(col: int, _t: np.ndarray = trans) -> np.ndarray:
-            return np.minimum(-np.log2(np.maximum(_t[:, col], eps)), _MAX_GAP).astype(np.float32)  # type: ignore[no-any-return]
+        pssm = np.log2(np.maximum(mat, _EPS) / bg).astype(np.float32)  # (M, 20) log2-odds
         profiles.append(Profile(
             name=name,
-            M=M,
+            M=hmm.M,
             pssm=np.ascontiguousarray(pssm.T),  # (20, M), see Profile
             gaps=GapCosts(
-                ins_open=np.ascontiguousarray(_gap(1)),
-                ins_ext=np.ascontiguousarray(_gap(4)),
-                del_open=_shift_for_jit(_gap(2)),
-                del_ext=_shift_for_jit(_gap(6)),
-                im_cost=_shift_for_jit(_gap(3)),   # I→M
-                dm_cost=_shift_for_jit(_gap(5)),   # D→M
+                ins_open=_gap_cost(trans, _T_MI),
+                ins_ext=_gap_cost(trans, _T_II),
+                del_open=_shift_for_jit(_gap_cost(trans, _T_MD)),
+                del_ext=_shift_for_jit(_gap_cost(trans, _T_DD)),
+                im_cost=_shift_for_jit(_gap_cost(trans, _T_IM)),
+                dm_cost=_shift_for_jit(_gap_cost(trans, _T_DM)),
             ),
             species=species,
             chain_type=chain_type,

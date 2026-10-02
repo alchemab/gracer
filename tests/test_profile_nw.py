@@ -50,14 +50,14 @@ class TestGetProfiles:
     def test_returns_nonempty_list(self):
         assert len(_get_profiles("germline")) > 0
 
-    def test_profile_tuple_has_eleven_elements(self):
-        assert len(_get_profiles("germline")[0]) == 11
+    def test_profile_tuple_has_six_elements(self):
+        assert len(_get_profiles("germline")[0]) == 6
 
     def test_pssm_shape_matches_hmm_length(self):
         for p in _get_profiles("germline"):
             assert p.pssm.shape == (20, p.M), f"bad pssm shape for {p.name}"
-            assert p.ins_open.shape == (p.M,)
-            assert p.del_ext.shape == (p.M,)
+            assert p.gaps.ins_open.shape == (p.M,)
+            assert p.gaps.del_ext.shape == (p.M,)
 
     def test_heavy_chain_profile_present(self):
         chain_types = {p.chain_type for p in _get_profiles("germline")}
@@ -69,10 +69,10 @@ class TestGetProfiles:
 
     def test_gap_costs_are_nonnegative(self):
         for p in _get_profiles("germline"):
-            assert np.all(p.ins_open >= 0)
-            assert np.all(p.del_open >= 0)
-            assert np.all(p.ins_ext >= 0)
-            assert np.all(p.del_ext >= 0)
+            assert np.all(p.gaps.ins_open >= 0)
+            assert np.all(p.gaps.del_open >= 0)
+            assert np.all(p.gaps.ins_ext >= 0)
+            assert np.all(p.gaps.del_ext >= 0)
 
     def test_result_is_cached(self):
         p1 = _get_profiles("germline")

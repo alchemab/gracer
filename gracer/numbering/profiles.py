@@ -30,23 +30,29 @@ _AA_TABLE = np.full(128, -1, dtype=np.int32)
 for _c, _i in _AA_IDX.items():
     _AA_TABLE[ord(_c)] = _i
 
-class Profile(NamedTuple):
+class GapCosts(NamedTuple):
+    # Per-column gap costs, each shape (M,), passed to the NW kernel as one
+    # argument (numba accepts a NamedTuple of arrays).
+    #
     # del_open/del_ext/im_cost/dm_cost are pre-shifted left by one with a
     # _MAX_GAP boundary so the JIT kernel can index them as arr[j-1] for
     # transitions out of position j-1.  ins_open/ins_ext are not shifted.
-    #
-    # pssm is stored transposed, shape (20, M): the kernel's inner loop runs
-    # over profile columns j for a fixed residue, so pssm[aa, j-1] reads
-    # contiguous memory.
-    name: str
-    M: int
-    pssm: np.ndarray
     ins_open: np.ndarray
     ins_ext: np.ndarray
     del_open: np.ndarray
     del_ext: np.ndarray
     im_cost: np.ndarray
     dm_cost: np.ndarray
+
+
+class Profile(NamedTuple):
+    # pssm is stored transposed, shape (20, M): the kernel's inner loop runs
+    # over profile columns j for a fixed residue, so pssm[aa, j-1] reads
+    # contiguous memory.
+    name: str
+    M: int
+    pssm: np.ndarray
+    gaps: GapCosts
     species: str
     chain_type: str
 
@@ -96,12 +102,14 @@ def _build_profiles(hmm_database: str) -> list[Profile]:
             name=name,
             M=M,
             pssm=np.ascontiguousarray(pssm.T),  # (20, M), see Profile
-            ins_open=np.ascontiguousarray(_gap(1)),
-            ins_ext=np.ascontiguousarray(_gap(4)),
-            del_open=_shift_for_jit(_gap(2)),
-            del_ext=_shift_for_jit(_gap(6)),
-            im_cost=_shift_for_jit(_gap(3)),   # I→M
-            dm_cost=_shift_for_jit(_gap(5)),   # D→M
+            gaps=GapCosts(
+                ins_open=np.ascontiguousarray(_gap(1)),
+                ins_ext=np.ascontiguousarray(_gap(4)),
+                del_open=_shift_for_jit(_gap(2)),
+                del_ext=_shift_for_jit(_gap(6)),
+                im_cost=_shift_for_jit(_gap(3)),   # I→M
+                dm_cost=_shift_for_jit(_gap(5)),   # D→M
+            ),
             species=species,
             chain_type=chain_type,
         ))

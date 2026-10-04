@@ -6,11 +6,12 @@ import contextlib
 import gc
 import json
 import os
-import threading
+import subprocess
+import sys
 import time
 import urllib.request
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import Callable, Iterable, NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -384,67 +385,52 @@ def read_fasta_named(path: Path) -> list[tuple[str, str]]:
     return named
 
 
-def peak_rss_mb(
-    fn: Callable[[], None],
-    interval: float = 0.05,
-    include_children: bool = True,
-) -> tuple[float, float]:
-    """Run ``fn()`` while sampling RSS in a background thread. Returns
-    ``(peak_delta_mb, elapsed_s)``. Baseline is captured after a ``gc.collect()``
-    so caller-held state does not leak into the measurement.
+class MemoryPeak(NamedTuple):
+    footprint_mb: float  # peak delta of physical footprint over the process tree
+    rss_mb: float        # peak delta of summed RSS, for comparison with old results
+    elapsed_s: float
+    samples: int
 
-    Each sample sums parent RSS with the RSS of every recursive child process
-    alive at that instant. **This must stay on for any cross-tool comparison.**
-    gracer does its work in a spawned ``multiprocessing.Pool``, so parent-only
-    sampling attributes almost none of its footprint to it — it reported 2-5 MB
-    at 100k sequences, against a real figure near 2 GB — and anarci likewise
-    forks workers and Popens ``hmmscan``. Parent-only numbers are only
-    meaningful for a single-process tool.
 
-    Caveat: summing RSS over a process tree over-counts pages shared by fork on
-    macOS, where psutil exposes no PSS, so a forking tool's number is an upper
-    bound. gracer spawns rather than forks, so little is shared for it.
+def peak_memory_mb(fn: Callable[[], None], interval: float = 0.05) -> MemoryPeak:
+    """Run ``fn()`` while an out-of-process sampler watches this process tree.
+
+    Returns peak deltas over a baseline taken after ``gc.collect()``, so
+    caller-held state does not leak into the measurement. Each sample sums
+    every recursive child alive at that instant: gracer works in a spawned
+    pool and anarci forks workers, so parent-only sampling would miss nearly
+    all of their memory.
+
+    ``footprint_mb`` is the figure to quote. It counts pages the OS has
+    compressed or swapped out, which RSS drops, and counts a shared page once
+    rather than once per process (see ``mem_sampler.py``). The sampler runs in
+    its own process because a thread in this one starves while a tool holds
+    the GIL: AntPack's peak was being read from about four samples per run.
     """
-    import psutil
-
-    proc = psutil.Process()
     gc.collect()
-
-    def _snapshot() -> int:
-        rss = proc.memory_info().rss
-        if include_children:
-            try:
-                for child in proc.children(recursive=True):
-                    try:
-                        rss += child.memory_info().rss
-                    except (psutil.NoSuchProcess, psutil.ZombieProcess, psutil.AccessDenied):
-                        pass
-            except psutil.NoSuchProcess:
-                pass
-        return rss
-
-    baseline = _snapshot()
-    samples = [baseline]
-    stop = threading.Event()
-
-    def _sample() -> None:
-        while not stop.is_set():
-            try:
-                samples.append(_snapshot())
-            except Exception:
-                break
-            time.sleep(interval)
-
-    t = threading.Thread(target=_sample, daemon=True)
-    t.start()
+    sampler = subprocess.Popen(
+        [sys.executable, str(Path(__file__).parent / "mem_sampler.py"),
+         str(os.getpid()), str(interval)],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+    )
+    assert sampler.stdin is not None and sampler.stdout is not None
+    if sampler.stdout.readline().strip() != "ready":
+        sampler.kill()
+        raise RuntimeError("memory sampler failed to start")
     t0 = time.perf_counter()
     try:
         fn()
     finally:
         elapsed = time.perf_counter() - t0
-        stop.set()
-        t.join()
-    return (max(samples) - baseline) / 1024 ** 2, elapsed
+        out, _ = sampler.communicate("stop\n", timeout=60)
+    peaks = json.loads(out.strip().splitlines()[-1])
+    mb = 1024 ** 2
+    return MemoryPeak(
+        footprint_mb=(peaks["peak_footprint"] - peaks["baseline_footprint"]) / mb,
+        rss_mb=(peaks["peak_rss"] - peaks["baseline_rss"]) / mb,
+        elapsed_s=elapsed,
+        samples=peaks["samples"],
+    )
 
 
 @contextlib.contextmanager

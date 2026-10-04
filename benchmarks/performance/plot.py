@@ -30,22 +30,60 @@ RESULTS_DIR = Path(__file__).parent / "results"
 # One entry per result key any bench_*.py script writes. Keys differ by
 # command (antpack is "antpack_batch" in speed, "antpack_germline" in
 # germline, "antpack" in regions) but share a tool colour.
+# GRACER is drawn in the two strongest slots of a CVD-validated categorical
+# palette (blue, orange) and every comparator in neutral grey, so GRACER reads
+# first in every figure; comparators stay identifiable by marker and legend
+# (STYLE below), never by colour alone.
 PALETTE = {
-    "gracer_hmmer":          "#1565C0",
-    "gracer_hmmer_germline": "#1565C0",
-    "gracer_nw":             "#42A5F5",
-    "gracer_nw_germline":    "#42A5F5",
-    "gracer_igblastp":       "#00695C",
-    "anarci":                "#E65100",
-    "anarci_germline":       "#E65100",
-    "anarci_1cpu":           "#FFB74D",
-    "anarcii":               "#7B1FA2",
-    "antpack_batch":         "#AD1457",
-    "antpack_germline":      "#AD1457",
-    "antpack":               "#AD1457",
-    "immunum_polars":        "#2E7D32",
-    "immunum":               "#2E7D32",
+    "gracer_hmmer":          "#2a78d6",
+    "gracer_hmmer_germline": "#2a78d6",
+    "gracer_nw":             "#eb6834",
+    "gracer_nw_germline":    "#eb6834",
+    "gracer_igblastp":       "#86b6ef",
+    "anarci":                "#3d3d3a",
+    "anarci_germline":       "#3d3d3a",
+    "anarci_1cpu":           "#a3a29c",
+    "anarcii":               "#5c5b57",
+    "antpack_batch":         "#7a7974",
+    "antpack_germline":      "#7a7974",
+    "antpack":               "#7a7974",
+    "immunum_polars":        "#a3a29c",
+    "immunum_polars_streaming": "#a3a29c",
+    "immunum":               "#a3a29c",
 }
+
+# Line-plot styling per tool family: GRACER solid, thick and on top;
+# comparators dashed and thinner, each with its own marker.
+_COMPARATOR_MARKERS = {"anarci": "s", "anarcii": "^", "antpack": "D", "immunum": "v"}
+
+
+def _base_key(key: str) -> str | None:
+    """The PALETTE key a variant such as ``gracer_nw_annotate`` extends."""
+    return max((k for k in PALETTE if key.startswith(k + "_")), key=len, default=None)
+
+
+def style_for(key: str) -> dict:
+    """matplotlib line kwargs for ``key`` (colour is applied separately).
+
+    A GRACER variant (``gracer_hmmer_annotate``) keeps its backend's colour
+    but is drawn dotted with hollow markers, so it reads as the same backend.
+    """
+    if key.startswith("gracer"):
+        if key not in PALETTE and _base_key(key):
+            return {"linewidth": 1.8, "linestyle": ":", "marker": "o",
+                    "markersize": 6, "markerfacecolor": "white", "zorder": 3}
+        return {"linewidth": 2.5, "linestyle": "-", "marker": "o",
+                "markersize": 6, "zorder": 4}
+    family = next((f for f in _COMPARATOR_MARKERS if key.startswith(f)), None)
+    style = {"linewidth": 1.5, "linestyle": "--",
+             "marker": _COMPARATOR_MARKERS.get(family, "x"),
+             "markersize": 5, "zorder": 2}
+    if key.endswith("_streaming"):
+        # Same tool run another way: its own colour and marker, drawn dotted
+        # and hollow so the two modes read as one tool.
+        style.update(linestyle=":", markerfacecolor="white")
+    return style
+
 
 LABELS = {
     "gracer_hmmer":          "GRACER\nHMMER",
@@ -57,10 +95,11 @@ LABELS = {
     "anarci_germline":       "ANARCI",
     "anarci_1cpu":           "ANARCI\n(ncpu=1)",
     "anarcii":               "ANARCII",
-    "antpack_batch":         "antpack",
-    "antpack_germline":      "antpack",
-    "antpack":               "antpack",
+    "antpack_batch":         "AntPack",
+    "antpack_germline":      "AntPack",
+    "antpack":               "AntPack",
     "immunum_polars":        "immunum",
+    "immunum_polars_streaming": "immunum\n(streaming)",
     "immunum":               "immunum",
 }
 
@@ -69,7 +108,7 @@ KEY_ORDER = [
     "gracer_hmmer", "gracer_hmmer_germline", "gracer_nw", "gracer_nw_germline",
     "gracer_igblastp",
     "antpack_batch", "antpack_germline", "antpack",
-    "immunum_polars", "immunum",
+    "immunum_polars", "immunum_polars_streaming", "immunum",
 ]
 
 # Colours for keys outside PALETTE — the opt-in variants such as
@@ -101,10 +140,18 @@ def ordered_keys(keys, preferred: list[str] = KEY_ORDER) -> list[str]:
 
 
 def colours_for(keys: list[str]) -> dict[str, str]:
-    """Colour per key: PALETTE, then _EXTRA_COLOURS for unlisted keys."""
-    extras = [k for k in keys if k not in PALETTE]
-    return {**{k: PALETTE[k] for k in keys if k in PALETTE},
-            **{k: _EXTRA_COLOURS[i % len(_EXTRA_COLOURS)] for i, k in enumerate(extras)}}
+    """Colour per key: PALETTE, a variant's base-tool colour, then
+    _EXTRA_COLOURS for keys with no known base."""
+    out = {}
+    extras = []
+    for k in keys:
+        base = k if k in PALETTE else _base_key(k)
+        if base:
+            out[k] = PALETTE[base]
+        else:
+            extras.append(k)
+    out.update({k: _EXTRA_COLOURS[i % len(_EXTRA_COLOURS)] for i, k in enumerate(extras)})
+    return out
 
 
 def label_for(key: str) -> str:

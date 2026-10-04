@@ -1,4 +1,4 @@
-"""GRACER peak-RSS memory benchmark — runs in an isolated subprocess.
+"""GRACER peak-memory benchmark — runs in an isolated subprocess.
 
 Sequences are written to a temp FASTA before the measurement window and the
 in-memory sample list is dropped, so the baseline captures only whatever
@@ -14,7 +14,7 @@ import argparse, gc, json, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 from utils import (
-    SCHEME, chain_restrict, load_all_sequences, peak_rss_mb,
+    SCHEME, chain_restrict, load_all_sequences, peak_memory_mb,
     sample_sequences, write_fasta_sample,
 )
 
@@ -58,7 +58,7 @@ def main():
             pass
 
         # Drop the in-memory sample so the baseline reflects a caller who
-        # only has the file on disk. peak_rss_mb also runs gc.collect().
+        # only has the file on disk. peak_memory_mb also runs gc.collect().
         del all_seqs, plain, warmup
         gc.collect()
 
@@ -74,14 +74,16 @@ def main():
                 for _ in gracer.stream(fasta_path, **kw):
                     pass
 
-        mem, elapsed = peak_rss_mb(run)
+        peak = peak_memory_mb(run)
 
     # "gracer_hmmer"/"gracer_nw" stay the names for the stream() measurement so
     # existing result files and plots keep working; other APIs get a suffix.
     tool_name = "gracer_hmmer" if args.backend == "hmmer" else "gracer_nw"
     if args.api != "stream":
         tool_name = f"{tool_name}_{args.api}"
-    print(json.dumps({"tool": tool_name, "peak_mb": mem, "elapsed_s": elapsed}))
+    print(json.dumps({"tool": tool_name, "peak_mb": peak.footprint_mb,
+                      "peak_rss_mb": peak.rss_mb, "elapsed_s": peak.elapsed_s,
+                      "samples": peak.samples}))
 
 
 if __name__ == "__main__":

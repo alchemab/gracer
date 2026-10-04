@@ -1,14 +1,16 @@
 """
-Peak RSS memory benchmark coordinator — each tool runs in an isolated subprocess.
+Peak memory benchmark coordinator — each tool runs in an isolated subprocess.
 
 Each subprocess starts with a clean memory baseline, eliminating GC carry-over
 between tools that caused noisy measurements.
 
-Every tool is sampled over its whole process tree (see ``utils.peak_rss_mb``).
-Parent-only sampling used to be the default for everything except anarci,
-which made the comparison meaningless: gracer runs its work in a spawned
-multiprocessing.Pool, so it was reported at 2-5 MB when the real figure is
-near 2 GB.
+Every tool is sampled over its whole process tree by a separate sampler
+process (see ``utils.peak_memory_mb``). ``peak_mb`` is the peak physical
+footprint delta, which counts compressed and swapped-out pages; the summed
+RSS delta is kept in ``peak_rss_mb`` for comparison. Rows recorded before the
+switch hold RSS in ``peak_mb`` and are tagged ``metric=rss``; only
+``metric=footprint`` rows are plotted once any exist, so the two never share
+a curve.
 
 Usage (from the repository root; ``python benchmarks/performance/memory.py``
 takes the same arguments):
@@ -41,7 +43,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import pandas as pd
 
-from plot import colours_for, label_for, ordered_keys
+from plot import PALETTE, colours_for, label_for, ordered_keys, style_for
 
 RESULTS_DIR = Path(__file__).parent / "results"
 TOOLS_DIR = Path(__file__).parent / "tools"
@@ -51,6 +53,7 @@ TOOLS_DIR = Path(__file__).parent / "tools"
 # appended rather than dropped.
 LEGEND_ORDER = [
     "gracer_hmmer", "gracer_nw", "antpack_batch", "immunum_polars",
+    "immunum_polars_streaming",
     "anarci", "anarci_1cpu",
 ]
 
@@ -75,6 +78,9 @@ _TOOL_SPECS: list[tuple[str, Path, list[str]]] = [
      ["--backend", "nw", "--api", "annotate"]),
     ("antpack_batch",  TOOLS_DIR / "bench_antpack_memory.py",  []),
     ("immunum_polars", TOOLS_DIR / "bench_immunum_memory.py",  []),
+    # Same plugin on Polars' streaming engine (scan -> number -> sink), the
+    # route that keeps immunum's memory bounded; see the tool's docstring.
+    ("immunum_polars_streaming", TOOLS_DIR / "bench_immunum_streaming_memory.py", []),
     ("anarci",         TOOLS_DIR / "bench_anarci_memory.py",   []),
     ("anarci_1cpu",    TOOLS_DIR / "bench_anarci_memory.py",   ["--ncpu", "1", "--label", "anarci_1cpu"]),
 ]
@@ -158,12 +164,14 @@ def run_memory_benchmark(
             label = f"{tool_name} (N={n:,})"
             print(f"  {label:<35}  ", end="", flush=True)
             mems: list[float] = []
+            rsss: list[float] = []
             secs: list[float] = []
             for _ in range(repeats):
                 data = run_tool_subprocess(script, dataset, n, ncpu, extra_args)
                 if data is None:
                     break
                 mems.append(data["peak_mb"])
+                rsss.append(data["peak_rss_mb"])
                 secs.append(data["elapsed_s"])
             if not mems:
                 continue
@@ -180,6 +188,8 @@ def run_memory_benchmark(
                 "dataset": dataset,
                 "n": n,
                 "peak_mb": mem,
+                "peak_rss_mb": statistics.median(rsss),
+                "metric": "footprint",
                 "elapsed_s": elapsed,
                 "repeats": len(mems),
                 "spread_mb": max(mems) - min(mems),
@@ -192,14 +202,17 @@ def run_memory_benchmark(
 
 def plot_results(df: pd.DataFrame, dataset: str, out_dir: Path) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
-    present = ordered_keys(df["tool"].unique(), LEGEND_ORDER)
+    # Base tools only: opt-in variants (e.g. *_annotate) track their base tool
+    # closely and only crowd the figure; their numbers go in the tables.
+    present = [t for t in ordered_keys(df["tool"].unique(), LEGEND_ORDER) if t in PALETTE]
     colour = colours_for(present)
 
-    fig, axes = plt.subplots(1, 2, figsize=(14, 5))
+    fig, axes = plt.subplots(1, 2, figsize=(14, 5), gridspec_kw={"wspace": 0.25})
+    fig.subplots_adjust(left=0.06, right=0.88)
     handles = []
 
     for ax, (y_col, ylabel, panel, title) in zip(axes, [
-        ("peak_mb", "Peak RSS delta (MB)", "a", "Peak memory usage"),
+        ("peak_mb", "Peak memory delta (MB)", "a", "Peak memory usage"),
         ("peak_mb", "MB per 1k sequences", "b", "Memory efficiency"),
     ]):
         for tool in present:
@@ -208,9 +221,10 @@ def plot_results(df: pd.DataFrame, dataset: str, out_dir: Path) -> None:
             if ax is axes[1]:
                 y = y / (sub["n"] / 1000)
             line, = ax.plot(
-                sub["n"], y, marker="o",
+                sub["n"], y,
                 label=label_for(tool).replace("\n", " "),
                 color=colour[tool],
+                **style_for(tool),
             )
             if ax is axes[0]:
                 handles.append(line)
@@ -227,12 +241,11 @@ def plot_results(df: pd.DataFrame, dataset: str, out_dir: Path) -> None:
     fig.legend(
         handles=handles,
         labels=[label_for(t).replace("\n", " ") for t in present],
-        loc="center right",
-        bbox_to_anchor=(1.15, 0.5),
+        loc="center left",
+        bbox_to_anchor=(0.885, 0.5),
         fontsize=8,
         frameon=True,
     )
-    plt.tight_layout()
     out = out_dir / f"memory_{dataset}.png"
     plt.savefig(out, dpi=150, bbox_inches="tight")
     plt.close(fig)
@@ -296,6 +309,8 @@ def main() -> None:
     # measurement it did not repeat (anarci at 100k alone costs ~17 minutes).
     if csv_path.exists():
         previous = pd.read_csv(csv_path)
+        if "metric" not in previous:
+            previous["metric"] = "rss"
         combined = (
             pd.concat([previous, combined], ignore_index=True)
             .drop_duplicates(subset=["tool", "dataset", "n"], keep="last")
@@ -309,6 +324,8 @@ def main() -> None:
     # few counts still produces a figure covering the whole recorded series.
     for dataset in args.datasets:
         sub = combined[combined["dataset"] == dataset]
+        if (sub["metric"] == "footprint").any():
+            sub = sub[sub["metric"] == "footprint"]
         if not sub.empty:
             plot_results(sub, dataset, args.outdir)
 

@@ -1,4 +1,4 @@
-"""immunum (vectorized Polars) peak-RSS memory benchmark — isolated subprocess.
+"""immunum (vectorized Polars) peak-memory benchmark — isolated subprocess.
 
 The sample is written to a temp FASTA before the measurement window and the
 in-memory list is dropped. The measured ``run()`` re-reads the FASTA and
@@ -14,7 +14,7 @@ import argparse, gc, json, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 from utils import (
-    SCHEME, chain_restrict, load_all_sequences, peak_rss_mb,
+    SCHEME, chain_restrict, load_all_sequences, peak_memory_mb,
     read_fasta_seqs, sample_sequences, write_fasta_sample,
 )
 
@@ -56,9 +56,11 @@ def main():
             df = _pl.DataFrame({"sequence": seqs})
             df.with_columns(_imp.number(_pl.col("sequence"), chains=chains, scheme=SCHEME).alias("n"))
 
-        mem, elapsed = peak_rss_mb(run)
+        peak = peak_memory_mb(run)
 
-    print(json.dumps({"tool": "immunum_polars", "peak_mb": mem, "elapsed_s": elapsed}))
+    print(json.dumps({"tool": "immunum_polars", "peak_mb": peak.footprint_mb,
+                      "peak_rss_mb": peak.rss_mb, "elapsed_s": peak.elapsed_s,
+                      "samples": peak.samples}))
 
 
 if __name__ == "__main__":

@@ -25,7 +25,7 @@ plot from everything recorded so far. Results land in [results/](results/).
 | `speed` | Numbering wall time | gracer (hmmer, nw), ANARCI, AntPack, immunum; ANARCII with `--anarcii` | `speed_<tool>_<dataset>.json`, `speed_<dataset>.png` |
 | `germline` | Numbering + V/J assignment wall time | gracer (hmmer, nw, igblastp if on PATH), ANARCI, AntPack | `germline_<tool>_<dataset>.json`, `germline_<dataset>.png` |
 | `regions` | Raw sequence → CDR/FWR strings | gracer, AntPack, immunum; ANARCII with `--anarcii` (ANARCI has no region API) | `regions_<dataset>.json`, `regions_<dataset>.png` |
-| `memory` | Peak RSS over the whole process tree | as `speed`, plus ANARCI at `ncpu=1` | `memory_all.csv`, `memory_<dataset>.png` |
+| `memory` | Peak memory (physical footprint) over the whole process tree | as `speed`, plus ANARCI at `ncpu=1` and immunum on Polars' streaming engine (`immunum_polars_streaming`) | `memory_all.csv`, `memory_<dataset>.png` |
 | `profile` | cProfile of `number()`, or `run_hmmer` across an ncpu sweep | gracer | stdout |
 | `profile-workers` | Per-stage time inside the pool workers and the parent, worker busy %, straggler and format tails, GC pauses | gracer | stdout, `--out` JSON |
 
@@ -46,9 +46,12 @@ Memory-specific notes:
 - `--repeats N` records the median of N runs. Use 3 for anything you quote:
   gracer's peak depends on how many pool workers happen to be active, and a
   busy machine reads low.
-- On macOS, summing RSS over a forked process tree double-counts shared
-  pages (there is no PSS). ANARCI forks, so its figures are an upper bound.
-  gracer spawns its workers rather than forking, so it is unaffected.
+- `peak_mb` is the peak physical footprint (macOS `phys_footprint`, else
+  USS + swap) summed over the process tree, measured by a sampler running in
+  its own process. Footprint counts pages the OS has compressed or swapped,
+  which RSS drops, and counts a shared page once rather than once per process.
+  The summed RSS is kept in `peak_rss_mb`; rows recorded before the switch are
+  RSS and tagged `metric=rss`.
 
 For gracer variants outside the defaults, call the tool script directly.
 Its results are merged into the same JSON and plotted next to the rest:

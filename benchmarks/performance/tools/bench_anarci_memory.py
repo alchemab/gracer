@@ -1,14 +1,15 @@
-"""ANARCI peak-RSS memory benchmark — isolated subprocess.
+"""ANARCI peak-memory benchmark — isolated subprocess.
 
 The sample is written to a temp FASTA before the measurement window and the
 in-memory list is dropped. The measured ``run()`` re-reads the FASTA into a
 named ``[(id, seq), ...]`` list, then calls ``run_anarci`` which internally
 forks ``ncpu`` Python workers and each Popens ``hmmscan``.
 
-RSS is sampled over the whole process tree (peak_rss_mb's default) so the hmmscan
-processes and forked Pool workers are captured. Note: on macOS this
-over-counts fork-shared pages (no PSS available), so the reported number is
-an upper bound on true residency.
+Memory is sampled over the whole process tree (see peak_memory_mb) so the
+hmmscan processes and forked Pool workers are captured. The reported footprint
+counts each process's private pages, so pages shared by fork are not counted
+once per worker; the summed RSS reported alongside it does count them, and is
+an upper bound.
 
 Usage:
     python tools/bench_anarci_memory.py --n 50000
@@ -19,7 +20,7 @@ import argparse, gc, json, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 from utils import (
-    SCHEME, chain_restrict, load_all_sequences, peak_rss_mb,
+    SCHEME, chain_restrict, load_all_sequences, peak_memory_mb,
     read_fasta_named, sample_sequences, silence_fd, write_fasta_sample,
 )
 
@@ -67,9 +68,11 @@ def main():
                 _anarci_run(named, scheme=SCHEME, output=False, ncpu=args.ncpu,
                             allow=allow, allowed_species=["human"])
 
-        mem, elapsed = peak_rss_mb(run)  # whole tree (the default)
+        peak = peak_memory_mb(run)
 
-    print(json.dumps({"tool": args.label, "peak_mb": mem, "elapsed_s": elapsed}))
+    print(json.dumps({"tool": args.label, "peak_mb": peak.footprint_mb,
+                      "peak_rss_mb": peak.rss_mb, "elapsed_s": peak.elapsed_s,
+                      "samples": peak.samples}))
 
 
 if __name__ == "__main__":

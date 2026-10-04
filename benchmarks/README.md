@@ -94,10 +94,12 @@ input on both (`git worktree add`) and diff the AIRR output.
 
 ## Shared helpers ([utils.py](utils.py))
 
-- `peak_rss_mb`: samples peak RSS over the **whole process tree**. gracer
-  works in a spawned pool, so sampling the parent process alone reports it at
-  a few MB when the real figure is near 2 GB. Never turn `include_children` off
-  for a cross-tool comparison.
+- `peak_memory_mb`: peak memory over the **whole process tree**, sampled by a
+  separate process ([mem_sampler.py](mem_sampler.py)). gracer works in a
+  spawned pool, so sampling the parent process alone reports it at a few MB
+  when the real figure is near 2 GB. Quote `footprint_mb`, not `rss_mb`: RSS
+  drops pages the OS has compressed or swapped, and an in-process sampler
+  thread starves while a tool such as AntPack holds the GIL.
 - `numbering_str` / `parse_numbering`: the `pos:aa|pos:aa|…` numbering format
   every per-tool CSV uses.
 - `region_from_pos_aa`, `IMGT_REGIONS`, `len_nogap`: region extraction and

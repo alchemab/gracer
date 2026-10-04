@@ -70,7 +70,7 @@ Top-level [gracer/\_\_init\_\_.py](gracer/__init__.py) exports everything via a 
 
 ```bash
 python -m benchmarks.performance speed --counts 1000 5000 50000   # wall time, per tool
-python -m benchmarks.performance memory --counts 1000 50000       # peak RSS, per tool
+python -m benchmarks.performance memory --counts 1000 50000       # peak memory, per tool
 python -m benchmarks.performance germline                         # V/J call accuracy
 python -m benchmarks.performance regions                          # CDR/FWR agreement
 python -m benchmarks.performance profile --count 500              # cProfile the pipeline
@@ -80,7 +80,7 @@ Each tool runs in an isolated subprocess so HMM databases, numba JIT caches and 
 
 A throwaway script is justified only for something the suite genuinely cannot express (isolating one function, A/B-ing two git revisions). When that happens, prefer extending the suite. Two properties are easy to get wrong by hand and are already handled there:
 
-- **Memory must be sampled over the whole process tree** (`utils.peak_rss_mb`, `include_children=True` by default). gracer does its work in a spawned Pool, so parent-only sampling reported it at 2–5 MB against a real ~2 GB.
+- **Memory must be sampled over the whole process tree, from outside it, as physical footprint** (`utils.peak_memory_mb`). gracer does its work in a spawned Pool, so parent-only sampling reported it at 2–5 MB against a real ~2 GB. An in-process sampler thread starves while a tool holds the GIL (AntPack's peak was read from ~4 samples per run), and RSS drops compressed and swapped pages, so on a 16 GB laptop AntPack's 19 GB peak at 2M read as 4.4 GB.
 - **Wall-clock timings on a dev machine drift ~30% with thermal state.** Only same-session, alternating A/B pairs mean anything; the suite's repeat/median handling covers the single-revision case.
 
 ## Non-obvious gotchas

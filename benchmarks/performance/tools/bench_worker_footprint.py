@@ -1,11 +1,13 @@
-"""Attribute one pool worker's resident set size to what it loads.
+"""Attribute one pool worker's memory to what it loads.
 
 gracer's peak memory below the pool-sizing crossover is the per-worker cost
 times the worker count, so "why is gracer heavier than AntPack at 10k
 sequences" is really "what is in a worker". This walks the load in the order a
-worker hits it, sampling RSS after each step, then scans one sequence and a
-thousand more to separate the fixed first-use allocation from the marginal
-per-sequence cost.
+worker hits it, sampling physical footprint (as ``memory.py`` reports; see
+``benchmarks/mem_sampler.py``) and RSS after each step, then scans one sequence
+and a thousand more to separate the fixed first-use allocation from the
+marginal per-sequence cost. Footprint excludes clean shared pages such as
+mapped library code, which RSS counts in every worker.
 
 Two things are deliberate. Load order is significant, because whatever imports
 numpy first is charged for it. And the sample FASTA is written by a *separate*
@@ -31,10 +33,13 @@ import psutil
 
 _PROC = psutil.Process(os.getpid())
 _REPO = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(_REPO / "benchmarks"))
+from mem_sampler import footprint_bytes  # noqa: E402  (psutil + ctypes only)
 
 
-def _rss_mb() -> float:
-    return _PROC.memory_info().rss / 2**20
+def _mem_mb() -> tuple[float, float]:
+    """(footprint, rss) of this process, in MB."""
+    return footprint_bytes(_PROC) / 2**20, _PROC.memory_info().rss / 2**20
 
 
 def _read_fasta(path: Path) -> list[str]:
@@ -83,11 +88,11 @@ def main() -> None:
     if len(seqs) < 2:
         sys.exit(f"{fasta} has {len(seqs)} sequences; need at least 2")
 
-    rows: list[tuple[str, float]] = [("bare interpreter", _rss_mb())]
+    rows: list[tuple[str, tuple[float, float]]] = [("bare interpreter", _mem_mb())]
 
     def step(label: str, fn) -> None:
         fn()
-        rows.append((label, _rss_mb()))
+        rows.append((label, _mem_mb()))
 
     def _numpy() -> None:
         import numpy  # noqa: F401
@@ -139,10 +144,10 @@ def main() -> None:
     step(f"+ {len(seqs) - 1:,} more sequences", _scan(seqs[1:]))
 
     print(f"\n=== {args.backend} worker footprint ({len(seqs):,} sequences) ===")
-    print(f"{'step':<30} {'delta MB':>9} {'total MB':>9}")
-    for i, (label, total) in enumerate(rows):
-        delta = total if i == 0 else total - rows[i - 1][1]
-        print(f"{label:<30} {delta:>9.1f} {total:>9.1f}")
+    print(f"{'step':<30} {'fp delta':>9} {'fp total':>9} {'rss delta':>10} {'rss total':>10}")
+    for i, (label, (fp, rss)) in enumerate(rows):
+        dfp, drss = (fp, rss) if i == 0 else (fp - rows[i - 1][1][0], rss - rows[i - 1][1][1])
+        print(f"{label:<30} {dfp:>9.1f} {fp:>9.1f} {drss:>10.1f} {rss:>10.1f}")
 
 
 if __name__ == "__main__":

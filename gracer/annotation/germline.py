@@ -58,6 +58,7 @@ class _DomainSpec(NamedTuple):
     cdr3_aa: str
     c_tail_aa: str
     sp_hint: str | None = None
+    domain_aa: str = ""  # the domain's observed residues; set only for fill_fwr1
 
 # ── IMGT state-space constants ────────────────────────────────────────────────
 
@@ -470,6 +471,54 @@ def _score_c_gene(
     return best_allele, best_identity, best_window, all_tied
 
 
+# ── FWR1 fill ─────────────────────────────────────────────────────────────────
+
+# IMGT FWR1 is positions 1-26. A domain whose first residue lands in 2-26 has
+# lost the start of FWR1 (typically to an FR1 primer) and can have it filled.
+_FWR1_LAST = 26
+
+
+def _fwr1_fill(query: Any, v_hit: GermlineHit, chain_type: str) -> tuple[str, str, int] | None:
+    """The FWR1 residues a domain is missing, taken from its V call:
+    ``(fill, ambiguous, unfilled)``, or None when the domain starts past FWR1.
+
+    *query* is the domain's 128-state IMGT row. Every allele tied for the call
+    votes at each missing position, and the most common residue wins, ties
+    going to the allele that sorts first. ``ambiguous`` lists, as
+    comma-joined 1-based indices into ``fill``, the residues the tied alleles
+    disagreed on. An allele votes only from its first residue on: some
+    references start inside FWR1 without being flagged partial, and a
+    position no tied allele reaches is left out and counted in ``unfilled``.
+    A position where the winning vote is an IMGT gap (position 10 of most VH,
+    for instance) has no residue to fill.
+    """
+    observed = np.flatnonzero(query != ord("-"))
+    if observed.size == 0 or observed[0] >= _FWR1_LAST:
+        return None
+    first = int(observed[0])
+    by_species = all_germlines["V"][chain_type]
+    alleles = v_hit.tied or [(v_hit.species, v_hit.gene)]
+    refs = [by_species[sp][gene] for sp, gene in alleles]
+    leads = [len(ref) - len(ref.lstrip("-")) for ref in refs]
+    fill: list[str] = []
+    ambiguous: list[str] = []
+    unfilled = 0
+    for i in range(first):
+        votes = [ref[i] for ref, lead in zip(refs, leads) if i >= lead]
+        if not votes:
+            unfilled += 1
+            continue
+        # max() keeps the first of equal counts, so ties go to the allele
+        # that sorts first.
+        residue = max(votes, key=votes.count)
+        if residue == "-":
+            continue
+        fill.append(residue)
+        if any(v != residue for v in votes):
+            ambiguous.append(str(len(fill)))
+    return "".join(fill), ",".join(ambiguous), unfilled
+
+
 # ── Batched V/J scoring helpers ───────────────────────────────────────────────
 
 def _compute_mismatch(query: Any, germline: Any) -> Any:
@@ -585,6 +634,7 @@ def _batch_germline_assignment(
     allowed_species: list[str] | None = None,
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,
+    fill_fwr1: bool = False,
     _chunk: int = 1024,
 ) -> "list[GermlinesDict]":
     """
@@ -593,6 +643,9 @@ def _batch_germline_assignment(
     V scoring competes across all allowed_species regardless of sp_hint, so the
     best-identity V-gene determines the species label independently of what the HMM
     alignment picked.  J/D/C scoring then follows the winning V species as before.
+    With ``fill_fwr1``, a domain that starts inside FWR1 also gets the missing
+    residues from its V call (see _fwr1_fill), prepended to ``domain_aa`` as
+    ``domain_aa_filled``.
 
     Processes all domains in batched numpy operations grouped by chain_type,
     avoiding per-domain Python call overhead and repeated np.frombuffer allocations.
@@ -644,6 +697,16 @@ def _batch_germline_assignment(
                 v_matrix, v_n_nongap, v_names, v_cdr3_len,
             )
             _assign_j_genes(query_arr, chain_type, j_groups_by_species, results)
+            if fill_fwr1:
+                for k, i in enumerate(chunk_idx):
+                    hit = results[i]["v_gene"]
+                    filled = _fwr1_fill(query_arr[k], hit, chain_type) if hit else None
+                    if filled is not None:
+                        fill, ambiguous, unfilled = filled
+                        results[i]["fwr1_fill_aa"] = fill
+                        results[i]["fwr1_fill_ambiguous"] = ambiguous
+                        results[i]["fwr1_unfilled"] = unfilled
+                        results[i]["domain_aa_filled"] = fill + domain_data[i].domain_aa
 
     # D/C gene scoring — per-domain, after V assignment has resolved species
     for idx, entry in enumerate(domain_data):

@@ -581,8 +581,8 @@ def _plan_sources(cfg: dict[str, Any], cli_custom_fasta: list[str]) -> _SourcePl
         ogrdb_version=ogrdb_cfg.get("version", "latest"),
         vquest_species=(v_quest_cfg.get("species") or []) if v_quest_cfg.get("enabled", False) else [],
         custom_fasta=custom_fasta,
-        exclude_pseudogenes=bool(filters_cfg.get("exclude_pseudogenes", False)),
-        exclude_partial=bool(filters_cfg.get("exclude_partial", False)),
+        exclude_pseudogenes=bool(filters_cfg.get("exclude_pseudogenes", True)),
+        exclude_partial=bool(filters_cfg.get("exclude_partial", True)),
     )
     if not (plan.genedb_entries or plan.ogrdb_species or plan.vquest_species or plan.custom_fasta):
         _fail(

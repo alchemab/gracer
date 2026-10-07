@@ -53,9 +53,10 @@ AIRR-schema numbering, germline assignment, and region extraction for antibody (
 
 | Option | Description |
 | --- | --- |
-| `--assign-germline`, `-a` | Assign the closest V/J germline genes (implied by `--assign-d-gene` / `--assign-c-gene`) |
+| `--assign-germline`, `-a` | Assign the closest V/J germline genes (implied by `--assign-d-gene` / `--assign-c-gene` / `--fill-fwr1`) |
 | `--assign-d-gene`, `-d` | Assign D and D2 genes (heavy/TRB/TRD only; implies `--assign-germline`) |
 | `--assign-c-gene` | Assign C gene (implies `--assign-germline`; only useful when the input includes the constant region and the database has C genes — IMGT/GENE-DB builds don't, so add an OGRDB source or a custom FASTA with C-REGION records; gracer warns once when none are available) |
+| `--fill-fwr1` | For domains that start inside FWR1 (as reads from FR1 primers do), add the missing residues from the V germline call: `domain_aa_filled` and the `fwr1_fill_*` columns, see [output-format.md](output-format.md#tsv-columns). Implies `--assign-germline`; ignored by the igblast backends |
 
 ### Execution
 

@@ -165,6 +165,7 @@ def test_tsv_and_dataframe_share_columns(tmp_path, annotate_regions):
         assign_germline=True,
         assign_d_gene=True,
         assign_c_gene=True,
+        fill_fwr1=True,
     )
 
     tsv_path = tmp_path / "out.tsv"
@@ -186,10 +187,10 @@ def test_tsv_and_dataframe_share_columns(tmp_path, annotate_regions):
 
 
 @pytest.mark.parametrize("backend", ["hmmer", "nw"])
-@pytest.mark.parametrize("flag", ["assign_d_gene", "assign_c_gene"])
+@pytest.mark.parametrize("flag", ["assign_d_gene", "assign_c_gene", "fill_fwr1"])
 def test_d_and_c_gene_flags_imply_assign_germline(backend, flag):
-    """As on the CLI, asking for D or C genes implies V/J assignment rather
-    than being silently ignored without assign_germline=True."""
+    """As on the CLI, asking for D or C genes or the FWR1 fill implies V/J
+    assignment rather than being silently ignored without assign_germline=True."""
     antibody_seqs = [SEQUENCES[i] for i in _ANTIBODY_INDICES[:5]]
     implied = number(antibody_seqs, backend=backend, **{flag: True})
     explicit = number(antibody_seqs, backend=backend, assign_germline=True, **{flag: True})

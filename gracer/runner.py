@@ -759,6 +759,7 @@ class _NumberOpts(NamedTuple):
     assign_d_gene: bool
     assign_c_gene: bool
     species: list[str] | None
+    fill_fwr1: bool
 
 
 def _run_hmmer_grouped(
@@ -1126,16 +1127,18 @@ def number_sequences_from_alignment(
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,
     species: list[str] | None = None,
+    fill_fwr1: bool = False,
 ) -> list[SequenceResult]:
     """
     Apply a numbering scheme to sequences already aligned by run_hmmer.
     Returns list[SequenceResult].
 
-    ``assign_d_gene`` and ``assign_c_gene`` imply ``assign_germline``: D and C
-    calls are scored against the species of the winning V gene, so they need
+    ``assign_d_gene``, ``assign_c_gene`` and ``fill_fwr1`` imply
+    ``assign_germline``: D and C calls are scored against the species of the
+    winning V gene, and the FWR1 fill is read from the V call, so they need
     V/J assignment to run first.
     """
-    assign_germline = assign_germline or assign_d_gene or assign_c_gene
+    assign_germline = assign_germline or assign_d_gene or assign_c_gene or fill_fwr1
     results: list[SequenceResult] = []
     # (result index, domain index, germline input) for each domain to assign.
     pending_germline: list[tuple[int, int, _DomainSpec]] = []
@@ -1211,6 +1214,7 @@ def number_sequences_from_alignment(
                         cdr3_aa=domains[-1].cdr3_aa or "",
                         c_tail_aa=seq[end + 1:] if end is not None else "",
                         sp_hint=details["species"],
+                        domain_aa=seq[start:end + 1] if fill_fwr1 and end is not None else "",
                     )))
 
         results.append(
@@ -1228,6 +1232,7 @@ def number_sequences_from_alignment(
         _t_germ = time.perf_counter()
         germline_results = _batch_germline_assignment(
             [spec for _, _, spec in pending_germline], species, assign_d_gene, assign_c_gene,
+            fill_fwr1,
         )
         logging.debug("[timing] Germline assignment (%d domains): %.3fs", len(pending_germline), time.perf_counter() - _t_germ)
         for (res_idx, dom_idx, _), germlines in zip(pending_germline, germline_results):
@@ -1307,6 +1312,7 @@ def _prepare_run(
     assign_c_gene: bool,
     species: list[str] | None,
     score_threshold: float | None,
+    fill_fwr1: bool,
 ) -> tuple[_NumberOpts, float]:
     """Resolve a hmmer/nw run's options, load the germline data and issue the
     once-per-process filter warnings. Shared by :func:`number` and
@@ -1318,7 +1324,9 @@ def _prepare_run(
     # `species` filters the HMM/NW profile set as well as germline scoring.
     _maybe_warn_empty_filter(database, species, chains)
     _maybe_warn_no_c_genes(assign_c_gene, species)
-    opts = _NumberOpts(scheme, chains, assign_germline, assign_d_gene, assign_c_gene, species)
+    opts = _NumberOpts(
+        scheme, chains, assign_germline, assign_d_gene, assign_c_gene, species, fill_fwr1,
+    )
     return opts, score_threshold
 
 
@@ -1354,6 +1362,7 @@ def number(
     assign_germline: bool = False,
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,
+    fill_fwr1: bool = False,
     species: list[str] | None = None,
     score_threshold: float | None = None,
     batch_size: int = 2_000,
@@ -1391,6 +1400,16 @@ def number(
     80 for ``hmmer``, 98 for ``nw`` (equivalent stringency for typical human IG).
     Ignored by igblast backends. Pass an explicit value to override.
 
+    ``fill_fwr1`` (implies ``assign_germline``) gives a domain that starts
+    inside IMGT FWR1 (positions 2-26), as reads amplified with FR1 primers do,
+    the missing residues from its V call: ``domain_aa_filled`` is the domain
+    with them prepended. They are germline residues, not observed ones, so
+    numbering, regions and identities leave them out. Where alleles tied for
+    the call disagree, the most common residue among them is used and its
+    index recorded in ``fwr1_fill_ambiguous``; positions no tied V reference
+    reaches are left out and counted in ``fwr1_unfilled``. Ignored by igblast
+    backends.
+
     ``batch_size`` controls how many unique sequences are passed to the scanner at once.
     """
     _validate_backend(backend)
@@ -1415,7 +1434,7 @@ def number(
 
     opts, score_threshold = _prepare_run(
         backend, scheme, database, restrict,
-        assign_germline, assign_d_gene, assign_c_gene, species, score_threshold,
+        assign_germline, assign_d_gene, assign_c_gene, species, score_threshold, fill_fwr1,
     )
     scheme, restrict = opts.scheme, opts.restrict
 
@@ -1497,6 +1516,7 @@ def stream(
     assign_germline: bool = False,
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,
+    fill_fwr1: bool = False,
     species: list[str] | None = None,
     score_threshold: float | None = None,
     batch_size: int = 2_000,
@@ -1542,6 +1562,7 @@ def stream(
         assign_germline=assign_germline,
         assign_d_gene=assign_d_gene,
         assign_c_gene=assign_c_gene,
+        fill_fwr1=fill_fwr1,
         species=species,
         score_threshold=score_threshold,
         batch_size=batch_size,
@@ -1562,6 +1583,7 @@ def _stream_iter(
     assign_germline: bool = False,
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,
+    fill_fwr1: bool = False,
     species: list[str] | None = None,
     score_threshold: float | None = None,
     batch_size: int = 2_000,
@@ -1594,7 +1616,7 @@ def _stream_iter(
 
     opts, score_threshold = _prepare_run(
         backend, scheme, database, restrict,
-        assign_germline, assign_d_gene, assign_c_gene, species, score_threshold,
+        assign_germline, assign_d_gene, assign_c_gene, species, score_threshold, fill_fwr1,
     )
     scheme, restrict = opts.scheme, opts.restrict
 
@@ -1717,6 +1739,7 @@ def number_dataframe(
     assign_germline: bool = False,
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,
+    fill_fwr1: bool = False,
     species: list[str] | None = None,
     score_threshold: float | None = None,
     batch_size: int = 2_000,
@@ -1754,6 +1777,7 @@ def number_dataframe(
             assign_germline=assign_germline,
             assign_d_gene=assign_d_gene,
             assign_c_gene=assign_c_gene,
+            fill_fwr1=fill_fwr1,
             species=species,
             score_threshold=score_threshold,
             batch_size=batch_size,
@@ -1785,6 +1809,7 @@ def stream_with_ids(
     assign_germline: bool = False,
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,
+    fill_fwr1: bool = False,
     species: list[str] | None = None,
     score_threshold: float | None = None,
     batch_size: int = 2_000,
@@ -1829,6 +1854,7 @@ def stream_with_ids(
         assign_germline=assign_germline,
         assign_d_gene=assign_d_gene,
         assign_c_gene=assign_c_gene,
+        fill_fwr1=fill_fwr1,
         species=species,
         score_threshold=score_threshold,
         batch_size=batch_size,
@@ -1876,6 +1902,7 @@ def annotate(
     assign_germline: bool = False,
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,
+    fill_fwr1: bool = False,
     species: list[str] | None = None,
     score_threshold: float | None = None,
     batch_size: int = 2_000,
@@ -1921,6 +1948,7 @@ def annotate(
             assign_germline=assign_germline,
             assign_d_gene=assign_d_gene,
             assign_c_gene=assign_c_gene,
+            fill_fwr1=fill_fwr1,
             species=species,
             score_threshold=score_threshold,
             batch_size=batch_size,
@@ -1958,6 +1986,7 @@ def annotate(
         assign_germline=assign_germline,
         assign_d_gene=assign_d_gene,
         assign_c_gene=assign_c_gene,
+        fill_fwr1=fill_fwr1,
         species=species,
         score_threshold=score_threshold,
         batch_size=batch_size,

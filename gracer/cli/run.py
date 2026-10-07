@@ -177,7 +177,7 @@ def annotate(
     # ── Germline assignment ─────────────────────────────────────────
     assign_germline: Annotated[bool, typer.Option(
         "--assign-germline", "-a",
-        help="Assign the closest V/J germline genes (implied by --assign-d-gene / --assign-c-gene)",
+        help="Assign the closest V/J germline genes (implied by --assign-d-gene / --assign-c-gene / --fill-fwr1)",
         rich_help_panel="Germline assignment",
     )] = False,
     assign_d_gene: Annotated[bool, typer.Option(
@@ -188,6 +188,14 @@ def annotate(
     assign_c_gene: Annotated[bool, typer.Option(
         "--assign-c-gene",
         help="Assign C gene (implies --assign-germline)",
+        rich_help_panel="Germline assignment",
+    )] = False,
+    fill_fwr1: Annotated[bool, typer.Option(
+        "--fill-fwr1",
+        help=(
+            "For domains starting inside FWR1, add the missing residues from the V germline "
+            "call as domain_aa_filled (implies --assign-germline; not with igblast backends)"
+        ),
         rich_help_panel="Germline assignment",
     )] = False,
     # ── Execution ───────────────────────────────────────────────────
@@ -275,6 +283,10 @@ def annotate(
             "[yellow]Warning:[/yellow] --scheme is ignored when --backend is 'igblastp' or 'igblastn' "
             "(IgBLAST does not produce per-residue numbering)."
         )
+    if igblast_mode and fill_fwr1:
+        _err.print(
+            "[yellow]Warning:[/yellow] --fill-fwr1 is ignored when --backend is 'igblastp' or 'igblastn'."
+        )
 
     # Stdin streams as a lazy (id, seq) iterator after a one-line peek for
     # format detection; file paths flow through annotate() untouched.
@@ -302,6 +314,7 @@ def annotate(
                 assign_germline=assign_germline,
                 assign_d_gene=assign_d_gene,
                 assign_c_gene=assign_c_gene,
+                fill_fwr1=fill_fwr1,
                 species=species,
                 score_threshold=score_threshold,
                 backend=runner_backend,

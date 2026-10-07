@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What GRACER is
 
-An AIRR-compliant numbering tool for antibody, TCR, VHH, and VNAR amino-acid sequences. Originally a fork of [ANARCI](https://github.com/oxpig/ANARCI), gracer has since been substantially rewritten: the alignment backends (profile Needleman-Wunsch JIT-compiled with numba; pyhmmer without external HMMER/muscle binaries), the OGRDB/GENE-DB-driven build pipeline, and the typer-based CLI are all new. Only the numbering-scheme position-mapping code (IMGT/Chothia/Kabat/Martin/Aho) and the germline identity-scoring approach remain derived from ANARCI; see the per-file `Attribution:` docstrings for exact scope and [LICENSE.ANARCI](LICENSE.ANARCI) for the upstream BSD-3 licence. CLI entrypoint is `gracer`.
+A numbering tool for antibody, TCR, VHH, and VNAR amino-acid sequences, with AIRR-style output (amino-acid subset of the rearrangement schema; see [docs/output-format.md](docs/output-format.md#airr-conformance-note)). Originally a fork of [ANARCI](https://github.com/oxpig/ANARCI), gracer has since been substantially rewritten: the alignment backends (profile Needleman-Wunsch JIT-compiled with numba; pyhmmer without external HMMER/muscle binaries), the OGRDB/GENE-DB-driven build pipeline, and the typer-based CLI are all new. Only the numbering-scheme position-mapping code (IMGT/Chothia/Kabat/Martin/Aho) and the germline identity-scoring approach remain derived from ANARCI; see the per-file `Attribution:` docstrings for exact scope and [LICENSE.ANARCI](LICENSE.ANARCI) for the upstream BSD-3 licence. CLI entrypoint is `gracer`.
 
 ## Commands
 

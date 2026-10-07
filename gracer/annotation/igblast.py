@@ -648,6 +648,7 @@ def _airr_row_to_domain(row: dict[str, str], sequence: str) -> DomainResult | No
     germlines["_igblast_v_germline_end"] = v_germ_end
     germlines["_igblast_j_germline_start"] = j_germ_start
     germlines["_igblast_j_germline_end"] = j_germ_end
+    germlines["_igblast_nucleotide"] = True
 
     return DomainResult(
         numbering=[],

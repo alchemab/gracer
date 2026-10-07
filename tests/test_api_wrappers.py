@@ -576,9 +576,53 @@ class TestIntegerColumnsStayIntegers:
         out = tmp_path / "out.tsv"
         annotate(self.SEQS, str(out), ncpu=1, backend="nw", assign_germline=True)
         _, rows = self._rows(out)
-        scored = [r for r in rows if r["annotated"] == "T" and r.get("v_identity")]
+        scored = [r for r in rows if r["annotated"] == "T" and r.get("v_aa_identity")]
         assert scored, "expected a germline-assigned row"
-        assert any("." in r["v_identity"] for r in scored)
+        assert any("." in r["v_aa_identity"] for r in scored)
+
+
+class TestAirrNamesMatchTheirMeaning:
+    """AIRR's v_identity is a nucleotide-alignment identity and its
+    v_germline_start/end are coordinates in the germline reference. The
+    HMM/NW backends compute neither, so they write amino-acid identities as
+    v_aa_identity and V/J extents in the chosen numbering scheme as
+    v_numbering_start/end, and leave the AIRR names to igblast.
+    """
+
+    @pytest.mark.parametrize("backend", ["hmmer", "nw"])
+    def test_aa_backends_use_extension_names(self, backend):
+        df = number([VH], ncpu=1, backend=backend, assign_germline=True).to_pandas()
+        for col in ("v_aa_identity", "j_aa_identity", "v_numbering_start",
+                    "v_numbering_end", "j_numbering_start", "j_numbering_end"):
+            assert col in df.columns, col
+        for col in ("v_identity", "j_identity", "v_germline_start",
+                    "v_germline_end", "j_germline_start", "j_germline_end"):
+            assert col not in df.columns, col
+
+    @pytest.mark.parametrize("scheme, v_end_max, j_start_min",
+                             [("imgt", 104, 118), ("kabat", 94, 103)])
+    def test_numbering_extents_follow_the_scheme(self, scheme, v_end_max, j_start_min):
+        dom = number([VH], scheme=scheme, ncpu=1, backend="hmmer")[0].domains[0]
+        assert dom.v_numbering_start is not None and dom.v_numbering_end is not None
+        assert dom.v_numbering_end <= v_end_max
+        assert dom.j_numbering_start is not None and dom.j_numbering_start >= j_start_min
+        assert dom.v_germline_start is None and dom.j_germline_end is None
+
+    def test_igblastn_keeps_the_airr_names(self):
+        from test_igblast import _minimal_airr_row
+        from gracer.annotation.igblast import _airr_row_to_domain
+        from gracer.annotation.output import _domain_meta_row
+
+        seq = "EVQLVESGGGLVQPGGSLRLSCAASGFTFSSYAMSWVRQ"
+        dom = _airr_row_to_domain(_minimal_airr_row(), seq)
+        assert dom is not None
+        res = SequenceResult(sequence=seq, domains=[dom], top_score=0.0, hit_table=[])
+        row = _domain_meta_row(res, "q", dom, 0, None, annotate_regions=False)
+        assert row["v_identity"] == pytest.approx(0.985)
+        assert row["j_identity"] == pytest.approx(1.0)
+        assert row["v_aa_identity"] is None and row["j_aa_identity"] is None
+        assert (row["v_germline_start"], row["v_germline_end"]) == (1, 296)
+        assert row["v_numbering_start"] is None
 
 
 class TestParquetPartsWithDisagreeingTypes:
@@ -589,7 +633,7 @@ class TestParquetPartsWithDisagreeingTypes:
       (which lacks the key, so pandas fills NaN beside the others' None)
       comes out ``int64``, and a rare string column such as d2_call then
       fails to unify with ``large_string``;
-    - a float column whose values in a part are all integral (j_identity
+    - a float column whose values in a part are all integral (j_aa_identity
       1.0) comes out ``int64`` against ``double`` elsewhere.
 
     Two-row parts, each pairing LYSOZYME with an annotated row, make both
@@ -649,8 +693,8 @@ class TestParquetPartsWithDisagreeingTypes:
         out = tmp_path / "out.parquet"
         annotate(self.SEQS, str(out), ncpu=1, backend="nw", assign_germline=True)
         table = pq.read_table(out)
-        assert pa.types.is_floating(table.schema.field("j_identity").type)
-        assert 1.0 in table.column("j_identity").to_pylist()
+        assert pa.types.is_floating(table.schema.field("j_aa_identity").type)
+        assert 1.0 in table.column("j_aa_identity").to_pylist()
 
     def test_column_populated_nowhere_stays_absent(self, tmp_path, two_row_parts):
         import pyarrow.parquet as pq

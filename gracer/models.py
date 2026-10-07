@@ -55,6 +55,9 @@ class GermlinesDict(TypedDict, total=False):
     _igblast_v_germline_end: int | None
     _igblast_j_germline_start: int | None
     _igblast_j_germline_end: int | None
+    # igblastn only: gene identities are nucleotide, so they go out under the
+    # AIRR names (v_identity, ...) rather than the v_aa_identity extensions.
+    _igblast_nucleotide: bool
 
 
 # ── Read-only accessors ───────────────────────────────────────────────────────
@@ -425,38 +428,52 @@ class DomainResult:
         rp = self._real_positions()
         return rp[rp <= rd["fwr3"][1]] if gene == "v" else rp[rp >= rd["fwr4"][0]]
 
+    # AIRR's v/j_germline_start/end are positions in the germline reference
+    # sequence, which only IgBLAST reports. The HMM/NW backends know where the
+    # V and J regions sit in the numbering scheme instead, and report that as
+    # v/j_numbering_start/end so neither is passed off as the other.
+
     @property
     def v_germline_start(self) -> int | None:
-        """First position covered in the V region, or None if absent.
+        """1-based start of the V alignment in the germline reference (IgBLAST only)."""
+        return self.germlines.get("_igblast_v_germline_start")
 
-        In HMM/NW mode: IMGT position. In igblast mode: 1-based ungapped germline position.
-        """
-        if "_igblast_v_germline_start" in self.germlines:
-            return self.germlines["_igblast_v_germline_start"]
+    @property
+    def v_germline_end(self) -> int | None:
+        """1-based end of the V alignment in the germline reference (IgBLAST only)."""
+        return self.germlines.get("_igblast_v_germline_end")
+
+    @property
+    def j_germline_start(self) -> int | None:
+        """1-based start of the J alignment in the germline reference (IgBLAST only)."""
+        return self.germlines.get("_igblast_j_germline_start")
+
+    @property
+    def j_germline_end(self) -> int | None:
+        """1-based end of the J alignment in the germline reference (IgBLAST only)."""
+        return self.germlines.get("_igblast_j_germline_end")
+
+    @property
+    def v_numbering_start(self) -> int | None:
+        """First scheme position covered in the V region, or None if absent."""
         covered = self._covered("v")
         return int(covered.min()) if covered is not None and covered.size else None
 
     @property
-    def v_germline_end(self) -> int | None:
-        """Last position covered in the V region, or None if absent."""
-        if "_igblast_v_germline_end" in self.germlines:
-            return self.germlines["_igblast_v_germline_end"]
+    def v_numbering_end(self) -> int | None:
+        """Last scheme position covered in the V region, or None if absent."""
         covered = self._covered("v")
         return int(covered.max()) if covered is not None and covered.size else None
 
     @property
-    def j_germline_start(self) -> int | None:
-        """First position covered in the J region, or None if absent."""
-        if "_igblast_j_germline_start" in self.germlines:
-            return self.germlines["_igblast_j_germline_start"]
+    def j_numbering_start(self) -> int | None:
+        """First scheme position covered in the J region, or None if absent."""
         covered = self._covered("j")
         return int(covered.min()) if covered is not None and covered.size else None
 
     @property
-    def j_germline_end(self) -> int | None:
-        """Last position covered in the J region, or None if absent."""
-        if "_igblast_j_germline_end" in self.germlines:
-            return self.germlines["_igblast_j_germline_end"]
+    def j_numbering_end(self) -> int | None:
+        """Last scheme position covered in the J region, or None if absent."""
         covered = self._covered("j")
         return int(covered.max()) if covered is not None and covered.size else None
 
@@ -546,6 +563,10 @@ class SequenceResult:
     v_germline_end = _FromDomain0[int]()
     j_germline_start = _FromDomain0[int]()
     j_germline_end = _FromDomain0[int]()
+    v_numbering_start = _FromDomain0[int]()
+    v_numbering_end = _FromDomain0[int]()
+    j_numbering_start = _FromDomain0[int]()
+    j_numbering_end = _FromDomain0[int]()
 
 
 class GracerResults:

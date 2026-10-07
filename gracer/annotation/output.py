@@ -177,28 +177,37 @@ _META_FIELDS = [
     "v_call",
     "v_call_species",
     "v_identity",
+    "v_aa_identity",
     "v_aa_mismatch",
     "v_germline_start",
     "v_germline_end",
+    "v_numbering_start",
+    "v_numbering_end",
     "d_call",
     "d_call_species",
     "d_identity",
+    "d_aa_identity",
     "d_aa_mismatch",
     "d_frame",
     "d2_call",
     "d2_call_species",
     "d2_identity",
+    "d2_aa_identity",
     "d2_aa_mismatch",
     "d2_frame",
     "j_call",
     "j_call_species",
     "j_identity",
+    "j_aa_identity",
     "j_aa_mismatch",
     "j_germline_start",
     "j_germline_end",
+    "j_numbering_start",
+    "j_numbering_end",
     "c_call",
     "c_call_species",
     "c_identity",
+    "c_aa_identity",
     "c_aa_mismatch",
 ]
 
@@ -285,6 +294,9 @@ def _domain_meta_row(
     d2g: GermlineHit | None = gl.get("d2_gene")
     jg: GermlineHit | None = gl.get("j_gene")
     cg: GermlineHit | None = gl.get("c_gene")
+    # Only igblastn identities are nucleotide, as AIRR's v_identity etc. mean;
+    # every other backend's are amino-acid and go out as v_aa_identity etc.
+    nt = bool(gl.get("_igblast_nucleotide"))
     row: dict[str, Any] = {
         "sequence_id": seq_id,
         "sequence_aa": result.sequence,
@@ -306,29 +318,38 @@ def _domain_meta_row(
         "sequence_end": (domain.end + 1) if domain.end is not None else None,
         "v_call": v.call if v else None,
         "v_call_species": v.species if v else None,
-        "v_identity": v.identity if v else None,
+        "v_identity": v.identity if v and nt else None,
+        "v_aa_identity": v.identity if v and not nt else None,
         "v_aa_mismatch": gl.get("v_aa_mismatch"),
         "v_germline_start": domain.v_germline_start,
         "v_germline_end": domain.v_germline_end,
+        "v_numbering_start": domain.v_numbering_start,
+        "v_numbering_end": domain.v_numbering_end,
         "d_call": dg.call if dg else None,
         "d_call_species": dg.species if dg else None,
-        "d_identity": dg.identity if dg else None,
+        "d_identity": dg.identity if dg and nt else None,
+        "d_aa_identity": dg.identity if dg and not nt else None,
         "d_aa_mismatch": gl.get("d_aa_mismatch"),
         "d_frame": gl.get("d_frame"),
         "d2_call": d2g.call if d2g else None,
         "d2_call_species": d2g.species if d2g else None,
-        "d2_identity": d2g.identity if d2g else None,
+        "d2_identity": d2g.identity if d2g and nt else None,
+        "d2_aa_identity": d2g.identity if d2g and not nt else None,
         "d2_aa_mismatch": gl.get("d2_aa_mismatch"),
         "d2_frame": gl.get("d2_frame"),
         "j_call": jg.call if jg else None,
         "j_call_species": jg.species if jg else None,
-        "j_identity": jg.identity if jg else None,
+        "j_identity": jg.identity if jg and nt else None,
+        "j_aa_identity": jg.identity if jg and not nt else None,
         "j_aa_mismatch": gl.get("j_aa_mismatch"),
         "j_germline_start": domain.j_germline_start,
         "j_germline_end": domain.j_germline_end,
+        "j_numbering_start": domain.j_numbering_start,
+        "j_numbering_end": domain.j_numbering_end,
         "c_call": cg.call if cg else None,
         "c_call_species": cg.species if cg else None,
-        "c_identity": cg.identity if cg else None,
+        "c_identity": cg.identity if cg and nt else None,
+        "c_aa_identity": cg.identity if cg and not nt else None,
         "c_aa_mismatch": gl.get("c_aa_mismatch"),
     }
     if annotate_regions:
@@ -598,7 +619,7 @@ def _build_final_schema(chunk_paths: list[Path], keep_cols: list[str]) -> Any:
     default to pa.string() — position values are always AA characters.
 
     Unification is permissive because a float column whose values in one
-    part are all integral (every v_identity 1.0) is typed ``Int64`` there by
+    part are all integral (every v_aa_identity 1.0) is typed ``Int64`` there by
     ``convert_dtypes()``; int64 and double promote to double.
     """
     import pyarrow as pa
@@ -1386,11 +1407,15 @@ def to_dataframe(
         truncation_nterm, truncation_cterm, vhh_score,
         locus, hmm_species, top_score, evalue, bitscore,
         sequence_start, sequence_end,
-        v_call, v_call_species, v_identity, v_aa_mismatch, v_germline_start, v_germline_end,
-        d_call, d_call_species, d_identity, d_aa_mismatch, d_frame,
-        d2_call, d2_call_species, d2_identity, d2_aa_mismatch, d2_frame,
-        j_call, j_call_species, j_identity, j_aa_mismatch, j_germline_start, j_germline_end,
-        c_call, c_call_species, c_identity, c_aa_mismatch,
+        v_call, v_call_species, v_identity | v_aa_identity, v_aa_mismatch,
+        v_germline_start, v_germline_end | v_numbering_start, v_numbering_end,
+        d_call, d_call_species, d_identity | d_aa_identity, d_aa_mismatch, d_frame,
+        d2_call, d2_call_species, d2_identity | d2_aa_identity, d2_aa_mismatch, d2_frame,
+        j_call, j_call_species, j_identity | j_aa_identity, j_aa_mismatch,
+        j_germline_start, j_germline_end | j_numbering_start, j_numbering_end,
+        c_call, c_call_species, c_identity | c_aa_identity, c_aa_mismatch,
+        (``a | b``: igblastn writes the AIRR name ``a``, the other backends
+        ``b``; the germline_* pair comes from either IgBLAST backend)
         junction_aa, junction_aa_length,
         [fwr1_aa, cdr1_aa, fwr2_aa, cdr2_aa, fwr3_aa, cdr3_aa, fwr4_aa,]  (if annotate_regions)
         <position columns …>

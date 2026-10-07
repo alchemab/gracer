@@ -123,7 +123,7 @@ One numbered variable domain. Multiple `DomainResult` objects appear in `Sequenc
 | `germlines` | `GermlinesDict` | Germline assignment data (typed dict, keys optional); populated only with `assign_germline=True`. Prefer the convenience properties below |
 | `v_call` / `j_call` | `str \| None` | Germline gene names |
 | `v_call_species` / `j_call_species` | `str \| None` | Species of the assigned germline |
-| `v_call_identity` / `j_call_identity` | `float \| None` | Fractional identity to the assigned germline |
+| `v_call_identity` / `j_call_identity` | `float \| None` | Fractional identity to the assigned germline: amino-acid, or nucleotide on `igblastn` |
 | `v_aa_mismatch` / `j_aa_mismatch` | `int \| None` | Mismatch count vs assigned germline |
 | `v_region` / `j_region` | `str \| None` | V/J gene region sequences |
 | `d_call` | `str \| None` | D gene name — IGH, TRB, TRD only (see note below) |

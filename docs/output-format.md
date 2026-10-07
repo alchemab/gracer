@@ -6,9 +6,11 @@ GRACER is an **amino-acid-first** tool. Its TSV output is **AIRR-schema-conforma
 
 **This is not equivalent to full AIRR compliance or AIRR Software WG endorsement.** The rearrangement schema marks several nucleotide-level fields as MANDATORY, which GRACER cannot produce from amino-acid input: `sequence` (NT), `rev_comp`, `sequence_alignment`, `germline_alignment`, `junction` (NT), and the CIGAR strings (`v_cigar`, `d_cigar`, `j_cigar`). The `productive` flag likewise has a nucleotide-level definition in AIRR (V-J in-frame, no stop codons, `junction % 3 == 0`) that an AA-only tool can only approximate.
 
-The nucleotide `--backend igblastn` engine routes through IgBLAST's official AIRR (outfmt 19) output and therefore emits the fuller NT-level row (including alignments, junction NT, and cigars) parsed from IgBLAST.
+The nucleotide `--backend igblastn` engine reads IgBLAST's official AIRR (outfmt 19) output, and from it writes nucleotide gene identities (`v_identity`, …) and germline-reference coordinates (`v_germline_start`, …) under their AIRR names. It writes the same column set as the other backends otherwise: IgBLAST's nucleotide alignments, nucleotide junction and CIGAR strings are not carried through.
 
 The output also includes GRACER-specific extension columns (e.g. `hmm_species`, `v_call_species`, `v_aa_mismatch`, `annotated`) alongside the AIRR-standard field names and numbered position columns.
+
+**An AIRR name is used only where the value means what AIRR defines.** AIRR's `v_identity` etc. are identities of a nucleotide alignment, and its `v_germline_start`/`_end` are coordinates in the germline reference sequence. The `hmmer`, `nw` and `igblastp` backends align amino acids, so they report `v_aa_identity` etc. instead; and `hmmer`/`nw` report where the V and J regions sit in the chosen numbering scheme as `v_numbering_start`/`_end` and `j_numbering_start`/`_end`. Only the backend that produces a column's values writes it, so each output carries one of each pair.
 
 ---
 
@@ -29,25 +31,30 @@ V/J columns are populated with `--assign-germline`. D gene columns (`d_call`, `d
 | `evalue` | E-value of the accepted domain. Empty on the `nw` backend (no null model) |
 | `v_call` | V gene name |
 | `v_call_species` | Species of the assigned V gene |
-| `v_identity` | Fractional identity of the V region to the assigned germline |
+| `v_aa_identity` | Fractional amino-acid identity of the V region to the assigned germline (`hmmer`, `nw`, `igblastp`) |
+| `v_identity` | Fractional nucleotide identity of the V alignment, from IgBLAST (`igblastn` only) |
 | `v_aa_mismatch` | Mismatch count in the V region |
+| `v_numbering_start`, `v_numbering_end` | First and last scheme position numbered in the V region (up to the end of FWR3), in the chosen `--scheme` (`hmmer`, `nw`) |
+| `v_germline_start`, `v_germline_end` | 1-based start and end of the V alignment in the germline reference sequence, from IgBLAST (amino-acid positions on `igblastp`, nucleotide on `igblastn`) |
 | `d_call` | D gene name (IGH, TRB, TRD only); empty when no stretch of the junction scores high enough. See the D-call note in [python-api.md](python-api.md#domainresult) |
 | `d_call_species` | Species of the assigned D gene |
-| `d_identity` | Fractional identity of the matched CDR3 stretch to the D germline |
+| `d_aa_identity` | Fractional amino-acid identity of the matched CDR3 stretch to the D germline (`d_identity` on `igblastn`, nucleotide) |
 | `d_aa_mismatch` | Mismatch count in the matched CDR3 stretch |
 | `d_frame` | Reading frame of the D gene (1/2/3 forward, -1/-2/-3 inverted, i.e. reverse complement) |
 | `d2_call` | Second D gene of a candidate D-D fusion, 3' of `d_call` and not overlapping it. NT-level validation is recommended before treating any specific call as a confirmed D-D fusion |
 | `d2_call_species` | Species of the assigned second D gene |
-| `d2_identity` | Fractional identity of the second D gene CDR3 window |
+| `d2_aa_identity` | Fractional amino-acid identity of the second D gene CDR3 window |
 | `d2_aa_mismatch` | Mismatch count in the second D gene window |
 | `d2_frame` | Reading frame of the second D gene |
 | `j_call` | J gene name |
 | `j_call_species` | Species of the assigned J gene |
-| `j_identity` | Fractional identity of the J region to the assigned germline |
+| `j_aa_identity` | Fractional amino-acid identity of the J region to the assigned germline (`j_identity` on `igblastn`, nucleotide) |
 | `j_aa_mismatch` | Mismatch count in the J region |
+| `j_numbering_start`, `j_numbering_end` | First and last scheme position numbered in the J region (from the start of FWR4) (`hmmer`, `nw`) |
+| `j_germline_start`, `j_germline_end` | As `v_germline_*`, for the J alignment (IgBLAST backends) |
 | `c_call` | C gene (isotype) name; populated when the input includes the constant region |
 | `c_call_species` | Species of the assigned C gene |
-| `c_identity` | Fractional identity of the post-J tail to the C germline |
+| `c_aa_identity` | Fractional amino-acid identity of the post-J tail to the C germline |
 | `c_aa_mismatch` | Mismatch count in the scored C region |
 | `junction_aa` | FWR3 C-anchor + CDR3 + FWR4 N-anchor |
 | `annotated` | `T` for a numbered domain. `F` for a sequence with no numbered domain: no hit above the threshold, or a hit whose CDR was too long for the scheme's insertion codes (see [long CDRs](numbering-schemes.md#long-cdrs-and-insertion-codes)). An `F` row keeps `top_score` |
@@ -65,7 +72,7 @@ V/J columns are populated with `--assign-germline`. D gene columns (`d_call`, `d
 | `--backend igblastp` | BLAST bitscore of the V-gene hit that anchored the annotation (from IgBLAST's tabular output). | E-value of the same V-gene hit. |
 | `--backend igblastn` | `0.0` — placeholder. IgBLAST's AIRR (outfmt 19) output does not expose the V-hit BLAST score directly, so no real score is currently plumbed through. | `0.0` — placeholder. Same reason. |
 
-Use `bitscore` as a numbering-confidence signal *within* a backend; use `v_identity` / `j_identity` and region completeness for germline-fit QC across backends.
+Use `bitscore` as a numbering-confidence signal *within* a backend; use `v_aa_identity` / `j_aa_identity` (`v_identity` / `j_identity` on `igblastn`) and region completeness for germline-fit QC. Amino-acid and nucleotide identities are not interchangeable.
 
 ### How `bitscore`, `top_score`, `evalue`, and `--score-threshold` relate
 

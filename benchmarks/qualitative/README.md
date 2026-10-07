@@ -57,6 +57,7 @@ which change.
 | `germline_numbering_audit.py` | Test A: numbering of every shipped IGHV germline vs IMGT's own gapping | not reported in the paper |
 | `mutated_cdr2_audit.py` | Test B: CDR2 gap pattern on somatically mutated sequences vs their germline | not reported in the paper |
 | `cdr2_disagreement_audit.py` | CDR2 gap pattern on the OAS heavy sequences where the tools disagree, scored against the called germline | regression check, not in the paper |
+| `multi_domain_support.py` | Domains returned by every tool on synthetic scFv and tandem constructs built from TheraSAbDab | Table 1, §S1 |
 | `light_chain_vj_attribution.py` | V/J identity attribution on light chains, GRACER vs AntPack vs igblastp | §S12 |
 | `d_call_agreement.py` | D/D2 calls vs IgBLAST's nucleotide `d_call` in OAS (gene and CDR3 position, stratified by IgBLAST's D length), plus the call rate on shuffled junctions. Results merge into `results/d_call_agreement_<dataset>.json` by `--label` | regression check, not in the paper |
 | `plot_gracer_nw_schematic.py` | Pipeline diagram | Figure 1 |

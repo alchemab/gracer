@@ -18,7 +18,7 @@ The output also includes GRACER-specific extension columns (e.g. `hmm_species`, 
 
 Output follows the [AIRR Community rearrangement schema](https://docs.airr-community.org/en/stable/datarep/rearrangements.html) for the fields it emits (see conformance note above). Each row is one numbered domain.
 
-V/J columns are populated with `--assign-germline`. D gene columns (`d_call`, `d2_call`, …) additionally require `--assign-d-gene`. C gene columns (`c_call`, …) additionally require `--assign-c-gene`. FWR1 fill columns (`domain_aa_filled`, …) require `--fill-fwr1` (`hmmer`, `nw`).
+V/J columns are populated with `--assign-germline`. D gene columns (`d_call`, `d2_call`, …) additionally require `--assign-d-gene`. C gene columns (`c_call`, …) additionally require `--assign-c-gene`. FWR1 fill columns (`fwr1_fill_aa`, …) require `--fill-fwr1` (`hmmer`, `nw`).
 
 | Column | Description |
 | --- | --- |
@@ -36,8 +36,7 @@ V/J columns are populated with `--assign-germline`. D gene columns (`d_call`, `d
 | `v_aa_mismatch` | Mismatch count in the V region |
 | `v_numbering_start`, `v_numbering_end` | First and last scheme position numbered in the V region (up to the end of FWR3), in the chosen `--scheme` (`hmmer`, `nw`) |
 | `v_germline_start`, `v_germline_end` | 1-based start and end of the V alignment in the germline reference sequence, from IgBLAST (amino-acid positions on `igblastp`, nucleotide on `igblastn`) |
-| `domain_aa_filled` | The domain (`sequence_start`–`sequence_end`) with `fwr1_fill_aa` prepended, for a domain that starts inside IMGT FWR1 (positions 2–26); empty for one that starts later. The prepended residues are inferred, not observed: numbering, regions and identities leave them out. Accuracy, and a comparison with AbLang2: [how_it_works.md](how_it_works.md#fwr1-fill) |
-| `fwr1_fill_aa` | The FWR1 residues the domain is missing, from the V call: where alleles tied for the call disagree, the residue most of them carry (the first-sorting allele's on an even split). Empty when nothing is missing |
+| `fwr1_fill_aa` | For a domain that starts inside IMGT FWR1 (positions 2–26): the FWR1 residues it is missing, from the V call, in order, to go before its first residue (`sequence_start`). Where alleles tied for the call disagree, the residue most of them carry (the first-sorting allele's on an even split). Empty when nothing is missing; empty, with the other fill columns, for a domain that starts later. These residues are inferred, not observed: numbering, regions and identities leave them out. Accuracy, and a comparison with AbLang2: [how_it_works.md](how_it_works.md#fwr1-fill) |
 | `fwr1_fill_ambiguous` | Comma-separated 1-based positions in `fwr1_fill_aa` where the tied alleles disagreed |
 | `fwr1_unfilled` | FWR1 positions left out of the fill because no tied V reference reaches them (some references start inside FWR1). `0` when the fill reaches the start of FWR1 |
 | `d_call` | D gene name (IGH, TRB, TRD only); empty when no stretch of the junction scores high enough. See the D-call note in [python-api.md](python-api.md#domainresult) |

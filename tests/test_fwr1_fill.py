@@ -14,7 +14,7 @@ from gracer.cli import app
 from _data import VH
 
 _CDR1 = VH.index("GYTFTNYY")
-_FILL_COLUMNS = {"domain_aa_filled", "fwr1_fill_aa", "fwr1_fill_ambiguous", "fwr1_unfilled"}
+_FILL_COLUMNS = {"fwr1_fill_aa", "fwr1_fill_ambiguous", "fwr1_unfilled"}
 
 
 # ── Voting rules, on synthetic references ─────────────────────────────────────
@@ -93,7 +93,7 @@ def test_fill_restores_a_cut_read(cut):
     assert d.truncation_nterm == "fwr1_short"
     assert len(d.fwr1_fill_aa) == cut
     assert d.fwr1_unfilled == 0
-    assert d.domain_aa_filled == d.fwr1_fill_aa + VH[cut:]
+    assert d.start == 0  # the fill goes right before the read's first residue
 
 
 def test_fill_leaves_observed_results_alone():
@@ -106,25 +106,24 @@ def test_fill_leaves_observed_results_alone():
     assert filled.fwr1_aa == plain.fwr1_aa == VH[8:VH.index("GYTF")]
     for key in ("v_gene", "j_gene", "v_aa_mismatch", "j_aa_mismatch"):
         assert filled.germlines[key] == plain.germlines[key]
-    assert plain.fwr1_fill_aa is None and plain.domain_aa_filled is None
+    assert plain.fwr1_fill_aa is None
 
 
 def test_full_length_domain_gets_an_empty_fill():
     d = _domain(VH, fill_fwr1=True)
     assert (d.fwr1_fill_aa, d.fwr1_fill_ambiguous, d.fwr1_unfilled) == ("", "", 0)
-    assert d.domain_aa_filled == VH
 
 
 def test_domain_starting_past_fwr1_is_not_filled():
     d = _domain(VH[_CDR1:], fill_fwr1=True)
     assert d.truncation_nterm == "fwr1_missing"
-    assert d.fwr1_fill_aa is None and d.domain_aa_filled is None
+    assert (d.fwr1_fill_aa, d.fwr1_fill_ambiguous, d.fwr1_unfilled) == (None, None, None)
 
 
 def test_fill_matches_across_backends():
     hmmer = _domain(VH[6:], fill_fwr1=True)
     nw = _domain(VH[6:], fill_fwr1=True, backend="nw")
-    assert nw.domain_aa_filled == hmmer.domain_aa_filled
+    assert nw.fwr1_fill_aa == hmmer.fwr1_fill_aa
 
 
 # ── Output columns ────────────────────────────────────────────────────────────
@@ -138,12 +137,13 @@ def _header(path) -> list[str]:
 def test_fill_columns_only_when_requested(tmp_path, fill):
     out = tmp_path / "out.tsv"
     annotate([VH, VH[7:]], str(out), ncpu=1, assign_germline=True, fill_fwr1=fill)
-    assert (_FILL_COLUMNS <= set(_header(out))) is fill
+    header = set(_header(out))
+    assert (_FILL_COLUMNS <= header) is fill
+    assert "domain_aa_filled" not in header  # only the fill is reported, never a spliced sequence
     if fill:
         with out.open(newline="") as fh:
             rows = list(csv.DictReader(fh, delimiter="\t"))
-        assert rows[0]["domain_aa_filled"] == VH
-        assert rows[1]["domain_aa_filled"].endswith(VH[7:])
+        assert (rows[0]["fwr1_fill_aa"], rows[0]["fwr1_unfilled"]) == ("", "0")
         assert len(rows[1]["fwr1_fill_aa"]) == 7
 
 
@@ -156,4 +156,4 @@ def test_cli_fill_flag(tmp_path):
     with out.open(newline="") as fh:
         (row,) = csv.DictReader(fh, delimiter="\t")
     assert row["v_call"]  # implies --assign-germline
-    assert row["domain_aa_filled"] == row["fwr1_fill_aa"] + VH[4:]
+    assert len(row["fwr1_fill_aa"]) == 4 and row["sequence_start"] == "1"

@@ -10,7 +10,8 @@ the fill is compared with the residues that were cut. Reported per chain
 class and cut:
 
   filled        share of cut domains that got a fill (start still inside FWR1)
-  exact         share whose ``domain_aa_filled`` equals the uncut domain
+  exact         share where the fill followed by the observed domain equals
+                the uncut domain
   residue_acc   share of filled residues equal to the cut residue
   ambiguous     share of filled residues flagged in ``fwr1_fill_ambiguous``
   acc_ambig     residue_acc over the flagged residues only
@@ -121,7 +122,7 @@ def held_out(pairs: list[dict[str, str]], cuts: tuple[int, ...], filled: dict) -
                 if fill is None:
                     continue
                 t["filled"] += 1
-                t["exact"] += r.domain_aa_filled == truth
+                t["exact"] += fill + r.sequence[r.start:r.end + 1] == truth
                 t["unfilled"] += bool(r.fwr1_unfilled)
                 if len(fill) != k:
                     t["len_mismatch"] += 1

@@ -58,7 +58,6 @@ class _DomainSpec(NamedTuple):
     cdr3_aa: str
     c_tail_aa: str
     sp_hint: str | None = None
-    domain_aa: str = ""  # the domain's observed residues; set only for fill_fwr1
 
 # ── IMGT state-space constants ────────────────────────────────────────────────
 
@@ -657,8 +656,7 @@ def _batch_germline_assignment(
     best-identity V-gene determines the species label independently of what the HMM
     alignment picked.  J/D/C scoring then follows the winning V species as before.
     With ``fill_fwr1``, a domain that starts inside FWR1 also gets the missing
-    residues from its V call (see _fwr1_fill), prepended to ``domain_aa`` as
-    ``domain_aa_filled``.
+    residues from its V call (see _fwr1_fill).
 
     Processes all domains in batched numpy operations grouped by chain_type,
     avoiding per-domain Python call overhead and repeated np.frombuffer allocations.
@@ -719,7 +717,6 @@ def _batch_germline_assignment(
                         results[i]["fwr1_fill_aa"] = fill
                         results[i]["fwr1_fill_ambiguous"] = ambiguous
                         results[i]["fwr1_unfilled"] = unfilled
-                        results[i]["domain_aa_filled"] = fill + domain_data[i].domain_aa
 
     # D/C gene scoring — per-domain, after V assignment has resolved species
     for idx, entry in enumerate(domain_data):

@@ -254,10 +254,12 @@ as some V-QUEST and custom FASTA ones do.
 
 Reads amplified with FR1 primers start partway into FWR1. With
 `fill_fwr1=True` (`--fill-fwr1`), a domain whose first residue sits at
-IMGT 2–26 gets the missing residues from its V call, as
-`domain_aa_filled`. A domain that starts later gets no fill. The filled
-residues are germline residues, not observed ones, so numbering, regions
-and identities never include them.
+IMGT 2–26 gets the missing residues from its V call, as `fwr1_fill_aa`.
+A domain that starts later gets no fill. The filled residues are germline
+residues, not observed ones, so numbering, regions and identities never
+include them, and gracer does not splice them into any sequence: how to
+combine them with the read, and which reads to keep, is the caller's
+decision.
 
 - Every allele tied for the V call votes at each missing position. The
   most common residue wins; an even split goes to the allele that sorts

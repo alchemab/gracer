@@ -193,8 +193,8 @@ def annotate(
     fill_fwr1: Annotated[bool, typer.Option(
         "--fill-fwr1",
         help=(
-            "For domains starting inside FWR1, add the missing residues from the V germline "
-            "call as domain_aa_filled (implies --assign-germline; not with igblast backends)"
+            "For domains starting inside FWR1, report the missing residues from the V germline "
+            "call as fwr1_fill_aa (implies --assign-germline; not with igblast backends)"
         ),
         rich_help_panel="Germline assignment",
     )] = False,

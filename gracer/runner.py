@@ -1212,7 +1212,6 @@ def number_sequences_from_alignment(
                         cdr3_aa=domains[-1].cdr3_aa or "",
                         c_tail_aa=seq[end + 1:] if end is not None else "",
                         sp_hint=details["species"],
-                        domain_aa=seq[start:end + 1] if fill_fwr1 and end is not None else "",
                     )))
 
         results.append(
@@ -1414,8 +1413,8 @@ def number(
 
     ``fill_fwr1`` (implies ``assign_germline``) gives a domain that starts
     inside IMGT FWR1 (positions 2-26), as reads amplified with FR1 primers do,
-    the missing residues from its V call: ``domain_aa_filled`` is the domain
-    with them prepended. They are germline residues, not observed ones, so
+    the missing residues from its V call, as ``fwr1_fill_aa``, to place before
+    the domain's first residue. They are germline residues, not observed ones, so
     numbering, regions and identities leave them out. Where alleles tied for
     the call disagree, the most common residue among them is used and its
     index recorded in ``fwr1_fill_ambiguous``; positions no tied V reference

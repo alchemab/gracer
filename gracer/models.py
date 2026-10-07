@@ -46,7 +46,6 @@ class GermlinesDict(TypedDict, total=False):
     fwr1_fill_aa: str
     fwr1_fill_ambiguous: str
     fwr1_unfilled: int
-    domain_aa_filled: str
 
     # IgBLAST pipeline — populated when routed through igblastp/igblastn.
     # Underscore-prefixed to signal "internal cache for convenience properties";
@@ -225,16 +224,15 @@ class DomainResult:
 
     # ── FWR1 fill (fill_fwr1) ─────────────────────────────────────────────
     # The FWR1 residues missing from a domain that starts inside FWR1, taken
-    # from its V call, and the domain with them prepended. They are germline
-    # residues, not observed ones, so numbering, regions and identities never
-    # include them. None when not requested or the domain starts past FWR1;
+    # from its V call. They are germline residues, not observed ones, so
+    # numbering, regions and identities never include them; combining them
+    # with the observed sequence is left to the caller. None when not requested or the domain starts past FWR1;
     # "" / 0 when nothing is missing. ``fwr1_fill_ambiguous`` holds 1-based
     # indices into ``fwr1_fill_aa`` where tied V alleles disagreed;
     # ``fwr1_unfilled`` counts positions no tied V reference reaches.
     fwr1_fill_aa = _Germline[str]("fwr1_fill_aa")
     fwr1_fill_ambiguous = _Germline[str]("fwr1_fill_ambiguous")
     fwr1_unfilled = _Germline[int]("fwr1_unfilled")
-    domain_aa_filled = _Germline[str]("domain_aa_filled")
 
     # ── Regions ───────────────────────────────────────────────────────────
     fwr1_aa = _RegionAA()
@@ -565,7 +563,6 @@ class SequenceResult:
     fwr1_fill_aa = _FromDomain0[str]()
     fwr1_fill_ambiguous = _FromDomain0[str]()
     fwr1_unfilled = _FromDomain0[int]()
-    domain_aa_filled = _FromDomain0[str]()
     v_region = _FromDomain0[str]()
     j_region = _FromDomain0[str]()
     d_region = _FromDomain0[str]()

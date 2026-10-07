@@ -183,7 +183,6 @@ _META_FIELDS = [
     "v_germline_end",
     "v_numbering_start",
     "v_numbering_end",
-    "domain_aa_filled",
     "fwr1_fill_aa",
     "fwr1_fill_ambiguous",
     "fwr1_unfilled",
@@ -329,7 +328,6 @@ def _domain_meta_row(
         "v_germline_end": domain.v_germline_end,
         "v_numbering_start": domain.v_numbering_start,
         "v_numbering_end": domain.v_numbering_end,
-        "domain_aa_filled": gl.get("domain_aa_filled"),
         "fwr1_fill_aa": gl.get("fwr1_fill_aa"),
         "fwr1_fill_ambiguous": gl.get("fwr1_fill_ambiguous"),
         "fwr1_unfilled": gl.get("fwr1_unfilled"),
@@ -1423,7 +1421,7 @@ def to_dataframe(
         sequence_start, sequence_end,
         v_call, v_call_species, v_identity | v_aa_identity, v_aa_mismatch,
         v_germline_start, v_germline_end | v_numbering_start, v_numbering_end,
-        [domain_aa_filled, fwr1_fill_aa, fwr1_fill_ambiguous, fwr1_unfilled,]  (if fill_fwr1)
+        [fwr1_fill_aa, fwr1_fill_ambiguous, fwr1_unfilled,]  (if fill_fwr1)
         d_call, d_call_species, d_identity | d_aa_identity, d_aa_mismatch, d_frame,
         d2_call, d2_call_species, d2_identity | d2_aa_identity, d2_aa_mismatch, d2_frame,
         j_call, j_call_species, j_identity | j_aa_identity, j_aa_mismatch,

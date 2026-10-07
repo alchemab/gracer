@@ -4,9 +4,10 @@ Held-out restoration (``paired``)
 ---------------------------------
 The paired single-cell heavy and light chains (OAS 1287171, Jaffe 2022) are
 5' RACE libraries, so FWR1 is sequenced in full rather than primed. Each
-domain that gracer numbers from IMGT position 1 is cut by k residues at the
-N terminus, numbered again with ``fill_fwr1=True``, and the fill is compared
-with the residues that were cut. Reported per chain class and cut:
+pair whose two domains gracer numbers from IMGT position 1 has one chain cut
+by k residues at the N terminus, numbered again with ``fill_fwr1=True``, and
+the fill is compared with the residues that were cut. Reported per chain
+class and cut:
 
   filled        share of cut domains that got a fill (start still inside FWR1)
   exact         share whose ``domain_aa_filled`` equals the uncut domain
@@ -17,6 +18,20 @@ with the residues that were cut. Reported per chain class and cut:
                 numbered from a different position)
   unfilled      share with ``fwr1_unfilled`` > 0
 
+Comparison with AbLang2 (``--ablang``)
+--------------------------------------
+The same cuts restored by AbLang2 (``ablang2-paired``, restore mode), with
+the k cut positions masked: alone (``ablang2``) and next to the uncut partner
+chain (``ablang2+partner``). AbLang2 is told k, which the germline fill
+works out from the numbering. Every method is scored on the k cut residues:
+
+  residue_acc   residues restored correctly / k; a position left unfilled,
+                or a domain left without a fill, counts as wrong
+  prefix_exact  share of domains whose k cut residues all come back right
+
+Needs ``pip install ablang2`` (pulls in torch; downloads the weights on
+first use).
+
 Prevalence (``oas_heavy``)
 --------------------------
 How often reads of an FR1-primed bulk run (ERR220445) start inside FWR1, and
@@ -25,12 +40,14 @@ what the fill does for them: fill lengths, ambiguous and unfilled positions.
 Outputs
 -------
 - results/fwr1_fill_accuracy.csv — the held-out table
-- printed summary of both sections
+- results/fwr1_fill_vs_ablang.csv — the comparison table (``--ablang``)
+- printed summary of each section
 
 Usage (from the repository root)
 --------------------------------
     python benchmarks/qualitative/fwr1_fill_accuracy.py
     python benchmarks/qualitative/fwr1_fill_accuracy.py --n 5000 --bulk-n 50000
+    python benchmarks/qualitative/fwr1_fill_accuracy.py --ablang --n 1000 --cuts 3 9 15 21
 """
 
 from __future__ import annotations
@@ -46,61 +63,78 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = REPO_ROOT / "benchmarks" / "data"
 PAIRED = DATA_DIR / "1287171_1_Paired_All.csv.gz"
 BULK = DATA_DIR / "ERR220445_Heavy_Bulk.csv.gz"
-OUT = Path(__file__).resolve().parent / "results" / "fwr1_fill_accuracy.csv"
+RESULTS = Path(__file__).resolve().parent / "results"
 
 CUTS = (1, 3, 6, 9, 12, 15, 18, 21, 24)
 SPECIES = ["Homo sapiens"]
+CHAINS = ("heavy", "light")
 
 
-def _chain_class(chain_type: str) -> str:
-    return "heavy" if chain_type == "H" else "light"
-
-
-def held_out(n: int, ncpu: int | None) -> pd.DataFrame:
-    """Cut-and-restore table over the first *n* paired heavy/light pairs."""
+def load_pairs(n: int, ncpu: int | None) -> list[dict[str, str]]:
+    """The first *n* paired rows whose heavy and light domains both number
+    from IMGT 1, as {"heavy": domain, "light": domain}."""
     df = pd.read_csv(
         PAIRED, skiprows=1, nrows=n,
         usecols=["sequence_alignment_aa_heavy", "sequence_alignment_aa_light"],
-    )
-    seqs = [s for col in df.columns for s in df[col].dropna()]
-    full = number(seqs, ncpu=ncpu, species=SPECIES, assign_germline=True)
+    ).dropna()
+    pairs = []
+    for h, l in zip(df.iloc[:, 0], df.iloc[:, 1]):
+        pairs.append({"heavy": h, "light": l})
+    flat = [p[c] for p in pairs for c in CHAINS]
+    res = number(flat, ncpu=ncpu, species=SPECIES)
+    kept = []
+    for i, p in enumerate(pairs):
+        domains = {}
+        for j, c in enumerate(CHAINS):
+            r = res[2 * i + j]
+            if len(r.domains) != 1 or r.truncation_nterm != "none" or r.numbering[0][0][0] != 1:
+                break
+            if (r.chain_type == "H") != (c == "heavy"):
+                break
+            domains[c] = p[c][r.start:r.end + 1]
+        else:
+            kept.append(domains)
+    print(f"held-out: {len(kept):,} of {len(pairs):,} pairs number from IMGT 1 on both chains")
+    return kept
 
-    # Truth is the numbered domain of reads that start at IMGT 1.
-    truths: list[tuple[str, str]] = []
-    for seq, r in zip(seqs, full):
-        if len(r.domains) == 1 and r.truncation_nterm == "none" and r.numbering[0][0][0] == 1:
-            truths.append((seq[r.start:r.end + 1], _chain_class(r.chain_type)))
-    print(f"held-out: {len(truths):,} of {len(seqs):,} domains start at IMGT 1")
 
+def gracer_fill(pairs: list[dict[str, str]], k: int, ncpu: int | None) -> dict[str, list]:
+    """SequenceResults for every chain of *pairs* cut by *k*."""
+    out = {}
+    for c in CHAINS:
+        out[c] = list(number([p[c][k:] for p in pairs], ncpu=ncpu, species=SPECIES, fill_fwr1=True))
+    return out
+
+
+def held_out(pairs: list[dict[str, str]], cuts: tuple[int, ...], filled: dict) -> pd.DataFrame:
+    """The gracer-only table: fill coverage, accuracy and ambiguity flags."""
     rows = []
-    for k in CUTS:
-        cut = [t[k:] for t, _ in truths]
-        res = number(cut, ncpu=ncpu, species=SPECIES, fill_fwr1=True)
-        tally: dict[str, dict[str, int]] = {}
-        for (truth, cls), r in zip(truths, res):
-            t = tally.setdefault(cls, dict.fromkeys(
+    for k in cuts:
+        for c in CHAINS:
+            t = dict.fromkeys(
                 ("n", "filled", "exact", "res", "res_ok", "amb", "amb_ok", "len_mismatch", "unfilled"), 0,
-            ))
-            t["n"] += 1
-            fill = r.fwr1_fill_aa if len(r.domains) == 1 else None
-            if fill is None:
-                continue
-            t["filled"] += 1
-            t["exact"] += r.domain_aa_filled == truth
-            t["unfilled"] += bool(r.fwr1_unfilled)
-            if len(fill) != k:
-                t["len_mismatch"] += 1
-                continue
-            flagged = {int(i) - 1 for i in r.fwr1_fill_ambiguous.split(",") if i}
-            for i, (a, b) in enumerate(zip(fill, truth[:k])):
-                t["res"] += 1
-                t["res_ok"] += a == b
-                if i in flagged:
-                    t["amb"] += 1
-                    t["amb_ok"] += a == b
-        for cls, t in sorted(tally.items()):
+            )
+            for p, r in zip(pairs, filled[k][c]):
+                truth = p[c]
+                t["n"] += 1
+                fill = r.fwr1_fill_aa if len(r.domains) == 1 else None
+                if fill is None:
+                    continue
+                t["filled"] += 1
+                t["exact"] += r.domain_aa_filled == truth
+                t["unfilled"] += bool(r.fwr1_unfilled)
+                if len(fill) != k:
+                    t["len_mismatch"] += 1
+                    continue
+                flagged = {int(i) - 1 for i in r.fwr1_fill_ambiguous.split(",") if i}
+                for i, (a, b) in enumerate(zip(fill, truth[:k])):
+                    t["res"] += 1
+                    t["res_ok"] += a == b
+                    if i in flagged:
+                        t["amb"] += 1
+                        t["amb_ok"] += a == b
             rows.append({
-                "chain": cls, "cut": k, "n": t["n"],
+                "chain": c, "cut": k, "n": t["n"],
                 "filled": t["filled"] / t["n"],
                 "exact": t["exact"] / t["n"],
                 "residue_acc": t["res_ok"] / t["res"] if t["res"] else None,
@@ -109,6 +143,66 @@ def held_out(n: int, ncpu: int | None) -> pd.DataFrame:
                 "len_mismatch": t["len_mismatch"] / t["n"],
                 "unfilled": t["unfilled"] / t["n"],
             })
+    return pd.DataFrame(rows)
+
+
+def _score(prefixes: list[str | None], truths: list[str], k: int) -> tuple[float, float]:
+    """(residue_acc, prefix_exact) of restored k-residue prefixes. A prefix
+    shorter than k is right-aligned to the observed start, so the positions
+    it lacks count as wrong; None (no restoration) is all wrong."""
+    ok = exact = 0
+    for got, truth in zip(prefixes, truths):
+        want = truth[:k]
+        if got is None:
+            continue
+        got = got[-k:].rjust(k, "\0")
+        ok += sum(a == b for a, b in zip(got, want))
+        exact += got == want
+    return ok / (k * len(truths)), exact / len(truths)
+
+
+def _ablang_restore(model, inputs: list[list[str]], which: int) -> list[str]:
+    """Chain *which* (0 heavy, 1 light) of each restored [heavy, light] pair."""
+    out = model(inputs, mode="restore", batch_size=64)
+    restored = []
+    for s in out:
+        parts = s.replace("<", "").replace(">", "").split("|")
+        restored.append(parts[which] if len(parts) > which else "")
+    return restored
+
+
+def compare(pairs: list[dict[str, str]], cuts: tuple[int, ...], filled: dict, ncpu: int | None) -> pd.DataFrame:
+    """Germline fill vs AbLang2, alone and with the partner chain."""
+    import ablang2
+    import torch
+
+    torch.set_num_threads(ncpu or torch.get_num_threads())
+    model = ablang2.pretrained("ablang2-paired", ncpu=ncpu or 1)
+    rows = []
+    for k in cuts:
+        for which, c in enumerate(CHAINS):
+            other = CHAINS[1 - which]
+            truths = [p[c] for p in pairs]
+            prefixes: list[str | None] = [
+                r.fwr1_fill_aa if len(r.domains) == 1 else None for r in filled[k][c]
+            ]
+            methods: dict[str, list[str | None]] = {"gracer fill": prefixes}
+            masked = ["*" * k + t[k:] for t in truths]
+            for name, partner in (("ablang2", False), ("ablang2+partner", True)):
+                inputs = []
+                for p, m in zip(pairs, masked):
+                    pair = ["", ""]
+                    pair[which] = m
+                    if partner:
+                        pair[1 - which] = p[other]
+                    inputs.append(pair)
+                restored = _ablang_restore(model, inputs, which)
+                methods[name] = [r[:k] for r in restored]
+            for name, got in methods.items():
+                acc, exact = _score(got, truths, k)
+                rows.append({"chain": c, "cut": k, "method": name, "n": len(truths),
+                             "residue_acc": acc, "prefix_exact": exact})
+            print(f"  cut {k:>2} {c}: done")
     return pd.DataFrame(rows)
 
 
@@ -130,19 +224,34 @@ def prevalence(n: int, ncpu: int | None) -> None:
     print(f"  with unfilled positions:   {sum(bool(r.fwr1_unfilled) for r in filled) / len(filled):.2%}")
 
 
+def _show(table: pd.DataFrame, name: str) -> None:
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    path = RESULTS / name
+    table.to_csv(path, index=False)
+    with pd.option_context("display.float_format", "{:.4f}".format, "display.width", 140):
+        print(table.to_string(index=False))
+    print(f"wrote {path.relative_to(REPO_ROOT)}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--n", type=int, default=2000, help="paired rows (heavy + light each)")
+    ap.add_argument("--n", type=int, default=2000, help="paired rows read")
+    ap.add_argument("--cuts", type=int, nargs="+", default=list(CUTS), help="residues cut from the N terminus")
     ap.add_argument("--bulk-n", type=int, default=20000, help="bulk heavy reads for the prevalence section")
+    ap.add_argument("--ablang", action="store_true", help="also compare with AbLang2 restore")
     ap.add_argument("--ncpu", type=int, default=None)
     args = ap.parse_args()
 
-    table = held_out(args.n, args.ncpu)
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    table.to_csv(OUT, index=False)
-    with pd.option_context("display.float_format", "{:.4f}".format, "display.width", 140):
-        print(table.to_string(index=False))
-    print(f"wrote {OUT.relative_to(REPO_ROOT)}")
+    cuts = tuple(args.cuts)
+    pairs = load_pairs(args.n, args.ncpu)
+    filled = {k: gracer_fill(pairs, k, args.ncpu) for k in cuts}
+    _show(held_out(pairs, cuts, filled), "fwr1_fill_accuracy.csv")
+    if args.ablang:
+        print("\nAbLang2 comparison")
+        table = compare(pairs, cuts, filled, args.ncpu)
+        _show(table.pivot_table(index=["chain", "cut"], columns="method",
+                                values=["residue_acc", "prefix_exact"]).reset_index(),
+              "fwr1_fill_vs_ablang.csv")
     prevalence(args.bulk_n, args.ncpu)
 
 

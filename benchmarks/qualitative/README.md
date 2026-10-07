@@ -58,7 +58,7 @@ which change.
 | `mutated_cdr2_audit.py` | Test B: CDR2 gap pattern on somatically mutated sequences vs their germline | not reported in the paper |
 | `cdr2_disagreement_audit.py` | CDR2 gap pattern on the OAS heavy sequences where the tools disagree, scored against the called germline | regression check, not in the paper |
 | `multi_domain_support.py` | Domains returned by every tool on synthetic scFv and tandem constructs built from TheraSAbDab | Table 1, §S1 |
-| `fwr1_fill_accuracy.py` | `--fill-fwr1` cut-and-restore accuracy on `paired` (5' RACE, so FWR1 is observed), plus how often `oas_heavy` reads start inside FWR1 and what the fill does for them | not reported in the paper |
+| `fwr1_fill_accuracy.py` | `--fill-fwr1` cut-and-restore accuracy on `paired` (5' RACE, so FWR1 is observed), plus how often `oas_heavy` reads start inside FWR1 and what the fill does for them. `--ablang` adds AbLang2 restore, alone and with the partner chain (needs `ablang2`) | not reported in the paper |
 | `light_chain_vj_attribution.py` | V/J identity attribution on light chains, GRACER vs AntPack vs igblastp | §S12 |
 | `d_call_agreement.py` | D/D2 calls vs IgBLAST's nucleotide `d_call` in OAS (gene and CDR3 position, stratified by IgBLAST's D length), plus the call rate on shuffled junctions. Results merge into `results/d_call_agreement_<dataset>.json` by `--label` | regression check, not in the paper |
 | `plot_gracer_nw_schematic.py` | Pipeline diagram | Figure 1 |

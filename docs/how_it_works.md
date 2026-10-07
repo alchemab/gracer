@@ -242,10 +242,63 @@ counted over the IMGT positions from the read's first to its last numbered
 residue. A full-length read spans every position, so this is identity over
 the whole germline. A read that starts inside FWR1 or stops early is not
 scored on positions it never covered, which would otherwise favour any
-reference that is itself missing them: GENE-DB carries V references that
-start inside FWR1 without being flagged partial (IGKV2-40\*02 at IMGT 19,
-IGLV2-11\*03 at 9), and these used to take the call from the true gene on
-primer-truncated light chains.
+reference that is itself missing them. GENE-DB carries V references that
+start inside FWR1 (IGKV2-40\*02 at IMGT 19, IGLV2-11\*03 at 9); they took
+the call from the true gene on primer-truncated light chains. The default
+`exclude_partial: 5prime` drops the ones IMGT flags as partial at the 5′
+end (see [build-config.md](build-config.md#default-config)), and scoring
+over the read's span covers references that start late without a flag,
+as some V-QUEST and custom FASTA ones do.
+
+### FWR1 fill
+
+Reads amplified with FR1 primers start partway into FWR1. With
+`fill_fwr1=True` (`--fill-fwr1`), a domain whose first residue sits at
+IMGT 2–26 gets the missing residues from its V call, as
+`domain_aa_filled`. A domain that starts later gets no fill. The filled
+residues are germline residues, not observed ones, so numbering, regions
+and identities never include them.
+
+- Every allele tied for the V call votes at each missing position. The
+  most common residue wins; an even split goes to the allele that sorts
+  first. Positions where the tied alleles disagreed are listed in
+  `fwr1_fill_ambiguous`. Those residues are less reliable: 69–92% correct
+  on heavy chains for k ≥ 3, against about 99.5% for filled residues
+  overall.
+- An allele votes only from its own first residue on. A position no tied
+  allele reaches is left out and counted in `fwr1_unfilled`.
+
+**Accuracy against AbLang2.** Measured with
+`benchmarks/qualitative/fwr1_fill_accuracy.py --ablang --n 1000` on 991
+Jaffe 2022 heavy/light pairs (OAS 1287171; 5′ RACE, so FWR1 is sequenced).
+Each chain was cut by k residues and restored, either by the germline fill
+or by AbLang2 (`ablang2-paired`, restore mode, k positions masked).
+The table shows the share of the k cut residues restored correctly; a
+position or domain left unfilled counts as wrong.
+
+| k | Heavy: AbLang2 | Heavy: gracer fill | Light: AbLang2 | Light: gracer fill |
+|---|---|---|---|---|
+| 3 | 99.97% | 99.73% | 100% | 100% |
+| 9 | 99.50% | 99.38% | 99.89% | 99.82% |
+| 15 | 99.60% | 99.53% | 99.83% | 99.83% |
+| 24 | 99.72% | 99.62% | 99.86% | 65.47% |
+
+- **Light chains:** the two methods are level up to k = 18. At k = 21 and
+  24, 10% and 34% of cut light chains start past IMGT 26 and get no fill.
+  The filled ones are about 99.8% correct.
+- **Heavy chains:** AbLang2 is slightly ahead. Counting domains with all k
+  residues right, it gets 94.1% against 91.6% at k = 24. The difference
+  is mostly somatic mutation in FWR1, which a germline cannot carry and a
+  language model can partly infer from the rest of the sequence.
+- **Caveats that favour AbLang2:** it was told k, which the germline fill
+  works out from the numbering. It was also trained on OAS paired data,
+  which includes this dataset.
+- **Versions:** measured 2026-10-07 on DB `0f1b6934…` (GENE-DB 2026-09-14,
+  `exclude_partial: 5prime`). The heavy columns come from the build just
+  before it, which has the same human heavy-chain references.
+
+Use the germline fill when every inserted residue must trace back to a named
+allele and release. For context-aware filling, run AbLang2 on gracer's output.
 
 ### Python Pool parallelism
 

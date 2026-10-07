@@ -113,7 +113,7 @@ Save the resolved build config (lockfile) for reproducible rebuilds. `PATH` defa
 
 ### `gracer db list-species`
 
-List species and loci available from OGRDB and IMGT/GENE-DB. Useful when writing a custom `build_config.yml`.
+List species and loci available from OGRDB, IMGT/GENE-DB and the IMGT/V-QUEST reference (latest releases). Useful when writing a custom `build_config.yml`.
 
 ---
 

@@ -166,7 +166,7 @@ def save_config(
 
 @db_app.command("list-species")
 def list_species() -> None:
-    """List species and loci available from OGRDB and IMGT/GENE-DB.
+    """List species and loci available from OGRDB, IMGT/GENE-DB and IMGT/V-QUEST.
 
     Useful when writing a custom build_config.yml.
     """

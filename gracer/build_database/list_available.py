@@ -1,17 +1,18 @@
 """
-Enumerate species/loci available in OGRDB and IMGT/GENE-DB.
+Enumerate species/loci available in OGRDB, IMGT/GENE-DB and IMGT/V-QUEST.
 
 Powers ``gracer db list-species`` and is exposed as :func:`gracer.list_species`
 for programmatic use when preparing a custom ``build_config.yml``.
 
 Labels returned here are the exact strings that must appear under
-``ogrdb.species[*].label`` or ``gene_db.species[*].label``.
+``ogrdb.species[*].label``, ``gene_db.species[*].label`` or
+``v_quest.species[*].label``.
 """
 
 from collections import defaultdict
 from typing import Any
 
-from . import fetch_genedb, fetch_ogrdb
+from . import fetch_genedb, fetch_ogrdb, fetch_vquest, key_to_label
 from ._imgt import GENE_PREFIXES, REGION_GENE
 from ..loci import ALL_LOCI
 
@@ -172,6 +173,66 @@ def list_genedb_available(
     return resolved_date, entries
 
 
+def list_vquest_available(
+    version: str | None = None,
+) -> tuple[str, list[dict[str, Any]]]:
+    """List species/groups in a V-QUEST reference release with per-locus allele counts.
+
+    *version* takes what ``v_quest.version`` takes: ``None`` / ``"latest"``, an
+    IMGT release string (``"202631-1"``) or an archive date (``"YYYY-MM-DD"``).
+    One row per V-QUEST directory, which is a species or a taxonomic group
+    (e.g. ``Chondrichthyes``). Counts are every record in the files the build
+    would download for that locus, before the build's sequence filters.
+
+    Returns ``(imgt_release, entries)`` where each entry has keys:
+        label:  label for ``v_quest.species[*].label`` (directory name, with
+                underscores as spaces)
+        loci:   sorted AIRR loci that contribute at least one allele
+        counts: ``{locus: {"V": n, "J": n, "D": n}}``, shaped as in
+                :func:`list_genedb_available`
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    release_dir, imgt_release = fetch_vquest.resolve_release(version)
+    buildable_genes = {g for genes in fetch_vquest._LOCUS_GENES.values() for g in genes}
+    # "{dir}/{IG|TR}/{gene}.fasta.gz" → (dir, gene); other genes (IGI) are not built.
+    files: list[tuple[str, str]] = []
+    for path in fetch_vquest.list_release_files(release_dir):
+        parts = path.split("/")
+        gene = parts[-1].removesuffix(".fasta.gz")
+        if len(parts) == 3 and gene in buildable_genes:
+            files.append((parts[0], gene))
+
+    def _count_file(item: tuple[str, str]) -> int:
+        dir_name, gene = item
+        text = fetch_vquest._download_fasta(
+            release_dir, dir_name, "IG" if gene.startswith("IG") else "TR", gene,
+        )
+        return sum(1 for line in (text or "").splitlines() if line.startswith(">"))
+
+    # ~350 small files on raw.githubusercontent.com, which the API rate limit
+    # does not cover.
+    with ThreadPoolExecutor(max_workers=16) as ex:
+        file_counts = list(ex.map(_count_file, files))
+
+    per_dir: dict[str, dict[str, dict[str, int]]] = defaultdict(lambda: defaultdict(dict))
+    for (dir_name, gene), n in zip(files, file_counts):
+        if n:
+            per_dir[dir_name][gene[:3]][gene[3]] = n
+
+    entries: list[dict[str, Any]] = []
+    for dir_name in sorted(per_dir):
+        locus_counts = dict(per_dir[dir_name])
+        entries.append(
+            {
+                "label": key_to_label(dir_name),
+                "loci": _sorted_loci(set(locus_counts.keys())),
+                "counts": {k: dict(v) for k, v in locus_counts.items()},
+            }
+        )
+    return imgt_release, entries
+
+
 def _format_locus_counts(locus: str, counts: dict[str, int]) -> str:
     """Render one locus + count triple as e.g. ``IGH:80/6/24``.
 
@@ -183,8 +244,10 @@ def _format_locus_counts(locus: str, counts: dict[str, int]) -> str:
     return f"{locus}:{v}/{j}/{d}"
 
 
-def print_available_species(genedb_date: str | None = None) -> None:
-    """Print OGRDB and GENE-DB availability as rich tables to stdout."""
+def print_available_species(
+    genedb_date: str | None = None, vquest_version: str | None = None,
+) -> None:
+    """Print OGRDB, GENE-DB and V-QUEST availability as rich tables to stdout."""
     from rich.console import Console
     from rich.table import Table
 
@@ -229,9 +292,10 @@ def print_available_species(genedb_date: str | None = None) -> None:
         resolved_date, genedb = list_genedb_available(genedb_date)
     except Exception as exc:
         console.print(f"  [yellow]Could not fetch GENE-DB release: {exc}[/yellow]")
-        return
 
-    console.print(f"  release: [bold]{resolved_date}[/bold]")
+        genedb = []
+    else:
+        console.print(f"  release: [bold]{resolved_date}[/bold]")
     if genedb:
         # Filter: keep only labels with ≥1 buildable locus, and within those,
         # only the loci that are buildable (V ≥ 1 and J ≥ 1). Fragmentary rows
@@ -263,9 +327,48 @@ def print_available_species(genedb_date: str | None = None) -> None:
 
     console.print()
     console.print(
+        "[bold cyan]IMGT/V-QUEST reference[/bold cyan]  "
+        "https://github.com/aretasg/vquest-releases"
+    )
+    try:
+        imgt_release, vquest = list_vquest_available(vquest_version)
+    except Exception as exc:
+        console.print(f"  [yellow]Could not fetch V-QUEST release: {exc}[/yellow]")
+        vquest = []
+    else:
+        console.print(f"  release: [bold]{imgt_release}[/bold]")
+    if vquest:
+        shown_vq: list[tuple[str, list[str], dict[str, dict[str, int]]]] = []
+        for e in vquest:
+            buildable_loci = [
+                loc for loc in e["loci"] if _is_buildable(e["counts"][loc])
+            ]
+            if buildable_loci:
+                shown_vq.append((e["label"], buildable_loci, e["counts"]))
+        hidden_vq = len(vquest) - len(shown_vq)
+        note = (
+            f"; [dim]{hidden_vq} fragmentary labels hidden[/dim]" if hidden_vq else ""
+        )
+        console.print(
+            f"  labels: showing [bold green]{len(shown_vq)}[/bold green] buildable "
+            f"(≥ 1 locus with V ≥ 1 and J ≥ 1){note}"
+        )
+        tbl = Table(show_header=True, header_style="bold", box=None, pad_edge=False)
+        tbl.add_column("Species / group label")
+        tbl.add_column("Loci (V/J/D allele counts)")
+        for label, loci, counts in shown_vq:
+            rendered = " ".join(_format_locus_counts(loc, counts[loc]) for loc in loci)
+            tbl.add_row(label, rendered)
+        console.print(tbl)
+
+    console.print()
+    console.print(
         "[dim]For OGRDB species with strain-specific sets, `strains:` is required. "
         "For GENE-DB, strain is part of the label string; a bare species label "
-        "(e.g. Mus musculus) selects all of its strains, and its counts include them.\n"
-        "GENE-DB counts show V/J/D alleles per locus. Only loci with V ≥ 1 and J ≥ 1 "
-        "are shown; use gracer.list_genedb_available() to inspect fragmentary entries.[/dim]"
+        "(e.g. Mus musculus) selects all of its strains, and its counts include them. "
+        "V-QUEST labels are directory names: a species, a strain, or a taxonomic "
+        "group such as Chondrichthyes.\n"
+        "Counts show V/J/D alleles per locus. Only loci with V ≥ 1 and J ≥ 1 "
+        "are shown; use gracer.list_genedb_available() / gracer.list_vquest_available() "
+        "to inspect fragmentary entries.[/dim]"
     )

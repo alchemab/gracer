@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from . import label_to_key
-from ._http import fetch_text, list_archive_dirs
+from ._http import fetch_text, list_archive_dirs, session
 from .fetch_genedb import (
     Buckets,
     _accumulate_buckets,
@@ -99,6 +99,31 @@ def resolve_release(pinned: str | None = None) -> tuple[str, str]:
         f"Available dates: {', '.join(available_dates)}\n"
         f"Available IMGT release strings: {', '.join(available_imgt)}"
     )
+
+
+def list_release_files(release_dir: str) -> list[str]:
+    """Paths of every ``.fasta.gz`` in *release_dir*, relative to it.
+
+    One recursive git-trees call for the whole release (e.g.
+    ``"Chondrichthyes/IG/IGHV.fasta.gz"``), rather than a contents-API call
+    per directory: unauthenticated GitHub API calls are limited to 60 an hour.
+    """
+    url = (
+        "https://api.github.com/repos/aretasg/vquest-releases/git/trees/"
+        f"main:releases/{release_dir}"
+    )
+    resp = session.get(
+        url, params={"recursive": "1"},
+        headers={"Accept": "application/vnd.github.v3+json"}, timeout=10,
+    )
+    resp.raise_for_status()
+    tree = resp.json()
+    if tree.get("truncated"):
+        raise RuntimeError(f"GitHub truncated the file listing of {release_dir}.")
+    return [
+        e["path"] for e in tree["tree"]
+        if e.get("type") == "blob" and e["path"].endswith(".fasta.gz")
+    ]
 
 
 def _download_fasta(

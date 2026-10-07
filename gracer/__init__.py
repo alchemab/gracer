@@ -22,6 +22,7 @@ __all__ = [
     "get_database_info",
     "list_ogrdb_available",
     "list_genedb_available",
+    "list_vquest_available",
 ]
 
 from .exceptions import (
@@ -89,14 +90,16 @@ def __getattr__(name: str) -> object:
             get_database_info=get_database_info,
         )
         return globals()[name]
-    if name in ("list_ogrdb_available", "list_genedb_available"):
+    if name in ("list_ogrdb_available", "list_genedb_available", "list_vquest_available"):
         from .build_database.list_available import (
             list_genedb_available,
             list_ogrdb_available,
+            list_vquest_available,
         )
         globals().update(
             list_ogrdb_available=list_ogrdb_available,
             list_genedb_available=list_genedb_available,
+            list_vquest_available=list_vquest_available,
         )
         return globals()[name]
     raise AttributeError(f"module 'gracer' has no attribute {name!r}")

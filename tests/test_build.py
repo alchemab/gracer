@@ -294,6 +294,35 @@ def test_list_genedb_available_folds_strains_into_bare_species(monkeypatch):
     assert by_label["Mus musculus castaneus"]["counts"]["IGH"] == {"V": 1}
 
 
+def test_list_vquest_available_counts_per_directory(monkeypatch):
+    from gracer.build_database import fetch_vquest
+    from gracer.build_database.list_available import list_vquest_available
+
+    files = {
+        "Chondrichthyes/IG/IGHV.fasta.gz": ">a|IGHV1*01|Ginglymostoma cirratum|F|V-REGION|\n"
+                                           ">b|IGHV2*01|Hydrolagus colliei|F|V-REGION|\n",
+        "Chondrichthyes/IG/IGHJ.fasta.gz": ">c|IGHJ1*01|Ginglymostoma cirratum|F|J-REGION|\n",
+        "Mus_musculus_C57BL6J/TR/TRBV.fasta.gz": ">d|TRBV1*01|Mus musculus|F|V-REGION|\n",
+        # Iota is not a locus the build fetches.
+        "Danio_rerio/IG/IGIV.fasta.gz": ">e|IGIV1*01|Danio rerio|F|V-REGION|\n",
+    }
+    monkeypatch.setattr(
+        fetch_vquest, "resolve_release", lambda v: ("2026-09-21_VQUEST_202639-1", "202639-1")
+    )
+    monkeypatch.setattr(fetch_vquest, "list_release_files", lambda d: list(files))
+    monkeypatch.setattr(
+        fetch_vquest, "_download_fasta",
+        lambda rel, dir_name, ig_or_tr, gene: files[f"{dir_name}/{ig_or_tr}/{gene}.fasta.gz"],
+    )
+    release, entries = list_vquest_available()
+    assert release == "202639-1"
+    assert entries == [
+        {"label": "Chondrichthyes", "loci": ["IGH"], "counts": {"IGH": {"V": 2, "J": 1}}},
+        # The label round-trips to the directory name through label_to_key.
+        {"label": "Mus musculus C57BL6J", "loci": ["TRB"], "counts": {"TRB": {"V": 1}}},
+    ]
+
+
 def test_skipped_igblast_build_removes_stale_databases(monkeypatch, tmp_path):
     """Without makeblastdb the previous build's BLAST databases must go: the
     igblast backends would otherwise run against different germlines."""

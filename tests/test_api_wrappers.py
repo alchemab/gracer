@@ -12,9 +12,8 @@ from gracer import (
     number_dataframe,
     number,
     stream,
-    stream_with_ids,
 )
-from gracer.io import _stream_sequences_from_file
+from gracer.io import _stream_id_seq_from_file
 
 from _data import LYSOZYME, VH, VL
 
@@ -177,7 +176,7 @@ class TestChunkedTabularReads:
             return real_read_csv(*args, **kwargs)
 
         monkeypatch.setattr(pd, "read_csv", spy)
-        out = list(_stream_sequences_from_file(p, chunk_size=7))
+        out = list(_stream_id_seq_from_file(p, id_column=None, chunk_size=7))
         assert len(out) == 25
         # One call peeks the header (nrows=0), the other streams (chunksize=7).
         chunked_calls = [c for c in seen if c.get("chunksize") == 7]
@@ -191,7 +190,7 @@ class TestChunkedTabularReads:
         real_read_csv = pd.read_csv
         seen: list[dict] = []
         monkeypatch.setattr(pd, "read_csv", lambda *a, **k: (seen.append(k.copy()), real_read_csv(*a, **k))[1])
-        out = list(_stream_sequences_from_file(p, chunk_size=5))
+        out = list(_stream_id_seq_from_file(p, id_column=None, chunk_size=5))
         assert len(out) == 25
         assert any(c.get("chunksize") == 5 for c in seen)
 
@@ -209,7 +208,7 @@ class TestChunkedTabularReads:
             return real_iter_batches(self, *args, **kwargs)
 
         monkeypatch.setattr(pq.ParquetFile, "iter_batches", spy)
-        out = list(_stream_sequences_from_file(p, chunk_size=8))
+        out = list(_stream_id_seq_from_file(p, id_column=None, chunk_size=8))
         assert len(out) == 25
         assert seen and seen[0].get("batch_size") == 8
         assert seen[0].get("columns") == ["sequence_aa"]
@@ -229,7 +228,7 @@ class TestChunkedTabularReads:
 
         monkeypatch.setattr(pd, "read_csv", spy)
         with pytest.raises(ValueError, match="sequence_aa"):
-            list(_stream_sequences_from_file(p))
+            list(_stream_id_seq_from_file(p, id_column=None))
         assert not chunked_calls, "chunked read started before column validation failed"
 
     def test_row_count_across_many_chunks(self, tmp_path):
@@ -238,52 +237,58 @@ class TestChunkedTabularReads:
         n = 3_005
         p = tmp_path / "big.csv"
         pd.DataFrame({"sequence_aa": ["ACDEF"] * n}).to_csv(p, index=False)
-        assert sum(1 for _ in _stream_sequences_from_file(p, chunk_size=1_000)) == n
+        assert sum(1 for _ in _stream_id_seq_from_file(p, id_column=None, chunk_size=1_000)) == n
 
 
-class TestStreamGracerLabelled:
-    """Order-preserving (id, result) streaming across all input shapes."""
+class TestStreamSequenceIds:
+    """stream() labels each result with its input ID, in order, across all
+    input shapes."""
 
     def test_iterable_of_str_uses_index_ids(self):
-        pairs = list(stream_with_ids([VH, VL], backend="nw"))
-        assert [i for i, _ in pairs] == ["0", "1"]
-        assert all(isinstance(r, SequenceResult) for _, r in pairs)
+        results = list(stream([VH, VL], backend="nw"))
+        assert [r.sequence_id for r in results] == ["0", "1"]
+        assert all(isinstance(r, SequenceResult) for r in results)
 
     def test_iterable_of_pairs_passes_ids_through(self):
-        pairs = list(stream_with_ids([("h1", VH), ("l1", VL)], backend="nw"))
-        assert [i for i, _ in pairs] == ["h1", "l1"]
+        results = list(stream([("h1", VH), ("l1", VL)], backend="nw"))
+        assert [r.sequence_id for r in results] == ["h1", "l1"]
 
     def test_fasta_path_uses_description_token(self, tmp_path):
         p = tmp_path / "in.fasta"
         p.write_text(f">heavy_chain some description\n{VH}\n>light_chain\n{VL}\n")
-        pairs = list(stream_with_ids(p, backend="nw"))
-        assert [i for i, _ in pairs] == ["heavy_chain", "light_chain"]
+        results = list(stream(p, backend="nw"))
+        assert [r.sequence_id for r in results] == ["heavy_chain", "light_chain"]
 
     def test_csv_path_uses_sequence_id_column_when_present(self, tmp_path):
         import pandas as pd
         p = tmp_path / "in.csv"
         pd.DataFrame({"sequence_id": ["s_H", "s_L"], "sequence_aa": [VH, VL]}).to_csv(p, index=False)
-        pairs = list(stream_with_ids(p, backend="nw"))
-        assert [i for i, _ in pairs] == ["s_H", "s_L"]
+        results = list(stream(p, backend="nw"))
+        assert [r.sequence_id for r in results] == ["s_H", "s_L"]
 
     def test_csv_path_falls_back_to_row_index(self, tmp_path):
         import pandas as pd
         p = tmp_path / "in.csv"
         pd.DataFrame({"sequence_aa": [VH, VL]}).to_csv(p, index=False)
-        pairs = list(stream_with_ids(p, backend="nw"))
-        assert [i for i, _ in pairs] == ["0", "1"]
+        results = list(stream(p, backend="nw"))
+        assert [r.sequence_id for r in results] == ["0", "1"]
 
     def test_parquet_path_uses_sequence_id_column_when_present(self, tmp_path):
         import pandas as pd
         p = tmp_path / "in.parquet"
         pd.DataFrame({"sequence_id": ["p_H", "p_L"], "sequence_aa": [VH, VL]}).to_parquet(p, index=False)
-        pairs = list(stream_with_ids(p, backend="nw"))
-        assert [i for i, _ in pairs] == ["p_H", "p_L"]
+        results = list(stream(p, backend="nw"))
+        assert [r.sequence_id for r in results] == ["p_H", "p_L"]
 
     def test_order_preserved(self):
         seqs = [(f"s{i}", VH if i % 2 == 0 else VL) for i in range(6)]
-        pairs = list(stream_with_ids(seqs, backend="nw"))
-        assert [i for i, _ in pairs] == [i for i, _ in seqs]
+        results = list(stream(seqs, backend="nw"))
+        assert [r.sequence_id for r in results] == [i for i, _ in seqs]
+
+    def test_duplicates_in_a_batch_keep_their_own_ids(self):
+        results = list(stream([("a", VH), ("b", VH)], backend="nw"))
+        assert [r.sequence_id for r in results] == ["a", "b"]
+        assert results[0] is not results[1]
 
 
 class TestAnnotate:
@@ -345,12 +350,17 @@ class TestAnnotate:
 class TestRunGracerFromFile:
     """Path input for number + ID propagation into GracerResults.to_pandas()."""
 
-    def test_list_input_unchanged(self):
-        # Backwards compat: list[str] still works exactly as before.
+    def test_list_input_uses_index_ids(self):
+        # Stringified, as stream(), annotate() and the tabular fallback give them.
         results = number([VH, VL], backend="nw")
         assert len(results) == 2
-        df = results.to_pandas()
-        assert list(df["sequence_id"]) == [0, 1]
+        assert [r.sequence_id for r in results] == ["0", "1"]
+        assert list(results.to_pandas()["sequence_id"]) == ["0", "1"]
+
+    def test_pairs_input_passes_ids_through(self):
+        results = number([("h1", VH), ("l1", VL)], backend="nw")
+        assert [r.sequence_id for r in results] == ["h1", "l1"]
+        assert [r.sequence for r in results] == [VH, VL]
 
     def test_fasta_path_carries_descriptions_into_to_pandas(self, tmp_path):
         p = tmp_path / "in.fasta"
@@ -390,6 +400,9 @@ class TestRunGracerFromFile:
         assert len(results) == 2
         ids = list(results.to_pandas()["sequence_id"])
         assert ids == ["first", "second"]
+        # Aligned once, but each occurrence is its own result carrying its own ID.
+        assert [r.sequence_id for r in results] == ["first", "second"]
+        assert results[0] is not results[1]
 
 
 SCFV = VH + "GGGGSGGGGSGGGGS" + VL
@@ -405,7 +418,7 @@ def _reference_annotate(seqs, outfile, fmt, annotate_regions=False, **kw):
         airr_tsv_output,
     )
     writer = {"tsv": airr_tsv_output, "csv": airr_csv_output, "parquet": airr_parquet_output}[fmt]
-    writer(stream_with_ids(seqs, **kw), str(outfile), annotate_regions=annotate_regions)
+    writer(stream(seqs, **kw), str(outfile), annotate_regions=annotate_regions)
 
 
 def _same_output(a: Path, b: Path, fmt: str) -> bool:
@@ -681,7 +694,7 @@ class TestParquetPartsWithDisagreeingTypes:
         from gracer.annotation.output import airr_parquet_output
         out = tmp_path / "out.parquet"
         airr_parquet_output(
-            stream_with_ids(self.SEQS, ncpu=1, backend="nw", assign_germline=True),
+            stream(self.SEQS, ncpu=1, backend="nw", assign_germline=True),
             str(out), chunk_size=2,
         )
         assert pq.read_table(out).column("d2_call").to_pylist() == self._expected_d2()
@@ -707,7 +720,7 @@ class TestParquetPartsWithDisagreeingTypes:
         a, b = tmp_path / "new.parquet", tmp_path / "ref.parquet"
         annotate(self.SEQS, str(a), ncpu=1, backend="nw", assign_germline=True)
         airr_parquet_output(
-            stream_with_ids(self.SEQS, ncpu=1, backend="nw", assign_germline=True),
+            stream(self.SEQS, ncpu=1, backend="nw", assign_germline=True),
             str(b), chunk_size=2,
         )
         assert _same_output(a, b, "parquet")

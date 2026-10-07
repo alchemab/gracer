@@ -65,14 +65,13 @@ Returns `GracerResults` — one `SequenceResult` per input sequence, in the same
 
 Related entry points share the same parameters:
 
-- `stream(sequences, ...)` — generator variant; yields `SequenceResult` per input (bounded memory).
-- `stream_with_ids(input, ...)` — same, but yields `(id, result)` pairs; also accepts iterables of `(id, seq)` tuples.
+- `stream(sequences, ...)` — generator variant; yields `SequenceResult` per input (bounded memory). Duplicates are removed per batch rather than across the whole input.
 - `number_dataframe(df, ...)` — takes a DataFrame with a `sequence_aa` column, returns a joined DataFrame.
 - `annotate(input, outfile, ...)` — end-to-end file-in-file-out, writes TSV/CSV/Parquet. This is what the `gracer` CLI runs; the CLI only parses and validates arguments, then calls it. Pass `progress=fn` to be called with the number of input sequences finished since the last call (per batch on the `hmmer`/`nw` backends), which is how the CLI drives its progress display.
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `sequences` | `list[str] \| str \| Path` | — | Amino-acid sequences (or nucleotide when `backend="igblastn"`), or path to FASTA/TSV/CSV/Parquet |
+| `sequences` | iterable of `str` or `(id, str)`, or `str \| Path` | — | Amino-acid sequences (or nucleotide when `backend="igblastn"`), `(id, sequence)` pairs, or path to FASTA/TSV/CSV/Parquet |
 | `scheme` | `str` | `"imgt"` | Numbering scheme: `imgt`, `chothia`, `chothia_legacy`, `kabat`, `martin`, `aho`. `chothia_legacy` numbers as `chothia` but keeps the pre-June-2021 CDR boundaries (see `docs/cli-reference.md`) |
 | `assign_germline` | `bool` | `False` | Assign closest V/J germline genes (implied by `assign_d_gene` / `assign_c_gene`) |
 | `assign_d_gene` | `bool` | `False` | Also assign D gene (IGH, TRB, TRD only; implies `assign_germline=True`) |
@@ -86,6 +85,7 @@ Related entry points share the same parameters:
 
 ```text
 input sequence → number() → SequenceResult
+                                   ├── sequence_id
                                    ├── sequence
                                    ├── top_score
                                    ├── hit_table
@@ -102,7 +102,7 @@ Most sequences yield a single `DomainResult`. Multi-domain constructs (scFv, bis
 
 ## `SequenceResult`
 
-One result per input sequence (`sequence`, `domains`, `top_score`, `hit_table`, `unnumbered_domains`). `unnumbered_domains` counts domains the aligner found but the numbering scheme could not number: a CDR needed more insertion codes than the scheme has (see [long CDRs](numbering-schemes.md#long-cdrs-and-insertion-codes)). They are not in `domains`. All `DomainResult` attributes are also accessible directly on `SequenceResult` as convenience properties that delegate to `domains[0]` and return `None` when no domain was found — `results[0].chain_type` is equivalent to `results[0].domains[0].chain_type`.
+One result per input sequence (`sequence_id`, `sequence`, `domains`, `top_score`, `hit_table`, `unnumbered_domains`). `sequence_id` is the first token of the FASTA description, the tabular `id_column` value (else the row index), the ID of an `(id, sequence)` pair, or the 0-based index of a plain sequence, always as a string; `to_pandas()` and the AIRR writers put it in the `sequence_id` column. `unnumbered_domains` counts domains the aligner found but the numbering scheme could not number: a CDR needed more insertion codes than the scheme has (see [long CDRs](numbering-schemes.md#long-cdrs-and-insertion-codes)). They are not in `domains`. All `DomainResult` attributes are also accessible directly on `SequenceResult` as convenience properties that delegate to `domains[0]` and return `None` when no domain was found — `results[0].chain_type` is equivalent to `results[0].domains[0].chain_type`.
 
 For **multi-domain sequences** (scFv, bispecifics under `backend="hmmer"`) the convenience properties still return `domains[0]` only; iterate `.domains` for full coverage. A `UserWarning` is emitted the first time this happens so silent data loss is easy to spot.
 

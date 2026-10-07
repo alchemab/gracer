@@ -514,6 +514,10 @@ class SequenceResult:
     # needed more insertion codes than the scheme has. They are not in
     # ``domains``, so a sequence whose only domain was declined is unannotated.
     unnumbered_domains: int = 0
+    # The input record's ID: the first token of a FASTA description, the
+    # tabular ``id_column`` value (else the row index), the ID of an
+    # ``(id, sequence)`` pair, or the 0-based index of a plain sequence.
+    sequence_id: str | None = None
 
     def _domain0(self) -> "DomainResult | None":
         if len(self.domains) > 1:
@@ -594,13 +598,8 @@ class SequenceResult:
 class GracerResults:
     """List-like container of SequenceResult objects returned by :func:`gracer.number`."""
 
-    def __init__(
-        self,
-        results: "list[SequenceResult]",
-        sequence_ids: "list[str] | None" = None,
-    ) -> None:
+    def __init__(self, results: "list[SequenceResult]") -> None:
         self._results = results
-        self._sequence_ids = sequence_ids
 
     def __iter__(self) -> "Iterator[SequenceResult]":
         return iter(self._results)
@@ -621,14 +620,11 @@ class GracerResults:
     ) -> object:
         """Convert results to a pandas DataFrame. See :func:`gracer.to_dataframe` for column docs.
 
-        When ``seq_ids`` is omitted, uses IDs captured from the input source
-        (FASTA description / tabular ``sequence_id`` column) if
-        :func:`gracer.number` was called with a path — otherwise defaults to
-        0-based row indices.
+        When ``seq_ids`` is omitted, ``sequence_id`` holds each result's
+        :attr:`SequenceResult.sequence_id`.
 
         ``annotate_regions=True`` appends per-region ``fwr1_aa`` … ``fwr4_aa``
         columns to the output.
         """
         from .annotation.output import to_dataframe
-        ids = seq_ids if seq_ids is not None else self._sequence_ids
-        return to_dataframe(self._results, seq_ids=ids, annotate_regions=annotate_regions)
+        return to_dataframe(self._results, seq_ids=seq_ids, annotate_regions=annotate_regions)

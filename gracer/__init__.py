@@ -8,7 +8,6 @@ __all__ = [
     "GracerResults",
     "number",
     "stream",
-    "stream_with_ids",
     "annotate",
     "number_dataframe",
     "to_dataframe",
@@ -41,7 +40,6 @@ def __getattr__(name: str) -> object:
     if name in (
         "number",
         "stream",
-        "stream_with_ids",
         "annotate",
         "number_dataframe",
         "to_dataframe",
@@ -51,13 +49,11 @@ def __getattr__(name: str) -> object:
             number,
             number_dataframe,
             stream,
-            stream_with_ids,
             to_dataframe,
         )
         globals().update(
             number=number,
             stream=stream,
-            stream_with_ids=stream_with_ids,
             annotate=annotate,
             number_dataframe=number_dataframe,
             to_dataframe=to_dataframe,

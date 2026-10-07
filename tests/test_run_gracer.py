@@ -170,7 +170,7 @@ def test_tsv_and_dataframe_share_columns(tmp_path, annotate_regions):
 
     tsv_path = tmp_path / "out.tsv"
     airr_tsv_output(
-        ((str(i), r) for i, r in enumerate(results._results)),
+        results,
         str(tsv_path),
         annotate_regions=annotate_regions,
     )
@@ -222,9 +222,7 @@ def test_tsv_output_preserves_late_appearing_position_columns(tmp_path):
     assert insertion_keys, "test setup: no insertion positions produced by the antibody fixtures"
 
     out = tmp_path / "out.tsv"
-    airr_tsv_output(
-        ((str(i), r) for i, r in enumerate(results._results)),
-        str(out),
+    airr_tsv_output(results, str(out),
     )
     df = pd.read_csv(out, sep="\t", dtype=str, keep_default_na=False, na_values=[""])
     for key in insertion_keys:

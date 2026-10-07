@@ -37,22 +37,6 @@ def _classify_suffix(path: Path) -> tuple[str, str, bool]:
     return suffix, base_suffix, is_gz
 
 
-def _stream_sequences_from_file(
-    filepath: Union[str, "Path"],
-    sequence_column: str = "sequence_aa",
-    chunk_size: int = _TABULAR_READ_CHUNK,
-) -> Iterator[str]:
-    """Yield sequences one-by-one from FASTA, CSV/TSV, or Parquet at
-    ``filepath``: :func:`_stream_id_seq_from_file` without the IDs, so no ID
-    column is read. Used by :func:`gracer.stream` when a path is passed
-    instead of an iterable.
-    """
-    for _, seq in _stream_id_seq_from_file(
-        filepath, sequence_column, id_column=None, chunk_size=chunk_size,
-    ):
-        yield seq
-
-
 def _stream_id_seq_from_file(
     filepath: Union[str, "Path"],
     sequence_column: str = "sequence_aa",

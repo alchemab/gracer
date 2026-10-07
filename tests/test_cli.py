@@ -297,7 +297,7 @@ class TestCLIIsALayerOverTheAPI:
         src = inspect.getsource(cli_run)
         for symbol in ("airr_tsv_output", "airr_csv_output", "airr_parquet_output"):
             assert symbol not in src, f"CLI references {symbol}; it should call annotate()"
-        assert "stream_with_ids(" not in src
+        assert "stream(" not in src
 
 
 class TestAnnotateProgressCallback:

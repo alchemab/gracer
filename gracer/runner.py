@@ -23,8 +23,6 @@ from .io import (
     _FASTA_SUFFIXES,
     _infer_output_format,
     _iter_id_seq_pairs,
-    _stream_id_seq_from_file,
-    _stream_sequences_from_file,
 )
 from .annotation.germline import (
     _batch_germline_assignment,
@@ -1271,15 +1269,29 @@ def _igblast_runner(backend: str) -> Callable[..., list[SequenceResult]]:
     return run_igblastp if backend == "igblastp" else run_igblastn
 
 
-def _for_input(result: SequenceResult, sequence: str) -> SequenceResult:
+def _for_input(result: SequenceResult, sequence: str, sequence_id: str) -> SequenceResult:
     """*result* as its own object for one input occurrence; duplicates in the
     input were aligned once and share their domains. Built directly rather
     than with dataclasses.replace, which costs ~3x as much per sequence."""
     return SequenceResult(
         sequence=sequence, domains=result.domains,
         top_score=result.top_score, hit_table=result.hit_table,
-        unnumbered_domains=result.unnumbered_domains,
+        unnumbered_domains=result.unnumbered_domains, sequence_id=sequence_id,
     )
+
+
+def _run_igblast(
+    backend: str, ids: list[str], seqs: list[str], species: list[str] | None,
+    restrict: frozenset[str] | set[str] | None, ncpu: int,
+) -> list[SequenceResult]:
+    """One igblast run over ``seqs``, each result labelled with its ID. IgBLAST
+    gets positional query names, since input IDs need be neither unique nor
+    free of whitespace."""
+    named = [(str(i), s) for i, s in enumerate(seqs)]
+    results = _igblast_runner(backend)(named, species=species, restrict=restrict, ncpu=ncpu)
+    for res, sid in zip(results, ids):
+        res.sequence_id = sid
+    return results
 
 
 def _dedup_batch(batch: list[str]) -> tuple[list[tuple[str, str]], list[int]]:
@@ -1354,7 +1366,7 @@ def _pool_init_for(
 
 
 def number(
-    sequences: "list[str] | str | Path",
+    sequences: "Iterable[str] | Iterable[tuple[str, str]] | str | Path",
     ncpu: int | None = None,
     scheme: str = "imgt",
     database: str = "germline",
@@ -1371,15 +1383,15 @@ def number(
     id_column: str = "sequence_id",
 ) -> GracerResults:
     """
-    Accepts a list of amino-acid sequence strings, or a ``str`` / ``pathlib.Path``
-    pointing to a FASTA (.fa/.fasta/.faa/.fna[.gz]), AIRR TSV (.tsv), CSV (.csv), or
-    Parquet (.parquet) file. Returns GracerResults, one SequenceResult per
-    input sequence in the same order.
+    Accepts amino-acid sequence strings, ``(id, sequence)`` pairs, or a
+    ``str`` / ``pathlib.Path`` pointing to a FASTA (.fa/.fasta/.faa/.fna[.gz]),
+    AIRR TSV (.tsv), CSV (.csv), or Parquet (.parquet) file. Returns
+    GracerResults, one SequenceResult per input sequence in the same order.
 
-    When a path is passed, per-sequence IDs are extracted from the FASTA
-    description or the tabular ``id_column`` (falling back to row index) and
-    threaded into the returned :class:`GracerResults`, so ``result.to_pandas()``
-    populates ``sequence_id`` with them.
+    Each result's ``sequence_id`` is the first token of its FASTA description,
+    the tabular ``id_column`` value (else the row index), the ID of its
+    ``(id, sequence)`` pair, or the 0-based index of a plain sequence;
+    ``result.to_pandas()`` writes it to the ``sequence_id`` column.
 
     backend selects the alignment engine:
       "hmmer"    – pyhmmer HMMER3 scan (default, supports multi-domain).
@@ -1414,23 +1426,17 @@ def number(
     """
     _validate_backend(backend)
 
-    sequence_ids: list[str] | None = None
-    if isinstance(sequences, (str, Path)):
-        pairs = list(_stream_id_seq_from_file(
-            sequences, sequence_column=sequence_column, id_column=id_column,
-        ))
-        sequence_ids = [i for i, _ in pairs]
-        sequences = [s for _, s in pairs]
+    pairs = list(_iter_id_seq_pairs(sequences, sequence_column, id_column))
+    sequence_ids = [i for i, _ in pairs]
+    seqs = [s for _, s in pairs]
+    del pairs
 
     ncpu = _resolve_ncpu(ncpu)
 
     if backend in ("igblastp", "igblastn"):
-        named = [(str(i), s) for i, s in enumerate(sequences)]
-        return GracerResults(
-            _igblast_runner(backend)(named, species=species,
-                                     restrict=_as_chain_set(restrict), ncpu=ncpu),
-            sequence_ids=sequence_ids,
-        )
+        return GracerResults(_run_igblast(
+            backend, sequence_ids, seqs, species, _as_chain_set(restrict), ncpu,
+        ))
 
     opts, score_threshold = _prepare_run(
         backend, scheme, database, restrict,
@@ -1440,7 +1446,7 @@ def number(
 
     # Global dedup distinguishes number() from stream() (which dedups
     # per batch only). Identical sequences across the full input are scanned once.
-    all_named, original_to_unique = _dedup_batch(list(sequences))
+    all_named, original_to_unique = _dedup_batch(seqs)
 
     n_unique = len(all_named)
     logging.info(
@@ -1502,13 +1508,13 @@ def number(
     # input order allocates as much again, so it gets the same GC guard.
     with _gc_paused() if pool_width > 1 else contextlib.nullcontext():
         return GracerResults([
-            _for_input(unique_results[unique_idx], s)
-            for s, unique_idx in zip(sequences, original_to_unique)
-        ], sequence_ids=sequence_ids)
+            _for_input(unique_results[unique_idx], s, sid)
+            for s, sid, unique_idx in zip(seqs, sequence_ids, original_to_unique)
+        ])
 
 
 def stream(
-    input: "Iterable[str] | str | Path",
+    input: "Iterable[str] | Iterable[tuple[str, str]] | str | Path",
     ncpu: int | None = None,
     scheme: str = "imgt",
     database: str = "germline",
@@ -1522,6 +1528,7 @@ def stream(
     batch_size: int = 2_000,
     backend: str = "hmmer",
     sequence_column: str = "sequence_aa",
+    id_column: str = "sequence_id",
 ) -> Iterator[SequenceResult]:
     """
     Generator variant of :func:`number`. Yields one SequenceResult per input
@@ -1529,32 +1536,28 @@ def stream(
 
     ``input`` may be:
       - an iterable of amino-acid sequence strings (list, generator,
-        pandas Series, etc.), or
+        pandas Series, etc.),
+      - an iterable of ``(id, sequence)`` pairs, or
       - a ``str`` / ``pathlib.Path`` pointing to a FASTA (.fa/.fasta/.faa/.fna,
         optionally .gz), AIRR TSV (.tsv), CSV (.csv), or Parquet (.parquet)
         file. Tabular inputs must contain a ``sequence_column`` column
-        (default ``sequence_aa``). FASTA is streamed record-by-record;
-        tabular formats are loaded via pandas then iterated.
+        (default ``sequence_aa``). Files are read record by record (FASTA)
+        or in chunks (tabular).
 
-    Peak memory is O(``batch_size``) for FASTA and iterable inputs. Tabular
-    inputs are limited by pandas' whole-file read.
+    Each result's ``sequence_id`` is set as :func:`number` sets it: the first
+    token of the FASTA description, the tabular ``id_column`` value (else the
+    row index), the pair's ID, or the 0-based index of a plain sequence.
+
+    Peak memory is O(``batch_size``).
 
     Trade-off vs :func:`number`: deduplication is per-batch only. Identical
     sequences that land in different batches are each scanned independently.
-    Sequence IDs are not tracked — use :func:`stream_with_ids` if you need
-    ``(id, result)`` pairs (e.g. to preserve FASTA record IDs).
 
     See :func:`number` for full parameter semantics.
     """
     _validate_backend(backend)
-    if isinstance(input, (str, Path)):
-        sequences: Iterable[str] = _stream_sequences_from_file(
-            input, sequence_column=sequence_column
-        )
-    else:
-        sequences = input
     return _stream_iter(
-        sequences,
+        _iter_id_seq_pairs(input, sequence_column, id_column),
         ncpu=ncpu,
         scheme=scheme,
         database=database,
@@ -1575,7 +1578,7 @@ def stream(
 
 
 def _stream_iter(
-    sequences: "Iterable[str] | Iterable[tuple[str, str]]",
+    pairs: Iterable[tuple[str, str]],
     ncpu: int | None = None,
     scheme: str = "imgt",
     database: str = "germline",
@@ -1592,26 +1595,28 @@ def _stream_iter(
     _pool_holder: dict[str, Any] | None = None,
     _total_hint: int | None = None,
 ) -> Iterator[Any]:
-    """Internal streaming implementation. Callers should use :func:`stream`.
+    """Internal streaming implementation over ``(id, sequence)`` pairs.
+    Callers should use :func:`stream`.
 
     Two private modes serve :func:`annotate`: with ``_emit_rows`` set (to
-    ``(annotate_regions, call_id)``) ``sequences`` must yield ``(id, sequence)``
-    pairs and the generator yields one :class:`_RowBatch` per batch — AIRR
-    rows built inside the pool workers — instead of SequenceResults. With
+    ``(annotate_regions, call_id)``) the generator yields one
+    :class:`_RowBatch` per batch — AIRR rows built inside the pool workers —
+    instead of SequenceResults. With
     ``_pool_holder`` given, any Pool this generator spawns is stored under
     ``"pool"`` and left running for the caller to reuse (for formatting the
     output parts) and terminate.
     """
     ncpu = _resolve_ncpu(ncpu)
 
-    # The igblast backends never see the (id, sequence) rows mode — annotate()
-    # routes only hmmer/nw there — so they take plain sequences.
+    # The igblast backends never see the rows mode — annotate() routes only
+    # hmmer/nw there.
     if backend in ("igblastp", "igblastn"):
-        run_igblast = _igblast_runner(backend)
         chains = _as_chain_set(restrict)
-        for ig_batch in _grouper(batch_size, sequences):
-            named = [(str(i), str(s)) for i, s in enumerate(ig_batch)]
-            yield from run_igblast(named, species=species, restrict=chains, ncpu=ncpu)
+        for ig_batch in _grouper(batch_size, pairs):
+            yield from _run_igblast(
+                backend, [i for i, _ in ig_batch], [s for _, s in ig_batch],
+                species, chains, ncpu,
+            )
         return
 
     opts, score_threshold = _prepare_run(
@@ -1620,24 +1625,17 @@ def _stream_iter(
     )
     scheme, restrict = opts.scheme, opts.restrict
 
-    def _unpack(items: list[Any]) -> tuple[list[str] | None, list[str]]:
-        """Rows mode carries (id, seq) pairs; the result mode plain sequences."""
-        if _emit_rows is None:
-            return None, items
-        return [i for i, _ in items], [s for _, s in items]
-
     def _finish(
-        unique_out: Any, batch: list[str], batch_to_unique: list[int], ids: list[str] | None,
+        unique_out: Any, batch: list[str], batch_to_unique: list[int], ids: list[str],
     ) -> Iterator[Any]:
         """Expand one batch's unique results back to input order."""
         if _emit_rows is None:
             if backend == "nw":
                 _maybe_notify_nw_truncation(unique_out)
             _maybe_notify_unnumbered(unique_out, scheme)
-            for s, unique_idx in zip(batch, batch_to_unique):
-                yield _for_input(unique_out[unique_idx], s)
+            for s, sid, unique_idx in zip(batch, ids, batch_to_unique):
+                yield _for_input(unique_out[unique_idx], s, sid)
         else:
-            assert ids is not None
             rb = _row_batch(unique_out, ids, batch_to_unique)
             _notify_nw_truncation(rb.nw_truncation_msg)
             _notify_unnumbered(rb.unnumbered, scheme)
@@ -1677,10 +1675,11 @@ def _stream_iter(
     # whatever the consumer does with this one (the writer's spill), overlap
     # the workers' compute instead of idling them. Batches still come out in
     # input order.
-    pending: tuple[Callable[[], Any], list[str], list[int], list[str] | None] | None = None
+    pending: tuple[Callable[[], Any], list[str], list[int], list[str]] | None = None
     try:
-        for items in _grouper(batch_size, sequences):
-            ids, batch = _unpack(items)
+        for items in _grouper(batch_size, pairs):
+            ids = [i for i, _ in items]
+            batch = [s for _, s in items]
             unique_seqs, batch_to_unique = _dedup_batch(batch)
             seen_unique += len(unique_seqs)
             if pool is None and ncpu > 1 and (spawn_now or seen_unique >= gate):
@@ -1769,7 +1768,9 @@ def number_dataframe(
 
     results = list(
         stream(
-            input_df[sequence_column],
+            # A list rather than the Series, so stream() can size its pool
+            # from the length instead of ramping it.
+            input_df[sequence_column].tolist(),
             ncpu=ncpu,
             scheme=scheme,
             database=database,
@@ -1800,69 +1801,6 @@ def number_dataframe(
     return merged.drop(columns=[_row_key])
 
 
-def stream_with_ids(
-    input: "Iterable[str] | Iterable[tuple[str, str]] | str | Path",
-    ncpu: int | None = None,
-    scheme: str = "imgt",
-    database: str = "germline",
-    restrict: Iterable[str] | None = None,
-    assign_germline: bool = False,
-    assign_d_gene: bool = False,
-    assign_c_gene: bool = False,
-    fill_fwr1: bool = False,
-    species: list[str] | None = None,
-    score_threshold: float | None = None,
-    batch_size: int = 2_000,
-    backend: str = "hmmer",
-    sequence_column: str = "sequence_aa",
-    id_column: str = "sequence_id",
-) -> Iterator[tuple[str, SequenceResult]]:
-    """Streaming variant of :func:`stream` that also yields per-sequence
-    IDs, so results can be written to AIRR output without buffering an ID list
-    up front.
-
-    ``input`` accepts the same shapes as :func:`stream`, plus an iterable of
-    ``(id, sequence)`` tuples. IDs come from:
-
-    - FASTA: first whitespace-separated token of the record description.
-    - Tabular: ``id_column`` value if present, else a 0-based row index.
-    - Iterable of str: 0-based enumeration index.
-    - Iterable of ``(id, seq)`` tuples: passed through unchanged.
-
-    Peak memory remains O(``batch_size``) — IDs travel through a bounded
-    in-memory queue matched to the streaming batch.
-
-    See :func:`number` for shared parameter semantics (``backend``, ``species``,
-    ``score_threshold``, ``ncpu``, ``batch_size``, etc.).
-    """
-    from collections import deque
-
-    id_seq_iter = _iter_id_seq_pairs(input, sequence_column, id_column)
-    id_queue: deque[str] = deque()
-
-    def _seq_gen() -> Iterator[str]:
-        for id_, seq in id_seq_iter:
-            id_queue.append(id_)
-            yield seq
-
-    for result in stream(
-        _seq_gen(),
-        ncpu=ncpu,
-        scheme=scheme,
-        database=database,
-        restrict=restrict,
-        assign_germline=assign_germline,
-        assign_d_gene=assign_d_gene,
-        assign_c_gene=assign_c_gene,
-        fill_fwr1=fill_fwr1,
-        species=species,
-        score_threshold=score_threshold,
-        batch_size=batch_size,
-        backend=backend,
-    ):
-        yield id_queue.popleft(), result
-
-
 # Ticks per batch: the hmmer/nw path hands the writer whole _RowBatch objects,
 # so batch_size (default 2_000) is the natural granularity.
 def _tick_batches(
@@ -1879,11 +1817,11 @@ _PROGRESS_TICK = 500
 
 
 def _tick_results(
-    labelled: "Iterator[tuple[str, SequenceResult]]", progress: "Callable[[int], None]",
-) -> "Iterator[tuple[str, SequenceResult]]":
+    results: "Iterator[SequenceResult]", progress: "Callable[[int], None]",
+) -> "Iterator[SequenceResult]":
     pending = 0
-    for pair in labelled:
-        yield pair
+    for res in results:
+        yield res
         pending += 1
         if pending >= _PROGRESS_TICK:
             progress(pending)
@@ -1977,7 +1915,7 @@ def annotate(
         "parquet": airr_parquet_output,
     }[fmt]
 
-    labelled = stream_with_ids(
+    results = stream(
         input,
         ncpu=ncpu,
         scheme=scheme,
@@ -1995,5 +1933,5 @@ def annotate(
         id_column=id_column,
     )
     if progress is not None:
-        labelled = _tick_results(labelled, progress)
-    writer(labelled, outfile, annotate_regions=annotate_regions)
+        results = _tick_results(results, progress)
+    writer(results, outfile, annotate_regions=annotate_regions)

@@ -1262,23 +1262,29 @@ def write_row_batches(
         shutil.rmtree(tmpdir, ignore_errors=True)
 
 
+def _labelled(results: Iterable["SequenceResult"]) -> Iterator[tuple[str, "SequenceResult"]]:
+    """``(sequence_id, result)`` pairs for the writer; a result without an ID
+    is labelled with its 0-based index, as :func:`to_dataframe` does."""
+    for i, res in enumerate(results):
+        yield (res.sequence_id if res.sequence_id is not None else str(i)), res
+
+
 def airr_tsv_output(
-    labelled_results: Iterable[tuple[str, "SequenceResult"]],
+    results: Iterable["SequenceResult"],
     outfile: str,
     annotate_regions: bool = False,
     chunk_size: int = 50_000,
 ) -> None:
     """
-    Stream ``(sequence_id, SequenceResult)`` pairs into an AIRR-format TSV file.
+    Stream SequenceResults into an AIRR-format TSV file.
     Peak memory is bounded by ``chunk_size`` rows (default 50k) — the full
     result set is never held in RAM.
 
     Parameters
     ----------
-    labelled_results : iterable of ``(sequence_id, SequenceResult)`` pairs.
-                       Typically produced by :func:`gracer.stream_with_ids` or
-                       by zipping a caller-supplied ID stream onto
-                       :func:`gracer.stream` output.
+    results          : iterable of SequenceResults, typically from
+                       :func:`gracer.stream`. Each row's ``sequence_id`` is the
+                       result's own, or its 0-based index when it has none.
     outfile          : destination path, or ``"-"`` for stdout.
     annotate_regions : when True, append fwr1_aa … fwr4_aa columns.
     chunk_size       : rows buffered per intermediate spill (memory/IO tradeoff).
@@ -1288,7 +1294,7 @@ def airr_tsv_output(
     top_score column shows the best bitscore found.
     """
     _stream_write(
-        labelled_results,
+        _labelled(results),
         outfile,
         fmt="tsv",
         annotate_regions=annotate_regions,
@@ -1297,20 +1303,19 @@ def airr_tsv_output(
 
 
 def airr_csv_output(
-    labelled_results: Iterable[tuple[str, "SequenceResult"]],
+    results: Iterable["SequenceResult"],
     outfile: str,
     annotate_regions: bool = False,
     chunk_size: int = 50_000,
 ) -> None:
-    """Stream ``(sequence_id, SequenceResult)`` pairs into an AIRR-format CSV
-    file (comma-delimited).
+    """Stream SequenceResults into an AIRR-format CSV file (comma-delimited).
 
     Semantics identical to :func:`airr_tsv_output` except columns are separated
     by ``,`` instead of ``\\t``. ``outfile`` may be a path, ``"-"`` for stdout,
     or a ``.gz`` path for gzip-compressed output.
     """
     _stream_write(
-        labelled_results,
+        _labelled(results),
         outfile,
         fmt="csv",
         annotate_regions=annotate_regions,
@@ -1319,13 +1324,13 @@ def airr_csv_output(
 
 
 def airr_parquet_output(
-    labelled_results: Iterable[tuple[str, "SequenceResult"]],
+    results: Iterable["SequenceResult"],
     outfile: str,
     annotate_regions: bool = False,
     chunk_size: int = 50_000,
 ) -> None:
     """
-    Stream ``(sequence_id, SequenceResult)`` pairs into a Parquet file with the
+    Stream SequenceResults into a Parquet file with the
     same column set as :func:`airr_tsv_output`. Position columns are sorted
     deterministically by (integer_position, insertion_rank). Absent/gap
     positions and empty meta fields are stored as native nulls rather than
@@ -1342,7 +1347,7 @@ def airr_parquet_output(
             "Parquet files have built-in columnar compression; do not add a '.gz' suffix."
         )
     _stream_write(
-        labelled_results,
+        _labelled(results),
         outfile,
         fmt="parquet",
         annotate_regions=annotate_regions,
@@ -1400,7 +1405,8 @@ def to_dataframe(
         A list of SequenceResult objects, typically from :func:`gracer.number`.
     seq_ids :
         Optional list of identifiers (strings or ints) aligned with *results*.
-        Defaults to 0-based integer indices.
+        Defaults to each result's ``sequence_id``, or its 0-based index for a
+        result that has none.
     annotate_regions :
         When True, include fwr1_aa/cdr1_aa/fwr2_aa/cdr2_aa/fwr3_aa/cdr3_aa/fwr4_aa columns.
 
@@ -1442,7 +1448,11 @@ def to_dataframe(
     meta_rows: list[dict[str, Any]] = []
     numbering_rows: list[dict[str, Any]] = []
     for i, res in enumerate(results):
-        sid = seq_ids[i] if seq_ids is not None else i
+        sid: str | int
+        if seq_ids is not None:
+            sid = seq_ids[i]
+        else:
+            sid = res.sequence_id if res.sequence_id is not None else i
         if not res.domains:
             meta_rows.append(_unannotated_row(res, sid))
             numbering_rows.append({})

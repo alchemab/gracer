@@ -237,6 +237,16 @@ in a sequence batch at once (`_batch_germline_assignment`), rather than
 called per-domain. This amortises the overhead of loading and searching the
 germline BLAST-style database.
 
+V and J identity is the share of the germline's residues the read matches,
+counted over the IMGT positions from the read's first to its last numbered
+residue. A full-length read spans every position, so this is identity over
+the whole germline. A read that starts inside FWR1 or stops early is not
+scored on positions it never covered, which would otherwise favour any
+reference that is itself missing them: GENE-DB carries V references that
+start inside FWR1 without being flagged partial (IGKV2-40\*02 at IMGT 19,
+IGLV2-11\*03 at 9), and these used to take the call from the true gene on
+primer-truncated light chains.
+
 ### Python Pool parallelism
 
 All three entry points size the worker pool from the input, using the same

@@ -31,7 +31,7 @@ V/J columns are populated with `--assign-germline`. D gene columns (`d_call`, `d
 | `evalue` | E-value of the accepted domain. Empty on the `nw` backend (no null model) |
 | `v_call` | V gene name |
 | `v_call_species` | Species of the assigned V gene |
-| `v_aa_identity` | Fractional amino-acid identity of the V region to the assigned germline (`hmmer`, `nw`, `igblastp`) |
+| `v_aa_identity` | Fractional amino-acid identity of the V region to the assigned germline (`hmmer`, `nw`, `igblastp`). On `hmmer`/`nw`, scored over the germline positions between the read's first and last numbered residue, so a truncated read is not penalised for what it never covered |
 | `v_identity` | Fractional nucleotide identity of the V alignment, from IgBLAST (`igblastn` only) |
 | `v_aa_mismatch` | Mismatch count in the V region |
 | `v_numbering_start`, `v_numbering_end` | First and last scheme position numbered in the V region (up to the end of FWR3), in the chosen `--scheme` (`hmmer`, `nw`) |
@@ -52,7 +52,7 @@ V/J columns are populated with `--assign-germline`. D gene columns (`d_call`, `d
 | `d2_frame` | Reading frame of the second D gene |
 | `j_call` | J gene name |
 | `j_call_species` | Species of the assigned J gene |
-| `j_aa_identity` | Fractional amino-acid identity of the J region to the assigned germline (`j_identity` on `igblastn`, nucleotide) |
+| `j_aa_identity` | Fractional amino-acid identity of the J region to the assigned germline (`j_identity` on `igblastn`, nucleotide). Scored over the read's span as `v_aa_identity` is |
 | `j_aa_mismatch` | Mismatch count in the J region |
 | `j_numbering_start`, `j_numbering_end` | First and last scheme position numbered in the J region (from the start of FWR4) (`hmmer`, `nw`) |
 | `j_germline_start`, `j_germline_end` | As `v_germline_*`, for the J alignment (IgBLAST backends) |

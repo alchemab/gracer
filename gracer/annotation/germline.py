@@ -76,7 +76,7 @@ all_species: list[str] = []
 
 # Layout: _germline_np[(gene_type, chain_type)] = {'names': [(sp, gene), ...],
 #                                                   'matrix': ndarray (n_genes, 128),
-#                                                   'n_nongap': ndarray (n_genes,)}
+#                                                   'nongap': ndarray (n_genes, 128) float32}
 _germline_np: dict[tuple[str, str], Any] = {}
 
 # D/C genes use variable-length raw AA sequences rather than the 128-state
@@ -135,7 +135,8 @@ def has_c_references(species: list[str] | None = None) -> bool:
 
 
 def _vj_matrix(gene_type: str, by_species: dict[str, dict[str, str]]) -> dict[str, Any] | None:
-    """The (n_genes, 128) matrix and per-gene counts for one V or J chain type."""
+    """The (n_genes, 128) matrix, its non-gap mask and per-gene CDR3 counts for
+    one V or J chain type."""
     names: list[tuple[str, str]] = []
     rows: list[Any] = []
     for species, alleles in by_species.items():
@@ -148,7 +149,7 @@ def _vj_matrix(gene_type: str, by_species: dict[str, dict[str, str]]) -> dict[st
     return {
         "names": names,
         "matrix": mat,
-        "n_nongap": (mat != ord("-")).sum(axis=1).astype(np.float32),
+        "nongap": (mat != ord("-")).astype(np.float32),
         "cdr3_len": (mat[:, _CDR3_SLICE[gene_type]] != ord("-")).sum(axis=1).astype(np.int32),
     }
 
@@ -536,18 +537,30 @@ def _compute_mismatch(query: Any, germline: Any) -> Any:
 def _best_germlines(
     query_arr: Any,
     matrix: Any,
-    n_nongap: Any,
+    nongap: Any,
     names: list[tuple[str, str]],
     exclude: Any = None,
 ) -> list[tuple[GermlineHit, int, int]]:
     """Best-identity germline per query row: ``(hit, aa_mismatch, row)``.
 
-    Identity is matches over the germline's non-gap positions. Columns in the
-    boolean ``exclude`` mask are scored -1 so they never win. ``tied`` lists
-    every germline sharing the best identity, when that identity is above 0.
+    Identity is matches over the germline's non-gap positions inside the
+    read's observed span, its first to last residue. Positions a truncated
+    read never covered count against no germline, so a reference that itself
+    starts or ends inside the span the read lacks gains nothing over a full
+    one (issues/09); a full-length read spans every position. ``nongap`` is
+    the germlines' (n, 128) non-gap mask. Columns in the boolean ``exclude``
+    mask are scored -1 so they never win. ``tied`` lists every germline
+    sharing the best identity, when that identity is above 0.
     """
     matches = ((matrix[None] == query_arr[:, None]) & (matrix[None] != ord("-"))).sum(axis=2)
-    ident = np.where(n_nongap > 0, matches / n_nongap, 0.0)
+    observed = query_arr != ord("-")
+    n_states = observed.shape[1]
+    first = observed.argmax(axis=1)
+    last = n_states - 1 - observed[:, ::-1].argmax(axis=1)
+    states = np.arange(n_states)
+    span = ((states >= first[:, None]) & (states <= last[:, None])).astype(np.float32)
+    in_span = span @ nongap.T  # (n_queries, n_germlines)
+    ident = np.where(in_span > 0, matches / np.maximum(in_span, 1), 0.0)
     if exclude is not None:
         ident[:, exclude] = -1.0
     best_indices = ident.argmax(axis=1)
@@ -575,7 +588,7 @@ def _assign_v_genes(
     chunk_idx: list[int],
     results: "list[GermlinesDict]",
     v_matrix: Any,
-    v_n_nongap: Any,
+    v_nongap: Any,
     v_names: list[tuple[str, str]],
     v_cdr3_len: Any,
 ) -> dict[str, list[tuple[int, int]]]:
@@ -583,11 +596,11 @@ def _assign_v_genes(
     Score query_arr against a pre-filtered V germline matrix.
     Writes v_gene / v_aa_mismatch into results[global_idx] and returns
     j_groups_by_species: species -> [(chunk_local_idx, global_idx)] for J scoring.
-    Caller is responsible for pre-filtering v_matrix/v_n_nongap/v_names to the
+    Caller is responsible for pre-filtering v_matrix/v_nongap/v_names to the
     relevant species — no masking is applied here.
     """
     j_groups_by_species: dict[str, list[tuple[int, int]]] = defaultdict(list)
-    best = _best_germlines(query_arr, v_matrix, v_n_nongap, v_names)
+    best = _best_germlines(query_arr, v_matrix, v_nongap, v_names)
     for chunk_local_idx, (global_idx, (hit, mismatch, row)) in enumerate(zip(chunk_idx, best)):
         results[global_idx]["v_gene"] = hit
         results[global_idx]["v_aa_mismatch"] = mismatch
@@ -620,7 +633,7 @@ def _assign_j_genes(
             )
         q = query_arr[[li for li, _ in species_domain_pairs]]
         best = _best_germlines(
-            q, j_data["matrix"], j_data["n_nongap"], j_names,
+            q, j_data["matrix"], j_data["nongap"], j_names,
             exclude=~_species_mask_cache[j_cache_key],
         )
         for (_, global_idx), (hit, mismatch, row) in zip(species_domain_pairs, best):
@@ -678,7 +691,7 @@ def _batch_germline_assignment(
         sp_indices = np.where(_species_mask_cache[cache_key])[0]
 
         v_matrix = v_data["matrix"][sp_indices]
-        v_n_nongap = v_data["n_nongap"][sp_indices]
+        v_nongap = v_data["nongap"][sp_indices]
         v_names = [v_data["names"][i] for i in sp_indices]
         v_cdr3_len = v_data["cdr3_len"][sp_indices]
 
@@ -694,7 +707,7 @@ def _batch_germline_assignment(
 
             j_groups_by_species = _assign_v_genes(
                 query_arr, chunk_idx, results,
-                v_matrix, v_n_nongap, v_names, v_cdr3_len,
+                v_matrix, v_nongap, v_names, v_cdr3_len,
             )
             _assign_j_genes(query_arr, chain_type, j_groups_by_species, results)
             if fill_fwr1:

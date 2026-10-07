@@ -3,7 +3,7 @@ source_priority: [gene_db, ogrdb, v_quest, custom_fasta]
 
 filters:
   exclude_pseudogenes: true
-  exclude_partial: true
+  exclude_partial: none
 
 ogrdb:
   enabled: false

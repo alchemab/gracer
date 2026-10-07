@@ -978,3 +978,53 @@ class TestPresetsArePinned:
         result = runner.invoke(app, ["db", "build", "--latest", "--force"])
         assert result.exit_code == 1, result.output
         assert "preset" in result.output
+
+
+class TestPartialFlag:
+    """IMGT's partial field must survive the fetchers' header rewrite, or
+    exclude_partial cannot see it. It used to be written empty, so the filter
+    never dropped a GENE-DB, OGRDB or V-QUEST record."""
+
+    _FASTA = (
+        ">A|IGKV9-1*01|Rattus norvegicus|F|V-REGION|1..300|300 nt|1| | | | |300+0=300| | |\n"
+        + "ATG" * 10 + "\n"
+        ">B|IGKV9-1*02|Rattus norvegicus|F|V-REGION|1..250|250 nt|1| | | | |250+50=300|partial in 5'| |\n"
+        + "ATG" * 10 + "\n"
+        ">C|IGKV9-1*03|Rattus norvegicus|F|V-REGION|1..280|280 nt|1| | | | |280+20=300|partial in 3'| |\n"
+        + "ATG" * 10 + "\n"
+        ">D|IGKV9-1*04|Rattus norvegicus|F|V-REGION|1..230|230 nt|1| | | | |230+70=300|partial in 5' and in 3' | |\n"
+        + "ATG" * 10 + "\n"
+    )
+
+    @pytest.mark.parametrize("mode,kept", [
+        ("none", {"*01", "*02", "*03", "*04"}),
+        ("5prime", {"*01", "*03"}),
+        ("all", {"*01"}),
+    ])
+    def test_filter_reads_the_flag_through_the_rewrite(self, tmp_path, mode, kept):
+        from gracer.build_database.format_alignments import read_alignment
+
+        _split_and_write(self._FASTA, output_dir=tmp_path)
+        (fasta,) = (tmp_path / "fasta").glob("*KV.fasta")
+        alleles = read_alignment(fasta, read_all=True, region_name="V-REGION", exclude_partial=mode)
+        assert {allele[-3:] for _, allele in alleles} == kept
+
+    def test_unflagged_header_is_unchanged(self):
+        from gracer.build_database._imgt import make_header
+
+        assert make_header("S", "A", "SP", "F", "R") == "S|A|SP|F|R||||||||||| | |"
+
+    @pytest.mark.parametrize("value,mode", [
+        (False, "none"), (True, "all"), ("none", "none"), ("5prime", "5prime"), ("all", "all"),
+    ])
+    def test_config_values(self, value, mode):
+        from gracer.build_database.pipeline import _partial_mode
+
+        assert _partial_mode(value) == mode
+
+    def test_config_rejects_unknown_value(self):
+        from gracer.build_database.pipeline import _partial_mode
+        from gracer.exceptions import DatabaseError
+
+        with pytest.raises(DatabaseError, match="exclude_partial"):
+            _partial_mode("3prime")

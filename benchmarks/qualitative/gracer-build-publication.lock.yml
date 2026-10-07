@@ -4,7 +4,7 @@ build_info:
   hmm_sha256: 0b9ddd840d62de1b7f8959feaaca94819370962f9139818941dda6827d1f466a
 custom_fasta: []
 filters:
-  exclude_partial: true
+  exclude_partial: none
   exclude_pseudogenes: true
 gene_db:
   enabled: true

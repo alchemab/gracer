@@ -42,7 +42,7 @@ from typing import IO, Any
 from Bio import SeqIO
 
 from . import key_to_label, label_to_key
-from ._imgt import IMGT_FIELDS
+from ._imgt import IMGT_FIELDS, partial_excluded
 from ..paths import PIPELINE_DIR
 
 amino_acids = sorted(list("QWERTYIPASDFGHKLCVNM"))
@@ -79,7 +79,7 @@ def read_alignment(
     read_all: bool = False,
     region_name: str = "",
     exclude_pseudogenes: bool = False,
-    exclude_partial: bool = False,
+    exclude_partial: str = "none",
     allow_stops: bool = False,
 ) -> GeneDict:
     """Read one per-species/chain/gene FASTA into ``{(species, allele): seq}``.
@@ -89,7 +89,8 @@ def read_alignment(
     that region (TR files pass ``""`` and so accept any one region), or the
     file holds C genes, whose records span several regions (CH1, CH2, ...)
     and are kept only when near-complete. *read_all* keeps every allele
-    rather than only ``*01``.
+    rather than only ``*01``. *exclude_partial* is one of
+    :data:`._imgt.PARTIAL_MODES`.
     """
     allowed = acid_set | {"X"} if allow_stops else acid_set
     records: GeneDict = {}
@@ -109,7 +110,7 @@ def read_alignment(
                     # V-QUEST ships ~93% of Chondrichthyes IGHV as "(F)".
                     if exclude_pseudogenes and fields["functionality"].strip("()[]") != "F":
                         continue
-                    if exclude_partial and fields["partial"].strip():
+                    if partial_excluded(fields["partial"], exclude_partial):
                         continue
                     if not read_all and fields["allele"].split("*")[-1].strip() != "01":
                         continue
@@ -386,7 +387,7 @@ def output_stockholm_all(
 def main(
     work_dir: str | Path | None = None,
     exclude_pseudogenes: bool = False,
-    exclude_partial: bool = False,
+    exclude_partial: str = "none",
 ) -> None:
     """
     *work_dir* – working directory containing fasta/ and alignments/ subdirectories.

@@ -14,4 +14,4 @@ gene_db:
 
 filters:
   exclude_pseudogenes: true  # Exclude pseudogenes (non-functional genes)
-  exclude_partial: true      # Exclude partial sequences
+  exclude_partial: 5prime    # Drop references IMGT flags partial in 5' (none | 5prime | all)

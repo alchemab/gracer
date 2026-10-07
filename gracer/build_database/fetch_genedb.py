@@ -282,6 +282,7 @@ class _Classified(NamedTuple):
     gene_type:     str
     functional:    str
     j_frame:       int   # 0 unless gene_type == "J" with parseable codon_start
+    partial:       str = ""  # IMGT's partial field, e.g. "partial in 5'"
 
 
 def _classify_record(
@@ -349,6 +350,7 @@ def _classify_record(
         gene_type     = gene_type,
         functional    = functional,
         j_frame       = j_frame,
+        partial       = parts[13].strip() if len(parts) > 13 else "",
     )
 
 
@@ -361,7 +363,7 @@ def _aa_records(c: _Classified, nt_seq: str) -> list[tuple[str, str]]:
     region = f"{c.gene_type}-REGION"
     if c.gene_type == "D":
         return [
-            (make_header("GENEDB", allele_f, c.species_label, c.functional, region), aa_seq)
+            (make_header("GENEDB", allele_f, c.species_label, c.functional, region, c.partial), aa_seq)
             for allele_f, aa_seq in _d_six_frame(c.allele, nt_seq)
         ]
     if c.gene_type == "V":
@@ -370,7 +372,7 @@ def _aa_records(c: _Classified, nt_seq: str) -> list[tuple[str, str]]:
         aa_seq = _translate(nt_seq, c.j_frame)
     if not aa_seq:
         return []
-    return [(make_header("GENEDB", c.allele, c.species_label, c.functional, region), aa_seq)]
+    return [(make_header("GENEDB", c.allele, c.species_label, c.functional, region, c.partial), aa_seq)]
 
 
 def _accumulate_buckets(
@@ -394,6 +396,7 @@ def _accumulate_buckets(
             if ungapped:
                 nt_header = make_header(
                     "GENEDB", c.allele, c.species_label, c.functional, f"{c.gene_type}-REGION",
+                    c.partial,
                 )
                 nt_buckets.setdefault(key, []).append((nt_header, ungapped))
 

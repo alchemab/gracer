@@ -37,7 +37,28 @@ GENE_PREFIXES: dict[str, tuple[str, str]] = {
 REGION_GENE: dict[str, str] = {"V-REGION": "V", "J-REGION": "J", "D-REGION": "D"}
 
 
-def make_header(source: str, allele: str, species_label: str, functional: str, region: str) -> str:
+def make_header(
+    source: str, allele: str, species_label: str, functional: str, region: str, partial: str = "",
+) -> str:
     """The IMGT-shaped header gracer writes for every fetched record: only the
-    fields format_alignments reads are filled, the rest left empty."""
-    return f"{source}|{allele}|{species_label}|{functional}|{region}||||||||||| | |"
+    fields format_alignments reads are filled, the rest left empty. *partial*
+    is IMGT's own text for the field ("partial in 5'", ...)."""
+    return f"{source}|{allele}|{species_label}|{functional}|{region}|||||||||{partial}|| | |"
+
+
+# How exclude_partial treats IMGT's partial flag: keep every record, drop the
+# ones partial at the 5' end (they lack the start of FWR1, which skews V
+# identity and leaves nothing to fill FWR1 from), or drop every partial one.
+# 3'-partial references only lack the end of FR3, and some sets are almost
+# all 3'-partial (66 of 73 alpaca IGHV in GENE-DB 2026-09-14), so 5prime is
+# the default.
+PARTIAL_MODES = ("none", "5prime", "all")
+
+
+def partial_excluded(partial: str, mode: str) -> bool:
+    """Whether a record whose IMGT partial field reads *partial* is dropped
+    under *mode* (one of PARTIAL_MODES)."""
+    partial = partial.strip()
+    if not partial or mode == "none":
+        return False
+    return mode == "all" or "5'" in partial

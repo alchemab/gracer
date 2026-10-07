@@ -12,6 +12,7 @@ import pyhmmer
 import requests
 import yaml
 
+from gracer.build_database._imgt import PARTIAL_MODES
 from gracer.exceptions import DatabaseError
 from gracer.loci import ALL_LOCI, IG_LOCI
 from gracer.paths import DB_DIR as _DB_DIR
@@ -201,7 +202,7 @@ def _expand_presets(presets: list[str], latest: bool = False) -> dict[str, Any]:
     cfg: dict[str, Any] = {
         "schema_version": 1,
         "source_priority": ["gene_db", "ogrdb", "v_quest", "custom_fasta"],
-        "filters": {"exclude_pseudogenes": True, "exclude_partial": True},
+        "filters": {"exclude_pseudogenes": True, "exclude_partial": "5prime"},
         "ogrdb": (
             {"enabled": True, "version": "latest", "species": ogrdb_species}
             if ogrdb_species
@@ -532,7 +533,22 @@ class _SourcePlan(NamedTuple):
     vquest_species: list[Any]
     custom_fasta: list[tuple[str, bool | None]]   # (path, is_nt; None = detect)
     exclude_pseudogenes: bool
-    exclude_partial: bool
+    exclude_partial: str   # one of _imgt.PARTIAL_MODES
+
+
+def _partial_mode(value: Any) -> str:
+    """``filters.exclude_partial`` as one of _imgt.PARTIAL_MODES. ``false``
+    and ``true`` read as ``none`` and ``all``."""
+    if value is False:
+        return "none"
+    if value is True:
+        return "all"
+    if value in PARTIAL_MODES:
+        return str(value)
+    _fail(
+        f"filters.exclude_partial must be one of {', '.join(PARTIAL_MODES)} "
+        f"(or true / false), got {value!r}."
+    )
 
 
 def _plan_sources(cfg: dict[str, Any], cli_custom_fasta: list[str]) -> _SourcePlan:
@@ -582,7 +598,7 @@ def _plan_sources(cfg: dict[str, Any], cli_custom_fasta: list[str]) -> _SourcePl
         vquest_species=(v_quest_cfg.get("species") or []) if v_quest_cfg.get("enabled", False) else [],
         custom_fasta=custom_fasta,
         exclude_pseudogenes=bool(filters_cfg.get("exclude_pseudogenes", True)),
-        exclude_partial=bool(filters_cfg.get("exclude_partial", True)),
+        exclude_partial=_partial_mode(filters_cfg.get("exclude_partial", "5prime")),
     )
     if not (plan.genedb_entries or plan.ogrdb_species or plan.vquest_species or plan.custom_fasta):
         _fail(

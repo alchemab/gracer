@@ -46,7 +46,7 @@ When you run `gracer db build`, the config is picked from the first source that 
 ```yaml
 filters:
   exclude_pseudogenes: true
-  exclude_partial: true
+  exclude_partial: 5prime
 
 gene_db:
   enabled: true
@@ -82,6 +82,16 @@ gene_db:
 
 custom_fasta: []
 ```
+
+`exclude_partial` reads IMGT's *partial* header field, so it applies to GENE-DB, V-QUEST and custom FASTA records that carry one (OGRDB sets have no such field):
+
+| Value | Drops |
+| --- | --- |
+| `5prime` (default) | References IMGT flags partial at the 5′ end. They lack the start of FWR1, so they could take the V call from the full allele on reads missing FWR1 residues, and leave nothing for `--fill-fwr1` to fill from |
+| `all` (or `true`) | Every partial reference, 3′-partial ones included. 3′-partial references only lack the end of FR3; dropping them removes 66 of 73 alpaca IGHV alleles in GENE-DB 2026-09-14 |
+| `none` (or `false`) | Nothing |
+
+Before 2026-10, `exclude_partial` had no effect on GENE-DB, OGRDB and V-QUEST builds: the fetchers dropped the partial field when rewriting each record's header. A lockfile that says `true` now drops every partial reference, so it no longer rebuilds the database it was exported from; set `none` to reproduce such a build.
 
 To export a copy of the package default config:
 

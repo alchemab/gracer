@@ -40,7 +40,7 @@ The final section, [Deliberate divergences from ANARCI](#deliberate-divergences-
 - OGRDB nucleotide sequences are translated to amino acid and IMGT-gapped (108-position V-region alignment) within the build pipeline
 - Build pipeline scripts have no CLI interface; `cli.py` imports and calls them directly, passing an explicit `output_dir`/`work_dir` so no files are written to the installed package during the build
 - Validation added: unknown species or unavailable OGRDB versions raise a clear error before any download begins
-- `exclude_pseudogenes` and `exclude_partial` filters applied during the build; both default to `true`
+- `exclude_pseudogenes` and `exclude_partial` filters applied during the build; `exclude_pseudogenes` defaults to `true`, `exclude_partial` to `5prime` (see [build-config.md](build-config.md#default-config))
 - HTTP requests to OGRDB and genedb-releases time out after 10 seconds
 - **J gene `muscle` dependency removed** — `format_j_genes` previously invoked the `muscle` binary to produce a multiple sequence alignment used only to right-anchor sequences against a reference motif. Replaced with direct right-justification of the last 14 characters of each J gene sequence, which is equivalent because IMGT J-REGION sequences are already right-anchored at the conserved C-terminal end. The build pipeline now has no external binary dependencies.
 - **J gene processing is species- and database-agnostic** — the old approach required *Mus musculus* IGHJ3\*01 to be present in the input; a human-only or OGRDB-only build would fail silently. The new approach works for any species combination and germline source.

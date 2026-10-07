@@ -1,6 +1,6 @@
 custom_fasta: []
 filters:
-  exclude_partial: true
+  exclude_partial: 5prime
   exclude_pseudogenes: true
 gene_db:
   enabled: false

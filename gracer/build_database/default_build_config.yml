@@ -58,7 +58,7 @@ source_priority: [gene_db, ogrdb, v_quest, custom_fasta]
 # ── Sequence filters ────────────────────────────────────────────────────────
 filters:
   exclude_pseudogenes: true  # Exclude pseudogenes (non-functional genes)
-  exclude_partial: true      # Exclude partial sequences
+  exclude_partial: 5prime    # Drop references IMGT flags partial in 5' (none | 5prime | all)
 
 
 # ── GENE-DB settings ────────────────────────────────────────────────────────

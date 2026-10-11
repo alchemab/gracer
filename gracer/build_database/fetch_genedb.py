@@ -111,8 +111,10 @@ GITHUB_API    = "https://api.github.com/repos/JamieHeather/genedb-releases/conte
 RAW_BASE      = "https://raw.githubusercontent.com/JamieHeather/genedb-releases/main/releases"
 NT_FASTA_FILE = "IMGTGENEDB-ReferenceSequences.fasta-nt-WithGaps-F+ORF+inframeP"
 
-# Maps IMGT header species string (or its base before any '_strain' suffix) to the
-# underscore-normalised key used in output filenames.
+# Species whose key is not simply their label with spaces → underscores: IMGT
+# misspellings and aliases that must share a key with the correct label. Every
+# other species gets its key from normalise_species's generic rule, so a species
+# needs no entry here for its strains to merge.
 _SPECIES_MAP = {
     "Homo sapiens":          "Homo_sapiens",
     "Mus musculus":          "Mus_musculus",
@@ -159,36 +161,29 @@ _NO_LIGHT_CHAIN = frozenset({
 Buckets = dict[tuple[str, str, str], list[tuple[str, str]]]
 
 
-def normalise_species(raw: str) -> str | None:
-    """Return the canonical underscore key for a species label, or None if unknown.
+def normalise_species(raw: str) -> str:
+    """Return the underscore key for a GENE-DB species label.
 
-    Strips strain suffixes (everything after the last ``_`` when the base name
-    is in ``_SPECIES_MAP``) so that ``"Mus musculus_BALB/c"`` → ``"Mus_musculus"``.
-    Used only for output-filename routing and OGRDB-exclusion checks — *not* for
-    record filtering, which is :func:`_requested_chains`.
+    The strain suffix (everything after the first ``_``) is dropped, so every
+    strain of a species shares one key: ``"Mus musculus_BALB/c"`` and
+    ``"Gorilla gorilla gorilla_Kamilah"`` → ``"Mus_musculus"`` and
+    ``"Gorilla_gorilla_gorilla"``. Subspecies are written with a space and keep
+    their own key (``"Mus_musculus_castaneus"``). ``_SPECIES_MAP`` overrides
+    the result for IMGT's misspellings. Used for output-filename routing and
+    source-overlap checks — *not* for record filtering, which is
+    :func:`_requested_chains`.
     """
     raw = raw.strip()
     key = _SPECIES_MAP.get(raw)
     if key:
         return key
-    base = raw.rsplit("_", 1)[0].strip()
-    return _SPECIES_MAP.get(base)
+    base = raw.split("_", 1)[0].strip()
+    return _SPECIES_MAP.get(base) or re.sub(r"[^A-Za-z0-9]+", "_", base).strip("_")
 
 
 def _label_to_key(label: str) -> str:
-    """Map an exact FASTA species label to a filesystem-safe output key.
-
-    Known species (and their strain variants) are mapped to canonical keys via
-    ``_SPECIES_MAP``.  Unknown species fall back to a longest-prefix match, then
-    to replacing non-alphanumeric characters with underscores.
-    """
-    key = normalise_species(label)
-    if key is not None:
-        return key
-    for sp in sorted(_SPECIES_MAP, key=len, reverse=True):
-        if label.startswith(sp):
-            return _SPECIES_MAP[sp]
-    return re.sub(r"[^A-Za-z0-9]+", "_", label.strip()).strip("_")
+    """Map an exact FASTA species label to a filesystem-safe output key."""
+    return normalise_species(label)
 
 
 def list_releases() -> list[tuple[str, str]]:

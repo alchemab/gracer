@@ -139,12 +139,24 @@ class TestNormaliseSpecies:
         assert normalise_species("Rattus norvegicus") == "Rattus_norvegicus"
         assert normalise_species("Oryctolagus cuniculus") == "Oryctolagus_cuniculus"
 
-    def test_unknown_species_returns_none(self):
-        assert normalise_species("Felis catus") is None
+    def test_species_outside_the_map(self):
+        assert normalise_species("Felis catus") == "Felis_catus"
 
     def test_breed_suffix_stripped(self):
-        # "Mus musculus_C57BL6" → rsplit("_",1)[0] = "Mus musculus" → "Mus_musculus"
         assert normalise_species("Mus musculus_C57BL6") == "Mus_musculus"
+
+    def test_strain_suffix_stripped_for_species_outside_the_map(self):
+        # Used to keep the strain, so each strain built its own HMM and V and J
+        # could land in different strains (gorilla KB3781: 39 IGHV, no IGHJ).
+        assert normalise_species("Gorilla gorilla gorilla_Kamilah") == "Gorilla_gorilla_gorilla"
+        assert normalise_species("Rattus norvegicus_BN; Sprague-Dawley") == "Rattus_norvegicus"
+        assert normalise_species("Gallus gallus_Red Jungle fowl") == "Gallus_gallus"
+
+    def test_subspecies_keeps_its_own_key(self):
+        assert normalise_species("Mus musculus castaneus") == "Mus_musculus_castaneus"
+
+    def test_misspelling_maps_to_the_correct_key(self):
+        assert normalise_species("Ginglyomostoma cirratum") == "Ginglymostoma_cirratum"
 
     def test_strips_whitespace(self):
         assert normalise_species("  Homo sapiens  ") == "Homo_sapiens"
@@ -239,6 +251,16 @@ class TestStrainLabels:
         buckets = {}
         _accumulate_buckets(self._FASTA, {"Mus musculus": None}, buckets, None)
         assert {key for key, _, _ in buckets} == {"Mus_musculus"}
+
+    def test_strains_merge_for_species_outside_the_map(self):
+        fasta = (
+            ">G|IGHV1-1*01|Canis lupus familiaris_Boxer|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+            ">H|IGHV1-2*01|Canis lupus familiaris_boxer|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+            ">I|IGKV1-1*01|Canis lupus familiaris_Basenji|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+        )
+        buckets = {}
+        _accumulate_buckets(fasta, {"Canis lupus familiaris": None}, buckets, None)
+        assert {key for key, _, _ in buckets} == {"Canis_lupus_familiaris"}
 
 
 class TestWarnUnbuildable:

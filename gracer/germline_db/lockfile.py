@@ -1,0 +1,185 @@
+"""Lockfiles: hashing a staged build, checking it against the lockfile it was
+built from, and writing and exporting the lockfile that describes it."""
+from datetime import datetime, timezone
+from importlib.metadata import version as _pkg_version
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from gracer.germline_db._common import _fail, _hash_file, _report
+from gracer.germline_db.sources import _Fetched, _SourcePlan
+from gracer.paths import DB_DIR as _DB_DIR
+
+_FLOW_SEQUENCE_KEYS = {"loci"}
+
+
+
+class _LockFileDumper(yaml.Dumper):  # type: ignore[misc]
+    """YAML dumper that renders select list keys as flow sequences."""
+
+    def represent_mapping(
+        self, tag: str, mapping: object, flow_style: bool = False
+    ) -> yaml.MappingNode:
+        node = super().represent_mapping(tag, mapping, flow_style=flow_style)
+        for key_node, value_node in node.value:
+            if (
+                isinstance(key_node.value, str)
+                and key_node.value in _FLOW_SEQUENCE_KEYS
+                and value_node.tag == "tag:yaml.org,2002:seq"
+            ):
+                value_node.flow_style = True
+        return node
+
+
+
+_LOCKFILE_NAME = "gracer-build.lock.yml"
+
+
+def _source_block(species: list[Any]) -> dict[str, Any]:
+    """A lockfile source block: the pinned species, or disabled when the source
+    contributed nothing, so an unpinned "version: latest" never appears."""
+    return {"enabled": True, "species": species} if species else {"enabled": False}
+
+
+# The two files numbering reads: the HMMs drive alignment, database.json holds
+# every germline sequence used for V/D/J calls (D genes, J_cdr3 and the nt
+# tables never reach the HMMs). Both are byte-deterministic for given inputs.
+_HASHED_FILES = (("hmm_sha256", "hmms/germline.hmm"), ("database_sha256", "alignments/database.json"))
+
+
+def _hash_build(tmpdir: Path) -> dict[str, str]:
+    """build_info for the database staged under *tmpdir*, hashed before install."""
+    info = {
+        "built_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "gracer_version": _pkg_version("gracer"),
+    }
+    for key, rel_path in _HASHED_FILES:
+        info[key] = _hash_file(tmpdir / rel_path)
+    return info
+
+
+def _check_reproduces(
+    cfg: dict[str, Any], build_info: dict[str, str], allow_mismatch: bool,
+) -> None:
+    """Fail when *cfg* is a lockfile whose hashes this build does not match.
+
+    Runs before install, so a failed reproduction leaves the live database as it
+    was. ``allow_mismatch`` installs the build anyway; the lockfile written
+    afterwards records it, so committing that file adopts it. A lockfile written
+    before database_sha256 existed is checked on the HMM hash alone.
+    """
+    expected = cfg.get("build_info") or {}
+    expected_ver = expected.get("gracer_version")
+    this_version = build_info["gracer_version"]
+    other_gracer = bool(expected_ver) and expected_ver != this_version
+
+    mismatched = [
+        f"  {key}\n    expected {expected[key]}\n    got      {build_info[key]}"
+        for key, _ in _HASHED_FILES
+        if expected.get(key) and expected[key] != build_info[key]
+    ]
+    if not mismatched:
+        # An identical database says nothing about the code that reads it.
+        if other_gracer:
+            _report(
+                f"[yellow]Warning:[/yellow] this lockfile was written by gracer "
+                f"{expected_ver} and you are running {this_version}. The database "
+                f"is identical, but numbering and annotation may still differ "
+                f"because the code that reads it has changed."
+            )
+        return
+
+    if other_gracer:
+        cause = (
+            f"The lockfile was written by gracer {expected_ver} and you are running "
+            f"{this_version}; a different gracer cannot be expected to reproduce it."
+        )
+    else:
+        cause = (
+            "gracer versions match, so an upstream germline release changed "
+            "since the lockfile was written."
+        )
+    message = "this build does not reproduce the supplied lockfile.\n" + "\n".join(mismatched) + f"\n{cause}"
+    if allow_mismatch:
+        _report(f"[yellow]Warning:[/yellow] {message}\nInstalling it anyway (allow_mismatch).")
+        return
+    _fail(
+        f"{message}\nThe installed database was left unchanged. To install this "
+        "build instead, rerun with --allow-mismatch (CLI) or allow_mismatch=True "
+        "(Python); the lockfile it writes records the new build."
+    )
+
+
+def _write_lockfile(
+    tmpdir: Path, plan: _SourcePlan, fetched: _Fetched, build_info: dict[str, str],
+) -> None:
+    """Write build_info.yml and the lockfile for the build staged under
+    *tmpdir*, for _install to move into place with it.
+
+    The lockfile is assembled from what was actually built, not copied from the
+    config: echoing the config would carry over a supplied lockfile's build_info
+    (so a rebuild diffed against its export always "matched") and drop any
+    --custom-fasta paths, which never appear in the config.
+    """
+    ogrdb_species: list[dict[str, object]] = []
+    for (label, strain), set_vers in fetched.ogrdb_set_versions.items():
+        entry: dict[str, object] = {"label": label}
+        if strain:
+            entry["strains"] = [strain]
+        if set_vers:
+            entry["set_versions"] = set_vers
+        ogrdb_species.append(entry)
+    custom_fasta: list[dict[str, str]] = []
+    for custom in plan.custom_fasta:
+        item = {"path": str(custom.path), "sha256": custom.sha256}
+        if custom.sequence_type:
+            item["sequence_type"] = custom.sequence_type
+        custom_fasta.append(item)
+
+    lockfile = {
+        "schema_version": 1,
+        "filters": {
+            "exclude_pseudogenes": plan.exclude_pseudogenes,
+            "exclude_partial": plan.exclude_partial,
+        },
+        "gene_db": _source_block(fetched.genedb_entries),
+        "ogrdb": _source_block(ogrdb_species),
+        "v_quest": _source_block(fetched.vquest_entries),
+        "custom_fasta": custom_fasta,
+        "build_info": build_info,
+    }
+    (tmpdir / "build_info.yml").write_text(yaml.dump(build_info, default_flow_style=False))
+    _dump_lockfile(lockfile, tmpdir / _LOCKFILE_NAME)
+
+
+def _dump_lockfile(lockfile: dict[str, Any], path: Path) -> None:
+    path.write_text(
+        yaml.dump(lockfile, Dumper=_LockFileDumper, default_flow_style=False, allow_unicode=True)
+    )
+
+
+
+def export_lockfile(dest: str | Path | None = None) -> Path:
+    """Copy the installed database's lockfile to *dest* (default:
+    ./gracer-build.lock.yml).
+
+    Custom FASTA paths inside *dest*'s directory are written relative to it, so
+    a lockfile committed beside its FASTA files rebuilds from any checkout.
+    Fails when no database has been built.
+    """
+    installed = _DB_DIR / _LOCKFILE_NAME
+    if not installed.exists():
+        _fail(
+            f"no built database found at {_DB_DIR}. Run `gracer db build` (or "
+            "`gracer.build_database(...)`) first."
+        )
+    out = Path(dest) if dest else Path(_LOCKFILE_NAME)
+    lockfile = yaml.safe_load(installed.read_text())
+    out_dir = out.resolve().parent
+    for item in lockfile.get("custom_fasta") or []:
+        path = Path(item["path"])
+        if path.is_absolute() and path.is_relative_to(out_dir):
+            item["path"] = str(path.relative_to(out_dir))
+    _dump_lockfile(lockfile, out)
+    return out

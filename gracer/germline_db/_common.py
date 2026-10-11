@@ -1,0 +1,59 @@
+"""Progress reporting, failure and file hashing shared by the build steps."""
+import hashlib
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Callable, Iterator, NoReturn
+
+from gracer.exceptions import DatabaseError
+
+# Progress reporting. The pipeline runs long enough that silence is unhelpful,
+# but a library must not decide where its output goes, so steps are announced
+# through an injected callback. pipeline._build_database sets it for the duration of a
+# build; the default discards. Messages carry Rich console markup because the
+# CLI is the only caller that renders them — anything else can ignore or strip
+# it. Errors do not go here: they raise DatabaseError (see _fail).
+_Reporter = Callable[[str], None]
+
+
+def _no_report(_message: str) -> None:
+    pass
+
+
+_reporter: _Reporter = _no_report
+
+
+def _report(message: str) -> None:
+    """Hand *message* to the reporter of the build in progress, if any. A
+    function rather than the reporter itself, so the build steps can import
+    it from here and still see the reporter _reporting installs."""
+    _reporter(message)
+
+
+@contextmanager
+def _reporting(reporter: "_Reporter | None") -> Iterator[None]:
+    global _reporter
+    previous = _reporter
+    _reporter = reporter or _no_report
+    try:
+        yield
+    finally:
+        _reporter = previous
+
+
+
+def _fail(msg: str) -> NoReturn:
+    """Raise DatabaseError with a plain-text message.
+
+    Error rendering (Rich formatting, exit code) belongs to the CLI wrapper;
+    library callers get an exception they can catch and handle. The `Error:`
+    prefix is added by the CLI, so keep messages here without it.
+    """
+    raise DatabaseError(msg)
+
+
+def _hash_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()

@@ -21,7 +21,7 @@ from gracer.germline_db.fetch_ogrdb import (
 )
 from gracer.cli import app
 from gracer.paths import DB_DIR, GERMLINE_JSON, HMM_DIR
-from gracer.germline_db.pipeline import VALID_PRESETS, _expand_presets
+from gracer.germline_db.config import VALID_PRESETS, _expand_presets
 
 runner = CliRunner()
 
@@ -435,16 +435,18 @@ def test_archive_listing_is_fetched_once_per_process():
 
 def test_build_database_reporter_receives_steps():
     """build_database threads its reporter down to the step messages."""
-    from gracer.germline_db import pipeline
+    from gracer.germline_db import _common, sources
 
     seen: list[str] = []
 
-    with pipeline._reporting(seen.append):
-        pipeline._report("[bold cyan]\\[1/5][/bold cyan] Something")
+    with _common._reporting(seen.append):
+        # A step module imported _report from _common before the build began
+        # and must still reach the reporter installed for it.
+        sources._report("[bold cyan]\\[1/5][/bold cyan] Something")
     assert seen == ["[bold cyan]\\[1/5][/bold cyan] Something"]
 
     # Restored afterwards: a library default that discards.
-    pipeline._report("dropped")
+    _common._report("dropped")
     assert len(seen) == 1
 
 
@@ -677,7 +679,7 @@ def test_genedb_mouse_ig_is_complete(tmp_path):
     """The antibody preset's bare ``Mus musculus`` label must reach the
     strain-labelled records: every IG locus gets V and J genes."""
     from gracer.germline_db import fetch_genedb
-    from gracer.germline_db.pipeline import _PRESET_GENEDB_VERSION
+    from gracer.germline_db.config import _PRESET_GENEDB_VERSION
 
     fetch_genedb.main(
         species=[{"label": "Mus musculus", "loci": ["IGH", "IGK", "IGL"],
@@ -795,7 +797,7 @@ class TestMalformedBuildConfig:
     )
     def test_raises_database_error_not_traceback(self, cfg):
         from gracer.exceptions import DatabaseError
-        from gracer.germline_db.pipeline import _validate_build_config
+        from gracer.germline_db.config import _validate_build_config
 
         with pytest.raises(DatabaseError):
             _validate_build_config(cfg)
@@ -814,7 +816,7 @@ class TestBuildConfigTemplate:
     """`gracer db init-config` writes the shipped template, which must build."""
 
     def test_template_is_valid(self):
-        from gracer.germline_db.pipeline import _validate_build_config
+        from gracer.germline_db.config import _validate_build_config
         from gracer.paths import PIPELINE_DIR
 
         cfg = yaml.safe_load((PIPELINE_DIR / "build_config_template.yml").read_text())
@@ -1078,7 +1080,7 @@ class TestPresetsArePinned:
     """
 
     def test_preset_versions_are_pinned_not_latest(self):
-        from gracer.germline_db.pipeline import (
+        from gracer.germline_db.config import (
             _PRESET_GENEDB_VERSION,
             _PRESET_VQUEST_VERSION,
         )
@@ -1138,12 +1140,12 @@ class TestPartialFlag:
         (False, "none"), (True, "all"), ("none", "none"), ("5prime", "5prime"), ("all", "all"),
     ])
     def test_config_values(self, value, mode):
-        from gracer.germline_db.pipeline import _partial_mode
+        from gracer.germline_db.sources import _partial_mode
 
         assert _partial_mode(value) == mode
 
     def test_config_rejects_unknown_value(self):
-        from gracer.germline_db.pipeline import _partial_mode
+        from gracer.germline_db.sources import _partial_mode
         from gracer.exceptions import DatabaseError
 
         with pytest.raises(DatabaseError, match="exclude_partial"):

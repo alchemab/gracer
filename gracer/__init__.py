@@ -80,9 +80,9 @@ def __getattr__(name: str) -> object:
         )
         return globals()[name]
     if name in ("build_database", "export_lockfile", "init_build_config", "get_database_info"):
+        from .germline_db.lockfile import export_lockfile
         from .germline_db.pipeline import (
             build_database,
-            export_lockfile,
             get_database_info,
             init_build_config,
         )

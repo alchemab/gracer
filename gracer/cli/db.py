@@ -17,7 +17,7 @@ class Preset(str, Enum):
     Declared statically (rather than built from ``VALID_PRESETS`` via the
     functional ``Enum()`` API) so mypy can see the members and typer can
     render the choices. ``test_preset_enum_matches_registry`` asserts this
-    stays in sync with ``_PRESETS`` in ``gracer/germline_db/pipeline.py``.
+    stays in sync with ``_PRESETS`` in ``gracer/germline_db/config.py``.
     """
 
     antibody = "antibody"
@@ -176,7 +176,7 @@ def export_lock(
 ) -> None:
     """Export the installed database's lockfile, to rebuild it with --build-config."""
     try:
-        from gracer.germline_db.pipeline import export_lockfile as _export_lockfile
+        from gracer.germline_db.lockfile import export_lockfile as _export_lockfile
 
         out = _export_lockfile(dest=path)
     except DatabaseError as exc:

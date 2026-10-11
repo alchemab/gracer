@@ -54,7 +54,7 @@ GENEDB_RELEASE = "2026-09-14"  # production DB's pinned release
 
 # GENE-DB species in the build, ordered roughly by distance from human.
 # Macaque, rat and trout IGHV sit outside the IMGT frame in GENE-DB and are
-# re-gapped by the build (germline_db/regap.py); before that they built no
+# re-gapped by the build (germline_db/alignments/regap.py); before that they built no
 # heavy-chain HMM, and the first run of this script took macaque from OGRDB.
 GENEDB_SPECIES: dict[str, list[str]] = {
     "Homo sapiens":            ["IGH", "IGK", "IGL"],

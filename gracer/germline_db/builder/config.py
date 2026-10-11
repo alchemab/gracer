@@ -6,7 +6,7 @@ from typing import Any
 
 import yaml
 
-from gracer.germline_db._common import _fail, _report
+from gracer.germline_db.builder._common import _fail, _report
 from gracer.loci import ALL_LOCI
 
 _VALID_LOCI = frozenset(ALL_LOCI)

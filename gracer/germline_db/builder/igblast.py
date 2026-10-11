@@ -20,8 +20,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from . import label_to_key
-from ..paths import GERMLINE_JSON, IGBLAST_DB_DIR, IGBLAST_NT_DB_DIR
+from .. import label_to_key
+from ...paths import GERMLINE_JSON, IGBLAST_DB_DIR, IGBLAST_NT_DB_DIR
 
 
 # IMGT positions for CDR boundaries (1-based, inclusive)
@@ -186,7 +186,7 @@ def build_nt(
     """Build IgBLAST nucleotide BLAST databases and auxiliary file for igblastn.
 
     Reads NT sequences from the V_nt / J_nt / D_nt sections of database.json
-    (populated by format_alignments when fasta_nt/ is present at build time).
+    (populated by alignments.formatting when fasta_nt/ is present at build time).
     CDR positions for the auxiliary file are derived from the AA sections (× 3).
 
     Args:

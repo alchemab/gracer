@@ -72,16 +72,16 @@ def __getattr__(name: str) -> object:
         )
         return globals()[name]
     if name in ("get_genedb_dataframe", "get_ogrdb_dataframe"):
-        from .germline_db.fetch_genedb import get_genedb_dataframe
-        from .germline_db.fetch_ogrdb import get_ogrdb_dataframe
+        from .germline_db.sources.genedb import get_genedb_dataframe
+        from .germline_db.sources.ogrdb import get_ogrdb_dataframe
         globals().update(
             get_genedb_dataframe=get_genedb_dataframe,
             get_ogrdb_dataframe=get_ogrdb_dataframe,
         )
         return globals()[name]
     if name in ("build_database", "export_lockfile", "init_build_config", "get_database_info"):
-        from .germline_db.lockfile import export_lockfile
-        from .germline_db.pipeline import (
+        from .germline_db.builder.lockfile import export_lockfile
+        from .germline_db.builder.pipeline import (
             build_database,
             get_database_info,
             init_build_config,
@@ -94,7 +94,7 @@ def __getattr__(name: str) -> object:
         )
         return globals()[name]
     if name in ("list_ogrdb_available", "list_genedb_available", "list_vquest_available"):
-        from .germline_db.list_available import (
+        from .germline_db.sources.list_available import (
             list_genedb_available,
             list_ogrdb_available,
             list_vquest_available,

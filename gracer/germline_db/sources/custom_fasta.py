@@ -1,7 +1,7 @@
 """
 Process user-supplied custom FASTA files (nucleotide or amino acid) and
 distribute them into the per-species per-chain FASTA files expected by
-format_alignments.py.
+alignments/formatting.py.
 
 Headers must follow IMGT format:
     ACCESSION|ALLELE|SPECIES|FUNCTIONALITY|REGION|...(10 fields)|partial|...
@@ -18,9 +18,9 @@ from Bio import SeqIO
 
 from gracer.exceptions import CustomFastaError
 
-from . import is_safe_species_key, label_to_key
-from ._imgt import GENE_PREFIXES, IMGT_FIELDS, REGION_GENE
-from .translate import _translate, _translate_gapped_nt
+from .. import is_safe_species_key, label_to_key
+from .._imgt import GENE_PREFIXES, IMGT_FIELDS, REGION_GENE
+from ..translate import _translate, _translate_gapped_nt
 
 # Custom FASTA may also carry heavy-chain C genes, which no remote source
 # supplies through this path.

@@ -30,9 +30,9 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-from . import label_to_key
+from .. import label_to_key
 from ._http import fetch_text, list_archive_dirs, session
-from .fetch_genedb import (
+from .genedb import (
     Buckets,
     _accumulate_buckets,
     _write_buckets,

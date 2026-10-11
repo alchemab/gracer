@@ -347,9 +347,9 @@ def test_build_pipeline_is_free_of_cli_dependencies():
     carries no typer/Rich dependency of its own."""
     from pathlib import Path
 
-    from gracer.germline_db import _common, config, lockfile, pipeline, sources
+    from gracer.germline_db.builder import _common, config, lockfile, pipeline, steps
 
-    for module in (_common, config, lockfile, pipeline, sources):
+    for module in (_common, config, lockfile, pipeline, steps):
         src = Path(module.__file__).read_text()
         assert "import typer" not in src, module.__name__
         assert "rich.console" not in src, module.__name__
@@ -539,7 +539,7 @@ class TestDbCommands:
     def test_export_lock_writes_a_reusable_lockfile(self, tmp_path):
         import yaml
 
-        from gracer.germline_db.config import _validate_build_config
+        from gracer.germline_db.builder.config import _validate_build_config
 
         dest = tmp_path / "lock.yml"
         result = runner.invoke(app, ["db", "export-lock", str(dest)])

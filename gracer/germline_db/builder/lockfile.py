@@ -7,8 +7,8 @@ from typing import Any
 
 import yaml
 
-from gracer.germline_db._common import _fail, _hash_file, _report
-from gracer.germline_db.sources import _Fetched, _SourcePlan
+from gracer.germline_db.builder._common import _fail, _hash_file, _report
+from gracer.germline_db.builder.steps import _Fetched, _SourcePlan
 from gracer.paths import DB_DIR as _DB_DIR
 
 _FLOW_SEQUENCE_KEYS = {"loci"}

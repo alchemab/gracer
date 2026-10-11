@@ -1,6 +1,6 @@
 """
 Download germline sequences from OGRDB (ogrdb.airr-community.org) and write
-per-species per-chain FASTA files compatible with format_alignments.py.
+per-species per-chain FASTA files compatible with alignments/formatting.py.
 
 For V genes, the OGRDB ``/gapped`` FASTA endpoint provides authoritative
 IMGT-aligned nucleotide sequences (with '.' at gap positions).  These are
@@ -31,12 +31,12 @@ import warnings
 from pathlib import Path
 from typing import Any
 
-from . import label_to_key
-from .fetch_genedb import _write_bucket_dir
+from .. import label_to_key
+from .genedb import _write_bucket_dir
 from ._http import session
-from ._imgt import make_header
-from ..loci import IG_LOCI, LOCUS_TO_CHAIN
-from .translate import _d_six_frame, _translate, _translate_gapped_nt
+from .._imgt import make_header
+from ...loci import IG_LOCI, LOCUS_TO_CHAIN
+from ..translate import _d_six_frame, _translate, _translate_gapped_nt
 
 OGRDB_BASE = "https://ogrdb.airr-community.org/api_v2/germline"
 

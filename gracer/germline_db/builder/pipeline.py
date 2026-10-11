@@ -14,15 +14,15 @@ from typing import Any, Sequence
 import yaml
 
 from gracer.exceptions import DatabaseError
-from gracer.germline_db._common import _fail, _report, _Reporter, _reporting
-from gracer.germline_db.config import _resolve_config
-from gracer.germline_db.lockfile import (
+from gracer.germline_db.builder._common import _fail, _report, _Reporter, _reporting
+from gracer.germline_db.builder.config import _resolve_config
+from gracer.germline_db.builder.lockfile import (
     _LOCKFILE_NAME,
     _check_reproduces,
     _hash_build,
     _write_lockfile,
 )
-from gracer.germline_db.sources import _build_hmms, _fetch_sources, _plan_sources
+from gracer.germline_db.builder.steps import _build_hmms, _fetch_sources, _plan_sources
 from gracer.paths import DB_DIR as _DB_DIR
 from gracer.paths import HMM_DIR as _HMM_DIR
 from gracer.paths import IGBLAST_DB_DIR as _IGBLAST_DB_DIR
@@ -161,7 +161,7 @@ def _build_igblast_dbs() -> None:
         return
     _report("[bold cyan]\\[5/5][/bold cyan] Building IgBLAST databases...")
     try:
-        from gracer.germline_db.build_igblast_db import build, build_nt
+        from gracer.germline_db.builder.igblast import build, build_nt
         build()
         build_nt()
     except Exception as exc:

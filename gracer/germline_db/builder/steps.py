@@ -7,7 +7,7 @@ from typing import Any, Iterator, NamedTuple
 import pyhmmer
 import requests
 
-from gracer.germline_db._common import _fail, _hash_file, _report
+from gracer.germline_db.builder._common import _fail, _hash_file, _report
 from gracer.germline_db._imgt import PARTIAL_MODES
 from gracer.loci import IG_LOCI
 
@@ -171,7 +171,9 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
     priority sources first so they win on species overlap."""
     # Imported here rather than at module scope: they pull in Biopython, which
     # `db info` and `export_lockfile` never need.
-    from gracer.germline_db import fetch_genedb, fetch_ogrdb, fetch_vquest
+    from gracer.germline_db.sources import genedb as fetch_genedb
+    from gracer.germline_db.sources import ogrdb as fetch_ogrdb
+    from gracer.germline_db.sources import vquest as fetch_vquest
 
     for sub in ("fasta", "fasta_nt", "alignments", "hmms"):
         (tmpdir / sub).mkdir(parents=True, exist_ok=True)
@@ -254,7 +256,7 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
 
     # ── Step 1d: custom FASTA files ─────────────────────────────────────────
     if plan.custom_fasta:
-        from gracer.germline_db.custom_fasta import process_custom_fasta
+        from gracer.germline_db.sources.custom_fasta import process_custom_fasta
         from gracer.exceptions import CustomFastaError
 
         _report("[bold cyan]\\[1d/5][/bold cyan] Processing custom FASTA files...")
@@ -280,7 +282,7 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
 def _build_hmms(tmpdir: Path, plan: _SourcePlan) -> None:
     """Steps 2-4: align the fetched germlines, build one HMM per alignment
     with pyhmmer (no external binaries) and press them, all under *tmpdir*."""
-    from gracer.germline_db import format_alignments
+    from gracer.germline_db.alignments import formatting as format_alignments
 
     _report("[bold cyan]\\[2/5][/bold cyan] Formatting alignments...")
     format_alignments.main(

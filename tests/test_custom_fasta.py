@@ -7,7 +7,7 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
-from gracer.germline_db.custom_fasta import (
+from gracer.germline_db.sources.custom_fasta import (
     _infer_chain,
     _is_nt,
     process_custom_fasta,
@@ -326,7 +326,7 @@ class TestProcessCustomFasta:
 
 class TestFormatAlignmentsCustomSpecies:
     def test_custom_species_reaches_database_and_stockholm(self, tmp_path):
-        from gracer.germline_db.format_alignments import main as fmt_main
+        from gracer.germline_db.alignments.formatting import main as fmt_main
 
         fasta_dir = tmp_path / "fasta"
         fasta_dir.mkdir()
@@ -350,7 +350,7 @@ class TestFormatAlignmentsCustomSpecies:
         assert "Felis_catus_H" in stockholm
 
     def test_known_and_custom_species_coexist(self, tmp_path):
-        from gracer.germline_db.format_alignments import main as fmt_main
+        from gracer.germline_db.alignments.formatting import main as fmt_main
 
         fasta_dir = tmp_path / "fasta"
         fasta_dir.mkdir()

@@ -38,9 +38,9 @@ import pyhmmer
 from pyhmmer.easel import Alphabet, DigitalSequenceBlock, TextMSA, TextSequence
 from pyhmmer.plan7 import Background, Builder, HMMFile
 
-from . import key_to_label
-from ..loci import IG_CHAINS, VNAR_SPECIES_LABELS
-from ..paths import PIPELINE_DIR
+from .. import key_to_label
+from ...loci import IG_CHAINS, VNAR_SPECIES_LABELS
+from ...paths import PIPELINE_DIR
 
 SEED_HMM = PIPELINE_DIR / "seed_v.hmm"
 
@@ -55,7 +55,7 @@ _IG_FRAMEWORK_GAPS = frozenset({10, 73, 81, 82})
 _V_COLUMNS = 108
 _GAP = "."
 
-# (species key, allele) → gapped amino-acid V, as format_alignments reads it.
+# (species key, allele) → gapped amino-acid V, as alignments.formatting reads it.
 GeneDict = dict[tuple[str, str], str]
 Alignments = dict[tuple[str, str], GeneDict]
 
@@ -78,7 +78,7 @@ def needs_regap(
     species: str, chain_type: str, genes: GeneDict, fixup: Callable[[str], str],
 ) -> bool:
     """A set is re-gapped when most of its alleles are out of frame, judged
-    after the species fix-ups in format_alignments have run."""
+    after the species fix-ups in alignments.formatting have run."""
     if not genes or key_to_label(species) in VNAR_SPECIES_LABELS:
         return False
     out = sum(not _in_frame(fixup(s), chain_type) for s in genes.values())
@@ -124,8 +124,8 @@ def regap_sequences(sequences: list[str], seed: pyhmmer.plan7.HMM[Alphabet]) -> 
     """IMGT-gap each ungapped V against *seed*; None where it does not align."""
     # Imported here: the numbering package loads germline tables lazily and is
     # not otherwise needed to build a database.
-    from ..numbering.hmm import _hmm_alignment_to_states
-    from ..numbering.schemes.imgt import number_imgt
+    from ...numbering.hmm import _hmm_alignment_to_states
+    from ...numbering.schemes.imgt import number_imgt
 
     alphabet = Alphabet.amino()
     block: DigitalSequenceBlock[Alphabet] = DigitalSequenceBlock(alphabet, [
@@ -209,5 +209,5 @@ def build_seed(database_json: Path, out: Path = SEED_HMM) -> None:
 
 
 if __name__ == "__main__":
-    # python -m gracer.germline_db.regap <database.json>  — regenerate seed_v.hmm
+    # python -m gracer.germline_db.alignments.regap <database.json>  — regenerate seed_v.hmm
     build_seed(Path(sys.argv[1]))

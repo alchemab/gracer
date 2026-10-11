@@ -13,7 +13,7 @@ igblastp release from 1.3.0 through 1.22.0: none exposes
 ``-germline_db_J``.  FWR/CDR regions are derived from the per-query
 alignment-summary block that igblastp writes above the hit table.
 
-Database path layout (built by build_igblast_db.build()):
+Database path layout (built by germline_db.builder.igblast.build()):
     germline_db/database/igblast/
         V.*   – BLAST prot DB for V genes
         J.*   – BLAST prot DB for J genes

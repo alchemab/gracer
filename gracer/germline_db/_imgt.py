@@ -41,7 +41,7 @@ def make_header(
     source: str, allele: str, species_label: str, functional: str, region: str, partial: str = "",
 ) -> str:
     """The IMGT-shaped header gracer writes for every fetched record: only the
-    fields format_alignments reads are filled, the rest left empty. *partial*
+    fields alignments.formatting reads are filled, the rest left empty. *partial*
     is IMGT's own text for the field ("partial in 5'", ...)."""
     return f"{source}|{allele}|{species_label}|{functional}|{region}|||||||||{partial}|| | |"
 

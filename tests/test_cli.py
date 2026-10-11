@@ -225,16 +225,17 @@ def test_cli_tcr_restrict_with_non_imgt_scheme_errors(fasta_file, tmp_path):
 def test_cli_vnar_species_with_non_imgt_scheme_errors(fasta_file, tmp_path, monkeypatch, scheme):
     """--restrict-species naming a shark (VNAR) species must be rejected up
     front for every scheme but IMGT, before any numbering runs."""
-    import gracer.runner
+    import gracer.domains
+    import gracer.tables
 
     monkeypatch.setattr(
-        gracer.runner, "available_species", lambda: ["Ginglymostoma cirratum"],
+        gracer.domains, "available_species", lambda: ["Ginglymostoma cirratum"],
     )
 
     def _must_not_run(*args, **kwargs):
         raise AssertionError("annotate() ran; the VNAR check should have stopped it")
 
-    monkeypatch.setattr(gracer.runner, "annotate", _must_not_run)
+    monkeypatch.setattr(gracer.tables, "annotate", _must_not_run)
     result = runner.invoke(
         app,
         [

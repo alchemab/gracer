@@ -308,7 +308,7 @@ All three entry points size the worker pool from the input, using the same
 rule: `_pool_width` gives one worker per 1,250 sequences on `hmmer` and per
 2,500 on `nw`, capped at `ncpu`, where a width of 1 means "no pool, run
 serially on the main process"
-([runner.py](../gracer/runner.py)). The divisors come from a measured sweep:
+([pool.py](../gracer/pool.py)). The divisors come from a measured sweep:
 at 1,000 sequences a full pool was *slower* than serial and cost ~1 GB extra,
 and at 5,000 the last six workers bought 0.10s for 599 MB. Full width is
 reached at 12,500 sequences (`hmmer`) and 25,000 (`nw`).

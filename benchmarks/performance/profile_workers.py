@@ -51,7 +51,9 @@ import gracer.annotation.germline as _germline
 import gracer.annotation.output as _output
 import gracer.numbering.hmm as _hmm
 import gracer.numbering.profile_nw as _nw
+import gracer.domains as _domains
 import gracer.runner as _runner
+import gracer.workers as _workers
 
 _IS_WORKER = __name__ == "__mp_main__"
 _ROLE = "worker" if _IS_WORKER else "parent"
@@ -109,7 +111,7 @@ def _wrap(module: Any, attr: str, key: str, *, task: bool = False) -> None:
 
 def _wrap_collector() -> None:
     """Time how long the parent blocks on each queued batch's results."""
-    orig = getattr(_runner, "_collector", None)
+    orig = getattr(_workers, "_collector", None)
     if orig is None:
         return
 
@@ -123,7 +125,7 @@ def _wrap_collector() -> None:
             finally:
                 _record("parent: blocked on workers", start, time.perf_counter() - t0)
         return timed
-    _runner._collector = collector
+    _workers._collector = collector
 
 
 _GC_START: list[float] = []
@@ -139,13 +141,13 @@ def _gc_callback(phase: str, info: dict[str, Any]) -> None:
 
 def _install() -> None:
     # Pool tasks: busy time and the timeline come from these.
-    _wrap(_runner, "_hmm_align_and_number_worker", "task: hmmer align+number", task=True)
-    _wrap(_runner, "_nw_shared_worker", "task: nw align+number", task=True)
+    _wrap(_workers, "_hmm_align_and_number_worker", "task: hmmer align+number", task=True)
+    _wrap(_workers, "_nw_shared_worker", "task: nw align+number", task=True)
     _wrap(_output, "_format_part_job", "task: format part", task=True)
-    _wrap(_runner, "_hmm_pool_init", "task: pool init", task=True)
-    _wrap(_runner, "_nw_pool_init", "task: pool init", task=True)
+    _wrap(_workers, "_hmm_pool_init", "task: pool init", task=True)
+    _wrap(_workers, "_nw_pool_init", "task: pool init", task=True)
     # Alignment.
-    _wrap(_runner, "run_hmmer", "run_hmmer (hmmscan + parse)")
+    _wrap(_workers, "run_hmmer", "run_hmmer (hmmscan + parse)")
     _wrap(_hmm, "_parse_hmmer_query", "· _parse_hmmer_query")
     _wrap(_hmm, "_hmm_alignment_to_states", "·· _hmm_alignment_to_states")
     _wrap(_nw, "_process_sequence", "_process_sequence (nw)")
@@ -153,9 +155,10 @@ def _install() -> None:
     _wrap(_nw, "_classify_encoded", "· _classify_encoded")
     _wrap(_nw, "_state_vector_from_paths", "· _state_vector_from_paths")
     # Phase 2 and rows.
-    _wrap(_runner, "number_imgt_compact", "number_imgt_compact")
-    _wrap(_runner, "_batch_germline_assignment", "_batch_germline_assignment")
+    _wrap(_domains, "number_imgt_compact", "number_imgt_compact")
+    _wrap(_domains, "_batch_germline_assignment", "_batch_germline_assignment")
     _wrap(_germline, "_score_d_genes", "· _score_d_genes")
+    _wrap(_workers, "_rows_from_results", "_rows_from_results")
     _wrap(_runner, "_rows_from_results", "_rows_from_results")
     # Parent-side.
     _wrap(_nw, "predict_chain_types", "predict_chain_types")

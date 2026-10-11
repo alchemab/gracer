@@ -762,7 +762,7 @@ def _merge_chunks_to_parquet(
 #
 # annotate() on the hmmer/nw backends does not stream SequenceResults through
 # airr_*_output; the pool workers build the AIRR row dicts themselves (see
-# runner._rows_from_results) and the main process only merges bookkeeping,
+# workers._rows_from_results) and the main process only merges bookkeeping,
 # spills rows as pickles, and — once the column set is known — formats the
 # spilled parts back in the pool. Output is byte-identical to the
 # SequenceResult path: the parts are formatted by the same pandas-based code
@@ -1229,7 +1229,7 @@ def write_row_batches(
             pool.join()
             if pool_holder is not None:
                 pool_holder["pool"] = None
-            from ..runner import _POOL_CTX
+            from ..pool import _POOL_CTX
             format_pool = _POOL_CTX.Pool(int(width))
             formatted: Iterable[Any] = _windowed_imap(format_pool, _format_part_job, jobs)
         else:

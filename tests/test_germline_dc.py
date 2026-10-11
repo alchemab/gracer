@@ -7,7 +7,7 @@ spawned pool workers load their own tables and would not see the injection.
 """
 import pytest
 
-import gracer.runner as runner
+import gracer.notices as notices
 from gracer import number
 from gracer.annotation import germline
 
@@ -38,7 +38,7 @@ def human_c_references(monkeypatch):
 @pytest.fixture
 def c_warning_armed(monkeypatch):
     """Reset the once-per-process flag so each test sees the first call."""
-    monkeypatch.setattr(runner, "_no_c_genes_notified", False)
+    monkeypatch.setattr(notices, "_no_c_genes_notified", False)
 
 
 class TestCGeneCall:
@@ -89,7 +89,7 @@ class TestNoCReferencesWarning:
         list(stream([VH], ncpu=1, assign_c_gene=True))
         assert "no C-gene references" in capfd.readouterr().err
 
-        monkeypatch.setattr(runner, "_no_c_genes_notified", False)
+        monkeypatch.setattr(notices, "_no_c_genes_notified", False)
         annotate([VH], str(tmp_path / "out.tsv"), ncpu=1, assign_c_gene=True)
         assert "no C-gene references" in capfd.readouterr().err
 
@@ -106,7 +106,7 @@ class TestNoCReferencesWarning:
     ):
         assert germline.has_c_references(["Homo sapiens"])
         assert not germline.has_c_references(["Mus musculus"])
-        runner._maybe_warn_no_c_genes(True, ["Mus musculus"])
+        notices._maybe_warn_no_c_genes(True, ["Mus musculus"])
         assert "for species ['Mus musculus']" in capfd.readouterr().err
 
 

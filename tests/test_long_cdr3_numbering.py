@@ -14,7 +14,7 @@ import csv
 
 import pytest
 
-import gracer.runner as runner
+import gracer.notices as notices
 from gracer import annotate, number
 from gracer.numbering.schemes._base import alphabet
 
@@ -240,7 +240,7 @@ def test_bovine_cdr3_numbered_with_two_letter_codes(scheme: str, backend: str):
 def test_cdr3_past_the_scheme_limit_drops_the_domain(scheme, numbered, backend, monkeypatch):
     """BLV1H12's 63-residue CDR3 is one past what Chothia/Kabat/Martin can
     number. The domain is counted, not returned; AHo and IMGT number it."""
-    monkeypatch.setattr(runner, "_unnumbered_notified", True)
+    monkeypatch.setattr(notices, "_unnumbered_notified", True)
     r = number([BLV1H12_VH], scheme=scheme, ncpu=1, restrict={"H"},
                backend=backend, assign_germline=True)[0]
     assert len(r.domains) == int(numbered)
@@ -252,7 +252,7 @@ def test_cdr3_past_the_scheme_limit_drops_the_domain(scheme, numbered, backend, 
 def test_declined_domain_writes_one_unannotated_row(tmp_path, monkeypatch):
     """The AIRR row for a declined domain says annotated=F and keeps the
     score, instead of annotated=T with no numbering."""
-    monkeypatch.setattr(runner, "_unnumbered_notified", True)
+    monkeypatch.setattr(notices, "_unnumbered_notified", True)
     out = tmp_path / "out.tsv"
     annotate([BLV1H12_VH, BOV2_VH], str(out), scheme="chothia", ncpu=1, assign_germline=True)
     with open(out) as fh:
@@ -263,7 +263,7 @@ def test_declined_domain_writes_one_unannotated_row(tmp_path, monkeypatch):
 
 
 def test_unnumbered_notice_prints_once(tmp_path, capsys, monkeypatch):
-    monkeypatch.setattr(runner, "_unnumbered_notified", False)
+    monkeypatch.setattr(notices, "_unnumbered_notified", False)
     number([BOV2_VH], scheme="kabat", ncpu=1)
     assert "could not number" not in capsys.readouterr().err
 
@@ -277,6 +277,6 @@ def test_unnumbered_notice_prints_once(tmp_path, capsys, monkeypatch):
 def test_unnumbered_notice_reaches_annotate(tmp_path, capsys, monkeypatch):
     """annotate() builds rows without handing SequenceResults back, so the
     flag travels on the row batch."""
-    monkeypatch.setattr(runner, "_unnumbered_notified", False)
+    monkeypatch.setattr(notices, "_unnumbered_notified", False)
     annotate([BLV1H12_VH], str(tmp_path / "out.tsv"), scheme="martin", ncpu=1)
     assert capsys.readouterr().err.count("could not number") == 1

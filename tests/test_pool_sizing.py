@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import pytest
 
+import gracer.notices as notices
+import gracer.pool as gracer_pool
 import gracer.runner as runner
 from gracer import number
-from gracer.runner import (
+from gracer.pool import (
     _POOL_CTX,
     _GrowingPool,
     _count_input_sequences,
@@ -118,8 +120,8 @@ class TestPooledNumberMatchesSerial:
         assert len(set(self.SEQS)) == 40
         serial = number(self.SEQS, ncpu=1, backend=backend)
 
-        monkeypatch.setattr(runner, "_POOL_SEQS_PER_WORKER_HMMER", 10)
-        monkeypatch.setattr(runner, "_POOL_SEQS_PER_WORKER_NW", 10)
+        monkeypatch.setattr(gracer_pool, "_POOL_SEQS_PER_WORKER_HMMER", 10)
+        monkeypatch.setattr(gracer_pool, "_POOL_SEQS_PER_WORKER_NW", 10)
         widths: list[int] = []
 
         def recording_pool_width(*args):
@@ -206,9 +208,12 @@ def small_stream_pool(monkeypatch):
     """Let a few dozen sequences drive stream()/annotate() into a real pool:
     the spawn gates and per-worker sizes drop from thousands to 10, and every
     pool the stream builds is recorded."""
-    for name in ("_POOL_THRESHOLD_HMMER_STREAM", "_POOL_THRESHOLD_PROFILE_STREAM",
-                 "_POOL_SEQS_PER_WORKER_HMMER", "_POOL_SEQS_PER_WORKER_NW"):
+    # The gates are read by runner's stream loop, the per-worker sizes by
+    # pool._pool_width.
+    for name in ("_POOL_THRESHOLD_HMMER_STREAM", "_POOL_THRESHOLD_PROFILE_STREAM"):
         monkeypatch.setattr(runner, name, 10)
+    for name in ("_POOL_SEQS_PER_WORKER_HMMER", "_POOL_SEQS_PER_WORKER_NW"):
+        monkeypatch.setattr(gracer_pool, name, 10)
     monkeypatch.setattr(runner, "_GrowingPool", _RecordingPool)
     _RecordingPool.events = []
     return _RecordingPool.events
@@ -276,9 +281,9 @@ class TestPooledStreamMatchesSerial:
         seqs = _STREAM_SEQS + [BOV2_VH, BLV1H12_VH]
         kw = dict(backend=backend, scheme="chothia", assign_germline=True, batch_size=25)
         serial, pooled = tmp_path / "serial.tsv", tmp_path / "pooled.tsv"
-        monkeypatch.setattr(runner, "_unnumbered_notified", True)
+        monkeypatch.setattr(notices, "_unnumbered_notified", True)
         annotate(seqs, str(serial), ncpu=1, **kw)
-        monkeypatch.setattr(runner, "_unnumbered_notified", False)
+        monkeypatch.setattr(notices, "_unnumbered_notified", False)
         capsys.readouterr()
         annotate(seqs, str(pooled), ncpu=4, **kw)
 

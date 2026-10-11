@@ -12,7 +12,7 @@ import pytest
 
 from gracer import number
 from gracer.numbering.schemes import _base
-from gracer.runner import _number_sequence_from_alignment
+from gracer.domains import _number_sequence_from_alignment
 
 from _data import ANARCI_OUTPUT_DIR, load_reference_numbering
 

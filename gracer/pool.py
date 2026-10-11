@@ -1,0 +1,311 @@
+"""Worker-pool plumbing shared by the entry points: how wide a pool to spawn,
+a pool that can grow without discarding warm workers, and the garbage
+collector tuning that pooled runs need.
+"""
+import contextlib
+import gc
+import multiprocessing
+from multiprocessing.pool import Pool as MPPool
+from pathlib import Path
+from typing import Any, Callable, Iterator
+
+from .annotation.germline import _ensure_loaded
+from .io import _FASTA_SUFFIXES
+
+_POOL_CTX = multiprocessing.get_context("spawn")
+
+
+# ── Pool sizing ──────────────────────────────────────────────────────────────
+# A worker costs ~86 MB of physical footprint on `hmmer` and ~111 MB on `nw`
+# (the NW kernel JIT-compiles per worker), almost none of it gracer data, so ten
+# workers cost ~1 GB before any sequence is aligned. Speed saturates early on small inputs:
+# at 1k sequences a full pool was slower than serial. _pool_width therefore
+# scales the width with the input and returns 1 ("no pool") below the point where
+# a second worker pays for itself: one worker per 1,250 sequences on `hmmer`, per
+# 2,500 on `nw`. Measurements: docs/how_it_works.md#python-pool-parallelism.
+_POOL_SEQS_PER_WORKER_HMMER = 1_250
+_POOL_SEQS_PER_WORKER_NW    = 2_500
+
+
+def _pool_width(n_unique: int, ncpu: int, backend: str) -> int:
+    """Workers to use for ``n_unique`` sequences; 1 means run serially.
+
+    Only callers that know the whole input can use this — see the streaming
+    gates below for the case where the total is unknowable.
+    """
+    if ncpu <= 1:
+        return 1
+    per = _POOL_SEQS_PER_WORKER_NW if backend == "nw" else _POOL_SEQS_PER_WORKER_HMMER
+    return max(1, min(ncpu, n_unique // per))
+
+
+class _GrowingPool:
+    """A worker pool that can gain workers without discarding the ones it has.
+
+    ``multiprocessing.Pool`` has a fixed width, which left ``stream()`` with
+    only bad options: spawn at full width the moment a pool is justified (ten
+    hmmer workers cost ~1.1 GB, and a 2,500-sequence stream is served by two),
+    or size once from the first few batches and stay there for the rest of a
+    long stream. Growing by *adding* a pool keeps the already-warm workers and
+    pays only for the new ones.
+
+    All segments share one initializer and the worker functions are stateless,
+    so which segment runs a chunk cannot affect the result. Work is split
+    across segments in proportion to their width.
+    """
+
+    __slots__ = ("_ctx", "_initializer", "_initargs", "_segments", "_warming")
+
+    def __init__(
+        self,
+        ctx: Any,
+        width: int,
+        initializer: Any = None,
+        initargs: tuple[Any, ...] = (),
+    ) -> None:
+        self._ctx = ctx
+        self._initializer = initializer
+        self._initargs = initargs
+        self._segments: list[tuple[MPPool, int]] = []
+        # Segments added by grow_to() are still importing gracer in their
+        # workers. Handing them a proportional share of the very next batch
+        # would block that batch on a cold interpreter, which is most of what
+        # a spawn costs. They sit out one dispatch and warm up in the
+        # background instead; from the batch after, they carry full weight.
+        self._warming: set[int] = set()
+        self._add(width)
+
+    def _add(self, width: int) -> None:
+        if width <= 0:
+            return
+        pool = self._ctx.Pool(
+            width, initializer=self._initializer, initargs=self._initargs,
+        )
+        self._segments.append((pool, width))
+
+    @property
+    def width(self) -> int:
+        return sum(w for _, w in self._segments)
+
+    def grow_to(self, target: int) -> None:
+        """Add workers until the pool is ``target`` wide. Never shrinks."""
+        if target <= self.width:
+            return
+        self._add(target - self.width)
+        self._warming.add(len(self._segments) - 1)
+
+    def _weights(self) -> list[int]:
+        """Per-segment share, counting a warming segment as zero."""
+        return [0 if i in self._warming else w
+                for i, (_, w) in enumerate(self._segments)]
+
+    def _split(self, items: list[Any]) -> list[list[Any]]:
+        """Deal ``items`` out to segments in proportion to their weight."""
+        weights = self._weights()
+        total = sum(weights)
+        if total == 0:                      # every segment is still warming
+            weights = [w for _, w in self._segments]
+            total = sum(weights)
+        out: list[list[Any]] = []
+        start = 0
+        last = max(i for i, w in enumerate(weights) if w)
+        for i, w in enumerate(weights):
+            end = len(items) if i == last else start + (len(items) * w) // total
+            out.append(items[start:end] if w else [])
+            start = end if w else start
+        return out
+
+    def map(self, fn: Any, args: list[Any]) -> list[Any]:
+        return self.map_async(fn, args)()
+
+    def map_async(self, fn: Any, args: list[Any]) -> Callable[[], list[Any]]:
+        """Queue ``fn`` over ``args`` and return a zero-argument collector
+        that blocks for the results, in order. Lets a caller queue the next
+        batch before collecting this one, so the workers never wait on the
+        caller's own per-batch work."""
+        if len(self._segments) == 1:
+            handle = self._segments[0][0].map_async(fn, args)
+            return lambda: list(handle.get())
+        parts = self._split(list(args))
+        handles = [
+            pool.map_async(fn, part)
+            for (pool, _), part in zip(self._segments, parts) if part
+        ]
+        # A segment that was warming has now been handed work of its own.
+        self._warming.clear()
+
+        def collect() -> list[Any]:
+            out: list[Any] = []
+            for h in handles:
+                out.extend(h.get())
+            return out
+        return collect
+
+    def imap(self, fn: Any, jobs: Any, chunksize: int = 1) -> Iterator[Any]:
+        """Ordered, streaming, like ``Pool.imap``.
+
+        Jobs are dealt round-robin so every segment starts working
+        immediately, then yielded back in their original order.
+        """
+        job_list = list(jobs)
+        self._warming.clear()   # imap is the tail of a run; every worker is warm
+        if len(self._segments) == 1:
+            yield from self._segments[0][0].imap(fn, job_list, chunksize=chunksize)
+            return
+        n = len(self._segments)
+        buckets: list[list[Any]] = [[] for _ in range(n)]
+        for i, job in enumerate(job_list):
+            buckets[i % n].append(job)
+        iters = [
+            iter(pool.imap(fn, bucket, chunksize=chunksize))
+            for (pool, _), bucket in zip(self._segments, buckets)
+        ]
+        for i in range(len(job_list)):
+            yield next(iters[i % n])
+
+    def terminate(self) -> None:
+        for pool, _ in self._segments:
+            pool.terminate()
+
+    def join(self) -> None:
+        for pool, _ in self._segments:
+            pool.join()
+
+
+# stream()/annotate() spawn lazily, once the cumulative unique count crosses a
+# gate where a pool first beats serial: ~2.5k for `hmmer`, ~5k for `nw`. Width is
+# _pool_width() of the counted total when _count_input_sequences has one. For a
+# generator or .gz file it is the count seen so far, and a _GrowingPool adds
+# workers at doublings rather than spawning full width at the gate, which put a
+# ~1 GB cliff in the memory curve. See docs/performance.md.
+_POOL_THRESHOLD_HMMER_STREAM   = 2_500
+_POOL_THRESHOLD_PROFILE_STREAM = 5_000
+
+
+def _count_input_sequences(input: Any) -> int | None:
+    """Cheap upper bound on how many sequences ``input`` holds, or None.
+
+    Free for an already-materialised list or tuple; for a seekable,
+    uncompressed path it costs one scan of a file the run is about to read
+    anyway. Knowing the total turns the
+    streaming pool from a ramp into the same one-shot sizing number() does, so
+    annotate() on a file neither over-provisions at 5k nor spends the first
+    20k sequences climbing to full width. A gzip member would have to be
+    decompressed to be counted, which is not cheap, so it returns None and the
+    ramp takes over.
+
+    Duplicates are not discounted — dedup happens per batch — so this is an
+    upper bound, the same direction the old full-width spawn erred in.
+    """
+    if isinstance(input, (list, tuple)):
+        # Already materialised, so the total is free. A generator has no
+        # length and keeps the ramp.
+        return len(input)
+    if not isinstance(input, (str, Path)):
+        return None
+    path = Path(input)
+    suffix = path.suffix.lower()
+    if suffix == ".gz" or not path.is_file():
+        return None
+    try:
+        if suffix == ".parquet":
+            import pyarrow.parquet as pq
+
+            return int(pq.ParquetFile(path).metadata.num_rows)
+        if suffix in _FASTA_SUFFIXES:
+            # Records are "\n>" plus the one at byte 0. Carry the last byte
+            # between chunks so a delimiter split across the boundary counts.
+            total = 0
+            with open(path, "rb") as fh:
+                prev = b""
+                first = True
+                while True:
+                    chunk = fh.read(1 << 20)
+                    if not chunk:
+                        break
+                    if first and chunk.startswith(b">"):
+                        total += 1
+                    first = False
+                    total += (prev + chunk).count(b"\n>")
+                    prev = chunk[-1:]
+            return total
+        if suffix in (".csv", ".tsv", ".txt"):
+            total = 0
+            with open(path, "rb") as fh:
+                last = b""
+                while True:
+                    chunk = fh.read(1 << 20)
+                    if not chunk:
+                        break
+                    total += chunk.count(b"\n")
+                    last = chunk[-1:]
+            if last and last != b"\n":       # unterminated final line
+                total += 1
+            return max(0, total - 1)          # header
+    except Exception:
+        return None
+    return None
+
+
+def _grow_stream_pool(
+    pool: _GrowingPool, seen_unique: int, ncpu: int, backend: str,
+) -> None:
+    """Widen a streaming pool if the work seen so far now justifies it.
+
+    Growth is staged at doublings, plus a final step to full width. Following
+    _pool_width() exactly would add one worker at a time — eight spawn events
+    between the hmmer gate and full width — and each spawn pays a fresh
+    interpreter import. Doubling costs three, and the width is never worse
+    than half the ideal.
+    """
+    target = _pool_width(seen_unique, ncpu, backend)
+    current = pool.width
+    if target >= ncpu > current:
+        pool.grow_to(ncpu)
+    elif target >= current * 2:
+        pool.grow_to(target)
+
+
+# Pool workers raise the young-generation threshold from CPython's 700: they
+# allocate ~30K short-lived containers per 100K sequences, and at 700 they paid
+# for ~30K young collections (~1 s of worker time per 100K on hmmer). Workers
+# are gracer's own processes, so tuning their collector affects nobody else.
+_WORKER_GC_THRESHOLD0 = 10_000
+
+
+@contextlib.contextmanager
+def _gc_paused() -> Iterator[None]:
+    """Hold off cyclic garbage collection while the parent gathers pooled
+    results.
+
+    Unpickling 100K SequenceResults grows the parent's heap quickly, and each
+    growth step triggered a full collection over everything already received:
+    ~2.5 s of generation-2 passes per 100K, most of it after the workers had
+    finished. The results form no reference cycles, so nothing is lost by
+    deferring; the collector is restored (if it was on) on exit, and its next
+    pass sees the whole heap once.
+    """
+    was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if was_enabled:
+            gc.enable()
+
+
+def _freeze_worker_heap() -> None:
+    """Load the germline data, then move everything the worker holds so far
+    into the collector's permanent generation.
+
+    A worker's long-lived state (imports, HMMs or profiles, the germline
+    tables) never becomes garbage, but every full collection re-traversed it:
+    ~0.25 s of each worker's time per 100K sequences went to generation-2
+    passes. Freezing takes it out of those passes. Loading the germline data
+    here rather than lazily in the first task is what puts it under the
+    freeze.
+    """
+    _ensure_loaded()
+    gc.freeze()
+    gc.set_threshold(_WORKER_GC_THRESHOLD0, *gc.get_threshold()[1:])
+

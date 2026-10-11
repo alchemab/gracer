@@ -113,7 +113,7 @@ def main() -> None:
 
     def _hmms() -> None:
         from gracer.loci import IG_CHAINS
-        from gracer.runner import _hmm_pool_init
+        from gracer.workers import _hmm_pool_init
 
         _hmm_pool_init(args.database, IG_CHAINS, None)
 

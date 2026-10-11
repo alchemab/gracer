@@ -47,7 +47,7 @@ class TestStreamGracerFromFile:
     def test_every_fasta_suffix_reads_as_fasta(self, tmp_path, suffix):
         """Suffixes the reader and the pool-size counter treat as FASTA must
         agree; .fna used to be counted as FASTA but parsed as CSV."""
-        from gracer.runner import _count_input_sequences
+        from gracer.pool import _count_input_sequences
 
         p = tmp_path / f"in{suffix}"
         p.write_text(f">vh\n{VH}\n>vl\n{VL}\n")

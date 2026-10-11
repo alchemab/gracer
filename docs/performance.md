@@ -56,7 +56,7 @@ sequences numbered.
 What changed, in order of impact:
 
 1. **AIRR writing moved into the pool workers**
-   (`runner.py`, `annotation/output.py`). Row building, the DataFrame, the
+   (`workers.py`, `annotation/output.py`). Row building, the DataFrame, the
    spill and the formatted merge all ran serially on the main process — ~25 s
    of a 35 s run against 9.5 s of pool time. Workers now return AIRR row
    dicts plus column bookkeeping, the main process only merges bookkeeping and

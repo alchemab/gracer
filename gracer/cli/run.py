@@ -42,7 +42,7 @@ def _progress_reporter(
     """Yield a callback that advances an indeterminate Rich progress display on
     stderr, or ``None`` when ``enabled`` is False.
 
-    ``runner.annotate`` calls the callback with the number of input sequences
+    ``tables.annotate`` calls the callback with the number of input sequences
     finished since the last call, so the CLI gets its display without
     reimplementing the pipeline.
     """
@@ -233,8 +233,8 @@ def annotate(
             outfile = str(_in_path.with_name(f"{_in_path.stem}_gracer_output.tsv"))
 
     from gracer.loci import IG_CHAINS, LOCUS_TO_CHAIN
-    from gracer.runner import annotate as _annotate
-    from gracer.runner import available_species, scheme_supports_species
+    from gracer.domains import available_species, scheme_supports_species
+    from gracer.tables import annotate as _annotate
 
     scheme_value = scheme.value
 

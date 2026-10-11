@@ -1,6 +1,6 @@
 """Input and output helpers: FASTA / CSV / TSV / Parquet reading, id/seq
 streaming, and output-format inference. Kept separate from
-:mod:`gracer.runner` so the orchestration logic doesn't have to carry file
+:mod:`gracer.runner.core` so the orchestration logic doesn't have to carry file
 I/O in its module.
 """
 import gzip

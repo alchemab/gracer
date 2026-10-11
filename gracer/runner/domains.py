@@ -5,20 +5,20 @@ import logging
 import time
 from typing import Any, Callable, Iterable
 
-from .exceptions import SchemeError
-from .annotation.germline import (
+from ..exceptions import SchemeError
+from ..annotation.germline import (
     _batch_germline_assignment,
     _DomainSpec,
     _ensure_loaded,
     all_species,
     j_cdr3_end_motifs,
 )
-from .loci import ALL_CHAINS, IG_CHAINS, VNAR_SPECIES_LABELS
-from .models import DomainResult, SequenceResult
-from .numbering import StateVector
-from .numbering.cdr3_tail import extend_cdr3_to_j_motif
-from .numbering.compact import _CompactNumbering
-from .numbering.schemes import (
+from ..loci import ALL_CHAINS, IG_CHAINS, VNAR_SPECIES_LABELS
+from ..models import DomainResult, SequenceResult
+from ..numbering import StateVector
+from ..numbering.cdr3_tail import extend_cdr3_to_j_motif
+from ..numbering.compact import _CompactNumbering
+from ..numbering.schemes import (
     number_aho,
     number_chothia_heavy,
     number_chothia_light,

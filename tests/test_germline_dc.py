@@ -7,7 +7,7 @@ spawned pool workers load their own tables and would not see the injection.
 """
 import pytest
 
-import gracer.notices as notices
+import gracer.runner.notices as notices
 from gracer import number
 from gracer.annotation import germline
 

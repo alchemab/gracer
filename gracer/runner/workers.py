@@ -12,8 +12,8 @@ from collections import defaultdict
 from itertools import chain as _chain
 from typing import Any, Callable, NamedTuple
 
-from .annotation.parallel_writer import _RowBatch
-from .annotation.rows import (
+from ..annotation.parallel_writer import _RowBatch
+from ..annotation.rows import (
     _build_result_rows,
     _layout_key,
     _meta_candidates,
@@ -21,15 +21,15 @@ from .annotation.rows import (
     _scan_meta,
 )
 from .domains import number_sequences_from_alignment
-from .models import SequenceResult
+from ..models import SequenceResult
 from .notices import _nw_truncation_message
-from .numbering.hmm import _get_hmms, run_hmmer, species_filter
+from ..numbering.hmm import _get_hmms, run_hmmer, species_filter
 # Numba-free: safe to import eagerly. The three names that do need numba
 # (predict_chain_types, _process_sequence, run_profile_nw) are imported inside
 # the functions that call them, so a process that never touches an NW kernel
 # never pays numba's ~44 MB. hmmer pool workers are exactly that case —
 # pre-classification runs in the parent — which saves ~395 MB at ncpu=10.
-from .numbering.profiles import (
+from ..numbering.profiles import (
     CHAIN_BUCKETS,
     Profile,
     ProfileBuckets,
@@ -280,7 +280,7 @@ def _hmm_pool_batch(
     if pre_profiles is not None:
         # Imported here, not at module scope: this pulls numba (~44 MB),
         # which nothing else on the hmmer path needs.
-        from .numbering.profile_nw import predict_chain_types
+        from ..numbering.profile_nw import predict_chain_types
 
         preds: list[str | None] = predict_chain_types(
             [s for _, s in batch_seqs], pre_profiles, ncpu,
@@ -353,7 +353,7 @@ def _nw_shared_worker(
     list[SequenceResult], or the AIRR-row output when ``emit_rows`` is set.
     """
     # Imported here, not at module scope: this pulls numba (~44 MB).
-    from .numbering.profile_nw import _process_sequence
+    from ..numbering.profile_nw import _process_sequence
 
     chunk_seqs, score_threshold, opts, emit_rows = args
     sp_profiles = _WORKER_SP_PROFILES
@@ -414,7 +414,7 @@ def _hmmer_scan_batch(
     # Imported here, not at module scope: this pulls numba (~44 MB). Only the
     # multi-bucket path reaches it; a single-bucket restrict returns above and
     # never loads numba at all.
-    from .numbering.profile_nw import predict_chain_types
+    from ..numbering.profile_nw import predict_chain_types
 
     predictions = predict_chain_types([seq for _, seq in batch_seqs], pre_profiles, ncpu)
     return _run_hmmer_grouped(
@@ -447,7 +447,7 @@ def _align_and_number_serial(
         )
     else:
         # Imported here, not at module scope: this pulls numba (~44 MB).
-        from .numbering.profile_nw import run_profile_nw
+        from ..numbering.profile_nw import run_profile_nw
         alignments = run_profile_nw(
             batch_seqs, ncpu=1, hmm_database=database,
             score_threshold=score_threshold,

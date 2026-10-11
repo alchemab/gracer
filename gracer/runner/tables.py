@@ -6,17 +6,17 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 from uuid import uuid4
 
-from .annotation.output import (
+from ..annotation.output import (
     airr_csv_output,
     airr_parquet_output,
     airr_tsv_output,
     to_dataframe,
 )
-from .annotation.parallel_writer import _RowBatch, write_row_batches
-from .io import _infer_output_format, _iter_id_seq_pairs
-from .models import SequenceResult
+from ..annotation.parallel_writer import _RowBatch, write_row_batches
+from ..io import _infer_output_format, _iter_id_seq_pairs
+from ..models import SequenceResult
 from .pool import _count_input_sequences
-from .runner import _stream_iter, stream
+from .core import _stream_iter, stream
 
 
 def number_dataframe(

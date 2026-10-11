@@ -34,7 +34,7 @@ def validate() -> None:
     from Bio import SeqIO
 
     from gracer.loci import CHAIN_TYPE_TO_LOCUS
-    from gracer.runner import number
+    from gracer.runner.core import number
 
     _console.print("Running validation on bundled OAS Jaffe 2022 example sequences...")
 

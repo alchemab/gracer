@@ -101,7 +101,7 @@ def main() -> None:
         import pyhmmer  # noqa: F401
 
     def _runner() -> None:
-        import gracer.runner  # noqa: F401
+        import gracer.runner.core  # noqa: F401
 
     def _numba() -> None:
         import numba  # noqa: F401
@@ -113,7 +113,7 @@ def main() -> None:
 
     def _hmms() -> None:
         from gracer.loci import IG_CHAINS
-        from gracer.workers import _hmm_pool_init
+        from gracer.runner.workers import _hmm_pool_init
 
         _hmm_pool_init(args.database, IG_CHAINS, None)
 
@@ -124,7 +124,7 @@ def main() -> None:
 
     step("+ numpy", _numpy)
     step("+ pyhmmer", _pyhmmer)
-    step("+ gracer.runner", _runner)
+    step("+ gracer.runner.core", _runner)
     if args.backend == "nw":
         step("+ numba", _numba)
         step("+ NW profiles", _profiles)

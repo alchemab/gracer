@@ -4,7 +4,7 @@ Everything here is pure numpy: the PSSM/gap-cost extraction from the pyhmmer
 HMMs, the chain-class bucket definitions, and the pre-classifier's decision
 rule. The numba kernels that consume these live in ``profile_nw``.
 
-The split exists so importing ``gracer.runner`` does not pull numba. A numba
+The split exists so importing ``gracer.runner.core`` does not pull numba. A numba
 import costs ~44 MB resident — 44% of a fully-loaded worker — and the hmmer
 pool workers never call a numba path: pre-classification runs in the parent,
 and the workers only scan with pyhmmer and number the result. At ncpu=10 that

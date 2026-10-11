@@ -10,11 +10,11 @@ from __future__ import annotations
 
 import pytest
 
-import gracer.notices as notices
-import gracer.pool as gracer_pool
-import gracer.runner as runner
+import gracer.runner.notices as notices
+import gracer.runner.pool as gracer_pool
+import gracer.runner.core as runner
 from gracer import number
-from gracer.pool import (
+from gracer.runner.pool import (
     _POOL_CTX,
     _GrowingPool,
     _count_input_sequences,

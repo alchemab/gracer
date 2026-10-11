@@ -233,8 +233,8 @@ def annotate(
             outfile = str(_in_path.with_name(f"{_in_path.stem}_gracer_output.tsv"))
 
     from gracer.loci import IG_CHAINS, LOCUS_TO_CHAIN
-    from gracer.domains import available_species, scheme_supports_species
-    from gracer.tables import annotate as _annotate
+    from gracer.runner.domains import available_species, scheme_supports_species
+    from gracer.runner.tables import annotate as _annotate
 
     scheme_value = scheme.value
 

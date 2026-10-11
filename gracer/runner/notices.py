@@ -5,9 +5,9 @@ pool workers hand back a message or a flag instead (see workers._RowOutput).
 """
 import sys
 
-from .annotation.germline import has_c_references
-from .models import SequenceResult
-from .numbering.profiles import (
+from ..annotation.germline import has_c_references
+from ..models import SequenceResult
+from ..numbering.profiles import (
     NW_TRUNCATION_FLANK_RESIDUES,
     _get_profiles,
     get_filtered_profiles,

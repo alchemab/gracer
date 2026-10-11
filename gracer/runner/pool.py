@@ -9,8 +9,8 @@ from multiprocessing.pool import Pool as MPPool
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from .annotation.germline import _ensure_loaded
-from .io import _FASTA_SUFFIXES
+from ..annotation.germline import _ensure_loaded
+from ..io import _FASTA_SUFFIXES
 
 _POOL_CTX = multiprocessing.get_context("spawn")
 

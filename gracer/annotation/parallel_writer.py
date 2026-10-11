@@ -475,7 +475,7 @@ def write_row_batches(
             pool.join()
             if pool_holder is not None:
                 pool_holder["pool"] = None
-            from ..pool import _POOL_CTX
+            from ..runner.pool import _POOL_CTX
             format_pool = _POOL_CTX.Pool(int(width))
             formatted: Iterable[Any] = _windowed_imap(format_pool, _format_part_job, jobs)
         else:

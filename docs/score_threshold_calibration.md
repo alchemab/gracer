@@ -14,7 +14,7 @@ differs by backend:
 Historically the same default (80) was applied to both. This document
 quantifies the actual offset between the two scales, which motivated the
 split defaults now in
-[gracer/runner.py](../gracer/runner.py) (`_DEFAULT_SCORE_THRESHOLD_HMMER = 80.0`,
+[gracer/runner/core.py](../gracer/runner/core.py) (`_DEFAULT_SCORE_THRESHOLD_HMMER = 80.0`,
 `_DEFAULT_SCORE_THRESHOLD_NW = 98.0`).
 
 ## Method

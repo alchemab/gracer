@@ -14,7 +14,7 @@ import csv
 
 import pytest
 
-import gracer.notices as notices
+import gracer.runner.notices as notices
 from gracer import annotate, number
 from gracer.numbering.schemes._base import alphabet
 

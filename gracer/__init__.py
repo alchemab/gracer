@@ -47,8 +47,8 @@ def __getattr__(name: str) -> object:
         "to_dataframe",
     ):
         from .annotation.output import to_dataframe
-        from .runner import number, stream
-        from .tables import annotate, number_dataframe
+        from .runner.core import number, stream
+        from .runner.tables import annotate, number_dataframe
         globals().update(
             number=number,
             stream=stream,
@@ -58,7 +58,7 @@ def __getattr__(name: str) -> object:
         )
         return globals()[name]
     if name in ("available_species", "scheme_supports_species"):
-        from .domains import available_species, scheme_supports_species
+        from .runner.domains import available_species, scheme_supports_species
         globals().update(
             available_species=available_species,
             scheme_supports_species=scheme_supports_species,

@@ -255,7 +255,7 @@ def test_effective_hmm_restrict_narrows_to_bucket():
     user restrict unchanged.
     """
     from gracer.numbering.profiles import CHAIN_BUCKETS
-    from gracer.workers import _effective_hmm_restrict
+    from gracer.runner.workers import _effective_hmm_restrict
 
     assert set(CHAIN_BUCKETS) == {"H", "KL", "TR"}
     assert CHAIN_BUCKETS["TR"] == frozenset({"A", "B", "G", "D"})
@@ -279,7 +279,7 @@ def test_empty_filter_warns_and_returns_zero_domains(capfd, monkeypatch):
     The one-shot warning fires exactly once per process and only when the
     filter — not the DB — is at fault.
     """
-    import gracer.notices as _notices
+    import gracer.runner.notices as _notices
 
     igh = (
         "EVQLVESGGGLVQPGGSLRLSCAASGFTFSSYAMSWVRQAPGKGLEWVSAISGSGGSTYYADSVKG"
@@ -314,7 +314,7 @@ def test_vnar_species_set_registered():
     IMGT V-QUEST reference under Chondrichthyes/IG/. Guards against a preset
     that adds a new species without teaching the runtime scheme filter about it.
     """
-    from gracer.domains import _VNAR_SPECIES_LABELS
+    from gracer.runner.domains import _VNAR_SPECIES_LABELS
 
     expected = {
         "Ginglymostoma cirratum",
@@ -357,7 +357,7 @@ def test_vnar_hits_reject_non_imgt_schemes(scheme):
     VNAR. Bypasses HMM by feeding a hand-built alignment tuple.
     """
     from gracer.exceptions import SchemeError
-    from gracer.domains import number_sequences_from_alignment
+    from gracer.runner.domains import number_sequences_from_alignment
 
     with pytest.raises(SchemeError, match="only be numbered with the IMGT scheme"):
         number_sequences_from_alignment(
@@ -432,7 +432,7 @@ def test_contains_x_stop_codon_fast_path_matches_reference():
 def test_vnar_hits_accept_imgt_scheme():
     """Symmetric to the reject test: IMGT passes the guard for a shark top hit
     and the domain is numbered."""
-    from gracer.domains import number_sequences_from_alignment
+    from gracer.runner.domains import number_sequences_from_alignment
 
     results = number_sequences_from_alignment(
         sequences=[("shark_query", _SHARK_QUERY)],
@@ -454,25 +454,25 @@ class TestRestrictDefaultFollowsScheme:
     """
 
     def test_imgt_and_aho_keep_every_chain(self):
-        from gracer.domains import _DEFAULT_ALLOW, _resolve_restrict
+        from gracer.runner.domains import _DEFAULT_ALLOW, _resolve_restrict
 
         for scheme in ("imgt", "aho"):
             assert _resolve_restrict(None, scheme) == _DEFAULT_ALLOW
 
     @pytest.mark.parametrize("scheme", ["chothia", "kabat", "martin"])
     def test_ig_only_schemes_narrow_to_ig(self, scheme):
-        from gracer.domains import _resolve_restrict
+        from gracer.runner.domains import _resolve_restrict
 
         assert set(_resolve_restrict(None, scheme)) == {"H", "K", "L"}
 
     def test_explicit_restrict_is_honoured(self):
-        from gracer.domains import _resolve_restrict
+        from gracer.runner.domains import _resolve_restrict
 
         assert _resolve_restrict({"A", "B"}, "chothia") == {"A", "B"}
         assert _resolve_restrict({"H"}, "imgt") == {"H"}
 
     def test_case_insensitive_scheme(self):
-        from gracer.domains import _resolve_restrict
+        from gracer.runner.domains import _resolve_restrict
 
         assert set(_resolve_restrict(None, "Chothia")) == {"H", "K", "L"}
 
@@ -505,7 +505,7 @@ class TestRestrictAcceptsAnyIterable:
         assert not results[1].domains
 
     def test_resolved_to_frozenset(self):
-        from gracer.domains import _resolve_restrict
+        from gracer.runner.domains import _resolve_restrict
 
         assert _resolve_restrict(["A", "B"], "imgt") == frozenset({"A", "B"})
         assert isinstance(_resolve_restrict(["A"], "imgt"), frozenset)
@@ -588,15 +588,15 @@ class TestNumbaIsNotImportedEagerly:
 
     def test_importing_runner_does_not_pull_numba(self):
         out = self._in_subprocess(
-            "import sys, gracer.runner; print('numba' in sys.modules)"
+            "import sys, gracer.runner.core; print('numba' in sys.modules)"
         )
-        assert out == "False", "gracer.runner imported numba at module scope"
+        assert out == "False", "gracer.runner.core imported numba at module scope"
 
     def test_worker_spawn_path_does_not_pull_numba(self):
         # What an hmmer pool worker runs at spawn.
         out = self._in_subprocess(
             "import sys\n"
-            "from gracer.workers import _hmm_pool_init\n"
+            "from gracer.runner.workers import _hmm_pool_init\n"
             "_hmm_pool_init('germline', frozenset({'H'}), None)\n"
             "print('numba' in sys.modules)"
         )

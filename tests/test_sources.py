@@ -1,0 +1,552 @@
+"""Tests for the germline sources: the OGRDB, IMGT/GENE-DB and V-QUEST
+fetchers, their archive plumbing and the availability listings."""
+
+import pytest
+
+from gracer.germline_db.sources.genedb import (
+    _accumulate_buckets,
+    _write_buckets,
+    normalise_species,
+)
+from gracer.germline_db.sources.ogrdb import (
+    _expand_species_items,
+    _make_header,
+    _parse_species_item,
+    validate_species,
+    write_fastas,
+)
+
+
+# ── sources.ogrdb pure-function unit tests ─────────────────────────────────────
+
+
+class TestMakeHeader:
+    def test_v_functional(self):
+        h = _make_header("IGHV1-2*01", "Homo sapiens", "V", True)
+        assert "|IGHV1-2*01|" in h
+        assert "|Homo sapiens|" in h
+        assert "|F|" in h
+        assert "|V-REGION|" in h
+
+    def test_j_orf(self):
+        h = _make_header("IGHJ1*01", "Mus musculus", "J", False)
+        assert "|ORF|" in h
+        assert "|J-REGION|" in h
+
+    def test_c_region(self):
+        h = _make_header("IGHC*01", "Homo sapiens", "C", True)
+        assert "|C|" in h
+
+
+class TestParseSpeciesItem:
+    def test_string_item(self):
+        label, strain = _parse_species_item("Homo sapiens")
+        assert label == "Homo sapiens"
+        assert strain is None
+
+    def test_dict_without_strain(self):
+        label, strain = _parse_species_item({"label": "Mus musculus"})
+        assert label == "Mus musculus"
+        assert strain is None
+
+    def test_dict_with_strain(self):
+        label, strain = _parse_species_item(
+            {"label": "Mus musculus", "strains": "C57BL/6"}
+        )
+        assert label == "Mus musculus"
+        assert strain == "C57BL/6"
+
+
+class TestExpandSpeciesItems:
+    def test_string_item_becomes_label_dict(self):
+        result = _expand_species_items(["Homo sapiens"])
+        assert result == [{"label": "Homo sapiens"}]
+
+    def test_list_strains_expanded(self):
+        result = _expand_species_items(
+            [{"label": "Mus musculus", "strains": ["C57BL/6", "BALB/c"]}]
+        )
+        assert result == [
+            {"label": "Mus musculus", "strains": "C57BL/6"},
+            {"label": "Mus musculus", "strains": "BALB/c"},
+        ]
+
+    def test_scalar_strains_coerced_to_list(self):
+        result = _expand_species_items(
+            [{"label": "Mus musculus", "strains": "C57BL/6"}]
+        )
+        assert result == [{"label": "Mus musculus", "strains": "C57BL/6"}]
+
+    def test_no_strains_passthrough(self):
+        result = _expand_species_items([{"label": "Homo sapiens"}])
+        assert result == [{"label": "Homo sapiens"}]
+
+
+class TestValidateSpecies:
+    def test_valid_species(self):
+        validate_species(["Homo sapiens", "Mus musculus", "Macaca mulatta"])
+
+    def test_unknown_species_raises(self):
+        with pytest.raises(ValueError, match="Unknown species"):
+            validate_species(["Canis lupus"])
+
+
+class TestWriteFastas:
+    def test_creates_fasta_files(self, tmp_path):
+        buckets = {
+            ("Homo_sapiens", "H", "V"): [
+                (_make_header("IGHV1-2*01", "Homo sapiens", "V", True), "MKVS")
+            ],
+            ("Homo_sapiens", "H", "J"): [
+                (_make_header("IGHJ1*01", "Homo sapiens", "J", True), "WGQGT")
+            ],
+        }
+        written = write_fastas(buckets, output_dir=tmp_path)
+        fasta_dir = tmp_path / "fasta"
+        assert "Homo_sapiens" in written
+        assert (fasta_dir / "Homo_sapiens_HV.fasta").exists()
+        assert (fasta_dir / "Homo_sapiens_HJ.fasta").exists()
+
+    def test_returns_written_species_set(self, tmp_path):
+        buckets = {("Mus_musculus", "H", "V"): [("hdr", "SEQ")]}
+        assert write_fastas(buckets, output_dir=tmp_path) == {"Mus_musculus"}
+
+    def test_appends_to_existing_file(self, tmp_path):
+        buckets1 = {("Homo_sapiens", "H", "V"): [("h1", "SEQ1")]}
+        buckets2 = {("Homo_sapiens", "H", "V"): [("h2", "SEQ2")]}
+        write_fastas(buckets1, output_dir=tmp_path)
+        write_fastas(buckets2, output_dir=tmp_path)
+        content = (tmp_path / "fasta" / "Homo_sapiens_HV.fasta").read_text()
+        assert "SEQ1" in content
+        assert "SEQ2" in content
+
+
+# ── sources.genedb pure-function unit tests ─────────────────────────────────────
+
+
+class TestNormaliseSpecies:
+    def test_known_species(self):
+        assert normalise_species("Homo sapiens") == "Homo_sapiens"
+        assert normalise_species("Rattus norvegicus") == "Rattus_norvegicus"
+        assert normalise_species("Oryctolagus cuniculus") == "Oryctolagus_cuniculus"
+
+    def test_species_outside_the_map(self):
+        assert normalise_species("Felis catus") == "Felis_catus"
+
+    def test_breed_suffix_stripped(self):
+        assert normalise_species("Mus musculus_C57BL6") == "Mus_musculus"
+
+    def test_strain_suffix_stripped_for_species_outside_the_map(self):
+        # Used to keep the strain, so each strain built its own HMM and V and J
+        # could land in different strains (gorilla KB3781: 39 IGHV, no IGHJ).
+        assert normalise_species("Gorilla gorilla gorilla_Kamilah") == "Gorilla_gorilla_gorilla"
+        assert normalise_species("Rattus norvegicus_BN; Sprague-Dawley") == "Rattus_norvegicus"
+        assert normalise_species("Gallus gallus_Red Jungle fowl") == "Gallus_gallus"
+
+    def test_subspecies_keeps_its_own_key(self):
+        assert normalise_species("Mus musculus castaneus") == "Mus_musculus_castaneus"
+
+    def test_misspelling_maps_to_the_correct_key(self):
+        assert normalise_species("Ginglyomostoma cirratum") == "Ginglymostoma_cirratum"
+
+    def test_strips_whitespace(self):
+        assert normalise_species("  Homo sapiens  ") == "Homo_sapiens"
+
+
+def _split_and_write(nt_fasta_text, label_chains=None, output_dir=None):
+    """Parse, translate and write per-species/chain FASTA files, as
+    fetch_genedb.main does for each release."""
+    buckets = {}
+    _accumulate_buckets(nt_fasta_text, label_chains, buckets, None)
+    _write_buckets(buckets, output_dir, None, None)
+
+
+class TestSplitAndWrite:
+    # NT sequences: V uses gapped NT (IMGT-style), J uses plain NT with codon_start=1 (field 7)
+    _FASTA = (
+        ">X12345|IGHV1-1*01|Rattus norvegicus|F|V-REGION|||||||||| | \n"
+        + "ATG" * 10
+        + "\n"
+        ">X67890|IGHJ1*01|Rattus norvegicus|F|J-REGION||||||1||||| | \n"
+        "TGGGGTCAGGGCACCCTGGTCACC\n"
+    )
+
+    def test_writes_fasta_files(self, tmp_path):
+        _split_and_write(self._FASTA, output_dir=tmp_path)
+        outdir = tmp_path / "fasta"
+        assert len(list(outdir.glob("*.fasta"))) > 0
+
+    def test_correct_species_in_filename(self, tmp_path):
+        _split_and_write(self._FASTA, output_dir=tmp_path)
+        outdir = tmp_path / "fasta"
+        names = {f.name for f in outdir.glob("*.fasta")}
+        assert any("Rattus_norvegicus" in n for n in names)
+
+    def test_species_filter_includes(self, tmp_path):
+        _split_and_write(
+            self._FASTA, label_chains={"Rattus norvegicus": None}, output_dir=tmp_path
+        )
+        outdir = tmp_path / "fasta"
+        assert any("Rattus_norvegicus" in f.name for f in outdir.glob("*.fasta"))
+
+    def test_species_filter_excludes(self, tmp_path):
+        _split_and_write(
+            self._FASTA, label_chains={"Homo sapiens": None}, output_dir=tmp_path
+        )
+        outdir = tmp_path / "fasta"
+        assert not any("Rattus_norvegicus" in f.name for f in outdir.glob("*.fasta"))
+
+
+class TestStrainLabels:
+    """IMGT labels most alleles with a strain (``Mus musculus_C57BL/6``), so a
+    bare species label must select every strain. Exact matching kept 7 of 678
+    mouse IGHV and no IGLJ, and the default build shipped no mouse K/L HMMs."""
+
+    _FASTA = (
+        ">A|IGHV1-1*01|Mus musculus_C57BL/6|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+        ">B|IGHV1-2*01|Mus musculus_BALB/c|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+        ">C|IGHV1-3*01|Mus musculus|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+        ">D|IGKV1-1*01|Mus musculus_BALB/c|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+        ">E|IGHV9-9*01|Mus musculus castaneus|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+        ">F|IGHV8-8*01|Mustela putorius furo|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+    )
+
+    @staticmethod
+    def _alleles(fasta, label_chains):
+        buckets = {}
+        _accumulate_buckets(fasta, label_chains, buckets, None)
+        return {hdr.split("|")[1] for recs in buckets.values() for hdr, _ in recs}
+
+    def test_bare_species_selects_all_strains(self):
+        got = self._alleles(self._FASTA, {"Mus musculus": None})
+        assert got == {"IGHV1-1*01", "IGHV1-2*01", "IGHV1-3*01", "IGKV1-1*01"}
+
+    def test_strain_label_selects_that_strain_only(self):
+        got = self._alleles(self._FASTA, {"Mus musculus_BALB/c": None})
+        assert got == {"IGHV1-2*01", "IGKV1-1*01"}
+
+    def test_subspecies_and_shared_prefix_taxa_are_not_strains(self):
+        got = self._alleles(self._FASTA, {"Mus musculus": None})
+        assert "IGHV9-9*01" not in got  # Mus musculus castaneus
+        assert "IGHV8-8*01" not in got  # Mustela putorius furo
+
+    def test_bare_and_strain_entries_union_their_loci(self):
+        got = self._alleles(
+            self._FASTA,
+            {"Mus musculus": frozenset({"K"}), "Mus musculus_BALB/c": frozenset({"H"})},
+        )
+        # BALB/c H from its own entry, every strain's K from the bare entry.
+        assert got == {"IGHV1-2*01", "IGKV1-1*01"}
+
+    def test_strains_share_the_species_output_key(self):
+        buckets = {}
+        _accumulate_buckets(self._FASTA, {"Mus musculus": None}, buckets, None)
+        assert {key for key, _, _ in buckets} == {"Mus_musculus"}
+
+    def test_strains_merge_for_species_outside_the_map(self):
+        fasta = (
+            ">G|IGHV1-1*01|Canis lupus familiaris_Boxer|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+            ">H|IGHV1-2*01|Canis lupus familiaris_boxer|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+            ">I|IGKV1-1*01|Canis lupus familiaris_Basenji|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+        )
+        buckets = {}
+        _accumulate_buckets(fasta, {"Canis lupus familiaris": None}, buckets, None)
+        assert {key for key, _, _ in buckets} == {"Canis_lupus_familiaris"}
+
+
+class TestWarnUnbuildable:
+    def _warn(self, label_chains, keys):
+        from gracer.germline_db.sources.genedb import _warn_unbuildable
+        buckets = {k: [("h", "S")] for k in keys}
+        _warn_unbuildable(label_chains, buckets)
+
+    def test_warns_for_locus_missing_j(self):
+        with pytest.warns(UserWarning, match=r"'Mus musculus' produced no J genes for IGL"):
+            self._warn(
+                {"Mus musculus": frozenset({"H", "L"})},
+                [("Mus_musculus", "H", "V"), ("Mus_musculus", "H", "J"),
+                 ("Mus_musculus", "L", "V")],
+            )
+
+    def test_silent_when_every_locus_has_v_and_j(self, recwarn):
+        self._warn(
+            {"Mus musculus": frozenset({"H"})},
+            [("Mus_musculus", "H", "V"), ("Mus_musculus", "H", "J")],
+        )
+        assert not recwarn.list
+
+    def test_strains_that_complement_each_other_pass(self, recwarn):
+        # One strain brings V and another J; both land in one species key,
+        # which is what an HMM is built from.
+        self._warn(
+            {"Bos taurus_Holstein": frozenset({"H"}), "Bos taurus_Hereford": frozenset({"H"})},
+            [("Bos_taurus", "H", "V"), ("Bos_taurus", "H", "J")],
+        )
+        assert not recwarn.list
+
+    def test_all_chain_entry_warns_only_when_nothing_is_buildable(self):
+        with pytest.warns(UserWarning, match="matched no locus with both V and J"):
+            self._warn({"Sus scrofa": None}, [("Sus_scrofa", "H", "V")])
+
+
+def test_list_genedb_available_folds_strains_into_bare_species(monkeypatch):
+    from gracer.germline_db.sources import genedb as fetch_genedb
+    from gracer.germline_db.sources.list_available import list_genedb_available
+
+    monkeypatch.setattr(fetch_genedb, "resolve_release", lambda d: "2026-09-14_stub")
+    monkeypatch.setattr(
+        fetch_genedb, "download_nt_fasta", lambda d: TestStrainLabels._FASTA
+    )
+    _, entries = list_genedb_available()
+    by_label = {e["label"]: e for e in entries}
+    assert by_label["Mus musculus"]["counts"]["IGH"] == {"V": 3}
+    assert by_label["Mus musculus"]["strains"] == 2
+    assert by_label["Mus musculus_BALB/c"]["counts"]["IGH"] == {"V": 1}
+    assert by_label["Mus musculus_BALB/c"]["strains"] == 0
+    # A subspecies is its own row and does not feed the species row.
+    assert by_label["Mus musculus castaneus"]["counts"]["IGH"] == {"V": 1}
+
+
+def test_list_vquest_available_counts_per_directory(monkeypatch):
+    from gracer.germline_db.sources import vquest as fetch_vquest
+    from gracer.germline_db.sources.list_available import list_vquest_available
+
+    files = {
+        "Chondrichthyes/IG/IGHV.fasta.gz": ">a|IGHV1*01|Ginglymostoma cirratum|F|V-REGION|\n"
+                                           ">b|IGHV2*01|Hydrolagus colliei|F|V-REGION|\n",
+        "Chondrichthyes/IG/IGHJ.fasta.gz": ">c|IGHJ1*01|Ginglymostoma cirratum|F|J-REGION|\n",
+        "Mus_musculus_C57BL6J/TR/TRBV.fasta.gz": ">d|TRBV1*01|Mus musculus|F|V-REGION|\n",
+        # Iota is not a locus the build fetches.
+        "Danio_rerio/IG/IGIV.fasta.gz": ">e|IGIV1*01|Danio rerio|F|V-REGION|\n",
+    }
+    monkeypatch.setattr(
+        fetch_vquest, "resolve_release", lambda v: ("2026-09-21_VQUEST_202639-1", "202639-1")
+    )
+    monkeypatch.setattr(fetch_vquest, "list_release_files", lambda d: list(files))
+    monkeypatch.setattr(
+        fetch_vquest, "_download_fasta",
+        lambda rel, dir_name, ig_or_tr, gene: files[f"{dir_name}/{ig_or_tr}/{gene}.fasta.gz"],
+    )
+    release, entries = list_vquest_available()
+    assert release == "202639-1"
+    assert entries == [
+        {"label": "Chondrichthyes", "loci": ["IGH"], "counts": {"IGH": {"V": 2, "J": 1}}},
+        # The label round-trips to the directory name through label_to_key.
+        {"label": "Mus musculus C57BL6J", "loci": ["TRB"], "counts": {"TRB": {"V": 1}}},
+    ]
+
+
+class TestFetchGenedbMainReturnShape:
+    """Guard the contract that `fetch_genedb.main` preserves optional per-entry
+    fields (notably ``loci``) in its returned resolved entries.
+
+    Dropping ``loci`` here silently corrupts the resolved lockfile: a
+    TCR-only Homo sapiens gene_db entry loses its ``loci`` field, and on
+    rebuild the OGRDB dedup then drops it entirely (because OGRDB already
+    covers Homo sapiens IG), producing a different HMM database.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _stub_network(self, monkeypatch):
+        from gracer.germline_db.sources import genedb as fetch_genedb
+
+        monkeypatch.setattr(
+            fetch_genedb, "resolve_release", lambda v: "2026-05-11_stub"
+        )
+        monkeypatch.setattr(fetch_genedb, "download_nt_fasta", lambda d: "")
+        monkeypatch.setattr(fetch_genedb, "_accumulate_buckets", lambda *a, **k: None)
+        monkeypatch.setattr(fetch_genedb, "_write_buckets", lambda *a, **k: None)
+        monkeypatch.setattr(fetch_genedb, "_warn_unbuildable", lambda *a, **k: None)
+
+    def test_preserves_loci_field(self, tmp_path):
+        from gracer.germline_db.sources import genedb as fetch_genedb
+
+        out = fetch_genedb.main(
+            species=[
+                {"label": "Homo sapiens",
+                 "loci": ["TRA", "TRB", "TRG", "TRD"],
+                 "version": "latest"}
+            ],
+            output_dir=tmp_path,
+        )
+        assert out == [
+            {"label": "Homo sapiens",
+             "loci": ["TRA", "TRB", "TRG", "TRD"],
+             "version": "2026-05-11"}
+        ]
+
+    def test_rewrites_version_to_resolved_date(self, tmp_path):
+        from gracer.germline_db.sources import genedb as fetch_genedb
+
+        out = fetch_genedb.main(
+            species=[{"label": "Vicugna pacos", "version": "latest"}],
+            output_dir=tmp_path,
+        )
+        assert out[0]["version"] == "2026-05-11"
+
+    def test_string_species_becomes_label_dict(self, tmp_path):
+        from gracer.germline_db.sources import genedb as fetch_genedb
+
+        out = fetch_genedb.main(species=["Mus musculus"], output_dir=tmp_path)
+        assert out == [{"label": "Mus musculus", "version": "2026-05-11"}]
+
+
+def test_archive_listing_is_fetched_once_per_process():
+    """Every build lists the archive, even a pinned one; unauthenticated GitHub
+    API calls are limited to 60 an hour, so the listing must be cached."""
+    from unittest import mock
+    from gracer.germline_db.sources import _http
+
+    resp = mock.Mock(json=lambda: [{"name": "2026-05-11_x", "type": "dir"}])
+    # mock.patch.object, not monkeypatch: monkeypatch's undo leaves the bound
+    # method set on the instance, shadowing later patches of requests.Session.get.
+    with mock.patch.object(_http.session, "get", return_value=resp) as get:
+        # A URL no build uses, so the real cached listings are left alone.
+        url = "https://api.github.com/repos/example/cache-test/contents"
+        assert _http.list_archive_dirs(url) == ("2026-05-11_x",)
+        assert _http.list_archive_dirs(url) == ("2026-05-11_x",)
+    assert get.call_count == 1
+
+
+
+# ── sources.vquest pure-function unit tests ────────────────────────────────────
+
+
+class TestResolveRelease:
+    """Guard the pin-form contract: `latest`, IMGT release string, or
+    archive date must all resolve to the same release, and unknown pins
+    raise ValueError.
+    """
+
+    _SAMPLE = [
+        ("2026-08-17", "202631-1", "2026-08-17_VQUEST_202631-1"),
+        ("2026-08-10", "202630-2", "2026-08-10_VQUEST_202630-2"),
+    ]
+
+    @pytest.fixture(autouse=True)
+    def _stub_list(self, monkeypatch):
+        from gracer.germline_db.sources import vquest as fetch_vquest
+
+        monkeypatch.setattr(
+            fetch_vquest, "list_releases", lambda: sorted(self._SAMPLE)
+        )
+
+    def test_latest_picks_newest(self):
+        from gracer.germline_db.sources import vquest as fetch_vquest
+
+        assert fetch_vquest.resolve_release(None) == (
+            "2026-08-17_VQUEST_202631-1", "202631-1",
+        )
+        assert fetch_vquest.resolve_release("latest") == (
+            "2026-08-17_VQUEST_202631-1", "202631-1",
+        )
+
+    def test_pin_by_imgt_release(self):
+        from gracer.germline_db.sources import vquest as fetch_vquest
+
+        assert fetch_vquest.resolve_release("202630-2") == (
+            "2026-08-10_VQUEST_202630-2", "202630-2",
+        )
+
+    def test_pin_by_archive_date(self):
+        from gracer.germline_db.sources import vquest as fetch_vquest
+
+        assert fetch_vquest.resolve_release("2026-08-10") == (
+            "2026-08-10_VQUEST_202630-2", "202630-2",
+        )
+
+    def test_unknown_pin_raises(self):
+        from gracer.germline_db.sources import vquest as fetch_vquest
+
+        with pytest.raises(ValueError, match="No V-QUEST release found"):
+            fetch_vquest.resolve_release("9999-01-01")
+
+
+class TestFetchVquestMainReturnShape:
+    """Guard that ``fetch_vquest.main`` rewrites ``version`` to the canonical
+    IMGT release string regardless of input pin form, and accepts bare-string
+    species items for parity with ``fetch_genedb.main``.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _stub_network(self, monkeypatch):
+        from gracer.germline_db.sources import vquest as fetch_vquest
+
+        monkeypatch.setattr(
+            fetch_vquest, "resolve_release",
+            lambda v: ("2026-08-17_VQUEST_202631-1", "202631-1"),
+        )
+        monkeypatch.setattr(
+            fetch_vquest, "_download_fasta",
+            lambda *a, **k: ">stub|IGHV1*01|Chondrichthyes|F|V-REGION\nACGT\n",
+        )
+        monkeypatch.setattr(fetch_vquest, "_accumulate_buckets", lambda *a, **k: None)
+        monkeypatch.setattr(fetch_vquest, "_write_buckets", lambda *a, **k: None)
+
+    def test_version_rewritten_to_canonical_imgt_string(self, tmp_path):
+        from gracer.germline_db.sources import vquest as fetch_vquest
+
+        for pin in ("latest", "202631-1", "2026-08-17"):
+            resolved, _ = fetch_vquest.main(
+                species=[{"label": "Chondrichthyes", "loci": ["IGH"], "version": pin}],
+                output_dir=tmp_path,
+            )
+            assert resolved == [{"label": "Chondrichthyes", "version": "202631-1"}]
+
+    def test_string_species_becomes_label_dict(self, tmp_path):
+        from gracer.germline_db.sources import vquest as fetch_vquest
+
+        resolved, _ = fetch_vquest.main(
+            species=["Chondrichthyes"], output_dir=tmp_path,
+        )
+        assert resolved == [{"label": "Chondrichthyes", "version": "202631-1"}]
+
+
+class TestPartialFlag:
+    """IMGT's partial field must survive the fetchers' header rewrite, or
+    exclude_partial cannot see it. It used to be written empty, so the filter
+    never dropped a GENE-DB, OGRDB or V-QUEST record."""
+
+    _FASTA = (
+        ">A|IGKV9-1*01|Rattus norvegicus|F|V-REGION|1..300|300 nt|1| | | | |300+0=300| | |\n"
+        + "ATG" * 10 + "\n"
+        ">B|IGKV9-1*02|Rattus norvegicus|F|V-REGION|1..250|250 nt|1| | | | |250+50=300|partial in 5'| |\n"
+        + "ATG" * 10 + "\n"
+        ">C|IGKV9-1*03|Rattus norvegicus|F|V-REGION|1..280|280 nt|1| | | | |280+20=300|partial in 3'| |\n"
+        + "ATG" * 10 + "\n"
+        ">D|IGKV9-1*04|Rattus norvegicus|F|V-REGION|1..230|230 nt|1| | | | |230+70=300|partial in 5' and in 3' | |\n"
+        + "ATG" * 10 + "\n"
+    )
+
+    @pytest.mark.parametrize("mode,kept", [
+        ("none", {"*01", "*02", "*03", "*04"}),
+        ("5prime", {"*01", "*03"}),
+        ("all", {"*01"}),
+    ])
+    def test_filter_reads_the_flag_through_the_rewrite(self, tmp_path, mode, kept):
+        from gracer.germline_db.alignments.formatting import read_alignment
+
+        _split_and_write(self._FASTA, output_dir=tmp_path)
+        (fasta,) = (tmp_path / "fasta").glob("*KV.fasta")
+        alleles = read_alignment(fasta, read_all=True, region_name="V-REGION", exclude_partial=mode)
+        assert {allele[-3:] for _, allele in alleles} == kept
+
+    def test_unflagged_header_is_unchanged(self):
+        from gracer.germline_db._imgt import make_header
+
+        assert make_header("S", "A", "SP", "F", "R") == "S|A|SP|F|R||||||||||| | |"
+
+    @pytest.mark.parametrize("value,mode", [
+        (False, "none"), (True, "all"), ("none", "none"), ("5prime", "5prime"), ("all", "all"),
+    ])
+    def test_config_values(self, value, mode):
+        from gracer.germline_db.builder.steps import _partial_mode
+
+        assert _partial_mode(value) == mode
+
+    def test_config_rejects_unknown_value(self):
+        from gracer.germline_db.builder.steps import _partial_mode
+        from gracer.exceptions import DatabaseError
+
+        with pytest.raises(DatabaseError, match="exclude_partial"):
+            _partial_mode("3prime")

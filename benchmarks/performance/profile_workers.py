@@ -48,7 +48,7 @@ from typing import Any, Callable
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import gracer.annotation.germline as _germline
-import gracer.annotation.output as _output
+import gracer.annotation.parallel_writer as _parallel_writer
 import gracer.numbering.hmm as _hmm
 import gracer.numbering.profile_nw as _nw
 import gracer.domains as _domains
@@ -143,7 +143,7 @@ def _install() -> None:
     # Pool tasks: busy time and the timeline come from these.
     _wrap(_workers, "_hmm_align_and_number_worker", "task: hmmer align+number", task=True)
     _wrap(_workers, "_nw_shared_worker", "task: nw align+number", task=True)
-    _wrap(_output, "_format_part_job", "task: format part", task=True)
+    _wrap(_parallel_writer, "_format_part_job", "task: format part", task=True)
     _wrap(_workers, "_hmm_pool_init", "task: pool init", task=True)
     _wrap(_workers, "_nw_pool_init", "task: pool init", task=True)
     # Alignment.

@@ -489,10 +489,10 @@ class TestAnnotateRowBatchWriter:
         # .gz, zlib otherwise). The text must not change.
         import gzip
 
-        from gracer.annotation import output as output_module
+        from gracer.annotation import parallel_writer
 
         calls: list[int] = []
-        real = output_module._windowed_imap
+        real = parallel_writer._windowed_imap
 
         def spy(pool, fn, jobs):
             calls.append(len(jobs))
@@ -501,7 +501,7 @@ class TestAnnotateRowBatchWriter:
         seqs = [VH, VL, LYSOZYME] * 1000
         pooled, serial = tmp_path / f"pooled{suffix}", tmp_path / "serial.tsv"
         with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(output_module, "_windowed_imap", spy)
+            mp.setattr(parallel_writer, "_windowed_imap", spy)
             annotate(seqs, str(pooled), ncpu=2, backend="hmmer")
         annotate(seqs, str(serial), ncpu=1, backend="hmmer")
         assert calls and calls[0] > 1, "the pooled formatting path did not run"
@@ -624,7 +624,7 @@ class TestAirrNamesMatchTheirMeaning:
     def test_igblastn_keeps_the_airr_names(self):
         from test_igblast import _minimal_airr_row
         from gracer.annotation.igblast import _airr_row_to_domain
-        from gracer.annotation.output import _domain_meta_row
+        from gracer.annotation.rows import _domain_meta_row
 
         seq = "EVQLVESGGGLVQPGGSLRLSCAASGFTFSSYAMSWVRQ"
         dom = _airr_row_to_domain(_minimal_airr_row(), seq)
@@ -657,15 +657,15 @@ class TestParquetPartsWithDisagreeingTypes:
 
     @pytest.fixture
     def two_row_parts(self, monkeypatch):
-        from gracer.annotation import output
-        monkeypatch.setattr(output, "_SUB_CHUNKS_PER_CHUNK", 25_000)
+        from gracer.annotation import parallel_writer
+        monkeypatch.setattr(parallel_writer, "_SUB_CHUNKS_PER_CHUNK", 25_000)
 
     @pytest.fixture
     def rare_d2_call(self, monkeypatch):
         # The test DB makes no D-D calls on these sequences; give VH one so
         # d2_call is populated in exactly one part.
-        from gracer.annotation import output
-        original = output._domain_meta_row
+        from gracer.annotation import rows
+        original = rows._domain_meta_row
 
         def patched(result, *args, **kwargs):
             row = original(result, *args, **kwargs)
@@ -673,7 +673,7 @@ class TestParquetPartsWithDisagreeingTypes:
                 row["d2_call"] = self.RARE
             return row
 
-        monkeypatch.setattr(output, "_domain_meta_row", patched)
+        monkeypatch.setattr(rows, "_domain_meta_row", patched)
 
     def _expected_d2(self):
         return [self.RARE if s == VH else None for s in self.SEQS]

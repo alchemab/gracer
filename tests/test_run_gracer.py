@@ -373,7 +373,7 @@ def test_extract_regions_compact_matches_list_fallback(scheme):
     fallback must produce identical region strings for every domain and scheme.
     Guards against off-by-one / gap-edge bugs when the two paths diverge.
     """
-    from gracer.annotation.output import extract_regions
+    from gracer.annotation.regions import extract_regions
     from gracer.numbering.compact import _CompactNumbering
 
     antibody_seqs = [SEQUENCES[i] for i in _ANTIBODY_INDICES[:5]]
@@ -521,11 +521,11 @@ class TestLocusMappingIsSharedNotCopied:
     declaration in gracer.loci so adding a locus is a single edit."""
 
     def test_all_consumers_share_one_object(self):
-        from gracer.annotation import igblast, output
+        from gracer.annotation import igblast, rows
         from gracer.germline_db import fetch_genedb, fetch_ogrdb
         from gracer.loci import CHAIN_TYPE_TO_LOCUS, LOCUS_TO_CHAIN
 
-        assert output.CHAIN_TYPE_TO_LOCUS is CHAIN_TYPE_TO_LOCUS
+        assert rows.CHAIN_TYPE_TO_LOCUS is CHAIN_TYPE_TO_LOCUS
         for module in (igblast, fetch_genedb, fetch_ogrdb):
             assert module.LOCUS_TO_CHAIN is LOCUS_TO_CHAIN, module.__name__
 

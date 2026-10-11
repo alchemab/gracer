@@ -12,8 +12,8 @@ from collections import defaultdict
 from itertools import chain as _chain
 from typing import Any, Callable, NamedTuple
 
-from .annotation.output import (
-    _RowBatch,
+from .annotation.parallel_writer import _RowBatch
+from .annotation.rows import (
     _build_result_rows,
     _layout_key,
     _meta_candidates,
@@ -81,7 +81,7 @@ def _effective_hmm_restrict(pred: str | None, user: frozenset[str]) -> frozenset
 
 # ── AIRR rows built in the worker ────────────────────────────────────────────
 # annotate() asks the pool workers for AIRR row dicts instead of
-# SequenceResults (see output.write_row_batches for why). Each producer keeps
+# SequenceResults (see parallel_writer.write_row_batches for why). Each producer keeps
 # the numbering layouts it has already reported so repeats cost nothing.
 #
 # The cache is keyed by the annotate() call that owns it and reset when a new
@@ -106,7 +106,7 @@ _Layout = tuple[tuple[bytes, bytes, bytes], list[tuple[int, str, bool]]]
 
 class _RowOutput(NamedTuple):
     """One producer's AIRR rows for its unique sequences, plus the writer's
-    column bookkeeping; the per-unique-sequence half of output._RowBatch.
+    column bookkeeping; the per-unique-sequence half of parallel_writer._RowBatch.
 
     Each blob is one producer's rows_per_unique, pickled and zlib-compressed
     in the producer, so the main process never unpickles or re-pickles a row:
@@ -179,7 +179,7 @@ def _row_batch(
 ) -> _RowBatch:
     """Map each input sequence, in input order, to its ID and its unique
     sequence's rows. The rows stay in their blobs; the part reader assigns
-    IDs and copies duplicates (see output._read_part)."""
+    IDs and copies duplicates (see parallel_writer._read_part)."""
     return _RowBatch(
         out.blobs, out.offsets, list(zip(ids, batch_to_unique)),
         [out.row_counts[u] for u in batch_to_unique],

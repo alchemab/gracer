@@ -278,7 +278,7 @@ def test_unbounded_cdr3_is_numbered_through_its_j_motif(backend):
 @pytest.mark.parametrize("scheme", _ALL_SCHEMES)
 def test_unbounded_cdr3_regions_keep_every_numbered_residue(scheme):
     """Relabelling moves positions only — region extraction must lose nothing."""
-    from gracer.annotation.output import extract_regions
+    from gracer.annotation.regions import extract_regions
 
     res = number([_UNBOUNDED_CDR3_READ], scheme=scheme, ncpu=1,
                  backend="hmmer", restrict={"H"})

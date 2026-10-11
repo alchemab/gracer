@@ -4,7 +4,7 @@ from typing import Any, Generic, Iterator, NoReturn, TypedDict, TypeVar, overloa
 import numpy as np
 
 from .annotation.germline import GermlineHit
-from .annotation.output import _REGION_DEFS, _region_key, extract_regions
+from .annotation.regions import _REGION_DEFS, _region_key, extract_regions
 from .annotation.vhh_score import compute_vhh_score
 from .numbering.compact import NumberingList, _CompactNumbering
 

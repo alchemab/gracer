@@ -7,13 +7,12 @@ from typing import Any, Callable, Iterable, Iterator
 from uuid import uuid4
 
 from .annotation.output import (
-    _RowBatch,
     airr_csv_output,
     airr_parquet_output,
     airr_tsv_output,
     to_dataframe,
-    write_row_batches,
 )
+from .annotation.parallel_writer import _RowBatch, write_row_batches
 from .io import _infer_output_format, _iter_id_seq_pairs
 from .models import SequenceResult
 from .pool import _count_input_sequences
@@ -167,7 +166,7 @@ def annotate(
     if backend in ("hmmer", "nw"):
         # Rows are built inside the pool workers and only bookkeeping, a
         # pickle spill and the final (pooled) formatting run on the main
-        # process; see output.write_row_batches. Output is byte-identical to
+        # process; see parallel_writer.write_row_batches. Output is byte-identical to
         # the SequenceResult path below, which igblast still uses.
         pool_holder: dict[str, Any] = {}
         batches = _stream_iter(

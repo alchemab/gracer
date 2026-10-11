@@ -19,7 +19,7 @@ Datasets (both taken in file order, unique, filtered to length 80–250 and no
 
 Usage (from repo root):
     python benchmarks/qualitative/long_cdr3_failure_rate.py
-    python benchmarks/qualitative/long_cdr3_failure_rate.py --ii baseline 0.92 0.95
+    python benchmarks/qualitative/long_cdr3_failure_rate.py --ii baseline 0.93 0.95
     python benchmarks/qualitative/long_cdr3_failure_rate.py --datasets oas_heavy
 """
 from __future__ import annotations
@@ -130,7 +130,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--datasets", nargs="+", default=list(LOADERS),
                     choices=list(LOADERS))
-    ap.add_argument("--ii", nargs="+", default=["baseline", "0.92", "0.95"],
+    ap.add_argument("--ii", nargs="+", default=["baseline", "0.93", "0.95"],
                     help="'baseline' = untuned; otherwise a probability in (0,1).")
     ap.add_argument("--ncpu", type=int, default=os.cpu_count() or 1)
     ap.add_argument("--outfile", type=Path,

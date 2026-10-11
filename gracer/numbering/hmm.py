@@ -5,7 +5,7 @@ vectors.
 Long-CDR3 handling: the germline HMMs concatenate 108 V-region columns + 20
 J-region columns, and the CDR3 junction is modelled as insertions emitted from
 state I108 (the V-J boundary). We rewrite the I→I transition at position 108
-from the hmmbuild-estimated ~0.46 to 0.92, which lets the HMM natively span
+from the hmmbuild-estimated ~0.46 to 0.93, which lets the HMM natively span
 CDR3s up to ~40 AA without post-hoc rescue heuristics. See
 _tune_junction_transitions.
 
@@ -63,19 +63,29 @@ _hmm_cache: dict[tuple[Any, ...], list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]
 # CDR3s cost more than the J score offsets and hmmscan drops J. Boosting I→I at
 # position 108, and nowhere else, lets the HMM span them natively.
 #
-# The usable window depends on training-set breadth. Swept against the two guard
+# The usable window depends on the training set. Swept against the two guard
 # sequences in tests/test_long_cdr3_numbering.py (an OAS heavy that misanchors
-# the Cys at IMGT 104; a 63-AA synthetic CDR3):
-#   * below 0.91 Viterbi truncates at hmm_to=108 and drops J (both DBs);
-#   * GENE-DB (~298 IGHV alleles) misanchors the Cys from 0.95 up, while
-#     OGRDB (~196) tolerates ~0.99.
-# 0.92 sits inside [0.91, 0.94]. If a larger DB misanchors at 0.92, re-run the
-# sweep and lower toward 0.91.
+# the Cys at IMGT 104; a 63-AA synthetic CDR3) and on 10k-read datasets with
+# benchmarks/qualitative/junction_ii_sensitivity.py, over GENE-DB human IGH
+# rebuilt from 25% / 50% / all *01 V genes and from every allele, OGRDB human,
+# and a multi-species heavy set (2026-10):
+#   * the synthetic CDR3 needs >= 0.90-0.92 depending on the training set
+#     (0.92 for the all-allele and 25%-gene sets; 0.95 for the mouse HMM, a
+#     cross-species case mouse CDR3 lengths don't call for), or J is dropped;
+#   * the Cys misanchor appears from 0.95-0.99 where it appears at all; in four
+#     of eleven sets it misanchors at every value, untuned included, so that
+#     edge depends on which V genes are present rather than on I→I.
+# 0.93 clears every human/alpaca lower edge and sits below every observed
+# upper edge. 0.94 would too, but at 0.94 HMMER splits a CAP351 family with a
+# ~20-residue FR3 insertion into two sub-threshold domains (116 bits as one
+# domain at <= 0.93; 49 + 76 at 0.94), so the read goes unnumbered. On bulk data the value hardly matters: anywhere in 0.80-0.99
+# changes final IMGT numbering for <= 0.32% of human heavy domains (0.58% for
+# alpaca on camel reads), and nothing on kappa or lambda.
 #
 # IG chains only: TCR CDR3s are shorter (TRB median ~13, TRA ~12), and the same
 # boost shifts their CDR3/FWR4 residues by one IMGT position.
 _JUNCTION_STATE = 108  # V-J boundary in the concatenated 108+20 HMM
-_JUNCTION_II   = 0.92  # I→I probability at the V-J boundary (see sweep above)
+_JUNCTION_II   = 0.93  # I→I probability at the V-J boundary (see sweep above)
 _JUNCTION_IM   = 1.0 - _JUNCTION_II
 _IG_CHAINS = IG_CHAINS  # module-level so benchmarks can patch the boost off
 

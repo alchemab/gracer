@@ -1,3 +1,9 @@
+build_info:
+  built_at: '2026-10-11T16:36:11Z'
+  database_sha256: 481a62c0418e2e23cf6f97682088c61d588baccaaa1823909c254c301c0831fe
+  gracer_version: 1.0.0
+  hmm_sha256: ccd401ef7a8ea13ab050801e5a581a2838b4334c3b562308121f915212bc41e1
+custom_fasta: []
 filters:
   exclude_partial: 5prime
   exclude_pseudogenes: true
@@ -13,6 +19,5 @@ ogrdb:
       IGKappa_VJ: 5
       IGLambda_VJ: 4
 schema_version: 1
-source_priority: [gene_db, ogrdb, v_quest, custom_fasta]
 v_quest:
   enabled: false

@@ -171,7 +171,7 @@ def test_tsv_and_dataframe_share_columns(tmp_path, annotate_regions):
     Both outputs are derived from the same SequenceResult objects and should
     expose identical column sets (meta + regions + numbered positions).
     """
-    from gracer.annotation.output import airr_tsv_output
+    from gracer.output.writers import airr_tsv_output
 
     antibody_seqs = [SEQUENCES[i] for i in _ANTIBODY_INDICES[:5]]
     results = number(
@@ -220,7 +220,7 @@ def test_tsv_output_preserves_late_appearing_position_columns(tmp_path):
     from_pylist quirk where the schema was inferred from row 0 only.
     """
     import pandas as pd
-    from gracer.annotation.output import airr_tsv_output
+    from gracer.output.writers import airr_tsv_output
 
     antibody_seqs = [SEQUENCES[i] for i in _ANTIBODY_INDICES]
     results = number(antibody_seqs, scheme="imgt")
@@ -373,7 +373,7 @@ def test_extract_regions_compact_matches_list_fallback(scheme):
     fallback must produce identical region strings for every domain and scheme.
     Guards against off-by-one / gap-edge bugs when the two paths diverge.
     """
-    from gracer.annotation.regions import extract_regions
+    from gracer.output.regions import extract_regions
     from gracer.numbering.compact import _CompactNumbering
 
     antibody_seqs = [SEQUENCES[i] for i in _ANTIBODY_INDICES[:5]]
@@ -521,7 +521,8 @@ class TestLocusMappingIsSharedNotCopied:
     declaration in gracer.loci so adding a locus is a single edit."""
 
     def test_all_consumers_share_one_object(self):
-        from gracer.annotation import igblast, rows
+        from gracer.annotation import igblast
+        from gracer.output import rows
         from gracer.germline_db import fetch_genedb, fetch_ogrdb
         from gracer.loci import CHAIN_TYPE_TO_LOCUS, LOCUS_TO_CHAIN
 

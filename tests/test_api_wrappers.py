@@ -412,7 +412,7 @@ def _reference_annotate(seqs, outfile, fmt, annotate_regions=False, **kw):
     """Write AIRR output through the SequenceResult writer — the path
     ``annotate`` used before rows moved into the pool workers, and the one
     igblast still takes."""
-    from gracer.annotation.output import (
+    from gracer.output.writers import (
         airr_csv_output,
         airr_parquet_output,
         airr_tsv_output,
@@ -489,7 +489,7 @@ class TestAnnotateRowBatchWriter:
         # .gz, zlib otherwise). The text must not change.
         import gzip
 
-        from gracer.annotation import parallel_writer
+        from gracer.output import parallel_writer
 
         calls: list[int] = []
         real = parallel_writer._windowed_imap
@@ -624,7 +624,7 @@ class TestAirrNamesMatchTheirMeaning:
     def test_igblastn_keeps_the_airr_names(self):
         from test_igblast import _minimal_airr_row
         from gracer.annotation.igblast import _airr_row_to_domain
-        from gracer.annotation.rows import _domain_meta_row
+        from gracer.output.rows import _domain_meta_row
 
         seq = "EVQLVESGGGLVQPGGSLRLSCAASGFTFSSYAMSWVRQ"
         dom = _airr_row_to_domain(_minimal_airr_row(), seq)
@@ -657,14 +657,14 @@ class TestParquetPartsWithDisagreeingTypes:
 
     @pytest.fixture
     def two_row_parts(self, monkeypatch):
-        from gracer.annotation import parallel_writer
+        from gracer.output import parallel_writer
         monkeypatch.setattr(parallel_writer, "_SUB_CHUNKS_PER_CHUNK", 25_000)
 
     @pytest.fixture
     def rare_d2_call(self, monkeypatch):
         # The test DB makes no D-D calls on these sequences; give VH one so
         # d2_call is populated in exactly one part.
-        from gracer.annotation import rows
+        from gracer.output import rows
         original = rows._domain_meta_row
 
         def patched(result, *args, **kwargs):
@@ -691,7 +691,7 @@ class TestParquetPartsWithDisagreeingTypes:
 
     def test_rare_string_column_sequence_result_writer(self, tmp_path, rare_d2_call):
         import pyarrow.parquet as pq
-        from gracer.annotation.output import airr_parquet_output
+        from gracer.output.writers import airr_parquet_output
         out = tmp_path / "out.parquet"
         airr_parquet_output(
             stream(self.SEQS, ncpu=1, backend="nw", assign_germline=True),
@@ -716,7 +716,7 @@ class TestParquetPartsWithDisagreeingTypes:
         assert "d2_call" not in pq.read_table(out).schema.names
 
     def test_matches_sequence_result_writer(self, tmp_path, two_row_parts, rare_d2_call):
-        from gracer.annotation.output import airr_parquet_output
+        from gracer.output.writers import airr_parquet_output
         a, b = tmp_path / "new.parquet", tmp_path / "ref.parquet"
         annotate(self.SEQS, str(a), ncpu=1, backend="nw", assign_germline=True)
         airr_parquet_output(

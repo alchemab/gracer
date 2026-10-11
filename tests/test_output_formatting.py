@@ -14,8 +14,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from gracer.annotation.output import _format_frame_cells
-from gracer.annotation.parallel_writer import _format_meta_cells
+from gracer.output.writers import _format_frame_cells
+from gracer.output.parallel_writer import _format_meta_cells
 
 
 def _frame_path(rows, cols):
@@ -87,7 +87,7 @@ def test_position_columns_do_not_depend_on_the_hash_seed():
     from pathlib import Path
 
     code = (
-        "from gracer.annotation.rows import _final_columns, _record_layout\n"
+        "from gracer.output.rows import _final_columns, _record_layout\n"
         "ranks, pos = {}, set()\n"
         "for codes in ('DCBA ', ' ABCD'):\n"
         "    _record_layout([(33, c, True) for c in codes], ranks, pos)\n"

@@ -48,7 +48,7 @@ from typing import Any, Callable
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import gracer.annotation.germline as _germline
-import gracer.annotation.parallel_writer as _parallel_writer
+import gracer.output.parallel_writer as _parallel_writer
 import gracer.numbering.hmm as _hmm
 import gracer.numbering.profile_nw as _nw
 import gracer.runner.domains as _domains

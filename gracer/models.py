@@ -4,7 +4,7 @@ from typing import Any, Generic, Iterator, NoReturn, TypedDict, TypeVar, overloa
 import numpy as np
 
 from .annotation.germline import GermlineHit
-from .annotation.regions import _REGION_DEFS, _region_key, extract_regions
+from .output.regions import _REGION_DEFS, _region_key, extract_regions
 from .annotation.vhh_score import compute_vhh_score
 from .numbering.compact import NumberingList, _CompactNumbering
 
@@ -623,5 +623,5 @@ class GracerResults:
         ``annotate_regions=True`` appends per-region ``fwr1_aa`` … ``fwr4_aa``
         columns to the output.
         """
-        from .annotation.output import to_dataframe
+        from .output.writers import to_dataframe
         return to_dataframe(self._results, seq_ids=seq_ids, annotate_regions=annotate_regions)

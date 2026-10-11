@@ -46,7 +46,7 @@ def __getattr__(name: str) -> object:
         "number_dataframe",
         "to_dataframe",
     ):
-        from .annotation.output import to_dataframe
+        from .output.writers import to_dataframe
         from .runner.core import number, stream
         from .runner.tables import annotate, number_dataframe
         globals().update(

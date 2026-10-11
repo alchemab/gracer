@@ -56,7 +56,7 @@ sequences numbered.
 What changed, in order of impact:
 
 1. **AIRR writing moved into the pool workers**
-   (`workers.py`, `annotation/output.py`). Row building, the DataFrame, the
+   (`workers.py`, `output/writers.py`). Row building, the DataFrame, the
    spill and the formatted merge all ran serially on the main process — ~25 s
    of a 35 s run against 9.5 s of pool time. Workers now return AIRR row
    dicts plus column bookkeeping, the main process only merges bookkeeping and
@@ -65,7 +65,7 @@ What changed, in order of impact:
    hundred MB (2322 → 2653 for `hmmer`, 2489 → 2894 for `nw`) because ten
    workers now do the formatting. Details, the tool-to-tool memory comparison
    and the trade-offs in [parallel_writer_plan.md](parallel_writer_plan.md).
-2. **AIRR writer per-row cost** (`annotation/output.py`, `models.py`,
+2. **AIRR writer per-row cost** (`output/writers.py`, `models.py`,
    `vhh_score.py`): 254 → 102 µs per row. The per-row model properties no
    longer reify the compact numbering, `vhh_score` uses a precomputed residue
    table, column bookkeeping runs once per distinct numbering layout, and rows

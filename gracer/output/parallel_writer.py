@@ -12,7 +12,7 @@ from typing import Any, Iterable, Iterator
 
 import numpy as np
 
-from .output import (
+from .writers import (
     _format_frame_cells,
     _merge_chunks_to_parquet,
     _open_output,

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import pytest
 
-from gracer.annotation.regions import (
+from gracer.output.regions import (
     _POS_TO_LABEL_ID,
     _POS_TO_REGION,
     _REGION_DEFS,

@@ -13,7 +13,7 @@
 A numbering scheme says where each residue sits; a CDR definition says which
 positions count as CDR. The two are separate conventions, and any definition
 can be paired with any numbering. gracer pairs them as below (inclusive
-endpoints; defined in `gracer/annotation/regions.py`, `_REGION_DEFS`, and pinned
+endpoints; defined in `gracer/output/regions.py`, `_REGION_DEFS`, and pinned
 against their published sources by `tests/test_region_definitions.py`).
 
 | Scheme | Chain | FWR1 | CDR1 | FWR2 | CDR2 | FWR3 | CDR3 | FWR4 |

@@ -12,8 +12,8 @@ from collections import defaultdict
 from itertools import chain as _chain
 from typing import Any, Callable, NamedTuple
 
-from ..annotation.parallel_writer import _RowBatch
-from ..annotation.rows import (
+from ..output.parallel_writer import _RowBatch
+from ..output.rows import (
     _build_result_rows,
     _layout_key,
     _meta_candidates,

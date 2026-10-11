@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 
 from ..loci import CHAIN_TYPE_TO_LOCUS
 from ..numbering.compact import _CompactNumbering
-from .germline import GermlineHit
+from ..annotation.germline import GermlineHit
 from .regions import REGION_LABELS
 
 # Meta fields output in non-strict mode (preserves all GRACER extensions).

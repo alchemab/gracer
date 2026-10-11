@@ -784,6 +784,13 @@ class TestMalformedBuildConfig:
             pytest.param({"filters": "yes"}, id="filters_is_string"),
             pytest.param({"custom_fasta": "/tmp/x.fasta"}, id="custom_fasta_is_string"),
             pytest.param({"custom_fasta": [42]}, id="custom_fasta_item_is_number"),
+            pytest.param({"custom_fasta": [{"sequence_type": "nt"}]}, id="custom_fasta_without_path"),
+            pytest.param(
+                {"custom_fasta": [{"path": "x.fasta", "sequence_type": "NT"}]},
+                id="custom_fasta_sequence_type_unknown",
+            ),
+            # A newer schema read as v1 would quietly build something else.
+            pytest.param({"schema_version": 2}, id="schema_version_newer"),
         ],
     )
     def test_raises_database_error_not_traceback(self, cfg):
@@ -803,27 +810,65 @@ class TestMalformedBuildConfig:
         assert "build config is empty" in result.output
 
 
-class TestShippedConfigs:
-    """Configs gracer ships must load without warnings or errors."""
+class TestBuildConfigTemplate:
+    """`gracer db init-config` writes the shipped template, which must build."""
 
-    def test_default_config_is_valid_and_priority_accepted(self):
-        import yaml
-
-        from gracer.build_database.pipeline import (
-            _ACCEPTED_PRIORITIES, _validate_build_config,
-        )
+    def test_template_is_valid(self):
+        from gracer.build_database.pipeline import _validate_build_config
         from gracer.paths import PIPELINE_DIR
 
-        cfg = yaml.safe_load((PIPELINE_DIR / "default_build_config.yml").read_text())
+        cfg = yaml.safe_load((PIPELINE_DIR / "build_config_template.yml").read_text())
         _validate_build_config(cfg)
-        assert cfg["source_priority"] in _ACCEPTED_PRIORITIES
 
-    def test_preset_priority_accepted(self):
-        from gracer.build_database.pipeline import (
-            _ACCEPTED_PRIORITIES, _expand_presets,
-        )
+    def test_init_config_writes_it_and_will_not_overwrite(self, tmp_path):
+        from gracer.paths import PIPELINE_DIR
 
-        assert _expand_presets(["antibody"])["source_priority"] in _ACCEPTED_PRIORITIES
+        dest = tmp_path / "build_config.yml"
+        result = runner.invoke(app, ["db", "init-config", str(dest)])
+        assert result.exit_code == 0, result.output
+        assert dest.read_text() == (PIPELINE_DIR / "build_config_template.yml").read_text()
+
+        result = runner.invoke(app, ["db", "init-config", str(dest)])
+        assert result.exit_code == 1
+        assert "already exists" in result.output
+
+
+class TestNothingToBuild:
+    """A build must name its germlines. The old implicit default tracked the
+    newest GENE-DB release, and a build_config.yml in the working directory
+    silently overrode it, so `gracer db build` meant different things by date
+    and by directory."""
+
+    def test_no_source_errors_with_the_choices(self, tmp_path, monkeypatch):
+        # A build_config.yml in the working directory is no longer picked up.
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "build_config.yml").write_text("gene_db: {enabled: false}\n")
+
+        result = runner.invoke(app, ["db", "build", "--force"])
+        assert result.exit_code == 1, result.output
+        assert "nothing to build" in result.output
+        for choice in ("--preset", "--build-config", "--custom-fasta", "init-config"):
+            assert choice in result.output
+
+    def test_python_api_errors_too(self):
+        from gracer import DatabaseError
+        from gracer.build_database.pipeline import build_database
+
+        with pytest.raises(DatabaseError, match="nothing to build"):
+            build_database(force=True)
+
+
+def test_db_dir_follows_the_environment(tmp_path):
+    """GRACER_DB_DIR moves the database out of the package directory."""
+    import subprocess
+    import sys
+
+    out = subprocess.run(
+        [sys.executable, "-c", "from gracer.paths import DB_DIR, HMM_DIR; print(DB_DIR); print(HMM_DIR)"],
+        env={**__import__("os").environ, "GRACER_DB_DIR": str(tmp_path / "db")},
+        capture_output=True, text=True, check=True,
+    ).stdout.split()
+    assert out == [str(tmp_path / "db"), str(tmp_path / "db" / "hmms")]
 
 
 class TestDegenerateBuild:
@@ -936,68 +981,58 @@ class TestInstallIsCrashSafe:
         assert self._leftovers() == [], "staging directories were left behind"
 
 
-class TestExportedLockfileDescribesTheBuild:
-    """The exported lockfile must describe the database beside it.
+class TestLockfileReproduction:
+    """Rebuilding from a lockfile is checked against its hashes before install.
 
-    ``resolved_cfg`` starts as a copy of the supplied config, so the lockfile used
-    to inherit that config's ``build_info`` verbatim — giving it a hash the new
-    database does not have. Rebuilding from a lockfile and diffing it against the
-    exported one then matched tautologically, while genuine drift (upstream
-    germline data, pyhmmer, gracer) stayed recorded as the old hash in the very
-    file people share to reproduce a build.
+    A mismatch used to be found only after the new database had replaced the
+    installed one, so a failed reproduction cost the user their working build.
     """
 
-    @pytest.mark.usefixtures("preserve_test_database")
-    def test_supplied_hash_is_not_echoed_into_the_exported_lockfile(self, tmp_path):
-        bogus = "deadbeef" + "0" * 56
+    def _fingerprint(self):
+        return (HMM_DIR / "germline.hmm").read_bytes(), GERMLINE_JSON.read_bytes()
+
+    def _stale_lockfile(self, tmp_path, **build_info):
         cfg = yaml.safe_load(_genedb_config(tmp_path).read_text())
-        cfg["build_info"] = {
-            "built_at": "2000-01-01T00:00:00Z",
-            "gracer_version": "0.0.1",
-            "hmm_sha256": bogus,
-        }
+        cfg["build_info"] = {"built_at": "2000-01-01T00:00:00Z", "gracer_version": "0.0.1", **build_info}
         config = tmp_path / "stale.lock.yml"
         config.write_text(yaml.dump(cfg))
-
-        result = runner.invoke(
-            app, ["db", "build", "--build-config", str(config), "--force"]
-        )
-        # Failing to reproduce a lockfile exits non-zero, but the database is
-        # installed first — the lockfile beside it must still be truthful.
-        assert result.exit_code == 1, result.output
-        assert bogus in result.output
-        assert "does not reproduce" in result.output
-
-        db = DB_DIR
-        exported = yaml.safe_load((db / "gracer-build.lock.yml").read_text())
-        actual = yaml.safe_load((db / "build_info.yml").read_text())
-
-        assert exported["build_info"]["hmm_sha256"] == actual["hmm_sha256"], (
-            "exported lockfile records a hash the database does not have"
-        )
-        assert exported["build_info"]["hmm_sha256"] != bogus
-        assert exported["build_info"]["built_at"] == actual["built_at"]
-        assert exported["build_info"]["gracer_version"] == actual["gracer_version"]
+        return config
 
     @pytest.mark.usefixtures("preserve_test_database")
-    def test_version_difference_is_warned_about_alongside_the_error(self, tmp_path):
-        """A lockfile from another gracer explains the mismatch but does not excuse it."""
-        cfg = yaml.safe_load(_genedb_config(tmp_path).read_text())
-        cfg["build_info"] = {
-            "built_at": "2000-01-01T00:00:00Z",
-            "gracer_version": "0.0.1",
-            "hmm_sha256": "deadbeef" + "0" * 56,
-        }
-        config = tmp_path / "old.lock.yml"
-        config.write_text(yaml.dump(cfg))
+    def test_mismatch_leaves_the_installed_database(self, tmp_path):
+        bogus = "deadbeef" + "0" * 56
+        config = self._stale_lockfile(tmp_path, hmm_sha256=bogus, database_sha256=bogus)
+        before = self._fingerprint()
+
+        result = runner.invoke(app, ["db", "build", "--build-config", str(config), "--force"])
+        assert result.exit_code == 1, result.output
+        assert "does not reproduce" in result.output
+        assert "hmm_sha256" in result.output and "database_sha256" in result.output
+        assert "left unchanged" in result.output and "--allow-mismatch" in result.output
+        # Names the cause once, in the error, rather than also as a warning.
+        assert "0.0.1" in result.output
+        assert "this lockfile was written by" not in result.output
+        assert self._fingerprint() == before
+
+    @pytest.mark.usefixtures("preserve_test_database")
+    def test_allow_mismatch_installs_and_records_the_real_build(self, tmp_path):
+        """The lockfile written afterwards describes the database on disk, not
+        the one that was asked for, so committing it adopts the new build."""
+        bogus = "deadbeef" + "0" * 56
+        config = self._stale_lockfile(tmp_path, hmm_sha256=bogus)
 
         result = runner.invoke(
-            app, ["db", "build", "--build-config", str(config), "--force"]
+            app, ["db", "build", "--build-config", str(config), "--force", "--allow-mismatch"]
         )
-        assert result.exit_code == 1, result.output
-        assert "0.0.1" in result.output
-        # Names the cause rather than leaving the user to guess.
-        assert "different" in result.output and "gracer" in result.output
+        assert result.exit_code == 0, result.output
+        assert "Installing it anyway" in result.output
+        assert "Oryctolagus cuniculus" in json.loads(GERMLINE_JSON.read_text())["V"]["H"]
+
+        exported = yaml.safe_load((DB_DIR / "gracer-build.lock.yml").read_text())
+        actual = yaml.safe_load((DB_DIR / "build_info.yml").read_text())
+        assert exported["build_info"] == actual
+        assert actual["hmm_sha256"] != bogus
+        assert len(actual["database_sha256"]) == 64
 
 
 class TestPresetsArePinned:

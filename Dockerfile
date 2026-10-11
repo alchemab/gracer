@@ -5,7 +5,7 @@ WORKDIR /app
 COPY . .
 
 RUN pip install --no-cache-dir . && \
-    gracer db build && \
+    gracer db build --preset antibody && \
     gracer validate
 
 ENTRYPOINT ["gracer"]

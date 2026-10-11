@@ -199,7 +199,7 @@ def build_nt(
     if "V_nt" not in db:
         raise RuntimeError(
             "No NT sequences found in database.json. "
-            "Re-run 'gracer db build' to rebuild the database with NT support."
+            "Rebuild the database with 'gracer db build --force' to add NT support."
         )
 
     output_dir.mkdir(parents=True, exist_ok=True)

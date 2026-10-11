@@ -122,7 +122,8 @@ def _get_hmms(
         if not hmm_file_path.exists():
             raise DatabaseError(
                 f"HMM database not found at {hmm_file_path!r}. "
-                "Run 'gracer db build' to build the database first."
+                "Build it first, e.g. 'gracer db build --preset antibody' "
+                "(see 'gracer db build --help' for the other presets)."
             )
         with pyhmmer.plan7.HMMFile(hmm_file_path) as hmm_file:
             hmms: list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]] = []

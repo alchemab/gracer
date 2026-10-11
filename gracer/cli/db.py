@@ -39,7 +39,11 @@ def build(
     build_config: Annotated[str, typer.Option(
         "--build-config",
         metavar="PATH",
-        help="Path to build_config.yml to use when building the database",
+        help=(
+            "Build config or exported lockfile to build from (see `gracer db "
+            "init-config` for an annotated template). Relative custom_fasta "
+            "paths in it resolve against its directory."
+        ),
     )] = "",
     preset: Annotated[list[Preset] | None, typer.Option(
         "--preset",
@@ -74,9 +78,18 @@ def build(
             "same gracer version always builds the same database."
         ),
     )] = False,
+    allow_mismatch: Annotated[bool, typer.Option(
+        "--allow-mismatch",
+        help=(
+            "Install the build even if it does not reproduce the hashes in the "
+            "--build-config lockfile. Without it, a mismatch fails and leaves "
+            "the installed database unchanged."
+        ),
+    )] = False,
 ) -> None:
     """Download germlines and build the HMM database.
 
+    Name what to build with --preset, --build-config, or --custom-fasta alone.
     Also builds IgBLAST BLAST databases alongside the HMM database when
     ``makeblastdb`` is found in PATH.
     """
@@ -90,6 +103,7 @@ def build(
             custom_fasta=custom_fasta,
             force=force,
             latest=latest,
+            allow_mismatch=allow_mismatch,
         )
     except DatabaseError as exc:
         _die(str(exc))
@@ -97,7 +111,7 @@ def build(
 
 @db_app.command("info")
 def info() -> None:
-    """Print build metadata (timestamp, version, SHA-256 hash, source species) for the current database."""
+    """Print build metadata (timestamp, version, SHA-256 hashes, filters, source species) for the current database."""
     from rich.table import Table
 
     try:
@@ -107,13 +121,18 @@ def info() -> None:
     except DatabaseError as exc:
         _die(str(exc))
 
-    meta_table = Table(show_header=False, box=None, pad_edge=False)
-    meta_table.add_column(style="bold")
-    meta_table.add_column(overflow="fold")
-    meta_table.add_row("built_at", str(metadata.get("built_at", "unknown")))
-    meta_table.add_row("gracer_version", str(metadata.get("gracer_version", "unknown")))
-    meta_table.add_row("hmm_sha256", str(metadata.get("hmm_sha256", "unknown")))
-    _console.print(meta_table)
+    # Plain lines rather than a table: a table wraps the 64-character hashes at
+    # 80 columns, and a hash is only useful if it can be copied whole.
+    rows = {
+        "built_at": metadata.get("built_at", "unknown"),
+        "gracer_version": metadata.get("gracer_version", "unknown"),
+        "hmm_sha256": metadata.get("hmm_sha256", "unknown"),
+        "database_sha256": metadata.get("database_sha256", "not recorded"),
+        **(metadata.get("filters") or {}),
+    }
+    width = max(map(len, rows)) + 2
+    for key, value in rows.items():
+        _console.print(f"[bold]{key:<{width}}[/bold]{value}", soft_wrap=True)
 
     sources = metadata.get("sources") or {}
     if sources:
@@ -130,7 +149,8 @@ def _format_source_entry(source: str, entry: object) -> str:
     """One-line summary of a species / custom-fasta entry from the lockfile."""
     if source == "custom_fasta":
         if isinstance(entry, dict):
-            return str(entry.get("path", entry))
+            sha = entry.get("sha256")
+            return f"{entry.get('path')} (sha256 {sha[:12]}…)" if sha else str(entry.get("path"))
         return str(entry)
     if not isinstance(entry, dict):
         return str(entry)
@@ -148,20 +168,39 @@ def _format_source_entry(source: str, entry: object) -> str:
     return f"{label} ({'; '.join(qualifiers)})" if qualifiers else str(label)
 
 
-@db_app.command("save-config")
-def save_config(
+@db_app.command("export-lock")
+def export_lock(
     path: Annotated[Path | None, typer.Argument(
         help="Destination lockfile path (default: ./gracer-build.lock.yml)",
     )] = None,
 ) -> None:
-    """Save the resolved build config (lockfile) for reproducible rebuilds."""
+    """Export the installed database's lockfile, to rebuild it with --build-config."""
     try:
-        from gracer.build_database.pipeline import save_build_config as _save_build_config
+        from gracer.build_database.pipeline import export_lockfile as _export_lockfile
 
-        out = _save_build_config(dest=path)
+        out = _export_lockfile(dest=path)
     except DatabaseError as exc:
         _die(str(exc))
-    _console.print(f"Build config saved to [bold]{out}[/bold]")
+    _console.print(f"Lockfile written to [bold]{out}[/bold]")
+
+
+@db_app.command("init-config")
+def init_config(
+    path: Annotated[Path | None, typer.Argument(
+        help="Destination path (default: ./build_config.yml)",
+    )] = None,
+) -> None:
+    """Write an annotated build config template to edit and pass to --build-config."""
+    try:
+        from gracer.build_database.pipeline import init_build_config as _init_build_config
+
+        out = _init_build_config(dest=path)
+    except DatabaseError as exc:
+        _die(str(exc))
+    _console.print(
+        f"Build config written to [bold]{out}[/bold]. Edit it, then run "
+        f"`gracer db build --build-config {out}`."
+    )
 
 
 @db_app.command("list-species")

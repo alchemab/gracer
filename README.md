@@ -19,10 +19,10 @@ pip install gracer
 After installing, build the germline HMM database (required before numbering):
 
 ```bash
-gracer db build
+gracer db build --preset antibody
 ```
 
-This downloads the latest [IMGT/GENE-DB](https://www.imgt.org/genedb/) release (via the [JamieHeather/genedb-releases](https://github.com/JamieHeather/genedb-releases) archive) for *Homo sapiens* and *Mus musculus* IG (IGH, IGK, IGL). To use [OGRDB](https://ogrdb.airr-community.org) instead — for evidence-based curation and monotonic per-set version pinning — see [Customising the build](docs/build-config.md).
+This downloads a pinned [IMGT/GENE-DB](https://www.imgt.org/genedb/) release (via the [JamieHeather/genedb-releases](https://github.com/JamieHeather/genedb-releases) archive) for *Homo sapiens* and *Mus musculus* IG (IGH, IGK, IGL). To use [OGRDB](https://ogrdb.airr-community.org) instead — for evidence-based curation and monotonic per-set version pinning — see [Customising the build](docs/build-config.md).
 
 For TCR, VHH, or shark VNAR databases, use `--preset`:
 
@@ -37,7 +37,7 @@ See [Customising the build](docs/build-config.md) for full source/species contro
 
 ### Docker
 
-[Dockerfile](Dockerfile) and [docker-compose.yml](docker-compose.yml) build the image and run `gracer db build` during the image build step:
+[Dockerfile](Dockerfile) and [docker-compose.yml](docker-compose.yml) build the image and run `gracer db build --preset antibody` during the image build step:
 
 ```bash
 docker compose build
@@ -73,8 +73,8 @@ df = results.to_pandas()
 **Reproducible germline databases:**
 
 ```bash
-# Export the config that produced this database
-gracer db save-config
+# Export the lockfile of this database
+gracer db export-lock
 
 # Collaborators can reproduce the identical database with:
 gracer db build --build-config gracer-build.lock.yml

@@ -40,7 +40,7 @@ The backend is selected by passing `backend="hmmer"` (default) or `backend="nw"`
 GRACER uses a compiled HMMER3 database of profile HMMs, one per
 (species × chain type) combination — for example `homo_sapiens_H`,
 `mus_musculus_K`, `homo_sapiens_A`, and so on. The database is built
-locally on first use by running `gracer db build`, which fetches IMGT
+locally on first use by running `gracer db build --preset antibody` (or another preset or build config), which fetches IMGT
 germline sequences and compiles the HMM profiles. Each HMM encodes the
 statistical signature of a VDJ or VJ domain under the IMGT reference
 numbering framework (128 match states for heavy chain, 127 for light).

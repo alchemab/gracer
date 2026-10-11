@@ -18,7 +18,8 @@ __all__ = [
     "get_genedb_dataframe",
     "get_ogrdb_dataframe",
     "build_database",
-    "save_build_config",
+    "export_lockfile",
+    "init_build_config",
     "get_database_info",
     "list_ogrdb_available",
     "list_genedb_available",
@@ -82,11 +83,17 @@ def __getattr__(name: str) -> object:
             get_ogrdb_dataframe=get_ogrdb_dataframe,
         )
         return globals()[name]
-    if name in ("build_database", "save_build_config", "get_database_info"):
-        from .build_database.pipeline import build_database, get_database_info, save_build_config
+    if name in ("build_database", "export_lockfile", "init_build_config", "get_database_info"):
+        from .build_database.pipeline import (
+            build_database,
+            export_lockfile,
+            get_database_info,
+            init_build_config,
+        )
         globals().update(
             build_database=build_database,
-            save_build_config=save_build_config,
+            export_lockfile=export_lockfile,
+            init_build_config=init_build_config,
             get_database_info=get_database_info,
         )
         return globals()[name]

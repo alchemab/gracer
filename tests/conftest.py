@@ -48,7 +48,7 @@ def build_database():
     db_present = _DATABASE_JSON.exists() and (_HMMS_DIR / "germline.hmm").exists()
 
     # Snapshot the whole directory, not just database.json + hmms/. The build also
-    # writes build_info.yml, gracer-build.lock.yml, build_config_resolved.yml and
+    # writes build_info.yml, gracer-build.lock.yml and
     # the igblast*/ BLAST databases; restoring only the germline data leaves the
     # *test* build's metadata describing the user's germlines, so `gracer db info`
     # and any exported lock file then report a build that is not on disk.

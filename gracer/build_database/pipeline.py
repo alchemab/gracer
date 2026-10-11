@@ -57,7 +57,7 @@ def _fail(msg: str) -> NoReturn:
     """
     raise DatabaseError(msg)
 
-_FLOW_SEQUENCE_KEYS = {"loci", "source_priority"}
+_FLOW_SEQUENCE_KEYS = {"loci"}
 
 
 # Attribution reminders, emitted once per build for each upstream source that
@@ -99,19 +99,6 @@ def _hash_file(path: Path) -> str:
 
 
 _VALID_LOCI = frozenset(ALL_LOCI)
-
-
-_SUPPORTED_PRIORITY = ["gene_db", "ogrdb", "v_quest", "custom_fasta"]
-# Accept legacy orderings so pre-flip lockfiles and pre-v_quest configs still
-# load cleanly. The runtime order is _SUPPORTED_PRIORITY whatever the file says
-# (the field is documentation-only); a legacy ordering only affects the
-# tie-break for species declared under multiple sources, which is discussed in
-# build-config.md.
-_ACCEPTED_PRIORITIES = [
-    _SUPPORTED_PRIORITY,
-    ["ogrdb", "gene_db", "v_quest", "custom_fasta"],   # pre-flip
-    ["ogrdb", "gene_db", "custom_fasta"],              # pre-v_quest
-]
 
 
 _PRESETS: dict[str, dict[str, Any]] = {
@@ -201,7 +188,6 @@ def _expand_presets(presets: list[str], latest: bool = False) -> dict[str, Any]:
 
     cfg: dict[str, Any] = {
         "schema_version": 1,
-        "source_priority": ["gene_db", "ogrdb", "v_quest", "custom_fasta"],
         "filters": {"exclude_pseudogenes": True, "exclude_partial": "5prime"},
         "ogrdb": (
             {"enabled": True, "version": "latest", "species": ogrdb_species}
@@ -350,6 +336,17 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
             f"{_describe_type(cfg)}."
         )
 
+    # Refused rather than warned about: a newer schema read as v1 would build
+    # something other than what the file asks for, which is the drift lockfiles
+    # exist to stop.
+    schema_version = cfg.get("schema_version", 1)
+    if schema_version != 1:
+        _fail(
+            f"build config schema_version {schema_version!r} is not supported by "
+            f"gracer {_pkg_version('gracer')}, which reads schema_version 1. "
+            "Upgrade gracer to build from this config."
+        )
+
     ogrdb_cfg = _require_mapping(cfg.get("ogrdb"), "ogrdb")
     gene_db_cfg = _require_mapping(cfg.get("gene_db"), "gene_db")
     v_quest_cfg = _require_mapping(cfg.get("v_quest"), "v_quest")
@@ -367,6 +364,14 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
                 f"custom_fasta entries must be a path or a mapping with a "
                 f"'path' key, got {_describe_type(item)} ({item!r})."
             )
+        if isinstance(item, dict):
+            if not item.get("path"):
+                _fail(f"custom_fasta entry {item!r} has no 'path'.")
+            if item.get("sequence_type") not in (None, "nt", "aa"):
+                _fail(
+                    f"custom_fasta sequence_type for {item['path']!r} must be "
+                    f'"nt" or "aa", got {item["sequence_type"]!r}.'
+                )
 
     for _src_name, _src_cfg in (
         ("ogrdb", ogrdb_cfg),
@@ -438,9 +443,11 @@ def _build_database(
     cli_custom_fasta: list[str] | None = None,
     reporter: "_Reporter | None" = None,
     latest: bool = False,
+    allow_mismatch: bool = False,
 ) -> None:
-    """Resolve the config, fetch every source, build and install the HMM
-    database, then write the lockfile and check it against the one supplied."""
+    """Resolve the config, fetch every source and build the database, check
+    it against the lockfile supplied (if any), then install it and write the
+    lockfile describing it."""
     with _reporting(reporter):
         if _HMM_DIR.exists() and not force:
             _fail(
@@ -455,73 +462,65 @@ def _build_database(
                 "carries its own germline versions; edit them there instead."
             )
 
-        cfg = _resolve_config(build_config, presets, bool(cli_custom_fasta), latest)
-        plan = _plan_sources(cfg, cli_custom_fasta or [])
+        cfg, base_dir = _resolve_config(build_config, presets, bool(cli_custom_fasta), latest)
+        plan = _plan_sources(cfg, base_dir, cli_custom_fasta or [])
         with tempfile.TemporaryDirectory() as tmp:
             tmpdir = Path(tmp)
             fetched = _fetch_sources(plan, tmpdir)
             _build_hmms(tmpdir, plan)
+            build_info = _hash_build(tmpdir)
+            # Before _install, so a lockfile that does not reproduce leaves the
+            # live database untouched instead of replacing it.
+            _check_reproduces(cfg, build_info, allow_mismatch)
             _install(tmpdir)
         _build_igblast_dbs()
-        _write_lockfile_and_verify(cfg, fetched)
+        _write_lockfile(plan, fetched, build_info)
         _report("[bold green]gracer database built successfully.[/bold green]")
 
 
 def _resolve_config(
     build_config: str, presets: list[str] | None, has_cli_custom_fasta: bool, latest: bool,
-) -> dict[str, Any]:
-    """The build config to use, validated.
+) -> tuple[dict[str, Any], Path]:
+    """The build config to use, validated, and the directory its relative
+    custom_fasta paths resolve against.
 
-    Precedence: --preset > --build-config > cwd/build_config.yml > package
-    default. --custom-fasta with no other source flag builds a custom-only
-    config (no remote fetches) — the most likely intent for someone supplying
-    private germlines.
+    The caller has to name what to build: --preset, --build-config, or
+    --custom-fasta on its own (a custom-only build with no remote fetches).
+    There is no implicit default, so a build never depends on which directory
+    it ran in or on which germline release was newest that week.
     """
     if presets:
-        cfg = _expand_presets(presets, latest)
         _report(f"Using preset(s): {', '.join(presets)}")
-    elif not build_config and not Path("build_config.yml").exists() and has_cli_custom_fasta:
-        # No presets means every source disabled — exactly this config.
-        cfg = _expand_presets([])
-        _report("Using custom FASTA only (no IMGT/GENE-DB or OGRDB downloads).")
-    else:
-        if build_config:
-            config_path = Path(build_config)
-            _report(f"Using custom build config: {config_path}")
-        elif Path("build_config.yml").exists():
-            config_path = Path("build_config.yml")
-            _report(f"Using custom build config: {config_path.resolve()}")
-        else:
-            config_path = _PIPELINE_DIR / "default_build_config.yml"
-            _report(
-                "Using package default build config (IMGT/GENE-DB: human + mouse IG). "
-                "[dim]Tip: for TCR, VHH, or shark VNAR builds, try "
-                "--preset tcr / --preset vhh / --preset vnar; "
-                "see `gracer db build --help` for the full list.[/dim]"
-            )
-
-        if not config_path.exists():
-            _fail(f"build config not found at {config_path!r}.")
-
+        cfg: Any = _expand_presets(presets, latest)
+        base_dir = Path.cwd()
+    elif build_config:
+        config_path = Path(build_config)
+        if not config_path.is_file():
+            _fail(f"build config not found at {str(config_path)!r}.")
+        _report(f"Using build config: {config_path}")
         cfg = yaml.safe_load(config_path.read_text())
-
+        base_dir = config_path.resolve().parent
+    elif has_cli_custom_fasta:
+        # No presets means every source disabled — exactly this config.
+        _report("Using custom FASTA only (no IMGT/GENE-DB or OGRDB downloads).")
+        cfg = _expand_presets([])
+        base_dir = Path.cwd()
+    else:
+        _fail(
+            "nothing to build. Name the germlines with one of:\n"
+            "  --preset antibody         human + mouse IG (also tcr, vhh, vnar)\n"
+            "  --build-config PATH       a build config or an exported lockfile\n"
+            "  --custom-fasta PATH       your own germlines, no downloads\n"
+            "`gracer db init-config` writes an annotated build config to start from."
+        )
     _validate_build_config(cfg)
+    return cfg, base_dir
 
-    schema_version = cfg.get("schema_version", 1)
-    if schema_version > 1:
-        _report(
-            f"[yellow]Warning:[/yellow] build config schema_version {schema_version} "
-            "is newer than this version of gracer (supports schema_version 1). "
-            "Some fields may be ignored."
-        )
 
-    source_priority = cfg.get("source_priority", _SUPPORTED_PRIORITY)
-    if source_priority not in _ACCEPTED_PRIORITIES:
-        _report(
-            f"[yellow]Warning:[/yellow] source_priority {source_priority!r} differs from "
-            f"the current supported order {_SUPPORTED_PRIORITY!r}; using default order."
-        )
-    return cfg
+class _CustomFasta(NamedTuple):
+    path: Path                  # absolute
+    sequence_type: str | None   # "nt" / "aa"; None = detect per record
+    sha256: str                 # of the file as read for this build
 
 
 class _SourcePlan(NamedTuple):
@@ -531,7 +530,7 @@ class _SourcePlan(NamedTuple):
     ogrdb_species: list[Any]
     ogrdb_version: Any
     vquest_species: list[Any]
-    custom_fasta: list[tuple[str, bool | None]]   # (path, is_nt; None = detect)
+    custom_fasta: list[_CustomFasta]
     exclude_pseudogenes: bool
     exclude_partial: str   # one of _imgt.PARTIAL_MODES
 
@@ -551,7 +550,44 @@ def _partial_mode(value: Any) -> str:
     )
 
 
-def _plan_sources(cfg: dict[str, Any], cli_custom_fasta: list[str]) -> _SourcePlan:
+def _plan_custom_fasta(
+    cfg: dict[str, Any], base_dir: Path, cli_custom_fasta: list[str],
+) -> list[_CustomFasta]:
+    """Config entries (a path, or a mapping with 'path' and optional
+    'sequence_type' and 'sha256') then --custom-fasta paths, which always
+    auto-detect. Config paths resolve against *base_dir*, CLI ones against the
+    working directory. Fails on a missing file, or on one whose content no
+    longer matches the sha256 a lockfile recorded for it — caught here, before
+    any download, rather than as an unexplained database hash mismatch."""
+    entries: list[tuple[Path, str | None, str | None]] = []
+    for item in cfg.get("custom_fasta") or []:
+        if isinstance(item, str):
+            item = {"path": item}
+        path = base_dir / Path(item["path"]).expanduser()
+        entries.append((path, item.get("sequence_type"), item.get("sha256")))
+    entries += [(Path(path), None, None) for path in cli_custom_fasta]
+
+    planned: list[_CustomFasta] = []
+    for path, sequence_type, expected_sha in entries:
+        path = path.resolve()
+        if not path.is_file():
+            _fail(f"custom_fasta path not found: {path}")
+        sha = _hash_file(path)
+        if expected_sha and expected_sha != sha:
+            _fail(
+                f"custom FASTA {path} has changed since the lockfile was written.\n"
+                f"  expected {expected_sha}\n"
+                f"  got      {sha}\n"
+                "To build from the file as it is now, delete its sha256 line from "
+                "the lockfile."
+            )
+        planned.append(_CustomFasta(path, sequence_type, sha))
+    return planned
+
+
+def _plan_sources(
+    cfg: dict[str, Any], base_dir: Path, cli_custom_fasta: list[str],
+) -> _SourcePlan:
     """Flatten the validated config into per-source fetch lists; fails when
     nothing is configured or a custom FASTA path is missing."""
     gene_db_cfg = cfg.get("gene_db") or {}
@@ -575,21 +611,7 @@ def _plan_sources(cfg: dict[str, Any], cli_custom_fasta: list[str]) -> _SourcePl
                 entry["loci"] = item["loci"]
             genedb_entries.append(entry)
 
-    # custom_fasta items are a path, or a mapping with 'path' and an optional
-    # 'sequence_type' ("nt"/"aa"); the legacy 'is_nt' boolean is still read.
-    # CLI --custom-fasta paths always auto-detect.
-    custom_fasta: list[tuple[str, bool | None]] = []
-    for item in cfg.get("custom_fasta") or []:
-        if isinstance(item, str):
-            custom_fasta.append((item, None))
-        elif isinstance(item, dict):
-            seq_type = item.get("sequence_type")
-            is_nt = seq_type == "nt" if seq_type is not None else item.get("is_nt")
-            custom_fasta.append((str(item.get("path", "")), is_nt))
-    custom_fasta += [(path, None) for path in cli_custom_fasta]
-    for path, _ in custom_fasta:
-        if not Path(path).is_file():
-            _fail(f"custom_fasta path not found: {Path(path)}")
+    custom_fasta = _plan_custom_fasta(cfg, base_dir, cli_custom_fasta)
 
     plan = _SourcePlan(
         genedb_entries=genedb_entries,
@@ -620,7 +642,7 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
     """Step 1: write every source's germline FASTAs under *tmpdir*, higher
     priority sources first so they win on species overlap."""
     # Imported here rather than at module scope: they pull in Biopython, which
-    # `db info` and `save_build_config` never need.
+    # `db info` and `export_lockfile` never need.
     from gracer.build_database import fetch_genedb, fetch_ogrdb, fetch_vquest
 
     for sub in ("fasta", "fasta_nt", "alignments", "hmms"):
@@ -708,9 +730,10 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
         from gracer.exceptions import CustomFastaError
 
         _report("[bold cyan]\\[1d/5][/bold cyan] Processing custom FASTA files...")
-        for path, is_nt in plan.custom_fasta:
+        for custom in plan.custom_fasta:
+            is_nt = None if custom.sequence_type is None else custom.sequence_type == "nt"
             try:
-                process_custom_fasta(file_path=path, output_dir=tmpdir, is_nt=is_nt)
+                process_custom_fasta(file_path=custom.path, output_dir=tmpdir, is_nt=is_nt)
             except CustomFastaError as exc:
                 _fail(str(exc))
 
@@ -800,7 +823,7 @@ def _install(tmpdir: Path) -> None:
     side; the live database is only touched by the same-filesystem renames in
     the swap block, and a failure there is rolled back.
     """
-    _DB_DIR.mkdir(exist_ok=True)
+    _DB_DIR.mkdir(parents=True, exist_ok=True)
     staging_hmms = _DB_DIR / ".hmms.incoming"
     staging_json = _DB_DIR / ".database.json.incoming"
     backup_hmms = _DB_DIR / ".hmms.backup"
@@ -869,9 +892,83 @@ def _source_block(species: list[Any]) -> dict[str, Any]:
     return {"enabled": True, "species": species} if species else {"enabled": False}
 
 
-def _write_lockfile_and_verify(cfg: dict[str, Any], fetched: _Fetched) -> None:
-    """Write build_info.yml and the resolved lockfile for the build just
-    installed, then fail if *cfg* was a lockfile this build does not reproduce."""
+# The two files numbering reads: the HMMs drive alignment, database.json holds
+# every germline sequence used for V/D/J calls (D genes, J_cdr3 and the nt
+# tables never reach the HMMs). Both are byte-deterministic for given inputs.
+_HASHED_FILES = (("hmm_sha256", "hmms/germline.hmm"), ("database_sha256", "alignments/database.json"))
+
+
+def _hash_build(tmpdir: Path) -> dict[str, str]:
+    """build_info for the database staged under *tmpdir*, hashed before install."""
+    info = {
+        "built_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "gracer_version": _pkg_version("gracer"),
+    }
+    for key, rel_path in _HASHED_FILES:
+        info[key] = _hash_file(tmpdir / rel_path)
+    return info
+
+
+def _check_reproduces(
+    cfg: dict[str, Any], build_info: dict[str, str], allow_mismatch: bool,
+) -> None:
+    """Fail when *cfg* is a lockfile whose hashes this build does not match.
+
+    Runs before install, so a failed reproduction leaves the live database as it
+    was. ``allow_mismatch`` installs the build anyway; the lockfile written
+    afterwards records it, so committing that file adopts it. A lockfile written
+    before database_sha256 existed is checked on the HMM hash alone.
+    """
+    expected = cfg.get("build_info") or {}
+    expected_ver = expected.get("gracer_version")
+    this_version = build_info["gracer_version"]
+    other_gracer = bool(expected_ver) and expected_ver != this_version
+
+    mismatched = [
+        f"  {key}\n    expected {expected[key]}\n    got      {build_info[key]}"
+        for key, _ in _HASHED_FILES
+        if expected.get(key) and expected[key] != build_info[key]
+    ]
+    if not mismatched:
+        # An identical database says nothing about the code that reads it.
+        if other_gracer:
+            _report(
+                f"[yellow]Warning:[/yellow] this lockfile was written by gracer "
+                f"{expected_ver} and you are running {this_version}. The database "
+                f"is identical, but numbering and annotation may still differ "
+                f"because the code that reads it has changed."
+            )
+        return
+
+    if other_gracer:
+        cause = (
+            f"The lockfile was written by gracer {expected_ver} and you are running "
+            f"{this_version}; a different gracer cannot be expected to reproduce it."
+        )
+    else:
+        cause = (
+            "gracer versions match, so an upstream germline release changed "
+            "since the lockfile was written."
+        )
+    message = "this build does not reproduce the supplied lockfile.\n" + "\n".join(mismatched) + f"\n{cause}"
+    if allow_mismatch:
+        _report(f"[yellow]Warning:[/yellow] {message}\nInstalling it anyway (allow_mismatch).")
+        return
+    _fail(
+        f"{message}\nThe installed database was left unchanged. To install this "
+        "build instead, rerun with --allow-mismatch (CLI) or allow_mismatch=True "
+        "(Python); the lockfile it writes records the new build."
+    )
+
+
+def _write_lockfile(plan: _SourcePlan, fetched: _Fetched, build_info: dict[str, str]) -> None:
+    """Write build_info.yml and the lockfile for the build just installed.
+
+    The lockfile is assembled from what was actually built, not copied from the
+    config: echoing the config would carry over a supplied lockfile's build_info
+    (so a rebuild diffed against its export always "matched") and drop any
+    --custom-fasta paths, which never appear in the config.
+    """
     ogrdb_species: list[dict[str, object]] = []
     for (label, strain), set_vers in fetched.ogrdb_set_versions.items():
         entry: dict[str, object] = {"label": label}
@@ -880,78 +977,33 @@ def _write_lockfile_and_verify(cfg: dict[str, Any], fetched: _Fetched) -> None:
         if set_vers:
             entry["set_versions"] = set_vers
         ogrdb_species.append(entry)
-    resolved_cfg = cfg.copy()
-    resolved_cfg["schema_version"] = 1
-    resolved_cfg["ogrdb"] = _source_block(ogrdb_species)
-    resolved_cfg["gene_db"] = _source_block(fetched.genedb_entries)
-    resolved_cfg["v_quest"] = _source_block(fetched.vquest_entries)
-    resolved_cfg["source_priority"] = _SUPPORTED_PRIORITY
+    custom_fasta: list[dict[str, str]] = []
+    for custom in plan.custom_fasta:
+        item = {"path": str(custom.path), "sha256": custom.sha256}
+        if custom.sequence_type:
+            item["sequence_type"] = custom.sequence_type
+        custom_fasta.append(item)
 
-    new_sha = _hash_file(_HMM_DIR / "germline.hmm")
-    this_version = _pkg_version("gracer")
-    build_info = {
-        "built_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "gracer_version": this_version,
-        "hmm_sha256": new_sha,
+    lockfile = {
+        "schema_version": 1,
+        "filters": {
+            "exclude_pseudogenes": plan.exclude_pseudogenes,
+            "exclude_partial": plan.exclude_partial,
+        },
+        "gene_db": _source_block(fetched.genedb_entries),
+        "ogrdb": _source_block(ogrdb_species),
+        "v_quest": _source_block(fetched.vquest_entries),
+        "custom_fasta": custom_fasta,
+        "build_info": build_info,
     }
-    (_DB_DIR / "build_info.yml").write_text(
-        yaml.dump(build_info, default_flow_style=False)
+    (_DB_DIR / "build_info.yml").write_text(yaml.dump(build_info, default_flow_style=False))
+    _dump_lockfile(lockfile, _DB_DIR / _LOCKFILE_NAME)
+
+
+def _dump_lockfile(lockfile: dict[str, Any], path: Path) -> None:
+    path.write_text(
+        yaml.dump(lockfile, Dumper=_LockFileDumper, default_flow_style=False, allow_unicode=True)
     )
-
-    # Stamp the build that just happened, not the one we were asked to reproduce.
-    # `resolved_cfg` starts as a copy of the supplied config, so echoing its
-    # build_info would give the exported lockfile a hash this database does not
-    # have: rebuilding from a lockfile and diffing it against the exported one
-    # would then always match, hiding exactly the drift the hash exists to catch.
-    # With the real values here, the two lockfiles are identical if and only if
-    # the rebuild genuinely reproduced the database.
-    resolved_cfg["build_info"] = build_info
-    resolved_config_path = _DB_DIR / _LOCKFILE_NAME
-    resolved_config_path.write_text(
-        yaml.dump(resolved_cfg, Dumper=_LockFileDumper, default_flow_style=False, allow_unicode=True)
-    )
-    # A pre-v2 build's lockfile describes germlines that are no longer on disk.
-    (_DB_DIR / "build_config_resolved.yml").unlink(missing_ok=True)
-
-    # A lockfile that does not reproduce is the failure the hash exists to catch,
-    # so it exits non-zero rather than warning. The database is still built and
-    # usable — it simply is not the one that was asked for. Adopting it needs no
-    # flag: the lockfile written above describes *this* build, so committing it
-    # makes the next build from it match and exit 0.
-    expected = cfg.get("build_info") or {}
-    expected_sha = expected.get("hmm_sha256")
-    expected_ver = expected.get("gracer_version")
-
-    # Fires whether or not the hash matches: an identical database says nothing
-    # about the code that consumes it, and numbering or annotation may have moved.
-    if expected_ver and expected_ver != this_version:
-        _report(
-            f"[yellow]Warning:[/yellow] this lockfile was written by gracer "
-            f"{expected_ver} and you are running {this_version}. Results may differ "
-            f"even where the database is byte-identical, because the code that "
-            f"reads it has changed."
-        )
-
-    if expected_sha and expected_sha != new_sha:
-        if expected_ver and expected_ver != this_version:
-            cause = (
-                f"The lockfile was written by gracer {expected_ver}; a different "
-                f"gracer cannot be expected to reproduce it."
-            )
-        else:
-            cause = (
-                "gracer versions match, so an upstream germline release changed "
-                "since the lockfile was written."
-            )
-        _fail(
-            f"this database does not reproduce the supplied lockfile.\n"
-            f"  expected {expected_sha}\n"
-            f"  got      {new_sha}\n"
-            f"{cause}\n"
-            f"The database is built and usable. To adopt it as the new reference, "
-            f"commit the lockfile just written to {resolved_config_path}, which "
-            f"records this build."
-        )
 
 
 def build_database(
@@ -961,14 +1013,14 @@ def build_database(
     force: bool = False,
     reporter: "_Reporter | None" = None,
     latest: bool = False,
+    allow_mismatch: bool = False,
 ) -> dict[str, Any]:
     """Build the HMM germline database from Python.
 
-    Programmatic equivalent of ``gracer db build``. Accepts either a preset name,
-    a build_config.yml, or a previously-exported ``gracer-build.lock.yml`` for
-    reproducible rebuilds. To export a lockfile for the resulting database
-    (or any already-built database), call :func:`save_build_config` — no need
-    to rebuild.
+    Programmatic equivalent of ``gracer db build``. Takes a preset, a
+    build_config.yml or a previously-exported ``gracer-build.lock.yml``, and/or
+    custom FASTA files; at least one is required. To export the lockfile of the
+    resulting database (or any already-built one), call :func:`export_lockfile`.
 
     Parameters
     ----------
@@ -977,18 +1029,22 @@ def build_database(
         list combining several. Mutually exclusive with ``build_config``.
     build_config:
         Path to a build_config.yml or gracer-build.lock.yml (same file format).
+        Relative ``custom_fasta`` paths in it resolve against its directory.
         Mutually exclusive with ``preset``.
     custom_fasta:
-        One or more IMGT-formatted FASTA paths to include in the build.
-        When passed alone (no ``preset`` / ``build_config`` / cwd build_config),
-        the build is custom-only with no remote downloads.
+        One or more IMGT-formatted FASTA paths to include in the build. When
+        passed alone (no ``preset`` / ``build_config``), the build is
+        custom-only with no remote downloads.
     force:
         Rebuild even if a database already exists.
     latest:
         Resolve preset germlines against the newest upstream release instead of
         the versions the presets pin. ``preset`` only — a build config or lockfile
         carries its own versions.
-
+    allow_mismatch:
+        Install the build even when it does not reproduce the hashes recorded in
+        the supplied lockfile. Without it, such a build fails and the installed
+        database is left unchanged.
     reporter:
         Called with a progress message as each build step starts. Messages
         carry Rich console markup, which the CLI renders and other callers can
@@ -996,15 +1052,16 @@ def build_database(
 
     Returns
     -------
-    dict with ``database_dir``, ``built_at``, ``gracer_version``, ``hmm_sha256``.
+    dict with ``database_dir``, ``built_at``, ``gracer_version``,
+    ``hmm_sha256`` and ``database_sha256``.
 
     Raises
     ------
     DatabaseError
-        On any build failure — invalid config, unreachable source, missing
-        custom FASTA, existing database without ``force=True``, etc. Also when a
-        supplied lockfile records an ``hmm_sha256`` the rebuild does not
-        reproduce; the database is built and installed before this is raised.
+        On any build failure — nothing to build, invalid config, unreachable
+        source, missing or changed custom FASTA, existing database without
+        ``force=True``, or a lockfile this build does not reproduce (unless
+        ``allow_mismatch=True``).
     """
     if isinstance(preset, str):
         presets: list[str] | None = [preset]
@@ -1027,54 +1084,50 @@ def build_database(
         cli_custom_fasta=custom_paths,
         reporter=reporter,
         latest=latest,
+        allow_mismatch=allow_mismatch,
     )
 
-    info_path = _DB_DIR / "build_info.yml"
-    info = yaml.safe_load(info_path.read_text()) if info_path.exists() else {}
-
-    return {
-        "database_dir": _DB_DIR,
-        "built_at": info.get("built_at"),
-        "gracer_version": info.get("gracer_version"),
-        "hmm_sha256": info.get("hmm_sha256"),
-    }
+    info = yaml.safe_load((_DB_DIR / "build_info.yml").read_text())
+    return {"database_dir": _DB_DIR, **{key: info.get(key) for key in (
+        "built_at", "gracer_version", "hmm_sha256", "database_sha256")}}
 
 
 _LOCKFILE_NAME = "gracer-build.lock.yml"
 
 
-def _installed_lockfile() -> Path | None:
-    """The installed database's lockfile, or None when there is none.
-    Databases built before v2 named it build_config_resolved.yml."""
-    for name in (_LOCKFILE_NAME, "build_config_resolved.yml"):
-        path = _DB_DIR / name
-        if path.exists():
-            return path
-    return None
+def export_lockfile(dest: str | Path | None = None) -> Path:
+    """Copy the installed database's lockfile to *dest* (default:
+    ./gracer-build.lock.yml).
 
-
-def save_build_config(dest: str | Path | None = None) -> Path:
-    """Export the resolved build lockfile to *dest* (default: ./gracer-build.lock.yml).
-
-    Refuses to run when no database has been built — a lockfile without pinned
-    versions and the HMM SHA-256 is not a lockfile.  Merges build_info (hash,
-    timestamp, version) as a top-level key.
+    Custom FASTA paths inside *dest*'s directory are written relative to it, so
+    a lockfile committed beside its FASTA files rebuilds from any checkout.
+    Fails when no database has been built.
     """
-    resolved = _installed_lockfile()
-    if resolved is None:
+    installed = _DB_DIR / _LOCKFILE_NAME
+    if not installed.exists():
         _fail(
             f"no built database found at {_DB_DIR}. Run `gracer db build` (or "
             "`gracer.build_database(...)`) first."
         )
+    out = Path(dest) if dest else Path(_LOCKFILE_NAME)
+    lockfile = yaml.safe_load(installed.read_text())
+    out_dir = out.resolve().parent
+    for item in lockfile.get("custom_fasta") or []:
+        path = Path(item["path"])
+        if path.is_absolute() and path.is_relative_to(out_dir):
+            item["path"] = str(path.relative_to(out_dir))
+    _dump_lockfile(lockfile, out)
+    return out
 
-    out = Path(dest) if dest else Path("gracer-build.lock.yml")
-    cfg = yaml.safe_load(resolved.read_text()) or {}
 
-    info_path = _DB_DIR / "build_info.yml"
-    if info_path.exists():
-        cfg["build_info"] = yaml.safe_load(info_path.read_text()) or {}
-
-    out.write_text(yaml.dump(cfg, Dumper=_LockFileDumper, default_flow_style=False, allow_unicode=True))
+def init_build_config(dest: str | Path | None = None) -> Path:
+    """Write the annotated build config template to *dest* (default:
+    ./build_config.yml), to edit and pass to ``build_database(build_config=...)``.
+    Refuses to overwrite an existing file."""
+    out = Path(dest) if dest else Path("build_config.yml")
+    if out.exists():
+        _fail(f"{out} already exists; remove it or choose another path.")
+    shutil.copyfile(_PIPELINE_DIR / "build_config_template.yml", out)
     return out
 
 
@@ -1082,11 +1135,12 @@ def get_database_info() -> dict[str, Any]:
     """Return build metadata for the installed germline HMM database.
 
     Programmatic equivalent of ``gracer db info``. The returned dict contains
-    ``built_at``, ``gracer_version``, and ``hmm_sha256`` — the same fields
-    ``gracer db info`` prints. When a resolved lockfile is present alongside
-    the build metadata, an additional ``sources`` key maps each contributing
-    source (``ogrdb``, ``gene_db``, ``v_quest``, ``custom_fasta``) to the
-    species entries (or file paths for ``custom_fasta``) that fed the build.
+    ``built_at``, ``gracer_version``, ``hmm_sha256`` and ``database_sha256``
+    (absent for databases built before it was recorded). When the lockfile is
+    present, ``filters`` holds the sequence filters the build applied and
+    ``sources`` maps each contributing source (``ogrdb``, ``gene_db``,
+    ``v_quest``, ``custom_fasta``) to the species entries (or file entries for
+    ``custom_fasta``) that fed the build.
 
     Raises
     ------
@@ -1101,9 +1155,11 @@ def get_database_info() -> dict[str, Any]:
         )
     info: dict[str, Any] = yaml.safe_load(info_path.read_text()) or {}
 
-    lock_file = _installed_lockfile()
-    if lock_file is not None:
+    lock_file = _DB_DIR / _LOCKFILE_NAME
+    if lock_file.exists():
         cfg = yaml.safe_load(lock_file.read_text()) or {}
+        if cfg.get("filters"):
+            info["filters"] = cfg["filters"]
         sources: dict[str, Any] = {}
         for src in ("ogrdb", "gene_db", "v_quest"):
             src_cfg = cfg.get(src) or {}

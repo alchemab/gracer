@@ -78,7 +78,7 @@ include = ["gracer*"]
 "gracer" = [
     "build_database/database/hmms/*",
     "build_database/database/database.json",
-    "build_database/default_build_config.yml",
+    "build_database/build_config_template.yml",
     "build_database/seed_v.hmm",
     "example_data/*.fasta",
 ]

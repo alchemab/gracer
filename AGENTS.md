@@ -26,10 +26,12 @@ mypy gracer                # strict mode (configured in pyproject.toml)
 Building the database manually (needed once before any `gracer` invocation):
 
 ```bash
-gracer db build                           # IMGT/GENE-DB default (human + mouse IG); OGRDB is opt-in
-gracer db build --preset tcr              # or vhh, vnar, antibody (repeatable)
-gracer db build --build-config foo.yml    # reproducible from a lockfile
+gracer db build --preset antibody         # human + mouse IG from IMGT/GENE-DB; a bare `db build` errors
+gracer db build --preset tcr              # or vhh, vnar (repeatable)
+gracer db build --build-config foo.yml    # from a config or lockfile; mismatched hashes fail before install
 gracer db info                            # show build metadata
+gracer db export-lock                     # write the installed database's lockfile
+GRACER_DB_DIR=/some/dir gracer ...        # keep the database outside the package (read at import)
 ```
 
 `gracer <fasta>` is a shortcut for `gracer annotate <fasta>`; see [docs/cli-reference.md](docs/cli-reference.md) for the full CLI. High-level architecture and backend semantics live in [docs/how_it_works.md](docs/how_it_works.md).

@@ -1,17 +1,17 @@
 # gracer germline database build configuration
 #
-# schema_version: Configuration schema version (currently 1).  If a future
-#   release introduces breaking changes, this number will be incremented and
-#   older configs will be flagged at build time.
+# Written by `gracer db init-config`. Edit it, then build with
+#   gracer db build --build-config build_config.yml
+# The build writes a lockfile (export it with `gracer db export-lock`) that
+# pins every "latest" below to the release actually fetched.
 #
-# source_priority: Documents the tie-break order when the same species is
-#   declared under multiple sources.  Only [gene_db, ogrdb, v_quest,
-#   custom_fasta] is supported (legacy orderings still load for backward
-#   compatibility with older lockfiles); the list is descriptive, not
-#   user-tunable.  gene_db wins
-#   on overlap: any species where gene_db wrote IG chains is skipped in
-#   ogrdb.  Because ogrdb is always IG-only, a gene_db entry that only
-#   requested TCR loci for a species leaves that species open for ogrdb IG.
+# schema_version: Configuration schema version (currently 1). A config with a
+#   newer schema_version is refused rather than half-read.
+#
+# Source priority: when the same species is declared under several sources,
+#   gene_db wins, then ogrdb, then v_quest, then custom_fasta.  Because ogrdb
+#   is always IG-only, a gene_db entry that only requested TCR loci for a
+#   species leaves that species open for ogrdb IG.
 #
 # Every species entry is a mapping with a required label: key plus optional keys:
 #   label:   (required) Species name as it appears in the source database.
@@ -27,7 +27,7 @@
 #
 # gene_db  – IMGT/GENE-DB snapshots archived at github.com/JamieHeather/genedb-releases
 #             Broad species coverage, weekly snapshots dating back to 2013.
-#             Default source: canonical IMGT allele nomenclature, familiar to
+#             Canonical IMGT allele nomenclature, familiar to
 #             users of ANARCI, IgBLAST, and downstream repertoire tools.
 #             Species labels are matched against the IMGT FASTA header (field 3).
 #             A bare species (Mus musculus) selects all of its strains; a strain
@@ -53,7 +53,6 @@
 #   Custom FASTA not found:  path: /does/not/exist   → hard error before any downloads
 
 schema_version: 1
-source_priority: [gene_db, ogrdb, v_quest, custom_fasta]
 
 # ── Sequence filters ────────────────────────────────────────────────────────
 filters:
@@ -62,9 +61,9 @@ filters:
 
 
 # ── GENE-DB settings ────────────────────────────────────────────────────────
-# Default source. Labels below cover the standard antibody build (human + mouse
-# IG). A bare species label pulls in all of its strains (IMGT labels most mouse
-# alleles by strain, e.g. Mus musculus_C57BL/6), so one entry per species gives
+# Labels below match the antibody preset (human + mouse IG). A bare species
+# label pulls in all of its strains (IMGT labels most mouse alleles by strain,
+# e.g. Mus musculus_C57BL/6), so one entry per species gives
 # full coverage. Add or uncomment further entries below for broader species
 # coverage; all of these build IGH, IGK and IGL from the 2026-09-14 GENE-DB
 # release. `gracer db list-species` shows per-locus counts for any release.
@@ -125,6 +124,7 @@ gene_db:
 # sequence_type: "nt" – nucleotide (IMGT-gapped or ungapped); translated automatically
 # sequence_type: "aa" – amino acid; used as-is
 # Omit sequence_type to auto-detect from sequence content.
+# Relative paths are resolved against the directory holding this file.
 #
 custom_fasta: []
 #   - /path/to/my_genes.fasta

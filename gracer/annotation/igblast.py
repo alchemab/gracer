@@ -465,7 +465,9 @@ def run_igblastp(
     if not (db_dir / "V.pin").exists() and not (db_dir / "V.pdb").exists():
         raise GracerError(
             f"IgBLAST databases not found in {db_dir}. "
-            "Run 'gracer db build' with makeblastdb (NCBI BLAST+) on PATH to build them."
+            "Put makeblastdb (NCBI BLAST+) on PATH and rebuild the same database: "
+            "'gracer db export-lock && gracer db build --build-config "
+            "gracer-build.lock.yml --force'."
         )
 
     organism = _organism(species)
@@ -688,7 +690,9 @@ def run_igblastn(
     if not (db_dir / "V.nin").exists() and not (db_dir / "V.ndb").exists():
         raise GracerError(
             f"IgBLAST nucleotide databases not found in {db_dir}. "
-            "Run 'gracer db build' with makeblastdb (NCBI BLAST+) on PATH to build them."
+            "Put makeblastdb (NCBI BLAST+) on PATH and rebuild the same database: "
+            "'gracer db export-lock && gracer db build --build-config "
+            "gracer-build.lock.yml --force'."
         )
 
     organism = _organism(species)

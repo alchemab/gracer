@@ -4,7 +4,7 @@ GRACER is organised as three verbs:
 
 ```text
 gracer annotate [OPTIONS] [INPUT_FILE]   # number sequences (default action)
-gracer db       {build|info|save-config|list-species}
+gracer db       {build|info|export-lock|init-config|list-species}
 gracer validate                          # run bundled example, verify install
 ```
 
@@ -94,22 +94,28 @@ curl -s https://example.org/reads.fasta.gz | gunzip | gracer - -o output.parquet
 gracer db build [OPTIONS]
 ```
 
-Download germlines and build the HMM database. Also builds IgBLAST BLAST databases alongside the HMM database when `makeblastdb` is found in PATH.
+Download germlines and build the HMM database. Name what to build with `--preset`, `--build-config`, or `--custom-fasta` on its own; with none of them the command errors. Also builds IgBLAST BLAST databases alongside the HMM database when `makeblastdb` is found in PATH. The database goes to `$GRACER_DB_DIR` when that is set (see [Database location](build-config.md#database-location)).
 
 | Option | Description |
 | --- | --- |
-| `--build-config PATH` | Path to `build_config.yml` to use when building the database |
+| `--build-config PATH` | Build config or exported lockfile to build from. Relative `custom_fasta` paths in it resolve against its directory. |
 | `--preset` | Build preset (repeatable): `antibody` (GENE-DB human+mouse IG), `tcr` (GENE-DB human+mouse TCR), `vhh` (GENE-DB alpaca IGH), `vnar` (V-QUEST Chondrichthyes IGH; IMGT scheme only). Mutually exclusive with `--build-config`. |
 | `--custom-fasta PATH` | Path to a custom IMGT-formatted FASTA to include in the build (repeatable). Sequence type (nt/aa) is auto-detected. Appends to any `custom_fasta` entries in `--build-config`; when used alone, builds a custom-only database with no remote downloads. |
 | `--force`, `-f` | Force rebuild even if database already exists |
+| `--latest` | With `--preset`, fetch the newest upstream germline release instead of the versions the presets pin |
+| `--allow-mismatch` | Install the build even if it does not reproduce the hashes in the `--build-config` lockfile. Without it, a mismatch fails and leaves the installed database unchanged. |
 
 ### `gracer db info`
 
-Print build metadata (timestamp, version, SHA-256 hash) for the current database, along with the sources and species that fed the build (read from the resolved lockfile).
+Print build metadata (timestamp, version, SHA-256 hashes of the HMMs and germline table, sequence filters) for the current database, along with the sources and species that fed the build (read from its lockfile).
 
-### `gracer db save-config [PATH]`
+### `gracer db export-lock [PATH]`
 
-Save the resolved build config (lockfile) for reproducible rebuilds. `PATH` defaults to `./gracer-build.lock.yml`.
+Export the installed database's lockfile, to rebuild it with `gracer db build --build-config PATH`. `PATH` defaults to `./gracer-build.lock.yml`. See [Lockfiles](build-config.md#lockfiles).
+
+### `gracer db init-config [PATH]`
+
+Write an annotated build config template to edit and pass to `--build-config`. `PATH` defaults to `./build_config.yml`; an existing file is not overwritten.
 
 ### `gracer db list-species`
 

@@ -19,7 +19,7 @@ uv sync --extra dev                        # or: pip install -e .
 pip install -r benchmarks/requirements.txt # anarcii, immunum, antpack, matplotlib, psutil
 conda install bioconda::anarci==2024.05.21 # ANARCI is not on PyPI
 conda install bioconda::igblast            # optional: enables the igblastp rows
-gracer db build                            # the germline database (human + mouse IG)
+gracer db build --preset antibody          # the germline database (human + mouse IG)
 ```
 
 Install gracer **editable**. A non-editable `pip install .` leaves a copy in

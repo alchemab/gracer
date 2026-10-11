@@ -493,7 +493,7 @@ class TestAnnotatePaths:
         assert "Unknown species 'Felis catus'" in _message(result)
 
 
-# ── validate / db info / db save-config ───────────────────────────────────────
+# ── validate / db info / db export-lock ───────────────────────────────────────
 
 
 class TestValidateCommand:
@@ -531,14 +531,16 @@ class TestDbCommands:
         assert info["hmm_sha256"] in result.output.replace("\n", "")
         assert "gene_db" in message and "Homo sapiens" in message
         assert "2026-05-11" in message  # the pinned release in test_build_config.yml
+        assert info["database_sha256"] in result.output.replace("\n", "")
+        assert "exclude_partial" in message and "5prime" in message
 
-    def test_save_config_writes_a_reusable_lockfile(self, tmp_path):
+    def test_export_lock_writes_a_reusable_lockfile(self, tmp_path):
         import yaml
 
         from gracer.build_database.pipeline import _validate_build_config
 
         dest = tmp_path / "lock.yml"
-        result = runner.invoke(app, ["db", "save-config", str(dest)])
+        result = runner.invoke(app, ["db", "export-lock", str(dest)])
         assert result.exit_code == 0, result.output
         cfg = yaml.safe_load(dest.read_text())
         _validate_build_config(cfg)

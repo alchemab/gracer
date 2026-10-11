@@ -33,7 +33,7 @@ The final section, [Deliberate divergences from ANARCI](#deliberate-divergences-
 ## Build pipeline
 
 - Germline database building moved out of install time into an explicit `gracer db build` command
-- Build is configured via `build_config.yml`; a default config ships with the package
+- Build is configured with a preset (`--preset antibody`) or a `build_config.yml` (`gracer db init-config` writes a template)
 - Two germline sources supported and can be mixed per species:
   - **IMGT/GENE-DB** (default) — downloads snapshots from the [genedb-releases](https://github.com/JamieHeather/genedb-releases) GitHub archive; supports `version: YYYY-MM-DD` to pin a specific snapshot. Preserves the canonical IMGT allele nomenclature ANARCI used, so downstream tooling that expects IMGT names (IgBLAST, published pipelines) needs no changes when migrating.
   - **OGRDB** — downloads from the [Open Germline Receptor Database](https://ogrdb.airr-community.org) API; evidence-based curation; per-set integer versioning; strain-level filtering. Enable for species where OGRDB's stricter inclusion criteria or exact per-set pinning matter.
@@ -44,7 +44,7 @@ The final section, [Deliberate divergences from ANARCI](#deliberate-divergences-
 - HTTP requests to OGRDB and genedb-releases time out after 10 seconds
 - **J gene `muscle` dependency removed** — `format_j_genes` previously invoked the `muscle` binary to produce a multiple sequence alignment used only to right-anchor sequences against a reference motif. Replaced with direct right-justification of the last 14 characters of each J gene sequence, which is equivalent because IMGT J-REGION sequences are already right-anchored at the conserved C-terminal end. The build pipeline now has no external binary dependencies.
 - **J gene processing is species- and database-agnostic** — the old approach required *Mus musculus* IGHJ3\*01 to be present in the input; a human-only or OGRDB-only build would fail silently. The new approach works for any species combination and germline source.
-- `gracer db save-config` exports a lock file (`gracer-build.lock.yml`) capturing exact germline versions and the HMM SHA-256 hash for reproducibility
+- `gracer db export-lock` exports a lock file (`gracer-build.lock.yml`) capturing exact germline versions and SHA-256 hashes of the built database for reproducibility
 
 ## Germline assignment
 

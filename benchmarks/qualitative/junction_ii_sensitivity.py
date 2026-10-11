@@ -132,7 +132,6 @@ def _ogrdb_db() -> Path:
     if not (db / "hmms" / "germline.hmm").exists():
         build_isolated(WORKDIR / "ogrdb", {
             "schema_version": 1,
-            "source_priority": ["ogrdb", "gene_db", "v_quest", "custom_fasta"],
             "filters": {"exclude_pseudogenes": True, "exclude_partial": "5prime"},
             "gene_db": {"enabled": False, "species": []},
             "ogrdb": {"enabled": True, "version": "latest",

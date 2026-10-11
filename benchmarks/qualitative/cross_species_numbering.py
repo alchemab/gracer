@@ -131,7 +131,6 @@ def build_isolated(workdir: Path, cfg: dict) -> Path:
 def build(workdir: Path) -> None:
     build_isolated(workdir, {
         "schema_version": 1,
-        "source_priority": ["gene_db", "ogrdb", "v_quest", "custom_fasta"],
         "filters": {"exclude_pseudogenes": True, "exclude_partial": "5prime"},
         "gene_db": {
             "enabled": True,

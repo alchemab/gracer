@@ -586,7 +586,6 @@ class TestCliCustomFastaFlag:
         fasta = tmp_path / "solo.fasta"
         _write_fasta(fasta, "Canis lupus", "H", use_nt=False)
 
-        # Run from tmp_path so no stray build_config.yml in cwd is picked up.
         result = runner.invoke(
             app,
             ["db", "build", "--custom-fasta", str(fasta), "--force"],
@@ -636,6 +635,62 @@ class TestCliCustomFastaFlag:
 
         assert result.exit_code != 0
         assert "V-REGION" in result.output or "not IMGT-gapped" in result.output
+
+
+# ── Custom FASTA in lockfiles ─────────────────────────────────────────────────
+
+
+@pytest.mark.usefixtures("preserve_test_database")
+class TestCustomFastaLockfile:
+    """A lockfile must rebuild a database that used custom FASTA files.
+
+    --custom-fasta paths used to reach the build but not the lockfile, which
+    copied the config, so a lockfile from a --custom-fasta build rebuilt a
+    database without those germlines.
+    """
+
+    def _build_and_export(self, tmp_path):
+        fasta = tmp_path / "cat.fasta"
+        _write_fasta(fasta, "Felis catus", "H", use_nt=False)
+        result = runner.invoke(app, ["db", "build", "--custom-fasta", str(fasta), "--force"])
+        assert result.exit_code == 0, result.output
+        lock = tmp_path / "gracer-build.lock.yml"
+        result = runner.invoke(app, ["db", "export-lock", str(lock)])
+        assert result.exit_code == 0, result.output
+        return fasta, lock
+
+    def test_cli_flag_is_recorded_and_the_lockfile_reproduces(self, tmp_path):
+        fasta, lock = self._build_and_export(tmp_path)
+
+        (entry,) = yaml.safe_load(lock.read_text())["custom_fasta"]
+        # Beside the lockfile, so written relative to it.
+        assert entry["path"] == "cat.fasta"
+        assert len(entry["sha256"]) == 64
+
+        result = runner.invoke(app, ["db", "build", "--build-config", str(lock), "--force"])
+        assert result.exit_code == 0, result.output
+        assert "Felis catus" in json.loads(GERMLINE_JSON.read_text())["V"]["H"]
+
+    def test_changed_fasta_fails_before_building(self, tmp_path):
+        fasta, lock = self._build_and_export(tmp_path)
+        _write_fasta(fasta, "Canis lupus", "H", use_nt=False)
+        before = GERMLINE_JSON.read_bytes()
+
+        result = runner.invoke(app, ["db", "build", "--build-config", str(lock), "--force"])
+        assert result.exit_code == 1
+        assert "has changed since the lockfile was written" in " ".join(result.output.split())
+        assert GERMLINE_JSON.read_bytes() == before
+
+    def test_relative_config_path_resolves_against_the_config(self, tmp_path):
+        """Not against the working directory, so a config runs from anywhere."""
+        _write_fasta(tmp_path / "cat.fasta", "Felis catus", "H", use_nt=False)
+        (tmp_path / "configs").mkdir()
+        config = tmp_path / "configs" / "build_config.yml"
+        config.write_text(yaml.dump({"custom_fasta": ["../cat.fasta"]}))
+
+        result = runner.invoke(app, ["db", "build", "--build-config", str(config), "--force"])
+        assert result.exit_code == 0, result.output
+        assert "Felis catus" in json.loads(GERMLINE_JSON.read_text())["V"]["H"]
 
 
 # ── Species field must not escape the output directory ────────────────────────

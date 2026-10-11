@@ -13,7 +13,7 @@ conda install bioconda::igblast==1.22.0 bioconda::blast==2.16.0
 2. Build the databases — `gracer db build` automatically builds the IgBLAST BLAST databases alongside the HMM database when `makeblastdb` is available:
 
 ```bash
-gracer db build
+gracer db build --preset antibody
 ```
 
 This produces two sets of BLAST databases inside the package data directory:

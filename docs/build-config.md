@@ -1,6 +1,14 @@
 # Customising the Build
 
-The build is driven by `build_config.yml`, which controls germline sources, species, and versioning. Place a custom copy in your working directory and run `gracer db build`, or point to it explicitly with `gracer db build --build-config path/to/config.yml`.
+`gracer db build` needs to be told which germlines to build, in one of three ways:
+
+```bash
+gracer db build --preset antibody                  # a built-in preset (see below)
+gracer db build --build-config build_config.yml    # your own config, or an exported lockfile
+gracer db build --custom-fasta my_germlines.fasta  # your own germlines only, no downloads
+```
+
+Running it with none of these is an error. There is no implicit default, and a `build_config.yml` in the working directory is not picked up, so the same command always builds the same database whatever directory you run it from. `--preset` and `--build-config` cannot be combined. `--custom-fasta` adds to either, and on its own builds a database from your files alone.
 
 ## Presets
 
@@ -30,18 +38,9 @@ Note: `--preset vhh` covers only *Vicugna pacos* because it is the only camelid 
 
 Each entry is annotated with per-locus `V/J/D` allele counts. The listing only shows loci that are **buildable** (V ≥ 1 and J ≥ 1); entries whose loci are all fragmentary (e.g. a strain with a single J allele) are hidden entirely — a summary line reports how many were skipped. For OGRDB, one row is emitted per (species, strain), so you can see which mouse strains actually have a complete germline set. Use `gracer.list_ogrdb_available()` / `gracer.list_genedb_available()` / `gracer.list_vquest_available()` in Python if you need to inspect the fragmentary entries (for example, to combine V from one entry with J from another).
 
-## Config resolution order
+## Writing a build config
 
-When you run `gracer db build`, the config is picked from the first source that resolves:
-
-1. `--preset` — one or more built-in presets (highest priority).
-2. `--build-config PATH` — explicit path to a YAML file.
-3. `./build_config.yml` — a file named `build_config.yml` in the current working directory (picked up implicitly).
-4. Package default — `default_build_config.yml` shipped with gracer (IMGT/GENE-DB: *Homo sapiens*, *Mus musculus*, IG loci only).
-
-`--preset` and `--build-config` cannot be combined; passing both is a hard error. If a stray `build_config.yml` sits in your working directory, step 3 will silently take precedence over the package default — run from a clean directory or pass `--build-config` explicitly to avoid surprises.
-
-## Default config
+`gracer db init-config` writes an annotated template to `./build_config.yml` (or the path you give it). Edit it, then build with `gracer db build --build-config build_config.yml`. Without its comments, the template is:
 
 ```yaml
 filters:
@@ -93,24 +92,12 @@ custom_fasta: []
 
 Before 2026-10, `exclude_partial` had no effect on GENE-DB, OGRDB and V-QUEST builds: the fetchers dropped the partial field when rewriting each record's header. A lockfile that says `true` now drops every partial reference, so it no longer rebuilds the database it was exported from; set `none` to reproduce such a build.
 
-To export a copy of the package default config:
-
-```bash
-gracer db save-config
-```
-
-This writes `gracer-build.lock.yml` in the current directory. Edit it and rebuild with:
-
-```bash
-gracer db build --build-config gracer-build.lock.yml
-```
-
 In Python:
 
 ```python
 import gracer
-gracer.save_build_config()                    # → ./gracer-build.lock.yml
-gracer.save_build_config("custom/path.yml")   # custom destination
+gracer.init_build_config()                    # → ./build_config.yml
+gracer.init_build_config("custom/path.yml")   # custom destination
 ```
 
 ---
@@ -173,6 +160,10 @@ custom_fasta:
 ```
 
 The sequences must follow the IMGT alignment format (gaps represented as `.`). Custom FASTA entries are processed after OGRDB and GENE-DB and are not de-duplicated against them — use this for novel or proprietary germlines not present in either public database.
+
+Relative paths resolve against the directory holding the config file, not the directory you run `gracer db build` from. Paths passed with `--custom-fasta` resolve against the working directory.
+
+The lockfile records every custom FASTA the build used, including `--custom-fasta` ones, with its SHA-256. Rebuilding from the lockfile checks each file against its hash before downloading anything, and fails if a file has changed. To build from the edited file, delete its `sha256:` line.
 
 ---
 
@@ -245,25 +236,58 @@ gene_db:
       version: "2024-06-01"   # this entry pinned; others use global "latest"
 ```
 
-For exact reproducibility, use `gracer db save-config` after a build. The exported `gracer-build.lock.yml` contains per-set pinned versions and the SHA-256 hash of the HMM database:
+For V-QUEST, `version:` accepts `"latest"`, an IMGT release string like `"202631-1"`, or an archive date `"YYYY-MM-DD"`; the resolved lockfile records the IMGT release string. Historical releases resolve against the [aretasg/vquest-releases](https://github.com/aretasg/vquest-releases) archive — pinning goes back to the archive's first automated harvest date. Live IMGT publishes only the current V-QUEST release, so any pin older than that would fail without the archive.
+
+## Lockfiles
+
+Every build writes a lockfile next to the database. It records the germline release each source actually resolved to (so `latest` becomes a date or set version), the filters, each custom FASTA with its SHA-256, and SHA-256 hashes of the two files numbering reads: `hmm_sha256` for the HMMs and `database_sha256` for `database.json`, which holds every germline sequence used for V/D/J calls. Export it, commit it, and rebuild from it anywhere:
+
+```bash
+gracer db export-lock                                    # → ./gracer-build.lock.yml
+gracer db build --build-config gracer-build.lock.yml
+```
 
 ```yaml
 build_info:
-  gracer_version: 1.4.2
-  built_at: 2026-04-22T10:15:00Z
-  hmm_sha256: a3f9c2e1b8d47f3c...
-ogrdb:
+  built_at: '2026-10-11T16:15:32Z'
+  database_sha256: 6cb3da4478c02daabda0dc11b8717dfbe5ac293ab058f00fff74a4e69f8579bb
+  gracer_version: 1.0.0
+  hmm_sha256: 4700a924083f3f91aa63e204815e85ec06451981d06ff6fc790ff691653706f2
+custom_fasta:
+- path: germlines/cat.fasta
+  sha256: 9f2c...
+filters:
+  exclude_partial: 5prime
+  exclude_pseudogenes: true
+gene_db:
+  enabled: true
   species:
   - label: Homo sapiens
-    set_versions:
-      IGHC: 1
-      IGH_VDJ: 9
-      IGKappa_VJ: 4
-      IGLambda_VJ: 3
-  - label: Mus musculus
-    strains: C57BL/6
-    set_versions:
-      C57BL/6 IGH: 5
+    loci: [IGH, IGK, IGL]
+    version: '2026-09-14'
+ogrdb:
+  enabled: false
+schema_version: 1
+v_quest:
+  enabled: false
 ```
 
-For V-QUEST, `version:` accepts `"latest"`, an IMGT release string like `"202631-1"`, or an archive date `"YYYY-MM-DD"`; the resolved lockfile records the IMGT release string. Historical releases resolve against the [aretasg/vquest-releases](https://github.com/aretasg/vquest-releases) archive — pinning goes back to the archive's first automated harvest date. Live IMGT publishes only the current V-QUEST release, so any pin older than that would fail without the archive.
+`export-lock` writes custom FASTA paths relative to the lockfile when the files sit in the lockfile's directory or below it, so a lockfile committed beside its FASTA files works from any checkout. Other paths stay absolute.
+
+A rebuild from a lockfile is hashed before it is installed. If either hash differs, the build fails and the installed database is left as it was. The error names the cause: a different gracer version, or (with matching versions) an upstream germline release that changed. To install the new build anyway, add `--allow-mismatch` (`allow_mismatch=True` in Python). The lockfile it writes describes the new build, so committing that file adopts it. Lockfiles written before `database_sha256` existed are checked on `hmm_sha256` alone. A lockfile with a `schema_version` newer than this gracer reads is refused.
+
+In Python, `gracer.export_lockfile()` and `gracer.export_lockfile("custom/path.yml")` do the same as `gracer db export-lock`.
+
+
+---
+
+## Database location
+
+The database is written inside the installed package, at `gracer/build_database/database/`. A reinstall or upgrade deletes it, a read-only site-packages cannot hold it, and every virtual environment needs its own copy. Set `GRACER_DB_DIR` to keep it somewhere else:
+
+```bash
+export GRACER_DB_DIR=~/.local/share/gracer/db
+gracer db build --preset antibody
+```
+
+Every gracer command reads the variable, so set it wherever you build and wherever you number.

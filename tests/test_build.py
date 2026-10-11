@@ -7,12 +7,12 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
-from gracer.build_database.fetch_genedb import (
+from gracer.germline_db.fetch_genedb import (
     _accumulate_buckets,
     _write_buckets,
     normalise_species,
 )
-from gracer.build_database.fetch_ogrdb import (
+from gracer.germline_db.fetch_ogrdb import (
     _expand_species_items,
     _make_header,
     _parse_species_item,
@@ -21,7 +21,7 @@ from gracer.build_database.fetch_ogrdb import (
 )
 from gracer.cli import app
 from gracer.paths import DB_DIR, GERMLINE_JSON, HMM_DIR
-from gracer.build_database.pipeline import VALID_PRESETS, _expand_presets
+from gracer.germline_db.pipeline import VALID_PRESETS, _expand_presets
 
 runner = CliRunner()
 
@@ -265,7 +265,7 @@ class TestStrainLabels:
 
 class TestWarnUnbuildable:
     def _warn(self, label_chains, keys):
-        from gracer.build_database.fetch_genedb import _warn_unbuildable
+        from gracer.germline_db.fetch_genedb import _warn_unbuildable
         buckets = {k: [("h", "S")] for k in keys}
         _warn_unbuildable(label_chains, buckets)
 
@@ -299,8 +299,8 @@ class TestWarnUnbuildable:
 
 
 def test_list_genedb_available_folds_strains_into_bare_species(monkeypatch):
-    from gracer.build_database import fetch_genedb
-    from gracer.build_database.list_available import list_genedb_available
+    from gracer.germline_db import fetch_genedb
+    from gracer.germline_db.list_available import list_genedb_available
 
     monkeypatch.setattr(fetch_genedb, "resolve_release", lambda d: "2026-09-14_stub")
     monkeypatch.setattr(
@@ -317,8 +317,8 @@ def test_list_genedb_available_folds_strains_into_bare_species(monkeypatch):
 
 
 def test_list_vquest_available_counts_per_directory(monkeypatch):
-    from gracer.build_database import fetch_vquest
-    from gracer.build_database.list_available import list_vquest_available
+    from gracer.germline_db import fetch_vquest
+    from gracer.germline_db.list_available import list_vquest_available
 
     files = {
         "Chondrichthyes/IG/IGHV.fasta.gz": ">a|IGHV1*01|Ginglymostoma cirratum|F|V-REGION|\n"
@@ -348,7 +348,7 @@ def test_list_vquest_available_counts_per_directory(monkeypatch):
 def test_skipped_igblast_build_removes_stale_databases(monkeypatch, tmp_path):
     """Without makeblastdb the previous build's BLAST databases must go: the
     igblast backends would otherwise run against different germlines."""
-    from gracer.build_database import pipeline
+    from gracer.germline_db import pipeline
 
     nt, aa = tmp_path / "igblast_nt", tmp_path / "igblast"
     for d in (nt, aa):
@@ -373,7 +373,7 @@ class TestFetchGenedbMainReturnShape:
 
     @pytest.fixture(autouse=True)
     def _stub_network(self, monkeypatch):
-        from gracer.build_database import fetch_genedb
+        from gracer.germline_db import fetch_genedb
 
         monkeypatch.setattr(
             fetch_genedb, "resolve_release", lambda v: "2026-05-11_stub"
@@ -384,7 +384,7 @@ class TestFetchGenedbMainReturnShape:
         monkeypatch.setattr(fetch_genedb, "_warn_unbuildable", lambda *a, **k: None)
 
     def test_preserves_loci_field(self, tmp_path):
-        from gracer.build_database import fetch_genedb
+        from gracer.germline_db import fetch_genedb
 
         out = fetch_genedb.main(
             species=[
@@ -401,7 +401,7 @@ class TestFetchGenedbMainReturnShape:
         ]
 
     def test_rewrites_version_to_resolved_date(self, tmp_path):
-        from gracer.build_database import fetch_genedb
+        from gracer.germline_db import fetch_genedb
 
         out = fetch_genedb.main(
             species=[{"label": "Vicugna pacos", "version": "latest"}],
@@ -410,7 +410,7 @@ class TestFetchGenedbMainReturnShape:
         assert out[0]["version"] == "2026-05-11"
 
     def test_string_species_becomes_label_dict(self, tmp_path):
-        from gracer.build_database import fetch_genedb
+        from gracer.germline_db import fetch_genedb
 
         out = fetch_genedb.main(species=["Mus musculus"], output_dir=tmp_path)
         assert out == [{"label": "Mus musculus", "version": "2026-05-11"}]
@@ -420,7 +420,7 @@ def test_archive_listing_is_fetched_once_per_process():
     """Every build lists the archive, even a pinned one; unauthenticated GitHub
     API calls are limited to 60 an hour, so the listing must be cached."""
     from unittest import mock
-    from gracer.build_database import _http
+    from gracer.germline_db import _http
 
     resp = mock.Mock(json=lambda: [{"name": "2026-05-11_x", "type": "dir"}])
     # mock.patch.object, not monkeypatch: monkeypatch's undo leaves the bound
@@ -435,7 +435,7 @@ def test_archive_listing_is_fetched_once_per_process():
 
 def test_build_database_reporter_receives_steps():
     """build_database threads its reporter down to the step messages."""
-    from gracer.build_database import pipeline
+    from gracer.germline_db import pipeline
 
     seen: list[str] = []
 
@@ -464,14 +464,14 @@ class TestResolveRelease:
 
     @pytest.fixture(autouse=True)
     def _stub_list(self, monkeypatch):
-        from gracer.build_database import fetch_vquest
+        from gracer.germline_db import fetch_vquest
 
         monkeypatch.setattr(
             fetch_vquest, "list_releases", lambda: sorted(self._SAMPLE)
         )
 
     def test_latest_picks_newest(self):
-        from gracer.build_database import fetch_vquest
+        from gracer.germline_db import fetch_vquest
 
         assert fetch_vquest.resolve_release(None) == (
             "2026-08-17_VQUEST_202631-1", "202631-1",
@@ -481,21 +481,21 @@ class TestResolveRelease:
         )
 
     def test_pin_by_imgt_release(self):
-        from gracer.build_database import fetch_vquest
+        from gracer.germline_db import fetch_vquest
 
         assert fetch_vquest.resolve_release("202630-2") == (
             "2026-08-10_VQUEST_202630-2", "202630-2",
         )
 
     def test_pin_by_archive_date(self):
-        from gracer.build_database import fetch_vquest
+        from gracer.germline_db import fetch_vquest
 
         assert fetch_vquest.resolve_release("2026-08-10") == (
             "2026-08-10_VQUEST_202630-2", "202630-2",
         )
 
     def test_unknown_pin_raises(self):
-        from gracer.build_database import fetch_vquest
+        from gracer.germline_db import fetch_vquest
 
         with pytest.raises(ValueError, match="No V-QUEST release found"):
             fetch_vquest.resolve_release("9999-01-01")
@@ -509,7 +509,7 @@ class TestFetchVquestMainReturnShape:
 
     @pytest.fixture(autouse=True)
     def _stub_network(self, monkeypatch):
-        from gracer.build_database import fetch_vquest
+        from gracer.germline_db import fetch_vquest
 
         monkeypatch.setattr(
             fetch_vquest, "resolve_release",
@@ -523,7 +523,7 @@ class TestFetchVquestMainReturnShape:
         monkeypatch.setattr(fetch_vquest, "_write_buckets", lambda *a, **k: None)
 
     def test_version_rewritten_to_canonical_imgt_string(self, tmp_path):
-        from gracer.build_database import fetch_vquest
+        from gracer.germline_db import fetch_vquest
 
         for pin in ("latest", "202631-1", "2026-08-17"):
             resolved, _ = fetch_vquest.main(
@@ -533,7 +533,7 @@ class TestFetchVquestMainReturnShape:
             assert resolved == [{"label": "Chondrichthyes", "version": "202631-1"}]
 
     def test_string_species_becomes_label_dict(self, tmp_path):
-        from gracer.build_database import fetch_vquest
+        from gracer.germline_db import fetch_vquest
 
         resolved, _ = fetch_vquest.main(
             species=["Chondrichthyes"], output_dir=tmp_path,
@@ -657,7 +657,7 @@ def _genedb_config(tmp_path: Path) -> Path:
 
 def test_build_with_vquest(tmp_path):
     """Download Chondrichthyes IGH from the vquest-releases archive."""
-    from gracer.build_database.fetch_vquest import main as vquest_main
+    from gracer.germline_db.fetch_vquest import main as vquest_main
 
     resolved, written = vquest_main(
         species=[{"label": "Chondrichthyes", "loci": ["IGH"]}],
@@ -676,8 +676,8 @@ def test_build_with_vquest(tmp_path):
 def test_genedb_mouse_ig_is_complete(tmp_path):
     """The antibody preset's bare ``Mus musculus`` label must reach the
     strain-labelled records: every IG locus gets V and J genes."""
-    from gracer.build_database import fetch_genedb
-    from gracer.build_database.pipeline import _PRESET_GENEDB_VERSION
+    from gracer.germline_db import fetch_genedb
+    from gracer.germline_db.pipeline import _PRESET_GENEDB_VERSION
 
     fetch_genedb.main(
         species=[{"label": "Mus musculus", "loci": ["IGH", "IGK", "IGL"],
@@ -795,7 +795,7 @@ class TestMalformedBuildConfig:
     )
     def test_raises_database_error_not_traceback(self, cfg):
         from gracer.exceptions import DatabaseError
-        from gracer.build_database.pipeline import _validate_build_config
+        from gracer.germline_db.pipeline import _validate_build_config
 
         with pytest.raises(DatabaseError):
             _validate_build_config(cfg)
@@ -814,7 +814,7 @@ class TestBuildConfigTemplate:
     """`gracer db init-config` writes the shipped template, which must build."""
 
     def test_template_is_valid(self):
-        from gracer.build_database.pipeline import _validate_build_config
+        from gracer.germline_db.pipeline import _validate_build_config
         from gracer.paths import PIPELINE_DIR
 
         cfg = yaml.safe_load((PIPELINE_DIR / "build_config_template.yml").read_text())
@@ -851,11 +851,33 @@ class TestNothingToBuild:
             assert choice in result.output
 
     def test_python_api_errors_too(self):
-        from gracer import DatabaseError
-        from gracer.build_database.pipeline import build_database
+        from gracer import DatabaseError, build_database
 
         with pytest.raises(DatabaseError, match="nothing to build"):
             build_database(force=True)
+
+
+def test_build_database_stays_the_function():
+    """`gracer.build_database` is the public function, whatever was imported first.
+
+    The pipeline package used to be named build_database too, and importing a
+    submodule binds the package onto its parent. Anything that loaded it —
+    list_genedb_available, or number() through numbering/hmm.py — then left
+    `gracer.build_database` as the package, and calling it raised TypeError.
+    """
+    import subprocess
+    import sys
+
+    code = (
+        "import gracer\n"
+        "gracer.list_genedb_available\n"
+        "gracer.number\n"
+        "import gracer.numbering.hmm\n"
+        "from gracer import build_database\n"
+        "assert callable(gracer.build_database), gracer.build_database\n"
+        "assert callable(build_database), build_database\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
 
 
 def test_db_dir_follows_the_environment(tmp_path):
@@ -897,7 +919,7 @@ class TestFetchNetworkFailure:
         import requests
         from unittest import mock
         from gracer.exceptions import DatabaseError
-        from gracer.build_database.pipeline import _build_database
+        from gracer.germline_db.pipeline import _build_database
 
         cfg = tmp_path / "cfg.yml"
         if source == "gene_db":
@@ -955,7 +977,7 @@ class TestInstallIsCrashSafe:
     def test_failed_install_rolls_back(self, tmp_path, failing_step):
         import shutil
         from unittest import mock
-        from gracer.build_database.pipeline import _build_database
+        from gracer.germline_db.pipeline import _build_database
 
         config = _genedb_config(tmp_path)  # different species from the test DB
         before = self._fingerprint()
@@ -1044,7 +1066,7 @@ class TestPresetsArePinned:
     """
 
     def test_preset_versions_are_pinned_not_latest(self):
-        from gracer.build_database.pipeline import (
+        from gracer.germline_db.pipeline import (
             _PRESET_GENEDB_VERSION,
             _PRESET_VQUEST_VERSION,
         )
@@ -1088,7 +1110,7 @@ class TestPartialFlag:
         ("all", {"*01"}),
     ])
     def test_filter_reads_the_flag_through_the_rewrite(self, tmp_path, mode, kept):
-        from gracer.build_database.format_alignments import read_alignment
+        from gracer.germline_db.format_alignments import read_alignment
 
         _split_and_write(self._FASTA, output_dir=tmp_path)
         (fasta,) = (tmp_path / "fasta").glob("*KV.fasta")
@@ -1096,7 +1118,7 @@ class TestPartialFlag:
         assert {allele[-3:] for _, allele in alleles} == kept
 
     def test_unflagged_header_is_unchanged(self):
-        from gracer.build_database._imgt import make_header
+        from gracer.germline_db._imgt import make_header
 
         assert make_header("S", "A", "SP", "F", "R") == "S|A|SP|F|R||||||||||| | |"
 
@@ -1104,12 +1126,12 @@ class TestPartialFlag:
         (False, "none"), (True, "all"), ("none", "none"), ("5prime", "5prime"), ("all", "all"),
     ])
     def test_config_values(self, value, mode):
-        from gracer.build_database.pipeline import _partial_mode
+        from gracer.germline_db.pipeline import _partial_mode
 
         assert _partial_mode(value) == mode
 
     def test_config_rejects_unknown_value(self):
-        from gracer.build_database.pipeline import _partial_mode
+        from gracer.germline_db.pipeline import _partial_mode
         from gracer.exceptions import DatabaseError
 
         with pytest.raises(DatabaseError, match="exclude_partial"):

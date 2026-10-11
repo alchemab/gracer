@@ -7,13 +7,13 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
-from gracer.build_database.custom_fasta import (
+from gracer.germline_db.custom_fasta import (
     _infer_chain,
     _is_nt,
     process_custom_fasta,
 )
-from gracer.build_database.translate import _translate as _translate_ungapped_nt
-from gracer.build_database.translate import _translate_gapped_nt
+from gracer.germline_db.translate import _translate as _translate_ungapped_nt
+from gracer.germline_db.translate import _translate_gapped_nt
 from gracer.cli import app
 from gracer.paths import GERMLINE_JSON
 from gracer.exceptions import CustomFastaError
@@ -326,7 +326,7 @@ class TestProcessCustomFasta:
 
 class TestFormatAlignmentsCustomSpecies:
     def test_custom_species_reaches_database_and_stockholm(self, tmp_path):
-        from gracer.build_database.format_alignments import main as fmt_main
+        from gracer.germline_db.format_alignments import main as fmt_main
 
         fasta_dir = tmp_path / "fasta"
         fasta_dir.mkdir()
@@ -350,7 +350,7 @@ class TestFormatAlignmentsCustomSpecies:
         assert "Felis_catus_H" in stockholm
 
     def test_known_and_custom_species_coexist(self, tmp_path):
-        from gracer.build_database.format_alignments import main as fmt_main
+        from gracer.germline_db.format_alignments import main as fmt_main
 
         fasta_dir = tmp_path / "fasta"
         fasta_dir.mkdir()
@@ -761,7 +761,7 @@ class TestIsSafeSpeciesKey:
         "key", ["Homo_sapiens", "Mus_musculus", "Vicugna_pacos", "X", "a.b-c_1"]
     )
     def test_accepts_valid_keys(self, key):
-        from gracer.build_database import is_safe_species_key
+        from gracer.germline_db import is_safe_species_key
 
         assert is_safe_species_key(key)
 
@@ -771,7 +771,7 @@ class TestIsSafeSpeciesKey:
          "a\nb", "-leading-dash", "x" * 129],
     )
     def test_rejects_unsafe_keys(self, key):
-        from gracer.build_database import is_safe_species_key
+        from gracer.germline_db import is_safe_species_key
 
         assert not is_safe_species_key(key)
 

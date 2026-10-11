@@ -1,8 +1,8 @@
-"""Re-gapping V germlines that sit outside the IMGT frame (build_database/regap.py)."""
+"""Re-gapping V germlines that sit outside the IMGT frame (germline_db/regap.py)."""
 from __future__ import annotations
 
-from gracer.build_database import regap
-from gracer.build_database.format_alignments import species_fixup
+from gracer.germline_db import regap
+from gracer.germline_db.format_alignments import species_fixup
 
 # IGHV1-2*02 as IMGT gaps it (columns 1-108, '.' = gap): FR1 gap at 10, CDR1
 # gaps at 31-34, CDR2 gaps at 60-61, FR3 gap at 73.

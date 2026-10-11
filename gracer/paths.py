@@ -12,8 +12,8 @@ from pathlib import Path
 #: Root of the installed ``gracer`` package.
 GRACER_DIR = Path(__file__).parent
 
-#: The build_database package directory (pipeline sources and default config).
-PIPELINE_DIR = GRACER_DIR / "build_database"
+#: The germline_db package directory (pipeline sources and default config).
+PIPELINE_DIR = GRACER_DIR / "germline_db"
 
 #: Where ``gracer db build`` writes the built database. ``GRACER_DB_DIR``
 #: moves it out of the package, where a reinstall or upgrade deletes it and a

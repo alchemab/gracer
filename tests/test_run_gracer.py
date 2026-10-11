@@ -522,7 +522,7 @@ class TestLocusMappingIsSharedNotCopied:
 
     def test_all_consumers_share_one_object(self):
         from gracer.annotation import igblast, output
-        from gracer.build_database import fetch_genedb, fetch_ogrdb
+        from gracer.germline_db import fetch_genedb, fetch_ogrdb
         from gracer.loci import CHAIN_TYPE_TO_LOCUS, LOCUS_TO_CHAIN
 
         assert output.CHAIN_TYPE_TO_LOCUS is CHAIN_TYPE_TO_LOCUS

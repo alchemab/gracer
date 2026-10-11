@@ -25,7 +25,7 @@ from ..annotation.germline import (
     IMGT_N_STATES,
     all_germlines,
 )
-from ..build_database import key_to_label
+from ..germline_db import key_to_label
 from ..exceptions import AlignmentError, DatabaseError
 from ..loci import IG_CHAINS
 from ..paths import HMM_DIR

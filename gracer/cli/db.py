@@ -17,7 +17,7 @@ class Preset(str, Enum):
     Declared statically (rather than built from ``VALID_PRESETS`` via the
     functional ``Enum()`` API) so mypy can see the members and typer can
     render the choices. ``test_preset_enum_matches_registry`` asserts this
-    stays in sync with ``_PRESETS`` in ``gracer/build_database/pipeline.py``.
+    stays in sync with ``_PRESETS`` in ``gracer/germline_db/pipeline.py``.
     """
 
     antibody = "antibody"
@@ -94,7 +94,7 @@ def build(
     ``makeblastdb`` is found in PATH.
     """
     try:
-        from gracer.build_database.pipeline import build_database as _build_database_api
+        from gracer.germline_db.pipeline import build_database as _build_database_api
 
         _build_database_api(
             reporter=_console.print,
@@ -115,7 +115,7 @@ def info() -> None:
     from rich.table import Table
 
     try:
-        from gracer.build_database.pipeline import get_database_info as _get_database_info
+        from gracer.germline_db.pipeline import get_database_info as _get_database_info
 
         metadata = _get_database_info()
     except DatabaseError as exc:
@@ -176,7 +176,7 @@ def export_lock(
 ) -> None:
     """Export the installed database's lockfile, to rebuild it with --build-config."""
     try:
-        from gracer.build_database.pipeline import export_lockfile as _export_lockfile
+        from gracer.germline_db.pipeline import export_lockfile as _export_lockfile
 
         out = _export_lockfile(dest=path)
     except DatabaseError as exc:
@@ -192,7 +192,7 @@ def init_config(
 ) -> None:
     """Write an annotated build config template to edit and pass to --build-config."""
     try:
-        from gracer.build_database.pipeline import init_build_config as _init_build_config
+        from gracer.germline_db.pipeline import init_build_config as _init_build_config
 
         out = _init_build_config(dest=path)
     except DatabaseError as exc:
@@ -209,6 +209,6 @@ def list_species() -> None:
 
     Useful when writing a custom build_config.yml.
     """
-    from gracer.build_database.list_available import print_available_species
+    from gracer.germline_db.list_available import print_available_species
 
     print_available_species()

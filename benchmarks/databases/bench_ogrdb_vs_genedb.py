@@ -3,7 +3,7 @@ Compare V-gene assignment quality on OAS bulk heavy chains when GRACER is built
 from OGRDB-only vs IMGT/GENE-DB-only human germline sources.
 
 Workflow:
-  1. Back up the existing gracer/build_database/database/ to a temporary location.
+  1. Back up the existing gracer/germline_db/database/ to a temporary location.
   2. Build OGRDB-only human-IGH database  -> database_ogrdb_human/
   3. Build GENE-DB-only human-IGH database -> database_genedb_human/
   4. Restore the original database/.

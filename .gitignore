@@ -55,7 +55,7 @@ htmlcov/
 .env.local
 
 # gracer
-gracer/build_database/database
+gracer/germline_db/database
 gracer-build.lock.yml
 dev_notebooks
 gracer_output.tsv

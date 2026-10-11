@@ -209,5 +209,5 @@ def build_seed(database_json: Path, out: Path = SEED_HMM) -> None:
 
 
 if __name__ == "__main__":
-    # python -m gracer.build_database.regap <database.json>  — regenerate seed_v.hmm
+    # python -m gracer.germline_db.regap <database.json>  — regenerate seed_v.hmm
     build_seed(Path(sys.argv[1]))

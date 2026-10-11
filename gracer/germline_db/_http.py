@@ -1,6 +1,6 @@
 """HTTP plumbing shared by the germline fetchers (GENE-DB, V-QUEST, OGRDB).
 
-Separate from ``build_database/__init__.py`` on purpose: that module is
+Separate from ``germline_db/__init__.py`` on purpose: that module is
 imported by the numbering path (``label_to_key``), which must not pay for
 importing ``requests``.
 """

@@ -14,7 +14,7 @@ igblastp release from 1.3.0 through 1.22.0: none exposes
 alignment-summary block that igblastp writes above the hit table.
 
 Database path layout (built by build_igblast_db.build()):
-    build_database/database/igblast/
+    germline_db/database/igblast/
         V.*   – BLAST prot DB for V genes
         J.*   – BLAST prot DB for J genes
         D.*   – BLAST prot DB for D genes (heavy/beta/delta only)

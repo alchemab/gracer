@@ -237,7 +237,7 @@ class TestGermlineEnds:
         assert germline._cdr3_germline_ends("H", v, j) == ("AK", "MDV")
 
     def test_j_cdr3_heads_stop_at_fr4(self):
-        from gracer.build_database.format_alignments import j_cdr3_heads
+        from gracer.germline_db.format_alignments import j_cdr3_heads
 
         heads = j_cdr3_heads({
             ("Homo_sapiens", "H"): {("Homo_sapiens", "IGHJ6*02"): "YYYYYGMDVWGQGTTVTVSS"},

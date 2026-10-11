@@ -153,6 +153,12 @@ gene_db:
       loci: [IGH, IGK, IGL]
 ```
 
+### Germlines gapped outside the IMGT frame
+
+The HMMs are trained on germlines gapped to IMGT positions 1–108, but not every source gaps them that way. IMGT/GENE-DB and the V-QUEST reference give some species an alignment column for every insertion any of its alleles carries, gapped in all the others, which moves the conserved Cys away from IMGT 23 and 104 in every allele (in the 2026-09-14 release: macaque, orangutan, rat, cat, horse, mink, platypus, trout, salmon, zebrafish and grass carp IGHV, among others). OGRDB places the macaque lambda FWR1 deletion at IMGT 20 instead of 10.
+
+When most of a species/chain set's V alleles miss either conserved Cys, or (for IG chains) carry an internal framework gap outside IMGT's usual positions (10, 73, 81, 82), the build re-gaps that set: each V is aligned to a fixed V-only seed HMM (`build_database/seed_v.hmm`, human IMGT/GENE-DB) and numbered with the IMGT scheme, which places CDR gaps by IMGT's length rules. The build prints which sets it re-gapped. Residues an allele carries in an insertion column have no IMGT position and are left out of its germline. Sets already in the IMGT frame keep IMGT's gapping, and so do VNAR germlines. Because the seed is fixed, a lockfile rebuilds the same database whatever else it contains. Before this, such sets lost every V allele to the conserved-Cys check and built no HMM, so a lockfile that includes one of them now builds a different database.
+
 ---
 
 ## Custom FASTA files

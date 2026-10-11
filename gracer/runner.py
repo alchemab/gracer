@@ -32,7 +32,7 @@ from .annotation.germline import (
     has_c_references,
     j_cdr3_end_motifs,
 )
-from .loci import ALL_CHAINS, IG_CHAINS
+from .loci import ALL_CHAINS, IG_CHAINS, VNAR_SPECIES_LABELS
 from .numbering import StateVector
 from .numbering.cdr3_tail import extend_cdr3_to_j_motif
 from .numbering.compact import _CompactNumbering
@@ -96,16 +96,7 @@ valid_backends = frozenset(["nw", "hmmer", "igblastp", "igblastn"])
 # gapped position system tolerates the shorter framework enough to give a
 # useful (though still approximate) numbering, so we hard-fail non-IMGT
 # schemes for shark-species hits rather than emit misleading output.
-_VNAR_SPECIES_LABELS = frozenset({
-    "Ginglymostoma cirratum",
-    "Carcharhinus leucas",
-    "Carcharhinus plumbeus",
-    "Heterodontus francisci",
-    "Hydrolagus colliei",
-    "Leucoraja erinacea",
-    "Orectolobus maculatus",
-    "Raja eglanteria",
-})
+_VNAR_SPECIES_LABELS = VNAR_SPECIES_LABELS
 
 # (heavy, light) numbering functions for the schemes that branch on chain
 # class. IMGT and AHo are chain-class-agnostic and are called directly in

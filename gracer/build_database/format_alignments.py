@@ -41,7 +41,7 @@ from typing import IO, Any
 
 from Bio import SeqIO
 
-from . import key_to_label, label_to_key
+from . import key_to_label, label_to_key, regap
 from ._imgt import IMGT_FIELDS, partial_excluded
 from ..paths import PIPELINE_DIR
 
@@ -185,19 +185,29 @@ def j_cdr3_heads(jalignments: Alignments) -> Alignments:
     }
 
 
-def format_v_genes(valignments: Alignments) -> tuple[Alignments, list[str]]:
+def species_fixup(species: str, chain_type: str, sequence: str) -> str:
+    """ANARCI's per-species corrections to IMGT gapping, applied before the
+    conserved-Cys check. Sets that regap.py re-gaps skip them."""
+    if chain_type == "L" and species == "Macaca_mulatta":
+        return rhesus_lambda(sequence)
+    if chain_type == "A" and species == "Mus_musculus":
+        return mouse_alpha(sequence)
+    if chain_type == "D" and species == "Mus_musculus":
+        return mouse_delta(sequence)
+    return sequence
+
+
+def format_v_genes(
+    valignments: Alignments, regapped: set[tuple[str, str]] | None = None,
+) -> tuple[Alignments, list[str]]:
     new_valignments: Alignments = {}
     skipped: list[str] = []
     for entry, genes in valignments.items():
         species, chain_type = entry
         new_valignments[entry] = {}
         for seq, sequence in genes.items():
-            if chain_type == "L" and species == "Macaca_mulatta":
-                sequence = rhesus_lambda(sequence)
-            elif chain_type == "A" and species == "Mus_musculus":
-                sequence = mouse_alpha(sequence)
-            elif chain_type == "D" and species == "Mus_musculus":
-                sequence = mouse_delta(sequence)
+            if not regapped or entry not in regapped:
+                sequence = species_fixup(species, chain_type, sequence)
             formatted = sequence[:108].ljust(108).replace(" ", ".")
             if formatted[103] != "C" or formatted[22] != "C":
                 skipped.append(f"{seq[1]} ({species}, {chain_type})")
@@ -474,10 +484,22 @@ def main(
                         allow_stops=gene == "D",
                     )
 
-    valignments, _ = format_v_genes(valignments)
+    # Sets gapped outside the IMGT frame are re-gapped against the seed HMMs;
+    # the *01 subset the HMMs are built from takes the same re-gapped alleles.
+    all_valignments, regapped, regap_report = regap.regap_nonconforming(
+        all_valignments, species_fixup,
+    )
+    for entry in regapped:
+        valignments[entry] = {
+            key: all_valignments[entry][key] for key in valignments.get(entry, {})
+        }
+    if regap_report:
+        print("\nRe-gapped V germlines outside the IMGT frame:\n  " + "\n  ".join(regap_report))
+
+    valignments, _ = format_v_genes(valignments, regapped)
     jalignments = format_j_genes(jalignments)
 
-    all_valignments, skipped = format_v_genes(all_valignments)
+    all_valignments, skipped = format_v_genes(all_valignments, regapped)
     j_cdr3 = j_cdr3_heads(all_jalignments)
     all_jalignments = format_j_genes(all_jalignments)
 

@@ -1,0 +1,89 @@
+"""Re-gapping V germlines that sit outside the IMGT frame (build_database/regap.py)."""
+from __future__ import annotations
+
+from gracer.build_database import regap
+from gracer.build_database.format_alignments import species_fixup
+
+# IGHV1-2*02 as IMGT gaps it (columns 1-108, '.' = gap): FR1 gap at 10, CDR1
+# gaps at 31-34, CDR2 gaps at 60-61, FR3 gap at 73.
+_IGHV1_2 = (
+    "QVQLVQSGA.EVKKPGASVKVSCKASGYTF....TGYYMHWVRQAPGQGLEWMGWINPN..SGGTNYAQKFQ.GRVTMTRDTSISTAYMELSRLRSDDTAVYYCAR.."
+)
+assert len(_IGHV1_2) == 108
+
+
+def _insertion_columns(seq: str, after: tuple[int, ...]) -> str:
+    """Add an all-gap column after each IMGT position in *after*, as IMGT's
+    files do for a species where some other allele has an insertion there."""
+    out = []
+    for i, c in enumerate(seq, start=1):
+        out.append(c)
+        if i in after:
+            out.append(".")
+    return "".join(out)
+
+
+class TestInFrame:
+    def test_imgt_gapped_heavy_is_in_frame(self):
+        assert regap._in_frame(_IGHV1_2, "H")
+
+    def test_insertion_columns_move_the_cysteines(self):
+        # Macaque IGHV in GENE-DB: extra columns at 16 and 28.
+        assert not regap._in_frame(_insertion_columns(_IGHV1_2, (15, 27)), "H")
+
+    def test_framework_gap_outside_imgt_positions(self):
+        # OGRDB macaque lambda: the FWR1 deletion at 20 instead of 10.
+        moved = _IGHV1_2[:9] + "V" + _IGHV1_2[10:19] + "." + _IGHV1_2[20:]
+        assert not regap._in_frame(moved, "L")
+
+    def test_leading_gaps_of_a_5prime_partial_allele_are_ignored(self):
+        assert regap._in_frame("..." + _IGHV1_2[3:], "H")
+
+    def test_tcr_is_judged_by_the_cysteines_only(self):
+        moved = _IGHV1_2[:9] + "V" + _IGHV1_2[10:19] + "." + _IGHV1_2[20:]
+        assert regap._in_frame(moved, "A")
+
+
+class TestNeedsRegap:
+    def test_majority_out_of_frame(self):
+        genes = {("Sp", f"a{i}"): _insertion_columns(_IGHV1_2, (15, 27)) for i in range(3)}
+        genes[("Sp", "ok")] = _IGHV1_2
+        assert regap.needs_regap("Macaca_mulatta", "H", genes, lambda s: s)
+
+    def test_minority_out_of_frame_keeps_imgt_gapping(self):
+        genes = {("Sp", f"a{i}"): _IGHV1_2 for i in range(3)}
+        genes[("Sp", "odd")] = _insertion_columns(_IGHV1_2, (15, 27))
+        assert not regap.needs_regap("Homo_sapiens", "H", genes, lambda s: s)
+
+    def test_vnar_is_left_alone(self):
+        genes = {("Sp", "a"): _insertion_columns(_IGHV1_2, (15, 27))}
+        assert not regap.needs_regap("Ginglymostoma_cirratum", "H", genes, lambda s: s)
+
+    def test_species_fixups_run_before_the_check(self):
+        # A set ANARCI's fix-ups already repair is not re-gapped.
+        genes = {("Sp", "a"): _insertion_columns(_IGHV1_2, (15,))}
+        fixed = {("Sp", "a"): _IGHV1_2}
+        assert regap.needs_regap("X", "H", genes, lambda s: s)
+        assert not regap.needs_regap("X", "H", genes, lambda s: fixed[("Sp", "a")])
+
+
+class TestRegap:
+    def test_round_trip_restores_imgt_gapping(self):
+        seeds = regap._load_seeds()
+        ungapped = _IGHV1_2.replace(".", "")
+        assert regap.regap_sequences([ungapped], seeds["H"]) == [_IGHV1_2]
+
+    def test_regap_nonconforming_reports_and_marks_the_set(self):
+        shifted = _insertion_columns(_IGHV1_2, (15, 27))
+        all_v = {
+            ("Macaca_mulatta", "H"): {("Macaca_mulatta", "IGHV1-2*02"): shifted},
+            ("Homo_sapiens", "H"): {("Homo_sapiens", "IGHV1-2*02"): _IGHV1_2},
+        }
+        out, regapped, report = regap.regap_nonconforming(all_v, species_fixup)
+        assert regapped == {("Macaca_mulatta", "H")}
+        assert out[("Macaca_mulatta", "H")][("Macaca_mulatta", "IGHV1-2*02")] == _IGHV1_2
+        assert out[("Homo_sapiens", "H")] is all_v[("Homo_sapiens", "H")]
+        assert report == ["Macaca_mulatta H: re-gapped 1 of 1 V alleles"]
+
+    def test_seed_file_covers_every_chain(self):
+        assert set(regap._load_seeds()) == {"H", "K", "L", "A", "B", "G", "D"}

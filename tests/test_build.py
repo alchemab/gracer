@@ -952,20 +952,19 @@ class TestFetchNetworkFailure:
 class TestInstallIsCrashSafe:
     """A crash while installing must leave the previous database usable.
 
-    hmms/ and database.json have to move together — new HMMs paired with the
-    previous database.json is as broken as no HMMs at all — and `db info` reads
-    build_info.yml, so a half-installed database would otherwise report the
-    previous build as healthy while numbering fails.
+    hmms/, database.json and their metadata have to move together — new HMMs
+    paired with the previous database.json is as broken as no HMMs at all, and
+    `db info` reads build_info.yml and the lockfile, so new germlines under the
+    previous metadata would report a build that is not on disk.
     """
 
     def _fingerprint(self):
         import hashlib
 
-        db = DB_DIR
-        hmm, js = db / "hmms" / "germline.hmm", db / "database.json"
-        return (
-            hashlib.sha256(hmm.read_bytes()).hexdigest() if hmm.exists() else None,
-            hashlib.sha256(js.read_bytes()).hexdigest() if js.exists() else None,
+        files = ("hmms/germline.hmm", "database.json", "build_info.yml", "gracer-build.lock.yml")
+        return tuple(
+            hashlib.sha256((DB_DIR / f).read_bytes()).hexdigest() if (DB_DIR / f).exists() else None
+            for f in files
         )
 
     def _leftovers(self):
@@ -973,15 +972,16 @@ class TestInstallIsCrashSafe:
         return sorted(p.name for p in db.iterdir() if p.name.startswith("."))
 
     @pytest.mark.usefixtures("preserve_test_database")
-    @pytest.mark.parametrize("failing_step", ["staging_copy", "json_swap"])
+    @pytest.mark.parametrize("failing_step", ["staging_copy", "last_swap"])
     def test_failed_install_rolls_back(self, tmp_path, failing_step):
+        import os
         import shutil
         from unittest import mock
         from gracer.germline_db.pipeline import _build_database
 
         config = _genedb_config(tmp_path)  # different species from the test DB
         before = self._fingerprint()
-        assert before[0] is not None, "expected an installed database to protect"
+        assert None not in before, "expected an installed database to protect"
 
         real_copytree = shutil.copytree
 
@@ -990,10 +990,22 @@ class TestInstallIsCrashSafe:
                 raise OSError(28, "No space left on device")
             return real_copytree(src, dst, *args, **kwargs)
 
+        real_replace = os.replace
+        failed = []
+
+        def exploding_replace(src, dst):
+            # The new lockfile is placed last, so everything else has been
+            # swapped by then and the whole rollback runs. Fails once, like a
+            # transient I/O error, so the rollback's own renames go through.
+            if not failed and Path(dst) == DB_DIR / "gracer-build.lock.yml":
+                failed.append(dst)
+                raise OSError(5, "I/O error")
+            return real_replace(src, dst)
+
         if failing_step == "staging_copy":
             patcher = mock.patch("shutil.copytree", side_effect=exploding_copytree)
         else:
-            patcher = mock.patch("os.replace", side_effect=OSError(5, "I/O error"))
+            patcher = mock.patch("os.replace", side_effect=exploding_replace)
 
         with patcher:
             with pytest.raises(OSError):

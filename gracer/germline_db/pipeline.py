@@ -472,9 +472,9 @@ def _build_database(
             # Before _install, so a lockfile that does not reproduce leaves the
             # live database untouched instead of replacing it.
             _check_reproduces(cfg, build_info, allow_mismatch)
+            _write_lockfile(tmpdir, plan, fetched, build_info)
             _install(tmpdir)
         _build_igblast_dbs()
-        _write_lockfile(plan, fetched, build_info)
         _report("[bold green]gracer database built successfully.[/bold green]")
 
 
@@ -813,53 +813,74 @@ def _build_hmms(tmpdir: Path, plan: _SourcePlan) -> None:
 
 
 def _install(tmpdir: Path) -> None:
-    """Move the built hmms/ and database.json from *tmpdir* into the live
-    database directory.
+    """Move the built database and its metadata from *tmpdir* into the live
+    database directory, all or nothing.
 
     Staged, then swapped by rename. Copying straight over the live database
-    would leave it unusable-but-plausible if the copy died partway: `db info`
-    reads build_info.yml, so a half-installed database reports the *previous*
-    build as healthy while numbering fails. The slow copies happen off to the
-    side; the live database is only touched by the same-filesystem renames in
-    the swap block, and a failure there is rolled back.
+    would leave it unusable-but-plausible if the copy died partway, and the
+    pieces only make sense together: new HMMs with the previous database.json
+    are as broken as no HMMs, and `db info` and `export-lock` read
+    build_info.yml and the lockfile, so new germlines under the previous
+    metadata report a build that is not on disk. The slow copies happen off to
+    the side; the live database is only touched by the same-filesystem renames
+    in the swap block, and a failure there is rolled back.
     """
+    # (name in the live directory, where the build left it)
+    entries = [
+        ("hmms", tmpdir / "hmms"),
+        ("database.json", tmpdir / "alignments" / "database.json"),
+        ("build_info.yml", tmpdir / "build_info.yml"),
+        (_LOCKFILE_NAME, tmpdir / _LOCKFILE_NAME),
+    ]
     _DB_DIR.mkdir(parents=True, exist_ok=True)
-    staging_hmms = _DB_DIR / ".hmms.incoming"
-    staging_json = _DB_DIR / ".database.json.incoming"
-    backup_hmms = _DB_DIR / ".hmms.backup"
+
+    def incoming(name: str) -> Path:
+        return _DB_DIR / f".{name}.incoming"
+
+    def backup(name: str) -> Path:
+        return _DB_DIR / f".{name}.backup"
+
+    def remove(path: Path) -> None:
+        if path.is_dir():
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            path.unlink(missing_ok=True)
 
     # Clear leftovers from an earlier interrupted install.
-    for stale_dir in (staging_hmms, backup_hmms):
-        if stale_dir.exists():
-            shutil.rmtree(stale_dir, ignore_errors=True)
-    staging_json.unlink(missing_ok=True)
+    for name, _ in entries:
+        remove(incoming(name))
+        remove(backup(name))
 
-    shutil.copytree(tmpdir / "hmms", staging_hmms)
-    shutil.copy(tmpdir / "alignments" / "database.json", staging_json)
-
-    # hmms/ and database.json must move together: a new HMM set paired with
-    # the previous database.json is as broken as a missing one. Track how
-    # far the swap got so a partial swap can be unwound in reverse.
-    _SWAP_NOTHING, _SWAP_OLD_MOVED, _SWAP_NEW_IN_PLACE, _SWAP_DONE = range(4)
-    swap_stage = _SWAP_NOTHING
+    # Track what has moved so a partial swap can be unwound in reverse.
+    backed_up: list[str] = []
+    placed: list[str] = []
     try:
-        if _HMM_DIR.exists():
-            _HMM_DIR.rename(backup_hmms)
-        swap_stage = _SWAP_OLD_MOVED
-        staging_hmms.rename(_HMM_DIR)
-        swap_stage = _SWAP_NEW_IN_PLACE
-        os.replace(staging_json, _DB_DIR / "database.json")
-        swap_stage = _SWAP_DONE
+        for name, source in entries:
+            if source.is_dir():
+                shutil.copytree(source, incoming(name))
+            else:
+                shutil.copy(source, incoming(name))
+        for name, _ in entries:
+            live = _DB_DIR / name
+            if live.exists():
+                os.replace(live, backup(name))
+                backed_up.append(name)
+            os.replace(incoming(name), live)
+            placed.append(name)
+    except BaseException:
+        for name in reversed(placed):
+            os.replace(_DB_DIR / name, incoming(name))
+        for name in reversed(backed_up):
+            os.replace(backup(name), _DB_DIR / name)
+        raise
+    else:
+        # Only once the swap has succeeded: if the rollback above fails
+        # partway, the backups are the previous database and must survive.
+        for name, _ in entries:
+            remove(backup(name))
     finally:
-        if swap_stage != _SWAP_DONE:
-            # Unwind in reverse so the previous database comes back intact.
-            if swap_stage >= _SWAP_NEW_IN_PLACE:
-                _HMM_DIR.rename(staging_hmms)
-            if swap_stage >= _SWAP_OLD_MOVED and backup_hmms.exists():
-                backup_hmms.rename(_HMM_DIR)
-            shutil.rmtree(staging_hmms, ignore_errors=True)
-            staging_json.unlink(missing_ok=True)
-        shutil.rmtree(backup_hmms, ignore_errors=True)
+        for name, _ in entries:
+            remove(incoming(name))
 
 
 def _build_igblast_dbs() -> None:
@@ -961,8 +982,11 @@ def _check_reproduces(
     )
 
 
-def _write_lockfile(plan: _SourcePlan, fetched: _Fetched, build_info: dict[str, str]) -> None:
-    """Write build_info.yml and the lockfile for the build just installed.
+def _write_lockfile(
+    tmpdir: Path, plan: _SourcePlan, fetched: _Fetched, build_info: dict[str, str],
+) -> None:
+    """Write build_info.yml and the lockfile for the build staged under
+    *tmpdir*, for _install to move into place with it.
 
     The lockfile is assembled from what was actually built, not copied from the
     config: echoing the config would carry over a supplied lockfile's build_info
@@ -996,8 +1020,8 @@ def _write_lockfile(plan: _SourcePlan, fetched: _Fetched, build_info: dict[str, 
         "custom_fasta": custom_fasta,
         "build_info": build_info,
     }
-    (_DB_DIR / "build_info.yml").write_text(yaml.dump(build_info, default_flow_style=False))
-    _dump_lockfile(lockfile, _DB_DIR / _LOCKFILE_NAME)
+    (tmpdir / "build_info.yml").write_text(yaml.dump(build_info, default_flow_style=False))
+    _dump_lockfile(lockfile, tmpdir / _LOCKFILE_NAME)
 
 
 def _dump_lockfile(lockfile: dict[str, Any], path: Path) -> None:

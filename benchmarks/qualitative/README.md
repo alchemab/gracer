@@ -64,11 +64,13 @@ which change.
 | `plot_gracer_nw_schematic.py` | Pipeline diagram | Figure 1 |
 | `nw_hmmer_score_calibration.py` | Score offset between the `nw` and `hmmer` backends | [docs/score_threshold_calibration.md](../../docs/score_threshold_calibration.md) |
 | `test_boost_neutrality.py` | Numbering agreement with the I108 junction boost on vs off, by CDR3 length | regression check, not in the paper |
+| `junction_ii_sensitivity.py` | Sweeps the I108 I→I value over HMMs rebuilt in memory from gene subsets, every allele, OGRDB human, mouse, alpaca and a multi-species set; reports truncation, Cys104 misanchoring and IMGT changes per value, plus the two long-CDR3 guard sequences | Supplementary Section S3 |
+| `cross_species_numbering.py` | Leave-one-species-out: builds an 11-species GENE-DB + OGRDB database in an isolated package copy and compares numbering under each `species=` restriction with the source species' own HMMs | not reported in the paper |
 
-Two scripts change gracer's HMM tuning by editing module globals in
-`gracer.numbering.hmm`: `long_cdr3_failure_rate.py` and
-`test_boost_neutrality.py`. That only affects HMMs loaded in the same
-process, so both keep the scan in-process: `run_hmmer` directly, or
+Three scripts change gracer's HMM tuning by editing module globals in
+`gracer.numbering.hmm`: `long_cdr3_failure_rate.py`,
+`test_boost_neutrality.py` and `junction_ii_sensitivity.py`. That only affects HMMs loaded in the same
+process, so all three keep the scan in-process: `run_hmmer` directly, or
 `number(ncpu=1)`. Spawned pool workers re-import the module with the
 defaults, and a comparison run through them would compare the default
 against itself.

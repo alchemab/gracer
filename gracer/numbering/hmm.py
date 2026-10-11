@@ -25,7 +25,7 @@ from ..annotation.germline import (
     IMGT_N_STATES,
     all_germlines,
 )
-from ..build_database import key_to_label, label_to_key
+from ..build_database import key_to_label
 from ..exceptions import AlignmentError, DatabaseError
 from ..loci import IG_CHAINS
 from ..paths import HMM_DIR
@@ -36,10 +36,12 @@ def _as_str(val: bytes | str) -> str:
     return val.decode() if isinstance(val, bytes) else val
 
 
-def species_key_prefixes(species: list[str] | None) -> tuple[str, ...] | None:
-    """HMM-name prefixes for *species* labels (``'Homo sapiens'`` →
-    ``'Homo_sapiens'``), for ``str.startswith``; None means no filter."""
-    return tuple(label_to_key(s) for s in species) if species else None
+def species_filter(species: list[str] | None) -> frozenset[str] | None:
+    """The species labels an HMM must carry to be scanned; None means no
+    filter. Matched exactly against the HMM's species, as the NW profiles
+    are (profiles.get_filtered_profiles), so ``'Mus musculus'`` does not
+    also select a ``Mus_musculus_castaneus`` HMM."""
+    return frozenset(species) if species else None
 
 
 def _split_hmm_name(name: str) -> tuple[str, str]:
@@ -49,7 +51,7 @@ def _split_hmm_name(name: str) -> tuple[str, str]:
     return key_to_label(key), chain
 
 
-# Module-level HMM cache: (database, restrict, species_prefix) -> list of pyhmmer HMM objects.
+# Module-level HMM cache: (database, restrict, species) -> list of pyhmmer HMM objects.
 # Populated lazily on first use so the file is only read once per (database, filter) combination.
 _hmm_cache: dict[tuple[Any, ...], list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]]] = {}
 
@@ -102,9 +104,9 @@ _ORD_DOT = ord(".")
 def _get_hmms(
     hmm_database: str = "germline",
     restrict: frozenset[str] | None = None,
-    species_prefix: tuple[str, ...] | None = None,
+    species: frozenset[str] | None = None,
 ) -> list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]]:
-    cache_key = (hmm_database, restrict, species_prefix)
+    cache_key = (hmm_database, restrict, species)
     if cache_key not in _hmm_cache:
         hmm_file_path = HMM_DIR / f"{hmm_database}.hmm"
         if not hmm_file_path.exists():
@@ -116,9 +118,10 @@ def _get_hmms(
             hmms: list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]] = []
             for hmm in hmm_file:
                 name = _as_str(hmm.name)
-                if restrict and _split_hmm_name(name)[1] not in restrict:
+                hmm_species, chain = _split_hmm_name(name)
+                if restrict and chain not in restrict:
                     continue
-                if species_prefix and not name.startswith(species_prefix):
+                if species and hmm_species not in species:
                     continue
                 _tune_junction_transitions(hmm)
                 hmms.append(hmm)
@@ -247,19 +250,19 @@ def _parse_hmmer_query(
     if not all_triples:
         return [], [], [], top_score
 
-    species_prefix = species_key_prefixes(hmmer_species)
+    species = species_filter(hmmer_species)
 
     candidates: list[_DomainRecord] = []
     for name, hit, domain in all_triples:
         if domain.score < score_threshold:
             continue
-        if species_prefix and not name.startswith(species_prefix):
+        hmm_species, chain = _split_hmm_name(name)
+        if species and hmm_species not in species:
             continue
-        species, chain = _split_hmm_name(name)
         aln = domain.alignment
         candidates.append(
             _DomainRecord(
-                hit, domain, name, species, chain,
+                hit, domain, name, hmm_species, chain,
                 get_hmm_length(species, chain),
                 domain.i_evalue, aln.target_from, aln.target_to,
             )
@@ -332,11 +335,11 @@ def run_hmmer(
         for name, seq in sequence_list
     ))
 
-    species_prefix = species_key_prefixes(hmmer_species)
+    species = species_filter(hmmer_species)
     hmms = _get_hmms(
         hmm_database,
         frozenset(restrict) if restrict is not None else None,
-        species_prefix,
+        species,
     )
 
     # Pin Z/domZ to len(hmms) under target-parallel hmmsearch so we preserve the

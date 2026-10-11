@@ -36,7 +36,7 @@ from .loci import ALL_CHAINS, IG_CHAINS
 from .numbering import StateVector
 from .numbering.cdr3_tail import extend_cdr3_to_j_motif
 from .numbering.compact import _CompactNumbering
-from .numbering.hmm import _get_hmms, run_hmmer, species_key_prefixes
+from .numbering.hmm import _get_hmms, run_hmmer, species_filter
 # Numba-free: safe to import eagerly. The three names that do need numba
 # (predict_chain_types, _process_sequence, run_profile_nw) are imported inside
 # the functions that call them, so a process that never touches an NW kernel
@@ -606,7 +606,7 @@ def _freeze_worker_heap() -> None:
 def _hmm_pool_init(
     database: str,
     user_restrict: frozenset[str],
-    species_prefix: tuple[str, ...] | None,
+    species: frozenset[str] | None,
 ) -> None:
     """Pre-warm the worker-local HMM cache for every restrict a worker can
     see: the user's full restrict plus each bucket-narrowed intersection. Any
@@ -616,7 +616,7 @@ def _hmm_pool_init(
     for r in (user_restrict, *(user_restrict & b for b in CHAIN_BUCKETS.values())):
         if r and r not in warmed:
             warmed.add(r)
-            _get_hmms(database, r, species_prefix)
+            _get_hmms(database, r, species)
     _freeze_worker_heap()
 
 
@@ -1360,7 +1360,7 @@ def _pool_init_for(
     worker loads its HMMs or builds its profiles itself; see _hmm_pool_init
     and _nw_pool_init."""
     if backend == "hmmer":
-        return _hmm_pool_init, (database, restrict, species_key_prefixes(species))
+        return _hmm_pool_init, (database, restrict, species_filter(species))
     return _nw_pool_init, (database, species, restrict)
 
 

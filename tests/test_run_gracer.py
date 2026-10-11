@@ -120,6 +120,20 @@ def test_pembrolizumab_vh_germline_call(backend):
     )
 
 
+@pytest.mark.parametrize("backend", ["hmmer", "nw"])
+def test_species_filter_matches_whole_labels(backend):
+    """``species=`` selects by exact label on both backends. The HMM filter
+    used to match HMM names by prefix, so ``species=["Homo"]`` scanned the
+    Homo_sapiens HMMs on hmmer while the nw profiles and the empty-filter
+    warning selected nothing."""
+    pembro_vh = next(
+        seq for stem, header, seq in _all_entries
+        if stem == "pembrolizumab" and header == "vh"
+    )
+    results = number([pembro_vh], backend=backend, species=["Homo"], ncpu=1)
+    assert results[0].domains == []
+
+
 def test_empty_sequence_list_returns_empty():
     results = number([])
     assert len(results) == 0

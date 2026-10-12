@@ -258,8 +258,13 @@ class TestGermlineEnds:
         ("H", "IGHJ5*01", "QFEYWGQGTLVTVS", "......FEYWGQGTLVTVS.", "QFEY"),
         # FR4 a residue long, non-canonical FAEG: the F, not the A after it.
         ("G", "TRGJP1*01", "KIFAEGTKLIVTSP", ".......KIFAEGTKLIVTS", "KI"),
-        # No motif near the usual FR4 length (a shark J): the length rule.
-        ("H", "IGHJ1*01", "TPWTTGDKGPW", ".........TPWTTGDKGPW", ""),
+        # No J-PHE/J-TRP (shark J genes): 118 is the residue before G-x-G, so
+        # Orectolobus KGAG lines up with its IGHJ2's WGAG (the length rule put
+        # E at 118), and Ginglymostoma's C118 is unchanged.
+        ("H", "IGHJ5*01", "YEKGAGTVLTVK", ".......YEKGAGTVLTVK.", "YE"),
+        ("H", "IGHJ41*01", "ACGDGTAVTVNP", "........ACGDGTAVTVNP", "A"),
+        # No motif at all (Orectolobus IGHJ4): the length rule.
+        ("H", "IGHJ4*01", "ERPGTALTVK", "..........ERPGTALTVK", ""),
     ])
     def test_j_window_anchors_on_the_imgt_118_motif(self, chain, allele, j, window, head):
         from gracer.germline_db.alignments.formatting import format_j_genes, j_cdr3_heads

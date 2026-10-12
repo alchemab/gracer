@@ -155,9 +155,12 @@ def read_alignment(
 
 _SHORT_J_CHAINS = frozenset({"K", "L", "B"})  # IMGT positions 1–127 (10-residue FR4)
 
-# The J motif whose first residue (W or F) is IMGT 118: the canonical
-# W/F-G-x-G, then the W/F-x-x-G some J genes carry instead (human TRGJP1 FAEG).
-_J_MOTIFS = (re.compile(r"[FW]G.G"), re.compile(r"[FW]..G"))
+# The J motif whose first residue is IMGT 118: the canonical W/F-G-x-G, then
+# the W/F-x-x-G some J genes carry instead (human TRGJP1 FAEG), then any
+# residue before G-x-G, for the shark J genes with no J-PHE/J-TRP (Orectolobus
+# KGAG, Ginglymostoma CGDG). Tried in order, so the last one can only place a
+# J that neither aromatic motif does.
+_J_MOTIFS = (re.compile(r"[FW]G.G"), re.compile(r"[FW]..G"), re.compile(r"[A-Z]G.G"))
 
 
 def _fr4_length(chain_type: str) -> int:
@@ -173,8 +176,8 @@ def _j_anchor(aa: str, chain_type: str) -> int | None:
     (the last 11 or 10 residues are FR4), which is right for nearly every J
     but one residue off where FR4 is a residue shorter or longer: human TRGJ1,
     TRGJ2 and TRGJP end at IMGT 127, TRGJP1/P2 at 129, alpaca IGHJ5*01 at 127.
-    None when no motif qualifies (many shark J genes), so the caller keeps
-    that length rule.
+    None when no motif qualifies (a few shark J genes with no G-x-G, or one
+    too short at the 3' end), so the caller keeps that length rule.
     """
     usual = _fr4_length(chain_type)
     for motif in _J_MOTIFS:

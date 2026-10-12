@@ -274,7 +274,7 @@ def _parse_hmmer_query(
         candidates.append(
             _DomainRecord(
                 hit, domain, name, hmm_species, chain,
-                get_hmm_length(species, chain),
+                get_hmm_length(hmm_species, chain),
                 domain.i_evalue, aln.target_from, aln.target_to,
             )
         )

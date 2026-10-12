@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from gracer import number, SequenceResult, DatabaseError
 
-from _data import SEQUENCES_DIR, parse_fasta
+from _data import SEQUENCES_DIR, VL, parse_fasta
 
 _all_entries: list[tuple[str, str, str]] = []
 for _fasta in sorted(SEQUENCES_DIR.glob("*.fasta")):
@@ -643,3 +643,24 @@ class TestNumbaIsNotImportedEagerly:
             "import sys, gracer.numbering.profiles; print('numba' in sys.modules)"
         )
         assert out == "False"
+
+
+# ── Last IMGT position of a domain ────────────────────────────────────────────
+
+KAPPA_CONSTANT = (
+    "RTVAAPSVFIFPPSDEQLKSGTASVVCLLNNFYPREAKVQWKVDNALQSGNSQESVTEQDSKDSTYSLSSTL"
+    "TLSKADYEKHKVYACEVTHQGLSSPVTKSFNRGEC"
+)
+
+
+@pytest.mark.parametrize("species", [None, ["Homo sapiens"]])
+def test_hmmer_light_chain_stops_at_127_before_its_constant_region(species):
+    """Kappa FR4 ends at IMGT 127; the R after it starts the constant region.
+    The hmm length was once looked up under the species *filter* instead of
+    the hit's species, missed, fell back to 128, and the C-terminal extension
+    then numbered that R as 128."""
+    [result] = number([VL + KAPPA_CONSTANT], backend="hmmer", species=species, ncpu=1)
+    positions = [p for (p, _), a in result.domains[0].numbering if a != "-"]
+    assert max(positions) == 127
+    assert result.domains[0].fwr4_aa.endswith("EIK")
+

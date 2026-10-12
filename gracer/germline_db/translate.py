@@ -1,3 +1,5 @@
+import re
+
 from Bio.Data import CodonTable
 
 _bt = CodonTable.unambiguous_dna_by_id[1]
@@ -19,6 +21,38 @@ def _translate(nt: str, frame: int = 0) -> str:
     """Translate NT (gaps stripped), truncating at the first stop codon."""
     peptide = "".join(_CODON_TABLE.get(c, "X") for c in _codons(_ungapped(nt, frame)))
     return peptide.split("*", 1)[0]
+
+
+# J-PHE/J-TRP, G, x, G: the FR4 motif starting at IMGT 118. FR4 runs 10 to 12
+# residues, so a hit counts only that far from the end of the translated J
+# (one either side, as in alignments.formatting._j_anchor).
+_J_FR4_MOTIF = re.compile(r"[FW]G.G")
+
+
+def _has_fr4_motif(peptide: str) -> bool:
+    return any(9 <= len(peptide) - m.start() <= 13 for m in _J_FR4_MOTIF.finditer(peptide))
+
+
+def _j_frame(nt: str, declared: int = 0) -> int:
+    """Reading frame of a J gene: *declared*, unless the sequence says otherwise.
+
+    The source's frame (GENE-DB codon_start, OGRDB j_codon_frame; frame 0 for
+    custom FASTA and for V-QUEST, whose headers leave codon_start empty) wins
+    whenever its translation carries the FR4 motif, and when no other frame
+    does either (shark CGDG J genes, TRAJ35's CGSG). It loses only to the
+    single other frame that does. Two sources need that:
+
+    - V-QUEST Chondrichthyes: frame 0 was wrong for 19 IGHJ alleles
+      (Heterodontus IGHJ1*01 read TPWTTGDKGPW for AMDYWGQGTMVTVTA; Raja
+      IGHJ1*01 and IGHJ3*01 hit a stop after one residue).
+    - GENE-DB 2026-05-11 gives human IGLJ2A*01 codon_start 1 where IGLJ2*01,
+      the identical sequence, has 2; frame 0 reads CGIRRRDQADRP instead of
+      VVFGGGTKLTVL.
+    """
+    if _has_fr4_motif(_translate(nt, declared)):
+        return declared
+    others = [f for f in range(3) if f != declared and _has_fr4_motif(_translate(nt, f))]
+    return others[0] if len(others) == 1 else declared
 
 
 def _translate_with_stops(nt: str, frame: int = 0) -> str:

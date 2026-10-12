@@ -550,3 +550,45 @@ class TestPartialFlag:
 
         with pytest.raises(DatabaseError, match="exclude_partial"):
             _partial_mode("3prime")
+
+
+# ── J reading frame ────────────────────────────────────────────────────────────
+
+
+class TestJFrame:
+    """_j_frame overrides a source's J frame only for the one frame that reads
+    an FR4 (W/F-G-x-G near the end); see its docstring for the alleles."""
+
+    # GENE-DB 2026-05-11 gives IGLJ2A*01 codon_start 1; IGLJ2*01, identical, has 2.
+    IGLJ2A = "tgtggtattcggcggagggaccaagctgaccgtcctag"
+    # V-QUEST headers carry no codon_start, so every shark J arrived as frame 0.
+    HETERODONTUS_IGHJ1 = "acgccatggactactggggacaagggaccatggtgacggtgactgcag"
+    # No frame reads W/F-G-x-G: the declared frame stands.
+    ORECTOLOBUS_IGHJ1 = "cccgagaaaggagttggcaccgtactgaccgtgagaa"
+    TRAJ35 = "gataggctttgggaatgtgctgcattgcgggtccggcactcaagtgattgttttaccac"
+
+    def test_wrong_codon_start_is_corrected(self):
+        from gracer.germline_db.translate import _j_frame, _translate
+        assert _j_frame(self.IGLJ2A, 0) == 1
+        assert _translate(self.IGLJ2A, 1) == "VVFGGGTKLTVL"
+
+    def test_missing_codon_start_is_found(self):
+        from gracer.germline_db.translate import _j_frame, _translate
+        assert _j_frame(self.HETERODONTUS_IGHJ1, 0) == 2
+        assert _translate(self.HETERODONTUS_IGHJ1, 2) == "AMDYWGQGTMVTVTA"
+
+    def test_correct_frame_is_kept(self):
+        from gracer.germline_db.translate import _j_frame
+        assert _j_frame(self.IGLJ2A, 1) == 1
+
+    @pytest.mark.parametrize("nt, declared", [(ORECTOLOBUS_IGHJ1, 0), (TRAJ35, 1)])
+    def test_no_motif_in_any_frame_keeps_the_declared_frame(self, nt, declared):
+        from gracer.germline_db.translate import _j_frame
+        assert _j_frame(nt, declared) == declared
+
+    def test_genedb_record_translates_in_the_corrected_frame(self):
+        from gracer.germline_db.sources.genedb import _aa_records, _classify_record
+        header = "IMGT000293|IGLJ2A*01|Homo sapiens|F|J-REGION|901540..901577|38 nt|1| | | | |38+0=38| | |"
+        c = _classify_record(header, None)
+        assert c is not None and c.j_frame == 0
+        assert [aa for _, aa in _aa_records(c, self.IGLJ2A)] == ["VVFGGGTKLTVL"]

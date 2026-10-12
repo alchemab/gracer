@@ -36,7 +36,7 @@ from .genedb import _write_bucket_dir
 from ._http import session
 from .._imgt import make_header
 from ...loci import IG_LOCI, LOCUS_TO_CHAIN
-from ..translate import _d_six_frame, _translate, _translate_gapped_nt
+from ..translate import _d_six_frame, _j_frame, _translate, _translate_gapped_nt
 
 OGRDB_BASE = "https://ogrdb.airr-community.org/api_v2/germline"
 
@@ -397,7 +397,10 @@ def fetch_species(
                 continue
 
             # J and C: translate in frame (only J carries an offset).
-            aa_seq = _translate(nt_seq, _infer_frame(gene_type, allele.get("j_codon_frame")))
+            frame = _infer_frame(gene_type, allele.get("j_codon_frame"))
+            if gene_type == "J":
+                frame = _j_frame(nt_seq, frame)
+            aa_seq = _translate(nt_seq, frame)
             if not aa_seq:
                 continue
             buckets.setdefault(key, []).append((header, aa_seq))

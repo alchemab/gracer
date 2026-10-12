@@ -35,7 +35,7 @@ from ._http import fetch_text, list_archive_dirs
 from .._imgt import GENE_PREFIXES, REGION_GENE, make_header
 from ...paths import PIPELINE_DIR
 from ...loci import CHAIN_TYPE_TO_LOCUS, LOCUS_TO_CHAIN, TCR_CHAINS
-from ..translate import _d_six_frame, _translate, _translate_gapped_nt
+from ..translate import _d_six_frame, _j_frame, _translate, _translate_gapped_nt
 
 
 def _iter_fasta(text: str) -> "Iterator[tuple[str, str]]":
@@ -364,7 +364,7 @@ def _aa_records(c: _Classified, nt_seq: str) -> list[tuple[str, str]]:
     if c.gene_type == "V":
         aa_seq = _translate_gapped_nt(nt_seq)
     else:
-        aa_seq = _translate(nt_seq, c.j_frame)
+        aa_seq = _translate(nt_seq, _j_frame(nt_seq, c.j_frame))
     if not aa_seq:
         return []
     return [(make_header("GENEDB", c.allele, c.species_label, c.functional, region, c.partial), aa_seq)]

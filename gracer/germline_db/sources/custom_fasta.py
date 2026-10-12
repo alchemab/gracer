@@ -20,7 +20,7 @@ from gracer.exceptions import CustomFastaError
 
 from .. import is_safe_species_key, label_to_key
 from .._imgt import GENE_PREFIXES, IMGT_FIELDS, REGION_GENE
-from ..translate import _translate, _translate_gapped_nt
+from ..translate import _j_frame, _translate, _translate_gapped_nt
 
 # Custom FASTA may also carry heavy-chain C genes, which no remote source
 # supplies through this path.
@@ -213,7 +213,7 @@ def process_custom_fasta(
                 sequence = (
                     _translate_gapped_nt(sequence)
                     if gene_type == "V"
-                    else _translate(sequence)
+                    else _translate(sequence, _j_frame(sequence) if gene_type == "J" else 0)
                 )
 
             if gene_type == "V":

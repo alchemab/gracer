@@ -1,7 +1,6 @@
-"""Measure the §S4 raw-HMM long-CDR3 alignment failure rate at swept I→I values.
+"""Measure the raw-HMM long-CDR3 alignment failure rate at swept I→I values.
 
-Reproduces publication/publication_draft.md §S4 "Empirical validation". For each
-requested `_JUNCTION_II` value, counts how many sequences exhibit the
+For each requested `_JUNCTION_II` value, counts how many sequences exhibit the
 truncation-with-Cys-anchor pattern the tuning is designed to eliminate.
 
 Failure criterion, per sequence (post score/species/non-overlap selection in

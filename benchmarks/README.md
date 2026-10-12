@@ -1,8 +1,6 @@
 # Benchmarks
 
-Everything used to measure GRACER against other numbering tools, and to
-produce the tables and figures in
-[publication/publication_draft.md](../publication/publication_draft.md).
+Everything used to measure GRACER against other numbering tools.
 
 | Folder | What it answers | Entry point |
 | --- | --- | --- |

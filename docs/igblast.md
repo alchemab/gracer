@@ -58,5 +58,5 @@ results = number(nt_sequences, backend="igblastn")
 | Per-residue IMGT numbering | Yes | No | No |
 | Multi-domain detection | Yes (hmmer backend) | No | No |
 | Numbering schemes | All | — | — |
-| FWR/CDR annotation | From IMGT positions | From IgBLAST auxiliary file | From IgBLAST auxiliary file |
+| FWR/CDR annotation | From IMGT positions | IgBLAST's own V annotation for `-organism`; no CDR3 | IgBLAST's own V annotation for `-organism`; CDR3, FWR4 and junction end from the J auxiliary file the build writes |
 | External binary required | No | `igblastp` | `igblastn` |

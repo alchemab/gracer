@@ -119,3 +119,88 @@ def test_run_igblastp_end_to_end():
     assert with_v, "igblastp returned no V gene calls on adalimumab VH"
     v_call = with_v[0].domains[0].germlines["v_gene"]
     assert v_call.gene.startswith("IGHV"), f"unexpected V gene: {v_call.gene!r}"
+
+
+# ── igblastn J auxiliary file ─────────────────────────────────────────────────
+
+# Each row is the allele's GENE-DB nucleotide and stored IMGT-gapped J, and
+# the row IgBLAST 1.22 itself ships for it (optional_file/human_gl.aux and
+# mouse_gl.aux): first coding frame, chain type, CDR3 end, leftover bases.
+@pytest.mark.parametrize("allele, chain, nt, gapped, expected", [
+    # Canonical: the stored IMGT 118 is the W of WGQG.
+    ("IGHJ1*01", "H", "gctgaatacttccagcactggggccagggcaccctggtcaccgtctcctcag",
+     "-" * 114 + "FQHWGQGTLVTVSS", "0\tJH\t17\t1"),
+    # The stored gapping puts L at 118, one before the F of FGSG.
+    ("TRGJ1*01", "G", "gaattattataagaaactctttggcagtggaacaacactggttgtcacag",
+     "-" * 114 + "YKKLFGSGTTLVVT", "1\tJG\t18\t1"),
+    # ... and A at 118, one after the F of the non-canonical FAEG.
+    ("TRGJP1*01", "G", "ataccactggttggttcaagatatttgctgaagggactaagctcatagtaacttcacctg",
+     "-" * 114 + "KIFAEGTKLIVTSP", "2\tJG\t22\t1"),
+    # The stored C at 118 is the anchor of CGSG; the IGFG earlier in the
+    # frame must not win.
+    ("TRAJ35*01", "A", "gataggctttgggaatgtgctgcattgcgggtccggcactcaagtgattgttttaccac",
+     "-" * 114 + "VLHCGSGTQVIVLP", "1\tJA\t24\t1"),
+    # In J_nt but not J (a pseudogene, frame 2 has a stop before WGQG): the
+    # motif alone places it.
+    ("IGHJ3*02", "H", "cctggtttggttagtggggccaagggactctggtcactgtctctgcag",
+     "", "2\tJH\t13\t1"),
+])
+def test_j_aux_line_matches_igblast(allele, chain, nt, gapped, expected):
+    from gracer.germline_db.builder.igblast import _j_aux_line
+
+    assert _j_aux_line(allele, chain, nt, gapped) == f"{allele}\t{expected}"
+
+
+def test_build_nt_writes_j_rows_to_the_auxiliary_file(monkeypatch, tmp_path):
+    """igblastn reads -auxiliary_data as the J-gene file. Writing V-region CDR
+    coordinates there (as builds once did) left IgBLAST unable to place the end
+    of CDR3, so every igblastn read came back with no CDR3, FWR4 or junction."""
+    import json
+
+    from gracer.germline_db.builder import igblast as builder
+
+    db = {
+        "V_nt": {"H": {"Homo sapiens": {"IGHV3-23*01": "gaggtgcagctg"}}},
+        "J_nt": {"H": {"Homo sapiens": {
+            "IGHJ1*01": "gctgaatacttccagcactggggccagggcaccctggtcaccgtctcctcag"}}},
+        "J": {"H": {"Homo sapiens": {"IGHJ1*01": "-" * 114 + "FQHWGQGTLVTVSS"}}},
+        "V": {"H": {"Homo sapiens": {"IGHV3-23*01": "-" * 128}}},
+    }
+    db_json = tmp_path / "database.json"
+    db_json.write_text(json.dumps(db))
+    monkeypatch.setattr(builder.shutil, "which", lambda name: "/bin/makeblastdb")
+    monkeypatch.setattr(builder, "_run_makeblastdb", lambda *a, **k: None)
+
+    builder.build_nt(db_json, tmp_path / "igblast_nt")
+
+    aux = (tmp_path / "igblast_nt" / "auxiliary.txt").read_text().splitlines()
+    assert aux == ["Homo_sapiens_IGHJ1*01\t0\tJH\t17\t1"]
+
+
+def _has_igblastn_ready() -> bool:
+    if not shutil.which("igblastn"):
+        return False
+    from gracer.annotation.igblast import _igblast_nt_db_dir
+    db = _igblast_nt_db_dir()
+    return (db / "V.nin").exists() or (db / "V.ndb").exists()
+
+
+@pytest.mark.skipif(not _has_igblastn_ready(), reason="igblastn binary or NT DB not available")
+def test_run_igblastn_reports_cdr3_and_junction():
+    """End-to-end: a simulated human IGH read (AIRRship, IGHV1-18 / IGHJ5,
+    7% SHM) comes back with the true CDR3, FWR4 and junction."""
+    from gracer.annotation.igblast import run_igblastn
+
+    read = (
+        "CAGGTTCAACTGGTGCAGTCTGGAGCTGAAGTGCAGAAGCCGGGGGCCTCAGCGAAAGTCTCCTGCAAG"
+        "ACCTCTGGTGACACCTTTACCAGTTACGGTATCAGCTGGGTGCGACAGGCCCCTGGACAAGGGCTTGAG"
+        "TGGATTGGATGGGTCAGCGCTTATAAGGGTAATTCAAACTATGCACAGAGGTTCCAGGGTAGAGTCACT"
+        "ATGACCACAGACACATCCACGAACATAGCCGACATGGAGCTGACGCGCCTGACGTCTGACGACATGGCC"
+        "GTATATTACTGTGCGAGGATGGTGATTGCTCGGCAGCACCTCTGGTTCGACTCCTGGGGCCAAGGAATC"
+        "CTGGTCAGCGTCTCGTCAG"
+    )
+    [result] = run_igblastn([("read", read)], species=["Homo sapiens"])
+    domain = result.domains[0]
+    assert domain.cdr3_aa == "ARMVIARQHLWFDS"
+    assert domain.germlines["_igblast_junction_aa"] == "CARMVIARQHLWFDSW"
+    assert domain.fwr4_aa.startswith("WGQG")

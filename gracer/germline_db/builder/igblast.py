@@ -7,13 +7,18 @@ on PATH. Produces:
         V         – makeblastdb prot BLAST database for all V genes (all species combined)
         J         – makeblastdb prot BLAST database for all J genes
         D         – makeblastdb prot BLAST database for all D genes (heavy/beta/delta)
-        auxiliary.txt – CDR position file for igblastp -auxiliary_data
+        auxiliary.txt – V-region CDR positions (not passed to igblastp)
+
+    database/igblast_nt/
+        V, J, D   – the same as nucleotide BLAST databases
+        auxiliary.txt – J-gene coding frames and CDR3 ends for igblastn -auxiliary_data
 
 Database headers use the form {Genus_species}_{ALLELE} so species can be recovered
 from the v_call field in igblastp AIRR output.
 """
 
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -21,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import label_to_key
+from ..translate import _translate_with_stops
 from ...paths import GERMLINE_JSON, IGBLAST_DB_DIR, IGBLAST_NT_DB_DIR
 
 
@@ -77,6 +83,85 @@ def _cdr_positions_from_gapped(gapped_128: str) -> tuple[int, int, int, int, int
     if cdr1_start is None or cdr1_end is None or cdr2_start is None or cdr2_end is None:
         return None
     return cdr1_start, cdr1_end, cdr2_start, cdr2_end, cdr3_start
+
+
+# IgBLAST's chain-type column in the J auxiliary file, by GRACER chain type.
+_J_AUX_CHAIN = {"H": "JH", "K": "JK", "L": "JL", "A": "JA", "B": "JB", "G": "JG", "D": "JD"}
+
+# The J-region motif whose first residue (IMGT 118, usually W or F) ends CDR3,
+# most specific first: the canonical W/F-G-x-G, then the variants some J genes
+# carry instead (human TRBJ2-7*02 VGPG, TRGJP1 FAEG, TRAJ61 FGAN; mouse
+# IGKJ3 FSDG). A J allele takes the first pattern that matches.
+_J_MOTIFS = tuple(re.compile(p) for p in (r"[FW]G.G", r"[A-Z]G.G", r"[FW]..G", r"[FW]G"))
+
+# Index of IMGT position 118 in a stored 128-character J sequence.
+_IMGT_118 = 117
+
+
+def _j_anchor(nt: str, gapped_aa: str) -> tuple[int, int] | None:
+    """(frame, amino-acid index of IMGT 118) for one J allele, or None.
+
+    With a stored J amino-acid sequence, the frame is the one whose
+    translation contains it. The anchor is the stored IMGT 118 when that holds
+    F or W, else the canonical motif in that frame, else the residue before
+    the stored 118 when that is F or W, else the stored 118 anyway. The
+    stored gapping puts 118 one residue off on some TR gamma genes (human
+    TRGJ1 ``L`` ahead of the F of FGSG; TRGJP1 ``A`` after the F of FAEG),
+    and elsewhere a non-F/W at 118 is the anchor itself (TRAJ35 ``C`` of
+    CGSG, whose frame also reads IGFG, so the looser patterns are not tried
+    here).
+
+    An allele with no stored sequence (pseudogenes and ORFs that are in J_nt
+    but not in J) takes the most specific motif any frame shows, searched
+    pattern by pattern so a loose match in one frame never beats a canonical
+    one in another.
+    """
+    aa = gapped_aa.replace("-", "")
+    frames = [_translate_with_stops(nt, f) for f in range(3)]
+    if not aa:
+        for motif in _J_MOTIFS:
+            for frame, peptide in enumerate(frames):
+                hit = motif.search(peptide)
+                if hit:
+                    return frame, hit.start()
+        return None
+    coding = next((f for f in range(3) if aa in frames[f]), None)
+    if coding is None:
+        return None
+    stored = None
+    if len(gapped_aa) > _IMGT_118 and gapped_aa[_IMGT_118] != "-":
+        stored = frames[coding].find(aa) + len(gapped_aa[:_IMGT_118].replace("-", ""))
+        if gapped_aa[_IMGT_118] in "FW":
+            return coding, stored
+    hit = _J_MOTIFS[0].search(frames[coding])
+    if hit:
+        return coding, hit.start()
+    if stored is None:
+        return None
+    if stored > 0 and frames[coding][stored - 1] in "FW":
+        return coding, stored - 1
+    return coding, stored
+
+
+def _j_aux_line(header: str, chain: str, nt: str, gapped_aa: str) -> str | None:
+    """One row of IgBLAST's J auxiliary file (the ``optional_file/*_gl.aux`` format).
+
+    Columns: allele, 0-based start of the first complete codon, chain type,
+    0-based index of the last CDR3 nucleotide, and the bases left over after
+    the last complete codon. Without these rows IgBLAST cannot place the end
+    of CDR3, so it reports no CDR3, FWR4 or junction. CDR3 ends on the base
+    before the codon of IMGT 118 (see ``_j_anchor``).
+
+    Returns None for a chain IgBLAST has no J type for, or an allele with no
+    readable anchor.
+    """
+    chain_type = _J_AUX_CHAIN.get(chain)
+    anchor = _j_anchor(nt, gapped_aa) if chain_type else None
+    if anchor is None:
+        return None
+    frame, codon = anchor
+    cdr3_end = frame + 3 * codon - 1
+    return f"{header}\t{frame}\t{chain_type}\t{cdr3_end}\t{(len(nt) - frame) % 3}"
 
 
 def _run_makeblastdb(
@@ -187,7 +272,8 @@ def build_nt(
 
     Reads NT sequences from the V_nt / J_nt / D_nt sections of database.json
     (populated by alignments.formatting when fasta_nt/ is present at build time).
-    CDR positions for the auxiliary file are derived from the AA sections (× 3).
+    The auxiliary file is IgBLAST's J-gene file (see ``_j_aux_line``), derived
+    from J_nt and the IMGT-gapped J sequences in the J section.
 
     Args:
         db_json_path: path to database.json (defaults to installed package database).
@@ -216,19 +302,15 @@ def build_nt(
                     if nt_seq:
                         entries.append(f">{sp}_{allele}\n{nt_seq}")
 
-    # NT auxiliary: CDR positions in 1-based ungapped NT coords (AA positions × 3)
     aux_lines: list[str] = []
-    for _chain_data in db.get("V", {}).values():
-        for species_label, alleles in _chain_data.items():
+    for chain, species_data in db.get("J_nt", {}).items():
+        for species_label, alleles in species_data.items():
+            gapped = db.get("J", {}).get(chain, {}).get(species_label, {})
             sp = label_to_key(species_label)
-            for allele, seq in alleles.items():
-                positions = _cdr_positions_from_gapped(seq)
-                if positions:
-                    c1s, c1e, c2s, c2e, c3s = positions
-                    aux_lines.append(
-                        f"{sp}_{allele}\t{(c1s-1)*3+1}\t{c1e*3}"
-                        f"\t{(c2s-1)*3+1}\t{c2e*3}\t{(c3s-1)*3+1}"
-                    )
+            for allele, nt_seq in alleles.items():
+                line = _j_aux_line(f"{sp}_{allele}", chain, nt_seq, gapped.get(allele, ""))
+                if line:
+                    aux_lines.append(line)
 
     _run_makeblastdb(makeblastdb, [(v_entries, "V"), (j_entries, "J"), (d_entries, "D")], output_dir, "nucl")
 

@@ -1,8 +1,9 @@
 import sys
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from enum import Enum
 from pathlib import Path
-from typing import Annotated, Callable, Iterator
+from typing import Annotated
 
 import typer
 
@@ -50,8 +51,7 @@ def _progress_reporter(
         yield None
         return
 
-    from rich.progress import (Progress, SpinnerColumn, TextColumn,
-                               TimeElapsedColumn)
+    from rich.progress import Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 
     with Progress(
         SpinnerColumn(),
@@ -122,7 +122,7 @@ def _stdin_id_seq_pairs(
 )
 def annotate(
     input_file: Annotated[str | None, typer.Argument(
-        help="Input file: FASTA (.fa/.fasta/.faa/.fna[.gz]), AIRR TSV (.tsv[.gz]), CSV (.csv[.gz]), or Parquet (.parquet). Omit or pass '-' to read FASTA or AIRR TSV from stdin (auto-detected)."
+        help="Input file: FASTA (.fa/.fasta/.faa/.fna[.gz]), TSV (.tsv[.gz]), CSV (.csv[.gz]), or Parquet (.parquet). Omit or pass '-' to read FASTA or AIRR TSV from stdin (auto-detected)."
     )] = None,
     # ── Input / Output ──────────────────────────────────────────────
     sequence_column: Annotated[str, typer.Option(
@@ -292,7 +292,7 @@ def annotate(
     # format detection; file paths flow through annotate() untouched.
     if input_file == "-":
         try:
-            labelled_input: "str | Iterator[tuple[str, str]]" = _stdin_id_seq_pairs(
+            labelled_input: str | Iterator[tuple[str, str]] = _stdin_id_seq_pairs(
                 sequence_column, id_column="sequence_id",
             )
         except typer.Exit:

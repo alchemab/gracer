@@ -21,7 +21,7 @@ pytest tests/test_run_gracer.py::test_name    # single test
 mypy gracer                # strict mode (configured in pyproject.toml)
 ```
 
-**Note — `pytest` rebuilds the germline database.** [tests/conftest.py](tests/conftest.py) is a session-scoped autouse fixture that runs `gracer db build --build-config tests/test_build_config.yml --force`, snapshotting and restoring any pre-existing production database on teardown. First run in a fresh checkout also pays numba JIT compilation cost.
+**Note — `pytest` builds its own germline database.** [tests/conftest.py](tests/conftest.py) sets `GRACER_DB_DIR` to a temporary directory before anything imports gracer, then a session-scoped autouse fixture runs `gracer db build --build-config tests/test_build_config.yml --force` into it and deletes it on teardown; the production database is never touched. Scripts run outside pytest still hit the production database. First run in a fresh checkout also pays numba JIT compilation cost.
 
 Building the database manually (needed once before any `gracer` invocation):
 

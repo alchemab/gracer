@@ -1,23 +1,29 @@
 """
 Session-scoped fixture that builds a fresh germline database from
-``tests/test_build_config.yml`` before each test session and removes it
-afterward.  If a database already exists (e.g. a user's production build)
-the whole database directory — germline data, HMMs, build metadata and any
-IgBLAST databases — is saved to a temporary directory and restored on
-teardown, so a test session leaves the user's build exactly as it found it.
+``tests/test_build_config.yml`` into a temporary directory before each test
+session and removes it afterward.
+
+The directory is handed to gracer through ``GRACER_DB_DIR``, which
+``gracer.paths`` reads once at import, so it is set here before anything
+imports gracer. Spawned pool workers and CLI subprocesses inherit it through
+the environment. The user's own database is never touched: a killed run leaves
+at most a stray temporary directory, and a ``gracer`` invoked from another
+shell during the run still sees the user's build.
 """
 
+import os
 import shutil
 import tempfile
 from pathlib import Path
 
-import pytest
-from typer.testing import CliRunner
+_TEST_DB_ROOT = Path(tempfile.mkdtemp(prefix="gracer_test_db_"))
+os.environ["GRACER_DB_DIR"] = str(_TEST_DB_ROOT / "database")
 
-from gracer.cli import app
-from gracer.paths import DB_DIR as _DB_DIR
-from gracer.paths import GERMLINE_JSON as _DATABASE_JSON
-from gracer.paths import HMM_DIR as _HMMS_DIR
+import pytest  # noqa: E402
+from typer.testing import CliRunner  # noqa: E402
+
+from gracer.cli import app  # noqa: E402
+from gracer.paths import DB_DIR as _DB_DIR  # noqa: E402
 
 _TEST_CONFIG = Path(__file__).parent / "test_build_config.yml"
 
@@ -45,18 +51,16 @@ def _restore_db(src: Path) -> None:
 
 @pytest.fixture(scope="session", autouse=True)
 def build_database():
-    """Always build a fresh test database; restore any pre-existing one on teardown."""
-    db_present = _DATABASE_JSON.exists() and (_HMMS_DIR / "germline.hmm").exists()
-
-    # Snapshot the whole directory, not just database.json + hmms/. The build also
-    # writes build_info.yml, gracer-build.lock.yml and
-    # the igblast*/ BLAST databases; restoring only the germline data leaves the
-    # *test* build's metadata describing the user's germlines, so `gracer db info`
-    # and any exported lock file then report a build that is not on disk.
-    cache_root: Path | None = None
-    if db_present:
-        cache_root = Path(tempfile.mkdtemp(prefix="gracer_db_cache_"))
-        _snapshot_db(cache_root / "db")
+    """Build the test database into its own directory; delete it on teardown."""
+    # Something imported gracer.paths before this module set the variable
+    # (a plugin, or an import above the os.environ line): the build would
+    # overwrite the user's database.
+    if _DB_DIR != _TEST_DB_ROOT / "database":
+        pytest.exit(
+            f"gracer.paths resolved DB_DIR to {_DB_DIR} before tests/conftest.py "
+            "could point it at a temporary directory; refusing to build over it.",
+            returncode=1,
+        )
 
     runner = CliRunner()
     result = runner.invoke(
@@ -64,6 +68,7 @@ def build_database():
         ["db", "build", "--build-config", str(_TEST_CONFIG), "--force"],
     )
     if result.exit_code != 0:
+        shutil.rmtree(_TEST_DB_ROOT, ignore_errors=True)
         pytest.exit(
             f"Failed to build germline database for tests:\n{result.output}",
             returncode=1,
@@ -72,13 +77,7 @@ def build_database():
     try:
         yield
     finally:
-        if cache_root is not None:
-            _restore_db(cache_root / "db")
-            shutil.rmtree(cache_root)
-        elif _DB_DIR.exists():
-            # Nothing to put back: the whole directory is build output (gitignored),
-            # so leaving the test build behind would masquerade as a real database.
-            shutil.rmtree(_DB_DIR)
+        shutil.rmtree(_TEST_DB_ROOT, ignore_errors=True)
 
 
 @pytest.fixture

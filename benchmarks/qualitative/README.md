@@ -36,6 +36,8 @@ index, never on matching residue strings.
 | `oas_artefact_survey.py` | 40 sampled OAS Illumina heavy-chain studies, every tool (needs network) | not reported in the paper |
 | `vhh_classifier_eval.py` | `plabdab_nano_vhh`, `paired`, `therasabdab`, OAS mouse heavy, Li 2016 camelid libraries (needs network) | §3.7, Supplementary Table S4 |
 | `analyze_tcr.py` | `ots_paired` | §3.8, Supplementary Table S7 |
+| `trg_fr4_comparison.py` | three PDB human γ chains + a germline TRGV9/TRGJP1 chain (embedded) | Supplementary Section S14 (TRG FR4) |
+| `analyze_vnar.py` | PLAbDab-nano VNAR release (downloaded on first use) | Supplementary Section S15, Table S18 |
 | `analyze_camelid_bulk.py` | `oas_camelid_heavy` | §3.7 |
 | `plot_vhh_score_distribution.py` | `oas_camelid_heavy` (GRACER-NW) | Supplementary Figure S3 |
 | `analyze_camelid_rescue.py` | `oas_camelid_heavy` | not reported in the paper |

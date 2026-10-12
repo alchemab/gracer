@@ -1,7 +1,8 @@
 build_info:
-  built_at: '2026-10-01T13:21:18Z'
+  built_at: '2026-10-12T18:27:26Z'
+  database_sha256: 3f3f3b709f89c924217027aa7c0c701892a09ffc5663d158733faf0de04f5b99
   gracer_version: 1.0.0
-  hmm_sha256: 0b9ddd840d62de1b7f8959feaaca94819370962f9139818941dda6827d1f466a
+  hmm_sha256: 4fa9ece2ee95a07496e65b6c7fb85968eb04afa0b99be7f8bb9a31c972339c42
 custom_fasta: []
 filters:
   exclude_partial: none
@@ -21,7 +22,6 @@ gene_db:
 ogrdb:
   enabled: false
 schema_version: 1
-source_priority: [gene_db, ogrdb, v_quest, custom_fasta]
 v_quest:
   enabled: true
   species:

@@ -91,7 +91,7 @@ _J_AUX_CHAIN = {"H": "JH", "K": "JK", "L": "JL", "A": "JA", "B": "JB", "G": "JG"
 # The J-region motif whose first residue (IMGT 118, usually W or F) ends CDR3,
 # most specific first: the canonical W/F-G-x-G, then the variants some J genes
 # carry instead (human TRBJ2-7*02 VGPG, TRGJP1 FAEG, TRAJ61 FGAN; mouse
-# IGKJ3 FSDG). A J allele takes the first pattern that matches.
+# IGKJ3 FSDG). Only alleles with no stored J sequence need it.
 _J_MOTIFS = tuple(re.compile(p) for p in (r"[FW]G.G", r"[A-Z]G.G", r"[FW]..G", r"[FW]G"))
 
 # Index of IMGT position 118 in a stored 128-character J sequence.
@@ -102,19 +102,11 @@ def _j_anchor(nt: str, gapped_aa: str) -> tuple[int, int] | None:
     """(frame, amino-acid index of IMGT 118) for one J allele, or None.
 
     With a stored J amino-acid sequence, the frame is the one whose
-    translation contains it. The anchor is the stored IMGT 118 when that holds
-    F or W, else the canonical motif in that frame, else the residue before
-    the stored 118 when that is F or W, else the stored 118 anyway. The
-    stored gapping puts 118 one residue off on some TR gamma genes (human
-    TRGJ1 ``L`` ahead of the F of FGSG; TRGJP1 ``A`` after the F of FAEG),
-    and elsewhere a non-F/W at 118 is the anchor itself (TRAJ35 ``C`` of
-    CGSG, whose frame also reads IGFG, so the looser patterns are not tried
-    here).
-
-    An allele with no stored sequence (pseudogenes and ORFs that are in J_nt
-    but not in J) takes the most specific motif any frame shows, searched
-    pattern by pattern so a loose match in one frame never beats a canonical
-    one in another.
+    translation contains it and IMGT 118 is where the stored gapping puts it
+    (``alignments.formatting._j_anchor``). An allele with no stored sequence
+    (pseudogenes and ORFs that are in J_nt but not in J) takes the most
+    specific motif any frame shows, searched pattern by pattern so a loose
+    match in one frame never beats a canonical one in another.
     """
     aa = gapped_aa.replace("-", "")
     frames = [_translate_with_stops(nt, f) for f in range(3)]
@@ -126,21 +118,9 @@ def _j_anchor(nt: str, gapped_aa: str) -> tuple[int, int] | None:
                     return frame, hit.start()
         return None
     coding = next((f for f in range(3) if aa in frames[f]), None)
-    if coding is None:
+    if coding is None or len(gapped_aa) <= _IMGT_118 or gapped_aa[_IMGT_118] == "-":
         return None
-    stored = None
-    if len(gapped_aa) > _IMGT_118 and gapped_aa[_IMGT_118] != "-":
-        stored = frames[coding].find(aa) + len(gapped_aa[:_IMGT_118].replace("-", ""))
-        if gapped_aa[_IMGT_118] in "FW":
-            return coding, stored
-    hit = _J_MOTIFS[0].search(frames[coding])
-    if hit:
-        return coding, hit.start()
-    if stored is None:
-        return None
-    if stored > 0 and frames[coding][stored - 1] in "FW":
-        return coding, stored - 1
-    return coding, stored
+    return coding, frames[coding].find(aa) + len(gapped_aa[:_IMGT_118].replace("-", ""))
 
 
 def _j_aux_line(header: str, chain: str, nt: str, gapped_aa: str) -> str | None:

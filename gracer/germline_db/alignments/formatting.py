@@ -36,6 +36,7 @@ ANARCI. See LICENSE.ANARCI.
 """
 
 import json
+import re
 from pathlib import Path
 from typing import IO, Any
 
@@ -154,34 +155,78 @@ def read_alignment(
 
 _SHORT_J_CHAINS = frozenset({"K", "L", "B"})  # IMGT positions 1–127 (10-residue FR4)
 
+# The J motif whose first residue (W or F) is IMGT 118: the canonical
+# W/F-G-x-G, then the W/F-x-x-G some J genes carry instead (human TRGJP1 FAEG).
+_J_MOTIFS = (re.compile(r"[FW]G.G"), re.compile(r"[FW]..G"))
+
+
+def _fr4_length(chain_type: str) -> int:
+    """IMGT 118 to the end of the J window: 118–127 or 118–128."""
+    return 10 if chain_type in _SHORT_J_CHAINS else 11
+
+
+def _j_anchor(aa: str, chain_type: str) -> int | None:
+    """Index of IMGT 118 in an ungapped J amino-acid sequence.
+
+    The first motif hit whose FR4 (motif to the end of the J) is within one
+    residue of the chain's usual length. That length alone used to place 118
+    (the last 11 or 10 residues are FR4), which is right for nearly every J
+    but one residue off where FR4 is a residue shorter or longer: human TRGJ1,
+    TRGJ2 and TRGJP end at IMGT 127, TRGJP1/P2 at 129, alpaca IGHJ5*01 at 127.
+    None when no motif qualifies (many shark J genes), so the caller keeps
+    that length rule.
+    """
+    usual = _fr4_length(chain_type)
+    for motif in _J_MOTIFS:
+        for hit in motif.finditer(aa):
+            if abs(len(aa) - hit.start() - usual) <= 1:
+                return hit.start()
+    return None
+
+
+def _format_j(seq: str, chain_type: str) -> str:
+    """One J allele in the IMGT 109–128 window (109–127 on the short-FR4 chains).
+
+    Fourteen J residues, as ever: 118 onward (padded or cut to the window),
+    preceded by the residues before 118 that make up fourteen (IMGT 115–117,
+    or 114–117 on the short-FR4 chains).
+    """
+    aa = seq.replace(".", "")
+    fr4 = _fr4_length(chain_type)
+    anchor = _j_anchor(aa, chain_type)
+    if anchor is None:
+        return aa[-14:].rjust(fr4 + 9).replace(" ", ".")
+    head = 14 - fr4
+    return (
+        "." * (fr4 + 9 - 14)
+        + aa[max(0, anchor - head):anchor].rjust(head, ".")
+        + aa[anchor:anchor + fr4].ljust(fr4, ".")
+    )
+
 
 def format_j_genes(jalignments: Alignments) -> Alignments:
-    # VL (kappa/lambda) and TRB chains use IMGT positions 1–127; VH, TRA, TRG,
-    # TRD use 1–128. J-region window is 19 chars for the short-FR4 chains and
-    # 20 for the rest.
     return {
         (species, chain_type): {
-            (sp, allele): seq.replace(".", "")[-14:]
-            .rjust(19 if chain_type in _SHORT_J_CHAINS else 20)
-            .replace(" ", ".")
-            for (sp, allele), seq in genes.items()
+            key: _format_j(seq, chain_type) for key, seq in genes.items()
         }
         for (species, chain_type), genes in jalignments.items()
     }
 
 
 def j_cdr3_heads(jalignments: Alignments) -> Alignments:
-    """The CDR3 part of each J (everything before FR4, IMGT 118 onward).
+    """The CDR3 part of each J (everything before IMGT 118).
 
-    format_j_genes keeps only the last 14 residues, which drops most of a long
-    J's CDR3 contribution (IGHJ6's YYYYYGMDV becomes MDV). D calling needs
+    format_j_genes keeps only three or four residues before 118, which drops most of a
+    long J's CDR3 contribution (IGHJ6's YYYYYGMDV becomes MDV). D calling needs
     all of it to tell J-encoded residues from D.
     """
+    def head(seq: str, chain_type: str) -> str:
+        aa = seq.replace(".", "")
+        anchor = _j_anchor(aa, chain_type)
+        return aa[:anchor] if anchor is not None else aa[: -_fr4_length(chain_type)]
+
     return {
-        (species, chain_type): {
-            key: seq.replace(".", "")[: -(10 if chain_type in _SHORT_J_CHAINS else 11)]
-            for key, seq in genes.items()
-        }
+        (species, chain_type): {key: head(seq, chain_type) for key, seq in genes.items()}
         for (species, chain_type), genes in jalignments.items()
     }
 

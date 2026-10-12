@@ -127,17 +127,16 @@ def test_run_igblastp_end_to_end():
 # the row IgBLAST 1.22 itself ships for it (optional_file/human_gl.aux and
 # mouse_gl.aux): first coding frame, chain type, CDR3 end, leftover bases.
 @pytest.mark.parametrize("allele, chain, nt, gapped, expected", [
-    # Canonical: the stored IMGT 118 is the W of WGQG.
+    # The stored IMGT 118 is the W of WGQG.
     ("IGHJ1*01", "H", "gctgaatacttccagcactggggccagggcaccctggtcaccgtctcctcag",
      "-" * 114 + "FQHWGQGTLVTVSS", "0\tJH\t17\t1"),
-    # The stored gapping puts L at 118, one before the F of FGSG.
+    # FR4 a residue short (ends at IMGT 127): the F of FGSG.
     ("TRGJ1*01", "G", "gaattattataagaaactctttggcagtggaacaacactggttgtcacag",
-     "-" * 114 + "YKKLFGSGTTLVVT", "1\tJG\t18\t1"),
-    # ... and A at 118, one after the F of the non-canonical FAEG.
+     "-" * 114 + "KKLFGSGTTLVVT-", "1\tJG\t18\t1"),
+    # FR4 a residue long, the non-canonical FAEG.
     ("TRGJP1*01", "G", "ataccactggttggttcaagatatttgctgaagggactaagctcatagtaacttcacctg",
-     "-" * 114 + "KIFAEGTKLIVTSP", "2\tJG\t22\t1"),
-    # The stored C at 118 is the anchor of CGSG; the IGFG earlier in the
-    # frame must not win.
+     "-" * 114 + "FKIFAEGTKLIVTS", "2\tJG\t22\t1"),
+    # The stored C at 118 is the anchor of CGSG.
     ("TRAJ35*01", "A", "gataggctttgggaatgtgctgcattgcgggtccggcactcaagtgattgttttaccac",
      "-" * 114 + "VLHCGSGTQVIVLP", "1\tJA\t24\t1"),
     # In J_nt but not J (a pseudogene, frame 2 has a stop before WGQG): the

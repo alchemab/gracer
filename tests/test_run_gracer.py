@@ -664,3 +664,16 @@ def test_hmmer_light_chain_stops_at_127_before_its_constant_region(species):
     assert max(positions) == 127
     assert result.domains[0].fwr4_aa.endswith("EIK")
 
+
+def test_hmm_length_is_the_most_common_j_length(monkeypatch):
+    """Human TRG mixes J genes ending at 127 (TRGJ1, TRGJ2, TRGJP) and 128
+    (TRGJP1/P2); padding to 128 would number the first constant-region
+    residue of most TRG chains."""
+    from gracer.numbering import hmm
+
+    j_127 = "-" * 117 + "FGSGTTLVVT" + "-"
+    j_128 = "-" * 117 + "FAEGTKLIVTS"
+    monkeypatch.setitem(hmm.all_germlines, "J", {"G": {"Homo sapiens": {
+        "TRGJ1*01": j_127, "TRGJ2*01": j_127, "TRGJP1*01": j_128}}})
+    assert hmm.get_hmm_length.__wrapped__("Homo sapiens", "G") == 127
+    assert hmm.get_hmm_length.__wrapped__("Mus musculus", "G") == 128  # unknown: IMGT_N_STATES

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import functools
 import os
+from collections import Counter
 from typing import Any, NamedTuple
 
 import pyhmmer
@@ -142,14 +143,21 @@ def _get_hmms(
 
 @functools.cache
 def get_hmm_length(species: str, ctype: str) -> int:
-    """
-    Return the number of non-insertion positions in the HMM for a given species/chain type.
-    This is typically 127 or 128 under IMGT.
+    """The last IMGT position a domain of this species and chain type reaches.
+
+    127 where FR4 is 10 residues (kappa, lambda, TRB, and most TRG J genes),
+    128 where it is 11. It is the most common J length rather than the
+    longest: the C-terminal extension pads a partial FR4 up to it, and human
+    TRGJP1/P2 reach 128 while TRGJ1, TRGJ2 and TRGJP stop at 127, so the
+    longest would number the first constant-region residue of most TRG chains
+    as 128. A J that does reach 128 still gets it from the alignment itself.
     """
     try:
-        return len(next(iter(all_germlines["J"][ctype][species].values())).rstrip("-"))
+        alleles = all_germlines["J"][ctype][species]
     except KeyError:
         return IMGT_N_STATES
+    lengths = Counter(len(seq.rstrip("-")) for seq in alleles.values())
+    return max(lengths, key=lambda n: (lengths[n], n))
 
 
 def _hmm_alignment_to_states(

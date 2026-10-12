@@ -245,3 +245,26 @@ class TestGermlineEnds:
         })
         assert heads[("Homo_sapiens", "H")][("Homo_sapiens", "IGHJ6*02")] == "YYYYYGMDV"
         assert heads[("Homo_sapiens", "K")][("Homo_sapiens", "IGKJ1*01")] == "WT"
+
+    @pytest.mark.parametrize("chain, allele, j, window, head", [
+        # FR4 the usual length: placed exactly as the length rule always did.
+        ("H", "IGHJ6*02", "YYYYYGMDVWGQGTTVTVSS", "......MDVWGQGTTVTVSS", "YYYYYGMDV"),
+        ("K", "IGKJ1*01", "WTFGQGTKVEIK", ".......WTFGQGTKVEIK", "WT"),
+        # The short-FR4 chains keep four residues before 118 (IMGT 114–117).
+        ("B", "TRBJ1-1*01", "NTEAFFGQGTRLTVV", ".....TEAFFGQGTRLTVV", "NTEAF"),
+        # FR4 a residue short: the F of FGSG is IMGT 118 and 128 stays empty
+        # (the length rule put L at 118 and shifted every TRG chain's CDR3 end).
+        ("G", "TRGJ1*01", "YYKKLFGSGTTLVVT", "......KKLFGSGTTLVVT.", "YYKKL"),
+        ("H", "IGHJ5*01", "QFEYWGQGTLVTVS", "......FEYWGQGTLVTVS.", "QFEY"),
+        # FR4 a residue long, non-canonical FAEG: the F, not the A after it.
+        ("G", "TRGJP1*01", "KIFAEGTKLIVTSP", ".......KIFAEGTKLIVTS", "KI"),
+        # No motif near the usual FR4 length (a shark J): the length rule.
+        ("H", "IGHJ1*01", "TPWTTGDKGPW", ".........TPWTTGDKGPW", ""),
+    ])
+    def test_j_window_anchors_on_the_imgt_118_motif(self, chain, allele, j, window, head):
+        from gracer.germline_db.alignments.formatting import format_j_genes, j_cdr3_heads
+
+        key = ("Homo_sapiens", allele)
+        aligned = {("Homo_sapiens", chain): {key: j}}
+        assert format_j_genes(aligned)[("Homo_sapiens", chain)][key] == window
+        assert j_cdr3_heads(aligned)[("Homo_sapiens", chain)][key] == head

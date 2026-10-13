@@ -284,6 +284,38 @@ class TestMissingSequences:
         assert rows.sequence_aa.tolist() == [VH, ""]
 
 
+class TestUnalignableSequences:
+    """A sequence with a character outside the amino-acid alphabet is left
+    unannotated instead of aborting the run (pyhmmer refused to digitize it,
+    and nw crashed on non-ASCII or aligned the character as X)."""
+
+    BAD = {"digit": VH[:30] + "1" + VH[30:], "blank": "   ",
+           "space": VH[:50] + " " + VH[50:], "nonascii": VH[:40] + "\u00e9" + VH[40:]}
+
+    @pytest.mark.parametrize("backend", ["hmmer", "nw"])
+    def test_left_unannotated_and_the_rest_numbered(self, backend):
+        pairs = [("good", VH), *self.BAD.items(), ("light", VL)]
+        results = number(pairs, backend=backend, ncpu=1)
+        assert [r.sequence_id for r in results] == [i for i, _ in pairs]
+        assert [r.sequence for r in results] == [s for _, s in pairs]
+        assert [bool(r.domains) for r in results] == [True] + [False] * len(self.BAD) + [True]
+
+    def test_warns_once_naming_the_sequence(self, capsys, monkeypatch):
+        from gracer.runner import notices
+        monkeypatch.setattr(notices, "_unalignable_notified", False)
+        number([("good", VH), ("digit", self.BAD["digit"])], backend="nw", ncpu=1)
+        number([("blank", self.BAD["blank"])], backend="nw", ncpu=1)
+        err = capsys.readouterr().err
+        assert err.count("not an amino-acid code") == 1
+        assert "'digit' contains '1'" in err
+
+    def test_alphabet(self):
+        from gracer.numbering import is_alignable, unalignable_chars
+        assert is_alignable("EVQLvesgg*-._~XBZJOU")
+        assert is_alignable("")
+        assert unalignable_chars("EV1Q L\u00e9") == "1 \u00e9"
+
+
 class TestStreamSequenceIds:
     """stream() labels each result with its input ID, in order, across all
     input shapes."""

@@ -31,7 +31,7 @@ import numba
 import numpy as np
 
 from .._parallel import map_chunks
-from . import DELETE, INSERT, MATCH, AlignmentResult, StateVector
+from . import DELETE, INSERT, MATCH, AlignmentResult, StateVector, is_alignable
 from .profiles import (
     _PRECLASS_MAX_LEN,
     _bucket_columns,
@@ -176,7 +176,8 @@ def predict_chain_types(
     bucket_cols = _bucket_columns(profiles)
 
     def _chunk_classify(chunk: list[str]) -> list[str | None]:
-        encs = [_encode(s) for s in chunk]
+        # An unalignable sequence is scored as empty: unclassifiable, so None.
+        encs = [_encode(s if is_alignable(s) else "") for s in chunk]
         offsets = np.zeros(len(encs) + 1, dtype=np.int64)
         np.cumsum([len(e) for e in encs], out=offsets[1:])
         flat = np.concatenate(encs) if encs else np.empty(0, dtype=np.int32)
@@ -461,6 +462,10 @@ def _process_sequence(
     sequence) scans every profile, as before.
     """
     _maybe_notify_jit_compile()
+    if not is_alignable(seq):
+        # Characters no backend can align (see numbering.is_alignable): no
+        # domain, as on the hmmer backend, rather than aligning them as X.
+        return [], [], [], 0.0
     enc = _encode(seq)
 
     if buckets is not None:

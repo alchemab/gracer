@@ -18,6 +18,7 @@ from ..io import _iter_id_seq_pairs
 from ..models import GracerResults, SequenceResult
 from .notices import (
     _maybe_notify_nw_truncation,
+    _maybe_notify_unalignable,
     _maybe_notify_unnumbered,
     _maybe_warn_empty_filter,
     _maybe_warn_no_c_genes,
@@ -248,6 +249,7 @@ def number(
         assign_germline, assign_d_gene, assign_c_gene, species, score_threshold, fill_fwr1,
     )
     scheme, restrict = opts.scheme, opts.restrict
+    _maybe_notify_unalignable(sequence_ids, seqs)
 
     # Global dedup distinguishes number() from stream() (which dedups
     # per batch only). Identical sequences across the full input are scanned once.
@@ -485,6 +487,7 @@ def _stream_iter(
         for items in _grouper(batch_size, pairs):
             ids = [i for i, _ in items]
             batch = [s for _, s in items]
+            _maybe_notify_unalignable(ids, batch)
             unique_seqs, batch_to_unique = _dedup_batch(batch)
             seen_unique += len(unique_seqs)
             if pool is None and ncpu > 1 and (spawn_now or seen_unique >= gate):

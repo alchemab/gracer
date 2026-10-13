@@ -4,9 +4,11 @@ Each fires at most once per process and is printed by the main process only:
 pool workers hand back a message or a flag instead (see workers._RowOutput).
 """
 import sys
+from collections.abc import Iterable
 
 from ..annotation.germline import has_c_references
 from ..models import SequenceResult
+from ..numbering import unalignable_chars
 from ..numbering.profiles import (
     NW_TRUNCATION_FLANK_RESIDUES,
     _get_profiles,
@@ -169,3 +171,32 @@ def _maybe_warn_empty_filter(
         ". Rebuild the DB to include the missing profiles, or drop the filter.",
         file=sys.stderr, flush=True,
     )
+
+
+# ── Sequences no backend can align (one per process) ────────────────────────
+# A sequence with a character outside the amino-acid alphabet (a digit,
+# whitespace, other punctuation, a non-ASCII character) is not aligned and
+# comes out unannotated; see numbering.is_alignable. Checked on the main
+# process before dispatch, so pool workers need not report it.
+_unalignable_notified = False
+
+
+def _maybe_notify_unalignable(ids: Iterable[str], sequences: Iterable[str]) -> None:
+    """Print, once per process, the first sequence in ``sequences`` that has
+    characters no backend can align."""
+    global _unalignable_notified
+    if _unalignable_notified:
+        return
+    for sid, seq in zip(ids, sequences):
+        bad = unalignable_chars(seq)
+        if bad:
+            _unalignable_notified = True
+            shown = "".join(dict.fromkeys(bad))
+            print(
+                f"gracer: sequence {sid!r} contains {shown!r}, which is not an "
+                "amino-acid code; sequences with characters outside the amino-acid "
+                "alphabet are left unannotated (annotated=F).",
+                file=sys.stderr, flush=True,
+            )
+            return
+

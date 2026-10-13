@@ -31,7 +31,7 @@ from ..germline_db import key_to_label
 from ..exceptions import AlignmentError, DatabaseError
 from ..loci import IG_CHAINS
 from ..paths import HMM_DIR
-from . import DELETE, INSERT, MATCH, AlignmentResult, StateVector
+from . import DELETE, INSERT, MATCH, AlignmentResult, StateVector, is_alignable
 
 
 def _as_str(val: bytes | str) -> str:
@@ -343,6 +343,20 @@ def run_hmmer(
     """
     if hmm_database not in ("germline",):
         raise ValueError(f"Unknown HMM database {hmm_database!r}")
+
+    # pyhmmer refuses to digitize a sequence with a character outside its
+    # alphabet, and one such sequence used to abort the whole run. They are
+    # left out of the scan and come back with no hits.
+    alignable = [i for i, (_, seq) in enumerate(sequence_list) if is_alignable(seq)]
+    if len(alignable) < len(sequence_list):
+        results: list[AlignmentResult] = [([], [], [], 0.0) for _ in sequence_list]
+        scanned = run_hmmer(
+            [sequence_list[i] for i in alignable], hmm_database, ncpu,
+            score_threshold, hmmer_species, restrict,
+        ) if alignable else []
+        for i, res in zip(alignable, scanned):
+            results[i] = res
+        return results
 
     alphabet = pyhmmer.easel.Alphabet.amino()
     seq_block: pyhmmer.easel.DigitalSequenceBlock[pyhmmer.easel.Alphabet]

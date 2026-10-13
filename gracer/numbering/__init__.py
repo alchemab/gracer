@@ -6,6 +6,24 @@ from typing import Any, cast
 
 import numpy as np
 
+# Characters pyhmmer's amino alphabet digitizes: residue letters in either
+# case, and its gap and stop marks. Mapped to None, so translate() deletes
+# them and leaves only what no backend can align.
+_ALIGNABLE = {ord(c): None for c in
+              "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz*-._~"}
+
+
+def unalignable_chars(sequence: str) -> str:
+    """The characters of ``sequence`` no backend can align (digits,
+    whitespace, other punctuation, non-ASCII), in sequence order; "" when
+    there are none. Such a sequence is not aligned and gets no domains."""
+    return sequence.translate(_ALIGNABLE)
+
+
+def is_alignable(sequence: str) -> bool:
+    return not sequence.translate(_ALIGNABLE)
+
+
 #: ``StateVector.kind`` codes.
 MATCH, INSERT, DELETE = 0, 1, 2
 _KIND_CHARS = ("m", "i", "d")

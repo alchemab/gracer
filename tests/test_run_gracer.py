@@ -3,6 +3,7 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 from gracer import number, SequenceResult, DatabaseError
+from gracer.numbering import StateVector
 
 from _data import SEQUENCES_DIR, VL, parse_fasta
 
@@ -337,7 +338,7 @@ def _fake_shark_alignment() -> tuple:
     ``(hit_table, state_vectors, details, top_score)`` shape run_hmmer returns.
     The state vector matches every residue to IMGT 1..n, so IMGT numbering of it
     runs to completion rather than failing on a malformed input."""
-    state_vector = [((i + 1, "m"), i) for i in range(len(_SHARK_QUERY))]
+    state_vector = StateVector.from_pairs([((i + 1, "m"), i) for i in range(len(_SHARK_QUERY))])
     details = {
         "species": "Ginglymostoma cirratum",
         "chain_type": "H",
@@ -568,6 +569,37 @@ class TestPublicHelpersReplacePrivateReaches:
 
         assert gracer.CHAIN_TYPE_TO_LOCUS["H"] == "IGH"
         assert gracer.LOCUS_TO_CHAIN["TRB"] == "B"
+
+
+def test_hmmer_worker_task_leaves_no_pyhmmer_garbage():
+    """pyhmmer hits reference each other, so a scan leaves them as cyclic
+    garbage holding C-side alignment memory. Pool workers collect rarely
+    (_WORKER_GC_THRESHOLD0), and with array state vectors little else in a
+    task triggers a collection, so the worker collects them itself; without
+    that, ~20 MB a worker piled up."""
+    import gc
+
+    from gracer.runner.workers import _hmm_align_and_number_worker, _NumberOpts
+
+    from _data import VH
+
+    opts = _NumberOpts("imgt", frozenset({"H"}), False, False, False, None, False)
+    args = ([(str(i), VH) for i in range(20)], [None] * 20, "germline", 80.0, opts, None)
+    _hmm_align_and_number_worker(args)  # warm the HMM cache
+    gc.collect()
+
+    def live_hits() -> int:
+        return sum(1 for o in gc.get_objects() if type(o).__name__ == "TopHits")
+
+    before = live_hits()
+    threshold = gc.get_threshold()
+    gc.set_threshold(1_000_000)   # as in a worker: no collection mid-task
+    try:
+        _hmm_align_and_number_worker(args)
+        after = live_hits()
+    finally:
+        gc.set_threshold(*threshold)
+    assert after == before
 
 
 class TestNumbaIsNotImportedEagerly:

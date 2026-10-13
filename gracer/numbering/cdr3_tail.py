@@ -23,7 +23,9 @@ from __future__ import annotations
 
 from collections.abc import Collection
 
-from . import StateVector
+import numpy as np
+
+from . import DELETE, INSERT, MATCH, StateVector
 
 # IMGT positions of CDR3. The J share runs 109-117; residues past the last
 # state kept at or below _CDR3_INSERT_AT are re-laid over 112-117, and any
@@ -52,19 +54,17 @@ def extend_cdr3_to_j_motif(
     their residues re-laid with the tail, so the motif's last residue always
     lands on 117 whatever the aligner did with the J columns.
     """
-    if not motifs or not state_vector:
+    if not motifs or not len(state_vector):
         return None
-    last = next((k for k in range(len(state_vector) - 1, -1, -1)
-                 if state_vector[k][1] is not None), None)
-    if last is None:
+    state, kind, si = state_vector.state, state_vector.kind, state_vector.si
+    residues = np.flatnonzero(si >= 0)
+    if not len(residues):
         return None
-    (last_state, _), last_si = state_vector[last]
-    assert last_si is not None
+    last_state, last_si = int(state[residues[-1]]), int(si[residues[-1]])
     if not _CDR3_FIRST <= last_state <= _CDR3_LAST or last_si >= len(sequence) - 1:
         return None
 
-    cdr3_si = next(si for (state, _), si in state_vector
-                   if si is not None and state >= _CDR3_FIRST)
+    cdr3_si = int(si[residues[state[residues] >= _CDR3_FIRST][0]])
     ks = {len(m) for m in motifs}
     end = next(
         (e for e in range(last_si + 1, len(sequence))
@@ -76,22 +76,32 @@ def extend_cdr3_to_j_motif(
         return None
 
     # Keep everything up to the insertion anchor; the J share is re-laid.
-    keep = len(state_vector)
-    while keep and state_vector[keep - 1][0][0] > _CDR3_INSERT_AT:
-        keep -= 1
-    head = state_vector[:keep]
-    resume = next((si + 1 for (_, si) in reversed(head) if si is not None), cdr3_si)
+    past = np.flatnonzero(state <= _CDR3_INSERT_AT)
+    keep = int(past[-1]) + 1 if len(past) else 0
+    keep = len(state) - int(np.argmax(state[::-1] <= _CDR3_INSERT_AT)) if len(past) else 0
+    head = state_vector.data[:, :keep]
+    head_res = head[2][head[2] >= 0]
+    resume = int(head_res[-1]) + 1 if len(head_res) else cdr3_si
     # The last kept match or deletion state. Both aligners label an insertion
     # with the state that follows it, so the surplus goes on anchor + 1; on
     # the anchor itself, smooth_insertions turns insertions at 105 into
     # duplicate 105 matches.
-    anchor = next((s for (s, kind), _ in reversed(head) if kind != "i"), _CDR3_FIRST - 1)
+    head_cols = head[0][head[1] != INSERT]
+    anchor = int(head_cols[-1]) if len(head_cols) else _CDR3_FIRST - 1
     n_tail = end + 1 - resume
     n_match = min(n_tail, _CDR3_LAST - anchor)
     n_ins = n_tail - n_match
-
-    tail: StateVector = [((anchor + 1, "i"), resume + k) for k in range(n_ins)]
-    tail += [((s, "d"), None) for s in range(anchor + 1, _CDR3_LAST + 1 - n_match)]
     first_match = _CDR3_LAST + 1 - n_match
-    tail += [((first_match + k, "m"), resume + n_ins + k) for k in range(n_match)]
-    return head + tail
+    n_del = first_match - (anchor + 1)
+
+    tail = np.empty((3, n_ins + n_del + n_match), dtype=np.int32)
+    tail[0] = np.concatenate([
+        np.full(n_ins, anchor + 1), np.arange(anchor + 1, first_match),
+        np.arange(first_match, _CDR3_LAST + 1),
+    ])
+    tail[1] = np.repeat([INSERT, DELETE, MATCH], [n_ins, n_del, n_match])
+    tail[2] = np.concatenate([
+        np.arange(resume, resume + n_ins), np.full(n_del, -1),
+        np.arange(resume + n_ins, resume + n_ins + n_match),
+    ])
+    return StateVector.from_data(np.concatenate([head, tail], axis=1))

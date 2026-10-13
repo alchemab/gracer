@@ -83,11 +83,14 @@ Per-sequence cost inside one worker after these changes (serial, restricted):
 `hmmer` ≈ 180 µs C scan + 40 µs hit parsing + 48 µs numbering; `nw` ≈ 68 µs
 kernel + 22 µs state-vector tail + 48 µs numbering. The pyhmmer pipeline
 itself is at HMMER's intrinsic cost (disabling `null2`/`bias_filter` gains
-≤1 % and changes bitscores). The remaining Python share is the
-list-of-tuples `StateVector` / numbering interface; an array-based IMGT
-numbering path is the next lever inside the backends (~−95 µs/seq per
-worker, ~1.6–2 s per `number()` call at 163k). It is sized and designed but
-parked in [array_imgt_numbering_plan.md](../ideas/array_imgt_numbering_plan.md).
+≤1 % and changes bitscores). The remaining Python share was the
+list-of-tuples `StateVector` / numbering interface. It is now arrays end to
+end (October 2026): backends emit three int32 arrays per domain and Phase 2
+numbers a batch in one numpy pass, ~16–23 µs per domain against ~65–76 µs, with
+no numba in the hmmer workers. At 30k OAS heavy, `ncpu=10`: `number()` −6 to
+−8 % (hmmer) and −10 to −12 % (nw), `annotate()` −5 %; peak memory at 50k
+`stream()` −5 % (hmmer) and +3 % (nw, ~3 MB a worker). Output byte-identical
+on `annotate()` for all five schemes and both backends.
 
 Every change above was verified output-identical on 122k sequences across six
 datasets for both backends (domains, numbering, bitscores) and byte-identical

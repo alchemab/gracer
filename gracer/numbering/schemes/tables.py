@@ -17,6 +17,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+import numpy as np
+
 
 @dataclass(frozen=True)
 class Anchored:
@@ -27,7 +29,7 @@ class Anchored:
     keeps its aligned labels. :data:`ONLY_LONGER` relabels only a region with
     insertions to place, leaving the aligner's indels alone otherwise. ``bounded`` marks a CDR whose labels are only
     meaningful when the alignment saw it whole: one the alignment starts or
-    stops inside keeps its aligned labels (see ``cdr_is_bounded``).
+    stops inside keeps its aligned labels (see ``engine._bounded``).
     """
     gap_order: tuple[int, ...]
     insert_at: int
@@ -88,32 +90,43 @@ class Scheme:
     #: carries on, the next residue takes it.
     extend_to: int | None = None
 
-    # Per-state lookups, indexed by IMGT state 1–128 (index 0 unused).
-    region_of: tuple[int, ...] = field(init=False, repr=False)
-    is_insertion: tuple[bool, ...] = field(init=False, repr=False)
-    offsets: tuple[int, ...] = field(init=False, repr=False)
-    #: Regions a rule relabels: their insertion codes from step 1 are
-    #: discarded, so running past ZZ there is not an error.
-    relabelled: frozenset[int] = field(init=False, repr=False)
+    # Per-state lookups, indexed by IMGT state 1–128 (index 0 unused), as
+    # arrays for the batched interpreter. Excluded from comparison and hashing.
+    region_of: np.ndarray = field(init=False, repr=False, compare=False)
+    is_insertion: np.ndarray = field(init=False, repr=False, compare=False)
+    #: Insertion states before each state within its region: the offset
+    #: corrections a path starting at that state never passes through.
+    insertions_before: np.ndarray = field(init=False, repr=False, compare=False)
+    #: Per region: scheme position = IMGT state + offset.
+    offsets: np.ndarray = field(init=False, repr=False, compare=False)
+    #: Per region: whether a rule relabels it. Insertion codes from the state
+    #: map are discarded there, so running past ZZ is not an error.
+    relabelled: np.ndarray = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         starts = [r.first_state for r in self.regions]
         if starts[0] != 1 or starts != sorted(set(starts)):
             raise ValueError(f"{self.name}: region starts must ascend from 1")
         bounds = starts + [_N_STATES + 1]
-        region_of = [0]
+        region_of = np.zeros(_N_STATES + 1, dtype=np.int32)
+        is_insertion = np.zeros(_N_STATES + 1, dtype=bool)
+        is_insertion[sorted(self.insertion_states)] = True
+        before = np.zeros(_N_STATES + 1, dtype=np.int32)
         for i in range(len(starts)):
-            region_of += [i] * (bounds[i + 1] - bounds[i])
-        offsets = tuple(
+            region_of[bounds[i]:bounds[i + 1]] = i
+            span = is_insertion[bounds[i]:bounds[i + 1]]
+            before[bounds[i]:bounds[i + 1]] = np.cumsum(span) - span
+        offsets = np.array([
             r.offset if r.offset is not None
             else -sum(1 for s in self.insertion_states if s < r.first_state)
             for r in self.regions
-        )
+        ], dtype=np.int32)
         set_ = object.__setattr__
-        set_(self, "region_of", tuple(region_of))
-        set_(self, "is_insertion", tuple(s in self.insertion_states for s in range(_N_STATES + 1)))
+        set_(self, "region_of", region_of)
+        set_(self, "is_insertion", is_insertion)
+        set_(self, "insertions_before", before)
         set_(self, "offsets", offsets)
-        set_(self, "relabelled", frozenset(i for i, r in enumerate(self.regions) if r.rule))
+        set_(self, "relabelled", np.array([r.rule is not None for r in self.regions]))
 
 
 _N_STATES = 128

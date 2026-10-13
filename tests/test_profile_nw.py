@@ -101,8 +101,7 @@ class TestProfileNW:
 
     def test_state_types_are_valid(self):
         _, states = _profile_nw(_encode(VH), _h_profile())
-        # states is _StateVector: list[tuple[tuple[int, str], int | None]]
-        for (j, state_type), seq_idx in states:
+        for (j, state_type), seq_idx in states.pairs():
             assert state_type in ("m", "i", "d"), f"unexpected state type {state_type!r}"
             assert j >= 1, "HMM position must be 1-indexed"
             if state_type == "d":
@@ -112,18 +111,18 @@ class TestProfileNW:
 
     def test_match_positions_are_strictly_ascending(self):
         _, states = _profile_nw(_encode(VH), _h_profile())
-        match_pos = [j for (j, st), _ in states if st == "m"]
+        match_pos = [j for (j, st), _ in states.pairs() if st == "m"]
         assert match_pos == sorted(match_pos)
         assert len(match_pos) == len(set(match_pos)), "duplicate match positions"
 
     def test_sequence_indices_are_ascending(self):
         _, states = _profile_nw(_encode(VH), _h_profile())
-        seq_indices = [si for (_, _st), si in states if si is not None]
+        seq_indices = [si for (_, _st), si in states.pairs() if si is not None]
         assert seq_indices == sorted(seq_indices)
 
     def test_all_sequence_positions_covered(self):
         _, states = _profile_nw(_encode(VH), _h_profile())
-        used = sorted(si for (_, _st), si in states if si is not None)
+        used = sorted(si for (_, _st), si in states.pairs() if si is not None)
         # C-terminal residues may not be consumed — check no internal gaps
         assert used == list(range(used[0], used[-1] + 1)), "gap in covered sequence positions"
 
@@ -137,8 +136,8 @@ class TestProfileNW:
         # routed into one CDR1 insertion run, starting the alignment at ~28.
         trimmed = VH[10:]
         with_x = trimmed[:6] + "X" + trimmed[7:12] + "X" + trimmed[13:]
-        _, ref = _profile_nw(_encode(trimmed), _h_profile())
-        _, got = _profile_nw(_encode(with_x), _h_profile())
+        ref = _profile_nw(_encode(trimmed), _h_profile())[1].pairs()
+        got = _profile_nw(_encode(with_x), _h_profile())[1].pairs()
         assert got[0] == ref[0]
         assert [s for s in got if s[0][1] == "i"] == [s for s in ref if s[0][1] == "i"]
 
@@ -178,7 +177,7 @@ class TestProcessSequence:
 
     def test_state_vector_is_valid_format(self):
         _, svs, _, _ = _process_sequence(VH, self._all_profiles(), score_threshold=10)
-        for (pos, state_type), seq_idx in svs[0]:
+        for (pos, state_type), seq_idx in svs[0].pairs():
             assert isinstance(pos, int)
             assert state_type in ("m", "i", "d")
             assert seq_idx is None or isinstance(seq_idx, int)

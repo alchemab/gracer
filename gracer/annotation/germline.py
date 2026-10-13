@@ -12,11 +12,13 @@ LICENSE.ANARCI.
 import json as _json
 import re
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 
+from ..numbering import MATCH, StateVector
 from ..paths import GERMLINE_JSON
 
 if TYPE_CHECKING:
@@ -52,7 +54,7 @@ class _DHit:
 class _DomainSpec(NamedTuple):
     """Input row for _batch_germline_assignment. sp_hint pre-filters the V matrix."""
 
-    state_vector: list[tuple[tuple[int, str], int | None]]
+    state_vector: StateVector
     sequence: str
     chain_type: str
     cdr3_aa: str
@@ -207,13 +209,28 @@ def _c_length_groups(alleles: dict[str, str]) -> list[dict[str, Any]]:
 
 # ── Per-domain state encoding ─────────────────────────────────────────────────
 
-def _build_state_bytes(state_vector: list[tuple[tuple[int, str], int | None]], sequence: str) -> bytes:
-    """Return a 128-byte uppercase representation of the IMGT match states."""
-    state_arr = bytearray(b"-" * IMGT_N_STATES)
-    for (i, t), si in state_vector:
-        if t == "m" and si is not None and 1 <= i <= IMGT_N_STATES:
-            state_arr[i - 1] = ord(sequence[si]) & 0xDF  # uppercase ASCII
-    return bytes(state_arr)
+def _build_state_matrix(domains: Sequence[_DomainSpec]) -> np.ndarray:
+    """One row per domain: the residue matched to each of the 128 IMGT
+    states, upper-cased, '-' where none is."""
+    out = np.full((len(domains), IMGT_N_STATES), ord("-"), dtype=np.uint8)
+    if not domains:
+        return out
+    data = np.concatenate([d.state_vector.data for d in domains], axis=1)
+    lens = [len(d.state_vector) for d in domains]
+    row = np.repeat(np.arange(len(domains)), lens)
+    seq = np.frombuffer("".join(d.sequence for d in domains).encode("latin-1"), dtype=np.uint8)
+    seq_off = np.cumsum([0] + [len(d.sequence) for d in domains[:-1]])
+    state, kind, si = data[0], data[1], data[2]
+    m = (kind == MATCH) & (si >= 0) & (state >= 1) & (state <= IMGT_N_STATES)
+    row, col, res = row[m], state[m] - 1, seq[seq_off[row[m]] + si[m]] & 0xDF
+    key = row * IMGT_N_STATES + col
+    if len(key) and np.bincount(key).max() > 1:
+        # A state matched twice: the later residue wins, as it always has.
+        _, last = np.unique(key[::-1], return_index=True)
+        keep = len(key) - 1 - last
+        row, col, res = row[keep], col[keep], res[keep]
+    out[row, col] = res
+    return out
 
 
 # ── D / C gene scoring ────────────────────────────────────────────────────────
@@ -695,13 +712,7 @@ def _batch_germline_assignment(
 
         for chunk_start in range(0, len(indices), _chunk):
             chunk_idx = indices[chunk_start : chunk_start + _chunk]
-            state_bytes_list = [
-                _build_state_bytes(domain_data[i].state_vector, domain_data[i].sequence)
-                for i in chunk_idx
-            ]
-            query_arr = np.frombuffer(
-                b"".join(state_bytes_list), dtype=np.uint8
-            ).reshape(len(chunk_idx), IMGT_N_STATES)
+            query_arr = _build_state_matrix([domain_data[i] for i in chunk_idx])
 
             j_groups_by_species = _assign_v_genes(
                 query_arr, chunk_idx, results,

@@ -19,6 +19,7 @@ import os
 from collections import Counter
 from typing import Any, NamedTuple
 
+import numpy as np
 import pyhmmer
 
 from ..annotation.germline import (
@@ -30,7 +31,7 @@ from ..germline_db import key_to_label
 from ..exceptions import AlignmentError, DatabaseError
 from ..loci import IG_CHAINS
 from ..paths import HMM_DIR
-from . import AlignmentResult, StateVector
+from . import DELETE, INSERT, MATCH, AlignmentResult, StateVector
 
 
 def _as_str(val: bytes | str) -> str:
@@ -205,27 +206,23 @@ def _hmm_alignment_to_states(
         seq_end += n_pad
         hmm_end += n_pad
 
-    # IMGT states run 1..IMGT_N_STATES; columns past the last one are dropped.
-    n_states = min(hmm_end, IMGT_N_STATES) - hmm_start
-    state_vector: StateVector = []
-    h, s = 0, 0  # model states / residues consumed so far
-
-    for ref_b, state_b in zip(ref_bytes, state_bytes):
-        if h >= n_states:
-            break
-        state = hmm_start + h + 1
-        if state_b == _ORD_DOT:  # deletion
-            state_vector.append(((state, "d"), None))
-            h += 1
-        elif ref_b == _ORD_DOT:  # insertion
-            state_vector.append(((state, "i"), seq_start + s))
-            s += 1
-        else:  # match
-            state_vector.append(((state, "m"), seq_start + s))
-            h += 1
-            s += 1
-
-    return state_vector
+    # Each column is a deletion ('.' in the posterior string), an insertion
+    # ('.' in the reference) or a match. Deletions and matches consume a model
+    # state, insertions and matches a residue; an insertion is labelled with
+    # the state after it. IMGT states run 1..IMGT_N_STATES; columns past the
+    # last one are dropped.
+    ref = np.frombuffer(ref_bytes, dtype=np.uint8)
+    post = np.frombuffer(state_bytes, dtype=np.uint8)
+    is_del = post == _ORD_DOT
+    is_ins = ~is_del & (ref == _ORD_DOT)
+    takes_state = ~is_ins
+    h = np.cumsum(takes_state, dtype=np.int32) - takes_state
+    keep = int(np.searchsorted(h, min(hmm_end, IMGT_N_STATES) - hmm_start))
+    takes_res = ~is_del[:keep]
+    si = seq_start + np.cumsum(takes_res, dtype=np.int32) - takes_res
+    si[is_del[:keep]] = -1
+    kind = np.where(is_del[:keep], DELETE, np.where(is_ins[:keep], INSERT, MATCH))
+    return StateVector(hmm_start + 1 + h[:keep], kind, si)
 
 
 class _DomainRecord(NamedTuple):
@@ -318,7 +315,7 @@ def _parse_hmmer_query(
         sv = _hmm_alignment_to_states(rec.domain, i, len(accepted), seq_len, rec.hmm_length)
         desc["species"] = rec.species
         desc["chain_type"] = rec.chain
-        desc["query_start"] = sv[0][-1]
+        desc["query_start"] = int(sv.si[0]) if len(sv) and sv.si[0] >= 0 else None
         state_vectors.append(sv)
         top_descriptions.append(desc)
 

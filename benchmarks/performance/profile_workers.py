@@ -155,7 +155,7 @@ def _install() -> None:
     _wrap(_nw, "_classify_encoded", "· _classify_encoded")
     _wrap(_nw, "_state_vector_from_paths", "· _state_vector_from_paths")
     # Phase 2 and rows.
-    _wrap(_domains, "number_imgt_compact", "number_imgt_compact")
+    _wrap(_domains, "number_batch", "number_batch (Phase 2 numbering)")
     _wrap(_domains, "_batch_germline_assignment", "_batch_germline_assignment")
     _wrap(_germline, "_score_d_genes", "· _score_d_genes")
     _wrap(_workers, "_rows_from_results", "_rows_from_results")

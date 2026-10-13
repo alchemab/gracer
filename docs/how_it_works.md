@@ -216,8 +216,10 @@ one bucket.
 
 ## Phase 2: Numbering
 
-The state vector from pyhmmer (a list of `(IMGT_position, sequence_index)`
-pairs) is numbered by a scheme table. GRACER supports IMGT, Chothia, Kabat,
+A backend's state vector (three parallel arrays: IMGT state, match/insert/
+delete, residue index) is numbered by a scheme table, a batch of domains at a
+time in one pass of numpy operations
+([`numbering/schemes/engine.py`](../gracer/numbering/schemes/engine.py)). GRACER supports IMGT, Chothia, Kabat,
 Martin, and Aho; each is declared as data in
 [`numbering/schemes/tables.py`](../gracer/numbering/schemes/tables.py), one
 table per chain class (`SCHEMES[scheme][chain]`; Chothia, Kabat and Martin

@@ -5,6 +5,7 @@ work on the main process.
 Everything a worker runs lives here, so a spawned worker imports this module
 and what it needs, never the entry points in runner.py.
 """
+import gc
 import math
 import pickle
 import zlib
@@ -246,6 +247,12 @@ def _hmm_align_and_number_worker(
         chunk_seqs, chunk_preds, frozenset(opts.restrict), 1,
         database, score_threshold, opts.species,
     )
+    # pyhmmer's TopHits/Hit/Domain/Alignment objects reference each other, so
+    # each scan leaves its hits as cyclic garbage holding C-side alignment
+    # memory. Under the raised worker threshold (_WORKER_GC_THRESHOLD0) few
+    # young collections run per task, and that garbage piled up to ~20 MB a
+    # worker. The alignments hold none of it, so collect it here.
+    gc.collect(1)
     results = number_sequences_from_alignment(chunk_seqs, alignments, *opts)
     if emit_rows is not None:
         return _rows_from_results(results, emit_rows)

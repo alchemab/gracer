@@ -109,7 +109,7 @@ def _count_failures(seqs: list[str], ncpu: int) -> int:
         if len(state_vectors) != 1:
             continue
         max_match, cys_at_104 = 0, False
-        for (pos, kind), idx in state_vectors[0]:
+        for (pos, kind), idx in state_vectors[0].pairs():
             if kind != "m":
                 continue
             if pos > max_match:

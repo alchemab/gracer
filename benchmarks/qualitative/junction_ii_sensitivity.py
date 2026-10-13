@@ -229,11 +229,12 @@ def _score(seqs: list[str], chain: str, ncpu: int):
             out.append(None)
             continue
         sv = svs[0]
-        max_match = max((p for (p, k), _ in sv if k == "m"), default=0)
-        c104 = next((seq[i] for (p, k), i in sv if p == 104 and k == "m" and i is not None), None)
+        pairs = sv.pairs()
+        max_match = max((p for (p, k), _ in pairs if k == "m"), default=0)
+        c104 = next((seq[i] for (p, k), i in pairs if p == 104 and k == "m" and i is not None), None)
         trunc = (max_match < 123 and c104 == "C"
                  and len(seq) - int(tops[0]["query_end"]) >= 4)
-        out.append((tuple(sv), _imgt(sv, seq, tops[0]), trunc, c104 != "C"))
+        out.append((tuple(pairs), _imgt(sv, seq, tops[0]), trunc, c104 != "C"))
     return out
 
 

@@ -31,7 +31,7 @@ import numba
 import numpy as np
 
 from .._parallel import map_chunks
-from . import AlignmentResult, StateVector
+from . import DELETE, INSERT, MATCH, AlignmentResult, StateVector
 from .profiles import (
     _PRECLASS_MAX_LEN,
     _bucket_columns,
@@ -385,19 +385,12 @@ def _nw_jit(seq_enc, pssm, gaps):  # type: ignore[no-untyped-def]
     return best[0], j_path, si_path, st_path
 
 
-_ST_CHARS = ('m', 'i', 'd')
-
-
 def _state_vector_from_paths(
     j_path: np.ndarray, si_path: np.ndarray, st_path: np.ndarray,
 ) -> StateVector:
-    # j_path already has insertion positions shifted (+1) by the Numba kernel.
-    # Convert integer arrays to Python lists in one shot; then zip is cheaper
-    # than per-element int() calls inside the comprehension.
-    return [
-        ((j, _ST_CHARS[st]), None if si < 0 else si)
-        for j, si, st in zip(j_path.tolist(), si_path.tolist(), st_path.tolist())
-    ]
+    # j_path already has insertion positions shifted (+1) by the Numba kernel,
+    # and st_path uses StateVector's kind codes (0 match, 1 insert, 2 delete).
+    return StateVector(j_path, st_path, si_path)
 
 
 def _profile_nw(seq_enc: np.ndarray, profile: Profile) -> tuple[float, StateVector]:
@@ -415,18 +408,17 @@ def _fix_lambda_cdr2_orphan(sv: StateVector) -> None:
     # Lambda CDR2 spans 3 IMGT positions; when NW matches 4 residues to 56-65,
     # relabel the last as a deletion and migrate its residue to the next open
     # slot at IMGT >= 66 (FWR3 start). Mutates sv in place.
-    cdr2_matches = [i for i, ((j, st), _) in enumerate(sv)
-                    if 56 <= j <= 65 and st == 'm']
+    state, kind, si = sv.state, sv.kind, sv.si
+    cdr2_matches = np.flatnonzero((state >= 56) & (state <= 65) & (kind == MATCH))
     if len(cdr2_matches) != 4:
         return
     idx = cdr2_matches[-1]
-    (j, _), orphan_si = sv[idx]
-    sv[idx] = ((j, 'd'), None)
-    for k in range(idx + 1, len(sv)):
-        (jk, _), sk = sv[k]
-        if sk is None and jk >= 66:
-            sv[k] = ((jk, 'm'), orphan_si)
-            break
+    orphan_si = si[idx]
+    kind[idx], si[idx] = DELETE, -1
+    open_slots = np.flatnonzero((si[idx + 1:] < 0) & (state[idx + 1:] >= 66))
+    if len(open_slots):
+        k = idx + 1 + open_slots[0]
+        kind[k], si[k] = MATCH, orphan_si
 
 
 def _fix_heavy_fwr4_anchor(sv: StateVector, seq: str) -> None:
@@ -434,27 +426,24 @@ def _fix_heavy_fwr4_anchor(sv: StateVector, seq: str) -> None:
     # instead of the true WG.GT.  Search for the canonical heavy-chain FWR4
     # pattern in the FWR4 residues; if found at offset > 0, relabel the prefix
     # as CDR3 insertions (at IMGT 117) and correct the true W/G to match
-    # states at 118/119.  smooth_insertions (downstream in _number_regions)
-    # then places these insertions correctly.  Mutates sv in place.
-    fwr4_entries: list[tuple[int, int]] = [
-        (idx, si) for idx, ((j, _st), si) in enumerate(sv)
-        if j >= 118 and si is not None
-    ]
-    if not fwr4_entries:
+    # states at 118/119.  smooth_insertions (downstream, in Phase 2) then
+    # places these insertions correctly.  Mutates sv in place.
+    state, kind, si = sv.state, sv.kind, sv.si
+    fwr4 = np.flatnonzero((state >= 118) & (si >= 0))
+    if not len(fwr4):
         return
-    fwr4_aas = "".join(seq[si] for _, si in fwr4_entries)
+    fwr4_aas = "".join(seq[i] for i in si[fwr4].tolist())
     m = re.search(r'WG.GT', fwr4_aas)
     if not m or m.start() == 0:
         return
     n_prefix = m.start()
-    if len(fwr4_entries) < n_prefix + 2:
+    if len(fwr4) < n_prefix + 2:
         return
-    for sv_idx, si in fwr4_entries[:n_prefix]:
-        sv[sv_idx] = ((117, 'i'), si)
-    w_sv_idx, w_si = fwr4_entries[n_prefix]
-    sv[w_sv_idx] = ((118, 'm'), w_si)
-    g_sv_idx, g_si = fwr4_entries[n_prefix + 1]
-    sv[g_sv_idx] = ((119, 'm'), g_si)
+    prefix = fwr4[:n_prefix]
+    state[prefix], kind[prefix] = 117, INSERT
+    w, g = fwr4[n_prefix], fwr4[n_prefix + 1]
+    state[w], kind[w] = 118, MATCH
+    state[g], kind[g] = 119, MATCH
 
 
 def _process_sequence(
@@ -479,11 +468,7 @@ def _process_sequence(
         if bucket is not None:
             profiles = buckets.groups.get(bucket, profiles)
 
-    # Loser-skip: build the StateVector (.tolist() + tuple comprehension) only
-    # for the winning profile, not for every profile that loses the
-    # best-score race. On multi-profile scans this halves-to-quarters the
-    # per-sequence Python-tail cost, which in turn removes GIL contention
-    # from ThreadPoolExecutor fan-out in run_profile_nw.
+    # Keep the winning profile's paths and build its StateVector once.
     best_score: float = float(_NEG_INF)
     best_profile: Profile | None = None
     best_paths: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
@@ -499,7 +484,7 @@ def _process_sequence(
         return [], [], [], 0.0
 
     best_sv = _state_vector_from_paths(*best_paths)
-    if not best_sv:
+    if not len(best_sv):
         return [], [], [], 0.0
 
     ct = best_profile.chain_type
@@ -508,10 +493,9 @@ def _process_sequence(
     elif ct == 'H':
         _fix_heavy_fwr4_anchor(best_sv, seq)
 
-    # Only si values are needed for query_start/end; avoid nested tuple unpacking.
-    non_del_si = [item[1] for item in best_sv if item[1] is not None]
-    query_start = non_del_si[0] if non_del_si else 0
-    query_end   = non_del_si[-1] + 1 if non_del_si else 0
+    residues = best_sv.si[best_sv.si >= 0]
+    query_start = int(residues[0]) if len(residues) else 0
+    query_end   = int(residues[-1]) + 1 if len(residues) else 0
 
     details: dict[str, Any] = {
         "id":          best_profile.name,

@@ -3,7 +3,14 @@ the CDR3s it completes."""
 
 import pytest
 
-from gracer.numbering.cdr3_tail import extend_cdr3_to_j_motif
+from gracer.numbering import StateVector
+from gracer.numbering.cdr3_tail import extend_cdr3_to_j_motif as _extend_states
+
+
+def extend_cdr3_to_j_motif(sv, seq, motifs):
+    """The extension on a hand-written pair list, back as pairs."""
+    out = _extend_states(StateVector.from_pairs(sv), seq, motifs)
+    return None if out is None else out.pairs()
 
 # 104 C, then CDR3 A R D aligned to 105-107; the read goes on with G Y F D Y.
 _SEQ = "CARDGYFDY"
@@ -71,7 +78,7 @@ def test_long_tail_after_105_numbers_without_duplicate_labels():
     sv = [((s, "m"), s - 24) for s in range(24, 106)]
     out = extend_cdr3_to_j_motif(sv, seq, _MOTIFS)
     assert out is not None
-    regions, _, _ = scheme_regions(out, seq, IMGT)
+    regions, _, _ = scheme_regions(StateVector.from_pairs(out), seq, IMGT)
     assert regions is not None
     labels = [pos for region in regions for pos, aa in region if aa != "-"]
     assert len(labels) == len(set(labels)) == len(seq)

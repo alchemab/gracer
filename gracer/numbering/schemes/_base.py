@@ -1,20 +1,15 @@
 """
 Shared infrastructure for all numbering schemes.
 
-Attribution: ``_number_regions``, ``smooth_insertions`` and ``gap_missing`` derived
-from ANARCI. See LICENSE.ANARCI.
+Attribution: ``smooth_insertions`` and ``gap_missing`` derived from ANARCI. See
+LICENSE.ANARCI.
 """
 
 
 import itertools
-from typing import TYPE_CHECKING
-
 import numpy as np
 
 from ...exceptions import AlignmentError
-
-if TYPE_CHECKING:
-    from .tables import Scheme
 
 alphabet = (
     list("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
@@ -39,43 +34,6 @@ _MAX_INS_LETTERS = 52  # A–Z + AA–ZZ insertion codes supported per position
 # IMGT 117 closes CDR3 in every scheme's region map (Chothia/Kabat H102 and
 # L97, AHo's last CDR3 state); 118 opens FR4.
 CDR3_LAST_STATE = 117
-
-
-def cdr_is_bounded(
-    regions: list[list[tuple[tuple[int, str], str]]],
-    index: int,
-    state_vector: list[tuple[tuple[int, str], int | None]] | None = None,
-    last_state: int | None = None,
-) -> bool:
-    """True when the alignment extends past the CDR at ``index`` on both sides.
-
-    The schemes relabel each CDR from its *length*, gapping or inserting around a
-    fixed anchor. That is only meaningful for a CDR the alignment saw in full: an
-    alignment that starts or stops inside a CDR knows one edge and not the other,
-    and relabelling then asserts an extent that was never observed — the classic
-    symptom being a truncated CDR3 whose tail is pushed out to 116/117 with
-    invented gaps before it. In that case the state vector's own contiguous
-    assignment is what should survive.
-
-    HMMER's aligned span is contiguous in state space, so one aligned state on
-    either side of the CDR fixes that edge; the flanking region being non-empty is
-    therefore the whole test, and it stays true when the anchor residue itself is a
-    deletion.
-
-    A residue matched to the CDR's own last state (``last_state``, an IMGT
-    state, read from ``state_vector``) fixes the C-terminal edge as well as one
-    after it would. That is how a CDR3 ends when FR4 is lost: the J-motif tail
-    extension (:mod:`gracer.numbering.cdr3_tail`) lays the motif's last residue
-    on 117, and the aligner does too on a read cut at the CDR3 end. Its CDR3 is
-    then complete and takes the scheme's own labels, as it would with FR4.
-    """
-    if not regions[index - 1]:
-        return False
-    if regions[index + 1]:
-        return True
-    return state_vector is not None and any(
-        state == (last_state, "m") for state, _ in state_vector
-    )
 
 
 def smooth_insertions(state_vector: list[tuple[tuple[int, str], int | None]]) -> list[tuple[tuple[int, str], int | None]]:
@@ -189,7 +147,7 @@ def smooth_insertions(state_vector: list[tuple[tuple[int, str], int | None]]) ->
                         # Surplus residues become insertions in the CDR, not
                         # repeats of its first match state: a CDR the alignment
                         # starts or stops inside keeps these labels (see
-                        # cdr_is_bounded), and repeats would be duplicates.
+                        # engine._bounded), and repeats would be duplicates.
                         new_states = enforced_patterns[reg][:3] + [
                             enforced_patterns[reg][3]
                         ] * max(0, len(state_buffer) - 3)
@@ -215,112 +173,6 @@ def smooth_insertions(state_vector: list[tuple[tuple[int, str], int | None]]) ->
     sv += state_buffer
     return sv
 
-def _number_regions(
-    sequence: str,
-    state_vector: list[tuple[tuple[int, str], int | None]],
-    scheme: "Scheme",
-) -> tuple[list[list[tuple[tuple[int, str], str]]], int | None, int | None]:
-    """
-    Number a sequence by the scheme's state map and divide it into its regions:
-    step 1 of the two in :mod:`gracer.numbering.schemes.tables`.
-    """
-    is_insertion = scheme.is_insertion
-    region_arr = scheme.region_of
-    exclude_set = scheme.relabelled
-    rels_list = list(scheme.offsets)  # mutated below; the scheme constant must not be
-    n_regions = len(rels_list)
-
-    state_vector = smooth_insertions(state_vector)
-
-    _regions: list[list[tuple[tuple[int, str], str]]] = [[] for _ in range(n_regions)]
-
-    # Initialise the insertion index (-1 is a blank space) and the previous state.
-    insertion = -1
-    previous_state_id = 1
-    previous_state_type = "d"
-    start_index, end_index = None, None
-
-    region = None
-
-    # HMMER emits states only from the alignment's first state onward. Each "I"
-    # state carries a `rels_list[region] -= 1` correction, applied below whether
-    # the state arrives as a match or as a deletion — but a state before the
-    # alignment starts arrives as neither, so its correction is silently lost and
-    # every position in that region lands one too high. Pre-apply the corrections
-    # for "I" states preceding the alignment's first state. Only the region the
-    # alignment starts in can be short: HMMER's span is contiguous, so every
-    # later region is entered at its own first state and traversed in full.
-    if state_vector:
-        first_state_id = state_vector[0][0][0]
-        first_region = region_arr[first_state_id]
-        for _sid in range(1, first_state_id):
-            if region_arr[_sid] == first_region and is_insertion[_sid]:
-                rels_list[first_region] -= 1
-
-    # Iterate over the aligned state vector
-    for (state_id, state_type), si in state_vector:
-        # Retrieve the region index
-        if (
-            state_type != "i" or region is None
-        ):  # BUG_FIX - JD 9/4/15 - do not allow a new region to start as an insertion.
-            region = region_arr[state_id]
-
-        # Check the state_types
-        if state_type == "m":  # It is a match
-            # Check whether this position is in the scheme as an independent state
-            if is_insertion[state_id]:  # No, it should be treated as an insertion
-                if (
-                    previous_state_type != "d"
-                ):  # Unless there was a deletion beforehand in which case this should be a real pos.
-                    insertion += 1  # Increment the insertion annotation index
-                rels_list[region] -= 1  # Update the relative numbering from the imgt states
-            else:  # Yes
-                insertion = -1  # Reset the insertions
-
-            # Add the numbering annotation to the appropriate region list
-            _regions[region].append(
-                ((state_id + rels_list[region], alphabet[insertion]), sequence[si])  # type: ignore[index]
-            )
-            previous_state_id = state_id  # Record the previous state ID
-            if start_index is None:
-                start_index = si
-            end_index = si
-
-            previous_state_type = state_type
-
-        elif state_type == "i":  # It is an insertion
-            insertion += 1  # Increment the insertion annotation index
-
-            # Add the numbering annotation to the appropriate region list
-            _regions[region].append(
-                ((previous_state_id + rels_list[region], alphabet[insertion]), sequence[si])  # type: ignore[index]
-            )
-            if start_index is None:
-                start_index = si
-            end_index = si
-
-            previous_state_type = state_type
-
-        else:  # It is a deletion
-            previous_state_type = state_type
-
-            # Check whether this position is in the scheme as an independent state
-            if is_insertion[state_id]:  # No, therefore irrelevant to the scheme.
-                rels_list[region] -= 1  # Update the relative numbering from the imgt states
-                continue
-
-            insertion = -1  # Reset the insertions
-            previous_state_id = state_id  # Record the previous state ID, should not be needed (no delete to insert state transition)
-
-        # Reset the insertion index if necessary and allowed. (Means the insertion code is meaningless and will be reannotated)
-        if insertion >= _MAX_INS_LETTERS and region in exclude_set:
-            insertion = 0
-
-        if insertion >= _MAX_INS_LETTERS:
-            raise AlignmentError("Too many insertions for numbering scheme to handle")
-
-    return _regions, start_index, end_index
-
 def _free_insertion_code(pos: int, taken: set[tuple[int, str]]) -> tuple[int, str]:
     """The first ``(pos, code)`` at *pos* not already in *taken*."""
     for code in alphabet:
@@ -341,7 +193,7 @@ def gap_missing(numbering: list[list[tuple[tuple[int, str], str]]]) -> list[tupl
     duplicate gets the first free insertion code at that position instead.
 
     This is a guard, not the fix: the collisions came from the ``rels_list``
-    offset corrected in :func:`_number_regions`, and it no longer fires on OAS
+    offset correction in the state map (engine._label_batch), and it no longer fires on OAS
     heavy data. It stays because it is cheap and the failure it prevents is
     silent residue loss; the compact IMGT path routes here only when a label
     repeats. See docs/anarci-to-gracer.md.

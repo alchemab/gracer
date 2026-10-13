@@ -6,6 +6,7 @@ table before it reaches a numbering.
 """
 import pytest
 
+from gracer.numbering import StateVector
 from gracer.numbering.schemes import SCHEMES, number
 from gracer.numbering.schemes.tables import Anchored, FromStart
 
@@ -36,7 +37,7 @@ def _full_length(insertion_states: frozenset[int]):
             continue
         sv.append(((state, "m"), len(seq)))
         seq.append("C" if state in (23, 104) else "W" if state in (41, 118) else "A")
-    return sv, "".join(seq)
+    return StateVector.from_pairs(sv), "".join(seq)
 
 
 @pytest.mark.parametrize("scheme,chain", sorted(_EXPECTED))
@@ -90,5 +91,5 @@ def test_rules_cover_the_positions_their_region_maps_to(chain, table):
 def test_derived_offsets_match_the_insertion_states():
     # Chothia heavy: 10 and 31-34 are insertion-only, so FR2 (from IMGT 39)
     # is 5 behind IMGT, as ANARCI's hand-written rels had it.
-    assert SCHEMES["chothia"]["H"].offsets == (0, -1, -1, -5, -5, -8, -12, -15)
-    assert SCHEMES["chothia"]["K"].offsets == (0, 0, -6, -6, -13, -16, -20)
+    assert SCHEMES["chothia"]["H"].offsets.tolist() == [0, -1, -1, -5, -5, -8, -12, -15]
+    assert SCHEMES["chothia"]["K"].offsets.tolist() == [0, 0, -6, -6, -13, -16, -20]

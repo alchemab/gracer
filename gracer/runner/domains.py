@@ -17,7 +17,7 @@ from ..loci import ALL_CHAINS, IG_CHAINS, TCR_CHAINS, VNAR_SPECIES_LABELS
 from ..models import DomainResult, SequenceResult
 from ..numbering import StateVector
 from ..numbering.cdr3_tail import extend_cdr3_to_j_motif
-from ..numbering.schemes import SCHEMES, Scheme, number, number_compact
+from ..numbering.schemes import SCHEMES, Scheme, number, number_batch
 
 _Numbering = list[tuple[tuple[int, str], str]]
 
@@ -164,79 +164,83 @@ def number_sequences_from_alignment(
     V/J assignment to run first.
     """
     assign_germline = assign_germline or assign_d_gene or assign_c_gene or fill_fwr1
-    results: list[SequenceResult] = []
-    # (result index, domain index, germline input) for each domain to assign.
-    pending_germline: list[tuple[int, int, _DomainSpec]] = []
-    for (name, seq), (hit_table, state_vectors, details_list, top_score) in zip(
-        sequences, alignments
+    # Every domain to number, in input order, numbered as one batch below:
+    # (result index, state vector, sequence, chain type, details, top score).
+    todo: list[tuple[int, StateVector, str, str, dict[str, Any], float]] = []
+    for r_idx, ((name, seq), (_hits, state_vectors, details_list, top_score)) in enumerate(
+        zip(sequences, alignments)
     ):
-        domains = []
-        unnumbered = 0
         for d_idx, (state_vector, details) in enumerate(zip(state_vectors, details_list)):
             details["scheme"] = scheme
-
-            if state_vector and details["chain_type"] in restrict:
-                if not scheme_supports_species(scheme, details.get("species")):
-                    raise SchemeError(
-                        f"Shark VNAR domain (top HMM hit: "
-                        f"{details['species']!r}) can only be numbered with the "
-                        f"IMGT scheme; requested {scheme!r}. VNAR has a deleted "
-                        "CDR2 and non-canonical framework, so Chothia/Kabat/"
-                        "Martin/AHo positions are undefined for it. Re-run with "
-                        "-s imgt, or filter shark sequences out of the input."
-                    )
-                ct = details["chain_type"]
-                # Heavy reads that stop inside CDR3 (no FWR4 to anchor on) get
-                # their CDR3 tail back up to the J motif; see cdr3_tail. Only
-                # the last domain owns the read's tail.
-                if (ct == "H" and d_idx == len(state_vectors) - 1
-                        and details["species"] not in _VNAR_SPECIES_LABELS):
-                    extended = extend_cdr3_to_j_motif(
-                        state_vector, seq, j_cdr3_end_motifs(ct, details["species"]),
-                    )
-                    if extended is not None:
-                        state_vector = extended
-                numbering, start, end = number_compact(
-                    state_vector, seq, _scheme_table(scheme, ct),
+            if not len(state_vector) or details["chain_type"] not in restrict:
+                continue
+            if not scheme_supports_species(scheme, details.get("species")):
+                raise SchemeError(
+                    f"Shark VNAR domain (top HMM hit: "
+                    f"{details['species']!r}) can only be numbered with the "
+                    f"IMGT scheme; requested {scheme!r}. VNAR has a deleted "
+                    "CDR2 and non-canonical framework, so Chothia/Kabat/"
+                    "Martin/AHo positions are undefined for it. Re-run with "
+                    "-s imgt, or filter shark sequences out of the input."
                 )
-                if not numbering:
-                    # The scheme declined the domain: a CDR needs more
-                    # insertion codes than it has. Drop it rather than report
-                    # an empty domain as annotated.
-                    unnumbered += 1
-                    continue
-
-                domains.append(
-                    DomainResult(
-                        numbering=numbering,
-                        start=start,
-                        end=end,
-                        chain_type=ct,
-                        species=details["species"],
-                        scheme=scheme,
-                        evalue=details["evalue"],
-                        bitscore=details["bitscore"],
-                        top_score=top_score,
-                        germlines={},
-                    )
+            ct = details["chain_type"]
+            # Heavy reads that stop inside CDR3 (no FWR4 to anchor on) get
+            # their CDR3 tail back up to the J motif; see cdr3_tail. Only
+            # the last domain owns the read's tail.
+            if (ct == "H" and d_idx == len(state_vectors) - 1
+                    and details["species"] not in _VNAR_SPECIES_LABELS):
+                extended = extend_cdr3_to_j_motif(
+                    state_vector, seq, j_cdr3_end_motifs(ct, details["species"]),
                 )
-                if assign_germline:
-                    pending_germline.append((len(results), len(domains) - 1, _DomainSpec(
-                        state_vector, seq, ct,
-                        cdr3_aa=domains[-1].cdr3_aa or "",
-                        c_tail_aa=seq[end + 1:] if end is not None else "",
-                        sp_hint=details["species"],
-                    )))
+                if extended is not None:
+                    state_vector = extended
+            todo.append((r_idx, state_vector, seq, ct, details, top_score))
 
-        results.append(
-            SequenceResult(
-                sequence=seq,
-                domains=domains,
+    numbered = number_batch(
+        [t[1] for t in todo], [t[2] for t in todo],
+        [_scheme_table(scheme, t[3]) for t in todo],
+    )
+
+    results = [
+        SequenceResult(
+            sequence=seq, domains=[], top_score=top_score, hit_table=hit_table,
+            unnumbered_domains=0,
+        )
+        for (_name, seq), (hit_table, _svs, _details, top_score) in zip(sequences, alignments)
+    ]
+    # (result index, domain index, germline input) for each domain to assign.
+    pending_germline: list[tuple[int, int, _DomainSpec]] = []
+    for (r_idx, state_vector, seq, ct, details, top_score), (numbering, start, end) in zip(
+        todo, numbered,
+    ):
+        result = results[r_idx]
+        if not numbering:
+            # The scheme declined the domain: a CDR needs more insertion
+            # codes than it has. Drop it rather than report an empty domain
+            # as annotated.
+            result.unnumbered_domains += 1
+            continue
+        result.domains.append(
+            DomainResult(
+                numbering=numbering,
+                start=start,
+                end=end,
+                chain_type=ct,
+                species=details["species"],
+                scheme=scheme,
+                evalue=details["evalue"],
+                bitscore=details["bitscore"],
                 top_score=top_score,
-                hit_table=hit_table,
-                unnumbered_domains=unnumbered,
+                germlines={},
             )
         )
+        if assign_germline:
+            pending_germline.append((r_idx, len(result.domains) - 1, _DomainSpec(
+                state_vector, seq, ct,
+                cdr3_aa=result.domains[-1].cdr3_aa or "",
+                c_tail_aa=seq[end + 1:] if end is not None else "",
+                sp_hint=details["species"],
+            )))
 
     # Phase 2: batch germline assignment across all collected domains at once
     if pending_germline:

@@ -11,6 +11,7 @@ function on the same input.
 import pytest
 
 from gracer import number
+from gracer.numbering import StateVector
 from gracer.numbering.schemes import _base
 from gracer.runner.domains import _number_sequence_from_alignment
 
@@ -153,7 +154,7 @@ def test_fw3_end_surplus_becomes_cdr3_insertions_not_repeated_105():
     assert [state for state, _ in out][3:] == [
         (103, "m"), (104, "m"), (105, "m"), (106, "i"), (106, "m"), (107, "m"),
     ]
-    regions, _, _ = scheme_regions(out, "A" * 9, IMGT)
+    regions, _, _ = scheme_regions(StateVector.from_pairs(out), "A" * 9, IMGT)
     assert regions is not None
     labels = [pos for region in regions for pos, aa in region if aa != "-"]
     assert len(labels) == len(set(labels)) == 9
@@ -175,7 +176,7 @@ def _light_state_vector(extra_deletions=()):
         else:
             sv.append(((i, "m"), idx))
             idx += 1
-    return sv, "".join("ACDEFGHIKLMNPQRSTVWY"[k % 20] for k in range(idx))
+    return StateVector.from_pairs(sv), "".join("ACDEFGHIKLMNPQRSTVWY"[k % 20] for k in range(idx))
 
 
 @pytest.mark.parametrize("deleted,gap_at_68", [((), False), ((74,), True)])
@@ -201,7 +202,7 @@ def _cdr3_insertions(n: int):
             for _ in range(n):
                 sv.append(((111, "i"), idx))
                 idx += 1
-    return sv, "".join("ACDEFGHIKLMNPQRSTVWY"[k % 20] for k in range(idx))
+    return StateVector.from_pairs(sv), "".join("ACDEFGHIKLMNPQRSTVWY"[k % 20] for k in range(idx))
 
 
 # Every scheme has the 52 insertion codes A-Z, AA-ZZ per anchor. Chothia,
@@ -237,17 +238,20 @@ def test_cdr3_insertion_codes_continue_past_z_in_order(scheme, chain, anchor, ba
     assert codes == _base.alphabet[:53 - base]
 
 
-def test_compact_imgt_recodes_a_repeated_label_like_number_imgt():
+def test_batch_recodes_a_repeated_label():
     # A repeated match state in a CDR3 the alignment stops inside keeps its
-    # raw labels, so (110, " ") would appear twice. number_imgt re-codes the
-    # repeat in gap_missing; the runner's compact path must agree, or the
-    # writer drops a residue.
-    from gracer.numbering.schemes import number_imgt, number_imgt_compact
+    # raw labels, so (110, " ") would appear twice. The batch must re-code the
+    # repeat as gap_missing does, or the writer drops a residue; a domain
+    # numbered alongside it must be unaffected.
+    from gracer.numbering.schemes import SCHEMES, number_batch, number_imgt
 
-    sv = [((s, "m"), s - 100) for s in range(100, 111)] + [((110, "m"), 11)]
+    sv = StateVector.from_pairs(
+        [((s, "m"), s - 100) for s in range(100, 111)] + [((110, "m"), 11)]
+    )
     seq = "A" * 12
-    expected, _, _ = number_imgt(sv, seq)
-    got, _, _ = number_imgt_compact(sv, seq)
-    assert list(got) == expected
-    labels = [pos for pos, aa in expected if aa != "-"]
+    plain = StateVector.from_pairs([((s, "m"), s - 100) for s in range(100, 112)])
+    imgt = SCHEMES["imgt"]["H"]
+    got, other = number_batch([sv, plain], [seq, seq], [imgt, imgt])
+    labels = [pos for pos, aa in got[0] if aa != "-"]
     assert len(labels) == len(set(labels)) == 12
+    assert list(other[0]) == number_imgt(plain, seq)[0]

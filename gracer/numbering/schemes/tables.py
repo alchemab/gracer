@@ -167,7 +167,10 @@ _LIGHT_INSERTIONS = _states((30, 35), (58, 64), (73, 73), (81, 82), (110, 113))
 _H_CDR1_CHOTHIA = Anchored((31, 30, 29, 28, 27, 26, 25, 24, 23, 32, 33), insert_at=31)
 _H_CDR2 = Anchored((52, 51, 50, 53, 54, 55, 56, 57), insert_at=52)
 _H_CDR3 = Anchored((100, 99, 98, 97, 96, 95, 101, 102, 94, 93), insert_at=100, bounded=True)
-_L_CDR2 = Anchored((51, 52, 53, 54), insert_at=52, max_gaps=ONLY_LONGER)
+# Four residues fill 51-54 with no indel. A shorter CDR-L2 keeps the aligner's
+# gaps; at exactly four, an insertion the aligner paired with a deletion would
+# otherwise survive as 51A, which neither scheme defines (ANARCI keeps it).
+_L_CDR2 = Anchored((51, 52, 53, 54), insert_at=52, max_gaps=0)
 _L_CDR3 = Anchored((95, 94, 93, 92, 91, 96, 97, 90, 89), insert_at=95, bounded=True)
 
 CHOTHIA_HEAVY = Scheme("chothia", (

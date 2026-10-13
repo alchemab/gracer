@@ -329,7 +329,18 @@ backends): residue placement is identical except below.
 | Chothia/Martin heavy CDR1 block holding a single residue (read starting at IMGT 38): labelled 33, its aligned position, not 23 | 96 per scheme | `fwr1`→`fwr2` (Chothia), `fwr1`→`cdr1` (Martin) |
 | Chothia/Kabat/Martin heavy FW1, read starting after the insertion anchor: keeps its aligned labels, not an insertion invented before the read's start | 4 | unchanged |
 
-Rules that only place insertions (heavy FW1, light CDR2, Martin heavy FW3) still
-relabel only a region longer than its base positions, as ANARCI does; a region of
-exactly that length keeps the aligner's indels.
+Rules that only place insertions (heavy FW1, Martin heavy FW3) still relabel only
+a region longer than its base positions, as ANARCI does; a region of exactly that
+length keeps the aligner's indels.
+
+### Chothia/Kabat/Martin light CDR2 of four residues takes 51–54
+
+ANARCI relabels CDR-L2 only when it holds more than its four base positions. At
+exactly four, an insertion the aligner paired with a deletion survives as `51A`
+beside a gap at 52, though neither Chothia nor Kabat defines a light-chain 51A:
+CDR-L2 indels go on 52. GRACER relabels the four residues to 51–54. On the
+34,229-domain differential set this changes 49 light domains per scheme, all from
+the `nw` backend (its CDR-L2 gap costs pair the indels where the HMM does not);
+the residues stay in `cdr2`, so region strings are unchanged. Pinned by
+`test_four_residue_light_cdr2_takes_51_to_54`.
 

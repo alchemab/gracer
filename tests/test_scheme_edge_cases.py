@@ -163,12 +163,13 @@ def test_fw3_end_surplus_becomes_cdr3_insertions_not_repeated_105():
 # ── Chothia light FW3 ─────────────────────────────────────────────────────────
 
 
-def _light_state_vector(extra_deletions=()):
+def _light_state_vector(extra_deletions=(), matched=()):
     """Light-chain states: every Chothia 'X' column matched, the 'I' columns
-    (empty in a typical light chain) and *extra_deletions* deleted."""
+    (empty in a typical light chain) and *extra_deletions* deleted; the 'I'
+    columns in *matched* are matched too."""
     from gracer.numbering.schemes.tables import CHOTHIA_LIGHT
 
-    i_cols = CHOTHIA_LIGHT.insertion_states
+    i_cols = CHOTHIA_LIGHT.insertion_states - set(matched)
     sv, idx = [], 0
     for i in range(1, 129):
         if i in i_cols or i in extra_deletions:
@@ -188,6 +189,21 @@ def test_chothia_light_fw3_first_deletion_goes_on_68(deleted, gap_at_68):
     fw3 = {p: a for p, a in numbering if 55 <= p[0] <= 88}
     assert (fw3[(68, " ")] == "-") is gap_at_68
     assert all(a != "-" for p, a in fw3.items() if p != (68, " "))
+
+
+@pytest.mark.parametrize("scheme", ["chothia", "kabat", "martin"])
+@pytest.mark.parametrize("chain", ["K", "L"])
+def test_four_residue_light_cdr2_takes_51_to_54(scheme, chain):
+    """Issue 15: an aligner insertion on IMGT 58 (no Chothia/Kabat position)
+    paired with a deletion of 65 leaves CDR-L2 at its four residues. They fill
+    51-54; the aligned labels would be 51, 51A and a gap at 52, and 51A is not
+    a light-chain position in these schemes."""
+    sv, seq = _light_state_vector(extra_deletions=(65,), matched=(58,))
+    numbering, _s, _e = _number_sequence_from_alignment(sv, seq, scheme, chain)
+    cdr2 = [(p, aa) for p, aa in numbering if 50 <= p[0] <= 55]
+    assert [p for p, _ in cdr2 if p[0] in (51, 52, 53, 54)] == [(51, " "), (52, " "), (53, " "), (54, " ")]
+    assert all(aa != "-" for p, aa in cdr2 if p[0] in (51, 52, 53, 54))
+    assert not any(p[1] != " " for p, _ in cdr2)
 
 
 # ── Too many insertions: the scheme declines the domain ───────────────────────

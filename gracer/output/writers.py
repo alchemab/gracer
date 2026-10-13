@@ -113,9 +113,10 @@ def airr_parquet_output(
     """
     Stream SequenceResults into a Parquet file with the
     same column set as :func:`airr_tsv_output`. Position columns are sorted
-    deterministically by (integer_position, insertion_rank). Absent/gap
-    positions and empty meta fields are stored as native nulls rather than
-    sentinel strings.
+    deterministically by (integer_position, insertion_rank). A position cell
+    holds the residue, '-' for a gap inside the stretch the domain's
+    alignment covers, or null outside it (not observed); empty meta fields are
+    null.
 
     Peak memory is bounded by ``chunk_size`` rows.
     """
@@ -148,7 +149,8 @@ def to_dataframe(
 
     One row per domain; a sequence with no hits gets a single
     ``annotated=False`` row (see below). Numbered positions are expanded into individual columns (e.g. ``"1"``,
-    ``"2"``, ``"111A"``); positions absent in a given domain are ``NaN``.
+    ``"2"``, ``"111A"``): the residue, ``"-"`` for a gap inside the stretch
+    the domain's alignment covers, ``NaN`` outside it (not observed).
 
     Parameters
     ----------

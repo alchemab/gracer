@@ -190,16 +190,27 @@ def _split_name(name: str) -> tuple[int, str]:
     return int(name[:digits]), name[digits:] or " "
 
 
-def _residue_matrix(
-    cols: Columns, pos_cols: list[str], absent: int, skip_gaps: bool = False,
-) -> np.ndarray:
-    """``uint8`` matrix of residues, one row per row of ``cols`` and one
-    column per position column; ``absent`` where a row has no such position
-    (and, with ``skip_gaps``, where it has a gap)."""
+#: Byte for a position a row's alignment did not reach (before its first
+#: residue or after its last): blank in TSV/CSV, null in Parquet, NaN in pandas.
+_UNOBSERVED = 0
+_GAP = 45  # '-'
+
+
+def _residue_matrix(cols: Columns, pos_cols: list[str]) -> np.ndarray:
+    """``uint8`` matrix, one row per row of ``cols`` and one column per
+    position column: the residue; ``-`` for a position inside the row's
+    covered stretch that holds none (a gap, or an insertion code the row does
+    not use); ``_UNOBSERVED`` outside that stretch.
+
+    The stretch runs from the first to the last column holding one of the
+    row's labels, in output column order, so a read that starts on an
+    insertion code is bounded exactly."""
     n, width = len(cols), len(pos_cols)
-    out = np.full((n, width), absent, dtype=np.uint8)
+    out = np.full((n, width), _UNOBSERVED, dtype=np.uint8)
     if not width or not n:
         return out
+    first = np.full(n, width, dtype=np.int64)
+    last = np.full(n, -1, dtype=np.int64)
     index = {_split_name(c): j for j, c in enumerate(pos_cols)}
     lut = np.full(1 << 16, -1, dtype=np.int32)
     for (position, code), j in index.items():
@@ -222,15 +233,24 @@ def _residue_matrix(
         col = lut[(np.frombuffer(pos_b, dtype=np.uint8).astype(np.int32) << 8)
                   | np.frombuffer(ins_b, dtype=np.uint8)]
         ok = col >= 0
-        if skip_gaps:
-            ok &= res != 45
-        out[row[ok], col[ok]] = res[ok]
+        row, col = row[ok], col[ok]
+        out[row, col] = res[ok]
+        if len(row):
+            # Rows come in order, so each one's labels are a contiguous run.
+            starts = np.flatnonzero(np.r_[True, row[1:] != row[:-1]])
+            first[row[starts]] = np.minimum.reduceat(col, starts)
+            last[row[starts]] = np.maximum.reduceat(col, starts)
     for r in walk:
         p_b, i_b, a_b = cols.pos[r] or b"", cols.ins[r] or b"", cols.aa[r] or b""
         for (position, code, _real), residue in zip(_positions(p_b, i_b, a_b), a_b):
             target = index.get((position, code))
-            if target is not None and not (skip_gaps and residue == 45):
+            if target is not None:
                 out[r, target] = residue
+                first[r] = min(first[r], target)
+                last[r] = max(last[r], target)
+    column = np.arange(width)
+    inside = (column >= first[:, None]) & (column <= last[:, None])
+    out[inside & (out == _UNOBSERVED)] = _GAP
     return out
 
 
@@ -254,7 +274,8 @@ def delimited_text(cols: Columns, meta_cols: list[str], pos_cols: list[str], sep
     """``cols`` as TSV/CSV body lines.
 
     Metadata cells go through ``csv.writer`` (QUOTE_MINIMAL, as pandas'
-    ``to_csv``). Position cells are one residue or '-' each and never need
+    ``to_csv``). Position cells are one residue, '-' (a gap inside the
+    stretch the row's alignment covers) or empty (outside it), and never need
     quoting, so each row's run of them is cut from one byte matrix."""
     sink = _Lines()
     writer = csv.writer(sink, delimiter=sep, lineterminator="")
@@ -265,14 +286,21 @@ def delimited_text(cols: Columns, meta_cols: list[str], pos_cols: list[str], sep
         # csv.writer quotes an empty field that is its record's only field;
         # here the record goes on with the position cells, so it is not.
         sink[:] = ["" if line == '""' else line for line in sink]
-    matrix = _residue_matrix(cols, pos_cols, absent=45)
+    matrix = _residue_matrix(cols, pos_cols)
     framed = np.empty((len(cols), 2 * len(pos_cols) + 1), dtype=np.uint8)
     framed[:, 0:-1:2] = ord(sep)
     framed[:, 1:-1:2] = matrix
     framed[:, -1] = 10
     text = framed.tobytes().decode("latin-1")
     w = framed.shape[1]
-    return "".join(line + text[i * w:(i + 1) * w] for i, line in enumerate(sink))
+    # An unobserved cell is empty: drop its placeholder byte, in the rows
+    # that have one.
+    partial = (matrix == _UNOBSERVED).any(axis=1).tolist()
+    return "".join(
+        line + (text[i * w:(i + 1) * w].replace("\x00", "") if partial[i]
+                else text[i * w:(i + 1) * w])
+        for i, line in enumerate(sink)
+    )
 
 
 def _arrow_type(kind: str) -> Any:
@@ -306,13 +334,14 @@ def _char_column(chars: np.ndarray) -> Any:
 
 
 def parquet_table(cols: Columns, meta_cols: list[str], pos_cols: list[str]) -> Any:
-    """``cols`` as an Arrow table with :func:`parquet_schema`. A position the
-    row numbers as a gap holds '-'; one it does not number is null."""
+    """``cols`` as an Arrow table with :func:`parquet_schema`. A position
+    cell holds the residue, '-' for a gap inside the stretch the row's
+    alignment covers, or null outside it (not observed)."""
     import pyarrow as pa
 
     schema = parquet_schema(meta_cols, pos_cols)
     arrays = [pa.array(cols.meta[c], type=schema.field(c).type) for c in meta_cols]
-    matrix = _residue_matrix(cols, pos_cols, absent=0)
+    matrix = _residue_matrix(cols, pos_cols)
     arrays += [_char_column(np.ascontiguousarray(matrix[:, j])) for j in range(len(pos_cols))]
     return pa.Table.from_arrays(arrays, schema=schema)
 
@@ -322,8 +351,8 @@ _PANDAS_DTYPE = {_BOOL: "boolean", _INT: "Int64", _FLOAT: "Float64", _STR: "stri
 
 def dataframe(cols: Columns, meta_cols: list[str], pos_cols: list[str]) -> Any:
     """``cols`` as a pandas DataFrame: nullable metadata dtypes, and one
-    object column per position holding the residue, NaN where the row has no
-    residue there (gaps included)."""
+    object column per position holding the residue, '-' for a gap inside the
+    stretch the row's alignment covers, or NaN outside it (not observed)."""
     import pandas as pd
 
     data: dict[str, Any] = {}
@@ -333,7 +362,7 @@ def dataframe(cols: Columns, meta_cols: list[str], pos_cols: list[str]) -> Any:
             data[c] = pd.array(values, dtype="Int64")
         else:
             data[c] = pd.array(values, dtype=_PANDAS_DTYPE[META_SCHEMA.get(c, _STR)])
-    matrix = _residue_matrix(cols, pos_cols, absent=0, skip_gaps=True)
+    matrix = _residue_matrix(cols, pos_cols)
     for j, c in enumerate(pos_cols):
         column = matrix[:, j]
         residues = np.array([chr(x) for x in column.tolist()], dtype=object)

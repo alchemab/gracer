@@ -445,10 +445,13 @@ def _number_group(
     slow[_repeats_a_label(dom, pos, code, lab.bounds)] = True
 
     # Gap fill: every position missing between consecutive labels becomes a
-    # '-' row, numbering from 1.
+    # '-' row. Nothing is filled before the first label or after the last:
+    # the alignment did not see those positions.
     prev = np.empty(len(pos), dtype=np.int32)
     prev[1:] = pos[:-1]
-    prev[lab.bounds[:-1][lab.bounds[:-1] < lab.bounds[1:]]] = 0
+    # A domain's first label starts its run: no gaps before it.
+    starts = lab.bounds[:-1][lab.bounds[:-1] < lab.bounds[1:]]
+    prev[starts] = pos[starts] - 1
     gaps = np.maximum(pos - prev - 1, 0)
     width = gaps + 1
     row = np.repeat(np.arange(len(pos)), width)

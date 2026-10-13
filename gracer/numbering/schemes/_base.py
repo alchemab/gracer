@@ -185,7 +185,10 @@ def _free_insertion_code(pos: int, taken: set[tuple[int, str]]) -> tuple[int, st
 
 def gap_missing(numbering: list[list[tuple[tuple[int, str], str]]]) -> list[tuple[tuple[int, str], str]]:
     """
-    Place gaps when a number is missing. All supported schemes are continuously numbered
+    Place gaps when a number is missing between two numbered residues. All
+    supported schemes are continuously numbered, so a position skipped inside
+    the stretch the alignment covers is a deletion. Positions before the first
+    residue or after the last were not observed, and get no entry.
 
     Also enforces the invariant every consumer depends on: a numbering never
     carries the same ``(position, insertion_code)`` twice, since any dict-shaped
@@ -198,9 +201,12 @@ def gap_missing(numbering: list[list[tuple[tuple[int, str], str]]]) -> list[tupl
     silent residue loss; the compact IMGT path routes here only when a label
     repeats. See docs/anarci-to-gracer.md.
     """
-    num = [((0, " "), "-")]
+    labelled = list(itertools.chain.from_iterable(numbering))
+    if not labelled:
+        return []
+    num = [((labelled[0][0][0] - 1, " "), "-")]
     taken: set[tuple[int, str]] = set()
-    for p, a in itertools.chain.from_iterable(numbering):
+    for p, a in labelled:
         if p[0] > num[-1][0][0] + 1:
             for _i in range(num[-1][0][0] + 1, p[0]):
                 num.append(((_i, " "), "-"))

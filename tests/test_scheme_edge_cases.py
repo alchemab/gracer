@@ -70,12 +70,11 @@ def test_edge_case_matches_anarci(name, scheme, backend):
     got = list(domains[0].numbering)
 
     if n_unaligned:
-        # gracer numbers residues ANARCI's HMM left out; exactly those differ,
-        # and they are the sequence's first n residues.
-        extra = [(g, r) for g, r in zip(got, reference) if g != r]
-        assert [g[1] for g, _r in extra] == list(seq[:n_unaligned])
-        assert all(r[1] == "-" for _g, r in extra)
-        got = [r if (g, r) in extra else g for g, r in zip(got, reference)]
+        # gracer numbers residues ANARCI's HMM left out; they come before
+        # ANARCI's first residue and are exactly the sequence's first n.
+        k = [label for label, _aa in got].index(reference[0][0])
+        assert [aa for _label, aa in got[:k] if aa != "-"] == list(seq[:n_unaligned])
+        got = got[k:]
     assert got == reference
 
 

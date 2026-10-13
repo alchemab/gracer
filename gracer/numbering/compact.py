@@ -83,8 +83,8 @@ class _CompactNumbering:
         """Build a compact view straight from a scheme's per-region lists.
 
         Equivalent to ``from_pairs(gap_missing(regions))`` — gaps ``'-'`` are
-        inserted for every missing position so numbering runs continuously
-        from 1 — but writes the byte buffers in a single pass instead of
+        inserted for every position missing between two numbered residues —
+        but writes the byte buffers in a single pass instead of
         first materialising the gapped list of tuples.
         """
         pos_buf = bytearray()
@@ -98,7 +98,8 @@ class _CompactNumbering:
                     break
             if has_multi:
                 break
-        last = 0
+        first = next((p for region in regions for (p, _c), _a in region), 1)
+        last = first - 1
         if not has_multi:
             for region in regions:
                 for (p, c), a in region:

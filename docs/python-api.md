@@ -129,7 +129,7 @@ One numbered variable domain. Multiple `DomainResult` objects appear in `Sequenc
 
 | Attribute | Type | Description |
 | --- | --- | --- |
-| `numbering` | `list` | `[((pos, ins_code), aa), ...]` for all numbered positions |
+| `numbering` | `list` | `[((pos, ins_code), aa), ...]` from the first numbered residue to the last; a position skipped between them is a gap, `aa == '-'`. Positions before the first residue or after the last were not observed and have no entry |
 | `start` / `end` | `int` | 0-based slice of this domain in the input sequence |
 | `chain_type` | `str` | `H`, `K`, `L`, `A`, `B`, `G`, `D` |
 | `species` | `str` | HMM-assigned species |

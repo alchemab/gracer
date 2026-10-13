@@ -344,3 +344,25 @@ the `nw` backend (its CDR-L2 gap costs pair the indels where the HMM does not);
 the residues stay in `cdr2`, so region strings are unchanged. Pinned by
 `test_four_residue_light_cdr2_takes_51_to_54`.
 
+
+### Unobserved positions are left out, not gapped
+
+ANARCI numbers every position from 1: a read that starts inside FWR1 gets `-` at
+each position before its first residue, the same mark a deletion gets. Nothing
+pads past the last residue, so the two ends of a truncated read disagree, and a
+deletion count per position counts N-terminal truncation as deletion.
+
+GRACER's numbering now runs from the first numbered residue to the last; a
+position skipped between them is a gap (`-`), and positions outside that stretch
+have no entry. The writers follow the same rule: a position cell is the residue,
+`-` for a gap inside the stretch (including an insertion column the domain does
+not use, which Parquet used to leave null), and empty / null / NaN outside it
+(TSV and CSV / Parquet / `to_pandas()`). `-` therefore always means a deletion.
+
+On 7,886 OAS sequences (IMGT, `-d -r --fill-fwr1`, both backends) every changed
+TSV cell is a `-` outside the row's stretch that became empty (5,807 rows), and
+every changed Parquet cell is either such a `-` becoming null or an in-stretch
+null becoming `-`; no metadata cell and no in-stretch residue moved. 963 of
+3,000 numberings used to start with a gap. `fwr1_fill_aa` is unaffected: it
+never entered the numbering. The ANARCI snapshots in `tests/` are compared after
+dropping their leading and trailing padding.

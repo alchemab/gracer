@@ -36,13 +36,20 @@ def corpus_sequence(stem: str, chain: str) -> str:
 
 
 def load_reference_numbering(json_path: Path) -> list[list[tuple[tuple[int, str], str]]]:
-    """ANARCI JSON snapshot → list of domains, each a list of ((pos, ins), aa)."""
+    """ANARCI JSON snapshot → list of domains, each a list of ((pos, ins), aa).
+
+    ANARCI numbers every position from 1, marking those before the first
+    residue with '-'. gracer leaves positions it did not observe out (issue
+    13), so the snapshot's leading and trailing '-' entries are dropped to
+    compare like with like; gaps between residues are kept."""
     data = json.loads(json_path.read_text())
     domains_raw = data[0][0]  # data[0] = sequence entry, data[0][0] = domain list
-    return [
-        [((pos, ins), aa) for (pos, ins), aa in domain[0]]
-        for domain in domains_raw
-    ]
+    out = []
+    for domain in domains_raw:
+        numbering = [((pos, ins), aa) for (pos, ins), aa in domain[0]]
+        residues = [i for i, (_p, aa) in enumerate(numbering) if aa != "-"]
+        out.append(numbering[residues[0]:residues[-1] + 1] if residues else [])
+    return out
 
 
 # Pembrolizumab VH/VL: the default antibody pair for tests that just need a

@@ -1,17 +1,14 @@
-"""AIRR rows: one dict per domain, built from a SequenceResult, plus the
-column bookkeeping (numbering layouts, meta columns that carry a value) both
-writers use to decide column order and pruning."""
+"""The AIRR metadata of one domain as a dict, and the column bookkeeping
+(numbering layouts, meta columns that carry a value) the writer uses to decide
+column order and pruning. columns.py turns the dicts into column batches."""
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Iterable
-
-import numpy as np
 
 if TYPE_CHECKING:
     from ..models import SequenceResult
 
 from ..loci import CHAIN_TYPE_TO_LOCUS
-from ..numbering.compact import _CompactNumbering
 from ..annotation.germline import GermlineHit
 from .regions import REGION_LABELS
 
@@ -81,58 +78,9 @@ _REGION_META_FIELDS = ["junction_aa", "junction_aa_length"] + [f"{label}_aa" for
 
 _TSV_BOOL_FIELDS = frozenset({"annotated", "productive", "stop_codon", "contains_x", "complete_vdj"})
 
-# Position-column keys ("1", "111A", ...) memoised by (pos << 8 | ins_byte) so
-# the compact fast paths below build no strings per row; ~200 distinct keys
-# in practice. _BYTE_CHR maps a byte to its one-character str.
-_POS_KEY_CACHE: dict[int, str] = {}
-_BYTE_CHR = [chr(i) for i in range(256)]
-
-
 # aa byte → 'x' for every residue, '-' kept: the gap pattern of a domain,
-# part of the layout key (see _layout_key) both writers cache on.
+# part of the layout key (see columns.layouts) the writer caches on.
 _GAP_MASK = bytes(45 if i == 45 else 120 for i in range(256))
-
-
-def _compact_items(numbering: Any) -> "Iterable[tuple[int, int, int]] | None":
-    """(pos, ins_byte, aa_byte) triples straight from a single-byte-mode
-    compact numbering, or None when the caller must fall back to the
-    list-of-tuples protocol (list numbering, or two-char insertion codes)."""
-    if isinstance(numbering, _CompactNumbering) and len(numbering.ins) == len(numbering.pos):
-        return zip(numbering.pos.tolist(), numbering.ins, numbering.aa)
-    return None
-
-
-# Rows built for annotate() carry a domain's numbering under this key as its
-# compact (positions, insertion codes, residues) bytes instead of one dict key
-# per position. It cannot collide with a column name. See _build_result_rows.
-_NUMBERING_KEY = "\x00numbering"
-
-
-def _position_keys(pos_b: bytes, ins_b: bytes) -> list[str]:
-    """Column names, in numbering order, for a single-byte compact layout."""
-    cache = _POS_KEY_CACHE
-    codes = ((np.frombuffer(pos_b, dtype=np.uint8).astype(np.int32) << 8)
-             | np.frombuffer(ins_b, dtype=np.uint8)).tolist()
-    return [cache.get(ck) or _pos_key(ck) for ck in codes]
-
-
-def _expand_positions(rows: list[dict[str, Any]]) -> None:
-    """Turn compact numbering entries back into one key per position, in
-    place, appended after the metadata keys exactly as the writer used to
-    build them."""
-    for r in rows:
-        comp = r.pop(_NUMBERING_KEY, None)
-        if comp is not None:
-            pos_b, ins_b, aa_b = comp
-            r.update(zip(_position_keys(pos_b, ins_b), aa_b.decode("latin-1")))
-
-
-def _pos_key(ck: int) -> str:
-    """Column name for a (position << 8 | insertion byte) code, cached."""
-    pos, ins_b = ck >> 8, ck & 0xFF
-    key = str(pos) if ins_b == 32 else f"{pos}{_BYTE_CHR[ins_b]}"
-    _POS_KEY_CACHE[ck] = key
-    return key
 
 
 def _domain_meta_row(
@@ -146,11 +94,8 @@ def _domain_meta_row(
     """Build the AIRR metadata columns for one domain — every column except
     the numbered positions.
 
-    Shared by the writer (`_build_result_rows`, which folds the position keys
-    into the same dict) and `to_dataframe` (which keeps positions in a second
-    frame). These were two verbatim copies of the same 44-field literal;
-    `tests/test_run_gracer.py` carries a column-parity test precisely because
-    they could drift apart.
+    Every output path reaches it through columns.from_results, so the file
+    writers and to_dataframe cannot drift apart.
     """
     gl = domain.germlines or {}
     v: GermlineHit | None = gl.get("v_gene")
@@ -242,79 +187,6 @@ def _unannotated_row(result: "SequenceResult", seq_id: Any) -> dict[str, Any]:
     }
 
 
-def _build_result_rows(
-    result: SequenceResult,
-    seq_id: str,
-    annotate_regions: bool,
-    compact_positions: bool = False,
-) -> list[tuple[dict[str, Any], Any]]:
-    """
-    Convert one SequenceResult into (row_dict, numbering) pairs — one per
-    domain, or a single "not annotated" row (numbering None) when
-    result.domains is empty.
-
-    row_dict values are native Python types (or None). Position keys are
-    strings like "1" or "111A". The domain's numbering object is handed back
-    so the writer can derive column order / pruning from it (see
-    _positions_in_order).
-
-    With ``compact_positions`` a single-byte compact numbering is stored as
-    its bytes under :data:`_NUMBERING_KEY` instead of as position keys. The
-    annotate() writer does this: positions are ~130 of a row's ~180 keys,
-    and carrying them as keys cost a dict insert, a pickle round trip and a
-    lookup per position. Its formatter reads the bytes directly, and the
-    Parquet path expands them first (:func:`_expand_positions`).
-    """
-    if not result.domains:
-        return [(_unannotated_row(result, seq_id), None)]
-    top_score = result.top_score or None
-
-    rows: list[tuple[dict[str, Any], Any]] = []
-    for j, domain in enumerate(result.domains):
-        row = _domain_meta_row(result, seq_id, domain, j, top_score, annotate_regions)
-        numbering = domain.numbering
-        if isinstance(numbering, _CompactNumbering) and len(numbering.ins) == len(numbering.pos):
-            if compact_positions:
-                row[_NUMBERING_KEY] = (numbering.pos.tobytes(), numbering.ins, numbering.aa)
-            else:
-                row.update(zip(_position_keys(numbering.pos.tobytes(), numbering.ins),
-                               numbering.aa.decode("latin-1")))
-        else:
-            for (pos, ins), aa in domain.numbering:
-                key = str(pos) if ins == " " else f"{pos}{ins}"
-                row[key] = aa
-        rows.append((row, domain.numbering))
-    return rows
-
-
-def _positions_in_order(numbering: Any) -> list[tuple[int, str, bool]]:
-    """(pos, ins, is_real) per numbered position, in order; is_real is False
-    for scheme-emitted gaps (aa == '-')."""
-    items = _compact_items(numbering)
-    if items is not None:
-        chars = _BYTE_CHR
-        return [(pos, chars[ins_b], aa_b != 45) for pos, ins_b, aa_b in items]
-    return [(pos, ins, aa != "-") for (pos, ins), aa in numbering]
-
-
-def _layout_key(numbering: Any) -> tuple[bytes, bytes, bytes]:
-    """Hashable (positions, insertion codes, gap pattern) signature of a
-    numbering. Two domains with the same signature contribute identical
-    column-order and column-pruning information, so the walk over their
-    positions only has to run for the first of them.
-
-    Content-based for both the compact and the list form (the latter occurs
-    only with two-char insertion codes), so the key is safe to compare across
-    processes.
-    """
-    if isinstance(numbering, _CompactNumbering):
-        return numbering.pos.tobytes(), numbering.ins, numbering.aa.translate(_GAP_MASK)
-    pos = bytes(p & 0xFF for (p, _), _ in numbering)
-    ins = "".join(c for (_, c), _ in numbering).encode()
-    gap = bytes(45 if a == "-" else 120 for _, a in numbering)
-    return pos, ins, gap
-
-
 def _record_layout(
     positions: Iterable[tuple[int, str, bool]],
     pos_ranks: dict[tuple[int, str], int],
@@ -364,22 +236,3 @@ def _final_columns(
 
 def _meta_candidates(annotate_regions: bool) -> list[str]:
     return list(_META_FIELDS) + (_REGION_META_FIELDS if annotate_regions else [])
-
-
-def _scan_meta(rows: list[dict[str, Any]], candidates: list[str]) -> set[str]:
-    """Candidate meta columns that carry a non-null value in ``rows``.
-
-    The set only grows, so the loop shrinks to nothing once every column has
-    been seen populated.
-    """
-    present: set[str] = set()
-    todo = set(candidates)
-    for row in rows:
-        if not todo:
-            break
-        for k in list(todo):
-            v = row.get(k)
-            if v is not None and not (isinstance(v, float) and v != v):
-                present.add(k)
-                todo.discard(k)
-    return present

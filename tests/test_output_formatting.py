@@ -1,80 +1,75 @@
-"""The annotate() part formatter prints metadata cells without pandas.
+"""How the writer prints cells: one rule per column type for the whole run.
 
-``_format_meta_cells`` reproduces what ``DataFrame(rows).convert_dtypes()``
-followed by ``_format_frame_cells`` prints, so a pandas-free TSV/CSV writer
-stays byte-identical to the frame path. These pin the inference rules that are
-easy to get wrong, each against the frame path itself rather than against
-hand-written expectations.
+Columns carry the type columns.META_SCHEMA gives them, so a value prints the
+same whichever rows share its file chunk. The old writer typed each chunk
+from its own values, and a chunk whose identities were all 1.0 printed "1".
 """
 from __future__ import annotations
 
 import math
 
 import numpy as np
-import pandas as pd
 import pytest
 
-from gracer.output.writers import _format_frame_cells
-from gracer.output.parallel_writer import _format_meta_cells
+from gracer.output.columns import Columns, delimited_text, parquet_table
 
 
-def _frame_path(rows, cols):
-    meta = pd.DataFrame.from_records(rows, columns=cols).convert_dtypes()
-    return _format_frame_cells(meta, cols, frozenset())
+def _cols(**meta):
+    n = len(next(iter(meta.values())))
+    return Columns({k: list(v) for k, v in meta.items()}, [None] * n, [None] * n, [None] * n)
 
 
-def _column(col, values):
-    return [{col: v} if v is not _ABSENT else {} for v in values]
+def _cells(cols, names, sep="\t"):
+    """Cells of ``names``, written after an ID column as in real output."""
+    cols.meta["sequence_id"] = ["x"] * len(cols)
+    text = delimited_text(cols, ["sequence_id", *names], [], sep)
+    return [line.split(sep)[1:] for line in text.splitlines()]
 
 
-_ABSENT = object()
-
-CASES = {
-    # A part whose floats are all integral prints them as integers.
-    "integral floats": ("v_identity", [1.0, 1.0, None, 1.0]),
-    "mixed floats": ("v_identity", [1.0, 0.95, math.nan, 0.875]),
-    "float32 values": ("bitscore", [np.float32(126.93907), np.float32(80.5), None]),
-    "float32 nan": ("bitscore", [np.float32("nan"), np.float32(12.0)]),
-    "ints with missing": ("sequence_start", [1, None, 17, _ABSENT]),
-    "ints and integral floats": ("sequence_start", [1, 2.0, None]),
-    "ints and fractional floats": ("sequence_start", [1, 2.5]),
-    "huge integral float": ("evalue", [1e30, 2.0]),
-    "tiny floats": ("evalue", [6.72987118013345e-58, 3.5e-40, math.nan]),
-    "all missing": ("d2_call", [None, _ABSENT, None]),
-    "all absent": ("d2_call", [_ABSENT, _ABSENT]),
-    "T/F bools": ("productive", [True, False, None, _ABSENT]),
-    "non-TSV bools": ("truncation_nterm", [True, False, None]),
-    "strings": ("v_call", ["IGHV1-2*02", None, "IGHV3-23*01,IGHV3-23*04"]),
-    "top_score": ("top_score", [181.5372, None, 80.0, 99.995]),
-    "top_score all missing": ("top_score", [None, None]),
-    "numpy ints": ("domain_idx", [np.int64(0), np.int32(1), None]),
-}
-
-
-@pytest.mark.parametrize("name", list(CASES))
-def test_meta_cells_match_frame_path(name):
-    col, values = CASES[name]
-    rows = _column(col, values)
-    assert _format_meta_cells(rows, [col]) == _frame_path(rows, [col])
-
-
-def test_several_columns_together():
-    rows = [
-        {"annotated": True, "v_identity": 1.0, "locus": "IGH", "top_score": 120.0},
-        {"annotated": False, "top_score": 12.345},
-        {"annotated": True, "v_identity": 0.9, "locus": "IGK", "top_score": None},
-    ]
-    cols = ["annotated", "v_identity", "locus", "top_score", "d_call"]
-    assert _format_meta_cells(rows, cols) == _frame_path(rows, cols)
-
-
-@pytest.mark.parametrize("values", [
-    ["IGHV1", 3],            # str and int: pandas keeps an object column
-    [True, 1],               # bool and int
-    [[1, 2], None],          # a list
+@pytest.mark.parametrize("name,values,expected", [
+    # A float column prints floats even when every value is integral.
+    ("v_aa_identity", [1.0, 1.0, None], ["1.0", "1.0", ""]),
+    ("v_aa_identity", [1.0, 0.95, None], ["1.0", "0.95", ""]),
+    ("evalue", [6.72987118013345e-58, 1e30], ["6.72987118013345e-58", "1e+30"]),
+    ("sequence_start", [1, None, 17], ["1", "", "17"]),
+    ("productive", [True, False, None], ["T", "F", ""]),
+    ("top_score", [181.5372, None, 80.0, 99.995], ["181.54", "", "80.00", "100.00"]),
+    ("v_call", ["IGHV1-2*02", None], ["IGHV1-2*02", ""]),
 ])
-def test_unmodelled_mixes_fall_back(values):
-    assert _format_meta_cells(_column("v_call", values), ["v_call"]) is None
+def test_cells_follow_the_column_type(name, values, expected):
+    assert [row[0] for row in _cells(_cols(**{name: values}), [name])] == expected
+
+
+def test_a_value_prints_the_same_alone_and_in_company():
+    alone = _cells(_cols(v_aa_identity=[1.0]), ["v_aa_identity"])
+    mixed = _cells(_cols(v_aa_identity=[1.0, 0.875]), ["v_aa_identity"])
+    assert alone[0] == mixed[0] == ["1.0"]
+
+
+def test_csv_quotes_cells_holding_the_delimiter():
+    cols = _cols(sequence_id=["a"], fwr1_fill_ambiguous=["3,5"])
+    text = delimited_text(cols, ["sequence_id", "fwr1_fill_ambiguous"], [], ",")
+    assert text == 'a,"3,5"\n'
+
+
+def test_position_cells_fill_missing_with_a_dash():
+    from gracer.numbering.compact import _CompactNumbering
+
+    num = _CompactNumbering.from_pairs([((1, " "), "E"), ((2, " "), "-"), ((3, "A"), "Q")])
+    cols = Columns({"sequence_id": ["a", "b"]}, [num.pos.tobytes(), None],
+                   [num.ins, None], [num.aa, None])
+    text = delimited_text(cols, ["sequence_id"], ["1", "2", "3A", "4"], "\t")
+    assert text.splitlines() == ["a\tE\t-\tQ\t-", "b\t-\t-\t-\t-"]
+    table = parquet_table(cols, ["sequence_id"], ["1", "2", "3A", "4"])
+    assert table.column("2").to_pylist() == ["-", None]   # a gap, then not numbered
+    assert table.column("4").to_pylist() == [None, None]
+
+
+def test_parquet_keeps_the_schema_types():
+    table = parquet_table(_cols(v_aa_identity=[1.0, None], sequence_start=[1, None],
+                                productive=[True, None]),
+                          ["v_aa_identity", "sequence_start", "productive"], [])
+    assert [str(f.type) for f in table.schema] == ["double", "int64", "bool"]
 
 
 def test_position_columns_do_not_depend_on_the_hash_seed():

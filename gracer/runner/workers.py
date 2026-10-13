@@ -13,14 +13,8 @@ from collections import defaultdict
 from itertools import chain as _chain
 from typing import Any, Callable, NamedTuple
 
+from ..output.columns import Layout, from_results as columns_from_results, layouts as column_layouts, present_meta
 from ..output.parallel_writer import _RowBatch
-from ..output.rows import (
-    _build_result_rows,
-    _layout_key,
-    _meta_candidates,
-    _positions_in_order,
-    _scan_meta,
-)
 from .domains import number_sequences_from_alignment
 from ..models import SequenceResult
 from .notices import _nw_truncation_message
@@ -80,44 +74,24 @@ def _effective_hmm_restrict(pred: str | None, user: frozenset[str]) -> frozenset
     return narrowed if narrowed else user
 
 
-# ── AIRR rows built in the worker ────────────────────────────────────────────
-# annotate() asks the pool workers for AIRR row dicts instead of
-# SequenceResults (see parallel_writer.write_row_batches for why). Each producer keeps
-# the numbering layouts it has already reported so repeats cost nothing.
-#
-# The cache is keyed by the annotate() call that owns it and reset when a new
-# call arrives: a worker survives every batch of one call (where suppressing
-# repeats is the point), but the serial path runs in the *main* process, whose
-# globals outlive the call. Without the key, a second annotate() in the same
-# process would withhold layouts its writer had never seen and emit the wrong
-# position columns.
-_LAYOUT_CACHE_CALL: str | None = None
-_LAYOUTS_SEEN: set[tuple[bytes, bytes, bytes]] = set()
-
-
-def _layouts_seen_for(call_id: str) -> set[tuple[bytes, bytes, bytes]]:
-    global _LAYOUT_CACHE_CALL, _LAYOUTS_SEEN
-    if _LAYOUT_CACHE_CALL != call_id:
-        _LAYOUT_CACHE_CALL = call_id
-        _LAYOUTS_SEEN = set()
-    return _LAYOUTS_SEEN
-
-_Layout = tuple[tuple[bytes, bytes, bytes], list[tuple[int, str, bool]]]
-
+# ── AIRR columns built in the worker ─────────────────────────────────────────
+# annotate() asks the pool workers for AIRR column batches instead of
+# SequenceResults (see parallel_writer.write_row_batches for why).
 
 class _RowOutput(NamedTuple):
-    """One producer's AIRR rows for its unique sequences, plus the writer's
+    """One producer's AIRR columns for its unique sequences, plus the writer's
     column bookkeeping; the per-unique-sequence half of parallel_writer._RowBatch.
 
-    Each blob is one producer's rows_per_unique, pickled and zlib-compressed
-    in the producer, so the main process never unpickles or re-pickles a row:
-    it only records where each input's rows live.
+    Each blob is one producer's ``(Columns, rows per unique sequence)``,
+    pickled and zlib-compressed in the producer, so the main process never
+    unpickles or re-pickles a row: it only records where each input's rows
+    live.
     """
 
     blobs: list[bytes]
     offsets: list[int]        # first unique index held by each blob
     row_counts: list[int]     # rows per unique sequence
-    layouts: list[_Layout]    # numbering layouts this producer had not seen
+    layouts: set[Layout]      # the numbering layouts in these rows
     present: set[str]         # meta columns that carried a value
     nw_truncation_msg: str | None
     unnumbered: bool          # whether the scheme left any domain unnumbered
@@ -125,44 +99,25 @@ class _RowOutput(NamedTuple):
 
 def _rows_from_results(
     results: list[SequenceResult],
-    emit_rows: tuple[bool, str],
+    annotate_regions: bool,
     check_nw_truncation: bool = False,
 ) -> _RowOutput:
-    """Build AIRR rows for ``results`` (sequence_id left empty; the main
+    """Build AIRR columns for ``results`` (sequence_id left empty; the main
     process fills it in input order) plus the column bookkeeping the writer
-    needs: first-seen numbering layouts and the meta-column scan. ``emit_rows``
-    is ``(annotate_regions, call_id)``. With ``check_nw_truncation`` the NW
-    single-domain warning text is returned too, for the main process to print
-    once. The last item says whether the scheme left any domain unnumbered,
-    for the same reason."""
-    annotate_regions, call_id = emit_rows
-    seen = _layouts_seen_for(call_id)
-    rows_per_unique: list[list[dict[str, Any]]] = []
-    layouts: list[_Layout] = []
-    flat: list[dict[str, Any]] = []
-    for res in results:
-        rows: list[dict[str, Any]] = []
-        for row, numbering in _build_result_rows(res, "", annotate_regions, compact_positions=True):
-            rows.append(row)
-            if numbering is None:
-                continue
-            key = _layout_key(numbering)
-            if key not in seen:
-                seen.add(key)
-                layouts.append((key, _positions_in_order(numbering)))
-        rows_per_unique.append(rows)
-        flat.extend(rows)
-    present = _scan_meta(flat, _meta_candidates(annotate_regions))
+    needs: the numbering layouts and which meta columns carry a value. With
+    ``check_nw_truncation`` the NW single-domain warning text is returned too,
+    for the main process to print once. ``unnumbered`` says whether the scheme
+    left any domain unnumbered, for the same reason."""
+    cols, counts = columns_from_results(results, [""] * len(results), annotate_regions)
     msg = _nw_truncation_message(results) if check_nw_truncation else None
     unnumbered = any(r.unnumbered_domains for r in results)
-    blob = zlib.compress(pickle.dumps(rows_per_unique, protocol=pickle.HIGHEST_PROTOCOL), 1)
-    counts = [len(r) for r in rows_per_unique]
-    return _RowOutput([blob], [0], counts, layouts, present, msg, unnumbered)
+    blob = zlib.compress(pickle.dumps((cols, counts), protocol=pickle.HIGHEST_PROTOCOL), 1)
+    return _RowOutput([blob], [0], counts, column_layouts(cols), present_meta(cols), msg, unnumbered)
 
 
 def _combine_row_outputs(outputs: list[_RowOutput]) -> _RowOutput:
     combined = _RowOutput(
-        [], [], [], [], set(),
+        [], [], [], set(), set(),
         next((o.nw_truncation_msg for o in outputs if o.nw_truncation_msg), None),
         any(o.unnumbered for o in outputs),
     )
@@ -170,7 +125,7 @@ def _combine_row_outputs(outputs: list[_RowOutput]) -> _RowOutput:
         combined.blobs.extend(out.blobs)
         combined.offsets.extend(len(combined.row_counts) + x for x in out.offsets)
         combined.row_counts.extend(out.row_counts)
-        combined.layouts.extend(out.layouts)
+        combined.layouts.update(out.layouts)
         combined.present.update(out.present)
     return combined
 
@@ -237,7 +192,7 @@ def _run_hmmer_grouped(
 
 def _hmm_align_and_number_worker(
     args: tuple[list[tuple[str, str]], list[str | None], str, float, _NumberOpts,
-                "tuple[bool, str] | None"],
+                "bool | None"],
 ) -> Any:
     """Combined worker: HMM scan (grouped by pre-classification prediction, if
     supplied) then numbering on the chunk, all in-process. Returns
@@ -268,7 +223,7 @@ def _hmm_pool_batch(
     database: str,
     score_threshold: float,
     opts: _NumberOpts,
-    emit_rows: tuple[bool, str] | None = None,
+    emit_rows: bool | None = None,
 ) -> Callable[[], Any]:
     """Queue one batch on the combined-worker HMMer path. Runs
     pre-classification on the main thread when ``pre_profiles`` is given (see
@@ -307,7 +262,7 @@ def _hmm_pool_batch(
 
 
 def _collector(
-    pool: Any, fn: Any, chunk_args: list[Any], emit_rows: "tuple[bool, str] | None",
+    pool: Any, fn: Any, chunk_args: list[Any], emit_rows: "bool | None",
 ) -> Callable[[], Any]:
     """Queue ``chunk_args`` on ``pool`` and return a collector that merges the
     per-chunk outputs: list[SequenceResult], or a combined _RowOutput when
@@ -351,7 +306,7 @@ def _nw_pool_init(
 
 
 def _nw_shared_worker(
-    args: tuple[list[tuple[str, str]], float, _NumberOpts, "tuple[bool, str] | None"],
+    args: tuple[list[tuple[str, str]], float, _NumberOpts, "bool | None"],
 ) -> Any:
     """profile-NW worker that reads sp_profiles from the worker-init global.
 
@@ -381,7 +336,7 @@ def _nw_pool_batch(
     n_chunks: int,
     score_threshold: float,
     opts: _NumberOpts,
-    emit_rows: tuple[bool, str] | None = None,
+    emit_rows: bool | None = None,
 ) -> Callable[[], Any]:
     """Queue one batch on the profile-NW pool (workers set up by
     :func:`_nw_pool_init`), cut into ``n_chunks`` pieces. Callers

@@ -396,7 +396,7 @@ def _stream_iter(
     score_threshold: float | None = None,
     batch_size: int = 2_000,
     backend: str = "hmmer",
-    _emit_rows: tuple[bool, str] | None = None,
+    _emit_rows: bool | None = None,
     _pool_holder: dict[str, Any] | None = None,
     _total_hint: int | None = None,
 ) -> Iterator[Any]:
@@ -404,7 +404,7 @@ def _stream_iter(
     Callers should use :func:`stream`.
 
     Two private modes serve :func:`annotate`: with ``_emit_rows`` set (to
-    ``(annotate_regions, call_id)``) the generator yields one
+    ``annotate_regions``) the generator yields one
     :class:`_RowBatch` per batch — AIRR rows built inside the pool workers —
     instead of SequenceResults. With
     ``_pool_holder`` given, any Pool this generator spawns is stored under

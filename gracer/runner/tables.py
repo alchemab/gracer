@@ -4,7 +4,6 @@ streaming path.
 """
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
-from uuid import uuid4
 
 from ..output.writers import (
     airr_csv_output,
@@ -183,7 +182,7 @@ def annotate(
             score_threshold=score_threshold,
             batch_size=batch_size,
             backend=backend,
-            _emit_rows=(annotate_regions, uuid4().hex),
+            _emit_rows=annotate_regions,
             _total_hint=_count_input_sequences(input),
             _pool_holder=pool_holder,
         )

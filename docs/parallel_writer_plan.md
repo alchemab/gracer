@@ -177,3 +177,36 @@ what makes the parked backend-side lever worth revisiting.
 - `tests/test_api_wrappers.py::TestAnnotateRowBatchWriter` covers the same
   shapes plus repeated calls in one process, gzip, stdout and FASTA ID
   preservation. Full suite 459 passed, 1 skipped; `mypy gracer` clean.
+
+## Update: column batches, one output path (October 2026)
+
+Workers now build `output.columns.Columns`, one list per metadata column plus
+each row's compact numbering bytes, instead of row dicts. Every other writer
+(igblast, `airr_*_output`, `to_dataframe`) builds the same batches on the main
+process, so the separate SequenceResult writer (pandas chunks, parquet spill,
+the frame formatter) is gone and with it the byte-identity contract between
+two paths.
+
+- **Fixed column types.** Each part used to be typed by `convert_dtypes()` on
+  its own values, which `_format_meta_cells` then had to reproduce: a part
+  whose identities were all 1.0 printed "1". Columns now have one type for
+  the run (`columns.META_SCHEMA`), so that cell prints "1.0" whatever shares
+  its part. On 7,886 OAS sequences under `-d -c -r --fill-fwr1` it changed one
+  cell (a lone `d2_aa_identity`); every other TSV/CSV byte and every Parquet
+  value is unchanged. Parquet strings are `string` rather than pandas'
+  `large_string`, the same physical type.
+- **No layout cache in the workers.** Workers send the distinct layout keys of
+  their chunk and the parent walks each key once per run. The key already
+  carries positions, codes and gap pattern, so the per-call cache, and the
+  trap it guarded, are gone.
+- **Formatting is vectorised.** Position cells are scattered into one residue
+  matrix per part and cut out row by row; metadata goes through `csv.writer`
+  as before. The part formatter went from 0.37 s to 0.08 s per 6,000 rows.
+- **No pyarrow in numbering workers.** Its import is ~11 MB of footprint per
+  worker, so batches are plain lists; Arrow appears only in the Parquet and
+  DataFrame serialisers.
+- Column-set bookkeeping stays: which insertion codes appear is only known
+  from the data.
+
+50k OAS heavy, `ncpu=10`, alternating runs: `annotate(hmmer)` 3.65 → 3.35 s,
+`annotate(nw)` 3.11 → 2.76 s; peak memory −2 % on both.

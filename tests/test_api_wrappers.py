@@ -639,18 +639,12 @@ class TestAirrNamesMatchTheirMeaning:
 
 
 class TestParquetPartsWithDisagreeingTypes:
-    """Parquet parts are typed independently by ``convert_dtypes()`` and
-    unified at the end (issue 07). Two ways a part used to disagree:
-
-    - a column all-missing in a part that also holds an unannotated row
-      (which lacks the key, so pandas fills NaN beside the others' None)
-      comes out ``int64``, and a rare string column such as d2_call then
-      fails to unify with ``large_string``;
-    - a float column whose values in a part are all integral (j_aa_identity
-      1.0) comes out ``int64`` against ``double`` elsewhere.
-
-    Two-row parts, each pairing LYSOZYME with an annotated row, make both
-    happen on a handful of sequences."""
+    """Parts are formatted separately, and each used to be typed from its own
+    values (issue 07): a rare string column all-missing in a part came out
+    ``int64`` and failed to unify, and a part whose float values were all
+    integral came out ``int64``. Columns now have one type for the run
+    (columns.META_SCHEMA); these keep two-row parts, each pairing LYSOZYME
+    with an annotated row, as the guard."""
 
     RARE = "IGHD3-10*01"
     SEQS = [LYSOZYME, VL, LYSOZYME, VH, LYSOZYME, VL]
@@ -664,8 +658,8 @@ class TestParquetPartsWithDisagreeingTypes:
     def rare_d2_call(self, monkeypatch):
         # The test DB makes no D-D calls on these sequences; give VH one so
         # d2_call is populated in exactly one part.
-        from gracer.output import rows
-        original = rows._domain_meta_row
+        from gracer.output import columns
+        original = columns._domain_meta_row
 
         def patched(result, *args, **kwargs):
             row = original(result, *args, **kwargs)
@@ -673,7 +667,7 @@ class TestParquetPartsWithDisagreeingTypes:
                 row["d2_call"] = self.RARE
             return row
 
-        monkeypatch.setattr(rows, "_domain_meta_row", patched)
+        monkeypatch.setattr(columns, "_domain_meta_row", patched)
 
     def _expected_d2(self):
         return [self.RARE if s == VH else None for s in self.SEQS]

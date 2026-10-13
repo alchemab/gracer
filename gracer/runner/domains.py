@@ -3,7 +3,7 @@ domains. Consumes state vectors and does not know which backend made them.
 """
 import logging
 import time
-from typing import Any, Callable, Iterable
+from typing import Any, Iterable
 
 from ..exceptions import SchemeError
 from ..annotation.germline import (
@@ -13,33 +13,15 @@ from ..annotation.germline import (
     all_species,
     j_cdr3_end_motifs,
 )
-from ..loci import ALL_CHAINS, IG_CHAINS, VNAR_SPECIES_LABELS
+from ..loci import ALL_CHAINS, IG_CHAINS, TCR_CHAINS, VNAR_SPECIES_LABELS
 from ..models import DomainResult, SequenceResult
 from ..numbering import StateVector
 from ..numbering.cdr3_tail import extend_cdr3_to_j_motif
-from ..numbering.compact import _CompactNumbering
-from ..numbering.schemes import (
-    number_aho,
-    number_chothia_heavy,
-    number_chothia_light,
-    number_imgt,
-    number_imgt_compact,
-    number_kabat_heavy,
-    number_kabat_light,
-    number_martin_heavy,
-    number_martin_light,
-)
+from ..numbering.schemes import SCHEMES, Scheme, number, number_compact
 
 _Numbering = list[tuple[tuple[int, str], str]]
-_NumberFn = Callable[
-    [StateVector, str],
-    tuple[_Numbering, int | None, int | None],
-]
 
-# `chothia_legacy` numbers identically to `chothia` and differs only in its CDR
-# region boundaries (the pre-2021 bioinf.org.uk interpretation), so it shares
-# the chothia numbering functions below and diverges only in _REGION_DEFS.
-valid_schemes = frozenset(["imgt", "chothia", "chothia_legacy", "kabat", "martin", "aho"])
+valid_schemes = frozenset(SCHEMES)
 
 # Shark IgNAR/VNAR heavy-chain-only domains have a non-canonical framework
 # (deleted CDR2, extra type-1 CDR1–CDR3 disulfide, shorter FR). The Chothia,
@@ -49,16 +31,6 @@ valid_schemes = frozenset(["imgt", "chothia", "chothia_legacy", "kabat", "martin
 # useful (though still approximate) numbering, so we hard-fail non-IMGT
 # schemes for shark-species hits rather than emit misleading output.
 _VNAR_SPECIES_LABELS = VNAR_SPECIES_LABELS
-
-# (heavy, light) numbering functions for the schemes that branch on chain
-# class. IMGT and AHo are chain-class-agnostic and are called directly in
-# _number_sequence_from_alignment.
-_scheme_dispatch: dict[str, tuple[_NumberFn, _NumberFn]] = {
-    "chothia": (number_chothia_heavy, number_chothia_light),
-    "chothia_legacy": (number_chothia_heavy, number_chothia_light),
-    "kabat": (number_kabat_heavy, number_kabat_light),
-    "martin": (number_martin_heavy, number_martin_light),
-}
 
 
 def _validate_scheme(scheme: str) -> str:
@@ -71,6 +43,16 @@ def _validate_scheme(scheme: str) -> str:
     return scheme
 
 
+def _scheme_table(scheme: str, chain_type: str | None) -> Scheme:
+    """The table that numbers ``chain_type`` under ``scheme``."""
+    table = SCHEMES.get(scheme.lower(), {}).get(chain_type or "")
+    if table is None:
+        raise SchemeError(
+            f"Unimplemented numbering scheme {scheme!r} for chain {chain_type!r}"
+        )
+    return table
+
+
 def _number_sequence_from_alignment(
     state_vector: StateVector,
     sequence: str,
@@ -80,25 +62,14 @@ def _number_sequence_from_alignment(
     """Number one aligned domain under ``scheme``.
 
     ``state_vector`` is the backend's IMGT state path (CDR3 not yet
-    renumbered). ``chain_type`` selects the heavy or light variant for the
-    schemes that branch on it; IMGT and AHo ignore it.
+    renumbered). ``chain_type`` selects the scheme's table for that chain
+    class.
 
     Returns ``(numbering, start, end)``: the ``((position, insertion), aa)``
     pairs, and the 0-based inclusive start and end of the numbered stretch in
     ``sequence``.
     """
-    scheme = scheme.lower()
-    if scheme == "imgt":
-        return number_imgt(state_vector, sequence)
-    if scheme == "aho":
-        return number_aho(state_vector, sequence, chain_type)
-    fns = _scheme_dispatch.get(scheme)
-    if fns is None or chain_type not in IG_CHAINS:
-        raise SchemeError(
-            f"Unimplemented numbering scheme {scheme!r} for chain {chain_type!r}"
-        )
-    heavy, light = fns
-    return (heavy if chain_type == "H" else light)(state_vector, sequence)
+    return number(state_vector, sequence, _scheme_table(scheme, chain_type))
 
 
 # Every chain type gracer can number. Public entry points default `restrict`
@@ -107,7 +78,7 @@ def _number_sequence_from_alignment(
 _DEFAULT_ALLOW = frozenset(ALL_CHAINS)
 
 # Schemes whose position definitions cover TCR as well as immunoglobulin.
-_TCR_CAPABLE_SCHEMES = frozenset({"imgt", "aho"})
+_TCR_CAPABLE_SCHEMES = frozenset(s for s, tables in SCHEMES.items() if TCR_CHAINS <= tables.keys())
 
 
 def available_species() -> list[str]:
@@ -196,10 +167,6 @@ def number_sequences_from_alignment(
     results: list[SequenceResult] = []
     # (result index, domain index, germline input) for each domain to assign.
     pending_germline: list[tuple[int, int, _DomainSpec]] = []
-    # IMGT builds the compact store directly from the region lists; the other
-    # schemes go through the list-of-tuples form and are packed afterwards.
-    imgt_direct = scheme.lower() == "imgt"
-
     for (name, seq), (hit_table, state_vectors, details_list, top_score) in zip(
         sequences, alignments
     ):
@@ -229,18 +196,9 @@ def number_sequences_from_alignment(
                     )
                     if extended is not None:
                         state_vector = extended
-                numbering: Any
-                if imgt_direct:
-                    numbering, start, end = number_imgt_compact(state_vector, seq)
-                else:
-                    numbering, start, end = _number_sequence_from_alignment(
-                        state_vector,
-                        seq,
-                        scheme=scheme,
-                        chain_type=ct,
-                    )
-                    if numbering:
-                        numbering = _CompactNumbering.from_pairs(numbering)
+                numbering, start, end = number_compact(
+                    state_vector, seq, _scheme_table(scheme, ct),
+                )
                 if not numbering:
                     # The scheme declined the domain: a CDR needs more
                     # insertion codes than it has. Drop it rather than report

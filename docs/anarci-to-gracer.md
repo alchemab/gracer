@@ -312,3 +312,24 @@ boundaries (97–155 domains per 5,972), which needs its own ground truth before
 can be justified. AHo needs care for a second reason: its `region_string` contains
 no `G`, so region index 6 is structurally always empty and an index-arithmetic
 bounded test fires unconditionally on its CDR2.
+
+### Schemes as tables: truncated reads and trailing gaps
+
+The scheme code was rewritten as declarative tables (`numbering/schemes/tables.py`)
+read by one interpreter, in place of ANARCI's five hand-written modules. The
+tables reproduce ANARCI's rules, but not its slicing artefacts on reads that start
+or stop inside a region. Differential run on 34,229 domains (OAS heavy, light,
+paired, TCR, PLAbDab VHH/VNAR, a third of them randomly truncated; both
+backends): residue placement is identical except below.
+
+| change | domains | region strings |
+|---|---:|---|
+| IMGT: a CDR the alignment never reached is no longer padded with trailing `-` positions after the last residue, matching the other schemes | 2,184 | unchanged |
+| AHo FW1, alignment starting at IMGT 9–10: the residue keeps its aligned label (ANARCI moved a residue aligned at 10 onto 8), or takes 10 when IMGT 10 is deleted, as a full-length VH's IMGT 9 does | 301 | unchanged |
+| Chothia/Martin heavy CDR1 block holding a single residue (read starting at IMGT 38): labelled 33, its aligned position, not 23 | 96 per scheme | `fwr1`→`fwr2` (Chothia), `fwr1`→`cdr1` (Martin) |
+| Chothia/Kabat/Martin heavy FW1, read starting after the insertion anchor: keeps its aligned labels, not an insertion invented before the read's start | 4 | unchanged |
+
+Rules that only place insertions (heavy FW1, light CDR2, Martin heavy FW3) still
+relabel only a region longer than its base positions, as ANARCI does; a region of
+exactly that length keeps the aligner's indels.
+

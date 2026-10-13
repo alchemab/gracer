@@ -62,7 +62,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gracer.annotation.germline import j_cdr3_end_motifs  # noqa: E402
 from gracer.numbering import hmm as hmm_mod  # noqa: E402
 from gracer.numbering.cdr3_tail import extend_cdr3_to_j_motif  # noqa: E402
-from gracer.numbering.schemes.imgt import number_imgt  # noqa: E402
+from gracer.numbering.schemes import number_imgt  # noqa: E402
 from gracer.paths import DB_DIR  # noqa: E402
 
 RESULTS_DIR = Path(__file__).parent / "results"

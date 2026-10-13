@@ -114,7 +114,7 @@ def test_multi_char_insertion_code_survives_compact_pack():
 
 def test_aho_long_cdr3_survives():
     """AHo numbering used to drop the whole domain when any region carried
-    >26 insertions (see `_annotate_aho_region` gate on `_MAX_INS_LETTERS`).
+    >26 insertions (now the engine's gate on `_MAX_INS_LETTERS`).
     Widening the cap to 52 matches AHo's insertion latitude to the full
     A–Z + AA–ZZ alphabet already used by IMGT.
     """

@@ -19,8 +19,8 @@ from _data import ANARCI_OUTPUT_DIR, load_reference_numbering
 # name -> (sequence, schemes pinned to ANARCI, leading residues ANARCI leaves unaligned)
 EDGE_CASES = {
     # TheraSAbDab solitomab VH: an FW1 insertion (EVQLLEQSG), which Chothia,
-    # Kabat and Martin renumber in _renumber_h_fw1 after smooth_insertions keeps
-    # it. IMGT is left out: it has no fixed FW1 insertion site, so the position
+    # Kabat and Martin renumber by their FW1 rule after smooth_insertions
+    # keeps it. IMGT is left out: it has no fixed FW1 insertion site, so the position
     # follows whichever HMM aligned it (ANARCI 3A, gracer 4A).
     "solitomab_vh": (
         "EVQLLEQSGAELVRPGTSVKISCKASGYAFTNYWLGWVKQRPGHGLEWIGDIFPGSGNIHYNEKFKGKATLTADKS"
@@ -35,7 +35,7 @@ EDGE_CASES = {
         "AADTAVYFCASCGLRSFDWSWGQGTLVTVSS",
         ["imgt", "chothia", "kabat", "martin", "aho"], 6,
     ),
-    # OAS 1287171 lambda light: insertions in CDRL2 (_renumber_l_cdr2) and in
+    # OAS 1287171 lambda light: insertions in CDRL2 and in
     # Chothia light FW3 (placed on 68).
     "oas1287171_vl": (
         "QAVLTQPSSLSASPGASASLTCTLRSGINVGTYRIYWYQQKPGSPPQYLLRYKSDSDKQQGSGVPSRFSGSKDASA"
@@ -143,7 +143,8 @@ def test_fw3_end_surplus_becomes_cdr3_insertions_not_repeated_105():
     # OAS mixed_100k seq39014 (hmmer): an extra residue before C104 and a read
     # that stops inside CDR3. The surplus used to become a second 105 match,
     # which the unbounded-CDR3 branch kept as a duplicate (105, " ") label.
-    from gracer.numbering.schemes.imgt import _imgt_regions
+    from gracer.numbering.schemes.engine import scheme_regions
+    from gracer.numbering.schemes.tables import IMGT
 
     sv = ([((s, "m"), s - 100) for s in range(100, 104)]
           + [((104, "i"), 4), ((104, "m"), 5)]
@@ -152,7 +153,7 @@ def test_fw3_end_surplus_becomes_cdr3_insertions_not_repeated_105():
     assert [state for state, _ in out][3:] == [
         (103, "m"), (104, "m"), (105, "m"), (106, "i"), (106, "m"), (107, "m"),
     ]
-    regions, _, _ = _imgt_regions(out, "A" * 9)
+    regions, _, _ = scheme_regions(out, "A" * 9, IMGT)
     assert regions is not None
     labels = [pos for region in regions for pos, aa in region if aa != "-"]
     assert len(labels) == len(set(labels)) == 9
@@ -164,9 +165,9 @@ def test_fw3_end_surplus_becomes_cdr3_insertions_not_repeated_105():
 def _light_state_vector(extra_deletions=()):
     """Light-chain states: every Chothia 'X' column matched, the 'I' columns
     (empty in a typical light chain) and *extra_deletions* deleted."""
-    from gracer.numbering.schemes.chothia import _CHOTHIA_LIGHT
+    from gracer.numbering.schemes.tables import CHOTHIA_LIGHT
 
-    i_cols = {i + 1 for i, c in enumerate(_CHOTHIA_LIGHT.state_string) if c == "I"}
+    i_cols = CHOTHIA_LIGHT.insertion_states
     sv, idx = [], 0
     for i in range(1, 129):
         if i in i_cols or i in extra_deletions:
@@ -241,7 +242,7 @@ def test_compact_imgt_recodes_a_repeated_label_like_number_imgt():
     # raw labels, so (110, " ") would appear twice. number_imgt re-codes the
     # repeat in gap_missing; the runner's compact path must agree, or the
     # writer drops a residue.
-    from gracer.numbering.schemes.imgt import number_imgt, number_imgt_compact
+    from gracer.numbering.schemes import number_imgt, number_imgt_compact
 
     sv = [((s, "m"), s - 100) for s in range(100, 111)] + [((110, "m"), 11)]
     seq = "A" * 12

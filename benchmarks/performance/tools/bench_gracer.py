@@ -34,10 +34,9 @@ def time_gracer(seqs: list[str], ncpu: int, backend: str, restrict,
     """Wall time for one gracer call. ``annotate`` writes to a temp file that
     is discarded, so the measurement includes output formatting and IO.
 
-    ``scheme`` defaults to IMGT. The non-IMGT schemes take a different code
-    path — IMGT numbers through ``number_imgt_compact`` while the others go
-    through ``_scheme_dispatch`` and ``gap_missing`` — so they need measuring
-    separately when that path changes."""
+    ``scheme`` defaults to IMGT. Every scheme runs the same interpreter, but
+    the tables differ (AHo also goes through ``gap_missing`` for its extra
+    C-terminal position), so measure the others when the engine changes."""
     kw = dict(scheme=scheme, ncpu=ncpu, backend=backend,
               restrict=restrict, species=["Homo sapiens"])
     if api == "annotate":

@@ -53,7 +53,7 @@ _MARTIN_CDR2_NO_FW3_INSERTIONS = (
 
 
 def test_martin_heavy_cdr2_renumbering_survives_the_fw3_branch():
-    """Martin heavy must keep its _renumber_h_cdr2 result when FW3 carries no
+    """Martin heavy must keep its CDR2 renumbering when FW3 carries no
     insertions.
 
     ANARCI 1.3 overwrites index 4 (CDR2) rather than index 5 (FW3) on this

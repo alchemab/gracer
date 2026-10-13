@@ -1,0 +1,302 @@
+"""The numbering schemes as data.
+
+Every scheme is the same two steps over a backend's IMGT state vector:
+
+1. Split the 128 IMGT states into regions and give each aligned residue the
+   label ``state + offset`` of its region. A state the scheme has no position
+   for (``insertion_states``) turns its residue into an insertion on the
+   previous position instead.
+2. Relabel some regions from their length alone, by one of the rules below.
+   A region with no rule keeps the labels from step 1.
+
+The interpreter is :mod:`gracer.numbering.schemes.engine`. The rules and
+positions follow ANARCI's scheme implementations (see LICENSE.ANARCI); the
+references for each are cited beside its table.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True)
+class Anchored:
+    """Fixed base positions, gapped in ``gap_order`` as the region gets
+    shorter, with residues beyond them inserted on ``insert_at`` (A–Z, AA–ZZ).
+
+    ``max_gaps`` bounds how many positions the rule will gap; a shorter region
+    keeps its aligned labels. :data:`ONLY_LONGER` relabels only a region with
+    insertions to place, leaving the aligner's indels alone otherwise. ``bounded`` marks a CDR whose labels are only
+    meaningful when the alignment saw it whole: one the alignment starts or
+    stops inside keeps its aligned labels (see ``cdr_is_bounded``).
+    """
+    gap_order: tuple[int, ...]
+    insert_at: int
+    max_gaps: int | None = None
+    bounded: bool = False
+
+
+@dataclass(frozen=True)
+class FromStart:
+    """An N-terminal region numbered from wherever the alignment starts.
+
+    The base positions run from the region's first aligned label to ``last``;
+    ``gap_first`` (if any) is gapped before the rest, which go from the N
+    terminus. Otherwise as :class:`Anchored`.
+    """
+    last: int
+    insert_at: int
+    gap_first: int | None = None
+    max_gaps: int | None = None
+
+
+@dataclass(frozen=True)
+class Symmetric:
+    """IMGT CDR numbering, ``first`` to ``last``: residues fill from both ends
+    inwards, gaps fall in the middle, and insertions alternate either side of
+    the centre. Always bounded."""
+    first: int
+    last: int
+
+
+Rule = Anchored | FromStart | Symmetric
+
+#: ``max_gaps`` for a rule that only places insertions.
+ONLY_LONGER = -1
+
+
+@dataclass(frozen=True)
+class Region:
+    """IMGT states ``first_state`` up to the next region's first state.
+
+    ``offset`` maps a state to its scheme position; left as None it is minus
+    the number of ``insertion_states`` before ``first_state``, which is what
+    every scheme except AHo uses.
+    """
+    first_state: int
+    rule: Rule | None = None
+    offset: int | None = None
+
+
+@dataclass(frozen=True)
+class Scheme:
+    """One numbering scheme for one chain class."""
+    name: str
+    regions: tuple[Region, ...]
+    insertion_states: frozenset[int] = frozenset()
+    #: AHo numbers one residue past the end of the IMGT domain: when this
+    #: position's predecessor is the last numbered residue and the sequence
+    #: carries on, the next residue takes it.
+    extend_to: int | None = None
+
+    # Per-state lookups, indexed by IMGT state 1–128 (index 0 unused).
+    region_of: tuple[int, ...] = field(init=False, repr=False)
+    is_insertion: tuple[bool, ...] = field(init=False, repr=False)
+    offsets: tuple[int, ...] = field(init=False, repr=False)
+    #: Regions a rule relabels: their insertion codes from step 1 are
+    #: discarded, so running past ZZ there is not an error.
+    relabelled: frozenset[int] = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        starts = [r.first_state for r in self.regions]
+        if starts[0] != 1 or starts != sorted(set(starts)):
+            raise ValueError(f"{self.name}: region starts must ascend from 1")
+        bounds = starts + [_N_STATES + 1]
+        region_of = [0]
+        for i in range(len(starts)):
+            region_of += [i] * (bounds[i + 1] - bounds[i])
+        offsets = tuple(
+            r.offset if r.offset is not None
+            else -sum(1 for s in self.insertion_states if s < r.first_state)
+            for r in self.regions
+        )
+        set_ = object.__setattr__
+        set_(self, "region_of", tuple(region_of))
+        set_(self, "is_insertion", tuple(s in self.insertion_states for s in range(_N_STATES + 1)))
+        set_(self, "offsets", offsets)
+        set_(self, "relabelled", frozenset(i for i, r in enumerate(self.regions) if r.rule))
+
+
+_N_STATES = 128
+
+
+def _states(*spans: tuple[int, int]) -> frozenset[int]:
+    """The IMGT states in the inclusive ``(first, last)`` spans."""
+    return frozenset(s for a, b in spans for s in range(a, b + 1))
+
+
+def _without(first: int, last: int, gap_first: int) -> tuple[int, ...]:
+    """``first..last`` with ``gap_first`` moved to the front of the gap order."""
+    return (gap_first,) + tuple(p for p in range(first, last + 1) if p != gap_first)
+
+
+# ── IMGT ──────────────────────────────────────────────────────────────────────
+# Lefranc et al. 2003. CDR1 27–38, CDR2 56–65, CDR3 105–117; FW insertions stay
+# where the HMM put them, since IMGT accounts for every framework position.
+
+IMGT = Scheme("imgt", (
+    Region(1),
+    Region(27, Symmetric(27, 38)),
+    Region(39),
+    Region(56, Symmetric(56, 65)),
+    Region(66),
+    Region(105, Symmetric(105, 117)),
+    Region(118),
+))
+
+
+# ── Chothia, Kabat, Martin ────────────────────────────────────────────────────
+# Chothia & Lesk 1987 / Al-Lazikani et al. 1997; Kabat et al. 1991; Abhinandan
+# & Martin 2008. The three share their CDR2 and CDR3 rules.
+
+_HEAVY_INSERTIONS = _states((10, 10), (31, 34), (58, 58), (60, 61), (73, 73), (92, 94), (113, 115))
+_LIGHT_INSERTIONS = _states((30, 35), (58, 64), (73, 73), (81, 82), (110, 113))
+
+_H_CDR1_CHOTHIA = Anchored((31, 30, 29, 28, 27, 26, 25, 24, 23, 32, 33), insert_at=31)
+_H_CDR2 = Anchored((52, 51, 50, 53, 54, 55, 56, 57), insert_at=52)
+_H_CDR3 = Anchored((100, 99, 98, 97, 96, 95, 101, 102, 94, 93), insert_at=100, bounded=True)
+_L_CDR2 = Anchored((51, 52, 53, 54), insert_at=52, max_gaps=ONLY_LONGER)
+_L_CDR3 = Anchored((95, 94, 93, 92, 91, 96, 97, 90, 89), insert_at=95, bounded=True)
+
+CHOTHIA_HEAVY = Scheme("chothia", (
+    Region(1, FromStart(last=9, insert_at=6, max_gaps=ONLY_LONGER)),
+    Region(11),
+    Region(24, _H_CDR1_CHOTHIA),
+    Region(39),
+    Region(55, _H_CDR2),
+    # FW3: 82A–C come from the state map; further insertions stay where the
+    # HMM put them (Martin, by contrast, moves them all to 72).
+    Region(66),
+    Region(105, _H_CDR3),
+    Region(118),
+), _HEAVY_INSERTIONS)
+
+CHOTHIA_LIGHT = Scheme("chothia", (
+    Region(1),
+    Region(24, Anchored((31, 32, 33, 34, 30, 29, 28, 27, 26, 25, 24), insert_at=30)),
+    Region(41),
+    Region(57, _L_CDR2),
+    # FW3: insertions on 68, and a single deletion there too; shorter FW3s
+    # keep the HMM's gaps.
+    Region(68, Anchored(_without(55, 88, 68), insert_at=68, max_gaps=1)),
+    Region(105, _L_CDR3),
+    Region(118),
+), _LIGHT_INSERTIONS)
+
+KABAT_HEAVY = Scheme("kabat", (
+    Region(1, FromStart(last=9, insert_at=6, max_gaps=ONLY_LONGER)),
+    Region(11),
+    Region(24, Anchored(tuple(range(35, 22, -1)), insert_at=35)),
+    Region(41),
+    Region(55, _H_CDR2),
+    Region(66),
+    Region(105, _H_CDR3),
+    Region(118),
+), _HEAVY_INSERTIONS)
+
+KABAT_LIGHT = Scheme("kabat", (
+    Region(1),
+    Region(24, Anchored((28, 29, 30, 31, 32, 33, 34, 27, 26, 25, 24), insert_at=27)),
+    Region(41),
+    Region(57, _L_CDR2),
+    # FW3: Kabat was defined by sequence alignment alone, so the HMM places
+    # its insertions.
+    Region(68),
+    Region(105, _L_CDR3),
+    Region(118),
+), _LIGHT_INSERTIONS)
+
+MARTIN_HEAVY = Scheme("martin", (
+    Region(1, FromStart(last=9, insert_at=8, max_gaps=ONLY_LONGER)),
+    Region(11),
+    Region(24, _H_CDR1_CHOTHIA),
+    Region(39),
+    Region(55, _H_CDR2),
+    # FW3: every insertion on 72; deletions stay where the HMM put them.
+    Region(66, Anchored(tuple(range(58, 93)), insert_at=72, max_gaps=ONLY_LONGER)),
+    Region(105, _H_CDR3),
+    Region(118),
+), _states((10, 10), (31, 34), (58, 58), (60, 61), (73, 73), (82, 84), (113, 115)))
+
+# Martin light is Chothia light: Martin is more explicit about where indels go,
+# but for the light chain that adds to the Chothia scheme without changing it.
+MARTIN_LIGHT = CHOTHIA_LIGHT
+
+
+# ── AHo ───────────────────────────────────────────────────────────────────────
+# Honegger & Plückthun 2001, and the reference alignments at
+# https://www.bioc.uzh.ch/plueckthun/antibody/Numbering/Alignment.html.
+# AHo has a position for every residue it saw, so the CDRs are mostly gap
+# orders; the rare insertion goes on the region's centre.
+
+# CDR1 (25–42) is two loops, gapped around 28 and 36 in a chain-specific order.
+# AHo defines only the lengths it observed; past those the order continues
+# with the C-terminal loop, then the N-terminal one, then 31, then the
+# framework. The VH image header on the AHo site is offset by one; the gaps
+# really are centred on 28 and 36. Alpha chains are inconsistent: the paper's
+# "one gap at 28" is followed, removing 28 and 27 before 40.
+_AHO_CDR1 = {
+    "L": (28, 36, 35, 37, 34, 38, 27, 29, 33, 39, 32, 40, 26, 30, 25, 31, 41, 42),
+    "K": (28, 27, 36, 35, 37, 34, 38, 33, 39, 32, 40, 29, 26, 30, 25, 31, 41, 42),
+    "H": (28, 36, 35, 37, 34, 38, 27, 33, 39, 32, 40, 29, 26, 30, 25, 31, 41, 42),
+    "A": (28, 36, 35, 37, 34, 38, 33, 39, 27, 32, 40, 29, 26, 30, 25, 31, 41, 42),
+    "B": (28, 36, 35, 37, 34, 38, 33, 39, 27, 32, 40, 29, 26, 30, 25, 31, 41, 42),
+    "D": (28, 36, 35, 37, 34, 38, 27, 33, 39, 32, 40, 29, 26, 30, 25, 31, 41, 42),
+    # Only one gamma sequence pattern was available; delta's order is copied.
+    "G": (28, 36, 35, 37, 34, 38, 27, 33, 39, 32, 40, 29, 26, 30, 25, 31, 41, 42),
+}
+
+# CDR2 (58–77) gaps symmetrically about 63. The paper puts the second VA gap
+# on 74 and 75, but every VA reference sequence shows it on 73 and 74, which
+# is what is implemented.
+_AHO_CDR2 = (63, 62, 64, 61, 65, 60, 66, 59, 67, 58, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77)
+_AHO_CDR2_ALPHA = (74, 73, 63, 62, 64, 61, 65, 60, 66, 59, 67, 58, 68, 69, 70, 71, 72, 75, 76, 77)
+
+# FW3 (78–93): gaps on 86 then 85, insertions on 85.
+_AHO_FW3 = Anchored((86, 85, 87, 84, 88, 83, 89, 82, 90, 81, 91, 80, 92, 79, 93, 78), insert_at=85)
+
+# CDR3 (107–138): gaps about 123; AHo expects no insertions, but any go on 123.
+_AHO_CDR3 = Anchored(
+    (123, 124, 122, 125, 121, 126, 120, 127, 119, 128, 118, 129, 117, 130, 116, 131,
+     115, 132, 114, 133, 113, 134, 112, 135, 111, 136, 110, 137, 109, 138, 108, 107),
+    insert_at=123, bounded=True,
+)
+
+
+def _aho(chain: str) -> Scheme:
+    return Scheme("aho", (
+        # 1–10: indels on 8. Numbered from the first aligned residue, so an
+        # N-terminal truncation is not mistaken for a deletion at 8.
+        Region(1, FromStart(last=10, insert_at=8, gap_first=8)),
+        Region(11),
+        Region(25, Anchored(_AHO_CDR1[chain], insert_at=36)),
+        Region(41, offset=2),
+        Region(56, Anchored(_AHO_CDR2_ALPHA if chain == "A" else _AHO_CDR2, insert_at=63), offset=2),
+        Region(76, _AHO_FW3, offset=2),
+        Region(92, offset=2),
+        Region(105, _AHO_CDR3, offset=2),
+        Region(118, offset=21),
+    ), extend_to=149)
+
+
+# ── Lookup ────────────────────────────────────────────────────────────────────
+
+_ALL_CHAINS = ("H", "K", "L", "A", "B", "G", "D")
+_HEAVY_LIGHT = {
+    "chothia": (CHOTHIA_HEAVY, CHOTHIA_LIGHT),
+    # chothia_legacy numbers as chothia and differs only in its CDR region
+    # boundaries (output/regions.py).
+    "chothia_legacy": (CHOTHIA_HEAVY, CHOTHIA_LIGHT),
+    "kabat": (KABAT_HEAVY, KABAT_LIGHT),
+    "martin": (MARTIN_HEAVY, MARTIN_LIGHT),
+}
+
+#: scheme name → chain type → table. A missing chain means the scheme does
+#: not define positions for it (Chothia, Kabat and Martin cover IG only).
+SCHEMES: dict[str, dict[str, Scheme]] = {
+    "imgt": dict.fromkeys(_ALL_CHAINS, IMGT),
+    "aho": {c: _aho(c) for c in _ALL_CHAINS},
+    **{
+        name: {"H": heavy, "K": light, "L": light}
+        for name, (heavy, light) in _HEAVY_LIGHT.items()
+    },
+}

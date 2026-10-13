@@ -62,15 +62,16 @@ def test_long_tail_after_105_numbers_without_duplicate_labels():
     # Alignment stops on 105, the first CDR3 state, inside smooth_insertions'
     # 103-105 buffer. Surplus labelled 105 was turned into extra 105 matches,
     # and the writer kept one residue of each run of duplicates. Checked on
-    # _imgt_regions: number_imgt's gap_missing re-codes duplicates, but the
+    # scheme_regions: number_imgt's gap_missing re-codes duplicates, but the
     # runner's number_imgt_compact does not.
-    from gracer.numbering.schemes.imgt import _imgt_regions
+    from gracer.numbering.schemes.engine import scheme_regions
+    from gracer.numbering.schemes.tables import IMGT
 
     seq = "Q" * 81 + "A" * 16 + "FDY"
     sv = [((s, "m"), s - 24) for s in range(24, 106)]
     out = extend_cdr3_to_j_motif(sv, seq, _MOTIFS)
     assert out is not None
-    regions, _, _ = _imgt_regions(out, seq)
+    regions, _, _ = scheme_regions(out, seq, IMGT)
     assert regions is not None
     labels = [pos for region in regions for pos, aa in region if aa != "-"]
     assert len(labels) == len(set(labels)) == len(seq)

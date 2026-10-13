@@ -1,17 +1,20 @@
 """
 Shared infrastructure for all numbering schemes.
 
-Attribution: ``_number_regions``, ``smooth_insertions``, ``gap_missing``, and the
-``_renumber_h_*`` / ``_renumber_l_cdr2`` helpers derived from ANARCI. See LICENSE.ANARCI.
+Attribution: ``_number_regions``, ``smooth_insertions`` and ``gap_missing`` derived
+from ANARCI. See LICENSE.ANARCI.
 """
 
 
 import itertools
-from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from ...exceptions import AlignmentError
+
+if TYPE_CHECKING:
+    from .tables import Scheme
 
 alphabet = (
     list("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
@@ -32,32 +35,6 @@ _SMOOTH_BUF_REGION[117:120] = 5  # 116 < state_id <= 119 (nterm fw4)
 _SMOOTH_BUF_REGION_LIST: list[int] = _SMOOTH_BUF_REGION.tolist()
 
 _MAX_INS_LETTERS = 52  # A–Z + AA–ZZ insertion codes supported per position
-
-def _make_region_dict(chars: str) -> dict[str, int]:
-    """Map each character in chars to its index: e.g. '1234' → {'1':0,'2':1,'3':2,'4':3}."""
-    return {c: i for i, c in enumerate(chars)}
-
-
-@dataclass
-class SchemeParams:
-    """Static configuration for one numbering-scheme variant."""
-    state_string: str
-    region_string: str
-    region_alphabet: str
-    rels: dict[int, int]
-    exclude_deletions: list[int]
-    _region_arr: list[int] = field(init=False, repr=False)
-    _exclude_set: frozenset[int] = field(init=False, repr=False)
-    _n_regions: int = field(init=False, repr=False)
-    _rels_base: list[int] = field(init=False, repr=False)
-
-    def __post_init__(self) -> None:
-        _rid = _make_region_dict(self.region_alphabet)
-        self._region_arr = [_rid[c] for c in self.region_string]
-        self._exclude_set = frozenset(self.exclude_deletions)
-        self._n_regions = len(self.region_alphabet)
-        self._rels_base = [self.rels[i] for i in range(self._n_regions)]
-
 
 # IMGT 117 closes CDR3 in every scheme's region map (Chothia/Kabat H102 and
 # L97, AHo's last CDR3 state); 118 opens FR4.
@@ -100,68 +77,6 @@ def cdr_is_bounded(
         state == (last_state, "m") for state, _ in state_vector
     )
 
-
-def _renumber_h_fw1(
-    region: list[tuple[tuple[int, str], str]],
-    insert_at: int,
-    tail: list[tuple[int, str]],
-) -> list[tuple[tuple[int, str], str]]:
-    """Renumber heavy-chain FW1 placing insertions at insert_at; tail is [(pos,' '),...] appended after."""
-    insertions = sum(1 for r in region if r[0][1] != " ")
-    if not insertions:
-        return region
-    start = region[0][0][0]
-    length = len(region)
-    annotations = (
-        [(p, " ") for p in range(start, insert_at + 1)]
-        + [(insert_at, alphabet[i]) for i in range(insertions)]
-        + list(tail)
-    )
-    return [(annotations[i], region[i][1]) for i in range(length)]
-
-
-def _renumber_h_cdr1_chothia(region: list[tuple[tuple[int, str], str]]) -> list[tuple[tuple[int, str], str]]:
-    """Renumber CDRH1 for Chothia/Martin: insertions placed at 31."""
-    length = len(region)
-    insertions = max(length - 11, 0)
-    if insertions:
-        annotations = (
-            [(p, " ") for p in range(23, 32)]
-            + [(31, alphabet[i]) for i in range(insertions)]
-            + [(32, " "), (33, " ")]
-        )
-    else:
-        annotations = [(p, " ") for p in range(23, 32)][: length - 2] + [
-            (32, " "),
-            (33, " "),
-        ][:length]
-    return [(annotations[i], region[i][1]) for i in range(length)]
-
-
-def _renumber_h_cdr2(region: list[tuple[tuple[int, str], str]]) -> list[tuple[tuple[int, str], str]]:
-    """Renumber CDRH2 for Chothia/Kabat/Martin heavy: insertions placed at 52."""
-    length = len(region)
-    insertions = max(length - 8, 0)
-    annotations = [(50, " "), (51, " "), (52, " ")][: max(0, length - 5)]
-    annotations += [(52, alphabet[i]) for i in range(insertions)]
-    annotations += [(53, " "), (54, " "), (55, " "), (56, " "), (57, " ")][
-        abs(min(0, length - 5)) :
-    ]
-    return [(annotations[i], region[i][1]) for i in range(length)]
-
-
-def _renumber_l_cdr2(region: list[tuple[tuple[int, str], str]]) -> list[tuple[tuple[int, str], str]]:
-    """Renumber CDRL2 for Chothia/Kabat/Martin light: insertions placed at 52."""
-    length = len(region)
-    insertions = max(length - 4, 0)
-    if insertions:
-        annotations = (
-            [(51, " "), (52, " ")]
-            + [(52, alphabet[i]) for i in range(insertions)]
-            + [(53, " "), (54, " ")]
-        )
-        return [(annotations[i], region[i][1]) for i in range(length)]
-    return region
 
 def smooth_insertions(state_vector: list[tuple[tuple[int, str], int | None]]) -> list[tuple[tuple[int, str], int | None]]:
     """
@@ -303,16 +218,17 @@ def smooth_insertions(state_vector: list[tuple[tuple[int, str], int | None]]) ->
 def _number_regions(
     sequence: str,
     state_vector: list[tuple[tuple[int, str], int | None]],
-    params: SchemeParams,
+    scheme: "Scheme",
 ) -> tuple[list[list[tuple[tuple[int, str], str]]], int | None, int | None]:
     """
-    General function to number a sequence and divide it into different regions.
+    Number a sequence by the scheme's state map and divide it into its regions:
+    step 1 of the two in :mod:`gracer.numbering.schemes.tables`.
     """
-    state_string = params.state_string
-    region_arr = params._region_arr
-    exclude_set = params._exclude_set
-    rels_list = list(params._rels_base)  # mutated below; the scheme constant must not be
-    n_regions = params._n_regions
+    is_insertion = scheme.is_insertion
+    region_arr = scheme.region_of
+    exclude_set = scheme.relabelled
+    rels_list = list(scheme.offsets)  # mutated below; the scheme constant must not be
+    n_regions = len(rels_list)
 
     state_vector = smooth_insertions(state_vector)
 
@@ -336,9 +252,9 @@ def _number_regions(
     # later region is entered at its own first state and traversed in full.
     if state_vector:
         first_state_id = state_vector[0][0][0]
-        first_region = region_arr[first_state_id - 1]
+        first_region = region_arr[first_state_id]
         for _sid in range(1, first_state_id):
-            if region_arr[_sid - 1] == first_region and state_string[_sid - 1] == "I":
+            if region_arr[_sid] == first_region and is_insertion[_sid]:
                 rels_list[first_region] -= 1
 
     # Iterate over the aligned state vector
@@ -347,12 +263,12 @@ def _number_regions(
         if (
             state_type != "i" or region is None
         ):  # BUG_FIX - JD 9/4/15 - do not allow a new region to start as an insertion.
-            region = region_arr[state_id - 1]
+            region = region_arr[state_id]
 
         # Check the state_types
         if state_type == "m":  # It is a match
             # Check whether this position is in the scheme as an independent state
-            if state_string[state_id - 1] == "I":  # No, it should be treated as an insertion
+            if is_insertion[state_id]:  # No, it should be treated as an insertion
                 if (
                     previous_state_type != "d"
                 ):  # Unless there was a deletion beforehand in which case this should be a real pos.
@@ -389,7 +305,7 @@ def _number_regions(
             previous_state_type = state_type
 
             # Check whether this position is in the scheme as an independent state
-            if state_string[state_id - 1] == "I":  # No, therefore irrelevant to the scheme.
+            if is_insertion[state_id]:  # No, therefore irrelevant to the scheme.
                 rels_list[region] -= 1  # Update the relative numbering from the imgt states
                 continue
 
@@ -442,50 +358,3 @@ def gap_missing(numbering: list[list[tuple[tuple[int, str], str]]]) -> list[tupl
         taken.add(p)
         num.append((p, a))
     return num[1:]
-
-# Chothia/Kabat/Martin CDR3 layout per chain class: the anchor that takes the
-# insertion codes (100 heavy, 95 light) and the base positions in the order a
-# shorter CDR3 gives them up. The base length is len(positions).
-_CDR3_LAYOUT: dict[str, tuple[int, list[tuple[int, str]]]] = {
-    "heavy": (100, [
-        (100, " "), (99, " "), (98, " "), (97, " "), (96, " "),
-        (95, " "), (101, " "), (102, " "), (94, " "), (93, " "),
-    ]),
-    "light": (95, [
-        (95, " "), (94, " "), (93, " "), (92, " "), (91, " "),
-        (96, " "), (97, " "), (90, " "), (89, " "),
-    ]),
-}
-
-
-def relabel_cdr3(
-    regions: list[list[tuple[tuple[int, str], str]]],
-    index: int,
-    chain_type: str,
-    state_vector: list[tuple[tuple[int, str], int | None]],
-) -> list[tuple[tuple[int, str], str]] | None:
-    """Chothia/Kabat/Martin CDR3 at ``regions[index]``, relabelled from its length.
-
-    Keeps the aligner's labels when the alignment starts or stops inside the
-    CDR (see :func:`cdr_is_bounded`). Returns None when the CDR3 needs more
-    insertions than the anchor has codes for (``_MAX_INS_LETTERS``), i.e. it
-    cannot be numbered.
-
-    Past Z the codes continue AA, BB … ZZ, as IMGT and AHo already do here and
-    as AntPack does for Kabat/Martin. ANARCI declines these CDR3s instead: no
-    published scheme defines codes beyond the single letters.
-    """
-    region = regions[index]
-    if region and not cdr_is_bounded(regions, index, state_vector, CDR3_LAST_STATE):
-        return list(region)
-    anchor, ordered = _CDR3_LAYOUT[chain_type]
-    length = len(region)
-    insertions = max(length - len(ordered), 0)
-    if insertions > _MAX_INS_LETTERS:
-        return None
-    labels = sorted(ordered[max(0, len(ordered) - length):])
-    if insertions:
-        # Spliced in, not sorted: a string sort would put AA between A and B.
-        at = labels.index((anchor, " ")) + 1
-        labels[at:at] = [(anchor, a) for a in alphabet[:insertions]]
-    return [(labels[i], region[i][1]) for i in range(length)]

@@ -217,18 +217,28 @@ one bucket.
 ## Phase 2: Numbering
 
 The state vector from pyhmmer (a list of `(IMGT_position, sequence_index)`
-pairs) is passed to a scheme-specific numbering function. GRACER supports
-IMGT, Chothia, Kabat, Martin, and Aho. IMGT and Aho do not depend on chain
-class and are called directly; the others are a dict lookup that picks the
-heavy or light function by chain class (H vs K/L):
+pairs) is numbered by a scheme table. GRACER supports IMGT, Chothia, Kabat,
+Martin, and Aho; each is declared as data in
+[`numbering/schemes/tables.py`](../gracer/numbering/schemes/tables.py), one
+table per chain class (`SCHEMES[scheme][chain]`; Chothia, Kabat and Martin
+have heavy and light tables and no TCR entries). Every scheme is the same two
+steps:
 
-```python
-_scheme_dispatch = {
-    "chothia": (number_chothia_heavy, number_chothia_light),
-    "kabat":   (number_kabat_heavy,   number_kabat_light),
-    ...
-}
-```
+1. **State map.** The 128 IMGT states are split into regions, and each aligned
+   residue is labelled `state + offset`. A state the scheme has no position
+   for (Chothia heavy IMGT 31–34, for instance) makes its residue an insertion
+   on the previous position.
+2. **Length rules.** Some regions are relabelled from their length alone:
+   - `Anchored`: fixed base positions, gapped in a stated order as the region
+     shortens, with extra residues inserted on one anchor (Chothia H CDR3 on
+     100, Kabat L CDR1 on 27, every AHo CDR).
+   - `FromStart`: the same, counted from wherever the alignment starts (the
+     FW1 rules), so an N-terminal truncation is not read as a deletion.
+   - `Symmetric`: the IMGT CDRs, filled from both ends with insertions either
+     side of the centre.
+
+   A CDR3 rule only applies when the alignment saw the CDR whole; a domain
+   that needs more than the 52 insertion codes at one anchor is declined.
 
 ### Germline assignment
 

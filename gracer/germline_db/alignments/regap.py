@@ -125,7 +125,7 @@ def regap_sequences(sequences: list[str], seed: pyhmmer.plan7.HMM[Alphabet]) -> 
     # Imported here: the numbering package loads germline tables lazily and is
     # not otherwise needed to build a database.
     from ...numbering.hmm import _hmm_alignment_to_states
-    from ...numbering.schemes.imgt import number_imgt
+    from ...numbering.schemes import number_imgt
 
     alphabet = Alphabet.amino()
     block: DigitalSequenceBlock[Alphabet] = DigitalSequenceBlock(alphabet, [

@@ -4,6 +4,7 @@ streaming, and output-format inference. Kept separate from
 I/O in its module.
 """
 import gzip
+import sys
 from pathlib import Path
 from typing import Any, Generator, Iterable, Iterator, Union
 
@@ -35,6 +36,20 @@ def _classify_suffix(path: Path) -> tuple[str, str, bool]:
     is_gz = suffix == ".gz"
     base_suffix = Path(path.stem).suffix.lower() if is_gz else suffix
     return suffix, base_suffix, is_gz
+
+
+def _cell_text(value: Any) -> str:
+    """A sequence or ID cell as text: missing (None, NaN, pandas NA) is ""."""
+    if value is None:
+        return ""
+    if isinstance(value, float) and value != value:
+        return ""
+    # pandas.NA can only turn up if pandas is already loaded; checking for it
+    # must not import pandas into a FASTA or list run.
+    pd = sys.modules.get("pandas")
+    if pd is not None and value is pd.NA:
+        return ""
+    return str(value)
 
 
 def _stream_id_seq_from_file(
@@ -82,10 +97,12 @@ def _stream_id_seq_from_file(
     row_idx = 0
 
     def _pairs(seqs: list[Any], ids: list[Any] | None) -> Iterator[tuple[str, str]]:
+        # A missing sequence is read as "" and comes out as an unannotated
+        # row; a missing ID falls back to the row index.
         nonlocal row_idx
         for k, seq in enumerate(seqs):
-            id_ = ids[k] if ids is not None else None
-            yield (str(id_) if id_ is not None else str(row_idx)), seq
+            id_ = _cell_text(ids[k]) if ids is not None else ""
+            yield (id_ or str(row_idx)), _cell_text(seq)
             row_idx += 1
 
     if suffix == ".parquet":
@@ -106,7 +123,12 @@ def _stream_id_seq_from_file(
     # 'usecols' complaint from inside chunksize).
     header = pd.read_csv(path, delimiter=delimiter, nrows=0)
     columns = _columns(header.columns)
-    reader = pd.read_csv(path, delimiter=delimiter, usecols=columns, chunksize=chunk_size)
+    # Read cells as text: an ID like "007" keeps its zeros, and an empty cell
+    # is "" rather than a NaN float.
+    reader = pd.read_csv(
+        path, delimiter=delimiter, usecols=columns, chunksize=chunk_size,
+        dtype=str, keep_default_na=False,
+    )
     for chunk in reader:
         ids = chunk[id_column].tolist() if len(columns) > 1 else None
         yield from _pairs(chunk[sequence_column].tolist(), ids)
@@ -137,15 +159,16 @@ def _iter_id_seq_pairs(
         return
 
     if isinstance(first, tuple) and len(first) == 2:
-        yield (str(first[0]), str(first[1]))
+        yield (str(first[0]), _cell_text(first[1]))
         for item in it:
-            yield (str(item[0]), str(item[1]))
+            yield (str(item[0]), _cell_text(item[1]))
         return
 
-    # Bare string sequences — synthesise row-index ids.
-    yield ("0", str(first))
+    # Bare string sequences — synthesise row-index ids. A missing one (None,
+    # NaN from a pandas column) is "" and comes out as an unannotated row.
+    yield ("0", _cell_text(first))
     for i, seq in enumerate(it, start=1):
-        yield (str(i), str(seq))
+        yield (str(i), _cell_text(seq))
 
 
 def _infer_output_format(outfile: str) -> str:

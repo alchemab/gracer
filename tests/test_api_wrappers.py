@@ -240,6 +240,50 @@ class TestChunkedTabularReads:
         assert sum(1 for _ in _stream_id_seq_from_file(p, id_column=None, chunk_size=1_000)) == n
 
 
+class TestMissingSequences:
+    """A missing sequence cell (empty in CSV/TSV, null in Parquet, None or NaN
+    in memory) is an unannotated row, not a crash; every input keeps its row.
+    pandas read empty TSV cells as NaN floats, which crashed the
+    pre-classifier with "'float' object has no attribute 'upper'"."""
+
+    @pytest.mark.parametrize("backend", ["hmmer", "nw"])
+    @pytest.mark.parametrize("suffix", [".tsv", ".csv", ".parquet"])
+    def test_file_with_missing_cells(self, tmp_path, suffix, backend):
+        import pandas as pd
+        p = tmp_path / f"in{suffix}"
+        df = pd.DataFrame({"sequence_id": ["a", "b", None, "007"],
+                           "sequence_aa": [VH, None, VL, ""]})
+        if suffix == ".parquet":
+            df.to_parquet(p)
+        else:
+            df.to_csv(p, index=False, sep="\t" if suffix == ".tsv" else ",")
+        results = list(stream(p, backend=backend, ncpu=1))
+        # A missing ID falls back to the row index; "007" stays text.
+        assert [r.sequence_id for r in results] == ["a", "b", "2", "007"]
+        assert [r.sequence for r in results] == [VH, "", VL, ""]
+        assert [bool(r.domains) for r in results] == [True, False, True, False]
+
+    @pytest.mark.parametrize("backend", ["hmmer", "nw"])
+    def test_in_memory_missing_values(self, backend):
+        import pandas as pd
+        results = number(pd.Series([VH, float("nan"), None, pd.NA], dtype=object),
+                         backend=backend, ncpu=1)
+        assert [r.sequence for r in results] == [VH, "", "", ""]
+        assert [bool(r.domains) for r in results] == [True, False, False, False]
+
+    def test_annotate_writes_an_unannotated_row(self, tmp_path):
+        import pandas as pd
+        src = tmp_path / "in.tsv"
+        pd.DataFrame({"sequence_id": ["a", "b"], "sequence_aa": [VH, None]}).to_csv(
+            src, index=False, sep="\t")
+        out = tmp_path / "out.tsv"
+        annotate(str(src), str(out), ncpu=1, backend="nw")
+        rows = pd.read_csv(out, sep="\t", dtype=str, keep_default_na=False)
+        assert rows.sequence_id.tolist() == ["a", "b"]
+        assert rows.annotated.tolist() == ["T", "F"]
+        assert rows.sequence_aa.tolist() == [VH, ""]
+
+
 class TestStreamSequenceIds:
     """stream() labels each result with its input ID, in order, across all
     input shapes."""

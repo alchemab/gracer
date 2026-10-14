@@ -4,6 +4,7 @@ Columns carry the type columns.META_SCHEMA gives them, so a value prints the
 same whichever rows share its file chunk. The old writer typed each chunk
 from its own values, and a chunk whose identities were all 1.0 printed "1".
 """
+
 from __future__ import annotations
 
 import pytest
@@ -23,16 +24,19 @@ def _cells(cols, names, sep="\t"):
     return [line.split(sep)[1:] for line in text.splitlines()]
 
 
-@pytest.mark.parametrize("name,values,expected", [
-    # A float column prints floats even when every value is integral.
-    ("v_aa_identity", [1.0, 1.0, None], ["1.0", "1.0", ""]),
-    ("v_aa_identity", [1.0, 0.95, None], ["1.0", "0.95", ""]),
-    ("evalue", [6.72987118013345e-58, 1e30], ["6.72987118013345e-58", "1e+30"]),
-    ("sequence_start", [1, None, 17], ["1", "", "17"]),
-    ("productive", [True, False, None], ["T", "F", ""]),
-    ("top_score", [181.5372, None, 80.0, 99.995], ["181.54", "", "80.00", "100.00"]),
-    ("v_call", ["IGHV1-2*02", None], ["IGHV1-2*02", ""]),
-])
+@pytest.mark.parametrize(
+    "name,values,expected",
+    [
+        # A float column prints floats even when every value is integral.
+        ("v_aa_identity", [1.0, 1.0, None], ["1.0", "1.0", ""]),
+        ("v_aa_identity", [1.0, 0.95, None], ["1.0", "0.95", ""]),
+        ("evalue", [6.72987118013345e-58, 1e30], ["6.72987118013345e-58", "1e+30"]),
+        ("sequence_start", [1, None, 17], ["1", "", "17"]),
+        ("productive", [True, False, None], ["T", "F", ""]),
+        ("top_score", [181.5372, None, 80.0, 99.995], ["181.54", "", "80.00", "100.00"]),
+        ("v_call", ["IGHV1-2*02", None], ["IGHV1-2*02", ""]),
+    ],
+)
 def test_cells_follow_the_column_type(name, values, expected):
     assert [row[0] for row in _cells(_cols(**{name: values}), [name])] == expected
 
@@ -55,12 +59,13 @@ def test_position_cells_dash_gaps_and_blank_the_unobserved():
     from gracer.numbering.compact import _CompactNumbering
 
     num = _CompactNumbering.from_pairs([((1, " "), "E"), ((2, " "), "-"), ((3, "A"), "Q")])
-    cols = Columns({"sequence_id": ["a", "b"]}, [num.pos.tobytes(), None],
-                   [num.ins, None], [num.aa, None])
+    cols = Columns(
+        {"sequence_id": ["a", "b"]}, [num.pos.tobytes(), None], [num.ins, None], [num.aa, None]
+    )
     text = delimited_text(cols, ["sequence_id"], ["1", "2", "3A", "4"], "\t")
     assert text.splitlines() == ["a\tE\t-\tQ\t", "b\t\t\t\t"]
     table = parquet_table(cols, ["sequence_id"], ["1", "2", "3A", "4"])
-    assert table.column("2").to_pylist() == ["-", None]   # a gap, then not observed
+    assert table.column("2").to_pylist() == ["-", None]  # a gap, then not observed
     assert table.column("4").to_pylist() == [None, None]
 
 
@@ -70,13 +75,17 @@ def test_an_insertion_code_inside_the_stretch_is_a_gap():
     num = _CompactNumbering.from_pairs([((1, " "), "E"), ((2, " "), "V")])
     cols = Columns({"sequence_id": ["a"]}, [num.pos.tobytes()], [num.ins], [num.aa])
     assert delimited_text(cols, ["sequence_id"], ["1", "1A", "2", "3"], "\t") == "a\tE\t-\tV\t\n"
-    assert parquet_table(cols, ["sequence_id"], ["1", "1A", "2", "3"]).column("1A").to_pylist() == ["-"]
+    assert parquet_table(cols, ["sequence_id"], ["1", "1A", "2", "3"]).column("1A").to_pylist() == [
+        "-"
+    ]
 
 
 def test_parquet_keeps_the_schema_types():
-    table = parquet_table(_cols(v_aa_identity=[1.0, None], sequence_start=[1, None],
-                                productive=[True, None]),
-                          ["v_aa_identity", "sequence_start", "productive"], [])
+    table = parquet_table(
+        _cols(v_aa_identity=[1.0, None], sequence_start=[1, None], productive=[True, None]),
+        ["v_aa_identity", "sequence_start", "productive"],
+        [],
+    )
     assert [str(f.type) for f in table.schema] == ["double", "int64", "bool"]
 
 
@@ -99,8 +108,13 @@ def test_position_columns_do_not_depend_on_the_hash_seed():
     root = Path(__file__).resolve().parent.parent
     outs = set()
     for seed in ("0", "1", "2", "3"):
-        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
-                           cwd=root, env={**os.environ, "PYTHONHASHSEED": seed})
+        r = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            cwd=root,
+            env={**os.environ, "PYTHONHASHSEED": seed},
+        )
         assert r.returncode == 0, r.stderr
         outs.add(r.stdout.strip())
     assert len(outs) == 1, outs

@@ -1,5 +1,6 @@
 """fill_fwr1: the FWR1 residues a domain starting inside FWR1 is missing,
 taken from its V call and kept out of everything observed."""
+
 import csv
 
 import numpy as np
@@ -18,6 +19,7 @@ _FILL_COLUMNS = {"fwr1_fill_aa", "fwr1_fill_ambiguous", "fwr1_unfilled"}
 
 # ── Voting rules, on synthetic references ─────────────────────────────────────
 
+
 def _ref(fwr1: str) -> str:
     """A 128-state V row whose first len(fwr1) positions are *fwr1*."""
     return fwr1 + "A" * (128 - len(fwr1))
@@ -32,12 +34,18 @@ def _query(first_pos: int) -> np.ndarray:
 @pytest.fixture
 def refs(monkeypatch):
     """Install *alleles* as the human heavy V references for one test."""
+
     def install(**alleles: str) -> GermlineHit:
-        monkeypatch.setitem(germline.all_germlines, "V", {
-            "H": {"Homo sapiens": {name: _ref(fwr1) for name, fwr1 in alleles.items()}},
-        })
+        monkeypatch.setitem(
+            germline.all_germlines,
+            "V",
+            {
+                "H": {"Homo sapiens": {name: _ref(fwr1) for name, fwr1 in alleles.items()}},
+            },
+        )
         names = sorted(alleles)
         return GermlineHit("Homo sapiens", names[0], 1.0, [("Homo sapiens", n) for n in names])
+
     return install
 
 
@@ -80,6 +88,7 @@ def test_fill_bounds(refs, first_pos, expected):
 
 # ── Through number() ──────────────────────────────────────────────────────────
 
+
 def _domain(seq: str, **kwargs):
     res = number([seq], ncpu=1, restrict={"H"}, **kwargs)[0]
     assert len(res.domains) == 1
@@ -102,7 +111,7 @@ def test_fill_leaves_observed_results_alone():
     plain = _domain(seq, assign_germline=True)
     filled = _domain(seq, fill_fwr1=True)
     assert filled.numbering == plain.numbering
-    assert filled.fwr1_aa == plain.fwr1_aa == VH[8:VH.index("GYTF")]
+    assert filled.fwr1_aa == plain.fwr1_aa == VH[8 : VH.index("GYTF")]
     for key in ("v_gene", "j_gene", "v_aa_mismatch", "j_aa_mismatch"):
         assert filled.germlines[key] == plain.germlines[key]
     assert plain.fwr1_fill_aa is None
@@ -127,6 +136,7 @@ def test_fill_matches_across_backends():
 
 # ── Output columns ────────────────────────────────────────────────────────────
 
+
 def _header(path) -> list[str]:
     with open(path, newline="") as fh:
         return next(csv.reader(fh, delimiter="\t"))
@@ -150,7 +160,9 @@ def test_cli_fill_flag(tmp_path):
     fasta = tmp_path / "in.fasta"
     fasta.write_text(f">cut\n{VH[4:]}\n")
     out = tmp_path / "out.tsv"
-    result = CliRunner().invoke(app, ["annotate", str(fasta), "-o", str(out), "--fill-fwr1", "-p", "1"])
+    result = CliRunner().invoke(
+        app, ["annotate", str(fasta), "-o", str(out), "--fill-fwr1", "-p", "1"]
+    )
     assert result.exit_code == 0, result.output
     with out.open(newline="") as fh:
         (row,) = csv.DictReader(fh, delimiter="\t")

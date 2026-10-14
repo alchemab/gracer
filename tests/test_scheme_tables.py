@@ -4,6 +4,7 @@ Behaviour on real sequences is pinned elsewhere (the ANARCI snapshots in
 test_other_schemes.py, test_scheme_edge_cases.py); these catch a typo in a
 table before it reaches a numbering.
 """
+
 import pytest
 
 from gracer.numbering import StateVector

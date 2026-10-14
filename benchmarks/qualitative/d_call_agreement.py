@@ -32,6 +32,7 @@ Usage (from the repository root):
 Results merge into ``results/d_call_agreement_<dataset>.json`` under
 ``--label``, so an A/B across revisions is two runs with two labels.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -54,9 +55,16 @@ _SPECS = {
     "ots_paired": ("_beta", "B"),
 }
 _COLS = [
-    "sequence_alignment_aa", "cdr3_aa", "productive", "d_call",
-    "d_sequence_start", "d_sequence_end", "cdr3_start",
-    "v_sequence_end", "j_sequence_start", "d_identity",
+    "sequence_alignment_aa",
+    "cdr3_aa",
+    "productive",
+    "d_call",
+    "d_sequence_start",
+    "d_sequence_end",
+    "cdr3_start",
+    "v_sequence_end",
+    "j_sequence_start",
+    "d_identity",
 ]
 # Reference D alignment strata: (name, min nt, max nt exclusive, max mismatches).
 # IgBLAST's shortest D hits are 5-11 nt, barely one or two residues of evidence.
@@ -86,12 +94,15 @@ def load_reference(dataset: str, n: int) -> pd.DataFrame:
     return df
 
 
-def _aa_span(nt_start: float, nt_end: float, cdr3_start: float, cdr3_len: int) -> tuple[int, int] | None:
+def _aa_span(
+    nt_start: float, nt_end: float, cdr3_start: float, cdr3_len: int
+) -> tuple[int, int] | None:
     """CDR3 residue span [start, end) whose codons have ≥2 nt inside [nt_start, nt_end]."""
     if pd.isna(nt_start) or pd.isna(nt_end):
         return None
     hit = [
-        i for i in range(cdr3_len)
+        i
+        for i in range(cdr3_len)
         if min(nt_end, cdr3_start + 3 * i + 2) - max(nt_start, cdr3_start + 3 * i) + 1 >= 2
     ]
     return (hit[0], hit[-1] + 1) if hit else None
@@ -117,14 +128,16 @@ def shuffled_sequence(row: pd.Series, rng: random.Random) -> str:
         return seq
     mid = list(cdr3[lo:hi])
     rng.shuffle(mid)
-    return seq[:at] + cdr3[:lo] + "".join(mid) + cdr3[hi:] + seq[at + len(cdr3):]
+    return seq[:at] + cdr3[:lo] + "".join(mid) + cdr3[hi:] + seq[at + len(cdr3) :]
 
 
 def _genes(call: object) -> set[str]:
     return {a.split("*")[0] for a in call.split(",")} if isinstance(call, str) and call else set()
 
 
-def _locate(cdr3: str, window: str | None, avoid: tuple[int, int] | None = None) -> tuple[int, int] | None:
+def _locate(
+    cdr3: str, window: str | None, avoid: tuple[int, int] | None = None
+) -> tuple[int, int] | None:
     """Span of *window* in *cdr3*, skipping an occurrence that overlaps *avoid*."""
     if not window:
         return None
@@ -145,21 +158,28 @@ def gracer_d_calls(seqs: list[str], chain: str, ncpu: int) -> list[dict]:
     from gracer import number
 
     results = number(
-        seqs, scheme=SCHEME, ncpu=ncpu, assign_germline=True, assign_d_gene=True,
-        restrict={chain}, species=["Homo sapiens"],
+        seqs,
+        scheme=SCHEME,
+        ncpu=ncpu,
+        assign_germline=True,
+        assign_d_gene=True,
+        restrict={chain},
+        species=["Homo sapiens"],
     )
     out = []
     for r in results:
         d = r.domains[0] if r.domains else None
         gl = d.germlines if d is not None and d.germlines else {}
-        out.append({
-            "g_cdr3": d.cdr3_aa if d is not None else None,
-            "g_d_call": d.d_call if d is not None else None,
-            "g_d_window": gl.get("d_region_seq") or None,
-            "g_d_frame": gl.get("d_frame"),
-            "g_d2_call": d.d2_call if d is not None else None,
-            "g_d2_window": gl.get("d2_region_seq") or None,
-        })
+        out.append(
+            {
+                "g_cdr3": d.cdr3_aa if d is not None else None,
+                "g_d_call": d.d_call if d is not None else None,
+                "g_d_window": gl.get("d_region_seq") or None,
+                "g_d_frame": gl.get("d_frame"),
+                "g_d2_call": d.d2_call if d is not None else None,
+                "g_d2_window": gl.get("d2_region_seq") or None,
+            }
+        )
     return out
 
 
@@ -175,7 +195,8 @@ def score(df: pd.DataFrame) -> dict:
         "cdr3_match_rate": round(float(df["cdr3_match"].mean()), 4),
         "reverse_frame_rate": round(float((df["g_d_frame"].fillna(0) < 0).mean()), 4),
         "inverted_share_of_calls": round(
-            float((df["g_d_frame"] < 0).sum() / max(1, df["g_d_call"].notna().sum())), 4,
+            float((df["g_d_frame"] < 0).sum() / max(1, df["g_d_call"].notna().sum())),
+            4,
         ),
         "strata": {},
     }
@@ -198,8 +219,12 @@ def score(df: pd.DataFrame) -> dict:
             "d1_overlaps_ref": round(float(s["d1_overlap"].mean()), 4),
             # Right gene *and* in the right place.
             "gene_and_window": round(float((s["gene_in_d1"] & s["d1_overlap"]).mean()), 4),
-            "mean_d1_genes": round(float(s.loc[called, "n_d1_genes"].mean()), 3) if called.any() else None,
-            "mean_d1_len": round(float(s.loc[called, "d1_len"].mean()), 2) if called.any() else None,
+            "mean_d1_genes": round(float(s.loc[called, "n_d1_genes"].mean()), 3)
+            if called.any()
+            else None,
+            "mean_d1_len": round(float(s.loc[called, "d1_len"].mean()), 2)
+            if called.any()
+            else None,
         }
     return summary
 
@@ -215,25 +240,34 @@ def annotate_rows(df: pd.DataFrame, calls: list[dict]) -> pd.DataFrame:
         d2_genes = _genes(r.g_d2_call)
         cdr3 = r.cdr3_aa
         ref_span = _aa_span(r.d_sequence_start, r.d_sequence_end, r.cdr3_start, len(cdr3))
-        d1_span = _locate(cdr3, r.g_d_window) if r.cdr3_match and isinstance(r.g_d_window, str) else None
-        rows.append({
-            "ref_nt_len": (r.d_sequence_end - r.d_sequence_start + 1) if ref_genes else 0,
-            # d_identity is a percentage over the D alignment.
-            "ref_mm": round((r.d_sequence_end - r.d_sequence_start + 1) * (1 - r.d_identity / 100))
-            if ref_genes and not pd.isna(r.d_identity) else 99,
-            "ref_span": ref_span,
-            "gene_in_d1": bool(ref_genes & d1_genes),
-            "gene_in_any": bool(ref_genes & (d1_genes | d2_genes)),
-            "gene_exact": bool(ref_genes) and d1_genes == ref_genes,
-            "d1_overlap": _overlaps(d1_span, ref_span),
-            "n_d1_genes": len(d1_genes),
-            "d1_len": len(r.g_d_window) if isinstance(r.g_d_window, str) else 0,
-        })
+        d1_span = (
+            _locate(cdr3, r.g_d_window) if r.cdr3_match and isinstance(r.g_d_window, str) else None
+        )
+        rows.append(
+            {
+                "ref_nt_len": (r.d_sequence_end - r.d_sequence_start + 1) if ref_genes else 0,
+                # d_identity is a percentage over the D alignment.
+                "ref_mm": round(
+                    (r.d_sequence_end - r.d_sequence_start + 1) * (1 - r.d_identity / 100)
+                )
+                if ref_genes and not pd.isna(r.d_identity)
+                else 99,
+                "ref_span": ref_span,
+                "gene_in_d1": bool(ref_genes & d1_genes),
+                "gene_in_any": bool(ref_genes & (d1_genes | d2_genes)),
+                "gene_exact": bool(ref_genes) and d1_genes == ref_genes,
+                "d1_overlap": _overlaps(d1_span, ref_span),
+                "n_d1_genes": len(d1_genes),
+                "d1_len": len(r.g_d_window) if isinstance(r.g_d_window, str) else 0,
+            }
+        )
     return pd.concat([df, pd.DataFrame(rows)], axis=1)
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     ap.add_argument("--dataset", default="oas_heavy", choices=list(_SPECS))
     ap.add_argument("--n", type=int, default=20_000)
     ap.add_argument("--ncpu", type=int, default=8)
@@ -269,9 +303,21 @@ def main() -> None:
     print(f"→ {out} [{args.label}]")
 
     if args.per_seq_out:
-        cols = ["cdr3_aa", "d_call", "ref_nt_len", "ref_span", "g_cdr3", "g_d_call",
-                "g_d_window", "g_d_frame", "g_d2_call", "g_d2_window",
-                "gene_in_d1", "gene_exact", "d1_overlap"]
+        cols = [
+            "cdr3_aa",
+            "d_call",
+            "ref_nt_len",
+            "ref_span",
+            "g_cdr3",
+            "g_d_call",
+            "g_d_window",
+            "g_d_frame",
+            "g_d2_call",
+            "g_d2_window",
+            "gene_in_d1",
+            "gene_exact",
+            "d1_overlap",
+        ]
         real[cols].to_csv(args.per_seq_out, sep="\t", index=False)
         print(f"→ {args.per_seq_out}")
 

@@ -15,6 +15,7 @@ Materialising the Struct column into per-row Python objects afterwards (the
 head-to-head "list of objects" comparison) was measured once at ~0.65 s per
 50k sequences, so it does not change immunum's ranking.
 """
+
 from __future__ import annotations
 
 import sys
@@ -34,6 +35,7 @@ from utils import (
 try:
     import immunum.polars as _imp
     import polars as _pl
+
     HAS_IMMUNUM = True
 except ImportError:
     HAS_IMMUNUM = False
@@ -43,9 +45,7 @@ except ImportError:
 def time_immunum(seqs: list[str], chains: list[str]) -> float:
     df = _pl.DataFrame({"sequence": seqs})
     t0 = time.perf_counter()
-    df.with_columns(
-        _imp.number(_pl.col("sequence"), chains=chains, scheme=SCHEME).alias("n")
-    )
+    df.with_columns(_imp.number(_pl.col("sequence"), chains=chains, scheme=SCHEME).alias("n"))
     return time.perf_counter() - t0
 
 
@@ -57,10 +57,13 @@ def main() -> None:
     chains = chain_restrict(args.dataset)["antpack_immunum"]
 
     def per_count(plain: list[str], _named) -> dict[str, list[float]]:
-        return {"immunum_polars": repeat_time(
-            "immunum vectorized (polars Struct column)",
-            lambda: time_immunum(plain, chains), args.repeats,
-        )}
+        return {
+            "immunum_polars": repeat_time(
+                "immunum vectorized (polars Struct column)",
+                lambda: time_immunum(plain, chains),
+                args.repeats,
+            )
+        }
 
     results = sweep_counts(args.dataset, args.counts, per_count)
     save_bench_results(results, args.outdir, f"speed_immunum_{args.dataset}.json")

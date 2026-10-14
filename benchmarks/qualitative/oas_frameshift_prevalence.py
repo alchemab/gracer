@@ -19,6 +19,7 @@ results/data/oas_frameshift_prevalence/.
 Usage (from benchmarks/):
     python qualitative/oas_frameshift_prevalence.py
 """
+
 from __future__ import annotations
 
 import csv
@@ -41,8 +42,19 @@ RESULTS_DIR = Path(__file__).parent / "results"
 CACHE_DIR = RESULTS_DIR / "data" / "oas_frameshift_prevalence"
 
 OAS_SEARCH = "https://opig.stats.ox.ac.uk/webapps/oas/oas_unpaired/"
-OAS_FIELDS = ["Species", "BSource", "BType", "Longitudinal", "Age", "Disease",
-              "Subject", "Vaccine", "Chain", "Isotype", "Primer"]
+OAS_FIELDS = [
+    "Species",
+    "BSource",
+    "BType",
+    "Longitudinal",
+    "Age",
+    "Disease",
+    "Subject",
+    "Vaccine",
+    "Chain",
+    "Isotype",
+    "Primer",
+]
 ENA_SEARCH = "https://www.ebi.ac.uk/ena/portal/api/search"
 
 RUNS_PER_PLATFORM = {"ILLUMINA": 60, "LS454": 30}
@@ -56,17 +68,21 @@ def list_units() -> pd.DataFrame:
     cache = CACHE_DIR / "oas_units.csv"
     if cache.exists():
         return pd.read_csv(cache)
-    html = requests.post(OAS_SEARCH, files={f: (None, "*") for f in OAS_FIELDS},
-                         timeout=600).text
-    table = html[html.find("<table"):html.find("</table>")]
+    html = requests.post(OAS_SEARCH, files={f: (None, "*") for f in OAS_FIELDS}, timeout=600).text
+    table = html[html.find("<table") : html.find("</table>")]
     rows = []
     for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", table, re.S):
-        cells = [re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", c)).strip()
-                 for c in re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S)]
+        cells = [
+            re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", c)).strip()
+            for c in re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S)
+        ]
         if cells:
             rows.append(cells[1:6])
-    links = re.findall(r"(https?://opig\.stats\.ox\.ac\.uk/webapps/ngsdb/unpaired/([^/]+)/csv/"
-                       r"([^\"'\s<]+\.csv\.gz))", html)
+    links = re.findall(
+        r"(https?://opig\.stats\.ox\.ac\.uk/webapps/ngsdb/unpaired/([^/]+)/csv/"
+        r"([^\"'\s<]+\.csv\.gz))",
+        html,
+    )
     if len(links) != len(rows):
         raise RuntimeError(f"{len(rows)} table rows but {len(links)} download links")
     df = pd.DataFrame(rows, columns=["study", "unique", "organism", "isotype", "chain"])
@@ -86,10 +102,16 @@ def ena_platforms(runs: list[str]) -> pd.DataFrame:
         return pd.read_csv(cache)
     parts = []
     for i in range(0, len(runs), 400):
-        r = requests.post(ENA_SEARCH, data={
-            "result": "read_run", "includeAccessions": ",".join(runs[i:i + 400]),
-            "fields": "run_accession,instrument_platform,instrument_model", "format": "tsv",
-        }, timeout=120)
+        r = requests.post(
+            ENA_SEARCH,
+            data={
+                "result": "read_run",
+                "includeAccessions": ",".join(runs[i : i + 400]),
+                "fields": "run_accession,instrument_platform,instrument_model",
+                "format": "tsv",
+            },
+            timeout=120,
+        )
         r.raise_for_status()
         parts.append(pd.read_csv(io.StringIO(r.text), sep="\t"))
         time.sleep(0.5)
@@ -123,7 +145,7 @@ def stream_rows(url: str, n: int) -> pd.DataFrame:
                 break
     if raw:
         lines.append(raw.decode("utf-8", "replace"))
-    reader = csv.reader(lines[1:n + 2])  # line 0 is the OAS metadata header
+    reader = csv.reader(lines[1 : n + 2])  # line 0 is the OAS metadata header
     header = next(reader)
     return pd.DataFrame(list(reader), columns=header)
 
@@ -132,9 +154,13 @@ def unit_counts(row: pd.Series) -> dict:
     df = stream_rows(row["url"], ROWS_PER_UNIT)
     df = df[df["sequence_alignment_aa"] != ""]
     fs = df["j_cigar"].map(net_indel) % 3 != 0
-    dist = pd.Series([first_indel_from_end(a, b) for a, b in
-                      zip(df["j_sequence_alignment"], df["j_germline_alignment"])],
-                     index=df.index)
+    dist = pd.Series(
+        [
+            first_indel_from_end(a, b)
+            for a, b in zip(df["j_sequence_alignment"], df["j_germline_alignment"])
+        ],
+        index=df.index,
+    )
     deep = fs & (dist >= DEEP_NT)
     return {"file": row["file"], "n": len(df), "fs": int(fs.sum()), "deep": int(deep.sum())}
 
@@ -150,22 +176,34 @@ def main() -> None:
     heavy = units[(units["organism"] == "human") & (units["chain"] == "Heavy")]
     runs = sorted({r for r in heavy["run"] if str(r)[:3] in ("SRR", "ERR", "DRR")})
     ena = ena_platforms(runs)
-    heavy = heavy.merge(ena[["run_accession", "instrument_platform"]],
-                        left_on="run", right_on="run_accession", how="left")
+    heavy = heavy.merge(
+        ena[["run_accession", "instrument_platform"]],
+        left_on="run",
+        right_on="run_accession",
+        how="left",
+    )
     share = heavy.groupby("instrument_platform")["unique"].sum()
     share = share / heavy["unique"].sum()
-    print(f"OAS human heavy chain: {heavy['unique'].sum():,} unique sequences in "
-          f"{len(heavy):,} units, {heavy['run'].nunique():,} runs")
+    print(
+        f"OAS human heavy chain: {heavy['unique'].sum():,} unique sequences in "
+        f"{len(heavy):,} units, {heavy['run'].nunique():,} runs"
+    )
     print("Sequence share by platform:", {k: f"{100 * v:.1f}%" for k, v in share.items()})
 
     counts_cache = CACHE_DIR / "unit_counts.csv"
-    done = pd.read_csv(counts_cache) if counts_cache.exists() else pd.DataFrame(
-        columns=["file", "n", "fs", "deep"])
+    done = (
+        pd.read_csv(counts_cache)
+        if counts_cache.exists()
+        else pd.DataFrame(columns=["file", "n", "fs", "deep"])
+    )
     rng = np.random.default_rng(SEED)
     sampled = []
     for platform, k in RUNS_PER_PLATFORM.items():
-        largest = (heavy[heavy["instrument_platform"] == platform]
-                   .sort_values("unique", ascending=False).drop_duplicates("run"))
+        largest = (
+            heavy[heavy["instrument_platform"] == platform]
+            .sort_values("unique", ascending=False)
+            .drop_duplicates("run")
+        )
         pick = largest.iloc[rng.permutation(len(largest))[:k]]
         sampled.append(pick.assign(platform=platform))
     sampled = pd.concat(sampled, ignore_index=True)
@@ -177,8 +215,11 @@ def main() -> None:
         except Exception as exc:  # a missing or malformed unit is skipped, not fatal
             print(f"    skipped {row['file']}: {exc}", flush=True)
             continue
-        print(f"    {row['platform']:8s} {row['file']:34s} n={c['n']:,} "
-              f"fs={c['fs']} deep={c['deep']}", flush=True)
+        print(
+            f"    {row['platform']:8s} {row['file']:34s} n={c['n']:,} "
+            f"fs={c['fs']} deep={c['deep']}",
+            flush=True,
+        )
         done = pd.concat([done, pd.DataFrame([c])], ignore_index=True)
         done.to_csv(counts_cache, index=False)
 
@@ -190,15 +231,21 @@ def main() -> None:
     for platform, grp in res.groupby("platform"):
         for col in ("fs", "deep"):
             est = weighted_rate(grp, col)
-            bs = [weighted_rate(grp.iloc[boot.integers(0, len(grp), len(grp))], col)
-                  for _ in range(BOOTSTRAP)]
+            bs = [
+                weighted_rate(grp.iloc[boot.integers(0, len(grp), len(grp))], col)
+                for _ in range(BOOTSTRAP)
+            ]
             lo, hi = np.percentile(bs, [2.5, 97.5])
-            print(f"{platform:8s} {col:4s} {100 * est:6.2f}%  (95% CI {100 * lo:.2f}–{100 * hi:.2f}%)"
-                  f"  units={len(grp)}")
+            print(
+                f"{platform:8s} {col:4s} {100 * est:6.2f}%  (95% CI {100 * lo:.2f}–{100 * hi:.2f}%)"
+                f"  units={len(grp)}"
+            )
             overall[col] += share.get(platform, 0) * est
-    print(f"\nOAS-wide (weighted by platform share, Illumina + 454 only): "
-          f"J-frameshifted {100 * overall['fs']:.2f}%, deep {100 * overall['deep']:.2f}% "
-          f"≈ {overall['deep'] * heavy['unique'].sum():,.0f} sequences")
+    print(
+        f"\nOAS-wide (weighted by platform share, Illumina + 454 only): "
+        f"J-frameshifted {100 * overall['fs']:.2f}%, deep {100 * overall['deep']:.2f}% "
+        f"≈ {overall['deep'] * heavy['unique'].sum():,.0f} sequences"
+    )
 
 
 if __name__ == "__main__":

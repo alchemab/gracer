@@ -20,6 +20,7 @@ row per sequence per tool) and a printed summary table.
 Run (from repo root, gracer conda env):
     python benchmarks/qualitative/light_chain_vj_attribution.py --n 2000
 """
+
 from __future__ import annotations
 
 import argparse
@@ -78,8 +79,9 @@ def _germline_template_row(chain_type: str, kind: str, base_call: str) -> str | 
     return None
 
 
-def _identity_over_span(numbering_map: dict[int, str], template: str,
-                         span: tuple[int, int]) -> float | None:
+def _identity_over_span(
+    numbering_map: dict[int, str], template: str, span: tuple[int, int]
+) -> float | None:
     """Position-wise identity on template positions [start, end] that are non-gap."""
     matches = 0
     total = 0
@@ -95,8 +97,9 @@ def _identity_over_span(numbering_map: dict[int, str], template: str,
 
 def _gracer_identities(seqs: list[str], backend: str, label: str) -> list[dict]:
     """Run GRACER, capture full and truncated V/J identity per sequence."""
-    kwargs = dict(scheme="imgt", assign_germline=True,
-                  species=["Homo sapiens"], restrict={"K", "L"})
+    kwargs = dict(
+        scheme="imgt", assign_germline=True, species=["Homo sapiens"], restrict={"K", "L"}
+    )
     if backend == "igblastp":
         # igblastp expects restrict as a set (not list); different call signature
         kwargs = dict(assign_germline=True, species=["Homo sapiens"], restrict={"K", "L"})
@@ -108,10 +111,19 @@ def _gracer_identities(seqs: list[str], backend: str, label: str) -> list[dict]:
     out = []
     for i, sr in enumerate(result):
         if sr is None or not sr.domains:
-            out.append({"seq_idx": i, "tool": label, "chain": None,
-                         "v_gene": None, "j_gene": None,
-                         "v_identity_full": None, "j_identity_full": None,
-                         "v_identity_trunc": None, "j_identity_trunc": None})
+            out.append(
+                {
+                    "seq_idx": i,
+                    "tool": label,
+                    "chain": None,
+                    "v_gene": None,
+                    "j_gene": None,
+                    "v_identity_full": None,
+                    "j_identity_full": None,
+                    "v_identity_trunc": None,
+                    "j_identity_trunc": None,
+                }
+            )
             continue
         d = sr.domains[0]
         germlines = d.germlines or {}
@@ -134,10 +146,19 @@ def _gracer_identities(seqs: list[str], backend: str, label: str) -> list[dict]:
                 if j_template:
                     j_ident_trunc = _identity_over_span(nmap, j_template, (118, 128))
 
-        out.append({"seq_idx": i, "tool": label, "chain": d.chain_type,
-                     "v_gene": v_gene, "j_gene": j_gene,
-                     "v_identity_full": v_ident_full, "j_identity_full": j_ident_full,
-                     "v_identity_trunc": v_ident_trunc, "j_identity_trunc": j_ident_trunc})
+        out.append(
+            {
+                "seq_idx": i,
+                "tool": label,
+                "chain": d.chain_type,
+                "v_gene": v_gene,
+                "j_gene": j_gene,
+                "v_identity_full": v_ident_full,
+                "j_identity_full": j_ident_full,
+                "v_identity_trunc": v_ident_trunc,
+                "j_identity_trunc": j_ident_trunc,
+            }
+        )
     return out
 
 
@@ -148,15 +169,27 @@ def _anarci_identities(seqs: list[str]) -> list[dict]:
         return []
     named = [(f"seq_{i}", s) for i, s in enumerate(seqs)]
     numbering, alignment_details, _ = anarci_fn(
-        named, scheme="imgt", assign_germline=True, allowed_species=["human"],
+        named,
+        scheme="imgt",
+        assign_germline=True,
+        allowed_species=["human"],
     )
     out = []
     for i, (nums, dets) in enumerate(zip(numbering, alignment_details)):
         if not nums or not dets:
-            out.append({"seq_idx": i, "tool": "anarci", "chain": None,
-                         "v_gene": None, "j_gene": None,
-                         "v_identity_full": None, "j_identity_full": None,
-                         "v_identity_trunc": None, "j_identity_trunc": None})
+            out.append(
+                {
+                    "seq_idx": i,
+                    "tool": "anarci",
+                    "chain": None,
+                    "v_gene": None,
+                    "j_gene": None,
+                    "v_identity_full": None,
+                    "j_identity_full": None,
+                    "v_identity_trunc": None,
+                    "j_identity_trunc": None,
+                }
+            )
             continue
         det = dets[0]
         germlines = det.get("germlines", {})
@@ -166,11 +199,19 @@ def _anarci_identities(seqs: list[str]) -> list[dict]:
         j_gene = j_pair[0][1] if j_pair[0] else None
         v_ident = v_pair[1]
         j_ident = j_pair[1]
-        out.append({"seq_idx": i, "tool": "anarci",
-                     "chain": det.get("chain_type"),
-                     "v_gene": v_gene, "j_gene": j_gene,
-                     "v_identity_full": v_ident, "j_identity_full": j_ident,
-                     "v_identity_trunc": None, "j_identity_trunc": None})
+        out.append(
+            {
+                "seq_idx": i,
+                "tool": "anarci",
+                "chain": det.get("chain_type"),
+                "v_gene": v_gene,
+                "j_gene": j_gene,
+                "v_identity_full": v_ident,
+                "j_identity_full": j_ident,
+                "v_identity_trunc": None,
+                "j_identity_trunc": None,
+            }
+        )
     return out
 
 
@@ -187,17 +228,38 @@ def _antpack_identities(seqs: list[str]) -> list[dict]:
             alignment = sca.analyze_seq(seq)
             chain = alignment[2]
             v_gene, j_gene, v_pident, j_pident, err = vjt.assign_vj_genes(
-                alignment, seq, "human", mode="identity",
+                alignment,
+                seq,
+                "human",
+                mode="identity",
             )
-            out.append({"seq_idx": i, "tool": "antpack", "chain": chain,
-                         "v_gene": v_gene, "j_gene": j_gene,
-                         "v_identity_full": v_pident, "j_identity_full": j_pident,
-                         "v_identity_trunc": None, "j_identity_trunc": None})
+            out.append(
+                {
+                    "seq_idx": i,
+                    "tool": "antpack",
+                    "chain": chain,
+                    "v_gene": v_gene,
+                    "j_gene": j_gene,
+                    "v_identity_full": v_pident,
+                    "j_identity_full": j_pident,
+                    "v_identity_trunc": None,
+                    "j_identity_trunc": None,
+                }
+            )
         except Exception:
-            out.append({"seq_idx": i, "tool": "antpack", "chain": None,
-                         "v_gene": None, "j_gene": None,
-                         "v_identity_full": None, "j_identity_full": None,
-                         "v_identity_trunc": None, "j_identity_trunc": None})
+            out.append(
+                {
+                    "seq_idx": i,
+                    "tool": "antpack",
+                    "chain": None,
+                    "v_gene": None,
+                    "j_gene": None,
+                    "v_identity_full": None,
+                    "j_identity_full": None,
+                    "v_identity_trunc": None,
+                    "j_identity_trunc": None,
+                }
+            )
     return out
 
 
@@ -208,22 +270,29 @@ def _summary(df: pd.DataFrame) -> None:
         n_j = sub["j_identity_full"].notna().sum()
         mean_v = sub["v_identity_full"].mean()
         mean_j = sub["j_identity_full"].mean()
-        print(f"  {tool}: n_v={n_v}, n_j={n_j}, "
-              f"mean_v_ident={mean_v:.4f}, mean_j_ident={mean_j:.4f}")
+        print(
+            f"  {tool}: n_v={n_v}, n_j={n_j}, mean_v_ident={mean_v:.4f}, mean_j_ident={mean_j:.4f}"
+        )
 
     gracer_df = df[df["tool"] == "gracer-nw"].copy()
     if not gracer_df.empty:
         delta_v = (gracer_df["v_identity_full"] - gracer_df["v_identity_trunc"]).dropna()
         delta_j = (gracer_df["j_identity_full"] - gracer_df["j_identity_trunc"]).dropna()
-        print("\n=== GRACER-NW attribution rule: full vs truncated (positive delta = full > truncated) ===")
-        print(f"  V-identity: mean delta = {delta_v.mean():+.4f}, "
-              f"median = {delta_v.median():+.4f}, "
-              f"# > 0: {(delta_v > 0).sum()}, # < 0: {(delta_v < 0).sum()}, "
-              f"# == 0: {(delta_v == 0).sum()}")
-        print(f"  J-identity: mean delta = {delta_j.mean():+.4f}, "
-              f"median = {delta_j.median():+.4f}, "
-              f"# > 0: {(delta_j > 0).sum()}, # < 0: {(delta_j < 0).sum()}, "
-              f"# == 0: {(delta_j == 0).sum()}")
+        print(
+            "\n=== GRACER-NW attribution rule: full vs truncated (positive delta = full > truncated) ==="
+        )
+        print(
+            f"  V-identity: mean delta = {delta_v.mean():+.4f}, "
+            f"median = {delta_v.median():+.4f}, "
+            f"# > 0: {(delta_v > 0).sum()}, # < 0: {(delta_v < 0).sum()}, "
+            f"# == 0: {(delta_v == 0).sum()}"
+        )
+        print(
+            f"  J-identity: mean delta = {delta_j.mean():+.4f}, "
+            f"median = {delta_j.median():+.4f}, "
+            f"# > 0: {(delta_j > 0).sum()}, # < 0: {(delta_j < 0).sum()}, "
+            f"# == 0: {(delta_j == 0).sum()}"
+        )
 
     print("\n=== Cross-tool V/J-identity agreement (delta = gracer-nw − other) ===")
     for metric in ("v_identity_full", "j_identity_full"):
@@ -234,27 +303,35 @@ def _summary(df: pd.DataFrame) -> None:
             joint = wide[["gracer-nw", other]].dropna()
             if len(joint) == 0:
                 continue
-            delta = (joint["gracer-nw"] - joint[other])
-            print(f"  {metric:>18s}  vs {other:>18s}: n={len(joint)}, "
-                  f"mean delta = {delta.mean():+.4f}, "
-                  f"median = {delta.median():+.4f}, "
-                  f"mean |delta| = {delta.abs().mean():.4f}, "
-                  f"# exact = {(delta.abs() < 1e-6).sum()}")
+            delta = joint["gracer-nw"] - joint[other]
+            print(
+                f"  {metric:>18s}  vs {other:>18s}: n={len(joint)}, "
+                f"mean delta = {delta.mean():+.4f}, "
+                f"median = {delta.median():+.4f}, "
+                f"mean |delta| = {delta.abs().mean():.4f}, "
+                f"# exact = {(delta.abs() < 1e-6).sum()}"
+            )
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--n", type=int, default=2000)
-    ap.add_argument("--tools", nargs="+", default=["gracer", "antpack", "igblastp", "anarci"],
-                    choices=["gracer", "antpack", "igblastp", "anarci"])
+    ap.add_argument(
+        "--tools",
+        nargs="+",
+        default=["gracer", "antpack", "igblastp", "anarci"],
+        choices=["gracer", "antpack", "igblastp", "anarci"],
+    )
     args = ap.parse_args()
 
     print(f"Loading {args.n} light-chain sequences from paired OAS 1287171 …")
     df_seqs = _load_paired_light(args.n)
     seqs = df_seqs["seq"].tolist()
-    print(f"  loaded {len(seqs)} sequences "
-          f"(kappa: {(df_seqs['locus'] == 'K').sum()}, "
-          f"lambda: {(df_seqs['locus'] == 'L').sum()})")
+    print(
+        f"  loaded {len(seqs)} sequences "
+        f"(kappa: {(df_seqs['locus'] == 'K').sum()}, "
+        f"lambda: {(df_seqs['locus'] == 'L').sum()})"
+    )
 
     rows = []
     if "gracer" in args.tools:

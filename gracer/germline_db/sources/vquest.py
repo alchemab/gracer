@@ -39,7 +39,7 @@ from .genedb import (
 )
 
 GITHUB_API = "https://api.github.com/repos/aretasg/vquest-releases/contents/releases"
-RAW_BASE   = "https://raw.githubusercontent.com/aretasg/vquest-releases/main/releases"
+RAW_BASE = "https://raw.githubusercontent.com/aretasg/vquest-releases/main/releases"
 
 
 # AIRR locus → gene-prefix FASTA files V-QUEST publishes for that locus.
@@ -112,22 +112,23 @@ def list_release_files(release_dir: str) -> list[str]:
         f"main:releases/{release_dir}"
     )
     resp = session.get(
-        url, params={"recursive": "1"},
-        headers={"Accept": "application/vnd.github.v3+json"}, timeout=10,
+        url,
+        params={"recursive": "1"},
+        headers={"Accept": "application/vnd.github.v3+json"},
+        timeout=10,
     )
     resp.raise_for_status()
     tree = resp.json()
     if tree.get("truncated"):
         raise RuntimeError(f"GitHub truncated the file listing of {release_dir}.")
     return [
-        e["path"] for e in tree["tree"]
+        e["path"]
+        for e in tree["tree"]
         if e.get("type") == "blob" and e["path"].endswith(".fasta.gz")
     ]
 
 
-def _download_fasta(
-    release_dir: str, dir_name: str, ig_or_tr: str, gene_prefix: str
-) -> str | None:
+def _download_fasta(release_dir: str, dir_name: str, ig_or_tr: str, gene_prefix: str) -> str | None:
     """Return the FASTA text at the archive URL, or ``None`` on 404.
 
     Files are stored gzipped in the archive; see :func:`._http.fetch_text`.

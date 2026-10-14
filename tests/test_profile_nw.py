@@ -10,6 +10,7 @@ Covers:
 
 The CLI's --backend nw path is covered by test_cli.py::TestCLIIsALayerOverTheAPI.
 """
+
 import numpy as np
 from _data import LYSOZYME, VH, VL
 
@@ -106,7 +107,9 @@ class TestProfileNW:
             if state_type == "d":
                 assert seq_idx is None, "deletion should have seq_idx=None"
             else:
-                assert seq_idx is not None and seq_idx >= 0, "match/insertion should have seq_idx>=0"
+                assert seq_idx is not None and seq_idx >= 0, (
+                    "match/insertion should have seq_idx>=0"
+                )
 
     def test_match_positions_are_strictly_ascending(self):
         _, states = _profile_nw(_encode(VH), _h_profile())
@@ -218,9 +221,7 @@ class TestRunProfileNW:
         # profiles rather than silently falling back to every profile —
         # matches HMMER's honest "zero hits" behaviour and lets the caller
         # detect a misconfigured species restriction.
-        _, svs, _, _ = run_profile_nw(
-            [("0", VH)], hmmer_species=["Nonexistent species XYZ"]
-        )[0]
+        _, svs, _, _ = run_profile_nw([("0", VH)], hmmer_species=["Nonexistent species XYZ"])[0]
         assert svs == []
 
     def test_empty_input_returns_empty(self):
@@ -261,7 +262,9 @@ class TestPreClassifier:
 
     def test_threads_match_serial(self):
         seqs = [VH, VL, LYSOZYME] * 4
-        assert predict_chain_types(seqs, self._all(), ncpu=3) == predict_chain_types(seqs, self._all())
+        assert predict_chain_types(seqs, self._all(), ncpu=3) == predict_chain_types(
+            seqs, self._all()
+        )
 
     def test_bucket_profiles_none_for_single_bucket(self):
         assert bucket_profiles(get_filtered_profiles("germline", None, {"H"})) is None
@@ -292,7 +295,10 @@ class TestPreClassifier:
         for seq in seqs:
             enc = _encode(seq)
             for p in profiles:
-                assert _ungapped_score(enc, p.pssm) == self._reference_ungapped(enc, p.pssm), (seq[:12], p.name)
+                assert _ungapped_score(enc, p.pssm) == self._reference_ungapped(enc, p.pssm), (
+                    seq[:12],
+                    p.name,
+                )
 
     def test_batch_scores_match_per_sequence(self):
         profiles = self._all()
@@ -313,7 +319,7 @@ class TestPreClassifier:
         cols = _bucket_columns(self._all())
         rng = np.random.default_rng(0)
         scores = rng.uniform(0, 60, size=(5000, len(self._all()))).astype(np.float32)
-        scores[:50] = 35.0                                   # every bucket tied
+        scores[:50] = 35.0  # every bucket tied
         scores[50:100, cols[0][1]] = scores[50:100, cols[1][1]].max(axis=1, keepdims=True) + 10.0
         lens = rng.integers(80, 200, size=5000)
         expected = [_decide_bucket(scores[i], int(lens[i]), cols) for i in range(5000)]

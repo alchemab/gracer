@@ -11,6 +11,7 @@ For each (cell, donor) in download_manifest.tsv:
 
 Per-(cell, donor) QC counts written to pools/qc_report.tsv.
 """
+
 from __future__ import annotations
 
 import csv
@@ -54,13 +55,21 @@ def parse_isotype_from_meta(local_path: Path) -> str:
 def load_paired_heavy(local_path: Path) -> pd.DataFrame:
     """Read Jaffe paired CSV; return heavy chain only."""
     cols = [
-        "sequence_alignment_aa_heavy", "productive_heavy", "stop_codon_heavy",
-        "locus_heavy", "vj_in_frame_heavy", "fwr4_aa_heavy", "cdr3_aa_heavy",
+        "sequence_alignment_aa_heavy",
+        "productive_heavy",
+        "stop_codon_heavy",
+        "locus_heavy",
+        "vj_in_frame_heavy",
+        "fwr4_aa_heavy",
+        "cdr3_aa_heavy",
         "Isotype_heavy",
     ]
     df = pd.read_csv(
-        local_path, skiprows=1, usecols=lambda c: c in cols,
-        dtype=str, low_memory=False,
+        local_path,
+        skiprows=1,
+        usecols=lambda c: c in cols,
+        dtype=str,
+        low_memory=False,
     )
     df = df.rename(columns={c: c.removesuffix("_heavy") for c in df.columns})
     return df
@@ -68,12 +77,20 @@ def load_paired_heavy(local_path: Path) -> pd.DataFrame:
 
 def load_unpaired(local_path: Path) -> pd.DataFrame:
     cols = [
-        "sequence_alignment_aa", "productive", "stop_codon", "locus",
-        "vj_in_frame", "fwr4_aa", "cdr3_aa",
+        "sequence_alignment_aa",
+        "productive",
+        "stop_codon",
+        "locus",
+        "vj_in_frame",
+        "fwr4_aa",
+        "cdr3_aa",
     ]
     df = pd.read_csv(
-        local_path, skiprows=1, usecols=lambda c: c in cols,
-        dtype=str, low_memory=False,
+        local_path,
+        skiprows=1,
+        usecols=lambda c: c in cols,
+        dtype=str,
+        low_memory=False,
     )
     df["isotype"] = parse_isotype_from_meta(local_path)
     return df.rename(columns={"Isotype": "isotype"} if "Isotype" in df.columns else {})
@@ -119,8 +136,7 @@ def process_group(cell: str, donor: str, rows: list[dict]) -> dict:
             print(f"  MISSING: {local}", file=sys.stderr)
             continue
         try:
-            df = (load_paired_heavy(local) if kind == "paired"
-                  else load_unpaired(local))
+            df = load_paired_heavy(local) if kind == "paired" else load_unpaired(local)
         except Exception as e:
             print(f"  ERR reading {local.name}: {e}", file=sys.stderr)
             continue
@@ -129,8 +145,7 @@ def process_group(cell: str, donor: str, rows: list[dict]) -> dict:
             df["isotype"] = r.get("isotype", "")
         frames.append(df)
     if not frames:
-        return {"cell": cell, "donor": donor, "n_pooled": 0,
-                "n_post_qc": 0, "n_sampled": 0}
+        return {"cell": cell, "donor": donor, "n_pooled": 0, "n_post_qc": 0, "n_sampled": 0}
     pooled = pd.concat(frames, ignore_index=True)
     n_pooled = len(pooled)
     filtered, qc_counts = qc_filter(pooled)
@@ -142,9 +157,16 @@ def process_group(cell: str, donor: str, rows: list[dict]) -> dict:
     out.insert(0, "cell", cell)
     out_path = POOLS_DIR / f"{cell}__{donor}.csv.gz"
     out.to_csv(out_path, index=False, compression="gzip")
-    return {"cell": cell, "donor": donor, "kind": kind,
-            "n_files": len(rows), "n_pooled": n_pooled, **qc_counts,
-            "n_sampled": n_sample, "out": str(out_path.relative_to(BASE))}
+    return {
+        "cell": cell,
+        "donor": donor,
+        "kind": kind,
+        "n_files": len(rows),
+        "n_pooled": n_pooled,
+        **qc_counts,
+        "n_sampled": n_sample,
+        "out": str(out_path.relative_to(BASE)),
+    }
 
 
 def main():
@@ -159,9 +181,11 @@ def main():
         print(f"[{cell:16s} {donor:20s}] {len(rows)} files", end=" ... ", flush=True)
         s = process_group(cell, donor, rows)
         summaries.append(s)
-        print(f"pooled={s.get('n_pooled',0):>7d}  "
-              f"post_qc={s.get('dedup', s.get('n_post_qc',0)):>7d}  "
-              f"sampled={s.get('n_sampled',0):>5d}")
+        print(
+            f"pooled={s.get('n_pooled', 0):>7d}  "
+            f"post_qc={s.get('dedup', s.get('n_post_qc', 0)):>7d}  "
+            f"sampled={s.get('n_sampled', 0):>5d}"
+        )
 
     # QC report TSV
     rpt = pd.DataFrame(summaries)

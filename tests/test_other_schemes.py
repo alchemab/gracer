@@ -12,7 +12,7 @@ from gracer import number
     "tcr_name,expected_chain_type",
     [
         ("tcr_alpha", "A"),
-        ("tcr_beta",  "B"),
+        ("tcr_beta", "B"),
     ],
 )
 def test_tcr_chain_type_and_backend_consistency(tcr_name, expected_chain_type):
@@ -63,19 +63,24 @@ def test_martin_heavy_cdr2_renumbering_survives_the_fw3_branch():
     upstream result puts them on 53) and what antpack produces independently.
     Regression guard: the whole point is that we do NOT match ANARCI here.
     """
-    res = number([_MARTIN_CDR2_NO_FW3_INSERTIONS], scheme="martin", ncpu=1,
-                 backend="hmmer", restrict={"H"})
+    res = number(
+        [_MARTIN_CDR2_NO_FW3_INSERTIONS], scheme="martin", ncpu=1, backend="hmmer", restrict={"H"}
+    )
     assert len(res[0].domains) == 1
-    cdr2 = [(p, c, a) for (p, c), a in res[0].domains[0].numbering
-            if a != "-" and 50 <= p <= 58]
+    cdr2 = [(p, c, a) for (p, c), a in res[0].domains[0].numbering if a != "-" and 50 <= p <= 58]
     assert cdr2 == [
-        (50, " ", "S"), (51, " ", "I"), (52, " ", "Y"), (53, " ", "Y"),
-        (54, " ", "S"), (55, " ", "G"), (56, " ", "S"), (57, " ", "T"),
+        (50, " ", "S"),
+        (51, " ", "I"),
+        (52, " ", "Y"),
+        (53, " ", "Y"),
+        (54, " ", "S"),
+        (55, " ", "G"),
+        (56, " ", "S"),
+        (57, " ", "T"),
         (58, " ", "Y"),
     ], cdr2
     # No gap inside the CDR2 window, which the discarded-renumbering path left.
-    gaps = [(p, c) for (p, c), a in res[0].domains[0].numbering
-            if a == "-" and 50 <= p <= 58]
+    gaps = [(p, c) for (p, c), a in res[0].domains[0].numbering if a == "-" and 50 <= p <= 58]
     assert not gaps, f"unexpected CDR2 gap: {gaps}"
 
 
@@ -86,9 +91,7 @@ def test_martin_heavy_cdr2_renumbering_survives_the_fw3_branch():
 # gap_missing, both the conserved Cys and the first CDR3 residue were emitted
 # as (93, " "), and the AIRR writer — which keys rows on the position — kept
 # only the second, silently dropping a residue.
-_FW3_CDR3_SEAM_COLLISION = (
-    "GRFTISRDNSKNTLSLQMNSLTTEDTATYYCAREDYSEYTIDYWGQGTLVTVSS"
-)
+_FW3_CDR3_SEAM_COLLISION = "GRFTISRDNSKNTLSLQMNSLTTEDTATYYCAREDYSEYTIDYWGQGTLVTVSS"
 
 
 @pytest.mark.parametrize("scheme", ["chothia", "kabat", "martin"])
@@ -102,12 +105,12 @@ def test_fw3_cdr3_seam_does_not_collide(scheme):
     correctly the Cys sits at 92 and no repair is needed. immunum and anarcii
     both number this sequence the same way.
     """
-    res = number([_FW3_CDR3_SEAM_COLLISION], scheme=scheme, ncpu=1,
-                 backend="hmmer", restrict={"H"})
+    res = number([_FW3_CDR3_SEAM_COLLISION], scheme=scheme, ncpu=1, backend="hmmer", restrict={"H"})
     pairs = list(res[0].domains[0].numbering)
     keys = [p for p, _ in pairs]
-    assert len(keys) == len(set(keys)), \
+    assert len(keys) == len(set(keys)), (
         f"duplicate positions: {[k for k in keys if keys.count(k) > 1]}"
+    )
     window = [(p, c, a) for (p, c), a in pairs if 92 <= p <= 94 and a != "-"]
     assert window == [(92, " ", "C"), (93, " ", "A"), (94, " ", "R")], window
 
@@ -129,20 +132,20 @@ def test_fw3_numbering_is_invariant_to_n_terminal_truncation(scheme):
     one position high — for this sequence the conserved Cys moved 92 -> 93 at
     exactly the truncation that skips Chothia FW3's first "I" state (73).
     """
+
     def cys_position(seq):
         res = number([seq], scheme=scheme, ncpu=1, backend="hmmer", restrict={"H"})
         if not res[0].domains:
             return None
         return next(
-            (p for p, a in res[0].domains[0].numbering
-             if a == "C" and 85 <= p[0] <= 96),
+            (p for p, a in res[0].domains[0].numbering if a == "C" and 85 <= p[0] <= 96),
             None,
         )
 
     full = cys_position(_TRUNCATION_VH)
     assert full == (92, " "), full
     seen = {}
-    for k in range(60, 69):          # spans the state-73 boundary at k=65
+    for k in range(60, 69):  # spans the state-73 boundary at k=65
         pos = cys_position(_TRUNCATION_VH[k:])
         if pos is not None:
             seen[k] = pos
@@ -158,16 +161,17 @@ def test_numbering_positions_are_unique(scheme):
     for r in number(seqs, scheme=scheme, ncpu=1, backend="hmmer", restrict={"H"}):
         for d in r.domains:
             keys = [p for p, _ in d.numbering]
-            assert len(keys) == len(set(keys)), (scheme, sorted(
-                k for k in set(keys) if keys.count(k) > 1))
+            assert len(keys) == len(set(keys)), (
+                scheme,
+                sorted(k for k in set(keys) if keys.count(k) > 1),
+            )
 
 
 def test_gap_missing_resolves_a_seam_collision_directly():
     """Unit-level: two regions whose seam positions collide."""
     from gracer.numbering.schemes._base import gap_missing
 
-    regions = [[((92, " "), "Y"), ((93, " "), "C")],
-               [((93, " "), "A"), ((94, " "), "R")]]
+    regions = [[((92, " "), "Y"), ((93, " "), "C")], [((93, " "), "A"), ((94, " "), "R")]]
     out = gap_missing(regions)
     keys = [p for p, _ in out]
     assert len(keys) == len(set(keys)), out
@@ -191,20 +195,22 @@ def test_seam_collision_loses_no_residue_in_airr_output(scheme, tmp_path):
 
     from gracer import annotate
 
-    d = number([_FW3_CDR3_SEAM_COLLISION], scheme=scheme, ncpu=1,
-               backend="hmmer", restrict={"H"})[0].domains[0]
+    d = number([_FW3_CDR3_SEAM_COLLISION], scheme=scheme, ncpu=1, backend="hmmer", restrict={"H"})[
+        0
+    ].domains[0]
     n_numbering = sum(1 for _p, a in d.numbering if a != "-")
     regions = d._regions()
-    n_regions = sum(len(regions.get(k) or "") for k in
-                    ("fwr1", "cdr1", "fwr2", "cdr2", "fwr3", "cdr3", "fwr4"))
+    n_regions = sum(
+        len(regions.get(k) or "") for k in ("fwr1", "cdr1", "fwr2", "cdr2", "fwr3", "cdr3", "fwr4")
+    )
 
     out = tmp_path / f"{scheme}.tsv"
-    annotate([_FW3_CDR3_SEAM_COLLISION], str(out), scheme=scheme, ncpu=1,
-             backend="hmmer", restrict={"H"})
+    annotate(
+        [_FW3_CDR3_SEAM_COLLISION], str(out), scheme=scheme, ncpu=1, backend="hmmer", restrict={"H"}
+    )
     with open(out) as fh:
         row = next(iter(csv.DictReader(fh, delimiter="\t")))
-    n_row = sum(1 for k, v in row.items()
-                if k and k[0].isdigit() and v not in ("", "-"))
+    n_row = sum(1 for k, v in row.items() if k and k[0].isdigit() and v not in ("", "-"))
 
     assert n_numbering == n_regions == n_row, (
         f"{scheme}: numbering={n_numbering} regions={n_regions} airr_row={n_row}"
@@ -215,8 +221,7 @@ def test_seam_collision_loses_no_residue_in_airr_output(scheme, tmp_path):
 # frameshifted (`VGPGNPGHRLL` is WGQGTLVTVSS read out of frame), so HMMER's
 # alignment stops inside the CDR3. The J motif recovers the CDR3 up to `FDP`.
 _UNBOUNDED_CDR3_READ = (
-    "WVRQAPGQGLEWMGGIIPIFGTANYAQKFQGRVTITADKSTSTAYMELSSLRSEDTAVYYC"
-    "ARDETIVGTPNPFNWFDPVGPGNPGHRLL"
+    "WVRQAPGQGLEWMGGIIPIFGTANYAQKFQGRVTITADKSTSTAYMELSSLRSEDTAVYYCARDETIVGTPNPFNWFDPVGPGNPGHRLL"
 )
 # The same read with its J motif mutated (FDP -> FDA): nothing marks where the
 # CDR3 ends, so the alignment's own stopping point must stand.
@@ -267,8 +272,7 @@ def test_unbounded_cdr3_keeps_the_hmm_contiguous_numbering(scheme):
 def test_unbounded_cdr3_is_numbered_through_its_j_motif(backend):
     """The CDR3 runs to IGHJ5's FDP, whose P is IMGT 117; the frameshifted tail
     after it stays unnumbered rather than being passed as CDR3 or FR4."""
-    d = number([_UNBOUNDED_CDR3_READ], ncpu=1, backend=backend,
-               restrict={"H"})[0].domains[0]
+    d = number([_UNBOUNDED_CDR3_READ], ncpu=1, backend=backend, restrict={"H"})[0].domains[0]
     assert d.cdr3_aa == "ARDETIVGTPNPFNWFDP"
     assert d.fwr4_aa == ""
     assert d.end == _UNBOUNDED_CDR3_READ.index("WFDP") + 3
@@ -281,24 +285,25 @@ def test_unbounded_cdr3_regions_keep_every_numbered_residue(scheme):
     """Relabelling moves positions only — region extraction must lose nothing."""
     from gracer.output.regions import extract_regions
 
-    res = number([_UNBOUNDED_CDR3_READ], scheme=scheme, ncpu=1,
-                 backend="hmmer", restrict={"H"})
+    res = number([_UNBOUNDED_CDR3_READ], scheme=scheme, ncpu=1, backend="hmmer", restrict={"H"})
     domain = res[0].domains[0]
     regions = extract_regions(domain.numbering, scheme, "H")
     rebuilt = "".join(
-        regions.get(k, "")
-        for k in ("fwr1", "cdr1", "fwr2", "cdr2", "fwr3", "cdr3", "fwr4")
+        regions.get(k, "") for k in ("fwr1", "cdr1", "fwr2", "cdr2", "fwr3", "cdr3", "fwr4")
     )
     assert rebuilt == "".join(a for _p, a in domain.numbering if a != "-")
 
 
 def test_complete_short_cdr3_still_gets_the_imgt_gap_pattern():
     """The guard must not fire when FR4 is present: a short CDR3 is still gapped."""
-    got = [(p, a) for p, a in _numbered(_SHORT_COMPLETE_CDR3, "imgt")
-           if 104 <= p[0] <= 118]
+    got = [(p, a) for p, a in _numbered(_SHORT_COMPLETE_CDR3, "imgt") if 104 <= p[0] <= 118]
     assert got == [
-        ((104, " "), "C"), ((105, " "), "A"), ((106, " "), "R"),
-        ((116, " "), "D"), ((117, " "), "Y"), ((118, " "), "W"),
+        ((104, " "), "C"),
+        ((105, " "), "A"),
+        ((106, " "), "R"),
+        ((116, " "), "D"),
+        ((117, " "), "Y"),
+        ((118, " "), "W"),
     ], got
 
 

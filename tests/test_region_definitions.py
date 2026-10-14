@@ -9,6 +9,7 @@ These tests are deliberately literal. A failure here is not necessarily a bug:
 it means a documented boundary changed, and §S3, the Table 2 footnote and
 Supplementary Table S3 need changing with it.
 """
+
 from __future__ import annotations
 
 import pytest
@@ -27,56 +28,112 @@ from gracer.output.regions import (
 # the AbM definitions.
 EXPECTED: dict[str, dict[str, tuple[int, int]]] = {
     "imgt": {
-        "fwr1": (1, 26), "cdr1": (27, 38), "fwr2": (39, 55), "cdr2": (56, 65),
-        "fwr3": (66, 104), "cdr3": (105, 117), "fwr4": (118, 128),
+        "fwr1": (1, 26),
+        "cdr1": (27, 38),
+        "fwr2": (39, 55),
+        "cdr2": (56, 65),
+        "fwr3": (66, 104),
+        "cdr3": (105, 117),
+        "fwr4": (118, 128),
     },
     "chothia_H": {
-        "fwr1": (1, 25), "cdr1": (26, 32), "fwr2": (33, 51), "cdr2": (52, 56),
-        "fwr3": (57, 95), "cdr3": (96, 101), "fwr4": (102, 113),
+        "fwr1": (1, 25),
+        "cdr1": (26, 32),
+        "fwr2": (33, 51),
+        "cdr2": (52, 56),
+        "fwr3": (57, 95),
+        "cdr3": (96, 101),
+        "fwr4": (102, 113),
     },
     "chothia_L": {
-        "fwr1": (1, 25), "cdr1": (26, 32), "fwr2": (33, 49), "cdr2": (50, 52),
-        "fwr3": (53, 90), "cdr3": (91, 96), "fwr4": (97, 109),
+        "fwr1": (1, 25),
+        "cdr1": (26, 32),
+        "fwr2": (33, 49),
+        "cdr2": (50, 52),
+        "fwr3": (53, 90),
+        "cdr3": (91, 96),
+        "fwr4": (97, 109),
     },
     "chothia_legacy_H": {
-        "fwr1": (1, 25), "cdr1": (26, 32), "fwr2": (33, 51), "cdr2": (52, 56),
-        "fwr3": (57, 94), "cdr3": (95, 102), "fwr4": (103, 113),
+        "fwr1": (1, 25),
+        "cdr1": (26, 32),
+        "fwr2": (33, 51),
+        "cdr2": (52, 56),
+        "fwr3": (57, 94),
+        "cdr3": (95, 102),
+        "fwr4": (103, 113),
     },
     "chothia_legacy_L": {
-        "fwr1": (1, 23), "cdr1": (24, 34), "fwr2": (35, 49), "cdr2": (50, 56),
-        "fwr3": (57, 88), "cdr3": (89, 97), "fwr4": (98, 109),
+        "fwr1": (1, 23),
+        "cdr1": (24, 34),
+        "fwr2": (35, 49),
+        "cdr2": (50, 56),
+        "fwr3": (57, 88),
+        "cdr3": (89, 97),
+        "fwr4": (98, 109),
     },
     "kabat_H": {
-        "fwr1": (1, 30), "cdr1": (31, 35), "fwr2": (36, 49), "cdr2": (50, 65),
-        "fwr3": (66, 94), "cdr3": (95, 102), "fwr4": (103, 113),
+        "fwr1": (1, 30),
+        "cdr1": (31, 35),
+        "fwr2": (36, 49),
+        "cdr2": (50, 65),
+        "fwr3": (66, 94),
+        "cdr3": (95, 102),
+        "fwr4": (103, 113),
     },
     "kabat_L": {
-        "fwr1": (1, 23), "cdr1": (24, 34), "fwr2": (35, 49), "cdr2": (50, 56),
-        "fwr3": (57, 88), "cdr3": (89, 97), "fwr4": (98, 107),
+        "fwr1": (1, 23),
+        "cdr1": (24, 34),
+        "fwr2": (35, 49),
+        "cdr2": (50, 56),
+        "fwr3": (57, 88),
+        "cdr3": (89, 97),
+        "fwr4": (98, 107),
     },
     "martin_H": {
-        "fwr1": (1, 25), "cdr1": (26, 35), "fwr2": (36, 49), "cdr2": (50, 58),
-        "fwr3": (59, 94), "cdr3": (95, 102), "fwr4": (103, 113),
+        "fwr1": (1, 25),
+        "cdr1": (26, 35),
+        "fwr2": (36, 49),
+        "cdr2": (50, 58),
+        "fwr3": (59, 94),
+        "cdr3": (95, 102),
+        "fwr4": (103, 113),
     },
     "martin_L": {
-        "fwr1": (1, 23), "cdr1": (24, 34), "fwr2": (35, 49), "cdr2": (50, 56),
-        "fwr3": (57, 88), "cdr3": (89, 97), "fwr4": (98, 109),
+        "fwr1": (1, 23),
+        "cdr1": (24, 34),
+        "fwr2": (35, 49),
+        "cdr2": (50, 56),
+        "fwr3": (57, 88),
+        "cdr3": (89, 97),
+        "fwr4": (98, 109),
     },
     "aho": {
-        "fwr1": (1, 25), "cdr1": (26, 42), "fwr2": (43, 57), "cdr2": (58, 77),
-        "fwr3": (78, 106), "cdr3": (107, 138), "fwr4": (139, 149),
+        "fwr1": (1, 25),
+        "cdr1": (26, 42),
+        "fwr2": (43, 57),
+        "cdr2": (58, 77),
+        "fwr3": (78, 106),
+        "cdr3": (107, 138),
+        "fwr4": (139, 149),
     },
 }
 
 # bioinf.org.uk/abs/info.html, "CDR definitions" table. The AbM column is what
 # `martin` implements; the Chothia column is what `chothia` implements; the set
 # that page's 2021-06-28 changelog records as superseded is `chothia_legacy`.
-BIOINF_CHOTHIA = {"H": {"cdr1": (26, 32), "cdr2": (52, 56), "cdr3": (96, 101)},
-                  "L": {"cdr1": (26, 32), "cdr2": (50, 52), "cdr3": (91, 96)}}
-BIOINF_ABM     = {"H": {"cdr1": (26, 35), "cdr2": (50, 58), "cdr3": (95, 102)},
-                  "L": {"cdr1": (24, 34), "cdr2": (50, 56), "cdr3": (89, 97)}}
-BIOINF_PRE2021 = {"H": {"cdr1": (26, 32), "cdr2": (52, 56), "cdr3": (95, 102)},
-                  "L": {"cdr1": (24, 34), "cdr2": (50, 56), "cdr3": (89, 97)}}
+BIOINF_CHOTHIA = {
+    "H": {"cdr1": (26, 32), "cdr2": (52, 56), "cdr3": (96, 101)},
+    "L": {"cdr1": (26, 32), "cdr2": (50, 52), "cdr3": (91, 96)},
+}
+BIOINF_ABM = {
+    "H": {"cdr1": (26, 35), "cdr2": (50, 58), "cdr3": (95, 102)},
+    "L": {"cdr1": (24, 34), "cdr2": (50, 56), "cdr3": (89, 97)},
+}
+BIOINF_PRE2021 = {
+    "H": {"cdr1": (26, 32), "cdr2": (52, 56), "cdr3": (95, 102)},
+    "L": {"cdr1": (24, 34), "cdr2": (50, 56), "cdr3": (89, 97)},
+}
 
 
 class TestBoundariesArePinned:
@@ -102,7 +159,7 @@ class TestTableIsStructurallySound:
         on dict order in the _POS_TO_REGION precompute.
         """
         spans = [_REGION_DEFS[key][label] for label in REGION_LABELS]
-        for (start, end) in spans:
+        for start, end in spans:
             assert start <= end, f"{key}: inverted span {(start, end)}"
         for (_, end), (next_start, _) in zip(spans, spans[1:]):
             assert next_start == end + 1, f"{key}: {end} -> {next_start} is not contiguous"
@@ -169,20 +226,22 @@ class TestExtractRegionsHonoursTheBoundaries:
     @pytest.mark.parametrize(
         "scheme,chain_type,key",
         [
-            ("imgt", "H", "imgt"), ("imgt", "K", "imgt"),
+            ("imgt", "H", "imgt"),
+            ("imgt", "K", "imgt"),
             ("aho", "H", "aho"),
-            ("chothia", "H", "chothia_H"), ("chothia", "K", "chothia_L"),
+            ("chothia", "H", "chothia_H"),
+            ("chothia", "K", "chothia_L"),
             ("chothia", "L", "chothia_L"),
-            ("kabat", "H", "kabat_H"), ("kabat", "L", "kabat_L"),
-            ("martin", "H", "martin_H"), ("martin", "K", "martin_L"),
+            ("kabat", "H", "kabat_H"),
+            ("kabat", "L", "kabat_L"),
+            ("martin", "H", "martin_H"),
+            ("martin", "K", "martin_L"),
             ("chothia_legacy", "H", "chothia_legacy_H"),
             ("chothia_legacy", "K", "chothia_legacy_L"),
             ("chothia_legacy", "L", "chothia_legacy_L"),
         ],
     )
-    def test_each_residue_lands_in_the_region_its_position_defines(
-        self, scheme, chain_type, key
-    ):
+    def test_each_residue_lands_in_the_region_its_position_defines(self, scheme, chain_type, key):
         # One residue at every defined position, so each region must come back
         # with exactly as many residues as its span is wide.
         numbering = [((pos, " "), "A") for pos in sorted(_POS_TO_REGION[key])]
@@ -192,9 +251,7 @@ class TestExtractRegionsHonoursTheBoundaries:
 
     def test_gaps_are_excluded_but_do_not_shift_the_split(self):
         key = "imgt"
-        numbering = [
-            ((pos, " "), "-" if pos % 2 else "A") for pos in sorted(_POS_TO_REGION[key])
-        ]
+        numbering = [((pos, " "), "-" if pos % 2 else "A") for pos in sorted(_POS_TO_REGION[key])]
         regions = extract_regions(numbering, "imgt", "H")
         for label, (start, end) in _REGION_DEFS[key].items():
             expected = sum(1 for pos in range(start, end + 1) if pos % 2 == 0)

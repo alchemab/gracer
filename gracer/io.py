@@ -3,6 +3,7 @@ streaming, and output-format inference. Kept separate from
 :mod:`gracer.runner.core` so the orchestration logic doesn't have to carry file
 I/O in its module.
 """
+
 import gzip
 import sys
 from pathlib import Path
@@ -21,9 +22,7 @@ def read_fasta(filename: str) -> Generator[tuple[str, str], None, None]:
     Read a fasta file (plain or gzipped) and yield (description, sequence) tuples.
     Streams records one at a time to avoid loading millions of sequences into memory.
     """
-    opener = (
-        gzip.open(filename, "rt") if filename.endswith(".gz") else open(filename, "r")
-    )
+    opener = gzip.open(filename, "rt") if filename.endswith(".gz") else open(filename, "r")
     with opener as fh:
         for r in SeqIO.parse(fh, "fasta"):
             yield (r.description, str(r.seq))
@@ -125,8 +124,12 @@ def _stream_id_seq_from_file(
     # Read cells as text: an ID like "007" keeps its zeros, and an empty cell
     # is "" rather than a NaN float.
     reader = pd.read_csv(
-        path, delimiter=delimiter, usecols=columns, chunksize=chunk_size,
-        dtype=str, keep_default_na=False,
+        path,
+        delimiter=delimiter,
+        usecols=columns,
+        chunksize=chunk_size,
+        dtype=str,
+        keep_default_na=False,
     )
     for chunk in reader:
         ids = chunk[id_column].tolist() if len(columns) > 1 else None
@@ -148,7 +151,9 @@ def _iter_id_seq_pairs(
     ``next()``; the peeked item is re-emitted so no data is lost.
     """
     if isinstance(input, (str, Path)):
-        yield from _stream_id_seq_from_file(input, sequence_column=sequence_column, id_column=id_column)
+        yield from _stream_id_seq_from_file(
+            input, sequence_column=sequence_column, id_column=id_column
+        )
         return
 
     it: Iterator[Any] = iter(input)

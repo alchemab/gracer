@@ -9,6 +9,7 @@ Usage:
     python bench_regions.py --dataset oas_heavy --counts 50000 --ncpu 10
     python bench_regions.py --dataset oas_heavy --counts 1000 10000 50000 --anarcii
 """
+
 from __future__ import annotations
 
 import shutil
@@ -31,6 +32,7 @@ from utils import (
 
 try:
     from gracer import number as _run_gracer
+
     HAS_GRACER = True
 except ImportError:
     HAS_GRACER = False
@@ -47,16 +49,18 @@ def _extract_all_regions(results) -> None:
 
 def time_gracer(seqs: list[str], ncpu: int, backend: str, restrict) -> float:
     t0 = time.perf_counter()
-    results = _run_gracer(seqs, scheme=SCHEME, ncpu=ncpu, backend=backend,
-                          restrict=restrict, species=["Homo sapiens"])
+    results = _run_gracer(
+        seqs, scheme=SCHEME, ncpu=ncpu, backend=backend, restrict=restrict, species=["Homo sapiens"]
+    )
     _extract_all_regions(results)
     return time.perf_counter() - t0
 
 
 def time_gracer_igblastp(seqs: list[str], ncpu: int, restrict) -> float:
     t0 = time.perf_counter()
-    results = _run_gracer(seqs, backend="igblastp", ncpu=ncpu,
-                          restrict=restrict, species=["Homo sapiens"])
+    results = _run_gracer(
+        seqs, backend="igblastp", ncpu=ncpu, restrict=restrict, species=["Homo sapiens"]
+    )
     _extract_all_regions(results)
     return time.perf_counter() - t0
 
@@ -65,6 +69,7 @@ def time_gracer_igblastp(seqs: list[str], ncpu: int, restrict) -> float:
 
 try:
     from antpack import SingleChainAnnotator as _SCA
+
     HAS_ANTPACK = True
 except ImportError:
     HAS_ANTPACK = False
@@ -88,6 +93,7 @@ def time_antpack(seqs: list[str], chains: list[str]) -> float:
 try:
     import immunum.polars as _imp
     import polars as _pl
+
     HAS_IMMUNUM = True
 except ImportError:
     HAS_IMMUNUM = False
@@ -107,6 +113,7 @@ def time_immunum(seqs: list[str], chains: list[str]) -> float:
 
 try:
     from anarcii import Anarcii as _Anarcii
+
     HAS_ANARCII = True
 except ImportError:
     HAS_ANARCII = False
@@ -128,12 +135,11 @@ def time_anarcii(seqs: list[str]) -> float:
 
 # ── Runner ────────────────────────────────────────────────────────────────────
 
+
 def main() -> None:
     parser = make_bench_parser(__doc__ or "")
-    parser.add_argument("--backends", nargs="+", default=["hmmer", "nw"],
-                        choices=["hmmer", "nw"])
-    parser.add_argument("--anarcii", action="store_true",
-                        help="Include ANARCII (very slow on CPU)")
+    parser.add_argument("--backends", nargs="+", default=["hmmer", "nw"], choices=["hmmer", "nw"])
+    parser.add_argument("--anarcii", action="store_true", help="Include ANARCII (very slow on CPU)")
     args = parser.parse_args()
 
     restrict = chain_restrict(args.dataset)
@@ -142,8 +148,7 @@ def main() -> None:
         out: dict[str, list[float]] = {}
         if HAS_GRACER:
             if "nw" in args.backends:
-                time_gracer(plain[:min(100, len(plain))], args.ncpu,
-                            "nw", restrict["gracer"])
+                time_gracer(plain[: min(100, len(plain))], args.ncpu, "nw", restrict["gracer"])
             for backend in args.backends:
                 key = f"gracer_{backend}"
                 out[key] = repeat_time(
@@ -178,7 +183,9 @@ def main() -> None:
         if args.anarcii:
             if HAS_ANARCII:
                 out["anarcii"] = repeat_time(
-                    "ANARCII", lambda: time_anarcii(plain), args.repeats,
+                    "ANARCII",
+                    lambda: time_anarcii(plain),
+                    args.repeats,
                 )
             else:
                 print("  WARNING: anarcii not installed; skipping", file=sys.stderr)

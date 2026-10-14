@@ -1,4 +1,5 @@
 """Unit tests for the calibrated BLOSUM62 FR2-tetrad VHH probability score."""
+
 from __future__ import annotations
 
 import pytest
@@ -8,8 +9,9 @@ from gracer import number
 from gracer.annotation.vhh_score import compute_vhh_score
 
 
-def _numbering_with_tetrad(pos1: int, pos2: int, pos3: int, pos4: int,
-                            aa1: str, aa2: str, aa3: str, aa4: str) -> list:
+def _numbering_with_tetrad(
+    pos1: int, pos2: int, pos3: int, pos4: int, aa1: str, aa2: str, aa3: str, aa4: str
+) -> list:
     """Build a minimal numbering list containing only the four tetrad positions."""
     return [
         ((pos1, " "), aa1),

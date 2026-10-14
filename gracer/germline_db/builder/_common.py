@@ -1,4 +1,5 @@
 """Progress reporting, failure and file hashing shared by the build steps."""
+
 import hashlib
 from contextlib import contextmanager
 from pathlib import Path
@@ -38,7 +39,6 @@ def _reporting(reporter: "_Reporter | None") -> Iterator[None]:
         yield
     finally:
         _reporter = previous
-
 
 
 def _fail(msg: str) -> NoReturn:

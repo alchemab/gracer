@@ -4,7 +4,6 @@ Shared infrastructure for all numbering schemes.
 Attribution: ``smooth_insertions`` derived from ANARCI. See LICENSE.ANARCI.
 """
 
-
 import itertools
 
 import numpy as np
@@ -12,9 +11,7 @@ import numpy as np
 from ...exceptions import AlignmentError
 
 alphabet = (
-    list("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
-    + [c * 2 for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"]
-    + [" "]
+    list("ABCDEFGHIJKLMNOPQRSTUVWXYZ") + [c * 2 for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"] + [" "]
 )
 
 # Buffer-region lookup for smooth_insertions, indexed by state_id (0–129).
@@ -106,7 +103,7 @@ def _smooth_zone(zone: list[_SmoothPair]) -> list[_SmoothPair]:
     if region % 2:
         # Start of a framework: surplus residues are insertions before the
         # zone's three matches, so they stay in the CDR.
-        states = [pattern[0]] * surplus + pattern[max(4 - len(residues), 1):]
+        states = [pattern[0]] * surplus + pattern[max(4 - len(residues), 1) :]
     else:
         # End of a framework: surplus residues are insertions in the CDR, not
         # repeats of its first match state: a CDR the alignment starts or
@@ -122,19 +119,20 @@ def _smooth_fw1(zone: list[_SmoothPair]) -> list[_SmoothPair]:
     The residues then take consecutive match states ending at the zone's
     matches, so the insertions become the leading states instead."""
     n_ins = sum(t == "i" for (_s, t), _ in zone)
-    leading_dels = zone[0][0][0] - 1        # states before the path's first
+    leading_dels = zone[0][0][0] - 1  # states before the path's first
     for (_s, t), si in zone:
         if t != "d" and si is not None:
             break
         leading_dels += 1
     matches = [s for s, _ in zone if s[1] == "m"]
     if leading_dels < n_ins or not matches:
-        return zone   # the insertions may be wrong, but the alignment places them
+        return zone  # the insertions may be wrong, but the alignment places them
 
     residues = [c for c in zone if c[0][1] != "d"]
     first = matches[0][0]
     lead = [(p, "m") for p in range(first - (len(residues) - len(matches)), first)]
     return [(s, si) for s, (_, si) in zip(lead + matches, residues)]
+
 
 def _free_insertion_code(pos: int, taken: set[tuple[int, str]]) -> tuple[int, str]:
     """The first ``(pos, code)`` at *pos* not already in *taken*."""
@@ -146,7 +144,9 @@ def _free_insertion_code(pos: int, taken: set[tuple[int, str]]) -> tuple[int, st
     )
 
 
-def gap_missing(numbering: list[list[tuple[tuple[int, str], str]]]) -> list[tuple[tuple[int, str], str]]:
+def gap_missing(
+    numbering: list[list[tuple[tuple[int, str], str]]],
+) -> list[tuple[tuple[int, str], str]]:
     """
     Place gaps when a number is missing between two numbered residues. All
     supported schemes are continuously numbered, so a position skipped inside
@@ -169,7 +169,7 @@ def gap_missing(numbering: list[list[tuple[tuple[int, str], str]]]) -> list[tupl
         return []
     gapped: list[tuple[tuple[int, str], str]] = []
     taken: set[tuple[int, str]] = set()
-    last = labelled[0][0][0]   # no gaps before the first label
+    last = labelled[0][0][0]  # no gaps before the first label
     for label, aa in labelled:
         pos = label[0]
         for gap in range(last + 1, pos):

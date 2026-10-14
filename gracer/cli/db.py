@@ -25,6 +25,7 @@ class Preset(str, Enum):
     vhh = "vhh"
     vnar = "vnar"
 
+
 db_app = typer.Typer(
     name="db",
     help="Manage the germline HMM database.",
@@ -36,56 +37,75 @@ db_app = typer.Typer(
 
 @db_app.command("build")
 def build(
-    build_config: Annotated[str, typer.Option(
-        "--build-config",
-        metavar="PATH",
-        help=(
-            "Build config or exported lockfile to build from (see `gracer db "
-            "init-config` for an annotated template). Relative custom_fasta "
-            "paths in it resolve against its directory."
+    build_config: Annotated[
+        str,
+        typer.Option(
+            "--build-config",
+            metavar="PATH",
+            help=(
+                "Build config or exported lockfile to build from (see `gracer db "
+                "init-config` for an annotated template). Relative custom_fasta "
+                "paths in it resolve against its directory."
+            ),
         ),
-    )] = "",
-    preset: Annotated[list[Preset] | None, typer.Option(
-        "--preset",
-        help=(
-            "Build preset (repeatable): 'antibody' (GENE-DB human+mouse IG), "
-            "'tcr' (GENE-DB human+mouse TCR), 'vhh' (GENE-DB alpaca IGH), "
-            "'vnar' (V-QUEST Chondrichthyes IGH; experimental — shark VNAR "
-            "hits can only be numbered with --scheme imgt). "
-            "Mutually exclusive with --build-config."
+    ] = "",
+    preset: Annotated[
+        list[Preset] | None,
+        typer.Option(
+            "--preset",
+            help=(
+                "Build preset (repeatable): 'antibody' (GENE-DB human+mouse IG), "
+                "'tcr' (GENE-DB human+mouse TCR), 'vhh' (GENE-DB alpaca IGH), "
+                "'vnar' (V-QUEST Chondrichthyes IGH; experimental — shark VNAR "
+                "hits can only be numbered with --scheme imgt). "
+                "Mutually exclusive with --build-config."
+            ),
+            case_sensitive=False,
         ),
-        case_sensitive=False,
-    )] = None,
-    custom_fasta: Annotated[list[str] | None, typer.Option(
-        "--custom-fasta",
-        metavar="PATH",
-        help=(
-            "Path to a custom IMGT-formatted FASTA to include in the build "
-            "(repeatable). Sequence type (nt/aa) is auto-detected. Appends to "
-            "any custom_fasta entries in --build-config; when used alone, "
-            "builds a custom-only database with no remote downloads."
+    ] = None,
+    custom_fasta: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--custom-fasta",
+            metavar="PATH",
+            help=(
+                "Path to a custom IMGT-formatted FASTA to include in the build "
+                "(repeatable). Sequence type (nt/aa) is auto-detected. Appends to "
+                "any custom_fasta entries in --build-config; when used alone, "
+                "builds a custom-only database with no remote downloads."
+            ),
         ),
-    )] = None,
-    force: Annotated[bool, typer.Option(
-        "--force", "-f",
-        help="Force rebuild even if database already exists",
-    )] = False,
-    latest: Annotated[bool, typer.Option(
-        "--latest",
-        help=(
-            "With --preset, fetch the newest upstream germline release instead "
-            "of the versions the presets pin. Presets are pinned so that the "
-            "same gracer version always builds the same database."
+    ] = None,
+    force: Annotated[
+        bool,
+        typer.Option(
+            "--force",
+            "-f",
+            help="Force rebuild even if database already exists",
         ),
-    )] = False,
-    allow_mismatch: Annotated[bool, typer.Option(
-        "--allow-mismatch",
-        help=(
-            "Install the build even if it does not reproduce the hashes in the "
-            "--build-config lockfile. Without it, a mismatch fails and leaves "
-            "the installed database unchanged."
+    ] = False,
+    latest: Annotated[
+        bool,
+        typer.Option(
+            "--latest",
+            help=(
+                "With --preset, fetch the newest upstream germline release instead "
+                "of the versions the presets pin. Presets are pinned so that the "
+                "same gracer version always builds the same database."
+            ),
         ),
-    )] = False,
+    ] = False,
+    allow_mismatch: Annotated[
+        bool,
+        typer.Option(
+            "--allow-mismatch",
+            help=(
+                "Install the build even if it does not reproduce the hashes in the "
+                "--build-config lockfile. Without it, a mismatch fails and leaves "
+                "the installed database unchanged."
+            ),
+        ),
+    ] = False,
 ) -> None:
     """Download germlines and build the HMM database.
 
@@ -170,9 +190,12 @@ def _format_source_entry(source: str, entry: object) -> str:
 
 @db_app.command("export-lock")
 def export_lock(
-    path: Annotated[Path | None, typer.Argument(
-        help="Destination lockfile path (default: ./gracer-build.lock.yml)",
-    )] = None,
+    path: Annotated[
+        Path | None,
+        typer.Argument(
+            help="Destination lockfile path (default: ./gracer-build.lock.yml)",
+        ),
+    ] = None,
 ) -> None:
     """Export the installed database's lockfile, to rebuild it with --build-config."""
     try:
@@ -186,9 +209,12 @@ def export_lock(
 
 @db_app.command("init-config")
 def init_config(
-    path: Annotated[Path | None, typer.Argument(
-        help="Destination path (default: ./build_config.yml)",
-    )] = None,
+    path: Annotated[
+        Path | None,
+        typer.Argument(
+            help="Destination path (default: ./build_config.yml)",
+        ),
+    ] = None,
 ) -> None:
     """Write an annotated build config template to edit and pass to --build-config."""
     try:

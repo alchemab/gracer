@@ -44,12 +44,14 @@ OGRDB_BASE = "https://ogrdb.airr-community.org/api_v2/germline"
 # endpoint is unreachable. The live endpoint is source of truth — this is only
 # consulted if the network call fails. Update if a species is added to OGRDB
 # and offline validation should recognise it.
-_FALLBACK_OGRDB_SPECIES = frozenset({
-    "Homo sapiens",
-    "Mus musculus",
-    "Macaca mulatta",
-    "Oncorhynchus mykiss",
-})
+_FALLBACK_OGRDB_SPECIES = frozenset(
+    {
+        "Homo sapiens",
+        "Mus musculus",
+        "Macaca mulatta",
+        "Oncorhynchus mykiss",
+    }
+)
 
 
 def _supported_ogrdb_labels() -> frozenset[str]:
@@ -63,6 +65,7 @@ def _supported_ogrdb_labels() -> frozenset[str]:
         return frozenset(s["label"] for s in list_ogrdb_species())
     except Exception:
         return _FALLBACK_OGRDB_SPECIES
+
 
 _GENE_TYPES = ("V", "J", "D", "C")
 
@@ -107,6 +110,7 @@ def _expand_species_items(items: list[Any]) -> list[dict[str, Any]]:
 
 
 # ── Network helpers ──────────────────────────────────────────────────────────
+
 
 def _request(url: str) -> dict[str, Any]:
     r = session.get(url, timeout=10)
@@ -201,9 +205,7 @@ def _lookup_gapped(gapped_nt: dict[str, str], label: str) -> str | None:
 # ── FASTA writing ────────────────────────────────────────────────────────────
 
 
-def _make_header(
-    allele: str, species_label: str, seq_type: str, functional: bool
-) -> str:
+def _make_header(allele: str, species_label: str, seq_type: str, functional: bool) -> str:
     region = f"{seq_type}-REGION" if seq_type in ("V", "J", "D") else seq_type
     return make_header("OGRDB", allele, species_label, "F" if functional else "ORF", region)
 
@@ -222,8 +224,7 @@ def validate_species(labels: list[str], available: set[str] | None = None) -> No
     unknown = [s for s in labels if s not in known]
     if unknown:
         raise ValueError(
-            f"Unknown species in ogrdb config: {unknown}.\n"
-            f"Available in OGRDB: {sorted(known)}"
+            f"Unknown species in ogrdb config: {unknown}.\nAvailable in OGRDB: {sorted(known)}"
         )
 
 
@@ -231,7 +232,10 @@ def validate_species(labels: list[str], available: set[str] | None = None) -> No
 
 
 def _resolve_set_version(
-    gset_id: str, set_name: str, version: str | int, pinned: dict[str, int] | None,
+    gset_id: str,
+    set_name: str,
+    version: str | int,
+    pinned: dict[str, int] | None,
 ) -> int | None:
     """The version of one germline set to fetch: a pin from a resolved config,
     else the newest (*version* "latest") or *version* itself. None, with a
@@ -283,7 +287,8 @@ def fetch_species(
     sp_id = species_id
     if sp_id is None:
         sp_id = next(
-            (s["id"] for s in list_ogrdb_species() if s["label"] == species_label), None,
+            (s["id"] for s in list_ogrdb_species() if s["label"] == species_label),
+            None,
         )
     if sp_id is None:
         warnings.warn(f"Species {species_label!r} not found in OGRDB.", stacklevel=2)
@@ -292,9 +297,7 @@ def fetch_species(
     all_sets = list_germline_sets(sp_id)
 
     # Strain enforcement: if any set has a non-empty subgroup, a strain is required.
-    available_strains = sorted(
-        {(m.get("species_subgroup") or "").strip() for m in all_sets} - {""}
-    )
+    available_strains = sorted({(m.get("species_subgroup") or "").strip() for m in all_sets} - {""})
     if available_strains:
         if strain is None:
             warnings.warn(
@@ -409,9 +412,7 @@ def fetch_species(
             set_record_count += 1
 
         if set_record_count == 0:
-            warnings.warn(
-                f"Skipping empty germline set: {set_name} v{set_ver}", stacklevel=2
-            )
+            warnings.warn(f"Skipping empty germline set: {set_name} v{set_ver}", stacklevel=2)
             continue
 
         resolved_set_versions[set_name] = set_ver

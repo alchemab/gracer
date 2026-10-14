@@ -10,6 +10,7 @@ Pool workers build batches without pyarrow (its import alone is ~11 MB of
 footprint per worker); Arrow appears only where Parquet or pandas types need
 it, in :func:`parquet_table` and :func:`dataframe`.
 """
+
 from __future__ import annotations
 
 import csv
@@ -39,11 +40,12 @@ _BOOL, _INT, _FLOAT, _STR = "bool", "int", "float", "str"
 #: ``v_aa_identity`` is a float even in a chunk where every value is 1.0.
 META_SCHEMA: dict[str, str] = {
     name: (
-        _BOOL if name in _TSV_BOOL_FIELDS
-        else _FLOAT if name in {"vhh_score", "top_score", "evalue", "bitscore"}
-        or name.endswith("_identity")
-        else _INT if name in {"domain_idx", "fwr1_unfilled", "d_frame", "d2_frame",
-                              "junction_aa_length"}
+        _BOOL
+        if name in _TSV_BOOL_FIELDS
+        else _FLOAT
+        if name in {"vhh_score", "top_score", "evalue", "bitscore"} or name.endswith("_identity")
+        else _INT
+        if name in {"domain_idx", "fwr1_unfilled", "d_frame", "d2_frame", "junction_aa_length"}
         or name.endswith(("_start", "_end", "_mismatch"))
         else _STR
     )
@@ -53,9 +55,10 @@ META_SCHEMA: dict[str, str] = {
 
 class Columns(NamedTuple):
     """A batch of AIRR rows, column by column."""
+
     meta: dict[str, list[Any]]
-    pos: list[bytes | None]   # per row; None for an unannotated row
-    ins: list[bytes | None]   # one byte per position, or two (see _CompactNumbering)
+    pos: list[bytes | None]  # per row; None for an unannotated row
+    ins: list[bytes | None]  # one byte per position, or two (see _CompactNumbering)
     aa: list[bytes | None]
 
     def __len__(self) -> int:
@@ -108,7 +111,8 @@ def from_results(
             aa.append(num.aa)
         counts.append(len(res.domains))
     meta = {
-        n: [r.get(n) for r in rows] if n == "sequence_id"
+        n: [r.get(n) for r in rows]
+        if n == "sequence_id"
         else _typed([r.get(n) for r in rows], META_SCHEMA[n])
         for n in _meta_candidates(annotate_regions)
     }
@@ -119,7 +123,9 @@ def take(cols: Columns, rows: Sequence[int]) -> Columns:
     """The rows at ``rows``, in that order."""
     return Columns(
         {n: [v[i] for i in rows] for n, v in cols.meta.items()},
-        [cols.pos[i] for i in rows], [cols.ins[i] for i in rows], [cols.aa[i] for i in rows],
+        [cols.pos[i] for i in rows],
+        [cols.ins[i] for i in rows],
+        [cols.aa[i] for i in rows],
     )
 
 
@@ -129,7 +135,8 @@ def concat(parts: Sequence[Columns]) -> Columns:
     names = list(parts[0].meta)
     return Columns(
         {n: [v for p in parts for v in p.meta[n]] for n in names},
-        [v for p in parts for v in p.pos], [v for p in parts for v in p.ins],
+        [v for p in parts for v in p.pos],
+        [v for p in parts for v in p.ins],
         [v for p in parts for v in p.aa],
     )
 
@@ -224,8 +231,10 @@ def _residue_matrix(cols: Columns, pos_cols: list[str]) -> np.ndarray:
         lens = [len(cols.pos[r] or b"") for r in single]
         res = np.frombuffer(aa_b, dtype=np.uint8)
         row = np.repeat(np.array(single, dtype=np.int64), lens)
-        col = lut[(np.frombuffer(pos_b, dtype=np.uint8).astype(np.int32) << 8)
-                  | np.frombuffer(ins_b, dtype=np.uint8)]
+        col = lut[
+            (np.frombuffer(pos_b, dtype=np.uint8).astype(np.int32) << 8)
+            | np.frombuffer(ins_b, dtype=np.uint8)
+        ]
         ok = col >= 0
         row, col = row[ok], col[ok]
         out[row, col] = res[ok]
@@ -261,6 +270,7 @@ def _meta_cells(values: list[Any], name: str) -> list[str]:
 
 class _Lines(list[str]):
     """File-like sink that keeps each ``csv.writer`` record as one item."""
+
     write = list.append
 
 
@@ -291,8 +301,12 @@ def delimited_text(cols: Columns, meta_cols: list[str], pos_cols: list[str], sep
     # that have one.
     partial = (matrix == _UNOBSERVED).any(axis=1).tolist()
     return "".join(
-        line + (text[i * w:(i + 1) * w].replace("\x00", "") if partial[i]
-                else text[i * w:(i + 1) * w])
+        line
+        + (
+            text[i * w : (i + 1) * w].replace("\x00", "")
+            if partial[i]
+            else text[i * w : (i + 1) * w]
+        )
         for i, line in enumerate(sink)
     )
 
@@ -323,7 +337,10 @@ def _char_column(chars: np.ndarray) -> Any:
     np.cumsum(valid, out=offsets[1:])
     bitmap = pa.array(valid).buffers()[1] if not valid.all() else None
     return pa.StringArray.from_buffers(
-        len(chars), pa.py_buffer(offsets), pa.py_buffer(chars[valid].tobytes()), bitmap,
+        len(chars),
+        pa.py_buffer(offsets),
+        pa.py_buffer(chars[valid].tobytes()),
+        bitmap,
     )
 
 

@@ -21,6 +21,7 @@ Two quantities are summed over the tree:
   process, so a pool of workers is not over-counted the way summed RSS is.
 - ``rss``: kept for comparison with earlier results.
 """
+
 from __future__ import annotations
 
 import ctypes
@@ -85,10 +86,18 @@ def main() -> None:
         if select.select([sys.stdin], [], [], interval)[0]:
             break
 
-    print(json.dumps({
-        "baseline_footprint": base_fp, "peak_footprint": peak_fp,
-        "baseline_rss": base_rss, "peak_rss": peak_rss, "samples": n_samples,
-    }), flush=True)
+    print(
+        json.dumps(
+            {
+                "baseline_footprint": base_fp,
+                "peak_footprint": peak_fp,
+                "baseline_rss": base_rss,
+                "peak_rss": peak_rss,
+                "samples": n_samples,
+            }
+        ),
+        flush=True,
+    )
 
 
 if __name__ == "__main__":

@@ -20,6 +20,7 @@ Usage (from the repository root):
     python -m benchmarks.performance.tools.bench_worker_footprint --backend nw
     python -m benchmarks.performance.tools.bench_worker_footprint --fasta my.fasta
 """
+
 from __future__ import annotations
 
 import argparse
@@ -75,8 +76,12 @@ def main() -> None:
     parser.add_argument("--backend", default="hmmer", choices=["hmmer", "nw"])
     parser.add_argument("--dataset", default="oas_heavy")
     parser.add_argument("--database", default="germline")
-    parser.add_argument("--fasta", type=Path, default=None,
-                        help="Sequences to scan; sampled from --dataset if omitted")
+    parser.add_argument(
+        "--fasta",
+        type=Path,
+        default=None,
+        help="Sequences to scan; sampled from --dataset if omitted",
+    )
     args = parser.parse_args()
 
     tmpdir = tempfile.mkdtemp()
@@ -136,8 +141,7 @@ def main() -> None:
 
     def _scan(subset: list[str]):
         return lambda: list(
-            gracer.stream(subset, backend=args.backend, ncpu=1,
-                          database=args.database)
+            gracer.stream(subset, backend=args.backend, ncpu=1, database=args.database)
         )
 
     step("+ first sequence scanned", _scan(seqs[:1]))

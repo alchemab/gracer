@@ -9,6 +9,7 @@ Usage:
     python tools/bench_immunum_memory.py --n 50000
 Outputs a single JSON line: {"tool": "immunum_polars", "peak_mb": ..., "elapsed_s": ...}
 """
+
 from __future__ import annotations
 
 import argparse
@@ -32,6 +33,7 @@ from utils import (
 try:
     import immunum.polars as _imp
     import polars as _pl
+
     HAS_IMMUNUM = True
 except ImportError:
     HAS_IMMUNUM = False
@@ -55,8 +57,10 @@ def main():
         fasta_path = write_fasta_sample(plain, Path(tmpdir) / "input.fasta")
 
         # Warmup: run a small batch before the measurement window.
-        df_warm = _pl.DataFrame({"sequence": plain[:min(100, len(plain))]})
-        df_warm.with_columns(_imp.number(_pl.col("sequence"), chains=chains, scheme=SCHEME).alias("n"))
+        df_warm = _pl.DataFrame({"sequence": plain[: min(100, len(plain))]})
+        df_warm.with_columns(
+            _imp.number(_pl.col("sequence"), chains=chains, scheme=SCHEME).alias("n")
+        )
 
         del all_seqs, plain, df_warm
         gc.collect()
@@ -64,13 +68,23 @@ def main():
         def run():
             seqs = read_fasta_seqs(fasta_path)
             df = _pl.DataFrame({"sequence": seqs})
-            df.with_columns(_imp.number(_pl.col("sequence"), chains=chains, scheme=SCHEME).alias("n"))
+            df.with_columns(
+                _imp.number(_pl.col("sequence"), chains=chains, scheme=SCHEME).alias("n")
+            )
 
         peak = peak_memory_mb(run)
 
-    print(json.dumps({"tool": "immunum_polars", "peak_mb": peak.footprint_mb,
-                      "peak_rss_mb": peak.rss_mb, "elapsed_s": peak.elapsed_s,
-                      "samples": peak.samples}))
+    print(
+        json.dumps(
+            {
+                "tool": "immunum_polars",
+                "peak_mb": peak.footprint_mb,
+                "peak_rss_mb": peak.rss_mb,
+                "elapsed_s": peak.elapsed_s,
+                "samples": peak.samples,
+            }
+        )
+    )
 
 
 if __name__ == "__main__":

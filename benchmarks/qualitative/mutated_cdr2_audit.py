@@ -29,6 +29,7 @@ Runtime: ~2 minutes on M1 Pro (ANARCII CPU dominates).
 
 Output: tsv (per-sequence per-tool CDR2 comparison) + printed summary.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -76,8 +77,7 @@ def _numbering_to_map(numbering) -> dict[int, str]:
 def _cdr2_pattern(numbering_map: dict[int, str]) -> str:
     """Return a bitmask string of length 10 for CDR2 positions 56–65:
     '1' = position has residue, '0' = position empty (gap)."""
-    return "".join("1" if numbering_map.get(p) else "0"
-                    for p in range(CDR2_START, CDR2_END + 1))
+    return "".join("1" if numbering_map.get(p) else "0" for p in range(CDR2_START, CDR2_END + 1))
 
 
 def _germline_cdr2_pattern(chain: str, gene_call: str) -> str | None:
@@ -90,15 +90,20 @@ def _germline_cdr2_pattern(chain: str, gene_call: str) -> str | None:
     for idx, (sp, gene_name) in enumerate(entry["names"]):
         if gene_name == base_call:
             row = bytes(entry["matrix"][idx]).decode("ascii")
-            return "".join("1" if row[p - 1] != "-" else "0"
-                            for p in range(CDR2_START, CDR2_END + 1))
+            return "".join(
+                "1" if row[p - 1] != "-" else "0" for p in range(CDR2_START, CDR2_END + 1)
+            )
     return None
 
 
 def _run_gracer(seqs: list[str], backend: str) -> list[dict]:
     result = gracer.number(
-        seqs, scheme="imgt", backend=backend, assign_germline=True,
-        species=["Homo sapiens"], restrict={"H"},
+        seqs,
+        scheme="imgt",
+        backend=backend,
+        assign_germline=True,
+        species=["Homo sapiens"],
+        restrict={"H"},
     )
     out = []
     for sr in result:
@@ -108,19 +113,25 @@ def _run_gracer(seqs: list[str], backend: str) -> list[dict]:
         d = sr.domains[0]
         gs = d.germlines or {}
         v_hit = gs.get("v_gene")
-        out.append({
-            "nmap": _numbering_to_map(d.numbering),
-            "v_gene": v_hit.gene if v_hit else None,
-            "v_identity": float(v_hit.identity) if v_hit else None,
-        })
+        out.append(
+            {
+                "nmap": _numbering_to_map(d.numbering),
+                "v_gene": v_hit.gene if v_hit else None,
+                "v_identity": float(v_hit.identity) if v_hit else None,
+            }
+        )
     return out
 
 
 def _run_anarci(seqs: list[str]) -> list[dict]:
     from anarci import anarci as anarci_fn
+
     named = [(f"seq_{i}", s) for i, s in enumerate(seqs)]
     numbering, alignment_details, _ = anarci_fn(
-        named, scheme="imgt", allow={"H"}, assign_germline=True,
+        named,
+        scheme="imgt",
+        allow={"H"},
+        assign_germline=True,
         allowed_species=["human"],
     )
     out = []
@@ -135,16 +146,19 @@ def _run_anarci(seqs: list[str]) -> list[dict]:
         v_pair = germlines.get("v_gene", [None, None])
         v_gene = v_pair[0][1] if v_pair[0] else None
         v_ident = v_pair[1]
-        out.append({
-            "nmap": _numbering_to_map(nlist),
-            "v_gene": v_gene,
-            "v_identity": v_ident,
-        })
+        out.append(
+            {
+                "nmap": _numbering_to_map(nlist),
+                "v_gene": v_gene,
+                "v_identity": v_ident,
+            }
+        )
     return out
 
 
 def _run_anarcii(seqs: list[str]) -> list[dict]:
     from anarcii import Anarcii
+
     m = Anarcii(seq_type="antibody", cpu=True, verbose=False)
     result = m.number(seqs)
     keys = sorted(result.keys(), key=lambda k: int(k.split()[-1]))
@@ -154,18 +168,22 @@ def _run_anarcii(seqs: list[str]) -> list[dict]:
         if entry.get("error") or not entry.get("numbering"):
             out.append({"nmap": None, "v_gene": None, "v_identity": None})
             continue
-        out.append({
-            "nmap": _numbering_to_map(entry["numbering"]),
-            "v_gene": None,  # ANARCII doesn't emit V-gene
-            "v_identity": None,
-        })
+        out.append(
+            {
+                "nmap": _numbering_to_map(entry["numbering"]),
+                "v_gene": None,  # ANARCII doesn't emit V-gene
+                "v_identity": None,
+            }
+        )
     return out
 
 
 def _summarise(df: pd.DataFrame) -> None:
     print("\n=== CDR2 gap-pattern agreement with called V-germline canonical pattern ===")
-    print(f"    (positions {CDR2_START}–{CDR2_END}; sequences filtered to V-identity ≥ 95% "
-          f"and matching CDR2 length to called germline)\n")
+    print(
+        f"    (positions {CDR2_START}–{CDR2_END}; sequences filtered to V-identity ≥ 95% "
+        f"and matching CDR2 length to called germline)\n"
+    )
     for tool, sub in df.groupby("tool"):
         scored = sub[sub["ref_pattern"].notna()].copy()
         if scored.empty:
@@ -185,9 +203,11 @@ def _summarise(df: pd.DataFrame) -> None:
             if m == len(rp):
                 perfect += 1
         agreement = matches / total_positions if total_positions else 0.0
-        print(f"  {tool:>15s}: {agreement*100:6.3f}% per-position agreement "
-              f"({matches}/{total_positions}); perfect sequences: {perfect}/{n_seqs} "
-              f"({perfect/n_seqs*100:.2f}%)")
+        print(
+            f"  {tool:>15s}: {agreement * 100:6.3f}% per-position agreement "
+            f"({matches}/{total_positions}); perfect sequences: {perfect}/{n_seqs} "
+            f"({perfect / n_seqs * 100:.2f}%)"
+        )
 
 
 def main() -> None:
@@ -235,20 +255,24 @@ def main() -> None:
         ):
             nmap = tool_out.get("nmap")
             tool_pat = _cdr2_pattern(nmap) if nmap else None
-            rows.append({
-                "seq_idx": i,
-                "tool": tool_name,
-                "called_v_gene_gracer_nw": gnw["v_gene"],
-                "v_identity_gracer_nw": gnw["v_identity"],
-                "ref_pattern": ref_pattern,
-                "tool_pattern": tool_pat,
-            })
+            rows.append(
+                {
+                    "seq_idx": i,
+                    "tool": tool_name,
+                    "called_v_gene_gracer_nw": gnw["v_gene"],
+                    "v_identity_gracer_nw": gnw["v_identity"],
+                    "ref_pattern": ref_pattern,
+                    "tool_pattern": tool_pat,
+                }
+            )
 
     df = pd.DataFrame(rows)
     df.to_csv(OUT_TSV, sep="\t", index=False)
     n_scored = df[df["tool"] == "gracer-nw"].shape[0]
-    print(f"\n  {n_scored} sequences scored after filtering "
-          f"(V-identity ≥ {args.min_v_identity}, CDR2 length matches germline)")
+    print(
+        f"\n  {n_scored} sequences scored after filtering "
+        f"(V-identity ≥ {args.min_v_identity}, CDR2 length matches germline)"
+    )
     print(f"  raw output → {OUT_TSV}")
     _summarise(df)
     _summarise_by_shm_bucket(df)
@@ -256,8 +280,10 @@ def main() -> None:
 
 def _summarise_by_shm_bucket(df: pd.DataFrame) -> None:
     """Report per-SHM-bucket agreement to see if drift appears at higher SHM."""
-    print("\n=== CDR2 gap-pattern agreement by SHM bucket "
-          "(V-identity, from GRACER-NW germline call) ===\n")
+    print(
+        "\n=== CDR2 gap-pattern agreement by SHM bucket "
+        "(V-identity, from GRACER-NW germline call) ===\n"
+    )
     buckets = [
         ("≥98% (barely mutated)", 0.98, 1.01),
         ("95–98% (low SHM)", 0.95, 0.98),
@@ -288,8 +314,10 @@ def _summarise_by_shm_bucket(df: pd.DataFrame) -> None:
                     perfect += 1
             if total == 0:
                 continue
-            print(f"  {tool:>15s}: {matches/total*100:6.3f}% per-pos "
-                  f"({matches}/{total}); perfect: {perfect}/{n} ({perfect/n*100:.2f}%)")
+            print(
+                f"  {tool:>15s}: {matches / total * 100:6.3f}% per-pos "
+                f"({matches}/{total}); perfect: {perfect}/{n} ({perfect / n * 100:.2f}%)"
+            )
         print()
 
 

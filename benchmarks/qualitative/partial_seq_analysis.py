@@ -42,6 +42,7 @@ Usage
     python qualitative/partial_seq_analysis.py
     python qualitative/partial_seq_analysis.py --datasets oas_heavy --n 50000
 """
+
 from __future__ import annotations
 
 import argparse
@@ -64,30 +65,30 @@ import pandas as pd
 CDR3_THRESH = 8
 FWR4_THRESH = 8
 
-TOOL_ORDER  = ["anarci", "anarcii", "gracer_hmmer", "gracer_nw", "immunum", "antpack"]
+TOOL_ORDER = ["anarci", "anarcii", "gracer_hmmer", "gracer_nw", "immunum", "antpack"]
 TOOL_LABELS = {
-    "anarci":       "ANARCI",
-    "anarcii":      "ANARCII",
+    "anarci": "ANARCI",
+    "anarcii": "ANARCII",
     "gracer_hmmer": "GRACER-HMMER",
-    "gracer_nw":    "GRACER-NW",
-    "immunum":      "immunum",
-    "antpack":      "AntPack",
+    "gracer_nw": "GRACER-NW",
+    "immunum": "immunum",
+    "antpack": "AntPack",
 }
 PALETTE = {
-    "anarci":       "#E65100",
-    "anarcii":      "#7B1FA2",
+    "anarci": "#E65100",
+    "anarcii": "#7B1FA2",
     "gracer_hmmer": "#1565C0",
-    "gracer_nw":    "#42A5F5",
-    "immunum":      "#2E7D32",
-    "antpack":      "#757575",
+    "gracer_nw": "#42A5F5",
+    "immunum": "#2E7D32",
+    "antpack": "#757575",
 }
 # AntPack rejects most of these reads outright, so its pass rate is reported
 # but left out of the plot (see §3.2).
 PLOT_EXCLUDE = {"antpack"}
 
-DATA_DIR    = Path(__file__).parent / "results" / "data"
+DATA_DIR = Path(__file__).parent / "results" / "data"
 RESULTS_DIR = Path(__file__).parent / "results"
-PLOTS_DIR   = RESULTS_DIR / "plots"
+PLOTS_DIR = RESULTS_DIR / "plots"
 
 # Length of C-terminal window compared between read and germline for the
 # FR4-divergence check. 11 matches the length of the canonical J-element AA
@@ -96,20 +97,23 @@ FR4_TAIL_LEN = 11
 
 # Clean paired single-cell heavy chains, where J frameshifts should be absent.
 CLEAN_DATASET = "paired"
-CLEAN_N       = 5_000
+CLEAN_N = 5_000
 
-plt.rcParams.update({
-    "font.family":       "sans-serif",
-    "font.size":         10,
-    "axes.spines.top":   False,
-    "axes.spines.right": False,
-    "axes.grid":         True,
-    "axes.grid.axis":    "y",
-    "grid.alpha":        0.35,
-    "grid.linestyle":    "--",
-})
+plt.rcParams.update(
+    {
+        "font.family": "sans-serif",
+        "font.size": 10,
+        "axes.spines.top": False,
+        "axes.spines.right": False,
+        "axes.grid": True,
+        "axes.grid.axis": "y",
+        "grid.alpha": 0.35,
+        "grid.linestyle": "--",
+    }
+)
 
 # ── Data loading ──────────────────────────────────────────────────────────────
+
 
 def load_tool_frames(dataset: str, data_dir: Path) -> dict[str, pd.DataFrame]:
     frames = {}
@@ -134,13 +138,17 @@ def load_oas_reference(dataset: str, n: int) -> pd.DataFrame | None:
     if dataset not in ("oas_heavy", "oas_kappa", "oas_lambda"):
         return None
     df = pd.read_csv(
-        path, skiprows=1, nrows=n,
+        path,
+        skiprows=1,
+        nrows=n,
         usecols=["sequence_alignment_aa", "germline_alignment_aa", "j_cigar"],
     )
     df = df.dropna(subset=["sequence_alignment_aa"]).reset_index(drop=True)
     return df.iloc[:n].reset_index(drop=True)
 
+
 # ── Reference set ─────────────────────────────────────────────────────────────
+
 
 def net_indel(cigar: object) -> int:
     """Net indel length (insertions minus deletions) of a CIGAR string."""
@@ -163,13 +171,15 @@ def build_masks(ref: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
     intact = ~ref["j_cigar"].map(has_indel)
     return frameshift, intact
 
+
 # ── Analysis ──────────────────────────────────────────────────────────────────
+
 
 def compute_pass_rate(df: pd.DataFrame, mask: pd.Series) -> float:
     """Fraction of masked sequences passing CDR3_THRESH AND FWR4_THRESH."""
     cdr3_len = df["cdr3_aa"].fillna("").str.len()
     fwr4_len = df["fwr4_aa"].fillna("").str.len()
-    passes   = (cdr3_len >= CDR3_THRESH) & (fwr4_len >= FWR4_THRESH)
+    passes = (cdr3_len >= CDR3_THRESH) & (fwr4_len >= FWR4_THRESH)
     return passes[mask.values].mean() * 100
 
 
@@ -198,23 +208,27 @@ def germline_fr4_identity(ref: pd.DataFrame, frameshift: pd.Series) -> pd.Series
     the rest.
     """
     identity = pd.Series(
-        [_tail_identity(r, g, FR4_TAIL_LEN)
-         for r, g in zip(ref["sequence_alignment_aa"],
-                         ref["germline_alignment_aa"])],
+        [
+            _tail_identity(r, g, FR4_TAIL_LEN)
+            for r, g in zip(ref["sequence_alignment_aa"], ref["germline_alignment_aa"])
+        ],
         name="germline_fr4_identity",
     )
     print("\nGermline FR4 divergence — read vs germline C-terminal identity")
     print(f"  (last {FR4_TAIL_LEN} AA of sequence_alignment_aa vs germline_alignment_aa)")
     print()
-    print(f"  {'Group':<28} {'n':>7} {'mean':>7} {'median':>7} "
-          f"{'<0.5':>7} {'<0.2':>7}")
+    print(f"  {'Group':<28} {'n':>7} {'mean':>7} {'median':>7} {'<0.5':>7} {'<0.2':>7}")
     print("  " + "-" * 68)
-    for label, series in (("J-frameshifted", identity[frameshift.values]),
-                          ("Other reads",    identity[~frameshift.values])):
+    for label, series in (
+        ("J-frameshifted", identity[frameshift.values]),
+        ("Other reads", identity[~frameshift.values]),
+    ):
         s = series.dropna()
-        print(f"  {label:<28} {len(s):>7,} {s.mean():>7.3f} "
-              f"{s.median():>7.3f} {(s < 0.5).mean() * 100:>6.1f}% "
-              f"{(s < 0.2).mean() * 100:>6.1f}%")
+        print(
+            f"  {label:<28} {len(s):>7,} {s.mean():>7.3f} "
+            f"{s.median():>7.3f} {(s < 0.5).mean() * 100:>6.1f}% "
+            f"{(s < 0.2).mean() * 100:>6.1f}%"
+        )
     print()
     return identity
 
@@ -224,21 +238,24 @@ def clean_frameshift_rate() -> None:
     path = DATASETS.get(CLEAN_DATASET)
     if path is None or isinstance(path, list):
         return
-    df = pd.read_csv(path, skiprows=1, nrows=CLEAN_N,
-                     usecols=["sequence_alignment_aa_heavy", "j_cigar_heavy"])
+    df = pd.read_csv(
+        path, skiprows=1, nrows=CLEAN_N, usecols=["sequence_alignment_aa_heavy", "j_cigar_heavy"]
+    )
     df = df.dropna(subset=["sequence_alignment_aa_heavy"])
     fired = int((df["j_cigar_heavy"].map(net_indel) % 3 != 0).sum())
     print(f"\nClean single-cell control — {CLEAN_DATASET} heavy chains, n={len(df):,}")
-    print(f"  J-frameshifted: {fired:,} ({fired / len(df) * 100:.2f}%)  "
-          f"[expected ≈ 0%]\n")
+    print(f"  J-frameshifted: {fired:,} ({fired / len(df) * 100:.2f}%)  [expected ≈ 0%]\n")
+
 
 # ── Summary ───────────────────────────────────────────────────────────────────
 
-def print_summary(frames: dict[str, pd.DataFrame], frameshift: pd.Series,
-                  intact: pd.Series, dataset: str) -> None:
+
+def print_summary(
+    frames: dict[str, pd.DataFrame], frameshift: pd.Series, intact: pd.Series, dataset: str
+) -> None:
     n_total = len(frameshift)
-    n_fs    = int(frameshift.sum())
-    print(f"\n{'='*78}")
+    n_fs = int(frameshift.sum())
+    print(f"\n{'=' * 78}")
     print(f"Dataset: {dataset}  (n={n_total:,})")
     print("\nReference set: IgBLAST J alignment with a net indel not a multiple of 3")
     print(f"  J-frameshifted reads: {n_fs:,} ({n_fs / n_total * 100:.1f}%)")
@@ -246,24 +263,31 @@ def print_summary(frames: dict[str, pd.DataFrame], frameshift: pd.Series,
     print()
     print(f"QC filter: CDR3 >= {CDR3_THRESH} aa  AND  FWR4 >= {FWR4_THRESH} aa")
     print()
-    print(f"  {'Tool':<14} {'pass, frameshifted':>20} {'pass, control':>15} "
-          f"{'output on frameshifted':>24}")
+    print(
+        f"  {'Tool':<14} {'pass, frameshifted':>20} {'pass, control':>15} "
+        f"{'output on frameshifted':>24}"
+    )
     print("  " + "-" * 76)
     for tool in [t for t in TOOL_ORDER if t in frames]:
-        df  = frames[tool]
+        df = frames[tool]
         cov = df["cdr3_aa"].notna()[frameshift.values].mean() * 100
-        print(f"  {TOOL_LABELS[tool]:<14} {compute_pass_rate(df, frameshift):>19.1f}% "
-              f"{compute_pass_rate(df, intact):>14.1f}% {cov:>23.1f}%")
+        print(
+            f"  {TOOL_LABELS[tool]:<14} {compute_pass_rate(df, frameshift):>19.1f}% "
+            f"{compute_pass_rate(df, intact):>14.1f}% {cov:>23.1f}%"
+        )
     print()
+
 
 # ── Plot ──────────────────────────────────────────────────────────────────────
 
-def plot_fpr(frames: dict[str, pd.DataFrame], frameshift: pd.Series,
-             dataset: str, out_dir: Path) -> None:
+
+def plot_fpr(
+    frames: dict[str, pd.DataFrame], frameshift: pd.Series, dataset: str, out_dir: Path
+) -> None:
     tools_present = [t for t in TOOL_ORDER if t in frames and t not in PLOT_EXCLUDE]
     fprs = [compute_pass_rate(frames[t], frameshift) for t in tools_present]
     labels = [TOOL_LABELS[t] for t in tools_present]
-    colors = [PALETTE[t]     for t in tools_present]
+    colors = [PALETTE[t] for t in tools_present]
 
     fig, ax = plt.subplots(figsize=(max(6, len(tools_present) * 1.4), 5))
     bars = ax.bar(range(len(tools_present)), fprs, color=colors, alpha=0.85, width=0.6)
@@ -275,7 +299,8 @@ def plot_fpr(frames: dict[str, pd.DataFrame], frameshift: pd.Series,
     ax.set_title(
         f"False-positive pass rate on J-frameshifted reads — {dataset}\n"
         f"(n={int(frameshift.sum()):,} sequences; lower = more conservative)",
-        fontsize=11, fontweight="bold",
+        fontsize=11,
+        fontweight="bold",
     )
     ax.axhline(50, color="gray", linestyle="--", linewidth=0.8, alpha=0.5)
     plt.tight_layout()
@@ -285,7 +310,9 @@ def plot_fpr(frames: dict[str, pd.DataFrame], frameshift: pd.Series,
     plt.close(fig)
     print(f"  Plot → {out}")
 
+
 # ── Main ──────────────────────────────────────────────────────────────────────
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(
@@ -293,17 +320,20 @@ def main() -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
-        "--datasets", nargs="+",
+        "--datasets",
+        nargs="+",
         default=["oas_heavy"],
-        choices=list(DATASETS), metavar="DATASET",
+        choices=list(DATASETS),
+        metavar="DATASET",
     )
-    parser.add_argument("--n", type=int, default=50_000,
-                        help="Number of sequences per dataset (default: 50000)")
+    parser.add_argument(
+        "--n", type=int, default=50_000, help="Number of sequences per dataset (default: 50000)"
+    )
     parser.add_argument("--data-dir", type=Path, default=str(DATA_DIR))
-    parser.add_argument("--outdir",   type=Path, default=str(RESULTS_DIR))
+    parser.add_argument("--outdir", type=Path, default=str(RESULTS_DIR))
     args = parser.parse_args()
 
-    data_dir  = Path(args.data_dir)
+    data_dir = Path(args.data_dir)
     plots_dir = Path(args.outdir) / "plots"
     plots_dir.mkdir(parents=True, exist_ok=True)
 
@@ -331,11 +361,13 @@ def main() -> None:
         clean_frameshift_rate()
 
         out_csv = Path(args.outdir) / f"j_frameshift_analysis_{dataset}.csv"
-        result_df = pd.DataFrame({
-            "j_frameshift": frameshift.values,
-            "j_intact": intact.values,
-            "germline_fr4_identity": identity.values,
-        })
+        result_df = pd.DataFrame(
+            {
+                "j_frameshift": frameshift.values,
+                "j_intact": intact.values,
+                "germline_fr4_identity": identity.values,
+            }
+        )
         for tool in TOOL_ORDER:
             if tool in frames:
                 result_df[f"{tool}_cdr3_len"] = frames[tool]["cdr3_aa"].str.len()

@@ -1,6 +1,7 @@
 """V/J identity is scored over the read's observed span (issues/09): a
 truncated read must not hand the call to a reference that is itself missing
 the positions the read lacks."""
+
 import numpy as np
 import pytest
 from _data import VH
@@ -27,12 +28,14 @@ def _rows(*seqs: str) -> np.ndarray:
 
 def test_reference_missing_the_unread_positions_gains_nothing():
     body = "QVQLVESGGGLVQPGGSLRLSCAAS" + "A" * 103
-    full = body                                    # the read's own allele
+    full = body  # the read's own allele
     partial = "---" + body[3:10] + "W" + body[11:]  # starts at 4, one mismatch
     query = _rows("---" + body[3:])
     matrix = _rows(full, partial)
     nongap = (matrix != ord("-")).astype(np.float32)
-    (hit, mismatch, row), = _best_germlines(query, matrix, nongap, [("sp", "V1*01"), ("sp", "V2*01")])
+    ((hit, mismatch, row),) = _best_germlines(
+        query, matrix, nongap, [("sp", "V1*01"), ("sp", "V2*01")]
+    )
     assert (hit.gene, hit.identity, mismatch, row) == ("V1*01", 1.0, 0, 0)
 
 

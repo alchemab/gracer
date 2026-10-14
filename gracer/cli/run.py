@@ -38,7 +38,8 @@ class Locus(str, Enum):
 
 @contextmanager
 def _progress_reporter(
-    enabled: bool, description: str = "Annotating",
+    enabled: bool,
+    description: str = "Annotating",
 ) -> Iterator["Callable[[int], None] | None"]:
     """Yield a callback that advances an indeterminate Rich progress display on
     stderr, or ``None`` when ``enabled`` is False.
@@ -121,89 +122,139 @@ def _stdin_id_seq_pairs(
     context_settings={"help_option_names": ["-h", "--help"]},
 )
 def annotate(
-    input_file: Annotated[str | None, typer.Argument(
-        help="Input file: FASTA (.fa/.fasta/.faa/.fna[.gz]), TSV (.tsv[.gz]), CSV (.csv[.gz]), or Parquet (.parquet). Omit or pass '-' to read FASTA or AIRR TSV from stdin (auto-detected)."
-    )] = None,
+    input_file: Annotated[
+        str | None,
+        typer.Argument(
+            help="Input file: FASTA (.fa/.fasta/.faa/.fna[.gz]), TSV (.tsv[.gz]), CSV (.csv[.gz]), or Parquet (.parquet). Omit or pass '-' to read FASTA or AIRR TSV from stdin (auto-detected)."
+        ),
+    ] = None,
     # ── Input / Output ──────────────────────────────────────────────
-    sequence_column: Annotated[str, typer.Option(
-        "--sequence-column", "-c",
-        help="Column name containing amino acid sequences",
-        rich_help_panel="Input / Output",
-    )] = "sequence_aa",
-    outfile: Annotated[str | None, typer.Option(
-        "--outfile", "-o",
-        help="Output file: AIRR TSV (.tsv[.gz]), AIRR CSV (.csv[.gz]), or Parquet (.parquet). Format is inferred from the extension. Pass '-' to write TSV to stdout. Default: '<input_stem>_gracer_output.tsv' next to the input file, or 'gracer_output.tsv' when reading from stdin.",
-        rich_help_panel="Input / Output",
-    )] = None,
+    sequence_column: Annotated[
+        str,
+        typer.Option(
+            "--sequence-column",
+            "-c",
+            help="Column name containing amino acid sequences",
+            rich_help_panel="Input / Output",
+        ),
+    ] = "sequence_aa",
+    outfile: Annotated[
+        str | None,
+        typer.Option(
+            "--outfile",
+            "-o",
+            help="Output file: AIRR TSV (.tsv[.gz]), AIRR CSV (.csv[.gz]), or Parquet (.parquet). Format is inferred from the extension. Pass '-' to write TSV to stdout. Default: '<input_stem>_gracer_output.tsv' next to the input file, or 'gracer_output.tsv' when reading from stdin.",
+            rich_help_panel="Input / Output",
+        ),
+    ] = None,
     # ── Numbering ───────────────────────────────────────────────────
-    scheme: Annotated[Scheme, typer.Option(
-        "--scheme", "-s",
-        help="Numbering scheme (TCR chains support only imgt and aho; VNAR supports only imgt).",
-        rich_help_panel="Numbering",
-        case_sensitive=False,
-    )] = Scheme.imgt,
-    restrict: Annotated[list[Locus] | None, typer.Option(
-        "--restrict-locus",
-        help="Restrict to AIRR locus (repeatable).",
-        rich_help_panel="Numbering",
-        case_sensitive=False,
-    )] = None,
-    restrict_species: Annotated[str | None, typer.Option(
-        "--restrict-species",
-        help="Restrict HMM profiles and germline assignment to specific species (e.g. 'Homo sapiens')",
-        rich_help_panel="Numbering",
-    )] = None,
-    backend: Annotated[Backend, typer.Option(
-        "--backend",
-        help=(
-            "Alignment backend: 'hmmer' (pyhmmer, multi-domain; default), "
-            "'nw' (profile Needleman-Wunsch, single domain per sequence), "
-            "'igblastp' (NCBI IgBLAST, AA input), or "
-            "'igblastn' (NCBI IgBLAST, NT input). The igblast backends bypass --scheme."
+    scheme: Annotated[
+        Scheme,
+        typer.Option(
+            "--scheme",
+            "-s",
+            help="Numbering scheme (TCR chains support only imgt and aho; VNAR supports only imgt).",
+            rich_help_panel="Numbering",
+            case_sensitive=False,
         ),
-        rich_help_panel="Numbering",
-        case_sensitive=False,
-    )] = Backend.hmmer,
-    score_threshold: Annotated[float | None, typer.Option(
-        "--score-threshold", "-t",
-        help="Minimum domain score. HMMER bit-scores and NW log2-odds are on different scales; default is 80 for --backend hmmer, 98 for --backend nw (equivalent stringency on typical human IG). Ignored by igblast backends.",
-        rich_help_panel="Numbering",
-    )] = None,
-    annotate_regions: Annotated[bool, typer.Option(
-        "--regions", "-r",
-        help="Add fwr1/cdr1/fwr2/cdr2/fwr3/cdr3/fwr4 columns to output",
-        rich_help_panel="Numbering",
-    )] = False,
+    ] = Scheme.imgt,
+    restrict: Annotated[
+        list[Locus] | None,
+        typer.Option(
+            "--restrict-locus",
+            help="Restrict to AIRR locus (repeatable).",
+            rich_help_panel="Numbering",
+            case_sensitive=False,
+        ),
+    ] = None,
+    restrict_species: Annotated[
+        str | None,
+        typer.Option(
+            "--restrict-species",
+            help="Restrict HMM profiles and germline assignment to specific species (e.g. 'Homo sapiens')",
+            rich_help_panel="Numbering",
+        ),
+    ] = None,
+    backend: Annotated[
+        Backend,
+        typer.Option(
+            "--backend",
+            help=(
+                "Alignment backend: 'hmmer' (pyhmmer, multi-domain; default), "
+                "'nw' (profile Needleman-Wunsch, single domain per sequence), "
+                "'igblastp' (NCBI IgBLAST, AA input), or "
+                "'igblastn' (NCBI IgBLAST, NT input). The igblast backends bypass --scheme."
+            ),
+            rich_help_panel="Numbering",
+            case_sensitive=False,
+        ),
+    ] = Backend.hmmer,
+    score_threshold: Annotated[
+        float | None,
+        typer.Option(
+            "--score-threshold",
+            "-t",
+            help="Minimum domain score. HMMER bit-scores and NW log2-odds are on different scales; default is 80 for --backend hmmer, 98 for --backend nw (equivalent stringency on typical human IG). Ignored by igblast backends.",
+            rich_help_panel="Numbering",
+        ),
+    ] = None,
+    annotate_regions: Annotated[
+        bool,
+        typer.Option(
+            "--regions",
+            "-r",
+            help="Add fwr1/cdr1/fwr2/cdr2/fwr3/cdr3/fwr4 columns to output",
+            rich_help_panel="Numbering",
+        ),
+    ] = False,
     # ── Germline assignment ─────────────────────────────────────────
-    assign_germline: Annotated[bool, typer.Option(
-        "--assign-germline", "-a",
-        help="Assign the closest V/J germline genes (implied by --assign-d-gene / --assign-c-gene / --fill-fwr1)",
-        rich_help_panel="Germline assignment",
-    )] = False,
-    assign_d_gene: Annotated[bool, typer.Option(
-        "--assign-d-gene", "-d",
-        help="Assign D and D2 genes (heavy/TRB/TRD only; implies --assign-germline)",
-        rich_help_panel="Germline assignment",
-    )] = False,
-    assign_c_gene: Annotated[bool, typer.Option(
-        "--assign-c-gene",
-        help="Assign C gene (implies --assign-germline)",
-        rich_help_panel="Germline assignment",
-    )] = False,
-    fill_fwr1: Annotated[bool, typer.Option(
-        "--fill-fwr1",
-        help=(
-            "For domains starting inside FWR1, report the missing residues from the V germline "
-            "call as fwr1_fill_aa (implies --assign-germline; not with igblast backends)"
+    assign_germline: Annotated[
+        bool,
+        typer.Option(
+            "--assign-germline",
+            "-a",
+            help="Assign the closest V/J germline genes (implied by --assign-d-gene / --assign-c-gene / --fill-fwr1)",
+            rich_help_panel="Germline assignment",
         ),
-        rich_help_panel="Germline assignment",
-    )] = False,
+    ] = False,
+    assign_d_gene: Annotated[
+        bool,
+        typer.Option(
+            "--assign-d-gene",
+            "-d",
+            help="Assign D and D2 genes (heavy/TRB/TRD only; implies --assign-germline)",
+            rich_help_panel="Germline assignment",
+        ),
+    ] = False,
+    assign_c_gene: Annotated[
+        bool,
+        typer.Option(
+            "--assign-c-gene",
+            help="Assign C gene (implies --assign-germline)",
+            rich_help_panel="Germline assignment",
+        ),
+    ] = False,
+    fill_fwr1: Annotated[
+        bool,
+        typer.Option(
+            "--fill-fwr1",
+            help=(
+                "For domains starting inside FWR1, report the missing residues from the V germline "
+                "call as fwr1_fill_aa (implies --assign-germline; not with igblast backends)"
+            ),
+            rich_help_panel="Germline assignment",
+        ),
+    ] = False,
     # ── Execution ───────────────────────────────────────────────────
-    ncpu: Annotated[int, typer.Option(
-        "--ncpu", "-p",
-        help="Number of parallel workers (0 = all CPU cores)",
-        rich_help_panel="Execution",
-    )] = 0,
+    ncpu: Annotated[
+        int,
+        typer.Option(
+            "--ncpu",
+            "-p",
+            help="Number of parallel workers (0 = all CPU cores)",
+            rich_help_panel="Execution",
+        ),
+    ] = 0,
 ) -> None:
     """Number sequences and write AIRR-formatted output.
 
@@ -247,10 +298,7 @@ def annotate(
     if restrict:
         resolved_restrict = {LOCUS_TO_CHAIN[locus.value] for locus in restrict}
         if scheme_value not in ("imgt", "aho") and resolved_restrict - IG_CHAINS:
-            _die(
-                f"TCR chains can only be numbered with IMGT or AHo schemes, "
-                f"not {scheme_value!r}."
-            )
+            _die(f"TCR chains can only be numbered with IMGT or AHo schemes, not {scheme_value!r}.")
     else:
         # Unset: annotate() picks the default, narrowing to IG under schemes
         # whose position definitions cover IG only (chothia/kabat/martin).
@@ -293,7 +341,8 @@ def annotate(
     if input_file == "-":
         try:
             labelled_input: str | Iterator[tuple[str, str]] = _stdin_id_seq_pairs(
-                sequence_column, id_column="sequence_id",
+                sequence_column,
+                id_column="sequence_id",
             )
         except typer.Exit:
             raise

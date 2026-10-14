@@ -13,6 +13,7 @@ non-trivial fraction of sequences ANARCI leaves truncated.
 Usage (from benchmarks/):
     python qualitative/analyze_camelid_rescue.py
 """
+
 from __future__ import annotations
 
 import sys
@@ -36,16 +37,18 @@ def analyze():
 
     for name, df in (("GRACER-HMMER", gh), ("ANARCI", an)):
         df["_cdr3_len"] = df["cdr3_aa"].apply(len_nogap)
-        df["_fr4_len"]  = df["fwr4_aa"].apply(len_nogap)
-        df["_full"]     = df["_fr4_len"] >= _FR4_MIN
+        df["_fr4_len"] = df["fwr4_aa"].apply(len_nogap)
+        df["_full"] = df["_fr4_len"] >= _FR4_MIN
 
-    m = gh[["seq_id", "sequence", "_cdr3_len", "_full"]].rename(
-        columns={"_cdr3_len": "gh_cdr3", "_full": "gh_full"}
-    ).merge(
-        an[["seq_id", "_cdr3_len", "_full"]].rename(
-            columns={"_cdr3_len": "an_cdr3", "_full": "an_full"}
-        ),
-        on="seq_id",
+    m = (
+        gh[["seq_id", "sequence", "_cdr3_len", "_full"]]
+        .rename(columns={"_cdr3_len": "gh_cdr3", "_full": "gh_full"})
+        .merge(
+            an[["seq_id", "_cdr3_len", "_full"]].rename(
+                columns={"_cdr3_len": "an_cdr3", "_full": "an_full"}
+            ),
+            on="seq_id",
+        )
     )
     m["seq_len"] = m["sequence"].str.len()
     N = len(m)
@@ -56,26 +59,26 @@ def analyze():
     gh_full = m["gh_full"].sum()
     an_full = m["an_full"].sum()
     print(f"Full FR4 (≥{_FR4_MIN} residues) present:")
-    print(f"  GRACER: {gh_full:,} ({100*gh_full/N:.1f}%)")
-    print(f"  ANARCI: {an_full:,} ({100*an_full/N:.1f}%)")
+    print(f"  GRACER: {gh_full:,} ({100 * gh_full / N:.1f}%)")
+    print(f"  ANARCI: {an_full:,} ({100 * an_full / N:.1f}%)")
 
     # Rescue: sequences where GRACER numbered fully but ANARCI didn't
     rescued = m[m["gh_full"] & ~m["an_full"]]
     inverse = m[~m["gh_full"] & m["an_full"]]
     print("\nRescued by GRACER tuning (GRACER full, ANARCI truncated):")
-    print(f"  {len(rescued):,} sequences ({100*len(rescued)/N:.2f}% of all reads)")
+    print(f"  {len(rescued):,} sequences ({100 * len(rescued) / N:.2f}% of all reads)")
     print("Reverse case (ANARCI full, GRACER truncated):")
-    print(f"  {len(inverse):,} sequences ({100*len(inverse)/N:.2f}% of all reads)")
+    print(f"  {len(inverse):,} sequences ({100 * len(inverse) / N:.2f}% of all reads)")
 
     # CDR3 length distribution of rescued sequences (per GRACER)
     print("\nCDR3 length distribution of rescued sequences (GRACER-called):")
     buckets = [
-        ("≤20",  lambda x: x <= 20),
+        ("≤20", lambda x: x <= 20),
         ("21-25", lambda x: 21 <= x <= 25),
         ("26-30", lambda x: 26 <= x <= 30),
         ("31-35", lambda x: 31 <= x <= 35),
         ("36-40", lambda x: 36 <= x <= 40),
-        ("41+",   lambda x: x >= 41),
+        ("41+", lambda x: x >= 41),
     ]
     for label, pred in buckets:
         subset = rescued[rescued["gh_cdr3"].apply(pred)]
@@ -83,8 +86,10 @@ def analyze():
         n_rescued = len(subset)
         n_bucket = len(total_in_bucket)
         rate = 100 * n_rescued / n_bucket if n_bucket else 0
-        print(f"  CDR3 {label:5s}: {n_rescued:5d} rescued / {n_bucket:5d} in bucket "
-              f"({rate:5.1f}% of bucket rescued)")
+        print(
+            f"  CDR3 {label:5s}: {n_rescued:5d} rescued / {n_bucket:5d} in bucket "
+            f"({rate:5.1f}% of bucket rescued)"
+        )
 
     # CDR3 length distribution overall — GRACER vs ANARCI, split by tool
     print("\nCDR3 length distribution (GRACER vs ANARCI):")

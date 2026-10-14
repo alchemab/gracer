@@ -13,6 +13,7 @@ Usage (from benchmarks/):
     python qualitative/visualize.py
     python qualitative/visualize.py --datasets therasabdab
 """
+
 from __future__ import annotations
 
 import argparse
@@ -41,40 +42,43 @@ TOOL_ORDER = [
 ]
 
 TOOL_LABELS = {
-    "anarci":          "ANARCI",
-    "anarcii":         "ANARCII",
+    "anarci": "ANARCI",
+    "anarcii": "ANARCII",
     "gracer_hmmer": "GRACER\nHMMER",
-    "gracer_nw":    "GRACER\nNW",
-    "immunum":         "immunum",
-    "antpack":         "antpack",
+    "gracer_nw": "GRACER\nNW",
+    "immunum": "immunum",
+    "antpack": "antpack",
 }
 
 PALETTE = {
-    "anarci":          "#E65100",
-    "anarcii":         "#7B1FA2",
+    "anarci": "#E65100",
+    "anarcii": "#7B1FA2",
     "gracer_hmmer": "#1565C0",
-    "gracer_nw":    "#42A5F5",
-    "immunum":         "#2E7D32",
-    "antpack":         "#AD1457",
+    "gracer_nw": "#42A5F5",
+    "immunum": "#2E7D32",
+    "antpack": "#AD1457",
 }
 
 REFERENCE_TOOL = "gracer_hmmer"
 
 # ── Plot style ────────────────────────────────────────────────────────────────
 
-plt.rcParams.update({
-    "font.family": "sans-serif",
-    "font.size": 10,
-    "axes.spines.top": False,
-    "axes.spines.right": False,
-    "axes.grid": True,
-    "axes.grid.axis": "y",
-    "grid.alpha": 0.35,
-    "grid.linestyle": "--",
-})
+plt.rcParams.update(
+    {
+        "font.family": "sans-serif",
+        "font.size": 10,
+        "axes.spines.top": False,
+        "axes.spines.right": False,
+        "axes.grid": True,
+        "axes.grid.axis": "y",
+        "grid.alpha": 0.35,
+        "grid.linestyle": "--",
+    }
+)
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
+
 
 def load_tool_data(dataset: str, data_dir: Path) -> dict[str, pd.DataFrame]:
     """Load all available tool CSVs for a dataset."""
@@ -87,6 +91,7 @@ def load_tool_data(dataset: str, data_dir: Path) -> dict[str, pd.DataFrame]:
 
 
 # ── Figure 1: Coverage ────────────────────────────────────────────────────────
+
 
 def plot_coverage(frames: dict[str, pd.DataFrame], dataset: str, out_dir: Path):
     tools = [t for t in TOOL_ORDER if t in frames]
@@ -114,6 +119,7 @@ def plot_coverage(frames: dict[str, pd.DataFrame], dataset: str, out_dir: Path):
 
 # ── Figure 2: Numbering agreement ─────────────────────────────────────────────
 
+
 def plot_numbering_agreement(frames: dict[str, pd.DataFrame], dataset: str, out_dir: Path):
     if REFERENCE_TOOL not in frames:
         print(f"  Skipping numbering agreement: reference tool '{REFERENCE_TOOL}' not available")
@@ -129,7 +135,8 @@ def plot_numbering_agreement(frames: dict[str, pd.DataFrame], dataset: str, out_
         # Align on seq_id; only compare sequences numbered by both
         merged = ref_df[["seq_id", "numbering"]].merge(
             tool_df[["seq_id", "numbering"]].rename(columns={"numbering": "numbering_tool"}),
-            on="seq_id", how="inner",
+            on="seq_id",
+            how="inner",
         )
         both_numbered = merged.dropna(subset=["numbering", "numbering_tool"])
         if len(both_numbered) == 0:
@@ -156,8 +163,11 @@ def plot_numbering_agreement(frames: dict[str, pd.DataFrame], dataset: str, out_
     ax.set_xticks(range(len(tools)))
     ax.set_xticklabels([TOOL_LABELS[t] for t in tools], fontsize=9)
     ax.set_ylabel("Mean % positions disagreeing with GRACER-HMMER")
-    ax.set_title(f"Numbering agreement — {dataset}\n(vs GRACER-HMMER reference, lower is better)",
-                 fontsize=11, fontweight="bold")
+    ax.set_title(
+        f"Numbering agreement — {dataset}\n(vs GRACER-HMMER reference, lower is better)",
+        fontsize=11,
+        fontweight="bold",
+    )
     plt.tight_layout()
     out = out_dir / f"numbering_agreement_{dataset}.png"
     plt.savefig(out, dpi=150, bbox_inches="tight")
@@ -190,8 +200,7 @@ def plot_cdr_lengths(frames: dict[str, pd.DataFrame], dataset: str, out_dir: Pat
             labels.append(TOOL_LABELS[tool])
             colors.append(PALETTE[tool])
 
-        parts = ax.violinplot(data, positions=range(len(data)), showmedians=True,
-                              widths=0.7)
+        parts = ax.violinplot(data, positions=range(len(data)), showmedians=True, widths=0.7)
         for body, color in zip(parts["bodies"], colors):
             body.set_facecolor(color)
             body.set_alpha(0.7)
@@ -214,6 +223,7 @@ def plot_cdr_lengths(frames: dict[str, pd.DataFrame], dataset: str, out_dir: Pat
 
 # ── Figure 4: V-gene concordance ──────────────────────────────────────────────
 
+
 def plot_vgene_concordance(frames: dict[str, pd.DataFrame], dataset: str, out_dir: Path):
     if REFERENCE_TOOL not in frames:
         print(f"  Skipping V-gene concordance: reference tool '{REFERENCE_TOOL}' not available")
@@ -226,8 +236,9 @@ def plot_vgene_concordance(frames: dict[str, pd.DataFrame], dataset: str, out_di
     valid_tools = []
     for tool in tools:
         tool_df = frames[tool][["seq_id", "v_call"]].dropna(subset=["v_call"])
-        merged = ref_df.merge(tool_df.rename(columns={"v_call": "v_call_tool"}),
-                              on="seq_id", how="inner")
+        merged = ref_df.merge(
+            tool_df.rename(columns={"v_call": "v_call_tool"}), on="seq_id", how="inner"
+        )
         if len(merged) == 0:
             continue
         # Compare at gene level (IGHV1-2*01 → IGHV1-2; allele suffix stripped)
@@ -248,8 +259,11 @@ def plot_vgene_concordance(frames: dict[str, pd.DataFrame], dataset: str, out_di
     ax.set_xticklabels([TOOL_LABELS[t] for t in valid_tools], fontsize=9)
     ax.set_ylabel("V-gene agreement with GRACER-HMMER (%)")
     ax.set_ylim(0, 108)
-    ax.set_title(f"V-gene concordance — {dataset}\n(gene level, allele suffix stripped, vs GRACER-HMMER reference)",
-                 fontsize=11, fontweight="bold")
+    ax.set_title(
+        f"V-gene concordance — {dataset}\n(gene level, allele suffix stripped, vs GRACER-HMMER reference)",
+        fontsize=11,
+        fontweight="bold",
+    )
     plt.tight_layout()
     out = out_dir / f"vgene_concordance_{dataset}.png"
     plt.savefig(out, dpi=150, bbox_inches="tight")
@@ -258,6 +272,7 @@ def plot_vgene_concordance(frames: dict[str, pd.DataFrame], dataset: str, out_di
 
 
 # ── Combined multi-panel figure ───────────────────────────────────────────────
+
 
 def plot_combined(frames: dict[str, pd.DataFrame], dataset: str, out_dir: Path):
     """4-panel publication summary figure."""
@@ -288,8 +303,9 @@ def plot_combined(frames: dict[str, pd.DataFrame], dataset: str, out_dir: Path):
         conc_vals, conc_tools = [], []
         for tool in comp_tools:
             tool_df = frames[tool][["seq_id", "v_call"]].dropna(subset=["v_call"])
-            merged = ref_df.merge(tool_df.rename(columns={"v_call": "v_call_tool"}),
-                                  on="seq_id", how="inner")
+            merged = ref_df.merge(
+                tool_df.rename(columns={"v_call": "v_call_tool"}), on="seq_id", how="inner"
+            )
             if len(merged) == 0:
                 continue
             ref_gene = merged["v_call"].str.split("*").str[0]
@@ -297,8 +313,13 @@ def plot_combined(frames: dict[str, pd.DataFrame], dataset: str, out_dir: Path):
             conc_vals.append((ref_gene == tool_gene).mean() * 100)
             conc_tools.append(tool)
         if conc_tools:
-            bars_vg = ax_vg.bar(range(len(conc_tools)), conc_vals,
-                                color=[PALETTE[t] for t in conc_tools], alpha=0.85, width=0.6)
+            bars_vg = ax_vg.bar(
+                range(len(conc_tools)),
+                conc_vals,
+                color=[PALETTE[t] for t in conc_tools],
+                alpha=0.85,
+                width=0.6,
+            )
             ax_vg.bar_label(bars_vg, fmt="%.1f%%", padding=2, fontsize=8)
             ax_vg.set_xticks(range(len(conc_tools)))
             ax_vg.set_xticklabels([TOOL_LABELS[t] for t in conc_tools], fontsize=8)
@@ -329,8 +350,11 @@ def plot_combined(frames: dict[str, pd.DataFrame], dataset: str, out_dir: Path):
         ax.set_xticks(range(len(labels_v)))
         ax.set_xticklabels(labels_v, fontsize=7, rotation=30, ha="right")
         ax.set_ylabel("Length (aa)" if col_i == 0 else "")
-        ax.set_title(f"{'CDE'[col_i]}. {cdr.replace('_aa','').upper()} length",
-                     fontweight="bold", loc="left")
+        ax.set_title(
+            f"{'CDE'[col_i]}. {cdr.replace('_aa', '').upper()} length",
+            fontweight="bold",
+            loc="left",
+        )
 
     # Panel F: Numbering agreement
     ax_na = fig.add_subplot(gs[1, 3])
@@ -341,9 +365,11 @@ def plot_combined(frames: dict[str, pd.DataFrame], dataset: str, out_dir: Path):
             if tool == REFERENCE_TOOL:
                 continue
             tool_df = frames[tool][["seq_id", "numbering"]].rename(
-                columns={"numbering": "numbering_tool"})
+                columns={"numbering": "numbering_tool"}
+            )
             merged = ref_df2.merge(tool_df, on="seq_id", how="inner").dropna(
-                subset=["numbering", "numbering_tool"])
+                subset=["numbering", "numbering_tool"]
+            )
             if len(merged) == 0:
                 continue
             disagree_sum = 0
@@ -356,12 +382,18 @@ def plot_combined(frames: dict[str, pd.DataFrame], dataset: str, out_dir: Path):
             na_vals.append(disagree_sum / len(merged) * 100)
             na_tools.append(tool)
         if na_tools:
-            bars_na = ax_na.bar(range(len(na_tools)), na_vals,
-                                color=[PALETTE[t] for t in na_tools], alpha=0.85, width=0.6)
+            bars_na = ax_na.bar(
+                range(len(na_tools)),
+                na_vals,
+                color=[PALETTE[t] for t in na_tools],
+                alpha=0.85,
+                width=0.6,
+            )
             ax_na.bar_label(bars_na, fmt="%.2f%%", padding=2, fontsize=7)
             ax_na.set_xticks(range(len(na_tools)))
-            ax_na.set_xticklabels([TOOL_LABELS[t] for t in na_tools], fontsize=7,
-                                   rotation=30, ha="right")
+            ax_na.set_xticklabels(
+                [TOOL_LABELS[t] for t in na_tools], fontsize=7, rotation=30, ha="right"
+            )
     ax_na.set_ylabel("Mean % positions disagreeing")
     ax_na.set_title("F. Numbering disagreement", fontweight="bold", loc="left")
 
@@ -375,11 +407,14 @@ def plot_combined(frames: dict[str, pd.DataFrame], dataset: str, out_dir: Path):
 
 # ── CLI ───────────────────────────────────────────────────────────────────────
 
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--datasets", nargs="+", default=list(DATASETS),
-                        choices=list(DATASETS), metavar="DATASET")
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "--datasets", nargs="+", default=list(DATASETS), choices=list(DATASETS), metavar="DATASET"
+    )
     parser.add_argument("--data-dir", type=Path, default=DATA_DIR)
     parser.add_argument("--outdir", type=Path, default=PLOTS_DIR)
     args = parser.parse_args()
@@ -388,7 +423,7 @@ def main():
     args.outdir.mkdir(parents=True, exist_ok=True)
 
     for dataset in args.datasets:
-        print(f"\n{'='*60}\nDataset: {dataset}\n{'='*60}")
+        print(f"\n{'=' * 60}\nDataset: {dataset}\n{'=' * 60}")
         frames = load_tool_data(dataset, data_dir)
         if not frames:
             print(f"  No data found in {DATA_DIR} for dataset '{dataset}'")

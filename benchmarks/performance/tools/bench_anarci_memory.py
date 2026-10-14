@@ -15,6 +15,7 @@ Usage:
     python tools/bench_anarci_memory.py --n 50000
 Outputs a single JSON line: {"tool": "anarci", "peak_mb": ..., "elapsed_s": ...}
 """
+
 from __future__ import annotations
 
 import argparse
@@ -38,6 +39,7 @@ from utils import (
 
 try:
     from anarci import run_anarci as _anarci_run
+
     HAS_ANARCI = True
 except ImportError:
     HAS_ANARCI = False
@@ -51,9 +53,12 @@ def main():
     parser.add_argument("--dataset", default="oas_heavy")
     parser.add_argument("--n", type=int, required=True)
     parser.add_argument("--ncpu", type=int, default=10)
-    parser.add_argument("--label", default="anarci",
-                        help="Tool name emitted in JSON — lets memory.py "
-                             "distinguish anarci variants (e.g. anarci_1cpu).")
+    parser.add_argument(
+        "--label",
+        default="anarci",
+        help="Tool name emitted in JSON — lets memory.py "
+        "distinguish anarci variants (e.g. anarci_1cpu).",
+    )
     args = parser.parse_args()
 
     allow = chain_restrict(args.dataset)["anarci"]
@@ -65,10 +70,16 @@ def main():
 
         # Warmup: pay the HMM-load + Pool-startup cost outside the measurement
         # window so peak reflects steady-state behaviour on the real input.
-        warm_named = [(f"seq_{i}", s) for i, s in enumerate(plain[:min(100, len(plain))])]
+        warm_named = [(f"seq_{i}", s) for i, s in enumerate(plain[: min(100, len(plain))])]
         with silence_fd(1):
-            _anarci_run(warm_named, scheme=SCHEME, output=False, ncpu=args.ncpu,
-                        allow=allow, allowed_species=["human"])
+            _anarci_run(
+                warm_named,
+                scheme=SCHEME,
+                output=False,
+                ncpu=args.ncpu,
+                allow=allow,
+                allowed_species=["human"],
+            )
 
         del all_seqs, plain, warm_named
         gc.collect()
@@ -76,14 +87,28 @@ def main():
         def run():
             named = read_fasta_named(fasta_path)
             with silence_fd(1):
-                _anarci_run(named, scheme=SCHEME, output=False, ncpu=args.ncpu,
-                            allow=allow, allowed_species=["human"])
+                _anarci_run(
+                    named,
+                    scheme=SCHEME,
+                    output=False,
+                    ncpu=args.ncpu,
+                    allow=allow,
+                    allowed_species=["human"],
+                )
 
         peak = peak_memory_mb(run)
 
-    print(json.dumps({"tool": args.label, "peak_mb": peak.footprint_mb,
-                      "peak_rss_mb": peak.rss_mb, "elapsed_s": peak.elapsed_s,
-                      "samples": peak.samples}))
+    print(
+        json.dumps(
+            {
+                "tool": args.label,
+                "peak_mb": peak.footprint_mb,
+                "peak_rss_mb": peak.rss_mb,
+                "elapsed_s": peak.elapsed_s,
+                "samples": peak.samples,
+            }
+        )
+    )
 
 
 if __name__ == "__main__":

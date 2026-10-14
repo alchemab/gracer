@@ -30,6 +30,7 @@ alleles; the rest differ by one framework position in a rare allele.
 Sets that conform keep IMGT's gapping, so the default build is unchanged.
 VNAR sets are left alone: they have no CDR2 and their own framework.
 """
+
 from __future__ import annotations
 
 import sys
@@ -92,7 +93,8 @@ def needs_regap(species: str, chain_type: str, genes: GeneDict) -> bool:
 
 
 def _drop_insertion_columns(
-    genes: GeneDict, chain_type: str,
+    genes: GeneDict,
+    chain_type: str,
 ) -> tuple[GeneDict, list[int]] | None:
     """*genes* without its insertion columns, and their IMGT positions as
     gapped (1-based), when dropping them puts most alleles in frame."""
@@ -132,7 +134,7 @@ def _gapped_from_numbering(numbering: list[Any], start: int, sequence: str) -> s
                 index_104 = index
         index += 1
     if index_104 is not None:
-        for offset, residue in enumerate(sequence[index_104 + 1:index_104 + 5]):
+        for offset, residue in enumerate(sequence[index_104 + 1 : index_104 + 5]):
             cols[105 + offset] = residue
     return "".join(cols.get(p, _GAP) for p in range(1, _V_COLUMNS + 1))
 
@@ -156,10 +158,13 @@ def regap_sequences(sequences: list[str], seed: pyhmmer.plan7.HMM[Alphabet]) -> 
     from ...numbering.schemes import number_imgt
 
     alphabet = Alphabet.amino()
-    block: DigitalSequenceBlock[Alphabet] = DigitalSequenceBlock(alphabet, [
-        TextSequence(name=str(i).encode(), sequence=s).digitize(alphabet)
-        for i, s in enumerate(sequences)
-    ])
+    block: DigitalSequenceBlock[Alphabet] = DigitalSequenceBlock(
+        alphabet,
+        [
+            TextSequence(name=str(i).encode(), sequence=s).digitize(alphabet)
+            for i, s in enumerate(sequences)
+        ],
+    )
     out: list[str | None] = [None] * len(sequences)
     for hits in pyhmmer.hmmer.hmmsearch([seed], block, E=1e5, domE=1e5, Z=1, domZ=1, cpus=1):
         for hit in hits:

@@ -4,6 +4,7 @@ Separate from ``germline_db/__init__.py`` on purpose: that module is
 imported by the numbering path (``label_to_key``), which must not pay for
 importing ``requests``.
 """
+
 from __future__ import annotations
 
 import functools
@@ -24,7 +25,9 @@ def list_archive_dirs(api_url: str) -> tuple[str, ...]:
     pinned one. A tuple, so a caller cannot mutate the cached value.
     """
     resp = session.get(
-        api_url, headers={"Accept": "application/vnd.github.v3+json"}, timeout=10,
+        api_url,
+        headers={"Accept": "application/vnd.github.v3+json"},
+        timeout=10,
     )
     resp.raise_for_status()
     return tuple(e["name"] for e in resp.json() if e.get("type") == "dir")

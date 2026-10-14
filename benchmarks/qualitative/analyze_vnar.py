@@ -23,6 +23,7 @@ Usage (from the repository root):
     python benchmarks/qualitative/analyze_vnar.py
     python benchmarks/qualitative/analyze_vnar.py --backend hmmer
 """
+
 from __future__ import annotations
 
 import argparse
@@ -43,8 +44,9 @@ def residues(domain) -> dict[str, str]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--backend", default="nw", choices=["nw", "hmmer"])
     parser.add_argument("--ncpu", type=int, default=4)
     args = parser.parse_args()
@@ -57,16 +59,27 @@ def main() -> None:
     results = number(seqs, scheme="imgt", backend=args.backend, ncpu=args.ncpu)
 
     counts = dict.fromkeys(
-        ["Numbered", "Non-empty CDR3", "Complete V–CDR3–J span", "Absent CDR2 (VNAR-consistent)",
-         "Cys23 correctly resolved", "Cys104 correctly resolved",
-         "Type 1 (position 40 = C)", "Type 2 (position 40 ≠ C)"], 0)
+        [
+            "Numbered",
+            "Non-empty CDR3",
+            "Complete V–CDR3–J span",
+            "Absent CDR2 (VNAR-consistent)",
+            "Cys23 correctly resolved",
+            "Cys104 correctly resolved",
+            "Type 1 (position 40 = C)",
+            "Type 2 (position 40 ≠ C)",
+        ],
+        0,
+    )
     for r in results:
         d = r.domains[0] if r.domains else None
         res = residues(d) if d else {}
         positions = {int("".join(c for c in k if c.isdigit())) for k in res}
         counts["Numbered"] += d is not None
         counts["Non-empty CDR3"] += bool(d and d.cdr3_aa)
-        counts["Complete V–CDR3–J span"] += bool(positions) and min(positions) <= 23 and max(positions) >= 118
+        counts["Complete V–CDR3–J span"] += (
+            bool(positions) and min(positions) <= 23 and max(positions) >= 118
+        )
         counts["Absent CDR2 (VNAR-consistent)"] += not (d and d.cdr2_aa)
         counts["Cys23 correctly resolved"] += res.get("23") == "C"
         counts["Cys104 correctly resolved"] += res.get("104") == "C"

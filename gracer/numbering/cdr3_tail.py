@@ -67,9 +67,11 @@ def extend_cdr3_to_j_motif(
     cdr3_si = int(si[residues[state[residues] >= _CDR3_FIRST][0]])
     ks = {len(m) for m in motifs}
     end = next(
-        (e for e in range(last_si + 1, len(sequence))
-         if any(e + 1 - k >= cdr3_si and sequence[e + 1 - k:e + 1] in motifs
-                for k in ks)),
+        (
+            e
+            for e in range(last_si + 1, len(sequence))
+            if any(e + 1 - k >= cdr3_si and sequence[e + 1 - k : e + 1] in motifs for k in ks)
+        ),
         None,
     )
     if end is None or end + 1 - cdr3_si > _MAX_CDR3_LEN:
@@ -95,13 +97,19 @@ def extend_cdr3_to_j_motif(
     n_del = first_match - (anchor + 1)
 
     tail = np.empty((3, n_ins + n_del + n_match), dtype=np.int32)
-    tail[0] = np.concatenate([
-        np.full(n_ins, anchor + 1), np.arange(anchor + 1, first_match),
-        np.arange(first_match, _CDR3_LAST + 1),
-    ])
+    tail[0] = np.concatenate(
+        [
+            np.full(n_ins, anchor + 1),
+            np.arange(anchor + 1, first_match),
+            np.arange(first_match, _CDR3_LAST + 1),
+        ]
+    )
     tail[1] = np.repeat([INSERT, DELETE, MATCH], [n_ins, n_del, n_match])
-    tail[2] = np.concatenate([
-        np.arange(resume, resume + n_ins), np.full(n_del, -1),
-        np.arange(resume + n_ins, resume + n_ins + n_match),
-    ])
+    tail[2] = np.concatenate(
+        [
+            np.arange(resume, resume + n_ins),
+            np.full(n_del, -1),
+            np.arange(resume + n_ins, resume + n_ins + n_match),
+        ]
+    )
     return StateVector.from_data(np.concatenate([head, tail], axis=1))

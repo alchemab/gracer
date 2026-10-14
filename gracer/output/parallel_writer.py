@@ -1,6 +1,7 @@
 """The one AIRR writer: column batches (columns.py) are spilled as they
 arrive, the column set is settled once every batch is in, and the spilled
 parts are formatted back, in a pool when the run had one."""
+
 from __future__ import annotations
 
 import bisect
@@ -62,6 +63,7 @@ class _RowBatch:
     a progress display can report input progress. ``unnumbered`` says whether
     the scheme left any domain unnumbered, for the main process to report once.
     """
+
     blobs: list[bytes]
     offsets: list[int]
     order: list[tuple[str, int]]
@@ -150,6 +152,7 @@ def _format_part_job(args: tuple[Any, ...]) -> Any:
     cols = _read_part(str(part_path))
     if fmt == "parquet":
         import pyarrow.parquet as pq
+
         pq.write_table(parquet_table(cols, meta_cols, pos_cols), str(out_path))
         return str(out_path)
     return _encode_part(delimited_text(cols, meta_cols, pos_cols, sep), compress)
@@ -175,7 +178,10 @@ def _open_output(outfile: str, binary: bool) -> Any:
 
 
 def _merge_parquet_parts(
-    paths: list[Path], schema: Any, outfile: str, groups: list[int],
+    paths: list[Path],
+    schema: Any,
+    outfile: str,
+    groups: list[int],
 ) -> None:
     """Concatenate formatted parquet parts into ``outfile``. ``groups[i]`` is
     the output chunk ``paths[i]`` belongs to; a chunk's parts become one row
@@ -216,7 +222,7 @@ def _windowed_imap(pool: Any, fn: Any, jobs: list[Any]) -> Iterator[Any]:
     windows (each part ~2.4 MB of text) regardless of input size.
     """
     window = max(2, _width_of(pool))
-    chunks = [jobs[i:i + window] for i in range(0, len(jobs), window)]
+    chunks = [jobs[i : i + window] for i in range(0, len(jobs), window)]
     current = iter(pool.imap(fn, chunks[0], chunksize=1))
     for following in chunks[1:]:
         queued = iter(pool.imap(fn, following, chunksize=1))
@@ -233,8 +239,13 @@ def _segment(batch: _RowBatch, cum: list[int], start: int, end: int) -> _Segment
     i1 = bisect.bisect_left(cum, end)
     order = batch.order[i0:i1]
     needed = {bisect.bisect_right(batch.offsets, u) - 1 for _, u in order}
-    return ({j: batch.blobs[j] for j in needed}, batch.offsets, order,
-            start - cum[i0], end - cum[i0])
+    return (
+        {j: batch.blobs[j] for j in needed},
+        batch.offsets,
+        order,
+        start - cum[i0],
+        end - cum[i0],
+    )
 
 
 class _Spiller:
@@ -256,7 +267,7 @@ class _Spiller:
         self._pending: list[tuple[_RowBatch, list[int], int, int]] = []
         self._pending_rows = 0
         self._chunk = -1
-        self._chunk_rows = chunk_size   # "full", so the first row opens chunk 0
+        self._chunk_rows = chunk_size  # "full", so the first row opens chunk 0
 
     def add(self, batch: _RowBatch) -> None:
         cum = list(accumulate(batch.row_counts, initial=0))
@@ -273,7 +284,7 @@ class _Spiller:
             while self._pending_rows >= self.part_rows:
                 self._spill(self.part_rows)
             if self._chunk_rows == self.chunk_size and self._pending_rows:
-                self._spill(self._pending_rows)   # close the part with its chunk
+                self._spill(self._pending_rows)  # close the part with its chunk
 
     def finish(self) -> None:
         if self._pending_rows:
@@ -325,8 +336,13 @@ def _formatting_pool(pool: Any, pool_holder: dict[str, Any] | None) -> Any:
 
 
 def _write_formatted(
-    formatted: Iterable[Any], outfile: str, fmt: str, header: str,
-    compress: str | None, schema: Any, chunks: list[int],
+    formatted: Iterable[Any],
+    outfile: str,
+    fmt: str,
+    header: str,
+    compress: str | None,
+    schema: Any,
+    chunks: list[int],
 ) -> None:
     """Write the formatted parts, in order, to ``outfile`` under ``header``."""
     if fmt == "parquet":
@@ -336,7 +352,9 @@ def _write_formatted(
         return
     # Parts compressed in the pool are gzip members already, so the file
     # takes them as they are.
-    sink = open(outfile, "wb", buffering=1 << 20) if compress else _open_output(outfile, binary=True)
+    sink = (
+        open(outfile, "wb", buffering=1 << 20) if compress else _open_output(outfile, binary=True)
+    )
     with sink as out:
         out.write(_encode_part(header + "\n", compress))
         for blob in formatted:
@@ -385,14 +403,18 @@ def write_row_batches(
 
         # The column set is settled; format the parts against it.
         keep_cols, pos_col_set = _final_columns(
-            pos_ranks, all_pos, used_meta_cols, annotate_regions,
+            pos_ranks,
+            all_pos,
+            used_meta_cols,
+            annotate_regions,
         )
         meta_cols = [c for c in keep_cols if c not in pos_col_set]
-        pos_cols = keep_cols[len(meta_cols):]
+        pos_cols = keep_cols[len(meta_cols) :]
         pool = pool_holder.get("pool") if pool_holder else None
         format_pool = (
             _formatting_pool(pool, pool_holder)
-            if pool is not None and len(spiller.paths) > 1 else None
+            if pool is not None and len(spiller.paths) > 1
+            else None
         )
         try:
             # In the pool, parts for a .gz output come back as gzip members, so
@@ -401,15 +423,28 @@ def write_row_batches(
             gz_out = outfile != "-" and outfile.lower().endswith(".gz")
             compress = "gzip" if format_pool is not None and gz_out and fmt != "parquet" else None
             jobs = [
-                (str(p), str(tmpdir / f"out_{i:06d}.parquet"), fmt, sep, meta_cols, pos_cols, compress)
+                (
+                    str(p),
+                    str(tmpdir / f"out_{i:06d}.parquet"),
+                    fmt,
+                    sep,
+                    meta_cols,
+                    pos_cols,
+                    compress,
+                )
                 for i, p in enumerate(spiller.paths)
             ]
             formatted: Iterable[Any] = (
-                _windowed_imap(format_pool, _format_part_job, jobs) if format_pool is not None
+                _windowed_imap(format_pool, _format_part_job, jobs)
+                if format_pool is not None
                 else (_format_part_job(j) for j in jobs)
             )
             _write_formatted(
-                formatted, outfile, fmt, sep.join(keep_cols), compress,
+                formatted,
+                outfile,
+                fmt,
+                sep.join(keep_cols),
+                compress,
                 parquet_schema(meta_cols, pos_cols) if fmt == "parquet" else None,
                 spiller.chunks,
             )

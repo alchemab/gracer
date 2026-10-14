@@ -1,5 +1,6 @@
 """Derived DomainResult properties that land in every AIRR row or the Python
 API: N/C-terminal truncation labels, complete_vdj, and the V/J region split."""
+
 import dataclasses
 
 import pytest
@@ -25,9 +26,9 @@ def _domain(seq: str):
     "seq,cterm,complete",
     [
         pytest.param(VH, "none", True, id="full"),
-        pytest.param(VH[:_FWR4 + 6], "fwr4_short", True, id="fwr4_cut"),
-        pytest.param(VH[:_FWR4 - 6], "cdr3_partial", False, id="ends_mid_cdr3"),
-        pytest.param(VH[:VH.index("YYCAR")], "cdr3_missing", False, id="ends_in_fwr3"),
+        pytest.param(VH[: _FWR4 + 6], "fwr4_short", True, id="fwr4_cut"),
+        pytest.param(VH[: _FWR4 - 6], "cdr3_partial", False, id="ends_mid_cdr3"),
+        pytest.param(VH[: VH.index("YYCAR")], "cdr3_missing", False, id="ends_in_fwr3"),
     ],
 )
 def test_truncation_cterm(seq, cterm, complete):
@@ -42,8 +43,8 @@ def test_truncation_cterm(seq, cterm, complete):
     [
         pytest.param(VH[5:], "fwr1_short", id="fwr1_cut"),
         pytest.param(VH[_CDR1:], "fwr1_missing", id="starts_at_cdr1"),
-        pytest.param(VH[_CDR1 + 4:], "cdr1_partial", id="starts_mid_cdr1"),
-        pytest.param(VH[VH.index("MYWVRQ"):], "cdr1_missing", id="starts_in_fwr2"),
+        pytest.param(VH[_CDR1 + 4 :], "cdr1_partial", id="starts_mid_cdr1"),
+        pytest.param(VH[VH.index("MYWVRQ") :], "cdr1_missing", id="starts_in_fwr2"),
     ],
 )
 def test_truncation_nterm(seq, nterm):
@@ -73,8 +74,7 @@ class TestFwr4MissingNeedsAnIntactCdr3:
         # Short stretches are anchored to both CDR3 ends, so a numbering that
         # reaches 117 with under four CDR3 residues is not an intact CDR3.
         full = number([VH], ncpu=1, restrict={"H"})[0].domains[0]
-        kept = [(p, a) for p, a in full.numbering
-                if p[0] < 105 or p[0] in (105, 116, 117)]
+        kept = [(p, a) for p, a in full.numbering if p[0] < 105 or p[0] in (105, 116, 117)]
         d = dataclasses.replace(full, numbering=kept)
         assert d.truncation_cterm == "cdr3_partial"
 
@@ -86,7 +86,7 @@ class TestReadsCutBeforeFwr4:
     @pytest.mark.parametrize("backend", ["hmmer", "nw"])
     def test_complete_cdr3_without_fwr4(self, backend):
         full = number([VH], ncpu=1, backend=backend, restrict={"H"})[0].domains[0]
-        cut = VH[:VH.index("WGQG")]
+        cut = VH[: VH.index("WGQG")]
         d = number([cut], ncpu=1, backend=backend, restrict={"H"})[0].domains[0]
         assert d.end == len(cut) - 1
         assert d.cdr3_aa == full.cdr3_aa
@@ -96,7 +96,7 @@ class TestReadsCutBeforeFwr4:
         # No J motif in the read, so nothing says where its CDR3 ends. hmmer
         # only: nw aligns this read to its end and puts the last residue on
         # 117, so it already reports fwr4_missing without any extension.
-        cut = VH[:VH.index("WGQG") - 4]
+        cut = VH[: VH.index("WGQG") - 4]
         d = number([cut], ncpu=1, backend="hmmer", restrict={"H"})[0].domains[0]
         assert d.truncation_cterm == "cdr3_partial"
 

@@ -31,6 +31,7 @@ Usage (from the repository root, with gracer installed editable):
     python -m benchmarks.performance profile-workers --backend nw \\
         --inputs oas_heavy:50000 oas_kappa:25000 oas_lambda:25000
 """
+
 from __future__ import annotations
 
 import argparse
@@ -78,8 +79,11 @@ def _dump() -> None:
         return
     path = Path(_DUMP_DIR) / f"{_ROLE}-{os.getpid()}.json"
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"role": _ROLE, "totals": _TOTALS, "marks": _MARKS,
-                               "cpu_s": time.process_time()}))
+    tmp.write_text(
+        json.dumps(
+            {"role": _ROLE, "totals": _TOTALS, "marks": _MARKS, "cpu_s": time.process_time()}
+        )
+    )
     tmp.replace(path)
 
 
@@ -92,7 +96,7 @@ def _wrap(module: Any, attr: str, key: str, *, task: bool = False) -> None:
     are terminated and atexit never runs.
     """
     orig = getattr(module, attr, None)
-    if orig is None:          # not present in this revision
+    if orig is None:  # not present in this revision
         return
 
     def timed(*args: Any, **kwargs: Any) -> Any:
@@ -124,7 +128,9 @@ def _wrap_collector() -> None:
                 return collect()
             finally:
                 _record("parent: blocked on workers", start, time.perf_counter() - t0)
+
         return timed
+
     _workers._collector = collector
 
 
@@ -135,8 +141,11 @@ def _gc_callback(phase: str, info: dict[str, Any]) -> None:
     if phase == "start":
         _GC_START[:] = [time.time(), time.perf_counter()]
     elif _GC_START:
-        _record(f"gc (generation {info.get('generation')})", _GC_START[0],
-                time.perf_counter() - _GC_START[1])
+        _record(
+            f"gc (generation {info.get('generation')})",
+            _GC_START[0],
+            time.perf_counter() - _GC_START[1],
+        )
 
 
 def _install() -> None:
@@ -172,6 +181,7 @@ def _install() -> None:
     _wrap_collector()
     if not _IS_WORKER:
         import multiprocessing.pool as _mp_pool
+
         _wrap(_mp_pool.Pool, "terminate", "parent: pool terminate")
         _wrap(_mp_pool.Pool, "join", "parent: pool join")
     gc.callbacks.append(_gc_callback)
@@ -182,6 +192,7 @@ if _DUMP_DIR:
 
 
 # ── Driver (parent only) ─────────────────────────────────────────────────────
+
 
 def _load(inputs: list[str], seed: int) -> list[str]:
     from utils import load_sequences
@@ -230,40 +241,59 @@ def _report(data: dict[str, Any], t_start: float, wall: float, label: str) -> di
     rel = lambda t: t - t_start  # noqa: E731
     if pooled:
         span_s = pooled[1] - pooled[0]
-        print(f"  pool busy span  {rel(pooled[0]):6.2f} – {rel(pooled[1]):6.2f} s "
-              f"({span_s:.2f} s); workers busy {sum(busy) / max(1, len(busy)):.2f} s "
-              f"each = {100 * sum(busy) / max(1e-9, len(busy) * span_s):.0f}% of it; "
-              f"process CPU {sum(cpu) / max(1, len(cpu)):.2f} s each "
-              f"(includes result pickling and IPC, which task timers miss)")
+        print(
+            f"  pool busy span  {rel(pooled[0]):6.2f} – {rel(pooled[1]):6.2f} s "
+            f"({span_s:.2f} s); workers busy {sum(busy) / max(1, len(busy)):.2f} s "
+            f"each = {100 * sum(busy) / max(1e-9, len(busy) * span_s):.0f}% of it; "
+            f"process CPU {sum(cpu) / max(1, len(cpu)):.2f} s each "
+            f"(includes result pickling and IPC, which task timers miss)"
+        )
     if align:
         print(f"  align tasks     {rel(align[0]):6.2f} – {rel(align[1]):6.2f} s")
     if ends:
-        print(f"  straggler tail  last align task per worker ends "
-              f"{rel(min(ends)):.2f} – {rel(max(ends)):.2f} s (spread {max(ends) - min(ends):.2f} s)")
+        print(
+            f"  straggler tail  last align task per worker ends "
+            f"{rel(min(ends)):.2f} – {rel(max(ends)):.2f} s (spread {max(ends) - min(ends):.2f} s)"
+        )
     if fmt:
-        print(f"  format tail     {rel(fmt[0]):6.2f} – {rel(fmt[1]):6.2f} s "
-              f"({fmt[1] - fmt[0]:.2f} s = {100 * (fmt[1] - fmt[0]) / wall:.0f}% of wall)")
-    print(f"\n  {'component (inclusive)':<38}{'workers s':>10}{'calls':>10}{'parent s':>10}{'calls':>9}"
-          f"{'parent span s':>16}")
+        print(
+            f"  format tail     {rel(fmt[0]):6.2f} – {rel(fmt[1]):6.2f} s "
+            f"({fmt[1] - fmt[0]:.2f} s = {100 * (fmt[1] - fmt[0]) / wall:.0f}% of wall)"
+        )
+    print(
+        f"\n  {'component (inclusive)':<38}{'workers s':>10}{'calls':>10}{'parent s':>10}{'calls':>9}"
+        f"{'parent span s':>16}"
+    )
     for k, w_s, w_c, p_s, p_c in rows:
         m = parent["marks"].get(k)
         span_txt = f"{rel(m[0]):6.2f} – {rel(m[1]):5.2f}" if m else ""
         print(f"  {k:<38}{w_s:>10.2f}{w_c:>10.0f}{p_s:>10.2f}{p_c:>9.0f}{span_txt:>16}")
     return {
-        "label": label, "wall": wall, "n_workers": len(workers),
+        "label": label,
+        "wall": wall,
+        "n_workers": len(workers),
         "pooled_span": [rel(x) for x in pooled] if pooled else None,
         "worker_busy_s": busy,
         "straggler_spread_s": (max(ends) - min(ends)) if ends else None,
         "format_tail_s": (fmt[1] - fmt[0]) if fmt else None,
-        "components": [dict(zip(("name", "workers_s", "workers_calls", "parent_s", "parent_calls"), r))
-                       for r in rows],
+        "components": [
+            dict(zip(("name", "workers_s", "workers_calls", "parent_s", "parent_calls"), r))
+            for r in rows
+        ],
     }
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--inputs", nargs="+", default=["oas_heavy:20000"], metavar="DATASET:N",
-                    help="datasets to concatenate and shuffle, each as name:count")
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    ap.add_argument(
+        "--inputs",
+        nargs="+",
+        default=["oas_heavy:20000"],
+        metavar="DATASET:N",
+        help="datasets to concatenate and shuffle, each as name:count",
+    )
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--entry", choices=["number", "stream", "annotate"], default="annotate")
     ap.add_argument("--backend", choices=["hmmer", "nw"], default="hmmer")
@@ -273,15 +303,22 @@ def main() -> None:
     ap.add_argument("-a", "--assign-germline", action="store_true")
     ap.add_argument("-d", "--assign-d-gene", action="store_true")
     ap.add_argument("-r", "--annotate-regions", action="store_true")
-    ap.add_argument("--parent-cprofile", action="store_true",
-                    help="also cProfile the parent and print its top 30 by cumulative time")
+    ap.add_argument(
+        "--parent-cprofile",
+        action="store_true",
+        help="also cProfile the parent and print its top 30 by cumulative time",
+    )
     ap.add_argument("--out", type=Path, default=None, help="JSON summary path")
     args = ap.parse_args()
 
     seqs = _load(args.inputs, args.seed)
     kw: dict[str, Any] = dict(
-        ncpu=args.ncpu, backend=args.backend, restrict=args.restrict, species=args.species,
-        assign_germline=args.assign_germline, assign_d_gene=args.assign_d_gene,
+        ncpu=args.ncpu,
+        backend=args.backend,
+        restrict=args.restrict,
+        species=args.species,
+        assign_germline=args.assign_germline,
+        assign_d_gene=args.assign_d_gene,
     )
     with tempfile.TemporaryDirectory(prefix="gracer_profile_") as tmp:
         dump_dir = Path(tmp) / "dumps"
@@ -296,9 +333,11 @@ def main() -> None:
         _install()
 
         import gracer
+
         prof = None
         if args.parent_cprofile:
             import cProfile
+
             prof = cProfile.Profile()
             prof.enable()
         t_start, t0 = time.time(), time.perf_counter()
@@ -308,18 +347,22 @@ def main() -> None:
             for _ in gracer.stream(str(fasta), **kw):
                 pass
         else:
-            gracer.annotate(str(fasta), str(Path(tmp) / "out.tsv"),
-                            annotate_regions=args.annotate_regions, **kw)
+            gracer.annotate(
+                str(fasta), str(Path(tmp) / "out.tsv"), annotate_regions=args.annotate_regions, **kw
+            )
         wall = time.perf_counter() - t0
         if prof is not None:
             prof.disable()
         _dump()
-        label = (f"{args.entry} backend={args.backend} n={len(seqs)} ncpu={args.ncpu} "
-                 f"restrict={args.restrict} species={args.species} "
-                 f"-a={args.assign_germline} -d={args.assign_d_gene} -r={args.annotate_regions}")
+        label = (
+            f"{args.entry} backend={args.backend} n={len(seqs)} ncpu={args.ncpu} "
+            f"restrict={args.restrict} species={args.species} "
+            f"-a={args.assign_germline} -d={args.assign_d_gene} -r={args.annotate_regions}"
+        )
         summary = _report(_merge(dump_dir), t_start, wall, label)
     if prof is not None:
         import pstats
+
         print("\n  parent cProfile (cumulative, top 30)")
         pstats.Stats(prof).sort_stats("cumulative").print_stats(30)
     if args.out:

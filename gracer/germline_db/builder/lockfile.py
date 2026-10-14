@@ -1,5 +1,6 @@
 """Lockfiles: hashing a staged build, checking it against the lockfile it was
 built from, and writing and exporting the lockfile that describes it."""
+
 from datetime import datetime, timezone
 from importlib.metadata import version as _pkg_version
 from pathlib import Path
@@ -12,7 +13,6 @@ from gracer.germline_db.builder.steps import _Fetched, _SourcePlan
 from gracer.paths import DB_DIR as _DB_DIR
 
 _FLOW_SEQUENCE_KEYS = {"loci"}
-
 
 
 class _LockFileDumper(yaml.Dumper):  # type: ignore[misc]
@@ -32,7 +32,6 @@ class _LockFileDumper(yaml.Dumper):  # type: ignore[misc]
         return node
 
 
-
 _LOCKFILE_NAME = "gracer-build.lock.yml"
 
 
@@ -45,7 +44,10 @@ def _source_block(species: list[Any]) -> dict[str, Any]:
 # The two files numbering reads: the HMMs drive alignment, database.json holds
 # every germline sequence used for V/D/J calls (D genes, J_cdr3 and the nt
 # tables never reach the HMMs). Both are byte-deterministic for given inputs.
-_HASHED_FILES = (("hmm_sha256", "hmms/germline.hmm"), ("database_sha256", "alignments/database.json"))
+_HASHED_FILES = (
+    ("hmm_sha256", "hmms/germline.hmm"),
+    ("database_sha256", "alignments/database.json"),
+)
 
 
 def _hash_build(tmpdir: Path) -> dict[str, str]:
@@ -60,7 +62,9 @@ def _hash_build(tmpdir: Path) -> dict[str, str]:
 
 
 def _check_reproduces(
-    cfg: dict[str, Any], build_info: dict[str, str], allow_mismatch: bool,
+    cfg: dict[str, Any],
+    build_info: dict[str, str],
+    allow_mismatch: bool,
 ) -> None:
     """Fail when *cfg* is a lockfile whose hashes this build does not match.
 
@@ -100,7 +104,11 @@ def _check_reproduces(
             "gracer versions match, so an upstream germline release changed "
             "since the lockfile was written."
         )
-    message = "this build does not reproduce the supplied lockfile.\n" + "\n".join(mismatched) + f"\n{cause}"
+    message = (
+        "this build does not reproduce the supplied lockfile.\n"
+        + "\n".join(mismatched)
+        + f"\n{cause}"
+    )
     if allow_mismatch:
         _report(f"[yellow]Warning:[/yellow] {message}\nInstalling it anyway (allow_mismatch).")
         return
@@ -112,7 +120,10 @@ def _check_reproduces(
 
 
 def _write_lockfile(
-    tmpdir: Path, plan: _SourcePlan, fetched: _Fetched, build_info: dict[str, str],
+    tmpdir: Path,
+    plan: _SourcePlan,
+    fetched: _Fetched,
+    build_info: dict[str, str],
 ) -> None:
     """Write build_info.yml and the lockfile for the build staged under
     *tmpdir*, for _install to move into place with it.
@@ -157,7 +168,6 @@ def _dump_lockfile(lockfile: dict[str, Any], path: Path) -> None:
     path.write_text(
         yaml.dump(lockfile, Dumper=_LockFileDumper, default_flow_style=False, allow_unicode=True)
     )
-
 
 
 def export_lockfile(dest: str | Path | None = None) -> Path:

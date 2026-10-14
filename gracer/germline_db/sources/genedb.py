@@ -81,9 +81,11 @@ def get_genedb_dataframe(
         raise ImportError("pandas is required: pip install pandas")
 
     # Plain strings have no chain restriction; build label_chains with None values.
-    lc: "dict[str, frozenset[str] | None] | None" = {s: None for s in species} if species is not None else None
+    lc: "dict[str, frozenset[str] | None] | None" = (
+        {s: None for s in species} if species is not None else None
+    )
 
-    release_dir   = resolve_release(date)
+    release_dir = resolve_release(date)
     nt_fasta_text = download_nt_fasta(release_dir)
 
     rows: list[dict[str, Any]] = []
@@ -94,21 +96,23 @@ def get_genedb_dataframe(
         hparts = header.split("|")
         partial = bool(hparts[13].strip()) if len(hparts) > 13 else False
         for _, aa_seq in _aa_records(c, raw_nt):
-            rows.append({
-                "gene_type":  c.gene_type,
-                "chain_type": c.chain,
-                "species":    c.species_key,
-                "gene_name":  c.allele,
-                "sequence":   aa_seq,
-                "functional": c.functional,
-                "partial":    partial,
-            })
+            rows.append(
+                {
+                    "gene_type": c.gene_type,
+                    "chain_type": c.chain,
+                    "species": c.species_key,
+                    "gene_name": c.allele,
+                    "sequence": aa_seq,
+                    "functional": c.functional,
+                    "partial": partial,
+                }
+            )
 
     return pd.DataFrame(rows)
 
 
-GITHUB_API    = "https://api.github.com/repos/JamieHeather/genedb-releases/contents/releases"
-RAW_BASE      = "https://raw.githubusercontent.com/JamieHeather/genedb-releases/main/releases"
+GITHUB_API = "https://api.github.com/repos/JamieHeather/genedb-releases/contents/releases"
+RAW_BASE = "https://raw.githubusercontent.com/JamieHeather/genedb-releases/main/releases"
 NT_FASTA_FILE = "IMGTGENEDB-ReferenceSequences.fasta-nt-WithGaps-F+ORF+inframeP"
 
 # Species whose key is not simply their label with spaces → underscores: IMGT
@@ -116,46 +120,48 @@ NT_FASTA_FILE = "IMGTGENEDB-ReferenceSequences.fasta-nt-WithGaps-F+ORF+inframeP"
 # other species gets its key from normalise_species's generic rule, so a species
 # needs no entry here for its strains to merge.
 _SPECIES_MAP = {
-    "Homo sapiens":          "Homo_sapiens",
-    "Mus musculus":          "Mus_musculus",
-    "Mus":                   "Mus_musculus",
-    "Rattus norvegicus":     "Rattus_norvegicus",
+    "Homo sapiens": "Homo_sapiens",
+    "Mus musculus": "Mus_musculus",
+    "Mus": "Mus_musculus",
+    "Rattus norvegicus": "Rattus_norvegicus",
     "Oryctolagus cuniculus": "Oryctolagus_cuniculus",
-    "Macaca mulatta":        "Macaca_mulatta",
-    "Sus scrofa":            "Sus_scrofa",
-    "Vicugna pacos":         "Vicugna_pacos",
-    "Bos taurus":            "Bos_taurus",
+    "Macaca mulatta": "Macaca_mulatta",
+    "Sus scrofa": "Sus_scrofa",
+    "Vicugna pacos": "Vicugna_pacos",
+    "Bos taurus": "Bos_taurus",
     # Chondrichthyes (from V-QUEST reference directory). IMGT ships nurse
     # shark under the misspelling "Ginglyomostoma" (missing an 's'), and uses
     # inconsistent Hydrolagus spellings across V/J/D files ("colliei" in V
     # but "collie" in J and D). Both misspellings map to the correctly-spelled
     # species key so all per-locus records land in one bucket.
     "Ginglyomostoma cirratum": "Ginglymostoma_cirratum",
-    "Carcharhinus leucas":     "Carcharhinus_leucas",
-    "Carcharhinus plumbeus":   "Carcharhinus_plumbeus",
-    "Heterodontus francisci":  "Heterodontus_francisci",
-    "Hydrolagus colliei":      "Hydrolagus_colliei",
-    "Hydrolagus collie":       "Hydrolagus_colliei",
-    "Leucoraja erinacea":      "Leucoraja_erinacea",
-    "Orectolobus maculatus":   "Orectolobus_maculatus",
-    "Raja eglanteria":         "Raja_eglanteria",
+    "Carcharhinus leucas": "Carcharhinus_leucas",
+    "Carcharhinus plumbeus": "Carcharhinus_plumbeus",
+    "Heterodontus francisci": "Heterodontus_francisci",
+    "Hydrolagus colliei": "Hydrolagus_colliei",
+    "Hydrolagus collie": "Hydrolagus_colliei",
+    "Leucoraja erinacea": "Leucoraja_erinacea",
+    "Orectolobus maculatus": "Orectolobus_maculatus",
+    "Raja eglanteria": "Raja_eglanteria",
 }
 
-_TCR_SPECIES    = frozenset({"Homo_sapiens", "Mus_musculus"})
+_TCR_SPECIES = frozenset({"Homo_sapiens", "Mus_musculus"})
 # Species/taxa whose curated germlines are heavy-chain only. Camelid VHH and
 # shark VNAR/IgNAR loci carry no light-chain counterpart, so any stray K/L
 # records (from mislabelling upstream) are dropped rather than trusted.
-_NO_LIGHT_CHAIN = frozenset({
-    "Vicugna_pacos",
-    "Ginglymostoma_cirratum",
-    "Carcharhinus_leucas",
-    "Carcharhinus_plumbeus",
-    "Heterodontus_francisci",
-    "Hydrolagus_colliei",
-    "Leucoraja_erinacea",
-    "Orectolobus_maculatus",
-    "Raja_eglanteria",
-})
+_NO_LIGHT_CHAIN = frozenset(
+    {
+        "Vicugna_pacos",
+        "Ginglymostoma_cirratum",
+        "Carcharhinus_leucas",
+        "Carcharhinus_plumbeus",
+        "Heterodontus_francisci",
+        "Hydrolagus_colliei",
+        "Leucoraja_erinacea",
+        "Orectolobus_maculatus",
+        "Raja_eglanteria",
+    }
+)
 
 # (species_key, chain, gene_type) → [(header, seq), ...]
 Buckets = dict[tuple[str, str, str], list[tuple[str, str]]]
@@ -270,14 +276,14 @@ def _requested_chains(
 
 
 class _Classified(NamedTuple):
-    allele:        str
-    species_key:   str
+    allele: str
+    species_key: str
     species_label: str
-    chain:         str
-    gene_type:     str
-    functional:    str
-    j_frame:       int   # 0 unless gene_type == "J" with parseable codon_start
-    partial:       str = ""  # IMGT's partial field, e.g. "partial in 5'"
+    chain: str
+    gene_type: str
+    functional: str
+    j_frame: int  # 0 unless gene_type == "J" with parseable codon_start
+    partial: str = ""  # IMGT's partial field, e.g. "partial in 5'"
 
 
 def _classify_record(
@@ -299,10 +305,10 @@ def _classify_record(
     if len(parts) < 5:
         return None
 
-    allele      = parts[1].strip()
+    allele = parts[1].strip()
     species_raw = parts[2].strip()
-    functional  = parts[3].strip()
-    region      = parts[4].strip()
+    functional = parts[3].strip()
+    region = parts[4].strip()
 
     gene_type = REGION_GENE.get(region)
     if gene_type is None:
@@ -338,14 +344,14 @@ def _classify_record(
             j_frame = int(codon_start) - 1
 
     return _Classified(
-        allele        = allele,
-        species_key   = species_key,
-        species_label = key_to_label(species_key),
-        chain         = chain,
-        gene_type     = gene_type,
-        functional    = functional,
-        j_frame       = j_frame,
-        partial       = parts[13].strip() if len(parts) > 13 else "",
+        allele=allele,
+        species_key=species_key,
+        species_label=key_to_label(species_key),
+        chain=chain,
+        gene_type=gene_type,
+        functional=functional,
+        j_frame=j_frame,
+        partial=parts[13].strip() if len(parts) > 13 else "",
     )
 
 
@@ -358,7 +364,10 @@ def _aa_records(c: _Classified, nt_seq: str) -> list[tuple[str, str]]:
     region = f"{c.gene_type}-REGION"
     if c.gene_type == "D":
         return [
-            (make_header("GENEDB", allele_f, c.species_label, c.functional, region, c.partial), aa_seq)
+            (
+                make_header("GENEDB", allele_f, c.species_label, c.functional, region, c.partial),
+                aa_seq,
+            )
             for allele_f, aa_seq in _d_six_frame(c.allele, nt_seq)
         ]
     if c.gene_type == "V":
@@ -367,7 +376,9 @@ def _aa_records(c: _Classified, nt_seq: str) -> list[tuple[str, str]]:
         aa_seq = _translate(nt_seq, _j_frame(nt_seq, c.j_frame))
     if not aa_seq:
         return []
-    return [(make_header("GENEDB", c.allele, c.species_label, c.functional, region, c.partial), aa_seq)]
+    return [
+        (make_header("GENEDB", c.allele, c.species_label, c.functional, region, c.partial), aa_seq)
+    ]
 
 
 def _accumulate_buckets(
@@ -390,7 +401,11 @@ def _accumulate_buckets(
             ungapped = raw_nt.replace(".", "").replace("-", "")
             if ungapped:
                 nt_header = make_header(
-                    "GENEDB", c.allele, c.species_label, c.functional, f"{c.gene_type}-REGION",
+                    "GENEDB",
+                    c.allele,
+                    c.species_label,
+                    c.functional,
+                    f"{c.gene_type}-REGION",
                     c.partial,
                 )
                 nt_buckets.setdefault(key, []).append((nt_header, ungapped))
@@ -490,7 +505,8 @@ def main(
     nt_buckets: Buckets | None = {} if nt_output_dir is not None else None
 
     def fetch_release(
-        version: str, label_chains: "dict[str, frozenset[str] | None] | None",
+        version: str,
+        label_chains: "dict[str, frozenset[str] | None] | None",
     ) -> str:
         """Download one release and bucket its matching records; returns
         the release's resolved YYYY-MM-DD date."""
@@ -515,9 +531,9 @@ def main(
     version_labels: dict[str, list[str]] = defaultdict(list)
     label_chains: dict[str, frozenset[str] | None] = {}
     for item in species:
-        label   = item["label"] if isinstance(item, dict) else item
+        label = item["label"] if isinstance(item, dict) else item
         version = item.get("version", "latest") if isinstance(item, dict) else "latest"
-        loci    = item.get("loci") if isinstance(item, dict) else None
+        loci = item.get("loci") if isinstance(item, dict) else None
         if label not in version_labels[version]:
             version_labels[version].append(label)
         chains = frozenset(LOCUS_TO_CHAIN[l] for l in loci if l in LOCUS_TO_CHAIN) if loci else None

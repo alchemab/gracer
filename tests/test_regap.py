@@ -1,13 +1,12 @@
 """Re-gapping V germlines that sit outside the IMGT frame (germline_db/alignments/regap.py)."""
+
 from __future__ import annotations
 
 from gracer.germline_db.alignments import regap
 
 # IGHV1-2*02 as IMGT gaps it (columns 1-108, '.' = gap): FR1 gap at 10, CDR1
 # gaps at 31-34, CDR2 gaps at 60-61, FR3 gap at 73.
-_IGHV1_2 = (
-    "QVQLVQSGA.EVKKPGASVKVSCKASGYTF....TGYYMHWVRQAPGQGLEWMGWINPN..SGGTNYAQKFQ.GRVTMTRDTSISTAYMELSRLRSDDTAVYYCAR.."
-)
+_IGHV1_2 = "QVQLVQSGA.EVKKPGASVKVSCKASGYTF....TGYYMHWVRQAPGQGLEWMGWINPN..SGGTNYAQKFQ.GRVTMTRDTSISTAYMELSRLRSDDTAVYYCAR.."
 assert len(_IGHV1_2) == 108
 
 
@@ -57,7 +56,6 @@ class TestNeedsRegap:
     def test_vnar_is_left_alone(self):
         genes = {("Sp", "a"): _insertion_columns(_IGHV1_2, (15, 27))}
         assert not regap.needs_regap("Ginglymostoma_cirratum", "H", genes)
-
 
 
 class TestDropInsertionColumns:

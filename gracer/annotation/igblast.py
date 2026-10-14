@@ -65,17 +65,18 @@ _TABULAR_COLS = "qseqid sseqid pident qstart qend sstart send qseq sseq evalue b
 
 # ── Per-query parsed structures ───────────────────────────────────────────────
 
+
 @dataclass
 class _Hit:
-    hit_type: str        # "V", "D", "J", or "N/A"
+    hit_type: str  # "V", "D", "J", or "N/A"
     sseqid: str
     pident: float
-    qstart: int          # 1-based ungapped query
+    qstart: int  # 1-based ungapped query
     qend: int
-    sstart: int          # 1-based ungapped subject
+    sstart: int  # 1-based ungapped subject
     send: int
-    qseq: str            # aligned query (may contain "-")
-    sseq: str            # aligned subject (may contain "-")
+    qseq: str  # aligned query (may contain "-")
+    sseq: str  # aligned subject (may contain "-")
     evalue: float
     bitscore: float
 
@@ -83,6 +84,7 @@ class _Hit:
 @dataclass
 class _QueryResult:
     """Parsed output for one query sequence."""
+
     # {region_name: (from_1based, to_1based)} — from alignment-summary block
     region_coords: dict[str, tuple[int, int]] = field(default_factory=dict)
     v_hits: list[_Hit] = field(default_factory=list)
@@ -92,9 +94,7 @@ class _QueryResult:
 
 # ── Output parser ─────────────────────────────────────────────────────────────
 
-_REGION_LINE = re.compile(
-    r"^(FR[1-4]-IMGT|CDR[1-3]-IMGT(?: \(germline\))?)\t(\d+)\t(\d+)"
-)
+_REGION_LINE = re.compile(r"^(FR[1-4]-IMGT|CDR[1-3]-IMGT(?: \(germline\))?)\t(\d+)\t(\d+)")
 _GENE_PREFIX = re.compile(r"^(IGH|IGK|IGL|TRA|TRB|TRG|TRD)[VDJ]")
 
 
@@ -120,9 +120,13 @@ def _parse_tabular(output: str) -> dict[str, _QueryResult]:
             if m and current_qr is not None:
                 # Normalise region name: "FR1-IMGT" → "fwr1", "CDR3-IMGT (germline)" → "cdr3"
                 raw = m.group(1)
-                name = (raw.replace("FR", "fwr").replace("CDR", "cdr")
-                            .replace("-IMGT", "").replace(" (germline)", "")
-                            .lower())
+                name = (
+                    raw.replace("FR", "fwr")
+                    .replace("CDR", "cdr")
+                    .replace("-IMGT", "")
+                    .replace(" (germline)", "")
+                    .lower()
+                )
                 current_qr.region_coords[name] = (int(m.group(2)), int(m.group(3)))
             elif line.startswith("Total"):
                 in_summary = False
@@ -172,6 +176,7 @@ def _parse_tabular(output: str) -> dict[str, _QueryResult]:
 
 # ── Region extraction ─────────────────────────────────────────────────────────
 
+
 def _fwr4_start_in_query(j_hit: _Hit) -> int | None:
     """Return 1-based query position where FWR4 begins (WGxG / FGxG motif in J)."""
     sseq = j_hit.sseq
@@ -200,7 +205,7 @@ def _extract_regions(seq: str, qr: _QueryResult) -> dict[str, str]:
         if name not in rc:
             return ""
         f, t = rc[name]
-        return seq[f - 1:t]  # convert to 0-based slice
+        return seq[f - 1 : t]  # convert to 0-based slice
 
     fwr1 = _slice("fwr1")
     cdr1 = _slice("cdr1")
@@ -215,27 +220,33 @@ def _extract_regions(seq: str, qr: _QueryResult) -> dict[str, str]:
         fwr4_start = _fwr4_start_in_query(qr.j_hits[0])
 
     if cdr3_start is not None and fwr4_start is not None:
-        cdr3 = seq[cdr3_start - 1:fwr4_start - 1]
-        fwr4 = seq[fwr4_start - 1:]
+        cdr3 = seq[cdr3_start - 1 : fwr4_start - 1]
+        fwr4 = seq[fwr4_start - 1 :]
     elif cdr3_start is not None and qr.j_hits:
         # FWR4 motif not found — use whole J hit as FWR4 heuristic
         j_qstart = qr.j_hits[0].qstart
-        cdr3 = seq[cdr3_start - 1:j_qstart - 1]
-        fwr4 = seq[j_qstart - 1:]
+        cdr3 = seq[cdr3_start - 1 : j_qstart - 1]
+        fwr4 = seq[j_qstart - 1 :]
     elif cdr3_start is not None:
-        cdr3 = seq[cdr3_start - 1:]
+        cdr3 = seq[cdr3_start - 1 :]
         fwr4 = ""
     else:
         cdr3 = ""
         fwr4 = ""
 
     return {
-        "fwr1": fwr1, "cdr1": cdr1, "fwr2": fwr2,
-        "cdr2": cdr2, "fwr3": fwr3, "cdr3": cdr3, "fwr4": fwr4,
+        "fwr1": fwr1,
+        "cdr1": cdr1,
+        "fwr2": fwr2,
+        "cdr2": cdr2,
+        "fwr3": fwr3,
+        "cdr3": cdr3,
+        "fwr4": fwr4,
     }
 
 
 # ── Domain builder ────────────────────────────────────────────────────────────
+
 
 def _parse_species_gene(prefixed: str) -> tuple[str, str]:
     """'Homo_sapiens_IGHV1-1*01' → ('Homo sapiens', 'IGHV1-1*01')."""
@@ -309,6 +320,7 @@ def _query_result_to_domain(seq: str, qr: _QueryResult) -> DomainResult | None:
 
 # ── Shared runner plumbing ────────────────────────────────────────────────────
 
+
 def _check_available(tool: str) -> None:
     """Raise GracerError if *tool* (igblastp / igblastn) is not found in PATH."""
     if not shutil.which(tool):
@@ -369,8 +381,10 @@ def _fan_out(
 
 
 def _merge_ig_tcr(
-    ig: dict[str, _R], tcr: dict[str, _R],
-    has_v: Callable[[_R], bool], v_identity: Callable[[_R], float],
+    ig: dict[str, _R],
+    tcr: dict[str, _R],
+    has_v: Callable[[_R], bool],
+    v_identity: Callable[[_R], float],
 ) -> dict[str, _R]:
     """Per sequence, the Ig or TCR result with the higher V identity; Ig wins
     ties. Results without a V hit are dropped."""
@@ -386,12 +400,15 @@ def _merge_ig_tcr(
 
 def _sequence_result(sequence: str, domain: DomainResult | None) -> SequenceResult:
     return SequenceResult(
-        sequence=sequence, domains=[domain] if domain is not None else [],
-        top_score=0.0, hit_table=[],
+        sequence=sequence,
+        domains=[domain] if domain is not None else [],
+        top_score=0.0,
+        hit_table=[],
     )
 
 
 # ── igblastp runner ───────────────────────────────────────────────────────────
+
 
 def _run_igblastp_once(
     fasta_path: Path,
@@ -412,14 +429,22 @@ def _run_igblastp_once(
 
     cmd = [
         "igblastp",
-        "-query", str(fasta_path),
-        "-germline_db_V", str(v_db),
-        "-organism", organism,
-        "-ig_seqtype", seqtype,
-        "-domain_system", "imgt",
-        "-outfmt", f"7 {_TABULAR_COLS}",
-        "-num_alignments_V", "5",
-        "-num_threads", str(ncpu),
+        "-query",
+        str(fasta_path),
+        "-germline_db_V",
+        str(v_db),
+        "-organism",
+        organism,
+        "-ig_seqtype",
+        seqtype,
+        "-domain_system",
+        "imgt",
+        "-outfmt",
+        f"7 {_TABULAR_COLS}",
+        "-num_alignments_V",
+        "5",
+        "-num_threads",
+        str(ncpu),
     ]
     # J searched as an auxiliary BLAST database because igblastp is V-only
     # by architectural design — J-gene assignment in IgBLAST relies on
@@ -434,12 +459,9 @@ def _run_igblastp_once(
 
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
-        raise GracerError(
-            f"igblastp failed ({seqtype}):\n{result.stderr.strip()}"
-        )
+        raise GracerError(f"igblastp failed ({seqtype}):\n{result.stderr.strip()}")
 
     return _parse_tabular(result.stdout)
-
 
 
 def run_igblastp(
@@ -472,20 +494,21 @@ def run_igblastp(
 
     organism = _organism(species)
     # Skip Ig or TCR run when restrict unambiguously excludes that lineage
-    run_ig  = not restrict or bool(restrict & IG_CHAINS)
+    run_ig = not restrict or bool(restrict & IG_CHAINS)
     run_tcr = not restrict or bool(restrict & TCR_CHAINS)
 
     def _run_chunk(
         chunk: list[tuple[str, str]],
     ) -> tuple[dict[str, _QueryResult], dict[str, _QueryResult]]:
         with _temp_fasta(chunk, ".faa") as fasta_path:
-            ig_qrs  = _run_igblastp_once(fasta_path, db_dir, "Ig",  organism, 1) if run_ig  else {}
+            ig_qrs = _run_igblastp_once(fasta_path, db_dir, "Ig", organism, 1) if run_ig else {}
             tcr_qrs = _run_igblastp_once(fasta_path, db_dir, "TCR", organism, 1) if run_tcr else {}
         return ig_qrs, tcr_qrs
 
     ig_qrs, tcr_qrs = _fan_out(sequences, ncpu, _run_chunk)
     merged = _merge_ig_tcr(
-        ig_qrs, tcr_qrs,
+        ig_qrs,
+        tcr_qrs,
         has_v=lambda qr: bool(qr.v_hits),
         v_identity=lambda qr: qr.v_hits[0].pident,
     )
@@ -500,8 +523,7 @@ def run_igblastp(
     if species:
         allowed_prefixes = tuple(sp.replace(" ", "_") for sp in species)
         merged = {
-            k: qr for k, qr in merged.items()
-            if qr.v_hits[0].sseqid.startswith(allowed_prefixes)
+            k: qr for k, qr in merged.items() if qr.v_hits[0].sseqid.startswith(allowed_prefixes)
         }
 
     results: list[SequenceResult] = []
@@ -512,6 +534,7 @@ def run_igblastp(
 
 
 # ── igblastn runner (nucleotide) ──────────────────────────────────────────────
+
 
 def _run_igblastn_once(
     fasta_path: Path,
@@ -528,26 +551,33 @@ def _run_igblastn_once(
 
     cmd = [
         "igblastn",
-        "-query", str(fasta_path),
-        "-germline_db_V", str(v_db),
-        "-germline_db_J", str(j_db),
-        "-organism", organism,
-        "-ig_seqtype", seqtype,
-        "-outfmt", "19",
-        "-num_alignments_V", "5",
-        "-num_alignments_J", "3",
-        "-num_threads", str(ncpu),
+        "-query",
+        str(fasta_path),
+        "-germline_db_V",
+        str(v_db),
+        "-germline_db_J",
+        str(j_db),
+        "-organism",
+        organism,
+        "-ig_seqtype",
+        seqtype,
+        "-outfmt",
+        "19",
+        "-num_alignments_V",
+        "5",
+        "-num_alignments_J",
+        "3",
+        "-num_threads",
+        str(ncpu),
     ]
-    if (d_db.with_suffix(".ndb").exists() or d_db.with_suffix(".nin").exists()):
+    if d_db.with_suffix(".ndb").exists() or d_db.with_suffix(".nin").exists():
         cmd += ["-germline_db_D", str(d_db), "-num_alignments_D", "3"]
     if aux.is_file():
         cmd += ["-auxiliary_data", str(aux)]
 
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
-        raise GracerError(
-            f"igblastn failed ({seqtype}):\n{result.stderr.strip()}"
-        )
+        raise GracerError(f"igblastn failed ({seqtype}):\n{result.stderr.strip()}")
 
     rows: dict[str, dict[str, str]] = {}
     lines = result.stdout.splitlines()
@@ -701,7 +731,7 @@ def run_igblastn(
         chunk: list[tuple[str, str]],
     ) -> tuple[dict[str, dict[str, str]], dict[str, dict[str, str]]]:
         with _temp_fasta(chunk, ".fna") as fasta_path:
-            ig_rows  = _run_igblastn_once(fasta_path, db_dir, "Ig",  organism, 1)
+            ig_rows = _run_igblastn_once(fasta_path, db_dir, "Ig", organism, 1)
             tcr_rows = _run_igblastn_once(fasta_path, db_dir, "TCR", organism, 1)
         return ig_rows, tcr_rows
 
@@ -713,20 +743,23 @@ def run_igblastn(
 
     ig_rows, tcr_rows = _fan_out(sequences, ncpu, _run_chunk)
     merged = _merge_ig_tcr(
-        ig_rows, tcr_rows,
+        ig_rows,
+        tcr_rows,
         has_v=lambda row: bool(row.get("v_call", "").strip()),
         v_identity=_identity,
     )
 
     if restrict:
         merged = {
-            k: row for k, row in merged.items()
+            k: row
+            for k, row in merged.items()
             if LOCUS_TO_CHAIN.get(row.get("locus", ""), "") in restrict
         }
     if species:
         allowed_prefixes = tuple(sp.replace(" ", "_") for sp in species)
         merged = {
-            k: row for k, row in merged.items()
+            k: row
+            for k, row in merged.items()
             if row.get("v_call", "").startswith(allowed_prefixes)
         }
 

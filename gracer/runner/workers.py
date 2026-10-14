@@ -5,6 +5,7 @@ work on the main process.
 Everything a worker runs lives here, so a spawned worker imports this module
 and what it needs, never the entry points in runner.py.
 """
+
 import gc
 import math
 import pickle
@@ -40,6 +41,7 @@ from .pool import _freeze_worker_heap, _GrowingPool
 # Each worker both scans and numbers its own chunk, as on the NW path, so
 # alignments (~1.6 KB/seq pickled) never cross IPC. Pickling them through the
 # main process capped Pool(10) at ~2.3x.
+
 
 def _hmm_pool_init(
     database: str,
@@ -80,6 +82,7 @@ def _effective_hmm_restrict(pred: str | None, user: frozenset[str]) -> frozenset
 # annotate() asks the pool workers for AIRR column batches instead of
 # SequenceResults (see parallel_writer.write_row_batches for why).
 
+
 class _RowOutput(NamedTuple):
     """One producer's AIRR columns for its unique sequences, plus the writer's
     column bookkeeping; the per-unique-sequence half of parallel_writer._RowBatch.
@@ -91,12 +94,12 @@ class _RowOutput(NamedTuple):
     """
 
     blobs: list[bytes]
-    offsets: list[int]        # first unique index held by each blob
-    row_counts: list[int]     # rows per unique sequence
-    layouts: set[Layout]      # the numbering layouts in these rows
-    present: set[str]         # meta columns that carried a value
+    offsets: list[int]  # first unique index held by each blob
+    row_counts: list[int]  # rows per unique sequence
+    layouts: set[Layout]  # the numbering layouts in these rows
+    present: set[str]  # meta columns that carried a value
     nw_truncation_msg: str | None
-    unnumbered: bool          # whether the scheme left any domain unnumbered
+    unnumbered: bool  # whether the scheme left any domain unnumbered
 
 
 def _rows_from_results(
@@ -114,12 +117,18 @@ def _rows_from_results(
     msg = _nw_truncation_message(results) if check_nw_truncation else None
     unnumbered = any(r.unnumbered_domains for r in results)
     blob = zlib.compress(pickle.dumps((cols, counts), protocol=pickle.HIGHEST_PROTOCOL), 1)
-    return _RowOutput([blob], [0], counts, column_layouts(cols), present_meta(cols), msg, unnumbered)
+    return _RowOutput(
+        [blob], [0], counts, column_layouts(cols), present_meta(cols), msg, unnumbered
+    )
 
 
 def _combine_row_outputs(outputs: list[_RowOutput]) -> _RowOutput:
     combined = _RowOutput(
-        [], [], [], set(), set(),
+        [],
+        [],
+        [],
+        set(),
+        set(),
         next((o.nw_truncation_msg for o in outputs if o.nw_truncation_msg), None),
         any(o.unnumbered for o in outputs),
     )
@@ -133,15 +142,23 @@ def _combine_row_outputs(outputs: list[_RowOutput]) -> _RowOutput:
 
 
 def _row_batch(
-    out: _RowOutput, ids: list[str], batch_to_unique: list[int],
+    out: _RowOutput,
+    ids: list[str],
+    batch_to_unique: list[int],
 ) -> _RowBatch:
     """Map each input sequence, in input order, to its ID and its unique
     sequence's rows. The rows stay in their blobs; the part reader assigns
     IDs and copies duplicates (see parallel_writer._read_part)."""
     return _RowBatch(
-        out.blobs, out.offsets, list(zip(ids, batch_to_unique)),
+        out.blobs,
+        out.offsets,
+        list(zip(ids, batch_to_unique)),
         [out.row_counts[u] for u in batch_to_unique],
-        out.layouts, out.present, out.nw_truncation_msg, len(ids), out.unnumbered,
+        out.layouts,
+        out.present,
+        out.nw_truncation_msg,
+        len(ids),
+        out.unnumbered,
     )
 
 
@@ -183,9 +200,12 @@ def _run_hmmer_grouped(
     alignments: list[Any] = [None] * len(seqs)
     for eff_restrict, members in groups.items():
         group_alns = run_hmmer(
-            [ns for _, ns in members], hmm_database=database, ncpu=ncpu,
+            [ns for _, ns in members],
+            hmm_database=database,
+            ncpu=ncpu,
             score_threshold=score_threshold,
-            hmmer_species=species, restrict=eff_restrict,
+            hmmer_species=species,
+            restrict=eff_restrict,
         )
         for (orig_idx, _), aln in zip(members, group_alns):
             alignments[orig_idx] = aln
@@ -193,16 +213,20 @@ def _run_hmmer_grouped(
 
 
 def _hmm_align_and_number_worker(
-    args: tuple[list[tuple[str, str]], list[str | None], str, float, _NumberOpts,
-                "bool | None"],
+    args: tuple[list[tuple[str, str]], list[str | None], str, float, _NumberOpts, "bool | None"],
 ) -> Any:
     """Combined worker: HMM scan (grouped by pre-classification prediction, if
     supplied) then numbering on the chunk, all in-process. Returns
     list[SequenceResult], or the AIRR-row output when ``emit_rows`` is set."""
     chunk_seqs, chunk_preds, database, score_threshold, opts, emit_rows = args
     alignments = _run_hmmer_grouped(
-        chunk_seqs, chunk_preds, frozenset(opts.restrict), 1,
-        database, score_threshold, opts.species,
+        chunk_seqs,
+        chunk_preds,
+        frozenset(opts.restrict),
+        1,
+        database,
+        score_threshold,
+        opts.species,
     )
     # pyhmmer's TopHits/Hit/Domain/Alignment objects reference each other, so
     # each scan leaves its hits as cyclic garbage holding C-side alignment
@@ -247,16 +271,21 @@ def _hmm_pool_batch(
         from ..numbering.profile_nw import predict_chain_types
 
         preds: list[str | None] = predict_chain_types(
-            [s for _, s in batch_seqs], pre_profiles, ncpu,
+            [s for _, s in batch_seqs],
+            pre_profiles,
+            ncpu,
         )
     else:
         preds = [None] * len(batch_seqs)
     chunksize = max(1, math.ceil(len(batch_seqs) / n_chunks))
     chunk_args = [
         (
-            batch_seqs[i:i + chunksize],
-            preds[i:i + chunksize],
-            database, score_threshold, opts, emit_rows,
+            batch_seqs[i : i + chunksize],
+            preds[i : i + chunksize],
+            database,
+            score_threshold,
+            opts,
+            emit_rows,
         )
         for i in range(0, len(batch_seqs), chunksize)
     ]
@@ -264,7 +293,10 @@ def _hmm_pool_batch(
 
 
 def _collector(
-    pool: Any, fn: Any, chunk_args: list[Any], emit_rows: "bool | None",
+    pool: Any,
+    fn: Any,
+    chunk_args: list[Any],
+    emit_rows: "bool | None",
 ) -> Callable[[], Any]:
     """Queue ``chunk_args`` on ``pool`` and return a collector that merges the
     per-chunk outputs: list[SequenceResult], or a combined _RowOutput when
@@ -280,6 +312,7 @@ def _collector(
         if emit_rows is not None:
             return _combine_row_outputs(outputs)
         return list(_chain.from_iterable(outputs))
+
     return collect
 
 
@@ -291,7 +324,9 @@ _WORKER_NW_BUCKETS: ProfileBuckets | None = None
 
 
 def _nw_pool_init(
-    database: str, species: list[str] | None, restrict: frozenset[str] | set[str],
+    database: str,
+    species: list[str] | None,
+    restrict: frozenset[str] | set[str],
 ) -> None:
     """Build the profile set inside the worker rather than receiving it.
 
@@ -347,7 +382,7 @@ def _nw_pool_batch(
     :func:`_collector`); calling it blocks for the results."""
     chunksize = max(1, math.ceil(len(batch_seqs) / n_chunks))
     chunk_args = [
-        (batch_seqs[i:i + chunksize], score_threshold, opts, emit_rows)
+        (batch_seqs[i : i + chunksize], score_threshold, opts, emit_rows)
         for i in range(0, len(batch_seqs), chunksize)
     ]
     return _collector(pool, _nw_shared_worker, chunk_args, emit_rows)
@@ -382,8 +417,13 @@ def _hmmer_scan_batch(
 
     predictions = predict_chain_types([seq for _, seq in batch_seqs], pre_profiles, ncpu)
     return _run_hmmer_grouped(
-        batch_seqs, predictions, frozenset(user_restrict), ncpu,
-        database, score_threshold, hmmer_species,
+        batch_seqs,
+        predictions,
+        frozenset(user_restrict),
+        ncpu,
+        database,
+        score_threshold,
+        hmmer_species,
     )
 
 
@@ -406,22 +446,34 @@ def _align_and_number_serial(
     alignments: list[Any]
     if backend == "hmmer":
         alignments = _hmmer_scan_batch(
-            batch_seqs, pre_profiles or [], ncpu, database,
-            score_threshold, opts.species, opts.restrict,
+            batch_seqs,
+            pre_profiles or [],
+            ncpu,
+            database,
+            score_threshold,
+            opts.species,
+            opts.restrict,
         )
     else:
         # Imported here, not at module scope: this pulls numba (~44 MB).
         from ..numbering.profile_nw import run_profile_nw
+
         alignments = run_profile_nw(
-            batch_seqs, ncpu=1, hmm_database=database,
+            batch_seqs,
+            ncpu=1,
+            hmm_database=database,
             score_threshold=score_threshold,
-            hmmer_species=opts.species, restrict=opts.restrict,
+            hmmer_species=opts.species,
+            restrict=opts.restrict,
         )
     return number_sequences_from_alignment(batch_seqs, alignments, *opts)
 
 
 def _preclass_profiles(
-    backend: str, database: str, species: list[str] | None, restrict: frozenset[str] | set[str],
+    backend: str,
+    database: str,
+    species: list[str] | None,
+    restrict: frozenset[str] | set[str],
 ) -> list[Profile] | None:
     """Profiles for the hmmer pre-classifier, or None when it would not run.
 
@@ -433,7 +485,10 @@ def _preclass_profiles(
 
 
 def _pool_init_for(
-    backend: str, database: str, species: list[str] | None, restrict: frozenset[str] | set[str],
+    backend: str,
+    database: str,
+    species: list[str] | None,
+    restrict: frozenset[str] | set[str],
 ) -> tuple[Callable[..., None], tuple[Any, ...]]:
     """The worker initializer and its arguments for ``backend``'s pool. Each
     worker loads its HMMs or builds its profiles itself; see _hmm_pool_init

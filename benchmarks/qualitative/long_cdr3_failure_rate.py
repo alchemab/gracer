@@ -21,6 +21,7 @@ Usage (from repo root):
     python benchmarks/qualitative/long_cdr3_failure_rate.py --ii baseline 0.93 0.95
     python benchmarks/qualitative/long_cdr3_failure_rate.py --datasets oas_heavy
 """
+
 from __future__ import annotations
 
 import argparse
@@ -54,11 +55,10 @@ def _load_oas_heavy(n: int) -> list[str]:
     ensure_dataset("oas_heavy")
     df = pd.read_csv(
         DATA_DIR / "ERR220445_Heavy_Bulk.csv.gz",
-        skiprows=1, usecols=["sequence_alignment_aa"],
+        skiprows=1,
+        usecols=["sequence_alignment_aa"],
     )
-    return _filter_and_take(
-        df["sequence_alignment_aa"].dropna().drop_duplicates().tolist(), n
-    )
+    return _filter_and_take(df["sequence_alignment_aa"].dropna().drop_duplicates().tolist(), n)
 
 
 def _load_paired_1287156(n: int) -> list[str]:
@@ -67,16 +67,14 @@ def _load_paired_1287156(n: int) -> list[str]:
             f"Missing {PAIRED_1287156}. Fetch OAS 1287156 (Jaffe 2022) from "
             "https://opig.stats.ox.ac.uk/webapps/oas/ and place it there."
         )
-    df = pd.read_csv(
-        PAIRED_1287156, skiprows=1, usecols=["sequence_alignment_aa_heavy"]
-    )
+    df = pd.read_csv(PAIRED_1287156, skiprows=1, usecols=["sequence_alignment_aa_heavy"])
     return _filter_and_take(
         df["sequence_alignment_aa_heavy"].dropna().drop_duplicates().tolist(), n
     )
 
 
 LOADERS = {
-    "oas_heavy":      (_load_oas_heavy,      50_000),
+    "oas_heavy": (_load_oas_heavy, 50_000),
     "paired_1287156": (_load_paired_1287156, 10_000),
 }
 
@@ -101,8 +99,12 @@ def _apply_junction(ii: float | None) -> None:
 def _count_failures(seqs: list[str], ncpu: int) -> int:
     named = [(f"s{i}", s) for i, s in enumerate(seqs)]
     results = hmm_mod.run_hmmer(
-        named, hmm_database="germline", ncpu=ncpu,
-        score_threshold=80, hmmer_species=None, restrict=frozenset({"H"}),
+        named,
+        hmm_database="germline",
+        ncpu=ncpu,
+        score_threshold=80,
+        hmmer_species=None,
+        restrict=frozenset({"H"}),
     )
     failures = 0
     for seq, (_hits, state_vectors, top_descriptions, _top) in zip(seqs, results):
@@ -127,18 +129,22 @@ def _count_failures(seqs: list[str], ncpu: int) -> int:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--datasets", nargs="+", default=list(LOADERS),
-                    choices=list(LOADERS))
-    ap.add_argument("--ii", nargs="+", default=["baseline", "0.93", "0.95"],
-                    help="'baseline' = untuned; otherwise a probability in (0,1).")
+    ap.add_argument("--datasets", nargs="+", default=list(LOADERS), choices=list(LOADERS))
+    ap.add_argument(
+        "--ii",
+        nargs="+",
+        default=["baseline", "0.93", "0.95"],
+        help="'baseline' = untuned; otherwise a probability in (0,1).",
+    )
     ap.add_argument("--ncpu", type=int, default=os.cpu_count() or 1)
-    ap.add_argument("--outfile", type=Path,
-                    default=Path(__file__).parent / "results" / "long_cdr3_failure_rate.tsv")
+    ap.add_argument(
+        "--outfile",
+        type=Path,
+        default=Path(__file__).parent / "results" / "long_cdr3_failure_rate.tsv",
+    )
     args = ap.parse_args()
 
-    ii_values: list[float | None] = [
-        None if v == "baseline" else float(v) for v in args.ii
-    ]
+    ii_values: list[float | None] = [None if v == "baseline" else float(v) for v in args.ii]
 
     rows: list[dict[str, object]] = []
     for ds in args.datasets:
@@ -151,9 +157,18 @@ def main() -> None:
             fails = _count_failures(seqs, args.ncpu)
             label = "baseline" if ii is None else f"{ii:g}"
             pct = 100.0 * fails / len(seqs) if seqs else 0.0
-            print(f"  II={label:<8}  failures={fails:>5d} / {len(seqs):>6d}  ({pct:.3f}%)", flush=True)
-            rows.append({"dataset": ds, "ii": label, "failures": fails,
-                         "total": len(seqs), "pct": round(pct, 4)})
+            print(
+                f"  II={label:<8}  failures={fails:>5d} / {len(seqs):>6d}  ({pct:.3f}%)", flush=True
+            )
+            rows.append(
+                {
+                    "dataset": ds,
+                    "ii": label,
+                    "failures": fails,
+                    "total": len(seqs),
+                    "pct": round(pct, 4),
+                }
+            )
 
     args.outfile.parent.mkdir(parents=True, exist_ok=True)
     pd.DataFrame(rows).to_csv(args.outfile, sep="\t", index=False)

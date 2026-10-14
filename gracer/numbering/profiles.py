@@ -11,6 +11,7 @@ and the workers only scan with pyhmmer and number the result. At ncpu=10 that
 is ~395 MB saved on every hmmer run. Import these names from here, not from
 ``profile_nw``.
 """
+
 from __future__ import annotations
 
 from collections import defaultdict
@@ -29,6 +30,7 @@ _MAX_GAP = 60.0
 _AA_TABLE = np.full(128, -1, dtype=np.int32)
 for _c, _i in _AA_IDX.items():
     _AA_TABLE[ord(_c)] = _i
+
 
 class GapCosts(NamedTuple):
     # Per-column gap costs, each shape (M,), passed to the NW kernel as one
@@ -105,21 +107,23 @@ def _build_profiles(hmm_database: str) -> list[Profile]:
         mat = np.array(hmm.match_emissions, dtype=np.float64)[1:]  # type: ignore[attr-defined]
         trans = np.array(hmm.transition_probabilities, dtype=np.float64)[1:]  # type: ignore[attr-defined]
         pssm = np.log2(np.maximum(mat, _EPS) / bg).astype(np.float32)  # (M, 20) log2-odds
-        profiles.append(Profile(
-            name=name,
-            M=hmm.M,
-            pssm=np.ascontiguousarray(pssm.T),  # (20, M), see Profile
-            gaps=GapCosts(
-                ins_open=_gap_cost(trans, _T_MI),
-                ins_ext=_gap_cost(trans, _T_II),
-                del_open=_shift_for_jit(_gap_cost(trans, _T_MD)),
-                del_ext=_shift_for_jit(_gap_cost(trans, _T_DD)),
-                im_cost=_shift_for_jit(_gap_cost(trans, _T_IM)),
-                dm_cost=_shift_for_jit(_gap_cost(trans, _T_DM)),
-            ),
-            species=species,
-            chain_type=chain_type,
-        ))
+        profiles.append(
+            Profile(
+                name=name,
+                M=hmm.M,
+                pssm=np.ascontiguousarray(pssm.T),  # (20, M), see Profile
+                gaps=GapCosts(
+                    ins_open=_gap_cost(trans, _T_MI),
+                    ins_ext=_gap_cost(trans, _T_II),
+                    del_open=_shift_for_jit(_gap_cost(trans, _T_MD)),
+                    del_ext=_shift_for_jit(_gap_cost(trans, _T_DD)),
+                    im_cost=_shift_for_jit(_gap_cost(trans, _T_IM)),
+                    dm_cost=_shift_for_jit(_gap_cost(trans, _T_DM)),
+                ),
+                species=species,
+                chain_type=chain_type,
+            )
+        )
     return profiles
 
 
@@ -159,7 +163,7 @@ def get_filtered_profiles(
 # a distinct bucket here (see domains._VNAR_SPECIES_LABELS for one such split).
 
 CHAIN_BUCKETS: dict[str, frozenset[str]] = {
-    "H":  frozenset({"H"}),
+    "H": frozenset({"H"}),
     "KL": frozenset({"K", "L"}),
     "TR": frozenset({"A", "B", "G", "D"}),
 }
@@ -185,12 +189,15 @@ _CHAIN_TO_BUCKET: dict[str, str] = {
 # off-target similarity: a light chain scores 35–60 against the heavy PSSM. Two V
 # domains need ~230+ residues, so sequences longer than _PRECLASS_MAX_LEN are not
 # narrowed.
-_PRECLASS_MIN_SCORE  = 30.0
+_PRECLASS_MIN_SCORE = 30.0
 _PRECLASS_MIN_MARGIN = 10.0
-_PRECLASS_MAX_LEN    = 170
+_PRECLASS_MAX_LEN = 170
+
 
 def _decide_bucket(
-    scores: np.ndarray, seq_len: int, bucket_cols: list[tuple[str, np.ndarray]],
+    scores: np.ndarray,
+    seq_len: int,
+    bucket_cols: list[tuple[str, np.ndarray]],
 ) -> str | None:
     """Apply the floor / margin / length rules to one row of per-profile
     ungapped scores. ``bucket_cols`` maps each bucket to its profile columns."""
@@ -209,7 +216,9 @@ def _decide_bucket(
 
 
 def _decide_buckets(
-    scores: np.ndarray, seq_lens: np.ndarray, bucket_cols: list[tuple[str, np.ndarray]],
+    scores: np.ndarray,
+    seq_lens: np.ndarray,
+    bucket_cols: list[tuple[str, np.ndarray]],
 ) -> list[str | None]:
     """:func:`_decide_bucket` for every row of a (sequences, profiles) score
     matrix at once, without a Python sort per sequence. An exact tie between
@@ -220,7 +229,8 @@ def _decide_buckets(
         return [None] * n
     names = [b for b, _ in bucket_cols]
     best = np.stack(
-        [scores[:, cols].max(axis=1) for _, cols in bucket_cols], axis=1,
+        [scores[:, cols].max(axis=1) for _, cols in bucket_cols],
+        axis=1,
     ).astype(np.float64)
     top_idx = best.argmax(axis=1)
     top = best[np.arange(n), top_idx]
@@ -230,8 +240,11 @@ def _decide_buckets(
         runner_up = masked.max(axis=1)
     else:
         runner_up = np.full(n, -np.inf)
-    ok = ((seq_lens <= _PRECLASS_MAX_LEN) & (top >= _PRECLASS_MIN_SCORE)
-          & (top - runner_up >= _PRECLASS_MIN_MARGIN))
+    ok = (
+        (seq_lens <= _PRECLASS_MAX_LEN)
+        & (top >= _PRECLASS_MIN_SCORE)
+        & (top - runner_up >= _PRECLASS_MIN_MARGIN)
+    )
     return [names[i] if keep else None for i, keep in zip(top_idx.tolist(), ok.tolist())]
 
 
@@ -250,8 +263,9 @@ def _stack_pssms(profiles: list[Profile]) -> tuple[np.ndarray, np.ndarray]:
     lengths = np.array([p.M for p in profiles], dtype=np.int64)
     stack = np.zeros((len(profiles), len(_AA_ORDER), int(lengths.max())), dtype=np.float32)
     for i, p in enumerate(profiles):
-        stack[i, :, :p.M] = p.pssm
+        stack[i, :, : p.M] = p.pssm
     return stack, lengths
+
 
 def _encode(seq: str) -> np.ndarray:
     """ord lookup table: ASCII residue → PSSM column index, -1 for unknowns."""
@@ -264,6 +278,7 @@ class ProfileBuckets(NamedTuple):
     ``cols`` indexes into the list ``bucket_profiles`` was given, so the
     classifier must score that same list in the same order.
     """
+
     groups: dict[str, list[Profile]]
     cols: list[tuple[str, np.ndarray]]
 

@@ -3,6 +3,7 @@ The public AIRR writers for SequenceResults and the pandas DataFrame
 converter. All of them serialise the same column batches (columns.py) through
 the one writer (parallel_writer.write_row_batches).
 """
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Iterable, Iterator, Sequence
@@ -24,7 +25,8 @@ def _labelled(results: Iterable["SequenceResult"]) -> Iterator[tuple[str, "Seque
 
 
 def _row_batches(
-    results: Iterable["SequenceResult"], annotate_regions: bool,
+    results: Iterable["SequenceResult"],
+    annotate_regions: bool,
 ) -> Iterator[Any]:
     """The writer's batches for ``results``, built on the main process."""
     from ..runner.workers import _row_batch, _rows_from_results
@@ -39,14 +41,20 @@ def _row_batches(
 
 
 def _stream_write(
-    results: Iterable["SequenceResult"], outfile: str, fmt: str,
-    annotate_regions: bool, chunk_size: int,
+    results: Iterable["SequenceResult"],
+    outfile: str,
+    fmt: str,
+    annotate_regions: bool,
+    chunk_size: int,
 ) -> None:
     from .parallel_writer import write_row_batches
 
     write_row_batches(
-        _row_batches(results, annotate_regions), outfile, fmt,
-        annotate_regions=annotate_regions, chunk_size=chunk_size,
+        _row_batches(results, annotate_regions),
+        outfile,
+        fmt,
+        annotate_regions=annotate_regions,
+        chunk_size=chunk_size,
     )
 
 
@@ -196,7 +204,8 @@ def to_dataframe(
     if seq_ids is not None and len(seq_ids) != len(results):
         raise ValueError("seq_ids length must match results length")
     ids: list[Any] = (
-        list(seq_ids) if seq_ids is not None
+        list(seq_ids)
+        if seq_ids is not None
         else [r.sequence_id if r.sequence_id is not None else i for i, r in enumerate(results)]
     )
     cols, _counts = from_results(results, ids, annotate_regions)
@@ -205,4 +214,4 @@ def to_dataframe(
     record_layouts(layouts(cols), set(), pos_ranks, all_pos)
     keep, pos_set = _final_columns(pos_ranks, all_pos, present_meta(cols), annotate_regions)
     meta_cols = [c for c in keep if c not in pos_set]
-    return dataframe(cols, meta_cols, keep[len(meta_cols):])
+    return dataframe(cols, meta_cols, keep[len(meta_cols) :])

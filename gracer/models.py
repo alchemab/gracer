@@ -157,7 +157,9 @@ class DomainResult:
     bitscore: float
     top_score: float
     germlines: GermlinesDict = field(default_factory=dict)  # type: ignore[assignment]
-    _cached_regions: dict[str, str] | None = field(default=None, init=False, repr=False, compare=False)
+    _cached_regions: dict[str, str] | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
     _cached_real_pos: Any = field(default=None, init=False, repr=False, compare=False)
 
     def _real_positions(self) -> Any:
@@ -175,7 +177,7 @@ class DomainResult:
             n = self.numbering
             if isinstance(n, _CompactNumbering):
                 aa = np.frombuffer(n.aa, dtype=np.uint8)
-                rp = n.pos[aa != 45].astype(np.int64)   # 45 == ord('-')
+                rp = n.pos[aa != 45].astype(np.int64)  # 45 == ord('-')
             else:
                 rp = np.array([pos for (pos, _), aa in n if aa != "-"], dtype=np.int64)
             self._cached_real_pos = rp
@@ -276,7 +278,7 @@ class DomainResult:
             n = self.germlines.get("j_cdr3_residues", 0)
             if isinstance(n, int) and n:
                 cdr3 = r["cdr3"]
-                return cdr3[max(0, len(cdr3) - n):] + r["fwr4"]
+                return cdr3[max(0, len(cdr3) - n) :] + r["fwr4"]
         return r["fwr4"]
 
     @property
@@ -520,6 +522,7 @@ class SequenceResult:
     def _domain0(self) -> "DomainResult | None":
         if len(self.domains) > 1:
             import warnings
+
             # Warnings dedupe on (module, lineno) by default, so users see this once
             # per process rather than once per multi-domain SequenceResult.
             warnings.warn(
@@ -624,4 +627,5 @@ class GracerResults:
         columns to the output.
         """
         from .output.writers import to_dataframe
+
         return to_dataframe(self._results, seq_ids=seq_ids, annotate_regions=annotate_regions)

@@ -11,6 +11,7 @@ Usage (from benchmarks/):
     python qualitative/compare.py
     python qualitative/compare.py --datasets therasabdab --n 100
 """
+
 from __future__ import annotations
 
 import argparse
@@ -34,17 +35,32 @@ RESULTS_DIR = Path(__file__).parent / "results" / "data"
 
 # ── Per-tool runners ──────────────────────────────────────────────────────────
 
+
 def _null_row(seq_id, seq, error):
-    return {"seq_id": seq_id, "sequence": seq, "chain_type": None,
-            "v_call": None, "j_call": None, "numbering": None, "error": error,
-            **{c: None for c in REGION_COLS}}
+    return {
+        "seq_id": seq_id,
+        "sequence": seq,
+        "chain_type": None,
+        "v_call": None,
+        "j_call": None,
+        "numbering": None,
+        "error": error,
+        **{c: None for c in REGION_COLS},
+    }
 
 
 def number(seqs, backend, restrict, ncpu=4, species=("Homo sapiens",)):
     from gracer import number as _run
-    results = _run(seqs, scheme=SCHEME, ncpu=ncpu, backend=backend,
-                   assign_germline=True, restrict=restrict or None,
-                   species=list(species))
+
+    results = _run(
+        seqs,
+        scheme=SCHEME,
+        ncpu=ncpu,
+        backend=backend,
+        assign_germline=True,
+        restrict=restrict or None,
+        species=list(species),
+    )
     rows = []
     for i, (seq, r) in enumerate(zip(seqs, results)):
         d = r.domains[0] if r.domains else None
@@ -63,9 +79,11 @@ def number(seqs, backend, restrict, ncpu=4, species=("Homo sapiens",)):
             v_call = v_hit.call if v_hit and hasattr(v_hit, "call") else None
             j_call = j_hit.call if j_hit and hasattr(j_hit, "call") else None
         row = {
-            "seq_id": i, "sequence": seq,
+            "seq_id": i,
+            "sequence": seq,
             "chain_type": d.chain_type,
-            "v_call": v_call, "j_call": j_call,
+            "v_call": v_call,
+            "j_call": j_call,
             "numbering": numbering_str(d.numbering),
             "error": None,
         }
@@ -77,11 +95,18 @@ def number(seqs, backend, restrict, ncpu=4, species=("Homo sapiens",)):
 
 def run_anarci(seqs, allow, ncpu=4, allowed_species=("human",)):
     from anarci import run_anarci as _run
+
     named = [(f"s{i}", s) for i, s in enumerate(seqs)]
     with silence_fd(1):
-        result = _run(named, scheme=SCHEME, output=False, ncpu=ncpu,
-                      assign_germline=True, allow=allow,
-                      allowed_species=list(allowed_species))
+        result = _run(
+            named,
+            scheme=SCHEME,
+            output=False,
+            ncpu=ncpu,
+            assign_germline=True,
+            allow=allow,
+            allowed_species=list(allowed_species),
+        )
     details_all, germline_all = result[1], result[2]
     rows = []
     for i, (seq, details, germlines) in enumerate(zip(seqs, details_all, germline_all)):
@@ -100,17 +125,24 @@ def run_anarci(seqs, allow, ncpu=4, allowed_species=("human",)):
             j_info = g.get("j_gene")
             v_call = v_info[0][1] if v_info else None
             j_call = j_info[0][1] if j_info else None
-        rows.append({
-            "seq_id": i, "sequence": seq, "chain_type": chain_type,
-            "v_call": v_call, "j_call": j_call,
-            "numbering": numbering_str(pairs), "error": None,
-            **regions,
-        })
+        rows.append(
+            {
+                "seq_id": i,
+                "sequence": seq,
+                "chain_type": chain_type,
+                "v_call": v_call,
+                "j_call": j_call,
+                "numbering": numbering_str(pairs),
+                "error": None,
+                **regions,
+            }
+        )
     return pd.DataFrame(rows)
 
 
 def run_anarcii(seqs, seq_type="antibody"):
     from anarcii import Anarcii
+
     model = Anarcii(seq_type=seq_type)
     # Keys are zero-padded based on total count: n=20 → "Sequence 01", n=10000 → "Sequence 00001"
     results_dict = model.number(seqs)
@@ -128,29 +160,35 @@ def run_anarcii(seqs, seq_type="antibody"):
         pairs = [(pos, aa) for (pos, _ins), aa in raw_pairs if aa != "-"]
         regions = region_from_pos_aa(pairs)
         num_str = "|".join(f"{pos}:{aa}" for pos, aa in pairs)
-        rows.append({
-            "seq_id": i, "sequence": seq,
-            "chain_type": r.get("chain_type"),
-            "v_call": None, "j_call": None,
-            "numbering": num_str, "error": None,
-            **regions,
-        })
+        rows.append(
+            {
+                "seq_id": i,
+                "sequence": seq,
+                "chain_type": r.get("chain_type"),
+                "v_call": None,
+                "j_call": None,
+                "numbering": num_str,
+                "error": None,
+                **regions,
+            }
+        )
     return pd.DataFrame(rows)
 
 
 _ANTPACK_REGION_MAP = {
     "fmwk1": "fwr1_aa",
-    "cdr1":  "cdr1_aa",
+    "cdr1": "cdr1_aa",
     "fmwk2": "fwr2_aa",
-    "cdr2":  "cdr2_aa",
+    "cdr2": "cdr2_aa",
     "fmwk3": "fwr3_aa",
-    "cdr3":  "cdr3_aa",
+    "cdr3": "cdr3_aa",
     "fmwk4": "fwr4_aa",
 }
 
 
 def run_antpack(seqs, chains):
     from antpack import SingleChainAnnotator, VJGeneTool
+
     sc = SingleChainAnnotator(chains, scheme=SCHEME)
     vj = VJGeneTool(scheme=SCHEME)
     rows = []
@@ -174,20 +212,28 @@ def run_antpack(seqs, chains):
             v_call, j_call = vj_res[0], vj_res[1]
         except Exception:
             pass
-        rows.append({
-            "seq_id": i, "sequence": seq, "chain_type": chain_type,
-            "v_call": v_call, "j_call": j_call,
-            "numbering": "|".join(f"{p}:{a}" for p, a in pairs),
-            "error": None,
-            **regions,
-        })
+        rows.append(
+            {
+                "seq_id": i,
+                "sequence": seq,
+                "chain_type": chain_type,
+                "v_call": v_call,
+                "j_call": j_call,
+                "numbering": "|".join(f"{p}:{a}" for p, a in pairs),
+                "error": None,
+                **regions,
+            }
+        )
     return pd.DataFrame(rows)
 
 
 _IMMUNUM_SEG_MAP = {
-    "fr1": "fwr1_aa", "cdr1": "cdr1_aa",
-    "fr2": "fwr2_aa", "cdr2": "cdr2_aa",
-    "fr3": "fwr3_aa", "cdr3": "cdr3_aa",
+    "fr1": "fwr1_aa",
+    "cdr1": "cdr1_aa",
+    "fr2": "fwr2_aa",
+    "cdr2": "cdr2_aa",
+    "fr3": "fwr3_aa",
+    "cdr3": "cdr3_aa",
     "fr4": "fwr4_aa",
 }
 
@@ -223,37 +269,51 @@ def run_immunum(seqs, chains):
                 val = segmented.get(seg_key)
                 regions[col] = val or None
 
-        rows.append({
-            "seq_id": i, "sequence": seq,
-            "chain_type": numbered.get("chain"),
-            "v_call": None, "j_call": None,
-            "numbering": numbering_str, "error": None,
-            **regions,
-        })
+        rows.append(
+            {
+                "seq_id": i,
+                "sequence": seq,
+                "chain_type": numbered.get("chain"),
+                "v_call": None,
+                "j_call": None,
+                "numbering": numbering_str,
+                "error": None,
+                **regions,
+            }
+        )
     return pd.DataFrame(rows)
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────
 
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     all_tools = ["gracer_hmmer", "gracer_nw", "anarci", "anarcii", "immunum", "antpack"]
-    parser.add_argument("--datasets", nargs="+", default=list(DATASETS),
-                        choices=list(DATASETS), metavar="DATASET")
-    parser.add_argument("--n", type=int, default=10_000,
-                        help="Number of sequences per dataset (default: 10000)")
+    parser.add_argument(
+        "--datasets", nargs="+", default=list(DATASETS), choices=list(DATASETS), metavar="DATASET"
+    )
+    parser.add_argument(
+        "--n", type=int, default=10_000, help="Number of sequences per dataset (default: 10000)"
+    )
     parser.add_argument("--ncpu", type=int, default=4)
     parser.add_argument("--outdir", type=Path, default=RESULTS_DIR)
-    parser.add_argument("--exclude-tools", nargs="+", default=[],
-                        choices=all_tools, metavar="TOOL",
-                        help="Tools to skip (e.g. --exclude-tools antpack)")
+    parser.add_argument(
+        "--exclude-tools",
+        nargs="+",
+        default=[],
+        choices=all_tools,
+        metavar="TOOL",
+        help="Tools to skip (e.g. --exclude-tools antpack)",
+    )
     args = parser.parse_args()
 
     args.outdir.mkdir(parents=True, exist_ok=True)
 
     for dataset in args.datasets:
-        print(f"\n{'='*60}\nDataset: {dataset} — first {args.n:,} sequences\n{'='*60}")
+        print(f"\n{'=' * 60}\nDataset: {dataset} — first {args.n:,} sequences\n{'=' * 60}")
         seqs = load_sequences(dataset, args.n)
         print(f"  Loaded {len(seqs):,} sequences")
         restrict = chain_restrict(dataset)
@@ -266,12 +326,15 @@ def main():
             gracer_species = ("Homo sapiens",)
             anarci_species = ("human",)
         tools = [
-            ("gracer_hmmer",    lambda s: number(s, "hmmer",      restrict["gracer"], args.ncpu, gracer_species)),
-            ("gracer_nw",       lambda s: number(s, "nw", restrict["gracer"], args.ncpu, gracer_species)),
-            ("anarci",             lambda s: run_anarci(s, restrict["anarci"], args.ncpu, anarci_species)),
-            ("anarcii",            lambda s: run_anarcii(s, anarcii_seq_type)),
-            ("immunum",            lambda s: run_immunum(s, restrict["antpack_immunum"])),
-            ("antpack",            lambda s: run_antpack(s, restrict["antpack_immunum"])),
+            (
+                "gracer_hmmer",
+                lambda s: number(s, "hmmer", restrict["gracer"], args.ncpu, gracer_species),
+            ),
+            ("gracer_nw", lambda s: number(s, "nw", restrict["gracer"], args.ncpu, gracer_species)),
+            ("anarci", lambda s: run_anarci(s, restrict["anarci"], args.ncpu, anarci_species)),
+            ("anarcii", lambda s: run_anarcii(s, anarcii_seq_type)),
+            ("immunum", lambda s: run_immunum(s, restrict["antpack_immunum"])),
+            ("antpack", lambda s: run_antpack(s, restrict["antpack_immunum"])),
         ]
         tools = [(name, fn) for name, fn in tools if name not in args.exclude_tools]
 

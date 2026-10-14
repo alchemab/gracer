@@ -93,7 +93,7 @@ def list_ogrdb_available() -> list[dict[str, Any]]:
             bucket[gene_type] = bucket.get(gene_type, 0) + n
 
     entries: list[dict[str, Any]] = []
-    for (label, strain) in sorted(per_key, key=lambda k: (k[0], k[1] or "")):
+    for label, strain in sorted(per_key, key=lambda k: (k[0], k[1] or "")):
         loci_map = dict(per_key[(label, strain)])
         entries.append(
             {
@@ -156,9 +156,7 @@ def list_genedb_available(
                 strains[label].add(species)
 
     # Reshape counts → per-species per-locus dict
-    per_species: dict[str, dict[str, dict[str, int]]] = defaultdict(
-        lambda: defaultdict(dict)
-    )
+    per_species: dict[str, dict[str, dict[str, int]]] = defaultdict(lambda: defaultdict(dict))
     for (species, locus, gene_type), n in counts.items():
         per_species[species][locus][gene_type] = n
 
@@ -209,7 +207,10 @@ def list_vquest_available(
     def _count_file(item: tuple[str, str]) -> int:
         dir_name, gene = item
         text = fetch_vquest._download_fasta(
-            release_dir, dir_name, "IG" if gene.startswith("IG") else "TR", gene,
+            release_dir,
+            dir_name,
+            "IG" if gene.startswith("IG") else "TR",
+            gene,
         )
         return sum(1 for line in (text or "").splitlines() if line.startswith(">"))
 
@@ -248,7 +249,8 @@ def _format_locus_counts(locus: str, counts: dict[str, int]) -> str:
 
 
 def print_available_species(
-    genedb_date: str | None = None, vquest_version: str | None = None,
+    genedb_date: str | None = None,
+    vquest_version: str | None = None,
 ) -> None:
     """Print OGRDB, GENE-DB and V-QUEST availability as rich tables to stdout."""
     from rich.console import Console
@@ -266,16 +268,11 @@ def print_available_species(
     if ogrdb:
         shown_ogrdb: list[tuple[str, str | None, list[str], dict[str, dict[str, int]]]] = []
         for e in ogrdb:
-            buildable_loci = [
-                loc for loc in e["loci"] if _is_buildable(e["counts"][loc])
-            ]
+            buildable_loci = [loc for loc in e["loci"] if _is_buildable(e["counts"][loc])]
             if buildable_loci:
                 shown_ogrdb.append((e["label"], e["strain"], buildable_loci, e["counts"]))
         hidden_ogrdb = len(ogrdb) - len(shown_ogrdb)
-        note = (
-            f"; [dim]{hidden_ogrdb} fragmentary entries hidden[/dim]"
-            if hidden_ogrdb else ""
-        )
+        note = f"; [dim]{hidden_ogrdb} fragmentary entries hidden[/dim]" if hidden_ogrdb else ""
         console.print(
             f"  entries: showing [bold green]{len(shown_ogrdb)}[/bold green] buildable "
             f"(≥ 1 locus with V ≥ 1 and J ≥ 1){note}"
@@ -290,7 +287,9 @@ def print_available_species(
         console.print(tbl)
 
     console.print()
-    console.print("[bold cyan]IMGT/GENE-DB[/bold cyan]  https://github.com/JamieHeather/genedb-releases")
+    console.print(
+        "[bold cyan]IMGT/GENE-DB[/bold cyan]  https://github.com/JamieHeather/genedb-releases"
+    )
     try:
         resolved_date, genedb = list_genedb_available(genedb_date)
     except Exception as exc:
@@ -306,9 +305,7 @@ def print_available_species(
         # `list_genedb_available()` still returns them for programmatic use.
         shown: list[tuple[str, list[str], dict[str, dict[str, int]]]] = []
         for e in genedb:
-            buildable_loci = [
-                loc for loc in e["loci"] if _is_buildable(e["counts"][loc])
-            ]
+            buildable_loci = [loc for loc in e["loci"] if _is_buildable(e["counts"][loc])]
             if buildable_loci:
                 label = e["label"]
                 if e["strains"]:
@@ -330,8 +327,7 @@ def print_available_species(
 
     console.print()
     console.print(
-        "[bold cyan]IMGT/V-QUEST reference[/bold cyan]  "
-        "https://github.com/aretasg/vquest-releases"
+        "[bold cyan]IMGT/V-QUEST reference[/bold cyan]  https://github.com/aretasg/vquest-releases"
     )
     try:
         imgt_release, vquest = list_vquest_available(vquest_version)
@@ -343,15 +339,11 @@ def print_available_species(
     if vquest:
         shown_vq: list[tuple[str, list[str], dict[str, dict[str, int]]]] = []
         for e in vquest:
-            buildable_loci = [
-                loc for loc in e["loci"] if _is_buildable(e["counts"][loc])
-            ]
+            buildable_loci = [loc for loc in e["loci"] if _is_buildable(e["counts"][loc])]
             if buildable_loci:
                 shown_vq.append((e["label"], buildable_loci, e["counts"]))
         hidden_vq = len(vquest) - len(shown_vq)
-        note = (
-            f"; [dim]{hidden_vq} fragmentary labels hidden[/dim]" if hidden_vq else ""
-        )
+        note = f"; [dim]{hidden_vq} fragmentary labels hidden[/dim]" if hidden_vq else ""
         console.print(
             f"  labels: showing [bold green]{len(shown_vq)}[/bold green] buildable "
             f"(≥ 1 locus with V ≥ 1 and J ≥ 1){note}"

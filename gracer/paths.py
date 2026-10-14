@@ -4,6 +4,7 @@ Leaf module: imports nothing from gracer. These used to live in
 ``gracer.cli.common``, which meant the build pipeline had to import from the
 CLI to find its own data directory.
 """
+
 from __future__ import annotations
 
 import os

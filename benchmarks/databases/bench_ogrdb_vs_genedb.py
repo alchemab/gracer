@@ -23,6 +23,7 @@ Usage (from repo root):
     python benchmarks/databases/bench_ogrdb_vs_genedb.py --n 5000
     python benchmarks/databases/bench_ogrdb_vs_genedb.py --skip-build
 """
+
 from __future__ import annotations
 
 import argparse
@@ -69,6 +70,7 @@ def _split_calls(call: str | None) -> list[str]:
 
 # ── Database directory management ────────────────────────────────────────────
 
+
 def _swap_in(snapshot: Path) -> None:
     """Make database/ a symlink to the given snapshot. Assumes database/ is gone."""
     if DB_DIR.exists() or DB_DIR.is_symlink():
@@ -108,6 +110,7 @@ def _restore_db() -> None:
 
 # ── Build phase ──────────────────────────────────────────────────────────────
 
+
 def build_snapshots(force: bool) -> None:
     """Build OGRDB-only and GENE-DB-only human-IG databases and snapshot them."""
     SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)
@@ -117,7 +120,9 @@ def build_snapshots(force: bool) -> None:
                 print(f"[build] removing existing snapshot {meta['snapshot']}")
                 shutil.rmtree(meta["snapshot"])
             else:
-                print(f"[build] reusing existing snapshot {meta['snapshot']} (use --force-build to rebuild)")
+                print(
+                    f"[build] reusing existing snapshot {meta['snapshot']} (use --force-build to rebuild)"
+                )
 
     _backup_db()
     try:
@@ -233,6 +238,7 @@ def run_inference(source: str, dataset: str, n: int, ncpu: int, out_csv: Path) -
 
 # ── Comparison ───────────────────────────────────────────────────────────────
 
+
 def _v_gene(allele_call: str | None) -> str | None:
     """Strip allele suffix (*01) and collapse comma-separated ties to the first one."""
     if not allele_call:
@@ -279,12 +285,19 @@ def _compare_one_chain(frames: dict, outdir: Path, chain: str) -> dict:
             "v_assigned_pct": round(100 * v_pident.shape[0] / n_input, 2) if n_input else 0,
             "v_pident_mean": round(float(v_pident.mean()), 3) if len(v_pident) else None,
             "v_pident_quantiles": {
-                f"p{int(q*100):02d}": round(float(v_pident.quantile(q)), 3)
-                for q in quantiles
-            } if len(v_pident) else None,
-            "v_pident_ge_0_97_pct": round(100 * (v_pident >= 0.97).mean(), 2) if len(v_pident) else None,
-            "v_pident_ge_0_99_pct": round(100 * (v_pident >= 0.99).mean(), 2) if len(v_pident) else None,
-            "v_pident_eq_1_0_pct": round(100 * (v_pident >= 1.0).mean(), 2) if len(v_pident) else None,
+                f"p{int(q * 100):02d}": round(float(v_pident.quantile(q)), 3) for q in quantiles
+            }
+            if len(v_pident)
+            else None,
+            "v_pident_ge_0_97_pct": round(100 * (v_pident >= 0.97).mean(), 2)
+            if len(v_pident)
+            else None,
+            "v_pident_ge_0_99_pct": round(100 * (v_pident >= 0.99).mean(), 2)
+            if len(v_pident)
+            else None,
+            "v_pident_eq_1_0_pct": round(100 * (v_pident >= 1.0).mean(), 2)
+            if len(v_pident)
+            else None,
         }
         summary["sources"][name] = s
         print(f"\n── {name} ──────────────────────────────")
@@ -296,9 +309,7 @@ def _compare_one_chain(frames: dict, outdir: Path, chain: str) -> dict:
         return summary
     a, b = names
 
-    merged = frames[a].merge(
-        frames[b], on=["seq_id", "sequence"], suffixes=(f"_{a}", f"_{b}")
-    )
+    merged = frames[a].merge(frames[b], on=["seq_id", "sequence"], suffixes=(f"_{a}", f"_{b}"))
     both = merged.dropna(subset=[f"v_call_{a}", f"v_call_{b}"]).copy()
     both[f"v_gene_{a}"] = both[f"v_call_{a}"].map(_v_gene)
     both[f"v_gene_{b}"] = both[f"v_call_{b}"].map(_v_gene)
@@ -309,12 +320,18 @@ def _compare_one_chain(frames: dict, outdir: Path, chain: str) -> dict:
         "n_both_assigned": int(len(both)),
         "v_gene_concordance_pct": round(100 * gene_agree, 2),
         f"mean_pident_{a}_minus_{b}": round(float(pident_diff.mean()), 3) if len(both) else None,
-        f"median_pident_{a}_minus_{b}": round(float(pident_diff.median()), 3) if len(both) else None,
+        f"median_pident_{a}_minus_{b}": round(float(pident_diff.median()), 3)
+        if len(both)
+        else None,
         f"n_{a}_higher": int((pident_diff > 0).sum()),
         f"n_{b}_higher": int((pident_diff < 0).sum()),
         "n_equal": int((pident_diff == 0).sum()),
-        f"n_only_{a}_assigned": int((merged[f"v_call_{a}"].notna() & merged[f"v_call_{b}"].isna()).sum()),
-        f"n_only_{b}_assigned": int((merged[f"v_call_{a}"].isna() & merged[f"v_call_{b}"].notna()).sum()),
+        f"n_only_{a}_assigned": int(
+            (merged[f"v_call_{a}"].notna() & merged[f"v_call_{b}"].isna()).sum()
+        ),
+        f"n_only_{b}_assigned": int(
+            (merged[f"v_call_{a}"].isna() & merged[f"v_call_{b}"].notna()).sum()
+        ),
     }
     summary["head_to_head"] = h
     print(f"\n── head-to-head ({a} vs {b}) ──────────────")
@@ -340,8 +357,13 @@ def _compare_one_chain(frames: dict, outdir: Path, chain: str) -> dict:
     }
     summary["allele_inventory"] = inv
     print(f"\n── allele inventory (V, {chain}, Homo sapiens) ─────")
-    for k in ("n_ogrdb_v_alleles", "n_genedb_v_alleles", "n_shared",
-              "n_ogrdb_only", "n_genedb_only"):
+    for k in (
+        "n_ogrdb_v_alleles",
+        "n_genedb_v_alleles",
+        "n_shared",
+        "n_ogrdb_only",
+        "n_genedb_only",
+    ):
         print(f"  {k:<28} {inv[k]}")
 
     # Classify, for each side, the sequences where that source returned higher V identity
@@ -438,8 +460,9 @@ def _plot(frames: dict, outdir: Path, chain: str = "") -> None:
         if not len(v):
             continue
         color = colors.get(name, None)
-        ax_hist.hist(v, bins=50, range=(0.3, 1.0), alpha=0.55,
-                     label=f"{name} (n={len(v)})", color=color)
+        ax_hist.hist(
+            v, bins=50, range=(0.3, 1.0), alpha=0.55, label=f"{name} (n={len(v)})", color=color
+        )
         sorted_v = sorted(v)
         ys = [(i + 1) / len(sorted_v) for i in range(len(sorted_v))]
         ax_cdf.plot(sorted_v, ys, label=name, color=color, linewidth=1.5)
@@ -470,23 +493,33 @@ def _plot(frames: dict, outdir: Path, chain: str = "") -> None:
 
 # ── Main ─────────────────────────────────────────────────────────────────────
 
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--dataset", default="oas_heavy",
-                        choices=["oas_heavy", "paired"],
-                        help="Dataset to evaluate. oas_heavy = 5'-truncated OAS bulk "
-                             "heavy chains (~50K). paired = OAS single-cell paired "
-                             "data; loads heavy + light columns and lets GRACER "
-                             "auto-detect chain type.")
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "--dataset",
+        default="oas_heavy",
+        choices=["oas_heavy", "paired"],
+        help="Dataset to evaluate. oas_heavy = 5'-truncated OAS bulk "
+        "heavy chains (~50K). paired = OAS single-cell paired "
+        "data; loads heavy + light columns and lets GRACER "
+        "auto-detect chain type.",
+    )
     parser.add_argument("--n", type=int, default=50_000)
     parser.add_argument("--ncpu", type=int, default=4)
-    parser.add_argument("--skip-build", action="store_true",
-                        help="Reuse existing snapshot directories; skip the build phase")
-    parser.add_argument("--force-build", action="store_true",
-                        help="Rebuild snapshots even if they already exist")
-    parser.add_argument("--skip-infer", action="store_true",
-                        help="Reuse existing per-source CSVs; skip inference")
+    parser.add_argument(
+        "--skip-build",
+        action="store_true",
+        help="Reuse existing snapshot directories; skip the build phase",
+    )
+    parser.add_argument(
+        "--force-build", action="store_true", help="Rebuild snapshots even if they already exist"
+    )
+    parser.add_argument(
+        "--skip-infer", action="store_true", help="Reuse existing per-source CSVs; skip inference"
+    )
     parser.add_argument("--outdir", type=Path, default=RESULTS_DIR)
     args = parser.parse_args()
 
@@ -498,14 +531,13 @@ def main() -> None:
     else:
         for name, meta in SOURCES.items():
             if not meta["snapshot"].exists():
-                print(f"[error] --skip-build but snapshot missing: {meta['snapshot']}",
-                      file=sys.stderr)
+                print(
+                    f"[error] --skip-build but snapshot missing: {meta['snapshot']}",
+                    file=sys.stderr,
+                )
                 sys.exit(1)
 
-    csvs = {
-        name: dataset_outdir / f"per_sequence_{name}_{args.dataset}.csv"
-        for name in SOURCES
-    }
+    csvs = {name: dataset_outdir / f"per_sequence_{name}_{args.dataset}.csv" for name in SOURCES}
     if not args.skip_infer:
         for name in SOURCES:
             run_inference(name, args.dataset, args.n, args.ncpu, csvs[name])

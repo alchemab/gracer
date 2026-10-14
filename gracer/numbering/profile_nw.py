@@ -19,6 +19,7 @@ Limitations vs the hmmscan backend:
     (98 for NW vs 80 for HMMER) matches stringency on typical human IG;
     direct callers of this module should pick the NW-scaled value.
 """
+
 from __future__ import annotations
 
 import math
@@ -54,8 +55,11 @@ from .profiles import (
 _jit_notified = False
 _JIT_CACHE_DIR = Path(__file__).parent / "__pycache__"
 _JIT_CACHE_MARKERS = (
-    "profile_nw._nw_jit-", "profile_nw._nw_forward-", "profile_nw._traceback-",
-    "profile_nw._ungapped_score-", "profile_nw._ungapped_scores_batch-",
+    "profile_nw._nw_jit-",
+    "profile_nw._nw_forward-",
+    "profile_nw._traceback-",
+    "profile_nw._ungapped_score-",
+    "profile_nw._ungapped_scores_batch-",
 )
 
 
@@ -81,9 +85,9 @@ def _maybe_notify_jit_compile() -> None:
         print(
             "gracer: compiling NW numba kernel on first run "
             "(usually a few seconds; cached to disk for future runs)...",
-            file=sys.stderr, flush=True,
+            file=sys.stderr,
+            flush=True,
         )
-
 
 
 @numba.njit(cache=True, nogil=True, fastmath=True)
@@ -129,17 +133,18 @@ def _ungapped_scores_batch(flat_enc, offsets, pssms, lengths):  # type: ignore[n
     out = np.empty((n_seq, n_prof), dtype=np.float32)
     # Contiguous copies once per call: a strided pssms[p, :, :M] slice keeps
     # the inner loop from vectorising.
-    mats = [np.ascontiguousarray(pssms[p, :, :lengths[p]]) for p in range(n_prof)]
+    mats = [np.ascontiguousarray(pssms[p, :, : lengths[p]]) for p in range(n_prof)]
     for n in range(n_seq):
-        seq = flat_enc[offsets[n]:offsets[n + 1]]
+        seq = flat_enc[offsets[n] : offsets[n + 1]]
         for p in range(n_prof):
             out[n, p] = _ungapped_score(seq, mats[p])
     return out
 
 
-
 def _classify_encoded(
-    enc: np.ndarray, profiles: list[Profile], bucket_cols: list[tuple[str, np.ndarray]],
+    enc: np.ndarray,
+    profiles: list[Profile],
+    bucket_cols: list[tuple[str, np.ndarray]],
 ) -> str | None:
     """Chain-class bucket for one encoded sequence, or None (see the
     calibration notes above). ``profiles`` must span every bucket the caller
@@ -150,7 +155,6 @@ def _classify_encoded(
         return None
     scores = np.array([_ungapped_score(enc, p.pssm) for p in profiles], dtype=np.float32)
     return _decide_bucket(scores, len(enc), bucket_cols)
-
 
 
 def predict_chain_types(
@@ -237,7 +241,7 @@ def _nw_forward(seq_enc, pssm, gaps):  # type: ignore[no-untyped-def]
     L = len(seq_enc)
     M = pssm.shape[1]
 
-    prev_M = np.zeros(M + 1, dtype=np.float32)          # row 0: free profile prefix
+    prev_M = np.zeros(M + 1, dtype=np.float32)  # row 0: free profile prefix
     prev_I = np.full(M + 1, _NEG_INF, dtype=np.float32)
     prev_D = np.full(M + 1, _NEG_INF, dtype=np.float32)
     cur_M = np.empty(M + 1, dtype=np.float32)
@@ -253,7 +257,7 @@ def _nw_forward(seq_enc, pssm, gaps):  # type: ignore[no-untyped-def]
 
     for i in range(1, L + 1):
         aa = seq_enc[i - 1]
-        cur_M[0] = np.float32(0.0)                        # column 0: free sequence prefix
+        cur_M[0] = np.float32(0.0)  # column 0: free sequence prefix
         cur_I[0] = _NEG_INF
         cur_D[0] = _NEG_INF
         # DP column j is profile position j - 1 of the PSSM and the gap costs.
@@ -331,7 +335,7 @@ def _traceback(tb, best):  # type: ignore[no-untyped-def]
     """
     _, i, j, state = best
     max_path = tb.shape[0] + tb.shape[1]
-    j_path  = np.empty(max_path, dtype=np.int32)
+    j_path = np.empty(max_path, dtype=np.int32)
     si_path = np.empty(max_path, dtype=np.int32)
     st_path = np.empty(max_path, dtype=np.int8)
     n = 0
@@ -340,7 +344,7 @@ def _traceback(tb, best):  # type: ignore[no-untyped-def]
     # profile prefix) or column 0 (free sequence prefix); an insertion stays
     # in its column, so only reaching row 0 ends it.
     while i > 0 and (j > 0 or state == _ST_I):
-        j_path[n]  = j
+        j_path[n] = j
         si_path[n] = -1 if state == _ST_D else i - 1
         st_path[n] = state
         n += 1
@@ -357,7 +361,7 @@ def _traceback(tb, best):  # type: ignore[no-untyped-def]
             j -= 1
 
     # Built endpoint-first; reverse to 5'→3'.
-    j_path  = j_path[:n][::-1]
+    j_path = j_path[:n][::-1]
     si_path = si_path[:n][::-1]
     st_path = st_path[:n][::-1]
 
@@ -389,7 +393,9 @@ def _nw_jit(seq_enc, pssm, gaps):  # type: ignore[no-untyped-def]
 
 
 def _state_vector_from_paths(
-    j_path: np.ndarray, si_path: np.ndarray, st_path: np.ndarray,
+    j_path: np.ndarray,
+    si_path: np.ndarray,
+    st_path: np.ndarray,
 ) -> StateVector:
     # j_path already has insertion positions shifted (+1) by the Numba kernel,
     # and st_path uses StateVector's kind codes (0 match, 1 insert, 2 delete).
@@ -418,7 +424,7 @@ def _fix_lambda_cdr2_orphan(sv: StateVector) -> None:
     idx = cdr2_matches[-1]
     orphan_si = si[idx]
     kind[idx], si[idx] = DELETE, -1
-    open_slots = np.flatnonzero((si[idx + 1:] < 0) & (state[idx + 1:] >= 66))
+    open_slots = np.flatnonzero((si[idx + 1 :] < 0) & (state[idx + 1 :] >= 66))
     if len(open_slots):
         k = idx + 1 + open_slots[0]
         kind[k], si[k] = MATCH, orphan_si
@@ -436,7 +442,7 @@ def _fix_heavy_fwr4_anchor(sv: StateVector, seq: str) -> None:
     if not len(fwr4):
         return
     fwr4_aas = "".join(seq[i] for i in si[fwr4].tolist())
-    m = re.search(r'WG.GT', fwr4_aas)
+    m = re.search(r"WG.GT", fwr4_aas)
     if not m or m.start() == 0:
         return
     n_prefix = m.start()
@@ -495,29 +501,29 @@ def _process_sequence(
         return [], [], [], 0.0
 
     ct = best_profile.chain_type
-    if ct == 'L':
+    if ct == "L":
         _fix_lambda_cdr2_orphan(best_sv)
-    elif ct == 'H':
+    elif ct == "H":
         _fix_heavy_fwr4_anchor(best_sv, seq)
 
     residues = best_sv.si[best_sv.si >= 0]
     query_start = int(residues[0]) if len(residues) else 0
-    query_end   = int(residues[-1]) + 1 if len(residues) else 0
+    query_end = int(residues[-1]) + 1 if len(residues) else 0
 
     details: dict[str, Any] = {
-        "id":          best_profile.name,
+        "id": best_profile.name,
         "description": "",
         # NW is a pure alignment — no null model, so no e-value. Emitted as NaN
         # rather than 0.0 so downstream filters can't be silently tricked into
         # treating it as an infinitely-significant hit.
-        "evalue":      math.nan,
-        "bitscore":    best_score,
-        "bias":        0.0,
+        "evalue": math.nan,
+        "bitscore": best_score,
+        "bias": 0.0,
         "query_start": query_start,
-        "query_end":   query_end,
-        "species":     best_profile.species,
-        "chain_type":  ct,
-        "scheme":      "imgt",
+        "query_end": query_end,
+        "species": best_profile.species,
+        "chain_type": ct,
+        "scheme": "imgt",
     }
     return [dict(details)], [best_sv], [details], best_score
 
@@ -540,10 +546,7 @@ def run_profile_nw(
     buckets = bucket_profiles(sp_profiles)
 
     def _chunk_worker(chunk: list[tuple[str, str]]) -> list[AlignmentResult]:
-        return [
-            _process_sequence(ns[1], sp_profiles, score_threshold, buckets)
-            for ns in chunk
-        ]
+        return [_process_sequence(ns[1], sp_profiles, score_threshold, buckets) for ns in chunk]
 
     # Numba releases the GIL, so threads run the JIT kernel in true parallel.
     return [r for part in map_chunks(_chunk_worker, sequence_list, ncpu) for r in part]

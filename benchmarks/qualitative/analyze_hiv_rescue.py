@@ -23,6 +23,7 @@ worker processes only; the package itself is unchanged.
 Usage (from benchmarks/, with the comparison tools installed):
     python qualitative/analyze_hiv_rescue.py
 """
+
 from __future__ import annotations
 
 import sys
@@ -47,42 +48,46 @@ NCPU = 8
 DATASETS = {
     "cap256_johnson_2018": DATA_DIR / "SRR6266461_CAP256_Heavy_Bulk.csv.gz",
     "cap351_setliff_2018": DATA_DIR / "SRR6206386_CAP351_Heavy_Bulk.csv.gz",
-    "z258_huang_2016":     DATA_DIR / "SRR4417619_Z258_Heavy_Bulk.csv.gz",
+    "z258_huang_2016": DATA_DIR / "SRR4417619_Z258_Heavy_Bulk.csv.gz",
 }
 
 BUCKETS = [
-    ("≤20", 0, 20), ("21-25", 21, 25), ("26-30", 26, 30),
-    ("31-35", 31, 35), ("36-40", 36, 40), ("41+", 41, 999),
+    ("≤20", 0, 20),
+    ("21-25", 21, 25),
+    ("26-30", 26, 30),
+    ("31-35", 31, 35),
+    ("36-40", 36, 40),
+    ("41+", 41, 999),
 ]
 
 TOOL_LABELS = {
-    "gracer_hmmer":         "GRACER-HMMER",
+    "gracer_hmmer": "GRACER-HMMER",
     "gracer_hmmer_untuned": "GRACER-HMMER, retune off",
-    "gracer_nw":            "GRACER-NW",
-    "anarci":               "ANARCI",
-    "anarcii":              "ANARCII",
-    "immunum":              "immunum",
-    "antpack":              "AntPack",
+    "gracer_nw": "GRACER-NW",
+    "anarci": "ANARCI",
+    "anarcii": "ANARCII",
+    "immunum": "immunum",
+    "antpack": "AntPack",
 }
 
 
 def load_sequences(path: Path, n: int) -> pd.DataFrame:
     """First n reads of length 80-250 with no stop or ambiguity code, with
     IgBLAST's CDR3 from the same row."""
-    df = pd.read_csv(path, skiprows=1, usecols=["sequence_alignment_aa", "cdr3_aa"],
-                     nrows=n * 2)
+    df = pd.read_csv(path, skiprows=1, usecols=["sequence_alignment_aa", "cdr3_aa"], nrows=n * 2)
     df = df.dropna(subset=["sequence_alignment_aa"])
     s = df["sequence_alignment_aa"]
     keep = s.str.len().between(80, 250) & ~s.str.contains(r"[*X]", regex=True)
     df = df[keep].head(n).reset_index(drop=True)
-    return df.rename(columns={"sequence_alignment_aa": "sequence",
-                              "cdr3_aa": "igblast_cdr3"})
+    return df.rename(columns={"sequence_alignment_aa": "sequence", "cdr3_aa": "igblast_cdr3"})
 
 
 # ── GRACER, with and without the retune ──────────────────────────────────────
 
+
 def _disable_retune() -> None:
     import gracer.numbering.hmm as hmm
+
     hmm._tune_junction_transitions = lambda _hmm: None
     hmm._hmm_cache.clear()
 
@@ -90,9 +95,16 @@ def _disable_retune() -> None:
 def _number_chunk(args: tuple[list[str], str]) -> list[tuple[str | None, str | None]]:
     seqs, backend = args
     from gracer import number
-    results = number(seqs, scheme=SCHEME, ncpu=1, backend=backend,
-                     assign_germline=False, restrict={"H"},
-                     species=["Homo sapiens"])
+
+    results = number(
+        seqs,
+        scheme=SCHEME,
+        ncpu=1,
+        backend=backend,
+        assign_germline=False,
+        restrict={"H"},
+        species=["Homo sapiens"],
+    )
     out = []
     for r in results:
         d = r.domains[0] if r.domains else None
@@ -104,7 +116,7 @@ def run_gracer(seqs: list[str], backend: str = "hmmer", tuned: bool = True) -> p
     """Numbers in our own process pool so the untuned variant can patch every
     worker; the tuned variant goes through the same path for symmetry."""
     chunk = max(1, len(seqs) // (NCPU * 8) + 1)
-    chunks = [(seqs[i:i + chunk], backend) for i in range(0, len(seqs), chunk)]
+    chunks = [(seqs[i : i + chunk], backend) for i in range(0, len(seqs), chunk)]
     init = None if tuned else _disable_retune
     with ProcessPoolExecutor(max_workers=NCPU, initializer=init) as pool:
         rows = [row for part in pool.map(_number_chunk, chunks) for row in part]
@@ -112,6 +124,7 @@ def run_gracer(seqs: list[str], backend: str = "hmmer", tuned: bool = True) -> p
 
 
 # ── Part 1: ablation ─────────────────────────────────────────────────────────
+
 
 def ablation(name: str, df: pd.DataFrame) -> pd.DataFrame:
     cache = OUT_DIR / f"ablation_{name}.csv"
@@ -123,11 +136,15 @@ def ablation(name: str, df: pd.DataFrame) -> pd.DataFrame:
     on = run_gracer(seqs, tuned=True)
     print("    GRACER-HMMER, retune off...", flush=True)
     off = run_gracer(seqs, tuned=False)
-    out = pd.DataFrame({
-        "igblast_cdr3": df["igblast_cdr3"],
-        "on_cdr3": on["cdr3_aa"], "on_fwr4": on["fwr4_aa"],
-        "off_cdr3": off["cdr3_aa"], "off_fwr4": off["fwr4_aa"],
-    })
+    out = pd.DataFrame(
+        {
+            "igblast_cdr3": df["igblast_cdr3"],
+            "on_cdr3": on["cdr3_aa"],
+            "on_fwr4": on["fwr4_aa"],
+            "off_cdr3": off["cdr3_aa"],
+            "off_fwr4": off["fwr4_aa"],
+        }
+    )
     out.to_csv(cache, index=False)
     return out
 
@@ -149,10 +166,16 @@ def bucket_table(m: pd.DataFrame) -> pd.DataFrame:
         g = sub.groupby("igblast_cdr3")[["on_full", "off_full"]].any()
         rescued = int((g["on_full"] & ~g["off_full"]).sum())
         lost = int((~g["on_full"] & g["off_full"]).sum())
-        rows.append({"bucket": label, "uniq_all": len(g),
-                     "full_off": int(g["off_full"].sum()),
-                     "full_on": int(g["on_full"].sum()),
-                     "uniq_rescued": rescued, "uniq_lost": lost})
+        rows.append(
+            {
+                "bucket": label,
+                "uniq_all": len(g),
+                "full_off": int(g["off_full"].sum()),
+                "full_on": int(g["on_full"].sum()),
+                "uniq_rescued": rescued,
+                "uniq_lost": lost,
+            }
+        )
     return pd.DataFrame(rows)
 
 
@@ -160,16 +183,20 @@ def report_ablation(name: str, m: pd.DataFrame) -> pd.DataFrame:
     rescued = m[m["on_full"] & ~m["off_full"]]
     lost = m[~m["on_full"] & m["off_full"]]
     print(f"\n=== {name}  (N = {len(m):,}) ===")
-    print(f"Full FR4 (>={FR4_MIN} aa):  retune on {int(m['on_full'].sum()):,}   "
-          f"retune off {int(m['off_full'].sum()):,}")
-    print(f"Rescued by the retune: {len(rescued):,} reads   "
-          f"lost by the retune: {len(lost):,} reads")
+    print(
+        f"Full FR4 (>={FR4_MIN} aa):  retune on {int(m['on_full'].sum()):,}   "
+        f"retune off {int(m['off_full'].sum()):,}"
+    )
+    print(
+        f"Rescued by the retune: {len(rescued):,} reads   lost by the retune: {len(lost):,} reads"
+    )
     t = bucket_table(m)
     print(t.to_string(index=False))
     return t.assign(donor=name)
 
 
 # ── Part 2: tool comparison on long CDR3s ────────────────────────────────────
+
 
 def run_tool(tool: str, seqs: list[str]) -> pd.DataFrame:
     if tool == "gracer_hmmer":
@@ -179,6 +206,7 @@ def run_tool(tool: str, seqs: list[str]) -> pd.DataFrame:
     if tool == "gracer_nw":
         return run_gracer(seqs, backend="nw")
     import compare
+
     if tool == "anarci":
         df = compare.run_anarci(seqs, allow={"H"}, ncpu=NCPU)
     elif tool == "anarcii":
@@ -205,8 +233,14 @@ def tool_comparison(long_df: pd.DataFrame) -> pd.DataFrame:
             res.to_csv(cache, index=False)
         full = res["fwr4_aa"].apply(len_nogap) >= FR4_MIN
         exact = res["cdr3_aa"].fillna("").str.replace("-", "") == long_df["igblast_cdr3"]
-        rows.append({"tool": label, "numbered": res["cdr3_aa"].notna().mean() * 100,
-                     "full_fr4": full.mean() * 100, "cdr3_exact": exact.mean() * 100})
+        rows.append(
+            {
+                "tool": label,
+                "numbered": res["cdr3_aa"].notna().mean() * 100,
+                "full_fr4": full.mean() * 100,
+                "cdr3_exact": exact.mean() * 100,
+            }
+        )
     return pd.DataFrame(rows)
 
 
@@ -222,17 +256,24 @@ def main():
         long_rows = df[df["igblast_cdr3"].apply(len_nogap) >= LONG_MIN]
         long_parts.append(long_rows.assign(donor=name))
 
-    pooled = (pd.concat(tables).groupby("bucket", sort=False)
-              [["uniq_all", "full_off", "full_on", "uniq_rescued", "uniq_lost"]].sum())
+    pooled = (
+        pd.concat(tables)
+        .groupby("bucket", sort=False)[
+            ["uniq_all", "full_off", "full_on", "uniq_rescued", "uniq_lost"]
+        ]
+        .sum()
+    )
     pooled["off_pct"] = 100 * pooled["full_off"] / pooled["uniq_all"].replace(0, 1)
     pooled["on_pct"] = 100 * pooled["full_on"] / pooled["uniq_all"].replace(0, 1)
     print("\n===== Ablation, pooled across donors (unique CDR3s) =====")
     print(pooled.to_string())
 
-    long_df = (pd.concat(long_parts).drop_duplicates("sequence")
-               .reset_index(drop=True))
-    print(f"\n>>> Tool comparison on {len(long_df):,} unique long-CDR3 sequences "
-          f"(IgBLAST CDR3 >= {LONG_MIN} aa)", flush=True)
+    long_df = pd.concat(long_parts).drop_duplicates("sequence").reset_index(drop=True)
+    print(
+        f"\n>>> Tool comparison on {len(long_df):,} unique long-CDR3 sequences "
+        f"(IgBLAST CDR3 >= {LONG_MIN} aa)",
+        flush=True,
+    )
     long_df.to_csv(OUT_DIR / "long_cdr3_subset.csv", index=False)
     comp = tool_comparison(long_df)
     print(comp.to_string(index=False, float_format=lambda v: f"{v:.1f}"))
@@ -240,7 +281,8 @@ def main():
     (OUT_DIR / "summary.txt").write_text(
         "Ablation, pooled (unique CDR3s)\n" + pooled.to_string() + "\n\n"
         f"Tool comparison, {len(long_df):,} unique sequences with IgBLAST CDR3 >= {LONG_MIN} aa\n"
-        + comp.to_string(index=False, float_format=lambda v: f"{v:.1f}") + "\n"
+        + comp.to_string(index=False, float_format=lambda v: f"{v:.1f}")
+        + "\n"
     )
 
 

@@ -14,6 +14,7 @@ Cells of the 2x2 design:
     activated_sc   — Jaffe BType in {Memory-B-Cells, Plasmablast}, all isotypes
     activated_bulk — Rubelt BType=Memory-B-Cells, isotypes (skip "Bulk")
 """
+
 from __future__ import annotations
 
 import csv
@@ -127,8 +128,20 @@ def select() -> list[dict]:
 def main():
     rows = select()
     out_path = BASE / "download_manifest.tsv"
-    cols = ["cell", "donor", "disease", "age", "study", "kind", "btype",
-            "isotype", "unique_n", "file", "url", "local_path"]
+    cols = [
+        "cell",
+        "donor",
+        "disease",
+        "age",
+        "study",
+        "kind",
+        "btype",
+        "isotype",
+        "unique_n",
+        "file",
+        "url",
+        "local_path",
+    ]
     with open(out_path, "w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=cols, delimiter="\t")
         w.writeheader()
@@ -137,6 +150,7 @@ def main():
 
     # Print summary
     from collections import defaultdict
+
     by_cell_donor: dict[tuple, list] = defaultdict(list)
     for r in rows:
         by_cell_donor[(r["cell"], r["donor"])].append(r)

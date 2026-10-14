@@ -4,6 +4,7 @@ reference snapshots, and the handful of sequences most tests are built on.
 pytest's default ``prepend`` import mode puts ``tests/`` on ``sys.path``, so a
 test module imports this as ``from _data import ...``.
 """
+
 from __future__ import annotations
 
 import json
@@ -48,7 +49,7 @@ def load_reference_numbering(json_path: Path) -> list[list[tuple[tuple[int, str]
     for domain in domains_raw:
         numbering = [((pos, ins), aa) for (pos, ins), aa in domain[0]]
         residues = [i for i, (_p, aa) in enumerate(numbering) if aa != "-"]
-        out.append(numbering[residues[0]:residues[-1] + 1] if residues else [])
+        out.append(numbering[residues[0] : residues[-1] + 1] if residues else [])
     return out
 
 
@@ -75,4 +76,4 @@ def point_mutants(seq: str, motif: str, n: int, offset: int = 2) -> list[str]:
     """``n`` distinct variants of ``seq``, each substituting the residue
     ``offset`` places into ``motif`` (at most 20, one per amino acid)."""
     i = seq.index(motif) + offset
-    return [seq[:i] + aa + seq[i + 1:] for aa in "ACDEFGHIKLMNPQRSTVWY"[:n]]
+    return [seq[:i] + aa + seq[i + 1 :] for aa in "ACDEFGHIKLMNPQRSTVWY"[:n]]

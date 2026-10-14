@@ -425,7 +425,7 @@ collecting all results before returning.
 
 ```python
 for result in stream(sequences, scheme="imgt", ncpu=4):
-    process(result)   # batch memory is released here
+    process(result)  # batch memory is released here
 ```
 
 ### Memory profile

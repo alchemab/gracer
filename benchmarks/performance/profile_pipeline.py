@@ -13,6 +13,7 @@ Usage (from the repository root, with gracer installed editable):
     python -m benchmarks.performance profile --dataset oas_heavy --count 1000
     python -m benchmarks.performance profile --hmmer-only --ncpu-sweep 1,4,8
 """
+
 from __future__ import annotations
 
 import argparse
@@ -48,8 +49,9 @@ _TARGETS = {
 def _profile_run(seqs, restrict, ncpu, label, backend="hmmer"):
     pr = cProfile.Profile()
     pr.enable()
-    number(seqs, scheme=SCHEME, ncpu=ncpu, restrict=restrict,
-                  species=["Homo sapiens"], backend=backend)
+    number(
+        seqs, scheme=SCHEME, ncpu=ncpu, restrict=restrict, species=["Homo sapiens"], backend=backend
+    )
     pr.disable()
 
     buf = io.StringIO()
@@ -57,9 +59,9 @@ def _profile_run(seqs, restrict, ncpu, label, backend="hmmer"):
     ps.print_stats(40)
     raw = buf.getvalue()
 
-    print(f"\n{'─'*70}")
+    print(f"\n{'─' * 70}")
     print(f"  cProfile — {label}")
-    print(f"{'─'*70}")
+    print(f"{'─' * 70}")
 
     # Print full top-40 first
     print(raw)
@@ -79,8 +81,14 @@ def _time_run(seqs, restrict, ncpu, label, repeats=3, backend="hmmer"):
     times = []
     for _ in range(repeats):
         t0 = time.perf_counter()
-        number(seqs, scheme=SCHEME, ncpu=ncpu, restrict=restrict,
-                      species=["Homo sapiens"], backend=backend)
+        number(
+            seqs,
+            scheme=SCHEME,
+            ncpu=ncpu,
+            restrict=restrict,
+            species=["Homo sapiens"],
+            backend=backend,
+        )
         times.append(time.perf_counter() - t0)
     median = sorted(times)[len(times) // 2]
     print(f"  {label:<50}  median={median:.3f}s  runs={times}")
@@ -97,48 +105,59 @@ def _hmmer_only_sweep(seqs, repeats, ncpu_spec):
     cpu_list = [int(x) for x in ncpu_spec.split(",") if x.strip()]
     named = [(f"seq{i}", s) for i, s in enumerate(seqs)]
 
-    print(f"\n{'='*70}")
+    print(f"\n{'=' * 70}")
     print(f"  run_hmmer sweep  (n={len(seqs)}, species=Homo sapiens, restrict={{H}})")
-    print(f"{'='*70}")
+    print(f"{'=' * 70}")
 
     # warm the HMM cache (first load reads the .hmm file)
-    run_hmmer(named[:min(10, len(named))], ncpu=1,
-              hmmer_species=["Homo sapiens"], restrict={"H"})
+    run_hmmer(named[: min(10, len(named))], ncpu=1, hmmer_species=["Homo sapiens"], restrict={"H"})
 
     for ncpu in cpu_list:
         times = []
         for _ in range(repeats):
             t0 = time.perf_counter()
-            run_hmmer(named, ncpu=ncpu,
-                      hmmer_species=["Homo sapiens"], restrict={"H"})
+            run_hmmer(named, ncpu=ncpu, hmmer_species=["Homo sapiens"], restrict={"H"})
             times.append(time.perf_counter() - t0)
         median = sorted(times)[len(times) // 2]
         seqs_per_sec = len(seqs) / median if median > 0 else float("inf")
-        print(f"  ncpu={ncpu:<3d}  median={median:.3f}s  "
-              f"throughput={seqs_per_sec:>8.0f} seqs/s  runs={[f'{t:.3f}' for t in times]}")
+        print(
+            f"  ncpu={ncpu:<3d}  median={median:.3f}s  "
+            f"throughput={seqs_per_sec:>8.0f} seqs/s  runs={[f'{t:.3f}' for t in times]}"
+        )
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--dataset", default="therasabdab",
-                        choices=list(DATASETS))
-    parser.add_argument("--count", type=int, default=500,
-                        help="Number of sequences to profile (default: 500)")
-    parser.add_argument("--ncpu", type=int, default=1,
-                        help="CPU count (default: 1, for cleaner profiling)")
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("--dataset", default="therasabdab", choices=list(DATASETS))
+    parser.add_argument(
+        "--count", type=int, default=500, help="Number of sequences to profile (default: 500)"
+    )
+    parser.add_argument(
+        "--ncpu", type=int, default=1, help="CPU count (default: 1, for cleaner profiling)"
+    )
     parser.add_argument("--repeats", type=int, default=3)
-    parser.add_argument("--no-profile", action="store_true",
-                        help="Skip cProfile; only run the timing")
-    parser.add_argument("--backend", default="hmmer",
-                        choices=["hmmer", "nw"],
-                        help="Alignment backend to profile (default: hmmer)")
-    parser.add_argument("--hmmer-only", action="store_true",
-                        help="Time run_hmmer directly across --ncpu-sweep, single "
-                             "species / single chain regime. Skips full pipeline.")
-    parser.add_argument("--ncpu-sweep", default="1,4,8",
-                        help="Comma-separated CPU counts for --hmmer-only sweep "
-                             "(default: 1,4,8).")
+    parser.add_argument(
+        "--no-profile", action="store_true", help="Skip cProfile; only run the timing"
+    )
+    parser.add_argument(
+        "--backend",
+        default="hmmer",
+        choices=["hmmer", "nw"],
+        help="Alignment backend to profile (default: hmmer)",
+    )
+    parser.add_argument(
+        "--hmmer-only",
+        action="store_true",
+        help="Time run_hmmer directly across --ncpu-sweep, single "
+        "species / single chain regime. Skips full pipeline.",
+    )
+    parser.add_argument(
+        "--ncpu-sweep",
+        default="1,4,8",
+        help="Comma-separated CPU counts for --hmmer-only sweep (default: 1,4,8).",
+    )
     args = parser.parse_args()
 
     print(f"Loading {args.dataset}...")
@@ -155,24 +174,35 @@ def main():
     # Warmup nw's Numba JIT so first timed run reflects steady-state.
     if args.backend == "nw":
         print("Warming up Numba JIT ...", flush=True)
-        number(seqs[:min(100, len(seqs))], scheme=SCHEME, ncpu=args.ncpu,
-               restrict=restrict, species=["Homo sapiens"], backend=args.backend)
+        number(
+            seqs[: min(100, len(seqs))],
+            scheme=SCHEME,
+            ncpu=args.ncpu,
+            restrict=restrict,
+            species=["Homo sapiens"],
+            backend=args.backend,
+        )
 
     # ── 1. Timing ─────────────────────────────────────────────────────────────
-    print(f"\n{'='*70}")
+    print(f"\n{'=' * 70}")
     print(f"  Timing  (backend={args.backend}, ncpu={args.ncpu}, repeats={args.repeats})")
-    print(f"{'='*70}")
-    _time_run(seqs, restrict, args.ncpu, f"restrict={restrict}", args.repeats,
-              backend=args.backend)
+    print(f"{'=' * 70}")
+    _time_run(seqs, restrict, args.ncpu, f"restrict={restrict}", args.repeats, backend=args.backend)
 
     # ── 2. cProfile ───────────────────────────────────────────────────────────
     if not args.no_profile:
-        print(f"\n{'='*70}")
-        print(f"  cProfile run  (backend={args.backend}, ncpu={args.ncpu}, {len(seqs)} seqs, restrict={restrict})")
-        print(f"{'='*70}")
-        _profile_run(seqs, restrict, args.ncpu,
-                     f"{args.dataset} n={len(seqs)} restrict={restrict}",
-                     backend=args.backend)
+        print(f"\n{'=' * 70}")
+        print(
+            f"  cProfile run  (backend={args.backend}, ncpu={args.ncpu}, {len(seqs)} seqs, restrict={restrict})"
+        )
+        print(f"{'=' * 70}")
+        _profile_run(
+            seqs,
+            restrict,
+            args.ncpu,
+            f"{args.dataset} n={len(seqs)} restrict={restrict}",
+            backend=args.backend,
+        )
 
 
 if __name__ == "__main__":

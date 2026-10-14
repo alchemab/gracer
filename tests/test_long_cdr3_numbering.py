@@ -8,6 +8,7 @@ rescue heuristics. See `gracer/numbering/hmm.py::_tune_junction_transitions`.
 These integration tests pin native HMM output on the sequences that used to
 require the deleted rescue paths.
 """
+
 from __future__ import annotations
 
 import csv
@@ -46,8 +47,7 @@ _OAS_HEAVY_CYS_MISANCHOR = (
 # filter as low-quality downstream — no false-positive extension into
 # artifact tail).
 _OAS_HEAVY_INTERNAL_WG = (
-    "VRQAPGKGLECVSLTYTGGNTDYADSVKGRFTVSRDTSTNTLFLQMNSLRAEDTAVYYC"
-    "AREGQKWGMDVWAKGHGHRLL"
+    "VRQAPGKGLECVSLTYTGGNTDYADSVKGRFTVSRDTSTNTLFLQMNSLRAEDTAVYYCAREGQKWGMDVWAKGHGHRLL"
 )
 
 
@@ -67,7 +67,9 @@ def test_oas_heavy_cys_not_misanchored():
     (no boundary correction needed): FWR3 ends at Cys and CDR3 is the full 22-AA
     junction, not a 9-AA truncation.
     """
-    results = number([_OAS_HEAVY_CYS_MISANCHOR], scheme="imgt", ncpu=1, restrict={"H"}, backend="hmmer")
+    results = number(
+        [_OAS_HEAVY_CYS_MISANCHOR], scheme="imgt", ncpu=1, restrict={"H"}, backend="hmmer"
+    )
     assert len(results[0].domains) == 1
     dom = results[0].domains[0]
     assert dom.fwr3_aa == "GYAQKFQGRVTMTNMDPVDTATYYC"
@@ -96,7 +98,10 @@ def test_multi_char_insertion_code_survives_compact_pack():
     """
     results = number(
         [_SYNTHETIC_MULTI_CHAR_INSERTION_VH],
-        scheme="imgt", ncpu=1, restrict={"H"}, backend="hmmer",
+        scheme="imgt",
+        ncpu=1,
+        restrict={"H"},
+        backend="hmmer",
     )
     assert len(results[0].domains) == 1
     dom = results[0].domains[0]
@@ -118,7 +123,10 @@ def test_aho_long_cdr3_survives():
     """
     results = number(
         [_SYNTHETIC_MULTI_CHAR_INSERTION_VH],
-        scheme="aho", ncpu=1, restrict={"H"}, backend="hmmer",
+        scheme="aho",
+        ncpu=1,
+        restrict={"H"},
+        backend="hmmer",
     )
     assert len(results[0].domains) == 1
     dom = results[0].domains[0]
@@ -138,7 +146,9 @@ def test_oas_heavy_internal_wg_stays_in_cdr3():
     the pre-tuning failure mode where a fallback picked the internal WG as FW4
     anchor and produced shortened CDR3 + spurious FW4.
     """
-    results = number([_OAS_HEAVY_INTERNAL_WG], scheme="imgt", ncpu=1, restrict={"H"}, backend="hmmer")
+    results = number(
+        [_OAS_HEAVY_INTERNAL_WG], scheme="imgt", ncpu=1, restrict={"H"}, backend="hmmer"
+    )
     assert len(results[0].domains) == 1
     dom = results[0].domains[0]
     assert dom.cdr3_aa == "AREGQKWGMDV"
@@ -179,13 +189,41 @@ def test_compact_round_trips_gaps_in_two_byte_mode():
 # for. Moved from the benchmarks spot check so a regression fails CI rather
 # than waiting for someone to re-run a script.
 _BNAB_VH: list[tuple[str, str, int]] = [
-    ("PG9_3U2S",   "QRLVESGGGVVQPGSSLRLSCAASGFDFSRQGMHWVRQAPGQGLEWVAFIKYDGSEKYHADSVWGRLSISRDNSKDTLYLQMNSLRVEDTATYFCVREAGGPDYRNGYNYYDFYDGYYNYHYMDVWGKGTTVTVSS", 30),
-    ("PG16_4DQO",  "QEQLVESGGGVVQPGGSLRLSCLASGFTFHKYGMHWVRQAPGKGLEWVALISDDGMRKYHSDSMWGRVTISRDNSKNTLYLQFSSLKVEDTAMFFCAREAGGPIWHDDVKYYDFNDGYYNYHYMDVWGKGTTVTVSS", 30),
-    ("PGT121_4FQ1", "QMQLQESGPGLVKPSETLSLTCSVSGASISDSYWSWIRRSPGKGLEWIGYVHKSGDTNYSPSLKSRVNLSLDTSKNQVSLSLVAATAADSGKYYCARTLHGRRIYGIVAFNEWFTYFYMDVWGNGTQVTVSS", 26),
-    ("PGT145_3U1S", "QVQLVQSGAEVKKPGSSVKVSCKASGNSFSNHDVHWVRQATGQGLEWMGWMSHEGDKTGLAQKFQGRVTITRDSGASTVYMELRGLTADDTAIYYCLTGSKHRLRDYFLYNEYGPNYEEWGDYLATLDVWGHGTAVTVSS", 33),
-    ("VRC01_3NGB", "QVQLVQSGGQMKKPGESMRISCRASGYEFIDCTLNWIRLAPGKRPEWMGWLKPRGGAVNYARPLQGRVTMTRDVYSDTAFLELRSLTVDDTAVYFCTRGKNCDYNWDFEHWGRGTPVIVSS", 14),
-    ("VRC03_3SE8", "QVQLVQSGAVIKTPGSSVKISCRASGYNFRDYSIHWVRLIPDKGFEWIGWIKPLWGAVSYARQLQGRVSMTRQLSQDPDDPDWGVAYMEFSGLTPADTAEYFCVRRGSCDYCGDFPWQYWCQGTVVVVSS", 16),
-    ("3BNC117_4JPV", "QVQLLQSGAAVTKPGASVRVSCEASGYNIRDYFIHWWRQAPGQGLQWVGWINPKTGQPNNPRQFQGRVSLTRHASWDFDTYSFYMDLKALRSDDTAVYFCARQRSDYWDFDVWGSGTQVTVSS", 12),
+    (
+        "PG9_3U2S",
+        "QRLVESGGGVVQPGSSLRLSCAASGFDFSRQGMHWVRQAPGQGLEWVAFIKYDGSEKYHADSVWGRLSISRDNSKDTLYLQMNSLRVEDTATYFCVREAGGPDYRNGYNYYDFYDGYYNYHYMDVWGKGTTVTVSS",
+        30,
+    ),
+    (
+        "PG16_4DQO",
+        "QEQLVESGGGVVQPGGSLRLSCLASGFTFHKYGMHWVRQAPGKGLEWVALISDDGMRKYHSDSMWGRVTISRDNSKNTLYLQFSSLKVEDTAMFFCAREAGGPIWHDDVKYYDFNDGYYNYHYMDVWGKGTTVTVSS",
+        30,
+    ),
+    (
+        "PGT121_4FQ1",
+        "QMQLQESGPGLVKPSETLSLTCSVSGASISDSYWSWIRRSPGKGLEWIGYVHKSGDTNYSPSLKSRVNLSLDTSKNQVSLSLVAATAADSGKYYCARTLHGRRIYGIVAFNEWFTYFYMDVWGNGTQVTVSS",
+        26,
+    ),
+    (
+        "PGT145_3U1S",
+        "QVQLVQSGAEVKKPGSSVKVSCKASGNSFSNHDVHWVRQATGQGLEWMGWMSHEGDKTGLAQKFQGRVTITRDSGASTVYMELRGLTADDTAIYYCLTGSKHRLRDYFLYNEYGPNYEEWGDYLATLDVWGHGTAVTVSS",
+        33,
+    ),
+    (
+        "VRC01_3NGB",
+        "QVQLVQSGGQMKKPGESMRISCRASGYEFIDCTLNWIRLAPGKRPEWMGWLKPRGGAVNYARPLQGRVTMTRDVYSDTAFLELRSLTVDDTAVYFCTRGKNCDYNWDFEHWGRGTPVIVSS",
+        14,
+    ),
+    (
+        "VRC03_3SE8",
+        "QVQLVQSGAVIKTPGSSVKISCRASGYNFRDYSIHWVRLIPDKGFEWIGWIKPLWGAVSYARQLQGRVSMTRQLSQDPDDPDWGVAYMEFSGLTPADTAEYFCVRRGSCDYCGDFPWQYWCQGTVVVVSS",
+        16,
+    ),
+    (
+        "3BNC117_4JPV",
+        "QVQLLQSGAAVTKPGASVRVSCEASGYNIRDYFIHWWRQAPGQGLQWVGWINPKTGQPNNPRQFQGRVSLTRHASWDFDTYSFYMDLKALRSDDTAVYFCARQRSDYWDFDVWGSGTQVTVSS",
+        12,
+    ),
     ("BLV1H12_4K3D_bovine", BLV1H12_VH, 63),
     ("BOV2_6E9G_bovine", BOV2_VH, 61),
 ]
@@ -193,7 +231,9 @@ _BNAB_VH: list[tuple[str, str, int]] = [
 
 @pytest.mark.parametrize("backend", ["hmmer", "nw"])
 @pytest.mark.parametrize(
-    "seq,cdr3_len", [(s, n) for _, s, n in _BNAB_VH], ids=[name for name, _, _ in _BNAB_VH],
+    "seq,cdr3_len",
+    [(s, n) for _, s, n in _BNAB_VH],
+    ids=[name for name, _, _ in _BNAB_VH],
 )
 def test_bnab_and_bovine_ultralong_cdr3(seq: str, cdr3_len: int, backend: str):
     """Published CDR3 length, anchored on the conserved Cys (IMGT 104) and a
@@ -206,7 +246,7 @@ def test_bnab_and_bovine_ultralong_cdr3(seq: str, cdr3_len: int, backend: str):
     assert len(dom.cdr3_aa) == cdr3_len
     cdr3_start = seq.index(dom.cdr3_aa)
     assert seq[cdr3_start - 1] == "C"
-    assert seq[cdr3_start + cdr3_len:] == dom.fwr4_aa
+    assert seq[cdr3_start + cdr3_len :] == dom.fwr4_aa
     assert len(dom.fwr4_aa) == 11
     assert dom.end == len(seq) - 1
 
@@ -227,7 +267,7 @@ def test_bovine_cdr3_numbered_with_two_letter_codes(scheme: str, backend: str):
     (dom,) = r.domains
     codes = [c for (p, c), a in dom.numbering if p == 100 and c != " " and a != "-"]
     assert codes == alphabet[:51]
-    assert "".join(a for _p, a in dom.numbering if a != "-") == BOV2_VH[dom.start:dom.end + 1]
+    assert "".join(a for _p, a in dom.numbering if a != "-") == BOV2_VH[dom.start : dom.end + 1]
 
 
 @pytest.mark.parametrize("backend", ["hmmer", "nw"])
@@ -239,8 +279,9 @@ def test_cdr3_past_the_scheme_limit_drops_the_domain(scheme, numbered, backend, 
     """BLV1H12's 63-residue CDR3 is one past what Chothia/Kabat/Martin can
     number. The domain is counted, not returned; AHo and IMGT number it."""
     monkeypatch.setattr(notices, "_unnumbered_notified", True)
-    r = number([BLV1H12_VH], scheme=scheme, ncpu=1, restrict={"H"},
-               backend=backend, assign_germline=True)[0]
+    r = number(
+        [BLV1H12_VH], scheme=scheme, ncpu=1, restrict={"H"}, backend=backend, assign_germline=True
+    )[0]
     assert len(r.domains) == int(numbered)
     assert r.unnumbered_domains == int(not numbered)
     if numbered:

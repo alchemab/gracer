@@ -24,6 +24,7 @@ here is how ``--datasets``, ``--tools`` and ``--repeats`` once went missing.
 Missing OAS files are auto-downloaded into ``benchmarks/data/`` on first use.
 Delete files there to reclaim disk space.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -43,15 +44,15 @@ TOOLS = HERE / "tools"
 # names to skip a tool; skipping does not delete its result JSON, so the plot
 # still redraws that tool from the last measurement of it.
 _SPEED_SPECS: list[tuple[str, str, Path]] = [
-    ("gracer",  "GRACER",    TOOLS / "bench_gracer.py"),
-    ("anarci",  "ANARCI",    TOOLS / "bench_anarci.py"),
-    ("antpack", "antpack",   TOOLS / "bench_antpack.py"),
-    ("immunum", "immunum",   TOOLS / "bench_immunum.py"),
+    ("gracer", "GRACER", TOOLS / "bench_gracer.py"),
+    ("anarci", "ANARCI", TOOLS / "bench_anarci.py"),
+    ("antpack", "antpack", TOOLS / "bench_antpack.py"),
+    ("immunum", "immunum", TOOLS / "bench_immunum.py"),
 ]
 
 _GERMLINE_SPECS: list[tuple[str, str, Path]] = [
-    ("gracer",  "GRACER germline",  TOOLS / "bench_gracer_germline.py"),
-    ("anarci",  "ANARCI germline",  TOOLS / "bench_anarci_germline.py"),
+    ("gracer", "GRACER germline", TOOLS / "bench_gracer_germline.py"),
+    ("anarci", "ANARCI germline", TOOLS / "bench_anarci_germline.py"),
     ("antpack", "antpack germline", TOOLS / "bench_antpack_germline.py"),
 ]
 
@@ -67,15 +68,21 @@ def _run_subprocess(cmd: list[str], banner: str) -> int:
 def _forwarded_bench_args(args: argparse.Namespace) -> list[str]:
     """Reproduce the shared bench CLI knobs on a downstream command line."""
     return [
-        "--dataset", args.dataset,
-        "--counts", *(str(c) for c in args.counts),
-        "--repeats", str(args.repeats),
-        "--ncpu", str(args.ncpu),
-        "--outdir", str(args.outdir),
+        "--dataset",
+        args.dataset,
+        "--counts",
+        *(str(c) for c in args.counts),
+        "--repeats",
+        str(args.repeats),
+        "--ncpu",
+        str(args.ncpu),
+        "--outdir",
+        str(args.outdir),
     ]
 
 
 # ── speed / germline / regions ────────────────────────────────────────────────
+
 
 def _run_tool_sweep(args: argparse.Namespace, specs: list[tuple[str, str, Path]]) -> None:
     excluded = set(getattr(args, "exclude_tools", ()) or ())
@@ -91,6 +98,7 @@ def _run_tool_sweep(args: argparse.Namespace, specs: list[tuple[str, str, Path]]
 
 def _replot(kind: str, args: argparse.Namespace) -> None:
     from plot import replot
+
     if not replot(kind, args.dataset, args.outdir, ncpu=args.ncpu):
         print(f"No {kind} result JSON found; skipping plot.", file=sys.stderr)
 
@@ -119,13 +127,14 @@ def cmd_regions(args: argparse.Namespace) -> None:
 # ── memory / profile — pass-through to their own scripts ─────────────────────
 
 _PASSTHROUGH = {
-    "memory":  (HERE / "memory.py", "Peak-RSS memory benchmark"),
+    "memory": (HERE / "memory.py", "Peak-RSS memory benchmark"),
     "profile": (HERE / "profile_pipeline.py", "Pipeline profile"),
     "profile-workers": (HERE / "profile_workers.py", "Worker-level pipeline profile"),
 }
 
 
 # ── CLI ───────────────────────────────────────────────────────────────────────
+
 
 def _add_bench_args(sp: argparse.ArgumentParser) -> None:
     sp.add_argument("--dataset", default="oas_heavy", choices=list(DATASETS))
@@ -144,27 +153,32 @@ def _build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     for name, doc in [
-        ("speed",    "Numbering speed benchmark (GRACER / ANARCI / antpack / immunum)."),
+        ("speed", "Numbering speed benchmark (GRACER / ANARCI / antpack / immunum)."),
         ("germline", "Germline assignment speed benchmark."),
-        ("regions",  "End-to-end region annotation benchmark."),
+        ("regions", "End-to-end region annotation benchmark."),
     ]:
         sp = sub.add_parser(name, help=doc, description=doc)
         _add_bench_args(sp)
         if name in ("speed", "regions"):
-            sp.add_argument("--anarcii", action="store_true",
-                            help="Include ANARCII (very slow on CPU)")
+            sp.add_argument(
+                "--anarcii", action="store_true", help="Include ANARCII (very slow on CPU)"
+            )
         if name in ("speed", "germline"):
             # Not offered for `regions`: that command writes every tool into one
             # JSON in a single process, so there is no per-tool result to keep.
-            sp.add_argument("--exclude-tools", nargs="+", default=[],
-                            choices=_SPEED_TOOL_KEYS, metavar="TOOL",
-                            help="Tools to skip; their existing result JSON is "
-                                 "still plotted (e.g. --exclude-tools anarci)")
+            sp.add_argument(
+                "--exclude-tools",
+                nargs="+",
+                default=[],
+                choices=_SPEED_TOOL_KEYS,
+                metavar="TOOL",
+                help="Tools to skip; their existing result JSON is "
+                "still plotted (e.g. --exclude-tools anarci)",
+            )
 
     for name, (script, doc) in _PASSTHROUGH.items():
         # add_help=False so -h reaches the script and prints its real options.
-        sub.add_parser(name, help=f"{doc} (options: {script.name} -h).",
-                       add_help=False)
+        sub.add_parser(name, help=f"{doc} (options: {script.name} -h).", add_help=False)
 
     return parser
 

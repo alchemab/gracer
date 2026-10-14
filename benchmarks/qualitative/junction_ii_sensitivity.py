@@ -39,6 +39,7 @@ Usage (from repo root):
     python benchmarks/qualitative/junction_ii_sensitivity.py
     python benchmarks/qualitative/junction_ii_sensitivity.py --n 5000 --variants genedb_full ogrdb
 """
+
 from __future__ import annotations
 
 import argparse
@@ -69,8 +70,22 @@ RESULTS_DIR = Path(__file__).parent / "results"
 WORKDIR = RESULTS_DIR / "junction_ii"
 CROSS_SPECIES_DB = RESULTS_DIR / "cross_species" / "pkg" / "gracer" / "build_database" / "database"
 
-II_GRID: list[float | None] = [None, 0.80, 0.85, 0.88, 0.90, 0.91, 0.92, 0.93,
-                               0.94, 0.95, 0.96, 0.97, 0.98, 0.99]
+II_GRID: list[float | None] = [
+    None,
+    0.80,
+    0.85,
+    0.88,
+    0.90,
+    0.91,
+    0.92,
+    0.93,
+    0.94,
+    0.95,
+    0.96,
+    0.97,
+    0.98,
+    0.99,
+]
 _ORIGINAL_IG_CHAINS = hmm_mod._IG_CHAINS
 
 # Guard sequences from tests/test_long_cdr3_numbering.py.
@@ -89,6 +104,7 @@ GUARDS = {
 
 
 # ── HMM construction ─────────────────────────────────────────────────────────
+
 
 def _msa(db: dict, chain: str, species: str, v_keep=None, all_v_alleles=False) -> TextMSA:
     """The build's training alignment (format_alignments): each V (108 IMGT
@@ -128,15 +144,22 @@ def _load_hmms(db_dir: Path, chains: str) -> list[pyhmmer.plan7.HMM]:
 
 def _ogrdb_db() -> Path:
     from cross_species_numbering import build_isolated
+
     db = WORKDIR / "ogrdb" / "pkg" / "gracer" / "build_database" / "database"
     if not (db / "hmms" / "germline.hmm").exists():
-        build_isolated(WORKDIR / "ogrdb", {
-            "schema_version": 1,
-            "filters": {"exclude_pseudogenes": True, "exclude_partial": "5prime"},
-            "gene_db": {"enabled": False, "species": []},
-            "ogrdb": {"enabled": True, "version": "latest",
-                      "species": [{"label": "Homo sapiens"}]},
-        })
+        build_isolated(
+            WORKDIR / "ogrdb",
+            {
+                "schema_version": 1,
+                "filters": {"exclude_pseudogenes": True, "exclude_partial": "5prime"},
+                "gene_db": {"enabled": False, "species": []},
+                "ogrdb": {
+                    "enabled": True,
+                    "version": "latest",
+                    "species": [{"label": "Homo sapiens"}],
+                },
+            },
+        )
     return db
 
 
@@ -151,17 +174,23 @@ def variants(selected: list[str] | None) -> dict[str, tuple[str, list]]:
         return set(random.Random(seed).sample(v_genes, k))
 
     spec = {
-        "genedb_full":   ("heavy", lambda: [_build(_msa(db, "H", hs))]),
+        "genedb_full": ("heavy", lambda: [_build(_msa(db, "H", hs))]),
         "genedb_allele": ("heavy", lambda: [_build(_msa(db, "H", hs, all_v_alleles=True))]),
-        **{f"genedb_v{int(f * 100)}_s{s}": ("heavy", (lambda f=f, s=s: [_build(_msa(db, "H", hs, v_keep=subset(f, s)))]))
-           for f in (0.25, 0.5) for s in (1, 2, 3)},
-        "ogrdb":         ("heavy", lambda: _load_hmms(_ogrdb_db(), "H")),
-        "mouse":         ("heavy", lambda: [_build(_msa(db, "H", "Mus musculus"))]),
-        "multi":         ("heavy", lambda: _load_hmms(CROSS_SPECIES_DB, "H")),
-        "alpaca":        ("camelid", lambda: [_build(_msa(db, "H", "Vicugna pacos"))]),
-        "genedb_K_full":   ("kappa", lambda: [_build(_msa(db, "K", hs))]),
+        **{
+            f"genedb_v{int(f * 100)}_s{s}": (
+                "heavy",
+                (lambda f=f, s=s: [_build(_msa(db, "H", hs, v_keep=subset(f, s)))]),
+            )
+            for f in (0.25, 0.5)
+            for s in (1, 2, 3)
+        },
+        "ogrdb": ("heavy", lambda: _load_hmms(_ogrdb_db(), "H")),
+        "mouse": ("heavy", lambda: [_build(_msa(db, "H", "Mus musculus"))]),
+        "multi": ("heavy", lambda: _load_hmms(CROSS_SPECIES_DB, "H")),
+        "alpaca": ("camelid", lambda: [_build(_msa(db, "H", "Vicugna pacos"))]),
+        "genedb_K_full": ("kappa", lambda: [_build(_msa(db, "K", hs))]),
         "genedb_K_allele": ("kappa", lambda: [_build(_msa(db, "K", hs, all_v_alleles=True))]),
-        "genedb_L_full":   ("lambda", lambda: [_build(_msa(db, "L", hs))]),
+        "genedb_L_full": ("lambda", lambda: [_build(_msa(db, "L", hs))]),
         "genedb_L_allele": ("lambda", lambda: [_build(_msa(db, "L", hs, all_v_alleles=True))]),
     }
     return {k: v for k, v in spec.items() if not selected or k in selected}
@@ -170,16 +199,17 @@ def variants(selected: list[str] | None) -> dict[str, tuple[str, list]]:
 # ── Data ─────────────────────────────────────────────────────────────────────
 
 DATASET_GROUPS = {
-    "heavy":   [("oas_heavy", "H"), ("hiv_bulk_heavy", "H"), ("paired_heavy", "H")],
+    "heavy": [("oas_heavy", "H"), ("hiv_bulk_heavy", "H"), ("paired_heavy", "H")],
     "camelid": [("oas_camelid_heavy", "H")],
-    "kappa":   [("oas_kappa", "K")],
-    "lambda":  [("oas_lambda", "L")],
+    "kappa": [("oas_kappa", "K")],
+    "lambda": [("oas_lambda", "L")],
 }
 
 
 @functools.cache
 def _load(name: str, n: int) -> list[str]:
     from utils import DATASETS, ensure_dataset, load_sequences
+
     if name == "paired_heavy":
         ensure_dataset("paired")
         df = pd.read_csv(DATASETS["paired"], skiprows=1, usecols=["sequence_alignment_aa_heavy"])
@@ -196,6 +226,7 @@ def _load(name: str, n: int) -> list[str]:
 
 
 # ── Sweep ────────────────────────────────────────────────────────────────────
+
 
 def _apply_ii(ii: float | None) -> None:
     hmm_mod._hmm_cache.clear()
@@ -220,8 +251,12 @@ def _score(seqs: list[str], chain: str, ncpu: int):
     """Per-sequence (state-vector key, IMGT key, trunc, no_c104), or None if
     not exactly one domain."""
     results = hmm_mod.run_hmmer(
-        [(f"s{i}", s) for i, s in enumerate(seqs)], hmm_database="germline",
-        ncpu=ncpu, score_threshold=80, hmmer_species=None, restrict=frozenset({chain}),
+        [(f"s{i}", s) for i, s in enumerate(seqs)],
+        hmm_database="germline",
+        ncpu=ncpu,
+        score_threshold=80,
+        hmmer_species=None,
+        restrict=frozenset({chain}),
     )
     out = []
     for seq, (_hits, svs, tops, _top) in zip(seqs, results):
@@ -231,9 +266,10 @@ def _score(seqs: list[str], chain: str, ncpu: int):
         sv = svs[0]
         pairs = sv.pairs()
         max_match = max((p for (p, k), _ in pairs if k == "m"), default=0)
-        c104 = next((seq[i] for (p, k), i in pairs if p == 104 and k == "m" and i is not None), None)
-        trunc = (max_match < 123 and c104 == "C"
-                 and len(seq) - int(tops[0]["query_end"]) >= 4)
+        c104 = next(
+            (seq[i] for (p, k), i in pairs if p == 104 and k == "m" and i is not None), None
+        )
+        trunc = max_match < 123 and c104 == "C" and len(seq) - int(tops[0]["query_end"]) >= 4
         out.append((tuple(pairs), _imgt(sv, seq, tops[0]), trunc, c104 != "C"))
     return out
 
@@ -257,22 +293,35 @@ def sweep(name: str, group: str, hmms: list, n: int, ncpu: int, tmp: Path) -> li
         for ii, res in runs.items():
             ok = [r for r in res if r is not None]
             m = len(ok)
+
             def changed(k: int) -> int:
-                return sum(1 for a, b in zip(res, ref)
-                           if (a is None) != (b is None) or (a and b and a[k] != b[k]))
+                return sum(
+                    1
+                    for a, b in zip(res, ref)
+                    if (a is None) != (b is None) or (a and b and a[k] != b[k])
+                )
+
             row = {
-                "variant": name, "dataset": ds, "train_seqs": nseq,
-                "ii": "baseline" if ii is None else ii, "n": len(seqs), "one_domain": m,
-                "trunc": sum(r[2] for r in ok), "no_c104": sum(r[3] for r in ok),
-                "sv_changed": changed(0), "imgt_changed": changed(1),
+                "variant": name,
+                "dataset": ds,
+                "train_seqs": nseq,
+                "ii": "baseline" if ii is None else ii,
+                "n": len(seqs),
+                "one_domain": m,
+                "trunc": sum(r[2] for r in ok),
+                "no_c104": sum(r[3] for r in ok),
+                "sv_changed": changed(0),
+                "imgt_changed": changed(1),
             }
             if chain == "H":
                 for g, gseq in GUARDS.items():
                     _apply_ii(ii)
                     r = _score([gseq], "H", 1)[0]
-                    row[g] = "none" if r is None else ("trunc" if r[2] else "no_c104" if r[3] else "ok")
+                    row[g] = (
+                        "none" if r is None else ("trunc" if r[2] else "no_c104" if r[3] else "ok")
+                    )
             rows.append(row)
-        _print(rows[-len(II_GRID):])
+        _print(rows[-len(II_GRID) :])
     return rows
 
 
@@ -286,8 +335,9 @@ def _print(rows: list[dict]) -> None:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     ap.add_argument("--n", type=int, default=20_000, help="sequences per dataset")
     ap.add_argument("--variants", nargs="+", default=None)
     ap.add_argument("--ncpu", type=int, default=os.cpu_count() or 1)

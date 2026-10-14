@@ -8,6 +8,7 @@ same code with hand-built state vectors, for branches real data reaches too
 rarely to mine; where a value is pinned, it was checked against ANARCI's own
 function on the same input.
 """
+
 import pytest
 from _data import ANARCI_OUTPUT_DIR, load_reference_numbering
 
@@ -25,7 +26,8 @@ EDGE_CASES = {
     "solitomab_vh": (
         "EVQLLEQSGAELVRPGTSVKISCKASGYAFTNYWLGWVKQRPGHGLEWIGDIFPGSGNIHYNEKFKGKATLTADKS"
         "SSTAYMQLSSLTFEDSAVYFCARLRNWDEPMDYWGQGTTVTVSS",
-        ["chothia", "kabat", "martin", "aho"], 0,
+        ["chothia", "kabat", "martin", "aho"],
+        0,
     ),
     # OAS ERR220445 heavy with insertions at the CDR/framework junctions, which
     # smooth_insertions moves into the CDRs by its enforced patterns. ANARCI
@@ -33,20 +35,23 @@ EDGE_CASES = {
     "err220445_vh_junctions": (
         "ASREGTSCKDVLGYTFHPLLTMHWVRQAPGQGLEWMGWLNPYSGDTNYAQKFQGRVTMTRDTSISTAYMHLTSVT"
         "AADTAVYFCASCGLRSFDWSWGQGTLVTVSS",
-        ["imgt", "chothia", "kabat", "martin", "aho"], 6,
+        ["imgt", "chothia", "kabat", "martin", "aho"],
+        6,
     ),
     # OAS 1287171 lambda light: insertions in CDRL2 and in
     # Chothia light FW3 (placed on 68).
     "oas1287171_vl": (
         "QAVLTQPSSLSASPGASASLTCTLRSGINVGTYRIYWYQQKPGSPPQYLLRYKSDSDKQQGSGVPSRFSGSKDASA"
         "NAGILLISGLQSEDEADYYCMIWHSSAGWVFGGGTKLTVL",
-        ["imgt", "chothia", "kabat", "martin", "aho"], 0,
+        ["imgt", "chothia", "kabat", "martin", "aho"],
+        0,
     ),
     # OAS SRR26157716 TCR alpha: AHo's alpha-specific CDR2 deletion order.
     "srr26157716_tra": (
         "AQSVSQHNHHVILSEAASLELGCNYSYGGTVNLFWYVQYPGQHLQLLLKYFSGDPLVKGIKGFEAEFIKSKFSFNL"
         "RKPSVQWSDTAEYFCAVNAWNAGNMLTFGGGTRLMVKP",
-        ["imgt", "aho"], 0,
+        ["imgt", "aho"],
+        0,
     ),
 }
 
@@ -118,8 +123,11 @@ class TestSmoothInsertionsFw1:
     shifted back onto the deleted positions."""
 
     def test_nterm_deletions_absorb_the_insertion(self):
-        prefix = ([((i, "d"), None) for i in (1, 2, 3)]
-                  + [((i, "m"), i - 4) for i in range(4, 9)] + [((8, "i"), 5)])
+        prefix = (
+            [((i, "d"), None) for i in (1, 2, 3)]
+            + [((i, "m"), i - 4) for i in range(4, 9)]
+            + [((8, "i"), 5)]
+        )
         sv = _matched_from(prefix, 9)
         # Matches ANARCI 1.3's smooth_insertions on the same input.
         expected = [((3 + k, "m"), k) for k in range(6)] + sv[9:]
@@ -145,12 +153,19 @@ def test_fw3_end_surplus_becomes_cdr3_insertions_not_repeated_105():
     from gracer.numbering.schemes.engine import scheme_regions
     from gracer.numbering.schemes.tables import IMGT
 
-    sv = ([((s, "m"), s - 100) for s in range(100, 104)]
-          + [((104, "i"), 4), ((104, "m"), 5)]
-          + [((s, "m"), s - 99) for s in range(105, 108)])
+    sv = (
+        [((s, "m"), s - 100) for s in range(100, 104)]
+        + [((104, "i"), 4), ((104, "m"), 5)]
+        + [((s, "m"), s - 99) for s in range(105, 108)]
+    )
     out = _base.smooth_insertions(sv)
     assert [state for state, _ in out][3:] == [
-        (103, "m"), (104, "m"), (105, "m"), (106, "i"), (106, "m"), (107, "m"),
+        (103, "m"),
+        (104, "m"),
+        (105, "m"),
+        (106, "i"),
+        (106, "m"),
+        (107, "m"),
     ]
     regions, _, _ = scheme_regions(StateVector.from_pairs(out), "A" * 9, IMGT)
     assert regions is not None
@@ -199,7 +214,12 @@ def test_four_residue_light_cdr2_takes_51_to_54(scheme, chain):
     sv, seq = _light_state_vector(extra_deletions=(65,), matched=(58,))
     numbering, _s, _e = _number_sequence_from_alignment(sv, seq, scheme, chain)
     cdr2 = [(p, aa) for p, aa in numbering if 50 <= p[0] <= 55]
-    assert [p for p, _ in cdr2 if p[0] in (51, 52, 53, 54)] == [(51, " "), (52, " "), (53, " "), (54, " ")]
+    assert [p for p, _ in cdr2 if p[0] in (51, 52, 53, 54)] == [
+        (51, " "),
+        (52, " "),
+        (53, " "),
+        (54, " "),
+    ]
     assert all(aa != "-" for p, aa in cdr2 if p[0] in (51, 52, 53, 54))
     assert not any(p[1] != " " for p, _ in cdr2)
 
@@ -228,8 +248,13 @@ def _cdr3_insertions(n: int):
 @pytest.mark.parametrize("chain", ["H", "K"])
 @pytest.mark.parametrize(
     "scheme,longest",
-    [("chothia", {"H": 62, "K": 61}), ("kabat", {"H": 62, "K": 61}),
-     ("martin", {"H": 62, "K": 61}), ("aho", 84), ("imgt", 117)],
+    [
+        ("chothia", {"H": 62, "K": 61}),
+        ("kabat", {"H": 62, "K": 61}),
+        ("martin", {"H": 62, "K": 61}),
+        ("aho", 84),
+        ("imgt", 117),
+    ],
 )
 def test_overlong_cdr3_is_declined_by_the_scheme(scheme, longest, chain):
     if isinstance(longest, dict):
@@ -246,10 +271,10 @@ def test_overlong_cdr3_is_declined_by_the_scheme(scheme, longest, chain):
 def test_cdr3_insertion_codes_continue_past_z_in_order(scheme, chain, anchor, base):
     """Past Z the anchor's codes run AA, BB, ... in sequence order. A string
     sort of the labels would put AA straight after A."""
-    sv, seq = _cdr3_insertions(40)   # a 53-residue CDR3
+    sv, seq = _cdr3_insertions(40)  # a 53-residue CDR3
     numbering = _number_sequence_from_alignment(sv, seq, scheme, chain)[0]
     codes = [c for (p, c), a in numbering if p == anchor and c != " " and a != "-"]
-    assert codes == _base.alphabet[:53 - base]
+    assert codes == _base.alphabet[: 53 - base]
 
 
 def test_batch_recodes_a_repeated_label():
@@ -259,9 +284,7 @@ def test_batch_recodes_a_repeated_label():
     # numbered alongside it must be unaffected.
     from gracer.numbering.schemes import SCHEMES, number_batch, number_imgt
 
-    sv = StateVector.from_pairs(
-        [((s, "m"), s - 100) for s in range(100, 111)] + [((110, "m"), 11)]
-    )
+    sv = StateVector.from_pairs([((s, "m"), s - 100) for s in range(100, 111)] + [((110, "m"), 11)])
     seq = "A" * 12
     plain = StateVector.from_pairs([((s, "m"), s - 100) for s in range(100, 112)])
     imgt = SCHEMES["imgt"]["H"]

@@ -38,8 +38,8 @@ def _make_nt_v_seq() -> str:
     """324 nt translating to _make_aa_v_seq(). AAG (Lys) background, TGT (Cys) at
     codons 23 and 104."""
     codons = ["AAG"] * 108  # AAG = Lys (K)
-    codons[22] = "TGT"      # Cys at IMGT position 23
-    codons[103] = "TGT"     # Cys at IMGT position 104
+    codons[22] = "TGT"  # Cys at IMGT position 23
+    codons[103] = "TGT"  # Cys at IMGT position 104
     return "".join(codons)
 
 
@@ -49,7 +49,7 @@ def _make_aa_j_seq() -> str:
 
 def _make_nt_j_seq() -> str:
     """42 nt translating to WGQGTLVTVSSATK."""
-    return "TGG" "GGT" "CAG" "GGT" "ACC" "CTG" "GTG" "ACC" "GTG" "AGC" "AGC" "GCC" "ACC" "AAG"
+    return "TGGGGTCAGGGTACCCTGGTGACCGTGAGCAGCGCCACCAAG"
 
 
 def _imgt_header(
@@ -60,7 +60,23 @@ def _imgt_header(
     functionality: str = "F",
 ) -> str:
     return "|".join(
-        [accession, allele, species, functionality, region, "", "", "", "", "", "", "", "", " ", " "]
+        [
+            accession,
+            allele,
+            species,
+            functionality,
+            region,
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            " ",
+            " ",
+        ]
     )
 
 
@@ -334,12 +350,8 @@ class TestFormatAlignmentsCustomSpecies:
 
         v_hdr = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
         j_hdr = _imgt_header("X2", "IGHJ1*01", "Felis catus", "J-REGION")
-        (fasta_dir / "Felis_catus_HV.fasta").write_text(
-            f">{v_hdr}\n{_make_aa_v_seq()}\n"
-        )
-        (fasta_dir / "Felis_catus_HJ.fasta").write_text(
-            f">{j_hdr}\n{_make_aa_j_seq()}\n"
-        )
+        (fasta_dir / "Felis_catus_HV.fasta").write_text(f">{v_hdr}\n{_make_aa_v_seq()}\n")
+        (fasta_dir / "Felis_catus_HJ.fasta").write_text(f">{j_hdr}\n{_make_aa_j_seq()}\n")
 
         alignments = fmt_main(work_dir=tmp_path)
 
@@ -361,12 +373,8 @@ class TestFormatAlignmentsCustomSpecies:
         ]:
             v_hdr = _imgt_header("X1", "IGHV1-1*01", species_label, "V-REGION")
             j_hdr = _imgt_header("X2", "IGHJ1*01", species_label, "J-REGION")
-            (fasta_dir / f"{species_key}_HV.fasta").write_text(
-                f">{v_hdr}\n{_make_aa_v_seq()}\n"
-            )
-            (fasta_dir / f"{species_key}_HJ.fasta").write_text(
-                f">{j_hdr}\n{_make_aa_j_seq()}\n"
-            )
+            (fasta_dir / f"{species_key}_HV.fasta").write_text(f">{v_hdr}\n{_make_aa_v_seq()}\n")
+            (fasta_dir / f"{species_key}_HJ.fasta").write_text(f">{j_hdr}\n{_make_aa_j_seq()}\n")
 
         fmt_main(work_dir=tmp_path)
 
@@ -389,9 +397,7 @@ class TestCliCustomFastaConfig:
         config = tmp_path / "build_config.yml"
         config.write_text(yaml.dump(cfg))
 
-        result = runner.invoke(
-            app, ["db", "build", "--build-config", str(config), "--force"]
-        )
+        result = runner.invoke(app, ["db", "build", "--build-config", str(config), "--force"])
 
         assert result.exit_code != 0
         assert "custom_fasta" in result.output or "not found" in result.output
@@ -404,9 +410,7 @@ class TestCliCustomFastaConfig:
         config = tmp_path / "build_config.yml"
         config.write_text(yaml.dump(cfg))
 
-        result = runner.invoke(
-            app, ["db", "build", "--build-config", str(config), "--force"]
-        )
+        result = runner.invoke(app, ["db", "build", "--build-config", str(config), "--force"])
 
         assert result.exit_code != 0
         assert "no species" in result.output
@@ -422,14 +426,10 @@ class TestCliCustomFastaConfig:
         config = tmp_path / "build_config.yml"
         config.write_text(yaml.dump(cfg))
 
-        result = runner.invoke(
-            app, ["db", "build", "--build-config", str(config), "--force"]
-        )
+        result = runner.invoke(app, ["db", "build", "--build-config", str(config), "--force"])
 
         assert result.exit_code == 0, result.output
-        germlines = json.loads(
-            (GERMLINE_JSON).read_text()
-        )
+        germlines = json.loads((GERMLINE_JSON).read_text())
         assert "Felis catus" in germlines["V"]["H"]
 
     def test_string_form(self, tmp_path):
@@ -443,14 +443,10 @@ class TestCliCustomFastaConfig:
         config = tmp_path / "build_config.yml"
         config.write_text(yaml.dump(cfg))
 
-        result = runner.invoke(
-            app, ["db", "build", "--build-config", str(config), "--force"]
-        )
+        result = runner.invoke(app, ["db", "build", "--build-config", str(config), "--force"])
 
         assert result.exit_code == 0, result.output
-        germlines = json.loads(
-            (GERMLINE_JSON).read_text()
-        )
+        germlines = json.loads((GERMLINE_JSON).read_text())
         assert "Felis catus" in germlines["V"]["H"]
 
 
@@ -490,8 +486,7 @@ class TestCustomFastaValidation:
         v_hdr = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
         j_hdr = _imgt_header("X2", "IGHJ1*01", "Felis catus", "J-REGION")
         fasta.write_text(
-            f">{v_hdr}\n{_make_aa_v_seq()}\n"
-            f">{j_hdr}\nWGQ\n"  # 3 AA — below the floor
+            f">{v_hdr}\n{_make_aa_v_seq()}\n>{j_hdr}\nWGQ\n"  # 3 AA — below the floor
         )
 
         with pytest.raises(CustomFastaError, match="J-REGION"):
@@ -503,10 +498,7 @@ class TestCustomFastaValidation:
         j_hdr = _imgt_header("X2", "IGHJ1*01", "Felis catus", "J-REGION")
         # Use W (not in NT alphabet) so auto-detect keeps it AA.
         long_j = "WGQGTLVTVSS" * 4  # 44 AA — above the ceiling
-        fasta.write_text(
-            f">{v_hdr}\n{_make_aa_v_seq()}\n"
-            f">{j_hdr}\n{long_j}\n"
-        )
+        fasta.write_text(f">{v_hdr}\n{_make_aa_v_seq()}\n>{j_hdr}\n{long_j}\n")
 
         with pytest.raises(CustomFastaError, match="J-REGION"):
             process_custom_fasta(fasta, tmp_path)
@@ -535,8 +527,7 @@ class TestCustomFastaValidation:
         """A single skipped record among many valid ones is tolerated."""
         fasta = tmp_path / "mostly_good.fasta"
         headers_good = [
-            _imgt_header(f"X{i}", f"IGHV1-{i}*01", "Felis catus", "V-REGION")
-            for i in range(1, 10)
+            _imgt_header(f"X{i}", f"IGHV1-{i}*01", "Felis catus", "V-REGION") for i in range(1, 10)
         ]
         j_hdr = _imgt_header("XJ", "IGHJ1*01", "Felis catus", "J-REGION")
         bad = _imgt_header("XB", "UNKNOWNV1*01", "Felis catus", "V-REGION")
@@ -568,16 +559,16 @@ class TestCliCustomFastaFlag:
             [
                 "db",
                 "build",
-                "--build-config", str(config),
-                "--custom-fasta", str(fasta),
+                "--build-config",
+                str(config),
+                "--custom-fasta",
+                str(fasta),
                 "--force",
             ],
         )
 
         assert result.exit_code == 0, result.output
-        germlines = json.loads(
-            (GERMLINE_JSON).read_text()
-        )
+        germlines = json.loads((GERMLINE_JSON).read_text())
         assert "Felis catus" in germlines["V"]["H"]
 
     def test_flag_alone_builds_custom_only(self, tmp_path):
@@ -592,9 +583,7 @@ class TestCliCustomFastaFlag:
 
         assert result.exit_code == 0, result.output
         assert "custom FASTA only" in result.output
-        germlines = json.loads(
-            (GERMLINE_JSON).read_text()
-        )
+        germlines = json.loads((GERMLINE_JSON).read_text())
         assert "Canis lupus" in germlines["V"]["H"]
 
     def test_flag_repeatable(self, tmp_path):
@@ -608,16 +597,16 @@ class TestCliCustomFastaFlag:
             [
                 "db",
                 "build",
-                "--custom-fasta", str(f1),
-                "--custom-fasta", str(f2),
+                "--custom-fasta",
+                str(f1),
+                "--custom-fasta",
+                str(f2),
                 "--force",
             ],
         )
 
         assert result.exit_code == 0, result.output
-        germlines = json.loads(
-            (GERMLINE_JSON).read_text()
-        )
+        germlines = json.loads((GERMLINE_JSON).read_text())
         assert "Felis catus" in germlines["V"]["H"]
         assert "Canis lupus" in germlines["V"]["H"]
 
@@ -628,9 +617,7 @@ class TestCliCustomFastaFlag:
         header = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
         fasta.write_text(f">{header}\n{'K' * 100}\n")
 
-        result = runner.invoke(
-            app, ["db", "build", "--custom-fasta", str(fasta), "--force"]
-        )
+        result = runner.invoke(app, ["db", "build", "--custom-fasta", str(fasta), "--force"])
 
         assert result.exit_code != 0
         assert "V-REGION" in result.output or "not IMGT-gapped" in result.output
@@ -721,9 +708,7 @@ class TestSpeciesKeyPathSafety:
         out_dir = tmp_path / "out"
         (out_dir / "fasta").mkdir(parents=True)
         fasta = tmp_path / "in.fasta"
-        fasta.write_text(
-            f">X|IGHV1-1*01|{species}|F|V-REGION|x|x\n{_make_aa_v_seq()}\n"
-        )
+        fasta.write_text(f">X|IGHV1-1*01|{species}|F|V-REGION|x|x\n{_make_aa_v_seq()}\n")
 
         with pytest.raises(CustomFastaError) as excinfo:
             process_custom_fasta(file_path=str(fasta), output_dir=str(out_dir))
@@ -744,15 +729,11 @@ class TestSpeciesKeyPathSafety:
         """The guard must not reject real binomial names."""
         out_dir = tmp_path / "out"
         fasta = tmp_path / "in.fasta"
-        fasta.write_text(
-            f">X|IGHV1-1*01|{species}|F|V-REGION|x|x\n{_make_aa_v_seq()}\n"
-        )
+        fasta.write_text(f">X|IGHV1-1*01|{species}|F|V-REGION|x|x\n{_make_aa_v_seq()}\n")
 
         written = process_custom_fasta(file_path=str(fasta), output_dir=str(out_dir))
         assert written == {species.replace(" ", "_")}
-        assert (
-            out_dir / "fasta" / f"{species.replace(' ', '_')}_HV.fasta"
-        ).is_file()
+        assert (out_dir / "fasta" / f"{species.replace(' ', '_')}_HV.fasta").is_file()
 
 
 class TestIsSafeSpeciesKey:
@@ -766,8 +747,21 @@ class TestIsSafeSpeciesKey:
 
     @pytest.mark.parametrize(
         "key",
-        ["", "..", ".", "./x", "../x", "/abs", "a/b", "a\\b", ".hidden", "a\x00b",
-         "a\nb", "-leading-dash", "x" * 129],
+        [
+            "",
+            "..",
+            ".",
+            "./x",
+            "../x",
+            "/abs",
+            "a/b",
+            "a\\b",
+            ".hidden",
+            "a\x00b",
+            "a\nb",
+            "-leading-dash",
+            "x" * 129,
+        ],
     )
     def test_rejects_unsafe_keys(self, key):
         from gracer.germline_db import is_safe_species_key
@@ -791,9 +785,7 @@ class TestUnreadableInput:
         return f
 
     def _valid_record(self) -> bytes:
-        return (
-            f">X|IGHV1-1*01|Homo sapiens|F|V-REGION|x|x\n{_make_aa_v_seq()}\n"
-        ).encode()
+        return (f">X|IGHV1-1*01|Homo sapiens|F|V-REGION|x|x\n{_make_aa_v_seq()}\n").encode()
 
     @pytest.mark.parametrize(
         "payload, expected",
@@ -859,7 +851,5 @@ class TestUnreadableInput:
     def test_utf8_bom_is_accepted(self, tmp_path):
         """A UTF-8 BOM (common from Windows tools) must not hide the '>' header."""
         f = self._write(tmp_path, b"\xef\xbb\xbf" + self._valid_record())
-        written = process_custom_fasta(
-            file_path=str(f), output_dir=str(tmp_path / "out")
-        )
+        written = process_custom_fasta(file_path=str(f), output_dir=str(tmp_path / "out"))
         assert written == {"Homo_sapiens"}

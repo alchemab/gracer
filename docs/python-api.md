@@ -8,8 +8,8 @@ Programmatic equivalent of `gracer db build`. Downloads germlines and compiles t
 from gracer import build_database
 
 # Preset build
-info = build_database(preset="antibody")            # human + mouse IG from IMGT/GENE-DB
-info = build_database(preset=["antibody", "tcr"])   # combined
+info = build_database(preset="antibody")  # human + mouse IG from IMGT/GENE-DB
+info = build_database(preset=["antibody", "tcr"])  # combined
 
 # Reproducible rebuild from a lockfile
 info = build_database(build_config="gracer-build.lock.yml")
@@ -193,8 +193,8 @@ results = number(
     sequences,
     scheme="imgt",
     assign_germline=True,
-    assign_d_gene=True,   # D gene scoring (IGH/TRB/TRD only)
-    assign_c_gene=True,   # C gene / isotype (requires constant region in input)
+    assign_d_gene=True,  # D gene scoring (IGH/TRB/TRD only)
+    assign_c_gene=True,  # C gene / isotype (requires constant region in input)
 )
 
 for r in results:
@@ -242,7 +242,9 @@ For light chains (IGK/IGL), `v_region` and `j_region` therefore include the germ
 
 ```python
 results = number(
-    ["DIEIVLTQSPATLSLSPGERATLSCRASKGVSTSGYSYLHWYQQKPGQAPRLLIYLASYLESGVPARFSGSGSGTDFTLTISSLEPEDFAVYYCQHSRDLPLTFGGGTKVEIK"],
+    [
+        "DIEIVLTQSPATLSLSPGERATLSCRASKGVSTSGYSYLHWYQQKPGQAPRLLIYLASYLESGVPARFSGSGSGTDFTLTISSLEPEDFAVYYCQHSRDLPLTFGGGTKVEIK"
+    ],
     scheme="imgt",
     assign_germline=True,
 )

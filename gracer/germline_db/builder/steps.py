@@ -1,5 +1,6 @@
 """Planning and fetching the germline sources a validated config names,
 then building the HMMs from them (build steps 1-4)."""
+
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator, NamedTuple
@@ -15,8 +16,7 @@ from gracer.loci import IG_LOCI
 # contributed records. OGRDB and IMGT (GENE-DB + V-QUEST; CC BY 4.0 since
 # 1 July 2026) both require attribution, not commercial-use restrictions.
 _OGRDB_ATTRIBUTION = (
-    "[yellow]Please cite OGRDB in derivative works: "
-    "https://ogrdb.airr-community.org[/yellow]"
+    "[yellow]Please cite OGRDB in derivative works: https://ogrdb.airr-community.org[/yellow]"
 )
 _IMGT_ATTRIBUTION = (
     "[yellow]Please cite IMGT® in derivative works: "
@@ -44,23 +44,22 @@ def _fetch_errors(reachable_as: str, failed_as: str) -> Iterator[None]:
         _fail(f"{failed_as} download failed: {exc}")
 
 
-
 class _CustomFasta(NamedTuple):
-    path: Path                  # absolute
-    sequence_type: str | None   # "nt" / "aa"; None = detect per record
-    sha256: str                 # of the file as read for this build
+    path: Path  # absolute
+    sequence_type: str | None  # "nt" / "aa"; None = detect per record
+    sha256: str  # of the file as read for this build
 
 
 class _SourcePlan(NamedTuple):
     """What a validated config asks the fetch step for."""
 
-    genedb_entries: list[dict[str, Any]]   # each with a resolved version
+    genedb_entries: list[dict[str, Any]]  # each with a resolved version
     ogrdb_species: list[Any]
     ogrdb_version: Any
     vquest_species: list[Any]
     custom_fasta: list[_CustomFasta]
     exclude_pseudogenes: bool
-    exclude_partial: str   # one of _imgt.PARTIAL_MODES
+    exclude_partial: str  # one of _imgt.PARTIAL_MODES
 
 
 def _partial_mode(value: Any) -> str:
@@ -79,7 +78,9 @@ def _partial_mode(value: Any) -> str:
 
 
 def _plan_custom_fasta(
-    cfg: dict[str, Any], base_dir: Path, cli_custom_fasta: list[str],
+    cfg: dict[str, Any],
+    base_dir: Path,
+    cli_custom_fasta: list[str],
 ) -> list[_CustomFasta]:
     """Config entries (a path, or a mapping with 'path' and optional
     'sequence_type' and 'sha256') then --custom-fasta paths, which always
@@ -114,7 +115,9 @@ def _plan_custom_fasta(
 
 
 def _plan_sources(
-    cfg: dict[str, Any], base_dir: Path, cli_custom_fasta: list[str],
+    cfg: dict[str, Any],
+    base_dir: Path,
+    cli_custom_fasta: list[str],
 ) -> _SourcePlan:
     """Flatten the validated config into per-source fetch lists; fails when
     nothing is configured or a custom FASTA path is missing."""
@@ -145,7 +148,9 @@ def _plan_sources(
         genedb_entries=genedb_entries,
         ogrdb_species=(ogrdb_cfg.get("species") or []) if ogrdb_cfg.get("enabled", False) else [],
         ogrdb_version=ogrdb_cfg.get("version", "latest"),
-        vquest_species=(v_quest_cfg.get("species") or []) if v_quest_cfg.get("enabled", False) else [],
+        vquest_species=(v_quest_cfg.get("species") or [])
+        if v_quest_cfg.get("enabled", False)
+        else [],
         custom_fasta=custom_fasta,
         exclude_pseudogenes=bool(filters_cfg.get("exclude_pseudogenes", True)),
         exclude_partial=_partial_mode(filters_cfg.get("exclude_partial", "5prime")),
@@ -205,10 +210,12 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
     ogrdb_written: set[str] = set()
     ogrdb_set_versions: dict[tuple[str, str | None], dict[str, int]] = {}
     remaining_ogrdb: list[Any] = [
-        entry for entry in plan.ogrdb_species
+        entry
+        for entry in plan.ogrdb_species
         if fetch_genedb.normalise_species(
             entry.get("label", "") if isinstance(entry, dict) else entry
-        ) not in genedb_wrote_ig
+        )
+        not in genedb_wrote_ig
     ]
     if remaining_ogrdb:
         _report("[bold cyan]\\[1b/5][/bold cyan] Downloading from OGRDB...")
@@ -238,12 +245,9 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
     # written by ogrdb/gene_db before writing.
     resolved_vquest_entries: list[dict[str, str]] = []
     if plan.vquest_species:
-        _report(
-            "[bold cyan]\\[1c/5][/bold cyan] Downloading from IMGT/V-QUEST reference..."
-        )
+        _report("[bold cyan]\\[1c/5][/bold cyan] Downloading from IMGT/V-QUEST reference...")
         genedb_written = {
-            fetch_genedb.normalise_species(e["label"]) or ""
-            for e in resolved_genedb_entries
+            fetch_genedb.normalise_species(e["label"]) or "" for e in resolved_genedb_entries
         }
         genedb_written.discard("")
         with _fetch_errors("IMGT V-QUEST", "V-QUEST"):
@@ -312,10 +316,13 @@ def _build_hmms(tmpdir: Path, plan: _SourcePlan) -> None:
     hmm_file_path = tmpdir / "hmms" / "germline.hmm"
     hmms = []
     for name, sequences in alignments.items():
-        msa = pyhmmer.easel.TextMSA(name=name.encode(), sequences=[
-            pyhmmer.easel.TextSequence(name=key.encode(), sequence=seq.replace(".", "-"))
-            for key, seq in sequences.items()
-        ])
+        msa = pyhmmer.easel.TextMSA(
+            name=name.encode(),
+            sequences=[
+                pyhmmer.easel.TextSequence(name=key.encode(), sequence=seq.replace(".", "-"))
+                for key, seq in sequences.items()
+            ],
+        )
         # Every column is a match state: the 128 IMGT positions.
         msa.reference = "x" * len(next(iter(sequences.values())))
         hmm, _, _ = builder.build_msa(msa.digitize(alphabet), background)

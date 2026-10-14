@@ -1,5 +1,6 @@
 """CDR/FWR region boundaries per numbering scheme, and extraction of the
 region strings from a numbered domain."""
+
 from __future__ import annotations
 
 from typing import Any
@@ -11,40 +12,75 @@ from ..numbering.compact import _CompactNumbering
 # base integer falls in.
 _REGION_DEFS: dict[str, dict[str, tuple[int, int]]] = {
     "imgt": {
-        "fwr1": (1, 26), "cdr1": (27, 38), "fwr2": (39, 55),
-        "cdr2": (56, 65), "fwr3": (66, 104), "cdr3": (105, 117), "fwr4": (118, 128),
+        "fwr1": (1, 26),
+        "cdr1": (27, 38),
+        "fwr2": (39, 55),
+        "cdr2": (56, 65),
+        "fwr3": (66, 104),
+        "cdr3": (105, 117),
+        "fwr4": (118, 128),
     },
     # Chothia CDRs as bioinf.org.uk/abs/info.html publishes them since its
     # 2021-06-28 revision, which replaced a wider interpretation with a
     # consensus across the Chothia papers. The superseded set is kept below as
     # `chothia_legacy`, because it is what most other tooling still emits.
     "chothia_H": {
-        "fwr1": (1, 25), "cdr1": (26, 32), "fwr2": (33, 51),
-        "cdr2": (52, 56), "fwr3": (57, 95), "cdr3": (96, 101), "fwr4": (102, 113),
+        "fwr1": (1, 25),
+        "cdr1": (26, 32),
+        "fwr2": (33, 51),
+        "cdr2": (52, 56),
+        "fwr3": (57, 95),
+        "cdr3": (96, 101),
+        "fwr4": (102, 113),
     },
     "chothia_L": {
-        "fwr1": (1, 25), "cdr1": (26, 32), "fwr2": (33, 49),
-        "cdr2": (50, 52), "fwr3": (53, 90), "cdr3": (91, 96), "fwr4": (97, 109),
+        "fwr1": (1, 25),
+        "cdr1": (26, 32),
+        "fwr2": (33, 49),
+        "cdr2": (50, 52),
+        "fwr3": (53, 90),
+        "cdr3": (91, 96),
+        "fwr4": (97, 109),
     },
     # The pre-2021-06-28 bioinf.org.uk interpretation: Al-Lazikani's structural
     # loops for CDR-H1/H2, and the Kabat-coincident spans for CDR-H3 and the
     # whole light chain. Numbering is identical to `chothia` — only the region
     # boundaries differ — so this is a CDR-definition variant, not a new scheme.
     "chothia_legacy_H": {
-        "fwr1": (1, 25), "cdr1": (26, 32), "fwr2": (33, 51),
-        "cdr2": (52, 56), "fwr3": (57, 94), "cdr3": (95, 102), "fwr4": (103, 113),
+        "fwr1": (1, 25),
+        "cdr1": (26, 32),
+        "fwr2": (33, 51),
+        "cdr2": (52, 56),
+        "fwr3": (57, 94),
+        "cdr3": (95, 102),
+        "fwr4": (103, 113),
     },
     "chothia_legacy_L": {
-        "fwr1": (1, 23), "cdr1": (24, 34), "fwr2": (35, 49),
-        "cdr2": (50, 56), "fwr3": (57, 88), "cdr3": (89, 97), "fwr4": (98, 109),
+        "fwr1": (1, 23),
+        "cdr1": (24, 34),
+        "fwr2": (35, 49),
+        "cdr2": (50, 56),
+        "fwr3": (57, 88),
+        "cdr3": (89, 97),
+        "fwr4": (98, 109),
     },
     "kabat_H": {
-        "fwr1": (1, 30), "cdr1": (31, 35), "fwr2": (36, 49),
-        "cdr2": (50, 65), "fwr3": (66, 94), "cdr3": (95, 102), "fwr4": (103, 113),
+        "fwr1": (1, 30),
+        "cdr1": (31, 35),
+        "fwr2": (36, 49),
+        "cdr2": (50, 65),
+        "fwr3": (66, 94),
+        "cdr3": (95, 102),
+        "fwr4": (103, 113),
     },
     "kabat_L": {
-        "fwr1": (1, 23), "cdr1": (24, 34), "fwr2": (35, 49),
-        "cdr2": (50, 56), "fwr3": (57, 88), "cdr3": (89, 97), "fwr4": (98, 107),
+        "fwr1": (1, 23),
+        "cdr1": (24, 34),
+        "fwr2": (35, 49),
+        "cdr2": (50, 56),
+        "fwr3": (57, 88),
+        "cdr3": (89, 97),
+        "fwr4": (98, 107),
     },
     # Martin numbering paired with the AbM CDR definitions, which are Martin's
     # own (AbM was Oxford Molecular's antibody-modelling package).
@@ -52,21 +88,35 @@ _REGION_DEFS: dict[str, dict[str, tuple[int, int]]] = {
     # convention and any definition may be paired with it — so AbM is the
     # pairing its author's own tooling implies.
     "martin_H": {
-        "fwr1": (1, 25), "cdr1": (26, 35), "fwr2": (36, 49),
-        "cdr2": (50, 58), "fwr3": (59, 94), "cdr3": (95, 102), "fwr4": (103, 113),
+        "fwr1": (1, 25),
+        "cdr1": (26, 35),
+        "fwr2": (36, 49),
+        "cdr2": (50, 58),
+        "fwr3": (59, 94),
+        "cdr3": (95, 102),
+        "fwr4": (103, 113),
     },
     "martin_L": {
-        "fwr1": (1, 23), "cdr1": (24, 34), "fwr2": (35, 49),
-        "cdr2": (50, 56), "fwr3": (57, 88), "cdr3": (89, 97), "fwr4": (98, 109),
+        "fwr1": (1, 23),
+        "cdr1": (24, 34),
+        "fwr2": (35, 49),
+        "cdr2": (50, 56),
+        "fwr3": (57, 88),
+        "cdr3": (89, 97),
+        "fwr4": (98, 109),
     },
     "aho": {
-        "fwr1": (1, 25), "cdr1": (26, 42), "fwr2": (43, 57),
-        "cdr2": (58, 77), "fwr3": (78, 106), "cdr3": (107, 138), "fwr4": (139, 149),
+        "fwr1": (1, 25),
+        "cdr1": (26, 42),
+        "fwr2": (43, 57),
+        "cdr2": (58, 77),
+        "fwr3": (78, 106),
+        "cdr3": (107, 138),
+        "fwr4": (139, 149),
     },
 }
 
 REGION_LABELS = ("fwr1", "cdr1", "fwr2", "cdr2", "fwr3", "cdr3", "fwr4")
-
 
 
 # Pre-built pos→label lookup per scheme key — avoids an O(7) scan per position at call time.
@@ -121,7 +171,7 @@ def extract_regions(numbering: Any, scheme: str, chain_type: str) -> dict[str, s
         aa_bytes = numbering.aa
         buckets = [bytearray() for _ in REGION_LABELS]
         for lid, aa in zip(label_ids, aa_bytes):
-            if aa == 45 or lid == 0xff:  # gap or no region
+            if aa == 45 or lid == 0xFF:  # gap or no region
                 continue
             buckets[lid].append(aa)
         return {label: buckets[i].decode("ascii") for i, label in enumerate(REGION_LABELS)}
@@ -137,4 +187,3 @@ def extract_regions(numbering: Any, scheme: str, chain_type: str) -> dict[str, s
         if label is not None:
             buckets_l[label].append(aa)
     return {label: "".join(aas) for label, aas in buckets_l.items()}
-

@@ -5,6 +5,7 @@ an installed database (`db info`) and the config template.
 The steps live beside it: config.py (presets, validation), sources.py
 (planning, fetching, HMM building) and lockfile.py.
 """
+
 import os
 import shutil
 import tempfile
@@ -70,7 +71,6 @@ def _build_database(
             _install(tmpdir)
         _build_igblast_dbs()
         _report("[bold green]gracer database built successfully.[/bold green]")
-
 
 
 def _install(tmpdir: Path) -> None:
@@ -162,11 +162,11 @@ def _build_igblast_dbs() -> None:
     _report("[bold cyan]\\[5/5][/bold cyan] Building IgBLAST databases...")
     try:
         from gracer.germline_db.builder.igblast import build, build_nt
+
         build()
         build_nt()
     except Exception as exc:
         _report(f"[yellow]Warning:[/yellow] IgBLAST database build failed: {exc}")
-
 
 
 def build_database(
@@ -251,9 +251,13 @@ def build_database(
     )
 
     info = yaml.safe_load((_DB_DIR / "build_info.yml").read_text())
-    return {"database_dir": _DB_DIR, **{key: info.get(key) for key in (
-        "built_at", "gracer_version", "hmm_sha256", "database_sha256")}}
-
+    return {
+        "database_dir": _DB_DIR,
+        **{
+            key: info.get(key)
+            for key in ("built_at", "gracer_version", "hmm_sha256", "database_sha256")
+        },
+    }
 
 
 def init_build_config(dest: str | Path | None = None) -> Path:

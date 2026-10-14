@@ -75,7 +75,9 @@ def load_pairs(n: int, ncpu: int | None) -> list[dict[str, str]]:
     """The first *n* paired rows whose heavy and light domains both number
     from IMGT 1, as {"heavy": domain, "light": domain}."""
     df = pd.read_csv(
-        PAIRED, skiprows=1, nrows=n,
+        PAIRED,
+        skiprows=1,
+        nrows=n,
         usecols=["sequence_alignment_aa_heavy", "sequence_alignment_aa_light"],
     ).dropna()
     pairs = []
@@ -92,7 +94,7 @@ def load_pairs(n: int, ncpu: int | None) -> list[dict[str, str]]:
                 break
             if (r.chain_type == "H") != (c == "heavy"):
                 break
-            domains[c] = p[c][r.start:r.end + 1]
+            domains[c] = p[c][r.start : r.end + 1]
         else:
             kept.append(domains)
     print(f"held-out: {len(kept):,} of {len(pairs):,} pairs number from IMGT 1 on both chains")
@@ -113,7 +115,18 @@ def held_out(pairs: list[dict[str, str]], cuts: tuple[int, ...], filled: dict) -
     for k in cuts:
         for c in CHAINS:
             t = dict.fromkeys(
-                ("n", "filled", "exact", "res", "res_ok", "amb", "amb_ok", "len_mismatch", "unfilled"), 0,
+                (
+                    "n",
+                    "filled",
+                    "exact",
+                    "res",
+                    "res_ok",
+                    "amb",
+                    "amb_ok",
+                    "len_mismatch",
+                    "unfilled",
+                ),
+                0,
             )
             for p, r in zip(pairs, filled[k][c]):
                 truth = p[c]
@@ -122,7 +135,7 @@ def held_out(pairs: list[dict[str, str]], cuts: tuple[int, ...], filled: dict) -
                 if fill is None:
                     continue
                 t["filled"] += 1
-                t["exact"] += fill + r.sequence[r.start:r.end + 1] == truth
+                t["exact"] += fill + r.sequence[r.start : r.end + 1] == truth
                 t["unfilled"] += bool(r.fwr1_unfilled)
                 if len(fill) != k:
                     t["len_mismatch"] += 1
@@ -134,16 +147,20 @@ def held_out(pairs: list[dict[str, str]], cuts: tuple[int, ...], filled: dict) -
                     if i in flagged:
                         t["amb"] += 1
                         t["amb_ok"] += a == b
-            rows.append({
-                "chain": c, "cut": k, "n": t["n"],
-                "filled": t["filled"] / t["n"],
-                "exact": t["exact"] / t["n"],
-                "residue_acc": t["res_ok"] / t["res"] if t["res"] else None,
-                "ambiguous": t["amb"] / t["res"] if t["res"] else None,
-                "acc_ambig": t["amb_ok"] / t["amb"] if t["amb"] else None,
-                "len_mismatch": t["len_mismatch"] / t["n"],
-                "unfilled": t["unfilled"] / t["n"],
-            })
+            rows.append(
+                {
+                    "chain": c,
+                    "cut": k,
+                    "n": t["n"],
+                    "filled": t["filled"] / t["n"],
+                    "exact": t["exact"] / t["n"],
+                    "residue_acc": t["res_ok"] / t["res"] if t["res"] else None,
+                    "ambiguous": t["amb"] / t["res"] if t["res"] else None,
+                    "acc_ambig": t["amb_ok"] / t["amb"] if t["amb"] else None,
+                    "len_mismatch": t["len_mismatch"] / t["n"],
+                    "unfilled": t["unfilled"] / t["n"],
+                }
+            )
     return pd.DataFrame(rows)
 
 
@@ -172,7 +189,9 @@ def _ablang_restore(model, inputs: list[list[str]], which: int) -> list[str]:
     return restored
 
 
-def compare(pairs: list[dict[str, str]], cuts: tuple[int, ...], filled: dict, ncpu: int | None) -> pd.DataFrame:
+def compare(
+    pairs: list[dict[str, str]], cuts: tuple[int, ...], filled: dict, ncpu: int | None
+) -> pd.DataFrame:
     """Germline fill vs AbLang2, alone and with the partner chain."""
     import ablang2
     import torch
@@ -201,15 +220,25 @@ def compare(pairs: list[dict[str, str]], cuts: tuple[int, ...], filled: dict, nc
                 methods[name] = [r[:k] for r in restored]
             for name, got in methods.items():
                 acc, exact = _score(got, truths, k)
-                rows.append({"chain": c, "cut": k, "method": name, "n": len(truths),
-                             "residue_acc": acc, "prefix_exact": exact})
+                rows.append(
+                    {
+                        "chain": c,
+                        "cut": k,
+                        "method": name,
+                        "n": len(truths),
+                        "residue_acc": acc,
+                        "prefix_exact": exact,
+                    }
+                )
             print(f"  cut {k:>2} {c}: done")
     return pd.DataFrame(rows)
 
 
 def prevalence(n: int, ncpu: int | None) -> None:
     """Truncation and fill summary over the first *n* reads of the bulk run."""
-    seqs = pd.read_csv(BULK, skiprows=1, nrows=n, usecols=["sequence_alignment_aa"])["sequence_alignment_aa"]
+    seqs = pd.read_csv(BULK, skiprows=1, nrows=n, usecols=["sequence_alignment_aa"])[
+        "sequence_alignment_aa"
+    ]
     res = number(list(seqs.dropna()), ncpu=ncpu, species=SPECIES, restrict={"H"}, fill_fwr1=True)
     doms = [r for r in res if len(r.domains) == 1]
     trunc = pd.Series([r.truncation_nterm for r in doms]).value_counts(normalize=True)
@@ -219,10 +248,16 @@ def prevalence(n: int, ncpu: int | None) -> None:
     if not filled:
         return
     lengths = pd.Series([len(r.fwr1_fill_aa) for r in filled])
-    print(f"filled reads: {len(filled):,}; fill length median {lengths.median():.0f}, "
-          f"range {lengths.min()}-{lengths.max()}")
-    print(f"  with an ambiguous residue: {sum(bool(r.fwr1_fill_ambiguous) for r in filled) / len(filled):.2%}")
-    print(f"  with unfilled positions:   {sum(bool(r.fwr1_unfilled) for r in filled) / len(filled):.2%}")
+    print(
+        f"filled reads: {len(filled):,}; fill length median {lengths.median():.0f}, "
+        f"range {lengths.min()}-{lengths.max()}"
+    )
+    print(
+        f"  with an ambiguous residue: {sum(bool(r.fwr1_fill_ambiguous) for r in filled) / len(filled):.2%}"
+    )
+    print(
+        f"  with unfilled positions:   {sum(bool(r.fwr1_unfilled) for r in filled) / len(filled):.2%}"
+    )
 
 
 def _show(table: pd.DataFrame, name: str) -> None:
@@ -235,10 +270,16 @@ def _show(table: pd.DataFrame, name: str) -> None:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     ap.add_argument("--n", type=int, default=2000, help="paired rows read")
-    ap.add_argument("--cuts", type=int, nargs="+", default=list(CUTS), help="residues cut from the N terminus")
-    ap.add_argument("--bulk-n", type=int, default=20000, help="bulk heavy reads for the prevalence section")
+    ap.add_argument(
+        "--cuts", type=int, nargs="+", default=list(CUTS), help="residues cut from the N terminus"
+    )
+    ap.add_argument(
+        "--bulk-n", type=int, default=20000, help="bulk heavy reads for the prevalence section"
+    )
     ap.add_argument("--ablang", action="store_true", help="also compare with AbLang2 restore")
     ap.add_argument("--ncpu", type=int, default=None)
     args = ap.parse_args()
@@ -250,9 +291,12 @@ def main() -> None:
     if args.ablang:
         print("\nAbLang2 comparison")
         table = compare(pairs, cuts, filled, args.ncpu)
-        _show(table.pivot_table(index=["chain", "cut"], columns="method",
-                                values=["residue_acc", "prefix_exact"]).reset_index(),
-              "fwr1_fill_vs_ablang.csv")
+        _show(
+            table.pivot_table(
+                index=["chain", "cut"], columns="method", values=["residue_acc", "prefix_exact"]
+            ).reset_index(),
+            "fwr1_fill_vs_ablang.csv",
+        )
     prevalence(args.bulk_n, args.ncpu)
 
 

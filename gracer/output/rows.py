@@ -1,6 +1,7 @@
 """The AIRR metadata of one domain as a dict, and the column bookkeeping
 (numbering layouts, meta columns that carry a value) the writer uses to decide
 column order and pruning. columns.py turns the dicts into column batches."""
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Iterable
@@ -74,9 +75,13 @@ _META_FIELDS = [
 
 # junction_aa / junction_aa_length are region-derived and only emitted when
 # annotate_regions=True — they are added alongside the fwrN_aa / cdrN_aa columns.
-_REGION_META_FIELDS = ["junction_aa", "junction_aa_length"] + [f"{label}_aa" for label in REGION_LABELS]
+_REGION_META_FIELDS = ["junction_aa", "junction_aa_length"] + [
+    f"{label}_aa" for label in REGION_LABELS
+]
 
-_TSV_BOOL_FIELDS = frozenset({"annotated", "productive", "stop_codon", "contains_x", "complete_vdj"})
+_TSV_BOOL_FIELDS = frozenset(
+    {"annotated", "productive", "stop_codon", "contains_x", "complete_vdj"}
+)
 
 # aa byte → 'x' for every residue, '-' kept: the gap pattern of a domain,
 # part of the layout key (see columns.layouts) the writer caches on.
@@ -227,7 +232,8 @@ def _final_columns(
     the code itself (``AA`` after ``Z``) breaks the tie, since ``all_pos`` is a
     set and its iteration order varies with ``PYTHONHASHSEED``."""
     sorted_positions = sorted(
-        all_pos, key=lambda p: (p[0], pos_ranks[p], len(p[1].strip()), p[1]),
+        all_pos,
+        key=lambda p: (p[0], pos_ranks[p], len(p[1].strip()), p[1]),
     )
     pos_col_names = [f"{p[0]}{p[1]}".strip() for p in sorted_positions]
     keep_cols = [c for c in _meta_candidates(annotate_regions) if c in used_meta_cols]

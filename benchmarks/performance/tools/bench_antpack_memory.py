@@ -9,6 +9,7 @@ Usage:
     python tools/bench_antpack_memory.py --n 50000
 Outputs a single JSON line: {"tool": "antpack_batch", "peak_mb": ..., "elapsed_s": ...}
 """
+
 from __future__ import annotations
 
 import argparse
@@ -31,6 +32,7 @@ from utils import (
 
 try:
     from antpack import SingleChainAnnotator as _SCA
+
     HAS_ANTPACK = True
 except ImportError:
     HAS_ANTPACK = False
@@ -56,7 +58,7 @@ def main():
         # Warmup: initialise the annotator and run a small batch before the
         # measurement window.
         sc_warm = _SCA(chains, scheme=SCHEME)
-        sc_warm.analyze_seqs(plain[:min(100, len(plain))])
+        sc_warm.analyze_seqs(plain[: min(100, len(plain))])
 
         del all_seqs, plain, sc_warm
         gc.collect()
@@ -68,9 +70,17 @@ def main():
 
         peak = peak_memory_mb(run)
 
-    print(json.dumps({"tool": "antpack_batch", "peak_mb": peak.footprint_mb,
-                      "peak_rss_mb": peak.rss_mb, "elapsed_s": peak.elapsed_s,
-                      "samples": peak.samples}))
+    print(
+        json.dumps(
+            {
+                "tool": "antpack_batch",
+                "peak_mb": peak.footprint_mb,
+                "peak_rss_mb": peak.rss_mb,
+                "elapsed_s": peak.elapsed_s,
+                "samples": peak.samples,
+            }
+        )
+    )
 
 
 if __name__ == "__main__":

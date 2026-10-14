@@ -8,6 +8,7 @@ Covers two levels:
     if the ``igblastp`` binary or the IgBLAST protein DB aren't present
     (e.g. ``makeblastdb`` wasn't available during ``gracer db build``).
 """
+
 from __future__ import annotations
 
 import shutil
@@ -72,8 +73,8 @@ def test_airr_row_to_domain_returns_domain_result():
     assert isinstance(domain, DomainResult)
     assert domain.chain_type == "H"
     assert domain.species == "Homo_sapiens"
-    assert domain.start == 0            # v_sequence_start=1 → 0-based
-    assert domain.end == 119            # j_sequence_end=120 → 0-based
+    assert domain.start == 0  # v_sequence_start=1 → 0-based
+    assert domain.end == 119  # j_sequence_end=120 → 0-based
     assert domain.germlines["v_gene"].gene == "IGHV3-23*01"
     assert domain.germlines["v_gene"].species == "Homo sapiens"
     assert domain.germlines["j_gene"].gene == "IGHJ4*02"
@@ -112,7 +113,7 @@ def test_run_igblastp_end_to_end():
     """
     adalimumab = (TESTS_DIR / "test_sequences" / "adalimumab.fasta").read_text()
     seq = "".join(line for line in adalimumab.splitlines() if not line.startswith(">"))
-    named = [(f"seq{i}", seq) for i in range(4)]      # 4 copies → 2 chunks of 2
+    named = [(f"seq{i}", seq) for i in range(4)]  # 4 copies → 2 chunks of 2
     results = run_igblastp(named, species=["Homo sapiens"], ncpu=2)
     assert len(results) == len(named)
     with_v = [r for r in results if r.domains and r.domains[0].germlines.get("v_gene")]
@@ -123,27 +124,50 @@ def test_run_igblastp_end_to_end():
 
 # ── igblastn J auxiliary file ─────────────────────────────────────────────────
 
+
 # Each row is the allele's GENE-DB nucleotide and stored IMGT-gapped J, and
 # the row IgBLAST 1.22 itself ships for it (optional_file/human_gl.aux and
 # mouse_gl.aux): first coding frame, chain type, CDR3 end, leftover bases.
-@pytest.mark.parametrize("allele, chain, nt, gapped, expected", [
-    # The stored IMGT 118 is the W of WGQG.
-    ("IGHJ1*01", "H", "gctgaatacttccagcactggggccagggcaccctggtcaccgtctcctcag",
-     "-" * 114 + "FQHWGQGTLVTVSS", "0\tJH\t17\t1"),
-    # FR4 a residue short (ends at IMGT 127): the F of FGSG.
-    ("TRGJ1*01", "G", "gaattattataagaaactctttggcagtggaacaacactggttgtcacag",
-     "-" * 114 + "KKLFGSGTTLVVT-", "1\tJG\t18\t1"),
-    # FR4 a residue long, the non-canonical FAEG.
-    ("TRGJP1*01", "G", "ataccactggttggttcaagatatttgctgaagggactaagctcatagtaacttcacctg",
-     "-" * 114 + "FKIFAEGTKLIVTS", "2\tJG\t22\t1"),
-    # The stored C at 118 is the anchor of CGSG.
-    ("TRAJ35*01", "A", "gataggctttgggaatgtgctgcattgcgggtccggcactcaagtgattgttttaccac",
-     "-" * 114 + "VLHCGSGTQVIVLP", "1\tJA\t24\t1"),
-    # In J_nt but not J (a pseudogene, frame 2 has a stop before WGQG): the
-    # motif alone places it.
-    ("IGHJ3*02", "H", "cctggtttggttagtggggccaagggactctggtcactgtctctgcag",
-     "", "2\tJH\t13\t1"),
-])
+@pytest.mark.parametrize(
+    "allele, chain, nt, gapped, expected",
+    [
+        # The stored IMGT 118 is the W of WGQG.
+        (
+            "IGHJ1*01",
+            "H",
+            "gctgaatacttccagcactggggccagggcaccctggtcaccgtctcctcag",
+            "-" * 114 + "FQHWGQGTLVTVSS",
+            "0\tJH\t17\t1",
+        ),
+        # FR4 a residue short (ends at IMGT 127): the F of FGSG.
+        (
+            "TRGJ1*01",
+            "G",
+            "gaattattataagaaactctttggcagtggaacaacactggttgtcacag",
+            "-" * 114 + "KKLFGSGTTLVVT-",
+            "1\tJG\t18\t1",
+        ),
+        # FR4 a residue long, the non-canonical FAEG.
+        (
+            "TRGJP1*01",
+            "G",
+            "ataccactggttggttcaagatatttgctgaagggactaagctcatagtaacttcacctg",
+            "-" * 114 + "FKIFAEGTKLIVTS",
+            "2\tJG\t22\t1",
+        ),
+        # The stored C at 118 is the anchor of CGSG.
+        (
+            "TRAJ35*01",
+            "A",
+            "gataggctttgggaatgtgctgcattgcgggtccggcactcaagtgattgttttaccac",
+            "-" * 114 + "VLHCGSGTQVIVLP",
+            "1\tJA\t24\t1",
+        ),
+        # In J_nt but not J (a pseudogene, frame 2 has a stop before WGQG): the
+        # motif alone places it.
+        ("IGHJ3*02", "H", "cctggtttggttagtggggccaagggactctggtcactgtctctgcag", "", "2\tJH\t13\t1"),
+    ],
+)
 def test_j_aux_line_matches_igblast(allele, chain, nt, gapped, expected):
     from gracer.germline_db.builder.igblast import _j_aux_line
 
@@ -160,8 +184,11 @@ def test_build_nt_writes_j_rows_to_the_auxiliary_file(monkeypatch, tmp_path):
 
     db = {
         "V_nt": {"H": {"Homo sapiens": {"IGHV3-23*01": "gaggtgcagctg"}}},
-        "J_nt": {"H": {"Homo sapiens": {
-            "IGHJ1*01": "gctgaatacttccagcactggggccagggcaccctggtcaccgtctcctcag"}}},
+        "J_nt": {
+            "H": {
+                "Homo sapiens": {"IGHJ1*01": "gctgaatacttccagcactggggccagggcaccctggtcaccgtctcctcag"}
+            }
+        },
         "J": {"H": {"Homo sapiens": {"IGHJ1*01": "-" * 114 + "FQHWGQGTLVTVSS"}}},
         "V": {"H": {"Homo sapiens": {"IGHV3-23*01": "-" * 128}}},
     }
@@ -180,6 +207,7 @@ def _has_igblastn_ready() -> bool:
     if not shutil.which("igblastn"):
         return False
     from gracer.annotation.igblast import _igblast_nt_db_dir
+
     db = _igblast_nt_db_dir()
     return (db / "V.nin").exists() or (db / "V.ndb").exists()
 

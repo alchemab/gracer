@@ -47,6 +47,7 @@ def test_build_database_reporter_receives_steps():
     _common._report("dropped")
     assert len(seen) == 1
 
+
 # ── Preset expansion tests ────────────────────────────────────────────────────
 
 
@@ -86,18 +87,14 @@ class TestExpandPresets:
         assert cfg["ogrdb"] == {"enabled": False}
         assert cfg["gene_db"]["enabled"] is True
         assert cfg["v_quest"] == {"enabled": False}
-        assert cfg["gene_db"]["species"] == [
-            {"label": "Vicugna pacos", "loci": ["IGH"]}
-        ]
+        assert cfg["gene_db"]["species"] == [{"label": "Vicugna pacos", "loci": ["IGH"]}]
 
     def test_vnar_preset_uses_v_quest_only(self):
         cfg = _expand_presets(["vnar"])
         assert cfg["ogrdb"] == {"enabled": False}
         assert cfg["gene_db"] == {"enabled": False}
         assert cfg["v_quest"]["enabled"] is True
-        assert cfg["v_quest"]["species"] == [
-            {"label": "Chondrichthyes", "loci": ["IGH"]}
-        ]
+        assert cfg["v_quest"]["species"] == [{"label": "Chondrichthyes", "loci": ["IGH"]}]
 
     def test_combined_presets_merge(self):
         cfg = _expand_presets(["antibody", "tcr", "vhh", "vnar"])
@@ -110,6 +107,7 @@ class TestExpandPresets:
 
     def test_unknown_preset_errors(self):
         from gracer import DatabaseError
+
         with pytest.raises(DatabaseError):
             _expand_presets(["notarealpreset"])
 
@@ -186,8 +184,13 @@ def test_genedb_mouse_ig_is_complete(tmp_path):
     from gracer.germline_db.sources import genedb as fetch_genedb
 
     fetch_genedb.main(
-        species=[{"label": "Mus musculus", "loci": ["IGH", "IGK", "IGL"],
-                  "version": _PRESET_GENEDB_VERSION}],
+        species=[
+            {
+                "label": "Mus musculus",
+                "loci": ["IGH", "IGK", "IGL"],
+                "version": _PRESET_GENEDB_VERSION,
+            }
+        ],
         output_dir=tmp_path,
     )
     fasta_dir = tmp_path / "fasta"
@@ -206,13 +209,9 @@ def test_cli_build_with_ogrdb(tmp_path):
     result = runner.invoke(app, ["db", "build", "--build-config", str(config), "--force"])
     assert result.exit_code == 0, result.output
 
-    germlines = json.loads(
-        (GERMLINE_JSON).read_text()
-    )
+    germlines = json.loads((GERMLINE_JSON).read_text())
     assert "Homo sapiens" in germlines["V"]["H"]
-    assert (
-        HMM_DIR / "germline.hmm"
-    ).exists()
+    assert (HMM_DIR / "germline.hmm").exists()
 
 
 @pytest.mark.usefixtures("preserve_test_database")
@@ -222,13 +221,9 @@ def test_cli_build_with_genedb(tmp_path):
     result = runner.invoke(app, ["db", "build", "--build-config", str(config), "--force"])
     assert result.exit_code == 0, result.output
 
-    germlines = json.loads(
-        (GERMLINE_JSON).read_text()
-    )
+    germlines = json.loads((GERMLINE_JSON).read_text())
     assert "Oryctolagus cuniculus" in germlines["V"]["H"]
-    assert (
-        HMM_DIR / "germline.hmm"
-    ).exists()
+    assert (HMM_DIR / "germline.hmm").exists()
 
 
 # ── Robustness: malformed configs must fail cleanly, never traceback ──────────
@@ -254,9 +249,7 @@ class TestMalformedBuildConfig:
                 {"gene_db": {"enabled": True, "species": "Homo sapiens"}},
                 id="species_is_string",
             ),
-            pytest.param(
-                {"gene_db": {"enabled": True, "species": 5}}, id="species_is_number"
-            ),
+            pytest.param({"gene_db": {"enabled": True, "species": 5}}, id="species_is_number"),
             pytest.param(
                 {"gene_db": {"enabled": True, "species": [1, 2]}},
                 id="species_item_is_number",
@@ -290,7 +283,9 @@ class TestMalformedBuildConfig:
             pytest.param({"filters": "yes"}, id="filters_is_string"),
             pytest.param({"custom_fasta": "/tmp/x.fasta"}, id="custom_fasta_is_string"),
             pytest.param({"custom_fasta": [42]}, id="custom_fasta_item_is_number"),
-            pytest.param({"custom_fasta": [{"sequence_type": "nt"}]}, id="custom_fasta_without_path"),
+            pytest.param(
+                {"custom_fasta": [{"sequence_type": "nt"}]}, id="custom_fasta_without_path"
+            ),
             pytest.param(
                 {"custom_fasta": [{"path": "x.fasta", "sequence_type": "NT"}]},
                 id="custom_fasta_sequence_type_unknown",
@@ -392,9 +387,15 @@ def test_db_dir_follows_the_environment(tmp_path):
     import sys
 
     out = subprocess.run(
-        [sys.executable, "-c", "from gracer.paths import DB_DIR, HMM_DIR; print(DB_DIR); print(HMM_DIR)"],
+        [
+            sys.executable,
+            "-c",
+            "from gracer.paths import DB_DIR, HMM_DIR; print(DB_DIR); print(HMM_DIR)",
+        ],
         env={**__import__("os").environ, "GRACER_DB_DIR": str(tmp_path / "db")},
-        capture_output=True, text=True, check=True,
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout.split()
     assert out == [str(tmp_path / "db"), str(tmp_path / "db" / "hmms")]
 
@@ -408,9 +409,7 @@ class TestDegenerateBuild:
         fasta = tmp_path / "jonly.fasta"
         fasta.write_text(">X|IGHJ1*01|Homo sapiens|F|J-REGION|x|x\nWGQGTLVTVSS\n")
 
-        result = runner.invoke(
-            app, ["db", "build", "--custom-fasta", str(fasta), "--force"]
-        )
+        result = runner.invoke(app, ["db", "build", "--custom-fasta", str(fasta), "--force"])
         assert result.exit_code != 0
         assert "Could not determine format" not in result.output
         assert "no alignments were produced" in result.output
@@ -447,8 +446,9 @@ class TestFetchNetworkFailure:
             expected = "OGRDB"
 
         exc = getattr(requests, exc_name)("simulated network failure")
-        with mock.patch("requests.get", side_effect=exc), mock.patch(
-            "requests.Session.get", side_effect=exc
+        with (
+            mock.patch("requests.get", side_effect=exc),
+            mock.patch("requests.Session.get", side_effect=exc),
         ):
             with pytest.raises(DatabaseError) as excinfo:
                 _build_database(force=True, build_config=str(cfg))
@@ -536,7 +536,11 @@ class TestLockfileReproduction:
 
     def _stale_lockfile(self, tmp_path, **build_info):
         cfg = yaml.safe_load(_genedb_config(tmp_path).read_text())
-        cfg["build_info"] = {"built_at": "2000-01-01T00:00:00Z", "gracer_version": "0.0.1", **build_info}
+        cfg["build_info"] = {
+            "built_at": "2000-01-01T00:00:00Z",
+            "gracer_version": "0.0.1",
+            **build_info,
+        }
         config = tmp_path / "stale.lock.yml"
         config.write_text(yaml.dump(cfg))
         return config

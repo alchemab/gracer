@@ -10,6 +10,7 @@ Usage:
     python benchmarks/performance/plot.py --dataset oas_heavy --kind germline
     python benchmarks/performance/plot.py --dataset oas_heavy --kind regions
 """
+
 from __future__ import annotations
 
 import argparse
@@ -36,21 +37,21 @@ RESULTS_DIR = Path(__file__).parent / "results"
 # first in every figure; comparators stay identifiable by marker and legend
 # (STYLE below), never by colour alone.
 PALETTE = {
-    "gracer_hmmer":          "#2a78d6",
+    "gracer_hmmer": "#2a78d6",
     "gracer_hmmer_germline": "#2a78d6",
-    "gracer_nw":             "#eb6834",
-    "gracer_nw_germline":    "#eb6834",
-    "gracer_igblastp":       "#86b6ef",
-    "anarci":                "#3d3d3a",
-    "anarci_germline":       "#3d3d3a",
-    "anarci_1cpu":           "#a3a29c",
-    "anarcii":               "#5c5b57",
-    "antpack_batch":         "#7a7974",
-    "antpack_germline":      "#7a7974",
-    "antpack":               "#7a7974",
-    "immunum_polars":        "#a3a29c",
+    "gracer_nw": "#eb6834",
+    "gracer_nw_germline": "#eb6834",
+    "gracer_igblastp": "#86b6ef",
+    "anarci": "#3d3d3a",
+    "anarci_germline": "#3d3d3a",
+    "anarci_1cpu": "#a3a29c",
+    "anarcii": "#5c5b57",
+    "antpack_batch": "#7a7974",
+    "antpack_germline": "#7a7974",
+    "antpack": "#7a7974",
+    "immunum_polars": "#a3a29c",
     "immunum_polars_streaming": "#a3a29c",
-    "immunum":               "#a3a29c",
+    "immunum": "#a3a29c",
 }
 
 # Line-plot styling per tool family: GRACER solid, thick and on top;
@@ -71,14 +72,23 @@ def style_for(key: str) -> dict:
     """
     if key.startswith("gracer"):
         if key not in PALETTE and _base_key(key):
-            return {"linewidth": 1.8, "linestyle": ":", "marker": "o",
-                    "markersize": 6, "markerfacecolor": "white", "zorder": 3}
-        return {"linewidth": 2.5, "linestyle": "-", "marker": "o",
-                "markersize": 6, "zorder": 4}
+            return {
+                "linewidth": 1.8,
+                "linestyle": ":",
+                "marker": "o",
+                "markersize": 6,
+                "markerfacecolor": "white",
+                "zorder": 3,
+            }
+        return {"linewidth": 2.5, "linestyle": "-", "marker": "o", "markersize": 6, "zorder": 4}
     family = next((f for f in _COMPARATOR_MARKERS if key.startswith(f)), None)
-    style = {"linewidth": 1.5, "linestyle": "--",
-             "marker": _COMPARATOR_MARKERS.get(family, "x"),
-             "markersize": 5, "zorder": 2}
+    style = {
+        "linewidth": 1.5,
+        "linestyle": "--",
+        "marker": _COMPARATOR_MARKERS.get(family, "x"),
+        "markersize": 5,
+        "zorder": 2,
+    }
     if key.endswith("_streaming"):
         # Same tool run another way: its own colour and marker, drawn dotted
         # and hollow so the two modes read as one tool.
@@ -87,29 +97,39 @@ def style_for(key: str) -> dict:
 
 
 LABELS = {
-    "gracer_hmmer":          "GRACER\nHMMER",
+    "gracer_hmmer": "GRACER\nHMMER",
     "gracer_hmmer_germline": "GRACER\nHMMER",
-    "gracer_nw":             "GRACER\nNW",
-    "gracer_nw_germline":    "GRACER\nNW",
-    "gracer_igblastp":       "GRACER\nigblastp",
-    "anarci":                "ANARCI",
-    "anarci_germline":       "ANARCI",
-    "anarci_1cpu":           "ANARCI\n(ncpu=1)",
-    "anarcii":               "ANARCII",
-    "antpack_batch":         "AntPack",
-    "antpack_germline":      "AntPack",
-    "antpack":               "AntPack",
-    "immunum_polars":        "immunum",
+    "gracer_nw": "GRACER\nNW",
+    "gracer_nw_germline": "GRACER\nNW",
+    "gracer_igblastp": "GRACER\nigblastp",
+    "anarci": "ANARCI",
+    "anarci_germline": "ANARCI",
+    "anarci_1cpu": "ANARCI\n(ncpu=1)",
+    "anarcii": "ANARCII",
+    "antpack_batch": "AntPack",
+    "antpack_germline": "AntPack",
+    "antpack": "AntPack",
+    "immunum_polars": "immunum",
     "immunum_polars_streaming": "immunum\n(streaming)",
-    "immunum":               "immunum",
+    "immunum": "immunum",
 }
 
 KEY_ORDER = [
-    "anarci", "anarci_germline", "anarci_1cpu", "anarcii",
-    "gracer_hmmer", "gracer_hmmer_germline", "gracer_nw", "gracer_nw_germline",
+    "anarci",
+    "anarci_germline",
+    "anarci_1cpu",
+    "anarcii",
+    "gracer_hmmer",
+    "gracer_hmmer_germline",
+    "gracer_nw",
+    "gracer_nw_germline",
     "gracer_igblastp",
-    "antpack_batch", "antpack_germline", "antpack",
-    "immunum_polars", "immunum_polars_streaming", "immunum",
+    "antpack_batch",
+    "antpack_germline",
+    "antpack",
+    "immunum_polars",
+    "immunum_polars_streaming",
+    "immunum",
 ]
 
 # Colours for keys outside PALETTE — the opt-in variants such as
@@ -120,10 +140,11 @@ _EXTRA_COLOURS = ["#6D4C41", "#546E7A", "#C0CA33", "#8E24AA", "#00ACC1", "#F4511
 # kind -> result file patterns. speed/germline write one file per tool;
 # regions writes every tool into one file.
 _RESULT_FILES = {
-    "speed": [f"speed_{tool}_{{dataset}}.json"
-              for tool in ("gracer", "anarci", "anarcii", "antpack", "immunum")],
-    "germline": [f"germline_{tool}_{{dataset}}.json"
-                 for tool in ("gracer", "anarci", "antpack")],
+    "speed": [
+        f"speed_{tool}_{{dataset}}.json"
+        for tool in ("gracer", "anarci", "anarcii", "antpack", "immunum")
+    ],
+    "germline": [f"germline_{tool}_{{dataset}}.json" for tool in ("gracer", "anarci", "antpack")],
     "regions": ["regions_{dataset}.json"],
 }
 
@@ -163,11 +184,12 @@ def label_for(key: str) -> str:
     base = max((k for k in LABELS if key.startswith(k + "_")), key=len, default=None)
     if base is None:
         return key
-    return f"{LABELS[base]}\n{key[len(base) + 1:].replace('_', ' ')}"
+    return f"{LABELS[base]}\n{key[len(base) + 1 :].replace('_', ' ')}"
 
 
-def load_results(dataset: str, results_dir: Path,
-                 kind: str = "speed") -> dict[int, dict[str, list[float]]]:
+def load_results(
+    dataset: str, results_dir: Path, kind: str = "speed"
+) -> dict[int, dict[str, list[float]]]:
     merged: dict[int, dict[str, list[float]]] = {}
     for pattern in _RESULT_FILES[kind]:
         path = results_dir / pattern.format(dataset=dataset)
@@ -180,8 +202,9 @@ def load_results(dataset: str, results_dir: Path,
     return merged
 
 
-def plot_results(results: dict, dataset: str, out_dir: Path, ncpu: int | None = None,
-                 kind: str = "speed") -> None:
+def plot_results(
+    results: dict, dataset: str, out_dir: Path, ncpu: int | None = None, kind: str = "speed"
+) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     counts = sorted(results.keys())
     present = ordered_keys({k for c in counts for k in results[c]})
@@ -194,7 +217,9 @@ def plot_results(results: dict, dataset: str, out_dir: Path, ncpu: int | None = 
     ncpu_str = f"ncpu={ncpu}" if ncpu else "parallel"
     fig.suptitle(
         f"{_TITLES[kind]} — {dataset} — IMGT  ({ncpu_str})",
-        fontsize=11, fontweight="bold", y=1.03,
+        fontsize=11,
+        fontweight="bold",
+        y=1.03,
     )
 
     for ax, count in zip(axes, counts):
@@ -205,7 +230,9 @@ def plot_results(results: dict, dataset: str, out_dir: Path, ncpu: int | None = 
         labels = [label_for(k) for k in keys]
 
         bp = ax.boxplot(
-            data, patch_artist=True, widths=0.55,
+            data,
+            patch_artist=True,
+            widths=0.55,
             medianprops=dict(color="white", linewidth=2.5),
             whiskerprops=dict(linewidth=1.3),
             capprops=dict(linewidth=1.3),
@@ -218,8 +245,16 @@ def plot_results(results: dict, dataset: str, out_dir: Path, ncpu: int | None = 
         rng = np.random.default_rng(42)
         for i, (d, color) in enumerate(zip(data, colors), start=1):
             jitter = rng.uniform(-0.15, 0.15, len(d))
-            ax.scatter(np.full(len(d), i) + jitter, d, color=color, s=35, zorder=3,
-                       alpha=0.95, edgecolors="white", linewidths=0.6)
+            ax.scatter(
+                np.full(len(d), i) + jitter,
+                d,
+                color=color,
+                s=35,
+                zorder=3,
+                alpha=0.95,
+                edgecolors="white",
+                linewidths=0.6,
+            )
 
         ax.set_title(f"{count:,} sequences", fontsize=10, pad=6)
         ax.set_ylabel("Wall-clock time (s)" if ax is axes[0] else "")
@@ -246,8 +281,9 @@ def replot(kind: str, dataset: str, results_dir: Path, ncpu: int | None = None) 
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--dataset", default="oas_heavy")
     parser.add_argument("--kind", default="speed", choices=list(_RESULT_FILES))
     parser.add_argument("--ncpu", type=int, default=None)

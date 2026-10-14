@@ -3,6 +3,7 @@
 Resumable: skips files already present at local_path with non-zero size.
 Parallel: 8 concurrent downloads (polite to OAS).
 """
+
 from __future__ import annotations
 
 import csv
@@ -69,11 +70,11 @@ def main():
                 elapsed = time.time() - t0
                 rate_mbs = (bytes_total / 1e6) / elapsed if elapsed else 0
                 print(
-                    f"  [{i+1:>3d}/{len(rows)}] ok={n_ok} skip={n_skip} err={n_err}"
-                    f"  bytes={bytes_total/1e6:.0f} MB  rate={rate_mbs:.1f} MB/s"
+                    f"  [{i + 1:>3d}/{len(rows)}] ok={n_ok} skip={n_skip} err={n_err}"
+                    f"  bytes={bytes_total / 1e6:.0f} MB  rate={rate_mbs:.1f} MB/s"
                 )
     print(f"\nDone: {n_ok} downloaded, {n_skip} skipped, {n_err} errors")
-    print(f"Total {bytes_total/1e6:.0f} MB in {time.time()-t0:.0f}s")
+    print(f"Total {bytes_total / 1e6:.0f} MB in {time.time() - t0:.0f}s")
 
 
 if __name__ == "__main__":

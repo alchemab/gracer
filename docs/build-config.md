@@ -96,8 +96,9 @@ In Python:
 
 ```python
 import gracer
-gracer.init_build_config()                    # → ./build_config.yml
-gracer.init_build_config("custom/path.yml")   # custom destination
+
+gracer.init_build_config()  # → ./build_config.yml
+gracer.init_build_config("custom/path.yml")  # custom destination
 ```
 
 ---

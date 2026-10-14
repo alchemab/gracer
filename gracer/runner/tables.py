@@ -2,6 +2,7 @@
 DataFrame and :func:`annotate` writes a file. Both are layered on runner's
 streaming path.
 """
+
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
@@ -95,7 +96,8 @@ def number_dataframe(
 # Ticks per batch: the hmmer/nw path hands the writer whole _RowBatch objects,
 # so batch_size (default 2_000) is the natural granularity.
 def _tick_batches(
-    batches: "Iterator[_RowBatch]", progress: "Callable[[int], None]",
+    batches: "Iterator[_RowBatch]",
+    progress: "Callable[[int], None]",
 ) -> "Iterator[_RowBatch]":
     for batch in batches:
         yield batch
@@ -108,7 +110,8 @@ _PROGRESS_TICK = 500
 
 
 def _tick_results(
-    results: "Iterator[SequenceResult]", progress: "Callable[[int], None]",
+    results: "Iterator[SequenceResult]",
+    progress: "Callable[[int], None]",
 ) -> "Iterator[SequenceResult]":
     pending = 0
     for res in results:
@@ -190,8 +193,11 @@ def annotate(
             batches = _tick_batches(batches, progress)
         try:
             write_row_batches(
-                batches, outfile, fmt,
-                annotate_regions=annotate_regions, pool_holder=pool_holder,
+                batches,
+                outfile,
+                fmt,
+                annotate_regions=annotate_regions,
+                pool_holder=pool_holder,
             )
         finally:
             pool = pool_holder.get("pool")

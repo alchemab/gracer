@@ -12,6 +12,7 @@ Outputs:
   - length_matched_rates.tsv
   - plots/length_stratified_rates.png
 """
+
 from __future__ import annotations
 
 import math
@@ -72,12 +73,19 @@ def length_stratified(df: pd.DataFrame) -> pd.DataFrame:
             k = int(g_bin["d2_call"].notna().sum())
             rate = k / n if n else math.nan
             lo, hi = wilson_ci(k, n)
-            rows.append({
-                "cell": cell, "bin": str(bin_label),
-                "bin_left": bin_label.left, "bin_right": bin_label.right,
-                "n_with_d1": n, "n_dd": k, "rate": rate,
-                "lo95": lo, "hi95": hi,
-            })
+            rows.append(
+                {
+                    "cell": cell,
+                    "bin": str(bin_label),
+                    "bin_left": bin_label.left,
+                    "bin_right": bin_label.right,
+                    "n_with_d1": n,
+                    "n_dd": k,
+                    "rate": rate,
+                    "lo95": lo,
+                    "hi95": hi,
+                }
+            )
     return pd.DataFrame(rows)
 
 
@@ -116,11 +124,17 @@ def length_matched(df: pd.DataFrame, seed: int = 1) -> pd.DataFrame:
             n = len(sub)
             rate = k / n if n else math.nan
             lo, hi = wilson_ci(k, n)
-            matched_rows.append({
-                "study": study, "label": label,
-                "n_with_d1": n, "n_dd": k,
-                "rate": rate, "lo95": lo, "hi95": hi,
-            })
+            matched_rows.append(
+                {
+                    "study": study,
+                    "label": label,
+                    "n_with_d1": n,
+                    "n_dd": k,
+                    "rate": rate,
+                    "lo95": lo,
+                    "hi95": hi,
+                }
+            )
     return pd.DataFrame(matched_rows)
 
 
@@ -128,18 +142,26 @@ def plot_stratified(strat: pd.DataFrame, out: Path):
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.2), sharey=True)
     for ax, study_cells in zip(
         axes,
-        [("naive_sc", "activated_sc", "Jaffe 2022 (single-cell)"),
-         ("naive_bulk", "activated_bulk", "Rubelt 2016 (bulk)")],
+        [
+            ("naive_sc", "activated_sc", "Jaffe 2022 (single-cell)"),
+            ("naive_bulk", "activated_bulk", "Rubelt 2016 (bulk)"),
+        ],
     ):
         naive_cell, act_cell, title = study_cells
         for cell in (naive_cell, act_cell):
             g = strat[strat.cell == cell].copy()
             g = g[g.n_with_d1 >= 30]  # drop very sparse bins
             x = [(r["bin_left"] + r["bin_right"]) / 2 for _, r in g.iterrows()]
-            ax.plot(x, g["rate"] * 100, marker="o", color=CELL_COLOR[cell],
-                    linewidth=2, markersize=6, label=CELL_LABEL[cell])
-            ax.fill_between(x, g["lo95"] * 100, g["hi95"] * 100,
-                            color=CELL_COLOR[cell], alpha=0.18)
+            ax.plot(
+                x,
+                g["rate"] * 100,
+                marker="o",
+                color=CELL_COLOR[cell],
+                linewidth=2,
+                markersize=6,
+                label=CELL_LABEL[cell],
+            )
+            ax.fill_between(x, g["lo95"] * 100, g["hi95"] * 100, color=CELL_COLOR[cell], alpha=0.18)
         ax.set_xlabel("CDR3 length (aa, bin centre)")
         ax.set_title(title)
         ax.grid(alpha=0.3)
@@ -161,8 +183,9 @@ def main():
     pretty = strat.copy()
     pretty["rate_pct"] = (pretty["rate"] * 100).round(2)
     pretty["ci"] = pretty.apply(
-        lambda r: f"[{r.lo95*100:.2f}, {r.hi95*100:.2f}]" if not math.isnan(r.lo95) else "—",
-        axis=1)
+        lambda r: f"[{r.lo95 * 100:.2f}, {r.hi95 * 100:.2f}]" if not math.isnan(r.lo95) else "—",
+        axis=1,
+    )
     print(pretty[["cell", "bin", "n_with_d1", "n_dd", "rate_pct", "ci"]].to_string(index=False))
 
     matched = length_matched(df)
@@ -171,8 +194,9 @@ def main():
     pm = matched.copy()
     pm["rate_pct"] = (pm["rate"] * 100).round(2)
     pm["ci"] = pm.apply(
-        lambda r: f"[{r.lo95*100:.2f}, {r.hi95*100:.2f}]" if not math.isnan(r.lo95) else "—",
-        axis=1)
+        lambda r: f"[{r.lo95 * 100:.2f}, {r.hi95 * 100:.2f}]" if not math.isnan(r.lo95) else "—",
+        axis=1,
+    )
     print(pm[["study", "label", "n_with_d1", "n_dd", "rate_pct", "ci"]].to_string(index=False))
 
     plot_stratified(strat, PLOTS_DIR / "length_stratified_rates.png")

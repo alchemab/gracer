@@ -16,6 +16,7 @@ the same VHH subset regardless of whether they emit a score themselves.
 Usage (from benchmarks/):
     python qualitative/analyze_camelid_bulk.py
 """
+
 from __future__ import annotations
 
 import sys
@@ -96,25 +97,28 @@ def main():
     print(f"\n### VHH/VH separation via vhh_score (n_scored={n_scored} of {n_total})\n")
     thresholds = [
         ("p ≥ 0.95 (near-perfect VHH)", (scored >= 0.95).sum()),
-        ("p ≥ 0.75 (strong VHH)",       (scored >= 0.75).sum()),
-        ("p ≥ 0.50 (VHH call)",         (scored >= 0.50).sum()),
+        ("p ≥ 0.75 (strong VHH)", (scored >= 0.75).sum()),
+        ("p ≥ 0.50 (VHH call)", (scored >= 0.50).sum()),
         ("0.40 ≤ p ≤ 0.60 (ambiguous)", ((scored >= 0.40) & (scored <= 0.60)).sum()),
-        ("p ≤ 0.25 (strong VH)",        (scored <= 0.25).sum()),
-        ("p ≤ 0.05 (near-perfect VH)",  (scored <= 0.05).sum()),
+        ("p ≤ 0.25 (strong VH)", (scored <= 0.25).sum()),
+        ("p ≤ 0.05 (near-perfect VH)", (scored <= 0.05).sum()),
     ]
     print("| bucket | n | % |")
     print("| --- | ---: | ---: |")
     for label, n in thresholds:
-        print(f"| {label} | {n:,} | {100*n/n_scored:.1f}% |")
+        print(f"| {label} | {n:,} | {100 * n / n_scored:.1f}% |")
     print(f"\nmean p_vhh = {scored.mean():.3f}   median = {scored.median():.3f}")
 
     strong_vhh_ids = set(ref.loc[ref["vhh_score"] >= STRONG_VHH_THRESHOLD, "seq_id"])
-    print(f"\nStrong-VHH subset size (p_vhh >= {STRONG_VHH_THRESHOLD}): "
-          f"{len(strong_vhh_ids):,}")
+    print(f"\nStrong-VHH subset size (p_vhh >= {STRONG_VHH_THRESHOLD}): {len(strong_vhh_ids):,}")
 
     # ── Per-tool table ───────────────────────────────────────────────────────
-    print(f"\n### Per-tool coverage / concordance / annotation on OAS bulk camelid heavy (n={n_total:,})\n")
-    print("| Tool | Coverage (all) | Coverage (strong VHH) | Numbering concordance vs GRACER-NW | CDR/FWR annotation |")
+    print(
+        f"\n### Per-tool coverage / concordance / annotation on OAS bulk camelid heavy (n={n_total:,})\n"
+    )
+    print(
+        "| Tool | Coverage (all) | Coverage (strong VHH) | Numbering concordance vs GRACER-NW | CDR/FWR annotation |"
+    )
     print("| --- | --- | --- | --- | --- |")
 
     for tool in TOOLS:
@@ -129,10 +133,15 @@ def main():
         if tool == REFERENCE:
             num_conc = 100.0
         else:
-            merged = ref[["seq_id", "numbering"]].merge(
-                df[["seq_id", "numbering"]].rename(columns={"numbering": "num_t"}),
-                on="seq_id", how="inner",
-            ).dropna(subset=["numbering", "num_t"])
+            merged = (
+                ref[["seq_id", "numbering"]]
+                .merge(
+                    df[["seq_id", "numbering"]].rename(columns={"numbering": "num_t"}),
+                    on="seq_id",
+                    how="inner",
+                )
+                .dropna(subset=["numbering", "num_t"])
+            )
             if len(merged):
                 agree_sum, n_seq = 0.0, 0
                 for _, r in merged.iterrows():
@@ -156,7 +165,9 @@ def main():
             region_ann = float("nan")
 
         per_pos = "\\*" if tool in ("anarcii", "antpack", "immunum") else ""
-        print(f"| {tool} | {_fmt(cov_all)} | {_fmt(cov_vhh)} | {_fmt(num_conc)}{per_pos} | {_fmt(region_ann)} |")
+        print(
+            f"| {tool} | {_fmt(cov_all)} | {_fmt(cov_vhh)} | {_fmt(num_conc)}{per_pos} | {_fmt(region_ann)} |"
+        )
 
     # ── AntPack rejection detail ─────────────────────────────────────────────
     ap = frames["antpack"]
@@ -166,25 +177,33 @@ def main():
     scored_failed = scored_all[scored_all["seq_id"].isin(ap_failed_ids)]
     scored_ok = scored_all[~scored_all["seq_id"].isin(ap_failed_ids)]
     print("\n### AntPack rejection breakdown\n")
-    print(f"Total AntPack failures: {len(ap_failed):,} ({100*len(ap_failed)/n_total:.1f}%)")
+    print(f"Total AntPack failures: {len(ap_failed):,} ({100 * len(ap_failed) / n_total:.1f}%)")
     if len(scored_failed):
-        print(f"Mean vhh_score (rejected by AntPack)  = {scored_failed['vhh_score'].mean():.3f}   "
-              f"n = {len(scored_failed):,}")
+        print(
+            f"Mean vhh_score (rejected by AntPack)  = {scored_failed['vhh_score'].mean():.3f}   "
+            f"n = {len(scored_failed):,}"
+        )
     if len(scored_ok):
-        print(f"Mean vhh_score (accepted by AntPack)  = {scored_ok['vhh_score'].mean():.3f}   "
-              f"n = {len(scored_ok):,}")
+        print(
+            f"Mean vhh_score (accepted by AntPack)  = {scored_ok['vhh_score'].mean():.3f}   "
+            f"n = {len(scored_ok):,}"
+        )
     print()
-    print("| AntPack outcome | strong VHH (p ≥ 0.75) | ambiguous (0.4–0.6) | strong VH (p ≤ 0.25) |")
+    print(
+        "| AntPack outcome | strong VHH (p ≥ 0.75) | ambiguous (0.4–0.6) | strong VH (p ≤ 0.25) |"
+    )
     print("| --- | ---: | ---: | ---: |")
     for label, sub in (("rejected", scored_failed), ("accepted", scored_ok)):
         n_svhh = (sub["vhh_score"] >= 0.75).sum()
-        n_amb  = ((sub["vhh_score"] >= 0.4) & (sub["vhh_score"] <= 0.6)).sum()
-        n_svh  = (sub["vhh_score"] <= 0.25).sum()
-        total  = len(sub)
+        n_amb = ((sub["vhh_score"] >= 0.4) & (sub["vhh_score"] <= 0.6)).sum()
+        n_svh = (sub["vhh_score"] <= 0.25).sum()
+        total = len(sub)
         if total:
-            print(f"| {label} | {n_svhh:,} ({100*n_svhh/total:.1f}%) | "
-                  f"{n_amb:,} ({100*n_amb/total:.1f}%) | "
-                  f"{n_svh:,} ({100*n_svh/total:.1f}%) |")
+            print(
+                f"| {label} | {n_svhh:,} ({100 * n_svhh / total:.1f}%) | "
+                f"{n_amb:,} ({100 * n_amb / total:.1f}%) | "
+                f"{n_svh:,} ({100 * n_svh / total:.1f}%) |"
+            )
 
     # ── CDR3 length distribution on strong-VHH subset ────────────────────────
     print(f"\n### CDR3 length distribution on strong-VHH subset (p_vhh ≥ {STRONG_VHH_THRESHOLD})\n")
@@ -199,14 +218,14 @@ def main():
     hmmer_len = _len_series(ref_hmmer)
     anarci_len = _len_series(anarci_svhh)
     buckets = [
-        ("≤10",   (0, 10)),
+        ("≤10", (0, 10)),
         ("11–15", (11, 15)),
         ("16–20", (16, 20)),
         ("21–25", (21, 25)),
         ("26–30", (26, 30)),
         ("31–35", (31, 35)),
         ("36–40", (36, 40)),
-        ("41+",   (41, 999)),
+        ("41+", (41, 999)),
     ]
     print("| CDR3 length | GRACER-HMMER n | GRACER-HMMER % | ANARCI n | ANARCI % |")
     print("| --- | ---: | ---: | ---: | ---: |")
@@ -215,12 +234,16 @@ def main():
     for label, (lo, hi) in buckets:
         h = ((hmmer_len >= lo) & (hmmer_len <= hi)).sum()
         a = ((anarci_len >= lo) & (anarci_len <= hi)).sum()
-        print(f"| {label} | {h:,} | {100*h/n_h:.2f}% | {a:,} | {100*a/n_a:.2f}% |")
+        print(f"| {label} | {h:,} | {100 * h / n_h:.2f}% | {a:,} | {100 * a / n_a:.2f}% |")
     print(f"| **total** | **{n_h:,}** | | **{n_a:,}** |  |")
-    print(f"\nGRACER-HMMER on strong-VHH subset: median={hmmer_len.median():.0f}, "
-          f"max={hmmer_len.max()}, mean={hmmer_len.mean():.1f}")
-    print(f"ANARCI       on strong-VHH subset: median={anarci_len.median():.0f}, "
-          f"max={anarci_len.max()}, mean={anarci_len.mean():.1f}")
+    print(
+        f"\nGRACER-HMMER on strong-VHH subset: median={hmmer_len.median():.0f}, "
+        f"max={hmmer_len.max()}, mean={hmmer_len.mean():.1f}"
+    )
+    print(
+        f"ANARCI       on strong-VHH subset: median={anarci_len.median():.0f}, "
+        f"max={anarci_len.max()}, mean={anarci_len.mean():.1f}"
+    )
 
 
 if __name__ == "__main__":

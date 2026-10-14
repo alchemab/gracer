@@ -21,6 +21,7 @@ outputs are cached under results/data/j_frameshift_replication/.
 Usage (from benchmarks/, with the comparison tools installed):
     python qualitative/j_frameshift_replication.py
 """
+
 from __future__ import annotations
 
 import sys
@@ -46,9 +47,9 @@ FWR4_THRESH = 8
 
 DATASETS = {
     "ERR220445 (Bashford-Rogers 2013)": DATA_DIR / "ERR220445_Heavy_Bulk.csv.gz",
-    "CAP351 (Setliff 2018)":            DATA_DIR / "hiv_bulk" / "SRR6206386_CAP351_Heavy_Bulk.csv.gz",
-    "CAP256 (Johnson 2018)":            DATA_DIR / "hiv_bulk" / "SRR6266461_CAP256_Heavy_Bulk.csv.gz",
-    "Z258 (Huang 2016)":                DATA_DIR / "hiv_bulk" / "SRR4417619_Z258_Heavy_Bulk.csv.gz",
+    "CAP351 (Setliff 2018)": DATA_DIR / "hiv_bulk" / "SRR6206386_CAP351_Heavy_Bulk.csv.gz",
+    "CAP256 (Johnson 2018)": DATA_DIR / "hiv_bulk" / "SRR6266461_CAP256_Heavy_Bulk.csv.gz",
+    "Z258 (Huang 2016)": DATA_DIR / "hiv_bulk" / "SRR4417619_Z258_Heavy_Bulk.csv.gz",
 }
 # Distance (nt) of the first J indel from the end of the J alignment. FR4
 # spans the last 34 nt of J (11 codons plus the splice G), so <=9 nt leaves at
@@ -58,27 +59,44 @@ POSITION_LABELS = ["≤9", "10–15", "16–21", "22–27", "≥28"]
 
 TOOLS = {
     "gracer_hmmer": "GRACER-HMMER",
-    "gracer_nw":    "GRACER-NW",
-    "anarci":       "ANARCI",
-    "anarcii":      "ANARCII",
-    "immunum":      "immunum",
-    "antpack":      "AntPack",
+    "gracer_nw": "GRACER-NW",
+    "anarci": "ANARCI",
+    "anarcii": "ANARCII",
+    "immunum": "immunum",
+    "antpack": "AntPack",
 }
 
 
 def sample_reads(path: Path) -> tuple[pd.DataFrame, dict]:
-    df = pd.read_csv(path, skiprows=1, nrows=SCAN_N,
-                     usecols=["sequence_alignment_aa", "j_cigar", "productive",
-                              "j_sequence_alignment", "j_germline_alignment"])
+    df = pd.read_csv(
+        path,
+        skiprows=1,
+        nrows=SCAN_N,
+        usecols=[
+            "sequence_alignment_aa",
+            "j_cigar",
+            "productive",
+            "j_sequence_alignment",
+            "j_germline_alignment",
+        ],
+    )
     df = df.dropna(subset=["sequence_alignment_aa"]).reset_index(drop=True)
     fs = df["j_cigar"].map(net_indel) % 3 != 0
     intact = ~df["j_cigar"].map(has_indel)
-    stats = {"scanned": len(df), "frameshifted": int(fs.sum()),
-             "productive_fs": int((df["productive"][fs] == "T").sum())}
-    picked = pd.concat([
-        df[fs].sample(min(SAMPLE, int(fs.sum())), random_state=SEED).assign(group="frameshift"),
-        df[intact].sample(min(SAMPLE, int(intact.sum())), random_state=SEED).assign(group="control"),
-    ], ignore_index=True)
+    stats = {
+        "scanned": len(df),
+        "frameshifted": int(fs.sum()),
+        "productive_fs": int((df["productive"][fs] == "T").sum()),
+    }
+    picked = pd.concat(
+        [
+            df[fs].sample(min(SAMPLE, int(fs.sum())), random_state=SEED).assign(group="frameshift"),
+            df[intact]
+            .sample(min(SAMPLE, int(intact.sum())), random_state=SEED)
+            .assign(group="control"),
+        ],
+        ignore_index=True,
+    )
     return picked, stats
 
 
@@ -104,10 +122,13 @@ def main() -> None:
         print(f"\n>>> {name}", flush=True)
         reads, stats = sample_reads(path)
         n_fs = int((reads["group"] == "frameshift").sum())
-        print(f"    scanned {stats['scanned']:,}; J-frameshifted {stats['frameshifted']:,} "
-              f"({100 * stats['frameshifted'] / stats['scanned']:.1f}%), "
-              f"{stats['productive_fs']:,} labelled productive; sampled {n_fs:,} + "
-              f"{len(reads) - n_fs:,} control", flush=True)
+        print(
+            f"    scanned {stats['scanned']:,}; J-frameshifted {stats['frameshifted']:,} "
+            f"({100 * stats['frameshifted'] / stats['scanned']:.1f}%), "
+            f"{stats['productive_fs']:,} labelled productive; sampled {n_fs:,} + "
+            f"{len(reads) - n_fs:,} control",
+            flush=True,
+        )
         slug = path.name.split("_")[0]
         seqs = reads["sequence_alignment_aa"].tolist()
         row = {"dataset": name, **stats, "n_frameshift": n_fs, "n_control": len(reads) - n_fs}
@@ -126,8 +147,10 @@ def main() -> None:
 
         fs_mask = (reads["group"] == "frameshift").values
         pos = reads[fs_mask][["j_sequence_alignment", "j_germline_alignment"]].copy()
-        pos["dist"] = [first_indel_from_end(a, b) for a, b in
-                       zip(pos["j_sequence_alignment"], pos["j_germline_alignment"])]
+        pos["dist"] = [
+            first_indel_from_end(a, b)
+            for a, b in zip(pos["j_sequence_alignment"], pos["j_germline_alignment"])
+        ]
         pos = pos[["dist"]].assign(dataset=name)
         for tool in TOOLS:
             res = pd.read_csv(CACHE_DIR / f"{slug}_{tool}.csv")

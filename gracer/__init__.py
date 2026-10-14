@@ -37,7 +37,10 @@ from .exceptions import (
 def __getattr__(name: str) -> object:
     if name in ("DomainResult", "SequenceResult", "GracerResults"):
         from .models import DomainResult, GracerResults, SequenceResult
-        globals().update(DomainResult=DomainResult, SequenceResult=SequenceResult, GracerResults=GracerResults)
+
+        globals().update(
+            DomainResult=DomainResult, SequenceResult=SequenceResult, GracerResults=GracerResults
+        )
         return globals()[name]
     if name in (
         "number",
@@ -49,6 +52,7 @@ def __getattr__(name: str) -> object:
         from .output.writers import to_dataframe
         from .runner.core import number, stream
         from .runner.tables import annotate, number_dataframe
+
         globals().update(
             number=number,
             stream=stream,
@@ -59,6 +63,7 @@ def __getattr__(name: str) -> object:
         return globals()[name]
     if name in ("available_species", "scheme_supports_species"):
         from .runner.domains import available_species, scheme_supports_species
+
         globals().update(
             available_species=available_species,
             scheme_supports_species=scheme_supports_species,
@@ -66,6 +71,7 @@ def __getattr__(name: str) -> object:
         return globals()[name]
     if name in ("CHAIN_TYPE_TO_LOCUS", "LOCUS_TO_CHAIN"):
         from .loci import CHAIN_TYPE_TO_LOCUS, LOCUS_TO_CHAIN
+
         globals().update(
             CHAIN_TYPE_TO_LOCUS=CHAIN_TYPE_TO_LOCUS,
             LOCUS_TO_CHAIN=LOCUS_TO_CHAIN,
@@ -74,6 +80,7 @@ def __getattr__(name: str) -> object:
     if name in ("get_genedb_dataframe", "get_ogrdb_dataframe"):
         from .germline_db.sources.genedb import get_genedb_dataframe
         from .germline_db.sources.ogrdb import get_ogrdb_dataframe
+
         globals().update(
             get_genedb_dataframe=get_genedb_dataframe,
             get_ogrdb_dataframe=get_ogrdb_dataframe,
@@ -86,6 +93,7 @@ def __getattr__(name: str) -> object:
             get_database_info,
             init_build_config,
         )
+
         globals().update(
             build_database=build_database,
             export_lockfile=export_lockfile,
@@ -99,6 +107,7 @@ def __getattr__(name: str) -> object:
             list_ogrdb_available,
             list_vquest_available,
         )
+
         globals().update(
             list_ogrdb_available=list_ogrdb_available,
             list_genedb_available=list_genedb_available,

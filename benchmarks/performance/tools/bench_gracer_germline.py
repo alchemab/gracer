@@ -1,4 +1,5 @@
 """GRACER germline assignment timing benchmark."""
+
 from __future__ import annotations
 
 import shutil
@@ -18,6 +19,7 @@ from utils import (
 
 try:
     from gracer import number as _run_gracer
+
     HAS_GRACER = True
 except ImportError:
     HAS_GRACER = False
@@ -28,23 +30,27 @@ HAS_IGBLASTP = shutil.which("igblastp") is not None
 
 def time_gracer_germline(seqs: list[str], ncpu: int, backend: str, restrict) -> float:
     t0 = time.perf_counter()
-    _run_gracer(seqs, scheme=SCHEME, ncpu=ncpu, backend=backend,
-                assign_germline=True, restrict=restrict or None,
-                species=["Homo sapiens"])
+    _run_gracer(
+        seqs,
+        scheme=SCHEME,
+        ncpu=ncpu,
+        backend=backend,
+        assign_germline=True,
+        restrict=restrict or None,
+        species=["Homo sapiens"],
+    )
     return time.perf_counter() - t0
 
 
 def time_gracer_igblastp(seqs: list[str], ncpu: int, restrict) -> float:
     t0 = time.perf_counter()
-    _run_gracer(seqs, backend="igblastp", ncpu=ncpu,
-                restrict=restrict, species=["Homo sapiens"])
+    _run_gracer(seqs, backend="igblastp", ncpu=ncpu, restrict=restrict, species=["Homo sapiens"])
     return time.perf_counter() - t0
 
 
 def main() -> None:
     parser = make_bench_parser(__doc__ or "")
-    parser.add_argument("--backends", nargs="+", default=["hmmer", "nw"],
-                        choices=["hmmer", "nw"])
+    parser.add_argument("--backends", nargs="+", default=["hmmer", "nw"], choices=["hmmer", "nw"])
     args = parser.parse_args()
     if not HAS_GRACER:
         return
@@ -53,8 +59,7 @@ def main() -> None:
 
     def per_count(plain: list[str], _named) -> dict[str, list[float]]:
         if "nw" in args.backends:
-            time_gracer_germline(plain[:min(100, len(plain))], args.ncpu,
-                                 "nw", restrict)
+            time_gracer_germline(plain[: min(100, len(plain))], args.ncpu, "nw", restrict)
         out: dict[str, list[float]] = {}
         for backend in args.backends:
             key = f"gracer_{backend}_germline"

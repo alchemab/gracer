@@ -13,6 +13,7 @@ Attribution: the N- and C-terminal extension rules in ``_hmm_alignment_to_states
 and the greedy non-overlapping-domain selection in ``_parse_hmmer_query`` derived
 from ANARCI. See LICENSE.ANARCI.
 """
+
 from __future__ import annotations
 
 import functools
@@ -88,8 +89,8 @@ _hmm_cache: dict[tuple[Any, ...], list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]
 # IG chains only: TCR CDR3s are shorter (TRB median ~13, TRA ~12), and the same
 # boost shifts their CDR3/FWR4 residues by one IMGT position.
 _JUNCTION_STATE = 108  # V-J boundary in the concatenated 108+20 HMM
-_JUNCTION_II   = 0.93  # I→I probability at the V-J boundary (see sweep above)
-_JUNCTION_IM   = 1.0 - _JUNCTION_II
+_JUNCTION_II = 0.93  # I→I probability at the V-J boundary (see sweep above)
+_JUNCTION_IM = 1.0 - _JUNCTION_II
 _IG_CHAINS = IG_CHAINS  # module-level so benchmarks can patch the boost off
 
 
@@ -163,7 +164,11 @@ def get_hmm_length(species: str, ctype: str) -> int:
 
 
 def _hmm_alignment_to_states(
-    domain: Any, order: int, n: int, seq_length: int, hmm_length: int,
+    domain: Any,
+    order: int,
+    n: int,
+    seq_length: int,
+    hmm_length: int,
 ) -> StateVector:
     """
     Convert a pyhmmer alignment into an IMGT state vector.
@@ -195,7 +200,7 @@ def _hmm_alignment_to_states(
         if hmm_start > seq_start:
             n_pad = min(seq_start, hmm_start - seq_start)
         state_bytes = b"8" * n_pad + state_bytes
-        ref_bytes   = b"x" * n_pad + ref_bytes
+        ref_bytes = b"x" * n_pad + ref_bytes
         seq_start -= n_pad
         hmm_start -= n_pad
 
@@ -203,7 +208,7 @@ def _hmm_alignment_to_states(
     if n == 1 and seq_end < seq_length and IMGT_J_COMPLETE_STATE < hmm_end < hmm_length:
         n_pad = min(hmm_length - hmm_end, seq_length - seq_end)
         state_bytes += b"8" * n_pad
-        ref_bytes   += b"x" * n_pad
+        ref_bytes += b"x" * n_pad
         seq_end += n_pad
         hmm_end += n_pad
 
@@ -239,6 +244,7 @@ class _DomainRecord(NamedTuple):
     i_evalue/target_from/target_to are cached at construction time so sort-key
     lambdas don't re-hit Cython property descriptors on every comparison.
     """
+
     hit: Any
     domain: Any
     name: str
@@ -286,9 +292,15 @@ def _parse_hmmer_query(
         aln = domain.alignment
         candidates.append(
             _DomainRecord(
-                hit, domain, name, hmm_species, chain,
+                hit,
+                domain,
+                name,
+                hmm_species,
+                chain,
                 get_hmm_length(hmm_species, chain),
-                domain.i_evalue, aln.target_from, aln.target_to,
+                domain.i_evalue,
+                aln.target_from,
+                aln.target_to,
             )
         )
 
@@ -358,20 +370,31 @@ def run_hmmer(
     alignable = [i for i, (_, seq) in enumerate(sequence_list) if is_alignable(seq)]
     if len(alignable) < len(sequence_list):
         results: list[AlignmentResult] = [([], [], [], 0.0) for _ in sequence_list]
-        scanned = run_hmmer(
-            [sequence_list[i] for i in alignable], hmm_database, ncpu,
-            score_threshold, hmmer_species, restrict,
-        ) if alignable else []
+        scanned = (
+            run_hmmer(
+                [sequence_list[i] for i in alignable],
+                hmm_database,
+                ncpu,
+                score_threshold,
+                hmmer_species,
+                restrict,
+            )
+            if alignable
+            else []
+        )
         for i, res in zip(alignable, scanned):
             results[i] = res
         return results
 
     alphabet = pyhmmer.easel.Alphabet.amino()
     seq_block: pyhmmer.easel.DigitalSequenceBlock[pyhmmer.easel.Alphabet]
-    seq_block = pyhmmer.easel.DigitalSequenceBlock(alphabet, (
-        pyhmmer.easel.TextSequence(name=name.encode(), sequence=seq).digitize(alphabet)
-        for name, seq in sequence_list
-    ))
+    seq_block = pyhmmer.easel.DigitalSequenceBlock(
+        alphabet,
+        (
+            pyhmmer.easel.TextSequence(name=name.encode(), sequence=seq).digitize(alphabet)
+            for name, seq in sequence_list
+        ),
+    )
 
     species = species_filter(hmmer_species)
     hmms = _get_hmms(
@@ -390,9 +413,13 @@ def run_hmmer(
         for hmm, tophits in zip(
             hmms,
             pyhmmer.hmmer.hmmsearch(
-                hmms, seq_block,
+                hmms,
+                seq_block,
                 cpus=effective_cpus,
-                E=1e5, domE=1e5, Z=z_hmms, domZ=z_hmms,
+                E=1e5,
+                domE=1e5,
+                Z=z_hmms,
+                domZ=z_hmms,
             ),
         ):
             hmm_name = _as_str(hmm.name)
@@ -414,5 +441,3 @@ def run_hmmer(
         _parse_hmmer_query(pairs, len(seq), score_threshold, hmmer_species)
         for pairs, (_, seq) in zip(per_seq_pairs, sequence_list)
     ]
-
-

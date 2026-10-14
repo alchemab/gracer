@@ -1,5 +1,6 @@
 """Build configs: the presets, validation of a config or lockfile, and
 resolving which one a build uses."""
+
 from importlib.metadata import version as _pkg_version
 from pathlib import Path
 from typing import Any
@@ -75,17 +76,18 @@ def _expand_presets(presets: list[str], latest: bool = False) -> dict[str, Any]:
     """
     unknown = [p for p in presets if p not in _PRESETS]
     if unknown:
-        _fail(
-            f"Unknown preset(s) {unknown}. Choose from: {list(VALID_PRESETS)}."
-        )
+        _fail(f"Unknown preset(s) {unknown}. Choose from: {list(VALID_PRESETS)}.")
 
     ogrdb_species: list[dict[str, Any]] = []
     genedb_species: list[dict[str, Any]] = []
     vquest_species: list[dict[str, Any]] = []
     for name in presets:
         p = _PRESETS[name]
-        for _key, _dest in (("ogrdb", ogrdb_species), ("gene_db", genedb_species),
-                            ("v_quest", vquest_species)):
+        for _key, _dest in (
+            ("ogrdb", ogrdb_species),
+            ("gene_db", genedb_species),
+            ("v_quest", vquest_species),
+        ):
             _dest.extend(p.get(_key, {}).get("species", []))
 
     genedb_version = "latest" if latest else _PRESET_GENEDB_VERSION
@@ -185,10 +187,7 @@ def _check_loci(item: dict[str, Any], what: str) -> None:
             f"Did you mean `loci: [{loci}]`?"
         )
     if not isinstance(loci, list):
-        _fail(
-            f"loci for {label!r} in {what} must be a list, got "
-            f"{_describe_type(loci)}."
-        )
+        _fail(f"loci for {label!r} in {what} must be a list, got {_describe_type(loci)}.")
     bad = [x for x in loci if not isinstance(x, str)]
     if bad:
         _fail(
@@ -222,10 +221,7 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
             "enabled source (gene_db, ogrdb, v_quest, or custom_fasta)."
         )
     if not isinstance(cfg, dict):
-        _fail(
-            f"build config must be a mapping at the top level, got "
-            f"{_describe_type(cfg)}."
-        )
+        _fail(f"build config must be a mapping at the top level, got {_describe_type(cfg)}.")
 
     # Refused rather than warned about: a newer schema read as v1 would build
     # something other than what the file asks for, which is the drift lockfiles
@@ -245,10 +241,7 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
 
     custom_fasta = cfg.get("custom_fasta")
     if custom_fasta is not None and not isinstance(custom_fasta, list):
-        _fail(
-            f"custom_fasta must be a list of paths, got "
-            f"{_describe_type(custom_fasta)}."
-        )
+        _fail(f"custom_fasta must be a list of paths, got {_describe_type(custom_fasta)}.")
     for item in custom_fasta or []:
         if not isinstance(item, (str, dict)):
             _fail(
@@ -271,10 +264,7 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
     ):
         _require_species_list(_src_cfg.get("species"), f"{_src_name}.species")
         if _src_cfg.get("enabled", False) and not _src_cfg.get("species"):
-            _fail(
-                f"{_src_name}.enabled is true but {_src_name}.species "
-                "is empty or missing."
-            )
+            _fail(f"{_src_name}.enabled is true but {_src_name}.species is empty or missing.")
 
     # Reverse trap: species listed but not enabled. A disabled source is
     # skipped, so this is almost always a config mistake.
@@ -292,12 +282,8 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
             )
 
     ogrdb_version = ogrdb_cfg.get("version", "latest")
-    if ogrdb_version != "latest" and not (
-        isinstance(ogrdb_version, int) and ogrdb_version > 0
-    ):
-        _fail(
-            f'ogrdb.version must be a positive integer or "latest", got {ogrdb_version!r}.'
-        )
+    if ogrdb_version != "latest" and not (isinstance(ogrdb_version, int) and ogrdb_version > 0):
+        _fail(f'ogrdb.version must be a positive integer or "latest", got {ogrdb_version!r}.')
 
     for _src_name, _src_cfg in (("gene_db", gene_db_cfg), ("v_quest", v_quest_cfg)):
         _ver_re, _ver_hint = _VERSION_FORMATS[_src_name]
@@ -308,7 +294,9 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
     # Per-item checks, in source order. ogrdb has no per-species version syntax
     # to police.
     for _src_name, _src_cfg in (
-        ("ogrdb", ogrdb_cfg), ("gene_db", gene_db_cfg), ("v_quest", v_quest_cfg),
+        ("ogrdb", ogrdb_cfg),
+        ("gene_db", gene_db_cfg),
+        ("v_quest", v_quest_cfg),
     ):
         for item in _src_cfg.get("species") or []:
             _check_species_item(item, f"{_src_name}.species")
@@ -322,14 +310,16 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
             per_ver_str = str(per_ver)
             if per_ver_str != "latest" and not re.match(_ver_re, per_ver_str):
                 _fail(
-                    f'{_src_name} species version for {item.get("label")!r} '
+                    f"{_src_name} species version for {item.get('label')!r} "
                     f"must be {_ver_hint}, got {per_ver_str!r}."
                 )
 
 
-
 def _resolve_config(
-    build_config: str, presets: list[str] | None, has_cli_custom_fasta: bool, latest: bool,
+    build_config: str,
+    presets: list[str] | None,
+    has_cli_custom_fasta: bool,
+    latest: bool,
 ) -> tuple[dict[str, Any], Path]:
     """The build config to use, validated, and the directory its relative
     custom_fasta paths resolve against.

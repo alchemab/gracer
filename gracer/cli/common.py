@@ -46,6 +46,7 @@ def _die(message: str) -> NoReturn:
     _err.print(f"[bold red]Error:[/bold red] {message}")
     raise typer.Exit(1)
 
+
 def _version_callback(value: bool) -> None:
     if value:
         _console.print(_pkg_version("gracer"))
@@ -54,12 +55,16 @@ def _version_callback(value: bool) -> None:
 
 @app.callback()
 def _root(
-    version: Annotated[bool, typer.Option(
-        "--version", "-v",
-        help="Print version and exit",
-        callback=_version_callback,
-        is_eager=True,
-    )] = False,
+    version: Annotated[
+        bool,
+        typer.Option(
+            "--version",
+            "-v",
+            help="Print version and exit",
+            callback=_version_callback,
+            is_eager=True,
+        ),
+    ] = False,
 ) -> None:
     """AIRR-schema numbering, germline assignment, and region extraction for antibody (IG), TCR, VHH, and VNAR sequences."""
     return

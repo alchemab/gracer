@@ -20,6 +20,7 @@ Ground truth: canonical IMGT gap pattern of the called V-germline.
 
 Output: tsv (per-sequence per-tool) + printed summary.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -47,8 +48,11 @@ CDR2_END = 65
 def _load_bulk_heavy(n: int) -> list[str]:
     with gzip.open(DATA_FILE, "rt") as fh:
         df = pd.read_csv(fh, skiprows=1, low_memory=False)
-    seq_col = "sequence_alignment_aa" if "sequence_alignment_aa" in df else \
-              [c for c in df.columns if "sequence_alignment_aa" in c][0]
+    seq_col = (
+        "sequence_alignment_aa"
+        if "sequence_alignment_aa" in df
+        else [c for c in df.columns if "sequence_alignment_aa" in c][0]
+    )
     heavy = df[df[seq_col].notna()].copy()
     heavy["seq"] = heavy[seq_col].str.replace("-", "").str.upper()
     heavy = heavy[heavy["seq"].str.match(r"^[ACDEFGHIKLMNPQRSTVWY]+$", na=False)]
@@ -68,8 +72,7 @@ def _numbering_to_map(numbering) -> dict[int, str]:
 def _cdr2_pattern(numbering_map: dict[int, str] | None) -> str | None:
     if numbering_map is None:
         return None
-    return "".join("1" if numbering_map.get(p) else "0"
-                    for p in range(CDR2_START, CDR2_END + 1))
+    return "".join("1" if numbering_map.get(p) else "0" for p in range(CDR2_START, CDR2_END + 1))
 
 
 def _germline_cdr2_pattern(chain: str, gene_call: str) -> str | None:
@@ -81,15 +84,20 @@ def _germline_cdr2_pattern(chain: str, gene_call: str) -> str | None:
     for idx, (sp, gene_name) in enumerate(entry["names"]):
         if gene_name == base_call:
             row = bytes(entry["matrix"][idx]).decode("ascii")
-            return "".join("1" if row[p - 1] != "-" else "0"
-                            for p in range(CDR2_START, CDR2_END + 1))
+            return "".join(
+                "1" if row[p - 1] != "-" else "0" for p in range(CDR2_START, CDR2_END + 1)
+            )
     return None
 
 
 def _run_gracer(seqs: list[str], backend: str) -> list[dict]:
     result = gracer.number(
-        seqs, scheme="imgt", backend=backend, assign_germline=True,
-        species=["Homo sapiens"], restrict={"H"},
+        seqs,
+        scheme="imgt",
+        backend=backend,
+        assign_germline=True,
+        species=["Homo sapiens"],
+        restrict={"H"},
     )
     out = []
     for sr in result:
@@ -99,19 +107,25 @@ def _run_gracer(seqs: list[str], backend: str) -> list[dict]:
         d = sr.domains[0]
         gs = d.germlines or {}
         v_hit = gs.get("v_gene")
-        out.append({
-            "nmap": _numbering_to_map(d.numbering),
-            "v_gene": v_hit.gene if v_hit else None,
-            "v_identity": float(v_hit.identity) if v_hit else None,
-        })
+        out.append(
+            {
+                "nmap": _numbering_to_map(d.numbering),
+                "v_gene": v_hit.gene if v_hit else None,
+                "v_identity": float(v_hit.identity) if v_hit else None,
+            }
+        )
     return out
 
 
 def _run_anarci(seqs: list[str]) -> list[dict]:
     from anarci import anarci as anarci_fn
+
     named = [(f"seq_{i}", s) for i, s in enumerate(seqs)]
     numbering, alignment_details, _ = anarci_fn(
-        named, scheme="imgt", allow={"H"}, assign_germline=True,
+        named,
+        scheme="imgt",
+        allow={"H"},
+        assign_germline=True,
         allowed_species=["human"],
     )
     out = []
@@ -126,16 +140,19 @@ def _run_anarci(seqs: list[str]) -> list[dict]:
         v_pair = germlines.get("v_gene", [None, None])
         v_gene = v_pair[0][1] if v_pair[0] else None
         v_ident = v_pair[1]
-        out.append({
-            "nmap": _numbering_to_map(nlist),
-            "v_gene": v_gene,
-            "v_identity": v_ident,
-        })
+        out.append(
+            {
+                "nmap": _numbering_to_map(nlist),
+                "v_gene": v_gene,
+                "v_identity": v_ident,
+            }
+        )
     return out
 
 
 def _run_anarcii(seqs: list[str]) -> list[dict]:
     from anarcii import Anarcii
+
     m = Anarcii(seq_type="antibody", cpu=True, verbose=False)
     result = m.number(seqs)
     keys = sorted(result.keys(), key=lambda k: int(k.split()[-1]))
@@ -145,11 +162,13 @@ def _run_anarcii(seqs: list[str]) -> list[dict]:
         if entry.get("error") or not entry.get("numbering"):
             out.append({"nmap": None, "v_gene": None, "v_identity": None})
             continue
-        out.append({
-            "nmap": _numbering_to_map(entry["numbering"]),
-            "v_gene": None,
-            "v_identity": None,
-        })
+        out.append(
+            {
+                "nmap": _numbering_to_map(entry["numbering"]),
+                "v_gene": None,
+                "v_identity": None,
+            }
+        )
     return out
 
 
@@ -175,10 +194,10 @@ def main() -> None:
     rows = []
     for i in range(len(seqs)):
         patterns = {
-            "gracer-nw":    _cdr2_pattern(gr_nw[i]["nmap"]),
+            "gracer-nw": _cdr2_pattern(gr_nw[i]["nmap"]),
             "gracer-hmmer": _cdr2_pattern(gr_hmmer[i]["nmap"]),
-            "anarci":       _cdr2_pattern(an[i]["nmap"]),
-            "anarcii":      _cdr2_pattern(an2[i]["nmap"]),
+            "anarci": _cdr2_pattern(an[i]["nmap"]),
+            "anarcii": _cdr2_pattern(an2[i]["nmap"]),
         }
         non_null = [p for p in patterns.values() if p is not None]
         if len(non_null) < 2:
@@ -194,16 +213,18 @@ def main() -> None:
         is_disagreement = len(unique_patterns) > 1
 
         for tool_name, tp in patterns.items():
-            rows.append({
-                "seq_idx": i,
-                "tool": tool_name,
-                "tool_pattern": tp,
-                "ref_pattern": ref_pattern,
-                "v_gene": v_gene,
-                "v_identity": v_ident,
-                "is_disagreement": is_disagreement,
-                "n_unique_patterns_across_tools": len(unique_patterns),
-            })
+            rows.append(
+                {
+                    "seq_idx": i,
+                    "tool": tool_name,
+                    "tool_pattern": tp,
+                    "ref_pattern": ref_pattern,
+                    "v_gene": v_gene,
+                    "v_identity": v_ident,
+                    "is_disagreement": is_disagreement,
+                    "n_unique_patterns_across_tools": len(unique_patterns),
+                }
+            )
 
     df = pd.DataFrame(rows)
     df.to_csv(OUT_TSV, sep="\t", index=False)
@@ -214,13 +235,16 @@ def main() -> None:
 
     print("\n=== Cross-tool CDR2 disagreement on bulk heavy ===")
     print(f"  Total sequences processed: {n_seqs_total}")
-    print(f"  Sequences with any cross-tool CDR2 disagreement: "
-          f"{n_disagree} ({n_disagree/n_seqs_total*100:.2f}%)")
+    print(
+        f"  Sequences with any cross-tool CDR2 disagreement: "
+        f"{n_disagree} ({n_disagree / n_seqs_total * 100:.2f}%)"
+    )
 
     # Break down: how many tools disagreed?
     if n_disagree > 0:
-        by_n_unique = (disagree.drop_duplicates("seq_idx")
-                       .groupby("n_unique_patterns_across_tools").size())
+        by_n_unique = (
+            disagree.drop_duplicates("seq_idx").groupby("n_unique_patterns_across_tools").size()
+        )
         print("\n  Breakdown of disagreement complexity:")
         for k, v in by_n_unique.items():
             print(f"    {k} distinct CDR2 patterns across the 4 tools: {v} sequences")
@@ -233,8 +257,10 @@ def main() -> None:
     print("\n=== On the disagreement subset — which tool matches germline canonical? ===\n")
     disagree_with_ref = disagree[disagree["ref_pattern"].notna()]
     n_with_ref = disagree_with_ref["seq_idx"].nunique()
-    print(f"  {n_with_ref} disagreement-set sequences have a resolvable V-germline "
-          f"(subset scored below)\n")
+    print(
+        f"  {n_with_ref} disagreement-set sequences have a resolvable V-germline "
+        f"(subset scored below)\n"
+    )
 
     for tool, sub in disagree_with_ref.groupby("tool"):
         n = len(sub)
@@ -253,8 +279,10 @@ def main() -> None:
                 perfect += 1
         if total == 0:
             continue
-        print(f"  {tool:>15s}: {matches/total*100:6.3f}% per-pos ({matches}/{total}); "
-              f"matches canonical: {perfect}/{n} sequences ({perfect/n*100:.2f}%)")
+        print(
+            f"  {tool:>15s}: {matches / total * 100:6.3f}% per-pos ({matches}/{total}); "
+            f"matches canonical: {perfect}/{n} sequences ({perfect / n * 100:.2f}%)"
+        )
 
     # Bucket by V-identity too.
     print("\n=== Disagreement-set breakdown by SHM ===")
@@ -265,8 +293,7 @@ def main() -> None:
     ]
     for label, lo, hi in buckets:
         sub_all = disagree_with_ref[
-            (disagree_with_ref["v_identity"] >= lo)
-            & (disagree_with_ref["v_identity"] < hi)
+            (disagree_with_ref["v_identity"] >= lo) & (disagree_with_ref["v_identity"] < hi)
         ]
         n_seqs = sub_all["seq_idx"].nunique()
         if n_seqs == 0:
@@ -278,7 +305,7 @@ def main() -> None:
             for _, r in sub.iterrows():
                 if r["tool_pattern"] == r["ref_pattern"]:
                     perfect += 1
-            print(f"  {tool:>15s}: matches canonical {perfect}/{n} ({perfect/n*100:.2f}%)")
+            print(f"  {tool:>15s}: matches canonical {perfect}/{n} ({perfect / n * 100:.2f}%)")
 
 
 if __name__ == "__main__":

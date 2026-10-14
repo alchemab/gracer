@@ -11,6 +11,7 @@ D-D fusion detection uses GRACER's compiled-in defaults (_D2_MIN_SCORE and
 _D_MIN_SCORE in gracer/annotation/germline.py). Outputs that already exist
 are skipped, so delete gracer_results/ after changing the caller.
 """
+
 from __future__ import annotations
 
 import time
@@ -42,36 +43,46 @@ def process_pool(pool_path: Path) -> dict:
     seqs = df_in["sequence"].tolist()
     t0 = time.time()
     results = number(
-        seqs, scheme=SCHEME, ncpu=NCPU, backend=BACKEND,
-        assign_germline=True, assign_d_gene=True,
-        restrict=RESTRICT, species=SPECIES,
+        seqs,
+        scheme=SCHEME,
+        ncpu=NCPU,
+        backend=BACKEND,
+        assign_germline=True,
+        assign_d_gene=True,
+        restrict=RESTRICT,
+        species=SPECIES,
     )
     elapsed = time.time() - t0
 
     rows = []
     for in_row, r in zip(df_in.itertuples(index=False), results):
         d = r.domains[0] if r.domains else None
-        rows.append({
-            "cell": cell,
-            "donor": donor,
-            "isotype": in_row.isotype,
-            "source_file": in_row.source_file,
-            "sequence": in_row.sequence,
-            "chain_type": d.chain_type if d else None,
-            "v_call": _hit(d, "v_gene"),
-            "j_call": _hit(d, "j_gene"),
-            "d_call": _hit(d, "d_gene"),
-            "d_call_identity": _hit_id(d, "d_gene"),
-            "d2_call": _hit(d, "d2_gene"),
-            "d2_call_identity": _hit_id(d, "d2_gene"),
-            "cdr3_aa": d.cdr3_aa if d else None,
-            "cdr3_aa_len": len(d.cdr3_aa) if (d and d.cdr3_aa) else None,
-        })
+        rows.append(
+            {
+                "cell": cell,
+                "donor": donor,
+                "isotype": in_row.isotype,
+                "source_file": in_row.source_file,
+                "sequence": in_row.sequence,
+                "chain_type": d.chain_type if d else None,
+                "v_call": _hit(d, "v_gene"),
+                "j_call": _hit(d, "j_gene"),
+                "d_call": _hit(d, "d_gene"),
+                "d_call_identity": _hit_id(d, "d_gene"),
+                "d2_call": _hit(d, "d2_gene"),
+                "d2_call_identity": _hit_id(d, "d2_gene"),
+                "cdr3_aa": d.cdr3_aa if d else None,
+                "cdr3_aa_len": len(d.cdr3_aa) if (d and d.cdr3_aa) else None,
+            }
+        )
     out = pd.DataFrame(rows)
     out.to_csv(out_path, index=False, compression="gzip")
     return {
-        "cell": cell, "donor": donor, "status": "ok",
-        "n": len(rows), "elapsed_s": round(elapsed, 1),
+        "cell": cell,
+        "donor": donor,
+        "status": "ok",
+        "n": len(rows),
+        "elapsed_s": round(elapsed, 1),
         "out": str(out_path),
     }
 

@@ -3,6 +3,7 @@
 Each fires at most once per process and is printed by the main process only:
 pool workers hand back a message or a flag instead (see workers._RowOutput).
 """
+
 import sys
 from collections.abc import Iterable
 
@@ -58,7 +59,7 @@ def _notify_nw_truncation(message: str | None) -> None:
 
 
 def _maybe_notify_nw_truncation(results: list[SequenceResult]) -> None:
-    if not _nw_truncation_notified:   # skip the scan once the notice is out
+    if not _nw_truncation_notified:  # skip the scan once the notice is out
         _notify_nw_truncation(_nw_truncation_message(results))
 
 
@@ -81,7 +82,8 @@ def _notify_unnumbered(found: bool, scheme: str) -> None:
     _unnumbered_notified = True
     scheme = scheme.lower()
     hint = (
-        "" if scheme == "imgt"
+        ""
+        if scheme == "imgt"
         else f" Re-run with -s imgt, which numbers CDR3s up to {_CDR3_LIMIT['imgt']} residues."
     )
     print(
@@ -90,12 +92,13 @@ def _notify_unnumbered(found: bool, scheme: str) -> None:
         f"A CDR needed more insertion codes than {scheme} has (A-Z, then AA-ZZ): "
         f"it numbers a heavy CDR3 of up to {_CDR3_LIMIT.get(scheme, '?')} residues "
         f"(IMGT definition).{hint}",
-        file=sys.stderr, flush=True,
+        file=sys.stderr,
+        flush=True,
     )
 
 
 def _maybe_notify_unnumbered(results: list[SequenceResult], scheme: str) -> None:
-    if not _unnumbered_notified:   # skip the scan once the notice is out
+    if not _unnumbered_notified:  # skip the scan once the notice is out
         _notify_unnumbered(any(r.unnumbered_domains for r in results), scheme)
 
 
@@ -117,7 +120,8 @@ def _maybe_warn_no_c_genes(assign_c_gene: bool, species: list[str] | None) -> No
         f"no C-gene references{scope}, so c_call will be empty. IMGT/GENE-DB "
         "builds carry V/J/D genes only; add an OGRDB source or a custom FASTA "
         "with C-REGION records to the build config.",
-        file=sys.stderr, flush=True,
+        file=sys.stderr,
+        flush=True,
     )
 
 
@@ -145,18 +149,16 @@ def _maybe_warn_empty_filter(
     if not all_profiles:
         return  # empty DB — surfaced by DatabaseError paths, not this warning
     _empty_filter_notified = True
-    db_chains  = sorted({p.chain_type for p in all_profiles})
-    db_species = sorted({p.species    for p in all_profiles})
+    db_chains = sorted({p.chain_type for p in all_profiles})
+    db_species = sorted({p.species for p in all_profiles})
     reasons: list[str] = []
     if hmmer_species and not get_filtered_profiles(database, hmmer_species, None):
         reasons.append(
-            f"species={sorted(hmmer_species)!r} matches no profile "
-            f"(DB species: {db_species!r})"
+            f"species={sorted(hmmer_species)!r} matches no profile (DB species: {db_species!r})"
         )
     if restrict and not get_filtered_profiles(database, None, restrict):
         reasons.append(
-            f"restrict={sorted(restrict)!r} matches no profile "
-            f"(DB chain_types: {db_chains!r})"
+            f"restrict={sorted(restrict)!r} matches no profile (DB chain_types: {db_chains!r})"
         )
     if not reasons:
         reasons.append(
@@ -166,9 +168,11 @@ def _maybe_warn_empty_filter(
         )
     print(
         "gracer: profile filter eliminated every HMM in the database — every "
-        "sequence will return 0 domains. " + "; ".join(reasons) +
-        ". Rebuild the DB to include the missing profiles, or drop the filter.",
-        file=sys.stderr, flush=True,
+        "sequence will return 0 domains. "
+        + "; ".join(reasons)
+        + ". Rebuild the DB to include the missing profiles, or drop the filter.",
+        file=sys.stderr,
+        flush=True,
     )
 
 
@@ -195,7 +199,7 @@ def _maybe_notify_unalignable(ids: Iterable[str], sequences: Iterable[str]) -> N
                 f"gracer: sequence {sid!r} contains {shown!r}, which is not an "
                 "amino-acid code; sequences with characters outside the amino-acid "
                 "alphabet are left unannotated (annotated=F).",
-                file=sys.stderr, flush=True,
+                file=sys.stderr,
+                flush=True,
             )
             return
-

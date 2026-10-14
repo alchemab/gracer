@@ -138,9 +138,7 @@ def read_alignment(
             species_str = key_to_label(stem[:-2])
             chain, gene_type = stem[-2], stem[-1]
             if gene_type == "J":
-                print(
-                    f"  Warning: {species_str} {chain} — no J genes found, chain will be V-only"
-                )
+                print(f"  Warning: {species_str} {chain} — no J genes found, chain will be V-only")
             else:
                 print(f"  Warning: {species_str} {chain} {gene_type} genes not found")
         else:
@@ -197,16 +195,14 @@ def _format_j(seq: str, chain_type: str) -> str:
     head = 14 - fr4
     return (
         "." * (fr4 + 9 - 14)
-        + aa[max(0, anchor - head):anchor].rjust(head, ".")
-        + aa[anchor:anchor + fr4].ljust(fr4, ".")
+        + aa[max(0, anchor - head) : anchor].rjust(head, ".")
+        + aa[anchor : anchor + fr4].ljust(fr4, ".")
     )
 
 
 def format_j_genes(jalignments: Alignments) -> Alignments:
     return {
-        (species, chain_type): {
-            key: _format_j(seq, chain_type) for key, seq in genes.items()
-        }
+        (species, chain_type): {key: _format_j(seq, chain_type) for key, seq in genes.items()}
         for (species, chain_type), genes in jalignments.items()
     }
 
@@ -218,6 +214,7 @@ def j_cdr3_heads(jalignments: Alignments) -> Alignments:
     long J's CDR3 contribution (IGHJ6's YYYYYGMDV becomes MDV). D calling needs
     all of it to tell J-encoded residues from D.
     """
+
     def head(seq: str, chain_type: str) -> str:
         aa = seq.replace(".", "")
         anchor = _j_anchor(aa, chain_type)
@@ -246,7 +243,8 @@ def format_v_genes(valignments: Alignments) -> tuple[Alignments, list[str]]:
 
 
 def putative_alignments(
-    vsequences: Alignments, jsequences: Alignments,
+    vsequences: Alignments,
+    jsequences: Alignments,
 ) -> dict[str, dict[str, str]]:
     """Every V joined to every J of its species and chain, one alignment per
     ``{species}_{chain}`` (its HMM's name), in *vsequences* order."""
@@ -341,7 +339,12 @@ def write_germlines(
             for (_, gene), seq in genes.items():
                 target[gene] = seq.replace(".", "-")
 
-    for section, section_data in (("V_nt", v_nt), ("J_nt", j_nt), ("D_nt", d_nt), ("J_cdr3", j_cdr3)):
+    for section, section_data in (
+        ("V_nt", v_nt),
+        ("J_nt", j_nt),
+        ("D_nt", d_nt),
+        ("J_cdr3", j_cdr3),
+    ):
         for (species, chain_type), genes in (section_data or {}).items():
             target = genes_for(section, chain_type, species)
             for (_, allele), seq in genes.items():
@@ -388,8 +391,12 @@ def main(
     # Discover any custom species present in fasta/ that aren't in the hardcoded lists
     _known_ig = set(all_species)
     _known_tr = set(all_tr_species)
-    custom_ig = sorted({f.stem[:-3] for f in fasta_path.glob("*_[HKL]V.fasta") if f.stem[:-3] not in _known_ig})
-    custom_tr = sorted({f.stem[:-3] for f in fasta_path.glob("*_[ABGD]V.fasta") if f.stem[:-3] not in _known_tr})
+    custom_ig = sorted(
+        {f.stem[:-3] for f in fasta_path.glob("*_[HKL]V.fasta") if f.stem[:-3] not in _known_ig}
+    )
+    custom_tr = sorted(
+        {f.stem[:-3] for f in fasta_path.glob("*_[ABGD]V.fasta") if f.stem[:-3] not in _known_tr}
+    )
 
     ig_species = list(all_species) + custom_ig
     tr_species = list(all_tr_species) + custom_tr
@@ -425,7 +432,8 @@ def main(
                     )
                     every[(species, chain_type)] = alleles
                     single[(species, chain_type)] = {
-                        key: seq for key, seq in alleles.items()
+                        key: seq
+                        for key, seq in alleles.items()
                         if key[1].split("*")[-1].strip() == "01"
                     }
         if empty_note and not found:
@@ -484,17 +492,17 @@ def main(
     d_nt_alignments: Alignments = {}
 
     if fasta_nt_path.is_dir():
-        all_chain_species = [
-            (sp, ct)
-            for sp in ig_species for ct in "HKL"
-        ] + [
-            (sp, ct)
-            for sp in tr_species for ct in "ABGD"
+        all_chain_species = [(sp, ct) for sp in ig_species for ct in "HKL"] + [
+            (sp, ct) for sp in tr_species for ct in "ABGD"
         ]
         nt_header_printed = False
         for species, chain_type in all_chain_species:
             loaded = []
-            for gene_type, storage in (("V", v_nt_alignments), ("J", j_nt_alignments), ("D", d_nt_alignments)):
+            for gene_type, storage in (
+                ("V", v_nt_alignments),
+                ("J", j_nt_alignments),
+                ("D", d_nt_alignments),
+            ):
                 nt_file = fasta_nt_path / f"{species}_{chain_type}{gene_type}.fasta"
                 if nt_file.is_file():
                     genes = read_nt_alignment(nt_file)

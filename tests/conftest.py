@@ -44,6 +44,7 @@ def _restore_db(src: Path) -> None:
     # they must be cleared so the next call re-reads the restored file.
     from gracer.numbering import hmm as _hmm_mod
     from gracer.numbering import profiles as _profiles_mod
+
     _hmm_mod._hmm_cache.clear()
     _hmm_mod.get_hmm_length.cache_clear()
     _profiles_mod._profile_cache.clear()

@@ -25,6 +25,7 @@ concurrently active, so a point measured while the machine is busy reads
 low; a single run of the multiprocessing tools is not reproducible enough
 to quote on its own.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -50,9 +51,13 @@ TOOLS_DIR = Path(__file__).parent / "tools"
 # tools not listed here, such as the opt-in _number/_annotate variants, are
 # appended rather than dropped.
 LEGEND_ORDER = [
-    "gracer_hmmer", "gracer_nw", "antpack_batch", "immunum_polars",
+    "gracer_hmmer",
+    "gracer_nw",
+    "antpack_batch",
+    "immunum_polars",
     "immunum_polars_streaming",
-    "anarci", "anarci_1cpu",
+    "anarci",
+    "anarci_1cpu",
 ]
 
 # ── Tool definitions ──────────────────────────────────────────────────────────
@@ -64,27 +69,44 @@ _TOOL_SPECS: list[tuple[str, Path, list[str]]] = [
     # The unsuffixed gracer entries measure stream(); the _number / _annotate
     # variants are opt-in (they are the same pipeline with different result
     # handling, so running all six by default would triple the sweep).
-    ("gracer_hmmer",   TOOLS_DIR / "bench_gracer_memory.py",   ["--backend", "hmmer"]),
-    ("gracer_nw",      TOOLS_DIR / "bench_gracer_memory.py",   ["--backend", "nw"]),
-    ("gracer_hmmer_number",   TOOLS_DIR / "bench_gracer_memory.py",
-     ["--backend", "hmmer", "--api", "number"]),
-    ("gracer_nw_number",      TOOLS_DIR / "bench_gracer_memory.py",
-     ["--backend", "nw", "--api", "number"]),
-    ("gracer_hmmer_annotate", TOOLS_DIR / "bench_gracer_memory.py",
-     ["--backend", "hmmer", "--api", "annotate"]),
-    ("gracer_nw_annotate",    TOOLS_DIR / "bench_gracer_memory.py",
-     ["--backend", "nw", "--api", "annotate"]),
-    ("antpack_batch",  TOOLS_DIR / "bench_antpack_memory.py",  []),
-    ("immunum_polars", TOOLS_DIR / "bench_immunum_memory.py",  []),
+    ("gracer_hmmer", TOOLS_DIR / "bench_gracer_memory.py", ["--backend", "hmmer"]),
+    ("gracer_nw", TOOLS_DIR / "bench_gracer_memory.py", ["--backend", "nw"]),
+    (
+        "gracer_hmmer_number",
+        TOOLS_DIR / "bench_gracer_memory.py",
+        ["--backend", "hmmer", "--api", "number"],
+    ),
+    (
+        "gracer_nw_number",
+        TOOLS_DIR / "bench_gracer_memory.py",
+        ["--backend", "nw", "--api", "number"],
+    ),
+    (
+        "gracer_hmmer_annotate",
+        TOOLS_DIR / "bench_gracer_memory.py",
+        ["--backend", "hmmer", "--api", "annotate"],
+    ),
+    (
+        "gracer_nw_annotate",
+        TOOLS_DIR / "bench_gracer_memory.py",
+        ["--backend", "nw", "--api", "annotate"],
+    ),
+    ("antpack_batch", TOOLS_DIR / "bench_antpack_memory.py", []),
+    ("immunum_polars", TOOLS_DIR / "bench_immunum_memory.py", []),
     # Same plugin on Polars' streaming engine (scan -> number -> sink), the
     # route that keeps immunum's memory bounded; see the tool's docstring.
     ("immunum_polars_streaming", TOOLS_DIR / "bench_immunum_streaming_memory.py", []),
-    ("anarci",         TOOLS_DIR / "bench_anarci_memory.py",   []),
-    ("anarci_1cpu",    TOOLS_DIR / "bench_anarci_memory.py",   ["--ncpu", "1", "--label", "anarci_1cpu"]),
+    ("anarci", TOOLS_DIR / "bench_anarci_memory.py", []),
+    (
+        "anarci_1cpu",
+        TOOLS_DIR / "bench_anarci_memory.py",
+        ["--ncpu", "1", "--label", "anarci_1cpu"],
+    ),
 ]
 
 
 # ── Subprocess runner ─────────────────────────────────────────────────────────
+
 
 def run_tool_subprocess(
     script: Path,
@@ -95,10 +117,14 @@ def run_tool_subprocess(
 ) -> dict | None:
     """Spawn script in a fresh interpreter, return parsed JSON dict or None on error."""
     cmd = [
-        sys.executable, str(script),
-        "--dataset", dataset,
-        "--n", str(n),
-        "--ncpu", str(ncpu),
+        sys.executable,
+        str(script),
+        "--dataset",
+        dataset,
+        "--n",
+        str(n),
+        "--ncpu",
+        str(ncpu),
         *extra_args,
     ]
     try:
@@ -108,7 +134,9 @@ def run_tool_subprocess(
         return None
 
     if result.returncode != 0:
-        stderr_snippet = result.stderr.strip().splitlines()[-1] if result.stderr.strip() else "(no stderr)"
+        stderr_snippet = (
+            result.stderr.strip().splitlines()[-1] if result.stderr.strip() else "(no stderr)"
+        )
         print(f"FAILED (exit {result.returncode}: {stderr_snippet})", flush=True)
         return None
 
@@ -144,6 +172,7 @@ def run_tool_subprocess(
 
 # ── Benchmark coordinator ─────────────────────────────────────────────────────
 
+
 def run_memory_benchmark(
     dataset: str,
     counts: list[int],
@@ -153,8 +182,9 @@ def run_memory_benchmark(
 ) -> pd.DataFrame:
     rows = []
 
-    specs = [(name, script, extra) for name, script, extra in _TOOL_SPECS
-             if name not in exclude_tools]
+    specs = [
+        (name, script, extra) for name, script, extra in _TOOL_SPECS if name not in exclude_tools
+    ]
 
     for n in counts:
         print(f"\n── N = {n:,} ─────────────────────────────────")
@@ -177,26 +207,32 @@ def run_memory_benchmark(
             elapsed = statistics.median(secs)
             if repeats > 1:
                 spread = max(mems) - min(mems)
-                print(f"{mem:7.1f} MB  {elapsed:.1f}s   "
-                      f"(median of {len(mems)}, spread {spread:.0f} MB)", flush=True)
+                print(
+                    f"{mem:7.1f} MB  {elapsed:.1f}s   "
+                    f"(median of {len(mems)}, spread {spread:.0f} MB)",
+                    flush=True,
+                )
             else:
                 print(f"{mem:7.1f} MB  {elapsed:.1f}s", flush=True)
-            rows.append({
-                "tool": tool_name,
-                "dataset": dataset,
-                "n": n,
-                "peak_mb": mem,
-                "peak_rss_mb": statistics.median(rsss),
-                "metric": "footprint",
-                "elapsed_s": elapsed,
-                "repeats": len(mems),
-                "spread_mb": max(mems) - min(mems),
-            })
+            rows.append(
+                {
+                    "tool": tool_name,
+                    "dataset": dataset,
+                    "n": n,
+                    "peak_mb": mem,
+                    "peak_rss_mb": statistics.median(rsss),
+                    "metric": "footprint",
+                    "elapsed_s": elapsed,
+                    "repeats": len(mems),
+                    "spread_mb": max(mems) - min(mems),
+                }
+            )
 
     return pd.DataFrame(rows)
 
 
 # ── Plotting ──────────────────────────────────────────────────────────────────
+
 
 def plot_results(df: pd.DataFrame, dataset: str, out_dir: Path) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -209,17 +245,21 @@ def plot_results(df: pd.DataFrame, dataset: str, out_dir: Path) -> None:
     fig.subplots_adjust(left=0.06, right=0.88)
     handles = []
 
-    for ax, (y_col, ylabel, panel, title) in zip(axes, [
-        ("peak_mb", "Peak memory delta (MB)", "a", "Peak memory usage"),
-        ("peak_mb", "MB per 1k sequences", "b", "Memory efficiency"),
-    ]):
+    for ax, (y_col, ylabel, panel, title) in zip(
+        axes,
+        [
+            ("peak_mb", "Peak memory delta (MB)", "a", "Peak memory usage"),
+            ("peak_mb", "MB per 1k sequences", "b", "Memory efficiency"),
+        ],
+    ):
         for tool in present:
             sub = df[df["tool"] == tool].sort_values("n")
             y = sub[y_col].clip(lower=0.01)
             if ax is axes[1]:
                 y = y / (sub["n"] / 1000)
-            line, = ax.plot(
-                sub["n"], y,
+            (line,) = ax.plot(
+                sub["n"],
+                y,
                 label=label_for(tool).replace("\n", " "),
                 color=colour[tool],
                 **style_for(tool),
@@ -252,27 +292,49 @@ def plot_results(df: pd.DataFrame, dataset: str, out_dir: Path) -> None:
 
 # ── CLI ───────────────────────────────────────────────────────────────────────
 
+
 def main() -> None:
     all_tool_names = [name for name, _, _ in _TOOL_SPECS]
     parser = argparse.ArgumentParser(
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("--datasets", nargs="+", default=["oas_heavy"],
-                        choices=list(DATASETS), metavar="DATASET")
-    parser.add_argument("--counts", nargs="+", type=int,
-                        default=[1_000, 5_000, 10_000, 50_000, 100_000], metavar="N")
+    parser.add_argument(
+        "--datasets", nargs="+", default=["oas_heavy"], choices=list(DATASETS), metavar="DATASET"
+    )
+    parser.add_argument(
+        "--counts",
+        nargs="+",
+        type=int,
+        default=[1_000, 5_000, 10_000, 50_000, 100_000],
+        metavar="N",
+    )
     parser.add_argument("--ncpu", type=int, default=10)
-    parser.add_argument("--exclude-tools", nargs="+", default=[],
-                        choices=all_tool_names, metavar="TOOL",
-                        help="Tools to skip (e.g. --exclude-tools antpack_batch)")
-    parser.add_argument("--tools", nargs="+", default=None,
-                        choices=all_tool_names, metavar="TOOL",
-                        help="Run only these tools (default: everything except the "
-                             "gracer _number/_annotate API variants)")
-    parser.add_argument("--repeats", type=int, default=1, metavar="N",
-                        help="Run each point N times and record the median "
-                             "(recommended: 3 for the gracer/anarci pool tools)")
+    parser.add_argument(
+        "--exclude-tools",
+        nargs="+",
+        default=[],
+        choices=all_tool_names,
+        metavar="TOOL",
+        help="Tools to skip (e.g. --exclude-tools antpack_batch)",
+    )
+    parser.add_argument(
+        "--tools",
+        nargs="+",
+        default=None,
+        choices=all_tool_names,
+        metavar="TOOL",
+        help="Run only these tools (default: everything except the "
+        "gracer _number/_annotate API variants)",
+    )
+    parser.add_argument(
+        "--repeats",
+        type=int,
+        default=1,
+        metavar="N",
+        help="Run each point N times and record the median "
+        "(recommended: 3 for the gracer/anarci pool tools)",
+    )
     parser.add_argument("--outdir", type=Path, default=RESULTS_DIR)
     args = parser.parse_args()
 
@@ -280,17 +342,15 @@ def main() -> None:
     if args.tools:
         exclude = {n for n in all_tool_names if n not in set(args.tools)}
     else:
-        exclude = {n for n in all_tool_names
-                   if n.endswith(("_number", "_annotate"))}
+        exclude = {n for n in all_tool_names if n.endswith(("_number", "_annotate"))}
     exclude |= set(args.exclude_tools)
     all_frames = []
 
     for dataset in args.datasets:
-        print(f"\n{'='*60}\nDataset: {dataset}\n{'='*60}")
+        print(f"\n{'=' * 60}\nDataset: {dataset}\n{'=' * 60}")
         print(f"  ncpu={args.ncpu}, counts={args.counts}")
 
-        df = run_memory_benchmark(dataset, args.counts, args.ncpu, exclude,
-                                  repeats=args.repeats)
+        df = run_memory_benchmark(dataset, args.counts, args.ncpu, exclude, repeats=args.repeats)
         if df.empty:
             print("  No results collected for this dataset.")
             continue

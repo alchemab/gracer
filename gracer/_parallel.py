@@ -2,6 +2,7 @@
 
 Leaf module: imports nothing from gracer.
 """
+
 from __future__ import annotations
 
 import math
@@ -13,7 +14,9 @@ _R = TypeVar("_R")
 
 
 def map_chunks(
-    fn: Callable[[list[_T]], _R], items: list[_T], ncpu: int | None,
+    fn: Callable[[list[_T]], _R],
+    items: list[_T],
+    ncpu: int | None,
 ) -> list[_R]:
     """``fn`` over ``ncpu`` contiguous chunks of ``items`` in a thread pool,
     one result per chunk, in order.
@@ -26,6 +29,6 @@ def map_chunks(
     if not ncpu or ncpu <= 1 or len(items) < 2:
         return [fn(items)]
     size = math.ceil(len(items) / ncpu)
-    chunks = [items[i:i + size] for i in range(0, len(items), size)]
+    chunks = [items[i : i + size] for i in range(0, len(items), size)]
     with ThreadPoolExecutor(max_workers=ncpu) as ex:
         return list(ex.map(fn, chunks))

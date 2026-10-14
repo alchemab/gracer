@@ -6,6 +6,7 @@
 alignment and numbering phases, so timing all three shows what the result
 handling on top of that costs.
 """
+
 from __future__ import annotations
 
 import sys
@@ -25,6 +26,7 @@ from utils import (
 
 try:
     import gracer
+
     HAS_GRACER = True
 except ImportError:
     HAS_GRACER = False
@@ -33,16 +35,18 @@ except ImportError:
 APIS = ("number", "stream", "annotate")
 
 
-def time_gracer(seqs: list[str], ncpu: int, backend: str, restrict,
-                api: str = "number", scheme: str = SCHEME) -> float:
+def time_gracer(
+    seqs: list[str], ncpu: int, backend: str, restrict, api: str = "number", scheme: str = SCHEME
+) -> float:
     """Wall time for one gracer call. ``annotate`` writes to a temp file that
     is discarded, so the measurement includes output formatting and IO.
 
     ``scheme`` defaults to IMGT. Every scheme runs the same interpreter, but
     the tables differ (AHo also goes through ``gap_missing`` for its extra
     C-terminal position), so measure the others when the engine changes."""
-    kw = dict(scheme=scheme, ncpu=ncpu, backend=backend,
-              restrict=restrict, species=["Homo sapiens"])
+    kw = dict(
+        scheme=scheme, ncpu=ncpu, backend=backend, restrict=restrict, species=["Homo sapiens"]
+    )
     if api == "annotate":
         with tempfile.TemporaryDirectory(prefix="gracer_speed_") as td:
             out = str(Path(td) / "out.tsv")
@@ -60,14 +64,22 @@ def time_gracer(seqs: list[str], ncpu: int, backend: str, restrict,
 
 def main() -> None:
     parser = make_bench_parser(__doc__ or "")
-    parser.add_argument("--backends", nargs="+", default=["hmmer", "nw"],
-                        choices=["hmmer", "nw"])
-    parser.add_argument("--apis", nargs="+", default=["number"], choices=APIS,
-                        help="Entry points to time (default: number)")
-    parser.add_argument("--schemes", nargs="+", default=[SCHEME],
-                        choices=["imgt", "chothia", "kabat", "martin", "aho"],
-                        help="Numbering schemes to time (default: imgt). Non-IMGT "
-                             "schemes use a different numbering path.")
+    parser.add_argument("--backends", nargs="+", default=["hmmer", "nw"], choices=["hmmer", "nw"])
+    parser.add_argument(
+        "--apis",
+        nargs="+",
+        default=["number"],
+        choices=APIS,
+        help="Entry points to time (default: number)",
+    )
+    parser.add_argument(
+        "--schemes",
+        nargs="+",
+        default=[SCHEME],
+        choices=["imgt", "chothia", "kabat", "martin", "aho"],
+        help="Numbering schemes to time (default: imgt). Non-IMGT "
+        "schemes use a different numbering path.",
+    )
     args = parser.parse_args()
     if not HAS_GRACER:
         return
@@ -77,7 +89,7 @@ def main() -> None:
     def per_count(plain: list[str], _named) -> dict[str, list[float]]:
         # Warmup: nw uses Numba JIT — pay compile cost off the clock.
         if "nw" in args.backends:
-            time_gracer(plain[:min(100, len(plain))], args.ncpu, "nw", restrict)
+            time_gracer(plain[: min(100, len(plain))], args.ncpu, "nw", restrict)
         out: dict[str, list[float]] = {}
         for backend in args.backends:
             for api in args.apis:
@@ -85,15 +97,17 @@ def main() -> None:
                     # "gracer_hmmer" stays the key for number() under imgt, so
                     # existing result files and plots keep working; other APIs
                     # and schemes get a suffix.
-                    key = (f"gracer_{backend}"
-                           + ("" if api == "number" else f"_{api}")
-                           + ("" if scheme == SCHEME else f"_{scheme}"))
-                    label = (f"GRACER-{backend} {api}() "
-                             f"[{scheme}] (ncpu={args.ncpu})")
+                    key = (
+                        f"gracer_{backend}"
+                        + ("" if api == "number" else f"_{api}")
+                        + ("" if scheme == SCHEME else f"_{scheme}")
+                    )
+                    label = f"GRACER-{backend} {api}() [{scheme}] (ncpu={args.ncpu})"
                     out[key] = repeat_time(
                         label,
                         lambda b=backend, a=api, s=scheme: time_gracer(
-                            plain, args.ncpu, b, restrict, a, s),
+                            plain, args.ncpu, b, restrict, a, s
+                        ),
                         args.repeats,
                     )
         return out

@@ -6,6 +6,7 @@ sequences against 1,128 MB at 2,500). These pin the two mechanisms that
 replaced it: counting the input when that is cheap, and growing the pool when
 it is not.
 """
+
 from __future__ import annotations
 
 import pytest
@@ -59,7 +60,7 @@ class TestCountInputSequences:
         csv.write_text("sequence_aa\nAAA\nBBB\n")
         assert _count_input_sequences(csv) == 2
         csv2 = tmp_path / "in2.csv"
-        csv2.write_text("sequence_aa\nAAA\nBBB")       # no trailing newline
+        csv2.write_text("sequence_aa\nAAA\nBBB")  # no trailing newline
         assert _count_input_sequences(csv2) == 2
 
     def test_uncountable_inputs_return_none(self, tmp_path):
@@ -134,10 +135,10 @@ class TestPooledNumberMatchesSerial:
         assert len(serial) == len(pooled)
         for a, b in zip(serial, pooled):
             assert a.domains, "every input is an antibody chain"
-            assert [(d.chain_type, d.species) for d in a.domains] == \
-                [(d.chain_type, d.species) for d in b.domains]
-            assert [list(d.numbering) for d in a.domains] == \
-                [list(d.numbering) for d in b.domains]
+            assert [(d.chain_type, d.species) for d in a.domains] == [
+                (d.chain_type, d.species) for d in b.domains
+            ]
+            assert [list(d.numbering) for d in a.domains] == [list(d.numbering) for d in b.domains]
 
 
 class TestGrowingPool:
@@ -242,8 +243,9 @@ class TestPooledStreamMatchesSerial:
     def test_annotate_counted_input(self, tmp_path, small_stream_pool, backend, annotate_regions):
         from gracer import annotate
 
-        kw = dict(backend=backend, annotate_regions=annotate_regions,
-                  assign_germline=True, batch_size=25)
+        kw = dict(
+            backend=backend, annotate_regions=annotate_regions, assign_germline=True, batch_size=25
+        )
         serial, pooled = tmp_path / "serial.tsv", tmp_path / "pooled.tsv"
         annotate(_STREAM_SEQS, str(serial), ncpu=1, **kw)
         assert small_stream_pool == []
@@ -270,7 +272,12 @@ class TestPooledStreamMatchesSerial:
 
     @pytest.mark.parametrize("backend", ["hmmer", "nw"])
     def test_annotate_long_cdr3_under_chothia(
-        self, tmp_path, small_stream_pool, backend, monkeypatch, capsys,
+        self,
+        tmp_path,
+        small_stream_pool,
+        backend,
+        monkeypatch,
+        capsys,
     ):
         """Workers drop the domain Chothia declines (BLV1H12, 63-residue CDR3)
         and number BOV2's 61 with two-letter codes, exactly as ncpu=1 does,
@@ -317,8 +324,9 @@ class TestPooledStreamMatchesSerial:
         assert ("grow", 4) in small_stream_pool
         assert [r.sequence_id for r in pooled] == [i for i, _ in pairs]
         for a, b in zip(serial, pooled):
-            assert [(d.chain_type, d.start, d.end, list(d.numbering)) for d in a.domains] == \
-                [(d.chain_type, d.start, d.end, list(d.numbering)) for d in b.domains]
+            assert [(d.chain_type, d.start, d.end, list(d.numbering)) for d in a.domains] == [
+                (d.chain_type, d.start, d.end, list(d.numbering)) for d in b.domains
+            ]
 
     def test_abandoned_stream_terminates_its_pool(self, small_stream_pool):
         from gracer import stream

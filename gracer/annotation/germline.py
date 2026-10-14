@@ -57,6 +57,7 @@ class _DomainSpec(NamedTuple):
     c_tail_aa: str
     sp_hint: str | None = None
 
+
 # ── IMGT state-space constants ────────────────────────────────────────────────
 
 # IMGT defines 128 match states; germline sequences are padded/trimmed to this length.
@@ -176,15 +177,19 @@ def _d_table(alleles: dict[str, str]) -> list[dict[str, Any]]:
     d_max = max(len(d_seq) for _, d_seq, _ in rows)
     matrix = np.zeros((len(rows), d_max), dtype=np.uint8)
     for i, (_, d_seq, _) in enumerate(rows):
-        matrix[i, : len(d_seq)] = np.frombuffer(d_seq.replace("X", "\x01").encode("ascii"), dtype=np.uint8)
+        matrix[i, : len(d_seq)] = np.frombuffer(
+            d_seq.replace("X", "\x01").encode("ascii"), dtype=np.uint8
+        )
     miss = np.where(matrix == 1, -d_max, -1).astype(np.int8)
     # Stored transposed, (d_max, n_rows): see _d_scores.
-    return [{
-        "alleles": [hits for hits, _, _ in rows],
-        "inverted": np.array([inverted for _, _, inverted in rows]),
-        "matrix_t": np.ascontiguousarray(matrix.T),
-        "miss_t": np.ascontiguousarray(miss.T)[:, :, None],
-    }]
+    return [
+        {
+            "alleles": [hits for hits, _, _ in rows],
+            "inverted": np.array([inverted for _, _, inverted in rows]),
+            "matrix_t": np.ascontiguousarray(matrix.T),
+            "miss_t": np.ascontiguousarray(miss.T)[:, :, None],
+        }
+    ]
 
 
 def _c_length_groups(alleles: dict[str, str]) -> list[dict[str, Any]]:
@@ -204,6 +209,7 @@ def _c_length_groups(alleles: dict[str, str]) -> list[dict[str, Any]]:
 
 
 # ── Per-domain state encoding ─────────────────────────────────────────────────
+
 
 def _build_state_matrix(domains: Sequence[_DomainSpec]) -> np.ndarray:
     """One row per domain: the residue matched to each of the 128 IMGT
@@ -266,7 +272,9 @@ def _germline_explained(cdr3: str, germline: str, from_end: bool) -> int:
     return best_k
 
 
-def _cdr3_germline_ends(chain_type: str, v_hit: GermlineHit, j_hit: GermlineHit | None) -> tuple[str, str]:
+def _cdr3_germline_ends(
+    chain_type: str, v_hit: GermlineHit, j_hit: GermlineHit | None
+) -> tuple[str, str]:
     """The assigned V germline's CDR3 tail and J germline's CDR3 head.
 
     The 128-state J rows keep only the last 14 J residues (IMGT 115-128), so the
@@ -277,7 +285,9 @@ def _cdr3_germline_ends(chain_type: str, v_hit: GermlineHit, j_hit: GermlineHit 
     v_tail = v_seq[_CDR3_SLICE["V"]].replace("-", "")
     if j_hit is None:
         return v_tail, ""
-    j_head = all_germlines.get("J_cdr3", {}).get(chain_type, {}).get(j_hit.species, {}).get(j_hit.gene)
+    j_head = (
+        all_germlines.get("J_cdr3", {}).get(chain_type, {}).get(j_hit.species, {}).get(j_hit.gene)
+    )
     if j_head is None:
         j_seq = all_germlines["J"][chain_type][j_hit.species].get(j_hit.gene, "")
         j_head = j_seq[_CDR3_SLICE["J"]].replace("-", "")
@@ -350,7 +360,12 @@ def _best(rank: Any, allowed: Any) -> int:
 
 
 def _best_pair(
-    score: Any, start: Any, end: Any, rank: Any, single: int, region_len: int,
+    score: Any,
+    start: Any,
+    end: Any,
+    rank: Any,
+    single: int,
+    region_len: int,
 ) -> tuple[int, int] | None:
     """The best two non-overlapping candidates, 5' first, when each reaches
     _D2_MIN_SCORE and together they outscore the best single one."""
@@ -467,7 +482,7 @@ def _score_c_gene(
         n = min(tail_len, group["c_len"])
         if n < 20:
             continue
-        c_matrix = group["c_matrix"][:, :n]      # (n_alleles, n)
+        c_matrix = group["c_matrix"][:, :n]  # (n_alleles, n)
         identities = (c_matrix == tail_arr[:n]).sum(axis=1) / n  # (n_alleles,)
         best_idx = int(identities.argmax())
         identity = float(identities[best_idx])
@@ -533,6 +548,7 @@ def _fwr1_fill(query: Any, v_hit: GermlineHit, chain_type: str) -> tuple[str, st
 
 
 # ── Batched V/J scoring helpers ───────────────────────────────────────────────
+
 
 def _compute_mismatch(query: Any, germline: Any) -> Any:
     """AA mismatch count: positions where both query and germline are non-gap but differ.
@@ -645,7 +661,10 @@ def _assign_j_genes(
             )
         q = query_arr[[li for li, _ in species_domain_pairs]]
         best = _best_germlines(
-            q, j_data["matrix"], j_data["nongap"], j_names,
+            q,
+            j_data["matrix"],
+            j_data["nongap"],
+            j_names,
             exclude=~_species_mask_cache[j_cache_key],
         )
         for (_, global_idx), (hit, mismatch, row) in zip(species_domain_pairs, best):
@@ -681,9 +700,7 @@ def _batch_germline_assignment(
         allowed_species = all_species
 
     n = len(domain_data)
-    results: "list[GermlinesDict]" = [
-        {"v_gene": None, "j_gene": None} for _ in range(n)
-    ]
+    results: "list[GermlinesDict]" = [{"v_gene": None, "j_gene": None} for _ in range(n)]
 
     by_chain: dict[str, list[int]] = defaultdict(list)
     for idx, entry in enumerate(domain_data):
@@ -711,8 +728,13 @@ def _batch_germline_assignment(
             query_arr = _build_state_matrix([domain_data[i] for i in chunk_idx])
 
             j_groups_by_species = _assign_v_genes(
-                query_arr, chunk_idx, results,
-                v_matrix, v_nongap, v_names, v_cdr3_len,
+                query_arr,
+                chunk_idx,
+                results,
+                v_matrix,
+                v_nongap,
+                v_names,
+                v_cdr3_len,
             )
             _assign_j_genes(query_arr, chain_type, j_groups_by_species, results)
             if fill_fwr1:
@@ -743,7 +765,9 @@ def _batch_germline_assignment(
                 results[idx]["d_aa_mismatch"] = round((1 - d1.identity) * len(d1.window))
                 results[idx]["d_frame"] = d1.frame
                 if d2 is not None:
-                    results[idx]["d2_gene"] = GermlineHit(v_species, d2.allele, d2.identity, d2.tied)
+                    results[idx]["d2_gene"] = GermlineHit(
+                        v_species, d2.allele, d2.identity, d2.tied
+                    )
                     results[idx]["d2_region_seq"] = d2.window
                     results[idx]["d2_aa_mismatch"] = round((1 - d2.identity) * len(d2.window))
                     results[idx]["d2_frame"] = d2.frame

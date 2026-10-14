@@ -2,6 +2,7 @@
 ``number_dataframe``. Covers FASTA / CSV / TSV / Parquet input plus DataFrame
 column-preservation and multi-domain row expansion semantics.
 """
+
 from pathlib import Path
 
 import pytest
@@ -36,6 +37,7 @@ class TestStreamGracerFromFile:
 
     def test_fasta_gz(self, tmp_path):
         import gzip
+
         p = tmp_path / "in.fasta.gz"
         with gzip.open(p, "wt") as f:
             f.write(f">vh\n{VH}\n>vl\n{VL}\n")
@@ -55,6 +57,7 @@ class TestStreamGracerFromFile:
 
     def test_csv_path(self, tmp_path):
         import pandas as pd
+
         p = tmp_path / "in.csv"
         pd.DataFrame({"sequence_aa": [VH, VL]}).to_csv(p, index=False)
         results = list(stream(p, backend="nw"))
@@ -62,6 +65,7 @@ class TestStreamGracerFromFile:
 
     def test_tsv_path(self, tmp_path):
         import pandas as pd
+
         p = tmp_path / "in.tsv"
         pd.DataFrame({"sequence_aa": [VH, VL]}).to_csv(p, sep="\t", index=False)
         results = list(stream(p, backend="nw"))
@@ -69,6 +73,7 @@ class TestStreamGracerFromFile:
 
     def test_parquet_path(self, tmp_path):
         import pandas as pd
+
         p = tmp_path / "in.parquet"
         pd.DataFrame({"sequence_aa": [VH, VL]}).to_parquet(p, index=False)
         results = list(stream(p, backend="nw"))
@@ -76,6 +81,7 @@ class TestStreamGracerFromFile:
 
     def test_custom_sequence_column(self, tmp_path):
         import pandas as pd
+
         p = tmp_path / "in.csv"
         pd.DataFrame({"my_seq": [VH, VL]}).to_csv(p, index=False)
         results = list(stream(p, backend="nw", sequence_column="my_seq"))
@@ -83,6 +89,7 @@ class TestStreamGracerFromFile:
 
     def test_missing_column_raises(self, tmp_path):
         import pandas as pd
+
         p = tmp_path / "in.csv"
         pd.DataFrame({"wrong_col": [VH]}).to_csv(p, index=False)
         with pytest.raises(ValueError, match="sequence_aa"):
@@ -98,6 +105,7 @@ class TestStreamGracerFromFile:
 
     def test_pandas_series_input(self):
         import pandas as pd
+
         s = pd.Series([VH, VL])
         results = list(stream(s, backend="nw"))
         assert len(results) == 2
@@ -106,6 +114,7 @@ class TestStreamGracerFromFile:
 class TestAnnotateDataframe:
     def test_preserves_input_columns(self):
         import pandas as pd
+
         df = pd.DataFrame({"sequence_aa": [VH, VL], "sample_id": ["s1", "s2"]})
         out = number_dataframe(df, backend="nw")
         assert "sample_id" in out.columns
@@ -113,6 +122,7 @@ class TestAnnotateDataframe:
 
     def test_adds_gracer_columns(self):
         import pandas as pd
+
         df = pd.DataFrame({"sequence_aa": [VH, VL]})
         out = number_dataframe(df, backend="nw", assign_germline=True)
         assert "locus" in out.columns
@@ -121,6 +131,7 @@ class TestAnnotateDataframe:
 
     def test_regions_flag_adds_region_columns(self):
         import pandas as pd
+
         df = pd.DataFrame({"sequence_aa": [VH]})
         out = number_dataframe(df, backend="nw", annotate_regions=True)
         assert "cdr3_aa" in out.columns
@@ -128,6 +139,7 @@ class TestAnnotateDataframe:
 
     def test_custom_sequence_column(self):
         import pandas as pd
+
         df = pd.DataFrame({"my_seq": [VH, VL]})
         out = number_dataframe(df, sequence_column="my_seq", backend="nw")
         assert "my_seq" in out.columns
@@ -135,6 +147,7 @@ class TestAnnotateDataframe:
 
     def test_missing_column_raises(self):
         import pandas as pd
+
         df = pd.DataFrame({"other": [VH]})
         with pytest.raises(ValueError, match="sequence_aa"):
             number_dataframe(df, backend="nw")
@@ -143,6 +156,7 @@ class TestAnnotateDataframe:
         # nw backend is single-domain — one output row per input row (assuming
         # every sequence gets a hit).
         import pandas as pd
+
         df = pd.DataFrame({"sequence_aa": [VH, VL]})
         out = number_dataframe(df, backend="nw")
         assert len(out) == 2
@@ -151,6 +165,7 @@ class TestAnnotateDataframe:
         # gracer emits its own ``sequence_aa`` column. When the user's input
         # column has the same name, the input value must win.
         import pandas as pd
+
         df = pd.DataFrame({"sequence_aa": [VH, VL]})
         out = number_dataframe(df, backend="nw")
         # exactly one sequence_aa column, equal to input
@@ -164,6 +179,7 @@ class TestChunkedTabularReads:
 
     def test_csv_uses_pandas_chunksize(self, tmp_path, monkeypatch):
         import pandas as pd
+
         p = tmp_path / "big.csv"
         pd.DataFrame({"sequence_aa": ["ACDEF"] * 25}).to_csv(p, index=False)
 
@@ -179,16 +195,21 @@ class TestChunkedTabularReads:
         assert len(out) == 25
         # One call peeks the header (nrows=0), the other streams (chunksize=7).
         chunked_calls = [c for c in seen if c.get("chunksize") == 7]
-        assert chunked_calls, f"pandas.read_csv was not called with chunksize=7; kwargs seen: {seen}"
+        assert chunked_calls, (
+            f"pandas.read_csv was not called with chunksize=7; kwargs seen: {seen}"
+        )
 
     def test_tsv_uses_pandas_chunksize(self, tmp_path, monkeypatch):
         import pandas as pd
+
         p = tmp_path / "big.tsv"
         pd.DataFrame({"sequence_aa": ["ACDEF"] * 25}).to_csv(p, sep="\t", index=False)
 
         real_read_csv = pd.read_csv
         seen: list[dict] = []
-        monkeypatch.setattr(pd, "read_csv", lambda *a, **k: (seen.append(k.copy()), real_read_csv(*a, **k))[1])
+        monkeypatch.setattr(
+            pd, "read_csv", lambda *a, **k: (seen.append(k.copy()), real_read_csv(*a, **k))[1]
+        )
         out = list(_stream_id_seq_from_file(p, id_column=None, chunk_size=5))
         assert len(out) == 25
         assert any(c.get("chunksize") == 5 for c in seen)
@@ -196,6 +217,7 @@ class TestChunkedTabularReads:
     def test_parquet_uses_pyarrow_iter_batches(self, tmp_path, monkeypatch):
         import pandas as pd
         import pyarrow.parquet as pq
+
         p = tmp_path / "big.parquet"
         pd.DataFrame({"sequence_aa": ["ACDEF"] * 25, "other": range(25)}).to_parquet(p, index=False)
 
@@ -214,6 +236,7 @@ class TestChunkedTabularReads:
 
     def test_missing_column_error_before_body_read(self, tmp_path, monkeypatch):
         import pandas as pd
+
         p = tmp_path / "bad.csv"
         pd.DataFrame({"other": ["ACDEF"] * 25}).to_csv(p, index=False)
 
@@ -233,6 +256,7 @@ class TestChunkedTabularReads:
     def test_row_count_across_many_chunks(self, tmp_path):
         # 3× the read chunk to exercise multi-chunk stitching.
         import pandas as pd
+
         n = 3_005
         p = tmp_path / "big.csv"
         pd.DataFrame({"sequence_aa": ["ACDEF"] * n}).to_csv(p, index=False)
@@ -249,9 +273,11 @@ class TestMissingSequences:
     @pytest.mark.parametrize("suffix", [".tsv", ".csv", ".parquet"])
     def test_file_with_missing_cells(self, tmp_path, suffix, backend):
         import pandas as pd
+
         p = tmp_path / f"in{suffix}"
-        df = pd.DataFrame({"sequence_id": ["a", "b", None, "007"],
-                           "sequence_aa": [VH, None, VL, ""]})
+        df = pd.DataFrame(
+            {"sequence_id": ["a", "b", None, "007"], "sequence_aa": [VH, None, VL, ""]}
+        )
         if suffix == ".parquet":
             df.to_parquet(p)
         else:
@@ -265,16 +291,20 @@ class TestMissingSequences:
     @pytest.mark.parametrize("backend", ["hmmer", "nw"])
     def test_in_memory_missing_values(self, backend):
         import pandas as pd
-        results = number(pd.Series([VH, float("nan"), None, pd.NA], dtype=object),
-                         backend=backend, ncpu=1)
+
+        results = number(
+            pd.Series([VH, float("nan"), None, pd.NA], dtype=object), backend=backend, ncpu=1
+        )
         assert [r.sequence for r in results] == [VH, "", "", ""]
         assert [bool(r.domains) for r in results] == [True, False, False, False]
 
     def test_annotate_writes_an_unannotated_row(self, tmp_path):
         import pandas as pd
+
         src = tmp_path / "in.tsv"
         pd.DataFrame({"sequence_id": ["a", "b"], "sequence_aa": [VH, None]}).to_csv(
-            src, index=False, sep="\t")
+            src, index=False, sep="\t"
+        )
         out = tmp_path / "out.tsv"
         annotate(str(src), str(out), ncpu=1, backend="nw")
         rows = pd.read_csv(out, sep="\t", dtype=str, keep_default_na=False)
@@ -288,8 +318,12 @@ class TestUnalignableSequences:
     unannotated instead of aborting the run (pyhmmer refused to digitize it,
     and nw crashed on non-ASCII or aligned the character as X)."""
 
-    BAD = {"digit": VH[:30] + "1" + VH[30:], "blank": "   ",
-           "space": VH[:50] + " " + VH[50:], "nonascii": VH[:40] + "\u00e9" + VH[40:]}
+    BAD = {
+        "digit": VH[:30] + "1" + VH[30:],
+        "blank": "   ",
+        "space": VH[:50] + " " + VH[50:],
+        "nonascii": VH[:40] + "\u00e9" + VH[40:],
+    }
 
     @pytest.mark.parametrize("backend", ["hmmer", "nw"])
     def test_left_unannotated_and_the_rest_numbered(self, backend):
@@ -301,6 +335,7 @@ class TestUnalignableSequences:
 
     def test_warns_once_naming_the_sequence(self, capsys, monkeypatch):
         from gracer.runner import notices
+
         monkeypatch.setattr(notices, "_unalignable_notified", False)
         number([("good", VH), ("digit", self.BAD["digit"])], backend="nw", ncpu=1)
         number([("blank", self.BAD["blank"])], backend="nw", ncpu=1)
@@ -310,6 +345,7 @@ class TestUnalignableSequences:
 
     def test_alphabet(self):
         from gracer.numbering import is_alignable, unalignable_chars
+
         assert is_alignable("EVQLvesgg*-._~XBZJOU")
         assert is_alignable("")
         assert unalignable_chars("EV1Q L\u00e9") == "1 \u00e9"
@@ -336,13 +372,17 @@ class TestStreamSequenceIds:
 
     def test_csv_path_uses_sequence_id_column_when_present(self, tmp_path):
         import pandas as pd
+
         p = tmp_path / "in.csv"
-        pd.DataFrame({"sequence_id": ["s_H", "s_L"], "sequence_aa": [VH, VL]}).to_csv(p, index=False)
+        pd.DataFrame({"sequence_id": ["s_H", "s_L"], "sequence_aa": [VH, VL]}).to_csv(
+            p, index=False
+        )
         results = list(stream(p, backend="nw"))
         assert [r.sequence_id for r in results] == ["s_H", "s_L"]
 
     def test_csv_path_falls_back_to_row_index(self, tmp_path):
         import pandas as pd
+
         p = tmp_path / "in.csv"
         pd.DataFrame({"sequence_aa": [VH, VL]}).to_csv(p, index=False)
         results = list(stream(p, backend="nw"))
@@ -350,8 +390,11 @@ class TestStreamSequenceIds:
 
     def test_parquet_path_uses_sequence_id_column_when_present(self, tmp_path):
         import pandas as pd
+
         p = tmp_path / "in.parquet"
-        pd.DataFrame({"sequence_id": ["p_H", "p_L"], "sequence_aa": [VH, VL]}).to_parquet(p, index=False)
+        pd.DataFrame({"sequence_id": ["p_H", "p_L"], "sequence_aa": [VH, VL]}).to_parquet(
+            p, index=False
+        )
         results = list(stream(p, backend="nw"))
         assert [r.sequence_id for r in results] == ["p_H", "p_L"]
 
@@ -392,6 +435,7 @@ class TestAnnotate:
 
     def test_parquet_output(self, tmp_path):
         import pandas as pd
+
         outp = tmp_path / "out.parquet"
         annotate(self._fasta(tmp_path), str(outp), backend="nw")
         assert outp.exists()
@@ -400,8 +444,11 @@ class TestAnnotate:
 
     def test_csv_input_uses_sequence_id_column(self, tmp_path):
         import pandas as pd
+
         inp = tmp_path / "in.csv"
-        pd.DataFrame({"sequence_id": ["alpha", "beta"], "sequence_aa": [VH, VL]}).to_csv(inp, index=False)
+        pd.DataFrame({"sequence_id": ["alpha", "beta"], "sequence_aa": [VH, VL]}).to_csv(
+            inp, index=False
+        )
         outp = tmp_path / "out.tsv"
         annotate(str(inp), str(outp), backend="nw")
         rows = [ln.split("\t") for ln in outp.read_text().splitlines()]
@@ -446,13 +493,17 @@ class TestRunGracerFromFile:
 
     def test_csv_path_carries_sequence_id_column(self, tmp_path):
         import pandas as pd
+
         p = tmp_path / "in.csv"
-        pd.DataFrame({"sequence_id": ["s_H", "s_L"], "sequence_aa": [VH, VL]}).to_csv(p, index=False)
+        pd.DataFrame({"sequence_id": ["s_H", "s_L"], "sequence_aa": [VH, VL]}).to_csv(
+            p, index=False
+        )
         results = number(p, backend="nw")
         assert list(results.to_pandas()["sequence_id"]) == ["s_H", "s_L"]
 
     def test_csv_without_sequence_id_uses_row_index(self, tmp_path):
         import pandas as pd
+
         p = tmp_path / "in.csv"
         pd.DataFrame({"sequence_aa": [VH, VL]}).to_csv(p, index=False)
         results = number(p, backend="nw")
@@ -492,6 +543,7 @@ def _reference_annotate(seqs, outfile, fmt, annotate_regions=False, **kw):
         airr_parquet_output,
         airr_tsv_output,
     )
+
     writer = {"tsv": airr_tsv_output, "csv": airr_csv_output, "parquet": airr_parquet_output}[fmt]
     writer(stream(seqs, **kw), str(outfile), annotate_regions=annotate_regions)
 
@@ -499,6 +551,7 @@ def _reference_annotate(seqs, outfile, fmt, annotate_regions=False, **kw):
 def _same_output(a: Path, b: Path, fmt: str) -> bool:
     if fmt == "parquet":
         import pyarrow.parquet as pq
+
         ta, tb = pq.read_table(a), pq.read_table(b)
         return bool(ta.equals(tb) and ta.schema.equals(tb.schema, check_metadata=True))
     return a.read_bytes() == b.read_bytes()
@@ -518,7 +571,9 @@ class TestAnnotateRowBatchWriter:
     }
 
     @pytest.mark.parametrize("case", sorted(CASES))
-    @pytest.mark.parametrize("fmt,suffix", [("tsv", ".tsv"), ("csv", ".csv"), ("parquet", ".parquet")])
+    @pytest.mark.parametrize(
+        "fmt,suffix", [("tsv", ".tsv"), ("csv", ".csv"), ("parquet", ".parquet")]
+    )
     @pytest.mark.parametrize("backend", ["hmmer", "nw"])
     def test_matches_sequence_result_writer(self, tmp_path, case, fmt, suffix, backend):
         seqs = self.CASES[case]
@@ -585,6 +640,7 @@ class TestAnnotateRowBatchWriter:
 
     def test_gzip_output_matches(self, tmp_path):
         import gzip
+
         seqs = self.CASES["mixed"]
         a, b = tmp_path / "new.tsv.gz", tmp_path / "ref.tsv.gz"
         annotate(seqs, str(a), ncpu=1, backend="nw")
@@ -645,6 +701,7 @@ class TestIntegerColumnsStayIntegers:
 
     def test_parquet_integer_columns_are_integral(self, tmp_path):
         import pyarrow.parquet as pq
+
         out = tmp_path / "out.parquet"
         annotate(self.SEQS, str(out), ncpu=1, backend="nw")
         schema = pq.read_table(out).schema
@@ -680,15 +737,28 @@ class TestAirrNamesMatchTheirMeaning:
     @pytest.mark.parametrize("backend", ["hmmer", "nw"])
     def test_aa_backends_use_extension_names(self, backend):
         df = number([VH], ncpu=1, backend=backend, assign_germline=True).to_pandas()
-        for col in ("v_aa_identity", "j_aa_identity", "v_numbering_start",
-                    "v_numbering_end", "j_numbering_start", "j_numbering_end"):
+        for col in (
+            "v_aa_identity",
+            "j_aa_identity",
+            "v_numbering_start",
+            "v_numbering_end",
+            "j_numbering_start",
+            "j_numbering_end",
+        ):
             assert col in df.columns, col
-        for col in ("v_identity", "j_identity", "v_germline_start",
-                    "v_germline_end", "j_germline_start", "j_germline_end"):
+        for col in (
+            "v_identity",
+            "j_identity",
+            "v_germline_start",
+            "v_germline_end",
+            "j_germline_start",
+            "j_germline_end",
+        ):
             assert col not in df.columns, col
 
-    @pytest.mark.parametrize("scheme, v_end_max, j_start_min",
-                             [("imgt", 104, 118), ("kabat", 94, 103)])
+    @pytest.mark.parametrize(
+        "scheme, v_end_max, j_start_min", [("imgt", 104, 118), ("kabat", 94, 103)]
+    )
     def test_numbering_extents_follow_the_scheme(self, scheme, v_end_max, j_start_min):
         dom = number([VH], scheme=scheme, ncpu=1, backend="hmmer")[0].domains[0]
         assert dom.v_numbering_start is not None and dom.v_numbering_end is not None
@@ -728,6 +798,7 @@ class TestParquetPartsWithDisagreeingTypes:
     @pytest.fixture
     def two_row_parts(self, monkeypatch):
         from gracer.output import parallel_writer
+
         monkeypatch.setattr(parallel_writer, "_SUB_CHUNKS_PER_CHUNK", 25_000)
 
     @pytest.fixture
@@ -735,6 +806,7 @@ class TestParquetPartsWithDisagreeingTypes:
         # The test DB makes no D-D calls on these sequences; give VH one so
         # d2_call is populated in exactly one part.
         from gracer.output import columns
+
         original = columns._domain_meta_row
 
         def patched(result, *args, **kwargs):
@@ -752,6 +824,7 @@ class TestParquetPartsWithDisagreeingTypes:
     def test_rare_string_column(self, tmp_path, two_row_parts, rare_d2_call, backend):
         import pyarrow as pa
         import pyarrow.parquet as pq
+
         out = tmp_path / "out.parquet"
         annotate(self.SEQS, str(out), ncpu=1, backend=backend, assign_germline=True)
         table = pq.read_table(out)
@@ -763,10 +836,12 @@ class TestParquetPartsWithDisagreeingTypes:
         import pyarrow.parquet as pq
 
         from gracer.output.writers import airr_parquet_output
+
         out = tmp_path / "out.parquet"
         airr_parquet_output(
             stream(self.SEQS, ncpu=1, backend="nw", assign_germline=True),
-            str(out), chunk_size=2,
+            str(out),
+            chunk_size=2,
         )
         assert pq.read_table(out).column("d2_call").to_pylist() == self._expected_d2()
 
@@ -774,6 +849,7 @@ class TestParquetPartsWithDisagreeingTypes:
         # VL's J identity is exactly 1.0 against the test DB, VH's is not.
         import pyarrow as pa
         import pyarrow.parquet as pq
+
         out = tmp_path / "out.parquet"
         annotate(self.SEQS, str(out), ncpu=1, backend="nw", assign_germline=True)
         table = pq.read_table(out)
@@ -782,17 +858,20 @@ class TestParquetPartsWithDisagreeingTypes:
 
     def test_column_populated_nowhere_stays_absent(self, tmp_path, two_row_parts):
         import pyarrow.parquet as pq
+
         out = tmp_path / "out.parquet"
         annotate(self.SEQS, str(out), ncpu=1, backend="nw", assign_germline=True)
         assert "d2_call" not in pq.read_table(out).schema.names
 
     def test_matches_sequence_result_writer(self, tmp_path, two_row_parts, rare_d2_call):
         from gracer.output.writers import airr_parquet_output
+
         a, b = tmp_path / "new.parquet", tmp_path / "ref.parquet"
         annotate(self.SEQS, str(a), ncpu=1, backend="nw", assign_germline=True)
         airr_parquet_output(
             stream(self.SEQS, ncpu=1, backend="nw", assign_germline=True),
-            str(b), chunk_size=2,
+            str(b),
+            chunk_size=2,
         )
         assert _same_output(a, b, "parquet")
 
@@ -800,19 +879,38 @@ class TestParquetPartsWithDisagreeingTypes:
 # ── Germline call accessors live on the domain ────────────────────────────────
 
 _GENE_CALL_ATTRS = (
-    "v_call", "v_call_identity", "v_call_species",
-    "j_call", "j_call_identity", "j_call_species",
-    "d_call", "d_call_identity", "d_call_species",
-    "d2_call", "d2_call_identity", "d2_call_species",
-    "c_call", "c_call_identity", "c_call_species",
-    "v_aa_mismatch", "j_aa_mismatch", "d_aa_mismatch",
-    "d2_aa_mismatch", "c_aa_mismatch", "d_frame", "d2_frame",
+    "v_call",
+    "v_call_identity",
+    "v_call_species",
+    "j_call",
+    "j_call_identity",
+    "j_call_species",
+    "d_call",
+    "d_call_identity",
+    "d_call_species",
+    "d2_call",
+    "d2_call_identity",
+    "d2_call_species",
+    "c_call",
+    "c_call_identity",
+    "c_call_species",
+    "v_aa_mismatch",
+    "j_aa_mismatch",
+    "d_aa_mismatch",
+    "d2_aa_mismatch",
+    "c_aa_mismatch",
+    "d_frame",
+    "d2_frame",
 )
 
-_VH = ("EVQLVESGGGLVQPGGSLRLSCAASGFTFSSYAMSWVRQAPGKGLEWVSAISGSGGSTYYADSVKGRFTISRDNSK"
-       "NTLYLQMNSLRAEDTAVYYCAKDLGWSDYWGQGTLVTVSS")
-_VL = ("DIQMTQSPSSLSASVGDRVTITCRASQSISSYLNWYQQKPGKAPKLLIYAASSLQSGVPSRFSGSGSGTDFTLTIS"
-       "SLQPEDFATYYCQQSYSTPPTFGQGTKVEIK")
+_VH = (
+    "EVQLVESGGGLVQPGGSLRLSCAASGFTFSSYAMSWVRQAPGKGLEWVSAISGSGGSTYYADSVKGRFTISRDNSK"
+    "NTLYLQMNSLRAEDTAVYYCAKDLGWSDYWGQGTLVTVSS"
+)
+_VL = (
+    "DIQMTQSPSSLSASVGDRVTITCRASQSISSYLNWYQQKPGKAPKLLIYAASSLQSGVPSRFSGSGSGTDFTLTIS"
+    "SLQPEDFATYYCQQSYSTPPTFGQGTKVEIK"
+)
 
 
 class TestGermlineCallAccessors:
@@ -824,6 +922,7 @@ class TestGermlineCallAccessors:
 
     def test_all_accessors_exist_on_domain_result(self):
         from gracer.models import DomainResult
+
         missing = [a for a in _GENE_CALL_ATTRS if not hasattr(DomainResult, a)]
         assert not missing, f"missing from DomainResult: {missing}"
 
@@ -833,17 +932,16 @@ class TestGermlineCallAccessors:
         data SequenceResult deliberately does not forward (it has its own
         top_score)."""
         from gracer.models import DomainResult, SequenceResult
+
         public = {a for a in dir(DomainResult) if not a.startswith("_")}
         public |= {f for f in DomainResult.__dataclass_fields__ if not f.startswith("_")}
         missing = sorted(
-            a for a in public - {"germlines", "top_score"}
-            if not hasattr(SequenceResult, a)
+            a for a in public - {"germlines", "top_score"} if not hasattr(SequenceResult, a)
         )
         assert not missing, f"missing from SequenceResult: {missing}"
 
     def test_sequence_result_delegates_to_first_domain(self):
-        res = number([_VH], scheme="imgt", ncpu=1, backend="hmmer",
-                     assign_germline=True)[0]
+        res = number([_VH], scheme="imgt", ncpu=1, backend="hmmer", assign_germline=True)[0]
         assert res.domains
         for attr in _GENE_CALL_ATTRS:
             assert getattr(res, attr) == getattr(res.domains[0], attr), attr
@@ -852,8 +950,7 @@ class TestGermlineCallAccessors:
         """On an scFv the second domain's calls must be reachable as properties,
         not only through the raw germlines dict."""
         scfv = _VH + "GGGGSGGGGSGGGGS" + _VL
-        res = number([scfv], scheme="imgt", ncpu=1, backend="hmmer",
-                     assign_germline=True)[0]
+        res = number([scfv], scheme="imgt", ncpu=1, backend="hmmer", assign_germline=True)[0]
         assert len(res.domains) == 2, "expected a two-domain scFv hit"
         heavy, light = res.domains
         assert heavy.chain_type == "H" and light.chain_type == "K"

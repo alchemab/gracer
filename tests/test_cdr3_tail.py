@@ -12,6 +12,7 @@ def extend_cdr3_to_j_motif(sv, seq, motifs):
     out = _extend_states(StateVector.from_pairs(sv), seq, motifs)
     return None if out is None else out.pairs()
 
+
 # 104 C, then CDR3 A R D aligned to 105-107; the read goes on with G Y F D Y.
 _SEQ = "CARDGYFDY"
 _SV = [((104, "m"), 0), ((105, "m"), 1), ((106, "m"), 2), ((107, "m"), 3)]
@@ -26,8 +27,11 @@ def test_short_tail_lands_its_motif_on_117_with_gaps_before():
     sv = extend_cdr3_to_j_motif(_SV, _SEQ, _MOTIFS)
     assert sv is not None
     assert _numbered(sv)[-5:] == [
-        ((113, "m"), "G"), ((114, "m"), "Y"), ((115, "m"), "F"),
-        ((116, "m"), "D"), ((117, "m"), "Y"),
+        ((113, "m"), "G"),
+        ((114, "m"), "Y"),
+        ((115, "m"), "F"),
+        ((116, "m"), "D"),
+        ((117, "m"), "Y"),
     ]
     assert [s for (s, kind), _ in sv if kind == "d"] == list(range(108, 113))
 
@@ -126,8 +130,16 @@ def test_smooth_insertions_keeps_a_trailing_buffered_zone():
     # flush it. Those residues used to vanish from the numbering.
     from gracer.numbering.schemes._base import smooth_insertions
 
-    sv = [((26, "m"), 0), ((27, "m"), 1), ((27, "i"), 2), ((28, "m"), 3),
-          ((116, "m"), 4), ((117, "m"), 5), ((118, "m"), 6), ((119, "m"), 7)]
+    sv = [
+        ((26, "m"), 0),
+        ((27, "m"), 1),
+        ((27, "i"), 2),
+        ((28, "m"), 3),
+        ((116, "m"), 4),
+        ((117, "m"), 5),
+        ((118, "m"), 6),
+        ((119, "m"), 7),
+    ]
     out = smooth_insertions(sv)
     assert [si for _, si in out if si is not None] == list(range(8))
 
@@ -148,8 +160,9 @@ def test_frameshifted_fr4_numbers_cdr3_like_an_intact_one(backend, scheme):
     vh = VH.replace("CARRDYRFDMGFDYW", "CARRDYRGSSYSGFDMGFDYW")
     fr4 = vh.index("WGQG")
     intact = number([vh], backend=backend, scheme=scheme, ncpu=1)[0].domains[0]
-    shifted = number([vh[:fr4] + "VGPRDHGHRLL"], backend=backend, scheme=scheme,
-                     ncpu=1)[0].domains[0]
+    shifted = number([vh[:fr4] + "VGPRDHGHRLL"], backend=backend, scheme=scheme, ncpu=1)[0].domains[
+        0
+    ]
 
     def through_cdr3(d):
         return [(pos, aa) for pos, aa in d.numbering if aa != "-"][:fr4]

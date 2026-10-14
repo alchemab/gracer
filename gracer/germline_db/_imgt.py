@@ -24,13 +24,23 @@ IMGT_FIELDS = (
 # IMGT allele prefix → (chain_type, gene_type) for the V, D and J genes the
 # remote sources supply. Custom FASTA adds IGHC on top (see custom_fasta).
 GENE_PREFIXES: dict[str, tuple[str, str]] = {
-    "IGHV": ("H", "V"), "IGHJ": ("H", "J"), "IGHD": ("H", "D"),
-    "IGKV": ("K", "V"), "IGKJ": ("K", "J"),
-    "IGLV": ("L", "V"), "IGLJ": ("L", "J"),
-    "TRAV": ("A", "V"), "TRAJ": ("A", "J"),
-    "TRBV": ("B", "V"), "TRBJ": ("B", "J"), "TRBD": ("B", "D"),
-    "TRGV": ("G", "V"), "TRGJ": ("G", "J"),
-    "TRDV": ("D", "V"), "TRDJ": ("D", "J"), "TRDD": ("D", "D"),
+    "IGHV": ("H", "V"),
+    "IGHJ": ("H", "J"),
+    "IGHD": ("H", "D"),
+    "IGKV": ("K", "V"),
+    "IGKJ": ("K", "J"),
+    "IGLV": ("L", "V"),
+    "IGLJ": ("L", "J"),
+    "TRAV": ("A", "V"),
+    "TRAJ": ("A", "J"),
+    "TRBV": ("B", "V"),
+    "TRBJ": ("B", "J"),
+    "TRBD": ("B", "D"),
+    "TRGV": ("G", "V"),
+    "TRGJ": ("G", "J"),
+    "TRDV": ("D", "V"),
+    "TRDJ": ("D", "J"),
+    "TRDD": ("D", "D"),
 }
 
 # IMGT region field → gene type, for the regions the remote sources supply.
@@ -38,7 +48,12 @@ REGION_GENE: dict[str, str] = {"V-REGION": "V", "J-REGION": "J", "D-REGION": "D"
 
 
 def make_header(
-    source: str, allele: str, species_label: str, functional: str, region: str, partial: str = "",
+    source: str,
+    allele: str,
+    species_label: str,
+    functional: str,
+    region: str,
+    partial: str = "",
 ) -> str:
     """The IMGT-shaped header gracer writes for every fetched record: only the
     fields alignments.formatting reads are filled, the rest left empty. *partial*

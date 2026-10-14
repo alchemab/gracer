@@ -13,6 +13,7 @@ and clearing the HMM cache between runs so profiles are re-tuned.
 Usage (from benchmarks/):
     python qualitative/test_boost_neutrality.py --n 5000
 """
+
 from __future__ import annotations
 
 import argparse
@@ -25,26 +26,29 @@ import pandas as pd
 from utils import parse_numbering
 
 DATASETS = {
-    "oas_heavy":     ("H",),
-    "oas_kappa":     ("K",),
-    "oas_lambda":    ("L",),
-    "paired_heavy":  ("H",),
-    "paired_light":  ("K", "L"),
+    "oas_heavy": ("H",),
+    "oas_kappa": ("K",),
+    "oas_lambda": ("L",),
+    "paired_heavy": ("H",),
+    "paired_light": ("K", "L"),
 }
 
 
 def _load_sequences(name: str, n: int) -> list[str]:
     from utils import DATASETS as _DS
+
     if name in ("oas_heavy", "oas_kappa", "oas_lambda"):
         df = pd.read_csv(_DS[name], skiprows=1, usecols=["sequence_alignment_aa"], nrows=n)
         return df["sequence_alignment_aa"].dropna().tolist()[:n]
     if name == "paired_heavy":
-        df = pd.read_csv(_DS["paired"], skiprows=1,
-                         usecols=["sequence_alignment_aa_heavy"], nrows=n)
+        df = pd.read_csv(
+            _DS["paired"], skiprows=1, usecols=["sequence_alignment_aa_heavy"], nrows=n
+        )
         return df["sequence_alignment_aa_heavy"].dropna().tolist()[:n]
     if name == "paired_light":
-        df = pd.read_csv(_DS["paired"], skiprows=1,
-                         usecols=["sequence_alignment_aa_light"], nrows=n)
+        df = pd.read_csv(
+            _DS["paired"], skiprows=1, usecols=["sequence_alignment_aa_light"], nrows=n
+        )
         return df["sequence_alignment_aa_light"].dropna().tolist()[:n]
     raise ValueError(f"Unknown dataset: {name}")
 
@@ -67,13 +71,20 @@ def _cdr3_length(pairs: dict[str, str]) -> int:
 
 def _run_gracer(seqs: list[str], restrict: frozenset[str]) -> list[dict]:
     from gracer import number as _run
+
     # ncpu=1 keeps the scan in this process. The boost is switched off by
     # patching module state here, and spawned pool workers re-import hmm.py
     # with the boost on — so with a pool both runs would be boosted and the
     # comparison would report 100% agreement whatever the boost does.
-    results = _run(seqs, scheme="imgt", ncpu=1, backend="hmmer",
-                   assign_germline=False, restrict=set(restrict),
-                   species=["Homo sapiens"])
+    results = _run(
+        seqs,
+        scheme="imgt",
+        ncpu=1,
+        backend="hmmer",
+        assign_germline=False,
+        restrict=set(restrict),
+        species=["Homo sapiens"],
+    )
     rows = []
     for i, r in enumerate(results):
         d = r.domains[0] if r.domains else None
@@ -107,11 +118,11 @@ def _compare(rows_a: list[dict], rows_b: list[dict]) -> tuple[list[float], list[
 
 def _bucket_report(pcts: list[float], lengths: list[int]) -> None:
     buckets = [
-        ("≤8",   lambda x: x <= 8),
+        ("≤8", lambda x: x <= 8),
         ("9-11", lambda x: 9 <= x <= 11),
-        ("12-14",lambda x: 12 <= x <= 14),
-        ("15-19",lambda x: 15 <= x <= 19),
-        ("20+",  lambda x: x >= 20),
+        ("12-14", lambda x: 12 <= x <= 14),
+        ("15-19", lambda x: 15 <= x <= 19),
+        ("20+", lambda x: x >= 20),
     ]
     print(f"    n_compared={len(pcts)}")
     for label, pred in buckets:
@@ -123,18 +134,20 @@ def _bucket_report(pcts: list[float], lengths: list[int]) -> None:
         avg = sum(p for p, _ in pairs) / n
         # Also count how many have <100% agreement (i.e. any disagreement)
         any_disagree = sum(1 for p, _ in pairs if p < 100.0)
-        print(f"    CDR3 {label:5s}: n={n:5d}  mean_agreement={avg:6.2f}%  "
-              f"seqs_with_any_disagreement={any_disagree}")
+        print(
+            f"    CDR3 {label:5s}: n={n:5d}  mean_agreement={avg:6.2f}%  "
+            f"seqs_with_any_disagreement={any_disagree}"
+        )
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--n", type=int, default=5000)
-    ap.add_argument("--datasets", nargs="+", default=list(DATASETS),
-                    choices=list(DATASETS))
+    ap.add_argument("--datasets", nargs="+", default=list(DATASETS), choices=list(DATASETS))
     args = ap.parse_args()
 
     import gracer.numbering.hmm as h
+
     original_ig = h._IG_CHAINS
 
     for name in args.datasets:

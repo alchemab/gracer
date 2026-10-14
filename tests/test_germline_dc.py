@@ -5,6 +5,7 @@ references are injected into the loaded germline tables here, through the same
 ``_c_length_groups`` builder the loader uses. Everything runs at ``ncpu=1``:
 spawned pool workers load their own tables and would not see the injection.
 """
+
 import pytest
 from _data import VH
 
@@ -101,7 +102,10 @@ class TestNoCReferencesWarning:
         assert "no C-gene references" not in capfd.readouterr().err
 
     def test_references_for_another_species_still_warn(
-        self, capfd, c_warning_armed, human_c_references,
+        self,
+        capfd,
+        c_warning_armed,
+        human_c_references,
     ):
         assert germline.has_c_references(["Homo sapiens"])
         assert not germline.has_c_references(["Mus musculus"])
@@ -118,15 +122,15 @@ def _forward_translations(allele: str) -> list[str]:
 def _vh_with_cdr3_body(body: str) -> str:
     """Pembrolizumab VH with everything between CAR and WGQG replaced."""
     start = VH.index("YYCAR") + len("YYCAR")
-    return VH[:start] + body + VH[VH.index("WGQG"):]
+    return VH[:start] + body + VH[VH.index("WGQG") :]
 
 
 class TestDGeneCall:
     """D1/D2 calling: where each D sits, which alleles tie, and when none is called."""
 
     # Exact forward-frame translations of human IGHD genes.
-    D_A = "GYSSGWY"       # IGHD6-19*01, frame 1
-    D_B = "YYYDSSGYYY"    # IGHD3-22*01, frame 2
+    D_A = "GYSSGWY"  # IGHD6-19*01, frame 1
+    D_B = "YYYDSSGYYY"  # IGHD3-22*01, frame 2
     # Planted CDR3s end in N + IGHJ4's FDY. A D ending in Y right before FDY
     # would lose that Y to IGHJ4, whose CDR3 head is YFDY.
     J = "GFDY"
@@ -189,7 +193,9 @@ class TestDGeneCall:
     def test_j_encoded_residues_are_not_called_d(self):
         # IGHJ6 contributes YYYYYGMDV to the CDR3; IGHD3 frames are Y-rich too.
         dom = number(
-            [_vh_with_cdr3_body("RGGS" + "YYYYYGMDV")], ncpu=1, assign_d_gene=True,
+            [_vh_with_cdr3_body("RGGS" + "YYYYYGMDV")],
+            ncpu=1,
+            assign_d_gene=True,
         )[0].domains[0]
         assert dom.j_call.startswith("IGHJ6")
         assert dom.d_call is None
@@ -201,7 +207,11 @@ class TestDGeneCall:
 
     def test_trb_uses_its_lower_threshold(self):
         d1, d2 = germline._score_d_genes(
-            "ASSLGTGGSYEQY", "B", "Homo sapiens", v_tail="ASS", j_head="SYEQY",
+            "ASSLGTGGSYEQY",
+            "B",
+            "Homo sapiens",
+            v_tail="ASS",
+            j_head="SYEQY",
         )
         assert d1 is not None and d1.allele == "TRBD1*01" and d1.window == "GTGG"
         assert d2 is None
@@ -238,33 +248,38 @@ class TestGermlineEnds:
     def test_j_cdr3_heads_stop_at_fr4(self):
         from gracer.germline_db.alignments.formatting import j_cdr3_heads
 
-        heads = j_cdr3_heads({
-            ("Homo_sapiens", "H"): {("Homo_sapiens", "IGHJ6*02"): "YYYYYGMDVWGQGTTVTVSS"},
-            ("Homo_sapiens", "K"): {("Homo_sapiens", "IGKJ1*01"): "WTFGQGTKVEIK"},
-        })
+        heads = j_cdr3_heads(
+            {
+                ("Homo_sapiens", "H"): {("Homo_sapiens", "IGHJ6*02"): "YYYYYGMDVWGQGTTVTVSS"},
+                ("Homo_sapiens", "K"): {("Homo_sapiens", "IGKJ1*01"): "WTFGQGTKVEIK"},
+            }
+        )
         assert heads[("Homo_sapiens", "H")][("Homo_sapiens", "IGHJ6*02")] == "YYYYYGMDV"
         assert heads[("Homo_sapiens", "K")][("Homo_sapiens", "IGKJ1*01")] == "WT"
 
-    @pytest.mark.parametrize("chain, allele, j, window, head", [
-        # FR4 the usual length: placed exactly as the length rule always did.
-        ("H", "IGHJ6*02", "YYYYYGMDVWGQGTTVTVSS", "......MDVWGQGTTVTVSS", "YYYYYGMDV"),
-        ("K", "IGKJ1*01", "WTFGQGTKVEIK", ".......WTFGQGTKVEIK", "WT"),
-        # The short-FR4 chains keep four residues before 118 (IMGT 114–117).
-        ("B", "TRBJ1-1*01", "NTEAFFGQGTRLTVV", ".....TEAFFGQGTRLTVV", "NTEAF"),
-        # FR4 a residue short: the F of FGSG is IMGT 118 and 128 stays empty
-        # (the length rule put L at 118 and shifted every TRG chain's CDR3 end).
-        ("G", "TRGJ1*01", "YYKKLFGSGTTLVVT", "......KKLFGSGTTLVVT.", "YYKKL"),
-        ("H", "IGHJ5*01", "QFEYWGQGTLVTVS", "......FEYWGQGTLVTVS.", "QFEY"),
-        # FR4 a residue long, non-canonical FAEG: the F, not the A after it.
-        ("G", "TRGJP1*01", "KIFAEGTKLIVTSP", ".......KIFAEGTKLIVTS", "KI"),
-        # No J-PHE/J-TRP (shark J genes): 118 is the residue before G-x-G, so
-        # Orectolobus KGAG lines up with its IGHJ2's WGAG (the length rule put
-        # E at 118), and Ginglymostoma's C118 is unchanged.
-        ("H", "IGHJ5*01", "YEKGAGTVLTVK", ".......YEKGAGTVLTVK.", "YE"),
-        ("H", "IGHJ41*01", "ACGDGTAVTVNP", "........ACGDGTAVTVNP", "A"),
-        # No motif at all (Orectolobus IGHJ4): the length rule.
-        ("H", "IGHJ4*01", "ERPGTALTVK", "..........ERPGTALTVK", ""),
-    ])
+    @pytest.mark.parametrize(
+        "chain, allele, j, window, head",
+        [
+            # FR4 the usual length: placed exactly as the length rule always did.
+            ("H", "IGHJ6*02", "YYYYYGMDVWGQGTTVTVSS", "......MDVWGQGTTVTVSS", "YYYYYGMDV"),
+            ("K", "IGKJ1*01", "WTFGQGTKVEIK", ".......WTFGQGTKVEIK", "WT"),
+            # The short-FR4 chains keep four residues before 118 (IMGT 114–117).
+            ("B", "TRBJ1-1*01", "NTEAFFGQGTRLTVV", ".....TEAFFGQGTRLTVV", "NTEAF"),
+            # FR4 a residue short: the F of FGSG is IMGT 118 and 128 stays empty
+            # (the length rule put L at 118 and shifted every TRG chain's CDR3 end).
+            ("G", "TRGJ1*01", "YYKKLFGSGTTLVVT", "......KKLFGSGTTLVVT.", "YYKKL"),
+            ("H", "IGHJ5*01", "QFEYWGQGTLVTVS", "......FEYWGQGTLVTVS.", "QFEY"),
+            # FR4 a residue long, non-canonical FAEG: the F, not the A after it.
+            ("G", "TRGJP1*01", "KIFAEGTKLIVTSP", ".......KIFAEGTKLIVTS", "KI"),
+            # No J-PHE/J-TRP (shark J genes): 118 is the residue before G-x-G, so
+            # Orectolobus KGAG lines up with its IGHJ2's WGAG (the length rule put
+            # E at 118), and Ginglymostoma's C118 is unchanged.
+            ("H", "IGHJ5*01", "YEKGAGTVLTVK", ".......YEKGAGTVLTVK.", "YE"),
+            ("H", "IGHJ41*01", "ACGDGTAVTVNP", "........ACGDGTAVTVNP", "A"),
+            # No motif at all (Orectolobus IGHJ4): the length rule.
+            ("H", "IGHJ4*01", "ERPGTALTVK", "..........ERPGTALTVK", ""),
+        ],
+    )
     def test_j_window_anchors_on_the_imgt_118_motif(self, chain, allele, j, window, head):
         from gracer.germline_db.alignments.formatting import format_j_genes, j_cdr3_heads
 

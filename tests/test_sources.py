@@ -49,9 +49,7 @@ class TestParseSpeciesItem:
         assert strain is None
 
     def test_dict_with_strain(self):
-        label, strain = _parse_species_item(
-            {"label": "Mus musculus", "strains": "C57BL/6"}
-        )
+        label, strain = _parse_species_item({"label": "Mus musculus", "strains": "C57BL/6"})
         assert label == "Mus musculus"
         assert strain == "C57BL/6"
 
@@ -71,9 +69,7 @@ class TestExpandSpeciesItems:
         ]
 
     def test_scalar_strains_coerced_to_list(self):
-        result = _expand_species_items(
-            [{"label": "Mus musculus", "strains": "C57BL/6"}]
-        )
+        result = _expand_species_items([{"label": "Mus musculus", "strains": "C57BL/6"}])
         assert result == [{"label": "Mus musculus", "strains": "C57BL/6"}]
 
     def test_no_strains_passthrough(self):
@@ -163,9 +159,7 @@ def _split_and_write(nt_fasta_text, label_chains=None, output_dir=None):
 class TestSplitAndWrite:
     # NT sequences: V uses gapped NT (IMGT-style), J uses plain NT with codon_start=1 (field 7)
     _FASTA = (
-        ">X12345|IGHV1-1*01|Rattus norvegicus|F|V-REGION|||||||||| | \n"
-        + "ATG" * 10
-        + "\n"
+        ">X12345|IGHV1-1*01|Rattus norvegicus|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
         ">X67890|IGHJ1*01|Rattus norvegicus|F|J-REGION||||||1||||| | \n"
         "TGGGGTCAGGGCACCCTGGTCACC\n"
     )
@@ -182,16 +176,12 @@ class TestSplitAndWrite:
         assert any("Rattus_norvegicus" in n for n in names)
 
     def test_species_filter_includes(self, tmp_path):
-        _split_and_write(
-            self._FASTA, label_chains={"Rattus norvegicus": None}, output_dir=tmp_path
-        )
+        _split_and_write(self._FASTA, label_chains={"Rattus norvegicus": None}, output_dir=tmp_path)
         outdir = tmp_path / "fasta"
         assert any("Rattus_norvegicus" in f.name for f in outdir.glob("*.fasta"))
 
     def test_species_filter_excludes(self, tmp_path):
-        _split_and_write(
-            self._FASTA, label_chains={"Homo sapiens": None}, output_dir=tmp_path
-        )
+        _split_and_write(self._FASTA, label_chains={"Homo sapiens": None}, output_dir=tmp_path)
         outdir = tmp_path / "fasta"
         assert not any("Rattus_norvegicus" in f.name for f in outdir.glob("*.fasta"))
 
@@ -244,9 +234,16 @@ class TestStrainLabels:
 
     def test_strains_merge_for_species_outside_the_map(self):
         fasta = (
-            ">G|IGHV1-1*01|Canis lupus familiaris_Boxer|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
-            ">H|IGHV1-2*01|Canis lupus familiaris_boxer|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
-            ">I|IGKV1-1*01|Canis lupus familiaris_Basenji|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+            ">G|IGHV1-1*01|Canis lupus familiaris_Boxer|F|V-REGION|||||||||| | \n"
+            + "ATG" * 10
+            + "\n"
+            ">H|IGHV1-2*01|Canis lupus familiaris_boxer|F|V-REGION|||||||||| | \n"
+            + "ATG"
+            * 10
+            + "\n"
+            ">I|IGKV1-1*01|Canis lupus familiaris_Basenji|F|V-REGION|||||||||| | \n"
+            + "ATG" * 10
+            + "\n"
         )
         buckets = {}
         _accumulate_buckets(fasta, {"Canis lupus familiaris": None}, buckets, None)
@@ -256,6 +253,7 @@ class TestStrainLabels:
 class TestWarnUnbuildable:
     def _warn(self, label_chains, keys):
         from gracer.germline_db.sources.genedb import _warn_unbuildable
+
         buckets = {k: [("h", "S")] for k in keys}
         _warn_unbuildable(label_chains, buckets)
 
@@ -263,8 +261,11 @@ class TestWarnUnbuildable:
         with pytest.warns(UserWarning, match=r"'Mus musculus' produced no J genes for IGL"):
             self._warn(
                 {"Mus musculus": frozenset({"H", "L"})},
-                [("Mus_musculus", "H", "V"), ("Mus_musculus", "H", "J"),
-                 ("Mus_musculus", "L", "V")],
+                [
+                    ("Mus_musculus", "H", "V"),
+                    ("Mus_musculus", "H", "J"),
+                    ("Mus_musculus", "L", "V"),
+                ],
             )
 
     def test_silent_when_every_locus_has_v_and_j(self, recwarn):
@@ -293,9 +294,7 @@ def test_list_genedb_available_folds_strains_into_bare_species(monkeypatch):
     from gracer.germline_db.sources.list_available import list_genedb_available
 
     monkeypatch.setattr(fetch_genedb, "resolve_release", lambda d: "2026-09-14_stub")
-    monkeypatch.setattr(
-        fetch_genedb, "download_nt_fasta", lambda d: TestStrainLabels._FASTA
-    )
+    monkeypatch.setattr(fetch_genedb, "download_nt_fasta", lambda d: TestStrainLabels._FASTA)
     _, entries = list_genedb_available()
     by_label = {e["label"]: e for e in entries}
     assert by_label["Mus musculus"]["counts"]["IGH"] == {"V": 3}
@@ -312,7 +311,7 @@ def test_list_vquest_available_counts_per_directory(monkeypatch):
 
     files = {
         "Chondrichthyes/IG/IGHV.fasta.gz": ">a|IGHV1*01|Ginglymostoma cirratum|F|V-REGION|\n"
-                                           ">b|IGHV2*01|Hydrolagus colliei|F|V-REGION|\n",
+        ">b|IGHV2*01|Hydrolagus colliei|F|V-REGION|\n",
         "Chondrichthyes/IG/IGHJ.fasta.gz": ">c|IGHJ1*01|Ginglymostoma cirratum|F|J-REGION|\n",
         "Mus_musculus_C57BL6J/TR/TRBV.fasta.gz": ">d|TRBV1*01|Mus musculus|F|V-REGION|\n",
         # Iota is not a locus the build fetches.
@@ -323,7 +322,8 @@ def test_list_vquest_available_counts_per_directory(monkeypatch):
     )
     monkeypatch.setattr(fetch_vquest, "list_release_files", lambda d: list(files))
     monkeypatch.setattr(
-        fetch_vquest, "_download_fasta",
+        fetch_vquest,
+        "_download_fasta",
         lambda rel, dir_name, ig_or_tr, gene: files[f"{dir_name}/{ig_or_tr}/{gene}.fasta.gz"],
     )
     release, entries = list_vquest_available()
@@ -349,9 +349,7 @@ class TestFetchGenedbMainReturnShape:
     def _stub_network(self, monkeypatch):
         from gracer.germline_db.sources import genedb as fetch_genedb
 
-        monkeypatch.setattr(
-            fetch_genedb, "resolve_release", lambda v: "2026-05-11_stub"
-        )
+        monkeypatch.setattr(fetch_genedb, "resolve_release", lambda v: "2026-05-11_stub")
         monkeypatch.setattr(fetch_genedb, "download_nt_fasta", lambda d: "")
         monkeypatch.setattr(fetch_genedb, "_accumulate_buckets", lambda *a, **k: None)
         monkeypatch.setattr(fetch_genedb, "_write_buckets", lambda *a, **k: None)
@@ -362,16 +360,12 @@ class TestFetchGenedbMainReturnShape:
 
         out = fetch_genedb.main(
             species=[
-                {"label": "Homo sapiens",
-                 "loci": ["TRA", "TRB", "TRG", "TRD"],
-                 "version": "latest"}
+                {"label": "Homo sapiens", "loci": ["TRA", "TRB", "TRG", "TRD"], "version": "latest"}
             ],
             output_dir=tmp_path,
         )
         assert out == [
-            {"label": "Homo sapiens",
-             "loci": ["TRA", "TRB", "TRG", "TRD"],
-             "version": "2026-05-11"}
+            {"label": "Homo sapiens", "loci": ["TRA", "TRB", "TRG", "TRD"], "version": "2026-05-11"}
         ]
 
     def test_rewrites_version_to_resolved_date(self, tmp_path):
@@ -408,7 +402,6 @@ def test_archive_listing_is_fetched_once_per_process():
     assert get.call_count == 1
 
 
-
 # ── sources.vquest pure-function unit tests ────────────────────────────────────
 
 
@@ -427,32 +420,34 @@ class TestResolveRelease:
     def _stub_list(self, monkeypatch):
         from gracer.germline_db.sources import vquest as fetch_vquest
 
-        monkeypatch.setattr(
-            fetch_vquest, "list_releases", lambda: sorted(self._SAMPLE)
-        )
+        monkeypatch.setattr(fetch_vquest, "list_releases", lambda: sorted(self._SAMPLE))
 
     def test_latest_picks_newest(self):
         from gracer.germline_db.sources import vquest as fetch_vquest
 
         assert fetch_vquest.resolve_release(None) == (
-            "2026-08-17_VQUEST_202631-1", "202631-1",
+            "2026-08-17_VQUEST_202631-1",
+            "202631-1",
         )
         assert fetch_vquest.resolve_release("latest") == (
-            "2026-08-17_VQUEST_202631-1", "202631-1",
+            "2026-08-17_VQUEST_202631-1",
+            "202631-1",
         )
 
     def test_pin_by_imgt_release(self):
         from gracer.germline_db.sources import vquest as fetch_vquest
 
         assert fetch_vquest.resolve_release("202630-2") == (
-            "2026-08-10_VQUEST_202630-2", "202630-2",
+            "2026-08-10_VQUEST_202630-2",
+            "202630-2",
         )
 
     def test_pin_by_archive_date(self):
         from gracer.germline_db.sources import vquest as fetch_vquest
 
         assert fetch_vquest.resolve_release("2026-08-10") == (
-            "2026-08-10_VQUEST_202630-2", "202630-2",
+            "2026-08-10_VQUEST_202630-2",
+            "202630-2",
         )
 
     def test_unknown_pin_raises(self):
@@ -473,11 +468,13 @@ class TestFetchVquestMainReturnShape:
         from gracer.germline_db.sources import vquest as fetch_vquest
 
         monkeypatch.setattr(
-            fetch_vquest, "resolve_release",
+            fetch_vquest,
+            "resolve_release",
             lambda v: ("2026-08-17_VQUEST_202631-1", "202631-1"),
         )
         monkeypatch.setattr(
-            fetch_vquest, "_download_fasta",
+            fetch_vquest,
+            "_download_fasta",
             lambda *a, **k: ">stub|IGHV1*01|Chondrichthyes|F|V-REGION\nACGT\n",
         )
         monkeypatch.setattr(fetch_vquest, "_accumulate_buckets", lambda *a, **k: None)
@@ -497,7 +494,8 @@ class TestFetchVquestMainReturnShape:
         from gracer.germline_db.sources import vquest as fetch_vquest
 
         resolved, _ = fetch_vquest.main(
-            species=["Chondrichthyes"], output_dir=tmp_path,
+            species=["Chondrichthyes"],
+            output_dir=tmp_path,
         )
         assert resolved == [{"label": "Chondrichthyes", "version": "202631-1"}]
 
@@ -509,20 +507,29 @@ class TestPartialFlag:
 
     _FASTA = (
         ">A|IGKV9-1*01|Rattus norvegicus|F|V-REGION|1..300|300 nt|1| | | | |300+0=300| | |\n"
-        + "ATG" * 10 + "\n"
+        + "ATG" * 10
+        + "\n"
         ">B|IGKV9-1*02|Rattus norvegicus|F|V-REGION|1..250|250 nt|1| | | | |250+50=300|partial in 5'| |\n"
-        + "ATG" * 10 + "\n"
+        + "ATG"
+        * 10
+        + "\n"
         ">C|IGKV9-1*03|Rattus norvegicus|F|V-REGION|1..280|280 nt|1| | | | |280+20=300|partial in 3'| |\n"
-        + "ATG" * 10 + "\n"
+        + "ATG"
+        * 10
+        + "\n"
         ">D|IGKV9-1*04|Rattus norvegicus|F|V-REGION|1..230|230 nt|1| | | | |230+70=300|partial in 5' and in 3' | |\n"
-        + "ATG" * 10 + "\n"
+        + "ATG" * 10
+        + "\n"
     )
 
-    @pytest.mark.parametrize("mode,kept", [
-        ("none", {"*01", "*02", "*03", "*04"}),
-        ("5prime", {"*01", "*03"}),
-        ("all", {"*01"}),
-    ])
+    @pytest.mark.parametrize(
+        "mode,kept",
+        [
+            ("none", {"*01", "*02", "*03", "*04"}),
+            ("5prime", {"*01", "*03"}),
+            ("all", {"*01"}),
+        ],
+    )
     def test_filter_reads_the_flag_through_the_rewrite(self, tmp_path, mode, kept):
         from gracer.germline_db.alignments.formatting import read_alignment
 
@@ -536,9 +543,16 @@ class TestPartialFlag:
 
         assert make_header("S", "A", "SP", "F", "R") == "S|A|SP|F|R||||||||||| | |"
 
-    @pytest.mark.parametrize("value,mode", [
-        (False, "none"), (True, "all"), ("none", "none"), ("5prime", "5prime"), ("all", "all"),
-    ])
+    @pytest.mark.parametrize(
+        "value,mode",
+        [
+            (False, "none"),
+            (True, "all"),
+            ("none", "none"),
+            ("5prime", "5prime"),
+            ("all", "all"),
+        ],
+    )
     def test_config_values(self, value, mode):
         from gracer.germline_db.builder.steps import _partial_mode
 
@@ -569,25 +583,30 @@ class TestJFrame:
 
     def test_wrong_codon_start_is_corrected(self):
         from gracer.germline_db.translate import _j_frame, _translate
+
         assert _j_frame(self.IGLJ2A, 0) == 1
         assert _translate(self.IGLJ2A, 1) == "VVFGGGTKLTVL"
 
     def test_missing_codon_start_is_found(self):
         from gracer.germline_db.translate import _j_frame, _translate
+
         assert _j_frame(self.HETERODONTUS_IGHJ1, 0) == 2
         assert _translate(self.HETERODONTUS_IGHJ1, 2) == "AMDYWGQGTMVTVTA"
 
     def test_correct_frame_is_kept(self):
         from gracer.germline_db.translate import _j_frame
+
         assert _j_frame(self.IGLJ2A, 1) == 1
 
     @pytest.mark.parametrize("nt, declared", [(ORECTOLOBUS_IGHJ1, 0), (TRAJ35, 1)])
     def test_no_motif_in_any_frame_keeps_the_declared_frame(self, nt, declared):
         from gracer.germline_db.translate import _j_frame
+
         assert _j_frame(nt, declared) == declared
 
     def test_genedb_record_translates_in_the_corrected_frame(self):
         from gracer.germline_db.sources.genedb import _aa_records, _classify_record
+
         header = "IMGT000293|IGLJ2A*01|Homo sapiens|F|J-REGION|901540..901577|38 nt|1| | | | |38+0=38| | |"
         c = _classify_record(header, None)
         assert c is not None and c.j_frame == 0

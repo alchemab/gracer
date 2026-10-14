@@ -20,6 +20,7 @@ Outputs results/oas_artefact_survey.csv (one row per read) and a summary.
 Usage (from benchmarks/, needs network access to OAS):
     python qualitative/oas_artefact_survey.py
 """
+
 from __future__ import annotations
 
 import sys
@@ -42,11 +43,27 @@ N_UNITS = 40
 ROWS_PER_UNIT = 1_000
 SEED = 1
 QC = 8
-KEEP = ["sequence_alignment_aa", "germline_alignment_aa", "j_cigar", "j_sequence_alignment",
-        "j_germline_alignment", "j_germline_end", "j_call", "v_identity", "j_identity",
-        "cdr3_aa", "fwr4_aa", "ANARCI_status"]
-TOOLS = {"gracer_hmmer": "GRACER-HMMER", "gracer_nw": "GRACER-NW", "anarci": "ANARCI",
-         "anarcii": "ANARCII", "immunum": "immunum"}
+KEEP = [
+    "sequence_alignment_aa",
+    "germline_alignment_aa",
+    "j_cigar",
+    "j_sequence_alignment",
+    "j_germline_alignment",
+    "j_germline_end",
+    "j_call",
+    "v_identity",
+    "j_identity",
+    "cdr3_aa",
+    "fwr4_aa",
+    "ANARCI_status",
+]
+TOOLS = {
+    "gracer_hmmer": "GRACER-HMMER",
+    "gracer_nw": "GRACER-NW",
+    "anarci": "ANARCI",
+    "anarcii": "ANARCII",
+    "immunum": "immunum",
+}
 
 
 def sample_reads() -> pd.DataFrame:
@@ -56,9 +73,13 @@ def sample_reads() -> pd.DataFrame:
     units = list_units()
     ena = pd.read_csv(OAS_CACHE / "ena_platforms.csv")
     heavy = units[(units["organism"] == "human") & (units["chain"] == "Heavy")].merge(
-        ena[["run_accession", "instrument_platform"]], left_on="run", right_on="run_accession")
-    pool = (heavy[heavy["instrument_platform"] == "ILLUMINA"]
-            .sort_values("unique", ascending=False).drop_duplicates("study"))
+        ena[["run_accession", "instrument_platform"]], left_on="run", right_on="run_accession"
+    )
+    pool = (
+        heavy[heavy["instrument_platform"] == "ILLUMINA"]
+        .sort_values("unique", ascending=False)
+        .drop_duplicates("study")
+    )
     pick = pool.sample(min(N_UNITS, len(pool)), random_state=SEED)
     parts = []
     for _, u in pick.iterrows():
@@ -76,14 +97,19 @@ def sample_reads() -> pd.DataFrame:
 
 def classify(df: pd.DataFrame) -> pd.Series:
     fs = df["j_cigar"].map(net_indel) % 3 != 0
-    tail = [_tail_identity(r, g, 11) for r, g in
-            zip(df["sequence_alignment_aa"], df["germline_alignment_aa"])]
+    tail = [
+        _tail_identity(r, g, 11)
+        for r, g in zip(df["sequence_alignment_aa"], df["germline_alignment_aa"])
+    ]
     diverged = (pd.Series(tail) < 0.5) & ~df["j_cigar"].map(has_indel)
     j_end = pd.to_numeric(df["j_germline_end"], errors="coerce")
     gene_end = j_end.groupby(df["j_call"]).transform("max")
     truncated = j_end < gene_end - 6
-    cat = np.select([fs, diverged, truncated], ["J frameshift", "FR4 divergence", "J truncated"],
-                    default="no IgBLAST evidence")
+    cat = np.select(
+        [fs, diverged, truncated],
+        ["J frameshift", "FR4 divergence", "J truncated"],
+        default="no IgBLAST evidence",
+    )
     return pd.Series(cat, index=df.index)
 
 
@@ -105,8 +131,10 @@ def main() -> None:
         df[f"{tool}_pass"] = ((cdr3 >= QC) & (fwr4 >= QC)).values
         df[f"{tool}_fwr4"] = res["fwr4_aa"].values
     df["category"] = classify(df)
-    df["dist"] = [first_indel_from_end(a, b) for a, b in
-                  zip(df["j_sequence_alignment"], df["j_germline_alignment"])]
+    df["dist"] = [
+        first_indel_from_end(a, b)
+        for a, b in zip(df["j_sequence_alignment"], df["j_germline_alignment"])
+    ]
     df.to_csv(RESULTS_DIR / "oas_artefact_survey.csv", index=False)
 
     print("\nPass rate (%) by IgBLAST category")
@@ -117,8 +145,10 @@ def main() -> None:
     print(tab.to_string())
 
     disc = df[(df["anarcii_pass"] | df["immunum_pass"]) & ~df["gracer_hmmer_pass"]]
-    print(f"\nDiscordant (ANARCII or immunum pass, GRACER-HMMER fails): {len(disc):,} "
-          f"of {len(df):,} ({100 * len(disc) / len(df):.2f}%)")
+    print(
+        f"\nDiscordant (ANARCII or immunum pass, GRACER-HMMER fails): {len(disc):,} "
+        f"of {len(df):,} ({100 * len(disc) / len(df):.2f}%)"
+    )
     print(disc["category"].value_counts().to_string())
     rev = df[df["gracer_hmmer_pass"] & ~(df["anarcii_pass"] | df["immunum_pass"])]
     print(f"\nReverse (GRACER-HMMER passes, neither ANARCII nor immunum): {len(rev):,}")

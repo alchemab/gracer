@@ -51,11 +51,15 @@ def build_constructs(n_mabs: int) -> list[tuple[str, str, str]]:
 
     four = d[d[h].map(_ok) & d[l].map(_ok) & d[h2].map(_ok) & d[l2].map(_ok)]
     for _, r in four.iterrows():
-        out.append(("tandem_hl", r.Therapeutic,
-                    r[h] + LINKER + r[l] + "GGGGS" + r[h2] + LINKER + r[l2]))
+        out.append(
+            ("tandem_hl", r.Therapeutic, r[h] + LINKER + r[l] + "GGGGS" + r[h2] + LINKER + r[l2])
+        )
 
-    hh = d[d.Format.str.startswith("Bispecific Single Domains", na=False)
-           & d[h].map(_ok) & d[h2].map(_ok)]
+    hh = d[
+        d.Format.str.startswith("Bispecific Single Domains", na=False)
+        & d[h].map(_ok)
+        & d[h2].map(_ok)
+    ]
     for _, r in hh.iterrows():
         out.append(("tandem_hh", r.Therapeutic, r[h] + LINKER + r[h2]))
     return out
@@ -76,29 +80,31 @@ def _cls(chain: str) -> str:
 # Each runner returns, per sequence, the chain classes of the returned
 # domains in sequence order.
 
+
 def run_gracer(seqs: list[str], backend: str) -> list[list[str]]:
     from gracer import number
 
     res = number(seqs, backend=backend, ncpu=1)
-    return [[_cls(dm.chain_type) for dm in sorted(r.domains, key=lambda x: x.start or 0)]
-            for r in res]
+    return [
+        [_cls(dm.chain_type) for dm in sorted(r.domains, key=lambda x: x.start or 0)] for r in res
+    ]
 
 
 def run_anarci(seqs: list[str]) -> list[list[str]]:
     from anarci import anarci
 
-    _, ali, _ = anarci([(str(i), s) for i, s in enumerate(seqs)], scheme="imgt",
-                       allow=set(CHAINS))
-    return [[_cls(dm["chain_type"]) for dm in sorted(a or [], key=lambda x: x["query_start"])]
-            for a in ali]
+    _, ali, _ = anarci([(str(i), s) for i, s in enumerate(seqs)], scheme="imgt", allow=set(CHAINS))
+    return [
+        [_cls(dm["chain_type"]) for dm in sorted(a or [], key=lambda x: x["query_start"])]
+        for a in ali
+    ]
 
 
 def run_anarcii(seqs: list[str]) -> list[list[str]]:
     from anarcii import Anarcii
 
     res = Anarcii(seq_type="antibody", cpu=True).number(seqs)
-    return [[_cls(v["chain_type"])] if not v.get("error") else []
-            for v in res.values()]
+    return [[_cls(v["chain_type"])] if not v.get("error") else [] for v in res.values()]
 
 
 def run_antpack_single(seqs: list[str]) -> list[list[str]]:
@@ -163,15 +169,25 @@ def main() -> None:
     rows = []
     for tool, fn in TOOLS.items():
         for (ctype, name, _), got in zip(constructs, fn(seqs)):
-            rows.append({"tool": tool, "construct": ctype, "therapeutic": name,
-                         "expected": "".join(EXPECTED[ctype]), "returned": "".join(got),
-                         "resolved": got == EXPECTED[ctype]})
+            rows.append(
+                {
+                    "tool": tool,
+                    "construct": ctype,
+                    "therapeutic": name,
+                    "expected": "".join(EXPECTED[ctype]),
+                    "returned": "".join(got),
+                    "resolved": got == EXPECTED[ctype],
+                }
+            )
     df = pd.DataFrame(rows)
     OUT.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(OUT, index=False)
 
-    summary = (df.groupby(["tool", "construct"], sort=False)["resolved"]
-                 .agg(lambda x: f"{x.sum()}/{len(x)}").unstack())
+    summary = (
+        df.groupby(["tool", "construct"], sort=False)["resolved"]
+        .agg(lambda x: f"{x.sum()}/{len(x)}")
+        .unstack()
+    )
     print(summary[list(EXPECTED)].to_string())
     print(f"\nPer-construct rows: {OUT.relative_to(REPO_ROOT)}")
 

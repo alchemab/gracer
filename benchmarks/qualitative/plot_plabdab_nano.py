@@ -11,6 +11,7 @@ Two panels:
 Usage (from benchmarks/):
     python qualitative/plot_plabdab_nano.py
 """
+
 from __future__ import annotations
 
 import ast
@@ -33,36 +34,45 @@ REF_PATH = Path(__file__).parent.parent / "data" / "plabdab_nano_vhh.csv.gz"
 DATASET = "plabdab_nano_vhh"
 
 TOOLS = [
-    ("antpack",     "AntPack",     "#AD1457"),
-    ("anarci",      "ANARCI",      "#E65100"),
-    ("anarcii",     "ANARCII",   "#7B1FA2"),
-    ("gracer_hmmer","GRACER-HMMER","#1565C0"),
-    ("gracer_nw",   "GRACER-NW",   "#42A5F5"),
-    ("immunum",     "immunum",     "#2E7D32"),
+    ("antpack", "AntPack", "#AD1457"),
+    ("anarci", "ANARCI", "#E65100"),
+    ("anarcii", "ANARCII", "#7B1FA2"),
+    ("gracer_hmmer", "GRACER-HMMER", "#1565C0"),
+    ("gracer_nw", "GRACER-NW", "#42A5F5"),
+    ("immunum", "immunum", "#2E7D32"),
 ]
 
-LENGTH_BINS = [(0, 10, "≤10"), (11, 15, "11–15"), (16, 20, "16–20"),
-               (21, 25, "21–25"), (26, 30, "26–30"), (31, 999, "31+")]
+LENGTH_BINS = [
+    (0, 10, "≤10"),
+    (11, 15, "11–15"),
+    (16, 20, "16–20"),
+    (21, 25, "21–25"),
+    (26, 30, "26–30"),
+    (31, 999, "31+"),
+]
 
 
 def load_reference() -> pd.DataFrame:
-    df = (pd.read_csv(REF_PATH)
-            .dropna(subset=["sequence"])
-            .drop_duplicates(subset=["sequence"])
-            .reset_index(drop=True))
+    df = (
+        pd.read_csv(REF_PATH)
+        .dropna(subset=["sequence"])
+        .drop_duplicates(subset=["sequence"])
+        .reset_index(drop=True)
+    )
+
     def get_h3(s):
         try:
             d = ast.literal_eval(s) if isinstance(s, str) else s
             return d.get("CDRH3")
         except Exception:
             return None
+
     df["ref_cdrh3"] = df["cdr_sequences"].apply(get_h3)
     return df[["sequence", "ref_cdrh3"]].dropna()
 
 
 def score_tool(ref: pd.DataFrame, tool: str) -> tuple[int, int]:
-    tool_df = pd.read_csv(DATA_DIR / f"{tool}_{DATASET}.csv",
-                          usecols=["sequence", "cdr3_aa"])
+    tool_df = pd.read_csv(DATA_DIR / f"{tool}_{DATASET}.csv", usecols=["sequence", "cdr3_aa"])
     m = tool_df.merge(ref, on="sequence", how="inner")
     scored = m[m["cdr3_aa"].notna() & m["ref_cdrh3"].notna()]
     exact = (scored["cdr3_aa"].str.upper() == scored["ref_cdrh3"].str.upper()).sum()
@@ -101,16 +111,18 @@ def main() -> None:
     # Panel b — CDR3 length distribution
     len_labels, len_counts = length_distribution(ref)
 
-    plt.rcParams.update({
-        "font.family":       "sans-serif",
-        "font.size":         10,
-        "axes.spines.top":   False,
-        "axes.spines.right": False,
-        "axes.grid":         True,
-        "axes.grid.axis":    "y",
-        "grid.alpha":        0.35,
-        "grid.linestyle":    "--",
-    })
+    plt.rcParams.update(
+        {
+            "font.family": "sans-serif",
+            "font.size": 10,
+            "axes.spines.top": False,
+            "axes.spines.right": False,
+            "axes.grid": True,
+            "axes.grid.axis": "y",
+            "grid.alpha": 0.35,
+            "grid.linestyle": "--",
+        }
+    )
 
     fig, axes = plt.subplots(1, 2, figsize=(12, 4.5))
 
@@ -119,8 +131,7 @@ def main() -> None:
     x = np.arange(len(labels))
     ax.bar(x, rates, color=colors, alpha=0.85, width=0.6)
     for i, (r, n) in enumerate(zip(rates, n_scored)):
-        ax.text(i, r + 0.03, f"{r:.1f}%\n(n={n:,})",
-                ha="center", va="bottom", fontsize=8)
+        ax.text(i, r + 0.03, f"{r:.1f}%\n(n={n:,})", ha="center", va="bottom", fontsize=8)
     ax.set_xticks(x)
     ax.set_xticklabels(labels, rotation=15, ha="right", fontsize=9)
     ax.set_ylabel("CDRH3 exact-match rate vs PLAbDab-nano reference (%)")
@@ -131,11 +142,9 @@ def main() -> None:
     ax = axes[1]
     total = sum(len_counts)
     pct = [c / total * 100 for c in len_counts]
-    ax.bar(range(len(len_labels)), pct,
-                  color="#1565C0", alpha=0.85, width=0.7)
+    ax.bar(range(len(len_labels)), pct, color="#1565C0", alpha=0.85, width=0.7)
     for i, (p, c) in enumerate(zip(pct, len_counts)):
-        ax.text(i, p + 0.5, f"{p:.1f}%\n(n={c:,})",
-                ha="center", va="bottom", fontsize=8)
+        ax.text(i, p + 0.5, f"{p:.1f}%\n(n={c:,})", ha="center", va="bottom", fontsize=8)
     ax.set_xticks(range(len(len_labels)))
     ax.set_xticklabels(len_labels)
     ax.set_xlabel("CDR3 length (aa)")
@@ -145,7 +154,9 @@ def main() -> None:
 
     fig.suptitle(
         "Supplementary Figure S2 — PLAbDab-nano CDRH3 concordance and CDR3 length distribution",
-        fontweight="bold", fontsize=12, y=1.03,
+        fontweight="bold",
+        fontsize=12,
+        y=1.03,
     )
     plt.tight_layout()
 

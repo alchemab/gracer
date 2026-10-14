@@ -2,6 +2,7 @@
 a pool that can grow without discarding warm workers, and the garbage
 collector tuning that pooled runs need.
 """
+
 import contextlib
 import gc
 import multiprocessing
@@ -24,7 +25,7 @@ _POOL_CTX = multiprocessing.get_context("spawn")
 # a second worker pays for itself: one worker per 1,250 sequences on `hmmer`, per
 # 2,500 on `nw`. Measurements: docs/how_it_works.md#python-pool-parallelism.
 _POOL_SEQS_PER_WORKER_HMMER = 1_250
-_POOL_SEQS_PER_WORKER_NW    = 2_500
+_POOL_SEQS_PER_WORKER_NW = 2_500
 
 
 def _pool_width(n_unique: int, ncpu: int, backend: str) -> int:
@@ -79,7 +80,9 @@ class _GrowingPool:
         if width <= 0:
             return
         pool = self._ctx.Pool(
-            width, initializer=self._initializer, initargs=self._initargs,
+            width,
+            initializer=self._initializer,
+            initargs=self._initargs,
         )
         self._segments.append((pool, width))
 
@@ -96,14 +99,13 @@ class _GrowingPool:
 
     def _weights(self) -> list[int]:
         """Per-segment share, counting a warming segment as zero."""
-        return [0 if i in self._warming else w
-                for i, (_, w) in enumerate(self._segments)]
+        return [0 if i in self._warming else w for i, (_, w) in enumerate(self._segments)]
 
     def _split(self, items: list[Any]) -> list[list[Any]]:
         """Deal ``items`` out to segments in proportion to their weight."""
         weights = self._weights()
         total = sum(weights)
-        if total == 0:                      # every segment is still warming
+        if total == 0:  # every segment is still warming
             weights = [w for _, w in self._segments]
             total = sum(weights)
         out: list[list[Any]] = []
@@ -128,8 +130,7 @@ class _GrowingPool:
             return lambda: list(handle.get())
         parts = self._split(list(args))
         handles = [
-            pool.map_async(fn, part)
-            for (pool, _), part in zip(self._segments, parts) if part
+            pool.map_async(fn, part) for (pool, _), part in zip(self._segments, parts) if part
         ]
         # A segment that was warming has now been handed work of its own.
         self._warming.clear()
@@ -139,6 +140,7 @@ class _GrowingPool:
             for h in handles:
                 out.extend(h.get())
             return out
+
         return collect
 
     def imap(self, fn: Any, jobs: Any, chunksize: int = 1) -> Iterator[Any]:
@@ -148,7 +150,7 @@ class _GrowingPool:
         immediately, then yielded back in their original order.
         """
         job_list = list(jobs)
-        self._warming.clear()   # imap is the tail of a run; every worker is warm
+        self._warming.clear()  # imap is the tail of a run; every worker is warm
         if len(self._segments) == 1:
             yield from self._segments[0][0].imap(fn, job_list, chunksize=chunksize)
             return
@@ -178,7 +180,7 @@ class _GrowingPool:
 # generator or .gz file it is the count seen so far, and a _GrowingPool adds
 # workers at doublings rather than spawning full width at the gate, which put a
 # ~1 GB cliff in the memory curve. See docs/performance.md.
-_POOL_THRESHOLD_HMMER_STREAM   = 2_500
+_POOL_THRESHOLD_HMMER_STREAM = 2_500
 _POOL_THRESHOLD_PROFILE_STREAM = 5_000
 
 
@@ -239,16 +241,19 @@ def _count_input_sequences(input: Any) -> int | None:
                         break
                     total += chunk.count(b"\n")
                     last = chunk[-1:]
-            if last and last != b"\n":       # unterminated final line
+            if last and last != b"\n":  # unterminated final line
                 total += 1
-            return max(0, total - 1)          # header
+            return max(0, total - 1)  # header
     except Exception:
         return None
     return None
 
 
 def _grow_stream_pool(
-    pool: _GrowingPool, seen_unique: int, ncpu: int, backend: str,
+    pool: _GrowingPool,
+    seen_unique: int,
+    ncpu: int,
+    backend: str,
 ) -> None:
     """Widen a streaming pool if the work seen so far now justifies it.
 
@@ -308,4 +313,3 @@ def _freeze_worker_heap() -> None:
     _ensure_loaded()
     gc.freeze()
     gc.set_threshold(_WORKER_GC_THRESHOLD0, *gc.get_threshold()[1:])
-

@@ -3,6 +3,7 @@ batch loop behind them: input dispatch, deduplication, pool spawning and
 backend dispatch. :mod:`gracer.tables` layers the AIRR-table entry points on
 top.
 """
+
 import contextlib
 import logging
 import math
@@ -57,7 +58,7 @@ _T = TypeVar("_T")
 # gets its own default so `--score-threshold` is comparable in stringency:
 # 80 on HMMER corresponds to roughly 98 on NW for typical human IG.
 _DEFAULT_SCORE_THRESHOLD_HMMER = 80.0
-_DEFAULT_SCORE_THRESHOLD_NW    = 98.0
+_DEFAULT_SCORE_THRESHOLD_NW = 98.0
 
 
 def _resolve_score_threshold(threshold: float | None, backend: str) -> float:
@@ -84,7 +85,6 @@ def _validate_backend(backend: str) -> None:
         )
 
 
-
 def _resolve_ncpu(ncpu: int | None) -> int:
     """None or 0 both mean "use all cores", matching the CLI's ncpu=0."""
     return ncpu or os.cpu_count() or 1
@@ -103,15 +103,22 @@ def _for_input(result: SequenceResult, sequence: str, sequence_id: str) -> Seque
     input were aligned once and share their domains. Built directly rather
     than with dataclasses.replace, which costs ~3x as much per sequence."""
     return SequenceResult(
-        sequence=sequence, domains=result.domains,
-        top_score=result.top_score, hit_table=result.hit_table,
-        unnumbered_domains=result.unnumbered_domains, sequence_id=sequence_id,
+        sequence=sequence,
+        domains=result.domains,
+        top_score=result.top_score,
+        hit_table=result.hit_table,
+        unnumbered_domains=result.unnumbered_domains,
+        sequence_id=sequence_id,
     )
 
 
 def _run_igblast(
-    backend: str, ids: list[str], seqs: list[str], species: list[str] | None,
-    restrict: frozenset[str] | set[str] | None, ncpu: int,
+    backend: str,
+    ids: list[str],
+    seqs: list[str],
+    species: list[str] | None,
+    restrict: frozenset[str] | set[str] | None,
+    ncpu: int,
 ) -> list[SequenceResult]:
     """One igblast run over ``seqs``, each result labelled with its ID. IgBLAST
     gets positional query names, since input IDs need be neither unique nor
@@ -166,7 +173,13 @@ def _prepare_run(
     _maybe_warn_empty_filter(database, species, chains)
     _maybe_warn_no_c_genes(assign_c_gene, species)
     opts = _NumberOpts(
-        scheme, chains, assign_germline, assign_d_gene, assign_c_gene, species, fill_fwr1,
+        scheme,
+        chains,
+        assign_germline,
+        assign_d_gene,
+        assign_c_gene,
+        species,
+        fill_fwr1,
     )
     return opts, score_threshold
 
@@ -240,13 +253,28 @@ def number(
     ncpu = _resolve_ncpu(ncpu)
 
     if backend in ("igblastp", "igblastn"):
-        return GracerResults(_run_igblast(
-            backend, sequence_ids, seqs, species, _as_chain_set(restrict), ncpu,
-        ))
+        return GracerResults(
+            _run_igblast(
+                backend,
+                sequence_ids,
+                seqs,
+                species,
+                _as_chain_set(restrict),
+                ncpu,
+            )
+        )
 
     opts, score_threshold = _prepare_run(
-        backend, scheme, database, restrict,
-        assign_germline, assign_d_gene, assign_c_gene, species, score_threshold, fill_fwr1,
+        backend,
+        scheme,
+        database,
+        restrict,
+        assign_germline,
+        assign_d_gene,
+        assign_c_gene,
+        species,
+        score_threshold,
+        fill_fwr1,
     )
     scheme, restrict = opts.scheme, opts.restrict
     _maybe_notify_unalignable(sequence_ids, seqs)
@@ -277,17 +305,28 @@ def number(
         # call; the nw kernel is single-threaded and runs batch by batch.
         serial_batch = max(1, n_unique) if backend == "hmmer" else batch_size
         for batch_seqs in _grouper(serial_batch, all_named):
-            unique_results.extend(_align_and_number_serial(
-                batch_seqs, backend, pre_profiles, ncpu,
-                database, score_threshold, opts,
-            ))
+            unique_results.extend(
+                _align_and_number_serial(
+                    batch_seqs,
+                    backend,
+                    pre_profiles,
+                    ncpu,
+                    database,
+                    score_threshold,
+                    opts,
+                )
+            )
     else:
         initializer, initargs = _pool_init_for(backend, database, species, restrict)
         with _POOL_CTX.Pool(pool_width, initializer=initializer, initargs=initargs) as pool:
             if backend == "nw":
                 with _gc_paused():
                     unique_results = _nw_pool_batch(
-                        all_named, pool, pool_width * 4, score_threshold, opts,
+                        all_named,
+                        pool,
+                        pool_width * 4,
+                        score_threshold,
+                        opts,
                     )()
             else:
                 # Pre-classify and queue one slice per worker in turn, rather
@@ -297,8 +336,14 @@ def number(
                 slice_len = max(1, math.ceil(len(all_named) / pool_width))
                 collectors = [
                     _hmm_pool_batch(
-                        all_named[i:i + slice_len], pool, ncpu, 4, pre_profiles,
-                        database, score_threshold, opts,
+                        all_named[i : i + slice_len],
+                        pool,
+                        ncpu,
+                        4,
+                        pre_profiles,
+                        database,
+                        score_threshold,
+                        opts,
                     )
                     for i in range(0, len(all_named), slice_len)
                 ]
@@ -314,10 +359,12 @@ def number(
     # Pooled results were all unpickled in this process; expanding them to
     # input order allocates as much again, so it gets the same GC guard.
     with _gc_paused() if pool_width > 1 else contextlib.nullcontext():
-        return GracerResults([
-            _for_input(unique_results[unique_idx], s, sid)
-            for s, sid, unique_idx in zip(seqs, sequence_ids, original_to_unique)
-        ])
+        return GracerResults(
+            [
+                _for_input(unique_results[unique_idx], s, sid)
+                for s, sid, unique_idx in zip(seqs, sequence_ids, original_to_unique)
+            ]
+        )
 
 
 def stream(
@@ -421,19 +468,34 @@ def _stream_iter(
         chains = _as_chain_set(restrict)
         for ig_batch in _grouper(batch_size, pairs):
             yield from _run_igblast(
-                backend, [i for i, _ in ig_batch], [s for _, s in ig_batch],
-                species, chains, ncpu,
+                backend,
+                [i for i, _ in ig_batch],
+                [s for _, s in ig_batch],
+                species,
+                chains,
+                ncpu,
             )
         return
 
     opts, score_threshold = _prepare_run(
-        backend, scheme, database, restrict,
-        assign_germline, assign_d_gene, assign_c_gene, species, score_threshold, fill_fwr1,
+        backend,
+        scheme,
+        database,
+        restrict,
+        assign_germline,
+        assign_d_gene,
+        assign_c_gene,
+        species,
+        score_threshold,
+        fill_fwr1,
     )
     scheme, restrict = opts.scheme, opts.restrict
 
     def _finish(
-        unique_out: Any, batch: list[str], batch_to_unique: list[int], ids: list[str],
+        unique_out: Any,
+        batch: list[str],
+        batch_to_unique: list[int],
+        ids: list[str],
     ) -> Iterator[Any]:
         """Expand one batch's unique results back to input order."""
         if _emit_rows is None:
@@ -451,18 +513,30 @@ def _stream_iter(
     pre_profiles = _preclass_profiles(backend, database, species, restrict)
 
     def _pool_dispatch(
-        unique_seqs: list[tuple[str, str]], pool: _GrowingPool,
+        unique_seqs: list[tuple[str, str]],
+        pool: _GrowingPool,
     ) -> Callable[[], Any]:
         if backend == "hmmer":
             # One chunk per ncpu here, where number() over-subscribes; see
             # _hmm_pool_batch for why the policy differs.
             return _hmm_pool_batch(
-                unique_seqs, pool, ncpu, ncpu, pre_profiles,
-                database, score_threshold, opts, _emit_rows,
+                unique_seqs,
+                pool,
+                ncpu,
+                ncpu,
+                pre_profiles,
+                database,
+                score_threshold,
+                opts,
+                _emit_rows,
             )
         return _nw_pool_batch(
-            unique_seqs, pool, ncpu * 4,
-            score_threshold, opts, _emit_rows,
+            unique_seqs,
+            pool,
+            ncpu * 4,
+            score_threshold,
+            opts,
+            _emit_rows,
         )
 
     gate = _POOL_THRESHOLD_HMMER_STREAM if backend == "hmmer" else _POOL_THRESHOLD_PROFILE_STREAM
@@ -496,7 +570,8 @@ def _stream_iter(
                 # _total_hint when known and grown with the stream when not;
                 # see _POOL_THRESHOLD_*.
                 pool = _GrowingPool(
-                    _POOL_CTX, _pool_width(_total_hint or seen_unique, ncpu, backend),
+                    _POOL_CTX,
+                    _pool_width(_total_hint or seen_unique, ncpu, backend),
                     *_pool_init_for(backend, database, species, restrict),
                 )
                 if _pool_holder is not None:
@@ -515,11 +590,17 @@ def _stream_iter(
             # The pool, once spawned, is never dropped, so nothing is ever
             # pending on the serial path.
             results = _align_and_number_serial(
-                unique_seqs, backend, pre_profiles, serial_ncpu,
-                database, score_threshold, opts,
+                unique_seqs,
+                backend,
+                pre_profiles,
+                serial_ncpu,
+                database,
+                score_threshold,
+                opts,
             )
             unique_out = (
-                results if _emit_rows is None
+                results
+                if _emit_rows is None
                 else _rows_from_results(results, _emit_rows, backend == "nw")
             )
             yield from _finish(unique_out, batch, batch_to_unique, ids)

@@ -7,6 +7,7 @@ historical pair lists instead: an insertion in a CDR-junction buffer
 (``smooth_insertions``), a numbering that repeats a label (``gap_missing``
 re-codes it) and two-letter insertion codes (``_CompactNumbering.from_pairs``).
 """
+
 from __future__ import annotations
 
 import functools
@@ -46,14 +47,17 @@ _CHUNK = 512
 
 @functools.lru_cache(maxsize=4096)
 def _anchored_labels(
-    gap_order: tuple[int, ...], insert_at: int, max_gaps: int | None, length: int,
+    gap_order: tuple[int, ...],
+    insert_at: int,
+    max_gaps: int | None,
+    length: int,
 ) -> _Outcome:
     """Labels for a region of ``length`` residues under an :class:`Anchored`
     rule (or a :class:`FromStart` rule resolved to one)."""
     gaps = len(gap_order) - length
     if max_gaps is not None and gaps > max_gaps:
         return _KEEP
-    labels = [(p, " ") for p in sorted(gap_order[max(gaps, 0):])]
+    labels = [(p, " ") for p in sorted(gap_order[max(gaps, 0) :])]
     if gaps < 0:
         if -gaps > _MAX_INS_LETTERS:
             return _DECLINE
@@ -86,9 +90,9 @@ def get_imgt_cdr(length: int, maxlength: int, start: int, end: int) -> list[tupl
     gaps: list[tuple[int, str] | None] = [None] * (maxlength - filled)
     return (
         [(start + i, " ") for i in range(n_front)]
-        + [(left, c) for c in alphabet[:extra // 2]]
+        + [(left, c) for c in alphabet[: extra // 2]]
         + gaps
-        + [(right, c) for c in reversed(alphabet[:(extra + 1) // 2])]
+        + [(right, c) for c in reversed(alphabet[: (extra + 1) // 2])]
         + [(right + i, " ") for i in range(n_back)]
     )
 
@@ -100,12 +104,13 @@ def _rule_labels(rule: Rule, length: int, start: int) -> _Outcome:
         maxlength = rule.last - rule.first + 1
         if length > maxlength + 2 * _MAX_INS_LETTERS:
             return _DECLINE
-        return [a for a in get_imgt_cdr(length, maxlength, rule.first, rule.last + 1) if a is not None]
+        return [
+            a for a in get_imgt_cdr(length, maxlength, rule.first, rule.last + 1) if a is not None
+        ]
     if isinstance(rule, FromStart):
         gf = rule.gap_first
-        order = (
-            ((gf,) if gf is not None and start <= gf <= rule.last else ())
-            + tuple(p for p in range(start, rule.last + 1) if p != gf)
+        order = ((gf,) if gf is not None and start <= gf <= rule.last else ()) + tuple(
+            p for p in range(start, rule.last + 1) if p != gf
         )
         return _anchored_labels(order, rule.insert_at, rule.max_gaps, length)
     return _anchored_labels(rule.gap_order, rule.insert_at, rule.max_gaps, length)
@@ -145,7 +150,7 @@ def _bounded(rule: Rule) -> bool:
 def _cumsum_by_group(values: np.ndarray, groups: np.ndarray) -> np.ndarray:
     """Inclusive running sum of ``values`` within each group, in entry order."""
     if len(groups) < 2 or bool((groups[1:] >= groups[:-1]).all()):
-        order = np.arange(len(groups))   # already grouped, as aligned paths are
+        order = np.arange(len(groups))  # already grouped, as aligned paths are
     else:
         order = np.argsort(groups, kind="stable")
     v, g = values[order], groups[order]
@@ -160,7 +165,10 @@ def _cumsum_by_group(values: np.ndarray, groups: np.ndarray) -> np.ndarray:
 
 
 def _walk_insertion_codes(
-    kind: np.ndarray, istate: np.ndarray, region: np.ndarray, relabelled: np.ndarray,
+    kind: np.ndarray,
+    istate: np.ndarray,
+    region: np.ndarray,
+    relabelled: np.ndarray,
 ) -> np.ndarray:
     """One domain's insertion code indices, walked state by state. Used only
     when some code reaches the 52-code limit, where the counter wraps in a
@@ -174,7 +182,7 @@ def _walk_insertion_codes(
             ins = -1
         prev = k
         if k == DELETE:
-            continue   # no residue, so no code
+            continue  # no residue, so no code
         out[e] = ins
         if ins >= _MAX_INS_LETTERS:
             if not relabelled[reg]:
@@ -185,26 +193,28 @@ def _walk_insertion_codes(
 
 class _Labelled(NamedTuple):
     """A numbered batch: one row per residue, grouped by domain then region."""
+
     dom: np.ndarray
     region: np.ndarray
     pos: np.ndarray
-    code: np.ndarray       # index into `alphabet`, -1 for none
-    aa: np.ndarray         # uint8
-    start: np.ndarray      # per domain, -1 when nothing was numbered
+    code: np.ndarray  # index into `alphabet`, -1 for none
+    aa: np.ndarray  # uint8
+    start: np.ndarray  # per domain, -1 when nothing was numbered
     end: np.ndarray
-    declined: np.ndarray   # per domain
-    bounds: np.ndarray     # per domain, rows bounds[d]:bounds[d + 1]
+    declined: np.ndarray  # per domain
+    bounds: np.ndarray  # per domain, rows bounds[d]:bounds[d + 1]
 
 
 class _Columns(NamedTuple):
     """A batch's alignment columns, its domains' state vectors end to end."""
+
     state: np.ndarray
     kind: np.ndarray
     si: np.ndarray
-    dom: np.ndarray        # per column: its domain
-    lens: np.ndarray       # per domain: its column count
-    first: np.ndarray      # per domain: its first column
-    seg: np.ndarray        # per column: whether it is its domain's first
+    dom: np.ndarray  # per column: its domain
+    lens: np.ndarray  # per domain: its column count
+    first: np.ndarray  # per domain: its first column
+    seg: np.ndarray  # per column: whether it is its domain's first
 
 
 def _columns(svs: list[StateVector]) -> tuple[_Columns, np.ndarray]:
@@ -214,14 +224,19 @@ def _columns(svs: list[StateVector]) -> tuple[_Columns, np.ndarray]:
     n_dom = len(svs)
     lens = np.fromiter((len(sv) for sv in svs), dtype=np.int32, count=n_dom)
     data = (
-        np.concatenate([sv.data for sv in svs], axis=1) if lens.sum()
+        np.concatenate([sv.data for sv in svs], axis=1)
+        if lens.sum()
         else np.zeros((3, 0), dtype=np.int32)
     )
     state, kind = data[0], data[1]
     dom = np.repeat(np.arange(n_dom, dtype=np.int32), lens)
-    has117 = np.bincount(
-        dom[(state == CDR3_LAST_STATE) & (kind == MATCH)], minlength=n_dom,
-    ) > 0
+    has117 = (
+        np.bincount(
+            dom[(state == CDR3_LAST_STATE) & (kind == MATCH)],
+            minlength=n_dom,
+        )
+        > 0
+    )
 
     buffered = (kind == INSERT) & (_SMOOTH_BUF_REGION[state] != -2)
     if buffered.any():
@@ -232,7 +247,7 @@ def _columns(svs: list[StateVector]) -> tuple[_Columns, np.ndarray]:
         for d in np.unique(dom[buffered]).tolist():
             # Through the module so tests can spy on it.
             smoothed = StateVector.from_pairs(_base.smooth_insertions(svs[d].pairs()))
-            pieces += [data[:, at:first[d]], smoothed.data]
+            pieces += [data[:, at : first[d]], smoothed.data]
             at = first[d] + lens[d]
             lens[d] = len(smoothed)
         pieces.append(data[:, at:])
@@ -262,7 +277,9 @@ def _state_map(c: _Columns, scheme: Scheme) -> tuple[np.ndarray, np.ndarray, np.
 
     # Offset per entry: the region's, less one per insertion-only state passed
     # in the region so far, including those before the path's first state.
-    passed = _cumsum_by_group((istate & ~is_i).astype(np.int32), c.dom * len(scheme.regions) + region)
+    passed = _cumsum_by_group(
+        (istate & ~is_i).astype(np.int32), c.dom * len(scheme.regions) + region
+    )
     nonempty = c.lens > 0
     first = c.first[nonempty]
     pre = np.zeros(n_dom, dtype=np.int32)
@@ -280,7 +297,10 @@ def _state_map(c: _Columns, scheme: Scheme) -> tuple[np.ndarray, np.ndarray, np.
 
 
 def _insertion_codes(
-    c: _Columns, istate: np.ndarray, region: np.ndarray, scheme: Scheme,
+    c: _Columns,
+    istate: np.ndarray,
+    region: np.ndarray,
+    scheme: Scheme,
 ) -> np.ndarray:
     """Insertion code per column: counts up over insertions (and over matches
     to insertion-only states, unless just after a deletion), back to none at
@@ -305,7 +325,11 @@ def _insertion_codes(
 
 
 def _relabel(
-    scheme: Scheme, counts: np.ndarray, has117: np.ndarray, pos: np.ndarray, code: np.ndarray,
+    scheme: Scheme,
+    counts: np.ndarray,
+    has117: np.ndarray,
+    pos: np.ndarray,
+    code: np.ndarray,
 ) -> np.ndarray:
     """Step 2 of :mod:`.tables`: relabel each ruled region from its length.
 
@@ -349,7 +373,9 @@ def _relabel(
 
 
 def _label_batch(
-    svs: Sequence[StateVector], sequences: Sequence[str], scheme: Scheme,
+    svs: Sequence[StateVector],
+    sequences: Sequence[str],
+    scheme: Scheme,
 ) -> _Labelled:
     """Steps 1 and 2 of :mod:`.tables` for every domain in the batch."""
     n_reg = len(scheme.regions)
@@ -387,21 +413,29 @@ def _regions(lab: _Labelled, d: int, n_regions: int) -> list[list[_Pair]]:
     regions: list[list[_Pair]] = [[] for _ in range(n_regions)]
     a, b = lab.bounds[d], lab.bounds[d + 1]
     for reg, p, c, x in zip(
-        lab.region[a:b].tolist(), lab.pos[a:b].tolist(),
-        lab.code[a:b].tolist(), lab.aa[a:b].tolist(),
+        lab.region[a:b].tolist(),
+        lab.pos[a:b].tolist(),
+        lab.code[a:b].tolist(),
+        lab.aa[a:b].tolist(),
     ):
         regions[reg].append(((p, alphabet[c]), chr(x)))
     return regions
 
 
 def _extend(
-    numbering: list[_Pair], end: int | None, sequence: str, scheme: Scheme,
+    numbering: list[_Pair],
+    end: int | None,
+    sequence: str,
+    scheme: Scheme,
 ) -> int | None:
     """AHo's extra C-terminal position; see ``Scheme.extend_to``."""
     ext = scheme.extend_to
     if (
-        ext is not None and numbering and end is not None
-        and numbering[-1][0] == (ext - 1, " ") and numbering[-1][1] != "-"
+        ext is not None
+        and numbering
+        and end is not None
+        and numbering[-1][0] == (ext - 1, " ")
+        and numbering[-1][1] != "-"
         and end + 1 < len(sequence)
     ):
         numbering.append(((ext, " "), sequence[end + 1]))
@@ -410,7 +444,10 @@ def _extend(
 
 
 def _repeats_a_label(
-    dom: np.ndarray, pos: np.ndarray, code: np.ndarray, bounds: np.ndarray,
+    dom: np.ndarray,
+    pos: np.ndarray,
+    code: np.ndarray,
+    bounds: np.ndarray,
 ) -> np.ndarray:
     """Domains whose rows carry the same (position, code) twice.
 
@@ -439,7 +476,9 @@ _Result = tuple[_CompactNumbering | list[_Pair], int | None, int | None]
 
 
 def _number_group(
-    svs: Sequence[StateVector], sequences: Sequence[str], scheme: Scheme,
+    svs: Sequence[StateVector],
+    sequences: Sequence[str],
+    scheme: Scheme,
 ) -> list[_Result]:
     lab = _label_batch(svs, sequences, scheme)
     n_dom = len(svs)
@@ -472,9 +511,14 @@ def _number_group(
     ext = scheme.extend_to
     results: list[_Result] = []
     ob = out_bounds.tolist()
-    for d, (start, end, declined, is_slow) in enumerate(zip(
-        lab.start.tolist(), lab.end.tolist(), lab.declined.tolist(), slow.tolist(),
-    )):
+    for d, (start, end, declined, is_slow) in enumerate(
+        zip(
+            lab.start.tolist(),
+            lab.end.tolist(),
+            lab.declined.tolist(),
+            slow.tolist(),
+        )
+    ):
         start = None if start < 0 else start
         end = None if end < 0 else end
         a, b = ob[d], ob[d + 1]
@@ -485,24 +529,40 @@ def _number_group(
             end = _extend(numbering, end, sequences[d], scheme)
             results.append((_CompactNumbering.from_pairs(numbering), start, end))
         elif (
-            ext is not None and end is not None and end + 1 < len(sequences[d])
-            and out_pos[b - 1] == ext - 1 and out_ins[b - 1] == 32 and out_aa[b - 1] != 45
+            ext is not None
+            and end is not None
+            and end + 1 < len(sequences[d])
+            and out_pos[b - 1] == ext - 1
+            and out_ins[b - 1] == 32
+            and out_aa[b - 1] != 45
         ):
             # Scheme.extend_to: the residue after the domain takes `ext`.
-            results.append((_CompactNumbering(
-                np.append(out_pos[a:b], np.uint8(ext)),
-                out_ins[a:b] + b" ",
-                out_aa[a:b] + sequences[d][end + 1].encode("latin-1"),
-            ), start, end + 1))
+            results.append(
+                (
+                    _CompactNumbering(
+                        np.append(out_pos[a:b], np.uint8(ext)),
+                        out_ins[a:b] + b" ",
+                        out_aa[a:b] + sequences[d][end + 1].encode("latin-1"),
+                    ),
+                    start,
+                    end + 1,
+                )
+            )
         else:
-            results.append((
-                _CompactNumbering(out_pos[a:b], out_ins[a:b], out_aa[a:b]), start, end,
-            ))
+            results.append(
+                (
+                    _CompactNumbering(out_pos[a:b], out_ins[a:b], out_aa[a:b]),
+                    start,
+                    end,
+                )
+            )
     return results
 
 
 def number_batch(
-    svs: Sequence[StateVector], sequences: Sequence[str], schemes: Sequence[Scheme],
+    svs: Sequence[StateVector],
+    sequences: Sequence[str],
+    schemes: Sequence[Scheme],
 ) -> list[_Result]:
     """Number each aligned domain under its scheme table, a batch at a time.
 
@@ -517,7 +577,7 @@ def number_batch(
     for idx in by_scheme.values():
         scheme = schemes[idx[0]]
         for at in range(0, len(idx), _CHUNK):
-            part = idx[at:at + _CHUNK]
+            part = idx[at : at + _CHUNK]
             numbered = _number_group([svs[i] for i in part], [sequences[i] for i in part], scheme)
             for i, res in zip(part, numbered):
                 results[i] = res
@@ -530,7 +590,9 @@ def number_compact(state_vector: StateVector, sequence: str, scheme: Scheme) -> 
 
 
 def number(
-    state_vector: StateVector, sequence: str, scheme: Scheme,
+    state_vector: StateVector,
+    sequence: str,
+    scheme: Scheme,
 ) -> tuple[list[_Pair], int | None, int | None]:
     """Number one aligned domain: the gapped ``((position, insertion), aa)``
     pairs (empty when the scheme declines it) and the 0-based inclusive start
@@ -540,7 +602,9 @@ def number(
 
 
 def scheme_regions(
-    state_vector: StateVector, sequence: str, scheme: Scheme,
+    state_vector: StateVector,
+    sequence: str,
+    scheme: Scheme,
 ) -> tuple[list[list[_Pair]] | None, int | None, int | None]:
     """The numbered regions, ungapped and before repeated labels are re-coded
     (None when the scheme declines the domain). For tests and probes."""
@@ -553,7 +617,8 @@ def scheme_regions(
 
 
 def number_imgt(
-    state_vector: StateVector, sequence: str,
+    state_vector: StateVector,
+    sequence: str,
 ) -> tuple[list[_Pair], int | None, int | None]:
     """:func:`number` under IMGT."""
     return number(state_vector, sequence, IMGT)

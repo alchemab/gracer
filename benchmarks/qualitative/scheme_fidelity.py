@@ -101,10 +101,9 @@ def evaluate(backends: Iterable[str]) -> list[dict]:
                     result = number([seqs[chain]], scheme=scheme, backend=backend)
                     domain = result[0].domains[0]
                     matches, g_positions, _ = count_matches(domain.numbering, ref)
-                    exact = (
-                        [(tuple(k), v) for k, v in domain.numbering]
-                        == [(tuple(k), v) for k, v in ref]
-                    )
+                    exact = [(tuple(k), v) for k, v in domain.numbering] == [
+                        (tuple(k), v) for k, v in ref
+                    ]
                     rows.append(
                         {
                             "mab": mab,

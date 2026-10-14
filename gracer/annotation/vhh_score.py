@@ -20,6 +20,7 @@ probability: on labelled data, scores of 0.5-0.75 are already ~99% VHH
 Intended use: filtering VHH sequences out of bulk heavy-chain repertoires
 where conventional VH contamination is common.
 """
+
 from __future__ import annotations
 
 from functools import lru_cache
@@ -51,6 +52,7 @@ _STD_AAS = "ACDEFGHIKLMNPQRSTVWY"
 @lru_cache(maxsize=1)
 def _blosum62() -> Any:
     from Bio.Align import substitution_matrices
+
     return substitution_matrices.load("BLOSUM62")
 
 

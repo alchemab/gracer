@@ -1,4 +1,5 @@
 """IMGT numbering backends and shared types."""
+
 from __future__ import annotations
 
 from collections.abc import Iterable
@@ -9,8 +10,7 @@ import numpy as np
 # Characters pyhmmer's amino alphabet digitizes: residue letters in either
 # case, and its gap and stop marks. Mapped to None, so translate() deletes
 # them and leaves only what no backend can align.
-_ALIGNABLE = {ord(c): None for c in
-              "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz*-._~"}
+_ALIGNABLE = {ord(c): None for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz*-._~"}
 
 
 def unalignable_chars(sequence: str) -> str:
@@ -47,6 +47,7 @@ class StateVector:
     Phase 2 numbers a batch of them at once without walking them residue by
     residue.
     """
+
     __slots__ = ("data",)
     data: np.ndarray
 
@@ -73,9 +74,7 @@ class StateVector:
 
     @classmethod
     def from_pairs(cls, pairs: Iterable[tuple[tuple[int, str], int | None]]) -> StateVector:
-        flat = [
-            v for (s, k), i in pairs for v in (s, _KIND_CODES[k], -1 if i is None else i)
-        ]
+        flat = [v for (s, k), i in pairs for v in (s, _KIND_CODES[k], -1 if i is None else i)]
         return cls.from_data(np.array(flat, dtype=np.int32).reshape(-1, 3).T.copy())
 
     def pairs(self) -> StatePairs:
@@ -108,5 +107,8 @@ class StateVector:
 # domain_details[i] describe the same domain; top_score is the best score seen
 # even below the threshold.
 AlignmentResult = tuple[
-    list[dict[str, Any]], list[StateVector], list[dict[str, Any]], float,
+    list[dict[str, Any]],
+    list[StateVector],
+    list[dict[str, Any]],
+    float,
 ]

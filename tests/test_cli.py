@@ -34,9 +34,7 @@ def fasta_file(tmp_path):
 def tsv_file(tmp_path):
     p = tmp_path / "input.tsv"
     with p.open("w", newline="") as fh:
-        writer = csv.DictWriter(
-            fh, fieldnames=["sequence_id", "sequence_aa"], delimiter="\t"
-        )
+        writer = csv.DictWriter(fh, fieldnames=["sequence_id", "sequence_aa"], delimiter="\t")
         writer.writeheader()
         for name, seq in zip(NAMES, SEQUENCES):
             writer.writerow({"sequence_id": name, "sequence_aa": seq})
@@ -57,11 +55,10 @@ def csv_file(tmp_path):
 @pytest.fixture()
 def tsv_gz_file(tmp_path):
     import gzip
+
     p = tmp_path / "input.tsv.gz"
     with gzip.open(p, "wt", newline="") as fh:
-        writer = csv.DictWriter(
-            fh, fieldnames=["sequence_id", "sequence_aa"], delimiter="\t"
-        )
+        writer = csv.DictWriter(fh, fieldnames=["sequence_id", "sequence_aa"], delimiter="\t")
         writer.writeheader()
         for name, seq in zip(NAMES, SEQUENCES):
             writer.writerow({"sequence_id": name, "sequence_aa": seq})
@@ -76,9 +73,7 @@ def parquet_file(tmp_path):
     return p
 
 
-def _run_cli(
-    input_path: Path, tmp_path: Path, extra_args: list[str] | None = None
-) -> Path:
+def _run_cli(input_path: Path, tmp_path: Path, extra_args: list[str] | None = None) -> Path:
     outfile = tmp_path / "out.tsv"
     args = ["annotate", str(input_path), "--outfile", str(outfile)] + (extra_args or [])
     result = runner.invoke(app, args)
@@ -185,7 +180,14 @@ def test_cli_restrict_rejects_legacy_shortcut(fasta_file, tmp_path):
     """Legacy --restrict-locus shortcuts (ig, tr, heavy, light, H, K, L, …) are no longer accepted."""
     result = runner.invoke(
         app,
-        ["annotate", str(fasta_file), "--outfile", str(tmp_path / "out.tsv"), "--restrict-locus", "heavy"],
+        [
+            "annotate",
+            str(fasta_file),
+            "--outfile",
+            str(tmp_path / "out.tsv"),
+            "--restrict-locus",
+            "heavy",
+        ],
     )
     assert result.exit_code == 2
     assert "'heavy' is not one of" in _message(result)
@@ -217,7 +219,9 @@ def test_cli_tcr_restrict_with_non_imgt_scheme_errors(fasta_file, tmp_path):
         ],
     )
     assert result.exit_code == 1
-    assert "TCR chains can only be numbered with IMGT or AHo schemes, not 'chothia'" in _message(result)
+    assert "TCR chains can only be numbered with IMGT or AHo schemes, not 'chothia'" in _message(
+        result
+    )
 
 
 @pytest.mark.parametrize("scheme", ["aho", "chothia", "kabat", "martin"])
@@ -228,7 +232,9 @@ def test_cli_vnar_species_with_non_imgt_scheme_errors(fasta_file, tmp_path, monk
     import gracer.runner.tables
 
     monkeypatch.setattr(
-        gracer.runner.domains, "available_species", lambda: ["Ginglymostoma cirratum"],
+        gracer.runner.domains,
+        "available_species",
+        lambda: ["Ginglymostoma cirratum"],
     )
 
     def _must_not_run(*args, **kwargs):
@@ -279,12 +285,20 @@ class TestCLIIsALayerOverTheAPI:
         api_out = tmp_path / f"api{suffix}"
         result = runner.invoke(
             app,
-            ["annotate", str(fasta_file), "--outfile", str(cli_out),
-             "--backend", backend, "--ncpu", "1", "--regions"],
+            [
+                "annotate",
+                str(fasta_file),
+                "--outfile",
+                str(cli_out),
+                "--backend",
+                backend,
+                "--ncpu",
+                "1",
+                "--regions",
+            ],
         )
         assert result.exit_code == 0, result.output
-        annotate(str(fasta_file), str(api_out), backend=backend, ncpu=1,
-                 annotate_regions=True)
+        annotate(str(fasta_file), str(api_out), backend=backend, ncpu=1, annotate_regions=True)
         assert cli_out.read_bytes() == api_out.read_bytes()
 
     def test_cli_does_not_rebuild_the_pipeline(self):
@@ -305,8 +319,14 @@ class TestAnnotateProgressCallback:
         from gracer import annotate
 
         seen: list[int] = []
-        annotate(str(fasta_file), str(tmp_path / "out.tsv"), ncpu=1, backend="nw",
-                 batch_size=2, progress=seen.append)
+        annotate(
+            str(fasta_file),
+            str(tmp_path / "out.tsv"),
+            ncpu=1,
+            backend="nw",
+            batch_size=2,
+            progress=seen.append,
+        )
         n_input = len(parse_fasta(fasta_file))
         assert sum(seen) == n_input
         assert len(seen) > 1, "batch_size=2 should produce several ticks"
@@ -331,7 +351,9 @@ def test_library_does_not_import_the_cli():
     import gracer
 
     root = Path(gracer.__file__).parent
-    pattern = re.compile(r"^\s*from\s+(gracer\.cli|\.cli|\.\.cli)\b|^\s*import\s+gracer\.cli\b", re.M)
+    pattern = re.compile(
+        r"^\s*from\s+(gracer\.cli|\.cli|\.\.cli)\b|^\s*import\s+gracer\.cli\b", re.M
+    )
     offenders = [
         str(path.relative_to(root))
         for path in root.rglob("*.py")
@@ -382,7 +404,12 @@ class TestDefaultToAnnotate:
         assert self._rewrite("in.fasta") == ["gracer", "annotate", "in.fasta"]
 
     def test_options_before_the_file(self):
-        assert self._rewrite("--regions", "in.fasta") == ["gracer", "annotate", "--regions", "in.fasta"]
+        assert self._rewrite("--regions", "in.fasta") == [
+            "gracer",
+            "annotate",
+            "--regions",
+            "in.fasta",
+        ]
 
     @pytest.mark.parametrize("sub", [["annotate", "x.fa"], ["db", "info"], ["validate"]])
     def test_subcommands_are_left_alone(self, sub):
@@ -406,7 +433,9 @@ class TestDefaultToAnnotate:
         from gracer.cli.__main__ import main
 
         out = tmp_path / "out.tsv"
-        monkeypatch.setattr("sys.argv", ["gracer", str(fasta_file), "--outfile", str(out), "--ncpu", "1"])
+        monkeypatch.setattr(
+            "sys.argv", ["gracer", str(fasta_file), "--outfile", str(out), "--ncpu", "1"]
+        )
         with pytest.raises(SystemExit) as exc:
             main()
         assert exc.value.code == 0
@@ -419,7 +448,9 @@ class TestDefaultToAnnotate:
 class TestStdinInput:
     def _run(self, tmp_path, stdin: str, *args: str):
         out = tmp_path / "out.tsv"
-        result = runner.invoke(app, ["annotate", *args, "--outfile", str(out), "--ncpu", "1"], input=stdin)
+        result = runner.invoke(
+            app, ["annotate", *args, "--outfile", str(out), "--ncpu", "1"], input=stdin
+        )
         return result, out
 
     def _ids(self, out: Path) -> list[str]:
@@ -434,7 +465,9 @@ class TestStdinInput:
         assert self._ids(out) == NAMES
 
     def test_tsv_with_ids(self, tmp_path):
-        stdin = "sequence_id\tsequence_aa\n" + "".join(f"{n}\t{s}\n" for n, s in zip(NAMES, SEQUENCES))
+        stdin = "sequence_id\tsequence_aa\n" + "".join(
+            f"{n}\t{s}\n" for n, s in zip(NAMES, SEQUENCES)
+        )
         result, out = self._run(tmp_path, stdin, "-")
         assert result.exit_code == 0, result.output
         assert self._ids(out) == NAMES
@@ -488,8 +521,17 @@ class TestAnnotatePaths:
         assert "Output directory does not exist" in _message(result)
 
     def test_unknown_species_errors(self, fasta_file, tmp_path):
-        result = runner.invoke(app, ["annotate", str(fasta_file), "--outfile",
-                                     str(tmp_path / "out.tsv"), "--restrict-species", "Felis catus"])
+        result = runner.invoke(
+            app,
+            [
+                "annotate",
+                str(fasta_file),
+                "--outfile",
+                str(tmp_path / "out.tsv"),
+                "--restrict-species",
+                "Felis catus",
+            ],
+        )
         assert result.exit_code == 1
         assert "Unknown species 'Felis catus'" in _message(result)
 

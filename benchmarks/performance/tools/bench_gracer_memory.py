@@ -9,6 +9,7 @@ Usage:
     python tools/bench_gracer_memory.py --n 50000 --backend nw
 Outputs a single JSON line: {"tool": "gracer_nw", "peak_mb": ..., "elapsed_s": ...}
 """
+
 from __future__ import annotations
 
 import argparse
@@ -30,6 +31,7 @@ from utils import (
 
 try:
     import gracer
+
     HAS_GRACER = True
 except ImportError:
     HAS_GRACER = False
@@ -44,10 +46,14 @@ def main():
     parser.add_argument("--n", type=int, required=True)
     parser.add_argument("--ncpu", type=int, default=10)
     parser.add_argument("--backend", default="hmmer", choices=["hmmer", "nw"])
-    parser.add_argument("--api", default="stream", choices=["number", "stream", "annotate"],
-                        help="Entry point to measure. stream() is the memory-bounded "
-                             "one; number() holds every result; annotate() also writes "
-                             "the AIRR file.")
+    parser.add_argument(
+        "--api",
+        default="stream",
+        choices=["number", "stream", "annotate"],
+        help="Entry point to measure. stream() is the memory-bounded "
+        "one; number() holds every result; annotate() also writes "
+        "the AIRR file.",
+    )
     args = parser.parse_args()
 
     restrict = chain_restrict(args.dataset)["gracer"]
@@ -60,10 +66,15 @@ def main():
         # Warmup: load HMMs/PSSMs and JIT-compile NW kernel before the
         # measurement window. Uses a small in-memory slice so the warmup
         # itself does not touch the FASTA.
-        warmup = plain[:min(100, len(plain))]
-        for _ in gracer.stream(warmup, scheme=SCHEME, ncpu=args.ncpu,
-                               backend=args.backend, restrict=restrict,
-                               species=["Homo sapiens"]):
+        warmup = plain[: min(100, len(plain))]
+        for _ in gracer.stream(
+            warmup,
+            scheme=SCHEME,
+            ncpu=args.ncpu,
+            backend=args.backend,
+            restrict=restrict,
+            species=["Homo sapiens"],
+        ):
             pass
 
         # Drop the in-memory sample so the baseline reflects a caller who
@@ -71,8 +82,13 @@ def main():
         del all_seqs, plain, warmup
         gc.collect()
 
-        kw = dict(scheme=SCHEME, ncpu=args.ncpu, backend=args.backend,
-                  restrict=restrict, species=["Homo sapiens"])
+        kw = dict(
+            scheme=SCHEME,
+            ncpu=args.ncpu,
+            backend=args.backend,
+            restrict=restrict,
+            species=["Homo sapiens"],
+        )
 
         def run():
             if args.api == "annotate":
@@ -90,9 +106,17 @@ def main():
     tool_name = "gracer_hmmer" if args.backend == "hmmer" else "gracer_nw"
     if args.api != "stream":
         tool_name = f"{tool_name}_{args.api}"
-    print(json.dumps({"tool": tool_name, "peak_mb": peak.footprint_mb,
-                      "peak_rss_mb": peak.rss_mb, "elapsed_s": peak.elapsed_s,
-                      "samples": peak.samples}))
+    print(
+        json.dumps(
+            {
+                "tool": tool_name,
+                "peak_mb": peak.footprint_mb,
+                "peak_rss_mb": peak.rss_mb,
+                "elapsed_s": peak.elapsed_s,
+                "samples": peak.samples,
+            }
+        )
+    )
 
 
 if __name__ == "__main__":

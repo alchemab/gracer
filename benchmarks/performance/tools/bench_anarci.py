@@ -1,4 +1,5 @@
 """ANARCI numbering timing benchmark."""
+
 from __future__ import annotations
 
 import sys
@@ -18,6 +19,7 @@ from utils import (
 
 try:
     from anarci import run_anarci as _anarci_run
+
     HAS_ANARCI = True
 except ImportError:
     HAS_ANARCI = False
@@ -27,8 +29,9 @@ except ImportError:
 def time_anarci(named: list[tuple[str, str]], ncpu: int, allow) -> float:
     t0 = time.perf_counter()
     with silence_fd(1):
-        _anarci_run(named, scheme=SCHEME, output=False, ncpu=ncpu,
-                    allow=allow, allowed_species=["human"])
+        _anarci_run(
+            named, scheme=SCHEME, output=False, ncpu=ncpu, allow=allow, allowed_species=["human"]
+        )
     return time.perf_counter() - t0
 
 
@@ -40,11 +43,13 @@ def main() -> None:
     allow = chain_restrict(args.dataset)["anarci"]
 
     def per_count(_plain, named: list[tuple[str, str]]) -> dict[str, list[float]]:
-        return {"anarci": repeat_time(
-            f"ANARCI (ncpu={args.ncpu})",
-            lambda: time_anarci(named, args.ncpu, allow),
-            args.repeats,
-        )}
+        return {
+            "anarci": repeat_time(
+                f"ANARCI (ncpu={args.ncpu})",
+                lambda: time_anarci(named, args.ncpu, allow),
+                args.repeats,
+            )
+        }
 
     results = sweep_counts(args.dataset, args.counts, per_count)
     save_bench_results(results, args.outdir, f"speed_anarci_{args.dataset}.json")

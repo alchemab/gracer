@@ -22,6 +22,7 @@ Outputs:
   nt_null_rates.tsv                – observed vs codon-shuffled vs nt-shuffled
   plots/nt_confirmation.png        – bar chart
 """
+
 from __future__ import annotations
 
 import math
@@ -41,8 +42,7 @@ PLOTS_DIR = BASE / "plots"
 PLOTS_DIR.mkdir(parents=True, exist_ok=True)
 
 IGHD_NT_FASTA = (
-    BASE.parent.parent.parent
-    / "gracer" / "build_database" / "database" / "igblast_nt" / "D.fasta"
+    BASE.parent.parent.parent / "gracer" / "build_database" / "database" / "igblast_nt" / "D.fasta"
 )
 
 CELL_ORDER = ["naive_sc", "activated_sc", "naive_bulk", "activated_bulk"]
@@ -61,28 +61,73 @@ CELL_COLOR = {
 
 MIN_NT_LEN = 12
 MAX_NT_MISMATCH = 1
-OVERLAP_TOL = 2     # nt — allow up to 2 nt overlap (P-nucleotide)
-N_SHUFFLES = 10     # reps for null estimation
+OVERLAP_TOL = 2  # nt — allow up to 2 nt overlap (P-nucleotide)
+N_SHUFFLES = 10  # reps for null estimation
 SEED = 42
 
 # Standard codon table (sense codons only)
 CODON_TABLE = {
-    "TTT": "F", "TTC": "F", "TTA": "L", "TTG": "L",
-    "CTT": "L", "CTC": "L", "CTA": "L", "CTG": "L",
-    "ATT": "I", "ATC": "I", "ATA": "I", "ATG": "M",
-    "GTT": "V", "GTC": "V", "GTA": "V", "GTG": "V",
-    "TCT": "S", "TCC": "S", "TCA": "S", "TCG": "S",
-    "CCT": "P", "CCC": "P", "CCA": "P", "CCG": "P",
-    "ACT": "T", "ACC": "T", "ACA": "T", "ACG": "T",
-    "GCT": "A", "GCC": "A", "GCA": "A", "GCG": "A",
-    "TAT": "Y", "TAC": "Y",
-    "CAT": "H", "CAC": "H", "CAA": "Q", "CAG": "Q",
-    "AAT": "N", "AAC": "N", "AAA": "K", "AAG": "K",
-    "GAT": "D", "GAC": "D", "GAA": "E", "GAG": "E",
-    "TGT": "C", "TGC": "C", "TGG": "W",
-    "CGT": "R", "CGC": "R", "CGA": "R", "CGG": "R",
-    "AGT": "S", "AGC": "S", "AGA": "R", "AGG": "R",
-    "GGT": "G", "GGC": "G", "GGA": "G", "GGG": "G",
+    "TTT": "F",
+    "TTC": "F",
+    "TTA": "L",
+    "TTG": "L",
+    "CTT": "L",
+    "CTC": "L",
+    "CTA": "L",
+    "CTG": "L",
+    "ATT": "I",
+    "ATC": "I",
+    "ATA": "I",
+    "ATG": "M",
+    "GTT": "V",
+    "GTC": "V",
+    "GTA": "V",
+    "GTG": "V",
+    "TCT": "S",
+    "TCC": "S",
+    "TCA": "S",
+    "TCG": "S",
+    "CCT": "P",
+    "CCC": "P",
+    "CCA": "P",
+    "CCG": "P",
+    "ACT": "T",
+    "ACC": "T",
+    "ACA": "T",
+    "ACG": "T",
+    "GCT": "A",
+    "GCC": "A",
+    "GCA": "A",
+    "GCG": "A",
+    "TAT": "Y",
+    "TAC": "Y",
+    "CAT": "H",
+    "CAC": "H",
+    "CAA": "Q",
+    "CAG": "Q",
+    "AAT": "N",
+    "AAC": "N",
+    "AAA": "K",
+    "AAG": "K",
+    "GAT": "D",
+    "GAC": "D",
+    "GAA": "E",
+    "GAG": "E",
+    "TGT": "C",
+    "TGC": "C",
+    "TGG": "W",
+    "CGT": "R",
+    "CGC": "R",
+    "CGA": "R",
+    "CGG": "R",
+    "AGT": "S",
+    "AGC": "S",
+    "AGA": "R",
+    "AGG": "R",
+    "GGT": "G",
+    "GGC": "G",
+    "GGA": "G",
+    "GGG": "G",
 }
 SYN_CODONS: dict[str, list[str]] = defaultdict(list)
 for codon, aa in CODON_TABLE.items():
@@ -117,7 +162,9 @@ def load_ighd_nt() -> list[tuple[str, np.ndarray]]:
 
 # ── NT sliding scan (D1 + masked D2) ──────────────────────────────────────────
 def _best_stretch(
-    cdr3_arr: np.ndarray, d_arr: np.ndarray, allowed: Callable[[np.ndarray, int], Any],
+    cdr3_arr: np.ndarray,
+    d_arr: np.ndarray,
+    allowed: Callable[[np.ndarray, int], Any],
 ) -> tuple[int, float, int, int] | None:
     """Longest stretch of *d_arr* aligned ungapped inside the CDR3 with
     ≤ MAX_NT_MISMATCH mismatches over ≥ MIN_NT_LEN nt, restricted to CDR3 starts where
@@ -131,7 +178,9 @@ def _best_stretch(
     # Diagonal o puts germline position k on padded position o + k.
     diag = np.lib.stride_tricks.sliding_window_view(padded, L)  # (n + L + 1, L)
     match = (diag == d_arr).astype(np.int32)
-    cum = np.concatenate([np.zeros((match.shape[0], 1), np.int32), np.cumsum(match, axis=1)], axis=1)
+    cum = np.concatenate(
+        [np.zeros((match.shape[0], 1), np.int32), np.cumsum(match, axis=1)], axis=1
+    )
     for w in range(L, MIN_NT_LEN - 1, -1):
         hits = cum[:, w:] - cum[:, :-w]  # (n_diag, L - w + 1): matches over germline [a, a + w)
         starts = np.arange(match.shape[0])[:, None] + np.arange(L - w + 1)[None, :] - L
@@ -149,8 +198,14 @@ def nt_score(
     cdr3_nt: str,
     ighd: list[tuple[str, np.ndarray]],
 ) -> tuple[
-    str | None, float, int, int,   # d1
-    str | None, float, int, int,   # d2
+    str | None,
+    float,
+    int,
+    int,  # d1
+    str | None,
+    float,
+    int,
+    int,  # d2
 ]:
     """Return (d1_name, d1_id, d1_start, d1_end, d2_name, d2_id, d2_start, d2_end).
 
@@ -185,7 +240,7 @@ def codon_shuffle(nt: str, rng: random.Random) -> str:
     """Replace each codon with a uniformly-random synonymous codon."""
     out = []
     for i in range(0, len(nt) - 2, 3):
-        codon = nt[i:i + 3].upper()
+        codon = nt[i : i + 3].upper()
         aa = CODON_TABLE.get(codon)
         if aa is None:
             out.append(codon)
@@ -193,7 +248,7 @@ def codon_shuffle(nt: str, rng: random.Random) -> str:
         out.append(rng.choice(SYN_CODONS[aa]))
     # Append any non-codon tail
     if len(nt) % 3:
-        out.append(nt[-(len(nt) % 3):])
+        out.append(nt[-(len(nt) % 3) :])
     return "".join(out)
 
 
@@ -218,8 +273,13 @@ def build_cdr3_lookups(candidates: pd.DataFrame) -> dict[str, dict[str, str]]:
             study_dir = "rubelt_2016"
             cdr3_col, cdr3aa_col = "cdr3", "cdr3_aa"
         path = DATA_DIR / study_dir / fname
-        df = pd.read_csv(path, skiprows=1, usecols=lambda c: c in (cdr3_col, cdr3aa_col),
-                         dtype=str, low_memory=False)
+        df = pd.read_csv(
+            path,
+            skiprows=1,
+            usecols=lambda c: c in (cdr3_col, cdr3aa_col),
+            dtype=str,
+            low_memory=False,
+        )
         df = df.dropna(subset=[cdr3_col, cdr3aa_col])
         # If multiple cdr3_nt per cdr3_aa, keep first (rare given the volume — checked later)
         d = dict(zip(df[cdr3aa_col], df[cdr3_col]))
@@ -248,7 +308,9 @@ def main():
         nt_cdr3.append(lookups[row["source_file"]].get(row["cdr3_aa"], ""))
     candidates["cdr3_nt"] = nt_cdr3
     n_missing = (candidates["cdr3_nt"] == "").sum()
-    print(f"  missing NT CDR3: {n_missing} / {len(candidates)} ({n_missing/len(candidates)*100:.1f}%)")
+    print(
+        f"  missing NT CDR3: {n_missing} / {len(candidates)} ({n_missing / len(candidates) * 100:.1f}%)"
+    )
 
     # Drop rows where NT length ≠ 3 × AA length (sanity)
     bad = candidates["cdr3_nt"].str.len() != 3 * candidates["cdr3_aa"].str.len()
@@ -262,14 +324,20 @@ def main():
     rows = []
     for i, c in enumerate(candidates["cdr3_nt"]):
         d1_name, d1_id, d1_s, d1_e, d2_name, d2_id, d2_s, d2_e = nt_score(c, ighd)
-        rows.append({
-            "nt_d1_call": d1_name, "nt_d1_identity": d1_id,
-            "nt_d1_start": d1_s, "nt_d1_end": d1_e,
-            "nt_d2_call": d2_name, "nt_d2_identity": d2_id,
-            "nt_d2_start": d2_s, "nt_d2_end": d2_e,
-        })
+        rows.append(
+            {
+                "nt_d1_call": d1_name,
+                "nt_d1_identity": d1_id,
+                "nt_d1_start": d1_s,
+                "nt_d1_end": d1_e,
+                "nt_d2_call": d2_name,
+                "nt_d2_identity": d2_id,
+                "nt_d2_start": d2_s,
+                "nt_d2_end": d2_e,
+            }
+        )
         if (i + 1) % 500 == 0:
-            print(f"  {i+1}/{len(candidates)}")
+            print(f"  {i + 1}/{len(candidates)}")
     nt = pd.DataFrame(rows)
     candidates = pd.concat([candidates, nt], axis=1)
     candidates["nt_confirmed"] = candidates["nt_d2_call"].notna()
@@ -288,18 +356,36 @@ def main():
         n_none = int(sub["nt_neither"].sum())
         rate = n_conf / n if n else math.nan
         lo, hi = wilson_ci(n_conf, n) if n else (math.nan, math.nan)
-        rate_rows.append({
-            "cell": cell, "n_aa_candidates": n,
-            "nt_confirmed": n_conf, "nt_d1_only": n_d1, "nt_neither": n_none,
-            "confirmation_rate": rate, "lo95": lo, "hi95": hi,
-        })
+        rate_rows.append(
+            {
+                "cell": cell,
+                "n_aa_candidates": n,
+                "nt_confirmed": n_conf,
+                "nt_d1_only": n_d1,
+                "nt_neither": n_none,
+                "confirmation_rate": rate,
+                "lo95": lo,
+                "hi95": hi,
+            }
+        )
     rates = pd.DataFrame(rate_rows)
     rates.to_csv(BASE / "nt_confirmation_rates.tsv", sep="\t", index=False)
     pretty = rates.copy()
     pretty["conf_pct"] = (pretty["confirmation_rate"] * 100).round(1)
-    pretty["ci"] = pretty.apply(lambda r: f"[{r.lo95*100:.1f}, {r.hi95*100:.1f}]", axis=1)
-    print(pretty[["cell", "n_aa_candidates", "nt_confirmed", "nt_d1_only",
-                  "nt_neither", "conf_pct", "ci"]].to_string(index=False))
+    pretty["ci"] = pretty.apply(lambda r: f"[{r.lo95 * 100:.1f}, {r.hi95 * 100:.1f}]", axis=1)
+    print(
+        pretty[
+            [
+                "cell",
+                "n_aa_candidates",
+                "nt_confirmed",
+                "nt_d1_only",
+                "nt_neither",
+                "conf_pct",
+                "ci",
+            ]
+        ].to_string(index=False)
+    )
 
     # ── Null: codon-preserving shuffle ────────────────────────────────────────
     print(f"\nRunning null distributions ({N_SHUFFLES} shuffles per candidate) …")
@@ -317,19 +403,27 @@ def main():
                 if d2n is not None:
                     per_cell[cell][1] += 1
             if (i + 1) % 500 == 0:
-                print(f"  [{label}] {i+1}/{len(candidates)}")
+                print(f"  [{label}] {i + 1}/{len(candidates)}")
         for cell, (tot, conf) in per_cell.items():
             rate = conf / tot if tot else math.nan
             lo, hi = wilson_ci(conf, tot)
-            null_rows.append({"null": label, "cell": cell, "n_total": tot,
-                              "n_confirmed": conf, "rate": rate,
-                              "lo95": lo, "hi95": hi})
+            null_rows.append(
+                {
+                    "null": label,
+                    "cell": cell,
+                    "n_total": tot,
+                    "n_confirmed": conf,
+                    "rate": rate,
+                    "lo95": lo,
+                    "hi95": hi,
+                }
+            )
     null_df = pd.DataFrame(null_rows)
     null_df.to_csv(BASE / "nt_null_rates.tsv", sep="\t", index=False)
     print("\n=== Null-shuffle NT-D-D confirmation rates ===")
     p = null_df.copy()
     p["rate_pct"] = (p["rate"] * 100).round(2)
-    p["ci"] = p.apply(lambda r: f"[{r.lo95*100:.2f}, {r.hi95*100:.2f}]", axis=1)
+    p["ci"] = p.apply(lambda r: f"[{r.lo95 * 100:.2f}, {r.hi95 * 100:.2f}]", axis=1)
     print(p[["null", "cell", "n_total", "n_confirmed", "rate_pct", "ci"]].to_string(index=False))
 
     # ── Plot ──────────────────────────────────────────────────────────────────
@@ -339,18 +433,40 @@ def main():
     cp = null_df[null_df.null == "codon_preserving"].set_index("cell").loc[CELL_ORDER]
     sh = null_df[null_df.null == "nt_plain"].set_index("cell").loc[CELL_ORDER]
     w = 0.27
-    ax.bar(xs - w, obs["confirmation_rate"] * 100,
-           yerr=[(obs["confirmation_rate"] - obs["lo95"]) * 100,
-                 (obs["hi95"] - obs["confirmation_rate"]) * 100],
-           width=w, color=[CELL_COLOR[c] for c in CELL_ORDER],
-           edgecolor="black", linewidth=0.8, capsize=4,
-           label="Observed")
-    ax.bar(xs, cp["rate"] * 100, width=w, color="lightgray",
-           edgecolor="black", linewidth=0.8, hatch="//",
-           label="Codon-preserving shuffle")
-    ax.bar(xs + w, sh["rate"] * 100, width=w, color="white",
-           edgecolor="black", linewidth=0.8, hatch="..",
-           label="Plain NT shuffle")
+    ax.bar(
+        xs - w,
+        obs["confirmation_rate"] * 100,
+        yerr=[
+            (obs["confirmation_rate"] - obs["lo95"]) * 100,
+            (obs["hi95"] - obs["confirmation_rate"]) * 100,
+        ],
+        width=w,
+        color=[CELL_COLOR[c] for c in CELL_ORDER],
+        edgecolor="black",
+        linewidth=0.8,
+        capsize=4,
+        label="Observed",
+    )
+    ax.bar(
+        xs,
+        cp["rate"] * 100,
+        width=w,
+        color="lightgray",
+        edgecolor="black",
+        linewidth=0.8,
+        hatch="//",
+        label="Codon-preserving shuffle",
+    )
+    ax.bar(
+        xs + w,
+        sh["rate"] * 100,
+        width=w,
+        color="white",
+        edgecolor="black",
+        linewidth=0.8,
+        hatch="..",
+        label="Plain NT shuffle",
+    )
     ax.set_xticks(xs)
     ax.set_xticklabels([CELL_LABEL[c] for c in CELL_ORDER], fontsize=9)
     ax.set_ylabel("NT-confirmation rate of AA-level D-D candidates (%)")

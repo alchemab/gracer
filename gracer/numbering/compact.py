@@ -12,6 +12,7 @@ callers, tests, and downstream consumers keep working without changes.
 Callers that walk the compact arrays directly (see `extract_regions`
 fast-path) skip the reify step entirely.
 """
+
 from __future__ import annotations
 
 from typing import Any, Iterable, Iterator
@@ -29,7 +30,7 @@ def insertion_codes(ins: bytes, n: int) -> Iterable[str]:
     if len(codes) == n:
         return codes
     # Two-byte mode: a NUL second byte means a one-letter code.
-    return [codes[k:k + 2].rstrip("\0") for k in range(0, len(codes), 2)]
+    return [codes[k : k + 2].rstrip("\0") for k in range(0, len(codes), 2)]
 
 
 class _CompactNumbering:
@@ -39,6 +40,7 @@ class _CompactNumbering:
     equality, `list(...)`, `dict(...)`, and `len(...)`. Reifies to a real
     list on first non-fast-path access; subsequent accesses hit the cache.
     """
+
     __slots__ = ("pos", "ins", "aa", "_reified")
 
     # `ins` layout depends on whether any position carries a two-char
@@ -86,10 +88,12 @@ class _CompactNumbering:
 
     def _reify(self) -> NumberingList:
         if self._reified is None:
-            self._reified = list(zip(
-                zip(self.pos.tolist(), insertion_codes(self.ins, len(self.pos))),
-                self.aa.decode("latin-1"),
-            ))
+            self._reified = list(
+                zip(
+                    zip(self.pos.tolist(), insertion_codes(self.ins, len(self.pos))),
+                    self.aa.decode("latin-1"),
+                )
+            )
         return self._reified
 
     def __iter__(self) -> Iterator[NumberingPair]:
@@ -109,7 +113,6 @@ class _CompactNumbering:
                 and self.aa == other.aa
             )
         return self._reify() == other
-
 
     def __bool__(self) -> bool:
         return len(self.pos) > 0

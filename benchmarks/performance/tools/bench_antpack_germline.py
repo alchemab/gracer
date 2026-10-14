@@ -1,4 +1,5 @@
 """antpack germline assignment timing benchmark."""
+
 from __future__ import annotations
 
 import sys
@@ -18,6 +19,7 @@ from utils import (
 try:
     from antpack import SingleChainAnnotator as _SCA
     from antpack import VJGeneTool as _VJGeneTool
+
     HAS_ANTPACK = True
 except ImportError:
     HAS_ANTPACK = False
@@ -42,10 +44,13 @@ def main() -> None:
     chains = chain_restrict(args.dataset)["antpack_immunum"]
 
     def per_count(plain: list[str], _named) -> dict[str, list[float]]:
-        return {"antpack_germline": repeat_time(
-            "antpack+germline", lambda: time_antpack_germline(plain, chains),
-            args.repeats,
-        )}
+        return {
+            "antpack_germline": repeat_time(
+                "antpack+germline",
+                lambda: time_antpack_germline(plain, chains),
+                args.repeats,
+            )
+        }
 
     results = sweep_counts(args.dataset, args.counts, per_count)
     save_bench_results(results, args.outdir, f"germline_antpack_{args.dataset}.json")

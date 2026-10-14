@@ -15,6 +15,7 @@ Split reporting by chain (TRB vs TRA), inferred from seq_id ordering
 Usage (from benchmarks/):
     python qualitative/analyze_tcr.py
 """
+
 from __future__ import annotations
 
 import sys
@@ -56,7 +57,9 @@ def analyze(dataset: str = "ots_paired"):
         ref_chain = ref[ref["true_chain"] == chain_code]
         n_chain = len(ref_chain)
         print(f"\n### TR{chain_code} (n={n_chain})")
-        print("| Tool | Coverage | Numbering concordance | V gene concordance | CDR/FWR annotation |")
+        print(
+            "| Tool | Coverage | Numbering concordance | V gene concordance | CDR/FWR annotation |"
+        )
         print("| --- | --- | --- | --- | --- |")
 
         for tool in TOOLS:
@@ -71,10 +74,15 @@ def analyze(dataset: str = "ots_paired"):
             if tool == REFERENCE:
                 num_conc = 100.0
             else:
-                merged = ref_chain[["seq_id", "numbering"]].merge(
-                    df_chain[["seq_id", "numbering"]].rename(columns={"numbering": "num_t"}),
-                    on="seq_id", how="inner",
-                ).dropna(subset=["numbering", "num_t"])
+                merged = (
+                    ref_chain[["seq_id", "numbering"]]
+                    .merge(
+                        df_chain[["seq_id", "numbering"]].rename(columns={"numbering": "num_t"}),
+                        on="seq_id",
+                        how="inner",
+                    )
+                    .dropna(subset=["numbering", "num_t"])
+                )
                 if len(merged):
                     agree_sum, n_seq = 0.0, 0
                     for _, r in merged.iterrows():
@@ -94,9 +102,16 @@ def analyze(dataset: str = "ots_paired"):
             elif tool == REFERENCE:
                 v_conc = 100.0
             else:
-                m = ref_chain[["seq_id", "v_call"]].dropna(subset=["v_call"]).merge(
-                    df_chain[["seq_id", "v_call"]].dropna(subset=["v_call"]).rename(columns={"v_call": "v_t"}),
-                    on="seq_id", how="inner",
+                m = (
+                    ref_chain[["seq_id", "v_call"]]
+                    .dropna(subset=["v_call"])
+                    .merge(
+                        df_chain[["seq_id", "v_call"]]
+                        .dropna(subset=["v_call"])
+                        .rename(columns={"v_call": "v_t"}),
+                        on="seq_id",
+                        how="inner",
+                    )
                 )
                 if len(m):
                     ref_g = m["v_call"].astype(str).str.split("*").str[0]
@@ -126,7 +141,9 @@ def analyze(dataset: str = "ots_paired"):
                 return f"{v:.1f}%" + suffix
 
             per_pos_note = "\\*" if tool in ("anarcii", "antpack", "immunum") else ""
-            print(f"| {tool} | {fmt(cov)} | {fmt(num_conc)}{per_pos_note} | {fmt(v_conc)} | {fmt(region_ann)} |")
+            print(
+                f"| {tool} | {fmt(cov)} | {fmt(num_conc)}{per_pos_note} | {fmt(v_conc)} | {fmt(region_ann)} |"
+            )
 
 
 if __name__ == "__main__":

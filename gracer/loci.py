@@ -9,6 +9,7 @@ for immunoglobulin; ``A``, ``B``, ``G``, ``D`` for T-cell receptor) because
 that is how the HMM and profile names are suffixed. AIRR output and the CLI
 speak in locus names (``IGH``, ``TRB``, …).
 """
+
 from __future__ import annotations
 
 CHAIN_TYPE_TO_LOCUS: dict[str, str] = {
@@ -42,13 +43,15 @@ IG_LOCI: frozenset[str] = frozenset(CHAIN_TYPE_TO_LOCUS[c] for c in IG_CHAINS)
 #: Shark (elasmobranch) species whose IGH germlines are VNAR domains. They have
 #: no CDR2 and their own IMGT gapping, so the runner numbers them in IMGT only
 #: and the build leaves their germline gapping alone.
-VNAR_SPECIES_LABELS: frozenset[str] = frozenset({
-    "Ginglymostoma cirratum",
-    "Carcharhinus leucas",
-    "Carcharhinus plumbeus",
-    "Heterodontus francisci",
-    "Hydrolagus colliei",
-    "Leucoraja erinacea",
-    "Orectolobus maculatus",
-    "Raja eglanteria",
-})
+VNAR_SPECIES_LABELS: frozenset[str] = frozenset(
+    {
+        "Ginglymostoma cirratum",
+        "Carcharhinus leucas",
+        "Carcharhinus plumbeus",
+        "Heterodontus francisci",
+        "Hydrolagus colliei",
+        "Leucoraja erinacea",
+        "Orectolobus maculatus",
+        "Raja eglanteria",
+    }
+)

@@ -20,6 +20,7 @@ Output: tsv (per-germline per-tool per-position) + printed summary.
 Run:
     python benchmarks/qualitative/germline_numbering_audit.py
 """
+
 from __future__ import annotations
 
 import argparse
@@ -64,8 +65,7 @@ def _load_ighv_germlines(species: str = "human", chain: str = "H") -> list[dict]
         ungapped = gapped.replace("-", "")
         if not ungapped or len(ungapped) < 80:
             continue
-        out.append({"species": sp, "gene": gene_name,
-                     "gapped": gapped, "ungapped": ungapped})
+        out.append({"species": sp, "gene": gene_name, "gapped": gapped, "ungapped": ungapped})
     return out
 
 
@@ -88,8 +88,12 @@ def _reference_map(gapped_128: str) -> dict[int, str]:
 
 def _gracer_run(seqs: list[str], backend: str) -> list[dict[int, str] | None]:
     result = gracer.number(
-        seqs, scheme="imgt", backend=backend, assign_germline=False,
-        species=["Homo sapiens"], restrict={"H"},
+        seqs,
+        scheme="imgt",
+        backend=backend,
+        assign_germline=False,
+        species=["Homo sapiens"],
+        restrict={"H"},
     )
     out = []
     for sr in result:
@@ -102,9 +106,13 @@ def _gracer_run(seqs: list[str], backend: str) -> list[dict[int, str] | None]:
 
 def _anarci_run(seqs: list[str]) -> list[dict[int, str] | None]:
     from anarci import anarci as anarci_fn
+
     named = [(f"seq_{i}", s) for i, s in enumerate(seqs)]
     numbering, alignment_details, _ = anarci_fn(
-        named, scheme="imgt", allow={"H"}, allowed_species=["human"],
+        named,
+        scheme="imgt",
+        allow={"H"},
+        allowed_species=["human"],
     )
     out = []
     for nums in numbering:
@@ -120,6 +128,7 @@ def _anarci_run(seqs: list[str]) -> list[dict[int, str] | None]:
 
 def _anarcii_run(seqs: list[str]) -> list[dict[int, str] | None]:
     from anarcii import Anarcii
+
     m = Anarcii(seq_type="antibody", cpu=True, verbose=False)
     result = m.number(seqs)
     # result is {"Sequence N": {"numbering": [...], ...}, ...}
@@ -134,8 +143,9 @@ def _anarcii_run(seqs: list[str]) -> list[dict[int, str] | None]:
     return out
 
 
-def _score_position(ref_map: dict[int, str], tool_map: dict[int, str] | None,
-                     pos_start: int, pos_end: int) -> tuple[int, int]:
+def _score_position(
+    ref_map: dict[int, str], tool_map: dict[int, str] | None, pos_start: int, pos_end: int
+) -> tuple[int, int]:
     """Count (matches, total_positions_scored) over [pos_start, pos_end]."""
     if tool_map is None:
         return 0, 0
@@ -176,18 +186,21 @@ def _summarise(df: pd.DataFrame) -> None:
             n_perfect = (sub[f"matches_{region}"] == sub[f"total_{region}"]).sum()
             n_failed = sub[f"total_{region}"].isna().sum() + (sub[f"total_{region}"] == 0).sum()
             agreement = total_matches / total_positions if total_positions > 0 else float("nan")
-            print(f"  {tool:>18s}: {agreement*100:6.2f}% per-position agreement "
-                  f"({total_matches}/{total_positions}); "
-                  f"perfect germlines: {n_perfect}/{n_germlines - n_failed} scored "
-                  f"(failed to number: {n_failed})")
+            print(
+                f"  {tool:>18s}: {agreement * 100:6.2f}% per-position agreement "
+                f"({total_matches}/{total_positions}); "
+                f"perfect germlines: {n_perfect}/{n_germlines - n_failed} scored "
+                f"(failed to number: {n_failed})"
+            )
         print()
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--species", default="human", choices=["human", "mouse"])
-    ap.add_argument("--tools", nargs="+",
-                    default=["gracer-nw", "gracer-hmmer", "anarci", "anarcii"])
+    ap.add_argument(
+        "--tools", nargs="+", default=["gracer-nw", "gracer-hmmer", "anarci", "anarcii"]
+    )
     args = ap.parse_args()
 
     print(f"Loading {args.species} IGHV germlines from GRACER's IMGT/GENE-DB build …")

@@ -48,7 +48,6 @@ def test_run_gracer_lysozyme_not_numbered(backend):
         )
 
 
-
 @pytest.mark.parametrize("backend", ["hmmer", "nw"])
 def test_vl_numbered_with_alpaca_in_species(backend):
     """
@@ -92,8 +91,7 @@ def test_pembrolizumab_vh_germline_call(backend):
     with high (~80%) identity. Also guards the species-filter path — with
     ``species=["Homo sapiens"]`` the chain must classify as human H."""
     pembro_vh = next(
-        (seq for stem, header, seq in _all_entries
-         if stem == "pembrolizumab" and header == "vh"),
+        (seq for stem, header, seq in _all_entries if stem == "pembrolizumab" and header == "vh"),
         None,
     )
     assert pembro_vh, "pembrolizumab VH sequence missing from test corpus"
@@ -128,8 +126,7 @@ def test_species_filter_matches_whole_labels(backend):
     Homo_sapiens HMMs on hmmer while the nw profiles and the empty-filter
     warning selected nothing."""
     pembro_vh = next(
-        seq for stem, header, seq in _all_entries
-        if stem == "pembrolizumab" and header == "vh"
+        seq for stem, header, seq in _all_entries if stem == "pembrolizumab" and header == "vh"
     )
     results = number([pembro_vh], backend=backend, species=["Homo"], ncpu=1)
     assert results[0].domains == []
@@ -159,7 +156,9 @@ def test_below_threshold_sequence_returns_empty_domains():
 
 
 def test_missing_hmm_database_raises_database_error():
-    with patch("gracer.numbering.hmm._get_hmms", side_effect=DatabaseError("HMM database not found")):
+    with patch(
+        "gracer.numbering.hmm._get_hmms", side_effect=DatabaseError("HMM database not found")
+    ):
         with pytest.raises(DatabaseError, match="HMM database not found"):
             number(SEQUENCES[:1], backend="hmmer")
 
@@ -238,7 +237,9 @@ def test_tsv_output_preserves_late_appearing_position_columns(tmp_path):
     assert insertion_keys, "test setup: no insertion positions produced by the antibody fixtures"
 
     out = tmp_path / "out.tsv"
-    airr_tsv_output(results, str(out),
+    airr_tsv_output(
+        results,
+        str(out),
     )
     df = pd.read_csv(out, sep="\t", dtype=str, keep_default_na=False, na_values=[""])
     for key in insertion_keys:
@@ -263,7 +264,7 @@ def test_effective_hmm_restrict_narrows_to_bucket():
     assert CHAIN_BUCKETS["TR"] == frozenset({"A", "B", "G", "D"})
 
     ig_and_tcr = frozenset({"H", "K", "L", "A", "B", "G", "D"})
-    assert _effective_hmm_restrict("H",  ig_and_tcr) == frozenset({"H"})
+    assert _effective_hmm_restrict("H", ig_and_tcr) == frozenset({"H"})
     assert _effective_hmm_restrict("KL", ig_and_tcr) == frozenset({"K", "L"})
     assert _effective_hmm_restrict("TR", ig_and_tcr) == frozenset({"A", "B", "G", "D"})
     assert _effective_hmm_restrict(None, ig_and_tcr) == ig_and_tcr
@@ -488,10 +489,16 @@ class TestRestrictAcceptsAnyIterable:
     _VH = next(s for _, h, s in _all_entries if h == "vh")
     _VL = next(s for _, h, s in _all_entries if h == "vl")
 
-    @pytest.mark.parametrize("restrict", [
-        {"H", "K", "L"}, ["H", "K", "L"], ("H", "K", "L"),
-        np.array(["H", "K", "L"]),
-    ], ids=["set", "list", "tuple", "ndarray"])
+    @pytest.mark.parametrize(
+        "restrict",
+        [
+            {"H", "K", "L"},
+            ["H", "K", "L"],
+            ("H", "K", "L"),
+            np.array(["H", "K", "L"]),
+        ],
+        ids=["set", "list", "tuple", "ndarray"],
+    )
     def test_number_and_stream_accept_it(self, restrict):
         from gracer import stream
 
@@ -594,7 +601,7 @@ def test_hmmer_worker_task_leaves_no_pyhmmer_garbage():
 
     before = live_hits()
     threshold = gc.get_threshold()
-    gc.set_threshold(1_000_000)   # as in a worker: no collection mid-task
+    gc.set_threshold(1_000_000)  # as in a worker: no collection mid-task
     try:
         _hmm_align_and_number_worker(args)
         after = live_hits()
@@ -616,15 +623,12 @@ class TestNumbaIsNotImportedEagerly:
         from pathlib import Path
 
         root = Path(__file__).resolve().parent.parent
-        r = subprocess.run([sys.executable, "-c", code], capture_output=True,
-                           text=True, cwd=root)
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=root)
         assert r.returncode == 0, r.stderr
         return r.stdout.strip()
 
     def test_importing_runner_does_not_pull_numba(self):
-        out = self._in_subprocess(
-            "import sys, gracer.runner.core; print('numba' in sys.modules)"
-        )
+        out = self._in_subprocess("import sys, gracer.runner.core; print('numba' in sys.modules)")
         assert out == "False", "gracer.runner.core imported numba at module scope"
 
     def test_worker_spawn_path_does_not_pull_numba(self):
@@ -706,7 +710,10 @@ def test_hmm_length_is_the_most_common_j_length(monkeypatch):
 
     j_127 = "-" * 117 + "FGSGTTLVVT" + "-"
     j_128 = "-" * 117 + "FAEGTKLIVTS"
-    monkeypatch.setitem(hmm.all_germlines, "J", {"G": {"Homo sapiens": {
-        "TRGJ1*01": j_127, "TRGJ2*01": j_127, "TRGJP1*01": j_128}}})
+    monkeypatch.setitem(
+        hmm.all_germlines,
+        "J",
+        {"G": {"Homo sapiens": {"TRGJ1*01": j_127, "TRGJ2*01": j_127, "TRGJP1*01": j_128}}},
+    )
     assert hmm.get_hmm_length.__wrapped__("Homo sapiens", "G") == 127
     assert hmm.get_hmm_length.__wrapped__("Mus musculus", "G") == 128  # unknown: IMGT_N_STATES

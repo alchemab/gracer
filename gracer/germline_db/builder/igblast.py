@@ -159,7 +159,16 @@ def _run_makeblastdb(
             fasta = tmp / f"{name}.fasta"
             fasta.write_text("\n".join(entries) + "\n")
             result = subprocess.run(
-                [makeblastdb, "-parse_seqids", "-in", str(fasta), "-dbtype", dbtype, "-out", str(tmp / name)],
+                [
+                    makeblastdb,
+                    "-parse_seqids",
+                    "-in",
+                    str(fasta),
+                    "-dbtype",
+                    dbtype,
+                    "-out",
+                    str(tmp / name),
+                ],
                 capture_output=True,
                 text=True,
             )
@@ -225,9 +234,7 @@ def build(
                         positions = _cdr_positions_from_gapped(seq)
                         if positions:
                             c1s, c1e, c2s, c2e, c3s = positions
-                            aux_lines.append(
-                                f"{header}\t{c1s}\t{c1e}\t{c2s}\t{c2e}\t{c3s}"
-                            )
+                            aux_lines.append(f"{header}\t{c1s}\t{c1e}\t{c2s}\t{c2e}\t{c3s}")
                     elif gene_type == "J":
                         # Stored as 128-char with first 108 as gaps; J region is chars 108–127
                         ungapped = seq[108:].replace("-", "")
@@ -238,7 +245,9 @@ def build(
                         if ungapped:
                             d_entries.append(f">{header}\n{ungapped}")
 
-    _run_makeblastdb(makeblastdb, [(v_entries, "V"), (j_entries, "J"), (d_entries, "D")], output_dir, "prot")
+    _run_makeblastdb(
+        makeblastdb, [(v_entries, "V"), (j_entries, "J"), (d_entries, "D")], output_dir, "prot"
+    )
 
     (output_dir / "auxiliary.txt").write_text("\n".join(aux_lines) + "\n")
 
@@ -291,6 +300,8 @@ def build_nt(
                 if line:
                     aux_lines.append(line)
 
-    _run_makeblastdb(makeblastdb, [(v_entries, "V"), (j_entries, "J"), (d_entries, "D")], output_dir, "nucl")
+    _run_makeblastdb(
+        makeblastdb, [(v_entries, "V"), (j_entries, "J"), (d_entries, "D")], output_dir, "nucl"
+    )
 
     (output_dir / "auxiliary.txt").write_text("\n".join(aux_lines) + "\n")

@@ -13,6 +13,7 @@ drawing from the same tiny reference set.
 Usage (from benchmarks/):
     python qualitative/analyze_vhh.py
 """
+
 from __future__ import annotations
 
 import ast
@@ -38,8 +39,7 @@ def _region_populated(row) -> bool:
 
 def _load_ground_truth():
     """Map sequence → structure-linked CDRH3 from PLAbDab-nano."""
-    df = pd.read_csv(DATASETS["plabdab_nano_vhh"],
-                     usecols=["sequence", "cdr_sequences"]).dropna()
+    df = pd.read_csv(DATASETS["plabdab_nano_vhh"], usecols=["sequence", "cdr_sequences"]).dropna()
     df = df.drop_duplicates(subset="sequence").reset_index(drop=True)
     gt = {}
     for _, r in df.iterrows():
@@ -66,7 +66,9 @@ def analyze():
     gt = _load_ground_truth()
 
     print(f"\n### VHH (n={n_total})\n")
-    print("| Tool | Coverage | Numbering concordance | CDR/FWR annotation | CDRH3 exact match vs PLAbDab-nano |")
+    print(
+        "| Tool | Coverage | Numbering concordance | CDR/FWR annotation | CDRH3 exact match vs PLAbDab-nano |"
+    )
     print("| --- | --- | --- | --- | --- |")
 
     for tool in TOOLS:
@@ -79,10 +81,15 @@ def analyze():
         if tool == REFERENCE:
             num_conc = 100.0
         else:
-            merged = ref[["seq_id", "numbering"]].merge(
-                df[["seq_id", "numbering"]].rename(columns={"numbering": "num_t"}),
-                on="seq_id", how="inner",
-            ).dropna(subset=["numbering", "num_t"])
+            merged = (
+                ref[["seq_id", "numbering"]]
+                .merge(
+                    df[["seq_id", "numbering"]].rename(columns={"numbering": "num_t"}),
+                    on="seq_id",
+                    how="inner",
+                )
+                .dropna(subset=["numbering", "num_t"])
+            )
             if len(merged):
                 agree_sum, n_seq = 0.0, 0
                 for _, r in merged.iterrows():
@@ -119,7 +126,9 @@ def analyze():
             cdr3_match = "N/A"
 
         per_pos = "\\*" if tool in ("anarcii", "antpack", "immunum") else ""
-        print(f"| {tool} | {_fmt(cov)} | {_fmt(num_conc)}{per_pos} | {_fmt(region_ann)} | {cdr3_match} |")
+        print(
+            f"| {tool} | {_fmt(cov)} | {_fmt(num_conc)}{per_pos} | {_fmt(region_ann)} | {cdr3_match} |"
+        )
 
     # CDR3 length distribution from the reference (GRACER-HMMER)
     print("\n### VHH CDR3 length distribution (GRACER-HMMER reference)\n")
@@ -131,7 +140,7 @@ def analyze():
         ("16-20", (16, 20)),
         ("21-25", (21, 25)),
         ("26-30", (26, 30)),
-        ("31+",   (31, 999)),
+        ("31+", (31, 999)),
     ]
     print("| Length | n | % |")
     print("| --- | ---: | ---: |")

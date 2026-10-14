@@ -1,4 +1,5 @@
 """ANARCII numbering timing benchmark (very slow on CPU)."""
+
 from __future__ import annotations
 
 import sys
@@ -10,6 +11,7 @@ from utils import make_bench_parser, repeat_time, save_bench_results, sweep_coun
 
 try:
     from anarcii import Anarcii as _Anarcii
+
     HAS_ANARCII = True
 except ImportError:
     HAS_ANARCII = False
@@ -33,9 +35,13 @@ def main() -> None:
         return
 
     def per_count(plain: list[str], _named) -> dict[str, list[float]]:
-        return {"anarcii": repeat_time(
-            "ANARCII (CPU)", lambda: time_anarcii(plain), args.repeats,
-        )}
+        return {
+            "anarcii": repeat_time(
+                "ANARCII (CPU)",
+                lambda: time_anarcii(plain),
+                args.repeats,
+            )
+        }
 
     results = sweep_counts(args.dataset, args.counts, per_count)
     save_bench_results(results, args.outdir, f"speed_anarcii_{args.dataset}.json")

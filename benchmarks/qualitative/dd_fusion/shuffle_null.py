@@ -13,6 +13,7 @@ Outputs:
   - shuffle_null_by_length.tsv: per-(cell, length-bin) comparison
   - plots/shuffle_null_overlay.png
 """
+
 from __future__ import annotations
 
 import math
@@ -66,7 +67,8 @@ def wilson_ci(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
 def shuffle_score(cdr3: str, v_gene: str, j_gene: str, rng: random.Random) -> tuple[bool, bool]:
     """Shuffle a CDR3's junction interior and re-score. Returns (has_d1, has_d2)."""
     v_tail, j_head = _cdr3_germline_ends(
-        "H", GermlineHit("Homo sapiens", v_gene, 1.0, []),
+        "H",
+        GermlineHit("Homo sapiens", v_gene, 1.0, []),
         GermlineHit("Homo sapiens", j_gene, 1.0, []) if isinstance(j_gene, str) else None,
     )
     lo = _germline_explained(cdr3, v_tail, from_end=False)
@@ -97,7 +99,7 @@ def main():
     for i, (c, v, j) in enumerate(zip(cdr3s, df["v_call"], df["j_call"])):
         has_d1_shuf[i], has_d2_shuf[i] = shuffle_score(c, v, j, rng)
         if (i + 1) % 50_000 == 0:
-            print(f"  {i+1:,}/{len(cdr3s):,}")
+            print(f"  {i + 1:,}/{len(cdr3s):,}")
     df["shuf_has_d1"] = has_d1_shuf
     df["shuf_has_d2"] = has_d2_shuf
     df["obs_has_d2"] = df["d2_call"].notna()
@@ -114,16 +116,22 @@ def main():
         shuf_rate = n_shuf_d2 / n_shuf_d1 if n_shuf_d1 else math.nan
         obs_lo, obs_hi = wilson_ci(n_obs_d2, n_obs_d1)
         shuf_lo, shuf_hi = wilson_ci(n_shuf_d2, n_shuf_d1)
-        rows.append({
-            "cell": cell,
-            "n_with_d1_observed": n_obs_d1,
-            "n_dd_observed": n_obs_d2, "rate_obs": obs_rate,
-            "rate_obs_lo95": obs_lo, "rate_obs_hi95": obs_hi,
-            "n_with_d1_shuffled": n_shuf_d1,
-            "n_dd_shuffled": n_shuf_d2, "rate_shuf": shuf_rate,
-            "rate_shuf_lo95": shuf_lo, "rate_shuf_hi95": shuf_hi,
-            "obs_over_shuf": obs_rate / shuf_rate if shuf_rate else math.nan,
-        })
+        rows.append(
+            {
+                "cell": cell,
+                "n_with_d1_observed": n_obs_d1,
+                "n_dd_observed": n_obs_d2,
+                "rate_obs": obs_rate,
+                "rate_obs_lo95": obs_lo,
+                "rate_obs_hi95": obs_hi,
+                "n_with_d1_shuffled": n_shuf_d1,
+                "n_dd_shuffled": n_shuf_d2,
+                "rate_shuf": shuf_rate,
+                "rate_shuf_lo95": shuf_lo,
+                "rate_shuf_hi95": shuf_hi,
+                "obs_over_shuf": obs_rate / shuf_rate if shuf_rate else math.nan,
+            }
+        )
     per_cell = pd.DataFrame(rows)
     per_cell.to_csv(BASE / "shuffle_null_rates.tsv", sep="\t", index=False)
 
@@ -132,11 +140,15 @@ def main():
     pretty["obs_pct"] = (pretty["rate_obs"] * 100).round(2)
     pretty["shuf_pct"] = (pretty["rate_shuf"] * 100).round(2)
     pretty["obs_ci"] = pretty.apply(
-        lambda r: f"[{r.rate_obs_lo95*100:.2f}, {r.rate_obs_hi95*100:.2f}]", axis=1)
+        lambda r: f"[{r.rate_obs_lo95 * 100:.2f}, {r.rate_obs_hi95 * 100:.2f}]", axis=1
+    )
     pretty["shuf_ci"] = pretty.apply(
-        lambda r: f"[{r.rate_shuf_lo95*100:.2f}, {r.rate_shuf_hi95*100:.2f}]", axis=1)
+        lambda r: f"[{r.rate_shuf_lo95 * 100:.2f}, {r.rate_shuf_hi95 * 100:.2f}]", axis=1
+    )
     pretty["ratio"] = pretty["obs_over_shuf"].round(2)
-    print(pretty[["cell", "obs_pct", "obs_ci", "shuf_pct", "shuf_ci", "ratio"]].to_string(index=False))
+    print(
+        pretty[["cell", "obs_pct", "obs_ci", "shuf_pct", "shuf_ci", "ratio"]].to_string(index=False)
+    )
 
     # ── Per-(cell, length-bin) ────────────────────────────────────────────────
     df["bin"] = pd.cut(df["cdr3_aa_len"], bins=BIN_EDGES, right=False, include_lowest=True)
@@ -147,14 +159,20 @@ def main():
             k_obs = int(g["obs_has_d2"].sum())
             n_shuf = int(g["shuf_has_d1"].sum())
             k_shuf = int(g["shuf_has_d2"].sum())
-            rows_bin.append({
-                "cell": cell, "bin": str(bin_label),
-                "bin_left": bin_label.left, "bin_right": bin_label.right,
-                "n_obs": n_obs, "k_obs": k_obs,
-                "rate_obs": k_obs / n_obs if n_obs else math.nan,
-                "n_shuf": n_shuf, "k_shuf": k_shuf,
-                "rate_shuf": k_shuf / n_shuf if n_shuf else math.nan,
-            })
+            rows_bin.append(
+                {
+                    "cell": cell,
+                    "bin": str(bin_label),
+                    "bin_left": bin_label.left,
+                    "bin_right": bin_label.right,
+                    "n_obs": n_obs,
+                    "k_obs": k_obs,
+                    "rate_obs": k_obs / n_obs if n_obs else math.nan,
+                    "n_shuf": n_shuf,
+                    "k_shuf": k_shuf,
+                    "rate_shuf": k_shuf / n_shuf if n_shuf else math.nan,
+                }
+            )
     per_bin = pd.DataFrame(rows_bin)
     per_bin.to_csv(BASE / "shuffle_null_by_length.tsv", sep="\t", index=False)
 
@@ -162,27 +180,46 @@ def main():
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.2), sharey=True)
     for ax, study_cells in zip(
         axes,
-        [("naive_sc", "activated_sc", "Jaffe 2022 (single-cell)"),
-         ("naive_bulk", "activated_bulk", "Rubelt 2016 (bulk)")],
+        [
+            ("naive_sc", "activated_sc", "Jaffe 2022 (single-cell)"),
+            ("naive_bulk", "activated_bulk", "Rubelt 2016 (bulk)"),
+        ],
     ):
         naive_cell, act_cell, title = study_cells
         for cell in (naive_cell, act_cell):
             g = per_bin[per_bin.cell == cell].copy()
             g = g[g.n_obs >= 30]
             x = [(r["bin_left"] + r["bin_right"]) / 2 for _, r in g.iterrows()]
-            ax.plot(x, g["rate_obs"] * 100, marker="o",
-                    color=CELL_COLOR[cell], linewidth=2, markersize=6,
-                    label=f"{CELL_LABEL[cell]} — observed")
-            ax.plot(x, g["rate_shuf"] * 100, marker="x", linestyle="--",
-                    color=CELL_COLOR[cell], linewidth=1.3, markersize=6,
-                    alpha=0.75, label=f"{CELL_LABEL[cell]} — shuffled null")
+            ax.plot(
+                x,
+                g["rate_obs"] * 100,
+                marker="o",
+                color=CELL_COLOR[cell],
+                linewidth=2,
+                markersize=6,
+                label=f"{CELL_LABEL[cell]} — observed",
+            )
+            ax.plot(
+                x,
+                g["rate_shuf"] * 100,
+                marker="x",
+                linestyle="--",
+                color=CELL_COLOR[cell],
+                linewidth=1.3,
+                markersize=6,
+                alpha=0.75,
+                label=f"{CELL_LABEL[cell]} — shuffled null",
+            )
         ax.set_xlabel("CDR3 length (aa, bin centre)")
         ax.set_title(title)
         ax.grid(alpha=0.3)
         ax.legend(fontsize=8)
     axes[0].set_ylabel("D-D fusion rate (%)")
-    plt.suptitle("Observed D-D rate vs CDR3-shuffle null (preserves length + composition)",
-                 y=1.02, fontsize=11)
+    plt.suptitle(
+        "Observed D-D rate vs CDR3-shuffle null (preserves length + composition)",
+        y=1.02,
+        fontsize=11,
+    )
     plt.tight_layout()
     plt.savefig(PLOTS_DIR / "shuffle_null_overlay.png", dpi=200, bbox_inches="tight")
     plt.close(fig)

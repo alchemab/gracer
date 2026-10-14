@@ -1,6 +1,7 @@
 """Phase 2: turn backend alignments into numbered, germline-annotated
 domains. Consumes state vectors and does not know which backend made them.
 """
+
 import logging
 import time
 from typing import Any, Iterable
@@ -47,9 +48,7 @@ def _scheme_table(scheme: str, chain_type: str | None) -> Scheme:
     """The table that numbers ``chain_type`` under ``scheme``."""
     table = SCHEMES.get(scheme.lower(), {}).get(chain_type or "")
     if table is None:
-        raise SchemeError(
-            f"Unimplemented numbering scheme {scheme!r} for chain {chain_type!r}"
-        )
+        raise SchemeError(f"Unimplemented numbering scheme {scheme!r} for chain {chain_type!r}")
     return table
 
 
@@ -187,23 +186,32 @@ def number_sequences_from_alignment(
             # Heavy reads that stop inside CDR3 (no FWR4 to anchor on) get
             # their CDR3 tail back up to the J motif; see cdr3_tail. Only
             # the last domain owns the read's tail.
-            if (ct == "H" and d_idx == len(state_vectors) - 1
-                    and details["species"] not in _VNAR_SPECIES_LABELS):
+            if (
+                ct == "H"
+                and d_idx == len(state_vectors) - 1
+                and details["species"] not in _VNAR_SPECIES_LABELS
+            ):
                 extended = extend_cdr3_to_j_motif(
-                    state_vector, seq, j_cdr3_end_motifs(ct, details["species"]),
+                    state_vector,
+                    seq,
+                    j_cdr3_end_motifs(ct, details["species"]),
                 )
                 if extended is not None:
                     state_vector = extended
             todo.append((r_idx, state_vector, seq, ct, details, top_score))
 
     numbered = number_batch(
-        [t[1] for t in todo], [t[2] for t in todo],
+        [t[1] for t in todo],
+        [t[2] for t in todo],
         [_scheme_table(scheme, t[3]) for t in todo],
     )
 
     results = [
         SequenceResult(
-            sequence=seq, domains=[], top_score=top_score, hit_table=hit_table,
+            sequence=seq,
+            domains=[],
+            top_score=top_score,
+            hit_table=hit_table,
             unnumbered_domains=0,
         )
         for (_name, seq), (hit_table, _svs, _details, top_score) in zip(sequences, alignments)
@@ -211,7 +219,8 @@ def number_sequences_from_alignment(
     # (result index, domain index, germline input) for each domain to assign.
     pending_germline: list[tuple[int, int, _DomainSpec]] = []
     for (r_idx, state_vector, seq, ct, details, top_score), (numbering, start, end) in zip(
-        todo, numbered,
+        todo,
+        numbered,
     ):
         result = results[r_idx]
         if not numbering:
@@ -235,21 +244,36 @@ def number_sequences_from_alignment(
             )
         )
         if assign_germline:
-            pending_germline.append((r_idx, len(result.domains) - 1, _DomainSpec(
-                state_vector, seq, ct,
-                cdr3_aa=result.domains[-1].cdr3_aa or "",
-                c_tail_aa=seq[end + 1:] if end is not None else "",
-                sp_hint=details["species"],
-            )))
+            pending_germline.append(
+                (
+                    r_idx,
+                    len(result.domains) - 1,
+                    _DomainSpec(
+                        state_vector,
+                        seq,
+                        ct,
+                        cdr3_aa=result.domains[-1].cdr3_aa or "",
+                        c_tail_aa=seq[end + 1 :] if end is not None else "",
+                        sp_hint=details["species"],
+                    ),
+                )
+            )
 
     # Phase 2: batch germline assignment across all collected domains at once
     if pending_germline:
         _t_germ = time.perf_counter()
         germline_results = _batch_germline_assignment(
-            [spec for _, _, spec in pending_germline], species, assign_d_gene, assign_c_gene,
+            [spec for _, _, spec in pending_germline],
+            species,
+            assign_d_gene,
+            assign_c_gene,
             fill_fwr1,
         )
-        logging.debug("[timing] Germline assignment (%d domains): %.3fs", len(pending_germline), time.perf_counter() - _t_germ)
+        logging.debug(
+            "[timing] Germline assignment (%d domains): %.3fs",
+            len(pending_germline),
+            time.perf_counter() - _t_germ,
+        )
         for (res_idx, dom_idx, _), germlines in zip(pending_germline, germline_results):
             results[res_idx].domains[dom_idx].germlines = germlines
 

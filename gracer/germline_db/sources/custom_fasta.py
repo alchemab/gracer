@@ -25,7 +25,8 @@ from ..translate import _j_frame, _translate, _translate_gapped_nt
 # Custom FASTA may also carry heavy-chain C genes, which no remote source
 # supplies through this path.
 _ALLELE_CHAIN: dict[str, str] = {
-    **{prefix: chain for prefix, (chain, _) in GENE_PREFIXES.items()}, "IGHC": "H",
+    **{prefix: chain for prefix, (chain, _) in GENE_PREFIXES.items()},
+    "IGHC": "H",
 }
 _REGION_GENE: dict[str, str] = {**REGION_GENE, "C-REGION": "C"}
 
@@ -93,14 +94,10 @@ def _preflight(path: Path) -> None:
     # UTF-16/32 carry a BOM and decode as garbage under UTF-8. A UTF-8 BOM is
     # fine and is stripped at read time by the utf-8-sig codec.
     if head.startswith((b"\xff\xfe", b"\xfe\xff")):
-        raise CustomFastaError(
-            f"{file_name} looks UTF-16 encoded. Re-save it as plain UTF-8 text."
-        )
+        raise CustomFastaError(f"{file_name} looks UTF-16 encoded. Re-save it as plain UTF-8 text.")
 
     if b"\x00" in head:
-        raise CustomFastaError(
-            f"{file_name} appears to be a binary file, not a text FASTA."
-        )
+        raise CustomFastaError(f"{file_name} appears to be a binary file, not a text FASTA.")
 
     # Decode incrementally so a multi-byte character straddling the 4 KB
     # boundary is not mistaken for invalid input.

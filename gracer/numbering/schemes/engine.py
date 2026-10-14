@@ -163,7 +163,7 @@ def _cumsum_by_group(values: np.ndarray, groups: np.ndarray) -> np.ndarray:
     return out
 
 
-def _insertion_codes(
+def _walk_insertion_codes(
     kind: np.ndarray, istate: np.ndarray, region: np.ndarray, relabelled: np.ndarray,
 ) -> np.ndarray:
     """One domain's insertion code indices, walked state by state. Used only
@@ -200,14 +200,22 @@ class _Labelled(NamedTuple):
     bounds: np.ndarray     # per domain, rows bounds[d]:bounds[d + 1]
 
 
-def _label_batch(
-    svs: Sequence[StateVector], sequences: Sequence[str], scheme: Scheme,
-) -> _Labelled:
-    """Steps 1 and 2 of :mod:`.tables` for every domain in the batch."""
-    n_dom = len(svs)
-    n_reg = len(scheme.regions)
-    svs = list(svs)
+class _Columns(NamedTuple):
+    """A batch's alignment columns, its domains' state vectors end to end."""
+    state: np.ndarray
+    kind: np.ndarray
+    si: np.ndarray
+    dom: np.ndarray        # per column: its domain
+    lens: np.ndarray       # per domain: its column count
+    first: np.ndarray      # per domain: its first column
+    seg: np.ndarray        # per column: whether it is its domain's first
 
+
+def _columns(svs: list[StateVector]) -> tuple[_Columns, np.ndarray]:
+    """The batch's columns after ``smooth_insertions``, and per domain whether
+    a residue is matched to the CDR3's last state (see :func:`_bounded`),
+    which is read from the path as aligned, before smoothing."""
+    n_dom = len(svs)
     lens = np.fromiter((len(sv) for sv in svs), dtype=np.int32, count=n_dom)
     data = (
         np.concatenate([sv.data for sv in svs], axis=1) if lens.sum()
@@ -215,11 +223,10 @@ def _label_batch(
     )
     state, kind = data[0], data[1]
     dom = np.repeat(np.arange(n_dom, dtype=np.int32), lens)
-    # A residue on the CDR3's last state bounds it (_bounded); read from the
-    # path as aligned, before smoothing.
     has117 = np.bincount(
         dom[(state == CDR3_LAST_STATE) & (kind == MATCH)], minlength=n_dom,
     ) > 0
+
     buffered = (kind == INSERT) & (_SMOOTH_BUF_REGION[state] != -2)
     if buffered.any():
         # Splice the smoothed domains in: the rest of the batch is copied in
@@ -235,15 +242,20 @@ def _label_batch(
         pieces.append(data[:, at:])
         data = np.concatenate(pieces, axis=1)
         dom = np.repeat(np.arange(n_dom, dtype=np.int32), lens)
-    state, kind, si = data[0], data[1], data[2]
 
-    n = len(state)
-    entry = np.arange(n, dtype=np.int32)
     first = np.cumsum(lens, dtype=np.int32) - lens
-    nonempty = lens > 0
-    seg = np.zeros(n, dtype=bool)
-    seg[first[nonempty]] = True
-    is_m, is_i, is_d = kind == MATCH, kind == INSERT, kind == DELETE
+    seg = np.zeros(len(dom), dtype=bool)
+    seg[first[lens > 0]] = True
+    return _Columns(data[0], data[1], data[2], dom, lens, first, seg), has117
+
+
+def _state_map(c: _Columns, scheme: Scheme) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Step 1 of :mod:`.tables`: each column's region, scheme position and
+    insertion code."""
+    state, seg = c.state, c.seg
+    n_dom = len(c.lens)
+    entry = np.arange(len(state), dtype=np.int32)
+    is_m, is_i, is_d = c.kind == MATCH, c.kind == INSERT, c.kind == DELETE
     # Insertions carry the state after them, so one after the last state is
     # 129; their lookups are never used, so clip rather than index past 128.
     look = np.minimum(state, len(scheme.region_of) - 1)
@@ -254,17 +266,32 @@ def _label_batch(
 
     # Offset per entry: the region's, less one per insertion-only state passed
     # in the region so far, including those before the path's first state.
-    passed = _cumsum_by_group((istate & ~is_i).astype(np.int32), dom * n_reg + region)
+    passed = _cumsum_by_group((istate & ~is_i).astype(np.int32), c.dom * len(scheme.regions) + region)
+    nonempty = c.lens > 0
+    first = c.first[nonempty]
     pre = np.zeros(n_dom, dtype=np.int32)
     first_region = np.full(n_dom, -1, dtype=np.int32)
-    pre[nonempty] = scheme.insertions_before[look[first[nonempty]]]
-    first_region[nonempty] = region[first[nonempty]]
-    rels = scheme.offsets[region] - passed - np.where(region == first_region[dom], pre[dom], 0)
+    pre[nonempty] = scheme.insertions_before[look[first]]
+    first_region[nonempty] = region[first]
+    rels = scheme.offsets[region] - passed - np.where(region == first_region[c.dom], pre[c.dom], 0)
 
-    # Insertion code: counts up over insertions (and over matches to
-    # insertion-only states, unless just after a deletion), back to none at
-    # every match or deletion of a scheme state.
-    prev_kind = np.empty(n, dtype=np.int32)
+    # An insertion takes the last match's (or scheme-state deletion's) label.
+    scheme_col = is_m | (is_d & ~istate)
+    last_col = np.maximum.accumulate(np.where(scheme_col | seg, entry, 0))
+    prev_state = np.where(scheme_col[last_col], state[last_col], 1)
+    pos = np.where(is_i, prev_state, state) + rels
+    return region, pos, _insertion_codes(c, istate, region, scheme)
+
+
+def _insertion_codes(
+    c: _Columns, istate: np.ndarray, region: np.ndarray, scheme: Scheme,
+) -> np.ndarray:
+    """Insertion code per column: counts up over insertions (and over matches
+    to insertion-only states, unless just after a deletion), back to none at
+    every match or deletion of a scheme state."""
+    kind, seg = c.kind, c.seg
+    is_m, is_i, is_d = kind == MATCH, kind == INSERT, kind == DELETE
+    prev_kind = np.empty(len(kind), dtype=np.int32)
     prev_kind[1:] = kind[:-1]
     prev_kind[seg] = DELETE
     inc = (is_i | (is_m & istate & (prev_kind != DELETE))).astype(np.int32)
@@ -273,38 +300,25 @@ def _label_batch(
     base = np.maximum.accumulate(np.where(reset, csum, np.where(seg, csum - inc, -1)))
     code = csum - base - 1
 
-    is_res = is_m | is_i
-    for d in np.unique(dom[is_res & (code >= _MAX_INS_LETTERS)]).tolist():
-        a, b = first[d], first[d] + lens[d]
-        code[a:b] = _insertion_codes(kind[a:b], istate[a:b], region[a:b], scheme.relabelled)
+    # Past ZZ the count wraps in a relabelled region and is an error anywhere
+    # else, which a running sum cannot express: walk those domains instead.
+    for d in np.unique(c.dom[(is_m | is_i) & (code >= _MAX_INS_LETTERS)]).tolist():
+        a, b = c.first[d], c.first[d] + c.lens[d]
+        code[a:b] = _walk_insertion_codes(kind[a:b], istate[a:b], region[a:b], scheme.relabelled)
+    return code
 
-    # An insertion takes the last match's (or scheme-state deletion's) label.
-    scheme_col = is_m | (is_d & ~istate)
-    last_col = np.maximum.accumulate(np.where(scheme_col | seg, entry, 0))
-    prev_state = np.where(scheme_col[last_col], state[last_col], 1)
-    pos = np.where(is_i, prev_state, state) + rels
 
-    # Residue rows, grouped by (domain, region) in alignment order.
-    rows = np.flatnonzero(is_res)
-    key = dom[rows] * n_reg + region[rows]
-    order = rows[np.argsort(key, kind="stable")]
-    r_dom, r_reg, r_si = dom[order], region[order], si[order]
-    r_pos, r_code = pos[order].copy(), code[order].copy()
+def _relabel(
+    scheme: Scheme, counts: np.ndarray, has117: np.ndarray, pos: np.ndarray, code: np.ndarray,
+) -> np.ndarray:
+    """Step 2 of :mod:`.tables`: relabel each ruled region from its length.
 
-    counts = np.bincount(r_dom * n_reg + r_reg, minlength=n_dom * n_reg).reshape(n_dom, n_reg)
-    per_dom = counts.sum(axis=1)
-    bounds = np.zeros(n_dom + 1, dtype=np.int32)
-    bounds[1:] = np.cumsum(per_dom, dtype=np.int32)
-    has = per_dom > 0
-    # Start and end follow alignment order, not region order.
-    ends_at = np.cumsum(per_dom, dtype=np.int32) - 1
-    start = np.full(n_dom, -1, dtype=np.int32)
-    end = np.full(n_dom, -1, dtype=np.int32)
-    start[has] = si[rows][(ends_at - per_dom + 1)[has]]
-    end[has] = si[rows][ends_at[has]]
-
-    # Step 2: relabel each ruled region from its length.
-    group_start = (np.cumsum(counts.ravel(), dtype=np.int32) - counts.ravel()).reshape(n_dom, n_reg)
+    ``counts`` is residues per (domain, region); ``pos`` and ``code`` are the
+    residue rows grouped that way, and are relabelled in place. Returns which
+    domains a rule declined.
+    """
+    n_dom = len(counts)
+    group_start = (np.cumsum(counts.ravel(), dtype=np.int32) - counts.ravel()).reshape(counts.shape)
     declined = np.zeros(n_dom, dtype=bool)
     for r, region_def in enumerate(scheme.regions):
         rule = region_def.rule
@@ -318,7 +332,9 @@ def _label_batch(
         if not len(ds):
             continue
         gs = group_start[ds, r]
-        starts = r_pos[gs] if isinstance(rule, FromStart) else np.zeros(len(ds), dtype=np.int32)
+        starts = pos[gs] if isinstance(rule, FromStart) else np.zeros(len(ds), dtype=np.int32)
+        # Domains with the same (length, first label) get the same labels;
+        # the pair is packed into one int (labels stay below 1024).
         for combo in np.unique(length[ds] * 1024 + starts).tolist():
             l_, s_ = divmod(combo, 1024)
             outcome = _rule_arrays(rule, l_, s_)
@@ -331,8 +347,38 @@ def _label_batch(
             assert not isinstance(outcome, str)
             lab_pos, lab_code = outcome
             idx = (gs[sel][:, None] + np.arange(l_)).ravel()
-            r_pos[idx] = np.tile(lab_pos, int(sel.sum()))
-            r_code[idx] = np.tile(lab_code, int(sel.sum()))
+            pos[idx] = np.tile(lab_pos, int(sel.sum()))
+            code[idx] = np.tile(lab_code, int(sel.sum()))
+    return declined
+
+
+def _label_batch(
+    svs: Sequence[StateVector], sequences: Sequence[str], scheme: Scheme,
+) -> _Labelled:
+    """Steps 1 and 2 of :mod:`.tables` for every domain in the batch."""
+    n_reg = len(scheme.regions)
+    cols, has117 = _columns(list(svs))
+    n_dom = len(cols.lens)
+    region, pos, code = _state_map(cols, scheme)
+
+    # Residue rows, grouped by (domain, region) in alignment order.
+    rows = np.flatnonzero((cols.kind == MATCH) | (cols.kind == INSERT))
+    order = rows[np.argsort(cols.dom[rows] * n_reg + region[rows], kind="stable")]
+    r_dom, r_reg, r_si = cols.dom[order], region[order], cols.si[order]
+    r_pos, r_code = pos[order], code[order]
+    counts = np.bincount(r_dom * n_reg + r_reg, minlength=n_dom * n_reg).reshape(n_dom, n_reg)
+    bounds = np.zeros(n_dom + 1, dtype=np.int32)
+    bounds[1:] = np.cumsum(counts.sum(axis=1), dtype=np.int32)
+
+    # Start and end follow alignment order, not region order.
+    has = bounds[1:] > bounds[:-1]
+    res_si = cols.si[rows]
+    start = np.full(n_dom, -1, dtype=np.int32)
+    end = np.full(n_dom, -1, dtype=np.int32)
+    start[has] = res_si[bounds[:-1][has]]
+    end[has] = res_si[bounds[1:][has] - 1]
+
+    declined = _relabel(scheme, counts, has117, r_pos, r_code)
 
     seq_bytes = np.frombuffer("".join(sequences).encode("latin-1"), dtype=np.uint8)
     seq_off = np.cumsum([0] + [len(s) for s in sequences[:-1]], dtype=np.int32).astype(np.int32)

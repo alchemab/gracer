@@ -30,9 +30,8 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from utils import ensure_dataset, len_nogap
-
 import pandas as pd
+from utils import ensure_dataset, len_nogap
 
 BENCH_ROOT = Path(__file__).parent.parent
 DATA_DIR = BENCH_ROOT / "data" / "hiv_bulk"

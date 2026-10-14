@@ -22,9 +22,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from utils import REGION_COLS, parse_numbering  # noqa: E402
-
 import pandas as pd  # noqa: E402
+from utils import REGION_COLS, parse_numbering  # noqa: E402
 
 from gracer.annotation.vhh_score import compute_vhh_score  # noqa: E402
 
@@ -103,8 +102,8 @@ def main():
         ("p ≤ 0.25 (strong VH)",        (scored <= 0.25).sum()),
         ("p ≤ 0.05 (near-perfect VH)",  (scored <= 0.05).sum()),
     ]
-    print(f"| bucket | n | % |")
-    print(f"| --- | ---: | ---: |")
+    print("| bucket | n | % |")
+    print("| --- | ---: | ---: |")
     for label, n in thresholds:
         print(f"| {label} | {n:,} | {100*n/n_scored:.1f}% |")
     print(f"\nmean p_vhh = {scored.mean():.3f}   median = {scored.median():.3f}")
@@ -115,8 +114,8 @@ def main():
 
     # ── Per-tool table ───────────────────────────────────────────────────────
     print(f"\n### Per-tool coverage / concordance / annotation on OAS bulk camelid heavy (n={n_total:,})\n")
-    print(f"| Tool | Coverage (all) | Coverage (strong VHH) | Numbering concordance vs GRACER-NW | CDR/FWR annotation |")
-    print(f"| --- | --- | --- | --- | --- |")
+    print("| Tool | Coverage (all) | Coverage (strong VHH) | Numbering concordance vs GRACER-NW | CDR/FWR annotation |")
+    print("| --- | --- | --- | --- | --- |")
 
     for tool in TOOLS:
         df = frames[tool]
@@ -166,7 +165,7 @@ def main():
     scored_all = ref.dropna(subset=["vhh_score"])
     scored_failed = scored_all[scored_all["seq_id"].isin(ap_failed_ids)]
     scored_ok = scored_all[~scored_all["seq_id"].isin(ap_failed_ids)]
-    print(f"\n### AntPack rejection breakdown\n")
+    print("\n### AntPack rejection breakdown\n")
     print(f"Total AntPack failures: {len(ap_failed):,} ({100*len(ap_failed)/n_total:.1f}%)")
     if len(scored_failed):
         print(f"Mean vhh_score (rejected by AntPack)  = {scored_failed['vhh_score'].mean():.3f}   "
@@ -175,8 +174,8 @@ def main():
         print(f"Mean vhh_score (accepted by AntPack)  = {scored_ok['vhh_score'].mean():.3f}   "
               f"n = {len(scored_ok):,}")
     print()
-    print(f"| AntPack outcome | strong VHH (p ≥ 0.75) | ambiguous (0.4–0.6) | strong VH (p ≤ 0.25) |")
-    print(f"| --- | ---: | ---: | ---: |")
+    print("| AntPack outcome | strong VHH (p ≥ 0.75) | ambiguous (0.4–0.6) | strong VH (p ≤ 0.25) |")
+    print("| --- | ---: | ---: | ---: |")
     for label, sub in (("rejected", scored_failed), ("accepted", scored_ok)):
         n_svhh = (sub["vhh_score"] >= 0.75).sum()
         n_amb  = ((sub["vhh_score"] >= 0.4) & (sub["vhh_score"] <= 0.6)).sum()
@@ -209,9 +208,10 @@ def main():
         ("36–40", (36, 40)),
         ("41+",   (41, 999)),
     ]
-    print(f"| CDR3 length | GRACER-HMMER n | GRACER-HMMER % | ANARCI n | ANARCI % |")
-    print(f"| --- | ---: | ---: | ---: | ---: |")
-    n_h = len(hmmer_len); n_a = len(anarci_len)
+    print("| CDR3 length | GRACER-HMMER n | GRACER-HMMER % | ANARCI n | ANARCI % |")
+    print("| --- | ---: | ---: | ---: | ---: |")
+    n_h = len(hmmer_len)
+    n_a = len(anarci_len)
     for label, (lo, hi) in buckets:
         h = ((hmmer_len >= lo) & (hmmer_len <= hi)).sum()
         a = ((anarci_len >= lo) & (anarci_len <= hi)).sum()

@@ -3,12 +3,11 @@ truncated read must not hand the call to a reference that is itself missing
 the positions the read lacks."""
 import numpy as np
 import pytest
+from _data import VH
 
 from gracer import number
 from gracer.annotation import germline
 from gracer.annotation.germline import _best_germlines
-
-from _data import VH
 
 # Human light chains whose cut reads were called IGLV2-11*03 / IGKV2-40*02,
 # references that start at IMGT 9 and 19, before identity used the span.

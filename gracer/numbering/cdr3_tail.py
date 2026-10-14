@@ -56,7 +56,7 @@ def extend_cdr3_to_j_motif(
     """
     if not motifs or not len(state_vector):
         return None
-    state, kind, si = state_vector.state, state_vector.kind, state_vector.si
+    state, si = state_vector.state, state_vector.si
     residues = np.flatnonzero(si >= 0)
     if not len(residues):
         return None

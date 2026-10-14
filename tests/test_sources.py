@@ -16,7 +16,6 @@ from gracer.germline_db.sources.ogrdb import (
     write_fastas,
 )
 
-
 # ── sources.ogrdb pure-function unit tests ─────────────────────────────────────
 
 
@@ -395,6 +394,7 @@ def test_archive_listing_is_fetched_once_per_process():
     """Every build lists the archive, even a pinned one; unauthenticated GitHub
     API calls are limited to 60 an hour, so the listing must be cached."""
     from unittest import mock
+
     from gracer.germline_db.sources import _http
 
     resp = mock.Mock(json=lambda: [{"name": "2026-05-11_x", "type": "dir"}])
@@ -545,8 +545,8 @@ class TestPartialFlag:
         assert _partial_mode(value) == mode
 
     def test_config_rejects_unknown_value(self):
-        from gracer.germline_db.builder.steps import _partial_mode
         from gracer.exceptions import DatabaseError
+        from gracer.germline_db.builder.steps import _partial_mode
 
         with pytest.raises(DatabaseError, match="exclude_partial"):
             _partial_mode("3prime")

@@ -25,10 +25,9 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from ...paths import GERMLINE_JSON, IGBLAST_DB_DIR, IGBLAST_NT_DB_DIR
 from .. import label_to_key
 from ..translate import _translate_with_stops
-from ...paths import GERMLINE_JSON, IGBLAST_DB_DIR, IGBLAST_NT_DB_DIR
-
 
 # IMGT positions for CDR boundaries (1-based, inclusive)
 _IMGT_CDR1_START = 27

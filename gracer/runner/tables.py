@@ -5,17 +5,17 @@ streaming path.
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
+from ..io import _infer_output_format, _iter_id_seq_pairs
+from ..models import SequenceResult
+from ..output.parallel_writer import _RowBatch, write_row_batches
 from ..output.writers import (
     airr_csv_output,
     airr_parquet_output,
     airr_tsv_output,
     to_dataframe,
 )
-from ..output.parallel_writer import _RowBatch, write_row_batches
-from ..io import _infer_output_format, _iter_id_seq_pairs
-from ..models import SequenceResult
-from .pool import _count_input_sequences
 from .core import _stream_iter, stream
+from .pool import _count_input_sequences
 
 
 def number_dataframe(

@@ -13,12 +13,9 @@ from collections import defaultdict
 from itertools import chain as _chain
 from typing import Any, Callable, NamedTuple
 
-from ..output.columns import Layout, from_results as columns_from_results, layouts as column_layouts, present_meta
-from ..output.parallel_writer import _RowBatch
-from .domains import number_sequences_from_alignment
 from ..models import SequenceResult
-from .notices import _nw_truncation_message
 from ..numbering.hmm import _get_hmms, run_hmmer, species_filter
+
 # Numba-free: safe to import eagerly. The three names that do need numba
 # (predict_chain_types, _process_sequence, run_profile_nw) are imported inside
 # the functions that call them, so a process that never touches an NW kernel
@@ -31,8 +28,13 @@ from ..numbering.profiles import (
     bucket_profiles,
     get_filtered_profiles,
 )
+from ..output.columns import Layout, present_meta
+from ..output.columns import from_results as columns_from_results
+from ..output.columns import layouts as column_layouts
+from ..output.parallel_writer import _RowBatch
+from .domains import number_sequences_from_alignment
+from .notices import _nw_truncation_message
 from .pool import _freeze_worker_heap, _GrowingPool
-
 
 # ── Combined HMM-scan + numbering worker ─────────────────────────────────────
 # Each worker both scans and numbers its own chunk, as on the NW path, so

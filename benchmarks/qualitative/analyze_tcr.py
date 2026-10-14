@@ -21,9 +21,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from utils import REGION_COLS, parse_numbering
-
 import pandas as pd
+from utils import REGION_COLS, parse_numbering
 
 DATA_DIR = Path(__file__).parent / "results" / "data"
 TOOLS = ["gracer_hmmer", "gracer_nw", "anarci", "anarcii", "antpack", "immunum"]
@@ -57,8 +56,8 @@ def analyze(dataset: str = "ots_paired"):
         ref_chain = ref[ref["true_chain"] == chain_code]
         n_chain = len(ref_chain)
         print(f"\n### TR{chain_code} (n={n_chain})")
-        print(f"| Tool | Coverage | Numbering concordance | V gene concordance | CDR/FWR annotation |")
-        print(f"| --- | --- | --- | --- | --- |")
+        print("| Tool | Coverage | Numbering concordance | V gene concordance | CDR/FWR annotation |")
+        print("| --- | --- | --- | --- | --- |")
 
         for tool in TOOLS:
             df = frames[tool].copy()

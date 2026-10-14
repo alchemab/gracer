@@ -13,13 +13,11 @@ from __future__ import annotations
 import csv
 
 import pytest
+from _data import BLV1H12_VH, BOV2_VH
 
 import gracer.runner.notices as notices
 from gracer import annotate, number
 from gracer.numbering.schemes._base import alphabet
-
-from _data import BLV1H12_VH, BOV2_VH
-
 
 # Alextatug heavy variable region — therapeutic mAb (TheraSAbDab) with a
 # 31-AA HCDR3. Pre-tuning the alignment stopped at IMGT 108 and required a

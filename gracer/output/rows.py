@@ -8,8 +8,8 @@ from typing import TYPE_CHECKING, Any, Iterable
 if TYPE_CHECKING:
     from ..models import SequenceResult
 
-from ..loci import CHAIN_TYPE_TO_LOCUS
 from ..annotation.germline import GermlineHit
+from ..loci import CHAIN_TYPE_TO_LOCUS
 from .regions import REGION_LABELS
 
 # Meta fields output in non-strict mode (preserves all GRACER extensions).

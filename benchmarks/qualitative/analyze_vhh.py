@@ -20,9 +20,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from utils import DATASETS, REGION_COLS, parse_numbering
-
 import pandas as pd
+from utils import DATASETS, REGION_COLS, parse_numbering
 
 DATA_DIR = Path(__file__).parent / "results" / "data"
 TOOLS = ["gracer_hmmer", "gracer_nw", "anarci", "anarcii", "antpack", "immunum"]
@@ -67,8 +66,8 @@ def analyze():
     gt = _load_ground_truth()
 
     print(f"\n### VHH (n={n_total})\n")
-    print(f"| Tool | Coverage | Numbering concordance | CDR/FWR annotation | CDRH3 exact match vs PLAbDab-nano |")
-    print(f"| --- | --- | --- | --- | --- |")
+    print("| Tool | Coverage | Numbering concordance | CDR/FWR annotation | CDRH3 exact match vs PLAbDab-nano |")
+    print("| --- | --- | --- | --- | --- |")
 
     for tool in TOOLS:
         df = frames[tool]
@@ -134,8 +133,8 @@ def analyze():
         ("26-30", (26, 30)),
         ("31+",   (31, 999)),
     ]
-    print(f"| Length | n | % |")
-    print(f"| --- | ---: | ---: |")
+    print("| Length | n | % |")
+    print("| --- | ---: | ---: |")
     for label, (lo, hi) in buckets:
         m = ((ref_len >= lo) & (ref_len <= hi)).sum()
         pct = 100 * m / n if n else 0

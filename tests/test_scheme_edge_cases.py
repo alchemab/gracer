@@ -9,13 +9,12 @@ rarely to mine; where a value is pinned, it was checked against ANARCI's own
 function on the same input.
 """
 import pytest
+from _data import ANARCI_OUTPUT_DIR, load_reference_numbering
 
 from gracer import number
 from gracer.numbering import StateVector
 from gracer.numbering.schemes import _base
 from gracer.runner.domains import _number_sequence_from_alignment
-
-from _data import ANARCI_OUTPUT_DIR, load_reference_numbering
 
 # name -> (sequence, schemes pinned to ANARCI, leading residues ANARCI leaves unaligned)
 EDGE_CASES = {

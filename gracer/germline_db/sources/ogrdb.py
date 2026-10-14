@@ -31,12 +31,12 @@ import warnings
 from pathlib import Path
 from typing import Any
 
-from .. import label_to_key
-from .genedb import _write_bucket_dir
-from ._http import session
-from .._imgt import make_header
 from ...loci import IG_LOCI, LOCUS_TO_CHAIN
+from .. import label_to_key
+from .._imgt import make_header
 from ..translate import _d_six_frame, _j_frame, _translate, _translate_gapped_nt
+from ._http import session
+from .genedb import _write_bucket_dir
 
 OGRDB_BASE = "https://ogrdb.airr-community.org/api_v2/germline"
 

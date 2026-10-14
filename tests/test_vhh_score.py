@@ -2,11 +2,10 @@
 from __future__ import annotations
 
 import pytest
+from _data import corpus_sequence
 
 from gracer import number
 from gracer.annotation.vhh_score import compute_vhh_score
-
-from _data import corpus_sequence
 
 
 def _numbering_with_tetrad(pos1: int, pos2: int, pos3: int, pos4: int,

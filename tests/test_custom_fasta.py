@@ -7,6 +7,8 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
+from gracer.cli import app
+from gracer.exceptions import CustomFastaError
 from gracer.germline_db.sources.custom_fasta import (
     _infer_chain,
     _is_nt,
@@ -14,9 +16,7 @@ from gracer.germline_db.sources.custom_fasta import (
 )
 from gracer.germline_db.translate import _translate as _translate_ungapped_nt
 from gracer.germline_db.translate import _translate_gapped_nt
-from gracer.cli import app
 from gracer.paths import GERMLINE_JSON
-from gracer.exceptions import CustomFastaError
 
 runner = CliRunner()
 

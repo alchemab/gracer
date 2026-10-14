@@ -4,9 +4,9 @@ from typing import Any, Generic, Iterator, NoReturn, TypedDict, TypeVar, overloa
 import numpy as np
 
 from .annotation.germline import GermlineHit
-from .output.regions import _REGION_DEFS, _region_key, extract_regions
 from .annotation.vhh_score import compute_vhh_score
-from .numbering.compact import NumberingList, _CompactNumbering
+from .numbering.compact import NumberingList, _CompactNumbering  # noqa: F401 (quoted type below)
+from .output.regions import _REGION_DEFS, _region_key, extract_regions
 
 _T = TypeVar("_T")
 

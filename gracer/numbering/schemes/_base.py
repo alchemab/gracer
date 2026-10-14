@@ -6,6 +6,7 @@ Attribution: ``smooth_insertions`` derived from ANARCI. See LICENSE.ANARCI.
 
 
 import itertools
+
 import numpy as np
 
 from ...exceptions import AlignmentError

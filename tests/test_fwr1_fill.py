@@ -4,14 +4,13 @@ import csv
 
 import numpy as np
 import pytest
+from _data import VH
 from typer.testing import CliRunner
 
 from gracer import annotate, number
 from gracer.annotation import germline
 from gracer.annotation.germline import GermlineHit, _fwr1_fill
 from gracer.cli import app
-
-from _data import VH
 
 _CDR1 = VH.index("GYTFTNYY")
 _FILL_COLUMNS = {"fwr1_fill_aa", "fwr1_fill_ambiguous", "fwr1_unfilled"}

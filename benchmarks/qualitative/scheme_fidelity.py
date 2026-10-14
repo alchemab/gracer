@@ -19,7 +19,6 @@ from typing import Iterable
 
 from gracer import number
 
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TESTS_DIR = REPO_ROOT / "tests"
 ANARCI_DIR = TESTS_DIR / "anarci_output"

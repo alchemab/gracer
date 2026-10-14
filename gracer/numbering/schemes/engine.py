@@ -19,7 +19,7 @@ from ...exceptions import AlignmentError
 from .. import DELETE, INSERT, MATCH, StateVector
 from ..compact import _CompactNumbering
 from . import _base
-from ._base import CDR3_LAST_STATE, _MAX_INS_LETTERS, _SMOOTH_BUF_REGION, alphabet, gap_missing
+from ._base import _MAX_INS_LETTERS, _SMOOTH_BUF_REGION, CDR3_LAST_STATE, alphabet, gap_missing
 from .tables import IMGT, Anchored, FromStart, Rule, Scheme, Symmetric
 
 _Label = tuple[int, str]

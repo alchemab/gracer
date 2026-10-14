@@ -28,7 +28,6 @@ import json
 import os
 import select
 import sys
-import time
 
 import psutil
 

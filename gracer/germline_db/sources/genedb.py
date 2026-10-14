@@ -30,12 +30,12 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Iterator, NamedTuple
 
-from .. import key_to_label
-from ._http import fetch_text, list_archive_dirs
-from .._imgt import GENE_PREFIXES, REGION_GENE, make_header
-from ...paths import PIPELINE_DIR
 from ...loci import CHAIN_TYPE_TO_LOCUS, LOCUS_TO_CHAIN, TCR_CHAINS
+from ...paths import PIPELINE_DIR
+from .. import key_to_label
+from .._imgt import GENE_PREFIXES, REGION_GENE, make_header
 from ..translate import _d_six_frame, _j_frame, _translate, _translate_gapped_nt
+from ._http import fetch_text, list_archive_dirs
 
 
 def _iter_fasta(text: str) -> "Iterator[tuple[str, str]]":

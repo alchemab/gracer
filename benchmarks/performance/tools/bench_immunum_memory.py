@@ -10,14 +10,24 @@ Usage:
 Outputs a single JSON line: {"tool": "immunum_polars", "peak_mb": ..., "elapsed_s": ...}
 """
 from __future__ import annotations
-import argparse, gc, json, sys, tempfile
+
+import argparse
+import gc
+import json
+import sys
+import tempfile
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 from utils import (
-    SCHEME, chain_restrict, load_all_sequences, peak_memory_mb,
-    read_fasta_seqs, sample_sequences, write_fasta_sample,
+    SCHEME,
+    chain_restrict,
+    load_all_sequences,
+    peak_memory_mb,
+    read_fasta_seqs,
+    sample_sequences,
+    write_fasta_sample,
 )
-
 
 try:
     import immunum.polars as _imp

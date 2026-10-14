@@ -182,8 +182,8 @@ def test_build_with_vquest(tmp_path):
 def test_genedb_mouse_ig_is_complete(tmp_path):
     """The antibody preset's bare ``Mus musculus`` label must reach the
     strain-labelled records: every IG locus gets V and J genes."""
-    from gracer.germline_db.sources import genedb as fetch_genedb
     from gracer.germline_db.builder.config import _PRESET_GENEDB_VERSION
+    from gracer.germline_db.sources import genedb as fetch_genedb
 
     fetch_genedb.main(
         species=[{"label": "Mus musculus", "loci": ["IGH", "IGK", "IGL"],
@@ -422,8 +422,10 @@ class TestFetchNetworkFailure:
     @pytest.mark.parametrize("exc_name", ["ConnectionError", "Timeout"])
     @pytest.mark.parametrize("source", ["gene_db", "ogrdb"])
     def test_unreachable_source_reports_cleanly(self, tmp_path, source, exc_name):
-        import requests
         from unittest import mock
+
+        import requests
+
         from gracer.exceptions import DatabaseError
         from gracer.germline_db.builder.pipeline import _build_database
 
@@ -483,6 +485,7 @@ class TestInstallIsCrashSafe:
         import os
         import shutil
         from unittest import mock
+
         from gracer.germline_db.builder.pipeline import _build_database
 
         config = _genedb_config(tmp_path)  # different species from the test DB

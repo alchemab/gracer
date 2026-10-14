@@ -6,9 +6,6 @@ from its own values, and a chunk whose identities were all 1.0 printed "1".
 """
 from __future__ import annotations
 
-import math
-
-import numpy as np
 import pytest
 
 from gracer.output.columns import Columns, delimited_text, parquet_table

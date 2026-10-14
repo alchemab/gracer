@@ -34,17 +34,16 @@ from .._parallel import map_chunks
 from . import DELETE, INSERT, MATCH, AlignmentResult, StateVector, is_alignable
 from .profiles import (
     _PRECLASS_MAX_LEN,
+    Profile,
+    ProfileBuckets,
     _bucket_columns,
-    _decide_buckets,
     _decide_bucket,
+    _decide_buckets,
     _encode,
     _stack_pssms,
     bucket_profiles,
     get_filtered_profiles,
-    Profile,
-    ProfileBuckets,
 )
-
 
 # ── Numba first-run JIT notification ─────────────────────────────────────────
 # The @numba.njit(cache=True) kernels below compile on first invocation and

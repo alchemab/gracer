@@ -7,12 +7,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 from utils import (
-    SCHEME, chain_restrict, make_bench_parser, repeat_time,
-    save_bench_results, sweep_counts,
+    SCHEME,
+    chain_restrict,
+    make_bench_parser,
+    repeat_time,
+    save_bench_results,
+    sweep_counts,
 )
 
 try:
-    from antpack import SingleChainAnnotator as _SCA, VJGeneTool as _VJGeneTool
+    from antpack import SingleChainAnnotator as _SCA
+    from antpack import VJGeneTool as _VJGeneTool
     HAS_ANTPACK = True
 except ImportError:
     HAS_ANTPACK = False

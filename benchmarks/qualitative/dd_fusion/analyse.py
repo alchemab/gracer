@@ -120,7 +120,7 @@ def plot_2x2(per_donor: pd.DataFrame, per_cell: pd.DataFrame, out: Path):
     pooled = per_cell.set_index("cell").loc[CELL_ORDER]
     yerr_lo = pooled["rate"] - pooled["rate_lo95"]
     yerr_hi = pooled["rate_hi95"] - pooled["rate"]
-    bars = ax.bar(
+    ax.bar(
         xs, pooled["rate"] * 100,
         yerr=[yerr_lo * 100, yerr_hi * 100],
         capsize=4, color=[COLORS[c] for c in CELL_ORDER],

@@ -37,8 +37,8 @@ from typing import Callable, Iterator, TypeVar
 from .._parallel import map_chunks
 from ..exceptions import GracerError
 from ..loci import IG_CHAINS, LOCUS_TO_CHAIN, TCR_CHAINS
-from ..paths import IGBLAST_DB_DIR, IGBLAST_NT_DB_DIR
 from ..models import DomainResult, GermlinesDict, SequenceResult
+from ..paths import IGBLAST_DB_DIR, IGBLAST_NT_DB_DIR
 from .germline import GermlineHit
 
 _SPECIES_TO_IGBLAST_ORG: dict[str, str] = {

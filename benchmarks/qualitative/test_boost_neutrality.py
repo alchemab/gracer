@@ -21,10 +21,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from utils import parse_numbering
-
 import pandas as pd
-
+from utils import parse_numbering
 
 DATASETS = {
     "oas_heavy":     ("H",),

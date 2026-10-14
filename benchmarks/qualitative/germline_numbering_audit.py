@@ -32,7 +32,7 @@ sys.path.insert(0, str(REPO_ROOT))
 import pandas as pd  # noqa: E402
 
 import gracer  # noqa: E402
-from gracer.annotation.germline import _germline_np, _ensure_loaded  # noqa: E402
+from gracer.annotation.germline import _ensure_loaded, _germline_np  # noqa: E402
 
 RESULTS_DIR = REPO_ROOT / "benchmarks/qualitative/results"
 RESULTS_DIR.mkdir(parents=True, exist_ok=True)

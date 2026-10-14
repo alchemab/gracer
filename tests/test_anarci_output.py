@@ -4,9 +4,9 @@ TCR chains are not compared here — see ``test_other_schemes.py`` for why.
 """
 
 import pytest
-from gracer import number
-
 from _data import ANARCI_OUTPUT_DIR, corpus_sequence, load_reference_numbering
+
+from gracer import number
 
 _MABS = ["pembrolizumab", "adalimumab", "evolocumab", "lecanemab"]
 

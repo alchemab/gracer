@@ -9,19 +9,18 @@ it is not.
 from __future__ import annotations
 
 import pytest
+from _data import BLV1H12_VH, BOV2_VH, LYSOZYME, VH, VL, point_mutants
 
+import gracer.runner.core as runner
 import gracer.runner.notices as notices
 import gracer.runner.pool as gracer_pool
-import gracer.runner.core as runner
 from gracer import number
 from gracer.runner.pool import (
     _POOL_CTX,
-    _GrowingPool,
     _count_input_sequences,
+    _GrowingPool,
     _pool_width,
 )
-
-from _data import BLV1H12_VH, BOV2_VH, LYSOZYME, VH, VL, point_mutants
 
 
 def _square(x: int) -> int:

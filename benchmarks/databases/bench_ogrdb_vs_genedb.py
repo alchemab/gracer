@@ -312,7 +312,7 @@ def _compare_one_chain(frames: dict, outdir: Path, chain: str) -> dict:
         f"median_pident_{a}_minus_{b}": round(float(pident_diff.median()), 3) if len(both) else None,
         f"n_{a}_higher": int((pident_diff > 0).sum()),
         f"n_{b}_higher": int((pident_diff < 0).sum()),
-        f"n_equal": int((pident_diff == 0).sum()),
+        "n_equal": int((pident_diff == 0).sum()),
         f"n_only_{a}_assigned": int((merged[f"v_call_{a}"].notna() & merged[f"v_call_{b}"].isna()).sum()),
         f"n_only_{b}_assigned": int((merged[f"v_call_{a}"].isna() & merged[f"v_call_{b}"].notna()).sum()),
     }

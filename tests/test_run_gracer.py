@@ -2,10 +2,10 @@ from unittest.mock import patch
 
 import numpy as np
 import pytest
-from gracer import number, SequenceResult, DatabaseError
-from gracer.numbering import StateVector
-
 from _data import SEQUENCES_DIR, VL, parse_fasta
+
+from gracer import DatabaseError, SequenceResult, number
+from gracer.numbering import StateVector
 
 _all_entries: list[tuple[str, str, str]] = []
 for _fasta in sorted(SEQUENCES_DIR.glob("*.fasta")):
@@ -221,6 +221,7 @@ def test_tsv_output_preserves_late_appearing_position_columns(tmp_path):
     from_pylist quirk where the schema was inferred from row 0 only.
     """
     import pandas as pd
+
     from gracer.output.writers import airr_tsv_output
 
     antibody_seqs = [SEQUENCES[i] for i in _ANTIBODY_INDICES]
@@ -374,8 +375,8 @@ def test_extract_regions_compact_matches_list_fallback(scheme):
     fallback must produce identical region strings for every domain and scheme.
     Guards against off-by-one / gap-edge bugs when the two paths diverge.
     """
-    from gracer.output.regions import extract_regions
     from gracer.numbering.compact import _CompactNumbering
+    from gracer.output.regions import extract_regions
 
     antibody_seqs = [SEQUENCES[i] for i in _ANTIBODY_INDICES[:5]]
     results = number(antibody_seqs, scheme=scheme)
@@ -523,10 +524,10 @@ class TestLocusMappingIsSharedNotCopied:
 
     def test_all_consumers_share_one_object(self):
         from gracer.annotation import igblast
-        from gracer.output import rows
         from gracer.germline_db.sources import genedb as fetch_genedb
         from gracer.germline_db.sources import ogrdb as fetch_ogrdb
         from gracer.loci import CHAIN_TYPE_TO_LOCUS, LOCUS_TO_CHAIN
+        from gracer.output import rows
 
         assert rows.CHAIN_TYPE_TO_LOCUS is CHAIN_TYPE_TO_LOCUS
         for module in (igblast, fetch_genedb, fetch_ogrdb):
@@ -579,9 +580,9 @@ def test_hmmer_worker_task_leaves_no_pyhmmer_garbage():
     that, ~20 MB a worker piled up."""
     import gc
 
-    from gracer.runner.workers import _hmm_align_and_number_worker, _NumberOpts
-
     from _data import VH
+
+    from gracer.runner.workers import _hmm_align_and_number_worker, _NumberOpts
 
     opts = _NumberOpts("imgt", frozenset({"H"}), False, False, False, None, False)
     args = ([(str(i), VH) for i in range(20)], [None] * 20, "germline", 80.0, opts, None)

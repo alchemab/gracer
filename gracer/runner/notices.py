@@ -15,7 +15,6 @@ from ..numbering.profiles import (
     get_filtered_profiles,
 )
 
-
 # ── NW truncation warning (one per process) ─────────────────────────────────
 # The NW backend is single-domain by design; when a returned domain leaves a
 # long unaligned flank, the user is probably feeding a multi-domain construct

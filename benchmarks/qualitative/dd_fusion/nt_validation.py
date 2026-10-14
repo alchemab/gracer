@@ -24,13 +24,11 @@ Outputs:
 """
 from __future__ import annotations
 
-import csv
-import gzip
 import math
 import random
 from collections import defaultdict
-from typing import Any, Callable
 from pathlib import Path
+from typing import Any, Callable
 
 import matplotlib.pyplot as plt
 import numpy as np

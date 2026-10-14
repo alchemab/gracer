@@ -6,12 +6,11 @@ references are injected into the loaded germline tables here, through the same
 spawned pool workers load their own tables and would not see the injection.
 """
 import pytest
+from _data import VH
 
 import gracer.runner.notices as notices
 from gracer import number
 from gracer.annotation import germline
-
-from _data import VH
 
 # Human IGHG1 and IGHM CH1 domains (UniProt P01857 / P01871).
 IGHG1_CH1 = (

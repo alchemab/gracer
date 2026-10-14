@@ -20,6 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
@@ -116,7 +117,7 @@ def main() -> None:
     # --- Panel a ---
     ax = axes[0]
     x = np.arange(len(labels))
-    bars = ax.bar(x, rates, color=colors, alpha=0.85, width=0.6)
+    ax.bar(x, rates, color=colors, alpha=0.85, width=0.6)
     for i, (r, n) in enumerate(zip(rates, n_scored)):
         ax.text(i, r + 0.03, f"{r:.1f}%\n(n={n:,})",
                 ha="center", va="bottom", fontsize=8)
@@ -130,7 +131,7 @@ def main() -> None:
     ax = axes[1]
     total = sum(len_counts)
     pct = [c / total * 100 for c in len_counts]
-    bars = ax.bar(range(len(len_labels)), pct,
+    ax.bar(range(len(len_labels)), pct,
                   color="#1565C0", alpha=0.85, width=0.7)
     for i, (p, c) in enumerate(zip(pct, len_counts)):
         ax.text(i, p + 0.5, f"{p:.1f}%\n(n={c:,})",

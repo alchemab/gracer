@@ -10,7 +10,6 @@ from typing import Any, Generator, Iterable, Iterator, Union
 
 from Bio import SeqIO
 
-
 _FASTA_SUFFIXES = frozenset({".fa", ".fasta", ".faa", ".fna"})
 # Rows read per pandas / pyarrow chunk when streaming tabular inputs. Decoupled
 # from stream()'s compute batch_size — this is pure I/O and can be larger.

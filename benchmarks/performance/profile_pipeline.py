@@ -65,7 +65,7 @@ def _profile_run(seqs, restrict, ncpu, label, backend="hmmer"):
     print(raw)
 
     # Then highlight targets
-    print(f"\n  ── Target functions ──")
+    print("\n  ── Target functions ──")
     for line in raw.splitlines():
         for fn in _TARGETS:
             if fn in line:

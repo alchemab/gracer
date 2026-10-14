@@ -3,9 +3,9 @@ and hand-picked sequences that pin fixes where gracer deliberately differs from
 ANARCI 1.3 (Martin CDR2, FW3 seam, truncation, unbounded CDR3)."""
 
 import pytest
-from gracer import number
-
 from _data import corpus_sequence
+
+from gracer import number
 
 
 @pytest.mark.parametrize(
@@ -188,6 +188,7 @@ def test_seam_collision_loses_no_residue_in_airr_output(scheme, tmp_path):
     three views must now carry the same number of residues.
     """
     import csv
+
     from gracer import annotate
 
     d = number([_FW3_CDR3_SEAM_COLLISION], scheme=scheme, ncpu=1,

@@ -5,17 +5,16 @@ column-preservation and multi-domain row expansion semantics.
 from pathlib import Path
 
 import pytest
+from _data import LYSOZYME, VH, VL
 
 from gracer import (
     SequenceResult,
     annotate,
-    number_dataframe,
     number,
+    number_dataframe,
     stream,
 )
 from gracer.io import _stream_id_seq_from_file
-
-from _data import LYSOZYME, VH, VL
 
 
 class TestStreamGracerFromFile:
@@ -699,6 +698,7 @@ class TestAirrNamesMatchTheirMeaning:
 
     def test_igblastn_keeps_the_airr_names(self):
         from test_igblast import _minimal_airr_row
+
         from gracer.annotation.igblast import _airr_row_to_domain
         from gracer.output.rows import _domain_meta_row
 
@@ -761,6 +761,7 @@ class TestParquetPartsWithDisagreeingTypes:
 
     def test_rare_string_column_sequence_result_writer(self, tmp_path, rare_d2_call):
         import pyarrow.parquet as pq
+
         from gracer.output.writers import airr_parquet_output
         out = tmp_path / "out.parquet"
         airr_parquet_output(

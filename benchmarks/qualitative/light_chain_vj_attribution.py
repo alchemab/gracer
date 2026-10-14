@@ -34,7 +34,7 @@ sys.path.insert(0, str(REPO_ROOT))
 import pandas as pd  # noqa: E402
 
 import gracer  # noqa: E402
-from gracer.annotation.germline import _germline_np, _ensure_loaded  # noqa: E402
+from gracer.annotation.germline import _ensure_loaded, _germline_np  # noqa: E402
 
 DATA_FILE = REPO_ROOT / "benchmarks/data/1287171_1_Paired_All.csv.gz"
 RESULTS_DIR = REPO_ROOT / "benchmarks/qualitative/results"

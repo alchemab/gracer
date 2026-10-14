@@ -7,8 +7,8 @@ from typing import Any, Iterator, NamedTuple
 import pyhmmer
 import requests
 
-from gracer.germline_db.builder._common import _fail, _hash_file, _report
 from gracer.germline_db._imgt import PARTIAL_MODES
+from gracer.germline_db.builder._common import _fail, _hash_file, _report
 from gracer.loci import IG_LOCI
 
 # Attribution reminders, emitted once per build for each upstream source that
@@ -256,8 +256,8 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
 
     # ── Step 1d: custom FASTA files ─────────────────────────────────────────
     if plan.custom_fasta:
-        from gracer.germline_db.sources.custom_fasta import process_custom_fasta
         from gracer.exceptions import CustomFastaError
+        from gracer.germline_db.sources.custom_fasta import process_custom_fasta
 
         _report("[bold cyan]\\[1d/5][/bold cyan] Processing custom FASTA files...")
         for custom in plan.custom_fasta:

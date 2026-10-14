@@ -37,10 +37,10 @@ from typing import Any
 
 from Bio import SeqIO
 
-from .. import key_to_label, label_to_key
-from . import regap
-from .._imgt import IMGT_FIELDS, partial_excluded
 from ...paths import PIPELINE_DIR
+from .. import key_to_label, label_to_key
+from .._imgt import IMGT_FIELDS, partial_excluded
+from . import regap
 
 amino_acids = sorted(list("QWERTYIPASDFGHKLCVNM"))
 acid_set = set(amino_acids + ["."])

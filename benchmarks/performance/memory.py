@@ -35,14 +35,12 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from utils import DATASETS
-
 import matplotlib
+from utils import DATASETS
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import pandas as pd
-
 from plot import PALETTE, colours_for, label_for, ordered_keys, style_for
 
 RESULTS_DIR = Path(__file__).parent / "results"

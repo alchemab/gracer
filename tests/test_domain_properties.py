@@ -3,10 +3,9 @@ API: N/C-terminal truncation labels, complete_vdj, and the V/J region split."""
 import dataclasses
 
 import pytest
+from _data import VH, VL
 
 from gracer import number
-
-from _data import VH, VL
 
 # Pembrolizumab VH under IMGT:
 #   fwr1 QVQLVQSGVEVKKPGASVKVSCKAS  cdr1 GYTFTNYY  fwr2 MYWVRQAPGQGLEWMGG

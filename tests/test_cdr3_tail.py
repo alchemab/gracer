@@ -139,9 +139,9 @@ def test_frameshifted_fr4_numbers_cdr3_like_an_intact_one(backend, scheme):
     # the CDR3 end), both edges are known and the scheme's own CDR3 labels
     # apply. Raw labels used to differ from the intact read's and, in
     # Chothia/Kabat/Martin, put CDR3 residues on FW3 insertion codes.
-    from gracer import number
-
     from _data import VH
+
+    from gracer import number
 
     # Pembrolizumab's 13-residue CDR3 fills 105-117 exactly, where raw and
     # scheme labels coincide; lengthened to 19 it needs insertion codes.

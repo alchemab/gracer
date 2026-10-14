@@ -11,6 +11,7 @@ Covers:
 The CLI's --backend nw path is covered by test_cli.py::TestCLIIsALayerOverTheAPI.
 """
 import numpy as np
+from _data import LYSOZYME, VH, VL
 
 from gracer import SequenceResult, number, stream
 from gracer.numbering.profile_nw import (
@@ -28,8 +29,6 @@ from gracer.numbering.profiles import (
     bucket_profiles,
     get_filtered_profiles,
 )
-
-from _data import LYSOZYME, VH, VL
 
 
 def _encode(seq: str) -> np.ndarray:

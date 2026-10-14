@@ -20,9 +20,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from utils import DATASETS, parse_numbering
-
 import matplotlib
+from utils import DATASETS, parse_numbering
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -238,7 +237,7 @@ def plot_vgene_concordance(frames: dict[str, pd.DataFrame], dataset: str, out_di
         valid_tools.append(tool)
 
     if not valid_tools:
-        print(f"  Skipping V-gene concordance: no tools have v_call data")
+        print("  Skipping V-gene concordance: no tools have v_call data")
         return
 
     fig, ax = plt.subplots(figsize=(max(4, len(valid_tools) * 1.1), 4))

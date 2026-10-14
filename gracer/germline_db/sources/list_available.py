@@ -12,12 +12,12 @@ Labels returned here are the exact strings that must appear under
 from collections import defaultdict
 from typing import Any
 
+from ...loci import ALL_LOCI
 from .. import key_to_label
+from .._imgt import GENE_PREFIXES, REGION_GENE
 from . import genedb as fetch_genedb
 from . import ogrdb as fetch_ogrdb
 from . import vquest as fetch_vquest
-from .._imgt import GENE_PREFIXES, REGION_GENE
-from ...loci import ALL_LOCI
 
 
 def _sorted_loci(loci: set[str]) -> list[str]:

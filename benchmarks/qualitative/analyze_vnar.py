@@ -30,9 +30,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from utils import DATA_DIR, _download_file
-
 import pandas as pd
+from utils import DATA_DIR, _download_file
 
 VNAR_CSV = DATA_DIR / "plabdab_nano_vnar.csv.gz"
 VNAR_URL = "https://opig.stats.ox.ac.uk/webapps/plabdab-nano/static/downloads/vnar_sequences.csv.gz"

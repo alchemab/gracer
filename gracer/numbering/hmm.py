@@ -28,8 +28,8 @@ from ..annotation.germline import (
     IMGT_N_STATES,
     all_germlines,
 )
-from ..germline_db import key_to_label
 from ..exceptions import AlignmentError, DatabaseError
+from ..germline_db import key_to_label
 from ..loci import IG_CHAINS
 from ..paths import HMM_DIR
 from . import DELETE, INSERT, MATCH, AlignmentResult, StateVector, is_alignable

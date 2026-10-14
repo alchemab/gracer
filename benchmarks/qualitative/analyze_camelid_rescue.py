@@ -19,9 +19,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from utils import len_nogap  # noqa: E402
-
 import pandas as pd  # noqa: E402
+from utils import len_nogap  # noqa: E402
 
 DATA_DIR = Path(__file__).parent / "results" / "data"
 
@@ -63,13 +62,13 @@ def analyze():
     # Rescue: sequences where GRACER numbered fully but ANARCI didn't
     rescued = m[m["gh_full"] & ~m["an_full"]]
     inverse = m[~m["gh_full"] & m["an_full"]]
-    print(f"\nRescued by GRACER tuning (GRACER full, ANARCI truncated):")
+    print("\nRescued by GRACER tuning (GRACER full, ANARCI truncated):")
     print(f"  {len(rescued):,} sequences ({100*len(rescued)/N:.2f}% of all reads)")
-    print(f"Reverse case (ANARCI full, GRACER truncated):")
+    print("Reverse case (ANARCI full, GRACER truncated):")
     print(f"  {len(inverse):,} sequences ({100*len(inverse)/N:.2f}% of all reads)")
 
     # CDR3 length distribution of rescued sequences (per GRACER)
-    print(f"\nCDR3 length distribution of rescued sequences (GRACER-called):")
+    print("\nCDR3 length distribution of rescued sequences (GRACER-called):")
     buckets = [
         ("≤20",  lambda x: x <= 20),
         ("21-25", lambda x: 21 <= x <= 25),
@@ -88,9 +87,9 @@ def analyze():
               f"({rate:5.1f}% of bucket rescued)")
 
     # CDR3 length distribution overall — GRACER vs ANARCI, split by tool
-    print(f"\nCDR3 length distribution (GRACER vs ANARCI):")
-    print(f"| bucket | GRACER n | ANARCI n |")
-    print(f"| --- | ---: | ---: |")
+    print("\nCDR3 length distribution (GRACER vs ANARCI):")
+    print("| bucket | GRACER n | ANARCI n |")
+    print("| --- | ---: | ---: |")
     for label, pred in buckets:
         gh_n = m["gh_cdr3"].apply(pred).sum()
         an_n = m["an_cdr3"].apply(pred).sum()

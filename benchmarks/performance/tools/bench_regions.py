@@ -18,10 +18,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 from utils import (
-    SCHEME, chain_restrict, make_bench_parser, region_from_pos_aa,
-    repeat_time, save_bench_results, sweep_counts,
+    SCHEME,
+    chain_restrict,
+    make_bench_parser,
+    region_from_pos_aa,
+    repeat_time,
+    save_bench_results,
+    sweep_counts,
 )
-
 
 # ── GRACER ────────────────────────────────────────────────────────────────────
 

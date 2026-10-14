@@ -18,6 +18,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
+import pandas as pd
 from utils import (
     DATASETS,
     REGION_COLS,
@@ -28,8 +29,6 @@ from utils import (
     region_from_pos_aa,
     silence_fd,
 )
-
-import pandas as pd
 
 RESULTS_DIR = Path(__file__).parent / "results" / "data"
 
@@ -194,8 +193,8 @@ _IMMUNUM_SEG_MAP = {
 
 
 def run_immunum(seqs, chains):
-    import polars as pl
     import immunum.polars as imp
+    import polars as pl
 
     df = pl.DataFrame({"seq_id": list(range(len(seqs))), "sequence": seqs})
     df = df.with_columns(

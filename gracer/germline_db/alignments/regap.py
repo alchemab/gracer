@@ -40,9 +40,9 @@ import pyhmmer
 from pyhmmer.easel import Alphabet, DigitalSequenceBlock, TextMSA, TextSequence
 from pyhmmer.plan7 import Background, Builder, HMMFile
 
-from .. import key_to_label
 from ...loci import IG_CHAINS, VNAR_SPECIES_LABELS
 from ...paths import PIPELINE_DIR
+from .. import key_to_label
 
 SEED_HMM = PIPELINE_DIR / "seed_v.hmm"
 

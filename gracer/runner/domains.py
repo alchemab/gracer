@@ -5,7 +5,6 @@ import logging
 import time
 from typing import Any, Iterable
 
-from ..exceptions import SchemeError
 from ..annotation.germline import (
     _batch_germline_assignment,
     _DomainSpec,
@@ -13,6 +12,7 @@ from ..annotation.germline import (
     all_species,
     j_cdr3_end_motifs,
 )
+from ..exceptions import SchemeError
 from ..loci import ALL_CHAINS, IG_CHAINS, TCR_CHAINS, VNAR_SPECIES_LABELS
 from ..models import DomainResult, SequenceResult
 from ..numbering import StateVector

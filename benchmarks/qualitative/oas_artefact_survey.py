@@ -32,7 +32,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 sys.path.insert(0, str(Path(__file__).parent))
 from analyze_hiv_rescue import run_tool  # noqa: E402
 from j_frameshift_replication import first_indel_from_end  # noqa: E402
-from oas_frameshift_prevalence import CACHE_DIR as OAS_CACHE, list_units, stream_rows  # noqa: E402
+from oas_frameshift_prevalence import CACHE_DIR as OAS_CACHE  # noqa: E402
+from oas_frameshift_prevalence import list_units, stream_rows
 from partial_seq_analysis import _tail_identity, has_indel, net_indel  # noqa: E402
 
 RESULTS_DIR = Path(__file__).parent / "results"

@@ -38,7 +38,6 @@ from .genedb import (
     _write_buckets,
 )
 
-
 GITHUB_API = "https://api.github.com/repos/aretasg/vquest-releases/contents/releases"
 RAW_BASE   = "https://raw.githubusercontent.com/aretasg/vquest-releases/main/releases"
 

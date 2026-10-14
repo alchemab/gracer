@@ -3,7 +3,6 @@ from typing import Annotated, Any, NoReturn
 
 import typer
 from rich.console import Console
-
 from typer.core import TyperGroup
 
 

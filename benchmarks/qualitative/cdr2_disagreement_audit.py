@@ -33,7 +33,7 @@ sys.path.insert(0, str(REPO_ROOT))
 import pandas as pd  # noqa: E402
 
 import gracer  # noqa: E402
-from gracer.annotation.germline import _germline_np, _ensure_loaded  # noqa: E402
+from gracer.annotation.germline import _ensure_loaded, _germline_np  # noqa: E402
 
 DATA_FILE = REPO_ROOT / "benchmarks/data/ERR220445_Heavy_Bulk.csv.gz"
 RESULTS_DIR = REPO_ROOT / "benchmarks/qualitative/results"
@@ -212,7 +212,7 @@ def main() -> None:
     disagree = df[df["is_disagreement"]]
     n_disagree = disagree["seq_idx"].nunique()
 
-    print(f"\n=== Cross-tool CDR2 disagreement on bulk heavy ===")
+    print("\n=== Cross-tool CDR2 disagreement on bulk heavy ===")
     print(f"  Total sequences processed: {n_seqs_total}")
     print(f"  Sequences with any cross-tool CDR2 disagreement: "
           f"{n_disagree} ({n_disagree/n_seqs_total*100:.2f}%)")

@@ -27,9 +27,9 @@ __all__ = [
 ]
 
 from .exceptions import (
-    GracerError,
     AlignmentError,
     DatabaseError,
+    GracerError,
     SchemeError,
 )
 

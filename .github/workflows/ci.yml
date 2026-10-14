@@ -7,6 +7,28 @@ on:
     branches: ["**"]
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install package and dev dependencies
+        run: pip install ".[dev]"
+
+      - name: Check formatting
+        run: ruff format --check --diff .
+
+      - name: Lint
+        run: ruff check --output-format=github .
+
+      - name: Type-check
+        run: mypy gracer
+
   test:
     runs-on: ubuntu-latest
     strategy:

@@ -14,13 +14,23 @@ Usage:
 Outputs a single JSON line: {"tool": "immunum_polars_streaming", "peak_mb": ..., "elapsed_s": ...}
 """
 from __future__ import annotations
-import argparse, csv, gc, json, sys, tempfile
+
+import argparse
+import csv
+import gc
+import json
+import sys
+import tempfile
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 from utils import (
-    SCHEME, chain_restrict, load_all_sequences, peak_memory_mb, sample_sequences,
+    SCHEME,
+    chain_restrict,
+    load_all_sequences,
+    peak_memory_mb,
+    sample_sequences,
 )
-
 
 try:
     import immunum.polars as _imp

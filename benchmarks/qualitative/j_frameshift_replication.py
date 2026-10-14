@@ -30,7 +30,6 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 sys.path.insert(0, str(Path(__file__).parent))
 
 import pandas as pd
-
 from analyze_hiv_rescue import run_tool
 from partial_seq_analysis import has_indel, net_indel
 

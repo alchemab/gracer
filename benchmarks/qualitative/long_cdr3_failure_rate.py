@@ -33,8 +33,8 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from utils import DATA_DIR, ensure_dataset  # noqa: E402
-from gracer.numbering import hmm as hmm_mod  # noqa: E402
 
+from gracer.numbering import hmm as hmm_mod  # noqa: E402
 
 PAIRED_1287156 = DATA_DIR / "1287156_1_Paired_All.csv.gz"
 _ORIGINAL_IG_CHAINS = hmm_mod._IG_CHAINS

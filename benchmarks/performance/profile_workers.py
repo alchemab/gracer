@@ -48,11 +48,11 @@ from typing import Any, Callable
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import gracer.annotation.germline as _germline
-import gracer.output.parallel_writer as _parallel_writer
 import gracer.numbering.hmm as _hmm
 import gracer.numbering.profile_nw as _nw
-import gracer.runner.domains as _domains
+import gracer.output.parallel_writer as _parallel_writer
 import gracer.runner.core as _runner
+import gracer.runner.domains as _domains
 import gracer.runner.workers as _workers
 
 _IS_WORKER = __name__ == "__mp_main__"

@@ -3,11 +3,10 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+from _data import SEQUENCES_DIR, parse_fasta
 from typer.testing import CliRunner
 
 from gracer.cli import app
-
-from _data import SEQUENCES_DIR, parse_fasta
 
 runner = CliRunner()
 

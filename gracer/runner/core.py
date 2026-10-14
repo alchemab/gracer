@@ -13,9 +13,9 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, TypeVar
 
 from ..annotation.germline import _ensure_loaded
-from .domains import _as_chain_set, _resolve_restrict, _validate_scheme
 from ..io import _iter_id_seq_pairs
 from ..models import GracerResults, SequenceResult
+from .domains import _as_chain_set, _resolve_restrict, _validate_scheme
 from .notices import (
     _maybe_notify_nw_truncation,
     _maybe_notify_unalignable,

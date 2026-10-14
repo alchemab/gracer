@@ -20,6 +20,7 @@ pytest tests/test_run_gracer.py::test_name    # single test
 
 mypy gracer                # strict mode (configured in pyproject.toml)
 ruff format . && ruff check --fix .   # formatter + lint; CI fails on any diff
+git config core.hooksPath .githooks   # once per clone: pre-commit runs the same ruff checks on staged files
 ```
 
 **Note — `pytest` builds its own germline database.** [tests/conftest.py](tests/conftest.py) sets `GRACER_DB_DIR` to a temporary directory before anything imports gracer, then a session-scoped autouse fixture runs `gracer db build --build-config tests/test_build_config.yml --force` into it and deletes it on teardown; the production database is never touched. Scripts run outside pytest still hit the production database. First run in a fresh checkout also pays numba JIT compilation cost.

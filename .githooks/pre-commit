@@ -1,0 +1,28 @@
+#!/bin/sh
+# Refuse a commit whose staged Python files fail `ruff format --check` or
+# `ruff check` (the same checks as the CI lint job). Enable once per clone:
+#   git config core.hooksPath .githooks
+# Checks the staged content, not the working tree, so a partially staged file
+# is judged by what is actually being committed. Bypass with --no-verify.
+
+ruff=.venv/bin/ruff
+[ -x "$ruff" ] || ruff=$(command -v ruff) || {
+    echo "pre-commit: ruff not found; run 'uv sync --extra dev'" >&2
+    exit 1
+}
+
+failed=
+for f in $(git diff --cached --name-only --diff-filter=ACMR -- '*.py'); do
+    if ! git show ":$f" | "$ruff" format --check --quiet --stdin-filename "$f" - >/dev/null 2>&1; then
+        echo "pre-commit: $f is not formatted" >&2
+        failed=1
+    fi
+    if ! git show ":$f" | "$ruff" check --quiet --stdin-filename "$f" - >&2; then
+        failed=1
+    fi
+done
+
+if [ -n "$failed" ]; then
+    echo "pre-commit: run 'ruff format . && ruff check --fix .', re-stage, and commit again" >&2
+    exit 1
+fi

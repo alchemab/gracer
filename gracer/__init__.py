@@ -11,6 +11,7 @@ __all__ = [
     "annotate",
     "number_dataframe",
     "to_dataframe",
+    "encode_positions",
     "available_species",
     "scheme_supports_species",
     "CHAIN_TYPE_TO_LOCUS",
@@ -61,6 +62,11 @@ def __getattr__(name: str) -> object:
             to_dataframe=to_dataframe,
         )
         return globals()[name]
+    if name == "encode_positions":
+        from .output.encoding import encode_positions
+
+        globals().update(encode_positions=encode_positions)
+        return encode_positions
     if name in ("available_species", "scheme_supports_species"):
         from .runner.domains import available_species, scheme_supports_species
 

@@ -115,6 +115,36 @@ Most sequences yield a single `DomainResult`. Multi-domain constructs (scFv, bis
 
 ---
 
+## `encode_positions(df, positions=None, encoding="onehot")`
+
+Encodes the numbered position columns of a gracer DataFrame as a fixed-width numeric array for machine learning, one row per DataFrame row. It takes any frame with gracer's position columns: `results.to_pandas()`, `number_dataframe(...)`, or an `annotate` TSV/CSV/Parquet read back with pandas. Returns `(array, positions)`, where `positions` names the array's second axis.
+
+| `encoding` | Shape, dtype | Values |
+| --- | --- | --- |
+| `"onehot"` (default) | `(rows, len(positions), 21)`, `bool` | One channel per letter of `ACDEFGHIKLMNPQRSTVWY-` (the 20 amino acids, then gap) |
+| `"blosum62"` | `(rows, len(positions), 21)`, `int8` | A residue's BLOSUM62 row (unscaled, -4 to 11) against the 20 amino acids in that order, gap channel 0; a gap is 0 everywhere but 1 in the gap channel. The matrix is Biopython's |
+| `"index"` | `(rows, len(positions))`, `uint8` | `0`–`20` index that alphabet, `21` is a non-standard residue, `22` a position the row did not reach. 21× smaller than the others; suits an embedding layer |
+
+In `"onehot"` and `"blosum62"`, a non-standard residue (`X`, an unreadable one) and a position the row did not reach are all zeros: neither says which amino acid is there.
+
+A gap (`-`, a position inside the domain the residue is deleted from) and a position the read never reached (before its first numbered residue or after its last) are encoded differently, as in the [output](output-format.md). An unannotated row is "not reached" throughout.
+
+**Encode a second dataset on the same axis.** gracer writes no column for a position that only ever holds a gap, so two separately numbered datasets usually have different columns (a test set without a training set's longest CDR3 lacks its insertion codes). Pass the training `positions` when encoding the test set:
+
+```python
+import gracer
+
+train = gracer.number(train_seqs, scheme="imgt").to_pandas()
+X_train, positions = gracer.encode_positions(train)
+
+test = gracer.number(test_seqs, scheme="imgt").to_pandas()
+X_test, _ = gracer.encode_positions(test, positions=positions)
+```
+
+A listed position the test frame has no column for is encoded as a gap inside a row's numbered stretch, which is what gracer would have written had the column existed. A test column not in `positions` is dropped, with a warning naming it when it holds a residue. Size the training axis to cover the longest CDRs you expect, since residues outside it are lost.
+
+---
+
 ## `SequenceResult`
 
 One result per input sequence (`sequence_id`, `sequence`, `domains`, `top_score`, `hit_table`, `unnumbered_domains`). `sequence_id` is the first token of the FASTA description, the tabular `id_column` value (else the row index, also used for an empty ID cell), the ID of an `(id, sequence)` pair, or the 0-based index of a plain sequence, always as a string. Tabular cells are read as text, so an ID like `007` keeps its zeros. A missing sequence (an empty CSV/TSV cell, a Parquet null, or `None`/NaN in memory) gives a result with `sequence == ""` and no domains, written as an `annotated=F` row. So does a sequence holding a character outside the amino-acid alphabet (residue letters in either case, `*`, `-`, `.`, `_`, `~`): a digit, whitespace, other punctuation or a non-ASCII character. It is not aligned, keeps its text in `sequence`, and gracer prints a one-time warning naming the first such sequence; `to_pandas()` and the AIRR writers put it in the `sequence_id` column. `unnumbered_domains` counts domains the aligner found but the numbering scheme could not number: a CDR needed more insertion codes than the scheme has (see [long CDRs](numbering-schemes.md#long-cdrs-and-insertion-codes)). They are not in `domains`. All `DomainResult` attributes are also accessible directly on `SequenceResult` as convenience properties that delegate to `domains[0]` and return `None` when no domain was found — `results[0].chain_type` is equivalent to `results[0].domains[0].chain_type`.

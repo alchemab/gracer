@@ -6,10 +6,6 @@ rather than a Python walk of ~130 states. Three rare cases go through the
 historical pair lists instead: an insertion in a CDR-junction buffer
 (``smooth_insertions``), a numbering that repeats a label (``gap_missing``
 re-codes it) and two-letter insertion codes (``_CompactNumbering.from_pairs``).
-
-Attribution: the state-map semantics (``_label_batch``) and ``get_imgt_cdr``
-derived from ANARCI's ``_number_regions`` and ``get_imgt_cdr``. See
-LICENSE.ANARCI.
 """
 from __future__ import annotations
 

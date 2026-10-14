@@ -1,8 +1,7 @@
 """
 Shared infrastructure for all numbering schemes.
 
-Attribution: ``smooth_insertions`` and ``gap_missing`` derived from ANARCI. See
-LICENSE.ANARCI.
+Attribution: ``smooth_insertions`` derived from ANARCI. See LICENSE.ANARCI.
 """
 
 

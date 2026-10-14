@@ -3,10 +3,6 @@ Germline database loading and vectorised V/J gene identity scoring.
 
 database.json and numpy matrices are loaded lazily on first use via _ensure_loaded(),
 so importing this module has no RAM cost until germline data is actually needed.
-
-Attribution: ``IMGT_*`` state constants and the identity-scoring approach in
-``_assign_v_genes`` / ``_assign_j_genes`` derived from ANARCI. See
-LICENSE.ANARCI.
 """
 
 import json as _json

@@ -9,8 +9,9 @@ from the hmmbuild-estimated ~0.46 to 0.93, which lets the HMM natively span
 CDR3s up to ~40 AA without post-hoc rescue heuristics. See
 _tune_junction_transitions.
 
-Attribution: ``_hmm_alignment_to_states`` and the greedy non-overlapping-domain
-selection in ``_parse_hmmer_query`` derived from ANARCI. See LICENSE.ANARCI.
+Attribution: the N- and C-terminal extension rules in ``_hmm_alignment_to_states``
+and the greedy non-overlapping-domain selection in ``_parse_hmmer_query`` derived
+from ANARCI. See LICENSE.ANARCI.
 """
 from __future__ import annotations
 

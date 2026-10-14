@@ -207,22 +207,29 @@ def _hmm_alignment_to_states(
         hmm_end += n_pad
 
     # Each column is a deletion ('.' in the posterior string), an insertion
-    # ('.' in the reference) or a match. Deletions and matches consume a model
-    # state, insertions and matches a residue; an insertion is labelled with
-    # the state after it. IMGT states run 1..IMGT_N_STATES; columns past the
-    # last one are dropped.
-    ref = np.frombuffer(ref_bytes, dtype=np.uint8)
-    post = np.frombuffer(state_bytes, dtype=np.uint8)
-    is_del = post == _ORD_DOT
-    is_ins = ~is_del & (ref == _ORD_DOT)
-    takes_state = ~is_ins
-    h = np.cumsum(takes_state, dtype=np.int32) - takes_state
-    keep = int(np.searchsorted(h, min(hmm_end, IMGT_N_STATES) - hmm_start))
-    takes_res = ~is_del[:keep]
-    si = seq_start + np.cumsum(takes_res, dtype=np.int32) - takes_res
-    si[is_del[:keep]] = -1
-    kind = np.where(is_del[:keep], DELETE, np.where(is_ins[:keep], INSERT, MATCH))
-    return StateVector(hmm_start + 1 + h[:keep], kind, si)
+    # ('.' in the reference) or a match.
+    is_del = np.frombuffer(state_bytes, dtype=np.uint8) == _ORD_DOT
+    is_ins = (np.frombuffer(ref_bytes, dtype=np.uint8) == _ORD_DOT) & ~is_del
+    kind = np.full(len(is_del), MATCH, dtype=np.int32)
+    kind[is_ins] = INSERT
+    kind[is_del] = DELETE
+
+    # Matches and deletions consume a model state, matches and insertions a
+    # residue. A column's state and residue index are what was consumed before
+    # it, so an insertion shares the state of the column after it.
+    state = hmm_start + 1 + _count_before(~is_ins)
+    si = seq_start + _count_before(~is_del)
+    si[is_del] = -1
+
+    # IMGT states run 1..IMGT_N_STATES; drop columns past the last one.
+    keep = state <= min(hmm_end, IMGT_N_STATES)
+    return StateVector(state[keep], kind[keep], si[keep])
+
+
+def _count_before(mask: np.ndarray) -> np.ndarray:
+    """Number of True entries strictly before each position of `mask`."""
+    counts: np.ndarray = np.cumsum(mask, dtype=np.int32) - mask
+    return counts
 
 
 class _DomainRecord(NamedTuple):

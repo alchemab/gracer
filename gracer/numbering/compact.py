@@ -22,6 +22,16 @@ NumberingPair = tuple[tuple[int, str], str]
 NumberingList = list[NumberingPair]
 
 
+def insertion_codes(ins: bytes, n: int) -> Iterable[str]:
+    """The insertion code of each of ``n`` positions, from ``ins`` in either
+    of :class:`_CompactNumbering`'s layouts."""
+    codes = ins.decode("latin-1")
+    if len(codes) == n:
+        return codes
+    # Two-byte mode: a NUL second byte means a one-letter code.
+    return [codes[k:k + 2].rstrip("\0") for k in range(0, len(codes), 2)]
+
+
 class _CompactNumbering:
     """List-of-tuples-shaped view backed by compact arrays.
 
@@ -77,18 +87,10 @@ class _CompactNumbering:
     def _reify(self) -> NumberingList:
         if self._reified is None:
             self._reified = list(zip(
-                zip(self.pos.tolist(), self._insertion_codes()),
+                zip(self.pos.tolist(), insertion_codes(self.ins, len(self.pos))),
                 self.aa.decode("latin-1"),
             ))
         return self._reified
-
-    def _insertion_codes(self) -> Iterable[str]:
-        """One insertion code per position, in either `ins` layout."""
-        codes = self.ins.decode("latin-1")
-        if len(codes) == len(self.pos):
-            return codes
-        # Two-byte mode: a NUL second byte means a one-letter code.
-        return [codes[k:k + 2].rstrip("\0") for k in range(0, len(codes), 2)]
 
     def __iter__(self) -> Iterator[NumberingPair]:
         return iter(self._reify())

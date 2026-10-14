@@ -3,32 +3,36 @@ arrive, the column set is settled once every batch is in, and the spilled
 parts are formatted back, in a pool when the run had one."""
 from __future__ import annotations
 
+import bisect
 import contextlib
 import gzip
 import os
 import shutil
 import sys
 import tempfile
+from dataclasses import dataclass
+from itertools import accumulate
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
 from .columns import (
     Columns,
+    Layout,
     concat,
     delimited_text,
     parquet_schema,
     parquet_table,
+    record_layouts,
     take,
 )
-from .columns import Layout, record_layouts
 from .rows import _final_columns
 
 # ── Row-batch writer ──────────────────────────────────────────────────────────
 #
 # On the hmmer/nw backends annotate()'s pool workers build the column batches
-# themselves (workers._columns_output) and the main process only merges
-# bookkeeping, spills the batches as they came, and — once the column set is
-# known — formats the spilled parts back in the pool. Every other writer
+# themselves (workers._rows_from_results, _row_batch) and the main process
+# only merges bookkeeping, spills the batches as they came, and — once the
+# column set is known — formats the spilled parts back in the pool. Every other writer
 # (igblast, airr_*_output, to_dataframe) builds the same batches from
 # SequenceResults. Why the work moved off the main process:
 # docs/parallel_writer_plan.md.
@@ -36,6 +40,7 @@ from .rows import _final_columns
 _SUB_CHUNKS_PER_CHUNK = 25
 
 
+@dataclass(slots=True)
 class _RowBatch:
     """What the pool tasks (or the serial path) hand the writer for a batch
     of input sequences, in input order.
@@ -57,30 +62,15 @@ class _RowBatch:
     a progress display can report input progress. ``unnumbered`` says whether
     the scheme left any domain unnumbered, for the main process to report once.
     """
-    __slots__ = ("blobs", "offsets", "order", "row_counts", "layouts", "present",
-                 "nw_truncation_msg", "n_sequences", "unnumbered")
-
-    def __init__(
-        self,
-        blobs: list[bytes],
-        offsets: list[int],
-        order: list[tuple[str, int]],
-        row_counts: list[int],
-        layouts: "set[Layout]",
-        present: set[str],
-        nw_truncation_msg: str | None = None,
-        n_sequences: int = 0,
-        unnumbered: bool = False,
-    ) -> None:
-        self.blobs = blobs
-        self.offsets = offsets
-        self.order = order
-        self.row_counts = row_counts
-        self.layouts = layouts
-        self.present = present
-        self.nw_truncation_msg = nw_truncation_msg
-        self.n_sequences = n_sequences
-        self.unnumbered = unnumbered
+    blobs: list[bytes]
+    offsets: list[int]
+    order: list[tuple[str, int]]
+    row_counts: list[int]
+    layouts: set[Layout]
+    present: set[str]
+    nw_truncation_msg: str | None = None
+    n_sequences: int = 0
+    unnumbered: bool = False
 
 
 # One spilled part is a list of segments, each a row range of one batch:
@@ -94,7 +84,6 @@ def _segment_columns(segment: _Segment) -> Columns:
     """Expand one segment to its AIRR rows, in input order: the rows each
     unique sequence produced, labelled with the input's sequence_id, repeated
     for every repeat of a sequence."""
-    import bisect
     import pickle
     import zlib
 
@@ -107,10 +96,7 @@ def _segment_columns(segment: _Segment) -> Columns:
     base = 0
     for j in sorted(blobs):
         cols, counts = pickle.loads(zlib.decompress(blobs[j]))
-        starts = [base]
-        for c in counts:
-            starts.append(starts[-1] + c)
-        first_row[j] = starts
+        first_row[j] = list(accumulate(counts, initial=base))
         decoded.append(cols)
         base += len(cols)
     batch = concat(decoded)
@@ -214,6 +200,11 @@ def _merge_parquet_parts(
             writer.write_table(pa.concat_tables(batch))
 
 
+def _width_of(pool: Any) -> int:
+    """How many workers ``pool`` runs (a _GrowingPool's current width)."""
+    return int(getattr(pool, "width", None) or getattr(pool, "_processes", None) or 4)
+
+
 def _windowed_imap(pool: Any, fn: Any, jobs: list[Any]) -> Iterator[Any]:
     """``pool.imap`` over ``jobs``, in order, with a bounded backlog.
 
@@ -224,8 +215,7 @@ def _windowed_imap(pool: Any, fn: Any, jobs: list[Any]) -> Iterator[Any]:
     drained, keeps every worker busy while capping the backlog at two
     windows (each part ~2.4 MB of text) regardless of input size.
     """
-    width = getattr(pool, "width", None) or getattr(pool, "_processes", None) or 4
-    window = max(2, int(width))
+    window = max(2, _width_of(pool))
     chunks = [jobs[i:i + window] for i in range(0, len(jobs), window)]
     current = iter(pool.imap(fn, chunks[0], chunksize=1))
     for following in chunks[1:]:
@@ -233,6 +223,124 @@ def _windowed_imap(pool: Any, fn: Any, jobs: list[Any]) -> Iterator[Any]:
         yield from current
         current = queued
     yield from current
+
+
+def _segment(batch: _RowBatch, cum: list[int], start: int, end: int) -> _Segment:
+    """Rows ``start:end`` of ``batch`` as a segment: the inputs whose rows
+    overlap them, and only the blobs holding those inputs' unique sequences.
+    ``cum`` is the batch's row prefix sums per input."""
+    i0 = bisect.bisect_right(cum, start) - 1
+    i1 = bisect.bisect_left(cum, end)
+    order = batch.order[i0:i1]
+    needed = {bisect.bisect_right(batch.offsets, u) - 1 for _, u in order}
+    return ({j: batch.blobs[j] for j in needed}, batch.offsets, order,
+            start - cum[i0], end - cum[i0])
+
+
+class _Spiller:
+    """Cuts the incoming rows into parts of ``part_rows`` rows and pickles each
+    part to ``tmpdir`` as it fills.
+
+    Rows are also counted into output chunks of ``chunk_size`` rows (a chunk is
+    a Parquet row group), and a part never spans two chunks. ``paths[i]`` is
+    the part file, ``chunks[i]`` the chunk it belongs to.
+    """
+
+    def __init__(self, tmpdir: Path, chunk_size: int, part_rows: int) -> None:
+        self.tmpdir = tmpdir
+        self.chunk_size = chunk_size
+        self.part_rows = part_rows
+        self.paths: list[Path] = []
+        self.chunks: list[int] = []
+        # Row ranges not yet spilled: (batch, its row prefix sums, start, end).
+        self._pending: list[tuple[_RowBatch, list[int], int, int]] = []
+        self._pending_rows = 0
+        self._chunk = -1
+        self._chunk_rows = chunk_size   # "full", so the first row opens chunk 0
+
+    def add(self, batch: _RowBatch) -> None:
+        cum = list(accumulate(batch.row_counts, initial=0))
+        start, n_rows = 0, cum[-1]
+        while start < n_rows:
+            if self._chunk_rows == self.chunk_size:
+                self._chunk += 1
+                self._chunk_rows = 0
+            take = min(self.chunk_size - self._chunk_rows, n_rows - start)
+            self._pending.append((batch, cum, start, start + take))
+            self._pending_rows += take
+            self._chunk_rows += take
+            start += take
+            while self._pending_rows >= self.part_rows:
+                self._spill(self.part_rows)
+            if self._chunk_rows == self.chunk_size and self._pending_rows:
+                self._spill(self._pending_rows)   # close the part with its chunk
+
+    def finish(self) -> None:
+        if self._pending_rows:
+            self._spill(self._pending_rows)
+
+    def _spill(self, n: int) -> None:
+        """Write the first ``n`` pending rows as one part.
+
+        The blobs are already zlib-compressed by their producers (~164
+        B/row), so the part is written as a plain pickle. The spill has to
+        survive until the column set is known, so its size is what bounds
+        temp-disk for the whole run.
+        """
+        import pickle
+
+        segments: list[_Segment] = []
+        while n > 0:
+            batch, cum, start, end = self._pending[0]
+            k = min(n, end - start)
+            segments.append(_segment(batch, cum, start, start + k))
+            if start + k == end:
+                self._pending.pop(0)
+            else:
+                self._pending[0] = (batch, cum, start + k, end)
+            n -= k
+            self._pending_rows -= k
+        path = self.tmpdir / f"part_{len(self.paths):06d}.pkl"
+        with open(path, "wb") as fh:
+            fh.write(pickle.dumps(segments, protocol=pickle.HIGHEST_PROTOCOL))
+        self.paths.append(path)
+        self.chunks.append(self._chunk)
+
+
+def _formatting_pool(pool: Any, pool_holder: dict[str, Any] | None) -> Any:
+    """A fresh pool, as wide as the numbering ``pool``, which it releases.
+
+    Formatting in the numbering workers ran on top of the heap numbering had
+    churned, which the allocator does not return: on a 2M-sequence nw run a
+    fresh pool lowered the peak from ~4.25 to ~3.4 GB.
+    """
+    from ..runner.pool import _POOL_CTX
+
+    width = _width_of(pool)
+    pool.terminate()
+    pool.join()
+    if pool_holder is not None:
+        pool_holder["pool"] = None
+    return _POOL_CTX.Pool(width)
+
+
+def _write_formatted(
+    formatted: Iterable[Any], outfile: str, fmt: str, header: str,
+    compress: str | None, schema: Any, chunks: list[int],
+) -> None:
+    """Write the formatted parts, in order, to ``outfile`` under ``header``."""
+    if fmt == "parquet":
+        # Row groups stay at chunk_size rows: parts are formatted finely for
+        # parallelism, then re-joined by their chunk.
+        _merge_parquet_parts([Path(p) for p in formatted], schema, outfile, chunks)
+        return
+    # Parts compressed in the pool are gzip members already, so the file
+    # takes them as they are.
+    sink = open(outfile, "wb", buffering=1 << 20) if compress else _open_output(outfile, binary=True)
+    with sink as out:
+        out.write(_encode_part(header + "\n", compress))
+        for blob in formatted:
+            out.write(blob)
 
 
 def write_row_batches(
@@ -258,146 +366,53 @@ def write_row_batches(
     column blobs plus where each input's rows sit in them; the main process
     never decodes a row.
     """
-    import bisect
-    import pickle
-
     if fmt not in ("tsv", "csv", "parquet"):
         raise ValueError(f"Unknown output format: {fmt!r}")
     sep = "," if fmt == "csv" else "\t"
-    part_rows = max(1, chunk_size // _SUB_CHUNKS_PER_CHUNK)
-
     tmpdir = Path(tempfile.mkdtemp(prefix="gracer_out_"))
-    pos_ranks: dict[tuple[int, str], int] = {}
-    all_pos: set[tuple[int, str]] = set()
-    used_meta_cols: set[str] = set()
-    layouts_seen: set[tuple[bytes, bytes, bytes]] = set()
-    # part_paths[i] belongs to output chunk part_chunk[i]; the chunk is the
-    # parquet row-group unit, so parts are re-joined by it at merge time.
-    part_paths: list[Path] = []
-    part_chunk: list[int] = []
-    n_chunks = 0
-    # Pending row ranges, each (batch, row prefix sums per input, start, end)
-    # over that batch's rows in input order.
-    buf: list[tuple[_RowBatch, list[int], int, int]] = []
-    buf_rows = 0
-    rows_in_chunk = 0
-
-    def _segment(batch: _RowBatch, cum: list[int], start: int, end: int) -> _Segment:
-        # The inputs whose rows overlap [start, end), and only the blobs
-        # holding those inputs' unique sequences.
-        i0 = bisect.bisect_right(cum, start) - 1
-        i1 = bisect.bisect_left(cum, end)
-        order = batch.order[i0:i1]
-        needed = {bisect.bisect_right(batch.offsets, u) - 1 for _, u in order}
-        return ({j: batch.blobs[j] for j in needed}, batch.offsets, order,
-                start - cum[i0], end - cum[i0])
-
-    def _take(n: int) -> list[_Segment]:
-        """Remove the first ``n`` pending rows from ``buf`` as segments."""
-        nonlocal buf_rows
-        out: list[_Segment] = []
-        while n > 0:
-            batch, cum, start, end = buf[0]
-            k = min(n, end - start)
-            out.append(_segment(batch, cum, start, start + k))
-            if start + k == end:
-                buf.pop(0)
-            else:
-                buf[0] = (batch, cum, start + k, end)
-            n -= k
-            buf_rows -= k
-        return out
-
-    def _spill(segments: list[_Segment], chunk_idx: int) -> None:
-        # The blobs are already zlib-compressed by their producers (~164
-        # B/row), so the part is written as a plain pickle. The spill has to
-        # survive until the column set is known, so its size is what bounds
-        # temp-disk for the whole run.
-        p = tmpdir / f"part_{len(part_paths):06d}.pkl"
-        with open(p, "wb") as fh:
-            fh.write(pickle.dumps(segments, protocol=pickle.HIGHEST_PROTOCOL))
-        part_paths.append(p)
-        part_chunk.append(chunk_idx)
-
     try:
+        # Spill every batch, recording the layouts and meta columns it holds.
+        spiller = _Spiller(tmpdir, chunk_size, max(1, chunk_size // _SUB_CHUNKS_PER_CHUNK))
+        pos_ranks: dict[tuple[int, str], int] = {}
+        all_pos: set[tuple[int, str]] = set()
+        used_meta_cols: set[str] = set()
+        layouts_seen: set[Layout] = set()
         for batch in batches:
             record_layouts(batch.layouts, layouts_seen, pos_ranks, all_pos)
             used_meta_cols |= batch.present
+            spiller.add(batch)
+        spiller.finish()
 
-            cum = [0]
-            for c in batch.row_counts:
-                cum.append(cum[-1] + c)
-            n_rows = cum[-1]
-            start = 0
-            while start < n_rows:
-                if n_chunks == 0 or rows_in_chunk == chunk_size:
-                    n_chunks += 1
-                    rows_in_chunk = 0
-                take = min(chunk_size - rows_in_chunk, n_rows - start)
-                buf.append((batch, cum, start, start + take))
-                buf_rows += take
-                rows_in_chunk += take
-                start += take
-                while buf_rows >= part_rows:
-                    _spill(_take(part_rows), n_chunks - 1)
-                if rows_in_chunk == chunk_size and buf_rows:
-                    _spill(_take(buf_rows), n_chunks - 1)
-        if buf_rows:
-            _spill(_take(buf_rows), max(n_chunks - 1, 0))
-
+        # The column set is settled; format the parts against it.
         keep_cols, pos_col_set = _final_columns(
             pos_ranks, all_pos, used_meta_cols, annotate_regions,
         )
         meta_cols = [c for c in keep_cols if c not in pos_col_set]
         pos_cols = keep_cols[len(meta_cols):]
-
         pool = pool_holder.get("pool") if pool_holder else None
-        pooled = pool is not None and len(part_paths) > 1
-        # In the pool, parts for a .gz output come back as gzip members written
-        # straight into the file, so compression runs across the pool: it cut
-        # the formatting phase of a 2M-sequence run from ~50 s to ~20 s.
-        gz_out = outfile != "-" and outfile.lower().endswith(".gz")
-        compress = "gzip" if (pooled and gz_out and fmt != "parquet") else None
-        jobs = [
-            (str(p), str(tmpdir / f"out_{i:06d}.parquet"), fmt, sep, meta_cols, pos_cols, compress)
-            for i, p in enumerate(part_paths)
-        ]
-        format_pool = None
-        if pooled and pool is not None:
-            # Numbering is finished, so its workers are released before
-            # formatting starts and a fresh pool of the same width formats the
-            # parts. Formatting in the numbering workers ran on top of the heap
-            # numbering had churned, which the allocator does not return: on a
-            # 2M-sequence nw run this lowered the peak from ~4.25 to ~3.4 GB.
-            width = getattr(pool, "width", None) or getattr(pool, "_processes", None) or 4
-            pool.terminate()
-            pool.join()
-            if pool_holder is not None:
-                pool_holder["pool"] = None
-            from ..runner.pool import _POOL_CTX
-            format_pool = _POOL_CTX.Pool(int(width))
-            formatted: Iterable[Any] = _windowed_imap(format_pool, _format_part_job, jobs)
-        else:
-            formatted = (_format_part_job(j) for j in jobs)
-
+        format_pool = (
+            _formatting_pool(pool, pool_holder)
+            if pool is not None and len(spiller.paths) > 1 else None
+        )
         try:
-            if fmt == "parquet":
-                # Row groups stay at chunk_size rows: parts are formatted finely
-                # for parallelism, then re-joined by their parent chunk.
-                _merge_parquet_parts(
-                    [Path(p) for p in formatted], parquet_schema(meta_cols, pos_cols),
-                    outfile, part_chunk,
-                )
-            elif compress == "gzip":
-                with open(outfile, "wb", buffering=1 << 20) as raw:
-                    raw.write(_encode_part(sep.join(keep_cols) + "\n", "gzip"))
-                    for blob in formatted:
-                        raw.write(blob)
-            else:
-                with _open_output(outfile, binary=True) as out:
-                    out.write((sep.join(keep_cols) + "\n").encode())
-                    for blob in formatted:
-                        out.write(blob)
+            # In the pool, parts for a .gz output come back as gzip members, so
+            # compression runs across the pool: it cut the formatting phase of
+            # a 2M-sequence run from ~50 s to ~20 s.
+            gz_out = outfile != "-" and outfile.lower().endswith(".gz")
+            compress = "gzip" if format_pool is not None and gz_out and fmt != "parquet" else None
+            jobs = [
+                (str(p), str(tmpdir / f"out_{i:06d}.parquet"), fmt, sep, meta_cols, pos_cols, compress)
+                for i, p in enumerate(spiller.paths)
+            ]
+            formatted: Iterable[Any] = (
+                _windowed_imap(format_pool, _format_part_job, jobs) if format_pool is not None
+                else (_format_part_job(j) for j in jobs)
+            )
+            _write_formatted(
+                formatted, outfile, fmt, sep.join(keep_cols), compress,
+                parquet_schema(meta_cols, pos_cols) if fmt == "parquet" else None,
+                spiller.chunks,
+            )
         finally:
             if format_pool is not None:
                 format_pool.terminate()

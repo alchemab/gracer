@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 
-from ..numbering.compact import _CompactNumbering
+from ..numbering.compact import _CompactNumbering, insertion_codes
 from .rows import (
     _GAP_MASK,
     _META_FIELDS,
@@ -147,14 +147,8 @@ Layout = tuple[bytes, bytes, bytes]
 def _positions(pos_b: bytes, ins_b: bytes, aa_b: bytes) -> list[tuple[int, str, bool]]:
     """(position, insertion code, carries a residue) per numbered position.
     ``aa_b`` may be the residues or a layout's gap pattern."""
-    if len(ins_b) == len(pos_b):
-        return [(p, chr(c), a != 45) for p, c, a in zip(pos_b, ins_b, aa_b)]
-    out = []
-    for i, (p, a) in enumerate(zip(pos_b, aa_b)):
-        c2 = ins_b[2 * i + 1]
-        code = chr(ins_b[2 * i]) + (chr(c2) if c2 else "")
-        out.append((p, code, a != 45))
-    return out
+    codes = insertion_codes(ins_b, len(pos_b))
+    return [(p, c, a != 45) for p, c, a in zip(pos_b, codes, aa_b)]
 
 
 def layouts(cols: Columns) -> set[Layout]:

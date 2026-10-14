@@ -285,25 +285,17 @@ def _build_hmms(tmpdir: Path, plan: _SourcePlan) -> None:
     from gracer.germline_db.alignments import formatting as format_alignments
 
     _report("[bold cyan]\\[2/5][/bold cyan] Formatting alignments...")
-    format_alignments.main(
+    alignments = format_alignments.main(
         work_dir=tmpdir,
         exclude_pseudogenes=plan.exclude_pseudogenes,
         exclude_partial=plan.exclude_partial,
     )
 
     _report("[bold cyan]\\[3/5][/bold cyan] Building HMM database...")
-    alphabet = pyhmmer.easel.Alphabet.amino()
-    background = pyhmmer.plan7.Background(alphabet)
-    builder = pyhmmer.plan7.Builder(alphabet, architecture="hand")
-    hmm_file_path = tmpdir / "hmms" / "germline.hmm"
-    stockholm_path = tmpdir / "alignments" / "alignments.stockholm"
     # A config can be structurally valid yet yield no alignable V genes —
     # e.g. a custom FASTA holding only J-REGIONs, or a species/loci
     # combination with nothing left after the pseudogene/partial filters.
-    # Catch that here: pyhmmer would otherwise raise "Could not determine
-    # format of file" against a temp path that no longer exists by the time
-    # the user reads it.
-    if not stockholm_path.exists() or stockholm_path.stat().st_size == 0:
+    if not alignments:
         _fail(
             "no alignments were produced, so there is nothing to build HMMs "
             "from. Every configured source was fetched, but no V-REGION "
@@ -314,25 +306,25 @@ def _build_hmms(tmpdir: Path, plan: _SourcePlan) -> None:
             "Check the step [2/5] output above for which species and chains "
             "were written."
         )
-
+    alphabet = pyhmmer.easel.Alphabet.amino()
+    background = pyhmmer.plan7.Background(alphabet)
+    builder = pyhmmer.plan7.Builder(alphabet, architecture="hand")
+    hmm_file_path = tmpdir / "hmms" / "germline.hmm"
     hmms = []
-    with pyhmmer.easel.MSAFile(
-        str(stockholm_path), digital=True, alphabet=alphabet
-    ) as msa_file:
-        for msa in msa_file:
-            hmm, _, _ = builder.build_msa(msa, background)
-            # Strip build-time metadata so the resulting HMM database is
-            # byte-deterministic given identical inputs, preserving the
-            # reproducibility claim of --save-build-config (§2.2).
-            hmm.creation_time = None
-            hmm.command_line = None
-            hmms.append(hmm)
-    if not hmms:
-        _fail(
-            "the alignment file parsed but contained no usable alignments, "
-            "so no HMMs could be built. Check the step [2/5] output above "
-            "for which species and chains were written."
-        )
+    for name, sequences in alignments.items():
+        msa = pyhmmer.easel.TextMSA(name=name.encode(), sequences=[
+            pyhmmer.easel.TextSequence(name=key.encode(), sequence=seq.replace(".", "-"))
+            for key, seq in sequences.items()
+        ])
+        # Every column is a match state: the 128 IMGT positions.
+        msa.reference = "x" * len(next(iter(sequences.values())))
+        hmm, _, _ = builder.build_msa(msa.digitize(alphabet), background)
+        # Strip build-time metadata so the resulting HMM database is
+        # byte-deterministic given identical inputs, preserving the
+        # reproducibility claim of --save-build-config (§2.2).
+        hmm.creation_time = None
+        hmm.command_line = None
+        hmms.append(hmm)
 
     with open(hmm_file_path, "wb") as fh:
         for hmm in hmms:

@@ -14,8 +14,12 @@ upstream conventions break the frame:
   macaque lambda FWR1 deletion at IMGT 20 instead of 10, which shifts IMGT
   10–19 on every lambda that HMM numbers.
 
-A species/chain set whose alleles mostly break the frame is re-gapped: each
-ungapped V is aligned to a V-only seed HMM for its chain and numbered with the
+A species/chain set whose alleles mostly break the frame is repaired in one of
+two ways. When the frame breaks only on insertion columns, framework columns
+that a few alleles fill and the rest gap (mouse TRAV has them at 9 and 86),
+those columns are dropped and the set keeps IMGT's own gapping; the alleles
+that filled one lose that residue, as any insertion does in the 108-column
+frame. Otherwise the set is re-gapped: each ungapped V is aligned to a V-only seed HMM for its chain and numbered with the
 IMGT scheme, which places CDR gaps by IMGT's length rules. The seed is a
 fixed file (``seed_v.hmm``, human IMGT/GENE-DB 2026-09-14), so re-gapping
 does not depend on which other species a build contains and a lockfile
@@ -29,8 +33,6 @@ VNAR sets are left alone: they have no CDR2 and their own framework.
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable
-from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +56,9 @@ _IG_FRAMEWORK_GAPS = frozenset({10, 73, 81, 82})
 
 _V_COLUMNS = 108
 _GAP = "."
+# A framework column filled by at most this share of a set's alleles is taken
+# for an insertion column (mouse TRAV: 2 and 1 of 235 alleles).
+_INSERTION_COLUMN_SHARE = 0.1
 
 # (species key, allele) → gapped amino-acid V, as alignments.formatting reads it.
 GeneDict = dict[tuple[str, str], str]
@@ -74,15 +79,38 @@ def _in_frame(sequence: str, chain_type: str) -> bool:
     )
 
 
-def needs_regap(
-    species: str, chain_type: str, genes: GeneDict, fixup: Callable[[str], str],
-) -> bool:
-    """A set is re-gapped when most of its alleles are out of frame, judged
-    after the species fix-ups in alignments.formatting have run."""
+def _mostly_out_of_frame(genes: GeneDict, chain_type: str) -> bool:
+    out = sum(not _in_frame(s, chain_type) for s in genes.values())
+    return 2 * out > len(genes)
+
+
+def needs_regap(species: str, chain_type: str, genes: GeneDict) -> bool:
+    """A set is repaired when most of its alleles are out of frame."""
     if not genes or key_to_label(species) in VNAR_SPECIES_LABELS:
         return False
-    out = sum(not _in_frame(fixup(s), chain_type) for s in genes.values())
-    return 2 * out > len(genes)
+    return _mostly_out_of_frame(genes, chain_type)
+
+
+def _drop_insertion_columns(
+    genes: GeneDict, chain_type: str,
+) -> tuple[GeneDict, list[int]] | None:
+    """*genes* without its insertion columns, and their IMGT positions as
+    gapped (1-based), when dropping them puts most alleles in frame."""
+    width = max(map(len, genes.values()))
+    filled = [0] * width
+    for s in genes.values():
+        for i, c in enumerate(s):
+            if c not in ".-":
+                filled[i] += 1
+    limit = _INSERTION_COLUMN_SHARE * len(genes)
+    drop = [i for i in range(min(width, 104)) if i + 1 in _FRAMEWORK and 0 < filled[i] <= limit]
+    if not drop:
+        return None
+    dropped = set(drop)
+    out = {k: "".join(c for i, c in enumerate(s) if i not in dropped) for k, s in genes.items()}
+    if _mostly_out_of_frame(out, chain_type):
+        return None
+    return out, [i + 1 for i in drop]
 
 
 def _gapped_from_numbering(numbering: list[Any], start: int, sequence: str) -> str:
@@ -145,21 +173,29 @@ def regap_sequences(sequences: list[str], seed: pyhmmer.plan7.HMM[Alphabet]) -> 
 
 
 def regap_nonconforming(
-    all_v: Alignments, fixup: Callable[[str, str, str], str],
+    all_v: Alignments,
 ) -> tuple[Alignments, set[tuple[str, str]], list[str]]:
-    """Re-gap every out-of-frame set in *all_v*.
+    """Repair every out-of-frame set in *all_v*.
 
-    Returns the updated alignments, the (species, chain) sets that were
-    re-gapped (the species fix-ups must not run on them again), and report
-    lines. Alleles the seed cannot align keep their original gapping, so the
-    conserved-Cys check still drops them.
+    Returns the updated alignments, the (species, chain) sets that changed,
+    and report lines. Alleles the seed cannot align keep their original
+    gapping, so the conserved-Cys check still drops them.
     """
     seeds: dict[str, pyhmmer.plan7.HMM[Alphabet]] | None = None
     regapped: set[tuple[str, str]] = set()
     report: list[str] = []
     result: Alignments = dict(all_v)
     for (species, chain_type), genes in all_v.items():
-        if not needs_regap(species, chain_type, genes, partial(fixup, species, chain_type)):
+        if not needs_regap(species, chain_type, genes):
+            continue
+        collapsed = _drop_insertion_columns(genes, chain_type)
+        if collapsed is not None:
+            result[(species, chain_type)], positions = collapsed
+            regapped.add((species, chain_type))
+            report.append(
+                f"{species} {chain_type}: dropped insertion columns at "
+                f"{', '.join(map(str, positions))}"
+            )
             continue
         if seeds is None:
             seeds = _load_seeds()

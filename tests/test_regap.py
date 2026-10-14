@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from gracer.germline_db.alignments import regap
-from gracer.germline_db.alignments.formatting import species_fixup
 
 # IGHV1-2*02 as IMGT gaps it (columns 1-108, '.' = gap): FR1 gap at 10, CDR1
 # gaps at 31-34, CDR2 gaps at 60-61, FR3 gap at 73.
@@ -48,23 +47,52 @@ class TestNeedsRegap:
     def test_majority_out_of_frame(self):
         genes = {("Sp", f"a{i}"): _insertion_columns(_IGHV1_2, (15, 27)) for i in range(3)}
         genes[("Sp", "ok")] = _IGHV1_2
-        assert regap.needs_regap("Macaca_mulatta", "H", genes, lambda s: s)
+        assert regap.needs_regap("Macaca_mulatta", "H", genes)
 
     def test_minority_out_of_frame_keeps_imgt_gapping(self):
         genes = {("Sp", f"a{i}"): _IGHV1_2 for i in range(3)}
         genes[("Sp", "odd")] = _insertion_columns(_IGHV1_2, (15, 27))
-        assert not regap.needs_regap("Homo_sapiens", "H", genes, lambda s: s)
+        assert not regap.needs_regap("Homo_sapiens", "H", genes)
 
     def test_vnar_is_left_alone(self):
         genes = {("Sp", "a"): _insertion_columns(_IGHV1_2, (15, 27))}
-        assert not regap.needs_regap("Ginglymostoma_cirratum", "H", genes, lambda s: s)
+        assert not regap.needs_regap("Ginglymostoma_cirratum", "H", genes)
 
-    def test_species_fixups_run_before_the_check(self):
-        # A set ANARCI's fix-ups already repair is not re-gapped.
-        genes = {("Sp", "a"): _insertion_columns(_IGHV1_2, (15,))}
-        fixed = {("Sp", "a"): _IGHV1_2}
-        assert regap.needs_regap("X", "H", genes, lambda s: s)
-        assert not regap.needs_regap("X", "H", genes, lambda s: fixed[("Sp", "a")])
+
+
+class TestDropInsertionColumns:
+    def test_rare_framework_columns_are_dropped(self):
+        # Mouse TRAV in GENE-DB: columns at 9 and 86 that one or two alleles fill.
+        genes = {("Sp", f"a{i}"): _insertion_columns(_IGHV1_2, (8, 84)) for i in range(20)}
+        for column, residue in ((8, "P"), (85, "R")):
+            filled = list(_insertion_columns(_IGHV1_2, (8, 84)))
+            filled[column] = residue
+            genes[("Sp", f"ins{column}")] = "".join(filled)
+        out, positions = regap._drop_insertion_columns(genes, "H")
+        assert positions == [9, 86]
+        # The alleles that filled a column lose that residue.
+        assert set(out.values()) == {_IGHV1_2}
+
+    def test_cdr_columns_are_not_insertion_columns(self):
+        # A rarely filled CDR1 column is IMGT's own, and dropping only it
+        # would not restore the frame.
+        genes = {("Sp", f"a{i}"): _insertion_columns(_IGHV1_2, (35,)) for i in range(20)}
+        filled = list(genes[("Sp", "a0")])
+        filled[35] = "S"
+        genes[("Sp", "a0")] = "".join(filled)
+        assert regap._drop_insertion_columns(genes, "H") is None
+
+    def test_sets_left_out_of_frame_go_to_the_seed(self):
+        # Macaque IGHV: the column at 28 is filled too often to be dropped.
+        genes = {("Sp", f"a{i}"): _insertion_columns(_IGHV1_2, (15, 27)) for i in range(20)}
+        filled = list(genes[("Sp", "a0")])
+        filled[15] = "S"
+        genes[("Sp", "a0")] = "".join(filled)
+        for i in range(5):
+            filled = list(genes[("Sp", f"a{i + 1}")])
+            filled[28] = "G"
+            genes[("Sp", f"a{i + 1}")] = "".join(filled)
+        assert regap._drop_insertion_columns(genes, "H") is None
 
 
 class TestRegap:
@@ -79,7 +107,7 @@ class TestRegap:
             ("Macaca_mulatta", "H"): {("Macaca_mulatta", "IGHV1-2*02"): shifted},
             ("Homo_sapiens", "H"): {("Homo_sapiens", "IGHV1-2*02"): _IGHV1_2},
         }
-        out, regapped, report = regap.regap_nonconforming(all_v, species_fixup)
+        out, regapped, report = regap.regap_nonconforming(all_v)
         assert regapped == {("Macaca_mulatta", "H")}
         assert out[("Macaca_mulatta", "H")][("Macaca_mulatta", "IGHV1-2*02")] == _IGHV1_2
         assert out[("Homo_sapiens", "H")] is all_v[("Homo_sapiens", "H")]

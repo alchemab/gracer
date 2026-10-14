@@ -4,11 +4,10 @@ the HMM database and germline lookup used at numbering time.
 
 Two outputs are produced:
 
-  alignments/alignments.stockholm
-      A single Stockholm multiple-sequence alignment containing every species/chain
-      combination.  Each entry is a putative full-length sequence formed by
-      concatenating one V gene with one J gene (all V×J combinations are included).
-      hmmbuild reads this file to produce the HMMs.
+  putative alignments (returned by ``main``)
+      One alignment per species/chain combination. Each entry is a putative
+      full-length sequence formed by concatenating one V gene with one J gene
+      (all V×J combinations are included). The builder turns each into an HMM.
 
   alignments/database.json
       A JSON lookup keyed by {gene_type → chain_type → species → allele → gapped_sequence}
@@ -18,8 +17,8 @@ Alignment rules
 ---------------
 V genes
     Trimmed to 108 characters (IMGT positions 1–108, three residues past the
-    conserved Cys at position 104).  Species- or chain-specific gap corrections
-    are applied before trimming (rhesus lambda, mouse alpha/delta).
+    conserved Cys at position 104).  Sets gapped outside the IMGT frame are
+    repaired first (see regap.py).
 
 J genes
     The last 14 residues of the ungapped sequence are right-justified into a
@@ -29,16 +28,12 @@ J genes
 Combined sequences
     The 108-character V and 20-character J windows are concatenated, giving a
     fixed 128-column alignment that matches the IMGT state-space used by the HMMs.
-
-Attribution: ``format_v_genes``, ``format_j_genes``, ``mouse_delta``, ``rhesus_lambda``,
-``mouse_alpha``, ``combine_sequences``, and ``make_putative_alignments`` derived from
-ANARCI. See LICENSE.ANARCI.
 """
 
 import json
 import re
 from pathlib import Path
-from typing import IO, Any
+from typing import Any
 
 from Bio import SeqIO
 
@@ -234,82 +229,38 @@ def j_cdr3_heads(jalignments: Alignments) -> Alignments:
     }
 
 
-def species_fixup(species: str, chain_type: str, sequence: str) -> str:
-    """ANARCI's per-species corrections to IMGT gapping, applied before the
-    conserved-Cys check. Sets that regap.py re-gaps skip them."""
-    if chain_type == "L" and species == "Macaca_mulatta":
-        return rhesus_lambda(sequence)
-    if chain_type == "A" and species == "Mus_musculus":
-        return mouse_alpha(sequence)
-    if chain_type == "D" and species == "Mus_musculus":
-        return mouse_delta(sequence)
-    return sequence
-
-
-def format_v_genes(
-    valignments: Alignments, regapped: set[tuple[str, str]] | None = None,
-) -> tuple[Alignments, list[str]]:
-    new_valignments: Alignments = {}
+def format_v_genes(valignments: Alignments) -> tuple[Alignments, list[str]]:
+    """Each V in the IMGT 1–108 window, and the alleles left out for lacking
+    the conserved Cys at 23 or 104."""
+    formatted: Alignments = {}
     skipped: list[str] = []
-    for entry, genes in valignments.items():
-        species, chain_type = entry
-        new_valignments[entry] = {}
-        for seq, sequence in genes.items():
-            if not regapped or entry not in regapped:
-                sequence = species_fixup(species, chain_type, sequence)
-            formatted = sequence[:108].ljust(108).replace(" ", ".")
-            if formatted[103] != "C" or formatted[22] != "C":
-                skipped.append(f"{seq[1]} ({species}, {chain_type})")
-                continue
-            new_valignments[entry][seq] = formatted
-    return new_valignments, skipped
+    for (species, chain_type), genes in valignments.items():
+        kept = formatted[(species, chain_type)] = {}
+        for key, sequence in genes.items():
+            window = sequence[:108].ljust(108, ".")
+            if window[22] == "C" and window[103] == "C":
+                kept[key] = window
+            else:
+                skipped.append(f"{key[1]} ({species}, {chain_type})")
+    return formatted, skipped
 
 
-def mouse_delta(sequence: str) -> str:
-    if sequence[103] != "C" or sequence[22] != "C":
-        return sequence[:8] + sequence[9:85] + sequence[86:]
-    return sequence
-
-
-def rhesus_lambda(sequence: str) -> str:
-    if sequence[22] == "C":
-        return sequence
-    return sequence[:20] + sequence[21:51] + sequence[53:]
-
-
-def mouse_alpha(sequence: str) -> str:
-    return sequence[:8] + sequence[9:85] + sequence[86:]
-
-
-def combine_sequences(vsequences: GeneDict, jsequences: GeneDict) -> dict[str, str]:
-    combined_sequences: dict[str, str] = {}
-    for v in vsequences:
-        vspecies, vallele = v
-        for j in jsequences:
-            _, jallele = j
-            combined_sequences[label_to_key(f"{vspecies}_{vallele}_{jallele}")] = (
-                vsequences[v] + jsequences[j]
-            )
-    return combined_sequences
-
-
-def make_putative_alignments(
-    vsequences: Alignments,
-    jsequences: Alignments,
-    curated_path: str | Path | None = None,
-) -> None:
-    all_sequences: dict[tuple[str, str], dict[str, str]] = {}
-    for species, chain_type in vsequences:
-        if (species, chain_type) not in jsequences:
-            continue
-        combined_sequences = combine_sequences(
-            vsequences[(species, chain_type)], jsequences[(species, chain_type)]
-        )
-        if not combined_sequences:
-            continue
-        all_sequences[(species, chain_type)] = combined_sequences
-
-    output_stockholm_all(all_sequences, path=curated_path)
+def putative_alignments(
+    vsequences: Alignments, jsequences: Alignments,
+) -> dict[str, dict[str, str]]:
+    """Every V joined to every J of its species and chain, one alignment per
+    ``{species}_{chain}`` (its HMM's name), in *vsequences* order."""
+    alignments: dict[str, dict[str, str]] = {}
+    for (species, chain_type), vs in vsequences.items():
+        js = jsequences.get((species, chain_type), {})
+        joined = {
+            label_to_key(f"{species}_{v_allele}_{j_allele}"): v + j
+            for (_, v_allele), v in vs.items()
+            for (_, j_allele), j in js.items()
+        }
+        if joined:
+            alignments[f"{species}_{chain_type}"] = joined
+    return alignments
 
 
 def read_nt_alignment(input_file: str | Path) -> GeneDict:
@@ -410,47 +361,17 @@ def output_json_lookup(
         json.dump(all_gene_alignments, outfile, indent=2)
 
 
-def write_stockholm(sequences: dict[str, str], ID: str, outfile: IO[str]) -> None:
-    print("# STOCKHOLM 1.0", file=outfile)
-    print(f"#=GF ID {ID}", file=outfile)
-
-    pad_length = max(map(len, sequences.keys())) + 1
-    for s in sequences:
-        print(
-            label_to_key(s).ljust(pad_length),
-            sequences[s].replace(".", "-"),
-            file=outfile,
-        )
-    print("#=GC RF".ljust(pad_length), "x" * len(sequences[s]), file=outfile)
-    print("//", file=outfile)
-
-
-def output_stockholm_all(
-    all_sequences: dict[tuple[str, str], dict[str, str]],
-    path: str | Path | None = None,
-) -> Path:
-    path = Path(path) if path else _DEFAULT_BASE / "alignments"
-    filename = path / "alignments.stockholm"
-    with open(filename, "w") as outfile:
-        for species, chain_type in all_sequences:
-            sequences = all_sequences[(species, chain_type)]
-            seq_len = len(list(sequences.values())[0])
-            if not all(len(sequences[s]) == seq_len for s in sequences):
-                raise RuntimeError(
-                    f"Not all sequences in alignment are the same length for {species}_{chain_type}"
-                )
-            write_stockholm(sequences, f"{species}_{chain_type}", outfile)
-    return filename
-
-
 def main(
     work_dir: str | Path | None = None,
     exclude_pseudogenes: bool = False,
     exclude_partial: str = "none",
-) -> None:
+) -> dict[str, dict[str, str]]:
     """
     *work_dir* – working directory containing fasta/ and alignments/ subdirectories.
                  Defaults to the directory containing this file (useful when run standalone).
+
+    Writes database.json and returns the putative V-J alignments the HMMs
+    are built from (see putative_alignments).
     """
     base = Path(work_dir) if work_dir else _DEFAULT_BASE
     fasta_path = base / "fasta"
@@ -533,22 +454,20 @@ def main(
                         allow_stops=gene == "D",
                     )
 
-    # Sets gapped outside the IMGT frame are re-gapped against the seed HMMs;
-    # the *01 subset the HMMs are built from takes the same re-gapped alleles.
-    all_valignments, regapped, regap_report = regap.regap_nonconforming(
-        all_valignments, species_fixup,
-    )
+    # Sets gapped outside the IMGT frame are repaired (see regap.py); the *01
+    # subset the HMMs are built from takes the same repaired alleles.
+    all_valignments, regapped, regap_report = regap.regap_nonconforming(all_valignments)
     for entry in regapped:
         valignments[entry] = {
             key: all_valignments[entry][key] for key in valignments.get(entry, {})
         }
     if regap_report:
-        print("\nRe-gapped V germlines outside the IMGT frame:\n  " + "\n  ".join(regap_report))
+        print("\nRepaired V germlines outside the IMGT frame:\n  " + "\n  ".join(regap_report))
 
-    valignments, _ = format_v_genes(valignments, regapped)
+    valignments, _ = format_v_genes(valignments)
     jalignments = format_j_genes(jalignments)
 
-    all_valignments, skipped = format_v_genes(all_valignments, regapped)
+    all_valignments, skipped = format_v_genes(all_valignments)
     j_cdr3 = j_cdr3_heads(all_jalignments)
     all_jalignments = format_j_genes(all_jalignments)
 
@@ -600,4 +519,4 @@ def main(
         curated_path=curated_path,
     )
 
-    make_putative_alignments(valignments, jalignments, curated_path=curated_path)
+    return putative_alignments(valignments, jalignments)

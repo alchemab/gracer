@@ -325,7 +325,7 @@ class TestProcessCustomFasta:
 
 
 class TestFormatAlignmentsCustomSpecies:
-    def test_custom_species_reaches_database_and_stockholm(self, tmp_path):
+    def test_custom_species_reaches_database_and_alignments(self, tmp_path):
         from gracer.germline_db.alignments.formatting import main as fmt_main
 
         fasta_dir = tmp_path / "fasta"
@@ -341,13 +341,12 @@ class TestFormatAlignmentsCustomSpecies:
             f">{j_hdr}\n{_make_aa_j_seq()}\n"
         )
 
-        fmt_main(work_dir=tmp_path)
+        alignments = fmt_main(work_dir=tmp_path)
 
         db = json.loads((tmp_path / "alignments" / "database.json").read_text())
         assert "Felis catus" in db["V"]["H"]
         assert "Felis catus" in db["J"]["H"]
-        stockholm = (tmp_path / "alignments" / "alignments.stockholm").read_text()
-        assert "Felis_catus_H" in stockholm
+        assert "Felis_catus_H" in alignments
 
     def test_known_and_custom_species_coexist(self, tmp_path):
         from gracer.germline_db.alignments.formatting import main as fmt_main

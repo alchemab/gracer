@@ -147,15 +147,14 @@ def test_oas_heavy_internal_wg_stays_in_cdr3():
     assert dom.fwr4_aa == "WAKG"
 
 
-def test_compact_from_regions_gap_matches_from_pairs_in_two_byte_mode():
-    """`from_regions` must agree with `from_pairs(gap_missing(...))`, which is
-    what its docstring promises — including for gap positions in two-byte mode.
+def test_compact_round_trips_gaps_in_two_byte_mode():
+    """A gapped numbering with a two-letter code round-trips through the
+    compact store, gap codes included.
 
     Two-byte mode stores each insertion code as (first char, second char or
-    0x00). The gap fill wrote two spaces instead of a space and a NUL, so
-    `_reify` read the padding as a real second character and handed back
-    ``'  '`` where every other path yields ``' '``. Needs both a gap and a
-    two-char code (>26 insertions at one anchor) in the same domain.
+    0x00), and reading it back drops the NUL. A gap must come back as ``' '``,
+    not ``' \\x00'`` or ``'  '``. Needs both a gap and a two-char code (>26
+    insertions at one anchor) in the same domain.
     """
     from gracer.numbering.compact import _CompactNumbering
     from gracer.numbering.schemes._base import gap_missing
@@ -165,11 +164,12 @@ def test_compact_from_regions_gap_matches_from_pairs_in_two_byte_mode():
         [((1, " "), "Q"), ((3, " "), "V")],
         [((111, " "), "G"), ((111, "AA"), "Y"), ((112, " "), "D")],
     ]
-    from_regions = list(_CompactNumbering.from_regions(regions))
-    from_pairs = list(_CompactNumbering.from_pairs(gap_missing(regions)))
+    numbering = gap_missing(regions)
+    compact = _CompactNumbering.from_pairs(numbering)
 
-    assert from_regions == from_pairs
-    gaps = [(p, c) for (p, c), a in from_regions if a == "-"]
+    assert len(compact.ins) == 2 * len(compact.pos), "test did not use two-byte mode"
+    assert list(compact) == numbering
+    gaps = [(p, c) for (p, c), a in compact if a == "-"]
     assert gaps, "test did not produce a gap position"
     assert all(c == " " for _p, c in gaps), f"gap insertion codes corrupted: {gaps}"
 

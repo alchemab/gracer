@@ -14,7 +14,7 @@ fast-path) skip the reify step entirely.
 """
 from __future__ import annotations
 
-from typing import Any, Iterator
+from typing import Any, Iterable, Iterator
 
 import numpy as np
 
@@ -51,11 +51,7 @@ class _CompactNumbering:
         n = len(numbering)
         pos_buf = bytearray(n)
         aa_buf = bytearray(n)
-        has_multi = False
-        for (_p, c), _a in numbering:
-            if len(c) > 1:
-                has_multi = True
-                break
+        has_multi = any(len(c) > 1 for (_p, c), _a in numbering)
         # Writing into a bytearray is ~10× faster than numpy uint8 scalar
         # assignment; np.frombuffer wraps the bytes without copying.
         if not has_multi:
@@ -78,76 +74,21 @@ class _CompactNumbering:
             bytes(aa_buf),
         )
 
-    @classmethod
-    def from_regions(cls, regions: list[NumberingList]) -> "_CompactNumbering":
-        """Build a compact view straight from a scheme's per-region lists.
-
-        Equivalent to ``from_pairs(gap_missing(regions))`` — gaps ``'-'`` are
-        inserted for every position missing between two numbered residues —
-        but writes the byte buffers in a single pass instead of
-        first materialising the gapped list of tuples.
-        """
-        pos_buf = bytearray()
-        ins_buf = bytearray()
-        aa_buf = bytearray()
-        has_multi = False
-        for region in regions:
-            for (_p, c), _a in region:
-                if len(c) > 1:
-                    has_multi = True
-                    break
-            if has_multi:
-                break
-        first = next((p for region in regions for (p, _c), _a in region), 1)
-        last = first - 1
-        if not has_multi:
-            for region in regions:
-                for (p, c), a in region:
-                    if p > last + 1:
-                        for g in range(last + 1, p):
-                            pos_buf.append(g)
-                            ins_buf.append(32)   # ' '
-                            aa_buf.append(45)    # '-'
-                    pos_buf.append(p)
-                    ins_buf.append(ord(c))
-                    aa_buf.append(ord(a))
-                    last = p
-        else:
-            for region in regions:
-                for (p, c), a in region:
-                    if p > last + 1:
-                        for g in range(last + 1, p):
-                            pos_buf.append(g)
-                            # Space + NUL: the odd byte is the second char
-                            # slot, and _reify treats non-zero there as real.
-                            ins_buf += b" \x00"
-                            aa_buf.append(45)
-                    pos_buf.append(p)
-                    ins_buf.append(ord(c[0]))
-                    ins_buf.append(ord(c[1]) if len(c) > 1 else 0)
-                    aa_buf.append(ord(a))
-                    last = p
-        return cls(
-            np.frombuffer(bytes(pos_buf), dtype=np.uint8),
-            bytes(ins_buf),
-            bytes(aa_buf),
-        )
-
     def _reify(self) -> NumberingList:
-        r = self._reified
-        if r is None:
-            pos, ins, aa = self.pos, self.ins, self.aa
-            n = len(pos)
-            if len(ins) == n:
-                r = [((int(pos[i]), chr(ins[i])), chr(aa[i])) for i in range(n)]
-            else:
-                r = []
-                for i in range(n):
-                    c2 = ins[2 * i + 1]
-                    ins_str = chr(ins[2 * i]) if c2 == 0 else chr(ins[2 * i]) + chr(c2)
-                    r.append(((int(pos[i]), ins_str), chr(aa[i])))
-            self._reified = r
-        return r
+        if self._reified is None:
+            self._reified = list(zip(
+                zip(self.pos.tolist(), self._insertion_codes()),
+                self.aa.decode("latin-1"),
+            ))
+        return self._reified
+
+    def _insertion_codes(self) -> Iterable[str]:
+        """One insertion code per position, in either `ins` layout."""
+        codes = self.ins.decode("latin-1")
+        if len(codes) == len(self.pos):
+            return codes
+        # Two-byte mode: a NUL second byte means a one-letter code.
+        return [codes[k:k + 2].rstrip("\0") for k in range(0, len(codes), 2)]
 
     def __iter__(self) -> Iterator[NumberingPair]:
         return iter(self._reify())

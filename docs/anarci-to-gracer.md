@@ -8,7 +8,7 @@ The final section, [Deliberate divergences from ANARCI](#deliberate-divergences-
 
 - Renamed package from `anarci` to `gracer`; CLI entry point changed from `ANARCI` to `gracer`
 - Replaced `setup.py` + `distutils` with `pyproject.toml` (setuptools build backend)
-- Python minimum version raised to 3.10; uses built-in `pathlib`, `dataclasses`, and PEP 604 union types
+- Python minimum version raised to 3.12; uses built-in `pathlib`, `dataclasses`, and PEP 604 union types
 - All internal path handling migrated from `os.path` to `pathlib.Path`
 - `lib/python/anarci/` → `gracer/` at project root
 - Build pipeline moved into `gracer/build_pipeline/`

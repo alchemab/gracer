@@ -2,9 +2,9 @@ name: Docker
 
 on:
   push:
-    branches: ["main"]
+    branches: ["master"]
   pull_request:
-    branches: ["main"]
+    branches: ["master"]
 
 jobs:
   build:
@@ -15,3 +15,13 @@ jobs:
 
       - name: Build Docker image
         run: docker build -t gracer .
+
+      # `gracer validate` already runs inside the build; this exercises the
+      # image as users run it: through the entrypoint, on stdin, via annotate.
+      - name: Smoke test the image
+        run: |
+          docker run --rm gracer --version
+          docker run --rm -i gracer annotate -o - < gracer/example_data/OAS_Jaffe2022_subset.fasta > out.tsv
+          head -c 600 out.tsv
+          test "$(head -1 out.tsv | cut -f1)" = "sequence_id"
+          test "$(tail -n +2 out.tsv | wc -l)" -eq "$(grep -c '^>' gracer/example_data/OAS_Jaffe2022_subset.fasta)"

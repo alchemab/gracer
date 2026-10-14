@@ -78,52 +78,23 @@ def get_imgt_cdr(length: int, maxlength: int, start: int, end: int) -> list[tupl
     one-past-last positions. Residues fill from both ends inwards, then
     insertions go either side of the centre. A ``None`` entry is a gap.
     """
-    annotations: list[tuple[int, str] | None] = [None] * max(length, maxlength)
-    if length == 0:
-        return annotations
-    elif length == 1:
-        annotations[0] = (start, " ")
-        return annotations
-
-    front, back = 0, -1
-    az = alphabet[:-1]
-    za = az[::-1]
-
-    for i in range(min(length, maxlength)):
-        if i % 2:
-            annotations[back] = (end + back, " ")
-            back -= 1
-        else:
-            annotations[front] = (start + front, " ")
-            front += 1
-
-    # Add insertions around the centre point
-    centrepoint = [i for i, v in enumerate(annotations) if v is None]
-    if not centrepoint:
-        return annotations
-
-    _ann_left = annotations[min(centrepoint) - 1]
-    _ann_right = annotations[max(centrepoint) + 1]
-    assert _ann_left is not None and _ann_right is not None
-    centre_left = _ann_left[0]  # Get the index right before the first None
-    centre_right = _ann_right[0]  # Get the index right after the first None
-
-    # For cases with an even max length
-    if not maxlength % 2:
-        frontfactor, backfactor = maxlength // 2, maxlength // 2
-    # For cases with an odd max length
-    else:
-        frontfactor, backfactor = (maxlength // 2) + 1, maxlength // 2
-
-    for i in range(max(0, length - maxlength)):
-        if not i % 2:
-            annotations[back] = (centre_right, za[back + backfactor])
-            back -= 1
-        else:
-            annotations[front] = (centre_left, az[front - frontfactor])
-            front += 1
-
-    return annotations
+    # Residues alternate front, back, front, ... so the front gets the odd one.
+    filled = min(length, maxlength)
+    n_front, n_back = (filled + 1) // 2, filled // 2
+    # Insertions alternate the same way from the back, so the right side of
+    # the centre gets the odd one. Codes grow from each side's last residue
+    # towards the centre, as IMGT 111A, 111B ... 112B, 112A.
+    extra = max(length - maxlength, 0)
+    left = start + n_front - 1
+    right = end - n_back
+    gaps: list[tuple[int, str] | None] = [None] * (maxlength - filled)
+    return (
+        [(start + i, " ") for i in range(n_front)]
+        + [(left, c) for c in alphabet[:extra // 2]]
+        + gaps
+        + [(right, c) for c in reversed(alphabet[:(extra + 1) // 2])]
+        + [(right + i, " ") for i in range(n_back)]
+    )
 
 
 def _rule_labels(rule: Rule, length: int, start: int) -> _Outcome:
@@ -201,19 +172,13 @@ def _insertion_codes(
     out = np.full(len(kind), -1, dtype=np.int32)
     ins, prev = -1, DELETE
     for e, (k, at_ins, reg) in enumerate(zip(kind.tolist(), istate.tolist(), region.tolist())):
-        if k == MATCH:
-            if not at_ins:
-                ins = -1
-            elif prev != DELETE:
-                ins += 1
-        elif k == INSERT:
+        if k == INSERT or (at_ins and k == MATCH and prev != DELETE):
             ins += 1
-        else:
-            if not at_ins:
-                ins = -1
-            prev = k
-            continue
+        elif not at_ins:
+            ins = -1
         prev = k
+        if k == DELETE:
+            continue   # no residue, so no code
         out[e] = ins
         if ins >= _MAX_INS_LETTERS:
             if not relabelled[reg]:

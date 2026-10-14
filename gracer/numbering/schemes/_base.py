@@ -35,8 +35,24 @@ _MAX_INS_LETTERS = 52  # A–Z + AA–ZZ insertion codes supported per position
 # L97, AHo's last CDR3 state); 118 opens FR4.
 CDR3_LAST_STATE = 117
 
+_SmoothPair = tuple[tuple[int, str], int | None]
 
-def smooth_insertions(state_vector: list[tuple[tuple[int, str], int | None]]) -> list[tuple[tuple[int, str], int | None]]:
+# The states a CDR-junction zone's residues take, by zone (_SMOOTH_BUF_REGION
+# 0-5): insertions at the C-terminal end of FW1/2/3 or the N-terminal start of
+# FW2/3/4 move into the neighbouring CDR, where the scheme renumbers them.
+#  '11111111111111111111111111222222222222333333333333333334444444444555555555555555555555555555555555555555666666666666677777777777'
+#  '                        mmmi        immm             mmmi      immm                                   mmmi         immm         '
+_JUNCTION_PATTERNS = [
+    [(25, "m"), (26, "m"), (27, "m"), (28, "i")],
+    [(38, "i"), (38, "m"), (39, "m"), (40, "m")],
+    [(54, "m"), (55, "m"), (56, "m"), (57, "i")],
+    [(65, "i"), (65, "m"), (66, "m"), (67, "m")],
+    [(103, "m"), (104, "m"), (105, "m"), (106, "i")],
+    [(117, "i"), (117, "m"), (118, "m"), (119, "m")],
+]
+
+
+def smooth_insertions(state_vector: list[_SmoothPair]) -> list[_SmoothPair]:
     """
     Correct the alignment towards the expected IMGT placement; the scheme
     renumbering functions then translate from IMGT to their own scheme.
@@ -54,124 +70,71 @@ def smooth_insertions(state_vector: list[tuple[tuple[int, str], int | None]]) ->
           where the alignment placed them.
 
     """
-    # Fast path: if no insertion falls in a buffer zone, return input unchanged.
-    for (state_id, state_type), _ in state_vector:
-        if state_type == 'i' and _SMOOTH_BUF_REGION_LIST[state_id] != -2:
-            break
-    else:
+    if not any(t == "i" and _SMOOTH_BUF_REGION_LIST[s] != -2 for (s, t), _ in state_vector):
         return state_vector
 
-    # Enforce insertion patterns as below. The CDRs are renumbered in each case so that insertions are placed according to the scheme
-    #  '11111111111111111111111111222222222222333333333333333334444444444555555555555555555555555555555555555555666666666666677777777777'
-    #  '                        mmmi                         mmmi                                             mmmi                      '
-    #  '                        mmmi        immm             mmmi      immm                                   mmmi         immm         '
-
-    # Enforce any insertions at the end and beginning of framework regions to be moved into the CDR region for renumbering.
-    enforced_patterns = [
-        [(25, "m"), (26, "m"), (27, "m"), (28, "i")],
-        [(38, "i"), (38, "m"), (39, "m"), (40, "m")],
-        [(54, "m"), (55, "m"), (56, "m"), (57, "i")],
-        [(65, "i"), (65, "m"), (66, "m"), (67, "m")],
-        [(103, "m"), (104, "m"), (105, "m"), (106, "i")],
-        [(117, "i"), (117, "m"), (118, "m"), (119, "m")],
-    ]
-
-    # Insertions in FW1 are only allowed if there are a fewer number of n-terminal deletions made.
-
-    state_buffer = []
-    sv = []
-    for (state_id, state_type), si in state_vector:
-        buf_reg = _SMOOTH_BUF_REGION_LIST[state_id]
-        if buf_reg != -2:  # Buffered: pre-CDR1 fw or CDR junction region
-            state_buffer.append(((state_id, state_type), si))
-            reg = buf_reg
-        elif len(state_buffer) != 0:  # Add the buffer and reset
-            # Find the number of insertions in the buffer
-            nins = sum(1 for s in state_buffer if s[0][1] == "i")
-
-            # If there are insertions, adjust the alignment
-            if nins > 0:  # We have insertions
-                if (
-                    reg == -1
-                ):  # FW1, only adjust if there are the same or more N terminal deletions than insertions
-                    nt_dels = state_buffer[0][0][0] - 1  # Missing states
-                    for (_id, _type), _si in state_buffer:  # Explicit deletion states.
-                        if _type == "d" or _si is None:
-                            nt_dels += 1
-                        else:  # First residue found
-                            break
-                    if (
-                        nt_dels >= nins
-                    ):  # More n terminal deletions than insertions found. Likely misalignment.
-                        # Preserve the deleted states structure by using the same match annotations
-                        new_states = [s for s, _ in state_buffer if s[1] == "m"]
-                        if not new_states:
-                            sv += state_buffer
-                            sv.append(((state_id, state_type), si))
-                            state_buffer = []
-                            continue
-                        _first = new_states[0][0]
-
-                        # Remove the deletions so that only residue positions are included
-                        state_buffer = [s for s in state_buffer if s[0][1] != "d"]
-
-                        # Extend N terminal states backwards from the first match states
-                        _add = len(state_buffer) - len(new_states)
-                        if _add < 0:
-                            raise AlignmentError(
-                                "Implementation logic error: expected non-negative N-terminal extension count"
-                            )
-                        new_states = [
-                            (_, "m") for _ in range(_first - _add, _first)
-                        ] + new_states
-                        if len(new_states) != len(state_buffer):
-                            raise AlignmentError(
-                                "Implementation logic error: state buffer and new_states length mismatch"
-                            )
-
-                        # Assign them preserving the order of the sequence.
-                        for i in range(len(state_buffer)):
-                            sv.append((new_states[i], state_buffer[i][1]))
-                    else:
-                        sv += state_buffer  # The insertions may be incorrect but unknown what to do. Let the alignment place.
-                else:
-                    # Remove any deletions in the buffer. Unlikely to happen but do anyway
-                    state_buffer = [s for s in state_buffer if s[0][1] != "d"]
-
-                    # Define the new states defined by the enforced pattern and the length of the buffer
-                    if reg % 2:  # nterm fw
-                        new_states = [enforced_patterns[reg][0]] * max(
-                            0, len(state_buffer) - 3
-                        ) + enforced_patterns[reg][max(4 - len(state_buffer), 1) :]
-                    else:  # cterm fw
-                        # Surplus residues become insertions in the CDR, not
-                        # repeats of its first match state: a CDR the alignment
-                        # starts or stops inside keeps these labels (see
-                        # engine._bounded), and repeats would be duplicates.
-                        new_states = enforced_patterns[reg][:3] + [
-                            enforced_patterns[reg][3]
-                        ] * max(0, len(state_buffer) - 3)
-                    # Assign them preserving the order of the sequence.
-                    for i in range(len(state_buffer)):
-                        sv.append((new_states[i], state_buffer[i][1]))
-
-            else:  # Nothing to do - either all match or deletion states.
-                sv += state_buffer
-
-            # Add the current state
-            sv.append(((state_id, state_type), si))
-
-            # Reset state buffer
-            state_buffer = []
-
-        else:  # Simply append
-            sv.append(((state_id, state_type), si))
-
+    # Collect each buffered zone's columns and relabel them once the path
+    # leaves the zone.
+    smoothed: list[_SmoothPair] = []
+    zone: list[_SmoothPair] = []
+    for column in state_vector:
+        if _SMOOTH_BUF_REGION_LIST[column[0][0]] != -2:
+            zone.append(column)
+            continue
+        if zone:
+            smoothed += _smooth_zone(zone)
+            zone = []
+        smoothed.append(column)
     # An alignment that ends inside a buffered zone (e.g. on 117-119) leaves it
     # unflushed; with no following state to re-anchor on, keep it as aligned
     # rather than dropping its residues.
-    sv += state_buffer
-    return sv
+    return smoothed + zone
+
+
+def _smooth_zone(zone: list[_SmoothPair]) -> list[_SmoothPair]:
+    """One buffered zone's columns, relabelled if it holds an insertion."""
+    if not any(t == "i" for (_s, t), _ in zone):
+        return zone
+    region = _SMOOTH_BUF_REGION_LIST[zone[-1][0][0]]
+    if region == -1:
+        return _smooth_fw1(zone)
+
+    # A CDR junction: its residues (deletions dropped) take the zone's pattern.
+    residues = [c for c in zone if c[0][1] != "d"]
+    pattern = _JUNCTION_PATTERNS[region]
+    surplus = max(0, len(residues) - 3)
+    if region % 2:
+        # Start of a framework: surplus residues are insertions before the
+        # zone's three matches, so they stay in the CDR.
+        states = [pattern[0]] * surplus + pattern[max(4 - len(residues), 1):]
+    else:
+        # End of a framework: surplus residues are insertions in the CDR, not
+        # repeats of its first match state: a CDR the alignment starts or
+        # stops inside keeps these labels (see engine._bounded), and repeats
+        # would be duplicates.
+        states = pattern[:3] + [pattern[3]] * surplus
+    return [(s, si) for s, (_, si) in zip(states, residues)]
+
+
+def _smooth_fw1(zone: list[_SmoothPair]) -> list[_SmoothPair]:
+    """FW1 before CDR1: insertions here are taken for a misaligned N terminus
+    when the alignment skipped at least as many leading states as it inserted.
+    The residues then take consecutive match states ending at the zone's
+    matches, so the insertions become the leading states instead."""
+    n_ins = sum(t == "i" for (_s, t), _ in zone)
+    leading_dels = zone[0][0][0] - 1        # states before the path's first
+    for (_s, t), si in zone:
+        if t != "d" and si is not None:
+            break
+        leading_dels += 1
+    matches = [s for s, _ in zone if s[1] == "m"]
+    if leading_dels < n_ins or not matches:
+        return zone   # the insertions may be wrong, but the alignment places them
+
+    residues = [c for c in zone if c[0][1] != "d"]
+    first = matches[0][0]
+    lead = [(p, "m") for p in range(first - (len(residues) - len(matches)), first)]
+    return [(s, si) for s, (_, si) in zip(lead + matches, residues)]
 
 def _free_insertion_code(pos: int, taken: set[tuple[int, str]]) -> tuple[int, str]:
     """The first ``(pos, code)`` at *pos* not already in *taken*."""
@@ -204,15 +167,17 @@ def gap_missing(numbering: list[list[tuple[tuple[int, str], str]]]) -> list[tupl
     labelled = list(itertools.chain.from_iterable(numbering))
     if not labelled:
         return []
-    num = [((labelled[0][0][0] - 1, " "), "-")]
+    gapped: list[tuple[tuple[int, str], str]] = []
     taken: set[tuple[int, str]] = set()
-    for p, a in labelled:
-        if p[0] > num[-1][0][0] + 1:
-            for _i in range(num[-1][0][0] + 1, p[0]):
-                num.append(((_i, " "), "-"))
-                taken.add((_i, " "))
-        if p in taken:
-            p = _free_insertion_code(p[0], taken)
-        taken.add(p)
-        num.append((p, a))
-    return num[1:]
+    last = labelled[0][0][0]   # no gaps before the first label
+    for label, aa in labelled:
+        pos = label[0]
+        for gap in range(last + 1, pos):
+            gapped.append(((gap, " "), "-"))
+            taken.add((gap, " "))
+        if label in taken:
+            label = _free_insertion_code(pos, taken)
+        taken.add(label)
+        gapped.append((label, aa))
+        last = pos
+    return gapped

@@ -212,17 +212,20 @@ def _keep_best(best, score, i, j, state):  # type: ignore[no-untyped-def]
 
 @numba.njit(cache=True, nogil=True, fastmath=True)
 def _nw_forward(seq_enc, pssm, gaps):  # type: ignore[no-untyped-def]
-    """Forward DP with two rolling rows per state; track the best endpoint inline.
+    """Fill the affine-gap DP of a sequence against a profile.
 
-    Only the traceback needs the full (L+1, M+1) history, so the three score
-    matrices are reduced to a previous/current row pair each and the three
-    traceback matrices are packed into one int8 matrix (see the bit layout
-    above). This cuts per-call allocation ~5× (measured 110 → 78 µs/call on
-    OAS heavy with the transposed PSSM and fastmath; paths byte-identical).
+    Three scores per cell (i = residues consumed, j = profile positions
+    consumed), each the best path ending in that state:
 
-    Boundaries encode free N-terminal flanks: dp_M[0, :] = 0 (skip any profile
-    prefix) and dp_M[:, 0] = 0 (skip any sequence prefix). dp_I/dp_D start at
-    -inf everywhere.
+      M(i, j)  residue i aligned to position j; entered diagonally from any state
+      I(i, j)  residue i inserted after position j; opened from M or extended
+      D(i, j)  position j skipped; opened from M or extended
+
+    Row 0 and column 0 of M are 0, so the alignment may skip any profile prefix
+    or sequence prefix (free N-terminal flanks); I and D start at -inf. Only
+    the previous row is needed to fill the next, so each state keeps two rows,
+    and the traceback choices go into one packed int8 matrix (bit layout
+    above). The best cell of any state is tracked as the rows are filled.
 
     fastmath is safe here: the -inf sentinel is a finite float32 (-1e30), no
     NaN/inf ever enters the recurrence, and every branch is a plain >= on
@@ -254,46 +257,42 @@ def _nw_forward(seq_enc, pssm, gaps):  # type: ignore[no-untyped-def]
         cur_M[0] = np.float32(0.0)                        # column 0: free sequence prefix
         cur_I[0] = _NEG_INF
         cur_D[0] = _NEG_INF
+        # DP column j is profile position j - 1 of the PSSM and the gap costs.
         for j in range(1, M + 1):
             emit = pssm[aa, j - 1] if aa >= 0 else unknown_emit
-
-            fM = prev_M[j - 1]
-            fI = prev_I[j - 1] - gaps.im_cost[j - 1]
-            fD = prev_D[j - 1] - gaps.dm_cost[j - 1]
-            if fM >= fI and fM >= fD:
-                vM = emit + fM
-                packed = _ST_M
-            elif fI >= fD:
-                vM = emit + fI
-                packed = _ST_I
+            from_M = prev_M[j - 1]
+            from_I = prev_I[j - 1] - gaps.im_cost[j - 1]
+            from_D = prev_D[j - 1] - gaps.dm_cost[j - 1]
+            if from_M >= from_I and from_M >= from_D:
+                score_M, tb_cell = emit + from_M, _ST_M
+            elif from_I >= from_D:
+                score_M, tb_cell = emit + from_I, _ST_I
             else:
-                vM = emit + fD
-                packed = _ST_D
-            cur_M[j] = vM
+                score_M, tb_cell = emit + from_D, _ST_D
+            cur_M[j] = score_M
 
-            oi = prev_M[j] - gaps.ins_open[j - 1]
-            ei = prev_I[j] - gaps.ins_ext[j - 1]
-            if oi >= ei:
-                vI = oi
+            open_I = prev_M[j] - gaps.ins_open[j - 1]
+            extend_I = prev_I[j] - gaps.ins_ext[j - 1]
+            if open_I >= extend_I:
+                score_I = open_I
             else:
-                vI = ei
-                packed |= _TB_I_FROM_I
-            cur_I[j] = vI
+                score_I = extend_I
+                tb_cell |= _TB_I_FROM_I
+            cur_I[j] = score_I
 
-            od = cur_M[j - 1] - gaps.del_open[j - 1]
-            ed = cur_D[j - 1] - gaps.del_ext[j - 1]
-            if od >= ed:
-                vD = od
+            open_D = cur_M[j - 1] - gaps.del_open[j - 1]
+            extend_D = cur_D[j - 1] - gaps.del_ext[j - 1]
+            if open_D >= extend_D:
+                score_D = open_D
             else:
-                vD = ed
-                packed |= _TB_D_FROM_D
-            cur_D[j] = vD
+                score_D = extend_D
+                tb_cell |= _TB_D_FROM_D
+            cur_D[j] = score_D
 
-            tb[i, j] = packed
-
-            best = _keep_best(best, vM, i, j, _ST_M)
-            best = _keep_best(best, vI, i, j, _ST_I)
-            best = _keep_best(best, vD, i, j, _ST_D)
+            tb[i, j] = tb_cell
+            best = _keep_best(best, score_M, i, j, _ST_M)
+            best = _keep_best(best, score_I, i, j, _ST_I)
+            best = _keep_best(best, score_D, i, j, _ST_D)
 
         prev_M, cur_M = cur_M, prev_M
         prev_I, cur_I = cur_I, prev_I
@@ -338,9 +337,10 @@ def _traceback(tb, best):  # type: ignore[no-untyped-def]
     st_path = np.empty(max_path, dtype=np.int8)
     n = 0
 
-    while i > 0:
-        if state != _ST_I and j <= 0:
-            break
+    # Step back one column at a time until the path reaches row 0 (free
+    # profile prefix) or column 0 (free sequence prefix); an insertion stays
+    # in its column, so only reaching row 0 ends it.
+    while i > 0 and (j > 0 or state == _ST_I):
         j_path[n]  = j
         si_path[n] = -1 if state == _ST_D else i - 1
         st_path[n] = state
@@ -362,12 +362,15 @@ def _traceback(tb, best):  # type: ignore[no-untyped-def]
     si_path = si_path[:n][::-1]
     st_path = st_path[:n][::-1]
 
-    last_M_j = -1
+    # An insertion is opened from a match in its own column, so after the
+    # first match every insertion moves one column on. Insertions before it
+    # (a sequence prefix inserted off row 0) keep their column.
+    seen_match = False
     for k in range(n):
         if st_path[k] == _ST_M:
-            last_M_j = j_path[k]
-        elif st_path[k] == _ST_I and last_M_j >= 0:
-            j_path[k] = last_M_j + 1
+            seen_match = True
+        elif st_path[k] == _ST_I and seen_match:
+            j_path[k] += 1
 
     return j_path, si_path, st_path
 

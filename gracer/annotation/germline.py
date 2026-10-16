@@ -249,11 +249,19 @@ _D_MIN_SCORE = {"H": 4, "B": 3, "D": 3}
 # Each D of a D-D pair must reach this on its own. At 4, real repertoires get
 # D-D calls about as often as shuffled junctions do.
 _D2_MIN_SCORE = 5
-# Inverted D (reverse-complement frames) scores this much less, so it needs one
-# more matching residue than a forward D and loses ties to one. Scored equally
-# it won 8% of calls; inverted D is 0.07-1.2% of repertoires (Prabakaran et al.
-# 2025, Commun. Biol. 8:133).
-_D_INVERTED_PENALTY = 1
+# Inverted D (reverse-complement frames) scores this much less, so it needs two
+# more matching residues than a forward D (raw >= 6, an 18-nt span) and loses
+# ties to one. Set from the shuffled-junction null over 984k sequences in six
+# repertoires (benchmarks/qualitative/d_call_agreement.py): unpenalised, and at
+# a penalty of 1, inverted calls ran at 0.86x and 0.74x the chance rate, so
+# neither was distinguishable from noise; at 2 they run at 2.45x (1.63x
+# excluding the dataset the value was explored on) with no change in D rate or
+# germline agreement. Treat that ratio as a floor -- a shuffled junction has no
+# genuine forward D to outscore a spurious inverted hit, so the null
+# over-produces them. Sensitivity is low by design, and nucleotide data stays
+# the right instrument for inverted D (Prabakaran et al. 2025, Commun. Biol.
+# 8:133 identify it with a 12-20 nt BLASTn bar at >=90% identity).
+_D_INVERTED_PENALTY = 2
 # V/J anchoring scores -2 per mismatch, so one somatic mutation does not end
 # the germline-explained stretch but a run of N additions does.
 _EDGE_MISMATCH = 2

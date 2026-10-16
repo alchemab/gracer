@@ -54,6 +54,12 @@ DATASETS = {
         DATA_DIR / "hiv_bulk" / "SRR6206386_CAP351_Heavy_Bulk.csv.gz",
         DATA_DIR / "hiv_bulk" / "SRR6266461_CAP256_Heavy_Bulk.csv.gz",
     ],
+    # Rubelt et al. 2016 twin-cohort heavy chains, already split by isotype in
+    # OAS. IGHM/IGHD approximate the naive compartment and the class-switched
+    # isotypes the memory one, which is what lets a reported naive-vs-memory
+    # difference be checked without needing per-cell annotation.
+    "rubelt_naive": sorted((DATA_DIR / "rubelt_2016").glob("*_Heavy_IGH[MD].csv.gz")),
+    "rubelt_memory": sorted((DATA_DIR / "rubelt_2016").glob("*_Heavy_IGH[GAE].csv.gz")),
 }
 
 SCHEME = "imgt"

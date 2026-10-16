@@ -53,6 +53,9 @@ _SPECS = {
     "oas_heavy": ("", "H"),
     "paired": ("_heavy", "H"),
     "ots_paired": ("_beta", "B"),
+    "hiv_bulk_heavy": ("", "H"),
+    "rubelt_naive": ("", "H"),
+    "rubelt_memory": ("", "H"),
 }
 _COLS = [
     "sequence_alignment_aa",
@@ -84,12 +87,20 @@ def load_reference(dataset: str, n: int) -> pd.DataFrame:
     paths = DATASETS[dataset]
     paths = paths if isinstance(paths, list) else [paths]
     frames = []
+    kept = 0
     for p in paths:
         df = pd.read_csv(p, skiprows=1, usecols=[c + suffix for c in _COLS], low_memory=False)
-        frames.append(df.rename(columns={c + suffix: c for c in _COLS}))
+        df = df.rename(columns={c + suffix: c for c in _COLS})
+        df = df[df["productive"].astype(str).isin(["T", "True"])]
+        df = df.dropna(subset=["sequence_alignment_aa", "cdr3_aa", "cdr3_start"])
+        frames.append(df)
+        kept += len(df)
+        # Filter per file and stop once there is enough, so a many-file dataset
+        # (rubelt_2016 is 1 GB over 63 files) is not all held in memory to serve
+        # a small --n. The margin covers duplicates removed across files.
+        if kept >= n * 1.2:
+            break
     df = pd.concat(frames, ignore_index=True)
-    df = df[df["productive"].astype(str).isin(["T", "True"])]
-    df = df.dropna(subset=["sequence_alignment_aa", "cdr3_aa", "cdr3_start"])
     df = df.drop_duplicates("sequence_alignment_aa").head(n).reset_index(drop=True)
     return df
 
@@ -178,9 +189,15 @@ def gracer_d_calls(seqs: list[str], chain: str, ncpu: int) -> list[dict]:
                 "g_d_frame": gl.get("d_frame"),
                 "g_d2_call": d.d2_call if d is not None else None,
                 "g_d2_window": gl.get("d2_region_seq") or None,
+                "g_d2_frame": gl.get("d2_frame"),
             }
         )
     return out
+
+
+def _pair_has_inverted(df: pd.DataFrame) -> pd.Series:
+    """Rows whose D call has an inverted member on either side of the pair."""
+    return (df["g_d_frame"].fillna(0) < 0) | (df["g_d2_frame"].fillna(0) < 0)
 
 
 def score(df: pd.DataFrame) -> dict:
@@ -194,9 +211,16 @@ def score(df: pd.DataFrame) -> dict:
         "gracer_d2_rate": round(float(df["g_d2_call"].notna().mean()), 4),
         "cdr3_match_rate": round(float(df["cdr3_match"].mean()), 4),
         "reverse_frame_rate": round(float((df["g_d_frame"].fillna(0) < 0).mean()), 4),
+        "reverse_frame_n": int((df["g_d_frame"].fillna(0) < 0).sum()),
         "inverted_share_of_calls": round(
             float((df["g_d_frame"] < 0).sum() / max(1, df["g_d_call"].notna().sum())),
             4,
+        ),
+        # A D-D fusion with an inverted member is two rare events at once, so it
+        # needs its own null comparison rather than D1's.
+        "d2_reverse_frame_n": int((df["g_d2_frame"].fillna(0) < 0).sum()),
+        "d2_pair_any_reverse_n": int(
+            (df["g_d2_call"].notna() & _pair_has_inverted(df)).sum(),
         ),
         "strata": {},
     }
@@ -273,6 +297,12 @@ def main() -> None:
     ap.add_argument("--ncpu", type=int, default=8)
     ap.add_argument("--label", required=True, help="Key for this run in the results JSON")
     ap.add_argument("--no-null", action="store_true", help="Skip the shuffled-junction null")
+    ap.add_argument(
+        "--null-reps",
+        type=int,
+        default=1,
+        help="Shuffled-junction replicates, for a spread on small counts",
+    )
     ap.add_argument("--per-seq-out", type=Path, help="Optional TSV of per-sequence calls")
     ap.add_argument("--outdir", type=Path, default=RESULTS_DIR)
     args = ap.parse_args()
@@ -285,12 +315,35 @@ def main() -> None:
     summary = {"real": score(real)}
 
     if not args.no_null:
-        rng = random.Random(SEED)
-        shuffled = [shuffled_sequence(r, rng) for r in df.itertuples(index=False)]
-        null_calls = pd.DataFrame(gracer_d_calls(shuffled, chain, args.ncpu))
-        summary["null"] = {
-            "gracer_d_rate": round(float(null_calls["g_d_call"].notna().mean()), 4),
-            "gracer_d2_rate": round(float(null_calls["g_d2_call"].notna().mean()), 4),
+        # Inverted and D-D counts are small enough that one shuffle gives no
+        # sense of its own spread, so each replicate is reported separately and
+        # the summary carries the mean.
+        reps = []
+        for rep in range(args.null_reps):
+            rng = random.Random(SEED + rep)
+            shuffled = [shuffled_sequence(r, rng) for r in df.itertuples(index=False)]
+            null_calls = pd.DataFrame(gracer_d_calls(shuffled, chain, args.ncpu))
+            reps.append(
+                {
+                    "gracer_d_rate": round(float(null_calls["g_d_call"].notna().mean()), 4),
+                    "gracer_d2_rate": round(float(null_calls["g_d2_call"].notna().mean()), 4),
+                    # The chance rate of an inverted call, to compare against the
+                    # real data's reverse_frame_rate: an inverted D is only
+                    # evidence of anything if it is called more often than on a
+                    # shuffled junction.
+                    "reverse_frame_rate": round(
+                        float((null_calls["g_d_frame"].fillna(0) < 0).mean()), 4
+                    ),
+                    "reverse_frame_n": int((null_calls["g_d_frame"].fillna(0) < 0).sum()),
+                    "d2_reverse_frame_n": int((null_calls["g_d2_frame"].fillna(0) < 0).sum()),
+                    "d2_pair_any_reverse_n": int(
+                        (null_calls["g_d2_call"].notna() & _pair_has_inverted(null_calls)).sum(),
+                    ),
+                }
+            )
+            print(f"  null rep {rep + 1}/{args.null_reps}: {reps[-1]}", flush=True)
+        summary["null"] = {k: round(sum(r[k] for r in reps) / len(reps), 4) for k in reps[0]} | {
+            "reps": reps
         }
 
     print(json.dumps(summary, indent=2))

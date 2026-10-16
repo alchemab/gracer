@@ -196,8 +196,12 @@ The CDR3 is read as V tail, N, D, N, J head. Residues the assigned V and J
 germlines explain are set aside, and each D translation, in all six frames,
 is aligned ungapped to the rest, scoring +1 per matching residue and -1 per
 mismatch over its best stretch (so trimmed D ends cost nothing). An inverted
-D (reverse-complement frame, negative `d_frame`) scores 1 less, so it needs
-one more matching residue than a forward D and loses ties to one. `d_call` is
+D (reverse-complement frame, negative `d_frame`) scores 2 less, so it needs
+two more matching residues than a forward D and loses ties to one. Inverted
+calls are deliberately low-sensitivity: against a shuffled-junction null over
+984k sequences they are enriched about 2x, where a smaller penalty left them
+indistinguishable from chance, so nucleotide data remains the better
+instrument for inverted D. `d_call` is
 the best stretch scoring at least 4 (IGH) or 3 (TRB, TRD, whose D genes
 translate to only 3-5 residues). A D-D fusion is reported only when two
 non-overlapping stretches each score at least 5 and together outscore the

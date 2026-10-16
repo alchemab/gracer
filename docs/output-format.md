@@ -45,7 +45,7 @@ V/J columns are populated with `--assign-germline`. D gene columns (`d_call`, `d
 | `d_call_species` | Species of the assigned D gene |
 | `d_aa_identity` | Fractional amino-acid identity of the matched CDR3 stretch to the D germline (`d_identity` on `igblastn`, nucleotide) |
 | `d_aa_mismatch` | Mismatch count in the matched CDR3 stretch |
-| `d_frame` | Reading frame of the D gene (1/2/3 forward, -1/-2/-3 inverted, i.e. reverse complement) |
+| `d_frame` | Reading frame of the D gene (1/2/3 forward, -1/-2/-3 inverted, i.e. reverse complement). Inverted calls are held to a higher bar and are low-sensitivity; see the D-call note in [python-api.md](python-api.md#domainresult) |
 | `d2_call` | Second D gene of a candidate D-D fusion, 3' of `d_call` and not overlapping it. NT-level validation is recommended before treating any specific call as a confirmed D-D fusion |
 | `d2_call_species` | Species of the assigned second D gene |
 | `d2_aa_identity` | Fractional amino-acid identity of the second D gene CDR3 window |

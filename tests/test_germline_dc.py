@@ -185,10 +185,11 @@ class TestDGeneCall:
         assert dom.d_frame == -3
         assert dom.germlines["d_region_seq"] == "SSSYHHYNI"
 
-    def test_inverted_d_needs_one_residue_more_than_forward(self):
-        # Four exact residues call a forward D (score 4) but not an inverted one (4 - 1).
-        assert self._number("RGP" + "SYHH" + "P" + self.J).d_call is None
-        assert self._number("RGP" + "SYHHY" + "P" + self.J).d_frame == -3
+    def test_inverted_d_needs_two_residues_more_than_forward(self):
+        # Four exact residues call a forward D (score 4); an inverted one needs
+        # six, since _D_INVERTED_PENALTY costs it 2 (5 - 2 is under the bar).
+        assert self._number("RGP" + "SYHHY" + "P" + self.J).d_call is None
+        assert self._number("RGP" + "SYHHYN" + "P" + self.J).d_frame == -3
 
     def test_j_encoded_residues_are_not_called_d(self):
         # IGHJ6 contributes YYYYYGMDV to the CDR3; IGHD3 frames are Y-rich too.

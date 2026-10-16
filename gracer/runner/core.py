@@ -109,6 +109,7 @@ def _for_input(result: SequenceResult, sequence: str, sequence_id: str) -> Seque
         hit_table=result.hit_table,
         unnumbered_domains=result.unnumbered_domains,
         sequence_id=sequence_id,
+        nucleotide=result.nucleotide,
     )
 
 

@@ -62,6 +62,12 @@ class GermlinesDict(TypedDict, total=False):
     # igblastn only: gene identities are nucleotide, so they go out under the
     # AIRR names (v_identity, ...) rather than the v_aa_identity extensions.
     _igblast_nucleotide: bool
+    # igblastn only: IgBLAST's oriented read (reverse-complemented when
+    # rev_comp, which sequence_start/end index) and its amino-acid translation
+    # from the V start in the V frame to the end of the read.
+    _igblast_sequence: str | None
+    _igblast_sequence_aa: str | None
+    _igblast_rev_comp: bool | None
 
 
 # ── Read-only accessors ───────────────────────────────────────────────────────
@@ -472,6 +478,18 @@ class DomainResult:
         return self.germlines.get("_igblast_j_germline_end")
 
     @property
+    def translation(self) -> str | None:
+        """IgBLAST's amino-acid translation of the read, from the V start in the
+        V frame to the end of the read (igblastn only). Feed it to the
+        hmmer/nw backends to number a nucleotide read."""
+        return self.germlines.get("_igblast_sequence_aa")
+
+    @property
+    def rev_comp(self) -> bool | None:
+        """True when IgBLAST reverse-complemented the read (igblastn only)."""
+        return self.germlines.get("_igblast_rev_comp")
+
+    @property
     def v_numbering_start(self) -> int | None:
         """First scheme position covered in the V region, or None if absent."""
         covered = self._covered("v")
@@ -518,6 +536,9 @@ class SequenceResult:
     # tabular ``id_column`` value (else the row index), the ID of an
     # ``(id, sequence)`` pair, or the 0-based index of a plain sequence.
     sequence_id: str | None = None
+    # True when ``sequence`` is nucleotide (the igblastn backend), so the
+    # writers put it in AIRR ``sequence`` rather than ``sequence_aa``.
+    nucleotide: bool = False
 
     def _domain0(self) -> "DomainResult | None":
         if len(self.domains) > 1:
@@ -589,6 +610,8 @@ class SequenceResult:
     v_germline_end = _FromDomain0[int]()
     j_germline_start = _FromDomain0[int]()
     j_germline_end = _FromDomain0[int]()
+    translation = _FromDomain0[str]()
+    rev_comp = _FromDomain0[bool]()
     v_numbering_start = _FromDomain0[int]()
     v_numbering_end = _FromDomain0[int]()
     j_numbering_start = _FromDomain0[int]()

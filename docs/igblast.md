@@ -48,6 +48,16 @@ results = number(aa_sequences, backend="igblastp")
 results = number(nt_sequences, backend="igblastn")
 ```
 
+igblastn does not number. To number nucleotide reads, take IgBLAST's translation (`translation` on the result, the `sequence_aa` column in the output) and pass it to `hmmer` or `nw`:
+
+```python
+nt = number(nt_sequences, backend="igblastn")
+aa = [(r.sequence_id, r.translation) for r in nt if r.translation]
+results = number(aa, assign_germline=True)
+```
+
+The translation runs from the V start in the V frame to the end of the read, so a 5′ leader is dropped and a 3′ constant region is kept. A read with a frameshift translates out of frame past the indel and will usually not number.
+
 ---
 
 ## Differences from the HMM pipeline

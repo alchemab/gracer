@@ -177,7 +177,8 @@ def to_dataframe(
     (values kept as native types — None instead of empty string), plus
     numbered position columns and optional region columns:
 
-        sequence_id, sequence_aa, annotated, domain_idx,
+        sequence_id, [sequence,] sequence_aa, [rev_comp,]  (sequence / rev_comp: igblastn)
+        annotated, domain_idx,
         productive, stop_codon, contains_x, complete_vdj,
         truncation_nterm, truncation_cterm, vhh_score,
         locus, hmm_species, top_score, evalue, bitscore,

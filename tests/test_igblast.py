@@ -95,6 +95,53 @@ def test_airr_row_to_domain_unknown_locus_defaults_to_heavy():
     assert domain.chain_type == "H"
 
 
+def _reverse_complemented_row() -> dict[str, str]:
+    """IgBLAST's AIRR row for a reverse-complemented read: ``sequence`` is the
+    read as IgBLAST oriented it, and the coordinates index that, not the input."""
+    row = _minimal_airr_row()
+    row["sequence"] = "AC" + "GAGGTGCAG" * 13
+    row["sequence_aa"] = "EVQLVESGGGLVQPGGSLRLSCAAS"
+    row["rev_comp"] = "T"
+    return row
+
+
+def test_airr_row_to_domain_keeps_igblast_orientation_and_translation():
+    domain = _airr_row_to_domain(_reverse_complemented_row(), "AAA")
+    assert domain is not None
+    assert domain.rev_comp is True
+    assert domain.translation == "EVQLVESGGGLVQPGGSLRLSCAAS"
+    assert domain.germlines["_igblast_sequence"] == "AC" + "GAGGTGCAG" * 13
+
+
+def test_igblastn_rows_put_nucleotides_in_sequence_and_translation_in_sequence_aa():
+    """The AIRR ``sequence_aa`` column holds IgBLAST's translation, so it can be
+    fed straight to the hmmer/nw backends; the read goes in ``sequence``."""
+    import pandas as pd
+
+    from gracer.annotation.igblast import _sequence_result
+    from gracer.output.writers import to_dataframe
+
+    read = "CTGCACCTC" * 13 + "GT"
+    hit = _sequence_result(read, _airr_row_to_domain(_reverse_complemented_row(), read), True)
+    miss = _sequence_result("ACGTACGT", None, nucleotide=True)
+    df = to_dataframe([hit, miss], seq_ids=["hit", "miss"])
+    assert list(df.columns[:4]) == ["sequence_id", "sequence", "sequence_aa", "rev_comp"]
+    assert df.loc[0, "sequence"] == "AC" + "GAGGTGCAG" * 13
+    assert df.loc[0, "sequence_aa"] == "EVQLVESGGGLVQPGGSLRLSCAAS"
+    assert bool(df.loc[0, "rev_comp"]) is True
+    assert df.loc[1, "sequence"] == "ACGTACGT"
+    assert pd.isna(df.loc[1, "sequence_aa"])
+
+
+def test_amino_acid_rows_have_no_nucleotide_columns():
+    from gracer.annotation.igblast import _sequence_result
+    from gracer.output.writers import to_dataframe
+
+    df = to_dataframe([_sequence_result("EVQLVESGG", None)], seq_ids=["aa"])
+    assert "sequence" not in df.columns and "rev_comp" not in df.columns
+    assert df.loc[0, "sequence_aa"] == "EVQLVESGG"
+
+
 def _has_igblastp_ready() -> bool:
     if not shutil.which("igblastp"):
         return False
@@ -231,3 +278,7 @@ def test_run_igblastn_reports_cdr3_and_junction():
     assert domain.cdr3_aa == "ARMVIARQHLWFDS"
     assert domain.germlines["_igblast_junction_aa"] == "CARMVIARQHLWFDSW"
     assert domain.fwr4_aa.startswith("WGQG")
+    assert domain.rev_comp is False
+    assert domain.translation == domain.fwr1_aa + "".join(
+        getattr(domain, f"{r}_aa") for r in ("cdr1", "fwr2", "cdr2", "fwr3", "cdr3", "fwr4")
+    )

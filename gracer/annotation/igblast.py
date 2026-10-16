@@ -398,12 +398,15 @@ def _merge_ig_tcr(
     return merged
 
 
-def _sequence_result(sequence: str, domain: DomainResult | None) -> SequenceResult:
+def _sequence_result(
+    sequence: str, domain: DomainResult | None, nucleotide: bool = False
+) -> SequenceResult:
     return SequenceResult(
         sequence=sequence,
         domains=[domain] if domain is not None else [],
         top_score=0.0,
         hit_table=[],
+        nucleotide=nucleotide,
     )
 
 
@@ -681,6 +684,9 @@ def _airr_row_to_domain(row: dict[str, str], sequence: str) -> DomainResult | No
     germlines["_igblast_j_germline_start"] = j_germ_start
     germlines["_igblast_j_germline_end"] = j_germ_end
     germlines["_igblast_nucleotide"] = True
+    germlines["_igblast_sequence"] = _str_field(row.get("sequence", ""))
+    germlines["_igblast_sequence_aa"] = _str_field(row.get("sequence_aa", ""))
+    germlines["_igblast_rev_comp"] = _bool_field(row.get("rev_comp", "F"))
 
     return DomainResult(
         numbering=[],
@@ -770,5 +776,5 @@ def run_igblastn(
         if row is not None:
             aa_seq = _str_field(row.get("sequence_aa", "")) or nt_seq
             domain = _airr_row_to_domain(row, aa_seq)
-        results.append(_sequence_result(nt_seq, domain))
+        results.append(_sequence_result(nt_seq, domain, nucleotide=True))
     return results

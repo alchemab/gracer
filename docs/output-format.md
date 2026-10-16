@@ -4,9 +4,9 @@
 
 GRACER is an **amino-acid-first** tool. Its TSV output is **AIRR-schema-conformant for the amino-acid-derivable subset** of the [AIRR Community rearrangement schema](https://docs.airr-community.org/en/stable/datarep/rearrangements.html): field names, types, T/F booleans, empty-string nulls, 1-based coordinates, and locus names (`IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD`) all follow the standard. Germline references default to IMGT/GENE-DB (canonical IMGT allele nomenclature); OGRDB, the AIRR Community-endorsed germline database, is a first-class opt-in source configured via `build_config.yml`.
 
-**This is not equivalent to full AIRR compliance or AIRR Software WG endorsement.** The rearrangement schema marks several nucleotide-level fields as MANDATORY, which GRACER cannot produce from amino-acid input: `sequence` (NT), `rev_comp`, `sequence_alignment`, `germline_alignment`, `junction` (NT), and the CIGAR strings (`v_cigar`, `d_cigar`, `j_cigar`). The `productive` flag likewise has a nucleotide-level definition in AIRR (V-J in-frame, no stop codons, `junction % 3 == 0`) that an AA-only tool can only approximate.
+**This is not equivalent to full AIRR compliance or AIRR Software WG endorsement.** The rearrangement schema marks several nucleotide-level fields as MANDATORY, which GRACER cannot produce from amino-acid input: `sequence` (NT) and `rev_comp` (both written on `igblastn` only), `sequence_alignment`, `germline_alignment`, `junction` (NT), and the CIGAR strings (`v_cigar`, `d_cigar`, `j_cigar`). The `productive` flag likewise has a nucleotide-level definition in AIRR (V-J in-frame, no stop codons, `junction % 3 == 0`) that an AA-only tool can only approximate.
 
-The nucleotide `--backend igblastn` engine reads IgBLAST's official AIRR (outfmt 19) output, and from it writes nucleotide gene identities (`v_identity`, …) and germline-reference coordinates (`v_germline_start`, …) under their AIRR names. It writes the same column set as the other backends otherwise: IgBLAST's nucleotide alignments, nucleotide junction and CIGAR strings are not carried through.
+The nucleotide `--backend igblastn` engine reads IgBLAST's official AIRR (outfmt 19) output, and from it writes nucleotide gene identities (`v_identity`, …) and germline-reference coordinates (`v_germline_start`, …) under their AIRR names. It also writes the read as IgBLAST oriented it to `sequence` (reverse-complemented when `rev_comp` is `T`; `sequence_start`/`sequence_end` index this, not the raw input), and IgBLAST's translation to `sequence_aa`. It writes the same column set as the other backends otherwise: IgBLAST's nucleotide alignments, nucleotide junction and CIGAR strings are not carried through.
 
 The output also includes GRACER-specific extension columns (e.g. `hmm_species`, `v_call_species`, `v_aa_mismatch`, `annotated`) alongside the AIRR-standard field names and numbered position columns.
 
@@ -23,7 +23,9 @@ V/J columns are populated with `--assign-germline`. D gene columns (`d_call`, `d
 | Column | Description |
 | --- | --- |
 | `sequence_id` | Input sequence identifier |
-| `sequence_aa` | Input sequence |
+| `sequence` | Nucleotide read as IgBLAST oriented it (`igblastn` only) |
+| `sequence_aa` | Input sequence. On `igblastn`, IgBLAST's translation from the V start, in the V frame, to the end of the read (a 5′ leader is dropped, a 3′ constant region kept); empty when no V gene was found |
+| `rev_comp` | `T` when IgBLAST reverse-complemented the read (`igblastn` only) |
 | `locus` | AIRR locus name (e.g. `IGH`) |
 | `hmm_species` | Species assigned by the HMM hit |
 | `top_score` | Best bitscore seen for the query, regardless of threshold. See *Score fields* below |

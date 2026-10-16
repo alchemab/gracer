@@ -16,7 +16,9 @@ from .regions import REGION_LABELS
 # Meta fields output in non-strict mode (preserves all GRACER extensions).
 _META_FIELDS = [
     "sequence_id",
+    "sequence",
     "sequence_aa",
+    "rev_comp",
     "annotated",
     "domain_idx",
     "productive",
@@ -80,7 +82,7 @@ _REGION_META_FIELDS = ["junction_aa", "junction_aa_length"] + [
 ]
 
 _TSV_BOOL_FIELDS = frozenset(
-    {"annotated", "productive", "stop_codon", "contains_x", "complete_vdj"}
+    {"rev_comp", "annotated", "productive", "stop_codon", "contains_x", "complete_vdj"}
 )
 
 # aa byte → 'x' for every residue, '-' kept: the gap pattern of a domain,
@@ -113,7 +115,11 @@ def _domain_meta_row(
     nt = bool(gl.get("_igblast_nucleotide"))
     row: dict[str, Any] = {
         "sequence_id": seq_id,
-        "sequence_aa": result.sequence,
+        # igblastn: IgBLAST's oriented read, which sequence_start/end index,
+        # and its translation; every other backend's input is amino-acid.
+        "sequence": gl.get("_igblast_sequence") if nt else None,
+        "sequence_aa": gl.get("_igblast_sequence_aa") if nt else result.sequence,
+        "rev_comp": gl.get("_igblast_rev_comp") if nt else None,
         "annotated": True,
         "domain_idx": domain_idx,
         "productive": domain.productive,
@@ -186,7 +192,8 @@ def _unannotated_row(result: "SequenceResult", seq_id: Any) -> dict[str, Any]:
     the best score found, useful for diagnosing near misses."""
     return {
         "sequence_id": seq_id,
-        "sequence_aa": result.sequence,
+        "sequence": result.sequence if result.nucleotide else None,
+        "sequence_aa": None if result.nucleotide else result.sequence,
         "annotated": False,
         "top_score": result.top_score or None,
     }

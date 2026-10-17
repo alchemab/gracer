@@ -20,6 +20,10 @@ identity, with composition reported as downstream characterisation of hits
 already identified. It only means the composition cannot be borrowed as
 independent support.)
 
+gracer no longer calls inverted D (see ``_d_table`` in
+``gracer/annotation/germline.py``), so the called arm now finds none; the
+germline arm still runs.
+
 What the script is still good for:
 
 - **germline reference**: the orientation skew of the D translations
@@ -95,15 +99,14 @@ def germline_skew() -> dict:
     gl._ensure_loaded()
     inv_rows: list[str] = []
     fwd_rows: list[str] = []
-    for (gene_type, _chain, _species), tables in gl._dc_germlines_np.items():
-        if gene_type != "D":
-            continue
-        for table in tables:
-            matrix, inverted = table["matrix_t"].T, table["inverted"]
-            for row, is_inv in zip(matrix, inverted):
-                # Padding is 0 and stop codons are 1; neither is a residue.
-                seq = "".join(chr(c) for c in row if c > 1)
-                (inv_rows if is_inv else fwd_rows).append(seq)
+    # Read the database, not the scoring tables: those keep only forward frames.
+    for by_species in gl.all_germlines["D"].values():
+        for alleles in by_species.values():
+            for allele, seq in alleles.items():
+                if "_rf" in allele:
+                    inv_rows.append(seq.replace("X", ""))
+                elif "_f" in allele:
+                    fwd_rows.append(seq.replace("X", ""))
     inv, fwd = composition(inv_rows), composition(fwd_rows)
     return {
         "n_inverted_rows": len(inv_rows),

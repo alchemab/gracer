@@ -191,17 +191,23 @@ One numbered variable domain. Multiple `DomainResult` objects appear in `Sequenc
 | `translation` | `str \| None` | `igblastn` only: IgBLAST's amino-acid translation of the read, from the V start in the V frame to the end of the read. Pass it to `hmmer`/`nw` to number the read |
 | `rev_comp` | `bool \| None` | `igblastn` only: True when IgBLAST reverse-complemented the read; `start`/`end` then index the reverse complement |
 
-**D calls are made on amino acids and are left empty without enough evidence.**
+**D calls are an amino-acid-level hint, not a gene-usage estimate.** A D
+segment contributes only a few residues after trimming, so most CDR3s get no
+call: 25-60% of human IGH sequences receive one across the repertoires
+tested, where IgBLAST on nucleotides assigns a D to ~97% (OAS). Where
+IgBLAST's D is at least 12 nt with at most one mismatch, the gracer call
+contains IgBLAST's gene about 79% of the time; below 12 nt the calls are at
+about the chance rate. Whether a D is called depends on how much of it
+survives trimming and how distinctive its translation is, so D usage tallied
+from `d_call` is not comparable to nucleotide tools. For D usage, use nucleotide
+data (`--backend igblastn`).
+
 The CDR3 is read as V tail, N, D, N, J head. Residues the assigned V and J
-germlines explain are set aside, and each D translation, in all six frames,
-is aligned ungapped to the rest, scoring +1 per matching residue and -1 per
-mismatch over its best stretch (so trimmed D ends cost nothing). An inverted
-D (reverse-complement frame, negative `d_frame`) scores 2 less, so it needs
-two more matching residues than a forward D and loses ties to one. Inverted
-calls are deliberately low-sensitivity: against a shuffled-junction null over
-984k sequences they are enriched about 2x, where a smaller penalty left them
-indistinguishable from chance, so nucleotide data remains the better
-instrument for inverted D. `d_call` is
+germlines explain are set aside, and each D translation, in its three forward
+frames, is aligned ungapped to the rest, scoring +1 per matching residue and
+-1 per mismatch over its best stretch (so trimmed D ends cost nothing).
+Inverted D (reverse-complement frames) is not called: on amino acids it cannot
+be told apart from chance. `d_call` is
 the best stretch scoring at least 4 (IGH) or 3 (TRB, TRD, whose D genes
 translate to only 3-5 residues). A D-D fusion is reported only when two
 non-overlapping stretches each score at least 5 and together outscore the

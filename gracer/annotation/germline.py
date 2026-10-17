@@ -80,7 +80,7 @@ _germline_np: dict[tuple[str, str], Any] = {}
 # D/C genes use variable-length raw AA sequences rather than the 128-state
 # IMGT matrices used for V/J.
 # Layout: _dc_germlines_np[("D", chain_type, species)] = [one dict] (see _d_table):
-#   {"alleles": [[(allele, frame), ...] per row], "inverted": (n,) bool,
+#   {"alleles": [[(allele, frame), ...] per row],
 #    "matrix_t": (d_max, n) uint8, "miss_t": (d_max, n, 1) int8}
 # and _dc_germlines_np[("C", chain_type, species)] = list of dicts (one per unique c_len):
 #   {"c_len": int, "alleles": [str, ...], "c_matrix": (n, c_len) uint8}
@@ -153,30 +153,29 @@ def _vj_matrix(gene_type: str, by_species: dict[str, dict[str, str]]) -> dict[st
 
 
 def _d_table(alleles: dict[str, str]) -> list[dict[str, Any]]:
-    """D translations of one chain type and species in all six frames
-    (``_f1`` … ``_rf3``, see translate._d_six_frame), as one padded matrix with
-    one row per distinct (translation, orientation).
+    """D translations of one chain type and species in the three forward frames
+    (``_f1`` … ``_f3``, see translate._d_six_frame), as one padded matrix with
+    one row per distinct translation.
 
-    ``inverted`` marks reverse-complement rows, which _score_d_genes holds to a
-    higher bar (_D_INVERTED_PENALTY). ``miss`` is what a non-matching position
+    The database also holds the reverse-complement frames (``_rf1`` … ``_rf3``),
+    which are skipped: inverted D cannot be told from chance on amino acids
+    (benchmarks/qualitative/d_call_agreement.py), and leaving them in the build
+    keeps existing lockfiles valid. ``miss`` is what a non-matching position
     scores: -1, or -d_max at a stop codon so that no stretch runs through one.
     Padding is 0 and stops are 1, so neither ever matches a residue.
     """
-    by_seq: dict[tuple[str, bool], list[tuple[str, int]]] = defaultdict(list)
+    by_seq: dict[str, list[tuple[str, int]]] = defaultdict(list)
     for allele, d_seq in alleles.items():
         m = _D_ALLELE_FRAME_RE.search(allele)
         if m is None:
             continue
-        tag = m.group(1)
-        inverted = tag.startswith("r")
-        frame = -int(tag[-1]) if inverted else int(tag[-1])
-        by_seq[(d_seq, inverted)].append((_D_ALLELE_FRAME_RE.sub("", allele), frame))
+        by_seq[d_seq].append((_D_ALLELE_FRAME_RE.sub("", allele), int(m.group(1))))
     if not by_seq:
         return []
-    rows = sorted((sorted(hits), d_seq, inverted) for (d_seq, inverted), hits in by_seq.items())
-    d_max = max(len(d_seq) for _, d_seq, _ in rows)
+    rows = sorted((sorted(hits), d_seq) for d_seq, hits in by_seq.items())
+    d_max = max(len(d_seq) for _, d_seq in rows)
     matrix = np.zeros((len(rows), d_max), dtype=np.uint8)
-    for i, (_, d_seq, _) in enumerate(rows):
+    for i, (_, d_seq) in enumerate(rows):
         matrix[i, : len(d_seq)] = np.frombuffer(
             d_seq.replace("X", "\x01").encode("ascii"), dtype=np.uint8
         )
@@ -184,8 +183,7 @@ def _d_table(alleles: dict[str, str]) -> list[dict[str, Any]]:
     # Stored transposed, (d_max, n_rows): see _d_scores.
     return [
         {
-            "alleles": [hits for hits, _, _ in rows],
-            "inverted": np.array([inverted for _, _, inverted in rows]),
+            "alleles": [hits for hits, _ in rows],
             "matrix_t": np.ascontiguousarray(matrix.T),
             "miss_t": np.ascontiguousarray(miss.T)[:, :, None],
         }
@@ -238,7 +236,7 @@ def _build_state_matrix(domains: Sequence[_DomainSpec]) -> np.ndarray:
 # ── D / C gene scoring ────────────────────────────────────────────────────────
 
 _D_CHAINS = frozenset(("H", "B", "D"))
-_D_ALLELE_FRAME_RE = re.compile(r"_(r?f[123])$")
+_D_ALLELE_FRAME_RE = re.compile(r"_f([123])$")
 
 # A D segment scores +1 per residue matching the germline and -1 per mismatch,
 # over the best-scoring stretch of the allele, so trimmed ends cost nothing.
@@ -249,19 +247,6 @@ _D_MIN_SCORE = {"H": 4, "B": 3, "D": 3}
 # Each D of a D-D pair must reach this on its own. At 4, real repertoires get
 # D-D calls about as often as shuffled junctions do.
 _D2_MIN_SCORE = 5
-# Inverted D (reverse-complement frames) scores this much less, so it needs two
-# more matching residues than a forward D (raw >= 6, an 18-nt span) and loses
-# ties to one. Set from the shuffled-junction null over 984k sequences in six
-# repertoires (benchmarks/qualitative/d_call_agreement.py): unpenalised, and at
-# a penalty of 1, inverted calls ran at 0.86x and 0.74x the chance rate, so
-# neither was distinguishable from noise; at 2 they run at 2.45x (1.63x
-# excluding the dataset the value was explored on) with no change in D rate or
-# germline agreement. Treat that ratio as a floor -- a shuffled junction has no
-# genuine forward D to outscore a spurious inverted hit, so the null
-# over-produces them. Sensitivity is low by design, and nucleotide data stays
-# the right instrument for inverted D (Prabakaran et al. 2025, Commun. Biol.
-# 8:133 identify it with a 12-20 nt BLASTn bar at >=90% identity).
-_D_INVERTED_PENALTY = 2
 # V/J anchoring scores -2 per mismatch, so one somatic mutation does not end
 # the germline-explained stretch but a run of N additions does.
 _EDGE_MISMATCH = 2
@@ -405,11 +390,10 @@ def _score_d_genes(
 
     The CDR3 is read as V tail, N, D, N, J head, so residues the assigned V
     and J germlines already explain (*v_tail*, *j_head*) are set aside first and
-    D is sought only in the junction between them. Every D allele, in all six
-    frames, is aligned ungapped and locally: its best-scoring stretch on each
-    diagonal, since exonuclease trimming removes D ends. Inverted frames score
-    _D_INVERTED_PENALTY less. The call is the best single
-    stretch, or two non-overlapping stretches when both reach _D2_MIN_SCORE
+    D is sought only in the junction between them. Every D allele, in its three
+    forward frames, is aligned ungapped and locally: its best-scoring stretch
+    on each diagonal, since exonuclease trimming removes D ends. The call is
+    the best single stretch, or two non-overlapping stretches when both reach _D2_MIN_SCORE
     and together outscore the single one (a D-D fusion is two D genes joined,
     so they cannot share residues).
 
@@ -430,18 +414,15 @@ def _score_d_genes(
     if hi - lo < min_score:
         return None, None
     region = cdr3[lo:hi]
-    raw_matrix, cumulative = _d_scores(region, table)
-    inverted = table["inverted"]
-    rows, cols = np.nonzero(raw_matrix - _D_INVERTED_PENALTY * inverted[:, None] >= min_score)
+    score_matrix, cumulative = _d_scores(region, table)
+    rows, cols = np.nonzero(score_matrix >= min_score)
     if not len(rows):
         return None, None
-    raw = raw_matrix[rows, cols].astype(np.int32)
-    forward = ~inverted[rows]
-    score = raw - _D_INVERTED_PENALTY * ~forward
+    score = score_matrix[rows, cols].astype(np.int32)
     start, end = _d_spans(cumulative, rows, cols)
-    # Higher score first; at equal score forward before inverted, then the
-    # longer stretch, then the row that sorts first (argmax takes the first).
-    rank = ((score * 2 + forward) * 64 + (end - start)).astype(np.int64)
+    # Higher score first, then the longer stretch, then the row that sorts
+    # first (argmax takes the first).
+    rank = (score * 64 + (end - start)).astype(np.int64)
 
     def hit(k: int) -> _DHit:
         s, e = int(start[k]), int(end[k])
@@ -449,7 +430,7 @@ def _score_d_genes(
         names = sorted({a for r in rows[tied] for a, _ in table["alleles"][r]})
         allele, frame = table["alleles"][rows[k]][0]
         # Every position inside a stretch is a match (+1) or a mismatch (-1).
-        identity = (int(raw[k]) + e - s) / (2 * (e - s))
+        identity = (int(score[k]) + e - s) / (2 * (e - s))
         return _DHit(allele, identity, region[s:e], frame, [(species, a) for a in names])
 
     single = _best(rank, np.ones(len(score), dtype=bool))

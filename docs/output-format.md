@@ -41,11 +41,11 @@ V/J columns are populated with `--assign-germline`. D gene columns (`d_call`, `d
 | `fwr1_fill_aa` | For a domain that starts inside IMGT FWR1 (positions 2–26): the FWR1 residues it is missing, from the V call, in order, to go before its first residue (`sequence_start`). Where alleles tied for the call disagree, the residue most of them carry (the first-sorting allele's on an even split). Empty when nothing is missing; empty, with the other fill columns, for a domain that starts later. These residues are inferred, not observed: numbering, regions and identities leave them out. Accuracy, and a comparison with AbLang2: [how_it_works.md](how_it_works.md#fwr1-fill) |
 | `fwr1_fill_ambiguous` | Comma-separated 1-based positions in `fwr1_fill_aa` where the tied alleles disagreed |
 | `fwr1_unfilled` | FWR1 positions left out of the fill because no tied V reference reaches them (some references start inside FWR1). `0` when the fill reaches the start of FWR1 |
-| `d_call` | D gene name (IGH, TRB, TRD only); empty when no stretch of the junction scores high enough. See the D-call note in [python-api.md](python-api.md#domainresult) |
+| `d_call` | D gene name (IGH, TRB, TRD only); empty when no stretch of the junction scores high enough. An amino-acid-level hint, not a gene-usage estimate: see the D-call note in [python-api.md](python-api.md#domainresult) |
 | `d_call_species` | Species of the assigned D gene |
 | `d_aa_identity` | Fractional amino-acid identity of the matched CDR3 stretch to the D germline (`d_identity` on `igblastn`, nucleotide) |
 | `d_aa_mismatch` | Mismatch count in the matched CDR3 stretch |
-| `d_frame` | Reading frame of the D gene (1/2/3 forward, -1/-2/-3 inverted, i.e. reverse complement). Inverted calls are held to a higher bar and are low-sensitivity; see the D-call note in [python-api.md](python-api.md#domainresult) |
+| `d_frame` | Reading frame of the D gene (1, 2 or 3; only forward frames are called, see the D-call note in [python-api.md](python-api.md#domainresult)) |
 | `d2_call` | Second D gene of a candidate D-D fusion, 3' of `d_call` and not overlapping it. NT-level validation is recommended before treating any specific call as a confirmed D-D fusion |
 | `d2_call_species` | Species of the assigned second D gene |
 | `d2_aa_identity` | Fractional amino-acid identity of the second D gene CDR3 window |

@@ -22,8 +22,9 @@
 #   strains: (ogrdb only) List of strain labels matched against
 #            species_subgroup in the OGRDB API.  A single-element list selects
 #            one strain; omit to include all subgroups.
-#   version: (gene_db only) Per-entry snapshot date ("YYYY-MM-DD" or "latest"),
-#            overriding the global gene_db version.
+#   version: (gene_db, v_quest) Per-entry release, overriding the source's
+#            global version: a snapshot date ("YYYY-MM-DD") or "latest", or
+#            for v_quest also an IMGT release string ("202631-1").
 #
 # gene_db  – IMGT/GENE-DB snapshots archived at github.com/JamieHeather/genedb-releases
 #             Broad species coverage, weekly snapshots dating back to 2013.

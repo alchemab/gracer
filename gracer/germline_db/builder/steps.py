@@ -142,15 +142,23 @@ def _plan_sources(
                 entry["loci"] = item["loci"]
             genedb_entries.append(entry)
 
+    # v_quest entries take the global version the same way, so a pinned
+    # v_quest.version (as every vnar preset build sets) is not silently "latest".
+    vquest_species: list[dict[str, Any]] = []
+    if v_quest_cfg.get("enabled", False):
+        vquest_global = v_quest_cfg.get("version", "latest")
+        for item in v_quest_cfg.get("species") or []:
+            item = {"label": item} if isinstance(item, str) else dict(item)
+            item["version"] = str(item.get("version") or vquest_global)
+            vquest_species.append(item)
+
     custom_fasta = _plan_custom_fasta(cfg, base_dir, cli_custom_fasta)
 
     plan = _SourcePlan(
         genedb_entries=genedb_entries,
         ogrdb_species=(ogrdb_cfg.get("species") or []) if ogrdb_cfg.get("enabled", False) else [],
         ogrdb_version=ogrdb_cfg.get("version", "latest"),
-        vquest_species=(v_quest_cfg.get("species") or [])
-        if v_quest_cfg.get("enabled", False)
-        else [],
+        vquest_species=vquest_species,
         custom_fasta=custom_fasta,
         exclude_pseudogenes=bool(filters_cfg.get("exclude_pseudogenes", True)),
         exclude_partial=_partial_mode(filters_cfg.get("exclude_partial", "5prime")),

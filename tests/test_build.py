@@ -601,6 +601,29 @@ class TestPresetsArePinned:
         assert _PRESET_GENEDB_VERSION != "latest"
         assert _PRESET_VQUEST_VERSION != "latest"
 
+    def test_vquest_pin_reaches_the_fetch(self, tmp_path):
+        # The pin used to stop at the config: _plan_sources passed the species
+        # list on without the global version, so a vnar build fetched "latest".
+        from gracer.germline_db.builder.config import _PRESET_VQUEST_VERSION
+        from gracer.germline_db.builder.steps import _plan_sources
+
+        plan = _plan_sources(_expand_presets(["vnar"]), tmp_path, [])
+        assert [s["version"] for s in plan.vquest_species] == [_PRESET_VQUEST_VERSION]
+
+    def test_vquest_per_species_version_wins(self, tmp_path):
+        from gracer.germline_db.builder.steps import _plan_sources
+
+        cfg = _expand_presets(["vnar"])
+        cfg["v_quest"]["species"] = [
+            {"label": "Chondrichthyes", "version": "2026-08-17"},
+            "Homo sapiens",
+        ]
+        plan = _plan_sources(cfg, tmp_path, [])
+        assert [s["version"] for s in plan.vquest_species] == [
+            "2026-08-17",
+            cfg["v_quest"]["version"],
+        ]
+
     def test_latest_opts_out_of_the_pin(self):
         assert _expand_presets(["antibody"], latest=True)["gene_db"]["version"] == "latest"
         assert _expand_presets(["vnar"], latest=True)["v_quest"]["version"] == "latest"

@@ -196,10 +196,29 @@ numbering and bitscores end to end. One visible consequence of narrowing
 e-values by the number of HMMs scanned, so a sequence scanned against 2 HMMs
 instead of 4 reports an e-value 2× smaller for the same bitscore.
 
-Only the `hmmer` backend's classifier is skipped when the user's `restrict`
-already sits inside one bucket; the `nw` backend applies the same narrowing
-inside `_process_sequence` whenever its filtered profile set spans more than
-one bucket.
+**Species narrowing.** Without a `species` restriction, a
+heavy chain is scanned against every species' heavy HMM: 11 in an antibody +
+VHH + VNAR build, ~0.27 ms each, which made an unrestricted run ~5× slower
+than a single-species one. The classifier's score matrix already ranks every
+species, so within the predicted bucket the scan keeps only the species whose
+profile scores within 20 bits of the bucket's top, 15 for shark VNAR species (`_PRECLASS_SPECIES_MARGIN`, `_PRECLASS_VNAR_MARGIN`,
+`predict_scan_targets`), typically 2–6 of 19 profiles. Z is pinned to the size
+of the full set, so e-values do not move. On 50,000 human heavy chains this
+took an unrestricted `annotate -r` from ~16.6 s to ~10.4 s; a single-species
+run is unchanged (nothing to drop). Output was identical on all but 2 of
+~92,000 sequences, held-out repertoires included
+(`benchmarks/qualitative/species_preclassifier.py`). Both were reads with a
+large internal deletion that a shark VNAR HMM aligned over a longer span,
+which an ungapped score cannot anticipate, and their V/J species were
+unchanged. `--restrict-species` remains the fast path: it skips the other
+species' HMMs outright and keeps germline competition to that species.
+
+The `nw` backend applies the same two rules inside `_process_sequence`
+(`_narrow_encoded`), to the profiles that run its gapped DP: serially, an
+unrestricted run on 3,000 human heavy chains went from 3.2 s to 1.9 s, with
+output identical on 22,168 sequences across eight datasets. Both backends
+skip the classifier when the user's `restrict` sits inside one bucket and
+the profile set holds one species, since there is nothing to drop.
 
 #### Limitations vs the `hmmer` backend
 

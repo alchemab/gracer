@@ -161,7 +161,7 @@ def _install() -> None:
     _wrap(_hmm, "_hmm_alignment_to_states", "·· _hmm_alignment_to_states")
     _wrap(_nw, "_process_sequence", "_process_sequence (nw)")
     _wrap(_nw, "_nw_jit", "· _nw_jit kernel")
-    _wrap(_nw, "_classify_encoded", "· _classify_encoded")
+    _wrap(_nw, "_narrow_encoded", "· _narrow_encoded")
     _wrap(_nw, "_state_vector_from_paths", "· _state_vector_from_paths")
     # Phase 2 and rows.
     _wrap(_domains, "number_batch", "number_batch (Phase 2 numbering)")

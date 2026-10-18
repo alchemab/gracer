@@ -258,21 +258,25 @@ def test_effective_hmm_restrict_narrows_to_bucket():
     user restrict unchanged.
     """
     from gracer.numbering.profiles import CHAIN_BUCKETS
-    from gracer.runner.workers import _effective_hmm_restrict
+    from gracer.runner.workers import _scan_group
 
     assert set(CHAIN_BUCKETS) == {"H", "KL", "TR"}
     assert CHAIN_BUCKETS["TR"] == frozenset({"A", "B", "G", "D"})
 
+    hs = frozenset({"Homo sapiens"})
     ig_and_tcr = frozenset({"H", "K", "L", "A", "B", "G", "D"})
-    assert _effective_hmm_restrict("H", ig_and_tcr) == frozenset({"H"})
-    assert _effective_hmm_restrict("KL", ig_and_tcr) == frozenset({"K", "L"})
-    assert _effective_hmm_restrict("TR", ig_and_tcr) == frozenset({"A", "B", "G", "D"})
-    assert _effective_hmm_restrict(None, ig_and_tcr) == ig_and_tcr
+    assert _scan_group(("H", hs), ig_and_tcr) == (frozenset({"H"}), hs)
+    assert _scan_group(("KL", hs), ig_and_tcr) == (frozenset({"K", "L"}), hs)
+    assert _scan_group(("TR", hs), ig_and_tcr) == (frozenset({"A", "B", "G", "D"}), hs)
+    assert _scan_group(None, ig_and_tcr) == (ig_and_tcr, None)
+    # A single-bucket restrict still narrows species.
+    assert _scan_group(("H", hs), frozenset({"H"})) == (frozenset({"H"}), hs)
 
-    # Bucket ∩ user is empty → fall back to user unchanged (rather than emit
-    # zero profiles). Prevents pre-classifier misfires from silencing output.
+    # Bucket ∩ user is empty → fall back to user unchanged, every species
+    # (rather than emit zero profiles). Prevents pre-classifier misfires from
+    # silencing output.
     ig_only = frozenset({"H", "K", "L"})
-    assert _effective_hmm_restrict("TR", ig_only) == ig_only
+    assert _scan_group(("TR", hs), ig_only) == (ig_only, None)
 
 
 def test_empty_filter_warns_and_returns_zero_domains(capfd, monkeypatch):

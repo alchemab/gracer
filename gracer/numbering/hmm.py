@@ -349,9 +349,16 @@ def run_hmmer(
     score_threshold: float = 80,
     hmmer_species: list[str] | None = None,
     restrict: frozenset[str] | set[str] | None = None,
+    scan_species: frozenset[str] | None = None,
 ) -> list[AlignmentResult]:
     """
     Run sequences against the HMM database using pyhmmer (no external binaries required).
+
+    ``scan_species`` scans only those species' HMMs out of the set
+    ``hmmer_species`` and ``restrict`` select, for sequences the
+    pre-classifier has placed (see ``profiles._decide_species``). Z stays the
+    size of the selected set, so a domain's e-value is what the full scan
+    would give it.
 
     Returns a list of (hit_table, state_vectors, top_descriptions, top_score) tuples,
     one per input sequence.  pyhmmer objects are consumed directly — no adapter layer.
@@ -378,6 +385,7 @@ def run_hmmer(
                 score_threshold,
                 hmmer_species,
                 restrict,
+                scan_species,
             )
             if alignable
             else []
@@ -402,12 +410,16 @@ def run_hmmer(
         frozenset(restrict) if restrict is not None else None,
         species,
     )
+    # Z/domZ is the number of profiles the caller selected (hmmscan's own
+    # normalisation), pinned explicitly so neither target-parallel hmmsearch
+    # nor a scan_species subset changes an e-value.
+    z_hmms = float(len(hmms))
+    if scan_species is not None:
+        # An empty subset would lose the domain; scan the whole set instead.
+        hmms = [h for h in hmms if _split_hmm_name(_as_str(h.name))[0] in scan_species] or hmms
 
-    # Pin Z/domZ to len(hmms) under target-parallel hmmsearch so we preserve the
-    # pre-existing hmmscan e-value normalisation (Z = number of profiles).
     effective_cpus = ncpu if ncpu else (os.cpu_count() or 1)
     if hmms and len(hmms) < effective_cpus:
-        z_hmms = float(len(hmms))
         name_to_idx = {name: i for i, (name, _) in enumerate(sequence_list)}
         per_seq_pairs: list[list[tuple[str, Any]]] = [[] for _ in sequence_list]
         for hmm, tophits in zip(
@@ -434,6 +446,8 @@ def run_hmmer(
                 cpus=ncpu or 0,
                 E=1e5,
                 domE=1e5,
+                Z=z_hmms,
+                domZ=z_hmms,
             )
         ]
 

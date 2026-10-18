@@ -68,14 +68,35 @@ def _spans_buckets(restrict: frozenset[str] | set[str]) -> bool:
     return sum(1 for b in CHAIN_BUCKETS.values() if restrict & b) > 1
 
 
-def _effective_hmm_restrict(pred: str | None, user: frozenset[str]) -> frozenset[str]:
-    """Narrow ``user`` restrict to the pre-classifier's winning bucket. Falls
-    back to ``user`` unchanged when the prediction is None (unclassifiable or
-    multi-bucket) or when the bucket intersects nothing in ``user``."""
-    if pred is None:
-        return user
-    narrowed = user & CHAIN_BUCKETS[pred]
-    return narrowed if narrowed else user
+# A pre-classifier prediction: the chain-class bucket and the species within it
+# worth scanning (profile_nw.predict_scan_targets), or None for the full set.
+_ScanTarget = tuple[str, frozenset[str]] | None
+
+
+def _scan_group(
+    target: _ScanTarget, user: frozenset[str]
+) -> tuple[frozenset[str], frozenset[str] | None]:
+    """The (chains, species) one sequence is scanned against: ``user``
+    narrowed to the pre-classifier's bucket and the species it kept. Falls
+    back to ``user`` and every species when the prediction is None
+    (unclassifiable, multi-bucket or long) or its bucket intersects nothing
+    in ``user``."""
+    if target is None:
+        return user, None
+    bucket, species = target
+    narrowed = user & CHAIN_BUCKETS[bucket]
+    return (narrowed, species) if narrowed else (user, None)
+
+
+def _narrows_scan(profiles: list[Profile], restrict: frozenset[str] | set[str]) -> bool:
+    """Whether pre-classification can drop any HMM from a scan over
+    ``profiles`` (the user's species, every chain) limited to ``restrict``:
+    when ``restrict`` spans several chain-class buckets, or the profiles of
+    some bucket span several species."""
+    if _spans_buckets(restrict):
+        return True
+    species = {p.species for p in profiles if p.chain_type in restrict}
+    return len(species) > 1
 
 
 # ── AIRR columns built in the worker ─────────────────────────────────────────
@@ -179,27 +200,30 @@ class _NumberOpts(NamedTuple):
 
 def _run_hmmer_grouped(
     seqs: list[tuple[str, str]],
-    preds: list[str | None],
+    preds: list[_ScanTarget],
     user_restrict: frozenset[str],
     ncpu: int,
     database: str,
     score_threshold: float,
     species: list[str] | None,
 ) -> list[Any]:
-    """HMMER scan of *seqs*, one scan per predicted chain-class bucket with
-    the profile set narrowed to it, reassembled in input order.
+    """HMMER scan of *seqs*, one scan per predicted (chains, species) group
+    with the profile set narrowed to it, reassembled in input order.
 
-    ``preds`` comes from the pre-classifier (keys of :data:`CHAIN_BUCKETS`,
-    or None). A None prediction keeps ``user_restrict`` unchanged, so with
-    every prediction None this is one plain scan. HMMER multi-domain
-    detection is unaffected: narrowing only drops profiles of the wrong
-    chain class.
+    ``preds`` comes from the pre-classifier (see :data:`_ScanTarget`). A None
+    prediction keeps ``user_restrict`` and every species, so with every
+    prediction None this is one plain scan. Narrowing only drops profiles of
+    the wrong chain class or a distant species: the winning HMM is kept, and
+    Z stays the full set's, so hits and e-values are the full scan's. The
+    pre-classifier does not narrow sequences long enough to hold two domains.
     """
-    groups: dict[frozenset[str], list[tuple[int, tuple[str, str]]]] = defaultdict(list)
+    groups: dict[
+        tuple[frozenset[str], frozenset[str] | None], list[tuple[int, tuple[str, str]]]
+    ] = defaultdict(list)
     for i, (pred, named_seq) in enumerate(zip(preds, seqs)):
-        groups[_effective_hmm_restrict(pred, user_restrict)].append((i, named_seq))
+        groups[_scan_group(pred, user_restrict)].append((i, named_seq))
     alignments: list[Any] = [None] * len(seqs)
-    for eff_restrict, members in groups.items():
+    for (eff_restrict, scan_species), members in groups.items():
         group_alns = run_hmmer(
             [ns for _, ns in members],
             hmm_database=database,
@@ -207,6 +231,7 @@ def _run_hmmer_grouped(
             score_threshold=score_threshold,
             hmmer_species=species,
             restrict=eff_restrict,
+            scan_species=scan_species,
         )
         for (orig_idx, _), aln in zip(members, group_alns):
             alignments[orig_idx] = aln
@@ -214,7 +239,7 @@ def _run_hmmer_grouped(
 
 
 def _hmm_align_and_number_worker(
-    args: tuple[list[tuple[str, str]], list[str | None], str, float, _NumberOpts, "bool | None"],
+    args: tuple[list[tuple[str, str]], list[_ScanTarget], str, float, _NumberOpts, "bool | None"],
 ) -> Any:
     """Combined worker: HMM scan (grouped by pre-classification prediction, if
     supplied) then numbering on the chunk, all in-process. Returns
@@ -269,9 +294,9 @@ def _hmm_pool_batch(
     if pre_profiles is not None:
         # Imported here, not at module scope: this pulls numba (~44 MB),
         # which nothing else on the hmmer path needs.
-        from ..numbering.profile_nw import predict_chain_types
+        from ..numbering.profile_nw import predict_scan_targets
 
-        preds: list[str | None] = predict_chain_types(
+        preds: list[_ScanTarget] = predict_scan_targets(
             [s for _, s in batch_seqs],
             pre_profiles,
             ncpu,
@@ -399,9 +424,9 @@ def _hmmer_scan_batch(
     user_restrict: frozenset[str] | set[str],
 ) -> list[Any]:
     """HMMER scan on the main process, narrowed per sequence by the
-    ungapped pre-classifier when ``user_restrict`` spans more than one
-    chain-class bucket (see :func:`_run_hmmer_grouped`)."""
-    if not _spans_buckets(user_restrict):
+    ungapped pre-classifier when it can drop HMMs (see :func:`_narrows_scan`
+    and :func:`_run_hmmer_grouped`)."""
+    if not pre_profiles:
         return run_hmmer(
             batch_seqs,
             hmm_database=database,
@@ -411,12 +436,12 @@ def _hmmer_scan_batch(
             restrict=user_restrict,
         )
 
-    # Imported here, not at module scope: this pulls numba (~44 MB). Only the
-    # multi-bucket path reaches it; a single-bucket restrict returns above and
+    # Imported here, not at module scope: this pulls numba (~44 MB). Only a
+    # narrowable scan reaches it; one species in one bucket returns above and
     # never loads numba at all.
-    from ..numbering.profile_nw import predict_chain_types
+    from ..numbering.profile_nw import predict_scan_targets
 
-    predictions = predict_chain_types([seq for _, seq in batch_seqs], pre_profiles, ncpu)
+    predictions = predict_scan_targets([seq for _, seq in batch_seqs], pre_profiles, ncpu)
     return _run_hmmer_grouped(
         batch_seqs,
         predictions,
@@ -478,11 +503,12 @@ def _preclass_profiles(
 ) -> list[Profile] | None:
     """Profiles for the hmmer pre-classifier, or None when it would not run.
 
-    It narrows the hmmer scan only when ``restrict`` spans more than one
-    chain-class bucket; nw narrows inside its own kernel call."""
-    if backend != "hmmer" or not _spans_buckets(restrict):
+    It narrows the hmmer scan only when it can drop an HMM (see
+    :func:`_narrows_scan`); nw narrows inside its own kernel call."""
+    if backend != "hmmer":
         return None
-    return get_filtered_profiles(database, species, restrict=None)
+    profiles = get_filtered_profiles(database, species, restrict=None)
+    return profiles if _narrows_scan(profiles, restrict) else None
 
 
 def _pool_init_for(

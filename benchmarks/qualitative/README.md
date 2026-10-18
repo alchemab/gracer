@@ -67,6 +67,7 @@ which change.
 | `nw_hmmer_score_calibration.py` | Score offset between the `nw` and `hmmer` backends | [docs/score_threshold_calibration.md](../../docs/score_threshold_calibration.md) |
 | `test_boost_neutrality.py` | Numbering agreement with the I108 junction boost on vs off, by CDR3 length | regression check, not in the paper |
 | `junction_ii_sensitivity.py` | Sweeps the I108 I→I value over HMMs rebuilt in memory from gene subsets, every allele, OGRDB human, mouse, alpaca and a multi-species set; reports truncation, Cys104 misanchoring and IMGT changes per value, plus the two long-CDR3 guard sequences | Supplementary Section S3 |
+| `species_preclassifier.py` | Species narrowing of the unrestricted HMMER scan: how far below the top ungapped score the full scan's winning species sits, profiles kept per margin, and (`--identity`) output with narrowing on vs off | regression check, not in the paper |
 | `preclassifier_equivalence.py` | Numbers OAS heavy/kappa/lambda/paired, PLAbDab-nano VHH and OTS TCR with the chain-class pre-filter on and off and compares every domain, call and bit score | Supplementary Section S1 |
 | `v_call_label_ties.py` | Resolves GRACER's and ANARCI's V labels on `paired` to germline proteins: gene-level, allele-level and gene-or-same-sequence agreement | Supplementary Section S8 |
 | `cross_species_numbering.py` | Leave-one-species-out: builds an 11-species GENE-DB + OGRDB database in an isolated package copy and compares numbering under each `species=` restriction with the source species' own HMMs | not reported in the paper |

@@ -40,6 +40,7 @@ from .profiles import (
     _bucket_columns,
     _decide_bucket,
     _decide_buckets,
+    _decide_species,
     _encode,
     _stack_pssms,
     bucket_profiles,
@@ -141,20 +142,29 @@ def _ungapped_scores_batch(flat_enc, offsets, pssms, lengths):  # type: ignore[n
     return out
 
 
-def _classify_encoded(
+def _narrow_encoded(
     enc: np.ndarray,
     profiles: list[Profile],
-    bucket_cols: list[tuple[str, np.ndarray]],
-) -> str | None:
-    """Chain-class bucket for one encoded sequence, or None (see the
-    calibration notes above). ``profiles`` must span every bucket the caller
-    wants to be able to choose between, and ``bucket_cols`` must be
-    ``_bucket_columns(profiles)``. Per-sequence variant used by the NW
-    backend's own narrowing; predict_chain_types batches the same decision."""
+    buckets: ProfileBuckets,
+) -> list[Profile]:
+    """The profiles one encoded sequence runs the full DP against: its
+    chain-class bucket's (see the calibration notes above), limited to the
+    species scoring near that bucket's top (``profiles._decide_species``, the
+    rule the hmmer scan uses). All of ``profiles`` when the sequence is
+    unclassifiable. ``buckets`` must come from :func:`bucket_profiles` on this
+    same ``profiles`` list. Per-sequence variant used by the NW backend;
+    :func:`predict_scan_targets` batches the same decision."""
     if len(enc) > _PRECLASS_MAX_LEN:
-        return None
+        return profiles
     scores = np.array([_ungapped_score(enc, p.pssm) for p in profiles], dtype=np.float32)
-    return _decide_bucket(scores, len(enc), bucket_cols)
+    bucket = _decide_bucket(scores, len(enc), buckets.cols)
+    if bucket is None:
+        return profiles
+    group = buckets.groups.get(bucket, profiles)
+    (species,) = _decide_species(scores[None], [bucket], profiles, buckets.cols)
+    if species is None:
+        return group
+    return [p for p in group if p.species in species] or group
 
 
 def predict_chain_types(
@@ -186,6 +196,33 @@ def predict_chain_types(
         flat = np.concatenate(encs) if encs else np.empty(0, dtype=np.int32)
         scores = _ungapped_scores_batch(flat, offsets, pssms, lengths)
         return _decide_buckets(scores, np.diff(offsets), bucket_cols)
+
+    return [r for part in map_chunks(_chunk_classify, seqs, ncpu) for r in part]
+
+
+def predict_scan_targets(
+    seqs: list[str],
+    profiles: list[Profile],
+    ncpu: int = 1,
+) -> list[tuple[str, frozenset[str]] | None]:
+    """:func:`predict_chain_types`, plus the species worth scanning within the
+    predicted bucket (see ``profiles._decide_species``), from the same scores.
+    None where the bucket is None."""
+    if not profiles:
+        return [None] * len(seqs)
+    _maybe_notify_jit_compile()
+    pssms, lengths = _stack_pssms(profiles)
+    bucket_cols = _bucket_columns(profiles)
+
+    def _chunk_classify(chunk: list[str]) -> list[tuple[str, frozenset[str]] | None]:
+        encs = [_encode(s if is_alignable(s) else "") for s in chunk]
+        offsets = np.zeros(len(encs) + 1, dtype=np.int64)
+        np.cumsum([len(e) for e in encs], out=offsets[1:])
+        flat = np.concatenate(encs) if encs else np.empty(0, dtype=np.int32)
+        scores = _ungapped_scores_batch(flat, offsets, pssms, lengths)
+        buckets = _decide_buckets(scores, np.diff(offsets), bucket_cols)
+        species = _decide_species(scores, buckets, profiles, bucket_cols)
+        return [None if b is None or sp is None else (b, sp) for b, sp in zip(buckets, species)]
 
     return [r for part in map_chunks(_chunk_classify, seqs, ncpu) for r in part]
 
@@ -464,10 +501,10 @@ def _process_sequence(
     """Align one sequence against ``profiles`` and return the best domain.
 
     ``buckets`` (from :func:`bucket_profiles` on this same ``profiles``
-    list) enables per-sequence narrowing:
-    the ungapped pre-classifier picks a chain-class bucket and only that
-    bucket's profiles run the full NW DP. None (or an unclassifiable
-    sequence) scans every profile, as before.
+    list) enables per-sequence narrowing: the ungapped pre-classifier picks a
+    chain-class bucket and the species near its top, and only their profiles
+    run the full NW DP (see :func:`_narrow_encoded`). None (or an
+    unclassifiable sequence) scans every profile.
     """
     _maybe_notify_jit_compile()
     if not is_alignable(seq):
@@ -477,9 +514,7 @@ def _process_sequence(
     enc = _encode(seq)
 
     if buckets is not None:
-        bucket = _classify_encoded(enc, profiles, buckets.cols)
-        if bucket is not None:
-            profiles = buckets.groups.get(bucket, profiles)
+        profiles = _narrow_encoded(enc, profiles, buckets)
 
     # Keep the winning profile's paths and build its StateVector once.
     best_score: float = float(_NEG_INF)

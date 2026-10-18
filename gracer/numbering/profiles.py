@@ -20,6 +20,7 @@ from typing import NamedTuple
 import numpy as np
 import pyhmmer.plan7
 
+from ..loci import VNAR_SPECIES_LABELS
 from .hmm import _as_str, _get_hmms, _split_hmm_name
 
 _AA_ORDER = "ACDEFGHIKLMNPQRSTVWY"
@@ -193,6 +194,26 @@ _PRECLASS_MIN_SCORE = 30.0
 _PRECLASS_MIN_MARGIN = 10.0
 _PRECLASS_MAX_LEN = 170
 
+# Species narrowing: within the winning bucket, the HMMER scan and the NW DP
+# keep only the species whose best profile scores within this many bits of the
+# bucket's top.
+# Chosen on 19,671 single-domain sequences (OAS human/camel heavy and light,
+# Thera-SAbDab, PLAbDab VHH and VNAR), where the full scan's winning species sat
+# at most 11.3 bits below the top; it keeps 2-6 of the 19 profiles of an
+# antibody + VHH + VNAR build. Narrowed and full output then differed on 2 of
+# ~92,000 sequences, held-out repertoires included
+# (benchmarks/qualitative/species_preclassifier.py): reads with a large
+# internal deletion (a missing CDR2, a duplicated FR3) that a shark VNAR HMM
+# aligned best over a longer span, 21.6 and 28.5 bits down in the ungapped
+# score, which cannot bridge a deletion. Their V/J species did not change.
+_PRECLASS_SPECIES_MARGIN = 20.0
+# Shark VNAR species get a tighter margin. On mammalian reads their HMMs were
+# most of what the 20-bit margin still kept (2.5-3 of ~6 heavy HMMs per human
+# heavy chain) yet never won, bar the two deletion reads above; where a shark
+# did win, on VNAR reads, it sat at most 5.7 bits below the top. 15 bits cut
+# an unrestricted serial run on 6,000 HIV heavy chains from 11.8 to 8.8 s.
+_PRECLASS_VNAR_MARGIN = 15.0
+
 
 def _decide_bucket(
     scores: np.ndarray,
@@ -248,6 +269,40 @@ def _decide_buckets(
     return [names[i] if keep else None for i, keep in zip(top_idx.tolist(), ok.tolist())]
 
 
+def _decide_species(
+    scores: np.ndarray,
+    buckets: list[str | None],
+    profiles: list[Profile],
+    bucket_cols: list[tuple[str, np.ndarray]],
+) -> list[frozenset[str] | None]:
+    """Per sequence, the species to scan within its predicted bucket: those
+    whose best profile there scores within :data:`_PRECLASS_SPECIES_MARGIN`
+    (:data:`_PRECLASS_VNAR_MARGIN` for shark VNAR species) of the bucket's
+    top. None where the bucket is None."""
+    out: list[frozenset[str] | None] = [None] * len(buckets)
+    cols_of = dict(bucket_cols)
+    seen: dict[bytes, frozenset[str]] = {}
+    for bucket in {b for b in buckets if b is not None}:
+        cols = cols_of[bucket]
+        rows = np.array([i for i, b in enumerate(buckets) if b == bucket], dtype=np.intp)
+        sub = scores[np.ix_(rows, cols)]
+        names = [profiles[c].species for c in cols]
+        margin = np.array(
+            [
+                _PRECLASS_VNAR_MARGIN if n in VNAR_SPECIES_LABELS else _PRECLASS_SPECIES_MARGIN
+                for n in names
+            ]
+        )
+        keep = sub >= sub.max(axis=1, keepdims=True) - margin
+        for i, mask in zip(rows.tolist(), keep):
+            key = mask.tobytes()
+            species = seen.get(key)
+            if species is None:
+                species = seen[key] = frozenset(n for n, k in zip(names, mask) if k)
+            out[i] = species
+    return out
+
+
 def _bucket_columns(profiles: list[Profile]) -> list[tuple[str, np.ndarray]]:
     cols: dict[str, list[int]] = defaultdict(list)
     for i, p in enumerate(profiles):
@@ -286,14 +341,14 @@ class ProfileBuckets(NamedTuple):
 def bucket_profiles(profiles: list[Profile]) -> ProfileBuckets | None:
     """Group ``profiles`` by chain-class bucket for per-sequence narrowing.
 
-    Returns None when the set spans fewer than two buckets — nothing to
-    narrow, so callers skip the classifier entirely.
+    Returns None when there is nothing to narrow, a single bucket of a single
+    species, so callers skip the classifier entirely.
     """
     groups: dict[str, list[Profile]] = defaultdict(list)
     for p in profiles:
         bucket = _CHAIN_TO_BUCKET.get(p.chain_type)
         if bucket is not None:
             groups[bucket].append(p)
-    if len(groups) < 2:
+    if len(groups) < 2 and len({p.species for p in profiles}) < 2:
         return None
     return ProfileBuckets(dict(groups), _bucket_columns(profiles))

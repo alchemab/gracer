@@ -48,7 +48,9 @@ class _DHit:
 
 
 class _DomainSpec(NamedTuple):
-    """Input row for _batch_germline_assignment. sp_hint pre-filters the V matrix."""
+    """Input row for _batch_germline_assignment. ``sp_hint`` (the species of
+    the winning HMM) is not read: V alleles of every allowed species compete,
+    and J, D and C follow the V call's species."""
 
     state_vector: StateVector
     sequence: str

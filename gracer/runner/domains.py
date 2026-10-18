@@ -6,6 +6,8 @@ import logging
 import time
 from typing import Any, Iterable
 
+import numpy as np
+
 from ..annotation.germline import (
     _batch_germline_assignment,
     _DomainSpec,
@@ -16,8 +18,9 @@ from ..annotation.germline import (
 from ..exceptions import SchemeError
 from ..loci import ALL_CHAINS, IG_CHAINS, TCR_CHAINS, VNAR_SPECIES_LABELS
 from ..models import DomainResult, SequenceResult
-from ..numbering import StateVector
+from ..numbering import INSERT, MATCH, StateVector
 from ..numbering.cdr3_tail import extend_cdr3_to_j_motif
+from ..numbering.compact import _CompactNumbering
 from ..numbering.schemes import SCHEMES, Scheme, number, number_batch
 from ..output.regions import CDR_DEFINITIONS, SCHEME_CDR_DEFINITION, extract_regions
 
@@ -183,6 +186,32 @@ def _restrict_for_definition(
     return chains & IG_CHAINS
 
 
+def _imgt_state_vector(numbering: Any, start: int | None, _end: int | None) -> StateVector | None:
+    """A domain's IMGT numbering as a state vector: each numbered residue
+    matched to its position's state, insertion codes as insertions. None when
+    IMGT could not number the domain.
+
+    Germline scoring compares residues state by state with IMGT-gapped
+    germlines. The backend's own state path is not canonical inside the CDRs:
+    two species' HMMs can place the same CDR3 residues on different states
+    (the alpaca HMM leaving a human V's ``AR`` at 105 and 107, the human HMM at
+    105 and 106) and the numbering hides it, since IMGT renumbers each CDR from
+    its length. Scoring the raw path made V and J calls depend on which
+    species' HMM won the alignment. The numbered residues run contiguously
+    from ``start``, so their sequence indices follow from it.
+    """
+    if not numbering or start is None or not isinstance(numbering, _CompactNumbering):
+        return None
+    aa = np.frombuffer(numbering.aa, dtype=np.uint8)
+    real = aa != 45  # ord("-")
+    ins = np.frombuffer(numbering.ins, dtype=np.uint8)
+    if len(ins) != len(aa):  # two-byte insertion codes: the first byte decides
+        ins = ins[::2]
+    pos = numbering.pos[real].astype(np.int32)
+    kind = np.where(ins[real] == 32, MATCH, INSERT).astype(np.int32)  # 32 == ord(" ")
+    return StateVector(pos, kind, start + np.arange(pos.size, dtype=np.int32))
+
+
 def number_sequences_from_alignment(
     sequences: list[tuple[str, str]],
     alignments: list[Any],
@@ -282,6 +311,9 @@ def number_sequences_from_alignment(
     native_numberings = (
         [n for n, _, _ in numbered_under(native_scheme)] if cdr_definition is not None else []
     )
+    # Germline scoring reads the IMGT numbering rather than the backend's state
+    # path; see _imgt_state_vector.
+    imgt_numbered = numbered_under("imgt") if assign_germline else []
 
     results = [
         SequenceResult(
@@ -326,7 +358,7 @@ def number_sequences_from_alignment(
                     r_idx,
                     len(result.domains) - 1,
                     _DomainSpec(
-                        state_vector,
+                        _imgt_state_vector(*imgt_numbered[k]) or state_vector,
                         seq,
                         ct,
                         cdr3_aa=result.domains[-1].cdr3_aa or "",

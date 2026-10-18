@@ -32,7 +32,7 @@ V/J columns are populated with `--assign-germline`. D gene columns (`d_call`, `d
 | `bitscore` | Bitscore of the accepted domain. Backend-dependent — see *Score fields* below |
 | `evalue` | E-value of the accepted domain. Empty on the `nw` backend (no null model) |
 | `v_call` | V gene name |
-| `v_call_species` | Species of the assigned V gene |
+| `v_call_species` | Species of the assigned V gene. When alleles of more than one species tie (they all appear in `v_call`), every species, comma-separated, the one J/D/C were scored against first |
 | `v_aa_identity` | Fractional amino-acid identity of the V region to the assigned germline (`hmmer`, `nw`, `igblastp`). On `hmmer`/`nw`, scored over the germline positions between the read's first and last numbered residue, so a truncated read is not penalised for what it never covered |
 | `v_identity` | Fractional nucleotide identity of the V alignment, from IgBLAST (`igblastn` only) |
 | `v_aa_mismatch` | Mismatch count in the V region |

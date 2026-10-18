@@ -35,6 +35,14 @@ class GermlineHit:
         """AIRR-format gene call: comma-joined tied alleles, or the top-hit gene name."""
         return ",".join(a for _, a in self.tied) if self.tied else self.gene
 
+    @property
+    def call_species(self) -> str:
+        """The species of :attr:`call`'s alleles, comma-joined, ``species``
+        first: alleles of two species can tie on a V call, and ``species`` is
+        the one J, D and C were scored against."""
+        others = dict.fromkeys(sp for sp, _ in self.tied if sp != self.species)
+        return ",".join([self.species, *others])
+
 
 @dataclass(frozen=True)
 class _DHit:

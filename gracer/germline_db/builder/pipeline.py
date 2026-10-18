@@ -188,7 +188,8 @@ def build_database(
     Parameters
     ----------
     preset:
-        Named preset(s): ``"antibody"``, ``"tcr"``, ``"vhh"``, ``"vnar"``, or a
+        Named preset(s): ``"antibody"``, ``"tcr"``, ``"vhh"``, ``"vnar"``,
+        ``"vertebrate"``, or a
         list combining several. Mutually exclusive with ``build_config``.
     build_config:
         Path to a build_config.yml or gracer-build.lock.yml (same file format).

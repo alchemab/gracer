@@ -8,7 +8,7 @@ Programmatic equivalent of `gracer db build`. Downloads germlines and compiles t
 from gracer import build_database
 
 # Preset build
-info = build_database(preset="antibody")  # human + mouse IG from IMGT/GENE-DB
+info = build_database(preset="antibody")  # human IG from IMGT/GENE-DB
 info = build_database(preset=["antibody", "tcr"])  # combined
 
 # Reproducible rebuild from a lockfile

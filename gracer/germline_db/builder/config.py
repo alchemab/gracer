@@ -18,7 +18,6 @@ _PRESETS: dict[str, dict[str, Any]] = {
         "gene_db": {
             "species": [
                 {"label": "Homo sapiens", "loci": ["IGH", "IGK", "IGL"]},
-                {"label": "Mus musculus", "loci": ["IGH", "IGK", "IGL"]},
             ],
         },
     },
@@ -43,6 +42,28 @@ _PRESETS: dict[str, dict[str, Any]] = {
     # heavy-chain schemes — no VNAR-native scheme exists yet — so germline
     # calls are indicative rather than precise.
     "vnar": {
+        "v_quest": {
+            "species": [
+                {"label": "Chondrichthyes", "loci": ["IGH"]},
+            ],
+        },
+    },
+    # One or two species per vertebrate clade, for mining IG domains from
+    # mixed-origin data (e.g. RCSB): species not listed number by homology to
+    # the nearest panel member. Not every species: close relatives (great apes,
+    # lemur, horse, mink) split human hits between them, which in a 132-HMM
+    # build left 37% of human heavy chains labelled human and ran 8x slower.
+    "vertebrate": {
+        "gene_db": {
+            "species": [
+                {"label": "Homo sapiens", "loci": ["IGH", "IGK", "IGL"]},
+                {"label": "Mus musculus", "loci": ["IGH", "IGK", "IGL"]},
+                {"label": "Oryctolagus cuniculus", "loci": ["IGH", "IGK", "IGL"]},
+                {"label": "Vicugna pacos", "loci": ["IGH"]},
+                {"label": "Gallus gallus", "loci": ["IGH", "IGL"]},
+                {"label": "Oncorhynchus mykiss", "loci": ["IGH"]},
+            ],
+        },
         "v_quest": {
             "species": [
                 {"label": "Chondrichthyes", "loci": ["IGH"]},
@@ -348,7 +369,7 @@ def _resolve_config(
     else:
         _fail(
             "nothing to build. Name the germlines with one of:\n"
-            "  --preset antibody         human + mouse IG (also tcr, vhh, vnar)\n"
+            "  --preset antibody         human IG (also tcr, vhh, vnar, vertebrate)\n"
             "  --build-config PATH       a build config or an exported lockfile\n"
             "  --custom-fasta PATH       your own germlines, no downloads\n"
             "`gracer db init-config` writes an annotated build config to start from."

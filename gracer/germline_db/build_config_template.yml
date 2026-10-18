@@ -62,7 +62,7 @@ filters:
 
 
 # ── GENE-DB settings ────────────────────────────────────────────────────────
-# Labels below match the antibody preset (human + mouse IG). A bare species
+# Labels below match the antibody preset (human IG). A bare species
 # label pulls in all of its strains (IMGT labels most mouse alleles by strain,
 # e.g. Mus musculus_C57BL/6), so one entry per species gives
 # full coverage. Add or uncomment further entries below for broader species
@@ -74,9 +74,9 @@ gene_db:
   species:
     - label: "Homo sapiens"
       loci: [IGH, IGK, IGL]
-    - label: "Mus musculus"
-      loci: [IGH, IGK, IGL]
   # Additional species (uncomment and add to species: above to include):
+  #   - label: "Mus musculus"
+  #     loci: [IGH, IGK, IGL]
   #   - label: "Rattus norvegicus"
   #     loci: [IGH, IGK, IGL]
   #   - label: "Oryctolagus cuniculus"

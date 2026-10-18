@@ -24,6 +24,7 @@ class Preset(str, Enum):
     tcr = "tcr"
     vhh = "vhh"
     vnar = "vnar"
+    vertebrate = "vertebrate"
 
 
 db_app = typer.Typer(
@@ -54,10 +55,12 @@ def build(
         typer.Option(
             "--preset",
             help=(
-                "Build preset (repeatable): 'antibody' (GENE-DB human+mouse IG), "
+                "Build preset (repeatable): 'antibody' (GENE-DB human IG), "
                 "'tcr' (GENE-DB human+mouse TCR), 'vhh' (GENE-DB alpaca IGH), "
                 "'vnar' (V-QUEST Chondrichthyes IGH; experimental — shark VNAR "
-                "hits can only be numbered with --scheme imgt). "
+                "hits can only be numbered with --scheme imgt), 'vertebrate' "
+                "(one IG panel per clade: human, mouse, rabbit, alpaca, chicken, "
+                "trout, shark; for mining mixed-origin data). "
                 "Mutually exclusive with --build-config."
             ),
             case_sensitive=False,

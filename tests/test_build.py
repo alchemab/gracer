@@ -53,7 +53,7 @@ def test_build_database_reporter_receives_steps():
 
 class TestExpandPresets:
     def test_valid_presets_registered(self):
-        assert set(VALID_PRESETS) == {"antibody", "tcr", "vhh", "vnar"}
+        assert set(VALID_PRESETS) == {"antibody", "tcr", "vhh", "vnar", "vertebrate"}
 
     def test_preset_enum_matches_registry(self):
         # gracer/cli/db.py declares Preset statically so mypy/typer can see the
@@ -70,7 +70,7 @@ class TestExpandPresets:
         assert cfg["gene_db"]["enabled"] is True
         assert cfg["v_quest"] == {"enabled": False}
         labels = [s["label"] for s in cfg["gene_db"]["species"]]
-        assert labels == ["Homo sapiens", "Mus musculus"]
+        assert labels == ["Homo sapiens"]
         for entry in cfg["gene_db"]["species"]:
             assert entry["loci"] == ["IGH", "IGK", "IGL"]
 
@@ -96,13 +96,29 @@ class TestExpandPresets:
         assert cfg["v_quest"]["enabled"] is True
         assert cfg["v_quest"]["species"] == [{"label": "Chondrichthyes", "loci": ["IGH"]}]
 
+    def test_vertebrate_preset_spans_the_clades(self):
+        cfg = _expand_presets(["vertebrate"])
+        assert cfg["ogrdb"] == {"enabled": False}
+        labels = [s["label"] for s in cfg["gene_db"]["species"]]
+        assert labels == [
+            "Homo sapiens",
+            "Mus musculus",
+            "Oryctolagus cuniculus",
+            "Vicugna pacos",
+            "Gallus gallus",
+            "Oncorhynchus mykiss",
+        ]
+        assert cfg["v_quest"]["species"] == [{"label": "Chondrichthyes", "loci": ["IGH"]}]
+        for entry in cfg["gene_db"]["species"]:
+            assert set(entry["loci"]) <= {"IGH", "IGK", "IGL"}
+
     def test_combined_presets_merge(self):
         cfg = _expand_presets(["antibody", "tcr", "vhh", "vnar"])
         assert cfg["ogrdb"] == {"enabled": False}
         assert cfg["gene_db"]["enabled"] is True
         assert cfg["v_quest"]["enabled"] is True
-        # antibody (human, mouse) + tcr (human, mouse) + vhh (alpaca) = 5
-        assert len(cfg["gene_db"]["species"]) == 5
+        # antibody (human) + tcr (human, mouse) + vhh (alpaca) = 4
+        assert len(cfg["gene_db"]["species"]) == 4
         assert len(cfg["v_quest"]["species"]) == 1
 
     def test_unknown_preset_errors(self):

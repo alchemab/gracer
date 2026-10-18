@@ -100,7 +100,7 @@ Download germlines and build the HMM database. Name what to build with `--preset
 | Option | Description |
 | --- | --- |
 | `--build-config PATH` | Build config or exported lockfile to build from. Relative `custom_fasta` paths in it resolve against its directory. |
-| `--preset` | Build preset (repeatable): `antibody` (GENE-DB human+mouse IG), `tcr` (GENE-DB human+mouse TCR), `vhh` (GENE-DB alpaca IGH), `vnar` (V-QUEST Chondrichthyes IGH; IMGT scheme only). Mutually exclusive with `--build-config`. |
+| `--preset` | Build preset (repeatable): `antibody` (GENE-DB human IG), `tcr` (GENE-DB human+mouse TCR), `vhh` (GENE-DB alpaca IGH), `vnar` (V-QUEST Chondrichthyes IGH; IMGT scheme only), `vertebrate` (an IG panel of one or two species per clade, for mining mixed-origin data). Mutually exclusive with `--build-config`. |
 | `--custom-fasta PATH` | Path to a custom IMGT-formatted FASTA to include in the build (repeatable). Sequence type (nt/aa) is auto-detected. Appends to any `custom_fasta` entries in `--build-config`; when used alone, builds a custom-only database with no remote downloads. |
 | `--force`, `-f` | Force rebuild even if database already exists |
 | `--latest` | With `--preset`, fetch the newest upstream germline release instead of the versions the presets pin |

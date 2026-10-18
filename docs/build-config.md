@@ -16,10 +16,11 @@ For common receptor-class builds, `--preset` skips the YAML step. Presets are re
 
 | Preset | Source | Species | Loci |
 | --- | --- | --- | --- |
-| `antibody` | IMGT/GENE-DB | *Homo sapiens*, *Mus musculus* | IGH, IGK, IGL |
+| `antibody` | IMGT/GENE-DB | *Homo sapiens* | IGH, IGK, IGL |
 | `tcr` | IMGT/GENE-DB | *Homo sapiens*, *Mus musculus* | TRA, TRB, TRG, TRD |
 | `vhh` | IMGT/GENE-DB | *Vicugna pacos* | IGH |
 | `vnar` | IMGT/V-QUEST reference | Chondrichthyes (8 shark taxa) | IGH |
+| `vertebrate` | IMGT/GENE-DB + V-QUEST reference | *Homo sapiens*, *Mus musculus*, *Oryctolagus cuniculus*, *Vicugna pacos*, *Gallus gallus*, *Oncorhynchus mykiss*, Chondrichthyes | IG (IGH only for alpaca, trout and shark; no IGK for chicken) |
 
 ```bash
 gracer db build --preset tcr
@@ -31,6 +32,8 @@ gracer db build --preset antibody --preset tcr    # combine
 `--preset` and `--build-config` are mutually exclusive. For anything a preset doesn't cover (other species, other strains, custom FASTA), use `build_config.yml`.
 
 Note: `--preset vhh` covers only *Vicugna pacos* because it is the only camelid with IGH V+J alleles in IMGT/GENE-DB. `--preset tcr` covers only human and mouse for the same reason (see [numbering-schemes.md](numbering-schemes.md) for TCR chain-scheme constraints). `--preset vnar` covers all eight elasmobranch species carried by IMGT/V-QUEST reference (~108 IGHV alleles); shark VNAR domains can only be numbered under the IMGT scheme — Chothia/Kabat/Martin/AHo positions are undefined for VNAR's deleted-CDR2 fold.
+
+`--preset vertebrate` is for mining IG domains from data of mixed or unknown origin, such as structures from the PDB. It carries one or two species per clade (primate, rodent, lagomorph, camelid, bird, teleost, shark) rather than every species IMGT has: a species outside the panel numbers by homology to its nearest member. Every species is deliberately not on offer. Closely related species (great apes, lemur, horse, mink) compete for the same hits, and in a 132-HMM build of every GENE-DB species only 37% of human heavy chains kept a human label, against 66% here, while the unrestricted scan ran 8× slower than human-only (2.6× for this panel). Read a domain's species from its V call (`v_call` and its `call_species`), which compares the alleles of every species in the database. The `species` column is the best-scoring HMM, and alpaca IGHV3 often outscores human IGHV3 on human chains. Add `--preset tcr` to mine T-cell receptors as well. VNAR domains found this way can only be numbered under the IMGT scheme, as with `--preset vnar`.
 
 ## Discovering available species
 
@@ -53,10 +56,10 @@ gene_db:
   species:
     - label: "Homo sapiens"
       loci: [IGH, IGK, IGL]
-    - label: "Mus musculus"
-      loci: [IGH, IGK, IGL]
   # Additional species available in GENE-DB (add to species: above to include).
   # A bare species label pulls in all of its strains:
+  #   - label: "Mus musculus"
+  #     loci: [IGH, IGK, IGL]
   #   - label: "Rattus norvegicus"
   #     loci: [IGH, IGK, IGL]
   #   - label: "Oryctolagus cuniculus"

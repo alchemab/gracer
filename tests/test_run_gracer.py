@@ -591,7 +591,7 @@ def test_hmmer_worker_task_leaves_no_pyhmmer_garbage():
 
     from gracer.runner.workers import _hmm_align_and_number_worker, _NumberOpts
 
-    opts = _NumberOpts("imgt", frozenset({"H"}), False, False, False, None, False)
+    opts = _NumberOpts("imgt", frozenset({"H"}), False, False, False, None, False, None)
     args = ([(str(i), VH) for i in range(20)], [None] * 20, "germline", 80.0, opts, None)
     _hmm_align_and_number_worker(args)  # warm the HMM cache
     gc.collect()

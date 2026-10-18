@@ -48,6 +48,7 @@ AIRR-schema numbering, germline assignment, and region extraction for antibody (
 | `--score-threshold`, `-t` | Minimum domain score. Default is backend-specific: 80 for `hmmer` (bit-score), 98 for `nw` (log2-odds) — equivalent stringency on typical human IG. Ignored by igblast backends. See [score_threshold_calibration.md](score_threshold_calibration.md). |
 | `--backend` | Alignment backend: `hmmer` (default, pyhmmer, multi-domain capable), `nw` (profile Needleman-Wunsch, single domain per sequence — faster but single-domain-only), `igblastp` (NCBI IgBLAST, AA input), or `igblastn` (NCBI IgBLAST, NT input). `igblastp`/`igblastn` bypass `--scheme`. |
 | `--regions`, `-r` | Add `fwr1`/`cdr1`/`fwr2`/`cdr2`/`fwr3`/`cdr3`/`fwr4` columns to output |
+| `--cdr-definition` | CDR/FWR boundaries to use regardless of `--scheme`: `imgt`, `kabat`, `chothia`, `chothia_legacy`, `abm`, `contact`, `north` (case-insensitive; default: the scheme's own). For example `-s imgt --cdr-definition kabat` gives IMGT position columns with Kabat region columns. Implies `--regions`. Antibody chains only, apart from `imgt`. Ignored by igblast backends. See [numbering-schemes.md](numbering-schemes.md#choosing-the-cdr-definition-separately---cdr-definition) |
 
 ### Germline assignment
 

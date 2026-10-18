@@ -64,7 +64,7 @@ V/J columns are populated with `--assign-germline`. D gene columns (`d_call`, `d
 | `junction_aa` | FWR3 C-anchor + CDR3 + FWR4 N-anchor |
 | `annotated` | `T` for a numbered domain. `F` for a sequence with no numbered domain: no hit above the threshold, or a hit whose CDR was too long for the scheme's insertion codes (see [long CDRs](numbering-schemes.md#long-cdrs-and-insertion-codes)). An `F` row keeps `top_score` |
 | `<position columns>` | One column per numbered position (e.g. `1`, `2`, `111A`), holding the residue; `-` for a gap, i.e. a position inside the stretch the domain's alignment covers (first to last numbered residue) that holds none, insertion codes included; empty (null in Parquet, NaN in `to_pandas()`) for a position outside that stretch, which the read did not reach. So `-` always means a deletion, never truncation |
-| `fwr1_aa`–`fwr4_aa`, `cdr1_aa`–`cdr3_aa` | Region sequences (present when `--regions` is used) |
+| `fwr1_aa`–`fwr4_aa`, `cdr1_aa`–`cdr3_aa` | Region sequences (present when `--regions` or `--cdr-definition` is used). They follow `--cdr-definition` when given, otherwise the scheme's own boundaries; see [region boundaries](numbering-schemes.md#region-boundaries) |
 
 ## Score fields
 

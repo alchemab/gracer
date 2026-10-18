@@ -117,6 +117,44 @@ EXPECTED: dict[str, dict[str, tuple[int, int]]] = {
         "cdr3": (107, 138),
         "fwr4": (139, 149),
     },
+    # A CDR definition only (cdr_definition="contact"), in Chothia numbering.
+    "contact_H": {
+        "fwr1": (1, 29),
+        "cdr1": (30, 35),
+        "fwr2": (36, 46),
+        "cdr2": (47, 58),
+        "fwr3": (59, 92),
+        "cdr3": (93, 101),
+        "fwr4": (102, 113),
+    },
+    "contact_L": {
+        "fwr1": (1, 29),
+        "cdr1": (30, 36),
+        "fwr2": (37, 45),
+        "cdr2": (46, 55),
+        "fwr3": (56, 88),
+        "cdr3": (89, 96),
+        "fwr4": (97, 109),
+    },
+    # A CDR definition only (cdr_definition="north"), in IMGT numbering.
+    "north_H": {
+        "fwr1": (1, 23),
+        "cdr1": (24, 40),
+        "fwr2": (41, 54),
+        "cdr2": (55, 66),
+        "fwr3": (67, 104),
+        "cdr3": (105, 117),
+        "fwr4": (118, 128),
+    },
+    "north_L": {
+        "fwr1": (1, 23),
+        "cdr1": (24, 40),
+        "fwr2": (41, 54),
+        "cdr2": (55, 69),
+        "fwr3": (70, 104),
+        "cdr3": (105, 117),
+        "fwr4": (118, 128),
+    },
 }
 
 # bioinf.org.uk/abs/info.html, "CDR definitions" table. The AbM column is what
@@ -129,6 +167,12 @@ BIOINF_CHOTHIA = {
 BIOINF_ABM = {
     "H": {"cdr1": (26, 35), "cdr2": (50, 58), "cdr3": (95, 102)},
     "L": {"cdr1": (24, 34), "cdr2": (50, 56), "cdr3": (89, 97)},
+}
+# The Contact column, with CDR-H1 in its Chothia-numbering form (H30-H35; the
+# page gives H30-H35B for Kabat numbering).
+BIOINF_CONTACT = {
+    "H": {"cdr1": (30, 35), "cdr2": (47, 58), "cdr3": (93, 101)},
+    "L": {"cdr1": (30, 36), "cdr2": (46, 55), "cdr3": (89, 96)},
 }
 BIOINF_PRE2021 = {
     "H": {"cdr1": (26, 32), "cdr2": (52, 56), "cdr3": (95, 102)},
@@ -219,6 +263,11 @@ class TestPairingsMatchTheirPublishedSource:
         got = {r: _REGION_DEFS[f"martin_{chain}"][r] for r in ("cdr1", "cdr2", "cdr3")}
         assert got == BIOINF_ABM[chain]
 
+    @pytest.mark.parametrize("chain", ["H", "L"])
+    def test_contact_is_bioinf_contact(self, chain):
+        got = {r: _REGION_DEFS[f"contact_{chain}"][r] for r in ("cdr1", "cdr2", "cdr3")}
+        assert got == BIOINF_CONTACT[chain]
+
 
 class TestExtractRegionsHonoursTheBoundaries:
     """End-to-end: the key-selection rule plus the table produce the right split."""
@@ -239,6 +288,10 @@ class TestExtractRegionsHonoursTheBoundaries:
             ("chothia_legacy", "H", "chothia_legacy_H"),
             ("chothia_legacy", "K", "chothia_legacy_L"),
             ("chothia_legacy", "L", "chothia_legacy_L"),
+            ("contact", "H", "contact_H"),
+            ("contact", "K", "contact_L"),
+            ("north", "H", "north_H"),
+            ("north", "L", "north_L"),
         ],
     )
     def test_each_residue_lands_in_the_region_its_position_defines(self, scheme, chain_type, key):

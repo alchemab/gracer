@@ -65,6 +65,64 @@ per-scheme CDR spans in its `schemes.py` are *renumbering* blocks, the ranges
 over which insertions and deletions are placed, not region boundaries; ANARCI
 renumbers Chothia CDRH3 over 93–102, where gracer's CDRH3 region is 96–101.
 
+## Choosing the CDR definition separately (`--cdr-definition`)
+
+`--cdr-definition` (`cdr_definition=` in the Python API) takes the regions from
+a named definition while the numbering stays `--scheme`'s, for example Kabat
+CDRs on IMGT numbering:
+
+| Definition | Native numbering | Boundaries |
+| --- | --- | --- |
+| `imgt` | IMGT | the IMGT row above |
+| `kabat` | Kabat | the Kabat rows above |
+| `chothia` | Chothia | the Chothia rows above |
+| `chothia_legacy` | Chothia | the Chothia-legacy rows above |
+| `abm` | Martin | the Martin rows above |
+| `contact` | Chothia | H: 1–29, 30–35, 36–46, 47–58, 59–92, 93–101, 102–113; L: 1–29, 30–36, 37–45, 46–55, 56–88, 89–96, 97–109 |
+| `north` | IMGT | H: 1–23, 24–40, 41–54, 55–66, 67–104, 105–117, 118–128; L: the same but CDR2 55–69, FWR3 70–104 |
+
+Contact (MacCallum, Martin & Thornton 1996) is the column of that name on
+bioinf.org.uk/abs/info.html. It is only a definition: no scheme numbers with it.
+
+North (North, Lehmann & Dunbrack 2011) bounds every CDR by a framework anchor
+rather than by loop length. CDR1 and CDR3 start after the disulfide Cys and end
+before the conserved Trp (CDR1) or the W/F of WGXG / FGXG (CDR3); CDR2 starts
+opposite the end of CDR1, H2 ends before the conserved Tyr, and L2 runs three
+residues longer. In Kabat numbering that is H23–H35B, H50–H58, H93–H102 and
+L24–L34, L49–L56, L89–L97. IMGT puts insertions only inside its CDRs, which these
+spans contain, so the anchors are fixed IMGT positions whatever the loop
+length. On 9,234 therapeutic, OAS and VHH domains, the IMGT spans and the
+anchors read off Kabat or Chothia numbering selected the same residues for
+every domain. The loop lengths fall in the paper's ranges (L1 10–17, L2 8). As
+with the other non-IMGT definitions, North covers antibody chains only, even
+though its numbering is IMGT's.
+
+A definition's boundaries are positions in its native numbering, and they do not
+map to a fixed range in another scheme, because each scheme places a longer
+loop's insertions somewhere else (Kabat CDR-H1 grows at 35A/B, Chothia's at
+31A/B). So each domain is numbered a second time under the native scheme and
+its regions are read from that numbering. The residues are the same; only
+their labels differ. Where the native scheme is the output scheme (North on
+IMGT, Contact on Chothia), no second pass runs. Otherwise it added up to 0.2 s
+to a 4.4 s `annotate -r` run on 50,000 human heavy chains.
+
+Contact uses Chothia numbering, not Kabat. Kabat places the extra residues of
+a long CDR-L1 at 27A–F, outside the published L30–L36, while Chothia places
+them at 30A–F, inside it. On 9,234 therapeutic, OAS and VHH domains, Contact read
+off Kabat numbering gave a different CDR-L1 for 36% of light chains.
+
+What follows the definition: the `*_aa` region columns, `junction_aa` (last
+FWR3 residue + CDR3 + first FWR4 residue, as under any scheme), and
+`v_region` / `j_region` in the Python API. What stays with `--scheme`: the
+position columns, D calls (scored against the scheme's CDR3), and the
+position-valued fields (`complete_vdj`, `truncation_*`, `v_/j_numbering_*`).
+TSV/CSV output does not record which definition was used.
+
+Only IMGT defines CDRs for TCR and VNAR chains. Under any other definition, TCR
+chains are skipped unless `--restrict-locus` asks for them (which is an error),
+and a VNAR hit is an error, as for the non-IMGT schemes. A definition that is
+the scheme's own (`-s martin --cdr-definition abm`) changes nothing.
+
 ## Long CDRs and insertion codes
 
 A CDR longer than the scheme's positions takes insertion codes: `A`–`Z`, then

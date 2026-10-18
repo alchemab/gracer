@@ -114,9 +114,86 @@ _REGION_DEFS: dict[str, dict[str, tuple[int, int]]] = {
         "cdr3": (107, 138),
         "fwr4": (139, 149),
     },
+    # Contact (MacCallum, Martin & Thornton 1996), as bioinf.org.uk/abs/info.html
+    # tabulates it, in Chothia numbering. A definition only: no scheme numbers
+    # with it. Chothia rather than Kabat numbering because Kabat places long
+    # CDR-L1 insertions at 27A-F, outside the published L30-L36, where Chothia
+    # places them at 30A-F, inside it. CDR-H1 is H30-H35 here, H30-H35B in
+    # Kabat numbering: the same residues.
+    "contact_H": {
+        "fwr1": (1, 29),
+        "cdr1": (30, 35),
+        "fwr2": (36, 46),
+        "cdr2": (47, 58),
+        "fwr3": (59, 92),
+        "cdr3": (93, 101),
+        "fwr4": (102, 113),
+    },
+    "contact_L": {
+        "fwr1": (1, 29),
+        "cdr1": (30, 36),
+        "fwr2": (37, 45),
+        "cdr2": (46, 55),
+        "fwr3": (56, 88),
+        "cdr3": (89, 96),
+        "fwr4": (97, 109),
+    },
+    # North, Lehmann & Dunbrack (2011), in IMGT numbering. A definition only.
+    # Every boundary is a framework anchor (Methods, "Defining CDRs"): CDR1 and
+    # CDR3 start after the disulfide Cys and end before the conserved Trp of
+    # W[VIF][RK][QK] / W[YFLV][QL][QEH] and the W/F of WGXG / FG[X]G; CDR2
+    # starts opposite the end of CDR1, H2 ends before the conserved Tyr, and L2
+    # runs three residues longer (Kabat H23-H35B, H50-H58, H93-H102 and L24-L34,
+    # L49-L56, L89-L97). IMGT places insertions only inside its CDRs, which these
+    # spans contain, so the anchors are fixed IMGT positions at any loop length.
+    "north_H": {
+        "fwr1": (1, 23),
+        "cdr1": (24, 40),
+        "fwr2": (41, 54),
+        "cdr2": (55, 66),
+        "fwr3": (67, 104),
+        "cdr3": (105, 117),
+        "fwr4": (118, 128),
+    },
+    "north_L": {
+        "fwr1": (1, 23),
+        "cdr1": (24, 40),
+        "fwr2": (41, 54),
+        "cdr2": (55, 69),
+        "fwr3": (70, 104),
+        "cdr3": (105, 117),
+        "fwr4": (118, 128),
+    },
 }
 
 REGION_LABELS = ("fwr1", "cdr1", "fwr2", "cdr2", "fwr3", "cdr3", "fwr4")
+
+# The CDR definitions a run can choose independently of its numbering scheme
+# (``cdr_definition``): each one's native numbering scheme, the one its
+# boundaries are published in, and its _REGION_DEFS key prefix. Boundaries in
+# Kabat or Chothia positions are not fixed IMGT ranges, since each scheme puts
+# a longer loop's insertions somewhere else (Kabat CDR-H1 grows at 35A/B,
+# Chothia's at 31A/B). So a domain is numbered a second time, under the native
+# scheme, and its regions are read from that numbering: same residues,
+# different labels.
+CDR_DEFINITIONS: dict[str, tuple[str, str]] = {
+    "imgt": ("imgt", "imgt"),
+    "kabat": ("kabat", "kabat"),
+    "chothia": ("chothia", "chothia"),
+    "chothia_legacy": ("chothia", "chothia_legacy"),
+    "abm": ("martin", "martin"),
+    "contact": ("chothia", "contact"),
+    "north": ("imgt", "north"),
+}
+
+# The definition each scheme's own regions follow. AHo's has no name.
+SCHEME_CDR_DEFINITION: dict[str, str] = {
+    "imgt": "imgt",
+    "kabat": "kabat",
+    "chothia": "chothia",
+    "chothia_legacy": "chothia_legacy",
+    "martin": "abm",
+}
 
 
 # Pre-built pos→label lookup per scheme key — avoids an O(7) scan per position at call time.
@@ -143,7 +220,8 @@ for _key, _pos_to_region in _POS_TO_REGION.items():
 
 def _region_key(scheme: str, chain_type: str) -> str:
     """The _REGION_DEFS key: IMGT and AHo are chain-agnostic, the other
-    schemes split heavy from light (any non-H chain uses the light set)."""
+    schemes (and the Contact and North definitions) split heavy from light (any non-H
+    chain uses the light set)."""
     if scheme in ("imgt", "aho"):
         return scheme
     return f"{scheme}_{'H' if chain_type == 'H' else 'L'}"

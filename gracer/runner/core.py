@@ -16,7 +16,13 @@ from typing import Any, Callable, Iterable, Iterator, TypeVar
 from ..annotation.germline import _ensure_loaded
 from ..io import _iter_id_seq_pairs
 from ..models import GracerResults, SequenceResult
-from .domains import _as_chain_set, _resolve_restrict, _validate_scheme
+from .domains import (
+    _as_chain_set,
+    _resolve_restrict,
+    _restrict_for_definition,
+    _validate_cdr_definition,
+    _validate_scheme,
+)
 from .notices import (
     _maybe_notify_nw_truncation,
     _maybe_notify_unalignable,
@@ -162,13 +168,15 @@ def _prepare_run(
     species: list[str] | None,
     score_threshold: float | None,
     fill_fwr1: bool,
+    cdr_definition: str | None,
 ) -> tuple[_NumberOpts, float]:
     """Resolve a hmmer/nw run's options, load the germline data and issue the
     once-per-process filter warnings. Shared by :func:`number` and
     :func:`_stream_iter`; the igblast backends never reach it."""
     score_threshold = _resolve_score_threshold(score_threshold, backend)
     scheme = _validate_scheme(scheme)
-    chains = _resolve_restrict(restrict, scheme)
+    cdr_definition = _validate_cdr_definition(cdr_definition, scheme)
+    chains = _restrict_for_definition(_resolve_restrict(restrict, scheme), restrict, cdr_definition)
     _ensure_loaded()
     # `species` filters the HMM/NW profile set as well as germline scoring.
     _maybe_warn_empty_filter(database, species, chains)
@@ -181,6 +189,7 @@ def _prepare_run(
         assign_c_gene,
         species,
         fill_fwr1,
+        cdr_definition,
     )
     return opts, score_threshold
 
@@ -195,6 +204,7 @@ def number(
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,
     fill_fwr1: bool = False,
+    cdr_definition: str | None = None,
     species: list[str] | None = None,
     score_threshold: float | None = None,
     batch_size: int = 2_000,
@@ -242,6 +252,18 @@ def number(
     reaches are left out and counted in ``fwr1_unfilled``. Ignored by igblast
     backends.
 
+    ``cdr_definition`` picks the CDR/FWR boundaries independently of
+    ``scheme``: ``"imgt"``, ``"kabat"``, ``"chothia"``, ``"chothia_legacy"``,
+    ``"abm"``, ``"contact"`` or ``"north"``. None (the default) uses the scheme's own. Each
+    domain is numbered a second time under the definition's native scheme
+    (Martin for AbM, Chothia for Contact, IMGT for North) and its regions are read
+    from that, so the region strings, ``junction_aa``, ``v_region`` and
+    ``j_region`` follow the definition while the numbering, D calls and the
+    position-based fields follow ``scheme``. Only IMGT defines TCR and VNAR
+    CDRs: under any other definition TCR chains are skipped when ``restrict``
+    is unset, and an explicit TCR ``restrict`` or a VNAR hit raises
+    SchemeError. Ignored by igblast backends.
+
     ``batch_size`` controls how many unique sequences are passed to the scanner at once.
     """
     _validate_backend(backend)
@@ -276,6 +298,7 @@ def number(
         species,
         score_threshold,
         fill_fwr1,
+        cdr_definition,
     )
     scheme, restrict = opts.scheme, opts.restrict
     _maybe_notify_unalignable(sequence_ids, seqs)
@@ -378,6 +401,7 @@ def stream(
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,
     fill_fwr1: bool = False,
+    cdr_definition: str | None = None,
     species: list[str] | None = None,
     score_threshold: float | None = None,
     batch_size: int = 2_000,
@@ -421,6 +445,7 @@ def stream(
         assign_d_gene=assign_d_gene,
         assign_c_gene=assign_c_gene,
         fill_fwr1=fill_fwr1,
+        cdr_definition=cdr_definition,
         species=species,
         score_threshold=score_threshold,
         batch_size=batch_size,
@@ -442,6 +467,7 @@ def _stream_iter(
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,
     fill_fwr1: bool = False,
+    cdr_definition: str | None = None,
     species: list[str] | None = None,
     score_threshold: float | None = None,
     batch_size: int = 2_000,
@@ -489,6 +515,7 @@ def _stream_iter(
         species,
         score_threshold,
         fill_fwr1,
+        cdr_definition,
     )
     scheme, restrict = opts.scheme, opts.restrict
 

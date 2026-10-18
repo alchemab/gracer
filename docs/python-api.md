@@ -88,6 +88,7 @@ Related entry points share the same parameters:
 | --- | --- | --- | --- |
 | `sequences` | iterable of `str` or `(id, str)`, or `str \| Path` | — | Amino-acid sequences (or nucleotide when `backend="igblastn"`), `(id, sequence)` pairs, or path to FASTA/TSV/CSV/Parquet |
 | `scheme` | `str` | `"imgt"` | Numbering scheme: `imgt`, `chothia`, `chothia_legacy`, `kabat`, `martin`, `aho`. `chothia_legacy` numbers as `chothia` but keeps the pre-June-2021 CDR boundaries (see `docs/cli-reference.md`) |
+| `cdr_definition` | `str \| None` | `None` (→ the scheme's own) | CDR/FWR boundaries chosen independently of `scheme`: `imgt`, `kabat`, `chothia`, `chothia_legacy`, `abm`, `contact`, `north`. Region strings, `junction_aa`, `v_region` and `j_region` follow it; numbering, D calls and position-valued fields follow `scheme`. Antibody chains only, apart from `imgt`. Ignored by igblast backends. See [numbering-schemes.md](numbering-schemes.md#choosing-the-cdr-definition-separately---cdr-definition) |
 | `assign_germline` | `bool` | `False` | Assign closest V/J germline genes (implied by `assign_d_gene` / `assign_c_gene`) |
 | `assign_d_gene` | `bool` | `False` | Also assign D gene (IGH, TRB, TRD only; implies `assign_germline=True`) |
 | `assign_c_gene` | `bool` | `False` | Also assign C gene / isotype (implies `assign_germline=True`; only useful when the input includes the constant region and the database has C genes — IMGT/GENE-DB builds don't; a one-time warning is printed to stderr when none are available) |
@@ -164,6 +165,7 @@ One numbered variable domain. Multiple `DomainResult` objects appear in `Sequenc
 | `chain_type` | `str` | `H`, `K`, `L`, `A`, `B`, `G`, `D` |
 | `species` | `str` | HMM-assigned species |
 | `scheme` | `str` | Numbering scheme |
+| `cdr_definition` | `str \| None` | The CDR definition the regions follow when one other than the scheme's own was requested; `None` otherwise |
 | `evalue` / `bitscore` | `float` | HMMER statistics for this domain hit |
 | `germlines` | `GermlinesDict` | Germline assignment data (typed dict, keys optional); populated only with `assign_germline=True`. Prefer the convenience properties below |
 | `v_call` / `j_call` | `str \| None` | Germline gene names |

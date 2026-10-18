@@ -174,6 +174,7 @@ class _NumberOpts(NamedTuple):
     assign_c_gene: bool
     species: list[str] | None
     fill_fwr1: bool
+    cdr_definition: str | None
 
 
 def _run_hmmer_grouped(

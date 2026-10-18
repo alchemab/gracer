@@ -163,6 +163,12 @@ class DomainResult:
     bitscore: float
     top_score: float
     germlines: GermlinesDict = field(default_factory=dict)  # type: ignore[assignment]
+    # The CDR definition the regions follow when it is not the scheme's own
+    # (``cdr_definition`` on the entry points); None means the scheme's own.
+    cdr_definition: str | None = None
+    # Regions under ``cdr_definition``, read from the domain's numbering under
+    # that definition's native scheme; {} when that scheme could not number it.
+    _definition_regions: dict[str, str] | None = field(default=None, repr=False, compare=False)
     _cached_regions: dict[str, str] | None = field(
         default=None, init=False, repr=False, compare=False
     )
@@ -198,6 +204,8 @@ class DomainResult:
             regions: dict[str, str] = igblast
             self._cached_regions = regions
             return regions
+        if self._definition_regions is not None:
+            return self._definition_regions
         r = extract_regions(self.numbering, self.scheme, self.chain_type)
         self._cached_regions = r
         return r
@@ -243,6 +251,10 @@ class DomainResult:
     fwr1_unfilled = _Germline[int]("fwr1_unfilled")
 
     # ── Regions ───────────────────────────────────────────────────────────
+    # These, and everything built from them (v_region, j_region, junction_aa),
+    # follow ``cdr_definition`` when one is set. The position-based properties
+    # further down (complete_vdj, truncation_*, v/j_numbering_*) report
+    # positions in this domain's numbering, so they follow the scheme.
     fwr1_aa = _RegionAA()
     cdr1_aa = _RegionAA()
     fwr2_aa = _RegionAA()
@@ -558,6 +570,7 @@ class SequenceResult:
     chain_type = _FromDomain0[str]()
     species = _FromDomain0[str]()
     scheme = _FromDomain0[str]()
+    cdr_definition = _FromDomain0[str]()
     start = _FromDomain0[int]()
     end = _FromDomain0[int]()
     evalue = _FromDomain0[float]()

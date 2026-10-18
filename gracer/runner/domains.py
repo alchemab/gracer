@@ -19,6 +19,7 @@ from ..models import DomainResult, SequenceResult
 from ..numbering import StateVector
 from ..numbering.cdr3_tail import extend_cdr3_to_j_motif
 from ..numbering.schemes import SCHEMES, Scheme, number, number_batch
+from ..output.regions import CDR_DEFINITIONS, SCHEME_CDR_DEFINITION, extract_regions
 
 _Numbering = list[tuple[tuple[int, str], str]]
 
@@ -142,6 +143,46 @@ def _resolve_restrict(restrict: Iterable[str] | None, scheme: str) -> frozenset[
     return _DEFAULT_ALLOW if scheme.lower() in _TCR_CAPABLE_SCHEMES else IG_CHAINS
 
 
+def _validate_cdr_definition(cdr_definition: str | None, scheme: str) -> str | None:
+    """*cdr_definition* lower-cased, or None when it is unset or is the
+    scheme's own definition (so the run numbers once, as without it).
+    SchemeError if gracer does not implement it."""
+    if cdr_definition is None:
+        return None
+    definition = cdr_definition.lower()
+    if definition not in CDR_DEFINITIONS:
+        raise SchemeError(
+            f"Unrecognised CDR definition: {cdr_definition!r}. "
+            f"Choose from: {', '.join(sorted(CDR_DEFINITIONS))}"
+        )
+    if SCHEME_CDR_DEFINITION.get(scheme.lower()) == definition:
+        return None
+    return definition
+
+
+def _restrict_for_definition(
+    chains: frozenset[str],
+    restrict: Iterable[str] | None,
+    cdr_definition: str | None,
+) -> frozenset[str]:
+    """``chains`` (the scheme's resolved restrict) narrowed to the chains
+    ``cdr_definition`` can delimit.
+
+    Only IMGT defines TCR CDRs; the others are antibody definitions, North
+    included although it is stated in IMGT numbering. As with an IG-only
+    scheme, an unspecified ``restrict`` drops TCR chains and an explicit TCR
+    request raises.
+    """
+    if cdr_definition in (None, "imgt"):
+        return chains
+    if restrict is not None and chains - IG_CHAINS:
+        raise SchemeError(
+            f"TCR chains have only IMGT CDRs; the {cdr_definition!r} CDR definition "
+            "covers antibody chains only."
+        )
+    return chains & IG_CHAINS
+
+
 def number_sequences_from_alignment(
     sequences: list[tuple[str, str]],
     alignments: list[Any],
@@ -152,6 +193,7 @@ def number_sequences_from_alignment(
     assign_c_gene: bool = False,
     species: list[str] | None = None,
     fill_fwr1: bool = False,
+    cdr_definition: str | None = None,
 ) -> list[SequenceResult]:
     """
     Apply a numbering scheme to sequences already aligned by run_hmmer.
@@ -161,8 +203,15 @@ def number_sequences_from_alignment(
     ``assign_germline``: D and C calls are scored against the species of the
     winning V gene, and the FWR1 fill is read from the V call, so they need
     V/J assignment to run first.
+
+    ``cdr_definition`` (validated, and None when it is the scheme's own; see
+    :func:`_validate_cdr_definition`) numbers each domain a second time under
+    the definition's native scheme and reads the regions from that.
     """
     assign_germline = assign_germline or assign_d_gene or assign_c_gene or fill_fwr1
+    native_scheme, region_prefix = (
+        CDR_DEFINITIONS[cdr_definition] if cdr_definition is not None else (scheme, scheme)
+    )
     # Every domain to number, in input order, numbered as one batch below:
     # (result index, state vector, sequence, chain type, details, top score).
     todo: list[tuple[int, StateVector, str, str, dict[str, Any], float]] = []
@@ -182,6 +231,15 @@ def number_sequences_from_alignment(
                     "Martin/AHo positions are undefined for it. Re-run with "
                     "-s imgt, or filter shark sequences out of the input."
                 )
+            if cdr_definition not in (None, "imgt") and details["species"] in _VNAR_SPECIES_LABELS:
+                raise SchemeError(
+                    f"Shark VNAR domain (top HMM hit: {details['species']!r}) "
+                    f"has only IMGT CDRs; requested the {cdr_definition!r} CDR "
+                    "definition. VNAR has a deleted CDR2 and non-canonical "
+                    "framework, so the antibody definitions are undefined for "
+                    "it. Drop --cdr-definition, or filter shark sequences out "
+                    "of the input."
+                )
             ct = details["chain_type"]
             # Heavy reads that stop inside CDR3 (no FWR4 to anchor on) get
             # their CDR3 tail back up to the J motif; see cdr3_tail. Only
@@ -200,10 +258,29 @@ def number_sequences_from_alignment(
                     state_vector = extended
             todo.append((r_idx, state_vector, seq, ct, details, top_score))
 
-    numbered = number_batch(
-        [t[1] for t in todo],
-        [t[2] for t in todo],
-        [_scheme_table(scheme, t[3]) for t in todo],
+    tables = [_scheme_table(scheme, t[3]) for t in todo]
+    numbered = number_batch([t[1] for t in todo], [t[2] for t in todo], tables)
+
+    def numbered_under(other: str) -> list[tuple[Any, int | None, int | None]]:
+        """Each domain numbered under ``other``: the output numbering itself
+        where the tables coincide, else one more batch pass."""
+        other_tables = [_scheme_table(other, t[3]) for t in todo]
+        out = list(numbered)
+        renumber = [i for i, (a, b) in enumerate(zip(tables, other_tables)) if a is not b]
+        if renumber:
+            renumbered = number_batch(
+                [todo[i][1] for i in renumber],
+                [todo[i][2] for i in renumber],
+                [other_tables[i] for i in renumber],
+            )
+            for i, r in zip(renumber, renumbered):
+                out[i] = r
+        return out
+
+    # Under a CDR definition, each domain's numbering in the definition's
+    # native scheme (Contact on Chothia, North on IMGT, ...).
+    native_numberings = (
+        [n for n, _, _ in numbered_under(native_scheme)] if cdr_definition is not None else []
     )
 
     results = [
@@ -218,10 +295,10 @@ def number_sequences_from_alignment(
     ]
     # (result index, domain index, germline input) for each domain to assign.
     pending_germline: list[tuple[int, int, _DomainSpec]] = []
-    for (r_idx, state_vector, seq, ct, details, top_score), (numbering, start, end) in zip(
-        todo,
-        numbered,
-    ):
+    for k, (
+        (r_idx, state_vector, seq, ct, details, top_score),
+        (numbering, start, end),
+    ) in enumerate(zip(todo, numbered)):
         result = results[r_idx]
         if not numbering:
             # The scheme declined the domain: a CDR needs more insertion
@@ -257,6 +334,15 @@ def number_sequences_from_alignment(
                         sp_hint=details["species"],
                     ),
                 )
+            )
+        # Set after the germline input above, which reads the scheme's CDR3:
+        # D calls do not depend on the CDR definition.
+        if cdr_definition is not None:
+            domain = result.domains[-1]
+            domain.cdr_definition = cdr_definition
+            native = native_numberings[k]
+            domain._definition_regions = (
+                extract_regions(native, region_prefix, ct) if native else {}
             )
 
     # Phase 2: batch germline assignment across all collected domains at once

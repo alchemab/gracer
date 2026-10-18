@@ -19,6 +19,16 @@ class Scheme(str, Enum):
     aho = "aho"
 
 
+class CdrDefinition(str, Enum):
+    imgt = "imgt"
+    kabat = "kabat"
+    chothia = "chothia"
+    chothia_legacy = "chothia_legacy"
+    abm = "abm"
+    contact = "contact"
+    north = "north"
+
+
 class Backend(str, Enum):
     nw = "nw"
     hmmer = "hmmer"
@@ -207,6 +217,19 @@ def annotate(
             rich_help_panel="Numbering",
         ),
     ] = False,
+    cdr_definition: Annotated[
+        CdrDefinition | None,
+        typer.Option(
+            "--cdr-definition",
+            help=(
+                "CDR/FWR boundaries to use regardless of --scheme, e.g. Kabat CDRs on IMGT "
+                "numbering (default: the scheme's own). Antibody chains only, apart from imgt. "
+                "Implies --regions."
+            ),
+            rich_help_panel="Numbering",
+            case_sensitive=False,
+        ),
+    ] = None,
     # ── Germline assignment ─────────────────────────────────────────
     assign_germline: Annotated[
         bool,
@@ -331,6 +354,11 @@ def annotate(
             "[yellow]Warning:[/yellow] --scheme is ignored when --backend is 'igblastp' or 'igblastn' "
             "(IgBLAST does not produce per-residue numbering)."
         )
+    if igblast_mode and cdr_definition is not None:
+        _err.print(
+            "[yellow]Warning:[/yellow] --cdr-definition is ignored when --backend is 'igblastp' or "
+            "'igblastn' (IgBLAST reports its own IMGT regions)."
+        )
     if igblast_mode and fill_fwr1:
         _err.print(
             "[yellow]Warning:[/yellow] --fill-fwr1 is ignored when --backend is 'igblastp' or 'igblastn'."
@@ -364,11 +392,12 @@ def annotate(
                 assign_d_gene=assign_d_gene,
                 assign_c_gene=assign_c_gene,
                 fill_fwr1=fill_fwr1,
+                cdr_definition=cdr_definition.value if cdr_definition else None,
                 species=species,
                 score_threshold=score_threshold,
                 backend=runner_backend,
                 sequence_column=sequence_column,
-                annotate_regions=annotate_regions or igblast_mode,
+                annotate_regions=annotate_regions or igblast_mode or cdr_definition is not None,
                 progress=tick,
             )
 

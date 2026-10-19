@@ -71,6 +71,12 @@ results = number(sequences, scheme="imgt", assign_germline=True, assign_d_gene=T
 df = results.to_pandas()
 ```
 
+**Renumber a structure (PDB / mmCIF) to Chothia, Kabat, IMGT, ...:**
+
+```bash
+gracer renumber 1fvc.cif -s chothia -o 1fvc_chothia.pdb
+```
+
 **Reproducible germline databases:**
 
 ```bash

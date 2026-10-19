@@ -127,6 +127,41 @@ def _stdin_id_seq_pairs(
     return _tsv()
 
 
+def _resolve_restrict(restrict: "list[Locus] | None", scheme: str) -> set[str] | None:
+    """The chain types of ``--restrict-locus``, or None when unset (the API
+    then narrows to IG under schemes whose positions cover IG only)."""
+    if not restrict:
+        return None
+    from gracer.loci import IG_CHAINS, LOCUS_TO_CHAIN
+
+    chains = {LOCUS_TO_CHAIN[locus.value] for locus in restrict}
+    if scheme not in ("imgt", "aho") and chains - IG_CHAINS:
+        _die(f"TCR chains can only be numbered with IMGT or AHo schemes, not {scheme!r}.")
+    return chains
+
+
+def _resolve_species(restrict_species: str | None, scheme: str) -> list[str] | None:
+    """``--restrict-species`` matched case-insensitively against the database."""
+    if not restrict_species:
+        return None
+    from gracer.runner.domains import available_species, scheme_supports_species
+
+    species_lookup = {s.lower(): s for s in available_species()}
+    match = species_lookup.get(restrict_species.lower())
+    if match is None:
+        _die(f"Unknown species '{restrict_species}'.")
+    # Catch an unsupported scheme/species pair here rather than crashing
+    # deep inside the numbering pass.
+    if not scheme_supports_species(scheme, match):
+        _die(
+            f"Shark VNAR species {match!r} can only be "
+            f"numbered with IMGT, not {scheme!r}. VNAR has a deleted "
+            "CDR2 and non-canonical framework, so Chothia/Kabat/Martin/AHo "
+            "positions are undefined."
+        )
+    return [match]
+
+
 @app.command(
     "annotate",
     context_settings={"help_option_names": ["-h", "--help"]},
@@ -306,8 +341,6 @@ def annotate(
                 _in_path = _in_path.with_suffix("")
             outfile = str(_in_path.with_name(f"{_in_path.stem}_gracer_output.tsv"))
 
-    from gracer.loci import IG_CHAINS, LOCUS_TO_CHAIN
-    from gracer.runner.domains import available_species, scheme_supports_species
     from gracer.runner.tables import annotate as _annotate
 
     scheme_value = scheme.value
@@ -317,34 +350,9 @@ def annotate(
         if str(out_dir) != "." and not out_dir.exists():
             _die("Output directory does not exist.")
 
-    resolved_restrict: set[str] | None
-    if restrict:
-        resolved_restrict = {LOCUS_TO_CHAIN[locus.value] for locus in restrict}
-        if scheme_value not in ("imgt", "aho") and resolved_restrict - IG_CHAINS:
-            _die(f"TCR chains can only be numbered with IMGT or AHo schemes, not {scheme_value!r}.")
-    else:
-        # Unset: annotate() picks the default, narrowing to IG under schemes
-        # whose position definitions cover IG only (chothia/kabat/martin).
-        resolved_restrict = None
-
+    resolved_restrict = _resolve_restrict(restrict, scheme_value)
     effective_ncpu = ncpu if ncpu > 0 else None  # None → annotate() uses os.cpu_count()
-
-    species = None
-    if restrict_species:
-        species_lookup = {s.lower(): s for s in available_species()}
-        match = species_lookup.get(restrict_species.lower())
-        if match is None:
-            _die(f"Unknown species '{restrict_species}'.")
-        # Catch an unsupported scheme/species pair here rather than crashing
-        # deep inside the numbering pass.
-        if not scheme_supports_species(scheme_value, match):
-            _die(
-                f"Shark VNAR species {match!r} can only be "
-                f"numbered with IMGT, not {scheme_value!r}. VNAR has a deleted "
-                "CDR2 and non-canonical framework, so Chothia/Kabat/Martin/AHo "
-                "positions are undefined."
-            )
-        species = [match]
+    species = _resolve_species(restrict_species, scheme_value)
 
     igblast_mode = backend in (Backend.igblastp, Backend.igblastn)
     runner_backend = backend.value

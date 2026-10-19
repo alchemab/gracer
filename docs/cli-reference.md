@@ -1,9 +1,10 @@
 # CLI Reference
 
-GRACER is organised as three verbs:
+GRACER is organised as four verbs:
 
 ```text
 gracer annotate [OPTIONS] [INPUT_FILE]   # number sequences (default action)
+gracer renumber [OPTIONS] STRUCTURE      # renumber a PDB / mmCIF structure
 gracer db       {build|info|export-lock|init-config|list-species}
 gracer validate                          # run bundled example, verify install
 ```
@@ -83,6 +84,42 @@ Stdin is streamed rather than read up front, so an input never has to be stored 
 
 ```bash
 curl -s https://example.org/reads.fasta.gz | gunzip | gracer - -o output.parquet
+```
+
+---
+
+## `gracer renumber` — renumber a structure
+
+```text
+gracer renumber [OPTIONS] STRUCTURE
+```
+
+Rewrite the residue numbers of every antibody / TCR chain in a PDB (`.pdb`, `.ent`) or mmCIF (`.cif`, `.mmcif`) file, optionally gzipped, to their positions under `--scheme`, so structures can be compared position by position. Every protein chain is numbered in one pass; chains with no domain (antigen, MHC) are written unchanged. Only the first model is written.
+
+| Option | Description |
+| --- | --- |
+| `--outfile`, `-o` | Output structure; PDB or mmCIF by extension, `.gz` compresses. Default: stdout, in the input's format. |
+| `--map`, `-m` | Also write a TSV with one row per protein residue of a numbered chain: `chain`, `resname`, `old_number`, `new_number` (number + insertion code), `domain` (0-based, empty outside a domain), `locus`. |
+| `--scheme`, `-s` | `imgt` (default), `chothia`, `chothia_legacy`, `kabat`, `martin`, `aho`. TCR chains only under `imgt` / `aho`. |
+| `--restrict-locus` | Restrict to AIRR locus (repeatable). |
+| `--restrict-species` | Restrict the HMM profiles to one species. |
+| `--backend` | `hmmer` (default, numbers every domain of a chain) or `nw` (best domain only). |
+| `--score-threshold`, `-t` | Minimum domain score (80 for hmmer, 98 for nw). |
+
+Residues outside a numbered domain get numbers that cannot collide with it:
+
+- **Before the first domain** (tags, a stray N-terminal residue): counting down to 0, so the residue just before the domain is 0.
+- **After a domain** (constant domain, linker, C-terminal tag): counting up from one past the scheme's last position (IMGT 129, Kabat light 108, Chothia heavy 114, AHo 150), or past the domain's last numbered position if that is higher.
+- **A second domain in the same chain** (scFv, bispecific, single-chain TCR) is offset by 1000: an scFv's VL keeps IMGT 1–128, its linker continues from 129, and its VH reads 1001–1128.
+- **Waters and ligands** keep their numbers unless a protein residue now holds that number; those few move past the chain's highest number (and appear in `--map`).
+
+**Missing density.** A gap in the structure is numbered from the observed residues only, so the alignment treats the missing ones as deletions. For a short gap in a framework that is right. For a disordered CDR the residues after the gap can land a few positions early (they fill the CDR from its N-terminal side). Each break inside a domain (backbone C–N over 2 Å) is reported on stderr.
+
+**Insertion codes.** PDB and mmCIF hold one character. A residue that would need gracer's two-letter codes (more than 26 insertions at one position, possible for very long IMGT CDR-H3s) is an error naming the residue.
+
+```bash
+gracer renumber 1fvc.cif -s chothia -o 1fvc_chothia.pdb --map 1fvc_chothia.tsv
+gracer renumber model.pdb.gz > model_imgt.pdb
 ```
 
 ---

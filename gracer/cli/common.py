@@ -11,11 +11,11 @@ class _OrderedGroup(TyperGroup):
 
     Typer inserts ``@command`` handlers before ``add_typer`` sub-groups, which
     would push ``db`` to the end of ``gracer --help``. Overriding
-    ``list_commands`` lets us surface annotate → db → validate regardless of
+    ``list_commands`` lets us surface annotate → renumber → db → validate regardless of
     registration order.
     """
 
-    _COMMAND_ORDER = ("annotate", "db", "validate")
+    _COMMAND_ORDER = ("annotate", "renumber", "db", "validate")
 
     # ctx is unused. Typed Any rather than typer.Context because the supertype
     # declares the (vendored) click Context, of which typer.Context is a

@@ -1,0 +1,267 @@
+"""Tests for gracer.structure.renumber and ``gracer renumber``.
+
+The fixtures in tests/test_structures/ are unmodified RCSB entries:
+
+- 1FVC.cif.gz: humanised 4D5 Fv, two copies (chains A/C light, B/D heavy).
+- 1MEL.pdb.gz: camel VHH (A, B) with lysozyme (L, M), in PDB format.
+- 1X9Q.cif.gz: 4m5.3 scFv, VL-linker-VH in one chain A.
+- 1AO7.cif.gz: A6 TCR (D alpha, E beta) with HLA-A2 (A, B) and Tax peptide (C).
+- 1FH5.cif.gz: Fab whose CDR-H3 residues 97-105 have no density.
+"""
+
+import gzip
+import io
+from pathlib import Path
+
+import pytest
+from Bio.PDB import MMCIFParser, PDBParser
+from Bio.PDB.Atom import Atom
+from Bio.PDB.Residue import Residue
+from typer.testing import CliRunner
+
+from gracer.cli import app
+from gracer.exceptions import GracerError, SchemeError
+from gracer.models import DomainResult, SequenceResult
+from gracer.structure import DOMAIN_OFFSET, _assign, _read, renumber
+
+STRUCTURES = Path(__file__).parent / "test_structures"
+FV = STRUCTURES / "1FVC.cif.gz"
+VHH = STRUCTURES / "1MEL.pdb.gz"
+SCFV = STRUCTURES / "1X9Q.cif.gz"
+TCR = STRUCTURES / "1AO7.cif.gz"
+GAPPED = STRUCTURES / "1FH5.cif.gz"
+
+runner = CliRunner()
+
+
+def _protein(chain):
+    return [r for r in chain if r.id[0] == " "]
+
+
+def _at(chain, number, icode=" "):
+    """Residue name at ``number`` + ``icode`` in a protein chain."""
+    return chain[(" ", number, icode)].get_resname()
+
+
+@pytest.fixture(scope="module")
+def fv_chothia():
+    return renumber(FV, scheme="chothia")
+
+
+@pytest.fixture(scope="module")
+def scfv_imgt():
+    return renumber(SCFV)
+
+
+class TestSchemeAnchors:
+    """Conserved residues land on the scheme's published positions."""
+
+    def test_chothia_fv(self, fv_chothia):
+        model = fv_chothia.structure[0]
+        for heavy in ("B", "D"):
+            h = model[heavy]
+            assert (_at(h, 22), _at(h, 36), _at(h, 92), _at(h, 103)) == ("CYS", "TRP", "CYS", "TRP")
+        for light in ("A", "C"):
+            lc = model[light]
+            assert (_at(lc, 23), _at(lc, 35), _at(lc, 88), _at(lc, 98)) == (
+                "CYS",
+                "TRP",
+                "CYS",
+                "PHE",
+            )
+
+    def test_imgt_vhh_from_pdb_format(self):
+        result = renumber(VHH)
+        h = result.structure[0]["A"]
+        assert (_at(h, 23), _at(h, 104), _at(h, 118)) == ("CYS", "CYS", "TRP")
+
+    def test_imgt_tcr(self):
+        result = renumber(TCR)
+        model = result.structure[0]
+        for cid in ("D", "E"):
+            assert (_at(model[cid], 23), _at(model[cid], 104)) == ("CYS", "CYS")
+        assert {r.locus for r in result.residues if r.domain is not None} == {"TRA", "TRB"}
+
+
+class TestUnnumberedResidues:
+    def test_chains_without_a_domain_are_untouched(self):
+        original = _read(TCR)[0]
+        result = renumber(TCR)
+        for cid in ("A", "B", "C"):
+            before = [r.id for r in original[cid]]
+            assert [r.id for r in result.structure[0][cid]] == before
+            assert not result.chains[cid].domains
+        assert {r.chain for r in result.residues} == {"D", "E"}
+
+    def test_tail_continues_past_the_scheme_end(self, fv_chothia):
+        light = fv_chothia.structure[0]["A"]
+        domain = fv_chothia.chains["A"].domains[0]
+        tail = _protein(light)[domain.end + 1 :]
+        assert tail, "1FVC light chains run past the V domain"
+        # Chothia light ends at 109 in gracer's region table.
+        assert [r.id[1] for r in tail] == list(range(110, 110 + len(tail)))
+
+    def test_leading_residue_counts_down_to_zero(self, scfv_imgt):
+        chain = scfv_imgt.structure[0]["A"]
+        first = scfv_imgt.chains["A"].domains[0].start
+        assert first == 1
+        assert _protein(chain)[0].id[1:] == (0, " ")
+
+    def test_second_domain_is_offset(self, scfv_imgt):
+        chain = scfv_imgt.structure[0]["A"]
+        result = scfv_imgt.chains["A"]
+        assert [d.chain_type for d in result.domains] == ["K", "H"]
+        assert (_at(chain, 23), _at(chain, 104)) == ("CYS", "CYS")
+        assert (_at(chain, DOMAIN_OFFSET + 23), _at(chain, DOMAIN_OFFSET + 104)) == ("CYS", "CYS")
+        # The linker continues the first domain's numbering past IMGT 128.
+        linker = [
+            r.new_resseq for r in scfv_imgt.residues if r.domain is None and r.resname != "HOH"
+        ]
+        between = [n for n in linker if 128 < n < DOMAIN_OFFSET]
+        assert between == list(range(129, 129 + len(between)))
+        ids = [r.id[1:] for r in _protein(chain)]
+        assert len(ids) == len(set(ids))
+
+    def test_nw_numbers_one_domain(self):
+        result = renumber(SCFV, backend="nw")
+        assert len(result.chains["A"].domains) == 1
+        assert max(r.new_resseq for r in result.residues) < DOMAIN_OFFSET
+
+    def test_colliding_hetero_residue_moves(self):
+        structure = _read(FV)
+        water = Residue(("W", 1, " "), "HOH", " ")
+        water.add(Atom("O", (0.0, 0.0, 0.0), 0.0, 1.0, " ", "O", 1, "O"))
+        structure[0]["A"].add(water)
+        result = renumber(structure)
+        light = result.structure[0]["A"]
+        protein = {r.id[1:] for r in _protein(light)}
+        # A water moves only when a protein residue took its number (here the
+        # injected one at 1, and the entry's own waters inside IMGT 114-128);
+        # moved waters go past every number in the chain.
+        rows = [r for r in result.residues if r.resname == "HOH" and r.chain == "A"]
+        assert (1, " ") in {(r.old_resseq, r.old_icode) for r in rows}
+        assert all((r.old_resseq, r.old_icode) in protein for r in rows)
+        assert min(r.new_resseq for r in rows) > max(n for n, _ in protein)
+        ids = [r.id[1:] for r in light]
+        assert len(ids) == len(set(ids))
+        # The structure passed in is copied, not renumbered.
+        assert water.id == ("W", 1, " ")
+
+
+class TestMissingDensity:
+    def test_break_inside_cdr_h3_is_reported(self):
+        result = renumber(GAPPED, scheme="chothia")
+        assert [(b.chain, b.domain, b.before, b.after) for b in result.chain_breaks] == [
+            ("H", 0, (96, " "), (106, " "))
+        ]
+        heavy = result.structure[0]["H"]
+        assert (_at(heavy, 92), _at(heavy, 103)) == ("CYS", "TRP")
+
+    def test_complete_chains_report_no_breaks(self, fv_chothia):
+        assert fv_chothia.chain_breaks == []
+
+
+class TestWriting:
+    @pytest.mark.parametrize("name", ["out.pdb", "out.cif", "out.cif.gz", "out.pdb.gz"])
+    def test_round_trip(self, fv_chothia, tmp_path, name):
+        path = tmp_path / name
+        fv_chothia.save(path)
+        reread = _read(path)[0]
+        expected = [(r.new_resseq, r.new_icode) for r in fv_chothia.residues if r.chain == "B"]
+        assert [r.id[1:] for r in _protein(reread["B"])] == expected
+        # Insertion codes survive (Chothia H52A, H82A-C on 4D5).
+        assert ("B", 82, "C") in {("B", *r.id[1:]) for r in reread["B"]}
+
+    def test_stream_needs_a_format(self, fv_chothia):
+        with pytest.raises(GracerError, match="fmt"):
+            fv_chothia.save(io.StringIO())
+        buf = io.StringIO()
+        fv_chothia.save(buf, fmt="pdb")
+        assert buf.getvalue().startswith(("ATOM", "HETATM", "MODEL", "REMARK"))
+
+    def test_pdb_refuses_long_chain_ids(self, fv_chothia, tmp_path):
+        structure = fv_chothia.structure.copy()
+        structure[0]["A"].id = "AA"
+        result = type(fv_chothia)(structure, "chothia", {}, [], [])
+        with pytest.raises(GracerError, match="mmCIF"):
+            result.save(tmp_path / "x.pdb")
+        result.save(tmp_path / "x.cif")
+
+    def test_mapping_tsv(self, fv_chothia, tmp_path):
+        path = tmp_path / "map.tsv"
+        fv_chothia.save_mapping(path)
+        lines = path.read_text().splitlines()
+        assert lines[0] == "chain\tresname\told_number\tnew_number\tdomain\tlocus"
+        assert len(lines) == len(fv_chothia.residues) + 1
+        assert "B\tTRP\t" in path.read_text()
+        assert any(line.split("\t")[3] == "82C" for line in lines[1:])
+
+
+class TestErrors:
+    def test_two_letter_insertion_code_is_refused(self):
+        residues = [Residue((" ", i + 1, " "), "GLY", " ") for i in range(2)]
+        domain = DomainResult(
+            numbering=[((110, " "), "G"), ((111, "AA"), "G")],
+            start=0,
+            end=1,
+            chain_type="H",
+            species="Homo sapiens",
+            scheme="imgt",
+            evalue=0.0,
+            bitscore=100.0,
+            top_score=100.0,
+        )
+        result = SequenceResult("GG", [domain], 100.0, [])
+        with pytest.raises(SchemeError, match="111AA"):
+            _assign("H", residues, result, "imgt")
+
+    def test_igblast_backend_is_refused(self):
+        with pytest.raises(GracerError, match="numbering backend"):
+            renumber(FV, backend="igblastp")
+
+    def test_unknown_extension(self, tmp_path):
+        path = tmp_path / "x.txt"
+        path.write_text("")
+        with pytest.raises(GracerError, match="format"):
+            renumber(path)
+
+
+class TestCli:
+    def test_writes_structure_and_map(self, tmp_path):
+        out, mapping = tmp_path / "out.pdb", tmp_path / "map.tsv"
+        result = runner.invoke(
+            app, ["renumber", str(FV), "-s", "chothia", "-o", str(out), "-m", str(mapping)]
+        )
+        assert result.exit_code == 0, result.output
+        heavy = PDBParser(QUIET=True).get_structure("x", out)[0]["B"]
+        assert _at(heavy, 92) == "CYS"
+        assert mapping.read_text().startswith("chain\t")
+
+    def test_stdout_keeps_the_input_format(self):
+        result = runner.invoke(app, ["renumber", str(SCFV)])
+        assert result.exit_code == 0, result.output
+        assert result.stdout.startswith("data_")
+        parsed = MMCIFParser(QUIET=True).get_structure("x", io.StringIO(result.stdout))
+        assert _at(parsed[0]["A"], DOMAIN_OFFSET + 104) == "CYS"
+
+    def test_warns_on_missing_density(self, tmp_path):
+        result = runner.invoke(app, ["renumber", str(GAPPED), "-o", str(tmp_path / "o.cif")])
+        assert result.exit_code == 0, result.output
+        assert "missing density" in result.stderr
+
+    def test_bad_output_extension(self, tmp_path):
+        result = runner.invoke(app, ["renumber", str(FV), "-o", str(tmp_path / "o.txt")])
+        assert result.exit_code == 1
+        assert "format" in result.output
+
+    def test_implicit_annotate_does_not_swallow_renumber(self):
+        from gracer.cli.__main__ import _default_to_annotate
+
+        argv = ["gracer", "renumber", "x.pdb"]
+        assert _default_to_annotate(argv) == argv
+
+
+def test_fixture_is_gzipped_pdb():
+    # 1MEL stays in PDB format so PDBParser is exercised, not only MMCIFParser.
+    with gzip.open(VHH, "rt") as fh:
+        assert fh.readline().startswith("HEADER")

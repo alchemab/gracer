@@ -2,7 +2,7 @@ import sys
 
 from gracer.cli import app
 
-_SUBCOMMANDS = {"annotate", "db", "validate"}
+_SUBCOMMANDS = {"annotate", "db", "renumber", "validate"}
 _ROOT_EXIT_FLAGS = {"--help", "-h", "--version", "-v"}
 
 

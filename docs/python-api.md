@@ -116,6 +116,24 @@ Most sequences yield a single `DomainResult`. Multi-domain constructs (scFv, bis
 
 ---
 
+## `renumber(structure, scheme="imgt", ...)`
+
+```python
+from gracer import renumber
+
+result = renumber("1fvc.cif.gz", scheme="chothia")
+result.save("1fvc_chothia.pdb")  # or .cif; .gz compresses; fmt= for a stream
+result.save_mapping("1fvc_chothia.tsv")  # old number -> new number per residue
+
+result.chains["B"].domains[0].cdr3_aa  # the SequenceResult of each protein chain
+result.chain_breaks  # [ChainBreak(chain, domain, before, after, distance)]
+result.structure  # the renumbered Bio.PDB Structure
+```
+
+Renumbers the antibody / TCR chains of a PDB or mmCIF file (path, optionally gzipped) or a Biopython `Structure` (copied, not modified), as `gracer renumber` does; see the [CLI reference](cli-reference.md#gracer-renumber--renumber-a-structure) for how residues outside a domain, multi-domain chains, missing density and insertion codes are handled. `restrict`, `species`, `score_threshold`, `backend` (`"hmmer"` or `"nw"`) and `database` are as for `number()`. `result.residues` is a list of `ResidueMapping(chain, resname, old_resseq, old_icode, new_resseq, new_icode, domain, locus)`.
+
+---
+
 ## `encode_positions(df, positions=None, encoding="onehot")`
 
 Encodes the numbered position columns of a gracer DataFrame as a fixed-width numeric array for machine learning, one row per DataFrame row. It takes any frame with gracer's position columns: `results.to_pandas()`, `number_dataframe(...)`, or an `annotate` TSV/CSV/Parquet read back with pandas. Returns `(array, positions)`, where `positions` names the array's second axis.

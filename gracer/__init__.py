@@ -10,6 +10,7 @@ __all__ = [
     "stream",
     "annotate",
     "number_dataframe",
+    "renumber",
     "to_dataframe",
     "encode_positions",
     "available_species",
@@ -62,6 +63,11 @@ def __getattr__(name: str) -> object:
             to_dataframe=to_dataframe,
         )
         return globals()[name]
+    if name == "renumber":
+        from .structure import renumber
+
+        globals().update(renumber=renumber)
+        return renumber
     if name == "encode_positions":
         from .output.encoding import encode_positions
 

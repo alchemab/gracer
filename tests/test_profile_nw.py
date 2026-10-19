@@ -396,3 +396,36 @@ class TestNumberAndStreamNW:
         results = list(stream([VH, VL], backend="nw"))
         assert results[0].domains[0].chain_type == "H"
         assert results[1].domains[0].chain_type in ("K", "L")
+
+
+class TestMultiDomainNW:
+    """The DP finds one domain; each long unaligned stretch is re-aligned."""
+
+    def test_scfv_returns_both_domains_in_order(self):
+        hl, lh = number([VH + _LINKER + VL, VL + _LINKER + VH], backend="nw")
+        assert [d.chain_type == "H" for d in hl.domains] == [True, False]
+        assert [d.chain_type == "H" for d in lh.domains] == [False, True]
+        for first, second in (hl.domains, lh.domains):
+            assert first.end < second.start
+
+    def test_scfv_domains_numbered_as_alone(self):
+        vh, vl, scfv = number([VH, VL, VH + _LINKER + VL], backend="nw")
+        got_h, got_l = scfv.domains
+        assert got_h.numbering == vh.domains[0].numbering
+        assert got_l.numbering == vl.domains[0].numbering
+        assert got_l.start == vl.domains[0].start + len(VH) + len(_LINKER)
+
+    def test_constant_region_is_not_a_domain(self):
+        (r,) = number([VL + _IGKC], backend="nw")
+        assert len(r.domains) == 1
+
+    def test_non_domain_flank_is_skipped(self):
+        (r,) = number([VH + _LINKER + LYSOZYME], backend="nw")
+        assert len(r.domains) == 1 and r.domains[0].chain_type == "H"
+
+
+_LINKER = "GGGGS" * 3
+_IGKC = (
+    "RTVAAPSVFIFPPSDEQLKSGTASVVCLLNNFYPREAKVQWKVDNALQSGNSQESVTEQDSKDSTYSLSSTLTLSKADYE"
+    "KHKVYACEVTHQGLSSPVTKSFNRGEC"
+)

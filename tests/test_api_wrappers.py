@@ -153,8 +153,7 @@ class TestAnnotateDataframe:
             number_dataframe(df, backend="nw")
 
     def test_row_count_matches_domains(self):
-        # nw backend is single-domain — one output row per input row (assuming
-        # every sequence gets a hit).
+        # One domain per input sequence here, so one output row per input row.
         import pandas as pd
 
         df = pd.DataFrame({"sequence_aa": [VH, VL]})

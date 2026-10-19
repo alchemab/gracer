@@ -4,6 +4,8 @@ Profile Needleman-Wunsch backend: drop-in replacement for run_hmmer().
 Extracts PSSM and position-specific gap costs from the pyhmmer HMM objects
 and runs a semi-global profile NW alignment via a numba JIT kernel. Chain
 type is selected by picking the best-scoring profile across all loaded HMMs.
+Further domains (scFv, bispecific, tandem constructs) are found by aligning
+each long stretch the best domain leaves unaligned on its own.
 
 The kernel searches for the best alignment end-point over all (i, j) pairs
 rather than forcing the full sequence to be consumed.  Sequence residues
@@ -11,8 +13,6 @@ after best_i are treated as a free C-terminal flank, mirroring HMMER's
 C-state and preventing artefact tails from being absorbed into FWR4.
 
 Limitations vs the hmmscan backend:
-  - Detects at most one domain per sequence; concatenated or bispecific
-    sequences will only have their highest-scoring domain returned.
   - ``score_threshold`` here applies to NW log2-odds scores, which run ~18
     bits higher than HMMER bit-scores for on-target hits (see
     docs/score_threshold_calibration.md). The runner's per-backend default
@@ -228,6 +228,14 @@ def predict_scan_targets(
 
 
 _NEG_INF = np.float32(-1e30)
+# Shortest unaligned stretch _process_sequence searches for a further domain.
+_MIN_SEGMENT_RESIDUES = 70
+# A stretch whose best ungapped score (_ungapped_score, over every profile)
+# falls below this skips the full DP. Measured: human IGHG1 / IGKC / IGLC2
+# score <= 20.4; V domains after a (G4S)3 linker >= 34.3 (2,000 OTS TCR,
+# 2,000 PLAbDab-nano VHH, 456 VNAR, 600 Thera-SAbDab VH/VL). This keeps a
+# full-length chain's constant region from costing a second full scan.
+_MIN_SEGMENT_UNGAPPED = 25.0
 _ST_M = np.int8(0)
 _ST_I = np.int8(1)
 _ST_D = np.int8(2)
@@ -492,19 +500,50 @@ def _fix_heavy_fwr4_anchor(sv: StateVector, seq: str) -> None:
     state[g], kind[g] = 119, MATCH
 
 
+def _best_domain(
+    enc: np.ndarray,
+    profiles: list[Profile],
+    buckets: ProfileBuckets | None,
+) -> tuple[float, Profile | None, StateVector | None]:
+    """The best-scoring profile's alignment of ``enc``: (score, profile, state
+    vector), with residue indices relative to ``enc``. The state vector is
+    built for the winner only."""
+    if buckets is not None:
+        profiles = _narrow_encoded(enc, profiles, buckets)
+    best_score: float = float(_NEG_INF)
+    best_profile: Profile | None = None
+    best_paths: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
+    for prof in profiles:
+        score, j_path, si_path, st_path = _nw_jit(enc, prof.pssm, prof.gaps)
+        if score > best_score:
+            best_score = float(score)
+            best_profile = prof
+            best_paths = (j_path, si_path, st_path)
+    if best_paths is None:
+        return best_score, None, None
+    return best_score, best_profile, _state_vector_from_paths(*best_paths)
+
+
 def _process_sequence(
     seq: str,
     profiles: list[Profile],
     score_threshold: float,
     buckets: ProfileBuckets | None = None,
 ) -> AlignmentResult:
-    """Align one sequence against ``profiles`` and return the best domain.
+    """Align one sequence against ``profiles`` and return its domains.
+
+    The best-scoring alignment is the first domain. Each stretch it leaves
+    unaligned that is long enough to hold another (``_MIN_SEGMENT_RESIDUES``)
+    and scores like a V domain without gaps (``_MIN_SEGMENT_UNGAPPED``) is
+    aligned again on its own, until no stretch yields a hit above
+    ``score_threshold``, so an scFv or a tandem construct returns every
+    domain, ordered N to C as on the hmmer backend.
 
     ``buckets`` (from :func:`bucket_profiles` on this same ``profiles``
-    list) enables per-sequence narrowing: the ungapped pre-classifier picks a
+    list) enables per-segment narrowing: the ungapped pre-classifier picks a
     chain-class bucket and the species near its top, and only their profiles
     run the full NW DP (see :func:`_narrow_encoded`). None (or an
-    unclassifiable sequence) scans every profile.
+    unclassifiable segment) scans every profile.
     """
     _maybe_notify_jit_compile()
     if not is_alignable(seq):
@@ -513,54 +552,58 @@ def _process_sequence(
         return [], [], [], 0.0
     enc = _encode(seq)
 
-    if buckets is not None:
-        profiles = _narrow_encoded(enc, profiles, buckets)
+    found: list[tuple[int, StateVector, dict[str, Any]]] = []
+    top_score = 0.0
+    segments = [(0, len(enc))]
+    while segments:
+        lo, hi = segments.pop()
+        sub = enc[lo:hi]
+        if found and max(_ungapped_score(sub, p.pssm) for p in profiles) < _MIN_SEGMENT_UNGAPPED:
+            continue
+        score, prof, sv = _best_domain(sub, profiles, buckets)
+        if score < score_threshold or prof is None or sv is None or not len(sv):
+            continue
+        sv.si[sv.si >= 0] += lo
+        ct = prof.chain_type
+        if ct == "L":
+            _fix_lambda_cdr2_orphan(sv)
+        elif ct == "H":
+            _fix_heavy_fwr4_anchor(sv, seq)
 
-    # Keep the winning profile's paths and build its StateVector once.
-    best_score: float = float(_NEG_INF)
-    best_profile: Profile | None = None
-    best_paths: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
+        residues = sv.si[sv.si >= 0]
+        query_start = int(residues[0]) if len(residues) else lo
+        query_end = int(residues[-1]) + 1 if len(residues) else lo
+        top_score = max(top_score, score)
+        found.append(
+            (
+                query_start,
+                sv,
+                {
+                    "id": prof.name,
+                    "description": "",
+                    # NW is a pure alignment — no null model, so no e-value.
+                    # Emitted as NaN rather than 0.0 so downstream filters
+                    # can't be silently tricked into treating it as an
+                    # infinitely-significant hit.
+                    "evalue": math.nan,
+                    "bitscore": score,
+                    "bias": 0.0,
+                    "query_start": query_start,
+                    "query_end": query_end,
+                    "species": prof.species,
+                    "chain_type": ct,
+                    "scheme": "imgt",
+                },
+            )
+        )
+        if query_start - lo >= _MIN_SEGMENT_RESIDUES:
+            segments.append((lo, query_start))
+        if hi - query_end >= _MIN_SEGMENT_RESIDUES:
+            segments.append((query_end, hi))
 
-    for prof in profiles:
-        score, j_path, si_path, st_path = _nw_jit(enc, prof.pssm, prof.gaps)
-        if score > best_score:
-            best_score = float(score)
-            best_profile = prof
-            best_paths = (j_path, si_path, st_path)
-
-    if best_score < score_threshold or best_profile is None or best_paths is None:
-        return [], [], [], 0.0
-
-    best_sv = _state_vector_from_paths(*best_paths)
-    if not len(best_sv):
-        return [], [], [], 0.0
-
-    ct = best_profile.chain_type
-    if ct == "L":
-        _fix_lambda_cdr2_orphan(best_sv)
-    elif ct == "H":
-        _fix_heavy_fwr4_anchor(best_sv, seq)
-
-    residues = best_sv.si[best_sv.si >= 0]
-    query_start = int(residues[0]) if len(residues) else 0
-    query_end = int(residues[-1]) + 1 if len(residues) else 0
-
-    details: dict[str, Any] = {
-        "id": best_profile.name,
-        "description": "",
-        # NW is a pure alignment — no null model, so no e-value. Emitted as NaN
-        # rather than 0.0 so downstream filters can't be silently tricked into
-        # treating it as an infinitely-significant hit.
-        "evalue": math.nan,
-        "bitscore": best_score,
-        "bias": 0.0,
-        "query_start": query_start,
-        "query_end": query_end,
-        "species": best_profile.species,
-        "chain_type": ct,
-        "scheme": "imgt",
-    }
-    return [dict(details)], [best_sv], [details], best_score
+    found.sort(key=lambda f: f[0])
+    details = [d for _, _, d in found]
+    return [dict(d) for d in details], [sv for _, sv, _ in found], details, top_score
 
 
 def run_profile_nw(

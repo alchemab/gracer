@@ -1,7 +1,7 @@
 """Once-per-process notices printed to stderr.
 
 Each fires at most once per process and is printed by the main process only:
-pool workers hand back a message or a flag instead (see workers._RowOutput).
+pool workers hand back a flag instead (see workers._RowOutput).
 """
 
 import sys
@@ -11,63 +11,14 @@ from ..annotation.germline import has_c_references
 from ..models import SequenceResult
 from ..numbering import unalignable_chars
 from ..numbering.profiles import (
-    NW_TRUNCATION_FLANK_RESIDUES,
     _get_profiles,
     get_filtered_profiles,
 )
 
-# ── NW truncation warning (one per process) ─────────────────────────────────
-# The NW backend is single-domain by design; when a returned domain leaves a
-# long unaligned flank, the user is probably feeding a multi-domain construct
-# (scFv, bispecific) and should switch to --backend hmmer. Scanned on the
-# parent after result aggregation so the module-level flag survives across
-# multiple gracer.number()/stream() calls in the same process.
-_nw_truncation_notified = False
-
-
-def _nw_truncation_message(results: list[SequenceResult]) -> str | None:
-    """The warning text for the first suspiciously truncated NW domain in
-    ``results``, or None. Pure, so pool workers can run it and hand the
-    message back for the main process to print once."""
-    for r in results:
-        if not r.domains:
-            continue
-        d = r.domains[0]
-        seq_len = len(r.sequence)
-        if d.start is None or d.end is None:
-            continue
-        left = d.start
-        right = seq_len - (d.end + 1)
-        if max(left, right) >= NW_TRUNCATION_FLANK_RESIDUES:
-            return (
-                f"gracer: NW backend aligned only residues {d.start}-{d.end} of a "
-                f"{seq_len}-residue sequence (left flank={left}, right flank={right}). "
-                "The NW backend returns a single domain per sequence; if your input "
-                "contains scFvs, bispecifics, or other multi-domain constructs, "
-                "re-run with --backend hmmer for full multi-domain output."
-            )
-    return None
-
-
-def _notify_nw_truncation(message: str | None) -> None:
-    """Print *message* to stderr, once per process."""
-    global _nw_truncation_notified
-    if message is None or _nw_truncation_notified:
-        return
-    _nw_truncation_notified = True
-    print(message, file=sys.stderr, flush=True)
-
-
-def _maybe_notify_nw_truncation(results: list[SequenceResult]) -> None:
-    if not _nw_truncation_notified:  # skip the scan once the notice is out
-        _notify_nw_truncation(_nw_truncation_message(results))
-
-
 # ── Domains the scheme could not number (one per process) ───────────────────
 # A domain whose CDR needs more insertion codes than the scheme has is dropped
-# (counted in SequenceResult.unnumbered_domains). Like the NW notice, the main
-# process prints it: annotate()'s pool workers build the rows and hand back a
-# flag instead.
+# (counted in SequenceResult.unnumbered_domains). The main process prints it:
+# annotate()'s pool workers build the rows and hand back a flag instead.
 _unnumbered_notified = False
 
 # Longest heavy CDR3 (IMGT definition) each scheme can number. Light chains get
@@ -131,7 +82,7 @@ def _maybe_warn_no_c_genes(assign_c_gene: bool, species: list[str] | None) -> No
 # (better than silently falling back to profiles the user didn't ask for; see
 # the docstring on ``get_filtered_profiles``), but with no signal, users blame
 # the sequences instead of the filter. Fires at most once per process, matching
-# the ``_nw_truncation_notified`` pattern.
+# the ``_unnumbered_notified`` pattern.
 _empty_filter_notified = False
 
 

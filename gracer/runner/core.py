@@ -24,12 +24,10 @@ from .domains import (
     _validate_scheme,
 )
 from .notices import (
-    _maybe_notify_nw_truncation,
     _maybe_notify_unalignable,
     _maybe_notify_unnumbered,
     _maybe_warn_empty_filter,
     _maybe_warn_no_c_genes,
-    _notify_nw_truncation,
     _notify_unnumbered,
 )
 from .pool import (
@@ -225,7 +223,7 @@ def number(
 
     backend selects the alignment engine:
       "hmmer"    – pyhmmer HMMER3 scan (default, supports multi-domain).
-      "nw"       – profile Needleman-Wunsch (single domain only).
+      "nw"       – profile Needleman-Wunsch (faster, no e-values).
       "igblastp" – NCBI IgBLAST protein pipeline (AA input; scheme is ignored).
       "igblastn" – NCBI IgBLAST nucleotide pipeline (NT input; scheme is ignored).
 
@@ -376,8 +374,6 @@ def number(
 
     logging.debug("[timing] Total HMM+numbering: %.3fs", time.perf_counter() - _t_hmm)
 
-    if backend == "nw":
-        _maybe_notify_nw_truncation(unique_results)
     _maybe_notify_unnumbered(unique_results, scheme)
 
     # Pooled results were all unpickled in this process; expanding them to
@@ -527,14 +523,11 @@ def _stream_iter(
     ) -> Iterator[Any]:
         """Expand one batch's unique results back to input order."""
         if _emit_rows is None:
-            if backend == "nw":
-                _maybe_notify_nw_truncation(unique_out)
             _maybe_notify_unnumbered(unique_out, scheme)
             for s, sid, unique_idx in zip(batch, ids, batch_to_unique):
                 yield _for_input(unique_out[unique_idx], s, sid)
         else:
             rb = _row_batch(unique_out, ids, batch_to_unique)
-            _notify_nw_truncation(rb.nw_truncation_msg)
             _notify_unnumbered(rb.unnumbered, scheme)
             yield rb
 
@@ -626,11 +619,7 @@ def _stream_iter(
                 score_threshold,
                 opts,
             )
-            unique_out = (
-                results
-                if _emit_rows is None
-                else _rows_from_results(results, _emit_rows, backend == "nw")
-            )
+            unique_out = results if _emit_rows is None else _rows_from_results(results, _emit_rows)
             yield from _finish(unique_out, batch, batch_to_unique, ids)
         if pending is not None:
             collect, p_batch, p_to_unique, p_ids = pending

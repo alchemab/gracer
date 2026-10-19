@@ -118,9 +118,8 @@ TODO
 The profile NW backend replaces the pyhmmer Viterbi scan with a
 semi-global profile Needleman-Wunsch alignment. It is selected by passing
 `backend="nw"` and is approximately **3× faster per CPU core** for the scan
-phase (and ~1.8× faster end-to-end because Phase 2 is unchanged). It is not
-the default because it is single-domain-only (see limitations below); pick
-it when you know your inputs are single-domain and want the extra speed.
+phase (and ~1.8× faster end-to-end because Phase 2 is unchanged). Like
+`hmmer` it returns every domain of a multi-domain construct (see below).
 
 #### How it works
 
@@ -220,11 +219,32 @@ output identical on 22,168 sequences across eight datasets. Both backends
 skip the classifier when the user's `restrict` sits inside one bucket and
 the profile set holds one species, since there is nothing to drop.
 
+#### Multiple domains
+
+The alignment finds the single best-scoring domain. Each stretch it leaves
+unaligned that is at least 70 residues long (`_MIN_SEGMENT_RESIDUES`) is then
+aligned on its own, through the same pre-classifier, and so on until no
+stretch yields a hit above `score_threshold`. An scFv, a four-domain tandem
+or a VH-VH construct therefore returns every domain, ordered N to C as on
+the `hmmer` backend; a single-domain sequence pays only the length check.
+
+A stretch first has to clear 25 on the ungapped score
+(`_MIN_SEGMENT_UNGAPPED`). Human IGHG1, IGKC and IGLC2 score at most 20.4
+there, and V domains behind a (G4S)3 linker at least 34.3 (TCR, VHH, VNAR
+and Thera-SAbDab VH/VL), so a full-length chain's constant region skips the
+second full scan instead of costing ~65% more time. Its NW score would be
+~11–16 anyway, far below the threshold of 98.
+
+On synthetic constructs from Thera-SAbDab
+(`benchmarks/qualitative/multi_domain_support.py`), `nw` resolves every
+scFv (both orientations), four-domain tandem and VH-VH construct, and
+numbers 752 of 756 domains identically inside the construct and on their
+own (`hmmer`: 713). The four differences sit at a domain's edge: a linker
+serine taken as FW1's first residue, or a kappa domain's last residue left
+to the linker.
+
 #### Limitations vs the `hmmer` backend
 
-- **Single domain per sequence.** The NW backend picks the best-scoring
-  profile globally and returns one domain. Multi-domain constructs (scFv,
-  bispecifics, tandem VH) are not supported; use `backend="hmmer"` for those.
 - **Score scale.** The threshold applied to NW scores (`score_threshold`)
   is in log2-odds units, which run ~18 bits higher than HMMER bit-scores for
   on-target hits. The default is 98 for `nw` vs 80 for `hmmer` — equivalent

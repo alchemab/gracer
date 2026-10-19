@@ -303,7 +303,7 @@ def test_empty_filter_warns_and_returns_zero_domains(capfd, monkeypatch):
     assert "'D'" in err and "'G'" in err
 
     # Second invocation on the same flag state must stay silent — matches the
-    # once-per-process pattern used by _maybe_notify_nw_truncation.
+    # once-per-process pattern used by the other notices.
     monkeypatch.setattr(_notices, "_empty_filter_notified", True)
     results = number([igh], restrict=frozenset({"G", "D"}), backend="nw")
     assert len(results[0].domains) == 0

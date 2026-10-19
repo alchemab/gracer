@@ -57,8 +57,7 @@ class _RowBatch:
     layouts     – the numbering layouts in the batch (columns.Layout);
                   drives column order/pruning.
     present     – meta columns that carried a non-null value in the rows.
-    ``nw_truncation_msg`` carries the NW single-domain warning, if any, for
-    the main process to print once. ``n_sequences`` is how many *input*
+    ``n_sequences`` is how many *input*
     sequences the batch covers — not the row count, which counts domains — so
     a progress display can report input progress. ``unnumbered`` says whether
     the scheme left any domain unnumbered, for the main process to report once.
@@ -70,7 +69,6 @@ class _RowBatch:
     row_counts: list[int]
     layouts: set[Layout]
     present: set[str]
-    nw_truncation_msg: str | None = None
     n_sequences: int = 0
     unnumbered: bool = False
 

@@ -66,7 +66,7 @@ The translation runs from the V start in the V frame to the end of the read, so 
 | --- | --- | --- | --- |
 | Input | Amino acid | Amino acid | Nucleotide |
 | Per-residue IMGT numbering | Yes | No | No |
-| Multi-domain detection | Yes (hmmer backend) | No | No |
+| Multi-domain detection | Yes | No | No |
 | Numbering schemes | All | — | — |
 | FWR/CDR annotation | From IMGT positions | IgBLAST's own V annotation for `-organism`; no CDR3 | IgBLAST's own V annotation for `-organism`; CDR3, FWR4 and junction end from the J auxiliary file the build writes |
 | External binary required | No | `igblastp` | `igblastn` |

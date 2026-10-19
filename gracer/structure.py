@@ -179,8 +179,8 @@ def renumber(
 
     ``structure`` is a PDB (.pdb/.ent) or mmCIF (.cif/.mmcif) path, optionally
     gzipped, or a Biopython ``Structure`` (copied, not modified). The numbering
-    options are those of :func:`gracer.number`; the default ``hmmer`` backend
-    numbers every domain of a multi-domain chain, ``nw`` only the best one.
+    options are those of :func:`gracer.number`; both the ``hmmer`` and ``nw``
+    backends number every domain of a multi-domain chain.
     See the module docstring for how residues outside a domain are numbered.
 
     Gaps in the structure (missing density) are numbered as the observed

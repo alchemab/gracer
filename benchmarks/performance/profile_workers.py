@@ -174,7 +174,6 @@ def _install() -> None:
     _wrap(_runner, "_dedup_batch", "_dedup_batch")
     _wrap(_runner, "_row_batch", "_row_batch")
     _wrap(_runner, "_for_input", "_for_input")
-    _wrap(_runner, "_maybe_notify_nw_truncation", "_maybe_notify_nw_truncation")
     _wrap(_runner, "_maybe_notify_unnumbered", "_maybe_notify_unnumbered")
     _wrap(_runner, "_hmm_pool_batch", "parent: hmmer dispatch")
     _wrap(_runner, "_nw_pool_batch", "parent: nw dispatch")

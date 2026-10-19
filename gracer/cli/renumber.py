@@ -72,7 +72,7 @@ def renumber(
         NumberingBackend,
         typer.Option(
             "--backend",
-            help="Alignment backend: 'hmmer' (multi-domain; default) or 'nw' (single domain per chain).",
+            help="Alignment backend: 'hmmer' (default) or 'nw' (faster).",
             rich_help_panel="Numbering",
             case_sensitive=False,
         ),

@@ -112,7 +112,7 @@ input sequence → number() → SequenceResult
                                                      └── ...
 ```
 
-Most sequences yield a single `DomainResult`. Multi-domain constructs (scFv, bispecifics) yield more under the default `backend="hmmer"`; `backend="nw"` always returns at most one domain per sequence.
+Most sequences yield a single `DomainResult`. Multi-domain constructs (scFv, bispecifics) yield one per domain, ordered N to C, on both the `hmmer` and `nw` backends.
 
 ---
 

@@ -129,7 +129,7 @@ def main() -> None:
     bx, bw, bh = 1.75, 2.15, 0.4
     backends = [
         ("HMMER", "default · multi-domain", yc + 0.5),
-        ("Profile NW", "fast path · single-domain", yc),
+        ("Profile NW", "fast path · multi-domain", yc),
         ("IgBLAST", "nt or aa · no numbering", yc - 0.5),
     ]
     draw_box(

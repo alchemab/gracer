@@ -34,7 +34,6 @@ from ..output.columns import from_results as columns_from_results
 from ..output.columns import layouts as column_layouts
 from ..output.parallel_writer import _RowBatch
 from .domains import number_sequences_from_alignment
-from .notices import _nw_truncation_message
 from .pool import _freeze_worker_heap, _GrowingPool
 
 # ── Combined HMM-scan + numbering worker ─────────────────────────────────────
@@ -119,28 +118,22 @@ class _RowOutput(NamedTuple):
     row_counts: list[int]  # rows per unique sequence
     layouts: set[Layout]  # the numbering layouts in these rows
     present: set[str]  # meta columns that carried a value
-    nw_truncation_msg: str | None
     unnumbered: bool  # whether the scheme left any domain unnumbered
 
 
 def _rows_from_results(
     results: list[SequenceResult],
     annotate_regions: bool,
-    check_nw_truncation: bool = False,
 ) -> _RowOutput:
     """Build AIRR columns for ``results`` (sequence_id left empty; the main
     process fills it in input order) plus the column bookkeeping the writer
-    needs: the numbering layouts and which meta columns carry a value. With
-    ``check_nw_truncation`` the NW single-domain warning text is returned too,
-    for the main process to print once. ``unnumbered`` says whether the scheme
-    left any domain unnumbered, for the same reason."""
+    needs: the numbering layouts and which meta columns carry a value.
+    ``unnumbered`` says whether the scheme left any domain unnumbered, for the
+    main process to report once."""
     cols, counts = columns_from_results(results, [""] * len(results), annotate_regions)
-    msg = _nw_truncation_message(results) if check_nw_truncation else None
     unnumbered = any(r.unnumbered_domains for r in results)
     blob = zlib.compress(pickle.dumps((cols, counts), protocol=pickle.HIGHEST_PROTOCOL), 1)
-    return _RowOutput(
-        [blob], [0], counts, column_layouts(cols), present_meta(cols), msg, unnumbered
-    )
+    return _RowOutput([blob], [0], counts, column_layouts(cols), present_meta(cols), unnumbered)
 
 
 def _combine_row_outputs(outputs: list[_RowOutput]) -> _RowOutput:
@@ -150,7 +143,6 @@ def _combine_row_outputs(outputs: list[_RowOutput]) -> _RowOutput:
         [],
         set(),
         set(),
-        next((o.nw_truncation_msg for o in outputs if o.nw_truncation_msg), None),
         any(o.unnumbered for o in outputs),
     )
     for out in outputs:
@@ -177,7 +169,6 @@ def _row_batch(
         [out.row_counts[u] for u in batch_to_unique],
         out.layouts,
         out.present,
-        out.nw_truncation_msg,
         len(ids),
         out.unnumbered,
     )
@@ -389,7 +380,7 @@ def _nw_shared_worker(
     ]
     results = number_sequences_from_alignment(chunk_seqs, alignments, *opts)
     if emit_rows is not None:
-        return _rows_from_results(results, emit_rows, check_nw_truncation=True)
+        return _rows_from_results(results, emit_rows)
     return results
 
 

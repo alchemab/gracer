@@ -226,7 +226,7 @@ def annotate(
             "--backend",
             help=(
                 "Alignment backend: 'hmmer' (pyhmmer, multi-domain; default), "
-                "'nw' (profile Needleman-Wunsch, single domain per sequence), "
+                "'nw' (profile Needleman-Wunsch, multi-domain, faster), "
                 "'igblastp' (NCBI IgBLAST, AA input), or "
                 "'igblastn' (NCBI IgBLAST, NT input). The igblast backends bypass --scheme."
             ),

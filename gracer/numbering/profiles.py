@@ -62,19 +62,6 @@ class Profile(NamedTuple):
 
 _profile_cache: dict[str, list[Profile]] = {}
 
-# ── NW single-domain truncation heuristic ────────────────────────────────────
-# The NW backend picks the single best-scoring profile per sequence and
-# returns only that domain. When the winning alignment leaves a long
-# unaligned flank (leading OR trailing), the sequence is likely multi-domain
-# (scFv, bispecific) and the caller would probably rather use --backend
-# hmmer. The runner scans results after aggregation and emits at most one
-# warning per Python process (see notices._maybe_notify_nw_truncation).
-#
-# Empirical: a single V domain is ~110-130 residues. A leading or trailing
-# >100-residue unaligned flank is a strong signal that another domain sits
-# beyond the aligned region.
-NW_TRUNCATION_FLANK_RESIDUES = 100
-
 # Column order of pyhmmer's HMM.transition_probabilities (HMMER's Plan7 layout).
 _T_MM, _T_MI, _T_MD, _T_IM, _T_II, _T_DM, _T_DD = range(7)
 _EPS = 1e-9  # probability floor before taking logs

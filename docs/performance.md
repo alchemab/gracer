@@ -7,10 +7,10 @@ GRACER ships two alignment backends selectable via `backend=` (Python API) or `-
 | Backend | Speed | Multi-domain | Notes |
 | --- | --- | --- | --- |
 | `hmmer` (default) | baseline (still ~23× ANARCI) | Yes | pyhmmer Viterbi HMM scan |
-| `nw` | ~4.5× faster end-to-end vs HMMER | No (single domain per sequence) | JIT-compiled via numba |
+| `nw` | ~4.5× faster end-to-end vs HMMER | Yes | JIT-compiled via numba |
 
 ```bash
-# CLI (opt into nw for single-domain speed)
+# CLI (opt into nw for speed)
 gracer sequences.fasta --backend nw
 
 # Python
@@ -19,9 +19,9 @@ for result in stream(sequences, backend="nw"):
     ...
 ```
 
-`hmmer` is the default because it handles multi-domain constructs (scFv, bispecifics, tandem VH) correctly; `nw` would silently return only the best-scoring domain on those inputs. The `nw` backend extracts a PSSM and position-specific gap penalties directly from the same HMM objects used by the `hmmer` backend, then runs a semi-global profile NW alignment using a numba JIT-compiled inner loop. End-to-end, `nw` runs in ~4.2s vs ~18.9s for `hmmer` on 50K OAS heavy-chain sequences (≈4.5× faster), with both backends sharing the same post-alignment numbering and germline-assignment phases.
+Both backends return every domain of a multi-domain construct (scFv, bispecifics, tandem VH). The `nw` backend extracts a PSSM and position-specific gap penalties directly from the same HMM objects used by the `hmmer` backend, then runs a semi-global profile NW alignment using a numba JIT-compiled inner loop. End-to-end, `nw` runs in ~4.2s vs ~18.9s for `hmmer` on 50K OAS heavy-chain sequences (≈4.5× faster), with both backends sharing the same post-alignment numbering and germline-assignment phases.
 
-**When to opt into `nw`:** when you know your inputs are single-domain (typical repertoire data, single-chain Fv fragments as separate records) and want the extra speed. Do not use `nw` on scFv or bispecific inputs.
+**When to opt into `nw`:** when you want the extra speed. `nw` reports no e-values (it has no null model), so its `evalue` column is empty.
 
 ---
 

@@ -122,10 +122,10 @@ class TestUnnumberedResidues:
         ids = [r.id[1:] for r in _protein(chain)]
         assert len(ids) == len(set(ids))
 
-    def test_nw_numbers_one_domain(self):
+    def test_nw_numbers_both_domains(self):
         result = renumber(SCFV, backend="nw")
-        assert len(result.chains["A"].domains) == 1
-        assert max(r.new_resseq for r in result.residues) < DOMAIN_OFFSET
+        assert len(result.chains["A"].domains) == 2
+        assert max(r.new_resseq for r in result.residues) > DOMAIN_OFFSET
 
     def test_colliding_hetero_residue_moves(self):
         structure = _read(FV)

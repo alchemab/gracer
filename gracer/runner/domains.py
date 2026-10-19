@@ -212,6 +212,33 @@ def _imgt_state_vector(numbering: Any, start: int | None, _end: int | None) -> S
     return StateVector(pos, kind, start + np.arange(pos.size, dtype=np.int32))
 
 
+def _relabel_mutations(germlines: Any, spec: _DomainSpec, domain: DomainResult) -> None:
+    """Rewrite the IMGT positions of a domain's ``*_mutations`` lists in its
+    own numbering: the germline comparison runs on IMGT states, the output is
+    in the domain's scheme. A state maps to a residue through the germline
+    input's state vector, the residue to its label through the numbering."""
+    state, kind, index = spec.state_vector.data
+    # The later residue wins a state matched twice, as in _build_state_matrix.
+    residue_at = {int(st): int(i) for st, k, i in zip(state, kind, index) if k == MATCH and i >= 0}
+    label_of: dict[int, str] = {}
+    i = domain.start or 0
+    for (pos, code), aa in domain.numbering:
+        if aa != "-":
+            label_of[i] = f"{pos}{code.strip()}"
+            i += 1
+
+    def label(imgt: str) -> str:
+        return label_of[residue_at[int(imgt)]]
+
+    for seg in ("v", "j"):
+        muts = germlines.get(f"{seg}_mutations")
+        if muts is not None:
+            germlines[f"{seg}_mutations"] = [(label(p), g, q) for p, g, q in muts]
+            germlines[f"{seg}_mutations_ambiguous"] = [
+                label(p) for p in germlines[f"{seg}_mutations_ambiguous"]
+            ]
+
+
 def number_sequences_from_alignment(
     sequences: list[tuple[str, str]],
     alignments: list[Any],
@@ -223,21 +250,22 @@ def number_sequences_from_alignment(
     species: list[str] | None = None,
     fill_fwr1: bool = False,
     cdr_definition: str | None = None,
+    mutations: bool = False,
 ) -> list[SequenceResult]:
     """
     Apply a numbering scheme to sequences already aligned by run_hmmer.
     Returns list[SequenceResult].
 
-    ``assign_d_gene``, ``assign_c_gene`` and ``fill_fwr1`` imply
-    ``assign_germline``: D and C calls are scored against the species of the
-    winning V gene, and the FWR1 fill is read from the V call, so they need
-    V/J assignment to run first.
+    ``assign_d_gene``, ``assign_c_gene``, ``fill_fwr1`` and ``mutations``
+    imply ``assign_germline``: D and C calls are scored against the species of
+    the winning V gene, and the FWR1 fill and the mutation lists are read from
+    the V and J calls, so they need V/J assignment to run first.
 
     ``cdr_definition`` (validated, and None when it is the scheme's own; see
     :func:`_validate_cdr_definition`) numbers each domain a second time under
     the definition's native scheme and reads the regions from that.
     """
-    assign_germline = assign_germline or assign_d_gene or assign_c_gene or fill_fwr1
+    assign_germline = assign_germline or assign_d_gene or assign_c_gene or fill_fwr1 or mutations
     native_scheme, region_prefix = (
         CDR_DEFINITIONS[cdr_definition] if cdr_definition is not None else (scheme, scheme)
     )
@@ -386,13 +414,17 @@ def number_sequences_from_alignment(
             assign_d_gene,
             assign_c_gene,
             fill_fwr1,
+            mutations,
         )
         logging.debug(
             "[timing] Germline assignment (%d domains): %.3fs",
             len(pending_germline),
             time.perf_counter() - _t_germ,
         )
-        for (res_idx, dom_idx, _), germlines in zip(pending_germline, germline_results):
-            results[res_idx].domains[dom_idx].germlines = germlines
+        for (res_idx, dom_idx, spec), germlines in zip(pending_germline, germline_results):
+            domain = results[res_idx].domains[dom_idx]
+            if mutations:
+                _relabel_mutations(germlines, spec, domain)
+            domain.germlines = germlines
 
     return results

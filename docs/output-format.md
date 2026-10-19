@@ -18,7 +18,7 @@ The output also includes GRACER-specific extension columns (e.g. `hmm_species`, 
 
 Output follows the [AIRR Community rearrangement schema](https://docs.airr-community.org/en/stable/datarep/rearrangements.html) for the fields it emits (see conformance note above). Each row is one numbered domain.
 
-V/J columns are populated with `--assign-germline`. D gene columns (`d_call`, `d2_call`, …) additionally require `--assign-d-gene`. C gene columns (`c_call`, …) additionally require `--assign-c-gene`. FWR1 fill columns (`fwr1_fill_aa`, …) require `--fill-fwr1` (`hmmer`, `nw`).
+V/J columns are populated with `--assign-germline`. D gene columns (`d_call`, `d2_call`, …) additionally require `--assign-d-gene`. C gene columns (`c_call`, …) additionally require `--assign-c-gene`. FWR1 fill columns (`fwr1_fill_aa`, …) require `--fill-fwr1`, and mutation columns (`v_mutations_aa`, …) `--mutations` (both `hmmer`, `nw`).
 
 | Column | Description |
 | --- | --- |
@@ -35,7 +35,9 @@ V/J columns are populated with `--assign-germline`. D gene columns (`d_call`, `d
 | `v_call_species` | Species of the assigned V gene. When alleles of more than one species tie (they all appear in `v_call`), every species, comma-separated, the one J/D/C were scored against first |
 | `v_aa_identity` | Fractional amino-acid identity of the V region to the assigned germline (`hmmer`, `nw`, `igblastp`). On `hmmer`/`nw`, scored over the germline positions between the read's first and last numbered residue, so a truncated read is not penalised for what it never covered |
 | `v_identity` | Fractional nucleotide identity of the V alignment, from IgBLAST (`igblastn` only) |
-| `v_aa_mismatch` | Mismatch count in the V region |
+| `v_aa_mismatch` | Mismatch count in the V region. On `hmmer`/`nw`, the positions `v_mutations_aa` lists: an `X` in the query and the V gene's last codon, next to the recombination junction, are not counted (see [how_it_works.md](how_it_works.md#germline-mutations)) |
+| `v_mutations_aa` | Where the domain differs from the V call, comma-separated, as germline residue, position in `--scheme`, query residue (`S35T,G58D`, or `A82AT` at an insertion code); against the first allele of a tied call. Empty for a domain identical to its germline |
+| `v_mutations_ambiguous` | Comma-separated positions in `v_mutations_aa` where another allele tied for the call carries the query's residue |
 | `v_numbering_start`, `v_numbering_end` | First and last scheme position numbered in the V region (up to the end of FWR3), in the chosen `--scheme` (`hmmer`, `nw`) |
 | `v_germline_start`, `v_germline_end` | 1-based start and end of the V alignment in the germline reference sequence, from IgBLAST (amino-acid positions on `igblastp`, nucleotide on `igblastn`) |
 | `fwr1_fill_aa` | For a domain that starts inside IMGT FWR1 (positions 2–26): the FWR1 residues it is missing, from the V call, in order, to go before its first residue (`sequence_start`). Where alleles tied for the call disagree, the residue most of them carry (the first-sorting allele's on an even split). Empty when nothing is missing; empty, with the other fill columns, for a domain that starts later. These residues are inferred, not observed: numbering, regions and identities leave them out. Accuracy, and a comparison with AbLang2: [how_it_works.md](how_it_works.md#fwr1-fill) |
@@ -54,7 +56,8 @@ V/J columns are populated with `--assign-germline`. D gene columns (`d_call`, `d
 | `j_call` | J gene name |
 | `j_call_species` | Species of the assigned J gene |
 | `j_aa_identity` | Fractional amino-acid identity of the J region to the assigned germline (`j_identity` on `igblastn`, nucleotide). Scored over the read's span as `v_aa_identity` is |
-| `j_aa_mismatch` | Mismatch count in the J region |
+| `j_aa_mismatch` | Mismatch count in the J region. On `hmmer`/`nw`, the positions `j_mutations_aa` lists, which leave out the J gene's first two codons (three on heavy, TRB and TRD chains) |
+| `j_mutations_aa`, `j_mutations_ambiguous` | As `v_mutations_aa` / `v_mutations_ambiguous`, for the J call |
 | `j_numbering_start`, `j_numbering_end` | First and last scheme position numbered in the J region (from the start of FWR4) (`hmmer`, `nw`) |
 | `j_germline_start`, `j_germline_end` | As `v_germline_*`, for the J alignment (IgBLAST backends) |
 | `c_call` | C gene (isotype) name; populated when the input includes the constant region |

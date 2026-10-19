@@ -167,6 +167,7 @@ def _prepare_run(
     score_threshold: float | None,
     fill_fwr1: bool,
     cdr_definition: str | None,
+    mutations: bool = False,
 ) -> tuple[_NumberOpts, float]:
     """Resolve a hmmer/nw run's options, load the germline data and issue the
     once-per-process filter warnings. Shared by :func:`number` and
@@ -188,6 +189,7 @@ def _prepare_run(
         species,
         fill_fwr1,
         cdr_definition,
+        mutations,
     )
     return opts, score_threshold
 
@@ -203,6 +205,7 @@ def number(
     assign_c_gene: bool = False,
     fill_fwr1: bool = False,
     cdr_definition: str | None = None,
+    mutations: bool = False,
     species: list[str] | None = None,
     score_threshold: float | None = None,
     batch_size: int = 2_000,
@@ -248,6 +251,17 @@ def number(
     the call disagree, the most common residue among them is used and its
     index recorded in ``fwr1_fill_ambiguous``; positions no tied V reference
     reaches are left out and counted in ``fwr1_unfilled``. Ignored by igblast
+    backends.
+
+    ``mutations`` (implies ``assign_germline``) lists where each domain
+    differs from its V and J calls, as ``v_mutations`` / ``j_mutations``:
+    ``(position, germline residue, query residue)``, the position labelled in
+    ``scheme``, against the first allele of a tied call. ``*_aa_mismatch``
+    counts the same positions. The codons next to the recombination junction
+    are left out of both, since trimming and N/P addition change them as
+    somatic hypermutation does; so is an ``X``. Positions where another tied
+    allele carries the query's residue are listed in
+    ``v_mutations_ambiguous`` / ``j_mutations_ambiguous``. Ignored by igblast
     backends.
 
     ``cdr_definition`` picks the CDR/FWR boundaries independently of
@@ -297,6 +311,7 @@ def number(
         score_threshold,
         fill_fwr1,
         cdr_definition,
+        mutations,
     )
     scheme, restrict = opts.scheme, opts.restrict
     _maybe_notify_unalignable(sequence_ids, seqs)
@@ -398,6 +413,7 @@ def stream(
     assign_c_gene: bool = False,
     fill_fwr1: bool = False,
     cdr_definition: str | None = None,
+    mutations: bool = False,
     species: list[str] | None = None,
     score_threshold: float | None = None,
     batch_size: int = 2_000,
@@ -442,6 +458,7 @@ def stream(
         assign_c_gene=assign_c_gene,
         fill_fwr1=fill_fwr1,
         cdr_definition=cdr_definition,
+        mutations=mutations,
         species=species,
         score_threshold=score_threshold,
         batch_size=batch_size,
@@ -464,6 +481,7 @@ def _stream_iter(
     assign_c_gene: bool = False,
     fill_fwr1: bool = False,
     cdr_definition: str | None = None,
+    mutations: bool = False,
     species: list[str] | None = None,
     score_threshold: float | None = None,
     batch_size: int = 2_000,
@@ -512,6 +530,7 @@ def _stream_iter(
         score_threshold,
         fill_fwr1,
         cdr_definition,
+        mutations,
     )
     scheme, restrict = opts.scheme, opts.restrict
 

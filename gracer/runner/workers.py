@@ -187,6 +187,7 @@ class _NumberOpts(NamedTuple):
     species: list[str] | None
     fill_fwr1: bool
     cdr_definition: str | None
+    mutations: bool = False
 
 
 def _run_hmmer_grouped(

@@ -303,6 +303,18 @@ def annotate(
             rich_help_panel="Germline assignment",
         ),
     ] = False,
+    mutations: Annotated[
+        bool,
+        typer.Option(
+            "--mutations",
+            help=(
+                "List where each domain differs from its V and J germline calls as "
+                "v_mutations_aa / j_mutations_aa, e.g. S35T,G58D, labelled in --scheme "
+                "(implies --assign-germline; not with igblast backends)"
+            ),
+            rich_help_panel="Germline assignment",
+        ),
+    ] = False,
     # ── Execution ───────────────────────────────────────────────────
     ncpu: Annotated[
         int,
@@ -371,6 +383,10 @@ def annotate(
         _err.print(
             "[yellow]Warning:[/yellow] --fill-fwr1 is ignored when --backend is 'igblastp' or 'igblastn'."
         )
+    if igblast_mode and mutations:
+        _err.print(
+            "[yellow]Warning:[/yellow] --mutations is ignored when --backend is 'igblastp' or 'igblastn'."
+        )
 
     # Stdin streams as a lazy (id, seq) iterator after a one-line peek for
     # format detection; file paths flow through annotate() untouched.
@@ -401,6 +417,7 @@ def annotate(
                 assign_c_gene=assign_c_gene,
                 fill_fwr1=fill_fwr1,
                 cdr_definition=cdr_definition.value if cdr_definition else None,
+                mutations=mutations,
                 species=species,
                 score_threshold=score_threshold,
                 backend=runner_backend,

@@ -353,6 +353,70 @@ position or domain left unfilled counts as wrong.
 Use the germline fill when every inserted residue must trace back to a named
 allele and release. For context-aware filling, run AbLang2 on gracer's output.
 
+### Germline mutations
+
+With `mutations=True` (`--mutations`), each domain lists where it differs
+from its V and J calls, as `v_mutations` / `j_mutations` (`S35T,G58D` in
+the `*_mutations_aa` columns). The comparison runs on the same 128 IMGT
+states as germline scoring, so a position is listed only where both the
+read and the germline hold a residue; query insertions with no germline
+state and positions a truncated read never covered are not mutations, and
+neither is an `X`. Each mutated state is then labelled in the domain's own
+scheme through the residue that fills it. The list is against the first
+allele of a tied call; a position where another tied allele carries the
+query's residue is also listed in `*_mutations_ambiguous`.
+
+These are amino-acid differences. They are what humanisation and
+engineering ask about, but they are not an SHM model: SHM acts on
+nucleotides, and a silent mutation leaves no trace here.
+
+**Junction codons.** IgBLAST aligns the read to each germline and its
+local alignment stops at the junction, so trimmed and N-added codons fall
+outside it. gracer compares a fixed germline row instead, and whatever
+residue occupies, say, IMGT 106 is compared with the V gene's residue
+there, whether the V gene put it there or not. At the codons next to the
+recombination junction, exonuclease trimming and N/P addition change
+residues as somatic hypermutation does, and the two cannot be told apart
+on amino acids. Those codons are therefore left out of the list and of
+`v_aa_mismatch` / `j_aa_mismatch`, which count the listed positions:
+
+- V: the gene's last complete codon (IMGT 106 of most IGHV). Light-chain
+  V genes run past their rows' IMGT 108, so their CDR3 is kept (one of the
+  302 human and mouse IGKV/IGLV alleles in the default database loses a
+  position).
+- J: the gene's first two complete codons, three on heavy, TRB and TRD
+  chains, whose J side of the junction carries N2 addition and deeper
+  trimming (IMGT 115–116 of IGHJ4, 116–117 of IGKJ1; none of IGHJ6, whose
+  row starts six codons in).
+
+Codons are counted on each allele's nucleotide germline (`V_nt`, `J_nt` in
+`database.json`); an allele without one loses its last V residue, or first
+two J residues, instead. Identity, and so the call, still scores every
+position.
+
+The cut-offs were measured on OAS repertoires: Jaffe 2022 10x naive and
+memory (23.7k heavy, 14.5k kappa, 9.2k lambda) and Bernat 2019 bulk kappa
+(19.3k). Reads with no V mismatch outside CDR3 show the junction artefact
+alone, since SHM is all but absent from them. Their mismatch rate by
+distance from the gene's recombining end, on the Jaffe reads (light-chain V
+rows end three or more codons before it, and no human IGHJ row holds the
+first J codon):
+
+| Codon from the junction | V, heavy | J, heavy | J, kappa/lambda |
+|---|---|---|---|
+| 0 (adjacent) | 14.5% | — | 36.0% |
+| 1 | 1.2% | 41.9% | 4.5% |
+| 2 | 0.0% | 8.5% | 0.2% |
+| 3 | 0.0% | 5.1% | 0.0% |
+
+In heavily mutated reads (5+ V mismatches outside CDR3) the kept positions
+mismatch at 7–32%, and IgBLAST, re-run on the same reads, places 96–100%
+of light-chain V105–108 and 83% of heavy V105 mismatches inside its V
+alignment as nucleotide mismatches, against 22% at heavy V106. The heavy J
+codons 3–5 (IMGT 117 of IGHJ4) stay at 3.5–5% in unmutated reads, against
+11–22% in mutated ones: they are kept, and a quarter to a third of
+their mismatches in mutated reads are junctional.
+
 ### Python Pool parallelism
 
 All three entry points size the worker pool from the input, using the same

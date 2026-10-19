@@ -122,7 +122,8 @@ def _ensure_loaded() -> None:
     all_species.extend(all_germlines["V"]["H"].keys())
     for gene_type in ("V", "J"):
         for chain_type, by_species in all_germlines.get(gene_type, {}).items():
-            entry = _vj_matrix(gene_type, by_species)
+            nt = all_germlines.get(f"{gene_type}_nt", {}).get(chain_type, {})
+            entry = _vj_matrix(gene_type, chain_type, by_species, nt)
             if entry is not None:
                 _germline_np[(gene_type, chain_type)] = entry
     for gene_type, build in (("D", _d_table), ("C", _c_length_groups)):
@@ -142,15 +143,26 @@ def has_c_references(species: list[str] | None = None) -> bool:
     )
 
 
-def _vj_matrix(gene_type: str, by_species: dict[str, dict[str, str]]) -> dict[str, Any] | None:
-    """The (n_genes, 128) matrix, its non-gap mask and per-gene CDR3 counts for
-    one V or J chain type."""
+def _vj_matrix(
+    gene_type: str,
+    chain_type: str,
+    by_species: dict[str, dict[str, str]],
+    nt: dict[str, dict[str, str]],
+) -> dict[str, Any] | None:
+    """The (n_genes, 128) matrix, its non-gap mask, per-gene CDR3 counts and
+    junction mask (see _junction_columns) for one V or J chain type."""
     names: list[tuple[str, str]] = []
     rows: list[Any] = []
+    junction: list[Any] = []
     for species, alleles in by_species.items():
         for gene, seq in alleles.items():
             names.append((species, gene))
             rows.append(np.frombuffer(seq.encode("ascii"), dtype=np.uint8))
+            mask = np.zeros(IMGT_N_STATES, dtype=bool)
+            mask[_junction_columns(gene_type, chain_type, seq, nt.get(species, {}).get(gene))] = (
+                True
+            )
+            junction.append(mask)
     if not rows:
         return None
     mat: Any = np.vstack(rows)
@@ -159,7 +171,80 @@ def _vj_matrix(gene_type: str, by_species: dict[str, dict[str, str]]) -> dict[st
         "matrix": mat,
         "nongap": (mat != ord("-")).astype(np.float32),
         "cdr3_len": (mat[:, _CDR3_SLICE[gene_type]] != ord("-")).sum(axis=1).astype(np.int32),
+        "junction": np.vstack(junction),
     }
+
+
+# ── Junction-adjacent positions ───────────────────────────────────────────────
+
+# The standard genetic code, codons in TCAG order; stops are '*'.
+_BASES = "TCAG"
+_CODE = "FFLLSSSSYY**CC*WLLLLPPPPHHQQRRRRIIIMTTTTNNKKSSRRVVVVAAAADDEEGGGG"
+_CODONS = {
+    a + b + c: _CODE[16 * i + 4 * j + k]
+    for i, a in enumerate(_BASES)
+    for j, b in enumerate(_BASES)
+    for k, c in enumerate(_BASES)
+}
+
+# IMGT CDR3, the only states a junction exclusion may touch (0-based columns).
+_CDR3_COLUMNS = range(104, 117)
+
+
+def _codon_distances(row: str, nt: str | None, gene_type: str) -> list[tuple[int, int]] | None:
+    """``(column, codons)`` for each residue of a V or J germline row: how many
+    complete codons of the gene lie between the residue's codon and the end
+    that recombines (the 3' end of V, the 5' end of J). 0 is the codon at that
+    end. None when the row's residues are not one stretch of the nucleotide
+    germline's translation in any frame, or there is no nucleotide germline.
+
+    A row is not the gene: V rows stop at IMGT 108, so a light-chain V gene
+    carries codons past its row, and J rows start at IMGT 115 or 116, so a long
+    J (IGHJ6) carries codons before its row.
+    """
+    if not nt:
+        return None
+    cols = [i for i, c in enumerate(row) if c != "-"]
+    residues = "".join(row[i] for i in cols)
+    nt = nt.upper()
+    for frame in range(3):
+        aa = "".join(_CODONS.get(nt[i : i + 3], "X") for i in range(frame, len(nt) - 2, 3))
+        k = aa.find(residues)
+        if k < 0:
+            continue
+        if gene_type == "V":
+            return [(c, len(aa) - 1 - (k + i)) for i, c in enumerate(cols)]
+        return [(c, k + i) for i, c in enumerate(cols)]
+    return None
+
+
+def _junction_columns(gene_type: str, chain_type: str, row: str, nt: str | None) -> list[int]:
+    """The columns of a V or J germline row whose comparison against a read
+    does not say whether the residue mutated: the codons next to the
+    recombination junction, where exonuclease trimming and N/P addition change
+    residues as somatic hypermutation does, indistinguishably on amino acids.
+
+    These are the V gene's last complete codon, and the J gene's first two
+    complete codons (three on chains with a D gene, whose J side of the
+    junction carries N2 and deeper trimming). Measured on human 10x and bulk
+    repertoires, as the mismatch rate of reads without V mutations outside
+    CDR3: 15% at the last V codon against 1% one codon in; 36% and 5% at the
+    first two light-chain J codons against 0.2% at the third; 42% and 9% at
+    the second and third heavy J codons (no heavy J row holds the first).
+    The D-chain grouping of TRB / TRD is untested.
+
+    A row whose codons cannot be placed (no nucleotide germline) loses its
+    last V residue, or its first two J residues, instead. Only CDR3 columns are
+    ever excluded.
+    """
+    dist = _codon_distances(row, nt, gene_type)
+    if dist is None:
+        cols = [i for i, c in enumerate(row) if c != "-"]
+        picked = cols[-1:] if gene_type == "V" else cols[:2]
+    else:
+        last = 0 if gene_type == "V" else (2 if chain_type in _D_CHAINS else 1)
+        picked = [c for c, d in dist if d <= last]
+    return [c for c in picked if c in _CDR3_COLUMNS]
 
 
 def _d_table(alleles: dict[str, str]) -> list[dict[str, Any]]:
@@ -549,16 +634,19 @@ def _fwr1_fill(query: Any, v_hit: GermlineHit, chain_type: str) -> tuple[str, st
 # ── Batched V/J scoring helpers ───────────────────────────────────────────────
 
 
-def _compute_mismatch(query: Any, germline: Any) -> Any:
-    """AA mismatch count: positions where both query and germline are non-gap but differ.
+def _mutated(query: Any, germline: Any, junction: Any = None) -> Any:
+    """Where query and germline both hold a residue and differ: the
+    positions ``*_aa_mismatch`` counts and ``*_mutations`` lists. An ``X`` in
+    the query is not a mutation, nor is a column in the boolean ``junction``
+    mask (see _junction_columns).
 
-    Works on 1D (single domain, returns scalar) or 2D (batched, returns ndarray over axis 0).
-    Callers handle dtype conversion (int() / .astype(np.int32)) as needed.
+    Works on 1D (one domain) or 2D (batched) rows of the 128-state layout.
     """
-    g_nongap = germline != ord("-")
-    overlap = ((query != ord("-")) & g_nongap).sum(axis=-1)
-    matches = ((query == germline) & g_nongap).sum(axis=-1)
-    return overlap - matches
+    out = (query != germline) & (query != ord("-")) & (germline != ord("-"))
+    out &= query != ord("X")
+    if junction is not None:
+        out &= ~junction
+    return out
 
 
 def _best_germlines(
@@ -567,6 +655,7 @@ def _best_germlines(
     nongap: Any,
     names: list[tuple[str, str]],
     exclude: Any = None,
+    junction: Any = None,
 ) -> list[tuple[GermlineHit, int, int]]:
     """Best-identity germline per query row: ``(hit, aa_mismatch, row)``.
 
@@ -577,7 +666,9 @@ def _best_germlines(
     one (issues/09); a full-length read spans every position. ``nongap`` is
     the germlines' (n, 128) non-gap mask. Columns in the boolean ``exclude``
     mask are scored -1 so they never win. ``tied`` lists every germline
-    sharing the best identity, when that identity is above 0.
+    sharing the best identity, when that identity is above 0. ``junction``,
+    the germlines' (n, 128) junction mask, keeps those columns out of the
+    mismatch count; identity, and so the call, still scores them.
     """
     matches = ((matrix[None] == query_arr[:, None]) & (matrix[None] != ord("-"))).sum(axis=2)
     observed = query_arr != ord("-")
@@ -594,7 +685,9 @@ def _best_germlines(
     raw_best = ident[np.arange(len(query_arr)), best_indices]
     best_identities = np.maximum(0.0, raw_best)
     tied_mask = (ident == raw_best[:, None]) & (raw_best[:, None] > 0.0)
-    mismatch = _compute_mismatch(query_arr, matrix[best_indices]).astype(np.int32)
+    mismatch = _mutated(
+        query_arr, matrix[best_indices], None if junction is None else junction[best_indices]
+    ).sum(axis=1)
 
     out: list[tuple[GermlineHit, int, int]] = []
     for k in range(len(query_arr)):
@@ -610,6 +703,26 @@ def _best_germlines(
     return out
 
 
+def _mutation_list(
+    query: Any,
+    matrix: Any,
+    row: int,
+    junction: Any,
+    hit: GermlineHit,
+    index: dict[tuple[str, str], int],
+) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """``(mutations, ambiguous)`` of one domain against germline ``row``:
+    ``(IMGT position, germline residue, query residue)`` for each position
+    :func:`_mutated` marks, and the positions among them where another allele
+    tied for the call carries the query's residue. Positions are IMGT labels
+    (``"35"``); runner.domains relabels them in the output scheme."""
+    cols = np.flatnonzero(_mutated(query, matrix[row], junction[row]))
+    muts = [(str(c + 1), chr(matrix[row, c]), chr(query[c])) for c in cols]
+    others = [index[name] for name in hit.tied if index[name] != row]
+    ambiguous = [str(c + 1) for c in cols if others and (matrix[others, c] == query[c]).any()]
+    return muts, ambiguous
+
+
 def _assign_v_genes(
     query_arr: Any,
     chunk_idx: list[int],
@@ -618,20 +731,30 @@ def _assign_v_genes(
     v_nongap: Any,
     v_names: list[tuple[str, str]],
     v_cdr3_len: Any,
+    v_junction: Any,
+    mutations: bool = False,
 ) -> dict[str, list[tuple[int, int]]]:
     """
     Score query_arr against a pre-filtered V germline matrix.
-    Writes v_gene / v_aa_mismatch into results[global_idx] and returns
+    Writes v_gene / v_aa_mismatch (and, with ``mutations``, v_mutations /
+    v_mutations_ambiguous) into results[global_idx] and returns
     j_groups_by_species: species -> [(chunk_local_idx, global_idx)] for J scoring.
     Caller is responsible for pre-filtering v_matrix/v_nongap/v_names to the
     relevant species — no masking is applied here.
     """
     j_groups_by_species: dict[str, list[tuple[int, int]]] = defaultdict(list)
-    best = _best_germlines(query_arr, v_matrix, v_nongap, v_names)
+    best = _best_germlines(query_arr, v_matrix, v_nongap, v_names, junction=v_junction)
+    index = {name: i for i, name in enumerate(v_names)} if mutations else {}
     for chunk_local_idx, (global_idx, (hit, mismatch, row)) in enumerate(zip(chunk_idx, best)):
         results[global_idx]["v_gene"] = hit
         results[global_idx]["v_aa_mismatch"] = mismatch
         results[global_idx]["v_cdr3_residues"] = int(v_cdr3_len[row])
+        if mutations:
+            muts, ambiguous = _mutation_list(
+                query_arr[chunk_local_idx], v_matrix, row, v_junction, hit, index
+            )
+            results[global_idx]["v_mutations"] = muts
+            results[global_idx]["v_mutations_ambiguous"] = ambiguous
         j_groups_by_species[hit.species].append((chunk_local_idx, global_idx))
     return j_groups_by_species
 
@@ -641,16 +764,19 @@ def _assign_j_genes(
     chain_type: str,
     j_groups_by_species: dict[str, list[tuple[int, int]]],
     results: "list[GermlinesDict]",
+    mutations: bool = False,
 ) -> None:
     """
     Score each species group in j_groups_by_species against J germlines for chain_type,
     restricted to the V gene's species.
-    Writes j_gene / j_aa_mismatch into results[global_idx].
+    Writes j_gene / j_aa_mismatch (and, with ``mutations``, j_mutations /
+    j_mutations_ambiguous) into results[global_idx].
     """
     j_data = _germline_np.get(("J", chain_type))
     if j_data is None:
         return
     j_names = j_data["names"]
+    index = {name: i for i, name in enumerate(j_names)} if mutations else {}
 
     for v_species, species_domain_pairs in j_groups_by_species.items():
         j_cache_key = (("J", chain_type), frozenset([v_species]))
@@ -665,11 +791,18 @@ def _assign_j_genes(
             j_data["nongap"],
             j_names,
             exclude=~_species_mask_cache[j_cache_key],
+            junction=j_data["junction"],
         )
-        for (_, global_idx), (hit, mismatch, row) in zip(species_domain_pairs, best):
+        for (local_idx, global_idx), (hit, mismatch, row) in zip(species_domain_pairs, best):
             results[global_idx]["j_gene"] = hit
             results[global_idx]["j_aa_mismatch"] = mismatch
             results[global_idx]["j_cdr3_residues"] = int(j_data["cdr3_len"][row])
+            if mutations:
+                muts, ambiguous = _mutation_list(
+                    query_arr[local_idx], j_data["matrix"], row, j_data["junction"], hit, index
+                )
+                results[global_idx]["j_mutations"] = muts
+                results[global_idx]["j_mutations_ambiguous"] = ambiguous
 
 
 def _batch_germline_assignment(
@@ -678,6 +811,7 @@ def _batch_germline_assignment(
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,
     fill_fwr1: bool = False,
+    mutations: bool = False,
     _chunk: int = 1024,
 ) -> "list[GermlinesDict]":
     """
@@ -687,7 +821,9 @@ def _batch_germline_assignment(
     best-identity V-gene determines the species label independently of what the HMM
     alignment picked.  J/D/C scoring then follows the winning V species as before.
     With ``fill_fwr1``, a domain that starts inside FWR1 also gets the missing
-    residues from its V call (see _fwr1_fill).
+    residues from its V call (see _fwr1_fill). With ``mutations``, each V and
+    J call also lists the positions where the domain differs from it, by IMGT
+    position (see _mutation_list).
 
     Processes all domains in batched numpy operations grouped by chain_type,
     avoiding per-domain Python call overhead and repeated np.frombuffer allocations.
@@ -721,6 +857,7 @@ def _batch_germline_assignment(
         v_nongap = v_data["nongap"][sp_indices]
         v_names = [v_data["names"][i] for i in sp_indices]
         v_cdr3_len = v_data["cdr3_len"][sp_indices]
+        v_junction = v_data["junction"][sp_indices]
 
         for chunk_start in range(0, len(indices), _chunk):
             chunk_idx = indices[chunk_start : chunk_start + _chunk]
@@ -734,8 +871,10 @@ def _batch_germline_assignment(
                 v_nongap,
                 v_names,
                 v_cdr3_len,
+                v_junction,
+                mutations,
             )
-            _assign_j_genes(query_arr, chain_type, j_groups_by_species, results)
+            _assign_j_genes(query_arr, chain_type, j_groups_by_species, results, mutations)
             if fill_fwr1:
                 for k, i in enumerate(chunk_idx):
                     hit = results[i]["v_gene"]

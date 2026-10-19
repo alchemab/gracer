@@ -46,6 +46,13 @@ class GermlinesDict(TypedDict, total=False):
     fwr1_fill_aa: str
     fwr1_fill_ambiguous: str
     fwr1_unfilled: int
+    # mutations only: (position, germline residue, query residue) against the
+    # V / J call, positions labelled in the domain's scheme; and the positions
+    # among them where another tied allele carries the query's residue.
+    v_mutations: list[tuple[str, str, str]]
+    v_mutations_ambiguous: list[str]
+    j_mutations: list[tuple[str, str, str]]
+    j_mutations_ambiguous: list[str]
 
     # IgBLAST pipeline — populated when routed through igblastp/igblastn.
     # Underscore-prefixed to signal "internal cache for convenience properties";
@@ -249,6 +256,21 @@ class DomainResult:
     fwr1_fill_aa = _Germline[str]("fwr1_fill_aa")
     fwr1_fill_ambiguous = _Germline[str]("fwr1_fill_ambiguous")
     fwr1_unfilled = _Germline[int]("fwr1_unfilled")
+
+    # ── Mutations (mutations) ─────────────────────────────────────────────
+    # Where the domain differs from its V / J call: (position, germline
+    # residue, query residue), positions labelled in the domain's scheme, in
+    # sequence order. ``v_aa_mismatch`` counts the same positions. Left out:
+    # an X in the query, positions either side lacks, and the codons next to
+    # the recombination junction, where trimming and N/P addition change
+    # residues indistinguishably from SHM (germline._junction_columns).
+    # ``*_ambiguous`` lists the positions where another allele tied for the
+    # call carries the query's residue. None when not requested; [] for a
+    # domain identical to its germline.
+    v_mutations = _Germline[list[tuple[str, str, str]]]("v_mutations")
+    v_mutations_ambiguous = _Germline[list[str]]("v_mutations_ambiguous")
+    j_mutations = _Germline[list[tuple[str, str, str]]]("j_mutations")
+    j_mutations_ambiguous = _Germline[list[str]]("j_mutations_ambiguous")
 
     # ── Regions ───────────────────────────────────────────────────────────
     # These, and everything built from them (v_region, j_region, junction_aa),
@@ -600,6 +622,10 @@ class SequenceResult:
     fwr1_fill_aa = _FromDomain0[str]()
     fwr1_fill_ambiguous = _FromDomain0[str]()
     fwr1_unfilled = _FromDomain0[int]()
+    v_mutations = _FromDomain0[list[tuple[str, str, str]]]()
+    v_mutations_ambiguous = _FromDomain0[list[str]]()
+    j_mutations = _FromDomain0[list[tuple[str, str, str]]]()
+    j_mutations_ambiguous = _FromDomain0[list[str]]()
     v_region = _FromDomain0[str]()
     j_region = _FromDomain0[str]()
     d_region = _FromDomain0[str]()

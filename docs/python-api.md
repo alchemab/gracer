@@ -89,6 +89,7 @@ Related entry points share the same parameters:
 | `sequences` | iterable of `str` or `(id, str)`, or `str \| Path` | — | Amino-acid sequences (or nucleotide when `backend="igblastn"`), `(id, sequence)` pairs, or path to FASTA/TSV/CSV/Parquet |
 | `scheme` | `str` | `"imgt"` | Numbering scheme: `imgt`, `chothia`, `chothia_legacy`, `kabat`, `martin`, `aho`. `chothia_legacy` numbers as `chothia` but keeps the pre-June-2021 CDR boundaries (see `docs/cli-reference.md`) |
 | `cdr_definition` | `str \| None` | `None` (→ the scheme's own) | CDR/FWR boundaries chosen independently of `scheme`: `imgt`, `kabat`, `chothia`, `chothia_legacy`, `abm`, `contact`, `north`. Region strings, `junction_aa`, `v_region` and `j_region` follow it; numbering, D calls and position-valued fields follow `scheme`. Antibody chains only, apart from `imgt`. Ignored by igblast backends. See [numbering-schemes.md](numbering-schemes.md#choosing-the-cdr-definition-separately---cdr-definition) |
+| `mutations` | `bool` | `False` | List where each domain differs from its V and J calls as `v_mutations` / `j_mutations`, with tied-allele ambiguity in `v_mutations_ambiguous` / `j_mutations_ambiguous`. Implies `assign_germline`. Ignored by igblast backends. See [how_it_works.md](how_it_works.md#germline-mutations) |
 | `assign_germline` | `bool` | `False` | Assign closest V/J germline genes (implied by `assign_d_gene` / `assign_c_gene`) |
 | `assign_d_gene` | `bool` | `False` | Also assign D gene (IGH, TRB, TRD only; implies `assign_germline=True`) |
 | `assign_c_gene` | `bool` | `False` | Also assign C gene / isotype (implies `assign_germline=True`; only useful when the input includes the constant region and the database has C genes — IMGT/GENE-DB builds don't; a one-time warning is printed to stderr when none are available) |
@@ -189,7 +190,9 @@ One numbered variable domain. Multiple `DomainResult` objects appear in `Sequenc
 | `v_call` / `j_call` | `str \| None` | Germline gene names |
 | `v_call_species` / `j_call_species` | `str \| None` | Species of the assigned germline; for a V call tied across species, every species, comma-separated, the one J was scored against first |
 | `v_call_identity` / `j_call_identity` | `float \| None` | Fractional identity to the assigned germline: amino-acid, or nucleotide on `igblastn` |
-| `v_aa_mismatch` / `j_aa_mismatch` | `int \| None` | Mismatch count vs assigned germline |
+| `v_aa_mismatch` / `j_aa_mismatch` | `int \| None` | Mismatch count vs assigned germline; on `hmmer`/`nw`, the positions `v_mutations` / `j_mutations` list |
+| `v_mutations` / `j_mutations` | `list[tuple[str, str, str]] \| None` | With `mutations=True`: `(position, germline residue, query residue)` for each difference from the V / J call, positions labelled in the domain's scheme, in sequence order; `[]` for a domain identical to its germline |
+| `v_mutations_ambiguous` / `j_mutations_ambiguous` | `list[str] \| None` | Positions in `v_mutations` / `j_mutations` where another allele tied for the call carries the query's residue |
 | `v_region` / `j_region` | `str \| None` | V/J gene region sequences |
 | `d_call` | `str \| None` | D gene name — IGH, TRB, TRD only (see note below) |
 | `d_call_species` | `str \| None` | Species of the assigned D gene |

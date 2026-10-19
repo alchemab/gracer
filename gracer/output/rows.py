@@ -40,6 +40,8 @@ _META_FIELDS = [
     "v_identity",
     "v_aa_identity",
     "v_aa_mismatch",
+    "v_mutations_aa",
+    "v_mutations_ambiguous",
     "v_germline_start",
     "v_germline_end",
     "v_numbering_start",
@@ -64,6 +66,8 @@ _META_FIELDS = [
     "j_identity",
     "j_aa_identity",
     "j_aa_mismatch",
+    "j_mutations_aa",
+    "j_mutations_ambiguous",
     "j_germline_start",
     "j_germline_end",
     "j_numbering_start",
@@ -88,6 +92,17 @@ _TSV_BOOL_FIELDS = frozenset(
 # aa byte → 'x' for every residue, '-' kept: the gap pattern of a domain,
 # part of the layout key (see columns.layouts) the writer caches on.
 _GAP_MASK = bytes(45 if i == 45 else 120 for i in range(256))
+
+
+def _mutation_string(mutations: list[tuple[str, str, str]] | None) -> str | None:
+    """``S35T,G58D``: germline residue, position, query residue."""
+    if mutations is None:
+        return None
+    return ",".join(f"{g}{p}{q}" for p, g, q in mutations)
+
+
+def _join(labels: list[str] | None) -> str | None:
+    return None if labels is None else ",".join(labels)
 
 
 def _domain_meta_row(
@@ -141,6 +156,8 @@ def _domain_meta_row(
         "v_identity": v.identity if v and nt else None,
         "v_aa_identity": v.identity if v and not nt else None,
         "v_aa_mismatch": gl.get("v_aa_mismatch"),
+        "v_mutations_aa": _mutation_string(gl.get("v_mutations")),
+        "v_mutations_ambiguous": _join(gl.get("v_mutations_ambiguous")),
         "v_germline_start": domain.v_germline_start,
         "v_germline_end": domain.v_germline_end,
         "v_numbering_start": domain.v_numbering_start,
@@ -165,6 +182,8 @@ def _domain_meta_row(
         "j_identity": jg.identity if jg and nt else None,
         "j_aa_identity": jg.identity if jg and not nt else None,
         "j_aa_mismatch": gl.get("j_aa_mismatch"),
+        "j_mutations_aa": _mutation_string(gl.get("j_mutations")),
+        "j_mutations_ambiguous": _join(gl.get("j_mutations_ambiguous")),
         "j_germline_start": domain.j_germline_start,
         "j_germline_end": domain.j_germline_end,
         "j_numbering_start": domain.j_numbering_start,

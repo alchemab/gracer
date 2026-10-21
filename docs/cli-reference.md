@@ -46,7 +46,7 @@ AIRR-schema numbering, germline assignment, and region extraction for antibody (
 | `--scheme`, `-s` | Numbering scheme: `imgt` (default), `chothia`, `chothia_legacy`, `kabat`, `martin`, `aho` (case-insensitive). TCR chains (TRA/TRB/TRG/TRD) support only `imgt` and `aho`; VNAR supports only `imgt`. `chothia_legacy` numbers identically to `chothia` but uses the wider CDR boundaries that bioinf.org.uk superseded in June 2021 — pick it to match ANARCI-derived tooling such as AbNumber. |
 | `--restrict-locus` | Restrict to AIRR locus names: `IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD` (case-insensitive) |
 | `--restrict-species` | Restrict HMM profiles and germline assignment to specific species (e.g. `Homo sapiens`) |
-| `--score-threshold`, `-t` | Minimum domain score. Default is backend-specific: 80 for `hmmer` (bit-score), 98 for `nw` (log2-odds) — equivalent stringency on typical human IG. Ignored by igblast backends. See [score_threshold_calibration.md](score_threshold_calibration.md). |
+| `--score-threshold`, `-t` | Minimum domain score. Default is backend-specific: 80 for `hmmer` (bit-score); for `nw` (log2-odds) it scales with the query's length, 98 for a V domain — equivalent stringency to hmmer's 80 at every length. Ignored by igblast backends. See [score_threshold_calibration.md](score_threshold_calibration.md). |
 | `--backend` | Alignment backend: `hmmer` (default, pyhmmer, multi-domain capable), `nw` (profile Needleman-Wunsch, multi-domain capable, faster), `igblastp` (NCBI IgBLAST, AA input), or `igblastn` (NCBI IgBLAST, NT input). `igblastp`/`igblastn` bypass `--scheme`. |
 | `--regions`, `-r` | Add `fwr1`/`cdr1`/`fwr2`/`cdr2`/`fwr3`/`cdr3`/`fwr4` columns to output |
 | `--cdr-definition` | CDR/FWR boundaries to use regardless of `--scheme`: `imgt`, `kabat`, `chothia`, `chothia_legacy`, `abm`, `contact`, `north` (case-insensitive; default: the scheme's own). For example `-s imgt --cdr-definition kabat` gives IMGT position columns with Kabat region columns. Implies `--regions`. Antibody chains only, apart from `imgt`. Ignored by igblast backends. See [numbering-schemes.md](numbering-schemes.md#choosing-the-cdr-definition-separately---cdr-definition) |
@@ -105,7 +105,7 @@ Rewrite the residue numbers of every antibody / TCR chain in a PDB (`.pdb`, `.en
 | `--restrict-locus` | Restrict to AIRR locus (repeatable). |
 | `--restrict-species` | Restrict the HMM profiles to one species. |
 | `--backend` | `hmmer` (default) or `nw` (faster); both number every domain of a chain. |
-| `--score-threshold`, `-t` | Minimum domain score (80 for hmmer, 98 for nw). |
+| `--score-threshold`, `-t` | Minimum domain score (80 for hmmer; for nw 98 on a V domain, scaled with length). |
 
 Residues outside a numbered domain get numbers that cannot collide with it:
 

@@ -82,7 +82,7 @@ def renumber(
         typer.Option(
             "--score-threshold",
             "-t",
-            help="Minimum domain score (default 80 for hmmer, 98 for nw).",
+            help="Minimum domain score (default 80 for hmmer; for nw 98 on a V domain, scaled with length).",
             rich_help_panel="Numbering",
         ),
     ] = None,

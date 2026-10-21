@@ -95,7 +95,7 @@ Related entry points share the same parameters:
 | `assign_c_gene` | `bool` | `False` | Also assign C gene / isotype (implies `assign_germline=True`; only useful when the input includes the constant region and the database has C genes — IMGT/GENE-DB builds don't; a one-time warning is printed to stderr when none are available) |
 | `species` | `list[str] \| None` | `None` | Restrict both the HMM/NW profile scan and germline assignment to these species; `None` uses every species present in the loaded database |
 | `restrict` | iterable of `str` | all chains | Chain types to accept: `H`, `K`, `L`, `A`, `B`, `G`, `D`. Any array-like works (list, tuple, set, numpy array); a bare string is rejected |
-| `score_threshold` | `float \| None` | `None` (→ backend default) | Minimum domain score. Default is 80 for `hmmer` (bit-score), 98 for `nw` (log2-odds) — equivalent stringency on typical human IG. Ignored by igblast backends. See [score_threshold_calibration.md](score_threshold_calibration.md). |
+| `score_threshold` | `float \| None` | `None` (→ backend default) | Minimum domain score. Default is 80 for `hmmer` (bit-score); for `nw` (log2-odds) it scales with the query's length, 98 for a V domain — equivalent stringency to hmmer's 80 at every length. Ignored by igblast backends. See [score_threshold_calibration.md](score_threshold_calibration.md). |
 | `backend` | `str` | `"hmmer"` | Alignment backend: `"hmmer"`, `"nw"`, `"igblastp"` (AA input), or `"igblastn"` (NT input). The igblast backends bypass `scheme` |
 | `ncpu` | `int \| None` | `None` | CPU cores; `None` or `0` uses all available |
 | `database` | `str` | `"germline"` | HMM database name (advanced) |

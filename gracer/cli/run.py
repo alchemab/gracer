@@ -239,7 +239,7 @@ def annotate(
         typer.Option(
             "--score-threshold",
             "-t",
-            help="Minimum domain score. HMMER bit-scores and NW log2-odds are on different scales; default is 80 for --backend hmmer, 98 for --backend nw (equivalent stringency on typical human IG). Ignored by igblast backends.",
+            help="Minimum domain score. HMMER bit-scores and NW log2-odds are on different scales; default is 80 for --backend hmmer; for --backend nw it scales with the query's length (98 for a V domain), matching hmmer's stringency. Ignored by igblast backends.",
             rich_help_panel="Numbering",
         ),
     ] = None,

@@ -13,11 +13,11 @@ after best_i are treated as a free C-terminal flank, mirroring HMMER's
 C-state and preventing artefact tails from being absorbed into FWR4.
 
 Limitations vs the hmmscan backend:
-  - ``score_threshold`` here applies to NW log2-odds scores, which run ~18
-    bits higher than HMMER bit-scores for on-target hits (see
-    docs/score_threshold_calibration.md). The runner's per-backend default
-    (98 for NW vs 80 for HMMER) matches stringency on typical human IG;
-    direct callers of this module should pick the NW-scaled value.
+  - ``score_threshold`` here applies to NW log2-odds scores, which run ~15-24
+    bits higher than HMMER bit-scores for on-target hits, more on longer
+    queries (see docs/score_threshold_calibration.md). ``None`` selects the
+    length-aware default (``default_score_threshold``) that matches hmmer's 80;
+    a number is applied as given.
 """
 
 from __future__ import annotations
@@ -529,10 +529,28 @@ def _best_domain(
     return best_score, best_profile, _state_vector_from_paths(*best_paths)
 
 
+# HMMER bit-scores are length-normalised by the null model and NW scores are
+# not, so the same hit's hmmer - nw offset grows with query length: about
+# -15 bits on a 60-residue fragment, -19 on a V domain, -24 on a chain carrying
+# its constant region, close to 4.7 bits per e-fold. The nw default follows it
+# so it rejects what hmmer's flat 80 rejects at every length; it is 98, the
+# old flat default, at the length of a V domain.
+_DEFAULT_THRESHOLD = 98.0
+_DEFAULT_THRESHOLD_LENGTH = 110
+_DEFAULT_THRESHOLD_PER_LOG_LENGTH = 4.7
+
+
+def default_score_threshold(length: int) -> float:
+    """The default NW score threshold for a query of ``length`` residues."""
+    return _DEFAULT_THRESHOLD + _DEFAULT_THRESHOLD_PER_LOG_LENGTH * math.log(
+        max(length, 1) / _DEFAULT_THRESHOLD_LENGTH
+    )
+
+
 def _process_sequence(
     seq: str,
     profiles: list[Profile],
-    score_threshold: float,
+    score_threshold: float | None,
     buckets: ProfileBuckets | None = None,
 ) -> AlignmentResult:
     """Align one sequence against ``profiles`` and return its domains.
@@ -542,7 +560,9 @@ def _process_sequence(
     and scores like a V domain without gaps (``_MIN_SEGMENT_UNGAPPED``) is
     aligned again on its own, until no stretch yields a hit above
     ``score_threshold``, so an scFv or a tandem construct returns every
-    domain, ordered N to C as on the hmmer backend.
+    domain, ordered N to C as on the hmmer backend. ``None`` uses
+    ``default_score_threshold`` for the whole query's length, as HMMER's null
+    model scores every domain of a query against its full length.
 
     ``buckets`` (from :func:`bucket_profiles` on this same ``profiles``
     list) enables per-segment narrowing: the ungapped pre-classifier picks a
@@ -556,6 +576,8 @@ def _process_sequence(
         # domain, as on the hmmer backend, rather than aligning them as X.
         return [], [], [], 0.0
     enc = _encode(seq)
+    if score_threshold is None:
+        score_threshold = default_score_threshold(len(seq))
 
     found: list[tuple[int, StateVector, dict[str, Any]]] = []
     top_score = 0.0
@@ -615,7 +637,7 @@ def run_profile_nw(
     sequence_list: list[tuple[str, str]],
     hmm_database: str = "germline",
     ncpu: int | None = None,
-    score_threshold: float = 98,
+    score_threshold: float | None = None,
     hmmer_species: list[str] | None = None,
     restrict: frozenset[str] | set[str] | None = None,
 ) -> list[AlignmentResult]:

@@ -233,7 +233,7 @@ A stretch first has to clear 25 on the ungapped score
 there, and V domains behind a (G4S)3 linker at least 34.3 (TCR, VHH, VNAR
 and Thera-SAbDab VH/VL), so a full-length chain's constant region skips the
 second full scan instead of costing ~65% more time. Its NW score would be
-~11–16 anyway, far below the threshold of 98.
+~11–16 anyway, far below the threshold of ~98.
 
 On synthetic constructs from Thera-SAbDab
 (`benchmarks/qualitative/multi_domain_support.py`), `nw` resolves every
@@ -246,9 +246,11 @@ to the linker.
 #### Limitations vs the `hmmer` backend
 
 - **Score scale.** The threshold applied to NW scores (`score_threshold`)
-  is in log2-odds units, which run ~18 bits higher than HMMER bit-scores for
-  on-target hits. The default is 98 for `nw` vs 80 for `hmmer` — equivalent
-  stringency on typical human IG. See
+  is in log2-odds units, which run 15–24 bits higher than HMMER bit-scores
+  for on-target hits: HMMER's null model normalises for the query's length
+  and NW has none. The `nw` default therefore scales with length (98 for a
+  110-residue V domain, ~95 for a 60-residue fragment, ~105 for a chain with
+  its constant region), matching `hmmer`'s flat 80 at every length. See
   [score_threshold_calibration.md](score_threshold_calibration.md).
 
 ---

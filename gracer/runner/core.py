@@ -57,23 +57,26 @@ _T = TypeVar("_T")
 
 
 # Backend-specific score-threshold defaults. HMMER bit-scores and NW log2-odds
-# are on ~18 bits apart in on-target hits (see docs/score_threshold_calibration.md);
-# rather than papering that over with a score-time correction, each backend
-# gets its own default so `--score-threshold` is comparable in stringency:
-# 80 on HMMER corresponds to roughly 98 on NW for typical human IG.
+# are 15-24 bits apart on the same hit, more on longer queries (see
+# docs/score_threshold_calibration.md); rather than papering that over with a
+# score-time correction, each backend gets its own default so
+# `--score-threshold` is comparable in stringency. hmmer's is a flat 80; nw's
+# depends on the query's length, so it stays None here and
+# `profile_nw.default_score_threshold` resolves it per sequence (98 for a V
+# domain).
 _DEFAULT_SCORE_THRESHOLD_HMMER = 80.0
-_DEFAULT_SCORE_THRESHOLD_NW = 98.0
 
 
-def _resolve_score_threshold(threshold: float | None, backend: str) -> float:
-    """Return backend-appropriate default when ``threshold`` is ``None``.
-    igblast backends ignore the threshold; callers on those paths should not
-    invoke this."""
+def _resolve_score_threshold(threshold: float | None, backend: str) -> float | None:
+    """Return the backend's default when ``threshold`` is ``None``: 80 on
+    hmmer, and None on nw, which resolves its length-aware default per
+    sequence. igblast backends ignore the threshold; callers on those paths
+    should not invoke this."""
     if threshold is not None:
         return float(threshold)
     if backend == "hmmer":
         return _DEFAULT_SCORE_THRESHOLD_HMMER
-    return _DEFAULT_SCORE_THRESHOLD_NW
+    return None
 
 
 def _grouper(n: int, iterable: Iterable[_T]) -> Iterator[list[_T]]:
@@ -168,7 +171,7 @@ def _prepare_run(
     fill_fwr1: bool,
     cdr_definition: str | None,
     mutations: bool = False,
-) -> tuple[_NumberOpts, float]:
+) -> tuple[_NumberOpts, float | None]:
     """Resolve a hmmer/nw run's options, load the germline data and issue the
     once-per-process filter warnings. Shared by :func:`number` and
     :func:`_stream_iter`; the igblast backends never reach it."""
@@ -240,8 +243,9 @@ def number(
 
     ``score_threshold`` filters domain hits below the given score. HMMER bit-scores
     and NW log2-odds are on different scales, so the default is backend-dependent:
-    80 for ``hmmer``, 98 for ``nw`` (equivalent stringency for typical human IG).
-    Ignored by igblast backends. Pass an explicit value to override.
+    80 for ``hmmer``; on ``nw`` it grows with the query's length (98 at 110
+    residues, ~95 at 60, ~105 at 500), matching hmmer's stringency at every
+    length. Ignored by igblast backends. An explicit value is applied as given.
 
     ``fill_fwr1`` (implies ``assign_germline``) gives a domain that starts
     inside IMGT FWR1 (positions 2-26), as reads amplified with FR1 primers do,
@@ -366,6 +370,8 @@ def number(
                         opts,
                     )()
             else:
+                # Only nw leaves its default unresolved (None); hmmer's is 80.
+                assert score_threshold is not None
                 # Pre-classify and queue one slice per worker in turn, rather
                 # than classifying every sequence before queueing any: the
                 # workers start on the first slice while the parent classifies
@@ -565,6 +571,7 @@ def _stream_iter(
         pool: _GrowingPool,
     ) -> Callable[[], Any]:
         if backend == "hmmer":
+            assert score_threshold is not None  # resolved to 80; only nw's is None
             # One chunk per ncpu here, where number() over-subscribes; see
             # _hmm_pool_batch for why the policy differs.
             return _hmm_pool_batch(

@@ -361,7 +361,7 @@ def _nw_pool_init(
 
 
 def _nw_shared_worker(
-    args: tuple[list[tuple[str, str]], float, _NumberOpts, "bool | None"],
+    args: tuple[list[tuple[str, str]], float | None, _NumberOpts, "bool | None"],
 ) -> Any:
     """profile-NW worker that reads sp_profiles from the worker-init global.
 
@@ -389,7 +389,7 @@ def _nw_pool_batch(
     batch_seqs: list[tuple[str, str]],
     pool: Any,
     n_chunks: int,
-    score_threshold: float,
+    score_threshold: float | None,
     opts: _NumberOpts,
     emit_rows: bool | None = None,
 ) -> Callable[[], Any]:
@@ -451,7 +451,7 @@ def _align_and_number_serial(
     pre_profiles: list[Profile] | None,
     ncpu: int,
     database: str,
-    score_threshold: float,
+    score_threshold: float | None,
     opts: _NumberOpts,
 ) -> list[SequenceResult]:
     """Align one batch on the main process, then number it — the no-pool path.
@@ -463,6 +463,8 @@ def _align_and_number_serial(
     """
     alignments: list[Any]
     if backend == "hmmer":
+        # Only nw leaves its default unresolved (None); hmmer's is 80.
+        assert score_threshold is not None
         alignments = _hmmer_scan_batch(
             batch_seqs,
             pre_profiles or [],

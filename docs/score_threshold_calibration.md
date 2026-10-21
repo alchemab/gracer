@@ -101,6 +101,8 @@ Rationale for this over baking a `+18` constant into NW emit-time scores:
   mouse / TCR / VHH / VNAR scores that we haven't validated against.
 - **Zero residual for typical usage.** Users pick a backend and get the
   default appropriate for that backend; there is nothing to calibrate.
+  (Superseded for the nw default: see *Length dependence* below. A flat 98
+  left a residual of −3 to +7 bits depending on the query's length.)
 - **Escape hatch preserved.** Users who genuinely want cross-backend
   comparability pass explicit `--score-threshold` values.
 
@@ -114,6 +116,53 @@ Alternatives considered and rejected:
 3. **Per-profile empirical offset stored in the DB.** Most accurate; most
    machinery. Overkill given the split-default approach has zero residual by
    construction.
+
+## Length dependence (2026-10-20)
+
+The −0.07 bits/residue slope above is not a footnote at the ends of the length
+range. With fragments and chains carrying constant regions in the sample
+(script: [benchmarks/qualitative/nw_threshold_length_calibration.py](../benchmarks/qualitative/nw_threshold_length_calibration.py)),
+the offset `hmmer − nw` on the same hit runs from −15 to −24 bits:
+
+| query length | n | median offset | IQR |
+| --- | --- | --- | --- |
+| ≤ 60 | 376 | −15.2 | [−16.0, −14.1] |
+| 61–75 | 828 | −15.7 | [−16.8, −14.4] |
+| 76–90 | 1,001 | −16.2 | [−17.4, −15.0] |
+| 91–105 | 642 | −16.8 | [−18.3, −15.6] |
+| 106–120 | 1,249 | −18.8 | [−20.0, −17.2] |
+| 121–140 | 332 | −19.1 | [−20.2, −18.2] |
+| 141–250 | 688 | −21.9 | [−23.0, −20.3] |
+| 251–600 | 761 | −23.9 | [−25.0, −22.6] |
+
+It follows the log of the length, as HMMER's null model does:
+`offset ≈ 4.1 − 4.70 · ln(L)` (residual SD 1.9 bits). A flat 98 was
+therefore stricter than hmmer's 80 on fragments, rejecting real domains
+hmmer numbers, and looser on chains with a constant region.
+
+**The nw default now follows it:** `98 + 4.7 · ln(L / 110)`
+(`profile_nw.default_score_threshold`), so 98 for a 110-residue V domain,
+~95 at 60 residues, ~105 at 500. Every domain of a multi-domain query uses
+the query's full length, as HMMER scores every domain against it. An explicit
+`score_threshold` is still applied as given. The emitted score is unchanged.
+
+Effect against hmmer's 80 on the calibration sample (5,371 real queries):
+
+| nw threshold | numbered by hmmer only | numbered by nw only |
+| --- | --- | --- |
+| flat 98 | 66 | 0 |
+| length-aware default | 22 | 6 |
+
+Held out: the trimmed OAS heavy reads of
+`benchmarks/qualitative/nw_hmmer_agreement.py` (`truncated`, not used in the
+fit). The number of reads only one backend numbers fell from 103 to 54 of
+4,389. Reads hmmer numbered and nw rejected had numbered correctly on hmmer
+(85 % with every label right, against the untrimmed read). The new nw-only
+cases checked by hand (82–92-residue FWR3–FWR4 fragments, hmmer 77.7–79.7)
+number identically to hmmer with its threshold disabled.
+
+No null pressure: residue-shuffled copies of every query score at most 13
+(hmmer) and 27 (nw), far below either default at any length.
 
 ## Output artefacts
 

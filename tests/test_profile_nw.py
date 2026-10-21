@@ -12,6 +12,7 @@ The CLI's --backend nw path is covered by test_cli.py::TestCLIIsALayerOverTheAPI
 """
 
 import numpy as np
+import pytest
 from _data import LYSOZYME, VH, VL
 
 from gracer import SequenceResult, number, stream
@@ -20,6 +21,7 @@ from gracer.numbering.profile_nw import (
     _profile_nw,
     _ungapped_score,
     _ungapped_scores_batch,
+    default_score_threshold,
     predict_chain_types,
     run_profile_nw,
 )
@@ -142,6 +144,38 @@ class TestProfileNW:
         got = _profile_nw(_encode(with_x), _h_profile())[1].pairs()
         assert got[0] == ref[0]
         assert [s for s in got if s[0][1] == "i"] == [s for s in ref if s[0][1] == "i"]
+
+
+# ── Default score threshold ────────────────────────────────────────────────────
+
+
+class TestDefaultScoreThreshold:
+    """nw's default follows the length dependence of the hmmer - nw offset, so
+    it matches hmmer's flat 80 on fragments and on chains with a constant
+    region alike (docs/score_threshold_calibration.md)."""
+
+    def test_is_98_at_v_domain_length(self):
+        assert default_score_threshold(110) == pytest.approx(98.0)
+
+    def test_grows_with_length(self):
+        values = [default_score_threshold(n) for n in (50, 80, 110, 250, 500)]
+        assert values == sorted(values)
+        assert 94 < values[0] < 98 < values[-1] < 106
+
+    def test_none_applies_the_default_for_the_query_length(self):
+        profiles = _get_profiles("germline")
+        for seq in (VH, VH[20:85], LYSOZYME):
+            got = _process_sequence(seq, profiles, None)
+            ref = _process_sequence(seq, profiles, default_score_threshold(len(seq)))
+            assert [sv.pairs() for sv in got[1]] == [sv.pairs() for sv in ref[1]]
+            assert got[2] == ref[2]
+
+    def test_runner_resolves_only_hmmer_to_a_number(self):
+        from gracer.runner.core import _resolve_score_threshold
+
+        assert _resolve_score_threshold(None, "hmmer") == 80.0
+        assert _resolve_score_threshold(None, "nw") is None
+        assert _resolve_score_threshold(95, "nw") == 95.0
 
 
 # ── Per-sequence scoring ───────────────────────────────────────────────────────

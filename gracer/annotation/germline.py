@@ -853,6 +853,17 @@ def _assign_j_genes(
                 results[global_idx]["j_mutations_ambiguous"] = ambiguous
 
 
+def _species_rows(key: tuple[str, str], allowed_species: Sequence[str]) -> Any:
+    """Rows of ``_germline_np[key]`` whose species is in *allowed_species*."""
+    sp_set = frozenset(allowed_species)
+    cache_key = (key, sp_set)
+    if cache_key not in _species_mask_cache:
+        _species_mask_cache[cache_key] = np.array(
+            [sp in sp_set for sp, _ in _germline_np[key]["names"]], dtype=bool
+        )
+    return np.flatnonzero(_species_mask_cache[cache_key])
+
+
 def _batch_germline_assignment(
     domain_data: list[_DomainSpec],
     allowed_species: list[str] | None = None,
@@ -892,14 +903,7 @@ def _batch_germline_assignment(
 
     for chain_type, indices in by_chain.items():
         v_data = _germline_np[("V", chain_type)]
-
-        sp_set = frozenset(allowed_species)
-        cache_key = (("V", chain_type), sp_set)
-        if cache_key not in _species_mask_cache:
-            _species_mask_cache[cache_key] = np.array(
-                [sp in sp_set for sp, _ in v_data["names"]], dtype=bool
-            )
-        sp_indices = np.where(_species_mask_cache[cache_key])[0]
+        sp_indices = _species_rows(("V", chain_type), allowed_species)
         if not len(sp_indices):
             # No allowed species has V genes for this chain: leave its calls None.
             continue
@@ -969,3 +973,61 @@ def _batch_germline_assignment(
                 results[idx]["c_aa_mismatch"] = round((1 - c_id) * len(c_seq))
 
     return results
+
+
+# ── V layout transfer (see numbering.germline_layout) ─────────────────────────
+
+# A V call this weak may be the wrong gene, whose layout would mislabel the read.
+_LAYOUT_MIN_V_IDENTITY = 0.75
+_V_LAST = 104
+
+
+def v_layout_alleles(
+    domains: Sequence[_DomainSpec],
+    force: Any,
+    allowed_species: list[str] | None = None,
+    _chunk: int = 1024,
+) -> "list[list[Any] | None]":
+    """Per domain, the IMGT-gapped rows (128 uint8) of every V allele tied for
+    its call, when the domain's V layout may differ from theirs; None when it
+    cannot, or when the call is under 75% identity.
+
+    The call is the one _batch_germline_assignment makes (V alleles of every
+    allowed species compete on the same identity). A domain needs its layout
+    checked when its filled IMGT states 1-104, over its own span, differ from
+    the best allele's, or when ``force`` says so: an insertion code in the V
+    region, or residues before the domain the alignment may have left out.
+    Most domains match their allele and are settled here, in numpy.
+    """
+    _ensure_loaded()
+    if allowed_species is None:
+        allowed_species = all_species
+    out: list[list[Any] | None] = [None] * len(domains)
+    force = np.asarray(force, dtype=bool)
+    by_chain: dict[str, list[int]] = defaultdict(list)
+    for idx, entry in enumerate(domains):
+        if ("V", entry.chain_type) in _germline_np:
+            by_chain[entry.chain_type].append(idx)
+    for chain_type, indices in by_chain.items():
+        v = _germline_np[("V", chain_type)]
+        rows = _species_rows(("V", chain_type), allowed_species)
+        if not len(rows):
+            continue
+        matrix = v["matrix"][rows]
+        encoding = _encoding(matrix, (("V", chain_type), frozenset(allowed_species)))
+        filled = matrix[:, :_V_LAST] != ord("-")
+        for start in range(0, len(indices), _chunk):
+            chunk = np.asarray(indices[start : start + _chunk])
+            query = _build_state_matrix([domains[i] for i in chunk])
+            ident = _identities(query, matrix, v["nongap"][rows], encoding)
+            best = ident.argmax(axis=1)
+            top = ident[np.arange(len(chunk)), best]
+            q_filled = query[:, :_V_LAST] != ord("-")
+            first = np.where(q_filled.any(axis=1), q_filled.argmax(axis=1), _V_LAST)
+            in_span = np.arange(_V_LAST) >= first[:, None]
+            differs = ((q_filled != filled[best]) & in_span).any(axis=1)
+            check = (differs | force[chunk]) & (top >= _LAYOUT_MIN_V_IDENTITY)
+            for k in np.flatnonzero(check):
+                tied = np.flatnonzero(ident[k] == top[k])
+                out[int(chunk[k])] = [matrix[t] for t in tied]
+    return out

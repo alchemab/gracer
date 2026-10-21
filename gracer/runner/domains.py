@@ -14,6 +14,7 @@ from ..annotation.germline import (
     _ensure_loaded,
     all_species,
     j_cdr3_end_motifs,
+    v_layout_alleles,
 )
 from ..exceptions import SchemeError
 from ..loci import ALL_CHAINS, IG_CHAINS, TCR_CHAINS, VNAR_SPECIES_LABELS
@@ -21,6 +22,7 @@ from ..models import DomainResult, SequenceResult
 from ..numbering import INSERT, MATCH, StateVector
 from ..numbering.cdr3_tail import cdr3_from_short_fwr4, extend_cdr3_to_j_motif
 from ..numbering.compact import _CompactNumbering
+from ..numbering.germline_layout import transfer_layout
 from ..numbering.schemes import SCHEMES, Scheme, number, number_batch
 from ..output.regions import CDR_DEFINITIONS, SCHEME_CDR_DEFINITION, extract_regions
 
@@ -255,6 +257,75 @@ def _relabel_mutations(germlines: Any, spec: _DomainSpec, domain: DomainResult) 
             ]
 
 
+def _apply_germline_layouts(
+    todo: list[tuple[int, StateVector, str, str, dict[str, Any], float]],
+    numbered: list[tuple[Any, int | None, int | None]],
+    tables: list[Scheme],
+    species: list[str] | None,
+) -> None:
+    """Re-lay, in place, the V region of every domain its V allele's IMGT
+    gapping numbers better (numbering.germline_layout), and renumber those
+    domains. Every domain is V-called, so numbering does not depend on
+    ``assign_germline``; most are settled in numpy (v_layout_alleles)."""
+    check = [
+        k
+        for k, (t, (numbering, _, _)) in enumerate(zip(todo, numbered))
+        if numbering and t[4]["species"] not in _VNAR_SPECIES_LABELS
+    ]
+    if not check:
+        return
+
+    # The V call scores the IMGT numbering, as germline assignment does.
+    imgt_tables = [_scheme_table("imgt", todo[k][3]) for k in check]
+    renumber = [i for i, k in enumerate(check) if tables[k] is not imgt_tables[i]]
+    imgt = [numbered[k] for k in check]
+    if renumber:
+        again = number_batch(
+            [todo[check[i]][1] for i in renumber],
+            [todo[check[i]][2] for i in renumber],
+            [imgt_tables[i] for i in renumber],
+        )
+        for i, r in zip(renumber, again):
+            imgt[i] = r
+    called: list[tuple[int, StateVector]] = []
+    for k, n in zip(check, imgt):
+        imgt_sv = _imgt_state_vector(*n)
+        if imgt_sv is not None:
+            called.append((k, imgt_sv))
+    # The state matrix the V call reads has no insertion codes, and no
+    # residues the alignment left out, so those domains are checked anyway.
+    force = [
+        bool(numbered[k][1]) or bool(((sv.kind == INSERT) & (sv.state <= 104)).any())
+        for k, sv in called
+    ]
+    alleles = v_layout_alleles(
+        [_DomainSpec(sv, todo[k][2], todo[k][3], "", "") for k, sv in called], force, species
+    )
+
+    changed = []
+    for (k, imgt_sv), rows in zip(called, alleles):
+        if rows is None:
+            continue
+        r_idx, sv, seq, ct, details, top_score = todo[k]
+        # A domain may not claim residues of the domain before it on the read.
+        prev_end = numbered[k - 1][2] if k and todo[k - 1][0] == r_idx else None
+        first_free = prev_end + 1 if prev_end is not None else 0
+        relaid = transfer_layout(imgt_sv, sv, seq, rows, first_free)
+        if relaid is not None:
+            todo[k] = (r_idx, relaid, seq, ct, details, top_score)
+            changed.append(k)
+    if changed:
+        for k, r in zip(
+            changed,
+            number_batch(
+                [todo[k][1] for k in changed],
+                [todo[k][2] for k in changed],
+                [tables[k] for k in changed],
+            ),
+        ):
+            numbered[k] = r
+
+
 def number_sequences_from_alignment(
     sequences: list[tuple[str, str]],
     alignments: list[Any],
@@ -333,6 +404,7 @@ def number_sequences_from_alignment(
 
     tables = [_scheme_table(scheme, t[3]) for t in todo]
     numbered = number_batch([t[1] for t in todo], [t[2] for t in todo], tables)
+    _apply_germline_layouts(todo, numbered, tables, species)
 
     def numbered_under(other: str) -> list[tuple[Any, int | None, int | None]]:
         """Each domain numbered under ``other``: the output numbering itself

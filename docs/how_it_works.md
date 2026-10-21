@@ -283,6 +283,51 @@ steps:
    A CDR3 rule only applies when the alignment saw the CDR whole; a domain
    that needs more than the 52 insertion codes at one anchor is declined.
 
+### Germline-guided V layout
+
+The germline HMMs are one consensus profile per species and chain, so they
+cannot number a V gene whose IMGT gaps sit where the rest of its locus has
+residues. A one-residue framework deletion carries no column-specific
+signal, and the profile slides it to wherever the emissions fit best. On
+human genes this hits TRAV12-1 (IMGT gaps 66, the locus fills it: the last
+CDR2 residue lands in FWR3), TRAV36/DV7 (FWR2 47–49 shifted), TRAV30 (first
+residue dropped) and TRBV6-8, on every read of those genes and both backends.
+The same profile labels a CDR the read only partly covers (a read starting
+inside CDR1) by length rules that do not know the germline's CDR length.
+
+The V allele the read comes from settles both
+([`numbering/germline_layout.py`](../gracer/numbering/germline_layout.py),
+run from `runner/domains.py` before the domain is numbered). From the
+conserved Cys at 104, which every alignment places, the read's residues are
+laid backwards onto the allele's filled IMGT columns. The result is kept
+only when it raises the read's identity to the allele, every allele tied for
+the call gives the same layout, the call is at least 75% identical, and at
+most four residues the aligner left out are added. A read with a real
+insertion or deletion against its germline falls out of register upstream of
+it, loses identity, and keeps the aligner's layout.
+
+Every domain gets a V-only call, whether or not germlines are requested, so
+numbering does not depend on `assign_germline`
+(`annotation.germline.v_layout_alleles`). Most domains are settled there in
+numpy: when a domain's filled IMGT states 1–104 match its best allele's over
+the domain's span, the transfer cannot change anything. Only the rest (plus
+domains with a V-region insertion code or residues before them that the
+alignment may have left out) run the transfer. The call's match count is one
+matrix product of one-hot residue rows rather than an (n, G, 128)
+comparison, ~5× faster and exact, which also speeds up germline assignment
+itself. On 50,000 HIV heavy chains at `ncpu=8` the step adds 2.6% (hmmer)
+and 5.4% (nw) wall time; on OTS TCR, 2.2% and 2.8%.
+
+Numbering moves on 3.1% of OTS TCR chains (every TRAV12-1, TRAV36/DV7 and
+TRAV30 read, each changed residue matching its germline) and 0.02–0.3% of
+antibody chains: IGHV2/IGHV4 reads whose residue at 9 had been put on 10,
+and reads where somatic mutation moved the CDR2/FWR3 boundary off the
+germline's (the standard IGHV3 gap at 73 restored, for one). On OAS heavy
+reads trimmed at both ends and checked against the untrimmed read's
+numbering, almost every domain it changes moves closer; about 2% move
+further: reads that start inside a CDR1 carrying an indel against the
+germline, numbered wrong either way.
+
 ### Germline assignment
 
 When `assign_germline=True`, germline calling is batched across all domains

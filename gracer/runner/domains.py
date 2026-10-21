@@ -19,7 +19,7 @@ from ..exceptions import SchemeError
 from ..loci import ALL_CHAINS, IG_CHAINS, TCR_CHAINS, VNAR_SPECIES_LABELS
 from ..models import DomainResult, SequenceResult
 from ..numbering import INSERT, MATCH, StateVector
-from ..numbering.cdr3_tail import extend_cdr3_to_j_motif
+from ..numbering.cdr3_tail import cdr3_from_short_fwr4, extend_cdr3_to_j_motif
 from ..numbering.compact import _CompactNumbering
 from ..numbering.schemes import SCHEMES, Scheme, number, number_batch
 from ..output.regions import CDR_DEFINITIONS, SCHEME_CDR_DEFINITION, extract_regions
@@ -314,19 +314,19 @@ def number_sequences_from_alignment(
                     "of the input."
                 )
             ct = details["chain_type"]
-            # Heavy reads that stop inside CDR3 (no FWR4 to anchor on) get
-            # their CDR3 tail back up to the J motif; see cdr3_tail. Only
-            # the last domain owns the read's tail.
+            # Heavy reads that stop inside CDR3 (no FWR4 to anchor on, or
+            # only a CDR3 Trp taken as 118) get their CDR3 tail back up to
+            # the J motif; see cdr3_tail. Only the last domain owns the
+            # read's tail.
             if (
                 ct == "H"
                 and d_idx == len(state_vectors) - 1
                 and details["species"] not in _VNAR_SPECIES_LABELS
             ):
-                extended = extend_cdr3_to_j_motif(
-                    state_vector,
-                    seq,
-                    j_cdr3_end_motifs(ct, details["species"]),
-                )
+                motifs = j_cdr3_end_motifs(ct, details["species"])
+                extended = extend_cdr3_to_j_motif(state_vector, seq, motifs)
+                if extended is None:
+                    extended = cdr3_from_short_fwr4(state_vector, seq, motifs)
                 if extended is not None:
                     state_vector = extended
             todo.append((r_idx, state_vector, seq, ct, details, top_score))

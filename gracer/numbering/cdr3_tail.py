@@ -17,6 +17,12 @@ which must not be passed as FWR4 or CDR3.
 
 No motif means no change: a read cut mid-CDR3 has no evidence of where its
 CDR3 ends, so it keeps its current numbering.
+
+The same read can instead come back with a CDR3 Trp on IMGT 118: the
+alignment ends on a token FWR4 (``W``, ``WF``, ...) that is really the J's
+CDR3 share (``NWFDP``, ``YWYFDL``). A J motif ending after that stub shows
+the residues are CDR3, so the stub is handed back to the tail and recovered
+the same way (``cdr3_from_short_fwr4``).
 """
 
 from __future__ import annotations
@@ -113,3 +119,27 @@ def extend_cdr3_to_j_motif(
         ]
     )
     return StateVector.from_data(np.concatenate([head, tail], axis=1))
+
+
+# An FWR4 this short is not evidence of a J: a read cut inside CDR3 can align
+# a CDR3 Trp to 118 and stop. A real FWR4 that short is left alone because no
+# J CDR3-end motif follows it.
+_FWR4_FIRST = 118
+_MAX_STUB_FWR4 = 4
+
+
+def cdr3_from_short_fwr4(
+    state_vector: StateVector,
+    sequence: str,
+    motifs: Collection[str],
+) -> StateVector | None:
+    """``extend_cdr3_to_j_motif`` on the state vector with a short FWR4 stub
+    removed, or None when there is no stub or no J motif ends past it."""
+    if not motifs or not len(state_vector):
+        return None
+    fwr4 = state_vector.state >= _FWR4_FIRST
+    n_stub = int(np.count_nonzero(fwr4 & (state_vector.si >= 0)))
+    if not n_stub or n_stub > _MAX_STUB_FWR4:
+        return None
+    head = StateVector.from_data(state_vector.data[:, ~fwr4])
+    return extend_cdr3_to_j_motif(head, sequence, motifs)

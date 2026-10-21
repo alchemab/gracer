@@ -4,6 +4,7 @@ the CDR3s it completes."""
 import pytest
 
 from gracer.numbering import StateVector
+from gracer.numbering.cdr3_tail import cdr3_from_short_fwr4 as _from_stub_states
 from gracer.numbering.cdr3_tail import extend_cdr3_to_j_motif as _extend_states
 
 
@@ -17,6 +18,11 @@ def extend_cdr3_to_j_motif(sv, seq, motifs):
 _SEQ = "CARDGYFDY"
 _SV = [((104, "m"), 0), ((105, "m"), 1), ((106, "m"), 2), ((107, "m"), 3)]
 _MOTIFS = frozenset({"FDY"})
+
+
+def cdr3_from_short_fwr4(sv, seq, motifs):
+    out = _from_stub_states(StateVector.from_pairs(sv), seq, motifs)
+    return None if out is None else out.pairs()
 
 
 def _numbered(sv):
@@ -170,3 +176,49 @@ def test_frameshifted_fr4_numbers_cdr3_like_an_intact_one(backend, scheme):
     assert through_cdr3(shifted) == through_cdr3(intact)
     assert shifted.cdr3_aa == intact.cdr3_aa
     assert shifted.fwr3_aa == intact.fwr3_aa
+
+
+# A read cut before FWR4 whose CDR3 ends on JH5's NWFDP: the aligner put the
+# CDR3 Trp on 118 and stopped.
+_STUB_SEQ = "CARNWFDP"
+_STUB_SV = [((104, "m"), 0), ((105, "m"), 1), ((106, "m"), 2), ((117, "m"), 3), ((118, "m"), 4)]
+
+
+def test_cdr3_trp_on_118_is_handed_back_to_cdr3():
+    out = cdr3_from_short_fwr4(_STUB_SV, _STUB_SEQ, frozenset({"FDP"}))
+    assert out is not None
+    assert max(state for (state, _), _ in out) == 117
+    assert out[-1] == ((117, "m"), len(_STUB_SEQ) - 1)
+    assert [si for _, si in out if si is not None] == list(range(len(_STUB_SEQ)))
+
+
+def test_stub_without_a_motif_after_it_is_a_no_op():
+    seq = "CARNWGQ"
+    sv = [((104, "m"), 0), ((105, "m"), 1), ((106, "m"), 2), ((117, "m"), 3)]
+    sv += [((118, "m"), 4), ((119, "m"), 5), ((120, "m"), 6)]
+    assert cdr3_from_short_fwr4(sv, seq, frozenset({"FDP", "FDY"})) is None
+
+
+def test_full_fwr4_is_not_a_stub():
+    # A J motif inside CDR3 is no reason to touch an FWR4 longer than a stub.
+    seq = "CARFDYWGQGTLVTVSS"
+    sv = [((104, "m"), 0), ((105, "m"), 1), ((106, "m"), 2)]
+    sv += [((s, "m"), i) for i, s in enumerate(range(115, 129), start=3)]
+    assert cdr3_from_short_fwr4(sv, seq, frozenset({"FDY"})) is None
+
+
+@pytest.mark.parametrize("backend", ["hmmer", "nw"])
+def test_jh5_cdr3_cut_before_fwr4_keeps_its_trp_in_cdr3(backend):
+    # JH5 puts a Trp inside CDR3 (NWFDP). On a read that ends there, the
+    # aligners took that Trp for FWR4's 118 and left FDP outside CDR3.
+    from _data import VH
+
+    from gracer import number
+
+    vh = VH.replace("CARRDYRFDMGFDYWGQG", "CARRDYRFDMANWFDPWGQG")
+    cut = vh[: vh.index("WGQG")]
+    d = number([cut], backend=backend, ncpu=1, restrict={"H"}, species=["Homo sapiens"])
+    domain = d[0].domains[0]
+    assert domain.cdr3_aa.endswith("ANWFDP")
+    assert domain.fwr4_aa == ""
+    assert domain.truncation_cterm == "fwr4_missing"

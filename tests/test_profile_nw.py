@@ -429,3 +429,52 @@ _IGKC = (
     "RTVAAPSVFIFPPSDEQLKSGTASVVCLLNNFYPREAKVQWKVDNALQSGNSQESVTEQDSKDSTYSLSSTLTLSKADYE"
     "KHKVYACEVTHQGLSSPVTKSFNRGEC"
 )
+
+
+class TestPathFixUps:
+    """The nw-only fix-ups applied to a domain's state path before numbering."""
+
+    def test_lambda_cdr2_orphan_moves_to_the_open_fwr3_slot(self):
+        from gracer.numbering import StateVector
+        from gracer.numbering.profile_nw import _fix_lambda_cdr2_orphan
+
+        gap = [((s, "d"), None) for s in range(58, 64)]
+        sv = StateVector.from_pairs(
+            [((56, "m"), 50), ((57, "m"), 51), *gap, ((64, "m"), 52), ((65, "m"), 53)]
+            + [((66, "d"), None), ((67, "m"), 54)]
+        )
+        _fix_lambda_cdr2_orphan(sv)
+        pairs = sv.pairs()
+        assert ((65, "d"), None) in pairs and ((66, "m"), 53) in pairs
+
+    def test_lambda_cdr2_orphan_never_jumps_past_a_residue(self):
+        """The only open slot lies after FWR3 residues: moving the orphan there
+        would put the residues out of sequence order, so the path is kept."""
+        from gracer.numbering import StateVector
+        from gracer.numbering.profile_nw import _fix_lambda_cdr2_orphan
+
+        pairs = [((56, "m"), 50), ((57, "m"), 51), ((64, "m"), 52), ((65, "m"), 53)]
+        pairs += [((66, "m"), 54), ((67, "m"), 55), ((68, "d"), None), ((69, "m"), 56)]
+        sv = StateVector.from_pairs(pairs)
+        _fix_lambda_cdr2_orphan(sv)
+        assert sv.pairs() == pairs
+
+    def test_real_lambda_numbering_keeps_sequence_order(self):
+        """A lambda chain whose nw path used to scramble FWR3 (CDR2 S moved to
+        IMGT 73, after GRYSGAP)."""
+        seq = (
+            "QPVLTQSSSASASLGSSVKLICTLNSGYSNHIIAWHQQQPGKAPRYLMKVEGSGRYSGAPARFSGSSSGADRHLT"
+            "ISNLQSDDEAVYYCETWDSNARVFGGGTKLTVL"
+        )
+        (d,) = number([seq], backend="nw")[0].domains
+        assert "".join(a for _, a in d.numbering if a != "-") == seq[d.start : d.end + 1]
+
+    def test_heavy_fwr4_reanchor_matches_hmmer(self):
+        """An internal WG in CDR3 that NW anchors FWR4 on is moved back to the
+        true WGQGT; the numbering then agrees with the hmmer backend."""
+        seq = VH.replace("WGQGT", "WGRSWGWGQGT", 1)
+        nw = number([seq], backend="nw")[0].domains[0]
+        hm = number([seq], backend="hmmer")[0].domains[0]
+        assert [p for p in nw.numbering if p[0][0] >= 105] == [
+            p for p in hm.numbering if p[0][0] >= 105
+        ]

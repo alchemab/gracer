@@ -212,6 +212,22 @@ def _imgt_state_vector(numbering: Any, start: int | None, _end: int | None) -> S
     return StateVector(pos, kind, start + np.arange(pos.size, dtype=np.int32))
 
 
+def _imgt_vj_region_lengths(germlines: Any, sv: StateVector) -> None:
+    """Record ``imgt_v_region_len`` / ``imgt_j_region_len`` for a light chain:
+    its residues through the V germline's CDR3 share, and from the J
+    germline's share on, counted on the IMGT states of ``sv``. v_region and
+    j_region read these, so the split holds under any CDR definition."""
+    n_v, n_j = germlines.get("v_cdr3_residues", 0), germlines.get("j_cdr3_residues", 0)
+    if not (n_v or n_j):
+        return
+    state = sv.state[sv.si >= 0]
+    n_cdr3 = int(((state >= 105) & (state <= 117)).sum())
+    if n_v:
+        germlines["imgt_v_region_len"] = int((state <= 104).sum()) + min(n_v, n_cdr3)
+    if n_j:
+        germlines["imgt_j_region_len"] = int((state >= 118).sum()) + min(n_j, n_cdr3)
+
+
 def _relabel_mutations(germlines: Any, spec: _DomainSpec, domain: DomainResult) -> None:
     """Rewrite the IMGT positions of a domain's ``*_mutations`` lists in its
     own numbering: the germline comparison runs on IMGT states, the output is
@@ -423,6 +439,7 @@ def number_sequences_from_alignment(
         )
         for (res_idx, dom_idx, spec), germlines in zip(pending_germline, germline_results):
             domain = results[res_idx].domains[dom_idx]
+            _imgt_vj_region_lengths(germlines, spec.state_vector)
             if mutations:
                 _relabel_mutations(germlines, spec, domain)
             domain.germlines = germlines

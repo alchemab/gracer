@@ -1,6 +1,6 @@
 # ANARCI to GRACER
 
-GRACER is derived from [ANARCI](https://github.com/oxpig/ANARCI). This page documents the improvements and changes made during the initial development of GRACER before the project moved to git.
+GRACER is derived from [ANARCI](https://github.com/oxpig/ANARCI). This page documents the improvements and changes made during the initial development of GRACER before the project moved to git. Module paths and flags below are as they were then; for the current ones see [cli-reference.md](cli-reference.md) and [how_it_works.md](how_it_works.md).
 
 The final section, [Deliberate divergences from ANARCI](#deliberate-divergences-from-anarci), is different: it records cases where GRACER's numbering output intentionally differs from ANARCI's, and is maintained as new ones are found.
 
@@ -20,9 +20,9 @@ The final section, [Deliberate divergences from ANARCI](#deliberate-divergences-
 - Replaced legacy shell script `bin/ANARCI` with a `typer`-based CLI (`gracer/cli.py`)
 - Rich-formatted console output (colours, progress labels)
 - Input accepts FASTA (`.fa`, `.fasta`, `.faa`, `.gz`), AIRR TSV, CSV, and Parquet files
-- `--restrict-locus` (renamed from ANARCI's `--restrict`) accepts AIRR locus names (`IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD`) in addition to legacy shortcuts
+- `--restrict-locus` (renamed from ANARCI's `--restrict`) accepts AIRR locus names (`IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD`) (ANARCI's single-letter shortcuts were later dropped)
 - `--ncpu 0` (default) uses all available CPU cores
-- Added `--numbering-only` flag to skip germline assignment and validation for maximum throughput
+- Added `--numbering-only` flag to skip germline assignment and validation for maximum throughput (since inverted: germline assignment is now opt-in, via `--assign-germline`)
 - `--hmmerpath` removed — HMMER binaries are no longer required at run-time
 
 ## HMM execution

@@ -27,6 +27,7 @@ import pyhmmer
 from ..annotation.germline import (
     IMGT_J_COMPLETE_STATE,
     IMGT_N_STATES,
+    _ensure_loaded,
     all_germlines,
 )
 from ..exceptions import AlignmentError, DatabaseError
@@ -155,6 +156,9 @@ def get_hmm_length(species: str, ctype: str) -> int:
     longest would number the first constant-region residue of most TRG chains
     as 128. A J that does reach 128 still gets it from the alignment itself.
     """
+    # Cached, so the database must be loaded first: a lookup before it would
+    # pin the 128 fallback for the rest of the process.
+    _ensure_loaded()
     try:
         alleles = all_germlines["J"][ctype][species]
     except KeyError:

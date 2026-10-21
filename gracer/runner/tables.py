@@ -81,6 +81,10 @@ def number_dataframe(
             backend=backend,
         )
     )
+    if input_df.empty:
+        # No rows, so no column carries a value to be kept, and nothing to
+        # join on: the input comes back as it was (arguments still validated).
+        return input_df.drop(columns=[_row_key])
     annotated = to_dataframe(
         results,
         seq_ids=list(range(len(input_df))),

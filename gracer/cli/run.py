@@ -321,6 +321,7 @@ def annotate(
         typer.Option(
             "--ncpu",
             "-p",
+            min=0,
             help="Number of parallel workers (0 = all CPU cores)",
             rich_help_panel="Execution",
         ),

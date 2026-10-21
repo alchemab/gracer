@@ -119,7 +119,12 @@ def _ensure_loaded() -> None:
     except FileNotFoundError:
         return
     all_germlines.update(data)
-    all_species.extend(all_germlines["V"]["H"].keys())
+    # Every species with V genes for any chain, heavy first: a TCR-only or
+    # TCR-only-species build has none (or not all) of its species under "H".
+    v_by_chain = all_germlines.get("V", {})
+    all_species.extend(
+        dict.fromkeys(sp for chain in ("H", *v_by_chain) for sp in v_by_chain.get(chain, {}))
+    )
     for gene_type in ("V", "J"):
         for chain_type, by_species in all_germlines.get(gene_type, {}).items():
             nt = all_germlines.get(f"{gene_type}_nt", {}).get(chain_type, {})
@@ -663,7 +668,7 @@ def _best_germlines(
     read's observed span, its first to last residue. Positions a truncated
     read never covered count against no germline, so a reference that itself
     starts or ends inside the span the read lacks gains nothing over a full
-    one (issues/09); a full-length read spans every position. ``nongap`` is
+    one; a full-length read spans every position. ``nongap`` is
     the germlines' (n, 128) non-gap mask. Columns in the boolean ``exclude``
     mask are scored -1 so they never win. ``tied`` lists every germline
     sharing the best identity, when that identity is above 0. ``junction``,
@@ -784,6 +789,10 @@ def _assign_j_genes(
             _species_mask_cache[j_cache_key] = np.array(
                 [sp == v_species for sp, _ in j_names], dtype=bool
             )
+        if not _species_mask_cache[j_cache_key].any():
+            # The V species has no J genes for this chain: no J call, rather
+            # than an identity-0 allele from another species.
+            continue
         q = query_arr[[li for li, _ in species_domain_pairs]]
         best = _best_germlines(
             q,
@@ -852,6 +861,9 @@ def _batch_germline_assignment(
                 [sp in sp_set for sp, _ in v_data["names"]], dtype=bool
             )
         sp_indices = np.where(_species_mask_cache[cache_key])[0]
+        if not len(sp_indices):
+            # No allowed species has V genes for this chain: leave its calls None.
+            continue
 
         v_matrix = v_data["matrix"][sp_indices]
         v_nongap = v_data["nongap"][sp_indices]

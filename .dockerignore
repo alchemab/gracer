@@ -1,0 +1,17 @@
+# The image builds its own germline database; a local one, virtualenvs and
+# build output must not be copied in (`gracer db build` refuses to overwrite).
+.git
+.venv
+build
+dist
+*.egg-info
+**/__pycache__
+gracer/germline_db/database
+benchmarks/data
+benchmarks/databases
+benchmarks/performance/results
+publication
+issues
+dev_notebooks
+.env
+.env.local

@@ -349,11 +349,12 @@ def _organism(species: list[str] | None) -> str:
 @contextmanager
 def _temp_fasta(seqs: list[tuple[str, str]], suffix: str) -> Iterator[Path]:
     """*seqs* written to a temporary FASTA, deleted on exit."""
-    with tempfile.NamedTemporaryFile(mode="w", suffix=suffix, delete=False) as fh:
-        for seq_id, seq in seqs:
-            fh.write(f">{seq_id}\n{seq}\n")
+    fh = tempfile.NamedTemporaryFile(mode="w", suffix=suffix, delete=False)
     path = Path(fh.name)
     try:
+        with fh:
+            for seq_id, seq in seqs:
+                fh.write(f">{seq_id}\n{seq}\n")
         yield path
     finally:
         path.unlink(missing_ok=True)
@@ -732,13 +733,16 @@ def run_igblastn(
         )
 
     organism = _organism(species)
+    # A pass whose chains restrict excludes would only be filtered out below.
+    run_ig = not restrict or bool(restrict & IG_CHAINS)
+    run_tcr = not restrict or bool(restrict & TCR_CHAINS)
 
     def _run_chunk(
         chunk: list[tuple[str, str]],
     ) -> tuple[dict[str, dict[str, str]], dict[str, dict[str, str]]]:
         with _temp_fasta(chunk, ".fna") as fasta_path:
-            ig_rows = _run_igblastn_once(fasta_path, db_dir, "Ig", organism, 1)
-            tcr_rows = _run_igblastn_once(fasta_path, db_dir, "TCR", organism, 1)
+            ig_rows = _run_igblastn_once(fasta_path, db_dir, "Ig", organism, 1) if run_ig else {}
+            tcr_rows = _run_igblastn_once(fasta_path, db_dir, "TCR", organism, 1) if run_tcr else {}
         return ig_rows, tcr_rows
 
     def _identity(row: dict[str, str]) -> float:

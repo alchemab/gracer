@@ -959,3 +959,50 @@ class TestGermlineCallAccessors:
         assert res.v_call == heavy.v_call
         # And the property agrees with the underlying dict.
         assert light.v_call == light.germlines["v_gene"].call
+
+
+class TestInputEdgeCases:
+    def test_number_dataframe_on_no_rows_returns_the_input(self):
+        import pandas as pd
+
+        df = pd.DataFrame({"sequence_aa": [VH, VL], "tag": ["a", "b"]}).iloc[0:0]
+        out = number_dataframe(df, ncpu=1)
+        assert out.empty and list(out.columns) == ["sequence_aa", "tag"]
+
+    def test_number_dataframe_on_no_rows_still_validates(self):
+        import pandas as pd
+
+        with pytest.raises(Exception, match="kabatt"):
+            number_dataframe(pd.DataFrame({"sequence_aa": []}), scheme="kabatt", ncpu=1)
+
+    @pytest.mark.parametrize("backend", ["hmmer", "nw"])
+    def test_gzipped_parquet_output_is_refused(self, tmp_path, backend):
+        """hmmer/nw used to write plain Parquet under the .gz name."""
+        out = tmp_path / "out.parquet.gz"
+        with pytest.raises(ValueError, match="do not add a '.gz' suffix"):
+            annotate([VH], str(out), ncpu=1, backend=backend)
+        assert not out.exists()
+
+    def test_gzipped_parquet_input_is_refused(self, tmp_path):
+        p = tmp_path / "in.parquet.gz"
+        p.write_bytes(b"\x1f\x8b")
+        with pytest.raises(ValueError, match="gzipped Parquet"):
+            list(_stream_id_seq_from_file(p))
+
+    def test_lowercase_input_is_read_as_uppercase(self):
+        upper, lower = number([VH, VH.lower().replace("w", "x", 1)], ncpu=1)
+        assert lower.sequence == VH.replace("W", "X", 1)
+        assert lower.contains_x is True
+        assert lower.domains[0].cdr3_aa == upper.domains[0].cdr3_aa
+
+    def test_lowercase_duplicates_share_one_alignment(self):
+        a, b = number([VH, VH.lower()], ncpu=1)
+        assert a.domains is b.domains
+
+    def test_stream_rejects_a_bad_scheme_at_the_call(self):
+        with pytest.raises(Exception, match="kabatt"):
+            stream([VH], scheme="kabatt")
+
+    def test_stream_rejects_a_missing_file_at_the_call(self, tmp_path):
+        with pytest.raises(FileNotFoundError):
+            stream(str(tmp_path / "missing.fasta"))

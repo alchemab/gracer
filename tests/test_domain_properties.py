@@ -101,6 +101,12 @@ class TestReadsCutBeforeFwr4:
         assert d.truncation_cterm == "cdr3_partial"
 
 
+_VL_LAMBDA = (
+    "QSALTQPASVSGSPGQSITISCTGTSSDVGGYNYVSWYQQHPGKAPKLMIYDVSNRPSGVSNRFSGSKSGNTASLTISGLQ"
+    "AEDEADYYCSSYTSSSTLVFGGGTKLTVL"
+)
+
+
 class TestVJRegionSplit:
     """v_region / j_region: heavy chains split at CDR3 (it holds N/D additions);
     light chains hand each germline its own share of CDR3."""
@@ -128,6 +134,25 @@ class TestVJRegionSplit:
         assert n_v + n_j <= len(d.cdr3_aa)
         assert d.v_region == self._fwr1_to_fwr3(d) + d.cdr3_aa[:n_v]
         assert d.j_region == d.cdr3_aa[-n_j:] + d.fwr4_aa
+
+    @pytest.mark.parametrize(
+        "scheme, cdr_definition",
+        [("chothia", None), ("kabat", None), ("chothia", "contact"), ("imgt", "north")],
+    )
+    @pytest.mark.parametrize("seq", [VL, _VL_LAMBDA], ids=["kappa", "lambda"])
+    def test_light_split_holds_under_every_cdr_definition(self, seq, scheme, cdr_definition):
+        """The germline split is counted in IMGT, so a definition whose FWR3
+        reaches into IMGT CDR3 (Chothia L89-90 are IMGT 105-106) does not hand
+        the V region those residues twice: V runs to whichever ends later, the
+        definition's FWR3 or the V germline's share, and J likewise."""
+        imgt = number([seq], ncpu=1, assign_germline=True)[0].domains[0]
+        d = number(
+            [seq], ncpu=1, assign_germline=True, scheme=scheme, cdr_definition=cdr_definition
+        )[0].domains[0]
+        assert d.v_region == max(self._fwr1_to_fwr3(d), imgt.v_region, key=len)
+        assert d.j_region == max(d.fwr4_aa, imgt.j_region, key=len)
+        domain = self._fwr1_to_fwr3(d) + d.cdr3_aa + d.fwr4_aa
+        assert domain.startswith(d.v_region) and domain.endswith(d.j_region)
 
     def test_sequence_result_forwards_to_the_first_domain(self):
         res = number([VL], ncpu=1, assign_germline=True)[0]

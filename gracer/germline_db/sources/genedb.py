@@ -34,6 +34,7 @@ from ...loci import CHAIN_TYPE_TO_LOCUS, LOCUS_TO_CHAIN, TCR_CHAINS
 from ...paths import PIPELINE_DIR
 from .. import key_to_label
 from .._imgt import GENE_PREFIXES, REGION_GENE, make_header
+from ..builder._common import _report
 from ..translate import _d_six_frame, _j_frame, _translate, _translate_gapped_nt
 from ._http import fetch_text, list_archive_dirs
 
@@ -204,7 +205,7 @@ def resolve_release(date: str | None = None) -> str:
         raise RuntimeError("No releases found in JamieHeather/genedb-releases.")
     if date is None or date == "latest":
         _, name = releases[-1]
-        print(f"  Latest release: {name}")
+        _report(f"  Latest release: {name}")
         return name
     matches = [name for d, name in releases if d == date]
     if not matches:
@@ -231,7 +232,7 @@ def download_nt_fasta(release_dir: str) -> str:
         text = fetch_text(url)
         if text is None:
             continue
-        print(f"  Downloaded {url}")
+        _report(f"  Downloaded {url}")
         return text
     raise FileNotFoundError(
         f"No FASTA (plain or .gz) found for release {release_dir!r} at {RAW_BASE}."
@@ -444,7 +445,7 @@ def _write_buckets(
     _write_bucket_dir(aa_buckets, output_dir, "fasta", mode="w")
     if nt_buckets and nt_output_dir:
         _write_bucket_dir(nt_buckets, nt_output_dir, "fasta_nt")
-    print(f"  Wrote {len(aa_buckets)} per-species/chain FASTA files.")
+    _report(f"  Wrote {len(aa_buckets)} per-species/chain FASTA files.")
 
 
 def _warn_unbuildable(
@@ -517,7 +518,7 @@ def main(
     if not species:
         resolved_date = fetch_release("latest", None)
         _write_buckets(aa_buckets, output_dir, nt_buckets, nt_output_dir)
-        print("Done.")
+        _report("Done.")
         return [{"label": "*", "version": resolved_date}]
 
     # Group labels by their requested version to minimise downloads;
@@ -554,7 +555,7 @@ def main(
 
     _warn_unbuildable(label_chains, aa_buckets)
     _write_buckets(aa_buckets, output_dir, nt_buckets, nt_output_dir)
-    print("Done.")
+    _report("Done.")
 
     # Preserve any per-entry fields the caller set (e.g. `loci`) so the resolved
     # lockfile can reproduce the build; only `version` is rewritten to the

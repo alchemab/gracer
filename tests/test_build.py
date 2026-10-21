@@ -194,7 +194,7 @@ def test_build_with_vquest(tmp_path):
 
 
 def test_genedb_mouse_ig_is_complete(tmp_path):
-    """The antibody preset's bare ``Mus musculus`` label must reach the
+    """The vertebrate preset's bare ``Mus musculus`` label must reach the
     strain-labelled records: every IG locus gets V and J genes."""
     from gracer.germline_db.builder.config import _PRESET_GENEDB_VERSION
     from gracer.germline_db.sources import genedb as fetch_genedb
@@ -650,3 +650,34 @@ class TestPresetsArePinned:
         result = runner.invoke(app, ["db", "build", "--latest", "--force"])
         assert result.exit_code == 1, result.output
         assert "preset" in result.output
+
+
+def test_failed_igblast_build_leaves_no_partial_database(tmp_path, monkeypatch):
+    """The nucleotide build failing after the protein one was copied in used to
+    leave a database the igblast backends then ran without complaint."""
+    from gracer.germline_db.builder import igblast, pipeline
+
+    prot, nt = tmp_path / "igblast", tmp_path / "igblast_nt"
+    monkeypatch.setattr(pipeline, "_IGBLAST_DB_DIR", prot)
+    monkeypatch.setattr(pipeline, "_IGBLAST_NT_DB_DIR", nt)
+    monkeypatch.setattr(pipeline.shutil, "which", lambda _name: "/usr/bin/makeblastdb")
+
+    def build():
+        prot.mkdir()
+        (prot / "V.pin").write_text("")
+
+    def build_nt():
+        raise RuntimeError("makeblastdb (nucl) failed for J genes")
+
+    monkeypatch.setattr(igblast, "build", build)
+    monkeypatch.setattr(igblast, "build_nt", build_nt)
+    pipeline._build_igblast_dbs()
+    assert not prot.exists() and not nt.exists()
+
+
+def test_downloads_retry_transient_failures():
+    from gracer.germline_db.sources._http import session
+
+    retry = session.get_adapter("https://example.org").max_retries
+    assert retry.total == 3
+    assert {429, 500, 502, 503, 504} <= set(retry.status_forcelist)

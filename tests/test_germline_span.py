@@ -1,4 +1,4 @@
-"""V/J identity is scored over the read's observed span (issues/09): a
+"""V/J identity is scored over the read's observed span: a
 truncated read must not hand the call to a reference that is itself missing
 the positions the read lacks."""
 

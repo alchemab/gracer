@@ -461,18 +461,23 @@ def _profile_nw(seq_enc: np.ndarray, profile: Profile) -> tuple[float, StateVect
 def _fix_lambda_cdr2_orphan(sv: StateVector) -> None:
     # Lambda CDR2 spans 3 IMGT positions; when NW matches 4 residues to 56-65,
     # relabel the last as a deletion and migrate its residue to the next open
-    # slot at IMGT >= 66 (FWR3 start). Mutates sv in place.
+    # slot at IMGT >= 66 (FWR3 start). The slot must come before the next
+    # residue, or the residues would leave sequence order; without one the
+    # path is left as it is. Mutates sv in place.
     state, kind, si = sv.state, sv.kind, sv.si
     cdr2_matches = np.flatnonzero((state >= 56) & (state <= 65) & (kind == MATCH))
     if len(cdr2_matches) != 4:
         return
     idx = cdr2_matches[-1]
-    orphan_si = si[idx]
+    after = si[idx + 1 :]
+    residues = np.flatnonzero(after >= 0)
+    limit = residues[0] if len(residues) else len(after)
+    open_slots = np.flatnonzero((after[:limit] < 0) & (state[idx + 1 : idx + 1 + limit] >= 66))
+    if not len(open_slots):
+        return
+    k = idx + 1 + open_slots[0]
+    kind[k], si[k] = MATCH, si[idx]
     kind[idx], si[idx] = DELETE, -1
-    open_slots = np.flatnonzero((si[idx + 1 :] < 0) & (state[idx + 1 :] >= 66))
-    if len(open_slots):
-        k = idx + 1 + open_slots[0]
-        kind[k], si[k] = MATCH, orphan_si
 
 
 def _fix_heavy_fwr4_anchor(sv: StateVector, seq: str) -> None:

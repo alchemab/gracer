@@ -446,7 +446,15 @@ def stream(
 
     See :func:`number` for full parameter semantics.
     """
+    # Fail here, at the call, rather than on the first next(): the generator
+    # below runs nothing until it is consumed, and counting a file reads it.
     _validate_backend(backend)
+    if backend in ("hmmer", "nw"):
+        checked = _validate_scheme(scheme)
+        _resolve_restrict(restrict, checked)
+        _validate_cdr_definition(cdr_definition, checked)
+    if isinstance(input, (str, Path)) and not Path(input).is_file():
+        raise FileNotFoundError(f"Input file not found: {str(input)!r}")
     return _stream_iter(
         _iter_id_seq_pairs(input, sequence_column, id_column),
         ncpu=ncpu,

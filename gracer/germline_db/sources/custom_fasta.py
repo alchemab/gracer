@@ -20,6 +20,7 @@ from gracer.exceptions import CustomFastaError
 
 from .. import is_safe_species_key, label_to_key
 from .._imgt import GENE_PREFIXES, IMGT_FIELDS, REGION_GENE
+from ..builder._common import _report
 from ..translate import _j_frame, _translate, _translate_gapped_nt
 
 # Custom FASTA may also carry heavy-chain C genes, which no remote source
@@ -285,10 +286,10 @@ def process_custom_fasta(
         raise CustomFastaError("\n  - " + "\n  - ".join(errors))
 
     if header_skips:
-        print(
+        _report(
             f"  Warning: {file_name} — skipped {len(header_skips)} record(s) "
             "(unrecognised format or missing chain/region fields)"
         )
-    print(f"  {file_name}: wrote {written} sequences")
+    _report(f"  {file_name}: wrote {written} sequences")
 
     return custom_species

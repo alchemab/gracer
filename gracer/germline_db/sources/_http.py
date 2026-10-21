@@ -9,11 +9,26 @@ from __future__ import annotations
 
 import functools
 import gzip
+import os
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 session = requests.Session()
 session.headers["User-Agent"] = "gracer-build"
+# A build makes many requests (OGRDB several per species), so one transient
+# failure (a dropped connection, a 5xx, a 429) should not abort it. Idempotent
+# methods only; the final response is returned for raise_for_status to judge.
+_retry = Retry(
+    total=3,
+    backoff_factor=1.0,
+    status_forcelist=(429, 500, 502, 503, 504),
+    allowed_methods=frozenset({"GET", "HEAD"}),
+    raise_on_status=False,
+)
+session.mount("https://", HTTPAdapter(max_retries=_retry))
+session.mount("http://", HTTPAdapter(max_retries=_retry))
 
 
 @functools.cache
@@ -22,13 +37,15 @@ def list_archive_dirs(api_url: str) -> tuple[str, ...]:
 
     Cached for the process: unauthenticated GitHub API calls are limited to 60
     an hour, and every build resolves its release through this listing, even a
-    pinned one. A tuple, so a caller cannot mutate the cached value.
+    pinned one; ``GITHUB_TOKEN``, when set, is sent with it. A tuple, so a
+    caller cannot mutate the cached value.
     """
-    resp = session.get(
-        api_url,
-        headers={"Accept": "application/vnd.github.v3+json"},
-        timeout=10,
-    )
+    headers = {"Accept": "application/vnd.github.v3+json"}
+    # A token lifts the limit to 5,000 an hour (shared CI runners hit 60).
+    token = os.environ.get("GITHUB_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    resp = session.get(api_url, headers=headers, timeout=10)
     resp.raise_for_status()
     return tuple(e["name"] for e in resp.json() if e.get("type") == "dir")
 

@@ -173,7 +173,8 @@ Places per-residue protein language model embeddings (ESM-2, AbLang2, AntiBERTy,
 import gracer
 
 df = gracer.number(seqs, scheme="imgt").to_pandas()
-embs = [embed(s) for s in df["sequence_aa"]]  # your model: one (L + 2, D) array per row, <cls> first
+# your model: one (L + 2, D) array per row, <cls> first
+embs = [embed(s) for s in df["sequence_aa"]]
 arr, codes, positions = gracer.align_embeddings(df, embs, offset=1)
 
 h3 = [p for p in positions if 105 <= int(p.rstrip("ABCDEFGHIJKLMNOPQRSTUVWXYZ")) <= 117]

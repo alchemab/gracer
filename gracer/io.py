@@ -5,6 +5,7 @@ I/O in its module.
 """
 
 import gzip
+import string
 import sys
 from pathlib import Path
 from typing import Any, Generator, Iterable, Iterator, Union
@@ -34,6 +35,15 @@ def _classify_suffix(path: Path) -> tuple[str, str, bool]:
     is_gz = suffix == ".gz"
     base_suffix = Path(path.stem).suffix.lower() if is_gz else suffix
     return suffix, base_suffix, is_gz
+
+
+_ASCII_UPPER = str.maketrans(string.ascii_lowercase, string.ascii_uppercase)
+
+
+def _upper(seq: str) -> str:
+    """*seq* with ASCII letters upper-cased. Anything else is left as given, so
+    a sequence with characters no backend aligns is reported as it was read."""
+    return seq.upper() if seq.isascii() else seq.translate(_ASCII_UPPER)
 
 
 def _cell_text(value: Any) -> str:
@@ -74,7 +84,7 @@ def _stream_id_seq_from_file(
     if not path.is_file():
         raise FileNotFoundError(f"Input file not found: {str(filepath)!r}")
 
-    suffix, base_suffix, _ = _classify_suffix(path)
+    _, base_suffix, is_gz = _classify_suffix(path)
 
     if base_suffix in _FASTA_SUFFIXES:
         for i, (desc, seq) in enumerate(read_fasta(str(path))):
@@ -103,7 +113,11 @@ def _stream_id_seq_from_file(
             yield (id_ or str(row_idx)), _cell_text(seq)
             row_idx += 1
 
-    if suffix == ".parquet":
+    if base_suffix == ".parquet":
+        if is_gz:
+            raise ValueError(
+                f"{path}: gzipped Parquet is not supported; Parquet is already compressed."
+            )
         import pyarrow.parquet as pq
 
         pf = pq.ParquetFile(path)
@@ -147,13 +161,17 @@ def _iter_id_seq_pairs(
     - ``Iterable[tuple[str, str]]``: passed through unchanged.
     - ``Iterable[str]``: paired with a stringified 0-based index.
 
+    Sequences come out upper-cased: every downstream step (``contains_x``,
+    VHH scoring, the ML encoding, deduplication) reads residues as capitals.
+
     Auto-detection of `(str, str)` vs `str` is done on the first element via
     ``next()``; the peeked item is re-emitted so no data is lost.
     """
     if isinstance(input, (str, Path)):
-        yield from _stream_id_seq_from_file(
+        for id_, seq in _stream_id_seq_from_file(
             input, sequence_column=sequence_column, id_column=id_column
-        )
+        ):
+            yield id_, _upper(seq)
         return
 
     it: Iterator[Any] = iter(input)
@@ -163,16 +181,16 @@ def _iter_id_seq_pairs(
         return
 
     if isinstance(first, tuple) and len(first) == 2:
-        yield (str(first[0]), _cell_text(first[1]))
+        yield (str(first[0]), _upper(_cell_text(first[1])))
         for item in it:
-            yield (str(item[0]), _cell_text(item[1]))
+            yield (str(item[0]), _upper(_cell_text(item[1])))
         return
 
     # Bare string sequences — synthesise row-index ids. A missing one (None,
     # NaN from a pandas column) is "" and comes out as an unannotated row.
-    yield ("0", _cell_text(first))
+    yield ("0", _upper(_cell_text(first)))
     for i, seq in enumerate(it, start=1):
-        yield (str(i), _cell_text(seq))
+        yield (str(i), _upper(_cell_text(seq)))
 
 
 def _infer_output_format(outfile: str) -> str:
@@ -183,8 +201,12 @@ def _infer_output_format(outfile: str) -> str:
     """
     if outfile == "-":
         return "tsv"
-    _, base, _ = _classify_suffix(Path(outfile))
+    _, base, is_gz = _classify_suffix(Path(outfile))
     if base == ".parquet":
+        if is_gz:
+            raise ValueError(
+                "Parquet files have built-in columnar compression; do not add a '.gz' suffix."
+            )
         return "parquet"
     if base == ".csv":
         return "csv"

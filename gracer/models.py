@@ -39,6 +39,11 @@ class GermlinesDict(TypedDict, total=False):
     d2_frame: int | None
     v_cdr3_residues: int  # residues of V germline that extend into CDR3 (K/L only)
     j_cdr3_residues: int  # residues of J germline that begin in CDR3 (K/L only)
+    # The domain's residues through the V germline's CDR3 share (IMGT 1-104 plus
+    # v_cdr3_residues), and from the J germline's share on (j_cdr3_residues plus
+    # IMGT 118-128): counted in IMGT, so they hold under any CDR definition.
+    imgt_v_region_len: int
+    imgt_j_region_len: int
     d_region_seq: str
     d2_region_seq: str
     c_region_seq: str
@@ -298,9 +303,11 @@ class DomainResult:
             return None
         v = r["fwr1"] + r["cdr1"] + r["fwr2"] + r["cdr2"] + r["fwr3"]
         if self.chain_type in ("K", "L") and self.germlines:
-            n = self.germlines.get("v_cdr3_residues", 0)
-            if isinstance(n, int) and n:
-                v += r["cdr3"][:n]
+            # A definition whose FWR3 already reaches into IMGT CDR3 (Chothia,
+            # Contact) holds part of the V germline's share; take what's left.
+            n = self.germlines.get("imgt_v_region_len", 0)
+            if isinstance(n, int) and n > len(v):
+                v = (v + r["cdr3"])[:n]
         return v
 
     @property
@@ -314,12 +321,12 @@ class DomainResult:
         r = self._regions()
         if not r:
             return None
+        j = r["fwr4"]
         if self.chain_type in ("K", "L") and self.germlines:
-            n = self.germlines.get("j_cdr3_residues", 0)
-            if isinstance(n, int) and n:
-                cdr3 = r["cdr3"]
-                return cdr3[max(0, len(cdr3) - n) :] + r["fwr4"]
-        return r["fwr4"]
+            n = self.germlines.get("imgt_j_region_len", 0)
+            if isinstance(n, int) and n > len(j):
+                j = (r["cdr3"] + j)[-n:]
+        return j
 
     @property
     def d_region(self) -> str | None:

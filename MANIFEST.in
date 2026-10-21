@@ -1,0 +1,2 @@
+# The germline database is built per install (`gracer db build`), never shipped.
+prune gracer/germline_db/database

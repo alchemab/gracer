@@ -591,3 +591,10 @@ class TestDbCommands:
             ("Homo sapiens", "2026-05-11"),
         ]
         assert cfg["build_info"]["hmm_sha256"]
+
+
+def test_negative_ncpu_is_rejected(tmp_path):
+    fasta = tmp_path / "in.fasta"
+    fasta.write_text(">a\nEVQL\n")
+    result = CliRunner().invoke(app, ["annotate", str(fasta), "--ncpu", "-2"])
+    assert result.exit_code == 2

@@ -2,7 +2,7 @@
 the result against a supplied lockfile, then install it. Also the read side of
 an installed database (`db info`) and the config template.
 
-The steps live beside it: config.py (presets, validation), sources.py
+The steps live beside it: config.py (presets, validation), steps.py
 (planning, fetching, HMM building) and lockfile.py.
 """
 
@@ -166,6 +166,10 @@ def _build_igblast_dbs() -> None:
         build()
         build_nt()
     except Exception as exc:
+        # A gene type can fail after others were copied in, and a database
+        # missing its J genes still runs (V-only, with no J calls).
+        for partial in (_IGBLAST_DB_DIR, _IGBLAST_NT_DB_DIR):
+            shutil.rmtree(partial, ignore_errors=True)
         _report(f"[yellow]Warning:[/yellow] IgBLAST database build failed: {exc}")
 
 

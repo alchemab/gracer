@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import label_to_key
+from ..builder._common import _report
 from ._http import fetch_text, list_archive_dirs, session
 from .genedb import (
     Buckets,
@@ -85,11 +86,11 @@ def resolve_release(pinned: str | None = None) -> tuple[str, str]:
         raise RuntimeError("No releases found in aretasg/vquest-releases.")
     if pinned is None or pinned == "latest":
         _, imgt, name = releases[-1]
-        print(f"  Latest V-QUEST release: {name}")
+        _report(f"  Latest V-QUEST release: {name}")
         return name, imgt
     for date, imgt, name in releases:
         if pinned == date or pinned == imgt:
-            print(f"  V-QUEST release: {name}")
+            _report(f"  V-QUEST release: {name}")
             return name, imgt
     available_dates = [d for d, _, _ in releases]
     available_imgt = [i for _, i, _ in releases]
@@ -205,7 +206,7 @@ def main(
                 ig_or_tr = "IG" if locus.startswith("IG") else "TR"
                 for gene_prefix in _LOCUS_GENES.get(locus, ()):
                     url = f"{RAW_BASE}/{release_dir}/{dir_name}/{ig_or_tr}/{gene_prefix}.fasta.gz"
-                    print(f"  Downloading {url} ...")
+                    _report(f"  Downloading {url} ...")
                     fasta_text = _download_fasta(release_dir, dir_name, ig_or_tr, gene_prefix)
                     if fasta_text is None:
                         continue
@@ -238,6 +239,6 @@ def main(
     species_keys_written = {k[0] for k in aa_buckets}
 
     _write_buckets(aa_buckets, output_dir, nt_buckets, nt_output_dir)
-    print("Done.")
+    _report("Done.")
 
     return resolved, species_keys_written

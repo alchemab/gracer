@@ -6,9 +6,18 @@ build-backend = "setuptools.build_meta"
 name = "gracer"
 version = "1.0.0"
 description = "Numbering of antibody, TCR, VHH, and VNAR sequences with AIRR-style output"
-license = { text = "BSD-3-Clause" }
+license = "BSD-3-Clause"
 authors = [{ name = "foo", email = "foo@bar.com" }]
 requires-python = ">=3.12"
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+    "Typing :: Typed",
+]
 keywords = [
     "gracer",
     "anarci",
@@ -83,14 +92,19 @@ ignore = ["E741"]
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["gracer*"]
+# A built germline database sits inside the package directory; without this,
+# namespace discovery packages it (MANIFEST.in keeps it out of the sdist).
+exclude = ["gracer.germline_db.database*"]
 
 [tool.setuptools.package-data]
 # LICENSE and LICENSE.ANARCI live at the repo root and are picked up
 # automatically by setuptools' license-files handling (they land in
 # <dist-info>/licenses/), so they need no entry here.
+# The germline database (germline_db/database/) is not package data: it is
+# built per install with `gracer db build`, and a wheel built from a working
+# copy would otherwise ship that copy's HMMs without their build metadata.
 "gracer" = [
-    "germline_db/database/hmms/*",
-    "germline_db/database/database.json",
+    "py.typed",
     "germline_db/build_config_template.yml",
     "germline_db/seed_v.hmm",
     "example_data/*.fasta",

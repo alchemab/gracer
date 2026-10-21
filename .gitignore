@@ -47,9 +47,6 @@ htmlcov/
 # macOS
 .DS_Store
 
-# Docker
-.dockerignore
-
 # Environment variables
 .env
 .env.local

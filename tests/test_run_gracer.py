@@ -721,3 +721,31 @@ def test_hmm_length_is_the_most_common_j_length(monkeypatch):
     )
     assert hmm.get_hmm_length.__wrapped__("Homo sapiens", "G") == 127
     assert hmm.get_hmm_length.__wrapped__("Mus musculus", "G") == 128  # unknown: IMGT_N_STATES
+
+
+def test_hmm_length_loads_the_database_before_caching(tmp_path):
+    """A lookup before the germlines were loaded used to cache the 128
+    fallback for the process; run in a fresh one to see the first call."""
+    import os
+    import subprocess
+    import sys
+
+    code = (
+        "from gracer.numbering.hmm import get_hmm_length; "
+        "print(get_hmm_length('Homo sapiens', 'K'))"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, env=os.environ, check=True
+    )
+    assert out.stdout.strip() == "127"
+
+
+@pytest.mark.parametrize("leader", ["MGSSHHHHHHSSGLVPRGSH", "MKYLLPTAAAGLLLLAAQPAMA"])
+def test_leader_before_a_full_length_vh_is_not_numbered(leader):
+    """A His-tag or pelB leader before a complete VH: the domain still starts
+    at IMGT 1 on the VH's first residue."""
+    vh = parse_fasta(SEQUENCES_DIR / "pembrolizumab.fasta")[0][1]
+    (d,) = number([leader + vh], ncpu=1)[0].domains
+    assert d.start == len(leader)
+    first = next((p, a) for p, a in d.numbering if a != "-")
+    assert first == ((1, " "), vh[0])

@@ -93,7 +93,7 @@ ignore = ["E741"]
 where = ["."]
 include = ["gracer*"]
 # A built germline database sits inside the package directory; without this,
-# namespace discovery packages it (MANIFEST.in keeps it out of the sdist).
+# namespace discovery packages it.
 exclude = ["gracer.germline_db.database*"]
 
 [tool.setuptools.package-data]

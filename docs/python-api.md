@@ -165,6 +165,34 @@ A listed position the test frame has no column for is encoded as a gap inside a 
 
 ---
 
+## `align_embeddings(df, embeddings, positions=None, offset=0, dtype="float32")`
+
+Places per-residue protein language model embeddings (ESM-2, AbLang2, AntiBERTy, …) on the numbered positions, so that a batch of different-length sequences becomes one `(rows, len(positions), D)` array with the same axis as `encode_positions`. gracer takes the arrays as given and never imports a model or torch.
+
+```python
+import gracer
+
+df = gracer.number(seqs, scheme="imgt").to_pandas()
+embs = [embed(s) for s in df["sequence_aa"]]  # your model: one (L + 2, D) array per row, <cls> first
+arr, codes, positions = gracer.align_embeddings(df, embs, offset=1)
+
+h3 = [p for p in positions if 105 <= int(p.rstrip("ABCDEFGHIJKLMNOPQRSTUVWXYZ")) <= 117]
+arr_h3, codes_h3, _ = gracer.align_embeddings(df, embs, positions=h3, offset=1)
+```
+
+- **`embeddings`**: one `(L, D)` array per DataFrame row, computed on that row's `sequence_aa` (the whole input, so a domain's residues sit at `sequence_start - 1` to `sequence_end - 1`). Anything `numpy.asarray` accepts; convert a torch tensor with `.detach().cpu().numpy()`. An unannotated row may be `None`. The two rows of an scFv share a `sequence_aa`, so they can share one array.
+- **`offset`**: leading tokens to skip, e.g. `1` for ESM-2's `<cls>`. Pass one value per row when the prefix varies, as for a paired model's light chain after the heavy chain and a separator.
+- **`positions`**: the axis, as for `encode_positions`. A subset (CDR-H3 only, as above) keeps the array small. Columns left out are dropped without a warning.
+- **Returns** `(array, codes, positions)`. A residue's cell holds its vector; a gap or a position the row did not reach holds zeros. `codes` is the `"index"` encoding of `encode_positions` on the same axis and tells them apart: a cell has a vector where `codes` is neither 20 (gap) nor 22 (not reached). A non-standard residue (`X`, code 21) keeps its vector.
+
+**Memory.** The array is `rows × len(positions) × D` values: 100,000 rows × 150 positions × 1,280 (ESM-2 650M) is 77 GB in float32. For large inputs, pass a `positions` subset, `dtype="float16"`, or call it on slices of the frame.
+
+**Checks.** For every row, the numbered residues read in column order must spell `sequence_aa[sequence_start - 1:sequence_end]`, or it raises a `ValueError` naming the rows. This fails on a `pd.concat` of separately numbered frames (it appends the second frame's extra columns at the end, out of order); number the combined input in one call instead. It also raises when an array is shorter than `offset + sequence_end`, the usual sign of a tokenizer mismatch, and on `igblastn` output, whose `sequence_start` counts nucleotides.
+
+The CDR3's middle positions are not homologous across CDR3 lengths, so comparing CDR3 embeddings position by position across clones has the same limits as one-hot encoding.
+
+---
+
 ## `SequenceResult`
 
 One result per input sequence (`sequence_id`, `sequence`, `domains`, `top_score`, `hit_table`, `unnumbered_domains`, `nucleotide`). `nucleotide` is True on `igblastn`, whose `sequence` is the nucleotide input. `sequence_id` is the first token of the FASTA description, the tabular `id_column` value (else the row index, also used for an empty ID cell), the ID of an `(id, sequence)` pair, or the 0-based index of a plain sequence, always as a string. Tabular cells are read as text, so an ID like `007` keeps its zeros. A missing sequence (an empty CSV/TSV cell, a Parquet null, or `None`/NaN in memory) gives a result with `sequence == ""` and no domains, written as an `annotated=F` row. So does a sequence holding a character outside the amino-acid alphabet (residue letters in either case, `*`, `-`, `.`, `_`, `~`): a digit, whitespace, other punctuation or a non-ASCII character. It is not aligned, keeps its text in `sequence`, and gracer prints a one-time warning naming the first such sequence; `to_pandas()` and the AIRR writers put it in the `sequence_id` column. `unnumbered_domains` counts domains the aligner found but the numbering scheme could not number: a CDR needed more insertion codes than the scheme has (see [long CDRs](numbering-schemes.md#long-cdrs-and-insertion-codes)). They are not in `domains`. All `DomainResult` attributes are also accessible directly on `SequenceResult` as convenience properties that delegate to `domains[0]` and return `None` when no domain was found — `results[0].chain_type` is equivalent to `results[0].domains[0].chain_type`.

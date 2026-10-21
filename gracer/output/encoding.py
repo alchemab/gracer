@@ -101,50 +101,224 @@ def encode_positions(
     if encoding not in ENCODINGS:
         raise ValueError(f"encoding must be one of {', '.join(ENCODINGS)}; got {encoding!r}")
     present = [c for c in df.columns if _is_position(c)]
-    if positions is None:
-        if not present:
-            raise ValueError("df has no numbered position columns to encode")
-        target = list(present)
-    else:
-        target = [str(p) for p in positions]
-        if not target:
-            raise ValueError("positions is empty")
-        if len(set(target)) != len(target):
-            raise ValueError("positions contains duplicates")
-    index = {name: j for j, name in enumerate(target)}
-
-    n = len(df)
-    codes = np.full((n, len(target)), UNOBSERVED, dtype=np.uint8)
-    if n:
-        dropped = []
-        for name in present:
-            cells = df[name].to_numpy(dtype=object, na_value="").astype("S1")
-            column = _LUT[cells.view(np.uint8)]
-            j = index.get(name)
-            if j is not None:
-                codes[:, j] = column
-            elif ((column != UNOBSERVED) & (column != GAP)).any():
-                dropped.append(name)
-        if dropped:
-            warnings.warn(
-                f"encode_positions dropped {len(dropped)} position column(s) holding "
-                f"residues that are not in `positions`: {', '.join(dropped)}",
-                stacklevel=2,
-            )
-        # A row's covered stretch runs from its first observed position to its
-        # last; inside it, a cell still unobserved is a column df lacks, so a
-        # gap (columns df has are already '-' there).
-        observed = codes != UNOBSERVED
-        has_any = observed.any(axis=1)
-        first = observed.argmax(axis=1)
-        last = len(target) - 1 - observed[:, ::-1].argmax(axis=1)
-        column_idx = np.arange(len(target))
-        inside = has_any[:, None] & (column_idx >= first[:, None]) & (column_idx <= last[:, None])
-        codes[inside & ~observed] = GAP
+    target = _target_positions(present, positions)
+    full = _LUT[_read_letters(df, present)]
+    listed = set(target)
+    dropped = [
+        name
+        for j, name in enumerate(present)
+        if name not in listed and ((full[:, j] != UNOBSERVED) & (full[:, j] != GAP)).any()
+    ]
+    if dropped:
+        warnings.warn(
+            f"encode_positions dropped {len(dropped)} position column(s) holding "
+            f"residues that are not in `positions`: {', '.join(dropped)}",
+            stacklevel=2,
+        )
+    codes = _project(full, present, target)
 
     if encoding == "index":
         return codes, target
     return _channel_table(encoding)[codes], target
+
+
+def _target_positions(present: list[str], positions: Sequence[str] | None) -> list[str]:
+    """The position axis: ``positions`` validated, else the frame's own columns."""
+    if positions is None:
+        if not present:
+            raise ValueError("df has no numbered position columns to encode")
+        return list(present)
+    target = [str(p) for p in positions]
+    if not target:
+        raise ValueError("positions is empty")
+    if len(set(target)) != len(target):
+        raise ValueError("positions contains duplicates")
+    return target
+
+
+def _read_letters(df: Any, present: list[str]) -> np.ndarray:
+    """``(rows, len(present))`` ``uint8`` array of the cells' ASCII codes, 0
+    for an empty cell."""
+    letters = np.zeros((len(df), len(present)), dtype=np.uint8)
+    for j, name in enumerate(present):
+        cells = df[name].to_numpy(dtype=object, na_value="").astype("S1")
+        letters[:, j] = cells.view(np.uint8)
+    return letters
+
+
+def _project(full: np.ndarray, present: list[str], target: list[str]) -> np.ndarray:
+    """Index codes on the ``target`` axis from codes on the frame's own
+    columns, with a column the frame lacks filled in as a gap inside a row's
+    covered stretch."""
+    index = {name: j for j, name in enumerate(present)}
+    codes = np.full((len(full), len(target)), UNOBSERVED, dtype=np.uint8)
+    for j, name in enumerate(target):
+        if name in index:
+            codes[:, j] = full[:, index[name]]
+    # A row's covered stretch runs from its first observed position to its
+    # last; inside it, a cell still unobserved is a column df lacks, so a
+    # gap (columns df has are already '-' there).
+    observed = codes != UNOBSERVED
+    has_any = observed.any(axis=1)
+    first = observed.argmax(axis=1)
+    last = len(target) - 1 - observed[:, ::-1].argmax(axis=1)
+    column_idx = np.arange(len(target))
+    inside = has_any[:, None] & (column_idx >= first[:, None]) & (column_idx <= last[:, None])
+    codes[inside & ~observed] = GAP
+    return codes
+
+
+def align_embeddings(
+    df: Any,
+    embeddings: Sequence[Any],
+    positions: Sequence[str] | None = None,
+    offset: int | Sequence[int] = 0,
+    dtype: Any = "float32",
+) -> tuple[np.ndarray, np.ndarray, list[str]]:
+    """
+    Place per-residue embeddings (from a protein language model) on the
+    numbered positions of a gracer DataFrame, one row per DataFrame row.
+
+    Parameters
+    ----------
+    df :
+        A pandas DataFrame of gracer output, as for :func:`encode_positions`.
+        Besides the position columns it needs ``sequence_aa``,
+        ``sequence_start`` and ``sequence_end``. Its position columns must be
+        in the order gracer wrote them: a ``pd.concat`` of separately numbered
+        frames appends columns at the end, which this detects and rejects.
+        Concatenate the inputs and number them in one call instead.
+    embeddings :
+        One array per DataFrame row, shape ``(L, D)``, computed on that row's
+        ``sequence_aa``: ``embeddings[i][offset + j]`` is the vector of
+        residue ``j`` (0-based) of the input sequence. ``D`` must be the same
+        for every row. Anything :func:`numpy.asarray` accepts will do (convert
+        a torch tensor with ``.detach().cpu().numpy()``). A row with no
+        numbered domain may be ``None``. The rows of a multi-domain sequence
+        (an scFv) share a ``sequence_aa``, so they can share one array.
+    positions :
+        The position columns to fill, in order, as for
+        :func:`encode_positions`. A subset (CDR-H3 only, say) keeps the array
+        small; unlike :func:`encode_positions`, columns left out are dropped
+        without a warning.
+    offset :
+        Leading tokens to skip in each array: 1 for a model that prepends a
+        start token (ESM-2's ``<cls>``), 0 (the default) when the special
+        tokens are already stripped. One value per row for inputs whose
+        prefix varies, such as a paired model's light chain after the heavy
+        chain and a separator.
+    dtype :
+        The output's dtype. ``"float16"`` halves its size.
+
+    Returns
+    -------
+    ``(array, codes, positions)``. ``array`` has shape
+    ``(rows, len(positions), D)``: a cell holding a residue gets its vector,
+    and a gap or a position the row did not reach is all zeros. ``codes`` is
+    the ``"index"`` encoding of :func:`encode_positions` on the same axis,
+    which says which: a cell has a vector exactly where ``codes`` is neither
+    :data:`GAP` nor :data:`UNOBSERVED`. A non-standard residue (:data:`OTHER`,
+    ``X``) has a vector too. ``positions`` names the second axis.
+
+    Raises
+    ------
+    ValueError
+        If a row's numbered residues, read in column order, are not
+        ``sequence_aa[sequence_start - 1:sequence_end]`` (columns out of
+        order, or missing from the frame), or an array is too short for its
+        row's domain (usually a tokenizer offset or an input mix-up). Also on
+        ``igblastn`` output, whose ``sequence_start`` counts nucleotides.
+
+    Examples
+    --------
+    >>> df = gracer.number(seqs, scheme="imgt").to_pandas()
+    >>> embs = [model_embed(s) for s in df["sequence_aa"]]  # (L + 2, D) each
+    >>> arr, codes, positions = gracer.align_embeddings(df, embs, offset=1)
+    """
+    import pandas as pd
+
+    present = [c for c in df.columns if _is_position(c)]
+    target = _target_positions(present, positions)
+    n = len(df)
+    if len(embeddings) != n:
+        raise ValueError(f"embeddings has {len(embeddings)} entries for {n} DataFrame rows")
+    offsets = np.asarray(offset, dtype=np.int64)
+    if offsets.ndim == 0:
+        offsets = np.full(n, int(offsets), dtype=np.int64)
+    elif offsets.shape != (n,):
+        raise ValueError(
+            f"offset must be one integer or one per row ({n}); got shape {offsets.shape}"
+        )
+    if (offsets < 0).any():
+        raise ValueError("offset must not be negative")
+    missing = [c for c in ("sequence_aa", "sequence_start", "sequence_end") if c not in df.columns]
+    if missing:
+        raise ValueError(f"df lacks the column(s) {', '.join(missing)}")
+    if "sequence" in df.columns and (df["sequence"].fillna("").astype(str) != "").any():
+        raise ValueError(
+            "align_embeddings does not take igblastn output: its sequence_start "
+            "and sequence_end count nucleotides"
+        )
+
+    letters = _read_letters(df, present)
+    full = _LUT[letters]
+    is_residue = (full != GAP) & (full != UNOBSERVED)
+    count = is_residue.sum(axis=1)
+    # Position of each residue cell within its domain, counted over every
+    # column of the frame (counting over `positions` would shift a subset).
+    rank = np.cumsum(is_residue, axis=1, dtype=np.int32) - 1
+    start = pd.to_numeric(df["sequence_start"], errors="coerce").to_numpy(dtype=float)
+    end = pd.to_numeric(df["sequence_end"], errors="coerce").to_numpy(dtype=float)
+    sequences = df["sequence_aa"].to_numpy(dtype=object, na_value="")
+    numbered = count > 0
+    if (numbered & (np.isnan(start) | np.isnan(end))).any():
+        raise ValueError("a row with numbered residues has no sequence_start/sequence_end")
+    start0 = np.where(numbered, start - 1, 0).astype(np.int64)
+    end1 = np.where(numbered, end, 0).astype(np.int64)
+
+    # Every row's residues, in column order, must spell its input slice.
+    lengths = np.fromiter((len(s) for s in sequences), dtype=np.int64, count=n)
+    bad = numbered & ((end1 - start0 != count) | (start0 < 0) | (end1 > lengths))
+    rows, cols = np.nonzero(is_residue & ~bad[:, None])
+    if len(rows):
+        buffer = np.frombuffer("".join(sequences).encode("ascii", "replace"), dtype=np.uint8)
+        base = np.concatenate(([0], np.cumsum(lengths)[:-1]))
+        expected = buffer[base[rows] + start0[rows] + rank[rows, cols]]
+        bad[rows[expected != letters[rows, cols]]] = True
+    if bad.any():
+        ids = df["sequence_id"].to_numpy() if "sequence_id" in df.columns else np.arange(n)
+        shown = ", ".join(str(i) for i in ids[bad][:5])
+        raise ValueError(
+            f"{int(bad.sum())} row(s) have numbered residues that do not read as "
+            f"sequence_aa[sequence_start - 1:sequence_end] in column order ({shown}). "
+            "Position columns out of gracer's order (e.g. after pd.concat of "
+            "separately numbered frames) or missing from df cause this."
+        )
+
+    codes = _project(full, present, target)
+    index = {name: j for j, name in enumerate(present)}
+    target_cols = np.array([j for j, name in enumerate(target) if name in index], dtype=np.intp)
+    source_cols = np.array([index[target[j]] for j in target_cols], dtype=np.intp)
+
+    width = next((np.asarray(e).shape[-1] for e in embeddings if e is not None), None)
+    if width is None:
+        raise ValueError("every entry of embeddings is None")
+    out = np.zeros((n, len(target), width), dtype=dtype)
+    for i in np.flatnonzero(numbered).tolist():
+        if embeddings[i] is None:
+            raise ValueError(f"row {i} has a numbered domain but its embedding is None")
+        emb = np.asarray(embeddings[i])
+        if emb.ndim != 2 or emb.shape[1] != width:
+            raise ValueError(f"embedding of row {i} has shape {emb.shape}; expected (L, {width})")
+        if emb.shape[0] < offsets[i] + end1[i]:
+            raise ValueError(
+                f"embedding of row {i} has {emb.shape[0]} vectors, too few for offset "
+                f"{offsets[i]} plus residues up to {end1[i]} of its sequence_aa; "
+                "check the tokenizer's special tokens and that it embedded sequence_aa"
+            )
+        keep = is_residue[i, source_cols]
+        out[i, target_cols[keep]] = emb[offsets[i] + start0[i] + rank[i, source_cols[keep]]]
+    return out, codes, target
 
 
 def _channel_table(encoding: str) -> np.ndarray:

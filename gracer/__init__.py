@@ -13,6 +13,7 @@ __all__ = [
     "renumber",
     "to_dataframe",
     "encode_positions",
+    "align_embeddings",
     "available_species",
     "scheme_supports_species",
     "CHAIN_TYPE_TO_LOCUS",
@@ -68,11 +69,11 @@ def __getattr__(name: str) -> object:
 
         globals().update(renumber=renumber)
         return renumber
-    if name == "encode_positions":
-        from .output.encoding import encode_positions
+    if name in ("encode_positions", "align_embeddings"):
+        from .output.encoding import align_embeddings, encode_positions
 
-        globals().update(encode_positions=encode_positions)
-        return encode_positions
+        globals().update(encode_positions=encode_positions, align_embeddings=align_embeddings)
+        return globals()[name]
     if name in ("available_species", "scheme_supports_species"):
         from .runner.domains import available_species, scheme_supports_species
 

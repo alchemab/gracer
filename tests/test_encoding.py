@@ -139,3 +139,142 @@ def test_separately_numbered_sets_share_an_axis():
     assert len([c for c in alone.columns if c[0].isdigit()]) < len(positions)
     alone_codes, _ = gracer.encode_positions(alone, positions=positions, encoding="index")
     np.testing.assert_array_equal(alone_codes[0], joint_codes[0])
+
+
+# --- align_embeddings --------------------------------------------------------
+
+
+def _index_embedding(sequence: str, offset: int = 0) -> np.ndarray:
+    """``(offset + L, 2)`` embedding whose vector for residue ``j`` is
+    ``(j, 1)``, so placement is checkable exactly; leading tokens are -1."""
+    vectors = np.stack([np.arange(len(sequence)), np.ones(len(sequence))], axis=1)
+    return np.concatenate([np.full((offset, 2), -1.0), vectors])
+
+
+def _assert_placed(df: pd.DataFrame, out: np.ndarray, codes: np.ndarray, positions: list[str]):
+    """Every cell with a vector carries its own residue's input index, and
+    every other cell is zero."""
+    has_vector = (codes != GAP) & (codes != UNOBSERVED)
+    assert not out[~has_vector].any()
+    for i, (seq, row) in enumerate(zip(df["sequence_aa"], out)):
+        for j in np.flatnonzero(has_vector[i]):
+            assert row[j, 1] == 1
+            assert seq[int(row[j, 0])] == df[positions[j]].iloc[i]
+
+
+def _numbered_frame(rows: list[dict[str, str]], columns: list[str], spans) -> pd.DataFrame:
+    df = _frame(rows, columns)
+    df["sequence_aa"] = [s for s, _, _ in spans]
+    df["sequence_start"] = [b for _, b, _ in spans]
+    df["sequence_end"] = [e for _, _, e in spans]
+    return df
+
+
+# IMGT CDR3 insertion order (111, 111A, 112A, 112) in a domain that starts
+# inside its input: residues ACDEF are sequence_aa[2:7].
+_CDR3_COLUMNS = ["110", "111", "111A", "112A", "112", "113"]
+_CDR3_ROW = {"110": "A", "111": "C", "111A": "D", "112A": "E", "112": "F", "113": "-"}
+
+
+def test_vectors_follow_insertion_order_and_domain_start():
+    df = _numbered_frame([_CDR3_ROW], _CDR3_COLUMNS, [("GGACDEFGG", 3, 7)])
+    out, codes, positions = gracer.align_embeddings(df, [_index_embedding("GGACDEFGG")])
+    assert positions == _CDR3_COLUMNS and out.shape == (1, 6, 2) and out.dtype == np.float32
+    assert out[0, :, 0].tolist() == [2, 3, 4, 5, 6, 0]
+    assert _decode(codes) == ["ACDEF-"]
+
+
+def test_a_positions_subset_keeps_each_residue_its_own_vector():
+    """Residues are counted over every column of the frame, not over the
+    subset, or CDR-H3-only output would take FWR1's vectors."""
+    df = _numbered_frame([_CDR3_ROW], _CDR3_COLUMNS, [("GGACDEFGG", 3, 7)])
+    out, _, positions = gracer.align_embeddings(
+        df, [_index_embedding("GGACDEFGG")], positions=["112A", "112"]
+    )
+    assert positions == ["112A", "112"]
+    assert out[0, :, 0].tolist() == [5, 6]
+
+
+def test_offset_skips_leading_tokens_per_row():
+    df = _numbered_frame(
+        [_CDR3_ROW, _CDR3_ROW], _CDR3_COLUMNS, [("GGACDEFGG", 3, 7), ("GGACDEFGG", 3, 7)]
+    )
+    embs = [_index_embedding("GGACDEFGG", 1), _index_embedding("GGACDEFGG", 4)]
+    out, _, _ = gracer.align_embeddings(df, embs, offset=[1, 4])
+    assert out[0, :5, 0].tolist() == out[1, :5, 0].tolist() == [2, 3, 4, 5, 6]
+
+
+def test_non_standard_residue_keeps_its_vector():
+    row = _CDR3_ROW | {"111A": "X"}
+    df = _numbered_frame([row], _CDR3_COLUMNS, [("GGACXEFGG", 3, 7)])
+    out, codes, _ = gracer.align_embeddings(df, [_index_embedding("GGACXEFGG")], dtype="float16")
+    assert codes[0, 2] == OTHER and out[0, 2, 0] == 4 and out.dtype == np.float16
+
+
+def test_missing_listed_column_is_a_zero_gap():
+    df = _numbered_frame([_CDR3_ROW], _CDR3_COLUMNS, [("GGACDEFGG", 3, 7)])
+    out, codes, _ = gracer.align_embeddings(
+        df, [_index_embedding("GGACDEFGG")], positions=["111", "111B", "111A", "200"]
+    )
+    assert _decode(codes) == ["C-D."]
+    assert out[0, :, 0].tolist() == [3, 0, 4, 0]
+
+
+def test_numbered_results_scfv_and_truncated_read():
+    linker = "GGGGSGGGGSGGGGS"
+    seqs = [VH, VL, VH + linker + VL, VH[18:-6], "NOTANANTIBODY"]
+    df = number(seqs, scheme="imgt").to_pandas()
+    assert (df["sequence_aa"] == seqs[2]).sum() == 2  # scFv: one row per domain
+    shared = {s: _index_embedding(s, 1) for s in seqs}  # the scFv rows share one array
+    embs = [shared[s] if a else None for s, a in zip(df["sequence_aa"], df["annotated"])]
+    out, codes, positions = gracer.align_embeddings(df, embs, offset=1)
+    assert positions == [c for c in df.columns if c[0].isdigit()]
+    _assert_placed(df, out, codes, positions)
+    assert not out[~df["annotated"].to_numpy(bool)].any()
+
+
+def test_rejects_columns_out_of_order():
+    """A pd.concat of separately numbered frames appends the second frame's
+    extra columns at the end; the residues no longer read in order."""
+    df = _numbered_frame([_CDR3_ROW], _CDR3_COLUMNS, [("GGACDEFGG", 3, 7)])
+    shuffled = df[[c for c in df.columns if c != "111A"] + ["111A"]]
+    with pytest.raises(ValueError, match=r"column order \(0\)"):
+        gracer.align_embeddings(shuffled, [_index_embedding("GGACDEFGG")])
+
+
+def test_rejects_a_frame_missing_a_residue_column():
+    df = _numbered_frame([_CDR3_ROW], _CDR3_COLUMNS, [("GGACDEFGG", 3, 7)])
+    with pytest.raises(ValueError, match="column order"):
+        gracer.align_embeddings(df.drop(columns="111A"), [_index_embedding("GGACDEFGG")])
+
+
+def test_rejects_an_embedding_too_short_for_its_offset():
+    df = _numbered_frame([_CDR3_ROW], _CDR3_COLUMNS, [("GGACDEFGG", 3, 7)])
+    with pytest.raises(ValueError, match="too few"):
+        gracer.align_embeddings(df, [_index_embedding("GGACDEF")], offset=1)
+
+
+@pytest.mark.parametrize(
+    ("embeddings", "kwargs", "match"),
+    [
+        ([], {}, "1 DataFrame rows"),
+        ([None], {}, "every entry of embeddings is None"),
+        ([np.zeros((9, 2)), np.zeros((9, 2))], {}, "2 entries"),
+        ([np.zeros(9)], {}, r"shape \(9,\)"),
+        ([np.zeros((9, 2))], {"offset": [0, 1]}, "one per row"),
+        ([np.zeros((9, 2))], {"offset": -1}, "negative"),
+    ],
+)
+def test_rejects_bad_embedding_arguments(embeddings, kwargs, match):
+    df = _numbered_frame([_CDR3_ROW], _CDR3_COLUMNS, [("GGACDEFGG", 3, 7)])
+    with pytest.raises(ValueError, match=match):
+        gracer.align_embeddings(df, embeddings, **kwargs)
+
+
+def test_rejects_igblastn_output_and_frames_without_spans():
+    df = _numbered_frame([_CDR3_ROW], _CDR3_COLUMNS, [("GGACDEFGG", 3, 7)])
+    emb = [_index_embedding("GGACDEFGG")]
+    with pytest.raises(ValueError, match="igblastn"):
+        gracer.align_embeddings(df.assign(sequence="ACGT"), emb)
+    with pytest.raises(ValueError, match="sequence_start"):
+        gracer.align_embeddings(df.drop(columns="sequence_start"), emb)

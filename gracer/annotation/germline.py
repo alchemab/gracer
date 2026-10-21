@@ -654,6 +654,47 @@ def _mutated(query: Any, germline: Any, junction: Any = None) -> Any:
     return out
 
 
+# One-hot germline matrices for _match_counts, per (germline key, species
+# subset): a few MB per chain type, built on first use.
+_encoding_cache: dict[Any, tuple[Any, Any]] = {}
+
+
+def _encoding(matrix: Any, cache_key: Any = None) -> tuple[Any, Any]:
+    """``(letters, one_hot)`` of a germline matrix: the residues it carries,
+    and each row one-hot over them, (n, 128 * len(letters)) float32."""
+    cached = _encoding_cache.get(cache_key) if cache_key is not None else None
+    if cached is not None:
+        return cached
+    letters = np.unique(matrix[matrix != ord("-")])
+    one_hot = (matrix[:, :, None] == letters).reshape(len(matrix), -1).astype(np.float32)
+    if cache_key is not None:
+        _encoding_cache[cache_key] = (letters, one_hot)
+    return letters, one_hot
+
+
+def _match_counts(query_arr: Any, encoding: tuple[Any, Any]) -> Any:
+    """Per query row and germline, the states where both hold the same
+    residue: one matrix product of their one-hot rows, which BLAS runs ~5x
+    faster than comparing the (n, G, 128) cube element by element."""
+    letters, one_hot = encoding
+    query = (query_arr[:, :, None] == letters).reshape(len(query_arr), -1).astype(np.float32)
+    return (query @ one_hot.T).astype(np.int64)
+
+
+def _identities(query_arr: Any, matrix: Any, nongap: Any, encoding: Any = None) -> Any:
+    """(n_queries, n_germlines) identity: matches over each germline's
+    non-gap states inside the query's observed span (see _best_germlines)."""
+    matches = _match_counts(query_arr, encoding if encoding is not None else _encoding(matrix))
+    observed = query_arr != ord("-")
+    n_states = observed.shape[1]
+    first = observed.argmax(axis=1)
+    last = n_states - 1 - observed[:, ::-1].argmax(axis=1)
+    states = np.arange(n_states)
+    span = ((states >= first[:, None]) & (states <= last[:, None])).astype(np.float32)
+    in_span = span @ nongap.T  # (n_queries, n_germlines)
+    return np.where(in_span > 0, matches / np.maximum(in_span, 1), 0.0)
+
+
 def _best_germlines(
     query_arr: Any,
     matrix: Any,
@@ -661,6 +702,7 @@ def _best_germlines(
     names: list[tuple[str, str]],
     exclude: Any = None,
     junction: Any = None,
+    encoding: tuple[Any, Any] | None = None,
 ) -> list[tuple[GermlineHit, int, int]]:
     """Best-identity germline per query row: ``(hit, aa_mismatch, row)``.
 
@@ -674,16 +716,9 @@ def _best_germlines(
     sharing the best identity, when that identity is above 0. ``junction``,
     the germlines' (n, 128) junction mask, keeps those columns out of the
     mismatch count; identity, and so the call, still scores them.
+    ``encoding`` is ``matrix``'s :func:`_encoding`, cached by the caller.
     """
-    matches = ((matrix[None] == query_arr[:, None]) & (matrix[None] != ord("-"))).sum(axis=2)
-    observed = query_arr != ord("-")
-    n_states = observed.shape[1]
-    first = observed.argmax(axis=1)
-    last = n_states - 1 - observed[:, ::-1].argmax(axis=1)
-    states = np.arange(n_states)
-    span = ((states >= first[:, None]) & (states <= last[:, None])).astype(np.float32)
-    in_span = span @ nongap.T  # (n_queries, n_germlines)
-    ident = np.where(in_span > 0, matches / np.maximum(in_span, 1), 0.0)
+    ident = _identities(query_arr, matrix, nongap, encoding)
     if exclude is not None:
         ident[:, exclude] = -1.0
     best_indices = ident.argmax(axis=1)
@@ -738,6 +773,7 @@ def _assign_v_genes(
     v_cdr3_len: Any,
     v_junction: Any,
     mutations: bool = False,
+    v_encoding: tuple[Any, Any] | None = None,
 ) -> dict[str, list[tuple[int, int]]]:
     """
     Score query_arr against a pre-filtered V germline matrix.
@@ -748,7 +784,9 @@ def _assign_v_genes(
     relevant species — no masking is applied here.
     """
     j_groups_by_species: dict[str, list[tuple[int, int]]] = defaultdict(list)
-    best = _best_germlines(query_arr, v_matrix, v_nongap, v_names, junction=v_junction)
+    best = _best_germlines(
+        query_arr, v_matrix, v_nongap, v_names, junction=v_junction, encoding=v_encoding
+    )
     index = {name: i for i, name in enumerate(v_names)} if mutations else {}
     for chunk_local_idx, (global_idx, (hit, mismatch, row)) in enumerate(zip(chunk_idx, best)):
         results[global_idx]["v_gene"] = hit
@@ -801,6 +839,7 @@ def _assign_j_genes(
             j_names,
             exclude=~_species_mask_cache[j_cache_key],
             junction=j_data["junction"],
+            encoding=_encoding(j_data["matrix"], ("J", chain_type)),
         )
         for (local_idx, global_idx), (hit, mismatch, row) in zip(species_domain_pairs, best):
             results[global_idx]["j_gene"] = hit
@@ -885,6 +924,7 @@ def _batch_germline_assignment(
                 v_cdr3_len,
                 v_junction,
                 mutations,
+                _encoding(v_matrix, (("V", chain_type), frozenset(allowed_species))),
             )
             _assign_j_genes(query_arr, chain_type, j_groups_by_species, results, mutations)
             if fill_fwr1:

@@ -3,7 +3,7 @@ from typing import Any, Generic, Iterator, NoReturn, TypedDict, TypeVar, overloa
 
 import numpy as np
 
-from .annotation.germline import GermlineHit
+from .annotation.germline import _D_CHAINS, GermlineHit
 from .annotation.vhh_score import compute_vhh_score
 from .numbering.compact import NumberingList, _CompactNumbering  # noqa: F401 (quoted type below)
 from .output.regions import _REGION_DEFS, _region_key, extract_regions
@@ -37,13 +37,14 @@ class GermlinesDict(TypedDict, total=False):
     c_aa_mismatch: int
     d_frame: int | None
     d2_frame: int | None
-    v_cdr3_residues: int  # residues of V germline that extend into CDR3 (K/L only)
-    j_cdr3_residues: int  # residues of J germline that begin in CDR3 (K/L only)
+    v_cdr3_residues: int  # residues of V germline that extend into CDR3
+    j_cdr3_residues: int  # residues of J germline that begin in CDR3
     # The domain's residues through the V germline's CDR3 share (IMGT 1-104 plus
     # v_cdr3_residues), and from the J germline's share on (j_cdr3_residues plus
-    # IMGT 118-128): counted in IMGT, so they hold under any CDR definition.
-    imgt_v_region_len: int
-    imgt_j_region_len: int
+    # IMGT 118-128): counted in IMGT, so they hold under any CDR definition. On
+    # igblast backends, IgBLAST's own V alignment end and J alignment start.
+    v_region_len: int
+    j_region_len: int
     d_region_seq: str
     d2_region_seq: str
     c_region_seq: str
@@ -290,48 +291,47 @@ class DomainResult:
     cdr3_aa = _RegionAA()
     fwr4_aa = _RegionAA()
 
-    @property
-    def v_region(self) -> str | None:
-        """Sequence of the V-gene region, gaps excluded.
-
-        Heavy chains: FWR1+CDR1+FWR2+CDR2+FWR3.
-        Light chains: FWR1+CDR1+FWR2+CDR2+FWR3 + the V-germline CDR3 tail
-        (IMGT positions 105-108, derived from the assigned V germline).
-        """
+    def _vj_split(self) -> tuple[str, int | None, int | None]:
+        """The domain's residues (gaps excluded) with the lengths of its V and
+        J germline spans, None for a span whose germline was not called or
+        when nothing is numbered. The spans are counted in IMGT, so the split
+        is the same under any CDR definition."""
         r = self._regions()
         if not r:
-            return None
-        v = r["fwr1"] + r["cdr1"] + r["fwr2"] + r["cdr2"] + r["fwr3"]
-        if self.chain_type in ("K", "L") and self.germlines:
-            # A definition whose FWR3 already reaches into IMGT CDR3 (Chothia,
-            # Contact) holds part of the V germline's share; take what's left.
-            n = self.germlines.get("imgt_v_region_len", 0)
-            if isinstance(n, int) and n > len(v):
-                v = (v + r["cdr3"])[:n]
-        return v
+            return "", None, None
+        aa = "".join(r[k] for k in ("fwr1", "cdr1", "fwr2", "cdr2", "fwr3", "cdr3", "fwr4"))
+        n_v = self.germlines.get("v_region_len")
+        n_j = self.germlines.get("j_region_len")
+        return aa, n_v if isinstance(n_v, int) else None, n_j if isinstance(n_j, int) else None
+
+    @property
+    def v_region(self) -> str | None:
+        """Sequence of the V-gene region, gaps excluded: FWR1 to FWR3 plus
+        the CDR3 residues the assigned V germline carries (IMGT 105 on).
+        None without a V call, since the V share of CDR3 is unknown then."""
+        aa, n_v, _ = self._vj_split()
+        return None if n_v is None else aa[:n_v]
 
     @property
     def j_region(self) -> str | None:
-        """Sequence of the J-gene region, gaps excluded.
-
-        Heavy chains: FWR4.
-        Light chains: the J-germline CDR3 head (IMGT positions 109-117,
-        derived from the assigned J germline) + FWR4.
-        """
-        r = self._regions()
-        if not r:
-            return None
-        j = r["fwr4"]
-        if self.chain_type in ("K", "L") and self.germlines:
-            n = self.germlines.get("imgt_j_region_len", 0)
-            if isinstance(n, int) and n > len(j):
-                j = (r["cdr3"] + j)[-n:]
-        return j
+        """Sequence of the J-gene region, gaps excluded: the CDR3 residues the
+        assigned J germline carries (up to IMGT 117) plus FWR4. None without a
+        J call."""
+        aa, _, n_j = self._vj_split()
+        return None if n_j is None else aa[len(aa) - n_j :]
 
     @property
     def d_region(self) -> str | None:
-        """The CDR3 window that best matched the assigned D germline, or None."""
-        return self.germlines.get("d_region_seq") or None
+        """The CDR3 residues between v_region and j_region (D gene plus N/P
+        additions) on a chain with D genes (IGH, TRB, TRD); "" when the V and
+        J shares meet. None on other chains or without both V and J calls.
+        The stretch the D call matched is ``germlines["d_region_seq"]``."""
+        if self.chain_type not in _D_CHAINS:
+            return None
+        aa, n_v, n_j = self._vj_split()
+        if n_v is None or n_j is None:
+            return None
+        return aa[n_v : max(n_v, len(aa) - n_j)]
 
     @property
     def c_region(self) -> str | None:

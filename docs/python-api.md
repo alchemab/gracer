@@ -222,12 +222,12 @@ One numbered variable domain. Multiple `DomainResult` objects appear in `Sequenc
 | `v_aa_mismatch` / `j_aa_mismatch` | `int \| None` | Mismatch count vs assigned germline; on `hmmer`/`nw`, the positions `v_mutations` / `j_mutations` list |
 | `v_mutations` / `j_mutations` | `list[tuple[str, str, str]] \| None` | With `mutations=True`: `(position, germline residue, query residue)` for each difference from the V / J call, positions labelled in the domain's scheme, in sequence order; `[]` for a domain identical to its germline |
 | `v_mutations_ambiguous` / `j_mutations_ambiguous` | `list[str] \| None` | Positions in `v_mutations` / `j_mutations` where another allele tied for the call carries the query's residue |
-| `v_region` / `j_region` | `str \| None` | V/J gene region sequences |
+| `v_region` / `j_region` | `str \| None` | V/J gene region sequences, including each germline's share of CDR3; `None` without a V / J call (see [CDR3 attribution](#cdr3-attribution)) |
 | `d_call` | `str \| None` | D gene name — IGH, TRB, TRD only (see note below) |
 | `d_call_species` | `str \| None` | Species of the assigned D gene |
 | `d_call_identity` | `float \| None` | Fractional identity of the matched CDR3 stretch to the D germline |
 | `d_aa_mismatch` | `int \| None` | Mismatch count in the matched CDR3 stretch |
-| `d_region` | `str \| None` | CDR3 stretch matched to the D germline |
+| `d_region` | `str \| None` | IGH, TRB, TRD only: the CDR3 residues between `v_region` and `j_region` (D gene plus N/P additions), `""` when they meet; `None` without both V and J calls. Needs `assign_germline`, not `assign_d_gene`. The stretch the D call matched is `germlines["d_region_seq"]` |
 | `d2_call` | `str \| None` | Second D gene of a candidate D-D fusion, 3' of `d_call` and not overlapping it; `None` when absent. NT-level validation is recommended before treating any specific call as a confirmed D-D fusion |
 | `d2_call_species` | `str \| None` | Species of the assigned second D gene |
 | `d2_call_identity` | `float \| None` | Fractional identity of the second D gene CDR3 window |
@@ -326,13 +326,15 @@ df.to_csv("numbered.csv", index=False)
 
 ---
 
-## Light-chain CDR3 attribution
+## CDR3 attribution
 
-ANARCI and IgBLAST treat light chains like heavy chains for V/J region extraction: `v_region` covers only up to FWR3 and `j_region` covers only FWR4, leaving the entire CDR3 unattributed.
+`v_region` and `j_region` include the CDR3 residues their germlines carry. The germline database sets the boundaries: an IMGT V gene runs a few residues past the conserved Cys into CDR3 (from IMGT position 105), and a J gene begins a few residues before FWR4 (up to IMGT position 117). Each germline's share is precomputed from the stored alignments, and the split is counted in IMGT, so it is the same under every `scheme` and `cdr_definition`. Without germline calls the shares are unknown and both properties are `None`.
 
-GRACER uses the germline database itself to determine the correct boundaries. IMGT V gene sequences extend 4 residues past the conserved Cys into CDR3 (IMGT positions 105–108), and J gene sequences begin 1 residue before FWR4 (IMGT position 117). These positions are precomputed from the stored germline alignments at startup.
+The share is the germline's length, not what survived trimming: where a V end was trimmed, the residues `v_region` takes from CDR3 can include N additions.
 
-For light chains (IGK/IGL), `v_region` and `j_region` therefore include the germline-attributed CDR3 residues:
+On the `igblastp` / `igblastn` backends the split is IgBLAST's own: `v_region` ends where its V alignment ends and `j_region` starts where its J alignment starts (on `igblastn`, at the codons each alignment fully covers, as in IgBLAST's `v_sequence_alignment_aa` / `j_sequence_alignment_aa`). Local alignment stops at a mismatch near the end, so these can be a residue or two shorter than the germline share `hmmer` and `nw` use.
+
+For a light chain:
 
 ```python
 results = number(
@@ -347,6 +349,14 @@ d = results[0].domains[0]
 d.v_region  # ...AVYYC + QHSR  (FWR1–FWR3 + 4 V-germline CDR3 residues)
 d.j_region  # T + TFGGGTKVEIK  (1 J-germline CDR3 residue + FWR4)
 # DLPL remains unattributed — the non-templated junction (no D gene in light chains)
+d.d_region  # None
 ```
 
-For heavy chains the behaviour is unchanged: `v_region` = FWR1–FWR3, `j_region` = FWR4, and the CDR3 spans the V tail, D gene, and J head.
+On IGH, TRB and TRD, `d_region` is the rest of CDR3 between the two, so `v_region + d_region + j_region` is the whole domain:
+
+```python
+d = number([vh], assign_germline=True)[0].domains[0]
+d.v_region  # ...AVYYC + AK
+d.d_region  # DRGYSSGWY  (D gene plus N/P additions)
+d.j_region  # FDY + WGQGTLVTVSS
+```

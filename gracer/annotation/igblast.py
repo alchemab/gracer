@@ -266,6 +266,19 @@ def _make_germline_hit(hit: _Hit) -> GermlineHit:
     return GermlineHit(species, gene, hit.pident / 100.0, [(species, hit.sseqid)])
 
 
+def _set_region_lens(
+    germlines: GermlinesDict, n_aa: int, v_end: int | None, j_start: int | None
+) -> None:
+    """Record ``v_region_len`` / ``j_region_len`` from IgBLAST's V alignment
+    end and J alignment start, as residue offsets into the domain's ``n_aa``
+    region residues (the V region is ``[:v_end]``, the J region
+    ``[j_start:]``)."""
+    if "v_gene" in germlines and v_end is not None:
+        germlines["v_region_len"] = min(max(v_end, 0), n_aa)
+    if "j_gene" in germlines and j_start is not None:
+        germlines["j_region_len"] = n_aa - min(max(j_start, 0), n_aa)
+
+
 def _query_result_to_domain(seq: str, qr: _QueryResult) -> DomainResult | None:
     if not qr.v_hits:
         return None
@@ -291,6 +304,15 @@ def _query_result_to_domain(seq: str, qr: _QueryResult) -> DomainResult | None:
 
     regions = _extract_regions(seq, qr)
     germlines["_igblast_regions"] = regions
+    if qr.region_coords:
+        # The regions run contiguously from the first one IgBLAST reports.
+        first = min(f for f, _ in qr.region_coords.values())
+        _set_region_lens(
+            germlines,
+            sum(map(len, regions.values())),
+            v_hit.qend - first + 1,
+            qr.j_hits[0].qstart - first if qr.j_hits else None,
+        )
     germlines["_igblast_productive"] = False
     germlines["_igblast_contains_x"] = "X" in seq
     germlines["_igblast_junction_aa"] = regions.get("cdr3", "")
@@ -676,6 +698,20 @@ def _airr_row_to_domain(row: dict[str, str], sequence: str) -> DomainResult | No
         germlines["d_gene"] = d_gene
 
     germlines["_igblast_regions"] = regions
+    # The regions are the in-frame translation from the first one present;
+    # V keeps the codons it fully covers, J those it fully covers, and a
+    # codon split between a gene and N additions goes to d_region.
+    first = next((r for r in regions if regions[r]), None)
+    origin = _int_field(row.get(f"{first}_start", "")) if first else None
+    if origin is not None:
+        v_seq_end = _int_field(row.get("v_sequence_end", ""))
+        j_seq_start = _int_field(row.get("j_sequence_start", ""))
+        _set_region_lens(
+            germlines,
+            sum(map(len, regions.values())),
+            (v_seq_end - origin + 1) // 3 if v_seq_end is not None else None,
+            -((origin - j_seq_start) // 3) if j_seq_start is not None else None,
+        )
     germlines["_igblast_productive"] = _bool_field(row.get("productive", "F"))
     germlines["_igblast_contains_x"] = "X" in sequence
     germlines["_igblast_junction_aa"] = _str_field(row.get("junction_aa", ""))

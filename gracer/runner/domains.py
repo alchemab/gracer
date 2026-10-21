@@ -213,19 +213,19 @@ def _imgt_state_vector(numbering: Any, start: int | None, _end: int | None) -> S
 
 
 def _imgt_vj_region_lengths(germlines: Any, sv: StateVector) -> None:
-    """Record ``imgt_v_region_len`` / ``imgt_j_region_len`` for a light chain:
-    its residues through the V germline's CDR3 share, and from the J
-    germline's share on, counted on the IMGT states of ``sv``. v_region and
-    j_region read these, so the split holds under any CDR definition."""
-    n_v, n_j = germlines.get("v_cdr3_residues", 0), germlines.get("j_cdr3_residues", 0)
-    if not (n_v or n_j):
-        return
+    """Record ``v_region_len`` / ``j_region_len`` for a domain with
+    a V / J call: its residues through the V germline's CDR3 share, and from
+    the J germline's share on, counted on the IMGT states of ``sv``.
+    v_region, d_region and j_region read these, so the split holds under any
+    CDR definition."""
     state = sv.state[sv.si >= 0]
     n_cdr3 = int(((state >= 105) & (state <= 117)).sum())
-    if n_v:
-        germlines["imgt_v_region_len"] = int((state <= 104).sum()) + min(n_v, n_cdr3)
-    if n_j:
-        germlines["imgt_j_region_len"] = int((state >= 118).sum()) + min(n_j, n_cdr3)
+    if germlines.get("v_gene") is not None:
+        n_v = germlines.get("v_cdr3_residues", 0)
+        germlines["v_region_len"] = int((state <= 104).sum()) + min(n_v, n_cdr3)
+    if germlines.get("j_gene") is not None:
+        n_j = germlines.get("j_cdr3_residues", 0)
+        germlines["j_region_len"] = int((state >= 118).sum()) + min(n_j, n_cdr3)
 
 
 def _relabel_mutations(germlines: Any, spec: _DomainSpec, domain: DomainResult) -> None:

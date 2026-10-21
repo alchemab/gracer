@@ -108,26 +108,24 @@ _VL_LAMBDA = (
 
 
 class TestVJRegionSplit:
-    """v_region / j_region: heavy chains split at CDR3 (it holds N/D additions);
-    light chains hand each germline its own share of CDR3."""
+    """v_region / j_region hand each germline its own share of CDR3; d_region
+    is what lies between them on a chain with D genes."""
 
     def _fwr1_to_fwr3(self, d) -> str:
         return d.fwr1_aa + d.cdr1_aa + d.fwr2_aa + d.cdr2_aa + d.fwr3_aa
 
-    @pytest.mark.parametrize("assign_germline", [False, True])
-    def test_heavy_excludes_cdr3(self, assign_germline):
-        d = number([VH], ncpu=1, assign_germline=assign_germline)[0].domains[0]
-        assert d.v_region == self._fwr1_to_fwr3(d)
-        assert d.j_region == d.fwr4_aa
+    @pytest.mark.parametrize("seq", [VH, VL], ids=["heavy", "kappa"])
+    def test_none_without_germlines(self, seq):
+        # The CDR3 shares are unknown without calls: None, not a framework-only
+        # string that would differ from the same property with calls.
+        d = number([seq], ncpu=1)[0].domains[0]
+        assert d.v_region is None
+        assert d.j_region is None
+        assert d.d_region is None
 
-    def test_light_without_germlines_excludes_cdr3(self):
-        d = number([VL], ncpu=1)[0].domains[0]
-        assert d.chain_type in ("K", "L")
-        assert d.v_region == self._fwr1_to_fwr3(d)
-        assert d.j_region == d.fwr4_aa
-
-    def test_light_with_germlines_splits_cdr3_between_v_and_j(self):
-        d = number([VL], ncpu=1, assign_germline=True)[0].domains[0]
+    @pytest.mark.parametrize("seq", [VH, VL, _VL_LAMBDA], ids=["heavy", "kappa", "lambda"])
+    def test_splits_cdr3_between_v_and_j(self, seq):
+        d = number([seq], ncpu=1, assign_germline=True)[0].domains[0]
         n_v = d.germlines["v_cdr3_residues"]
         n_j = d.germlines["j_cdr3_residues"]
         assert n_v > 0 and n_j > 0
@@ -135,26 +133,41 @@ class TestVJRegionSplit:
         assert d.v_region == self._fwr1_to_fwr3(d) + d.cdr3_aa[:n_v]
         assert d.j_region == d.cdr3_aa[-n_j:] + d.fwr4_aa
 
+    def test_heavy_d_region_is_the_rest_of_cdr3(self):
+        d = number([VH], ncpu=1, assign_germline=True)[0].domains[0]
+        n_v = d.germlines["v_cdr3_residues"]
+        n_j = d.germlines["j_cdr3_residues"]
+        assert d.d_region == d.cdr3_aa[n_v : len(d.cdr3_aa) - n_j]
+        domain = self._fwr1_to_fwr3(d) + d.cdr3_aa + d.fwr4_aa
+        assert d.v_region + d.d_region + d.j_region == domain
+
+    @pytest.mark.parametrize("seq", [VL, _VL_LAMBDA], ids=["kappa", "lambda"])
+    def test_light_has_no_d_region(self, seq):
+        d = number([seq], ncpu=1, assign_germline=True)[0].domains[0]
+        assert d.chain_type in ("K", "L")
+        assert d.d_region is None
+
     @pytest.mark.parametrize(
         "scheme, cdr_definition",
         [("chothia", None), ("kabat", None), ("chothia", "contact"), ("imgt", "north")],
     )
-    @pytest.mark.parametrize("seq", [VL, _VL_LAMBDA], ids=["kappa", "lambda"])
-    def test_light_split_holds_under_every_cdr_definition(self, seq, scheme, cdr_definition):
-        """The germline split is counted in IMGT, so a definition whose FWR3
-        reaches into IMGT CDR3 (Chothia L89-90 are IMGT 105-106) does not hand
-        the V region those residues twice: V runs to whichever ends later, the
-        definition's FWR3 or the V germline's share, and J likewise."""
+    @pytest.mark.parametrize("seq", [VH, VL, _VL_LAMBDA], ids=["heavy", "kappa", "lambda"])
+    def test_split_holds_under_every_cdr_definition(self, seq, scheme, cdr_definition):
+        """The germline split is counted in IMGT, so it does not follow a
+        definition whose FWR3 reaches into IMGT CDR3 (Chothia L89-90 are IMGT
+        105-106) or stops short of it."""
         imgt = number([seq], ncpu=1, assign_germline=True)[0].domains[0]
         d = number(
             [seq], ncpu=1, assign_germline=True, scheme=scheme, cdr_definition=cdr_definition
         )[0].domains[0]
-        assert d.v_region == max(self._fwr1_to_fwr3(d), imgt.v_region, key=len)
-        assert d.j_region == max(d.fwr4_aa, imgt.j_region, key=len)
-        domain = self._fwr1_to_fwr3(d) + d.cdr3_aa + d.fwr4_aa
-        assert domain.startswith(d.v_region) and domain.endswith(d.j_region)
+        assert (d.v_region, d.d_region, d.j_region) == (
+            imgt.v_region,
+            imgt.d_region,
+            imgt.j_region,
+        )
 
     def test_sequence_result_forwards_to_the_first_domain(self):
-        res = number([VL], ncpu=1, assign_germline=True)[0]
+        res = number([VH], ncpu=1, assign_germline=True)[0]
         assert res.v_region == res.domains[0].v_region
+        assert res.d_region == res.domains[0].d_region
         assert res.j_region == res.domains[0].j_region

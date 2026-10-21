@@ -169,6 +169,21 @@ def test_run_igblastp_end_to_end():
     assert v_call.gene.startswith("IGHV"), f"unexpected V gene: {v_call.gene!r}"
 
 
+@pytest.mark.skipif(not _has_igblastp_ready(), reason="igblastp binary or DB not available")
+def test_run_igblastp_splits_cdr3_at_the_alignment_ends():
+    """v_region runs to the end of IgBLAST's V alignment and j_region from the
+    start of its J alignment; d_region is what lies between."""
+    vh = (
+        "EVQLVESGGGLVQPGGSLRLSCAASGFTFSSYAMSWVRQAPGKGLEWVSAISGSGGSTYYADSVKGRFTISRDNSKNTL"
+        "YLQMNSLRAEDTAVYYCAKDRGYSSGWYFDYWGQGTLVTVSS"
+    )
+    [result] = run_igblastp([("vh", vh)], species=["Homo sapiens"])
+    d = result.domains[0]
+    assert d.v_region == vh[: vh.index("DRGY")]
+    assert d.d_region == "DRGYSSGWY"
+    assert d.j_region == "FDYWGQGTLVTVSS"
+
+
 # ── igblastn J auxiliary file ─────────────────────────────────────────────────
 
 
@@ -279,6 +294,12 @@ def test_run_igblastn_reports_cdr3_and_junction():
     assert domain.germlines["_igblast_junction_aa"] == "CARMVIARQHLWFDSW"
     assert domain.fwr4_aa.startswith("WGQG")
     assert domain.rev_comp is False
+    # V keeps the codons its alignment fully covers, J likewise; IgBLAST's
+    # own v/j_sequence_alignment_aa end and start there too.
+    assert domain.v_region.endswith("YYCA")
+    assert domain.d_region == "RMVIARQHL"
+    assert domain.j_region == "WFDS" + domain.fwr4_aa
+    assert domain.v_region + domain.d_region + domain.j_region == domain.translation
     assert domain.translation == domain.fwr1_aa + "".join(
         getattr(domain, f"{r}_aa") for r in ("cdr1", "fwr2", "cdr2", "fwr3", "cdr3", "fwr4")
     )

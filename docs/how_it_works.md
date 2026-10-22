@@ -297,14 +297,35 @@ inside CDR1) by length rules that do not know the germline's CDR length.
 
 The V allele the read comes from settles both
 ([`numbering/germline_layout.py`](../gracer/numbering/germline_layout.py),
-run from `runner/domains.py` before the domain is numbered). From the
-conserved Cys at 104, which every alignment places, the read's residues are
-laid backwards onto the allele's filled IMGT columns. The result is kept
-only when it raises the read's identity to the allele, every allele tied for
-the call gives the same layout, the call is at least 75% identical, and at
-most four residues the aligner left out are added. A read with a real
-insertion or deletion against its germline falls out of register upstream of
-it, loses identity, and keeps the aligner's layout.
+run from `runner/domains.py` before the domain is numbered). The read's
+conserved Cys 23, Trp 41 and Cys 104 are pinned to the allele's (where both
+carry them; the Cys of 104 is looked for within two columns, since an
+aligner can put it on 105), which splits the V region into segments. A
+segment with as many residues as the allele has filled columns there is laid
+onto them in order. One with up to six more or fewer gets a single insertion
+or deletion, placed where the most residues stay identical to the allele, in
+a CDR rather than a framework when that is as good, leftmost among the rest
+so both backends agree. The segment before the first anchor is laid
+backwards from it, so a truncated read is not read as a deletion.
+
+The result is kept only when it scores better than the aligner's layout:
+residues identical to the allele minus two per framework indel against it (a
+framework column of the allele left empty or a gapped one filled, or a
+residue inserted in a framework), with two more against the aligner's for a
+conserved anchor it put off its column. A framework indel has to be paid for
+by two residues it makes identical. At one, a single chance match moved
+Cobolimab's extra Ala at the FWR1/CDR1 edge into FWR1 (IMGT's convention and
+other tools put it in CDR1), and a few moved a grafted CDR's extra residues
+into the next framework (Olendalizumab's 15-residue CDR-L1 on an IGKV1-39
+framework, read as a 4-residue FWR2 insertion). A real framework indel puts a
+whole framework out of register and gains far more: Socazolimab's FWR3 is
+missing the Pro of NRPSG, and is numbered so with CDR-L2 DVS kept whole.
+Layouts that empty a CDR the allele has are not considered. Every allele tied for the call must
+give the same layout, the call must be at least 75% identical, and at most
+four residues the aligner left out are added. That floor leaves out heavily
+mutated lineages: HIV bnAb reads at 66-68% identity to IGHV4-34 keep nw's
+FWR1 insertion on 10-13 against hmmer's 14A-14C; at 0.65 nw agrees on 44 of
+53, but the extra changes on truncated reads regress 4 in 21.
 
 Every domain gets a V-only call, whether or not germlines are requested, so
 numbering does not depend on `assign_germline`

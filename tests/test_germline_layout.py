@@ -105,12 +105,79 @@ def test_needs_the_cys_at_104():
     assert transfer_layout(imgt, imgt, _SEQ, [_GERMLINE]) is None
 
 
-def test_a_real_indel_against_the_germline_keeps_the_aligners_layout():
-    # One residue deleted from the read at germline column 30: right-anchored
-    # on 104, every residue before it falls out of register.
-    seq = _SEQ[:28] + _SEQ[29:]
-    cols = [c for c in _TRUE if c != 30]
+def _seq_without(cols_removed: set[int], row: np.ndarray = _GERMLINE) -> str:
+    return (
+        "".join(
+            chr(row[c - 1])
+            for c in range(1, 105)
+            if row[c - 1] != ord("-") and c not in cols_removed
+        )
+        + _TAIL
+    )
+
+
+def test_a_framework_deletion_lands_on_the_germlines_column():
+    # The read lacks the residue of germline column 45 (FWR2); the aligner
+    # left 47 empty instead, so 45 and 46 hold the wrong residues.
+    seq = _seq_without({45})
+    imgt = _sv([c for c in _TRUE if c != 47])
+    out = transfer_layout(imgt, imgt, seq, [_GERMLINE])
+    assert out is not None
+    assert sorted(_states(out).values()) == [c for c in _TRUE if c != 45]
+
+
+def test_a_framework_insertion_goes_where_the_read_has_it():
+    # Three extra residues after germline column 14 (FWR1, gapped at 10 like
+    # IGHV4-34); the aligner put a residue on 10 and inserted after 13.
+    row = _row({10, 50})
+    cols = [c for c in range(1, 105) if row[c - 1] != ord("-")]
+    k14 = cols.index(14)
+    v = _v(row)
+    seq = v[: k14 + 1] + "WWW" + v[k14 + 1 :] + _TAIL
+    aligner = cols[:9] + [10] + cols[9:k14]  # residues 0..k14-1, one on 10
+    pairs = [((c, "m"), k) for k, c in enumerate(aligner)]
+    n = len(pairs)  # == k14
+    pairs += [((14, "i"), n), ((14, "i"), n + 1)]  # 2 of the 3 inserted, after 13
+    rest = [14] + cols[k14 + 1 :]  # the third inserted residue lands on 14
+    pairs += [((c, "m"), n + 2 + k) for k, c in enumerate(rest)]
+    end = n + 2 + len(rest)
+    pairs += [((105 + k, "m"), end + k) for k in range(len(_TAIL))]
+    imgt = StateVector.from_pairs(pairs)
+    out = transfer_layout(imgt, imgt, seq, [row])
+    assert out is not None
+    assert [i for (s, kind), i in out.pairs() if kind == "i"] == [k14 + 1, k14 + 2, k14 + 3]
+    assert {s for (s, kind), _ in out.pairs() if kind == "i"} == {15}
+    assert 10 not in {s for (s, kind), i in out.pairs() if kind == "m" and i is not None}
+
+
+def test_a_cdr_is_not_emptied():
+    # CDR2 of three residues (56, 57, 65), all missing from the read: the
+    # only layouts with every residue identical leave CDR2 empty, so none is
+    # taken and the aligner's (CDR2 kept) stands.
+    row = _row({50} | set(range(58, 65)))
+    seq = _seq_without({56, 57, 65}, row)
+    cols = [c for c in range(1, 105) if row[c - 1] != ord("-") and c not in (66, 67, 68)]
     imgt = _sv(cols)
+    out = transfer_layout(imgt, imgt, seq, [row])
+    assert out is None or any(56 <= s <= 65 for s in _states(out).values())
+    assert any(56 <= s <= 65 for s in _states(imgt).values())
+
+
+def test_a_cys_put_on_105_is_brought_back_to_104():
+    # The aligner shifted 101-104 one column right, Cys on 105.
+    cols = _TRUE[:-4] + [102, 103, 104, 105]
+    pairs = [((c, "m"), k) for k, c in enumerate(cols)]
+    n = len(cols)
+    pairs += [((106 + k, "m"), n + k) for k in range(len(_TAIL))]
+    imgt = StateVector.from_pairs(pairs)
+    out = transfer_layout(imgt, imgt, _SEQ, [_GERMLINE])
+    assert out is not None
+    assert _states(out) == dict(enumerate(_TRUE))
+
+
+def test_an_indel_longer_than_the_limit_keeps_the_aligners_layout():
+    seq = _seq_without(set(range(42, 50)))
+    imgt = _sv([c for c in _TRUE if not 66 <= c <= 73])
     assert transfer_layout(imgt, imgt, seq, [_GERMLINE]) is None
 
 
@@ -205,3 +272,77 @@ def test_heavy_chain_in_its_layout_is_unchanged():
     finally:
         domains._apply_germline_layouts = original
     assert list(with_step) == list(without)
+
+
+def test_a_grafted_longer_cdr_l1_stays_in_cdr1():
+    # Olendalizumab: a 15-residue CDR-L1 (RASESVDSYGNSFMH) grafted onto an
+    # IGKV1-39 framework, four residues longer than the germline's. A layout
+    # moving SFMH into FWR2 gains two chance matches, not enough to pay for
+    # four framework insertions.
+    vl = (
+        "DIQMTQSPSSLSASVGDRVTITCRASESVDSYGNSFMHWYQQKPGKAPKLLIYRASNLESGVPSRFSGSGSGTDFTL"
+        "TISSLQPEDFATYYCQQSNEDPYTFGGGTKVEIK"
+    )
+    for backend in ("hmmer", "nw"):
+        (d,) = number([vl], backend=backend, species=["Homo sapiens"], ncpu=1)[0].domains
+        assert d.cdr1_aa == "ESVDSYGNSF", backend
+        assert d.fwr2_aa.startswith("MHWYQQ"), backend
+
+
+# ── Therapeutics whose CDR length or framework differs from the germline's ─────
+
+
+@pytest.mark.parametrize("backend", ["hmmer", "nw"])
+@pytest.mark.parametrize(
+    "seq, cdr1, cdr2, fwr3",
+    [
+        # Gocatamig1 (IGLV7): CDR-L2 GTK, FWR3 ten residues to ...ARF.
+        (
+            "QTVVTQEPSLTVSPGGTVTLTCASSTGAVTSGNYPNWVQQKPGQAPRGLIGGTKFLVPGTPARFSGSLLGGKAALTLSG"
+            "VQPEDEAEYYCTLWYSNRWVFGGGTKLTVL",
+            "TGAVTSGNY",
+            "GTK",
+            "FLVPGTPARF",
+        ),
+        # Otilimab (IGLV3): a one-residue CDR-L2; FWR3 starts KRPSG as the
+        # germline's does.
+        (
+            "DIELTQPPSVSVAPGQTARISCSGDSIGKKYAYWYQQKPGQAPVLVIYKKRPSGIPERFSGSNSGNTATLTISGTQAED"
+            "EADYYCSAWGDKGMVFGGGTKLTVL",
+            "SIGKKY",
+            "K",
+            "KRPSGIPERF",
+        ),
+        # Temtokibart (IGLV3-19): CDR-L1 four short of SLRSYY; FWR1 runs to 26.
+        (
+            "SQELTQPSSVSVALGQTARITCQGGYYAHWYQQKPGQAPVLVIYGQNNRPSGIPERFSGSGAGNTATLTISRAQAEDEA"
+            "DYYCQSGSSSSNAVFGGGTKLTVL",
+            "YY",
+            "GQN",
+            "NRPSGIPERF",
+        ),
+        # Socazolimab (IGLV2-14): CDR-L2 DVS; the Pro of FWR3 (NRPSG) is the
+        # residue missing, not a CDR2 one.
+        (
+            "QSALTQPASVSGSLGQSVTISCTGSSSDVGSYNLVSWYQQHPGKAPNLMIYDVSKRSGVSNRFSGSKSGNTASLTISG"
+            "LQAEDEADYYCSSYTGISTVVFGGGTKLTVL",
+            "SSDVGSYNL",
+            "DVS",
+            "KRSGVSNRF",
+        ),
+        # Cobolimab (IGHV3): one Ala more than the germline at the FWR1/CDR1
+        # edge goes to CDR1, as IMGT keeps FWR1 at its length.
+        (
+            "EVQLLESGGGLVQPGGSLRLSCAAASGFTFSSYDMSWVRQAPGKGLDWVSTISGGGTYTYYQDSVKGRFTISRDNSKNTL"
+            "YLQMNSLRAEDTAVYYCASMDYWGQGTTVTVSS",
+            "SGFTFSSYD",
+            "ISGGGTYT",
+            "YYQDSVKGRF",
+        ),
+    ],
+)
+def test_therapeutics_keep_germline_frameworks(backend, seq, cdr1, cdr2, fwr3):
+    (d,) = number([seq], backend=backend, species=["Homo sapiens"], ncpu=1)[0].domains
+    assert d.cdr1_aa == cdr1
+    assert d.cdr2_aa == cdr2
+    assert d.fwr3_aa.startswith(fwr3)

@@ -980,6 +980,9 @@ def _batch_germline_assignment(
 # A V call this weak may be the wrong gene, whose layout would mislabel the read.
 _LAYOUT_MIN_V_IDENTITY = 0.75
 _V_LAST = 104
+# The conserved Cys 23, Trp 41 and Cys 104 (0-based columns).
+_ANCHOR_COLS = np.array([22, 40, 103])
+_ANCHOR_RESIDUES = np.array([ord("C"), ord("W")], dtype=np.uint8)
 
 
 def v_layout_alleles(
@@ -995,7 +998,8 @@ def v_layout_alleles(
     The call is the one _batch_germline_assignment makes (V alleles of every
     allowed species compete on the same identity). A domain needs its layout
     checked when its filled IMGT states 1-104, over its own span, differ from
-    the best allele's, or when ``force`` says so: an insertion code in the V
+    the best allele's, when one of the allele's conserved Cys 23, Trp 41 and
+    Cys 104 is not on its column in the domain, or when ``force`` says so: an insertion code in the V
     region, or residues before the domain the alignment may have left out.
     Most domains match their allele and are settled here, in numpy.
     """
@@ -1026,7 +1030,15 @@ def v_layout_alleles(
             first = np.where(q_filled.any(axis=1), q_filled.argmax(axis=1), _V_LAST)
             in_span = np.arange(_V_LAST) >= first[:, None]
             differs = ((q_filled != filled[best]) & in_span).any(axis=1)
-            check = (differs | force[chunk]) & (top >= _LAYOUT_MIN_V_IDENTITY)
+            # The same columns filled can still be shifted around them: an
+            # anchor column without the allele's anchor residue says so.
+            allele_anchor = matrix[best][:, _ANCHOR_COLS]
+            off_anchor = (
+                (query[:, _ANCHOR_COLS] != allele_anchor)
+                & np.isin(allele_anchor, _ANCHOR_RESIDUES)
+                & in_span[:, _ANCHOR_COLS]
+            ).any(axis=1)
+            check = (differs | off_anchor | force[chunk]) & (top >= _LAYOUT_MIN_V_IDENTITY)
             for k in np.flatnonzero(check):
                 tied = np.flatnonzero(ident[k] == top[k])
                 out[int(chunk[k])] = [matrix[t] for t in tied]

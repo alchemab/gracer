@@ -4,7 +4,7 @@
 - **Build presets**: `gracer db build --preset {antibody,tcr,vhh,vnar,vertebrate}` for frictionless TCR, VHH, shark VNAR and mixed-species database builds without writing a config
 - **AIRR-schema-conformant TSV (amino-acid subset)**: output follows the [AIRR Community rearrangement schema](https://docs.airr-community.org/en/stable/datarep/rearrangements.html) for the amino-acid-derivable fields. See [docs/output-format.md](docs/output-format.md#airr-conformance-note).
 - **No external binaries**: HMM operations use [pyhmmer](https://pyhmmer.readthedocs.io); no HMMER3 or muscle installation required
-- **Profile NW backend**: profile Needleman-Wunsch alignment engine
+- **Two alignment backends**: `hmmer` (the default; profile HMMs scanned with pyhmmer) and `nw` (a profile Needleman-Wunsch aligner over the same germline profiles, compiled with numba), which is faster. Both number multi-domain constructs such as scFvs
 - **IgBLAST engines**: `--backend igblastp` (amino-acid input) and `--backend igblastn` (nucleotide input) route through [NCBI IgBLAST](https://ncbi.github.io/igblast/) for V/J/D assignment and FWR/CDR annotation in a single pass
 
 ---
@@ -55,13 +55,16 @@ docker compose run --rm gracer sequences.fasta --scheme chothia --assign-germlin
 
 ## Quick start
 
-**Number a FASTA file:**
+**Number sequences from a file:**
 
 ```bash
-gracer sequences.fasta
+gracer sequences.fasta                      # FASTA (.fa/.fasta/.faa/.fna, optionally .gz)
+gracer repertoire.tsv                       # AIRR TSV, CSV or Parquet with a sequence_aa column
+gracer table.csv --sequence-column heavy    # any other column name
+cat sequences.fasta | gracer -o - > out.tsv # stdin to stdout
 ```
 
-Output is written to `sequences_gracer_output.tsv` (AIRR-schema-conformant). Override with `--outfile`; the extension picks the format: `.tsv`, `.csv` (either optionally `.gz`) or `.parquet`.
+Output is written next to the input as `<input>_gracer_output.tsv` (AIRR-schema-conformant), e.g. `sequences_gracer_output.tsv`. Override with `--outfile`; the extension picks the format: `.tsv`, `.csv` (either optionally `.gz`) or `.parquet`.
 
 **Number sequences in Python:**
 

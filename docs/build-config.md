@@ -163,7 +163,7 @@ custom_fasta:
     sequence_type: nt
 ```
 
-The sequences must follow the IMGT alignment format (gaps represented as `.`). Custom FASTA entries are processed after OGRDB and GENE-DB and are not de-duplicated against them — use this for novel or proprietary germlines not present in either public database.
+The sequences must follow the IMGT alignment format (gaps represented as `.`; `-` is accepted and read as `.`). After translation, every residue must be one of the 20 amino acids (D genes may also carry `X`): the build fails on an `X`, `*` or ambiguity code, which includes an NT codon with an `N` in it, and names the alleles involved. Custom FASTA entries are processed after OGRDB and GENE-DB and are not de-duplicated against them — use this for novel or proprietary germlines not present in either public database.
 
 Relative paths resolve against the directory holding the config file, not the directory you run `gracer db build` from. Paths passed with `--custom-fasta` resolve against the working directory.
 

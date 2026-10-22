@@ -39,11 +39,8 @@ from Bio import SeqIO
 
 from ...paths import PIPELINE_DIR
 from .. import key_to_label, label_to_key
-from .._imgt import IMGT_FIELDS, partial_excluded
+from .._imgt import GERMLINE_AA_CHARS, IMGT_FIELDS, partial_excluded
 from . import regap
-
-amino_acids = sorted(list("QWERTYIPASDFGHKLCVNM"))
-acid_set = set(amino_acids + ["."])
 
 _DEFAULT_BASE = PIPELINE_DIR
 
@@ -87,10 +84,12 @@ def read_alignment(
     file holds C genes, whose records span several regions (CH1, CH2, ...)
     and are kept only when near-complete. *read_all* keeps every allele
     rather than only ``*01``. *exclude_partial* is one of
-    :data:`._imgt.PARTIAL_MODES`.
+    :data:`._imgt.PARTIAL_MODES`. An allele seen twice with different
+    sequences keeps the later one, with a warning.
     """
-    allowed = acid_set | {"X"} if allow_stops else acid_set
+    allowed = GERMLINE_AA_CHARS | {"X"} if allow_stops else GERMLINE_AA_CHARS
     records: GeneDict = {}
+    conflicting: dict[tuple[str, str], None] = {}
     try:
         with open(input_file, "r") as handle:
             region = ""
@@ -128,7 +127,10 @@ def read_alignment(
                                 f"The region for some entries is different: expected {region!r}, got {record_region!r}"
                             )
                     region = record_region
-                    records[(fields["species"], fields["allele"])] = sequence
+                    key = (fields["species"], fields["allele"])
+                    if records.get(key, sequence) != sequence:
+                        conflicting[key] = None
+                    records[key] = sequence
                 except KeyError:
                     print(f"Something wrong with the file {input_file}")
                     continue
@@ -143,6 +145,12 @@ def read_alignment(
                 print(f"  Warning: {species_str} {chain} {gene_type} genes not found")
         else:
             print(f"  Warning: file {Path(input_file).name} could not be found")
+    if conflicting:
+        names = ", ".join(f"{allele} ({species})" for species, allele in conflicting)
+        print(
+            f"  Warning: {Path(input_file).name} — {len(conflicting)} allele(s) appear "
+            f"more than once with different sequences; the last one is kept: {names}"
+        )
     return records
 
 
@@ -527,4 +535,35 @@ def main(
         curated_path=curated_path,
     )
 
-    return putative_alignments(valignments, jalignments)
+    alignments = putative_alignments(valignments, jalignments)
+    _warn_without_hmm(all_valignments, valignments, jalignments, alignments)
+    return alignments
+
+
+def _warn_without_hmm(
+    all_valignments: Alignments,
+    valignments: Alignments,
+    jalignments: Alignments,
+    alignments: dict[str, dict[str, str]],
+) -> None:
+    """Name the species/chains whose germlines reach database.json but get no
+    HMM, which is built from the *01 V and J alleles alone."""
+    missing = []
+    for species, chain_type in all_valignments:
+        if f"{species}_{chain_type}" in alignments:
+            continue
+        lacking = [
+            gene
+            for gene, single in (("V", valignments), ("J", jalignments))
+            if not single.get((species, chain_type))
+        ]
+        missing.append(
+            f"{key_to_label(species)} {chain_type} (no usable *01 {' or '.join(lacking)} allele)"
+        )
+    if missing:
+        print(
+            f"\nWarning: no HMM for {len(missing)} species/chain(s), which are built "
+            "from the *01 V and J alleles only. Sequences are aligned against the "
+            "other species' HMMs for that chain (and not numbered if there are none); "
+            "these alleles still compete in germline calls:\n  " + "\n  ".join(missing)
+        )

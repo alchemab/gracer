@@ -228,9 +228,10 @@ class TestProcessCustomFasta:
         assert _make_nt_v_seq() not in v_content
 
     def test_is_nt_true_forces_translation(self, tmp_path):
-        """An ambiguity code (R) puts this NT sequence outside the auto-detect
-        alphabet, so only the override gets it translated."""
-        nt = "AAR" + _make_nt_v_seq()[3:]
+        """A trailing ambiguity code (R, in a partial codon translation drops)
+        puts this NT sequence outside the auto-detect alphabet, so only the
+        override gets it translated."""
+        nt = _make_nt_v_seq() + "R"
         header = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
         fasta = tmp_path / "genes.fasta"
         fasta.write_text(f">{header}\n{nt}\n")
@@ -240,7 +241,7 @@ class TestProcessCustomFasta:
 
         process_custom_fasta(fasta, tmp_path, is_nt=True)
         content = (tmp_path / "fasta" / "Felis_catus_HV.fasta").read_text()
-        assert "X" + _make_aa_v_seq()[1:] in content
+        assert _make_aa_v_seq() in content
 
     def test_is_nt_false_skips_translation(self, tmp_path):
         """An AA V gene written only in A/C looks like NT to auto-detection, so
@@ -381,6 +382,46 @@ class TestFormatAlignmentsCustomSpecies:
         db = json.loads((tmp_path / "alignments" / "database.json").read_text())
         assert "Homo sapiens" in db["V"]["H"]
         assert "Felis catus" in db["V"]["H"]
+
+    def test_species_without_01_allele_warns_no_hmm(self, tmp_path, capsys):
+        from gracer.germline_db.alignments.formatting import main as fmt_main
+
+        fasta_dir = tmp_path / "fasta"
+        fasta_dir.mkdir()
+        (tmp_path / "alignments").mkdir()
+        v_hdr = _imgt_header("X1", "IGHV1-1*02", "Felis catus", "V-REGION")
+        j_hdr = _imgt_header("X2", "IGHJ1*01", "Felis catus", "J-REGION")
+        (fasta_dir / "Felis_catus_HV.fasta").write_text(f">{v_hdr}\n{_make_aa_v_seq()}\n")
+        (fasta_dir / "Felis_catus_HJ.fasta").write_text(f">{j_hdr}\n{_make_aa_j_seq()}\n")
+
+        alignments = fmt_main(work_dir=tmp_path)
+
+        assert "Felis_catus_H" not in alignments
+        out = capsys.readouterr().out
+        assert "no HMM for 1 species/chain(s)" in out
+        assert "Felis catus H (no usable *01 V allele)" in out
+        db = json.loads((tmp_path / "alignments" / "database.json").read_text())
+        assert "IGHV1-1*02" in db["V"]["H"]["Felis catus"]
+
+    def test_conflicting_duplicate_allele_warns(self, tmp_path, capsys):
+        from gracer.germline_db.alignments.formatting import read_alignment
+
+        hdr = _imgt_header("X1", "IGHJ1*01", "Felis catus", "J-REGION")
+        dup = _imgt_header("X2", "IGHJ2*01", "Felis catus", "J-REGION")
+        other = _make_aa_j_seq().replace("Q", "R")
+        fasta = tmp_path / "Felis_catus_HJ.fasta"
+        fasta.write_text(
+            f">{hdr}\n{_make_aa_j_seq()}\n>{hdr}\n{other}\n"
+            f">{dup}\n{_make_aa_j_seq()}\n>{dup}\n{_make_aa_j_seq()}\n"
+        )
+
+        records = read_alignment(fasta, region_name="J-REGION", read_all=True)
+
+        assert records[("Felis catus", "IGHJ1*01")] == other
+        out = capsys.readouterr().out
+        assert "1 allele(s) appear more than once" in out
+        assert "IGHJ1*01 (Felis catus)" in out
+        assert "IGHJ2*01" not in out  # identical duplicates are harmless
 
 
 # ── CLI config parsing ────────────────────────────────────────────────────────
@@ -539,6 +580,49 @@ class TestCustomFastaValidation:
 
         species = process_custom_fasta(fasta, tmp_path)
         assert "Felis_catus" in species
+
+    def test_ambiguous_nt_codon_raises(self, tmp_path):
+        """An N translates to X, which alignment formatting would drop later
+        without a word; it is reported here instead."""
+        nt = _make_nt_v_seq()
+        nt = nt[:30] + "N" + nt[31:]
+        header = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
+        fasta = tmp_path / "genes.fasta"
+        fasta.write_text(f">{header}\n{nt}\n")
+
+        with pytest.raises(CustomFastaError, match=r"IGHV1-1\*01 \(X\)"):
+            process_custom_fasta(fasta, tmp_path)
+
+    @pytest.mark.parametrize("bad", ["B", "*", "Z"])
+    def test_non_amino_acid_residue_raises(self, tmp_path, bad):
+        aa = _make_aa_j_seq()[:-1] + bad
+        header = _imgt_header("X1", "IGHJ1*01", "Felis catus", "J-REGION")
+        fasta = tmp_path / "genes.fasta"
+        fasta.write_text(f">{header}\n{aa}\n")
+
+        with pytest.raises(CustomFastaError, match="characters other than the 20 amino acids"):
+            process_custom_fasta(fasta, tmp_path)
+
+    def test_dash_gaps_and_lowercase_aa_are_normalised(self, tmp_path):
+        """'-' gaps and lower case pass the Cys check but were dropped by
+        alignment formatting; they are written as '.' and upper case."""
+        aa = _make_aa_v_seq()
+        aa = (aa[:5] + "--" + aa[7:]).lower()
+        header = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
+        fasta = tmp_path / "genes.fasta"
+        fasta.write_text(f">{header}\n{aa}\n")
+
+        process_custom_fasta(fasta, tmp_path)
+        content = (tmp_path / "fasta" / "Felis_catus_HV.fasta").read_text()
+        assert aa.upper().replace("-", ".") in content.splitlines()
+
+    def test_d_gene_may_carry_x(self, tmp_path):
+        header = _imgt_header("X1", "IGHD1-1*01", "Felis catus", "D-REGION")
+        fasta = tmp_path / "genes.fasta"
+        fasta.write_text(f">{header}\nGYXSS\n")
+
+        process_custom_fasta(fasta, tmp_path)
+        assert "GYXSS" in (tmp_path / "fasta" / "Felis_catus_HD.fasta").read_text()
 
 
 # ── CLI --custom-fasta flag ──────────────────────────────────────────────────

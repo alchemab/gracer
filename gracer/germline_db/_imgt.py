@@ -2,6 +2,11 @@
 reader and alignment formatting: the header field layout, the allele-prefix
 and region vocabularies, and the header gracer writes for every record."""
 
+# The characters a gapped germline amino-acid sequence may carry: the 20 amino
+# acids and the IMGT gap '.'. alignments.formatting drops any record with
+# another character, so the custom FASTA reader rejects them up front.
+GERMLINE_AA_CHARS = frozenset("ACDEFGHIKLMNPQRSTVWY.")
+
 # Pipe-separated fields of an IMGT reference FASTA header, in order.
 IMGT_FIELDS = (
     "accession_number",

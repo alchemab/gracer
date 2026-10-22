@@ -7,7 +7,8 @@ Headers must follow IMGT format:
     ACCESSION|ALLELE|SPECIES|FUNCTIONALITY|REGION|...(10 fields)|partial|...
 
 NT sequences are translated codon-by-codon; IMGT gap characters (.) in
-V-REGION sequences are preserved in the AA output.
+V-REGION sequences are preserved in the AA output. AA sequences are
+upper-cased and '-' is read as the IMGT gap '.'.
 """
 
 import codecs
@@ -19,7 +20,7 @@ from Bio import SeqIO
 from gracer.exceptions import CustomFastaError
 
 from .. import is_safe_species_key, label_to_key
-from .._imgt import GENE_PREFIXES, IMGT_FIELDS, REGION_GENE
+from .._imgt import GENE_PREFIXES, GERMLINE_AA_CHARS, IMGT_FIELDS, REGION_GENE
 from ..builder._common import _report
 from ..translate import _j_frame, _translate, _translate_gapped_nt
 
@@ -166,6 +167,10 @@ def process_custom_fasta(
       * any V-REGION lacks the conserved Cys at IMGT position 23 or 104
         (indicates the sequence is not IMGT-gapped);
       * any J-REGION has an implausible AA length outside 8-30 residues;
+      * any sequence carries a character other than the 20 amino acids and
+        the gap '.' once translated (an ambiguous codon or residue, 'X', '*'),
+        which alignment formatting would otherwise drop without a word (D
+        genes may carry 'X', as the formatter allows there);
       * any species field cannot be used as a filename component.
     """
     fasta_dir = Path(output_dir) / "fasta"
@@ -178,6 +183,7 @@ def process_custom_fasta(
     bad_v: list[str] = []
     bad_j: list[str] = []
     bad_species: list[str] = []
+    bad_chars: list[str] = []
 
     _preflight(Path(file_path))
 
@@ -213,6 +219,15 @@ def process_custom_fasta(
                     if gene_type == "V"
                     else _translate(sequence, _j_frame(sequence) if gene_type == "J" else 0)
                 )
+            else:
+                sequence = sequence.upper()
+            sequence = sequence.replace("-", ".")
+
+            allowed = GERMLINE_AA_CHARS | {"X"} if gene_type == "D" else GERMLINE_AA_CHARS
+            unexpected = set(sequence) - allowed
+            if unexpected:
+                bad_chars.append(f"{allele} ({''.join(sorted(unexpected))})")
+                continue
 
             if gene_type == "V":
                 pos23 = sequence[22] if len(sequence) > 22 else "-"
@@ -241,7 +256,9 @@ def process_custom_fasta(
 
             written += 1
 
-    total_seen = written + len(header_skips) + len(bad_v) + len(bad_j) + len(bad_species)
+    total_seen = (
+        written + len(header_skips) + len(bad_chars) + len(bad_v) + len(bad_j) + len(bad_species)
+    )
     errors: list[str] = []
 
     if written == 0:
@@ -258,6 +275,14 @@ def process_custom_fasta(
             "headers or unknown allele/region fields. Expected IMGT pipe-delimited format "
             "(>ACC|ALLELE|SPECIES|F|V-REGION|...). "
             f"Examples: {_fmt_examples(header_skips)}"
+        )
+
+    if bad_chars:
+        errors.append(
+            f"{len(bad_chars)} sequence(s) in {file_name} contain characters other than "
+            "the 20 amino acids and the gap '.' (in NT input, a codon with an "
+            "ambiguous base such as N translates to X). Examples, with the offending "
+            f"characters: {_fmt_examples(bad_chars)}"
         )
 
     if bad_v:

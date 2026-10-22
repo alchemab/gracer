@@ -21,6 +21,9 @@ _TEST_DB_ROOT = Path(tempfile.mkdtemp(prefix="gracer_test_db_"))
 # Also on a run whose session fixture never starts (--collect-only, -k with no match).
 atexit.register(shutil.rmtree, _TEST_DB_ROOT, ignore_errors=True)
 os.environ["GRACER_DB_DIR"] = str(_TEST_DB_ROOT / "database")
+# Typer forces a coloured terminal when GITHUB_ACTIONS is set, and the ANSI
+# codes split the CLI messages the tests look for. Read when typer is imported.
+os.environ["_TYPER_FORCE_DISABLE_TERMINAL"] = "1"
 
 import pytest  # noqa: E402
 from typer.testing import CliRunner  # noqa: E402

@@ -31,7 +31,7 @@ gracer db build --preset antibody --preset tcr    # combine
 
 `--preset` and `--build-config` are mutually exclusive. For anything a preset doesn't cover (other species, other strains, custom FASTA), use `build_config.yml`.
 
-Note: `--preset vhh` covers only *Vicugna pacos* because it is the only camelid with IGH V+J alleles in IMGT/GENE-DB. `--preset tcr` covers only human and mouse for the same reason (see [numbering-schemes.md](numbering-schemes.md) for TCR chain-scheme constraints). `--preset vnar` covers all eight elasmobranch species carried by IMGT/V-QUEST reference (~108 IGHV alleles); shark VNAR domains can only be numbered under the IMGT scheme — Chothia/Kabat/Martin/AHo positions are undefined for VNAR's deleted-CDR2 fold.
+Note: `--preset vhh` covers only *Vicugna pacos* because it is the only camelid with IGH V+J alleles in IMGT/GENE-DB. `--preset tcr` covers only human and mouse for the same reason (see [numbering-schemes.md](numbering-schemes.md) for TCR chain-scheme constraints). `--preset vnar` covers all eight elasmobranch species carried by IMGT/V-QUEST reference (~108 IGHV alleles); shark VNAR domains can only be numbered under the IMGT scheme, because Chothia/Kabat/Martin/AHo positions are undefined for VNAR's deleted-CDR2 fold.
 
 `--preset vertebrate` is for mining IG domains from data of mixed or unknown origin, such as structures from the PDB. It carries one or two species per clade (primate, rodent, lagomorph, camelid, bird, teleost, shark) rather than every species IMGT has: a species outside the panel numbers by homology to its nearest member. Every species is deliberately not on offer. Closely related species (great apes, lemur, horse, mink) compete for the same hits, and in a 132-HMM build of every GENE-DB species only 37% of human heavy chains kept a human label, against 66% here, while the unrestricted scan ran 8× slower than human-only (2.6× for this panel). Read a domain's species from its V call (`v_call` and its `call_species`), which compares the alleles of every species in the database. The `species` column is the best-scoring HMM, and alpaca IGHV3 often outscores human IGHV3 on human chains. Add `--preset tcr` to mine T-cell receptors as well. VNAR domains found this way can only be numbered under the IMGT scheme, as with `--preset vnar`.
 
@@ -39,7 +39,7 @@ Note: `--preset vhh` covers only *Vicugna pacos* because it is the only camelid 
 
 `gracer db list-species` prints the species and loci exposed by OGRDB, IMGT/GENE-DB and the IMGT/V-QUEST reference (latest releases). Labels are shown exactly as they must appear under `ogrdb.species[*].label` / `gene_db.species[*].label` / `v_quest.species[*].label`. V-QUEST labels are its directory names, so some are taxonomic groups (`Chondrichthyes`, `Teleostei`, `Nonhuman primates`) rather than species. GENE-DB rows come in two kinds: a strain row (e.g. `Bos taurus_Hereford`) counts that strain's alleles only, and a bare species row (e.g. `Mus musculus (+64 strains)`) counts everything the bare label builds, which is its own records plus every strain's. Write the label without the `(+N strains)` note.
 
-Each entry is annotated with per-locus `V/J/D` allele counts. The listing only shows loci that are **buildable** (V ≥ 1 and J ≥ 1); entries whose loci are all fragmentary (e.g. a strain with a single J allele) are hidden entirely — a summary line reports how many were skipped. For OGRDB, one row is emitted per (species, strain), so you can see which mouse strains actually have a complete germline set. Use `gracer.list_ogrdb_available()` / `gracer.list_genedb_available()` / `gracer.list_vquest_available()` in Python if you need to inspect the fragmentary entries (for example, to combine V from one entry with J from another).
+Each entry is annotated with per-locus `V/J/D` allele counts. The listing only shows loci that are **buildable** (V ≥ 1 and J ≥ 1); entries whose loci are all fragmentary (e.g. a strain with a single J allele) are hidden entirely, and a summary line reports how many were skipped. For OGRDB, one row is emitted per (species, strain), so you can see which mouse strains actually have a complete germline set. Use `gracer.list_ogrdb_available()` / `gracer.list_genedb_available()` / `gracer.list_vquest_available()` in Python if you need to inspect the fragmentary entries (for example, to combine V from one entry with J from another).
 
 ## Writing a build config
 
@@ -108,13 +108,13 @@ gracer.init_build_config("custom/path.yml")  # custom destination
 
 ## Germline sources
 
-**GENE-DB** (default) — weekly snapshots of IMGT/GENE-DB archived at [JamieHeather/genedb-releases](https://github.com/JamieHeather/genedb-releases). Broad species coverage; canonical IMGT allele nomenclature familiar to users of ANARCI, IgBLAST, and other downstream tools. Fetched as a single static file per release from GitHub.
+**GENE-DB** (default): weekly snapshots of IMGT/GENE-DB archived at [JamieHeather/genedb-releases](https://github.com/JamieHeather/genedb-releases). Broad species coverage; canonical IMGT allele nomenclature familiar to users of ANARCI, IgBLAST, and other downstream tools. Fetched as a single static file per release from GitHub.
 
-**OGRDB** (optional) — [Open Germline Receptor Database](https://ogrdb.airr-community.org). AIRR-Community-stewarded, evidence-based germline sets with monotonic per-set version numbers ideal for exact pinning. Currently covers *Homo sapiens*, *Mus musculus*, and *Macaca mulatta*. Disabled by default (`enabled: false`); set `enabled: true` to activate. Enable when you need evidence-based inclusion criteria or per-set version pinning; concordance with GENE-DB on human V-gene calls is ≥98%, so for typical numbering work the two are effectively interchangeable.
+**OGRDB** (optional): [Open Germline Receptor Database](https://ogrdb.airr-community.org). AIRR-Community-stewarded, evidence-based germline sets with monotonic per-set version numbers ideal for exact pinning. Currently covers *Homo sapiens*, *Mus musculus*, and *Macaca mulatta*. Disabled by default (`enabled: false`); set `enabled: true` to activate. Enable when you need evidence-based inclusion criteria or per-set version pinning; concordance with GENE-DB on human V-gene calls is ≥98%, so for typical numbering work the two are effectively interchangeable.
 
-**V-QUEST reference** (optional) — weekly snapshots of the [IMGT/V-QUEST reference directory](https://www.imgt.org/download/V-QUEST/IMGT_V-QUEST_reference_directory/) archived at [aretasg/vquest-releases](https://github.com/aretasg/vquest-releases). Per-species/group per-locus FASTAs. Covers taxa that GENE-DB does not (Chondrichthyes / shark VNAR, Teleostei, Nonhuman_primates group, etc.). Disabled by default; set `enabled: true` to activate. IMGT itself publishes only the current V-QUEST release; the archive backfills historical releases starting from the date of its first automated harvest.
+**V-QUEST reference** (optional): weekly snapshots of the [IMGT/V-QUEST reference directory](https://www.imgt.org/download/V-QUEST/IMGT_V-QUEST_reference_directory/) archived at [aretasg/vquest-releases](https://github.com/aretasg/vquest-releases). Per-species/group per-locus FASTAs. Covers taxa that GENE-DB does not (Chondrichthyes / shark VNAR, Teleostei, Nonhuman_primates group, etc.). Disabled by default; set `enabled: true` to activate. IMGT itself publishes only the current V-QUEST release; the archive backfills historical releases starting from the date of its first automated harvest.
 
-When multiple sources are active, tie-break priority on species overlap is **GENE-DB → OGRDB → V-QUEST → custom_fasta**: any species written by a higher-priority source is skipped by all lower-priority ones. Because OGRDB carries only IG loci, a GENE-DB entry that only requested TCR loci for a species does not block OGRDB IG for the same species — so a mixed build like `gene_db: [{label: "Homo sapiens", loci: [TRA, TRB, TRG, TRD]}]` + `ogrdb: [{label: "Homo sapiens"}]` cleanly composes into OGRDB human IG plus GENE-DB human TCR.
+When multiple sources are active, tie-break priority on species overlap is **GENE-DB → OGRDB → V-QUEST → custom_fasta**: any species written by a higher-priority source is skipped by all lower-priority ones. Because OGRDB carries only IG loci, a GENE-DB entry that only requested TCR loci for a species does not block OGRDB IG for the same species, so a mixed build like `gene_db: [{label: "Homo sapiens", loci: [TRA, TRB, TRG, TRD]}]` + `ogrdb: [{label: "Homo sapiens"}]` cleanly composes into OGRDB human IG plus GENE-DB human TCR.
 
 ---
 
@@ -163,7 +163,7 @@ custom_fasta:
     sequence_type: nt
 ```
 
-The sequences must follow the IMGT alignment format (gaps represented as `.`; `-` is accepted and read as `.`). After translation, every residue must be one of the 20 amino acids (D genes may also carry `X`): the build fails on an `X`, `*` or ambiguity code, which includes an NT codon with an `N` in it, and names the alleles involved. Custom FASTA entries are processed after OGRDB and GENE-DB and are not de-duplicated against them — use this for novel or proprietary germlines not present in either public database.
+The sequences must follow the IMGT alignment format (gaps represented as `.`; `-` is accepted and read as `.`). After translation, every residue must be one of the 20 amino acids (D genes may also carry `X`): the build fails on an `X`, `*` or ambiguity code, which includes an NT codon with an `N` in it, and names the alleles involved. Custom FASTA entries are processed after OGRDB and GENE-DB and are not de-duplicated against them. Use this for novel or proprietary germlines not present in either public database.
 
 Relative paths resolve against the directory holding the config file, not the directory you run `gracer db build` from. Paths passed with `--custom-fasta` resolve against the working directory.
 
@@ -173,7 +173,7 @@ The lockfile records every custom FASTA the build used, including `--custom-fast
 
 ## Strains
 
-For species with strain-specific germline sets in OGRDB (currently *Mus musculus*), a bare label selects every strain, as it does for GENE-DB. A `strains:` key narrows the build to the strains listed. An unknown strain name is a hard error — the build stops and lists the available strains:
+For species with strain-specific germline sets in OGRDB (currently *Mus musculus*), a bare label selects every strain, as it does for GENE-DB. A `strains:` key narrows the build to the strains listed. An unknown strain name is a hard error: the build stops and lists the available strains:
 
 ```yaml
 # every strain
@@ -247,7 +247,7 @@ gene_db:
       version: "2024-06-01"   # this entry pinned; others use global "latest"
 ```
 
-For V-QUEST, `version:` accepts `"latest"`, an IMGT release string like `"202631-1"`, or an archive date `"YYYY-MM-DD"`; the resolved lockfile records the IMGT release string. Historical releases resolve against the [aretasg/vquest-releases](https://github.com/aretasg/vquest-releases) archive — pinning goes back to the archive's first automated harvest date. Live IMGT publishes only the current V-QUEST release, so any pin older than that would fail without the archive.
+For V-QUEST, `version:` accepts `"latest"`, an IMGT release string like `"202631-1"`, or an archive date `"YYYY-MM-DD"`; the resolved lockfile records the IMGT release string. Historical releases resolve against the [aretasg/vquest-releases](https://github.com/aretasg/vquest-releases) archive; pinning goes back to the archive's first automated harvest date. Live IMGT publishes only the current V-QUEST release, so any pin older than that would fail without the archive.
 
 ## Lockfiles
 

@@ -38,7 +38,7 @@ The backend is selected by passing `backend="hmmer"` (default) or `backend="nw"`
 ### The HMM database
 
 GRACER uses a compiled HMMER3 database of profile HMMs, one per
-(species × chain type) combination — for example `homo_sapiens_H`,
+(species × chain type) combination, for example `homo_sapiens_H`,
 `mus_musculus_K`, `homo_sapiens_A`, and so on. The database is built
 locally on first use by running `gracer db build --preset antibody` (or another preset or build config), which fetches IMGT
 germline sequences and compiles the HMM profiles. Each HMM encodes the
@@ -60,12 +60,12 @@ the `ncpu` argument.
 GRACER dispatches between two pyhmmer entry points based on the size
 of the filter-narrowed HMM set relative to available CPUs:
 
-- **`hmmsearch` (target-parallel)** — chosen when `len(hmms) < effective_cpus`,
+- **`hmmsearch` (target-parallel)**: chosen when `len(hmms) < effective_cpus`,
   which is the common case after species/chain restriction (e.g. `restrict={"H"}`
   on a single-species database leaves ~1–7 HMMs). pyhmmer parallelises across
   target sequences per HMM. `Z` and `domZ` are pinned to `len(hmms)` so
   e-values match the hmmscan branch exactly.
-- **`hmmscan` (query-parallel)** — the fallback for the many-HMM regime.
+- **`hmmscan` (query-parallel)**: the fallback for the many-HMM regime.
   pyhmmer parallelises across query sequences.
 
 ### How restricting chain type speeds things up
@@ -89,12 +89,12 @@ performance flag.
 
 ### How restricting species speeds things up
 
-`species` filters the profile set **before** the scan — profiles for excluded
+`species` filters the profile set **before** the scan: profiles for excluded
 species are not loaded. This applies regardless of `assign_germline`; it is
 not gated on germline assignment (that was the older behaviour). Two effects:
 
-1. **Scan speedup.** Fewer profiles → less work per sequence, and — as with
-   `restrict` — a small enough set flips the dispatch from `hmmscan` to
+1. **Scan speedup.** Fewer profiles → less work per sequence, and, as with
+   `restrict`, a small enough set flips the dispatch from `hmmscan` to
    `hmmsearch`.
 2. **No off-species classification.** A sequence cannot be classified against
    a profile that was never loaded, so restricting `species` also prevents
@@ -112,7 +112,7 @@ across the entire input. Identical sequences are scanned only once; results
 are mapped back to every occurrence in the original input order. This can
 give substantial speedups when datasets contain repeated sequences (e.g.
 clonally expanded antibodies). `stream` deduplicates within each
-batch only — a trade-off in favour of bounded memory (see below).
+batch only, a trade-off in favour of bounded memory (see below).
 
 ### Long CDR3 rescue
 
@@ -132,13 +132,13 @@ The same HMM objects built by `gracer db build` expose `match_emissions`
 (an M×20 probability matrix) and `transition_probabilities` (an M×7 matrix)
 through pyhmmer's Python API. The profile NW backend derives:
 
-1. **PSSM** — log2 odds scores per profile position and amino acid:
+1. **PSSM**: log2 odds scores per profile position and amino acid:
 
    ```text
    pssm[j, aa] = log2(match_emissions[j, aa] / background[aa])
    ```
 
-2. **Position-specific gap costs** — open and extend costs for insertions and
+2. **Position-specific gap costs**: open and extend costs for insertions and
    deletions at each profile position, derived from the HMM transition
    probabilities. Forbidden transitions (zero probability in the HMM) get a
    very large cost (~60 bits) that makes them effectively impossible:
@@ -503,7 +503,7 @@ reached at 12,500 sequences (`hmmer`) and 25,000 (`nw`).
 
 `number()` has the unique count up front and applies the rule directly.
 `stream()` and `annotate()` consume a lazy iterable and guarantee
-O(`batch_size`) peak memory, so they do not learn the total by walking it —
+O(`batch_size`) peak memory, so they do not learn the total by walking it,
 but they can usually learn it without walking. `_count_input_sequences` returns
 `len()` for an already-materialised list or tuple, and counts records in one
 scan for an uncompressed FASTA/CSV/TSV/Parquet path, which is cheap next to
@@ -512,8 +512,8 @@ the run that follows. Either way the pool is sized once, exactly as
 the cumulative gate below, so the first 2,000 (`hmmer`) or 4,000 (`nw`)
 sequences no longer run on one core while the total is already known.
 
-When the total is genuinely unknowable — a generator, or a gzipped file, where
-counting would mean decompressing it twice — the streaming path falls back to
+When the total is genuinely unknowable (a generator, or a gzipped file, where
+counting would mean decompressing it twice), the streaming path falls back to
 a cumulative gate: it accumulates unique sequences across batches and spawns on
 the first batch that pushes the running total past
 `_POOL_THRESHOLD_HMMER_STREAM` (2,500) or `_POOL_THRESHOLD_PROFILE_STREAM`
@@ -533,7 +533,7 @@ staged at doublings, so a long stream pays a handful of spawns rather than one
 per batch.
 
 Spawning at full width on the gate crossing, which is what the streaming path
-used to do, put a cliff in the memory curve rather than a step — 12 MB at
+used to do, put a cliff in the memory curve rather than a step: 12 MB at
 2,000 `hmmer` sequences against 1,128 MB at 2,500, ten workers doing two
 workers' work. Sizing from the input removes it: 236 MB at 2,500, rising to
 1,070 MB at 10,000, with wall time unchanged at 50K and 100K.
@@ -608,8 +608,8 @@ for result in stream(sequences, scheme="imgt", ncpu=4):
 
 | API | Peak memory |
 |---|---|
-| `number` | O(total input) — all results held in memory |
-| `stream` | O(batch_size) — one batch in memory at a time |
+| `number` | O(total input): all results held in memory |
+| `stream` | O(batch_size): one batch in memory at a time |
 
 At 100k sequences with default `batch_size=2,000`, `number` holds
 all 100k results simultaneously, while `stream` holds at most
@@ -634,7 +634,7 @@ deduplication will be faster.
 ### When to use `stream`
 
 `stream` only saves memory if results are **discarded as they
-arrive** — i.e. never fully accumulated. Collecting all results into a list
+arrive**, i.e. never fully accumulated. Collecting all results into a list
 or DataFrame negates the benefit entirely, because the final collection is
 O(N) regardless.
 
@@ -644,7 +644,7 @@ sink without accumulating them in memory:
 - Writing to a file row-by-row as each result arrives.
 - Filtering or aggregating results on the fly and discarding originals.
 
-In all other cases — including building a DataFrame, passing results to
-`to_dataframe`, or any operation that requires all results at once —
+In all other cases, including building a DataFrame, passing results to
+`to_dataframe`, or any operation that requires all results at once,
 use `number` instead. It has global deduplication and a simpler
 `list` return type.

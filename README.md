@@ -1,12 +1,11 @@
-# GRACER — Germline-Resolved Adaptive receptor Characterization Engine for Repertoires
+# GRACER: Germline-Resolved Adaptive receptor Characterization Engine for Repertoires
 
-- **Declarative and versioned germline build pipeline** — driven by a single `build_config.yml`; downloads from IMGT/GENE-DB (default) and OGRDB
-- **Build presets** — `gracer db build --preset {antibody,tcr,vhh,vnar,vertebrate}` for frictionless TCR, VHH, shark VNAR and mixed-species database builds without writing a config
-- **AIRR-schema-conformant TSV (amino-acid subset)** — output follows the [AIRR Community rearrangement schema](https://docs.airr-community.org/en/stable/datarep/rearrangements.html) for the amino-acid-derivable fields; nucleotide-mandatory fields (`sequence`, `sequence_alignment`, `germline_alignment`, `junction`, CIGARs) are unavailable from AA input. This is not equivalent to formal AIRR Software WG endorsement. See [docs/output-format.md](docs/output-format.md#airr-conformance-note).
-- **No external binaries** — HMM operations use [pyhmmer](https://pyhmmer.readthedocs.io); no HMMER3 or muscle installation required
-- **Optimised post-processing** — vectorised germline scoring and O(n) result handling for higher throughput
-- **Profile NW backend** — profile Needleman-Wunsch alignment engine (~4.5× faster end-to-end than the default `hmmer` backend; see [Performance](docs/performance.md))
-- **IgBLAST engines** — `--backend igblastp` (amino-acid input) and `--backend igblastn` (nucleotide input) route through [NCBI IgBLAST](https://ncbi.github.io/igblast/) for V/J/D assignment and FWR/CDR annotation in a single pass
+- **Declarative and versioned germline build pipeline**: driven by a single `build_config.yml`; downloads from IMGT/GENE-DB (default) and OGRDB
+- **Build presets**: `gracer db build --preset {antibody,tcr,vhh,vnar,vertebrate}` for frictionless TCR, VHH, shark VNAR and mixed-species database builds without writing a config
+- **AIRR-schema-conformant TSV (amino-acid subset)**: output follows the [AIRR Community rearrangement schema](https://docs.airr-community.org/en/stable/datarep/rearrangements.html) for the amino-acid-derivable fields. See [docs/output-format.md](docs/output-format.md#airr-conformance-note).
+- **No external binaries**: HMM operations use [pyhmmer](https://pyhmmer.readthedocs.io); no HMMER3 or muscle installation required
+- **Profile NW backend**: profile Needleman-Wunsch alignment engine
+- **IgBLAST engines**: `--backend igblastp` (amino-acid input) and `--backend igblastn` (nucleotide input) route through [NCBI IgBLAST](https://ncbi.github.io/igblast/) for V/J/D assignment and FWR/CDR annotation in a single pass
 
 ---
 
@@ -29,7 +28,7 @@ export GRACER_DB_DIR=~/.local/share/gracer/db
 gracer db build --preset antibody
 ```
 
-This downloads a pinned [IMGT/GENE-DB](https://www.imgt.org/genedb/) release (via the [JamieHeather/genedb-releases](https://github.com/JamieHeather/genedb-releases) archive) for *Homo sapiens* IG (IGH, IGK, IGL); add *Mus musculus* or other species with a build config. To use [OGRDB](https://ogrdb.airr-community.org) instead — for evidence-based curation and monotonic per-set version pinning — see [Customising the build](docs/build-config.md).
+This downloads a pinned [IMGT/GENE-DB](https://www.imgt.org/genedb/) release (via the [JamieHeather/genedb-releases](https://github.com/JamieHeather/genedb-releases) archive) for *Homo sapiens* IG (IGH, IGK, IGL); add *Mus musculus* or other species with a build config. To use [OGRDB](https://ogrdb.airr-community.org) instead, for evidence-based curation and monotonic per-set version pinning, see [Customising the build](docs/build-config.md).
 
 For TCR, VHH, or shark VNAR databases, use `--preset`:
 
@@ -62,7 +61,7 @@ docker compose run --rm gracer sequences.fasta --scheme chothia --assign-germlin
 gracer sequences.fasta
 ```
 
-Output is written to `sequences_gracer_output.tsv` next to the input (AIRR-schema-conformant TSV, amino-acid subset). Override with `--outfile`.
+Output is written to `sequences_gracer_output.tsv` (AIRR-schema-conformant). Override with `--outfile`; the extension picks the format: `.tsv`, `.csv` (either optionally `.gz`) or `.parquet`.
 
 **Number sequences in Python:**
 
@@ -124,7 +123,7 @@ gracer db build --build-config gracer-build.lock.yml
 
 ## Acknowledgements
 
-Germline sequences are fetched at build time from [OGRDB](https://ogrdb.airr-community.org) (Open Germline Receptor Database) and [IMGT/GENE-DB](https://www.imgt.org/genedb/) via the [JamieHeather/genedb-releases](https://github.com/JamieHeather/genedb-releases) archive maintained by Jamie Heather. The `vnar` preset uses shark FASTAs from the [IMGT/V-QUEST reference directory](https://www.imgt.org/download/V-QUEST/IMGT_V-QUEST_reference_directory/) via the [aretasg/vquest-releases](https://github.com/aretasg/vquest-releases) archive, a sibling that mirrors V-QUEST weekly so historical releases stay pinnable. As of 1 July 2026, IMGT® is an [ELIXIR Core Data Resource](https://elixir-europe.org/platforms/data/core-data-resources) and its data are provided under the CC BY-4.0 licence to both public and private users. Please cite the databases you build against — GRACER prints attribution reminders at the end of each `gracer db build`.
+Germline sequences are fetched at build time from [OGRDB](https://ogrdb.airr-community.org) (Open Germline Receptor Database) and [IMGT/GENE-DB](https://www.imgt.org/genedb/) via the [JamieHeather/genedb-releases](https://github.com/JamieHeather/genedb-releases) archive maintained by Jamie Heather. The `vnar` preset uses shark FASTAs from the [IMGT/V-QUEST reference directory](https://www.imgt.org/download/V-QUEST/IMGT_V-QUEST_reference_directory/) via the [aretasg/vquest-releases](https://github.com/aretasg/vquest-releases) archive, a sibling that mirrors V-QUEST weekly so historical releases stay pinnable. As of 1 July 2026, IMGT® is an [ELIXIR Core Data Resource](https://elixir-europe.org/platforms/data/core-data-resources) and its data are provided under the CC BY-4.0 licence to both public and private users. Please cite the databases you build against; GRACER prints attribution reminders at the end of each `gracer db build`.
 
 GRACER began from the code of [ANARCI](https://github.com/oxpig/ANARCI) (Dunbar & Deane, 2016) at commit [79f6c57](https://github.com/oxpig/ANARCI/commit/79f6c575056dedef86cb8f405ebb039197923eec) and has since been heavily rewritten. The numbering-scheme rules (IMGT/Chothia/Kabat/Martin/Aho), CDR-junction insertion smoothing and HMM domain parsing are still adapted from it under BSD 3-Clause; per-file `Attribution:` docstrings in the source name the exact functions. See [LICENSE.ANARCI](LICENSE.ANARCI) for the upstream licence and copyright.
 

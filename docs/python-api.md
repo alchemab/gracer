@@ -49,7 +49,7 @@ Export the installed database's lockfile: the version of every germline set, the
 ```python
 from gracer import export_lockfile
 
-# After build_database(...) — or any prior CLI build — snapshot the lockfile.
+# After build_database(...), or any prior CLI build, snapshot the lockfile.
 path = export_lockfile("my_repo/gracer-build.lock.yml")
 
 # Default destination is ./gracer-build.lock.yml
@@ -80,8 +80,8 @@ These fetch from the upstream source on every call, for choosing what to put in 
 
 ## Species in the installed database
 
-- `available_species()` — the species the loaded germline database holds V genes for; the values `species=` accepts.
-- `scheme_supports_species(scheme, species)` — False only for a shark VNAR species under a scheme other than IMGT, whose domains `number()` would leave out (counted in `unnumbered_domains`).
+- `available_species()`: the species the loaded germline database holds V genes for; the values `species=` accepts.
+- `scheme_supports_species(scheme, species)`: False only for a shark VNAR species under a scheme other than IMGT, whose domains `number()` would leave out (counted in `unnumbered_domains`).
 
 ---
 
@@ -93,13 +93,13 @@ from gracer import number
 results = number(sequences, scheme="imgt", assign_germline=True)
 ```
 
-Returns `GracerResults` — one `SequenceResult` per input sequence, in the same order. Iterable, indexable, and sliceable; call `.to_pandas()` to get a DataFrame.
+Returns `GracerResults`: one `SequenceResult` per input sequence, in the same order. Iterable, indexable, and sliceable; call `.to_pandas()` to get a DataFrame.
 
 Related entry points share the same parameters:
 
-- `stream(sequences, ...)` — generator variant; yields `SequenceResult` per input (bounded memory). Duplicates are removed per batch rather than across the whole input.
-- `number_dataframe(df, ...)` — takes a DataFrame with a `sequence_aa` column, returns a joined DataFrame.
-- `annotate(input, outfile, ...)` — end-to-end file-in-file-out, writes TSV/CSV/Parquet. This is what the `gracer` CLI runs; the CLI only parses and validates arguments, then calls it. Pass `progress=fn` to be called with the number of input sequences finished since the last call (per batch on the `hmmer`/`nw` backends), which is how the CLI drives its progress display.
+- `stream(sequences, ...)`: generator variant; yields `SequenceResult` per input (bounded memory). Duplicates are removed per batch rather than across the whole input.
+- `number_dataframe(df, ...)`: takes a DataFrame with a `sequence_aa` column, returns a joined DataFrame.
+- `annotate(input, outfile, ...)`: end-to-end file-in-file-out, writes TSV/CSV/Parquet. This is what the `gracer` CLI runs; the CLI only parses and validates arguments, then calls it. Pass `progress=fn` to be called with the number of input sequences finished since the last call (per batch on the `hmmer`/`nw` backends), which is how the CLI drives its progress display.
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -109,11 +109,11 @@ Related entry points share the same parameters:
 | `mutations` | `bool` | `False` | List where each domain differs from its V and J calls as `v_mutations` / `j_mutations`, with tied-allele ambiguity in `v_mutations_ambiguous` / `j_mutations_ambiguous`. Implies `assign_germline`. Ignored by igblast backends. See [how_it_works.md](how_it_works.md#germline-mutations) |
 | `assign_germline` | `bool` | `False` | Assign closest V/J germline genes (implied by `assign_d_gene` / `assign_c_gene`) |
 | `assign_d_gene` | `bool` | `False` | Also assign D gene (IGH, TRB, TRD only; implies `assign_germline=True`) |
-| `assign_c_gene` | `bool` | `False` | Also assign C gene / isotype (implies `assign_germline=True`; only useful when the input includes the constant region and the database has C genes — IMGT/GENE-DB builds don't; a one-time warning is printed to stderr when none are available) |
+| `assign_c_gene` | `bool` | `False` | Also assign C gene / isotype (implies `assign_germline=True`; only useful when the input includes the constant region and the database has C genes, which IMGT/GENE-DB builds don't; a one-time warning is printed to stderr when none are available) |
 | `species` | `list[str] \| None` | `None` | Restrict both the HMM/NW profile scan and germline assignment to these species; `None` uses every species present in the loaded database. A bare string is rejected (`TypeError`) |
 | `restrict` | iterable of `str` | all chains | Chain types to accept: `H`, `K`, `L`, `A`, `B`, `G`, `D`. Any array-like works (list, tuple, set, numpy array); a bare string (`TypeError`) and an empty collection (`ValueError`) are rejected |
 | `fill_fwr1` | `bool` | `False` | Give a domain that starts inside IMGT FWR1 (positions 2–26, as FR1-primer reads do) the missing residues from its V call, as `fwr1_fill_aa`. They are germline residues, so numbering, regions and identities leave them out. Implies `assign_germline`. Ignored by igblast backends |
-| `score_threshold` | `float \| None` | `None` (→ backend default) | Minimum domain score. Default is 80 for `hmmer` (bit-score); for `nw` (log2-odds) it scales with the query's length, 98 for a V domain — equivalent stringency to hmmer's 80 at every length. Ignored by igblast backends. See [score_threshold_calibration.md](score_threshold_calibration.md). |
+| `score_threshold` | `float \| None` | `None` (→ backend default) | Minimum domain score. Default is 80 for `hmmer` (bit-score); for `nw` (log2-odds) it scales with the query's length, 98 for a V domain, equivalent stringency to hmmer's 80 at every length. Ignored by igblast backends. See [score_threshold_calibration.md](score_threshold_calibration.md). |
 | `backend` | `str` | `"hmmer"` | Alignment backend: `"hmmer"`, `"nw"`, `"igblastp"` (AA input), or `"igblastn"` (NT input). The igblast backends bypass `scheme` |
 | `ncpu` | `int \| None` | `None` | CPU cores; `None` or `0` uses all available |
 | `database` | `str` | `"germline"` | HMM database name (advanced) |
@@ -162,7 +162,7 @@ result.chain_breaks  # [ChainBreak(chain, domain, before, after, distance)]
 result.structure  # the renumbered Bio.PDB Structure
 ```
 
-Renumbers the antibody / TCR chains of a PDB or mmCIF file (path, optionally gzipped) or a Biopython `Structure` (copied, not modified), as `gracer renumber` does; see the [CLI reference](cli-reference.md#gracer-renumber--renumber-a-structure) for how residues outside a domain, multi-domain chains, missing density and insertion codes are handled. `restrict`, `species`, `score_threshold`, `backend` (`"hmmer"` or `"nw"`) and `database` are as for `number()`. `result.residues` is a list of `ResidueMapping(chain, resname, old_resseq, old_icode, new_resseq, new_icode, domain, locus)`.
+Renumbers the antibody / TCR chains of a PDB or mmCIF file (path, optionally gzipped) or a Biopython `Structure` (copied, not modified), as `gracer renumber` does; see the [CLI reference](cli-reference.md#gracer-renumber-renumber-a-structure) for how residues outside a domain, multi-domain chains, missing density and insertion codes are handled. `restrict`, `species`, `score_threshold`, `backend` (`"hmmer"` or `"nw"`) and `database` are as for `number()`. `result.residues` is a list of `ResidueMapping(chain, resname, old_resseq, old_icode, new_resseq, new_icode, domain, locus)`.
 
 ---
 
@@ -227,7 +227,7 @@ The CDR3's middle positions are not homologous across CDR3 lengths, so comparing
 
 ## `SequenceResult`
 
-One result per input sequence (`sequence_id`, `sequence`, `domains`, `top_score`, `hit_table`, `unnumbered_domains`, `nucleotide`). `nucleotide` is True on `igblastn`, whose `sequence` is the nucleotide input. `sequence_id` is the first token of the FASTA description, the tabular `id_column` value (else the row index, also used for an empty ID cell), the ID of an `(id, sequence)` pair, or the 0-based index of a plain sequence, always as a string. Tabular cells are read as text, so an ID like `007` keeps its zeros. A missing sequence (an empty CSV/TSV cell, a Parquet null, or `None`/NaN in memory) gives a result with `sequence == ""` and no domains, written as an `annotated=F` row. So does a sequence holding a character outside the amino-acid alphabet (residue letters in either case, `*`, `-`, `.`, `_`, `~`): a digit, whitespace, other punctuation or a non-ASCII character. It is not aligned, keeps its text in `sequence`, and gracer prints a one-time warning naming the first such sequence; `to_pandas()` and the AIRR writers put it in the `sequence_id` column. `unnumbered_domains` counts domains the aligner found but the numbering scheme could not number: a region needed more insertion codes than the scheme has (see [long CDRs](numbering-schemes.md#long-cdrs-and-insertion-codes)), or a shark VNAR hit under a scheme or CDR definition other than IMGT. They are not in `domains`. All `DomainResult` attributes are also accessible directly on `SequenceResult` as convenience properties that delegate to `domains[0]` and return `None` when no domain was found — `results[0].chain_type` is equivalent to `results[0].domains[0].chain_type`.
+One result per input sequence (`sequence_id`, `sequence`, `domains`, `top_score`, `hit_table`, `unnumbered_domains`, `nucleotide`). `nucleotide` is True on `igblastn`, whose `sequence` is the nucleotide input. `sequence_id` is the first token of the FASTA description, the tabular `id_column` value (else the row index, also used for an empty ID cell), the ID of an `(id, sequence)` pair, or the 0-based index of a plain sequence, always as a string. Tabular cells are read as text, so an ID like `007` keeps its zeros. A missing sequence (an empty CSV/TSV cell, a Parquet null, or `None`/NaN in memory) gives a result with `sequence == ""` and no domains, written as an `annotated=F` row. So does a sequence holding a character outside the amino-acid alphabet (residue letters in either case, `*`, `-`, `.`, `_`, `~`): a digit, whitespace, other punctuation or a non-ASCII character. It is not aligned, keeps its text in `sequence`, and gracer prints a one-time warning naming the first such sequence; `to_pandas()` and the AIRR writers put it in the `sequence_id` column. `unnumbered_domains` counts domains the aligner found but the numbering scheme could not number: a region needed more insertion codes than the scheme has (see [long CDRs](numbering-schemes.md#long-cdrs-and-insertion-codes)), or a shark VNAR hit under a scheme or CDR definition other than IMGT. They are not in `domains`. All `DomainResult` attributes are also accessible directly on `SequenceResult` as convenience properties that delegate to `domains[0]` and return `None` when no domain was found: `results[0].chain_type` is equivalent to `results[0].domains[0].chain_type`.
 
 For **multi-domain sequences** (scFv, bispecifics under `backend="hmmer"`) the convenience properties still return `domains[0]` only; iterate `.domains` for full coverage. A `UserWarning` is emitted the first time this happens so silent data loss is easy to spot.
 
@@ -254,7 +254,7 @@ One numbered variable domain. Multiple `DomainResult` objects appear in `Sequenc
 | `v_mutations` / `j_mutations` | `list[tuple[str, str, str]] \| None` | With `mutations=True`: `(position, germline residue, query residue)` for each difference from the V / J call, positions labelled in the domain's scheme, in sequence order; `[]` for a domain identical to its germline |
 | `v_mutations_ambiguous` / `j_mutations_ambiguous` | `list[str] \| None` | Positions in `v_mutations` / `j_mutations` where another allele tied for the call carries the query's residue |
 | `v_region` / `j_region` | `str \| None` | V/J gene region sequences, including each germline's share of CDR3; `None` without a V / J call (see [CDR3 attribution](#cdr3-attribution)) |
-| `d_call` | `str \| None` | D gene name — IGH, TRB, TRD only (see note below) |
+| `d_call` | `str \| None` | D gene name; IGH, TRB, TRD only (see note below) |
 | `d_call_species` | `str \| None` | Species of the assigned D gene |
 | `d_call_identity` | `float \| None` | Fractional identity of the matched CDR3 stretch to the D germline |
 | `d_aa_mismatch` | `int \| None` | Mismatch count in the matched CDR3 stretch |
@@ -263,7 +263,7 @@ One numbered variable domain. Multiple `DomainResult` objects appear in `Sequenc
 | `d2_call_species` | `str \| None` | Species of the assigned second D gene |
 | `d2_call_identity` | `float \| None` | Fractional identity of the second D gene CDR3 window |
 | `d2_aa_mismatch` | `int \| None` | Mismatch count in the second D gene window |
-| `c_call` | `str \| None` | C gene (isotype) name — populated when the input includes the constant region |
+| `c_call` | `str \| None` | C gene (isotype) name, populated when the input includes the constant region |
 | `c_call_species` | `str \| None` | Species of the assigned C gene |
 | `c_call_identity` | `float \| None` | Fractional identity of the post-J tail to the C germline |
 | `c_aa_mismatch` | `int \| None` | Mismatch count in the scored C region |
@@ -379,7 +379,7 @@ d = results[0].domains[0]
 
 d.v_region  # ...AVYYC + QHSR  (FWR1–FWR3 + 4 V-germline CDR3 residues)
 d.j_region  # T + TFGGGTKVEIK  (1 J-germline CDR3 residue + FWR4)
-# DLPL remains unattributed — the non-templated junction (no D gene in light chains)
+# DLPL remains unattributed: the non-templated junction (no D gene in light chains)
 d.d_region  # None
 ```
 

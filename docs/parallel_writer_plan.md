@@ -10,8 +10,8 @@ backend-side lever, still parked).
 ## The problem
 
 `annotate(fasta → tsv)` ran the alignment in a `multiprocessing.Pool` but did
-everything after it — building AIRR rows, a pandas DataFrame per 50k-row
-chunk, the parquet spill, and the formatted merge — serially on the main
+everything after it (building AIRR rows, a pandas DataFrame per 50k-row
+chunk, the parquet spill, and the formatted merge) serially on the main
 process, with no overlap against the pool.
 
 163,052 OAS heavy sequences, `backend="hmmer"`, `restrict={"H"}`,
@@ -32,7 +32,7 @@ Two stages scale with the column count, so both get worse as a run widens:
 are ~4× more expensive per row at 163k (417 columns) than at 20k (~300).
 
 **Threads do not help.** A prefetch thread draining `stream_with_ids()` into a
-queue while the main thread wrote gave 40.8 s vs 40.7 s — the writer is pure
+queue while the main thread wrote gave 40.8 s vs 40.7 s: the writer is pure
 Python and holds the GIL almost continuously, so the producer never gets
 enough scheduler time to dispatch the next batch and the pool idles. Overlap
 had to come from making the main thread's per-sequence work small.
@@ -41,8 +41,8 @@ had to come from making the main thread's per-sequence work small.
 
 1. **Workers build rows.** `_hmm_align_and_number_worker` and
    `_nw_shared_worker` take an `emit_rows` argument and return
-   `_RowOutput` — rows per unique sequence, numbering layouts first seen in
-   that chunk, the meta-column scan, and the NW truncation warning text —
+   `_RowOutput` (rows per unique sequence, numbering layouts first seen in
+   that chunk, the meta-column scan, and the NW truncation warning text)
    instead of `SequenceResult`s. `_stream_iter` gained two private arguments
    (`_emit_rows`, `_pool_holder`) so `annotate` can drive it in this mode;
    the public `stream()` contract is untouched, and igblast still takes the
@@ -92,7 +92,7 @@ had to come from making the main thread's per-sequence work small.
   it deliberately (each part was told its parent chunk's null/float column set
   and cast to match) because byte-identical output was what made the change
   verifiable. A follow-up switched the writers to pandas' nullable dtypes via
-  `convert_dtypes()`, which fixed the rendering and deleted that machinery —
+  `convert_dtypes()`, which fixed the rendering and deleted that machinery;
   the per-chunk float tracking existed only to reproduce the coercion.
 - **Formatted text comes back through IPC, not files.** Writing parts to disk
   first put a second full copy of the output there (176 MB of `.txt` at 163k).
@@ -128,7 +128,7 @@ noise. `stream()` and `number()` are unaffected.
 Tree-RSS figures are the median of three interleaved runs, sampled at 50 ms
 over the parent plus all descendants and reported as a delta from a
 post-warmup baseline. Run-to-run spread is ±250 MB, so treat the increase as
-"a few hundred MB", not a precise figure — an earlier, coarser measurement of
+"a few hundred MB", not a precise figure. An earlier, coarser measurement of
 this same change (absolute RSS, `ps` per sample) overstated it as ~1 GB.
 
 ### How that compares with other tools
@@ -148,7 +148,7 @@ Same 163k sequences, same harness (whole tree, delta from baseline):
 gracer is not the lightest of these: on numbering alone it uses ~2× antpack
 and ~1.6× immunum, both of which work in-process (C++ and Rust respectively)
 while gracer spawns ten Python workers that each load pyhmmer profiles, numba
-and the germline database — that per-worker baseline, not the writer, is the
+and the germline database; that per-worker baseline, not the writer, is the
 dominant term. It remains far below ANARCI, which is the tool gracer replaced.
 The `annotate` rows also do strictly more work than any other row in the
 table: germline-free numbering *plus* building and writing a ~150 MB
@@ -156,7 +156,7 @@ table: germline-free numbering *plus* building and writing a ~150 MB
 
 The figures above came from an ad-hoc harness because the repo's own memory
 benchmark was sampling the parent process only for gracer, antpack and
-immunum, reporting gracer at 2–5 MB — the parent's bookkeeping, not the Pool
+immunum, reporting gracer at 2–5 MB, the parent's bookkeeping, not the Pool
 workers doing the work. That has since been fixed (`utils.peak_rss_mb` now
 samples the whole tree by default) and the suite re-run, so use
 `python -m benchmarks.performance memory` and

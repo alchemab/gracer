@@ -57,7 +57,7 @@ What changed, in order of impact:
 
 1. **AIRR writing moved into the pool workers**
    (`workers.py`, `output/writers.py`). Row building, the DataFrame, the
-   spill and the formatted merge all ran serially on the main process — ~25 s
+   spill and the formatted merge all ran serially on the main process: ~25 s
    of a 35 s run against 9.5 s of pool time. Workers now return AIRR row
    dicts plus column bookkeeping, the main process only merges bookkeeping and
    spills compressed parts, and the final formatting runs back in the pool.
@@ -118,7 +118,7 @@ HIV bulk heavy, 100k → 2M sequences, MB:
 
 **gracer's footprint is flat in input size; the others' is not.** `stream()`
 holds one batch at a time, so its cost is the ten spawned workers each loading
-pyhmmer profiles, numba and the germline database — about 1.8 GB for `nw`,
+pyhmmer profiles, numba and the germline database, about 1.8 GB for `nw`,
 rising only to 2.8 GB for `hmmer` at 2M. antpack and immunum materialise the
 whole input, so they start far lighter and cross over between 250k and 500k:
 by 2M, immunum uses 2.6× gracer-nw and antpack 2.4×.
@@ -164,7 +164,7 @@ pages once per process, so the 10-core column is an upper bound; gracer spawns
 rather than forks, so its own figures are not inflated this way.
 
 The 1-core column is also ~10× slower (1,472 s against 179 s at 100,000), so it
-is not a practical way to run ANARCI — it is a measurement device.
+is not a practical way to run ANARCI; it is a measurement device.
 
 ### Pool sizing removed the cliff at the gate (September 2026)
 
@@ -189,8 +189,8 @@ hmmer went 94× between 2,000 and 2,500 sequences, for 25% more input; nw went
 355× between 4,000 and 5,000. Ten workers were doing two workers' work.
 
 The fix was to stop treating the total as unknowable. `stream()` and
-`annotate()` now count the input when counting is cheap — `len()` for a list,
-one scan for an uncompressed FASTA/CSV/TSV/Parquet path — and size the pool
+`annotate()` now count the input when counting is cheap (`len()` for a list,
+one scan for an uncompressed FASTA/CSV/TSV/Parquet path) and size the pool
 with the same `_pool_width` rule `number()` uses. Only a genuinely unsized
 input (a generator, a gzipped file) keeps the old gate, and it then *grows* the
 pool with `_GrowingPool` instead of jumping to full width.
@@ -216,9 +216,9 @@ deliberately choosing 8 and 4 workers rather than 10, which is the same trade
 | Area | Change |
 | --- | --- |
 | Hit name decoding | Decoded once per hit rather than repeated per alignment position |
-| Sequence reconstruction | `list.append` + `"".join` instead of string concatenation — eliminates O(n²) allocation |
-| Germline scoring | Vectorised with numpy — up to 200× faster than the previous per-gene Python loop |
-| Result concatenation | `itertools.chain.from_iterable` instead of `sum(generator, [])` — O(n) |
+| Sequence reconstruction | `list.append` + `"".join` instead of string concatenation, which eliminates O(n²) allocation |
+| Germline scoring | Vectorised with numpy, up to 200× faster than the previous per-gene Python loop |
+| Result concatenation | `itertools.chain.from_iterable` instead of `sum(generator, [])`, O(n) |
 | AIRR TSV writes | 1 MB write buffer; single `write()` call per row removes per-row flush overhead |
 
 ---
@@ -235,23 +235,23 @@ Light-chain reads in OAS are almost always complete (< 0.1% affected in 50K sequ
 
 ### Identifying adapter-contaminated sequences
 
-Adapter-contaminated sequences are identified using a **dual-consensus approach**: a sequence is flagged when **both** immunum and ANARCI-II — the two tools with the most aggressive extension behaviour — assign an FWR4 of length ≥ 5 aa that does **not** start with the canonical `WG` motif (conserved at IMGT positions 118–119 in all known human and mouse IGH J alleles). Requiring agreement from two independent annotators avoids mislabelling genuine sequences that happen to have an unusual but real FWR4.
+Adapter-contaminated sequences are identified using a **dual-consensus approach**: a sequence is flagged when **both** immunum and ANARCI-II (the two tools with the most aggressive extension behaviour) assign an FWR4 of length ≥ 5 aa that does **not** start with the canonical `WG` motif (conserved at IMGT positions 118–119 in all known human and mouse IGH J alleles). Requiring agreement from two independent annotators avoids mislabelling genuine sequences that happen to have an unusual but real FWR4.
 
 This approach identifies **2,860 sequences (5.7%)** in the 50K OAS heavy-chain dataset as adapter-contaminated.
 
-For each tool the **false-positive pass rate** is the fraction of adapter-contaminated sequences that produce output passing a `CDR3 ≥ 8 aa AND FWR4 ≥ 8 aa` QC filter — i.e., the fraction that are indistinguishable from complete antibodies under that filter.
+For each tool the **false-positive pass rate** is the fraction of adapter-contaminated sequences that produce output passing a `CDR3 ≥ 8 aa AND FWR4 ≥ 8 aa` QC filter, i.e., the fraction that are indistinguishable from complete antibodies under that filter.
 
 ### How each tool handles adapter-contaminated sequences
 
-**immunum** — extends CDR3 through the entire adapter, assigning the adapter sequence (`PGPGNPGHRLL`, `GAREPWSPSPQ`, …) as FWR4. **97.2% of adapter-contaminated sequences pass** the `CDR3 ≥ 8 AND FWR4 ≥ 8` filter as apparent valid antibodies.
+**immunum**: extends CDR3 through the entire adapter, assigning the adapter sequence (`PGPGNPGHRLL`, `GAREPWSPSPQ`, …) as FWR4. **97.2% of adapter-contaminated sequences pass** the `CDR3 ≥ 8 AND FWR4 ≥ 8` filter as apparent valid antibodies.
 
-**ANARCI-II** — similar extension behaviour: annotates a very long CDR3 or assigns the adapter as FWR4. **97.8% of adapter-contaminated sequences pass** the same filter.
+**ANARCI-II**: similar extension behaviour: annotates a very long CDR3 or assigns the adapter as FWR4. **97.8% of adapter-contaminated sequences pass** the same filter.
 
-**GRACER-HMMER** — the HMM scores the adapter residues poorly and typically produces a short or absent FWR4 on artefact sequences, making them easy to filter by length. **26.0% of adapter-contaminated sequences pass** the length filter.
+**GRACER-HMMER**: the HMM scores the adapter residues poorly and typically produces a short or absent FWR4 on artefact sequences, making them easy to filter by length. **26.0% of adapter-contaminated sequences pass** the length filter.
 
-**GRACER-NW** — the NW profile generally identifies the conserved Trp anchor and halts after a short FWR4 stub on artefact sequences. **25.0% of adapter-contaminated sequences pass** the length filter.
+**GRACER-NW**: the NW profile generally identifies the conserved Trp anchor and halts after a short FWR4 stub on artefact sequences. **25.0% of adapter-contaminated sequences pass** the length filter.
 
-**ANARCI (classic)** — similar conservative behaviour to GRACER. **25.8% of adapter-contaminated sequences pass** the length filter. ANARCI is a useful independent check but not ground truth.
+**ANARCI (classic)**: similar conservative behaviour to GRACER. **25.8% of adapter-contaminated sequences pass** the length filter. ANARCI is a useful independent check but not ground truth.
 
 ### Summary
 
@@ -269,7 +269,7 @@ GRACER and ANARCI classic reject roughly three-quarters of adapter-contaminated 
 
 ### Recommendations for OAS bulk data
 
-- **Prefer GRACER-HMMER or GRACER-NW** for bulk repertoire annotation. Both pass roughly 25% of adapter-contaminated reads under a length filter — comparable to ANARCI classic and dramatically better than immunum or ANARCI-II.
+- **Prefer GRACER-HMMER or GRACER-NW** for bulk repertoire annotation. Both pass roughly 25% of adapter-contaminated reads under a length filter, comparable to ANARCI classic and dramatically better than immunum or ANARCI-II.
 - **Avoid immunum and ANARCI-II** when processing raw bulk data without prior adapter trimming. They annotate adapter sequences as plausible FWR4 at a ~97% rate, producing CDR3/FWR4 lengths indistinguishable from real antibodies.
 - **Add a FWR4 motif check** (`FWR4 starts with WGxG`) on top of any length filter. This removes the majority of the remaining false positives for all tools.
-- **GRACER-NW recovers some real sequences that GRACER-HMMER drops** — particularly heavy chains with very long CDR3 where the HMMER alignment exits CDR3 early. Prefer GRACER-NW when sensitivity on unusual sequences matters more than the absolute minimum false-positive rate.
+- **GRACER-NW recovers some real sequences that GRACER-HMMER drops**, particularly heavy chains with very long CDR3 where the HMMER alignment exits CDR3 early. Prefer GRACER-NW when sensitivity on unusual sequences matters more than the absolute minimum false-positive rate.

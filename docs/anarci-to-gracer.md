@@ -23,11 +23,11 @@ The final section, [Deliberate divergences from ANARCI](#deliberate-divergences-
 - `--restrict-locus` (renamed from ANARCI's `--restrict`) accepts AIRR locus names (`IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD`) (ANARCI's single-letter shortcuts were later dropped)
 - `--ncpu 0` (default) uses all available CPU cores
 - Added `--numbering-only` flag to skip germline assignment and validation for maximum throughput (since inverted: germline assignment is now opt-in, via `--assign-germline`)
-- `--hmmerpath` removed — HMMER binaries are no longer required at run-time
+- `--hmmerpath` removed: HMMER binaries are no longer required at run-time
 
 ## HMM execution
 
-- Replaced external `hmmscan` subprocess with `pyhmmer` (pure-Python HMMER3 bindings) — no system-level HMMER installation required for numbering or building
+- Replaced external `hmmscan` subprocess with `pyhmmer` (pure-Python HMMER3 bindings): no system-level HMMER installation required for numbering or building
 - `hmmbuild` / `hmmpress` replaced by `pyhmmer`
 
 ## Build pipeline
@@ -35,27 +35,27 @@ The final section, [Deliberate divergences from ANARCI](#deliberate-divergences-
 - Germline database building moved out of install time into an explicit `gracer db build` command
 - Build is configured with a preset (`--preset antibody`) or a `build_config.yml` (`gracer db init-config` writes a template)
 - Two germline sources supported and can be mixed per species:
-  - **IMGT/GENE-DB** (default) — downloads snapshots from the [genedb-releases](https://github.com/JamieHeather/genedb-releases) GitHub archive; supports `version: YYYY-MM-DD` to pin a specific snapshot. Preserves the canonical IMGT allele nomenclature ANARCI used, so downstream tooling that expects IMGT names (IgBLAST, published pipelines) needs no changes when migrating.
-  - **OGRDB** — downloads from the [Open Germline Receptor Database](https://ogrdb.airr-community.org) API; evidence-based curation; per-set integer versioning; strain-level filtering. Enable for species where OGRDB's stricter inclusion criteria or exact per-set pinning matter.
+  - **IMGT/GENE-DB** (default): downloads snapshots from the [genedb-releases](https://github.com/JamieHeather/genedb-releases) GitHub archive; supports `version: YYYY-MM-DD` to pin a specific snapshot. Preserves the canonical IMGT allele nomenclature ANARCI used, so downstream tooling that expects IMGT names (IgBLAST, published pipelines) needs no changes when migrating.
+  - **OGRDB**: downloads from the [Open Germline Receptor Database](https://ogrdb.airr-community.org) API; evidence-based curation; per-set integer versioning; strain-level filtering. Enable for species where OGRDB's stricter inclusion criteria or exact per-set pinning matter.
 - OGRDB nucleotide sequences are translated to amino acid and IMGT-gapped (108-position V-region alignment) within the build pipeline
 - Build pipeline scripts have no CLI interface; `cli.py` imports and calls them directly, passing an explicit `output_dir`/`work_dir` so no files are written to the installed package during the build
 - Validation added: unknown species or unavailable OGRDB versions raise a clear error before any download begins
 - `exclude_pseudogenes` and `exclude_partial` filters applied during the build; `exclude_pseudogenes` defaults to `true`, `exclude_partial` to `5prime` (see [build-config.md](build-config.md#default-config))
 - HTTP requests to OGRDB and genedb-releases time out after 10 seconds
-- **J gene `muscle` dependency removed** — `format_j_genes` previously invoked the `muscle` binary to produce a multiple sequence alignment used only to right-anchor sequences against a reference motif. Replaced with direct right-justification of the last 14 characters of each J gene sequence, which is equivalent because IMGT J-REGION sequences are already right-anchored at the conserved C-terminal end. The build pipeline now has no external binary dependencies.
-- **J gene processing is species- and database-agnostic** — the old approach required *Mus musculus* IGHJ3\*01 to be present in the input; a human-only or OGRDB-only build would fail silently. The new approach works for any species combination and germline source.
+- **J gene `muscle` dependency removed**: `format_j_genes` previously invoked the `muscle` binary to produce a multiple sequence alignment used only to right-anchor sequences against a reference motif. Replaced with direct right-justification of the last 14 characters of each J gene sequence, which is equivalent because IMGT J-REGION sequences are already right-anchored at the conserved C-terminal end. The build pipeline now has no external binary dependencies.
+- **J gene processing is species- and database-agnostic**: the old approach required *Mus musculus* IGHJ3\*01 to be present in the input; a human-only or OGRDB-only build would fail silently. The new approach works for any species combination and germline source.
 - `gracer db export-lock` exports a lock file (`gracer-build.lock.yml`) capturing exact germline versions and SHA-256 hashes of the built database for reproducibility
 
 ## Germline assignment
 
 - `germlines.py` (Python `repr` literal) replaced with `germlines.json`; loaded at runtime via `json.load`
-- Species identifiers standardised to underscore-normalised Latin names (e.g. `Homo_sapiens`, `Mus_musculus`) — English common names (`human`, `mouse`, etc.) removed
-- **No D genes in light chains** — D gene assignment is skipped for IGK and IGL; the light-chain CDR3 has no D-gene contribution and assigning one produced spurious results in ANARCI
-- **Species filtering robustness** — adding a species not present in the database no longer silently falls back to all species; an unknown species raises a clear error before any download begins
+- Species identifiers standardised to underscore-normalised Latin names (e.g. `Homo_sapiens`, `Mus_musculus`): English common names (`human`, `mouse`, etc.) removed
+- **No D genes in light chains**: D gene assignment is skipped for IGK and IGL; the light-chain CDR3 has no D-gene contribution and assigning one produced spurious results in ANARCI
+- **Species filtering robustness**: adding a species not present in the database no longer silently falls back to all species; an unknown species raises a clear error before any download begins
 
 ## Output
 
-- Numbered results written as AIRR-schema-conformant TSV — AA subset (replaces the custom text format); see [output-format.md](output-format.md#airr-conformance-note) for the scope
+- Numbered results written as AIRR-schema-conformant TSV, amino-acid subset (replaces the custom text format); see [output-format.md](output-format.md#airr-conformance-note) for the scope
 - Numbered sequences in the TSV output are already aligned; no post-processing step is needed
 - Sequence and region columns use the `_aa` suffix (e.g. `sequence_aa`, `cdr1_aa`) for consistency with the AIRR schema
 - FWR and CDR region columns (`fwr1_aa`–`fwr4_aa`, `cdr1_aa`–`cdr3_aa`) appended when `--regions` / `annotate_regions=True` is passed
@@ -64,12 +64,12 @@ The final section, [Deliberate divergences from ANARCI](#deliberate-divergences-
 
 ## Performance
 
-- **Eliminated redundant `.decode()` calls in `_parse_hmmer_query`** — each HMMER hit name was decoded from bytes to `str` three or four times per hit. The name is now decoded once upfront and passed through the pipeline, removing tens of millions of superfluous conversions at scale.
-- **Fixed O(n²) string concatenation in `validate_numbering`** — replaced `nseq += a.replace("-", "")` with `list.append` + `"".join`.
+- **Eliminated redundant `.decode()` calls in `_parse_hmmer_query`**: each HMMER hit name was decoded from bytes to `str` three or four times per hit. The name is now decoded once upfront and passed through the pipeline, removing tens of millions of superfluous conversions at scale.
+- **Fixed O(n²) string concatenation in `validate_numbering`**: replaced `nseq += a.replace("-", "")` with `list.append` + `"".join`.
 
 ## Numbering schemes
 
-- `schemes.py` refactored — the dispatch table replaces the previous if/elif chain
+- `schemes.py` refactored: the dispatch table replaces the previous if/elif chain
 
 ## Testing
 
@@ -113,7 +113,7 @@ carries no insertions:
 # both implementations compute the renumbering first
 _numbering[4] = _renumber_h_cdr2(_regions[4])
 ...
-else:                              # FW3 has no insertions — the common case
+else:                              # FW3 has no insertions: the common case
     _numbering[4] = _regions[4]    # ANARCI: overwrites the value computed above
 ```
 
@@ -122,7 +122,7 @@ else:                              # same branch in GRACER
     _numbering[5] = _regions[5]    # a no-op, so the renumbering survives
 ```
 
-Index 5 (FW3) was evidently meant — `_numbering[5]` is already `_regions[5]` from
+Index 5 (FW3) was evidently meant: `_numbering[5]` is already `_regions[5]` from
 the initialisation, so the intended statement did nothing. The effect of the
 overwrite is that a CDR2 whose raw alignment carries a spurious insertion plus a
 compensating deletion is left as-is instead of being normalised:
@@ -144,7 +144,7 @@ Grounds for treating this as an ANARCI defect and not a convention:
   discards it, and only on this branch.
 - anarcii, from the same authors as ANARCI, writes the branch as
   `regions[4] = regions[4]`. It mutates a single `regions` list, so that is a
-  genuine no-op and its renumbering survives — the upstream lineage documents a
+  genuine no-op and its renumbering survives. The upstream lineage documents a
   no-op as the intent.
 - On the 12 of 19,920 OAS heavy domains where the index changes the answer, no
   independent tool matches ANARCI on a single sequence:
@@ -165,7 +165,7 @@ of which previously had an empty `cdr2`. Only consumers reading raw numbering
 positions see a difference.
 
 The ANARCI snapshots still pass, and for two independent reasons. None of the four
-Martin-heavy therapeutic VHs in the suite reaches this branch at all — each has
+Martin-heavy therapeutic VHs in the suite reaches this branch at all: each has
 FW3 of 38 residues, i.e. 3 insertions, so all four take the `if` arm. And even if
 they did reach it, each already has a 9-residue CDR2 whose raw alignment matches
 what `_renumber_h_cdr2` would produce, so the overwrite would be a no-op for them.
@@ -183,7 +183,7 @@ code at that position instead, so keys stay unique. antpack never produces a
 duplicate in 20,000 sequences and immunum's dict-shaped API cannot represent one;
 ANARCI duplicates on 15 of 15 of the same sequences.
 
-This matters because any dict-keyed consumer silently drops one of the two — in
+This matters because any dict-keyed consumer silently drops one of the two. In
 GRACER the AIRR writer did, losing a residue from the written row while
 `.numbering` and the region properties kept both.
 
@@ -199,14 +199,14 @@ error.
 ### FW3 positions no longer shift when an alignment starts mid-region
 
 `_number_regions` corrects `rels_list[region]` by one for each `"I"` state of that
-region, applied as the state arrives — in the match branch, or in the deletion
-branch when the alignment gaps it. HMMER emits states only from the alignment's
+region, applied as the state arrives (in the match branch, or in the deletion
+branch when the alignment gaps it). HMMER emits states only from the alignment's
 first state onward, so a state *before* the alignment begins arrives as neither
 and its correction was silently lost, leaving every position in that region one
 too high.
 
 Demonstrated by truncating a full-length VH from the N-terminus one residue at a
-time and tracking the same physical residue — the conserved pre-CDR3 Cys:
+time and tracking the same physical residue, the conserved pre-CDR3 Cys:
 
 | truncation | 0–64 | **65** | 66–68 |
 |---|---|---|---|
@@ -227,7 +227,7 @@ matching **no** reference tool to matching immunum 14/14 and anarcii 12/14;
 ANARCI matches neither before nor after. Region annotations are unchanged for
 chothia and martin; kabat shifts 7 domains, where the corrected leading residue
 moves from position 66 to 65 and kabat's `cdr2` span reaches 65 (chothia's stops
-at 56). 8 domains still number that Cys at 93 — correctly, since immunum agrees
+at 56). 8 domains still number that Cys at 93, correctly, since immunum agrees
 with 93 on all 8.
 
 This also removes the collisions at source, which is why the guard above is now
@@ -239,7 +239,7 @@ Every scheme places a CDR from its **length**, gapping or inserting around a fix
 anchor and holding both ends of the loop. That is right for a CDR the alignment saw
 in full. It is wrong when the alignment started or stopped *inside* the CDR: the
 length is then an artefact of where HMMER ran out, and relabelling asserts an extent
-never observed — inventing interior gaps and pushing the surviving tail onto the
+never observed, inventing interior gaps and pushing the surviving tail onto the
 positions that abut FR4.
 
 The commonest trigger is a bulk read whose CDR3 is complete but whose FR4 is a
@@ -255,7 +255,7 @@ translated library primer, so there is no FR4 for HMMER to align through:
 |---|---|---|---|---|---|---|---|
 | `_regions[5]` from HMMER | C | A | R | D | E | T | I |
 
-ANARCI then relabels it as a six-residue CDR3 — `105 A`, `106 R`, `107 D`, seven
+ANARCI then relabels it as a six-residue CDR3: `105 A`, `106 R`, `107 D`, seven
 gaps, `115 E`, `116 T`, `117 I`. GRACER keeps HMMER's assignment whenever the CDR is
 not bounded by an aligned state on both sides (`cdr_is_bounded` in
 [`schemes/_base.py`](../gracer/numbering/schemes/_base.py)). The test is
@@ -290,7 +290,7 @@ residue's canonical position. On 5,971 OAS heavy domains (ERR220445):
 | Misplaced CDR3 residues | 1,258 | **801** (−36%) |
 
 Per domain: 211 improved, 33 regressed. The regressions are CDR3s that are genuinely
-short *and* unbounded, where the length-based guess happened to be right — a 6:1
+short *and* unbounded, where the length-based guess happened to be right: a 6:1
 trade, not a clean win. Second, independent check against IMGT's own 128-column
 reference gapping on 298 human IGHV germlines, whose CDR3 is unbounded by
 construction: the V-CDR3 tail (105–108) goes from **47.6%** to **93.8%** agreement,
@@ -300,14 +300,14 @@ with FR1/CDR1/FR2/CDR2 at 100% and FR3 at 99.98% throughout.
 every changed domain (1,298 across five schemes), and germline V/J/D calls, chain
 type and bit score are unchanged. Affected domains per 5,972 OAS heavy: imgt 325,
 chothia/kabat/martin 241, aho 250; light chains 0 of 5,999. **This does not recover
-the dropped residues** — `cdr3` still reads `ARDETI` rather than
+the dropped residues**: `cdr3` still reads `ARDETI` rather than
 `ARDETIVGTPNPFNWFDP`. The truncation is an alignment-coverage problem; this change
 only stops GRACER from also mislabelling the residues it did keep.
 
 **Deliberately not applied to CDR1/CDR2 outside IMGT.** The defect is identical in
 the Chothia/Kabat/Martin CDR1 and CDR2 helpers, but their CDR *blocks* are wider
-than the regions `_REGION_DEFS` annotates — the Chothia CDR1 block spans 23–33
-against a `cdr1` of 26–32 — so guarding them moves residues across region
+than the regions `_REGION_DEFS` annotates (the Chothia CDR1 block spans 23–33
+against a `cdr1` of 26–32), so guarding them moves residues across region
 boundaries (97–155 domains per 5,972), which needs its own ground truth before it
 can be justified. AHo needs care for a second reason: its `region_string` contains
 no `G`, so region index 6 is structurally always empty and an index-arithmetic

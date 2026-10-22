@@ -27,7 +27,7 @@ Script: [benchmarks/qualitative/nw_hmmer_score_calibration.py](../benchmarks/qua
    extract `d.bitscore` from `domains[0]` for each sequence.
 3. Join on sequence. Keep rows where both backends returned a domain and
    agreed on chain type + species (so both scores come from the same profile
-   family — off-target hits are dropped as noise).
+   family; off-target hits are dropped as noise).
 4. Report per-chain and per-profile stats on `delta = hmmer_bitscore − nw_bitscore`
    plus its correlation with sequence length.
 
@@ -38,7 +38,7 @@ scan.
 
 ## Result
 
-**The "small offset" is ~18.5 bits — roughly 23% of the default threshold of
+**The "small offset" is ~18.5 bits, roughly 23% of the default threshold of
 80.** The NW backend's log2-odds scores are consistently *higher* than the
 HMMER bit-scores for the same sequence and the same winning profile.
 
@@ -67,7 +67,7 @@ n = 3,500 (see "Related pain point surfaced" below).
 | L profile (2000 real lambda + 2840 TCR-β) | 4,840 | −15.18 | **5.49** |
 
 The std jumps from ~1.5 → ~5.5 bits once off-target profile hits are
-included. Not a calibration problem — a symptom of scoring semantics
+included. Not a calibration problem but a symptom of scoring semantics
 diverging more when the profile doesn't fit the sequence well. Calibration
 should be measured against on-target hits only.
 
@@ -167,6 +167,6 @@ No null pressure: residue-shuffled copies of every query score at most 13
 ## Output artefacts
 
 - Script: [benchmarks/qualitative/nw_hmmer_score_calibration.py](../benchmarks/qualitative/nw_hmmer_score_calibration.py)
-- Per-sequence TSV: `benchmarks/qualitative/results/nw_hmmer_score_calibration.tsv` —
+- Per-sequence TSV: `benchmarks/qualitative/results/nw_hmmer_score_calibration.tsv`,
   not committed (`benchmarks/qualitative/results/` is gitignored); regenerate by
   running the script above.

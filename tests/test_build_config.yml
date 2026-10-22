@@ -1,12 +1,14 @@
 # Minimal build config for testing — uses IMGT/GENE-DB with a pinned release so
-# builds are reproducible and match the production `--preset antibody` default
-# (single static GitHub-hosted file, no per-set REST round-trips). Only Homo
-# sapiens is included to keep build time short.
+# builds are reproducible. The release is the production presets' GENE-DB pin
+# (_PRESET_GENEDB_VERSION in gracer/germline_db/builder/config.py), so the tests
+# see the germlines users get; test_build checks the two stay equal. A single
+# static GitHub-hosted file, no per-set REST round-trips. Only Homo sapiens is
+# included to keep build time short.
 schema_version: 1
 
 gene_db:
   enabled: true
-  version: "2026-05-11"
+  version: "2026-09-14"
   species:
     - label: Homo sapiens
       loci: [IGH, IGK, IGL, TRA, TRB]

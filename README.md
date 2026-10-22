@@ -5,7 +5,7 @@
 - **AIRR-schema-conformant TSV (amino-acid subset)** — output follows the [AIRR Community rearrangement schema](https://docs.airr-community.org/en/stable/datarep/rearrangements.html) for the amino-acid-derivable fields; nucleotide-mandatory fields (`sequence`, `sequence_alignment`, `germline_alignment`, `junction`, CIGARs) are unavailable from AA input. This is not equivalent to formal AIRR Software WG endorsement. See [docs/output-format.md](docs/output-format.md#airr-conformance-note).
 - **No external binaries** — HMM operations use [pyhmmer](https://pyhmmer.readthedocs.io); no HMMER3 or muscle installation required
 - **Optimised post-processing** — vectorised germline scoring and O(n) result handling for higher throughput
-- **Profile NW backend** — profile Needleman-Wunsch alignment engine (~3x faster than pyhmmer per CPU core)
+- **Profile NW backend** — profile Needleman-Wunsch alignment engine (~4.5× faster end-to-end than the default `hmmer` backend; see [Performance](docs/performance.md))
 - **IgBLAST engines** — `--backend igblastp` (amino-acid input) and `--backend igblastn` (nucleotide input) route through [NCBI IgBLAST](https://ncbi.github.io/igblast/) for V/J/D assignment and FWR/CDR annotation in a single pass
 
 ---
@@ -19,6 +19,13 @@ pip install gracer
 After installing, build the germline HMM database (required before numbering):
 
 ```bash
+gracer db build --preset antibody
+```
+
+The database is written inside the installed package by default, so an upgrade or reinstall deletes it and a read-only install cannot hold it. To keep it elsewhere, set `GRACER_DB_DIR` wherever you build and wherever you run gracer:
+
+```bash
+export GRACER_DB_DIR=~/.local/share/gracer/db
 gracer db build --preset antibody
 ```
 
@@ -102,6 +109,7 @@ gracer db build --build-config gracer-build.lock.yml
 | Performance, backends, and benchmark | [docs/performance.md](docs/performance.md) |
 | How it works (internals) | [docs/how_it_works.md](docs/how_it_works.md) |
 | ANARCI to GRACER | [docs/anarci-to-gracer.md](docs/anarci-to-gracer.md) |
+| Changelog | [CHANGELOG.md](CHANGELOG.md) |
 
 ---
 

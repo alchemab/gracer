@@ -11,6 +11,9 @@ import pytest
 
 from gracer.output.columns import Columns, delimited_text, parquet_table
 
+# Neither the network nor the test database (see conftest.build_database).
+pytestmark = pytest.mark.offline
+
 
 def _cols(**meta):
     n = len(next(iter(meta.values())))

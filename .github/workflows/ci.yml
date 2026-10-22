@@ -53,3 +53,54 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: uv run pytest tests/
+
+  # The suite against the oldest dependency versions pyproject.toml allows, so
+  # the floors stay true rather than copied forward.
+  lowest-deps:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install the lowest direct dependency versions
+        run: |
+          uv venv
+          uv pip install --resolution lowest-direct -e ".[dev]"
+
+      - name: Run tests
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .venv/bin/pytest tests/
+
+  # Build the sdist and wheel and run gracer from the installed wheel, so a
+  # package-data file missing from the distribution fails here, not after release.
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+
+      - name: Build sdist and wheel
+        run: uv build
+
+      - name: Install the wheel into a clean environment
+        run: |
+          uv venv "$RUNNER_TEMP/wheel"
+          VIRTUAL_ENV="$RUNNER_TEMP/wheel" uv pip install dist/*.whl
+
+      - name: Build a database and validate from the wheel
+        working-directory: ${{ runner.temp }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GRACER_DB_DIR: ${{ runner.temp }}/db
+        run: |
+          wheel/bin/gracer db build --preset antibody
+          wheel/bin/gracer validate

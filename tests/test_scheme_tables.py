@@ -11,6 +11,9 @@ from gracer.numbering import StateVector
 from gracer.numbering.schemes import SCHEMES, number
 from gracer.numbering.schemes.tables import Anchored, FromStart
 
+# Neither the network nor the test database (see conftest.build_database).
+pytestmark = pytest.mark.offline
+
 # Conserved residues by IMGT state, and where each scheme puts them: the
 # first Cys, the Trp of FR2, the second Cys, and the F/W opening the FR4
 # [FW]G.G motif. (Chothia, Kabat and Martin agree outside the CDRs.)

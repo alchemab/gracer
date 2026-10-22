@@ -11,12 +11,15 @@ at most a stray temporary directory, and a ``gracer`` invoked from another
 shell during the run still sees the user's build.
 """
 
+import atexit
 import os
 import shutil
 import tempfile
 from pathlib import Path
 
 _TEST_DB_ROOT = Path(tempfile.mkdtemp(prefix="gracer_test_db_"))
+# Also on a run whose session fixture never starts (--collect-only, -k with no match).
+atexit.register(shutil.rmtree, _TEST_DB_ROOT, ignore_errors=True)
 os.environ["GRACER_DB_DIR"] = str(_TEST_DB_ROOT / "database")
 
 import pytest  # noqa: E402
@@ -51,8 +54,19 @@ def _restore_db(src: Path) -> None:
 
 
 @pytest.fixture(scope="session", autouse=True)
-def build_database():
-    """Build the test database into its own directory; delete it on teardown."""
+def build_database(request):
+    """Build the test database into its own directory; delete it on teardown.
+
+    Skipped when every selected test is marked ``offline``, so ``pytest -m
+    offline`` runs with no network and no database.
+    """
+    if all(item.get_closest_marker("offline") for item in request.session.items):
+        try:
+            yield
+        finally:
+            shutil.rmtree(_TEST_DB_ROOT, ignore_errors=True)
+        return
+
     # Something imported gracer.paths before this module set the variable
     # (a plugin, or an import above the os.environ line): the build would
     # overwrite the user's database.

@@ -22,6 +22,9 @@ from gracer.output.regions import (
     extract_regions,
 )
 
+# Neither the network nor the test database (see conftest.build_database).
+pytestmark = pytest.mark.offline
+
 # Transcribed from Supplementary Table S3. Provenance is in §S3: `chothia` is
 # the bioinf.org.uk consensus published since its 2021-06-28 revision,
 # `chothia_legacy` the wider interpretation that revision superseded, and `martin`

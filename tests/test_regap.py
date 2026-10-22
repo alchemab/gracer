@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import pytest
+
 from gracer.germline_db.alignments import regap
+
+# Neither the network nor the test database (see conftest.build_database).
+pytestmark = pytest.mark.offline
 
 # IGHV1-2*02 as IMGT gaps it (columns 1-108, '.' = gap): FR1 gap at 10, CDR1
 # gaps at 31-34, CDR2 gaps at 60-61, FR3 gap at 73.

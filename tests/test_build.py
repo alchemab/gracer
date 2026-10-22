@@ -245,6 +245,12 @@ def test_lockfile_keeps_ogrdb_loci(tmp_path):
     ]
 
 
+def test_test_database_uses_the_preset_genedb_release():
+    """The suite numbers against the GENE-DB release users get from a preset."""
+    cfg = yaml.safe_load((Path(__file__).parent / "test_build_config.yml").read_text())
+    assert cfg["gene_db"]["version"] == _PRESET_GENEDB_VERSION
+
+
 @pytest.mark.network
 def test_genedb_mouse_ig_is_complete(tmp_path):
     """The vertebrate preset's bare ``Mus musculus`` label must reach the

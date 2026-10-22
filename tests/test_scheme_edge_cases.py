@@ -15,7 +15,14 @@ from _data import ANARCI_OUTPUT_DIR, load_reference_numbering
 from gracer import number
 from gracer.numbering import StateVector
 from gracer.numbering.schemes import _base
-from gracer.runner.domains import _number_sequence_from_alignment
+
+
+def _number(sv, seq, scheme="imgt", chain=None):
+    """One aligned domain numbered under ``scheme``'s table for ``chain``."""
+    from gracer.numbering.schemes import SCHEMES, number
+
+    return number(sv, seq, SCHEMES[scheme][chain])
+
 
 # name -> (sequence, schemes pinned to ANARCI, leading residues ANARCI leaves unaligned)
 EDGE_CASES = {
@@ -198,7 +205,7 @@ def test_chothia_light_fw3_first_deletion_goes_on_68(deleted, gap_at_68):
     """A 33-residue FW3 takes its one deletion at 68 wherever the alignment put
     it (IMGT 74 here). Matches ANARCI 1.3's number_chothia_light."""
     sv, seq = _light_state_vector(deleted)
-    numbering, _s, _e = _number_sequence_from_alignment(sv, seq, "chothia", "K")
+    numbering, _s, _e = _number(sv, seq, "chothia", "K")
     fw3 = {p: a for p, a in numbering if 55 <= p[0] <= 88}
     assert (fw3[(68, " ")] == "-") is gap_at_68
     assert all(a != "-" for p, a in fw3.items() if p != (68, " "))
@@ -212,7 +219,7 @@ def test_four_residue_light_cdr2_takes_51_to_54(scheme, chain):
     51-54; the aligned labels would be 51, 51A and a gap at 52, and 51A is not
     a light-chain position in these schemes."""
     sv, seq = _light_state_vector(extra_deletions=(65,), matched=(58,))
-    numbering, _s, _e = _number_sequence_from_alignment(sv, seq, scheme, chain)
+    numbering, _s, _e = _number(sv, seq, scheme, chain)
     cdr2 = [(p, aa) for p, aa in numbering if 50 <= p[0] <= 55]
     assert [p for p, _ in cdr2 if p[0] in (51, 52, 53, 54)] == [
         (51, " "),
@@ -260,10 +267,36 @@ def test_overlong_cdr3_is_declined_by_the_scheme(scheme, longest, chain):
     if isinstance(longest, dict):
         longest = longest[chain]
     sv, seq = _cdr3_insertions(longest - 13)
-    assert _number_sequence_from_alignment(sv, seq, scheme, chain)[0]
+    assert _number(sv, seq, scheme, chain)[0]
 
     sv, seq = _cdr3_insertions(longest - 13 + 1)
-    assert _number_sequence_from_alignment(sv, seq, scheme, chain)[0] == []
+    assert _number(sv, seq, scheme, chain)[0] == []
+
+
+def _fwr3_insertions(n: int):
+    sv, idx = [], 0
+    for i in range(1, 129):
+        sv.append(((i, "m"), idx))
+        idx += 1
+        if i == 80:
+            for _ in range(n):
+                sv.append(((80, "i"), idx))
+                idx += 1
+    return StateVector.from_pairs(sv), "".join("ACDEFGHIKLMNPQRSTVWY"[k % 20] for k in range(idx))
+
+
+@pytest.mark.parametrize("scheme", ["imgt", "chothia", "kabat", "martin", "aho"])
+def test_overlong_framework_insertion_declines_only_that_domain(scheme):
+    """Framework insertion codes cannot wrap, so past ZZ the scheme declines
+    the domain; the rest of the batch must still be numbered, not abort."""
+    from gracer.numbering.schemes import SCHEMES, number_batch
+
+    table = SCHEMES[scheme]["H"]
+    bad, bad_seq = _fwr3_insertions(60)
+    good, good_seq = _cdr3_insertions(0)
+    got_bad, got_good = number_batch([bad, good], [bad_seq, good_seq], [table, table])
+    assert list(got_bad[0]) == []
+    assert list(got_good[0])
 
 
 @pytest.mark.parametrize("chain,anchor,base", [("H", 100, 10), ("K", 95, 9)])
@@ -272,7 +305,7 @@ def test_cdr3_insertion_codes_continue_past_z_in_order(scheme, chain, anchor, ba
     """Past Z the anchor's codes run AA, BB, ... in sequence order. A string
     sort of the labels would put AA straight after A."""
     sv, seq = _cdr3_insertions(40)  # a 53-residue CDR3
-    numbering = _number_sequence_from_alignment(sv, seq, scheme, chain)[0]
+    numbering = _number(sv, seq, scheme, chain)[0]
     codes = [c for (p, c), a in numbering if p == anchor and c != " " and a != "-"]
     assert codes == _base.alphabet[: 53 - base]
 

@@ -5,6 +5,7 @@ top.
 """
 
 import contextlib
+import copy
 import logging
 import math
 import os
@@ -14,10 +15,11 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, TypeVar
 
 from ..annotation.germline import _ensure_loaded
-from ..io import _iter_id_seq_pairs
-from ..models import GracerResults, SequenceResult
+from ..io import _iter_id_seq_pairs, _missing_input
+from ..models import DomainResult, GracerResults, SequenceResult
 from .domains import (
     _as_chain_set,
+    _check_species,
     _resolve_restrict,
     _restrict_for_definition,
     _validate_cdr_definition,
@@ -92,6 +94,25 @@ def _validate_backend(backend: str) -> None:
         )
 
 
+def _validate_call(
+    backend: str,
+    scheme: str,
+    restrict: Iterable[str] | None,
+    cdr_definition: str | None,
+    species: Iterable[str] | None,
+) -> None:
+    """Check a call's options before any input is read, so a typo fails at
+    once rather than after a large file has been scanned."""
+    _validate_backend(backend)
+    _check_species(species)
+    if backend in ("hmmer", "nw"):
+        checked = _validate_scheme(scheme)
+        _resolve_restrict(restrict, checked)
+        _validate_cdr_definition(cdr_definition, checked)
+    else:
+        _as_chain_set(restrict)
+
+
 def _resolve_ncpu(ncpu: int | None) -> int:
     """None or 0 both mean "use all cores", matching the CLI's ncpu=0."""
     return ncpu or os.cpu_count() or 1
@@ -105,13 +126,26 @@ def _igblast_runner(backend: str) -> Callable[..., list[SequenceResult]]:
     return run_igblastp if backend == "igblastp" else run_igblastn
 
 
-def _for_input(result: SequenceResult, sequence: str, sequence_id: str) -> SequenceResult:
-    """*result* as its own object for one input occurrence; duplicates in the
-    input were aligned once and share their domains. Built directly rather
-    than with dataclasses.replace, which costs ~3x as much per sequence."""
+def _own_domain(domain: DomainResult) -> DomainResult:
+    """A copy of *domain* whose ``germlines`` can be changed without touching
+    the original; the numbering and cached regions are never changed in
+    place, so they stay shared."""
+    own = copy.copy(domain)
+    own.germlines = domain.germlines.copy()
+    return own
+
+
+def _for_input(
+    result: SequenceResult, sequence: str, sequence_id: str, repeat: bool = False
+) -> SequenceResult:
+    """*result* as its own object for one input occurrence. Duplicates in the
+    input were aligned once: the first occurrence keeps the domains, and each
+    *repeat* gets copies, so changing one result never changes another.
+    Built directly rather than with dataclasses.replace, which costs ~3x as
+    much per sequence."""
     return SequenceResult(
         sequence=sequence,
-        domains=result.domains,
+        domains=[_own_domain(d) for d in result.domains] if repeat else result.domains,
         top_score=result.top_score,
         hit_table=result.hit_table,
         unnumbered_domains=result.unnumbered_domains,
@@ -277,12 +311,17 @@ def number(
     ``j_region`` follow the definition while the numbering, D calls and the
     position-based fields follow ``scheme``. Only IMGT defines TCR and VNAR
     CDRs: under any other definition TCR chains are skipped when ``restrict``
-    is unset, and an explicit TCR ``restrict`` or a VNAR hit raises
-    SchemeError. Ignored by igblast backends.
+    is unset, an explicit TCR ``restrict`` raises SchemeError, and a VNAR hit
+    is left out (counted in ``unnumbered_domains``), as under a non-IMGT
+    scheme. Ignored by igblast backends.
 
-    ``batch_size`` controls how many unique sequences are passed to the scanner at once.
+    ``batch_size`` is the batch the serial ``nw`` path aligns at a time. The
+    ``hmmer`` backend scans every unique sequence in one call (pyhmmer threads
+    it), and a pool takes the whole input in one dispatch: number() keeps
+    every result in memory, so smaller batches would bound nothing. Use
+    :func:`stream` for bounded memory.
     """
-    _validate_backend(backend)
+    _validate_call(backend, scheme, restrict, cdr_definition, species)
 
     pairs = list(_iter_id_seq_pairs(sequences, sequence_column, id_column))
     sequence_ids = [i for i, _ in pairs]
@@ -400,12 +439,12 @@ def number(
     # Pooled results were all unpickled in this process; expanding them to
     # input order allocates as much again, so it gets the same GC guard.
     with _gc_paused() if pool_width > 1 else contextlib.nullcontext():
-        return GracerResults(
-            [
-                _for_input(unique_results[unique_idx], s, sid)
-                for s, sid, unique_idx in zip(seqs, sequence_ids, original_to_unique)
-            ]
-        )
+        seen = bytearray(len(unique_results))
+        out = []
+        for s, sid, unique_idx in zip(seqs, sequence_ids, original_to_unique):
+            out.append(_for_input(unique_results[unique_idx], s, sid, bool(seen[unique_idx])))
+            seen[unique_idx] = 1
+        return GracerResults(out)
 
 
 def stream(
@@ -454,13 +493,9 @@ def stream(
     """
     # Fail here, at the call, rather than on the first next(): the generator
     # below runs nothing until it is consumed, and counting a file reads it.
-    _validate_backend(backend)
-    if backend in ("hmmer", "nw"):
-        checked = _validate_scheme(scheme)
-        _resolve_restrict(restrict, checked)
-        _validate_cdr_definition(cdr_definition, checked)
+    _validate_call(backend, scheme, restrict, cdr_definition, species)
     if isinstance(input, (str, Path)) and not Path(input).is_file():
-        raise FileNotFoundError(f"Input file not found: {str(input)!r}")
+        raise _missing_input(input)
     return _stream_iter(
         _iter_id_seq_pairs(input, sequence_column, id_column),
         ncpu=ncpu,
@@ -512,10 +547,12 @@ def _stream_iter(
     :class:`_RowBatch` per batch — AIRR rows built inside the pool workers —
     instead of SequenceResults. With
     ``_pool_holder`` given, any Pool this generator spawns is stored under
-    ``"pool"`` and left running for the caller to reuse (for formatting the
-    output parts) and terminate.
+    ``"pool"`` and left running for the caller, which sizes its formatting
+    pool from it and then terminates it (see
+    ``output.parallel_writer._formatting_pool``).
     """
     ncpu = _resolve_ncpu(ncpu)
+    _check_species(species)
 
     # The igblast backends never see the rows mode — annotate() routes only
     # hmmer/nw there.
@@ -557,8 +594,10 @@ def _stream_iter(
         """Expand one batch's unique results back to input order."""
         if _emit_rows is None:
             _maybe_notify_unnumbered(unique_out, scheme)
+            seen = bytearray(len(unique_out))
             for s, sid, unique_idx in zip(batch, ids, batch_to_unique):
-                yield _for_input(unique_out[unique_idx], s, sid)
+                yield _for_input(unique_out[unique_idx], s, sid, bool(seen[unique_idx]))
+                seen[unique_idx] = 1
         else:
             rb = _row_batch(unique_out, ids, batch_to_unique)
             _notify_unnumbered(rb.unnumbered, scheme)

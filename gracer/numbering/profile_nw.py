@@ -167,47 +167,21 @@ def _narrow_encoded(
     return [p for p in group if p.species in species] or group
 
 
-def predict_chain_types(
-    seqs: list[str],
-    profiles: list[Profile],
-    ncpu: int = 1,
-) -> list[str | None]:
-    """Predict the chain-class bucket per sequence with the ungapped scorer.
-
-    Returns a list parallel to ``seqs`` with each entry drawn from the keys of
-    :data:`CHAIN_BUCKETS` (currently 'H', 'KL', 'TR') or ``None`` when the
-    sequence is unclassifiable, too close between two buckets, or long enough
-    to hold more than one domain (falling back to a full HMMER scan).
-    Fans out over threads — Numba's nogil=True allows true thread parallelism.
-    profiles must contain all chain types (not pre-filtered by chain type) so
-    that the margin test can see the runner-up bucket.
-    """
-    if not profiles:
-        return [None] * len(seqs)
-    _maybe_notify_jit_compile()
-    pssms, lengths = _stack_pssms(profiles)
-    bucket_cols = _bucket_columns(profiles)
-
-    def _chunk_classify(chunk: list[str]) -> list[str | None]:
-        # An unalignable sequence is scored as empty: unclassifiable, so None.
-        encs = [_encode(s if is_alignable(s) else "") for s in chunk]
-        offsets = np.zeros(len(encs) + 1, dtype=np.int64)
-        np.cumsum([len(e) for e in encs], out=offsets[1:])
-        flat = np.concatenate(encs) if encs else np.empty(0, dtype=np.int32)
-        scores = _ungapped_scores_batch(flat, offsets, pssms, lengths)
-        return _decide_buckets(scores, np.diff(offsets), bucket_cols)
-
-    return [r for part in map_chunks(_chunk_classify, seqs, ncpu) for r in part]
-
-
 def predict_scan_targets(
     seqs: list[str],
     profiles: list[Profile],
     ncpu: int = 1,
 ) -> list[tuple[str, frozenset[str]] | None]:
-    """:func:`predict_chain_types`, plus the species worth scanning within the
-    predicted bucket (see ``profiles._decide_species``), from the same scores.
-    None where the bucket is None."""
+    """Predict, per sequence, the chain-class bucket and the species worth
+    scanning within it, with the ungapped scorer.
+
+    Each entry is ``(bucket, species)``: a key of :data:`CHAIN_BUCKETS`
+    ('H', 'KL', 'TR') and the species scoring near the bucket's top (see
+    ``profiles._decide_species``). None when the sequence is unclassifiable,
+    too close between two buckets, or long enough to hold more than one
+    domain (a full scan then). Fans out over threads (Numba's nogil=True).
+    ``profiles`` must hold every chain type, not pre-filtered, so the margin
+    test can see the runner-up bucket."""
     if not profiles:
         return [None] * len(seqs)
     _maybe_notify_jit_compile()

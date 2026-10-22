@@ -267,8 +267,11 @@ def align_embeddings(
     # Position of each residue cell within its domain, counted over every
     # column of the frame (counting over `positions` would shift a subset).
     rank = np.cumsum(is_residue, axis=1, dtype=np.int32) - 1
-    start = pd.to_numeric(df["sequence_start"], errors="coerce").to_numpy(dtype=float)
-    end = pd.to_numeric(df["sequence_end"], errors="coerce").to_numpy(dtype=float)
+    # na_value: pandas before 2.2 refuses to turn a nullable Int64 NA into NaN.
+    start = pd.to_numeric(df["sequence_start"], errors="coerce").to_numpy(
+        dtype=float, na_value=np.nan
+    )
+    end = pd.to_numeric(df["sequence_end"], errors="coerce").to_numpy(dtype=float, na_value=np.nan)
     sequences = df["sequence_aa"].to_numpy(dtype=object, na_value="")
     numbered = count > 0
     if (numbered & (np.isnan(start) | np.isnan(end))).any():

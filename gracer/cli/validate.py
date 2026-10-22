@@ -47,6 +47,11 @@ def validate() -> None:
     results = number(seqs, scheme="imgt", assign_germline=True)
 
     failures: list[str] = []
+    if len(seq_ids) != len(_VALIDATE_EXPECTED):
+        # zip would stop at the shorter list and leave the rest unchecked.
+        failures.append(
+            f"example FASTA has {len(seq_ids)} sequences, expected {len(_VALIDATE_EXPECTED)}"
+        )
     for (expected_id, expected_locus, expected_v_prefix), result, sid in zip(
         _VALIDATE_EXPECTED, results, seq_ids
     ):

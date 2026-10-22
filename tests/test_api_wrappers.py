@@ -363,6 +363,20 @@ class TestStreamSequenceIds:
         results = list(stream([("h1", VH), ("l1", VL)], backend="nw"))
         assert [r.sequence_id for r in results] == ["h1", "l1"]
 
+    def test_two_item_lists_are_pairs(self):
+        """``df[["id", "seq"]].values.tolist()`` gives lists, not tuples."""
+        results = list(stream([["h1", VH], ["l1", VL]], backend="nw"))
+        assert [r.sequence_id for r in results] == ["h1", "l1"]
+        assert all(r.domains for r in results)
+
+    def test_missing_pair_id_falls_back_to_the_index(self):
+        results = list(stream([("h1", VH), (None, VL)], backend="nw"))
+        assert [r.sequence_id for r in results] == ["h1", "1"]
+
+    def test_single_sequence_string_names_the_mistake(self):
+        with pytest.raises(FileNotFoundError, match="looks like a single sequence"):
+            list(stream(VH, backend="nw"))
+
     def test_fasta_path_uses_description_token(self, tmp_path):
         p = tmp_path / "in.fasta"
         p.write_text(f">heavy_chain some description\n{VH}\n>light_chain\n{VL}\n")
@@ -997,7 +1011,9 @@ class TestInputEdgeCases:
 
     def test_lowercase_duplicates_share_one_alignment(self):
         a, b = number([VH, VH.lower()], ncpu=1)
-        assert a.domains is b.domains
+        # Aligned once: the repeat gets its own domain objects (so its
+        # germline calls can change independently) over the same numbering.
+        assert a.domains[0].numbering is b.domains[0].numbering
 
     def test_stream_rejects_a_bad_scheme_at_the_call(self):
         with pytest.raises(Exception, match="kabatt"):
@@ -1006,3 +1022,17 @@ class TestInputEdgeCases:
     def test_stream_rejects_a_missing_file_at_the_call(self, tmp_path):
         with pytest.raises(FileNotFoundError):
             stream(str(tmp_path / "missing.fasta"))
+
+
+@pytest.mark.parametrize("entry", ["number", "stream"])
+def test_duplicate_inputs_do_not_share_mutable_domains(entry):
+    """Duplicates are aligned once; changing one result's germline calls must
+    not change another occurrence's."""
+    import gracer
+
+    results = list(getattr(gracer, entry)([VH, VH], ncpu=1, assign_germline=True))
+    first, second = results[0].domains[0], results[1].domains[0]
+    assert first is not second
+    first.germlines["v_gene"] = None
+    assert second.germlines["v_gene"] is not None
+    assert list(first.numbering) == list(second.numbering)

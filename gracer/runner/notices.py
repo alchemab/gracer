@@ -16,8 +16,8 @@ from ..numbering.profiles import (
 )
 
 # ── Domains the scheme could not number (one per process) ───────────────────
-# A domain whose CDR needs more insertion codes than the scheme has is dropped
-# (counted in SequenceResult.unnumbered_domains). The main process prints it:
+# A domain that needs more insertion codes than the scheme has, or a shark
+# VNAR outside IMGT, is dropped (counted in SequenceResult.unnumbered_domains). The main process prints it:
 # annotate()'s pool workers build the rows and hand back a flag instead.
 _unnumbered_notified = False
 
@@ -40,9 +40,10 @@ def _notify_unnumbered(found: bool, scheme: str) -> None:
     print(
         f"gracer: the {scheme} scheme could not number some domains, so they were "
         "left out; a sequence with no other domain is reported as not annotated. "
-        f"A CDR needed more insertion codes than {scheme} has (A-Z, then AA-ZZ): "
-        f"it numbers a heavy CDR3 of up to {_CDR3_LIMIT.get(scheme, '?')} residues "
-        f"(IMGT definition).{hint}",
+        f"Either a region needed more insertion codes than {scheme} has (A-Z, then "
+        f"AA-ZZ; it numbers a heavy CDR3 of up to {_CDR3_LIMIT.get(scheme, '?')} "
+        "residues, IMGT definition), or the domain is a shark VNAR, which only "
+        f"IMGT numbering and the IMGT CDR definition cover.{hint}",
         file=sys.stderr,
         flush=True,
     )

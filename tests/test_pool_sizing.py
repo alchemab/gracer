@@ -146,11 +146,11 @@ class TestGrowingPool:
         pool = _GrowingPool(_POOL_CTX, 2)
         try:
             assert pool.width == 2
-            assert pool.map(_square, list(range(20))) == [i * i for i in range(20)]
+            assert pool.map_async(_square, list(range(20)))() == [i * i for i in range(20)]
             pool.grow_to(4)
             assert pool.width == 4
             # order must survive the split across segments
-            assert pool.map(_square, list(range(50))) == [i * i for i in range(50)]
+            assert pool.map_async(_square, list(range(50)))() == [i * i for i in range(50)]
         finally:
             pool.terminate()
             pool.join()
@@ -164,22 +164,11 @@ class TestGrowingPool:
             pool.terminate()
             pool.join()
 
-    def test_imap_is_ordered_across_segments(self):
-        pool = _GrowingPool(_POOL_CTX, 2)
-        try:
-            pool.grow_to(4)
-            got = list(pool.imap(_square, list(range(37)), chunksize=1))
-            assert got == [i * i for i in range(37)]
-        finally:
-            pool.terminate()
-            pool.join()
-
     def test_empty_workload(self):
         pool = _GrowingPool(_POOL_CTX, 2)
         try:
             pool.grow_to(4)
-            assert pool.map(_square, []) == []
-            assert list(pool.imap(_square, [])) == []
+            assert pool.map_async(_square, [])() == []
         finally:
             pool.terminate()
             pool.join()

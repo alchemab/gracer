@@ -36,6 +36,7 @@ from typing import Callable, Iterator, TypeVar
 
 from .._parallel import map_chunks
 from ..exceptions import GracerError
+from ..germline_db._imgt import J_118_MOTIFS
 from ..loci import IG_CHAINS, LOCUS_TO_CHAIN, TCR_CHAINS
 from ..models import DomainResult, GermlinesDict, SequenceResult
 from ..paths import IGBLAST_DB_DIR, IGBLAST_NT_DB_DIR
@@ -164,7 +165,7 @@ def _parse_tabular(output: str) -> dict[str, _QueryResult]:
                 current_qr.j_hits.append(hit)
             else:
                 # N/A — came from the auxiliary -db (J or D genes searched as plain BLAST)
-                gene_name = hit.sseqid.split("_", 2)[-1] if "_" in hit.sseqid else hit.sseqid
+                gene_name = _parse_species_gene(hit.sseqid)[1]
                 segment = gene_name[3:4]  # 4th char of e.g. IGHJ = J
                 if segment == "J":
                     current_qr.j_hits.append(hit)
@@ -178,9 +179,11 @@ def _parse_tabular(output: str) -> dict[str, _QueryResult]:
 
 
 def _fwr4_start_in_query(j_hit: _Hit) -> int | None:
-    """Return 1-based query position where FWR4 begins (WGxG / FGxG motif in J)."""
+    """Return 1-based query position where FWR4 begins: the J motif at IMGT
+    118, tried in the order J gapping uses (W/F-G-x-G first)."""
     sseq = j_hit.sseq
-    m = re.search(r"[WF]G.G", sseq.replace("-", ""))
+    ungapped = sseq.replace("-", "")
+    m = next((h for motif in J_118_MOTIFS if (h := motif.search(ungapped))), None)
     if not m:
         return None
     # Map ungapped germline offset to alignment column, then to query position
@@ -248,8 +251,17 @@ def _extract_regions(seq: str, qr: _QueryResult) -> dict[str, str]:
 # ── Domain builder ────────────────────────────────────────────────────────────
 
 
+# A database sequence id: the species key, then the allele from its locus on.
+# Split at the locus rather than at the second underscore, so a species key of
+# one word (Chondrichthyes) or three (Mus_musculus_castaneus) parses too.
+_SPECIES_GENE = re.compile(r"^(.+?)_((?:IG[HKL]|TR[ABGD])[VDJC].*)$")
+
+
 def _parse_species_gene(prefixed: str) -> tuple[str, str]:
     """'Homo_sapiens_IGHV1-1*01' → ('Homo sapiens', 'IGHV1-1*01')."""
+    m = _SPECIES_GENE.match(prefixed)
+    if m:
+        return m.group(1).replace("_", " "), m.group(2)
     parts = prefixed.split("_", 2)
     if len(parts) == 3:
         return f"{parts[0]} {parts[1]}", parts[2]
@@ -313,7 +325,8 @@ def _query_result_to_domain(seq: str, qr: _QueryResult) -> DomainResult | None:
             v_hit.qend - first + 1,
             qr.j_hits[0].qstart - first if qr.j_hits else None,
         )
-    germlines["_igblast_productive"] = False
+    # igblastp sees no nucleotides, so productivity is unknown, not false.
+    germlines["_igblast_productive"] = None
     germlines["_igblast_contains_x"] = "X" in seq
     germlines["_igblast_junction_aa"] = regions.get("cdr3", "")
     germlines["_igblast_complete_vdj"] = bool(qr.v_hits and qr.j_hits)
@@ -547,9 +560,13 @@ def run_igblastp(
     if restrict:
         merged = {k: qr for k, qr in merged.items() if _v_chain(qr) in restrict}
     if species:
-        allowed_prefixes = tuple(sp.replace(" ", "_") for sp in species)
+        # Exact species match: a prefix test would let 'Mus musculus' take
+        # Mus_musculus_castaneus hits too.
+        wanted = set(species)
         merged = {
-            k: qr for k, qr in merged.items() if qr.v_hits[0].sseqid.startswith(allowed_prefixes)
+            k: qr
+            for k, qr in merged.items()
+            if _parse_species_gene(qr.v_hits[0].sseqid)[0] in wanted
         }
 
     results: list[SequenceResult] = []
@@ -802,11 +819,11 @@ def run_igblastn(
             if LOCUS_TO_CHAIN.get(row.get("locus", ""), "") in restrict
         }
     if species:
-        allowed_prefixes = tuple(sp.replace(" ", "_") for sp in species)
+        wanted = set(species)
         merged = {
             k: row
             for k, row in merged.items()
-            if row.get("v_call", "").startswith(allowed_prefixes)
+            if _parse_species_gene(row.get("v_call", "").split(",")[0])[0] in wanted
         }
 
     results: list[SequenceResult] = []

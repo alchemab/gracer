@@ -357,21 +357,22 @@ def _fake_shark_alignment() -> tuple:
 
 
 @pytest.mark.parametrize("scheme", ["chothia", "kabat", "martin", "aho"])
-def test_vnar_hits_reject_non_imgt_schemes(scheme):
-    """Directly exercise the guard in number_sequences_from_alignment: any
-    domain whose top HMM hit resolves to a shark species must refuse
-    non-IMGT numbering because those schemes' CDR2 anchors are undefined for
-    VNAR. Bypasses HMM by feeding a hand-built alignment tuple.
+def test_vnar_hits_are_left_out_of_non_imgt_schemes(scheme):
+    """A domain whose top HMM hit resolves to a shark species has no position
+    under a non-IMGT scheme (its CDR2 anchors are undefined for VNAR). It is
+    left out and counted, like a domain the scheme declines, rather than
+    failing the run: a human read with a large deletion can hit a VNAR
+    profile. Bypasses HMM by feeding a hand-built alignment tuple.
     """
-    from gracer.exceptions import SchemeError
     from gracer.runner.domains import number_sequences_from_alignment
 
-    with pytest.raises(SchemeError, match="only be numbered with the IMGT scheme"):
-        number_sequences_from_alignment(
-            sequences=[("shark_query", _SHARK_QUERY)],
-            alignments=[_fake_shark_alignment()],
-            scheme=scheme,
-        )
+    (result,) = number_sequences_from_alignment(
+        sequences=[("shark_query", _SHARK_QUERY)],
+        alignments=[_fake_shark_alignment()],
+        scheme=scheme,
+    )
+    assert result.domains == []
+    assert result.unnumbered_domains == 1
 
 
 @pytest.mark.parametrize("scheme", ["imgt", "chothia"])
@@ -528,6 +529,38 @@ class TestRestrictAcceptsAnyIterable:
         with pytest.raises(TypeError, match="not a string"):
             number([self._VH], ncpu=1, restrict=restrict)
 
+    @pytest.mark.parametrize("restrict", [[], (), set()])
+    def test_empty_is_rejected(self, restrict):
+        """An empty set reads as "no filter" in the scan but drops every
+        domain afterwards, so it is refused rather than returning nothing."""
+        from gracer import stream
+
+        with pytest.raises(ValueError, match="restrict is empty"):
+            number([self._VH], ncpu=1, restrict=restrict)
+        with pytest.raises(ValueError, match="restrict is empty"):
+            stream([self._VH], ncpu=1, restrict=restrict)
+
+    def test_bad_option_fails_before_the_input_is_read(self, tmp_path):
+        with pytest.raises(ValueError, match="restrict is empty"):
+            number(str(tmp_path / "missing.fasta"), ncpu=1, restrict=[])
+
+
+class TestSpeciesArgument:
+    _VH = TestRestrictAcceptsAnyIterable._VH
+
+    @pytest.mark.parametrize("species", ["Homo sapiens", b"Homo sapiens"])
+    def test_string_is_rejected(self, species):
+        from gracer import stream
+
+        with pytest.raises(TypeError, match="not a string"):
+            number([self._VH], ncpu=1, species=species)
+        with pytest.raises(TypeError, match="not a string"):
+            stream([self._VH], ncpu=1, species=species)
+
+    def test_list_is_accepted(self):
+        (result,) = number([self._VH], ncpu=1, species=["Homo sapiens"])
+        assert result.chain_type == "H"
+
 
 class TestLocusMappingIsSharedNotCopied:
     """The locus/chain mapping lived in four modules; they must all be the one
@@ -674,7 +707,7 @@ class TestNumbaIsNotImportedEagerly:
     def test_numba_arrives_when_an_nw_path_is_used(self):
         out = self._in_subprocess(
             "import sys\n"
-            "from gracer.numbering.profile_nw import predict_chain_types\n"
+            "from gracer.numbering.profile_nw import predict_scan_targets\n"
             "print('numba' in sys.modules)"
         )
         assert out == "True", "profile_nw should own the numba dependency"

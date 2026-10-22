@@ -23,7 +23,7 @@ from ..numbering import INSERT, MATCH, StateVector
 from ..numbering.cdr3_tail import cdr3_from_short_fwr4, extend_cdr3_to_j_motif
 from ..numbering.compact import _CompactNumbering
 from ..numbering.germline_layout import transfer_layout
-from ..numbering.schemes import SCHEMES, Scheme, number, number_batch
+from ..numbering.schemes import SCHEMES, Scheme, number_batch
 from ..output.regions import CDR_DEFINITIONS, SCHEME_CDR_DEFINITION, extract_regions
 
 _Numbering = list[tuple[tuple[int, str], str]]
@@ -58,25 +58,6 @@ def _scheme_table(scheme: str, chain_type: str | None) -> Scheme:
     return table
 
 
-def _number_sequence_from_alignment(
-    state_vector: StateVector,
-    sequence: str,
-    scheme: str = "imgt",
-    chain_type: str | None = None,
-) -> tuple[_Numbering, int | None, int | None]:
-    """Number one aligned domain under ``scheme``.
-
-    ``state_vector`` is the backend's IMGT state path (CDR3 not yet
-    renumbered). ``chain_type`` selects the scheme's table for that chain
-    class.
-
-    Returns ``(numbering, start, end)``: the ``((position, insertion), aa)``
-    pairs, and the 0-based inclusive start and end of the numbered stretch in
-    ``sequence``.
-    """
-    return number(state_vector, sequence, _scheme_table(scheme, chain_type))
-
-
 # Every chain type gracer can number. Public entry points default `restrict`
 # to None ("unspecified") and resolve it through _resolve_restrict, which picks
 # this or the IG subset depending on the scheme.
@@ -102,7 +83,8 @@ def scheme_supports_species(scheme: str, species: str) -> bool:
 
     Only shark VNAR is restricted, to IMGT: it has a deleted CDR2 and a
     non-canonical framework, so Chothia/Kabat/Martin/AHo positions are
-    undefined for it and :func:`number` hard-fails on such a hit. Callers that
+    undefined for it and :func:`number` leaves such a hit out (counted in
+    ``unnumbered_domains``). Callers that
     know the species up front (the CLI does, from --restrict-species) can
     check first and give a better error than a mid-run exception.
     """
@@ -125,7 +107,22 @@ def _as_chain_set(restrict: Iterable[str] | None) -> frozenset[str] | None:
             f"restrict must be a collection of chain types such as ['H', 'K'], "
             f"not a string ({restrict!r})"
         )
-    return frozenset(restrict)
+    chains = frozenset(restrict)
+    if not chains:
+        # Every filter treats an empty set as "no filter", so the scan would
+        # take every chain and the domain filter would then drop them all.
+        raise ValueError("restrict is empty; pass None to accept every chain type")
+    return chains
+
+
+def _check_species(species: Iterable[str] | None) -> None:
+    """Reject a bare string ``species``: the profile filters build a set from
+    it, so ``"Homo sapiens"`` would become its letters and match nothing."""
+    if isinstance(species, (str, bytes)):
+        raise TypeError(
+            f"species must be a list of species such as ['Homo sapiens'], "
+            f"not a string ({species!r})"
+        )
 
 
 def _resolve_restrict(restrict: Iterable[str] | None, scheme: str) -> frozenset[str]:
@@ -359,6 +356,7 @@ def number_sequences_from_alignment(
     # Every domain to number, in input order, numbered as one batch below:
     # (result index, state vector, sequence, chain type, details, top score).
     todo: list[tuple[int, StateVector, str, str, dict[str, Any], float]] = []
+    skipped = [0] * len(sequences)  # VNAR domains outside IMGT, per result
     for r_idx, ((name, seq), (_hits, state_vectors, details_list, top_score)) in enumerate(
         zip(sequences, alignments)
     ):
@@ -366,24 +364,16 @@ def number_sequences_from_alignment(
             details["scheme"] = scheme
             if not len(state_vector) or details["chain_type"] not in restrict:
                 continue
-            if not scheme_supports_species(scheme, details.get("species")):
-                raise SchemeError(
-                    f"Shark VNAR domain (top HMM hit: "
-                    f"{details['species']!r}) can only be numbered with the "
-                    f"IMGT scheme; requested {scheme!r}. VNAR has a deleted "
-                    "CDR2 and non-canonical framework, so Chothia/Kabat/"
-                    "Martin/AHo positions are undefined for it. Re-run with "
-                    "-s imgt, or filter shark sequences out of the input."
-                )
-            if cdr_definition not in (None, "imgt") and details["species"] in _VNAR_SPECIES_LABELS:
-                raise SchemeError(
-                    f"Shark VNAR domain (top HMM hit: {details['species']!r}) "
-                    f"has only IMGT CDRs; requested the {cdr_definition!r} CDR "
-                    "definition. VNAR has a deleted CDR2 and non-canonical "
-                    "framework, so the antibody definitions are undefined for "
-                    "it. Drop --cdr-definition, or filter shark sequences out "
-                    "of the input."
-                )
+            vnar_elsewhere = not scheme_supports_species(scheme, details.get("species")) or (
+                cdr_definition not in (None, "imgt") and details["species"] in _VNAR_SPECIES_LABELS
+            )
+            if vnar_elsewhere:
+                # Shark VNAR has a deleted CDR2 and a non-canonical framework,
+                # so only IMGT defines its positions and CDRs. Skipped like a
+                # domain the scheme declines rather than failing the run: a
+                # human read with a large deletion can hit a VNAR profile.
+                skipped[r_idx] += 1
+                continue
             ct = details["chain_type"]
             # Heavy reads that stop inside CDR3 (no FWR4 to anchor on, or
             # only a CDR3 Trp taken as 118) get their CDR3 tail back up to
@@ -437,9 +427,11 @@ def number_sequences_from_alignment(
             domains=[],
             top_score=top_score,
             hit_table=hit_table,
-            unnumbered_domains=0,
+            unnumbered_domains=n_skipped,
         )
-        for (_name, seq), (hit_table, _svs, _details, top_score) in zip(sequences, alignments)
+        for (_name, seq), (hit_table, _svs, _details, top_score), n_skipped in zip(
+            sequences, alignments, skipped
+        )
     ]
     # (result index, domain index, germline input) for each domain to assign.
     pending_germline: list[tuple[int, int, _DomainSpec]] = []

@@ -26,7 +26,7 @@ info = build_database(preset="vhh", force=True)
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `preset` | `str \| list[str] \| None` | `None` | Named preset(s): `"antibody"`, `"tcr"`, `"vhh"`, `"vnar"`. Mutually exclusive with `build_config`. |
+| `preset` | `str \| list[str] \| None` | `None` | Named preset(s): `"antibody"`, `"tcr"`, `"vhh"`, `"vnar"`, `"vertebrate"`. Mutually exclusive with `build_config`. |
 | `build_config` | `str \| Path \| None` | `None` | Path to a `build_config.yml` or previously-exported `gracer-build.lock.yml` (same schema). Relative `custom_fasta` paths in it resolve against its directory. Mutually exclusive with `preset`. |
 | `custom_fasta` | `str \| Path \| list \| None` | `None` | One or more IMGT-formatted FASTA paths. When passed alone (no preset/config), builds a custom-only database with no remote downloads. |
 | `force` | `bool` | `False` | Rebuild even if a database already exists. |
@@ -66,6 +66,23 @@ Write the annotated build config template to *dest* (default `./build_config.yml
 
 Build metadata for the installed database: `built_at`, `gracer_version`, `hmm_sha256`, `database_sha256`, and, from its lockfile, `filters` and `sources`. Raises `DatabaseError` if no database has been built.
 
+## Listing upstream germlines
+
+These fetch from the upstream source on every call, for choosing what to put in a build config. `gracer db list-species` prints all three.
+
+| Function | Returns |
+| --- | --- |
+| `list_ogrdb_available()` | One dict per OGRDB (species, strain): `label`, `strain`, `loci`, and per-locus V/J/D allele `counts` |
+| `list_genedb_available(date=None)` | `(release_date, entries)` for an IMGT/GENE-DB release (`None` or `"latest"` for the newest) |
+| `list_vquest_available(version=None)` | `(imgt_release, entries)` for an IMGT/V-QUEST reference release |
+| `get_genedb_dataframe(species=None, date=None)` | A GENE-DB release's sequences as a DataFrame: `gene_type`, `chain_type`, `species`, `gene_name`, `sequence`, `functional`, `partial` |
+| `get_ogrdb_dataframe(species=None, version="latest")` | OGRDB germline sets as a DataFrame with the same columns |
+
+## Species in the installed database
+
+- `available_species()` — the species the loaded germline database holds V genes for; the values `species=` accepts.
+- `scheme_supports_species(scheme, species)` — False only for a shark VNAR species under a scheme other than IMGT, whose domains `number()` would leave out (counted in `unnumbered_domains`).
+
 ---
 
 ## `number(sequences, ...)`
@@ -93,12 +110,18 @@ Related entry points share the same parameters:
 | `assign_germline` | `bool` | `False` | Assign closest V/J germline genes (implied by `assign_d_gene` / `assign_c_gene`) |
 | `assign_d_gene` | `bool` | `False` | Also assign D gene (IGH, TRB, TRD only; implies `assign_germline=True`) |
 | `assign_c_gene` | `bool` | `False` | Also assign C gene / isotype (implies `assign_germline=True`; only useful when the input includes the constant region and the database has C genes — IMGT/GENE-DB builds don't; a one-time warning is printed to stderr when none are available) |
-| `species` | `list[str] \| None` | `None` | Restrict both the HMM/NW profile scan and germline assignment to these species; `None` uses every species present in the loaded database |
-| `restrict` | iterable of `str` | all chains | Chain types to accept: `H`, `K`, `L`, `A`, `B`, `G`, `D`. Any array-like works (list, tuple, set, numpy array); a bare string is rejected |
+| `species` | `list[str] \| None` | `None` | Restrict both the HMM/NW profile scan and germline assignment to these species; `None` uses every species present in the loaded database. A bare string is rejected (`TypeError`) |
+| `restrict` | iterable of `str` | all chains | Chain types to accept: `H`, `K`, `L`, `A`, `B`, `G`, `D`. Any array-like works (list, tuple, set, numpy array); a bare string (`TypeError`) and an empty collection (`ValueError`) are rejected |
+| `fill_fwr1` | `bool` | `False` | Give a domain that starts inside IMGT FWR1 (positions 2–26, as FR1-primer reads do) the missing residues from its V call, as `fwr1_fill_aa`. They are germline residues, so numbering, regions and identities leave them out. Implies `assign_germline`. Ignored by igblast backends |
 | `score_threshold` | `float \| None` | `None` (→ backend default) | Minimum domain score. Default is 80 for `hmmer` (bit-score); for `nw` (log2-odds) it scales with the query's length, 98 for a V domain — equivalent stringency to hmmer's 80 at every length. Ignored by igblast backends. See [score_threshold_calibration.md](score_threshold_calibration.md). |
 | `backend` | `str` | `"hmmer"` | Alignment backend: `"hmmer"`, `"nw"`, `"igblastp"` (AA input), or `"igblastn"` (NT input). The igblast backends bypass `scheme` |
 | `ncpu` | `int \| None` | `None` | CPU cores; `None` or `0` uses all available |
 | `database` | `str` | `"germline"` | HMM database name (advanced) |
+| `batch_size` | `int` | `2000` | Sequences per batch. `stream()` and `annotate()` hold one batch at a time, so it bounds their memory. `number()` keeps every result anyway and uses it only on the serial `nw` path |
+| `sequence_column` | `str` | `"sequence_aa"` | Column holding the sequences in a TSV/CSV/Parquet input |
+| `id_column` | `str` | `"sequence_id"` | Column holding the IDs in a TSV/CSV/Parquet input; the row index is used when it is absent or a cell is empty |
+
+The options are checked before any input is read, so a bad `scheme`, `restrict` or `species` fails at once rather than after a large file has been scanned.
 
 ```text
 input sequence → number() → SequenceResult
@@ -114,6 +137,14 @@ input sequence → number() → SequenceResult
 ```
 
 Most sequences yield a single `DomainResult`. Multi-domain constructs (scFv, bispecifics) yield one per domain, ordered N to C, on both the `hmmer` and `nw` backends.
+
+## `to_dataframe(results, seq_ids=None, annotate_regions=False)`
+
+Flattens a list of `SequenceResult` into a pandas DataFrame, one row per domain (a sequence with no domain gets one `annotated=False` row), with a column per numbered position: the residue, `-` for a gap inside the domain's aligned stretch, and NaN where the alignment never reached. `GracerResults.to_pandas()` calls it. `seq_ids` overrides each result's `sequence_id`; `annotate_regions=True` adds the `fwr1_aa` … `fwr4_aa` and CDR columns.
+
+## Errors and version
+
+Every gracer exception derives from `GracerError`: `SchemeError` (an unknown scheme or CDR definition, or one that cannot number the requested chains), `DatabaseError` (a build that fails, or a database that is missing), and `AlignmentError`. Option misuse raises the built-in `TypeError`/`ValueError`. `gracer.__version__` is the installed version.
 
 ---
 
@@ -196,7 +227,7 @@ The CDR3's middle positions are not homologous across CDR3 lengths, so comparing
 
 ## `SequenceResult`
 
-One result per input sequence (`sequence_id`, `sequence`, `domains`, `top_score`, `hit_table`, `unnumbered_domains`, `nucleotide`). `nucleotide` is True on `igblastn`, whose `sequence` is the nucleotide input. `sequence_id` is the first token of the FASTA description, the tabular `id_column` value (else the row index, also used for an empty ID cell), the ID of an `(id, sequence)` pair, or the 0-based index of a plain sequence, always as a string. Tabular cells are read as text, so an ID like `007` keeps its zeros. A missing sequence (an empty CSV/TSV cell, a Parquet null, or `None`/NaN in memory) gives a result with `sequence == ""` and no domains, written as an `annotated=F` row. So does a sequence holding a character outside the amino-acid alphabet (residue letters in either case, `*`, `-`, `.`, `_`, `~`): a digit, whitespace, other punctuation or a non-ASCII character. It is not aligned, keeps its text in `sequence`, and gracer prints a one-time warning naming the first such sequence; `to_pandas()` and the AIRR writers put it in the `sequence_id` column. `unnumbered_domains` counts domains the aligner found but the numbering scheme could not number: a CDR needed more insertion codes than the scheme has (see [long CDRs](numbering-schemes.md#long-cdrs-and-insertion-codes)). They are not in `domains`. All `DomainResult` attributes are also accessible directly on `SequenceResult` as convenience properties that delegate to `domains[0]` and return `None` when no domain was found — `results[0].chain_type` is equivalent to `results[0].domains[0].chain_type`.
+One result per input sequence (`sequence_id`, `sequence`, `domains`, `top_score`, `hit_table`, `unnumbered_domains`, `nucleotide`). `nucleotide` is True on `igblastn`, whose `sequence` is the nucleotide input. `sequence_id` is the first token of the FASTA description, the tabular `id_column` value (else the row index, also used for an empty ID cell), the ID of an `(id, sequence)` pair, or the 0-based index of a plain sequence, always as a string. Tabular cells are read as text, so an ID like `007` keeps its zeros. A missing sequence (an empty CSV/TSV cell, a Parquet null, or `None`/NaN in memory) gives a result with `sequence == ""` and no domains, written as an `annotated=F` row. So does a sequence holding a character outside the amino-acid alphabet (residue letters in either case, `*`, `-`, `.`, `_`, `~`): a digit, whitespace, other punctuation or a non-ASCII character. It is not aligned, keeps its text in `sequence`, and gracer prints a one-time warning naming the first such sequence; `to_pandas()` and the AIRR writers put it in the `sequence_id` column. `unnumbered_domains` counts domains the aligner found but the numbering scheme could not number: a region needed more insertion codes than the scheme has (see [long CDRs](numbering-schemes.md#long-cdrs-and-insertion-codes)), or a shark VNAR hit under a scheme or CDR definition other than IMGT. They are not in `domains`. All `DomainResult` attributes are also accessible directly on `SequenceResult` as convenience properties that delegate to `domains[0]` and return `None` when no domain was found — `results[0].chain_type` is equivalent to `results[0].domains[0].chain_type`.
 
 For **multi-domain sequences** (scFv, bispecifics under `backend="hmmer"`) the convenience properties still return `domains[0]` only; iterate `.domains` for full coverage. A `UserWarning` is emitted the first time this happens so silent data loss is easy to spot.
 

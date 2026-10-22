@@ -112,12 +112,15 @@ def _ensure_loaded() -> None:
     global _loaded
     if _loaded:
         return
-    _loaded = True
+    # Marked loaded only once the data is in: a missing file (no database
+    # built yet) is retried on the next call, and a corrupt one raises on
+    # every call rather than leaving a silently empty germline set.
     try:
         with open(GERMLINE_JSON) as fh:
             data: dict[str, Any] = _json.load(fh)
     except FileNotFoundError:
         return
+    _loaded = True
     all_germlines.update(data)
     # Every species with V genes for any chain, heavy first: a TCR-only or
     # TCR-only-species build has none (or not all) of its species under "H".
@@ -789,6 +792,10 @@ def _assign_v_genes(
     )
     index = {name: i for i, name in enumerate(v_names)} if mutations else {}
     for chunk_local_idx, (global_idx, (hit, mismatch, row)) in enumerate(zip(chunk_idx, best)):
+        if hit.identity <= 0.0:
+            # No germline residue in the read's span: argmax would name the
+            # first allele, a call nothing supports.
+            continue
         results[global_idx]["v_gene"] = hit
         results[global_idx]["v_aa_mismatch"] = mismatch
         results[global_idx]["v_cdr3_residues"] = int(v_cdr3_len[row])
@@ -842,6 +849,9 @@ def _assign_j_genes(
             encoding=_encoding(j_data["matrix"], ("J", chain_type)),
         )
         for (local_idx, global_idx), (hit, mismatch, row) in zip(species_domain_pairs, best):
+            if hit.identity <= 0.0:
+                # A read that stops before the J: no call, as for V.
+                continue
             results[global_idx]["j_gene"] = hit
             results[global_idx]["j_aa_mismatch"] = mismatch
             results[global_idx]["j_cdr3_residues"] = int(j_data["cdr3_len"][row])

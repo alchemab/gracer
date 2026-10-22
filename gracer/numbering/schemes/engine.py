@@ -169,10 +169,10 @@ def _walk_insertion_codes(
     istate: np.ndarray,
     region: np.ndarray,
     relabelled: np.ndarray,
-) -> np.ndarray:
+) -> np.ndarray | None:
     """One domain's insertion code indices, walked state by state. Used only
     when some code reaches the 52-code limit, where the counter wraps in a
-    relabelled region and is an error elsewhere."""
+    relabelled region; elsewhere the scheme declines the domain (None)."""
     out = np.full(len(kind), -1, dtype=np.int32)
     ins, prev = -1, DELETE
     for e, (k, at_ins, reg) in enumerate(zip(kind.tolist(), istate.tolist(), region.tolist())):
@@ -186,7 +186,7 @@ def _walk_insertion_codes(
         out[e] = ins
         if ins >= _MAX_INS_LETTERS:
             if not relabelled[reg]:
-                raise AlignmentError("Too many insertions for numbering scheme to handle")
+                return None
             ins = 0
     return out
 
@@ -260,9 +260,9 @@ def _columns(svs: list[StateVector]) -> tuple[_Columns, np.ndarray]:
     return _Columns(data[0], data[1], data[2], dom, lens, first, seg), has117
 
 
-def _state_map(c: _Columns, scheme: Scheme) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _state_map(c: _Columns, scheme: Scheme) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[int]]:
     """Step 1 of :mod:`.tables`: each column's region, scheme position and
-    insertion code."""
+    insertion code, and the domains the codes ran out on."""
     state, seg = c.state, c.seg
     n_dom = len(c.lens)
     entry = np.arange(len(state), dtype=np.int32)
@@ -293,7 +293,8 @@ def _state_map(c: _Columns, scheme: Scheme) -> tuple[np.ndarray, np.ndarray, np.
     last_col = np.maximum.accumulate(np.where(scheme_col | seg, entry, 0))
     prev_state = np.where(scheme_col[last_col], state[last_col], 1)
     pos = np.where(is_i, prev_state, state) + rels
-    return region, pos, _insertion_codes(c, istate, region, scheme)
+    code, overflow = _insertion_codes(c, istate, region, scheme)
+    return region, pos, code, overflow
 
 
 def _insertion_codes(
@@ -301,10 +302,11 @@ def _insertion_codes(
     istate: np.ndarray,
     region: np.ndarray,
     scheme: Scheme,
-) -> np.ndarray:
+) -> tuple[np.ndarray, list[int]]:
     """Insertion code per column: counts up over insertions (and over matches
     to insertion-only states, unless just after a deletion), back to none at
-    every match or deletion of a scheme state."""
+    every match or deletion of a scheme state. Also returns the domains whose
+    codes ran out where the scheme cannot wrap them."""
     kind, seg = c.kind, c.seg
     is_m, is_i, is_d = kind == MATCH, kind == INSERT, kind == DELETE
     prev_kind = np.empty(len(kind), dtype=np.int32)
@@ -316,12 +318,18 @@ def _insertion_codes(
     base = np.maximum.accumulate(np.where(reset, csum, np.where(seg, csum - inc, -1)))
     code = csum - base - 1
 
-    # Past ZZ the count wraps in a relabelled region and is an error anywhere
-    # else, which a running sum cannot express: walk those domains instead.
+    # Past ZZ the count wraps in a relabelled region and declines the domain
+    # anywhere else, which a running sum cannot express: walk those domains.
+    overflow: list[int] = []
     for d in np.unique(c.dom[(is_m | is_i) & (code >= _MAX_INS_LETTERS)]).tolist():
         a, b = c.first[d], c.first[d] + c.lens[d]
-        code[a:b] = _walk_insertion_codes(kind[a:b], istate[a:b], region[a:b], scheme.relabelled)
-    return code
+        walked = _walk_insertion_codes(kind[a:b], istate[a:b], region[a:b], scheme.relabelled)
+        if walked is None:
+            overflow.append(d)
+            code[a:b] = 0  # never read: the domain is declined
+        else:
+            code[a:b] = walked
+    return code, overflow
 
 
 def _relabel(
@@ -381,7 +389,7 @@ def _label_batch(
     n_reg = len(scheme.regions)
     cols, has117 = _columns(list(svs))
     n_dom = len(cols.lens)
-    region, pos, code = _state_map(cols, scheme)
+    region, pos, code, overflow = _state_map(cols, scheme)
 
     # Residue rows, grouped by (domain, region) in alignment order.
     rows = np.flatnonzero((cols.kind == MATCH) | (cols.kind == INSERT))
@@ -401,6 +409,7 @@ def _label_batch(
     end[has] = res_si[bounds[1:][has] - 1]
 
     declined = _relabel(scheme, counts, has117, r_pos, r_code)
+    declined[overflow] = True
 
     seq_bytes = np.frombuffer("".join(sequences).encode("latin-1"), dtype=np.uint8)
     seq_off = np.cumsum([0] + [len(s) for s in sequences[:-1]], dtype=np.int32).astype(np.int32)
@@ -525,7 +534,12 @@ def _number_group(
         if declined or a == b:
             results.append(([], start, end))
         elif is_slow:
-            numbering = gap_missing(_regions(lab, d, len(scheme.regions)))
+            try:
+                numbering = gap_missing(_regions(lab, d, len(scheme.regions)))
+            except AlignmentError:
+                # No insertion code left to re-code a repeated label with.
+                results.append(([], start, end))
+                continue
             end = _extend(numbering, end, sequences[d], scheme)
             results.append((_CompactNumbering.from_pairs(numbering), start, end))
         elif (

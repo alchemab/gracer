@@ -23,6 +23,9 @@ from gracer.annotation.igblast import (
 )
 from gracer.models import DomainResult
 
+# Neither the network nor the test database (see conftest.build_database).
+pytestmark = pytest.mark.offline
+
 TESTS_DIR = Path(__file__).parent
 
 
@@ -303,3 +306,46 @@ def test_run_igblastn_reports_cdr3_and_junction():
     assert domain.translation == domain.fwr1_aa + "".join(
         getattr(domain, f"{r}_aa") for r in ("cdr1", "fwr2", "cdr2", "fwr3", "cdr3", "fwr4")
     )
+
+
+def test_igblastp_productive_is_unknown_not_false():
+    """igblastp sees no reading frame: productive is null, so it cannot
+    contradict stop_codon (F) in the AIRR row."""
+    from gracer.annotation.igblast import _Hit, _query_result_to_domain, _QueryResult
+
+    seq = "EVQLVESGGGLVQPGGSLRLSCAAS"
+    v = _Hit(
+        "V", "Homo_sapiens_IGHV3-23*01", 100.0, 1, len(seq), 1, len(seq), seq, seq, 1e-10, 50.0
+    )
+    domain = _query_result_to_domain(seq, _QueryResult(v_hits=[v]))
+    assert domain is not None
+    assert domain.productive is None
+    assert domain.stop_codon is False
+
+
+@pytest.mark.parametrize(
+    "sseqid, expected",
+    [
+        ("Homo_sapiens_IGHV1-2*02", ("Homo sapiens", "IGHV1-2*02")),
+        ("Mus_musculus_castaneus_IGKJ1*01", ("Mus musculus castaneus", "IGKJ1*01")),
+        ("Chondrichthyes_IGHV1*01", ("Chondrichthyes", "IGHV1*01")),
+        ("Homo_sapiens_TRBV6-8*01", ("Homo sapiens", "TRBV6-8*01")),
+    ],
+)
+def test_species_keys_of_any_length_parse(sseqid, expected):
+    from gracer.annotation.igblast import _parse_species_gene
+
+    assert _parse_species_gene(sseqid) == expected
+
+
+@pytest.mark.parametrize(
+    "j_germline, fwr4",
+    [("YFDYWGQGTLVTVSS", "WGQG"), ("NTGKLIFGQGTTLQVKP", "FGQG"), ("SSGYFAEGSRLTVL", "FAEG")],
+)
+def test_fwr4_starts_at_the_j_gapping_motif(j_germline, fwr4):
+    """igblastp places FWR4 with the motifs J gapping uses, so a J with no
+    W/F-G-x-G (TRGJP1 FAEG) is not taken as FWR4 from its first residue."""
+    from gracer.annotation.igblast import _fwr4_start_in_query, _Hit
+
+    hit = _Hit("J", "Homo_sapiens_X", 100.0, 10, 0, 1, 0, j_germline, j_germline, 1e-5, 30.0)
+    assert _fwr4_start_in_query(hit) == 10 + j_germline.index(fwr4)

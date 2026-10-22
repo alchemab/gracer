@@ -1,4 +1,5 @@
 import csv
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -200,7 +201,9 @@ def test_cli_restrict_flag_renamed(fasta_file, tmp_path):
         ["annotate", str(fasta_file), "--outfile", str(tmp_path / "out.tsv"), "--restrict", "IGH"],
     )
     assert result.exit_code == 2
-    assert "No such option: --restrict " in _message(result)
+    # click 8.5 words it "No such option '--restrict'."; earlier releases
+    # "No such option: --restrict (Possible options: ...)".
+    assert re.search(r"No such option:? '?--restrict'?[ .]", _message(result))
 
 
 def test_cli_tcr_restrict_with_non_imgt_scheme_errors(fasta_file, tmp_path):
@@ -266,7 +269,7 @@ def test_cli_strict_airr_flag_removed(fasta_file, tmp_path):
         ["annotate", str(fasta_file), "--outfile", str(tmp_path / "out.tsv"), "--strict-airr"],
     )
     assert result.exit_code == 2
-    assert "No such option: --strict-airr" in _message(result)
+    assert re.search(r"No such option:? '?--strict-airr\b", _message(result))
 
 
 class TestCLIIsALayerOverTheAPI:
@@ -425,6 +428,11 @@ class TestDefaultToAnnotate:
     def test_options_only_with_a_tty_is_left_alone(self):
         assert self._rewrite("--regions") == ["gracer", "--regions"]
 
+    def test_no_arguments_with_piped_stdin_becomes_annotate(self, monkeypatch):
+        """`cat x.fa | gracer` reads stdin, as docs/cli-reference.md says."""
+        monkeypatch.setattr("sys.stdin", _Stdin(tty=False))
+        assert self._rewrite() == ["gracer", "annotate"]
+
     def test_options_only_with_piped_stdin_becomes_annotate(self, monkeypatch):
         monkeypatch.setattr("sys.stdin", _Stdin(tty=False))
         assert self._rewrite("--regions") == ["gracer", "annotate", "--regions"]
@@ -560,6 +568,28 @@ class TestValidateCommand:
         assert "VALIDATION FAILED" in message
         assert "IGHV9-99" in message
 
+    def test_reports_an_expected_list_out_of_step_with_the_fasta(self, monkeypatch):
+        from gracer.cli import validate as validate_mod
+
+        extra = ("missing_seq", "IGH", "IGHV1")
+        monkeypatch.setattr(
+            validate_mod, "_VALIDATE_EXPECTED", [*validate_mod._VALIDATE_EXPECTED, extra]
+        )
+        result = runner.invoke(app, ["validate"])
+        assert result.exit_code == 1
+        assert "expected 11" in _message(result)
+
+    def test_db_list_species_lists_every_source(self, monkeypatch):
+        from gracer.germline_db.sources import list_available
+
+        monkeypatch.setattr(list_available, "list_ogrdb_available", lambda: [])
+        monkeypatch.setattr(list_available, "list_genedb_available", lambda *_a: ("2026-09-14", []))
+        monkeypatch.setattr(list_available, "list_vquest_available", lambda *_a: ("202631-1", []))
+        result = runner.invoke(app, ["db", "list-species"])
+        assert result.exit_code == 0, result.output
+        message = _message(result)
+        assert "OGRDB" in message and "2026-09-14" in message and "202631-1" in message
+
 
 class TestDbCommands:
     def test_info_reports_the_installed_build(self):
@@ -573,7 +603,8 @@ class TestDbCommands:
         message = _message(result)
         assert info["hmm_sha256"] in result.output.replace("\n", "")
         assert "gene_db" in message and "Homo sapiens" in message
-        assert "2026-05-11" in message  # the pinned release in test_build_config.yml
+        pinned = yaml.safe_load((Path(__file__).parent / "test_build_config.yml").read_text())
+        assert pinned["gene_db"]["version"] in message
         assert info["database_sha256"] in result.output.replace("\n", "")
         assert "exclude_partial" in message and "5prime" in message
 
@@ -587,8 +618,9 @@ class TestDbCommands:
         assert result.exit_code == 0, result.output
         cfg = yaml.safe_load(dest.read_text())
         _validate_build_config(cfg)
+        pinned = yaml.safe_load((Path(__file__).parent / "test_build_config.yml").read_text())
         assert [(s["label"], s["version"]) for s in cfg["gene_db"]["species"]] == [
-            ("Homo sapiens", "2026-05-11"),
+            ("Homo sapiens", pinned["gene_db"]["version"]),
         ]
         assert cfg["build_info"]["hmm_sha256"]
 

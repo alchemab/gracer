@@ -13,8 +13,8 @@ def _default_to_annotate(argv: list[str]) -> list[str]:
     - If the first non-flag positional is a known subcommand, leave argv alone.
     - Otherwise, that positional is treated as an ``annotate`` input file:
       insert ``annotate`` immediately after the program name.
-    - If argv contains only options (no positional) and stdin has data,
-      also route to ``annotate``. If a root exit flag is present
+    - If argv contains no positional (options only, or nothing at all) and
+      stdin is piped, also route to ``annotate``: ``cat x.fa | gracer``. If a root exit flag is present
       (``--help``/``--version``), don't inject.
     """
     for a in argv[1:]:
@@ -26,7 +26,7 @@ def _default_to_annotate(argv: list[str]) -> list[str]:
 
     if any(f in argv for f in _ROOT_EXIT_FLAGS):
         return argv
-    if len(argv) > 1 and not sys.stdin.isatty():
+    if not sys.stdin.isatty():
         return argv[:1] + ["annotate"] + argv[1:]
     return argv
 

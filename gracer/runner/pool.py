@@ -117,9 +117,6 @@ class _GrowingPool:
             start = end if w else start
         return out
 
-    def map(self, fn: Any, args: list[Any]) -> list[Any]:
-        return self.map_async(fn, args)()
-
     def map_async(self, fn: Any, args: list[Any]) -> Callable[[], list[Any]]:
         """Queue ``fn`` over ``args`` and return a zero-argument collector
         that blocks for the results, in order. Lets a caller queue the next
@@ -142,28 +139,6 @@ class _GrowingPool:
             return out
 
         return collect
-
-    def imap(self, fn: Any, jobs: Any, chunksize: int = 1) -> Iterator[Any]:
-        """Ordered, streaming, like ``Pool.imap``.
-
-        Jobs are dealt round-robin so every segment starts working
-        immediately, then yielded back in their original order.
-        """
-        job_list = list(jobs)
-        self._warming.clear()  # imap is the tail of a run; every worker is warm
-        if len(self._segments) == 1:
-            yield from self._segments[0][0].imap(fn, job_list, chunksize=chunksize)
-            return
-        n = len(self._segments)
-        buckets: list[list[Any]] = [[] for _ in range(n)]
-        for i, job in enumerate(job_list):
-            buckets[i % n].append(job)
-        iters = [
-            iter(pool.imap(fn, bucket, chunksize=chunksize))
-            for (pool, _), bucket in zip(self._segments, buckets)
-        ]
-        for i in range(len(job_list)):
-            yield next(iters[i % n])
 
     def terminate(self) -> None:
         for pool, _ in self._segments:

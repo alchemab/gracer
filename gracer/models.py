@@ -66,7 +66,7 @@ class GermlinesDict(TypedDict, total=False):
     _igblast_regions: dict[str, str]
     _igblast_junction_aa: str | None
     _igblast_contains_x: bool
-    _igblast_productive: bool
+    _igblast_productive: bool | None
     _igblast_complete_vdj: bool | None
     _igblast_v_germline_start: int | None
     _igblast_v_germline_end: int | None
@@ -210,6 +210,10 @@ class DomainResult:
         return rp
 
     def _regions(self) -> dict[str, str]:
+        # The definition's regions come first: the scheme's may already be
+        # cached by a read made before the definition was attached.
+        if self._definition_regions is not None:
+            return self._definition_regions
         cached = self._cached_regions
         if cached is not None:
             return cached
@@ -218,8 +222,6 @@ class DomainResult:
             regions: dict[str, str] = igblast
             self._cached_regions = regions
             return regions
-        if self._definition_regions is not None:
-            return self._definition_regions
         r = extract_regions(self.numbering, self.scheme, self.chain_type)
         self._cached_regions = r
         return r
@@ -370,10 +372,12 @@ class DomainResult:
         return any(aa == "*" for _, aa in n)
 
     @property
-    def productive(self) -> bool:
-        """True if the numbered domain contains no stop codon (*)."""
+    def productive(self) -> bool | None:
+        """True if the numbered domain contains no stop codon (*). None from
+        igblastp, which has no reading frame to judge it by."""
         if "_igblast_productive" in self.germlines:
-            return bool(self.germlines["_igblast_productive"])
+            v = self.germlines["_igblast_productive"]
+            return None if v is None else bool(v)
         return not self.stop_codon
 
     def _region_def(self) -> dict[str, Any] | None:
@@ -648,7 +652,7 @@ class SequenceResult:
     junction_aa = _FromDomain0[str]()
     contains_x = _FromDomain0[bool]()
     stop_codon = _FromDomain0[bool]()
-    productive = _FromDomain0[bool]()
+    productive = _FromDomain0[bool | None]()
     complete_vdj = _FromDomain0[bool]()
     truncation_nterm = _FromDomain0[str]()
     truncation_cterm = _FromDomain0[str]()

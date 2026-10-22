@@ -22,7 +22,7 @@ from gracer.numbering.profile_nw import (
     _ungapped_score,
     _ungapped_scores_batch,
     default_score_threshold,
-    predict_chain_types,
+    predict_scan_targets,
     run_profile_nw,
 )
 from gracer.numbering.profiles import (
@@ -278,27 +278,29 @@ class TestPreClassifier:
     def _all(self):
         return get_filtered_profiles("germline", None, None)
 
+    @staticmethod
+    def _buckets(seqs, profiles, ncpu=1):
+        return [t and t[0] for t in predict_scan_targets(seqs, profiles, ncpu=ncpu)]
+
     def test_vh_is_heavy_bucket(self):
-        assert predict_chain_types([VH], self._all()) == ["H"]
+        assert self._buckets([VH], self._all()) == ["H"]
 
     def test_vl_is_light_bucket(self):
-        assert predict_chain_types([VL], self._all()) == ["KL"]
+        assert self._buckets([VL], self._all()) == ["KL"]
 
     def test_non_antibody_is_unclassified(self):
-        assert predict_chain_types([LYSOZYME], self._all()) == [None]
+        assert self._buckets([LYSOZYME], self._all()) == [None]
 
     def test_scfv_is_not_narrowed(self):
         # Two V domains: narrowing to one bucket would lose the other domain
         # on the hmmer backend, so multi-domain constructs must fall back to
         # the full set (guaranteed by the length gate).
         scfv = VH + "GGGGSGGGGSGGGGS" + VL
-        assert predict_chain_types([scfv], self._all()) == [None]
+        assert self._buckets([scfv], self._all()) == [None]
 
     def test_threads_match_serial(self):
         seqs = [VH, VL, LYSOZYME] * 4
-        assert predict_chain_types(seqs, self._all(), ncpu=3) == predict_chain_types(
-            seqs, self._all()
-        )
+        assert self._buckets(seqs, self._all(), ncpu=3) == self._buckets(seqs, self._all())
 
     def test_bucket_profiles_none_for_single_bucket(self):
         assert bucket_profiles(get_filtered_profiles("germline", None, {"H"})) is None

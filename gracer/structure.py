@@ -253,7 +253,8 @@ def _assign(
     order = sorted(range(len(result.domains)), key=lambda k: result.domains[k].start or 0)
     for rank, k in enumerate(order):
         d = result.domains[k]
-        assert d.start is not None and d.end is not None
+        if d.start is None or d.end is None:
+            raise AlignmentError(f"Chain {cid}: domain {k} has no residue span to renumber.")
         offset = rank * DOMAIN_OFFSET
         i = d.start
         last = 0
@@ -291,7 +292,10 @@ def _assign(
         ids[i] = (i - first + 1, " ")
 
     assigned = [x for x in ids if x is not None]
-    assert len(assigned) == n
+    if len(assigned) != n:
+        # Not an assert: under -O it would vanish and the ids would be
+        # zipped onto the wrong residues.
+        raise AlignmentError(f"Chain {cid}: {n - len(assigned)} residue(s) got no number.")
     if len(set(assigned)) != n:
         raise GracerError(
             f"Chain {cid}: residues between its domains run into the next domain's "

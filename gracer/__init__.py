@@ -38,6 +38,11 @@ from .exceptions import (
 
 
 def __getattr__(name: str) -> object:
+    if name == "__version__":
+        from importlib.metadata import version
+
+        globals()["__version__"] = version("gracer")
+        return globals()["__version__"]
     if name in ("DomainResult", "SequenceResult", "GracerResults"):
         from .models import DomainResult, GracerResults, SequenceResult
 

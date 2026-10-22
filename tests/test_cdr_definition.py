@@ -42,6 +42,17 @@ def test_regions_match_numbering_under_the_native_scheme(scheme, definition):
         assert g.domains[0].junction_aa == w.domains[0].junction_aa
 
 
+@pytest.mark.parametrize("definition", sorted(_SCHEME_OF))
+def test_regions_follow_the_definition_with_germline_calls(definition):
+    """Germline assignment reads the scheme's CDR3 before the definition is
+    attached; the definition's regions must still win afterwards."""
+    got = number([VH, VL], scheme="imgt", cdr_definition=definition, assign_germline=True)
+    want = number([VH, VL], scheme=_SCHEME_OF[definition])
+    for g, w in zip(got, want):
+        assert _regions(g.domains[0]) == _regions(w.domains[0])
+        assert g.domains[0].junction_aa == w.domains[0].junction_aa
+
+
 @pytest.mark.parametrize("definition", ["kabat", "contact"])
 def test_numbering_stays_the_schemes(definition):
     got = number([VH, VL], scheme="imgt", cdr_definition=definition)
@@ -166,7 +177,7 @@ class TestTCR:
         assert _regions(got.domains[0]) == _regions(want.domains[0])
 
 
-def test_vnar_hit_raises():
+def test_vnar_hit_is_left_out():
     from gracer.loci import VNAR_SPECIES_LABELS
     from gracer.numbering.hmm import run_hmmer
     from gracer.runner.domains import number_sequences_from_alignment
@@ -175,8 +186,10 @@ def test_vnar_hit_raises():
     alignments = run_hmmer(seqs)
     alignments[0][2][0]["species"] = sorted(VNAR_SPECIES_LABELS)[0]
     for definition in ("kabat", "north"):
-        with pytest.raises(SchemeError, match="has only IMGT CDRs"):
-            number_sequences_from_alignment(seqs, alignments, "imgt", cdr_definition=definition)
+        (got,) = number_sequences_from_alignment(
+            seqs, alignments, "imgt", cdr_definition=definition
+        )
+        assert got.domains == [] and got.unnumbered_domains == 1
 
 
 def test_nw_backend():

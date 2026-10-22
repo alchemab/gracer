@@ -44,6 +44,11 @@ locally on first use by running `gracer db build --preset antibody` (or another 
 germline sequences and compiles the HMM profiles. Each HMM encodes the
 statistical signature of a VDJ or VJ domain under the IMGT reference
 numbering framework (128 match states for heavy chain, 127 for light).
+It is trained on every V joined to every J of its species and chain, taking
+one allele per gene: the `*01` alleles, or, for a set with no `*01` (OGRDB
+names many alleles with temporary labels such as `IGKV-YZJK`, which carry no
+number), the lowest-numbered allele of each gene. Every allele, not only
+these, is scored in germline calls.
 
 ### Backend: `hmmer` (default)
 
@@ -175,7 +180,7 @@ pipeline, so scanning 4 HMMs costs ~4× one HMM. The classifier is an
 ungapped local score (the best gap-free diagonal segment, the idea behind
 HMMER's SSV filter) over the same log-odds PSSM the NW kernel uses: ~9 µs per
 profile against ~70 µs for a full DP, no traceback, and its cost is flat in
-database size. `predict_chain_types` batches one numba call per thread chunk
+database size. `predict_scan_targets` batches one numba call per thread chunk
 so the ThreadPoolExecutor fan-out is not serialised on Python dispatch.
 
 Decision rule: best bucket by score, unless the top score is below 30 bits,

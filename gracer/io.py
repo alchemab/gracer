@@ -7,6 +7,7 @@ I/O in its module.
 import gzip
 import string
 import sys
+from itertools import chain
 from pathlib import Path
 from typing import Any, Generator, Iterable, Iterator, Union
 
@@ -46,6 +47,20 @@ def _upper(seq: str) -> str:
     return seq.upper() if seq.isascii() else seq.translate(_ASCII_UPPER)
 
 
+def _missing_input(filepath: "str | Path") -> FileNotFoundError:
+    """The error for an input path that is not a file. A bare string of
+    letters is far more likely one sequence than a file name, so say how to
+    pass it."""
+    text = str(filepath)
+    hint = ""
+    if isinstance(filepath, str) and len(text) >= 10 and text.isalpha():
+        hint = (
+            ". It looks like a single sequence: pass a list of sequences, "
+            "e.g. number([seq]), not the bare string"
+        )
+    return FileNotFoundError(f"Input file not found: {text!r}{hint}")
+
+
 def _cell_text(value: Any) -> str:
     """A sequence or ID cell as text: missing (None, NaN, pandas NA) is ""."""
     if value is None:
@@ -82,7 +97,7 @@ def _stream_id_seq_from_file(
     """
     path = Path(filepath)
     if not path.is_file():
-        raise FileNotFoundError(f"Input file not found: {str(filepath)!r}")
+        raise _missing_input(filepath)
 
     _, base_suffix, is_gz = _classify_suffix(path)
 
@@ -158,7 +173,9 @@ def _iter_id_seq_pairs(
     """Normalise the four accepted input shapes into a stream of ``(id, seq)``:
 
     - ``str``/``Path``: dispatch to :func:`_stream_id_seq_from_file`.
-    - ``Iterable[tuple[str, str]]``: passed through unchanged.
+    - ``Iterable[tuple[str, str]]`` (or two-item lists, as
+      ``df.values.tolist()`` gives): passed through, a missing ID replaced by
+      the row index as for tabular input.
     - ``Iterable[str]``: paired with a stringified 0-based index.
 
     Sequences come out upper-cased: every downstream step (``contains_x``,
@@ -180,10 +197,9 @@ def _iter_id_seq_pairs(
     except StopIteration:
         return
 
-    if isinstance(first, tuple) and len(first) == 2:
-        yield (str(first[0]), _upper(_cell_text(first[1])))
-        for item in it:
-            yield (str(item[0]), _upper(_cell_text(item[1])))
+    if isinstance(first, (tuple, list)) and len(first) == 2:
+        for i, item in enumerate(chain([first], it)):
+            yield (_cell_text(item[0]) or str(i), _upper(_cell_text(item[1])))
         return
 
     # Bare string sequences — synthesise row-index ids. A missing one (None,

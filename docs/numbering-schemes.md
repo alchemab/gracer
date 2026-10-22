@@ -120,7 +120,8 @@ TSV/CSV output does not record which definition was used.
 
 Only IMGT defines CDRs for TCR and VNAR chains. Under any other definition, TCR
 chains are skipped unless `--restrict-locus` asks for them (which is an error),
-and a VNAR hit is an error, as for the non-IMGT schemes. A definition that is
+and a VNAR hit is left out (counted in `unnumbered_domains`, with a one-time
+notice), as under the non-IMGT schemes. A definition that is
 the scheme's own (`-s martin --cdr-definition abm`) changes nothing.
 
 ## Long CDRs and insertion codes

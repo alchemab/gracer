@@ -18,7 +18,7 @@ from ..models import SequenceResult
 from ..numbering.hmm import _get_hmms, run_hmmer, species_filter
 
 # Numba-free: safe to import eagerly. The three names that do need numba
-# (predict_chain_types, _process_sequence, run_profile_nw) are imported inside
+# (predict_scan_targets, _process_sequence, run_profile_nw) are imported inside
 # the functions that call them, so a process that never touches an NW kernel
 # never pays numba's ~44 MB. hmmer pool workers are exactly that case —
 # pre-classification runs in the parent — which saves ~395 MB at ncpu=10.

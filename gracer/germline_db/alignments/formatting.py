@@ -30,8 +30,8 @@ Combined sequences
     fixed 128-column alignment that matches the IMGT state-space used by the HMMs.
 """
 
+import itertools
 import json
-import re
 from pathlib import Path
 from typing import Any
 
@@ -39,7 +39,8 @@ from Bio import SeqIO
 
 from ...paths import PIPELINE_DIR
 from .. import key_to_label, label_to_key
-from .._imgt import GERMLINE_AA_CHARS, IMGT_FIELDS, partial_excluded
+from .._imgt import GERMLINE_AA_CHARS, IMGT_FIELDS, J_118_MOTIFS, partial_excluded
+from ..builder._common import _report
 from . import regap
 
 _DEFAULT_BASE = PIPELINE_DIR
@@ -132,7 +133,10 @@ def read_alignment(
                         conflicting[key] = None
                     records[key] = sequence
                 except KeyError:
-                    print(f"Something wrong with the file {input_file}")
+                    _report(
+                        f"  [yellow]Warning:[/yellow] skipped a record with a malformed "
+                        f"header in {Path(input_file).name}"
+                    )
                     continue
     except IOError:
         stem = Path(input_file).stem  # e.g. "Mus_musculus_KJ"
@@ -140,14 +144,16 @@ def read_alignment(
             species_str = key_to_label(stem[:-2])
             chain, gene_type = stem[-2], stem[-1]
             if gene_type == "J":
-                print(f"  Warning: {species_str} {chain} — no J genes found, chain will be V-only")
+                _report(
+                    f"  Warning: {species_str} {chain} — no J genes found, chain will be V-only"
+                )
             else:
-                print(f"  Warning: {species_str} {chain} {gene_type} genes not found")
+                _report(f"  Warning: {species_str} {chain} {gene_type} genes not found")
         else:
-            print(f"  Warning: file {Path(input_file).name} could not be found")
+            _report(f"  Warning: file {Path(input_file).name} could not be found")
     if conflicting:
         names = ", ".join(f"{allele} ({species})" for species, allele in conflicting)
-        print(
+        _report(
             f"  Warning: {Path(input_file).name} — {len(conflicting)} allele(s) appear "
             f"more than once with different sequences; the last one is kept: {names}"
         )
@@ -155,13 +161,6 @@ def read_alignment(
 
 
 _SHORT_J_CHAINS = frozenset({"K", "L", "B"})  # IMGT positions 1–127 (10-residue FR4)
-
-# The J motif whose first residue is IMGT 118: the canonical W/F-G-x-G, then
-# the W/F-x-x-G some J genes carry instead (human TRGJP1 FAEG), then any
-# residue before G-x-G, for the shark J genes with no J-PHE/J-TRP (Orectolobus
-# KGAG, Ginglymostoma CGDG). Tried in order, so the last one can only place a
-# J that neither aromatic motif does.
-_J_MOTIFS = (re.compile(r"[FW]G.G"), re.compile(r"[FW]..G"), re.compile(r"[A-Z]G.G"))
 
 
 def _fr4_length(chain_type: str) -> int:
@@ -181,7 +180,7 @@ def _j_anchor(aa: str, chain_type: str) -> int | None:
     too short at the 3' end), so the caller keeps that length rule.
     """
     usual = _fr4_length(chain_type)
-    for motif in _J_MOTIFS:
+    for motif in J_118_MOTIFS:
         for hit in motif.finditer(aa):
             if abs(len(aa) - hit.start() - usual) <= 1:
                 return hit.start()
@@ -248,6 +247,36 @@ def format_v_genes(valignments: Alignments) -> tuple[Alignments, list[str]]:
             else:
                 skipped.append(f"{key[1]} ({species}, {chain_type})")
     return formatted, skipped
+
+
+def _allele_number(allele: str) -> int:
+    """The number after ``*`` (``IGHV1-2*03`` → 3); 0 when there is none."""
+    _, _, number = allele.partition("*")
+    digits = "".join(itertools.takewhile(str.isdigit, number.strip()))
+    return int(digits) if digits else 0
+
+
+def hmm_alleles(alleles: GeneDict) -> GeneDict:
+    """The alleles a species/chain's HMM is built from: its ``*01`` alleles,
+    one per gene in IMGT naming.
+
+    A set with no ``*01`` at all (OGRDB names many alleles with temporary
+    labels, ``IGKV-YZJK``, and none carries a number) takes one allele per
+    gene instead: the lowest-numbered one, or, for a label with no ``*``, the
+    allele itself, which is all that label names. A set with any ``*01`` is
+    unchanged, so IMGT builds keep their HMMs byte for byte.
+    """
+    star01 = {key: seq for key, seq in alleles.items() if key[1].split("*")[-1].strip() == "01"}
+    if star01:
+        return star01
+    chosen: dict[str, tuple[str, str]] = {}  # gene -> representative key
+    for key in alleles:
+        gene = key[1].split("*")[0]
+        best = chosen.get(gene)
+        if best is None or _allele_number(key[1]) < _allele_number(best[1]):
+            chosen[gene] = key
+    keep = set(chosen.values())
+    return {key: seq for key, seq in alleles.items() if key in keep}
 
 
 def putative_alignments(
@@ -388,7 +417,7 @@ def main(
     fasta_path = base / "fasta"
     curated_path = base / "alignments"
 
-    print("\nFormatting alignments\n")
+    _report("\nFormatting alignments\n")
     valignments: Alignments = {}
     jalignments: Alignments = {}
     all_valignments: Alignments = {}
@@ -416,7 +445,7 @@ def main(
         (ig_species, "HKL", "IGs", "", True),
         (tr_species, "ABGD", "\nTRs", "  No TR species specified — skipping\n", False),
     ):
-        print(banner)
+        _report(banner)
         found = False
         for species in species_list:
             for chain_type in chains:
@@ -424,13 +453,13 @@ def main(
                     continue
                 found = True
 
-                print(species, chain_type)
+                _report(f"{species} {chain_type}")
                 for gene, single, every in (
                     ("V", valignments, all_valignments),
                     ("J", jalignments, all_jalignments),
                 ):
                     # Every allele goes to database.json; the HMMs are built
-                    # from the *01 alleles alone.
+                    # from one allele per gene (hmm_alleles).
                     alleles = read_alignment(
                         fasta_path / f"{species}_{chain_type}{gene}.fasta",
                         region_name=f"{gene}-REGION" if use_region else "",
@@ -439,13 +468,9 @@ def main(
                         exclude_partial=exclude_partial,
                     )
                     every[(species, chain_type)] = alleles
-                    single[(species, chain_type)] = {
-                        key: seq
-                        for key, seq in alleles.items()
-                        if key[1].split("*")[-1].strip() == "01"
-                    }
+                    single[(species, chain_type)] = hmm_alleles(alleles)
         if empty_note and not found:
-            print(empty_note)
+            _report(empty_note)
 
     # D genes exist on the V-D-J chains only (IGH=H, TRB=B, TRD=D); C genes on
     # all. D-REGIONs are six-frame translations, so stop codons are allowed.
@@ -453,14 +478,14 @@ def main(
         ("D", "H", "BD", "D-REGION", all_dalignments),
         ("C", "HKL", "ABGD", "C", all_calignments),
     ):
-        print(f"\n{gene} genes")
+        _report(f"\n{gene} genes")
         for species_list, chains in ((ig_species, ig_chains), (tr_species, tr_chains)):
             for species in species_list:
                 for chain_type in chains:
                     gene_fasta = fasta_path / f"{species}_{chain_type}{gene}.fasta"
                     if not gene_fasta.is_file():
                         continue
-                    print(species, chain_type)
+                    _report(f"{species} {chain_type}")
                     store[(species, chain_type)] = read_alignment(
                         gene_fasta,
                         region_name=region_name,
@@ -470,7 +495,7 @@ def main(
                         allow_stops=gene == "D",
                     )
 
-    # Sets gapped outside the IMGT frame are repaired (see regap.py); the *01
+    # Sets gapped outside the IMGT frame are repaired (see regap.py); the
     # subset the HMMs are built from takes the same repaired alleles.
     all_valignments, regapped, regap_report = regap.regap_nonconforming(all_valignments)
     for entry in regapped:
@@ -478,7 +503,7 @@ def main(
             key: all_valignments[entry][key] for key in valignments.get(entry, {})
         }
     if regap_report:
-        print("\nRepaired V germlines outside the IMGT frame:\n  " + "\n  ".join(regap_report))
+        _report("\nRepaired V germlines outside the IMGT frame:\n  " + "\n  ".join(regap_report))
 
     valignments, _ = format_v_genes(valignments)
     jalignments = format_j_genes(jalignments)
@@ -488,7 +513,7 @@ def main(
     all_jalignments = format_j_genes(all_jalignments)
 
     if skipped:
-        print(
+        _report(
             f"\nWarning: {len(skipped)} V gene allele(s) skipped — missing conserved CYS "
             f"at IMGT position 23 and/or 104:\n  " + "\n  ".join(skipped)
         )
@@ -519,9 +544,9 @@ def main(
                         loaded.append(gene_type)
             if loaded:
                 if not nt_header_printed:
-                    print("\nNT sequences")
+                    _report("\nNT sequences")
                     nt_header_printed = True
-                print(species, chain_type)
+                _report(f"{species} {chain_type}")
 
     write_germlines(
         all_valignments,
@@ -547,7 +572,7 @@ def _warn_without_hmm(
     alignments: dict[str, dict[str, str]],
 ) -> None:
     """Name the species/chains whose germlines reach database.json but get no
-    HMM, which is built from the *01 V and J alleles alone."""
+    HMM, which is built from the *01 V and J alleles (see hmm_alleles)."""
     missing = []
     for species, chain_type in all_valignments:
         if f"{species}_{chain_type}" in alignments:
@@ -558,12 +583,12 @@ def _warn_without_hmm(
             if not single.get((species, chain_type))
         ]
         missing.append(
-            f"{key_to_label(species)} {chain_type} (no usable *01 {' or '.join(lacking)} allele)"
+            f"{key_to_label(species)} {chain_type} (no usable {' or '.join(lacking)} allele)"
         )
     if missing:
-        print(
+        _report(
             f"\nWarning: no HMM for {len(missing)} species/chain(s), which are built "
-            "from the *01 V and J alleles only. Sequences are aligned against the "
+            "from one V and one J allele per gene. Sequences are aligned against the "
             "other species' HMMs for that chain (and not numbered if there are none); "
             "these alleles still compete in germline calls:\n  " + "\n  ".join(missing)
         )

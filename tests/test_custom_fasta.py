@@ -383,7 +383,9 @@ class TestFormatAlignmentsCustomSpecies:
         assert "Homo sapiens" in db["V"]["H"]
         assert "Felis catus" in db["V"]["H"]
 
-    def test_species_without_01_allele_warns_no_hmm(self, tmp_path, capsys):
+    def test_species_without_01_allele_builds_from_its_lowest_allele(self, tmp_path):
+        """A set with no *01 (OGRDB temporary labels have no number at all)
+        builds its HMM from one allele per gene rather than getting none."""
         from gracer.germline_db.alignments.formatting import main as fmt_main
 
         fasta_dir = tmp_path / "fasta"
@@ -396,15 +398,32 @@ class TestFormatAlignmentsCustomSpecies:
 
         alignments = fmt_main(work_dir=tmp_path)
 
-        assert "Felis_catus_H" not in alignments
-        out = capsys.readouterr().out
-        assert "no HMM for 1 species/chain(s)" in out
-        assert "Felis catus H (no usable *01 V allele)" in out
-        db = json.loads((tmp_path / "alignments" / "database.json").read_text())
-        assert "IGHV1-1*02" in db["V"]["H"]["Felis catus"]
+        assert list(alignments["Felis_catus_H"]) == ["Felis_catus_IGHV1-1*02_IGHJ1*01"]
 
-    def test_conflicting_duplicate_allele_warns(self, tmp_path, capsys):
+    def test_species_without_j_warns_no_hmm(self, tmp_path):
+        from gracer.germline_db.alignments.formatting import main as fmt_main
+        from gracer.germline_db.builder._common import _reporting
+
+        fasta_dir = tmp_path / "fasta"
+        fasta_dir.mkdir()
+        (tmp_path / "alignments").mkdir()
+        v_hdr = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
+        (fasta_dir / "Felis_catus_HV.fasta").write_text(f">{v_hdr}\n{_make_aa_v_seq()}\n")
+
+        reported: list[str] = []
+        with _reporting(reported.append):
+            alignments = fmt_main(work_dir=tmp_path)
+
+        assert "Felis_catus_H" not in alignments
+        out = "\n".join(reported)
+        assert "no HMM for 1 species/chain(s)" in out
+        assert "Felis catus H (no usable J allele)" in out
+        db = json.loads((tmp_path / "alignments" / "database.json").read_text())
+        assert "IGHV1-1*01" in db["V"]["H"]["Felis catus"]
+
+    def test_conflicting_duplicate_allele_warns(self, tmp_path):
         from gracer.germline_db.alignments.formatting import read_alignment
+        from gracer.germline_db.builder._common import _reporting
 
         hdr = _imgt_header("X1", "IGHJ1*01", "Felis catus", "J-REGION")
         dup = _imgt_header("X2", "IGHJ2*01", "Felis catus", "J-REGION")
@@ -415,13 +434,33 @@ class TestFormatAlignmentsCustomSpecies:
             f">{dup}\n{_make_aa_j_seq()}\n>{dup}\n{_make_aa_j_seq()}\n"
         )
 
-        records = read_alignment(fasta, region_name="J-REGION", read_all=True)
+        reported: list[str] = []
+        with _reporting(reported.append):
+            records = read_alignment(fasta, region_name="J-REGION", read_all=True)
 
         assert records[("Felis catus", "IGHJ1*01")] == other
-        out = capsys.readouterr().out
+        out = "\n".join(reported)
         assert "1 allele(s) appear more than once" in out
         assert "IGHJ1*01 (Felis catus)" in out
         assert "IGHJ2*01" not in out  # identical duplicates are harmless
+
+
+class TestHmmAlleles:
+    @staticmethod
+    def _pick(*alleles):
+        from gracer.germline_db.alignments.formatting import hmm_alleles
+
+        return [a for _, a in hmm_alleles({("sp", a): a for a in alleles})]
+
+    def test_star01_sets_are_unchanged(self):
+        assert self._pick("IGHV1-1*01", "IGHV1-1*02", "IGHV2-1*03") == ["IGHV1-1*01"]
+
+    def test_without_star01_the_lowest_allele_of_each_gene(self):
+        assert self._pick("IGHV1-1*03", "IGHV1-1*02", "IGHV2-1*05") == ["IGHV1-1*02", "IGHV2-1*05"]
+
+    def test_ogrdb_temporary_labels_each_name_a_gene(self):
+        picked = self._pick("IGKV-YZJK", "IGKV-AAAA", "IGKV-YKPT_C3H-HeJ", "IGKV-YKPT_NZB-BlNJ")
+        assert picked == ["IGKV-YZJK", "IGKV-AAAA", "IGKV-YKPT_C3H-HeJ", "IGKV-YKPT_NZB-BlNJ"]
 
 
 # ── CLI config parsing ────────────────────────────────────────────────────────

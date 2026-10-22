@@ -9,7 +9,11 @@ import yaml
 from typer.testing import CliRunner
 
 from gracer.cli import app
-from gracer.germline_db.builder.config import VALID_PRESETS, _expand_presets
+from gracer.germline_db.builder.config import (
+    _PRESET_GENEDB_VERSION,
+    VALID_PRESETS,
+    _expand_presets,
+)
 from gracer.paths import DB_DIR, GERMLINE_JSON, HMM_DIR
 
 runner = CliRunner()
@@ -146,9 +150,10 @@ class TestBuildPresetCli:
 
 
 # ── Build integration tests ───────────────────────────────────────────────────
-# These make real HTTP requests. The CLI builds replace the installed test
-# database, so they run under preserve_test_database. V-QUEST has no CLI build
-# test here, so its fetcher is exercised directly.
+# These make real HTTP requests of their own (marked ``network``). The CLI
+# builds replace the installed test database, so they run under
+# preserve_test_database. V-QUEST has no CLI build test here, so its fetcher is
+# exercised directly.
 
 
 def _ogrdb_config(tmp_path: Path) -> Path:
@@ -168,13 +173,18 @@ def _ogrdb_config(tmp_path: Path) -> Path:
 def _genedb_config(tmp_path: Path) -> Path:
     cfg = {
         "ogrdb": {"species": []},
-        "gene_db": {"enabled": True, "version": "latest", "species": ["Oryctolagus cuniculus"]},
+        "gene_db": {
+            "enabled": True,
+            "version": _PRESET_GENEDB_VERSION,
+            "species": ["Oryctolagus cuniculus"],
+        },
     }
     p = tmp_path / "build_config.yml"
     p.write_text(yaml.dump(cfg))
     return p
 
 
+@pytest.mark.network
 def test_build_with_vquest(tmp_path):
     """Download Chondrichthyes IGH from the vquest-releases archive."""
     from gracer.germline_db.sources.vquest import main as vquest_main
@@ -191,12 +201,54 @@ def test_build_with_vquest(tmp_path):
     assert (fasta_dir / "Ginglymostoma_cirratum_HV.fasta").exists()
     assert "IGHV" in (fasta_dir / "Ginglymostoma_cirratum_HV.fasta").read_text()
     assert resolved and resolved[0]["label"] == "Chondrichthyes"
+    # The lockfile is written from these entries; without the loci a rebuild
+    # would fetch every locus.
+    assert resolved[0]["loci"] == ["IGH"]
 
 
+def test_lockfile_keeps_ogrdb_loci(tmp_path):
+    """A loci-restricted OGRDB entry is pinned with its loci, so a rebuild from
+    the lockfile does not fetch the other loci at "latest"."""
+    from gracer.germline_db.builder.lockfile import _LOCKFILE_NAME, _write_lockfile
+    from gracer.germline_db.builder.steps import _Fetched, _SourcePlan
+
+    plan = _SourcePlan(
+        genedb_entries=[],
+        ogrdb_species=[
+            {"label": "Mus musculus", "strains": ["C57BL/6"], "loci": ["IGH"]},
+            "Homo sapiens",
+        ],
+        ogrdb_version="latest",
+        vquest_species=[],
+        custom_fasta=[],
+        exclude_pseudogenes=True,
+        exclude_partial="5prime",
+    )
+    fetched = _Fetched(
+        genedb_entries=[],
+        ogrdb_set_versions={
+            ("Mus musculus", "C57BL/6"): {"Mouse IGH C57BL/6": 3},
+            ("Homo sapiens", None): {"Human IGH": 7},
+        },
+        vquest_entries=[],
+    )
+    _write_lockfile(tmp_path, plan, fetched, {"gracer_version": "x"})
+    species = yaml.safe_load((tmp_path / _LOCKFILE_NAME).read_text())["ogrdb"]["species"]
+    assert species == [
+        {
+            "label": "Mus musculus",
+            "strains": ["C57BL/6"],
+            "loci": ["IGH"],
+            "set_versions": {"Mouse IGH C57BL/6": 3},
+        },
+        {"label": "Homo sapiens", "set_versions": {"Human IGH": 7}},
+    ]
+
+
+@pytest.mark.network
 def test_genedb_mouse_ig_is_complete(tmp_path):
     """The vertebrate preset's bare ``Mus musculus`` label must reach the
     strain-labelled records: every IG locus gets V and J genes."""
-    from gracer.germline_db.builder.config import _PRESET_GENEDB_VERSION
     from gracer.germline_db.sources import genedb as fetch_genedb
 
     fetch_genedb.main(
@@ -218,6 +270,7 @@ def test_genedb_mouse_ig_is_complete(tmp_path):
         assert n_v >= min_v, (chain, n_v)
 
 
+@pytest.mark.network
 @pytest.mark.usefixtures("preserve_test_database")
 def test_cli_build_with_ogrdb(tmp_path):
     """Full CLI build from OGRDB: verify database.json and HMM database are installed."""
@@ -230,6 +283,7 @@ def test_cli_build_with_ogrdb(tmp_path):
     assert (HMM_DIR / "germline.hmm").exists()
 
 
+@pytest.mark.network
 @pytest.mark.usefixtures("preserve_test_database")
 def test_cli_build_with_genedb(tmp_path):
     """Full CLI build from GENE-DB: verify database.json and HMM database are installed."""
@@ -495,6 +549,7 @@ class TestInstallIsCrashSafe:
         db = DB_DIR
         return sorted(p.name for p in db.iterdir() if p.name.startswith("."))
 
+    @pytest.mark.network
     @pytest.mark.usefixtures("preserve_test_database")
     @pytest.mark.parametrize("failing_step", ["staging_copy", "last_swap"])
     def test_failed_install_rolls_back(self, tmp_path, failing_step):
@@ -539,7 +594,45 @@ class TestInstallIsCrashSafe:
         assert self._fingerprint() == before, "database was not restored intact"
         assert self._leftovers() == [], "staging directories were left behind"
 
+    def test_orphaned_backups_are_restored_not_deleted(self, tmp_path, monkeypatch):
+        """A rollback that failed partway leaves backups with no live entry
+        beside them: they are the previous database, so the next install puts
+        them all back before doing anything else."""
+        import shutil
+        from unittest import mock
 
+        from gracer.germline_db.builder import pipeline
+        from gracer.germline_db.builder.lockfile import _LOCKFILE_NAME
+
+        db = tmp_path / "db"
+        db.mkdir()
+        monkeypatch.setattr(pipeline, "_DB_DIR", db)
+        (db / ".hmms.backup").mkdir()
+        (db / ".hmms.backup" / "germline.hmm").write_text("old hmm")
+        (db / "hmms").mkdir()  # the failed build's, left live
+        (db / "hmms" / "germline.hmm").write_text("new hmm")
+        (db / ".database.json.backup").write_text("old db")  # no live entry
+        (db / ".build_info.yml.backup").write_text("old info")
+        (db / f".{_LOCKFILE_NAME}.backup").write_text("old lock")
+
+        staged = tmp_path / "staged"
+        (staged / "hmms").mkdir(parents=True)
+        (staged / "alignments").mkdir()
+        for rel in ("alignments/database.json", "build_info.yml", _LOCKFILE_NAME):
+            (staged / rel).write_text("staged")
+
+        with mock.patch.object(shutil, "copytree", side_effect=OSError(28, "full")):
+            with pytest.raises(OSError):
+                pipeline._install(staged)
+
+        assert (db / "hmms" / "germline.hmm").read_text() == "old hmm"
+        assert (db / "database.json").read_text() == "old db"
+        assert (db / "build_info.yml").read_text() == "old info"
+        assert (db / _LOCKFILE_NAME).read_text() == "old lock"
+        assert not [p.name for p in db.iterdir() if p.name.startswith(".")]
+
+
+@pytest.mark.network
 class TestLockfileReproduction:
     """Rebuilding from a lockfile is checked against its hashes before install.
 

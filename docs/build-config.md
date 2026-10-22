@@ -173,20 +173,27 @@ The lockfile records every custom FASTA the build used, including `--custom-fast
 
 ## Strains
 
-For species with strain-specific germline sets in OGRDB (currently *Mus musculus*), a `strains:` key is required. Using an unknown strain name is a hard error — the build stops and lists the available strains:
+For species with strain-specific germline sets in OGRDB (currently *Mus musculus*), a bare label selects every strain, as it does for GENE-DB. A `strains:` key narrows the build to the strains listed. An unknown strain name is a hard error — the build stops and lists the available strains:
 
 ```yaml
+# every strain
+- label: "Mus musculus"
+
 # single strain
 - label: "Mus musculus"
   strains:
     - "C57BL/6"
 
-# multiple strains — each is fetched independently and merged
+# multiple strains, fetched together and merged
 - label: "Mus musculus"
   strains:
     - "C57BL/6"
-    - "BALB/c"
+    - "C57BL/6J"
 ```
+
+OGRDB files mouse heavy and light chains under different strain names (IGH under `C57BL/6`, IGK/IGL under `C57BL/6J`), so a single-strain entry usually covers only some loci; `gracer db list-species` shows which. The mouse light-chain J genes are in sets filed under no strain (`IGKJ (all strains)`, `IGLJ (all strains)`); these are always included, whatever strains you list.
+
+The strains are merged under the one species. An allele several strains list with the same sequence is written once. OGRDB reuses a few temporary labels for different genes in different strains (`IGKV-YKPT` in C3H/HeJ and in NZB/BlNJ); each such allele is kept, with its strain appended to the name (`IGKV-YKPT_NZB-BlNJ`), and that is the name `v_call` reports.
 
 For GENE-DB, strains are part of the label string (e.g. `"Bos taurus_Hereford"`), and no `strains:` key is used. A bare species label (`"Mus musculus"`) selects every strain. If a config lists both a bare species and one of its strains, a strain record is kept when either entry asks for its locus:
 

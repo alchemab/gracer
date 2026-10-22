@@ -65,11 +65,10 @@ def list_ogrdb_available() -> list[dict[str, Any]]:
 
     # Fetch each set's allele_descriptions in parallel. Sets are small JSON
     # payloads; 8 concurrent workers keeps OGRDB happy and completes in ~2s.
+    # A failed fetch propagates: swallowing it would drop the species from
+    # the listing as though OGRDB did not carry it.
     def _count_set(set_id: str) -> dict[str, int]:
-        try:
-            data = fetch_ogrdb.get_germline_set(set_id, "latest")
-        except Exception:
-            return {}
+        data = fetch_ogrdb.get_germline_set(set_id, "latest")
         alleles = data.get("GermlineSet", [{}])[0].get("allele_descriptions", [])
         counts: dict[str, int] = {}
         for a in alleles:

@@ -176,7 +176,7 @@ class _Fetched(NamedTuple):
 
     genedb_entries: list[dict[str, Any]]
     ogrdb_set_versions: dict[tuple[str, str | None], dict[str, int]]
-    vquest_entries: list[dict[str, str]]
+    vquest_entries: list[dict[str, Any]]
 
 
 def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
@@ -251,7 +251,7 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
     # here because V-QUEST entries can be taxonomic groups covering many
     # species; instead fetch_vquest.main drops records for species already
     # written by ogrdb/gene_db before writing.
-    resolved_vquest_entries: list[dict[str, str]] = []
+    resolved_vquest_entries: list[dict[str, Any]] = []
     if plan.vquest_species:
         _report("[bold cyan]\\[1c/5][/bold cyan] Downloading from IMGT/V-QUEST reference...")
         genedb_written = {

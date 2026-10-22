@@ -107,10 +107,18 @@ def _install(tmpdir: Path) -> None:
         else:
             path.unlink(missing_ok=True)
 
-    # Clear leftovers from an earlier interrupted install.
+    # Clear leftovers from an earlier interrupted install. A backup with no
+    # live entry beside it means a rollback failed partway: the backups are
+    # then the previous database, so all of them go back into place (a live
+    # entry beside one is from the failed build). Otherwise they are stale.
+    orphaned = any(backup(n).exists() and not (_DB_DIR / n).exists() for n, _ in entries)
     for name, _ in entries:
         remove(incoming(name))
-        remove(backup(name))
+        if orphaned and backup(name).exists():
+            remove(_DB_DIR / name)
+            os.replace(backup(name), _DB_DIR / name)
+        else:
+            remove(backup(name))
 
     # Track what has moved so a partial swap can be unwound in reverse.
     backed_up: list[str] = []

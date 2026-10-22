@@ -27,6 +27,7 @@ from typing import Any
 
 from ...paths import GERMLINE_JSON, IGBLAST_DB_DIR, IGBLAST_NT_DB_DIR
 from .. import label_to_key
+from .._imgt import J_118_MOTIFS
 from ..translate import _translate_with_stops
 
 # IMGT positions for CDR boundaries (1-based, inclusive)
@@ -87,11 +88,10 @@ def _cdr_positions_from_gapped(gapped_128: str) -> tuple[int, int, int, int, int
 # IgBLAST's chain-type column in the J auxiliary file, by GRACER chain type.
 _J_AUX_CHAIN = {"H": "JH", "K": "JK", "L": "JL", "A": "JA", "B": "JB", "G": "JG", "D": "JD"}
 
-# The J-region motif whose first residue (IMGT 118, usually W or F) ends CDR3,
-# most specific first: the canonical W/F-G-x-G, then the variants some J genes
-# carry instead (human TRBJ2-7*02 VGPG, TRGJP1 FAEG, TRAJ61 FGAN; mouse
-# IGKJ3 FSDG). Only alleles with no stored J sequence need it.
-_J_MOTIFS = tuple(re.compile(p) for p in (r"[FW]G.G", r"[A-Z]G.G", r"[FW]..G", r"[FW]G"))
+# The J-region motif whose first residue (IMGT 118, usually W or F) ends CDR3:
+# J gapping's motifs in its order, then a bare W/F-G as a last resort (human
+# TRAJ61 FGAN). Only alleles with no stored J sequence need it.
+_J_MOTIFS = (*J_118_MOTIFS, re.compile(r"[FW]G"))
 
 # Index of IMGT position 118 in a stored 128-character J sequence.
 _IMGT_118 = 117

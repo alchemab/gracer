@@ -16,7 +16,175 @@ from gracer.germline_db.sources.ogrdb import (
     write_fastas,
 )
 
+# Neither the network nor the test database (see conftest.build_database).
+pytestmark = pytest.mark.offline
+
 # ── sources.ogrdb pure-function unit tests ─────────────────────────────────────
+
+
+class TestLookupGapped:
+    _GAPPED = {"IGHV1-2*02": "CAG...GTG", "IGLV0-DXAF*00": "CAG...CTG"}
+
+    def test_exact(self):
+        from gracer.germline_db.sources.ogrdb import _lookup_gapped
+
+        assert _lookup_gapped(self._GAPPED, "IGHV1-2*02") == "CAG...GTG"
+
+    def test_label_without_allele_matches_the_family_numbered_key(self):
+        from gracer.germline_db.sources.ogrdb import _lookup_gapped
+
+        assert _lookup_gapped(self._GAPPED, "IGLV-DXAF") == "CAG...CTG"
+
+    def test_missing_allele_does_not_take_a_siblings_sequence(self):
+        from gracer.germline_db.sources.ogrdb import _lookup_gapped
+
+        assert _lookup_gapped(self._GAPPED, "IGHV1-2*05") is None
+
+
+class TestFetchSpeciesFailuresAreFatal:
+    """A config build has no lockfile hash to catch a missing set, so a fetch
+    that fails must stop the build rather than install a partial database."""
+
+    _SET = {"germline_set_id": "S1", "germline_set_name": "Human IGH", "locus": "IGH"}
+
+    @pytest.fixture
+    def ogrdb(self, monkeypatch):
+        from gracer.germline_db.sources import ogrdb
+
+        monkeypatch.setattr(ogrdb, "list_germline_sets", lambda _id: [dict(self._SET)])
+        monkeypatch.setattr(ogrdb, "get_germline_set_versions", lambda _id: [1])
+        return ogrdb
+
+    def test_unknown_species(self, monkeypatch):
+        from gracer.germline_db.sources import ogrdb
+
+        monkeypatch.setattr(ogrdb, "list_ogrdb_species", lambda: [])
+        with pytest.raises(ValueError, match="not found in OGRDB"):
+            ogrdb.fetch_species("Homo sapiens")
+
+    def test_set_fetch(self, ogrdb, monkeypatch):
+        def boom(*_a):
+            raise RuntimeError("503")
+
+        monkeypatch.setattr(ogrdb, "get_germline_set", boom)
+        with pytest.raises(RuntimeError, match="503"):
+            ogrdb.fetch_species("Homo sapiens", species_id="1")
+
+    def test_gapped_fetch(self, ogrdb, monkeypatch):
+        data = {"GermlineSet": [{"allele_descriptions": [{"sequence_type": "V", "label": "V"}]}]}
+        monkeypatch.setattr(ogrdb, "get_germline_set", lambda *_a: data)
+
+        def boom(*_a):
+            raise RuntimeError("404")
+
+        monkeypatch.setattr(ogrdb, "_fetch_gapped_fasta", boom)
+        with pytest.raises(RuntimeError, match="404"):
+            ogrdb.fetch_species("Homo sapiens", species_id="1")
+
+
+class TestFetchSpeciesStrains:
+    """Mouse in OGRDB: heavy and light chains are filed under different strain
+    names, the light-chain J genes sit in sets filed under no strain, and a
+    few temporary labels name different genes in different strains."""
+
+    _SETS = [
+        ("H6", "C57BL/6", "IGH", [("V", "IGHV1-1*01", "CAGGTGCAG"), ("J", "IGHJ1*01", None)]),
+        (
+            "K6J",
+            "C57BL/6J",
+            "IGK",
+            [("V", "IGKV-AAAA", "GACATCCAG"), ("V", "IGKV-YKPT", "CAAATTGTT")],
+        ),
+        (
+            "KNZB",
+            "NZB/BlNJ",
+            "IGK",
+            [("V", "IGKV-AAAA", "GACATCCAG"), ("V", "IGKV-YKPT", "GATATTCAG")],
+        ),
+        ("KJ", "", "IGK", [("J", "IGKJ1*01", None)]),
+    ]
+    _J_NT = "TGGACGTTCGGTGGAGGCACCAAGCTGGAAATCAAA"
+
+    @pytest.fixture
+    def ogrdb(self, monkeypatch):
+        from gracer.germline_db.sources import ogrdb
+
+        sets = {sid: (sub, locus, alleles) for sid, sub, locus, alleles in self._SETS}
+        meta = [
+            {
+                "germline_set_id": sid,
+                "germline_set_name": f"{sub or 'all strains'} {locus} {sid}",
+                "locus": locus,
+                "species_subgroup": sub,
+            }
+            for sid, sub, locus, _ in self._SETS
+        ]
+        monkeypatch.setattr(ogrdb, "list_germline_sets", lambda _id: meta)
+        monkeypatch.setattr(ogrdb, "get_germline_set_versions", lambda _id: [1])
+
+        def get_set(sid, _ver):
+            descs = [
+                {"sequence_type": t, "label": lab, "functional": True}
+                | ({} if t == "V" else {"coding_sequence": self._J_NT, "j_codon_frame": "1"})
+                for t, lab, _nt in sets[sid][2]
+            ]
+            return {"GermlineSet": [{"allele_descriptions": descs}]}
+
+        monkeypatch.setattr(ogrdb, "get_germline_set", get_set)
+        monkeypatch.setattr(
+            ogrdb,
+            "_fetch_gapped_fasta",
+            lambda sid, _ver: {lab: nt for t, lab, nt in sets[sid][2] if t == "V"},
+        )
+        return ogrdb
+
+    @staticmethod
+    def _names(buckets, chain, gene_type):
+        return [h.split("|")[1] for h, _ in buckets.get(("Mus_musculus", chain, gene_type), [])]
+
+    def test_bare_species_takes_every_strain(self, ogrdb):
+        buckets, vers = ogrdb.fetch_species("Mus musculus", species_id="2")
+        assert self._names(buckets, "H", "V") == ["IGHV1-1*01"]
+        assert self._names(buckets, "K", "J") == ["IGKJ1*01"]
+        assert len(vers) == 4
+
+    def test_a_strain_still_gets_the_strain_free_sets(self, ogrdb):
+        buckets, _ = ogrdb.fetch_species("Mus musculus", strain="C57BL/6J", species_id="2")
+        assert self._names(buckets, "K", "J") == ["IGKJ1*01"]
+        assert ("Mus_musculus", "H", "V") not in buckets
+
+    def test_shared_allele_once_and_colliding_label_kept_per_strain(self, ogrdb):
+        buckets, _ = ogrdb.fetch_species(
+            "Mus musculus", strain=["C57BL/6J", "NZB/BlNJ"], species_id="2"
+        )
+        assert self._names(buckets, "K", "V") == [
+            "IGKV-AAAA",
+            "IGKV-YKPT_C57BL-6J",
+            "IGKV-YKPT_NZB-BlNJ",
+        ]
+
+    def test_unknown_strain(self, ogrdb):
+        with pytest.raises(ValueError, match="Strain 'BALB/c' not found"):
+            ogrdb.fetch_species("Mus musculus", strain="BALB/c", species_id="2")
+
+    def test_main_pins_each_strain_with_the_strain_free_sets(self, ogrdb, tmp_path, monkeypatch):
+        monkeypatch.setattr(
+            ogrdb, "list_ogrdb_species", lambda: [{"label": "Mus musculus", "id": "2"}]
+        )
+        _, per_entry = ogrdb.main(
+            species=[{"label": "Mus musculus", "strains": ["C57BL/6", "C57BL/6J"]}],
+            output_dir=tmp_path,
+        )
+        assert sorted(per_entry[("Mus musculus", "C57BL/6")]) == [
+            "C57BL/6 IGH H6",
+            "all strains IGK KJ",
+        ]
+        assert sorted(per_entry[("Mus musculus", "C57BL/6J")]) == [
+            "C57BL/6J IGK K6J",
+            "all strains IGK KJ",
+        ]
+        kj = (tmp_path / "fasta" / "Mus_musculus_KJ.fasta").read_text()
+        assert kj.count(">") == 1  # the strain-free set, written once
 
 
 class TestMakeHeader:
@@ -78,10 +246,28 @@ class TestExpandSpeciesItems:
 
 
 class TestValidateSpecies:
+    @pytest.fixture(autouse=True)
+    def _ogrdb_species(self, monkeypatch):
+        from gracer.germline_db.sources import ogrdb
+
+        listed = [{"label": "Homo sapiens"}, {"label": "Mus musculus"}, {"label": "Macaca mulatta"}]
+        monkeypatch.setattr(ogrdb, "list_ogrdb_species", lambda: listed)
+
     def test_valid_species(self):
         validate_species(["Homo sapiens", "Mus musculus", "Macaca mulatta"])
 
     def test_unknown_species_raises(self):
+        with pytest.raises(ValueError, match="Unknown species"):
+            validate_species(["Canis lupus"])
+
+    def test_unreachable_ogrdb_falls_back_to_the_known_labels(self, monkeypatch):
+        from gracer.germline_db.sources import ogrdb
+
+        def unreachable():
+            raise ConnectionError("offline")
+
+        monkeypatch.setattr(ogrdb, "list_ogrdb_species", unreachable)
+        validate_species(["Homo sapiens"])
         with pytest.raises(ValueError, match="Unknown species"):
             validate_species(["Canis lupus"])
 
@@ -488,7 +674,7 @@ class TestFetchVquestMainReturnShape:
                 species=[{"label": "Chondrichthyes", "loci": ["IGH"], "version": pin}],
                 output_dir=tmp_path,
             )
-            assert resolved == [{"label": "Chondrichthyes", "version": "202631-1"}]
+            assert resolved == [{"label": "Chondrichthyes", "version": "202631-1", "loci": ["IGH"]}]
 
     def test_string_species_becomes_label_dict(self, tmp_path):
         from gracer.germline_db.sources import vquest as fetch_vquest

@@ -143,7 +143,7 @@ def main(
     output_dir: str | Path | None = None,
     nt_output_dir: str | Path | None = None,
     skip_species_keys: set[str] | None = None,
-) -> tuple[list[dict[str, str]], set[str]]:
+) -> tuple[list[dict[str, Any]], set[str]]:
     """Download V-QUEST reference sequences and write per-species FASTA files.
 
     Parameters
@@ -191,7 +191,7 @@ def main(
     aa_buckets: Buckets = {}
     nt_buckets: Buckets | None = {} if nt_output_dir is not None else None
 
-    resolved: list[dict[str, str]] = []
+    resolved: list[dict[str, Any]] = []
     for version, items in version_items.items():
         release_dir, imgt_release = resolved_by_version[version]
         for item in items:
@@ -221,7 +221,10 @@ def main(
                     "'Chondrichthyes') as well as species."
                 )
 
-            resolved.append({"label": label, "version": imgt_release})
+            entry: dict[str, Any] = {"label": label, "version": imgt_release}
+            if loci:
+                entry["loci"] = list(loci)
+            resolved.append(entry)
 
     # Drop records for species already covered by ogrdb/gene_db so higher-
     # priority sources win. Comparison uses the same species-key normalisation

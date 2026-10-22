@@ -1,6 +1,18 @@
 """IMGT germline FASTA conventions shared by the fetchers, the custom FASTA
 reader and alignment formatting: the header field layout, the allele-prefix
-and region vocabularies, and the header gracer writes for every record."""
+and region vocabularies, the J motif that marks IMGT 118, and the header
+gracer writes for every record."""
+
+import re
+
+# The J motif whose first residue is IMGT 118, in the order to try them: the
+# canonical W/F-G-x-G, then the W/F-x-x-G some J genes carry instead (human
+# TRGJP1 FAEG), then any residue before G-x-G, for the shark J genes with no
+# J-PHE/J-TRP (Orectolobus KGAG, Ginglymostoma CGDG) and human TRBJ2-7*02
+# VGPG. Tried in order, so a later one can only place a J that no earlier one
+# does. Shared by J gapping, the IgBLAST auxiliary file and igblastp regions,
+# so the three agree on where FR4 starts.
+J_118_MOTIFS = (re.compile(r"[FW]G.G"), re.compile(r"[FW]..G"), re.compile(r"[A-Z]G.G"))
 
 # The characters a gapped germline amino-acid sequence may carry: the 20 amino
 # acids and the IMGT gap '.'. alignments.formatting drops any record with

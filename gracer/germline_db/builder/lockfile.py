@@ -133,11 +133,23 @@ def _write_lockfile(
     (so a rebuild diffed against its export always "matched") and drop any
     --custom-fasta paths, which never appear in the config.
     """
+    from gracer.germline_db.sources.ogrdb import _expand_species_items
+
+    # A loci restriction must be kept, or a rebuild fetches every locus and
+    # the sets this build never pinned come in at "latest".
+    ogrdb_loci = {
+        (item.get("label"), item.get("strains")): item["loci"]
+        for item in _expand_species_items(plan.ogrdb_species)
+        if isinstance(item, dict) and item.get("loci")
+    }
     ogrdb_species: list[dict[str, object]] = []
     for (label, strain), set_vers in fetched.ogrdb_set_versions.items():
         entry: dict[str, object] = {"label": label}
         if strain:
             entry["strains"] = [strain]
+        loci = ogrdb_loci.get((label, strain))
+        if loci:
+            entry["loci"] = loci
         if set_vers:
             entry["set_versions"] = set_vers
         ogrdb_species.append(entry)

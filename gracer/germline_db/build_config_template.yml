@@ -20,8 +20,9 @@
 #            includes all chains.  Specifying loci: overrides the default
 #            heuristic that restricts TCR chains to human/mouse only.
 #   strains: (ogrdb only) List of strain labels matched against
-#            species_subgroup in the OGRDB API.  A single-element list selects
-#            one strain; omit to include all subgroups.
+#            species_subgroup in the OGRDB API.  Omit to include every strain,
+#            as a bare gene_db label does.  Sets OGRDB files under no strain
+#            (mouse IGKJ/IGLJ "all strains") are always included.
 #   version: (gene_db, v_quest) Per-entry release, overriding the source's
 #            global version: a snapshot date ("YYYY-MM-DD") or "latest", or
 #            for v_quest also an IMGT release string ("202631-1").
@@ -47,7 +48,6 @@
 #
 # ── Invalid config examples (all detected at build time) ────────────────────
 #   Unknown OGRDB species:   label: "Felis catus"    → hard error
-#   Missing mouse strain:    label: "Mus musculus"   → skipped with warning (strain required)
 #   Unknown strain:          strains: "C57BL/99"     → hard error (lists available strains)
 #   Pinned OGRDB version:    ogrdb.version: 99       → sets without v99 are skipped with warning
 #   Invalid GENE-DB date:    version: "2000-01-01"   → error from the release resolver

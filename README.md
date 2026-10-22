@@ -21,12 +21,14 @@ After installing, build the germline HMM database (required before numbering):
 gracer db build --preset antibody
 ```
 
-The database is written inside the installed package by default, so an upgrade or reinstall deletes it and a read-only install cannot hold it. To keep it elsewhere, set `GRACER_DB_DIR` wherever you build and wherever you run gracer:
+The database lives inside the installed package and survives upgrades of gracer; each new environment starts without one. To keep it elsewhere (a read-only install, or one database shared by several environments), set `GRACER_DB_DIR` wherever you build and wherever you run gracer:
 
 ```bash
 export GRACER_DB_DIR=~/.local/share/gracer/db
 gracer db build --preset antibody
 ```
+
+After a major gracer upgrade, gracer says so and gives the command that rebuilds the database from its own lockfile, with the same germline releases (see [Upgrading gracer](docs/build-config.md#upgrading-gracer)).
 
 This downloads a pinned [IMGT/GENE-DB](https://www.imgt.org/genedb/) release (via the [JamieHeather/genedb-releases](https://github.com/JamieHeather/genedb-releases) archive) for *Homo sapiens* IG (IGH, IGK, IGL); add *Mus musculus* or other species with a build config. To use [OGRDB](https://ogrdb.airr-community.org) instead, for evidence-based curation and monotonic per-set version pinning, see [Customising the build](docs/build-config.md).
 

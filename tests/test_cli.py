@@ -630,3 +630,39 @@ def test_negative_ncpu_is_rejected(tmp_path):
     fasta.write_text(">a\nEVQL\n")
     result = CliRunner().invoke(app, ["annotate", str(fasta), "--ncpu", "-2"])
     assert result.exit_code == 2
+
+
+class TestDatabaseVersionNotice:
+    """A database survives a gracer upgrade; a new major version says so once
+    and gives the rebuild that keeps the same germline releases."""
+
+    @pytest.fixture
+    def notices(self, monkeypatch):
+        import gracer.runner.notices as notices
+
+        monkeypatch.setattr(notices, "_db_version_notified", False)
+        return notices
+
+    @staticmethod
+    def _db(tmp_path, built_with):
+        (tmp_path / "build_info.yml").write_text(f"gracer_version: {built_with}\n")
+        return tmp_path
+
+    @pytest.mark.parametrize("built_with", ["1.0.0", "1.4.2"])
+    def test_same_major_is_quiet(self, notices, tmp_path, monkeypatch, capsys, built_with):
+        monkeypatch.setattr("importlib.metadata.version", lambda _name: "1.9.0")
+        notices._maybe_warn_db_version(self._db(tmp_path, built_with))
+        assert capsys.readouterr().err == ""
+
+    def test_other_major_names_the_rebuild_once(self, notices, tmp_path, monkeypatch, capsys):
+        monkeypatch.setattr("importlib.metadata.version", lambda _name: "2.0.0")
+        db = self._db(tmp_path, "1.3.0")
+        notices._maybe_warn_db_version(db)
+        notices._maybe_warn_db_version(db)
+        err = capsys.readouterr().err
+        assert err.count("built by gracer 1.3.0") == 1
+        assert f"--build-config {db / 'gracer-build.lock.yml'} --force" in err
+
+    def test_no_database_is_quiet(self, notices, tmp_path, capsys):
+        notices._maybe_warn_db_version(tmp_path / "missing")
+        assert capsys.readouterr().err == ""

@@ -294,7 +294,7 @@ In Python, `gracer.export_lockfile()` and `gracer.export_lockfile("custom/path.y
 
 ## Database location
 
-The database is written inside the installed package, at `gracer/germline_db/database/`. A reinstall or upgrade deletes it, a read-only site-packages cannot hold it, and every virtual environment needs its own copy. Set `GRACER_DB_DIR` to keep it somewhere else:
+The database is written inside the installed package, at `gracer/germline_db/database/`. It survives upgrades and reinstalls of gracer (pip and uv remove only the files a package installed), and each new environment starts without one: build it from a preset or a lockfile. Set `GRACER_DB_DIR` to keep it somewhere else, for a read-only install or to share one database between environments:
 
 ```bash
 export GRACER_DB_DIR=~/.local/share/gracer/db
@@ -302,3 +302,13 @@ gracer db build --preset antibody
 ```
 
 Every gracer command reads the variable, so set it wherever you build and wherever you number.
+
+## Upgrading gracer
+
+A database built by an older gracer keeps working after an upgrade. When the major version differs (a 1.x database read by gracer 2.x), every run prints a one-time notice, because a new major version may number or annotate differently with the same germlines. To rebuild with the running version from exactly the same germline releases, use the lockfile the database carries:
+
+```bash
+gracer db build --build-config <database dir>/gracer-build.lock.yml --force
+```
+
+The notice prints the full path. If the new build is byte-identical to the old one, it installs with a warning that the code reading it has changed. If it differs, the build stops and leaves the old database in place; add `--allow-mismatch` to install it anyway (the lockfile it writes then records the new build). `gracer db info` shows the version a database was built with.

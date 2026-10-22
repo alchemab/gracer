@@ -6,6 +6,9 @@ pool workers hand back a flag instead (see workers._RowOutput).
 
 import sys
 from collections.abc import Iterable
+from pathlib import Path
+
+import yaml
 
 from ..annotation.germline import has_c_references
 from ..models import SequenceResult
@@ -14,6 +17,7 @@ from ..numbering.profiles import (
     _get_profiles,
     get_filtered_profiles,
 )
+from ..paths import DB_DIR
 
 # ── Domains the scheme could not number (one per process) ───────────────────
 # A domain that needs more insertion codes than the scheme has, or a shark
@@ -72,6 +76,46 @@ def _maybe_warn_no_c_genes(assign_c_gene: bool, species: list[str] | None) -> No
         f"no C-gene references{scope}, so c_call will be empty. IMGT/GENE-DB "
         "builds carry V/J/D genes only; add an OGRDB source or a custom FASTA "
         "with C-REGION records to the build config.",
+        file=sys.stderr,
+        flush=True,
+    )
+
+
+# ── Database built by another major gracer version (one per process) ────────
+# The database survives a gracer upgrade, so a run can read one built by an
+# older release. A patch or minor release is expected to read it as built; a
+# new major version may not, so say so and give the rebuild that keeps the same
+# germline releases. Read from build_info.yml, which every build writes.
+_db_version_notified = False
+
+
+def _major(version: str) -> int | None:
+    head = version.strip().split(".", 1)[0]
+    return int(head) if head.isdigit() else None
+
+
+def _maybe_warn_db_version(db_dir: Path | None = None) -> None:
+    global _db_version_notified
+    if _db_version_notified:
+        return
+    _db_version_notified = True
+    from importlib.metadata import version
+
+    db_dir = DB_DIR if db_dir is None else db_dir
+    try:
+        info = yaml.safe_load((db_dir / "build_info.yml").read_text()) or {}
+    except (OSError, yaml.YAMLError):
+        return  # no database yet, or an unreadable one: other errors cover it
+    built_with = str(info.get("gracer_version", ""))
+    running = version("gracer")
+    built_major, running_major = _major(built_with), _major(running)
+    if built_major is None or running_major is None or built_major == running_major:
+        return
+    print(
+        f"gracer: the germline database at {db_dir} was built by gracer {built_with} "
+        f"and you are running {running}. Rebuild it with this version, from the "
+        "same germline releases: gracer db build --build-config "
+        f"{db_dir / 'gracer-build.lock.yml'} --force",
         file=sys.stderr,
         flush=True,
     )

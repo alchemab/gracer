@@ -28,6 +28,7 @@ from .domains import (
 from .notices import (
     _maybe_notify_unalignable,
     _maybe_notify_unnumbered,
+    _maybe_warn_db_version,
     _maybe_warn_empty_filter,
     _maybe_warn_no_c_genes,
     _notify_unnumbered,
@@ -215,6 +216,7 @@ def _prepare_run(
     chains = _restrict_for_definition(_resolve_restrict(restrict, scheme), restrict, cdr_definition)
     _ensure_loaded()
     # `species` filters the HMM/NW profile set as well as germline scoring.
+    _maybe_warn_db_version()
     _maybe_warn_empty_filter(database, species, chains)
     _maybe_warn_no_c_genes(assign_c_gene, species)
     opts = _NumberOpts(

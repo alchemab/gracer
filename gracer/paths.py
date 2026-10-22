@@ -16,10 +16,11 @@ GRACER_DIR = Path(__file__).parent
 #: The germline_db package directory (pipeline sources and default config).
 PIPELINE_DIR = GRACER_DIR / "germline_db"
 
-#: Where ``gracer db build`` writes the built database. ``GRACER_DB_DIR``
-#: moves it out of the package, where a reinstall or upgrade deletes it and a
-#: read-only site-packages cannot hold it. Read once at import, so spawned pool
-#: workers see the same directory as the parent through the inherited env.
+#: Where ``gracer db build`` writes the built database. Inside the package it
+#: survives upgrades (installers remove only the files a package installed) but
+#: is per environment; ``GRACER_DB_DIR`` moves it out, for a read-only install
+#: or a database shared between environments. Read once at import, so spawned
+#: pool workers see the same directory as the parent through the inherited env.
 DB_DIR = (
     Path(os.environ["GRACER_DB_DIR"]).expanduser()
     if os.environ.get("GRACER_DB_DIR")

@@ -162,7 +162,7 @@ def gap_missing(
     offset correction in the state map (engine._label_batch), and it no longer fires on OAS
     heavy data. It stays because it is cheap and the failure it prevents is
     silent residue loss; the compact IMGT path routes here only when a label
-    repeats. See docs/anarci-to-gracer.md.
+    repeats.
     """
     labelled = list(itertools.chain.from_iterable(numbering))
     if not labelled:

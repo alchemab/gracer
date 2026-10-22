@@ -153,7 +153,6 @@ naming the scheme. Re-run with `-s imgt` to number these sequences.
 
 No published scheme defines codes beyond single letters: Kabat's tables go up to
 H100K. Continuing with `AA`–`ZZ` matches AntPack's Kabat and Martin numbering.
-ANARCI declines these CDR3s instead; see
-[ANARCI to GRACER](anarci-to-gracer.md#long-cdr3s-are-numbered-with-two-letter-insertion-codes).
+ANARCI declines these CDR3s instead.
 IMGT itself writes its insertions as `111.1`, `112.1` …; gracer, like ANARCI and
 AntPack, writes the same positions as `111A`, `112A` ….

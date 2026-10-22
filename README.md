@@ -5,7 +5,7 @@
 - **AIRR-schema-conformant TSV (amino-acid subset)**: output follows the [AIRR Community rearrangement schema](https://docs.airr-community.org/en/stable/datarep/rearrangements.html) for the amino-acid-derivable fields. See [docs/output-format.md](docs/output-format.md#airr-conformance-note).
 - **No external binaries**: HMM operations use [pyhmmer](https://pyhmmer.readthedocs.io); no HMMER3 or muscle installation required
 - **Two alignment backends**: `hmmer` (the default; profile HMMs scanned with pyhmmer) and `nw` (a profile Needleman-Wunsch aligner over the same germline profiles, compiled with numba), which is faster. Both number multi-domain constructs such as scFvs
-- **IgBLAST engines**: `--backend igblastp` (amino-acid input) and `--backend igblastn` (nucleotide input) route through [NCBI IgBLAST](https://ncbi.github.io/igblast/) for V/J/D assignment and FWR/CDR annotation in a single pass
+- **IgBLAST**: `--backend igblastp` (amino-acid input) and `--backend igblastn` (nucleotide input) route through [NCBI IgBLAST](https://ncbi.github.io/igblast/) for V/J/D assignment and FWR/CDR annotation in a single pass
 
 ---
 
@@ -109,11 +109,9 @@ gracer db build --build-config gracer-build.lock.yml
 | Numbering schemes | [docs/numbering-schemes.md](docs/numbering-schemes.md) |
 | Customising the build | [docs/build-config.md](docs/build-config.md) |
 | Output format (AIRR TSV columns, conformance scope) | [docs/output-format.md](docs/output-format.md) |
-| IgBLAST engines | [docs/igblast.md](docs/igblast.md) |
+| IgBLAST | [docs/igblast.md](docs/igblast.md) |
 | Performance, backends, and benchmark | [docs/performance.md](docs/performance.md) |
 | How it works (internals) | [docs/how_it_works.md](docs/how_it_works.md) |
-| ANARCI to GRACER | [docs/anarci-to-gracer.md](docs/anarci-to-gracer.md) |
-| Changelog | [CHANGELOG.md](CHANGELOG.md) |
 
 ---
 

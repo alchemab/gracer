@@ -1,6 +1,6 @@
 # GRACER: Germline-Resolved Adaptive receptor Characterization Engine for Repertoires
 
-- **Declarative and versioned germline build pipeline**: driven by a single `build_config.yml`; downloads from IMGT/GENE-DB (default) and OGRDB
+- **Declarative and versioned germline build pipeline**: driven by a single `build_config.yml`; downloads from IMGT/GENE-DB (default), OGRDB and the IMGT/V-QUEST reference directory, or takes your own FASTA
 - **Build presets**: `gracer db build --preset {antibody,tcr,vhh,vnar,vertebrate}` for frictionless TCR, VHH, shark VNAR and mixed-species database builds without writing a config
 - **AIRR-schema-conformant TSV (amino-acid subset)**: output follows the [AIRR Community rearrangement schema](https://docs.airr-community.org/en/stable/datarep/rearrangements.html) for the amino-acid-derivable fields. See [docs/output-format.md](docs/output-format.md#airr-conformance-note).
 - **No external binaries**: HMM operations use [pyhmmer](https://pyhmmer.readthedocs.io); no HMMER3 or muscle installation required
@@ -30,7 +30,7 @@ gracer db build --preset antibody
 
 After a major gracer upgrade, gracer says so and gives the command that rebuilds the database from its own lockfile, with the same germline releases (see [Upgrading gracer](docs/build-config.md#upgrading-gracer)).
 
-This downloads a pinned [IMGT/GENE-DB](https://www.imgt.org/genedb/) release (via the [JamieHeather/genedb-releases](https://github.com/JamieHeather/genedb-releases) archive) for *Homo sapiens* IG (IGH, IGK, IGL); add *Mus musculus* or other species with a build config. To use [OGRDB](https://ogrdb.airr-community.org) instead, for evidence-based curation and monotonic per-set version pinning, see [Customising the build](docs/build-config.md).
+This downloads a pinned [IMGT/GENE-DB](https://www.imgt.org/genedb/) release (via the [JamieHeather/genedb-releases](https://github.com/JamieHeather/genedb-releases) archive) for *Homo sapiens* IG (IGH, IGK, IGL); add *Mus musculus* or other species with a build config. To use [OGRDB](https://ogrdb.airr-community.org) instead, for evidence-based curation and monotonic per-set version pinning, or the [IMGT/V-QUEST reference directory](https://www.imgt.org/download/V-QUEST/IMGT_V-QUEST_reference_directory/), for taxa GENE-DB does not carry (such as sharks), see [Customising the build](docs/build-config.md).
 
 For TCR, VHH, or shark VNAR databases, use `--preset`:
 

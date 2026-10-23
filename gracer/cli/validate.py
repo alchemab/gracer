@@ -1,6 +1,6 @@
 import typer
 
-from gracer.cli.common import _console, _err, app
+from gracer.cli.common import _console, _die, _err, app
 from gracer.paths import GRACER_DIR
 
 _EXAMPLE_FASTA = GRACER_DIR / "example_data" / "OAS_Jaffe2022_subset.fasta"
@@ -33,8 +33,28 @@ def validate() -> None:
     """
     from Bio import SeqIO
 
+    from gracer.annotation.germline import _ensure_loaded, all_germlines
+    from gracer.exceptions import GracerError
+    from gracer.germline_db.builder.config import missing_database_message
     from gracer.loci import CHAIN_TYPE_TO_LOCUS
+    from gracer.paths import DB_DIR, HMM_DIR
     from gracer.runner.core import number
+
+    if not (HMM_DIR / "germline.hmm").exists():
+        _die(missing_database_message(DB_DIR))
+    # The example set is human heavy, kappa and lambda chains: a database
+    # without human IG fails every check, so say why instead.
+    _ensure_loaded()
+    human_v = {c for c, by_sp in all_germlines.get("V", {}).items() if "Homo sapiens" in by_sp}
+    missing = sorted({"H", "K", "L"} - human_v)
+    if missing:
+        loci = ", ".join(CHAIN_TYPE_TO_LOCUS[c] for c in missing)
+        _die(
+            "validate numbers human antibody sequences, but the database at "
+            f"{DB_DIR} has no human {loci} germlines. Add them with "
+            "`gracer db build --preset antibody` (combine presets by repeating "
+            "--preset, e.g. --preset antibody --preset tcr)."
+        )
 
     _console.print("Running validation on bundled OAS Jaffe 2022 example sequences...")
 
@@ -44,7 +64,10 @@ def validate() -> None:
         seq_ids.append(rec.id)
         seqs.append(str(rec.seq))
 
-    results = number(seqs, scheme="imgt", assign_germline=True)
+    try:
+        results = number(seqs, scheme="imgt", assign_germline=True)
+    except GracerError as exc:
+        _die(str(exc))
 
     failures: list[str] = []
     if len(seq_ids) != len(_VALIDATE_EXPECTED):

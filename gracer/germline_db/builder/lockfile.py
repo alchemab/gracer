@@ -9,6 +9,7 @@ from typing import Any
 import yaml
 
 from gracer.germline_db.builder._common import _fail, _hash_file, _report
+from gracer.germline_db.builder.config import missing_database_message
 from gracer.germline_db.builder.steps import _Fetched, _SourcePlan
 from gracer.paths import DB_DIR as _DB_DIR
 
@@ -192,10 +193,7 @@ def export_lockfile(dest: str | Path | None = None) -> Path:
     """
     installed = _DB_DIR / _LOCKFILE_NAME
     if not installed.exists():
-        _fail(
-            f"no built database found at {_DB_DIR}. Run `gracer db build` (or "
-            "`gracer.build_database(...)`) first."
-        )
+        _fail(missing_database_message(_DB_DIR))
     out = Path(dest) if dest else Path(_LOCKFILE_NAME)
     lockfile = yaml.safe_load(installed.read_text())
     out_dir = out.resolve().parent

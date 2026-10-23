@@ -666,3 +666,39 @@ class TestDatabaseVersionNotice:
     def test_no_database_is_quiet(self, notices, tmp_path, capsys):
         notices._maybe_warn_db_version(tmp_path / "missing")
         assert capsys.readouterr().err == ""
+
+
+class TestMissingDatabaseMessage:
+    def test_names_every_preset(self):
+        from pathlib import Path
+
+        from gracer.germline_db.builder.config import (
+            PRESET_SUMMARIES,
+            VALID_PRESETS,
+            missing_database_message,
+        )
+
+        assert tuple(PRESET_SUMMARIES) == VALID_PRESETS
+        message = missing_database_message(Path("/nowhere"))
+        for preset in VALID_PRESETS:
+            assert f"--preset {preset} " in message
+        assert "--build-config" in message and "GRACER_DB_DIR" in message
+
+    def test_validate_without_a_database_is_a_message_not_a_traceback(self, tmp_path, monkeypatch):
+        import gracer.paths
+
+        monkeypatch.setattr(gracer.paths, "DB_DIR", tmp_path)
+        monkeypatch.setattr(gracer.paths, "HMM_DIR", tmp_path / "hmms")
+        result = runner.invoke(app, ["validate"])
+        assert result.exit_code == 1
+        assert result.exception is None or isinstance(result.exception, SystemExit)
+        assert "--preset vertebrate" in _message(result)
+
+    def test_validate_without_human_ig_says_why(self, monkeypatch):
+        from gracer.annotation import germline
+
+        monkeypatch.setattr(germline, "all_germlines", {"V": {"A": {"Homo sapiens": {}}}})
+        monkeypatch.setattr(germline, "_ensure_loaded", lambda: None)
+        result = runner.invoke(app, ["validate"])
+        assert result.exit_code == 1
+        assert "no human IGH, IGK, IGL germlines" in _message(result)

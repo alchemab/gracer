@@ -16,7 +16,7 @@ import yaml
 
 from gracer.exceptions import DatabaseError
 from gracer.germline_db.builder._common import _fail, _report, _Reporter, _reporting
-from gracer.germline_db.builder.config import _resolve_config
+from gracer.germline_db.builder.config import _resolve_config, missing_database_message
 from gracer.germline_db.builder.lockfile import (
     _LOCKFILE_NAME,
     _check_reproduces,
@@ -302,10 +302,7 @@ def get_database_info() -> dict[str, Any]:
     """
     info_path = _DB_DIR / "build_info.yml"
     if not info_path.exists():
-        raise DatabaseError(
-            f"No database found at {_DB_DIR}. Run `gracer db build` (or "
-            "`gracer.build_database(...)`) first."
-        )
+        raise DatabaseError(missing_database_message(_DB_DIR))
     info: dict[str, Any] = yaml.safe_load(info_path.read_text()) or {}
 
     lock_file = _DB_DIR / _LOCKFILE_NAME

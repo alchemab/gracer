@@ -125,11 +125,9 @@ def _get_hmms(
     if cache_key not in _hmm_cache:
         hmm_file_path = HMM_DIR / f"{hmm_database}.hmm"
         if not hmm_file_path.exists():
-            raise DatabaseError(
-                f"HMM database not found at {hmm_file_path!r}. "
-                "Build it first, e.g. 'gracer db build --preset antibody' "
-                "(see 'gracer db build --help' for the other presets)."
-            )
+            from ..germline_db.builder.config import missing_database_message
+
+            raise DatabaseError(missing_database_message(HMM_DIR.parent))
         with pyhmmer.plan7.HMMFile(hmm_file_path) as hmm_file:
             hmms: list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]] = []
             for hmm in hmm_file:

@@ -43,7 +43,9 @@ _err = Console(stderr=True)
 
 def _die(message: str) -> NoReturn:
     """Print ``Error: <message>`` to stderr and exit with status 1."""
-    _err.print(f"[bold red]Error:[/bold red] {message}")
+    # soft_wrap: the terminal wraps, so a path or command copies whole and a
+    # multi-line message keeps its own layout.
+    _err.print(f"[bold red]Error:[/bold red] {message}", soft_wrap=True)
     raise typer.Exit(1)
 
 

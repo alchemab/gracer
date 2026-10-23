@@ -75,6 +75,31 @@ _PRESETS: dict[str, dict[str, Any]] = {
 
 VALID_PRESETS: tuple[str, ...] = tuple(_PRESETS)
 
+#: One line per preset, for the message a missing database gives.
+PRESET_SUMMARIES: dict[str, str] = {
+    "antibody": "human IG (IGH, IGK, IGL) from IMGT/GENE-DB",
+    "tcr": "human and mouse TCR (TRA, TRB, TRG, TRD) from IMGT/GENE-DB",
+    "vhh": "alpaca IGH (VHH) from IMGT/GENE-DB",
+    "vnar": "shark IGH (VNAR) from IMGT/V-QUEST; IMGT numbering only",
+    "vertebrate": "an IG panel of one or two species per vertebrate clade",
+}
+
+
+def missing_database_message(db_dir: Path) -> str:
+    """What to do when no database is built at *db_dir*: every preset, the
+    config route, and where GRACER_DB_DIR points the search."""
+    width = max(map(len, VALID_PRESETS))
+    presets = "\n".join(
+        f"  gracer db build --preset {name:<{width}}   {PRESET_SUMMARIES[name]}"
+        for name in VALID_PRESETS
+    )
+    return (
+        f"no germline database at {db_dir}. Build one from a preset (repeat "
+        f"--preset to combine them):\n{presets}\n"
+        "or from a config or lockfile: gracer db build --build-config FILE. "
+        "Set GRACER_DB_DIR to use a database built elsewhere."
+    )
+
 
 #: Germline releases the presets pin to, bumped with each gracer release. Pinning
 #: rather than tracking "latest" means two people on the same gracer get the same

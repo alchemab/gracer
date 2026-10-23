@@ -30,7 +30,9 @@ gracer db build --preset antibody
 
 After a major gracer upgrade, gracer says so and gives the command that rebuilds the database from its own lockfile, with the same germline releases (see [Upgrading gracer](docs/build-config.md#upgrading-gracer)).
 
-This downloads a pinned [IMGT/GENE-DB](https://www.imgt.org/genedb/) release (via the [JamieHeather/genedb-releases](https://github.com/JamieHeather/genedb-releases) archive) for *Homo sapiens* IG (IGH, IGK, IGL); add *Mus musculus* or other species with a build config. To use [OGRDB](https://ogrdb.airr-community.org) instead, for evidence-based curation and monotonic per-set version pinning, or the [IMGT/V-QUEST reference directory](https://www.imgt.org/download/V-QUEST/IMGT_V-QUEST_reference_directory/), for taxa GENE-DB does not carry (such as sharks), see [Customising the build](docs/build-config.md).
+This downloads a pinned [IMGT/GENE-DB](https://www.imgt.org/genedb/) release (via the [JamieHeather/genedb-releases](https://github.com/JamieHeather/genedb-releases) archive) for *Homo sapiens* IG (IGH, IGK, IGL); add *Mus musculus* or other species with a build config. 
+
+To use [OGRDB](https://ogrdb.airr-community.org) instead, or the [IMGT/V-QUEST reference directory](https://www.imgt.org/download/V-QUEST/IMGT_V-QUEST_reference_directory/), for taxa GENE-DB does not carry (such as sharks), see [Customising the build](docs/build-config.md).
 
 For TCR, VHH, or shark VNAR databases, use `--preset`:
 

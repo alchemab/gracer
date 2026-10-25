@@ -5,7 +5,9 @@ collector tuning that pooled runs need.
 
 import contextlib
 import gc
-import multiprocessing
+import sys
+import types
+from multiprocessing.context import SpawnContext, SpawnProcess
 from multiprocessing.pool import Pool as MPPool
 from pathlib import Path
 from typing import Any, Callable, Iterator
@@ -13,7 +15,36 @@ from typing import Any, Callable, Iterator
 from ..annotation.germline import _ensure_loaded
 from ..io import _FASTA_SUFFIXES
 
-_POOL_CTX = multiprocessing.get_context("spawn")
+
+class _WorkerProcess(SpawnProcess):
+    """A spawned worker that does not re-run the caller's main script.
+
+    A spawned child normally imports the parent's ``__main__`` (or re-runs it
+    as ``__mp_main__``), so that functions defined there can be unpickled.
+    gracer sends its workers only functions of its own modules, so that import
+    buys nothing and costs every worker whatever the script imports: a caller
+    importing pandas added ~0.4 s and ~30 MB of footprint per worker on 100k
+    sequences at ncpu=10, and the ``gracer`` console script brings typer, rich
+    and Biopython. It also made an unguarded script (no ``__main__`` guard)
+    re-run itself in each worker. The parent's ``__main__`` is hidden only
+    while the child is launched, when spawn records what the child imports.
+    """
+
+    @staticmethod
+    def _Popen(process_obj: Any) -> Any:
+        main = sys.modules["__main__"]
+        sys.modules["__main__"] = types.ModuleType("__main__")
+        try:
+            return SpawnProcess._Popen(process_obj)
+        finally:
+            sys.modules["__main__"] = main
+
+
+class _WorkerContext(SpawnContext):
+    Process = _WorkerProcess
+
+
+_POOL_CTX = _WorkerContext()
 
 
 # ── Pool sizing ──────────────────────────────────────────────────────────────

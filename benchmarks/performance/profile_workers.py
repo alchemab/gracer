@@ -4,7 +4,8 @@ Pipeline profiler that sees inside the pool workers.
 ``profile_pipeline.py`` uses cProfile, which only sees the process it runs in,
 so it has to keep ``ncpu=1``. This script instead wraps the pipeline's
 functions in wall-clock timers at import time. Spawned workers re-import the
-main script as ``__mp_main__``, so the same wrappers run inside every worker,
+main script as ``__mp_main__`` (this script puts back plain spawn, which gracer's
+own pools avoid), so the same wrappers run inside every worker,
 and each process dumps its totals to a JSON file after every top-level task.
 The parent then merges them into:
 
@@ -38,6 +39,7 @@ import argparse
 import functools
 import gc
 import json
+import multiprocessing
 import os
 import random
 import sys
@@ -54,7 +56,13 @@ import gracer.numbering.profile_nw as _nw
 import gracer.output.parallel_writer as _parallel_writer
 import gracer.runner.core as _runner
 import gracer.runner.domains as _domains
+import gracer.runner.pool as _pool
 import gracer.runner.workers as _workers
+
+# gracer's pool context stops its workers from re-running the caller's main
+# script; the timers reach the workers only through that re-run, so this
+# script's pools use plain spawn.
+_pool._POOL_CTX = _runner._POOL_CTX = multiprocessing.get_context("spawn")
 
 _IS_WORKER = __name__ == "__mp_main__"
 _ROLE = "worker" if _IS_WORKER else "parent"

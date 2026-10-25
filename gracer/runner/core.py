@@ -140,13 +140,17 @@ def _for_input(
     result: SequenceResult, sequence: str, sequence_id: str, repeat: bool = False
 ) -> SequenceResult:
     """*result* as its own object for one input occurrence. Duplicates in the
-    input were aligned once: the first occurrence keeps the domains, and each
-    *repeat* gets copies, so changing one result never changes another.
-    Built directly rather than with dataclasses.replace, which costs ~3x as
-    much per sequence."""
+    input were aligned once: the first occurrence takes the unique result
+    itself, and each *repeat* gets a copy with copied domains, so changing one
+    result never changes another. Built directly rather than with
+    dataclasses.replace, which costs ~3x as much per sequence."""
+    if not repeat:
+        result.sequence = sequence
+        result.sequence_id = sequence_id
+        return result
     return SequenceResult(
         sequence=sequence,
-        domains=[_own_domain(d) for d in result.domains] if repeat else result.domains,
+        domains=[_own_domain(d) for d in result.domains],
         top_score=result.top_score,
         hit_table=result.hit_table,
         unnumbered_domains=result.unnumbered_domains,
@@ -359,7 +363,6 @@ def number(
         mutations,
     )
     scheme, restrict = opts.scheme, opts.restrict
-    _maybe_notify_unalignable(sequence_ids, seqs)
 
     # Global dedup distinguishes number() from stream() (which dedups
     # per batch only). Identical sequences across the full input are scanned once.
@@ -383,6 +386,7 @@ def number(
     # over-subscribed 4× the pool width; see _hmm_pool_batch.
     pool_width = _pool_width(n_unique, ncpu, backend)
     if pool_width <= 1:
+        _maybe_notify_unalignable(sequence_ids, seqs)
         # pyhmmer threads its own scan, so hmmer takes the whole input in one
         # call; the nw kernel is single-threaded and runs batch by batch.
         serial_batch = max(1, n_unique) if backend == "hmmer" else batch_size
@@ -401,6 +405,8 @@ def number(
     else:
         initializer, initargs = _pool_init_for(backend, database, species, restrict)
         with _POOL_CTX.Pool(pool_width, initializer=initializer, initargs=initargs) as pool:
+            # Checked while the workers import, rather than before spawning them.
+            _maybe_notify_unalignable(sequence_ids, seqs)
             if backend == "nw":
                 with _gc_paused():
                     unique_results = _nw_pool_batch(

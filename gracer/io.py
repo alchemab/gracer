@@ -11,8 +11,6 @@ from itertools import chain
 from pathlib import Path
 from typing import Any, Generator, Iterable, Iterator, Union
 
-from Bio import SeqIO
-
 _FASTA_SUFFIXES = frozenset({".fa", ".fasta", ".faa", ".fna"})
 # Rows read per pandas / pyarrow chunk when streaming tabular inputs. Decoupled
 # from stream()'s compute batch_size — this is pure I/O and can be larger.
@@ -24,6 +22,11 @@ def read_fasta(filename: str) -> Generator[tuple[str, str], None, None]:
     Read a fasta file (plain or gzipped) and yield (description, sequence) tuples.
     Streams records one at a time to avoid loading millions of sequences into memory.
     """
+    # Imported here, not at module scope: pool workers import this module
+    # (through runner.pool) and never read FASTA, and Biopython cost each
+    # ~50-90 ms of start-up.
+    from Bio import SeqIO
+
     opener = gzip.open(filename, "rt") if filename.endswith(".gz") else open(filename, "r")
     with opener as fh:
         for r in SeqIO.parse(fh, "fasta"):

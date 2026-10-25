@@ -678,6 +678,15 @@ class TestNumbaIsNotImportedEagerly:
         )
         assert out == "False", "the hmmer worker spawn path imported numba"
 
+    def test_worker_spawn_path_does_not_pull_biopython(self):
+        # Workers never parse FASTA; Biopython cost each ~50-90 ms of start-up.
+        out = self._in_subprocess(
+            "import sys\n"
+            "import gracer.runner.workers, gracer.numbering.profile_nw\n"
+            "print('Bio' in sys.modules)"
+        )
+        assert out == "False", "the worker import path pulled in Biopython"
+
     def test_single_bucket_hmmer_run_never_imports_numba(self):
         # End to end: restrict inside one chain bucket means no
         # pre-classification, so nothing on the path needs a numba kernel.

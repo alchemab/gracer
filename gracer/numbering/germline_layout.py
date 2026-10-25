@@ -84,8 +84,11 @@ _FW_INDEL = 2
 _Layout = dict[int, tuple[int, bool]]
 
 
-def _in_cdr(col: int) -> bool:
-    return any(lo <= col <= hi for lo, hi in _CDRS)
+# Whether IMGT column 0-105 lies in a CDR (a layout's insertion sits before at
+# most column 105).
+_IN_CDR_MASK = np.zeros(_V_LAST + 2, dtype=bool)
+for _lo, _hi in _CDRS:
+    _IN_CDR_MASK[_lo : _hi + 1] = True
 
 
 def _score(layout: _Layout, seq: Any, row: Any) -> int:
@@ -93,25 +96,22 @@ def _score(layout: _Layout, seq: Any, row: Any) -> int:
     indel against it, over IMGT 1-104. A framework indel is an inserted residue outside the CDRs, a
     residue on a framework column the allele gaps, or a framework column the
     allele fills left empty between the layout's first and last residues."""
-    matches = 0
-    fw = 0
-    used = set()
-    for i, (col, ins) in layout.items():
-        if col > _V_LAST:
-            continue
-        if ins:
-            fw += not (_in_cdr(col) or _in_cdr(col - 1))
-            continue
-        used.add(col)
-        if row[col - 1] == _GAP:
-            fw += not _in_cdr(col)
-        elif row[col - 1] == seq[i]:
-            matches += 1
-    if used:
-        lo, hi = min(used), max(used)
-        for col in range(lo, hi + 1):
-            if col not in used and row[col - 1] != _GAP and not _in_cdr(col):
-                fw += 1
+    n = len(layout)
+    idx = np.fromiter(layout, dtype=np.intp, count=n)
+    col = np.fromiter((c for c, _ in layout.values()), dtype=np.intp, count=n)
+    ins = np.fromiter((i for _, i in layout.values()), dtype=bool, count=n)
+    v = col <= _V_LAST
+    idx, col, ins = idx[v], col[v], ins[v]
+    fw = int((~(_IN_CDR_MASK[col[ins]] | _IN_CDR_MASK[col[ins] - 1])).sum())
+    on, at = col[~ins], idx[~ins]
+    allele = row[on - 1]
+    gap = allele == _GAP
+    fw += int((gap & ~_IN_CDR_MASK[on]).sum())
+    matches = int((~gap & (allele == seq[at])).sum())
+    if on.size:
+        span = np.arange(on.min(), on.max() + 1)
+        empty = ~np.isin(span, on) & (row[span - 1] != _GAP) & ~_IN_CDR_MASK[span]
+        fw += int(empty.sum())
     return matches - _FW_INDEL * fw
 
 
@@ -140,17 +140,18 @@ def _segment(
     if abs(d) > _MAX_INDEL or not m:
         return None
     r = seq[np.asarray(res)]
-    g = row[np.asarray(cols) - 1]
+    cols_a = np.asarray(cols)
+    g = row[cols_a - 1]
     k = min(n, m)
     # left[p]: identical residues among the first p, in register.
     left = np.concatenate([[0], np.cumsum(r[:k] == g[:k])])
-    in_cdr = np.array([_in_cdr(c) for c in cols])
+    in_cdr = _IN_CDR_MASK[cols_a]
     if d > 0:
         # res[p : p + d] inserted before cols[p]; res[q + d] on cols[q] after.
         right = np.concatenate([np.cumsum((r[d:] == g)[::-1])[::-1], [0]])
         ps = np.arange(1 if leading else 0, m + 1)
-        before = [cols[p] if p < m else cols[-1] + 1 for p in range(int(ps[0]), m + 1)]
-        cdr_ins = np.array([_in_cdr(c) or _in_cdr(c - 1) for c in before])
+        before = np.append(cols_a, cols_a[-1] + 1)[ps]
+        cdr_ins = _IN_CDR_MASK[before] | _IN_CDR_MASK[before - 1]
         score = left[ps] + right[ps] - np.where(cdr_ins, 0, _FW_INDEL * d)
     else:
         e = -d
@@ -161,7 +162,7 @@ def _segment(
         score = left[ps] + right[ps] - _FW_INDEL * (fw_cols[ps + e] - fw_cols[ps])
         # A placement that deletes every column of a CDR here empties it.
         for lo, hi in _CDRS:
-            cdr_idx = np.flatnonzero([lo <= c <= hi for c in cols])
+            cdr_idx = np.flatnonzero((cols_a >= lo) & (cols_a <= hi))
             if len(cdr_idx):
                 emptied = (ps <= cdr_idx[0]) & (ps + e > cdr_idx[-1])
                 score = np.where(emptied, np.iinfo(np.int64).min, score)
@@ -179,27 +180,35 @@ def _segment(
     return lay
 
 
-def _anchor(current: _Layout, seq: Any, col: int, aa: int, slack: int) -> int | None:
-    """The residue the aligner put within ``slack`` of ``col`` that carries the
-    anchor residue ``aa``, nearest ``col`` first."""
-    near = [
-        (abs(c - col), i)
-        for i, (c, ins) in current.items()
-        if not ins and abs(c - col) <= slack and seq[i] == aa
-    ]
-    return min(near)[1] if near else None
+def _anchor(matched: dict[int, list[int]], seq: Any, col: int, aa: int, slack: int) -> int | None:
+    """The residue the aligner matched within ``slack`` of ``col`` that
+    carries the anchor residue ``aa``, nearest ``col`` first, then the lowest
+    residue index. ``matched`` maps a column to the residues matched on it."""
+    for dist in range(slack + 1):
+        near = [i for c in {col - dist, col + dist} for i in matched.get(c, ()) if seq[i] == aa]
+        if near:
+            return min(near)
+    return None
 
 
-def _layout(current: _Layout, seq: Any, row: Any, first_free: int, cys: int) -> _Layout | None:
-    """The domain's V region (up to the Cys at ``cys``) laid onto ``row``."""
+def _layout(
+    current: _Layout,
+    inner: dict[int, int | None],
+    seq: Any,
+    row: Any,
+    first_free: int,
+    cys: int,
+) -> _Layout | None:
+    """The domain's V region (up to the Cys at ``cys``) laid onto ``row``.
+    ``inner`` holds the residue the aligner put on each inner anchor."""
     anchors = [(cys, _V_LAST)]
-    for col, aa, slack in reversed(_INNER):
+    for col, aa, _slack in reversed(_INNER):
         if row[col - 1] != aa:
             continue
-        i = _anchor(current, seq, col, aa, slack)
+        i = inner[col]
         if i is not None and i < anchors[0][0]:
             anchors.insert(0, (i, col))
-    filled = [c for c in range(1, _V_LAST + 1) if row[c - 1] != _GAP]
+    filled = (np.flatnonzero(row[:_V_LAST] != _GAP) + 1).tolist()
     layout: _Layout = {i: (c, False) for i, c in anchors}
 
     # Before the first anchor: the residues the aligner numbered there, plus
@@ -247,30 +256,38 @@ def transfer_layout(
     aligner's layout (see the module docstring).
     """
     seq = np.frombuffer(sequence.encode("latin-1"), dtype=np.uint8) & 0xDF
-    current: _Layout = {
-        int(i): (int(s), bool(k == INSERT))
-        for s, k, i in zip(imgt.state, imgt.kind, imgt.si)
-        if i >= 0
-    }
-    cys = _anchor(current, seq, *_RIGHT)
+    current: _Layout = {}
+    matched: dict[int, list[int]] = {}
+    for s, k, i in zip(imgt.state.tolist(), imgt.kind.tolist(), imgt.si.tolist()):
+        if i >= 0:
+            current[i] = (s, k == INSERT)
+            if k != INSERT:
+                matched.setdefault(s, []).append(i)
+    cys = _anchor(matched, seq, *_RIGHT)
     if cys is None:
         return None
+    inner = {col: _anchor(matched, seq, col, aa, slack) for col, aa, slack in _INNER}
     # Anchors the aligner put off their column count against its layout.
+    placed = [(col, aa, inner[col]) for col, aa, _ in _INNER] + [(_V_LAST, _CYS, cys)]
     off = sum(
         1
-        for col, aa, slack in (*_INNER, _RIGHT)
-        if (i := _anchor(current, seq, col, aa, slack)) is not None
-        and current[i] != (col, False)
-        and rows[0][col - 1] == aa
+        for col, aa, i in placed
+        if i is not None and current[i] != (col, False) and rows[0][col - 1] == aa
     )
     old = {i: v for i, v in current.items() if i <= cys}
     old_v = {i: v for i, v in old.items() if v[0] <= _V_LAST}
 
+    # Tied alleles identical over IMGT 1-104 lay the read out the same way.
     layout: _Layout | None = None
+    seen: set[bytes] = set()
     for row in rows:
         if row[_V_LAST - 1] != _CYS:
             return None
-        lay = _layout(current, seq, row, first_free, cys)
+        key = bytes(row[:_V_LAST])
+        if key in seen:
+            continue
+        seen.add(key)
+        lay = _layout(current, inner, seq, row, first_free, cys)
         if lay is None or (layout is not None and lay != layout):
             return None
         layout = lay

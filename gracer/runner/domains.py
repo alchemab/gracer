@@ -206,9 +206,12 @@ def _imgt_state_vector(numbering: Any, start: int | None, _end: int | None) -> S
     ins = np.frombuffer(numbering.ins, dtype=np.uint8)
     if len(ins) != len(aa):  # two-byte insertion codes: the first byte decides
         ins = ins[::2]
-    pos = numbering.pos[real].astype(np.int32)
-    kind = np.where(ins[real] == 32, MATCH, INSERT).astype(np.int32)  # 32 == ord(" ")
-    return StateVector(pos, kind, start + np.arange(pos.size, dtype=np.int32))
+    pos = numbering.pos[real]
+    data = np.empty((3, pos.size), dtype=np.int32)
+    data[0] = pos
+    data[1] = np.where(ins[real] == 32, MATCH, INSERT)  # 32 == ord(" ")
+    data[2] = np.arange(start, start + pos.size)
+    return StateVector.from_data(data)
 
 
 def _imgt_vj_region_lengths(germlines: Any, sv: StateVector) -> None:

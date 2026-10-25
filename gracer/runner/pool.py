@@ -5,8 +5,8 @@ collector tuning that pooled runs need.
 
 import contextlib
 import gc
-import sys
-import types
+import threading
+from multiprocessing import spawn
 from multiprocessing.context import SpawnContext, SpawnProcess
 from multiprocessing.pool import Pool as MPPool
 from pathlib import Path
@@ -14,6 +14,31 @@ from typing import Any, Callable, Iterator
 
 from ..annotation.germline import _ensure_loaded
 from ..io import _FASTA_SUFFIXES
+
+# Set on a thread while it launches a gracer worker (see _WorkerProcess).
+_launching = threading.local()
+_hook_lock = threading.Lock()
+_preparation_data: Callable[[str], dict[str, Any]] | None = None
+
+
+def _worker_preparation_data(name: str) -> dict[str, Any]:
+    """spawn's preparation data, without the caller's main module when the
+    launch is a gracer worker's."""
+    assert _preparation_data is not None
+    data = _preparation_data(name)
+    if getattr(_launching, "worker", False):
+        data.pop("init_main_from_name", None)
+        data.pop("init_main_from_path", None)
+    return data
+
+
+def _install_preparation_hook() -> None:
+    """Wrap ``spawn.get_preparation_data`` once, keeping whatever is there."""
+    global _preparation_data
+    with _hook_lock:
+        if _preparation_data is None:
+            _preparation_data = spawn.get_preparation_data
+            spawn.get_preparation_data = _worker_preparation_data
 
 
 class _WorkerProcess(SpawnProcess):
@@ -26,18 +51,24 @@ class _WorkerProcess(SpawnProcess):
     importing pandas added ~0.4 s and ~30 MB of footprint per worker on 100k
     sequences at ncpu=10, and the ``gracer`` console script brings typer, rich
     and Biopython. It also made an unguarded script (no ``__main__`` guard)
-    re-run itself in each worker. The parent's ``__main__`` is hidden only
-    while the child is launched, when spawn records what the child imports.
+    re-run itself in each worker.
+
+    spawn decides what the child imports from the preparation data it builds
+    at launch (``spawn.get_preparation_data``, looked up when called). That
+    function is wrapped once, on the first worker launch, to drop the
+    main-module entries only while this thread launches a gracer worker; it
+    passes everything else through. ``__main__`` itself is never touched, so
+    other threads, and processes other code spawns, behave as usual.
     """
 
     @staticmethod
     def _Popen(process_obj: Any) -> Any:
-        main = sys.modules["__main__"]
-        sys.modules["__main__"] = types.ModuleType("__main__")
+        _install_preparation_hook()
+        _launching.worker = True
         try:
             return SpawnProcess._Popen(process_obj)
         finally:
-            sys.modules["__main__"] = main
+            _launching.worker = False
 
 
 class _WorkerContext(SpawnContext):

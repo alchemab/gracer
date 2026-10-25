@@ -214,6 +214,42 @@ def _imgt_state_vector(numbering: Any, start: int | None, _end: int | None) -> S
     return StateVector.from_data(data)
 
 
+def _imgt_state_vectors(
+    items: list[tuple[Any, int | None, int | None]],
+) -> list[StateVector | None]:
+    """:func:`_imgt_state_vector` for each ``(numbering, start, end)``, in one
+    numpy pass over the concatenated numberings: per domain, the calls cost
+    more than the arithmetic. Two-byte insertion codes (never seen in real
+    repertoires) take the per-domain path."""
+    out: list[StateVector | None] = [None] * len(items)
+    batch: list[int] = []
+    for k, (numbering, start, _end) in enumerate(items):
+        if not numbering or start is None or not isinstance(numbering, _CompactNumbering):
+            continue
+        if len(numbering.ins) == len(numbering.aa):
+            batch.append(k)
+        else:
+            out[k] = _imgt_state_vector(*items[k])
+    if not batch:
+        return out
+    nums = [items[k][0] for k in batch]
+    aa = np.frombuffer(b"".join(n.aa for n in nums), dtype=np.uint8)
+    ins = np.frombuffer(b"".join(n.ins for n in nums), dtype=np.uint8)
+    real = aa != 45  # ord("-")
+    # Each domain's slice of the real residues.
+    real_before = np.concatenate([[0], np.cumsum(real)])
+    edges = real_before[np.cumsum([0] + [len(n.aa) for n in nums])]
+    counts = np.diff(edges)
+    starts = np.array([items[k][1] for k in batch], dtype=np.int64)
+    data = np.empty((3, int(edges[-1])), dtype=np.int32)
+    data[0] = np.concatenate([n.pos for n in nums])[real]
+    data[1] = np.where(ins[real] == 32, MATCH, INSERT)  # 32 == ord(" ")
+    data[2] = np.arange(data.shape[1]) + np.repeat(starts - edges[:-1], counts)
+    for k, a, b in zip(batch, edges[:-1].tolist(), edges[1:].tolist()):
+        out[k] = StateVector.from_data(data[:, a:b])
+    return out
+
+
 def _imgt_vj_region_lengths(germlines: Any, sv: StateVector) -> None:
     """Record ``v_region_len`` / ``j_region_len`` for a domain with
     a V / J call: its residues through the V germline's CDR3 share, and from
@@ -287,17 +323,16 @@ def _apply_germline_layouts(
         )
         for i, r in zip(renumber, again):
             imgt[i] = r
-    called: list[tuple[int, StateVector]] = []
-    for k, n in zip(check, imgt):
-        imgt_sv = _imgt_state_vector(*n)
-        if imgt_sv is not None:
-            called.append((k, imgt_sv))
+    called = [(k, sv) for k, sv in zip(check, _imgt_state_vectors(imgt)) if sv is not None]
+    if not called:
+        return
     # The state matrix the V call reads has no insertion codes, and no
     # residues the alignment left out, so those domains are checked anyway.
-    force = [
-        bool(numbered[k][1]) or bool(((sv.kind == INSERT) & (sv.state <= 104)).any())
-        for k, sv in called
-    ]
+    flat = np.concatenate([sv.data for _, sv in called], axis=1)
+    v_ins = np.concatenate([[0], np.cumsum((flat[1] == INSERT) & (flat[0] <= 104))])
+    edges = np.cumsum([0] + [len(sv) for _, sv in called])
+    has_v_ins = (v_ins[edges[1:]] > v_ins[edges[:-1]]).tolist()
+    force = [bool(numbered[k][1]) or h for (k, _), h in zip(called, has_v_ins)]
     alleles = v_layout_alleles(
         [_DomainSpec(sv, todo[k][2], todo[k][3], "", "") for k, sv in called], force, species
     )
@@ -423,6 +458,7 @@ def number_sequences_from_alignment(
     # Germline scoring reads the IMGT numbering rather than the backend's state
     # path; see _imgt_state_vector.
     imgt_numbered = numbered_under("imgt") if assign_germline else []
+    imgt_svs = _imgt_state_vectors(imgt_numbered) if assign_germline else []
 
     results = [
         SequenceResult(
@@ -469,7 +505,7 @@ def number_sequences_from_alignment(
                     r_idx,
                     len(result.domains) - 1,
                     _DomainSpec(
-                        _imgt_state_vector(*imgt_numbered[k]) or state_vector,
+                        imgt_svs[k] or state_vector,
                         seq,
                         ct,
                         cdr3_aa=result.domains[-1].cdr3_aa or "",

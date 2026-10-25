@@ -180,6 +180,23 @@ def _hmm_alignment_to_states(
     seq_length – full length of the query sequence
     hmm_length – IMGT positions covered by this domain's HMM (from get_hmm_length)
     """
+    return _columns_to_states([_alignment_columns(domain, order, n, seq_length, hmm_length)])[0]
+
+
+# A domain's alignment columns, extensions applied: (reference bytes,
+# posterior bytes, first HMM state, last HMM state, first residue), 0-based.
+_Columns = tuple[bytes, bytes, int, int, int]
+
+
+def _alignment_columns(
+    domain: Any,
+    order: int,
+    n: int,
+    seq_length: int,
+    hmm_length: int,
+) -> _Columns:
+    """The alignment columns of :func:`_hmm_alignment_to_states`, before they
+    are turned into states, so a batch of domains converts in one pass."""
     # Cache the Cython alignment object to avoid repeated property dispatch.
     aln = domain.alignment
     ref_bytes = aln.hmm_sequence.encode("ascii")
@@ -214,30 +231,52 @@ def _hmm_alignment_to_states(
         seq_end += n_pad
         hmm_end += n_pad
 
+    return ref_bytes, state_bytes, hmm_start, hmm_end, seq_start
+
+
+def _columns_to_states(columns: list[_Columns]) -> list[StateVector]:
+    """One state vector per domain's alignment columns, all domains in one
+    numpy pass: per domain, the calls cost more than the arithmetic."""
+    if not columns:
+        return []
+    lengths = [len(c[0]) for c in columns]
+    edges = np.cumsum([0] + lengths)
+    starts = edges[:-1]
+    hmm_start = np.array([c[2] for c in columns], dtype=np.int64)
+    hmm_end = np.array([c[3] for c in columns], dtype=np.int64)
+    seq_start = np.array([c[4] for c in columns], dtype=np.int64)
+
     # Each column is a deletion ('.' in the posterior string), an insertion
     # ('.' in the reference) or a match.
-    is_del = np.frombuffer(state_bytes, dtype=np.uint8) == _ORD_DOT
-    is_ins = (np.frombuffer(ref_bytes, dtype=np.uint8) == _ORD_DOT) & ~is_del
+    is_del = np.frombuffer(b"".join(c[1] for c in columns), dtype=np.uint8) == _ORD_DOT
+    is_ins = (np.frombuffer(b"".join(c[0] for c in columns), dtype=np.uint8) == _ORD_DOT) & ~is_del
     kind = np.full(len(is_del), MATCH, dtype=np.int32)
     kind[is_ins] = INSERT
     kind[is_del] = DELETE
 
     # Matches and deletions consume a model state, matches and insertions a
     # residue. A column's state and residue index are what was consumed before
-    # it, so an insertion shares the state of the column after it.
-    state = hmm_start + 1 + _count_before(~is_ins)
-    si = seq_start + _count_before(~is_del)
+    # it in its own domain, so an insertion shares the state of the column
+    # after it.
+    def count_before(mask: np.ndarray, base: np.ndarray) -> np.ndarray:
+        running: np.ndarray = np.concatenate([[0], np.cumsum(mask, dtype=np.int64)])
+        counts: np.ndarray = running[:-1] - np.repeat(running[starts] - base, lengths)
+        return counts
+
+    state = count_before(~is_ins, hmm_start + 1)
+    si = count_before(~is_del, seq_start)
     si[is_del] = -1
 
     # IMGT states run 1..IMGT_N_STATES; drop columns past the last one.
-    keep = state <= min(hmm_end, IMGT_N_STATES)
-    return StateVector(state[keep], kind[keep], si[keep])
-
-
-def _count_before(mask: np.ndarray) -> np.ndarray:
-    """Number of True entries strictly before each position of `mask`."""
-    counts: np.ndarray = np.cumsum(mask, dtype=np.int32) - mask
-    return counts
+    keep = state <= np.repeat(np.minimum(hmm_end, IMGT_N_STATES), lengths)
+    kept = np.concatenate([[0], np.cumsum(keep)])[edges]
+    data = np.empty((3, int(kept[-1])), dtype=np.int32)
+    data[0] = state[keep]
+    data[1] = kind[keep]
+    data[2] = si[keep]
+    return [
+        StateVector.from_data(data[:, a:b]) for a, b in zip(kept[:-1].tolist(), kept[1:].tolist())
+    ]
 
 
 class _DomainRecord(NamedTuple):
@@ -277,10 +316,28 @@ def _parse_hmmer_query(
       top_descriptions – list[dict] of metadata for each domain (parallel to state_vectors)
       top_score        – best bitscore seen regardless of threshold
     """
+    return _finish_queries([_select_domains(hit_pairs, seq_len, score_threshold, hmmer_species)])[0]
+
+
+# One query's domain selection: (hit_table, accepted (record, description)
+# pairs in N-to-C order, top_score, sequence length).
+_Selection = tuple[
+    list[dict[str, object]], list[tuple["_DomainRecord", dict[str, object]]], float, int
+]
+
+
+def _select_domains(
+    hit_pairs: list[tuple[str, Any]],
+    seq_len: int,
+    score_threshold: float,
+    hmmer_species: list[str] | None,
+) -> _Selection:
+    """The hits and domains :func:`_parse_hmmer_query` reports for one query,
+    before the domains' alignments are turned into state vectors."""
     all_triples = [(name, hit, domain) for name, hit in hit_pairs for domain in hit.domains]
     top_score = max((d.score for _, _, d in all_triples), default=0.0)
     if not all_triples:
-        return [], [], [], top_score
+        return [], [], top_score, seq_len
 
     species = species_filter(hmmer_species)
 
@@ -330,18 +387,31 @@ def _parse_hmmer_query(
 
     # Reorder accepted domains by target position (N-to-C) for downstream consumers.
     accepted.sort(key=lambda pair: pair[0].target_from)
+    return hit_table, accepted, top_score, seq_len
 
-    state_vectors: list[StateVector] = []
-    top_descriptions: list[dict[str, object]] = []
-    for i, (rec, desc) in enumerate(accepted):
-        sv = _hmm_alignment_to_states(rec.domain, i, len(accepted), seq_len, rec.hmm_length)
-        desc["species"] = rec.species
-        desc["chain_type"] = rec.chain
-        desc["query_start"] = int(sv.si[0]) if len(sv) and sv.si[0] >= 0 else None
-        state_vectors.append(sv)
-        top_descriptions.append(desc)
 
-    return hit_table, state_vectors, top_descriptions, top_score
+def _finish_queries(selections: list[_Selection]) -> list[AlignmentResult]:
+    """Each query's AlignmentResult, every accepted domain's state vector
+    converted in one batch."""
+    columns = [
+        _alignment_columns(rec.domain, i, len(accepted), seq_len, rec.hmm_length)
+        for _, accepted, _, seq_len in selections
+        for i, (rec, _) in enumerate(accepted)
+    ]
+    converted = iter(_columns_to_states(columns))
+    results: list[AlignmentResult] = []
+    for hit_table, accepted, top_score, _ in selections:
+        state_vectors: list[StateVector] = []
+        top_descriptions: list[dict[str, object]] = []
+        for rec, desc in accepted:
+            sv = next(converted)
+            desc["species"] = rec.species
+            desc["chain_type"] = rec.chain
+            desc["query_start"] = int(sv.si[0]) if len(sv) and sv.si[0] >= 0 else None
+            state_vectors.append(sv)
+            top_descriptions.append(desc)
+        results.append((hit_table, state_vectors, top_descriptions, top_score))
+    return results
 
 
 def run_hmmer(
@@ -453,7 +523,9 @@ def run_hmmer(
             )
         ]
 
-    return [
-        _parse_hmmer_query(pairs, len(seq), score_threshold, hmmer_species)
-        for pairs, (_, seq) in zip(per_seq_pairs, sequence_list)
-    ]
+    return _finish_queries(
+        [
+            _select_domains(pairs, len(seq), score_threshold, hmmer_species)
+            for pairs, (_, seq) in zip(per_seq_pairs, sequence_list)
+        ]
+    )

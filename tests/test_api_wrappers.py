@@ -172,46 +172,124 @@ class TestAnnotateDataframe:
         assert list(out["sequence_aa"]) == [VH, VL]
 
 
+def _pandas_reference(path: Path, sep: str) -> list[tuple[str, str]]:
+    """The pandas reader gracer used before pyarrow, as the parity oracle."""
+    import pandas as pd
+
+    from gracer.io import _cell_text
+
+    header = pd.read_csv(path, sep=sep, nrows=0)
+    has_id = "sequence_id" in header.columns
+    cols = ["sequence_aa", "sequence_id"] if has_id else ["sequence_aa"]
+    out: list[tuple[str, str]] = []
+    for chunk in pd.read_csv(
+        path, sep=sep, usecols=cols, chunksize=3, dtype=str, keep_default_na=False
+    ):
+        ids = chunk["sequence_id"].tolist() if has_id else [None] * len(chunk)
+        for sid, seq in zip(ids, chunk["sequence_aa"].tolist()):
+            out.append((_cell_text(sid) or str(len(out)), _cell_text(seq)))
+    return out
+
+
+_GOOD = "".join(f"s{i},EVQL{i}\n" for i in range(60))
+_CSV_CASES = {
+    "plain": "sequence_id,sequence_aa\n007,EVQL\nb,QVQL\n",
+    "quoted comma": 'sequence_id,sequence_aa\n"a,1",EVQL\n',
+    "quoted newline": 'sequence_id,sequence_aa\n"a\n1",EVQL\nb,QVQL\n',
+    "BOM": "\ufeffsequence_id,sequence_aa\na,EVQL\n",
+    "CRLF": "sequence_id,sequence_aa\r\na,EVQL\r\nb,QVQL\r\n",
+    "empty cells and NA": "sequence_id,sequence_aa\n,EVQL\nNA,\nnull,NA\n",
+    "spaces": "sequence_id,sequence_aa\n a , EVQL \n",
+    "no id column": "sequence_aa,other\nEVQL,1\nQVQL,2\n",
+    "duplicate header": "sequence_id,sequence_aa,sequence_aa\na,EVQL,QVQL\n",
+    "short row": "sequence_id,sequence_aa,x\na,EVQL\nb,QVQL,1\n",
+    "long row": "sequence_id,sequence_aa\na,EVQL,extra\nb,QVQL\n",
+    "ragged after many rows": "sequence_id,sequence_aa\n" + _GOOD + "bad,EVQL,extra\n" + _GOOD,
+}
+
+
+class TestCsvParity:
+    """CSV/TSV are read with pyarrow, falling back to pandas for ragged rows;
+    the pairs must match what the pandas reader gave."""
+
+    @pytest.mark.parametrize("gz", [False, True])
+    @pytest.mark.parametrize("case", list(_CSV_CASES))
+    def test_matches_pandas(self, tmp_path, monkeypatch, case, gz):
+        import gzip
+
+        import gracer.io as gio
+
+        # Small blocks, so the ragged case fails after several batches.
+        monkeypatch.setattr(gio, "_CSV_BLOCK_BYTES", 128)
+        text = _CSV_CASES[case]
+        p = tmp_path / ("in.csv.gz" if gz else "in.csv")
+        data = text.encode("utf-8")
+        p.write_bytes(gzip.compress(data) if gz else data)
+        plain = tmp_path / "plain.csv"
+        plain.write_bytes(data)
+        assert list(_stream_id_seq_from_file(p)) == _pandas_reference(plain, ",")
+
+    def test_tsv_matches_pandas(self, tmp_path):
+        p = tmp_path / "in.tsv"
+        p.write_text("sequence_id\tsequence_aa\n007\tEVQL\n\tQVQL\nc\tEV,QL\n")
+        assert list(_stream_id_seq_from_file(p)) == _pandas_reference(p, "\t")
+
+    def test_empty_file_names_the_missing_column(self, tmp_path):
+        p = tmp_path / "empty.csv"
+        p.write_text("")
+        with pytest.raises(ValueError, match="sequence_aa"):
+            list(_stream_id_seq_from_file(p))
+
+    def test_reading_csv_does_not_import_pandas(self, tmp_path):
+        import subprocess
+        import sys
+
+        p = tmp_path / "in.csv"
+        p.write_text("sequence_id,sequence_aa\na,EVQL\n")
+        code = (
+            "import sys\n"
+            "from gracer.io import _stream_id_seq_from_file\n"
+            f"assert list(_stream_id_seq_from_file({str(p)!r})) == [('a', 'EVQL')]\n"
+            "print('pandas' in sys.modules)"
+        )
+        done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+        assert done.returncode == 0, done.stderr
+        assert done.stdout.strip() == "False"
+
+
 class TestChunkedTabularReads:
     """Verifies that CSV/TSV/Parquet inputs are streamed row-group-by-row-group
     rather than loaded all-at-once."""
 
-    def test_csv_uses_pandas_chunksize(self, tmp_path, monkeypatch):
+    @pytest.mark.parametrize("suffix, sep", [(".csv", ","), (".tsv", "\t")])
+    def test_csv_tsv_stream_in_pyarrow_blocks(self, tmp_path, monkeypatch, suffix, sep):
         import pandas as pd
+        import pyarrow.csv as pacsv
 
-        p = tmp_path / "big.csv"
-        pd.DataFrame({"sequence_aa": ["ACDEF"] * 25}).to_csv(p, index=False)
+        import gracer.io as gio
 
-        real_read_csv = pd.read_csv
-        seen: list[dict] = []
+        p = tmp_path / f"big{suffix}"
+        pd.DataFrame({"sequence_aa": ["ACDEF"] * 2_000}).to_csv(p, sep=sep, index=False)
+        batches: list[int] = []
+        real_open_csv = pacsv.open_csv
 
         def spy(*args, **kwargs):
-            seen.append(kwargs.copy())
-            return real_read_csv(*args, **kwargs)
+            reader = real_open_csv(*args, **kwargs)
+            real_next = reader.read_next_batch
 
-        monkeypatch.setattr(pd, "read_csv", spy)
-        out = list(_stream_id_seq_from_file(p, id_column=None, chunk_size=7))
-        assert len(out) == 25
-        # One call peeks the header (nrows=0), the other streams (chunksize=7).
-        chunked_calls = [c for c in seen if c.get("chunksize") == 7]
-        assert chunked_calls, (
-            f"pandas.read_csv was not called with chunksize=7; kwargs seen: {seen}"
-        )
+            class Counting:
+                def read_next_batch(self):
+                    batch = real_next()
+                    batches.append(batch.num_rows)
+                    return batch
 
-    def test_tsv_uses_pandas_chunksize(self, tmp_path, monkeypatch):
-        import pandas as pd
+            return Counting()
 
-        p = tmp_path / "big.tsv"
-        pd.DataFrame({"sequence_aa": ["ACDEF"] * 25}).to_csv(p, sep="\t", index=False)
-
-        real_read_csv = pd.read_csv
-        seen: list[dict] = []
-        monkeypatch.setattr(
-            pd, "read_csv", lambda *a, **k: (seen.append(k.copy()), real_read_csv(*a, **k))[1]
-        )
-        out = list(_stream_id_seq_from_file(p, id_column=None, chunk_size=5))
-        assert len(out) == 25
-        assert any(c.get("chunksize") == 5 for c in seen)
+        monkeypatch.setattr(pacsv, "open_csv", spy)
+        monkeypatch.setattr(gio, "_CSV_BLOCK_BYTES", 1_024)
+        out = list(_stream_id_seq_from_file(p, id_column=None))
+        assert len(out) == 2_000
+        assert len(batches) > 1 and sum(batches) == 2_000
 
     def test_parquet_uses_pyarrow_iter_batches(self, tmp_path, monkeypatch):
         import pandas as pd
@@ -235,22 +313,17 @@ class TestChunkedTabularReads:
 
     def test_missing_column_error_before_body_read(self, tmp_path, monkeypatch):
         import pandas as pd
+        import pyarrow.csv as pacsv
 
         p = tmp_path / "bad.csv"
         pd.DataFrame({"other": ["ACDEF"] * 25}).to_csv(p, index=False)
 
-        real_read_csv = pd.read_csv
-        chunked_calls: list[dict] = []
-
-        def spy(*args, **kwargs):
-            if "chunksize" in kwargs:
-                chunked_calls.append(kwargs.copy())
-            return real_read_csv(*args, **kwargs)
-
-        monkeypatch.setattr(pd, "read_csv", spy)
+        body_reads: list[object] = []
+        monkeypatch.setattr(pacsv, "open_csv", lambda *a, **k: body_reads.append(a))
+        monkeypatch.setattr(pd, "read_csv", lambda *a, **k: body_reads.append(a))
         with pytest.raises(ValueError, match="sequence_aa"):
             list(_stream_id_seq_from_file(p, id_column=None))
-        assert not chunked_calls, "chunked read started before column validation failed"
+        assert not body_reads, "the body read started before column validation failed"
 
     def test_row_count_across_many_chunks(self, tmp_path):
         # 3× the read chunk to exercise multi-chunk stitching.

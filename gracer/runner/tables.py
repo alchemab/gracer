@@ -6,7 +6,7 @@ streaming path.
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
-from ..io import _infer_output_format, _iter_id_seq_pairs
+from ..io import _check_not_input, _infer_output_format, _iter_id_seq_pairs
 from ..models import SequenceResult
 from ..output.parallel_writer import _RowBatch, write_row_batches
 from ..output.writers import (
@@ -15,7 +15,7 @@ from ..output.writers import (
     airr_tsv_output,
     to_dataframe,
 )
-from .core import _stream_iter, stream
+from .core import _stream_iter, _validate_call, stream
 from .pool import _count_input_sequences
 
 
@@ -25,7 +25,6 @@ def number_dataframe(
     annotate_regions: bool = False,
     ncpu: int | None = None,
     scheme: str = "imgt",
-    database: str = "germline",
     restrict: Iterable[str] | None = None,
     assign_germline: bool = False,
     assign_d_gene: bool = False,
@@ -62,12 +61,9 @@ def number_dataframe(
 
     results = list(
         stream(
-            # A list rather than the Series, so stream() can size its pool
-            # from the length instead of ramping it.
             input_df[sequence_column].tolist(),
             ncpu=ncpu,
             scheme=scheme,
-            database=database,
             restrict=restrict,
             assign_germline=assign_germline,
             assign_d_gene=assign_d_gene,
@@ -137,7 +133,6 @@ def annotate(
     outfile: str,
     ncpu: int | None = None,
     scheme: str = "imgt",
-    database: str = "germline",
     restrict: Iterable[str] | None = None,
     assign_germline: bool = False,
     assign_d_gene: bool = False,
@@ -174,6 +169,8 @@ def annotate(
     ``score_threshold``, ``ncpu``, ``batch_size``, etc.).
     """
     fmt = _infer_output_format(outfile)
+    _check_not_input(input, outfile)
+    species = _validate_call(backend, scheme, restrict, cdr_definition, species, batch_size)
 
     if backend in ("hmmer", "nw"):
         # Rows are built inside the pool workers and only bookkeeping, a
@@ -185,7 +182,6 @@ def annotate(
             _iter_id_seq_pairs(input, sequence_column, id_column),
             ncpu=ncpu,
             scheme=scheme,
-            database=database,
             restrict=restrict,
             assign_germline=assign_germline,
             assign_d_gene=assign_d_gene,
@@ -228,7 +224,6 @@ def annotate(
         input,
         ncpu=ncpu,
         scheme=scheme,
-        database=database,
         restrict=restrict,
         assign_germline=assign_germline,
         assign_d_gene=assign_d_gene,

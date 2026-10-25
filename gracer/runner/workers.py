@@ -43,7 +43,6 @@ from .pool import _freeze_worker_heap, _GrowingPool
 
 
 def _hmm_pool_init(
-    database: str,
     user_restrict: frozenset[str],
     species: frozenset[str] | None,
 ) -> None:
@@ -55,7 +54,7 @@ def _hmm_pool_init(
     for r in (user_restrict, *(user_restrict & b for b in CHAIN_BUCKETS.values())):
         if r and r not in warmed:
             warmed.add(r)
-            _get_hmms(database, r, species)
+            _get_hmms(r, species)
     _freeze_worker_heap()
 
 
@@ -195,7 +194,6 @@ def _run_hmmer_grouped(
     preds: list[_ScanTarget],
     user_restrict: frozenset[str],
     ncpu: int,
-    database: str,
     score_threshold: float,
     species: list[str] | None,
 ) -> list[Any]:
@@ -218,7 +216,6 @@ def _run_hmmer_grouped(
     for (eff_restrict, scan_species), members in groups.items():
         group_alns = run_hmmer(
             [ns for _, ns in members],
-            hmm_database=database,
             ncpu=ncpu,
             score_threshold=score_threshold,
             hmmer_species=species,
@@ -231,18 +228,17 @@ def _run_hmmer_grouped(
 
 
 def _hmm_align_and_number_worker(
-    args: tuple[list[tuple[str, str]], list[_ScanTarget], str, float, _NumberOpts, "bool | None"],
+    args: tuple[list[tuple[str, str]], list[_ScanTarget], float, _NumberOpts, "bool | None"],
 ) -> Any:
     """Combined worker: HMM scan (grouped by pre-classification prediction, if
     supplied) then numbering on the chunk, all in-process. Returns
     list[SequenceResult], or the AIRR-row output when ``emit_rows`` is set."""
-    chunk_seqs, chunk_preds, database, score_threshold, opts, emit_rows = args
+    chunk_seqs, chunk_preds, score_threshold, opts, emit_rows = args
     alignments = _run_hmmer_grouped(
         chunk_seqs,
         chunk_preds,
         frozenset(opts.restrict),
         1,
-        database,
         score_threshold,
         opts.species,
     )
@@ -264,7 +260,6 @@ def _hmm_pool_batch(
     ncpu: int,
     n_chunks: int,
     pre_profiles: list[Profile] | None,
-    database: str,
     score_threshold: float,
     opts: _NumberOpts,
     emit_rows: bool | None = None,
@@ -300,7 +295,6 @@ def _hmm_pool_batch(
         (
             batch_seqs[i : i + chunksize],
             preds[i : i + chunksize],
-            database,
             score_threshold,
             opts,
             emit_rows,
@@ -342,7 +336,6 @@ _WORKER_NW_BUCKETS: ProfileBuckets | None = None
 
 
 def _nw_pool_init(
-    database: str,
     species: list[str] | None,
     restrict: frozenset[str] | set[str],
 ) -> None:
@@ -355,7 +348,7 @@ def _nw_pool_init(
     started one after another.
     """
     global _WORKER_SP_PROFILES, _WORKER_NW_BUCKETS
-    _WORKER_SP_PROFILES = get_filtered_profiles(database, species, restrict)
+    _WORKER_SP_PROFILES = get_filtered_profiles(species, restrict)
     _WORKER_NW_BUCKETS = bucket_profiles(_WORKER_SP_PROFILES)
     _freeze_worker_heap()
 
@@ -410,7 +403,6 @@ def _hmmer_scan_batch(
     batch_seqs: list[tuple[str, str]],
     pre_profiles: list[Profile],
     ncpu: int,
-    database: str,
     score_threshold: float,
     hmmer_species: list[str] | None,
     user_restrict: frozenset[str] | set[str],
@@ -421,7 +413,6 @@ def _hmmer_scan_batch(
     if not pre_profiles:
         return run_hmmer(
             batch_seqs,
-            hmm_database=database,
             ncpu=ncpu,
             score_threshold=score_threshold,
             hmmer_species=hmmer_species,
@@ -439,7 +430,6 @@ def _hmmer_scan_batch(
         predictions,
         frozenset(user_restrict),
         ncpu,
-        database,
         score_threshold,
         hmmer_species,
     )
@@ -450,7 +440,6 @@ def _align_and_number_serial(
     backend: str,
     pre_profiles: list[Profile] | None,
     ncpu: int,
-    database: str,
     score_threshold: float | None,
     opts: _NumberOpts,
 ) -> list[SequenceResult]:
@@ -469,7 +458,6 @@ def _align_and_number_serial(
             batch_seqs,
             pre_profiles or [],
             ncpu,
-            database,
             score_threshold,
             opts.species,
             opts.restrict,
@@ -481,7 +469,6 @@ def _align_and_number_serial(
         alignments = run_profile_nw(
             batch_seqs,
             ncpu=1,
-            hmm_database=database,
             score_threshold=score_threshold,
             hmmer_species=opts.species,
             restrict=opts.restrict,
@@ -491,7 +478,6 @@ def _align_and_number_serial(
 
 def _preclass_profiles(
     backend: str,
-    database: str,
     species: list[str] | None,
     restrict: frozenset[str] | set[str],
 ) -> list[Profile] | None:
@@ -501,13 +487,12 @@ def _preclass_profiles(
     :func:`_narrows_scan`); nw narrows inside its own kernel call."""
     if backend != "hmmer":
         return None
-    profiles = get_filtered_profiles(database, species, restrict=None)
+    profiles = get_filtered_profiles(species, restrict=None)
     return profiles if _narrows_scan(profiles, restrict) else None
 
 
 def _pool_init_for(
     backend: str,
-    database: str,
     species: list[str] | None,
     restrict: frozenset[str] | set[str],
 ) -> tuple[Callable[..., None], tuple[Any, ...]]:
@@ -515,5 +500,5 @@ def _pool_init_for(
     worker loads its HMMs or builds its profiles itself; see _hmm_pool_init
     and _nw_pool_init."""
     if backend == "hmmer":
-        return _hmm_pool_init, (database, restrict, species_filter(species))
-    return _nw_pool_init, (database, species, restrict)
+        return _hmm_pool_init, (restrict, species_filter(species))
+    return _nw_pool_init, (species, restrict)

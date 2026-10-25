@@ -3,7 +3,7 @@ import sys
 from gracer.cli import app
 
 _SUBCOMMANDS = {"annotate", "db", "renumber", "validate"}
-_ROOT_EXIT_FLAGS = {"--help", "-h", "--version", "-v"}
+_ROOT_EXIT_FLAGS = {"--help", "-h", "--version", "-V"}
 
 
 def _default_to_annotate(argv: list[str]) -> list[str]:

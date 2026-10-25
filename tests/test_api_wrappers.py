@@ -405,15 +405,22 @@ class TestUnalignableSequences:
         assert [r.sequence for r in results] == [s for _, s in pairs]
         assert [bool(r.domains) for r in results] == [True] + [False] * len(self.BAD) + [True]
 
-    def test_warns_once_naming_the_sequence(self, capsys, monkeypatch):
-        from gracer.runner import notices
+    def test_warns_naming_the_first_bad_sequence(self):
+        from gracer import GracerWarning
 
-        monkeypatch.setattr(notices, "_unalignable_notified", False)
-        number([("good", VH), ("digit", self.BAD["digit"])], backend="nw", ncpu=1)
-        number([("blank", self.BAD["blank"])], backend="nw", ncpu=1)
-        err = capsys.readouterr().err
-        assert err.count("not an amino-acid code") == 1
-        assert "'digit' contains '1'" in err
+        with pytest.warns(GracerWarning, match="not an amino-acid code") as caught:
+            number([("good", VH), ("digit", self.BAD["digit"])], backend="nw", ncpu=1)
+        messages = [str(w.message) for w in caught if "amino-acid code" in str(w.message)]
+        assert len(messages) == 1 and "'digit' contains '1'" in messages[0]
+
+    def test_stream_warns_once_per_call(self):
+        """stream() checks batch by batch; once it has warned it stops looking."""
+        from gracer import GracerWarning, stream
+
+        pairs = [("digit", self.BAD["digit"]), ("blank", self.BAD["blank"])]
+        with pytest.warns(GracerWarning) as caught:
+            list(stream(pairs, backend="nw", ncpu=1, batch_size=1))
+        assert sum("amino-acid code" in str(w.message) for w in caught) == 1
 
     def test_alphabet(self):
         from gracer.numbering import is_alignable, unalignable_chars
@@ -1042,13 +1049,57 @@ class TestGermlineCallAccessors:
         assert heavy.chain_type == "H" and light.chain_type == "K"
         assert heavy.v_call and light.v_call
         assert heavy.v_call != light.v_call
-        # SequenceResult still reports only the first domain.
-        assert res.v_call == heavy.v_call
+        # SequenceResult still reports only the first domain, and says so.
+        with pytest.warns(UserWarning, match="multiple domains"):
+            assert res.v_call == heavy.v_call
         # And the property agrees with the underlying dict.
         assert light.v_call == light.germlines["v_gene"].call
 
 
 class TestInputEdgeCases:
+    @pytest.mark.parametrize(
+        "bad",
+        [[b"QVQLVQSG"], [("a", VH, "x")], [("a", VH), VH], [VH, ("a", VH)], [VH, 5]],
+    )
+    def test_malformed_in_memory_input_raises(self, bad):
+        with pytest.raises(TypeError):
+            number(bad, ncpu=1)
+
+    def test_missing_sequences_stay_unannotated_rows(self):
+        results = number([VH, None, float("nan")], ncpu=1)
+        assert [bool(r.domains) for r in results] == [True, False, False]
+
+    def test_sized_inputs_are_counted_for_pool_sizing(self):
+        import numpy as np
+        import pandas as pd
+
+        from gracer.runner.pool import _count_input_sequences
+
+        assert _count_input_sequences(pd.Series([VH, VL, VH])) == 3
+        assert _count_input_sequences(np.array([VH, VL])) == 2
+        assert _count_input_sequences(s for s in [VH]) is None
+
+    def test_annotate_rejects_an_unknown_output_suffix(self, tmp_path):
+        with pytest.raises(ValueError, match="Cannot infer the output format"):
+            annotate([VH], str(tmp_path / "out.xlsx"), ncpu=1)
+
+    def test_numbering_leaves_the_root_logger_alone(self):
+        """Module-level logging.info() used to install a stderr handler on the
+        root logger, which made a later logging.basicConfig() a no-op."""
+        import subprocess
+        import sys
+
+        code = (
+            "import logging, gracer\n"
+            "if __name__ == '__main__':\n"
+            f"    gracer.number([{VH!r}], ncpu=1)\n"
+            "    print(logging.getLogger().handlers)\n"
+        )
+        out = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, check=True
+        ).stdout
+        assert out.strip() == "[]"
+
     def test_number_dataframe_on_no_rows_returns_the_input(self):
         import pandas as pd
 

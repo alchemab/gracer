@@ -418,8 +418,13 @@ class TestDefaultToAnnotate:
     def test_subcommands_are_left_alone(self, sub):
         assert self._rewrite(*sub) == ["gracer", *sub]
 
-    @pytest.mark.parametrize("flag", ["--help", "-h", "--version", "-v"])
+    @pytest.mark.parametrize("flag", ["--help", "-h", "--version", "-V"])
     def test_root_exit_flags_are_left_alone(self, flag):
+        assert self._rewrite(flag) == ["gracer", flag]
+
+    @pytest.mark.parametrize("flag", ["--help", "-h", "--version", "-V"])
+    def test_root_exit_flags_are_left_alone_with_piped_stdin(self, flag, monkeypatch):
+        monkeypatch.setattr("sys.stdin", _Stdin(tty=False))
         assert self._rewrite(flag) == ["gracer", flag]
 
     def test_no_arguments_is_left_alone(self):
@@ -543,6 +548,60 @@ class TestAnnotatePaths:
         assert result.exit_code == 1
         assert "Unknown species 'Felis catus'" in _message(result)
 
+    @pytest.mark.parametrize("name", ["out.xlsx", "out.txt", "out"])
+    def test_output_with_an_unknown_suffix_errors(self, fasta_file, tmp_path, name):
+        out = tmp_path / name
+        result = runner.invoke(app, ["annotate", str(fasta_file), "-o", str(out), "--ncpu", "1"])
+        assert result.exit_code == 1
+        assert "Cannot infer the output format" in _message(result)
+        assert not out.exists()
+
+    def test_output_that_is_the_input_errors(self, tmp_path):
+        tsv = tmp_path / "in.tsv"
+        tsv.write_text(f"sequence_id\tsequence_aa\na\t{SEQUENCES[0]}\n")
+        before = tsv.read_bytes()
+        result = runner.invoke(app, ["annotate", str(tsv), "-o", str(tsv), "--ncpu", "1"])
+        assert result.exit_code == 1
+        assert "is the input file" in _message(result)
+        assert tsv.read_bytes() == before
+
+    def test_input_with_an_unknown_suffix_errors(self, tmp_path):
+        txt = tmp_path / "in.txt"
+        txt.write_text(f">a\n{SEQUENCES[0]}\n")
+        result = runner.invoke(app, ["annotate", str(txt), "-o", str(tmp_path / "o.tsv")])
+        assert result.exit_code == 1
+        assert "Cannot infer the format of input" in _message(result)
+
+    @pytest.mark.parametrize("suffix", [".tsv", ".csv.gz", ".parquet"])
+    def test_empty_input_writes_the_header(self, tmp_path, suffix):
+        empty = tmp_path / "empty.fasta"
+        empty.write_text("")
+        out = tmp_path / f"out{suffix}"
+        result = runner.invoke(app, ["annotate", str(empty), "-o", str(out), "--ncpu", "1"])
+        assert result.exit_code == 0, result.output
+        if suffix == ".parquet":
+            frame = pd.read_parquet(out)
+        else:
+            frame = pd.read_csv(out, sep="\t" if suffix == ".tsv" else ",")
+        assert list(frame.columns) == ["sequence_id", "sequence_aa", "annotated"]
+        assert frame.empty
+
+    def test_restrict_species_is_repeatable_and_case_insensitive(self, fasta_file, tmp_path):
+        out = _run_cli(
+            fasta_file,
+            tmp_path,
+            ["--restrict-species", "homo sapiens", "--restrict-species", "Homo_sapiens"],
+        )
+        assert _row_count(out) >= len(SEQUENCES)
+
+    def test_gracer_warnings_print_as_gracer_lines(self, tmp_path):
+        fasta = tmp_path / "bad.fasta"
+        fasta.write_text(f">good\n{SEQUENCES[0]}\n>bad\nEVQL1VES\n")
+        result = runner.invoke(app, ["annotate", str(fasta), "-o", "-", "--ncpu", "1"])
+        assert result.exit_code == 0, result.output
+        assert "gracer: sequence 'bad' contains '1'" in result.output
+        assert "GracerWarning" not in result.output
+
 
 # ── validate / db info / db export-lock ───────────────────────────────────────
 
@@ -633,15 +692,16 @@ def test_negative_ncpu_is_rejected(tmp_path):
 
 
 class TestDatabaseVersionNotice:
-    """A database survives a gracer upgrade; a new major version says so once
-    and gives the rebuild that keeps the same germline releases."""
+    """A database survives a gracer upgrade; a new major version says so and
+    gives the rebuild that keeps the same germline releases."""
 
     @pytest.fixture
-    def notices(self, monkeypatch):
+    def notices(self):
         import gracer.runner.notices as notices
 
-        monkeypatch.setattr(notices, "_db_version_notified", False)
-        return notices
+        notices._db_version_message.cache_clear()
+        yield notices
+        notices._db_version_message.cache_clear()
 
     @staticmethod
     def _db(tmp_path, built_with):
@@ -649,23 +709,23 @@ class TestDatabaseVersionNotice:
         return tmp_path
 
     @pytest.mark.parametrize("built_with", ["1.0.0", "1.4.2"])
-    def test_same_major_is_quiet(self, notices, tmp_path, monkeypatch, capsys, built_with):
+    def test_same_major_is_quiet(self, notices, tmp_path, monkeypatch, recwarn, built_with):
         monkeypatch.setattr("importlib.metadata.version", lambda _name: "1.9.0")
         notices._maybe_warn_db_version(self._db(tmp_path, built_with))
-        assert capsys.readouterr().err == ""
+        assert not recwarn
 
-    def test_other_major_names_the_rebuild_once(self, notices, tmp_path, monkeypatch, capsys):
+    def test_other_major_names_the_rebuild(self, notices, tmp_path, monkeypatch):
+        from gracer import GracerWarning
+
         monkeypatch.setattr("importlib.metadata.version", lambda _name: "2.0.0")
         db = self._db(tmp_path, "1.3.0")
-        notices._maybe_warn_db_version(db)
-        notices._maybe_warn_db_version(db)
-        err = capsys.readouterr().err
-        assert err.count("built by gracer 1.3.0") == 1
-        assert f"--build-config {db / 'gracer-build.lock.yml'} --force" in err
+        with pytest.warns(GracerWarning, match="built by gracer 1.3.0") as caught:
+            notices._maybe_warn_db_version(db)
+        assert f"--build-config {db / 'gracer-build.lock.yml'} --force" in str(caught[0].message)
 
-    def test_no_database_is_quiet(self, notices, tmp_path, capsys):
+    def test_no_database_is_quiet(self, notices, tmp_path, recwarn):
         notices._maybe_warn_db_version(tmp_path / "missing")
-        assert capsys.readouterr().err == ""
+        assert not recwarn
 
 
 class TestMissingDatabaseMessage:

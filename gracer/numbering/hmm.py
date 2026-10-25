@@ -117,13 +117,12 @@ _ORD_DOT = ord(".")
 
 
 def _get_hmms(
-    hmm_database: str = "germline",
     restrict: frozenset[str] | None = None,
     species: frozenset[str] | None = None,
 ) -> list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]]:
-    cache_key = (hmm_database, restrict, species)
+    cache_key = (restrict, species)
     if cache_key not in _hmm_cache:
-        hmm_file_path = HMM_DIR / f"{hmm_database}.hmm"
+        hmm_file_path = HMM_DIR / "germline.hmm"
         if not hmm_file_path.exists():
             from ..germline_db.builder.config import missing_database_message
 
@@ -416,7 +415,6 @@ def _finish_queries(selections: list[_Selection]) -> list[AlignmentResult]:
 
 def run_hmmer(
     sequence_list: list[tuple[str, str]],
-    hmm_database: str = "germline",
     ncpu: int | None = None,
     score_threshold: float = 80,
     hmmer_species: list[str] | None = None,
@@ -440,9 +438,6 @@ def run_hmmer(
     hmmsearch. Otherwise fall back to hmmscan, which parallelises across query sequences
     and suits the many-HMM regime.
     """
-    if hmm_database not in ("germline",):
-        raise ValueError(f"Unknown HMM database {hmm_database!r}")
-
     # pyhmmer refuses to digitize a sequence with a character outside its
     # alphabet, and one such sequence used to abort the whole run. They are
     # left out of the scan and come back with no hits.
@@ -452,7 +447,6 @@ def run_hmmer(
         scanned = (
             run_hmmer(
                 [sequence_list[i] for i in alignable],
-                hmm_database,
                 ncpu,
                 score_threshold,
                 hmmer_species,
@@ -478,7 +472,6 @@ def run_hmmer(
 
     species = species_filter(hmmer_species)
     hmms = _get_hmms(
-        hmm_database,
         frozenset(restrict) if restrict is not None else None,
         species,
     )

@@ -1,6 +1,6 @@
 """The numbering entry points, :func:`number` and :func:`stream`, and the
 batch loop behind them: input dispatch, deduplication, pool spawning and
-backend dispatch. :mod:`gracer.tables` layers the AIRR-table entry points on
+backend dispatch. :mod:`gracer.runner.tables` layers the AIRR-table entry points on
 top.
 """
 
@@ -19,7 +19,7 @@ from ..io import _iter_id_seq_pairs, _missing_input
 from ..models import DomainResult, GracerResults, SequenceResult
 from .domains import (
     _as_chain_set,
-    _check_species,
+    _canonical_species,
     _resolve_restrict,
     _restrict_for_definition,
     _validate_cdr_definition,
@@ -53,6 +53,8 @@ from .workers import (
     _row_batch,
     _rows_from_results,
 )
+
+logger = logging.getLogger(__name__)
 
 valid_backends = frozenset(["nw", "hmmer", "igblastp", "igblastn"])
 
@@ -95,23 +97,33 @@ def _validate_backend(backend: str) -> None:
         )
 
 
+def _validate_batch_size(batch_size: int) -> None:
+    # A batch of 0 used to end the batch loop at once and yield nothing.
+    if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
+        raise ValueError(f"batch_size must be a positive integer, not {batch_size!r}")
+
+
 def _validate_call(
     backend: str,
     scheme: str,
     restrict: Iterable[str] | None,
     cdr_definition: str | None,
     species: Iterable[str] | None,
-) -> None:
+    batch_size: int,
+) -> list[str] | None:
     """Check a call's options before any input is read, so a typo fails at
-    once rather than after a large file has been scanned."""
+    once rather than after a large file has been scanned. Returns ``species``
+    as the database spells it."""
     _validate_backend(backend)
-    _check_species(species)
+    _validate_batch_size(batch_size)
+    canonical = _canonical_species(species)
     if backend in ("hmmer", "nw"):
         checked = _validate_scheme(scheme)
         _resolve_restrict(restrict, checked)
         _validate_cdr_definition(cdr_definition, checked)
     else:
         _as_chain_set(restrict)
+    return canonical
 
 
 def _resolve_ncpu(ncpu: int | None) -> int:
@@ -200,7 +212,6 @@ def _dedup_batch(batch: list[str]) -> tuple[list[tuple[str, str]], list[int]]:
 def _prepare_run(
     backend: str,
     scheme: str,
-    database: str,
     restrict: Iterable[str] | None,
     assign_germline: bool,
     assign_d_gene: bool,
@@ -221,7 +232,7 @@ def _prepare_run(
     _ensure_loaded()
     # `species` filters the HMM/NW profile set as well as germline scoring.
     _maybe_warn_db_version()
-    _maybe_warn_empty_filter(database, species, chains)
+    _maybe_warn_empty_filter(species, chains)
     _maybe_warn_no_c_genes(assign_c_gene, species)
     opts = _NumberOpts(
         scheme,
@@ -241,7 +252,6 @@ def number(
     sequences: "Iterable[str] | Iterable[tuple[str, str]] | str | Path",
     ncpu: int | None = None,
     scheme: str = "imgt",
-    database: str = "germline",
     restrict: Iterable[str] | None = None,
     assign_germline: bool = False,
     assign_d_gene: bool = False,
@@ -327,7 +337,7 @@ def number(
     every result in memory, so smaller batches would bound nothing. Use
     :func:`stream` for bounded memory.
     """
-    _validate_call(backend, scheme, restrict, cdr_definition, species)
+    species = _validate_call(backend, scheme, restrict, cdr_definition, species, batch_size)
 
     pairs = list(_iter_id_seq_pairs(sequences, sequence_column, id_column))
     sequence_ids = [i for i, _ in pairs]
@@ -351,7 +361,6 @@ def number(
     opts, score_threshold = _prepare_run(
         backend,
         scheme,
-        database,
         restrict,
         assign_germline,
         assign_d_gene,
@@ -369,14 +378,10 @@ def number(
     all_named, original_to_unique = _dedup_batch(seqs)
 
     n_unique = len(all_named)
-    logging.info(
-        "[1/2] Scanning %d unique sequence(s) with HMM (batch_size=%d)...",
-        n_unique,
-        batch_size,
-    )
+    logger.debug("Aligning %d unique sequence(s) with the %s backend", n_unique, backend)
     _t_hmm = time.perf_counter()
     unique_results: list[SequenceResult] = []
-    pre_profiles = _preclass_profiles(backend, database, species, restrict)
+    pre_profiles = _preclass_profiles(backend, species, restrict)
 
     # number() knows the whole input, so it can size the pool to it rather than
     # gating a jump to ncpu; a width of 1 means the serial path below. With a
@@ -397,13 +402,12 @@ def number(
                     backend,
                     pre_profiles,
                     ncpu,
-                    database,
                     score_threshold,
                     opts,
                 )
             )
     else:
-        initializer, initargs = _pool_init_for(backend, database, species, restrict)
+        initializer, initargs = _pool_init_for(backend, species, restrict)
         with _POOL_CTX.Pool(pool_width, initializer=initializer, initargs=initargs) as pool:
             # Checked while the workers import, rather than before spawning them.
             _maybe_notify_unalignable(sequence_ids, seqs)
@@ -431,7 +435,6 @@ def number(
                         ncpu,
                         4,
                         pre_profiles,
-                        database,
                         score_threshold,
                         opts,
                     )
@@ -440,7 +443,7 @@ def number(
                 with _gc_paused():
                     unique_results = [r for collect in collectors for r in collect()]
 
-    logging.debug("[timing] Total HMM+numbering: %.3fs", time.perf_counter() - _t_hmm)
+    logger.debug("Alignment and numbering took %.3fs", time.perf_counter() - _t_hmm)
 
     _maybe_notify_unnumbered(unique_results, scheme)
 
@@ -459,7 +462,6 @@ def stream(
     input: "Iterable[str] | Iterable[tuple[str, str]] | str | Path",
     ncpu: int | None = None,
     scheme: str = "imgt",
-    database: str = "germline",
     restrict: Iterable[str] | None = None,
     assign_germline: bool = False,
     assign_d_gene: bool = False,
@@ -501,14 +503,13 @@ def stream(
     """
     # Fail here, at the call, rather than on the first next(): the generator
     # below runs nothing until it is consumed, and counting a file reads it.
-    _validate_call(backend, scheme, restrict, cdr_definition, species)
+    species = _validate_call(backend, scheme, restrict, cdr_definition, species, batch_size)
     if isinstance(input, (str, Path)) and not Path(input).is_file():
         raise _missing_input(input)
     return _stream_iter(
         _iter_id_seq_pairs(input, sequence_column, id_column),
         ncpu=ncpu,
         scheme=scheme,
-        database=database,
         restrict=restrict,
         assign_germline=assign_germline,
         assign_d_gene=assign_d_gene,
@@ -531,7 +532,6 @@ def _stream_iter(
     pairs: Iterable[tuple[str, str]],
     ncpu: int | None = None,
     scheme: str = "imgt",
-    database: str = "germline",
     restrict: Iterable[str] | None = None,
     assign_germline: bool = False,
     assign_d_gene: bool = False,
@@ -560,7 +560,8 @@ def _stream_iter(
     ``output.parallel_writer._formatting_pool``).
     """
     ncpu = _resolve_ncpu(ncpu)
-    _check_species(species)
+    _validate_batch_size(batch_size)
+    species = _canonical_species(species)
 
     # The igblast backends never see the rows mode — annotate() routes only
     # hmmer/nw there.
@@ -580,7 +581,6 @@ def _stream_iter(
     opts, score_threshold = _prepare_run(
         backend,
         scheme,
-        database,
         restrict,
         assign_germline,
         assign_d_gene,
@@ -593,6 +593,9 @@ def _stream_iter(
     )
     scheme, restrict = opts.scheme, opts.restrict
 
+    # Each warning is issued once per call, not once per batch.
+    unnumbered_warned = False
+
     def _finish(
         unique_out: Any,
         batch: list[str],
@@ -600,18 +603,21 @@ def _stream_iter(
         ids: list[str],
     ) -> Iterator[Any]:
         """Expand one batch's unique results back to input order."""
+        nonlocal unnumbered_warned
         if _emit_rows is None:
-            _maybe_notify_unnumbered(unique_out, scheme)
+            if not unnumbered_warned:
+                unnumbered_warned = _maybe_notify_unnumbered(unique_out, scheme)
             seen = bytearray(len(unique_out))
             for s, sid, unique_idx in zip(batch, ids, batch_to_unique):
                 yield _for_input(unique_out[unique_idx], s, sid, bool(seen[unique_idx]))
                 seen[unique_idx] = 1
         else:
             rb = _row_batch(unique_out, ids, batch_to_unique)
-            _notify_unnumbered(rb.unnumbered, scheme)
+            if not unnumbered_warned:
+                unnumbered_warned = _notify_unnumbered(rb.unnumbered, scheme)
             yield rb
 
-    pre_profiles = _preclass_profiles(backend, database, species, restrict)
+    pre_profiles = _preclass_profiles(backend, species, restrict)
 
     def _pool_dispatch(
         unique_seqs: list[tuple[str, str]],
@@ -627,7 +633,6 @@ def _stream_iter(
                 ncpu,
                 ncpu,
                 pre_profiles,
-                database,
                 score_threshold,
                 opts,
                 _emit_rows,
@@ -659,11 +664,13 @@ def _stream_iter(
     # the workers' compute instead of idling them. Batches still come out in
     # input order.
     pending: tuple[Callable[[], Any], list[str], list[int], list[str]] | None = None
+    unalignable_warned = False
     try:
         for items in _grouper(batch_size, pairs):
             ids = [i for i, _ in items]
             batch = [s for _, s in items]
-            _maybe_notify_unalignable(ids, batch)
+            if not unalignable_warned:
+                unalignable_warned = _maybe_notify_unalignable(ids, batch)
             unique_seqs, batch_to_unique = _dedup_batch(batch)
             seen_unique += len(unique_seqs)
             if pool is None and ncpu > 1 and (spawn_now or seen_unique >= gate):
@@ -674,7 +681,7 @@ def _stream_iter(
                 pool = _GrowingPool(
                     _POOL_CTX,
                     _pool_width(_total_hint or seen_unique, ncpu, backend),
-                    *_pool_init_for(backend, database, species, restrict),
+                    *_pool_init_for(backend, species, restrict),
                 )
                 if _pool_holder is not None:
                     # Hand the pool to the caller instead of terminating it on exit.
@@ -696,7 +703,6 @@ def _stream_iter(
                 backend,
                 pre_profiles,
                 serial_ncpu,
-                database,
                 score_threshold,
                 opts,
             )

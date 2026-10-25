@@ -12,7 +12,7 @@ gracer validate                          # run bundled example, verify install
 Two shortcuts:
 
 - `gracer <INPUT_FILE>` is equivalent to `gracer annotate <INPUT_FILE>`: the quick-start form.
-- `gracer --version` (or `-v`) prints the version and exits.
+- `gracer --version` (or `-V`) prints the version and exits.
 
 `gracer --help` shows the top-level verbs. Each verb has its own `--help` with only the flags that shape *that* action.
 
@@ -45,7 +45,7 @@ AIRR-schema numbering, germline assignment, and region extraction for antibody (
 | --- | --- |
 | `--scheme`, `-s` | Numbering scheme: `imgt` (default), `chothia`, `chothia_legacy`, `kabat`, `martin`, `aho` (case-insensitive). TCR chains (TRA/TRB/TRG/TRD) support only `imgt` and `aho`; VNAR supports only `imgt`. `chothia_legacy` numbers identically to `chothia` but uses the wider CDR boundaries that bioinf.org.uk superseded in June 2021; pick it to match ANARCI-derived tooling such as AbNumber. |
 | `--restrict-locus` | Restrict to AIRR locus names: `IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD` (case-insensitive) |
-| `--restrict-species` | Restrict HMM profiles and germline assignment to specific species (e.g. `Homo sapiens`) |
+| `--restrict-species` | Restrict HMM profiles and germline assignment to a species, e.g. `Homo sapiens` (repeatable; case-insensitive, `_` reads as a space) |
 | `--score-threshold`, `-t` | Minimum domain score. Default is backend-specific: 80 for `hmmer` (bit-score); for `nw` (log2-odds) it scales with the query's length, 98 for a V domain, equivalent stringency to hmmer's 80 at every length. Ignored by igblast backends. See [score_threshold_calibration.md](score_threshold_calibration.md). |
 | `--backend` | Alignment backend: `hmmer` (default, pyhmmer, multi-domain capable), `nw` (profile Needleman-Wunsch, multi-domain capable, faster), `igblastp` (NCBI IgBLAST, AA input), or `igblastn` (NCBI IgBLAST, NT input). `igblastp`/`igblastn` bypass `--scheme`. |
 | `--regions`, `-r` | Add `fwr1`/`cdr1`/`fwr2`/`cdr2`/`fwr3`/`cdr3`/`fwr4` columns to output |
@@ -103,7 +103,7 @@ Rewrite the residue numbers of every antibody / TCR chain in a PDB (`.pdb`, `.en
 | `--map`, `-m` | Also write a TSV with one row per protein residue of a numbered chain: `chain`, `resname`, `old_number`, `new_number` (number + insertion code), `domain` (0-based, empty outside a domain), `locus`. |
 | `--scheme`, `-s` | `imgt` (default), `chothia`, `chothia_legacy`, `kabat`, `martin`, `aho`. TCR chains only under `imgt` / `aho`. |
 | `--restrict-locus` | Restrict to AIRR locus (repeatable). |
-| `--restrict-species` | Restrict the HMM profiles to one species. |
+| `--restrict-species` | Restrict the HMM profiles to a species (repeatable). |
 | `--backend` | `hmmer` (default) or `nw` (faster); both number every domain of a chain. |
 | `--score-threshold`, `-t` | Minimum domain score (80 for hmmer; for nw 98 on a V domain, scaled with length). |
 

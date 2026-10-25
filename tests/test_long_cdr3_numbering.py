@@ -16,8 +16,7 @@ import csv
 import pytest
 from _data import BLV1H12_VH, BOV2_VH
 
-import gracer.runner.notices as notices
-from gracer import annotate, number
+from gracer import GracerWarning, annotate, number
 from gracer.numbering.schemes._base import alphabet
 
 # Alextatug heavy variable region — therapeutic mAb (TheraSAbDab) with a
@@ -275,10 +274,10 @@ def test_bovine_cdr3_numbered_with_two_letter_codes(scheme: str, backend: str):
     "scheme,numbered",
     [("chothia", False), ("kabat", False), ("martin", False), ("aho", True), ("imgt", True)],
 )
-def test_cdr3_past_the_scheme_limit_drops_the_domain(scheme, numbered, backend, monkeypatch):
+@pytest.mark.filterwarnings("ignore::gracer.GracerWarning")
+def test_cdr3_past_the_scheme_limit_drops_the_domain(scheme, numbered, backend):
     """BLV1H12's 63-residue CDR3 is one past what Chothia/Kabat/Martin can
     number. The domain is counted, not returned; AHo and IMGT number it."""
-    monkeypatch.setattr(notices, "_unnumbered_notified", True)
     r = number(
         [BLV1H12_VH], scheme=scheme, ncpu=1, restrict={"H"}, backend=backend, assign_germline=True
     )[0]
@@ -288,10 +287,10 @@ def test_cdr3_past_the_scheme_limit_drops_the_domain(scheme, numbered, backend, 
         assert len(r.domains[0].cdr3_aa) == 63
 
 
-def test_declined_domain_writes_one_unannotated_row(tmp_path, monkeypatch):
+@pytest.mark.filterwarnings("ignore::gracer.GracerWarning")
+def test_declined_domain_writes_one_unannotated_row(tmp_path):
     """The AIRR row for a declined domain says annotated=F and keeps the
     score, instead of annotated=T with no numbering."""
-    monkeypatch.setattr(notices, "_unnumbered_notified", True)
     out = tmp_path / "out.tsv"
     annotate([BLV1H12_VH, BOV2_VH], str(out), scheme="chothia", ncpu=1, assign_germline=True)
     with open(out) as fh:
@@ -301,21 +300,23 @@ def test_declined_domain_writes_one_unannotated_row(tmp_path, monkeypatch):
     assert rows[1]["100Z"] and rows[1]["100AA"] and rows[1]["100YY"]
 
 
-def test_unnumbered_notice_prints_once(tmp_path, capsys, monkeypatch):
-    monkeypatch.setattr(notices, "_unnumbered_notified", False)
+def _unnumbered_warnings(caught) -> list[str]:
+    return [str(w.message) for w in caught if "could not number" in str(w.message)]
+
+
+def test_unnumbered_warning(recwarn):
     number([BOV2_VH], scheme="kabat", ncpu=1)
-    assert "could not number" not in capsys.readouterr().err
+    assert not _unnumbered_warnings(recwarn)
 
-    number([BLV1H12_VH], scheme="kabat", ncpu=1)
-    number([BLV1H12_VH], scheme="kabat", ncpu=1)
-    err = capsys.readouterr().err
-    assert err.count("could not number") == 1
-    assert "kabat" in err and "62 residues" in err and "-s imgt" in err
+    with pytest.warns(GracerWarning) as caught:
+        number([BLV1H12_VH], scheme="kabat", ncpu=1)
+    (message,) = _unnumbered_warnings(caught)
+    assert "kabat" in message and "62 residues" in message and "-s imgt" in message
 
 
-def test_unnumbered_notice_reaches_annotate(tmp_path, capsys, monkeypatch):
+def test_unnumbered_warning_reaches_annotate(tmp_path):
     """annotate() builds rows without handing SequenceResults back, so the
     flag travels on the row batch."""
-    monkeypatch.setattr(notices, "_unnumbered_notified", False)
-    annotate([BLV1H12_VH], str(tmp_path / "out.tsv"), scheme="martin", ncpu=1)
-    assert capsys.readouterr().err.count("could not number") == 1
+    with pytest.warns(GracerWarning) as caught:
+        annotate([BLV1H12_VH], str(tmp_path / "out.tsv"), scheme="martin", ncpu=1)
+    assert len(_unnumbered_warnings(caught)) == 1

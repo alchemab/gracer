@@ -68,18 +68,35 @@ def _missing_input(filepath: "str | Path") -> FileNotFoundError:
     return FileNotFoundError(f"Input file not found: {text!r}{hint}")
 
 
-def _cell_text(value: Any) -> str:
-    """A sequence or ID cell as text: missing (None, NaN, pandas NA) is ""."""
+def _is_missing(value: Any) -> bool:
+    """None, NaN or pandas NA."""
     if value is None:
-        return ""
+        return True
     if isinstance(value, float) and value != value:
-        return ""
+        return True
     # pandas.NA can only turn up if pandas is already loaded; checking for it
     # must not import pandas into a FASTA or list run.
     pd = sys.modules.get("pandas")
-    if pd is not None and value is pd.NA:
+    return pd is not None and value is pd.NA
+
+
+def _cell_text(value: Any) -> str:
+    """A sequence or ID cell as text: missing (None, NaN, pandas NA) is ""."""
+    return "" if _is_missing(value) else str(value)
+
+
+def _sequence_cell(value: Any, index: int) -> str:
+    """An in-memory sequence, upper-cased; a missing one is "" (an unannotated
+    row). TypeError for anything else, such as bytes, which would otherwise be
+    read as the text ``"b'QVQ...'"``."""
+    if isinstance(value, str):
+        return _upper(value)
+    if _is_missing(value):
         return ""
-    return str(value)
+    raise TypeError(
+        f"sequence {index} is {type(value).__name__} {value!r:.60}; pass sequences as "
+        "str, or (id, sequence) pairs"
+    )
 
 
 def _stream_id_seq_from_file(
@@ -150,6 +167,12 @@ def _stream_id_seq_from_file(
             yield from _pairs(batch.column(sequence_column).to_pylist(), ids)
         return
 
+    if base_suffix not in (".tsv", ".csv"):
+        raise ValueError(
+            f"Cannot infer the format of input {str(filepath)!r}: use a FASTA "
+            f"({', '.join(sorted(_FASTA_SUFFIXES))}), .tsv, .csv (each optionally .gz) "
+            "or .parquet suffix."
+        )
     delimiter = "\t" if base_suffix == ".tsv" else ","
     # Header peek so the missing-column error fires before any body read.
     columns = _columns(_csv_header(path, delimiter, is_gz))
@@ -246,23 +269,29 @@ def _iter_id_seq_pairs(
     except StopIteration:
         return
 
-    if isinstance(first, (tuple, list)) and len(first) == 2:
+    if isinstance(first, (tuple, list)):
         for i, item in enumerate(chain([first], it)):
-            yield (_cell_text(item[0]) or str(i), _upper(_cell_text(item[1])))
+            if not isinstance(item, (tuple, list)) or len(item) != 2:
+                raise TypeError(
+                    f"input item {i} is {item!r:.60}; (id, sequence) input needs a "
+                    "pair for every item"
+                )
+            yield (_cell_text(item[0]) or str(i), _sequence_cell(item[1], i))
         return
 
     # Bare string sequences — synthesise row-index ids. A missing one (None,
     # NaN from a pandas column) is "" and comes out as an unannotated row.
-    yield ("0", _upper(_cell_text(first)))
-    for i, seq in enumerate(it, start=1):
-        yield (str(i), _upper(_cell_text(seq)))
+    for i, seq in enumerate(chain([first], it)):
+        yield (str(i), _sequence_cell(seq, i))
 
 
 def _infer_output_format(outfile: str) -> str:
     """Return ``'tsv'`` / ``'csv'`` / ``'parquet'`` from the ``outfile`` suffix.
 
     Accepts ``.gz`` for TSV/CSV; Parquet compression is baked in.
-    Returns ``'tsv'`` for ``'-'`` (stdout) and for any unknown suffix.
+    Returns ``'tsv'`` for ``'-'`` (stdout). Any other suffix is a ValueError
+    rather than TSV under a misleading name (``out.xlsx``, or the input's own
+    ``.fasta``).
     """
     if outfile == "-":
         return "tsv"
@@ -275,4 +304,22 @@ def _infer_output_format(outfile: str) -> str:
         return "parquet"
     if base == ".csv":
         return "csv"
-    return "tsv"
+    if base == ".tsv":
+        return "tsv"
+    raise ValueError(
+        f"Cannot infer the output format of {outfile!r}: use a .tsv, .tsv.gz, .csv, "
+        ".csv.gz or .parquet suffix, or '-' for TSV on stdout."
+    )
+
+
+def _check_not_input(input: Any, outfile: str) -> None:
+    """ValueError when ``outfile`` is the input file itself, which writing
+    would destroy before (or while) it is read."""
+    if outfile == "-" or not isinstance(input, (str, Path)):
+        return
+    try:
+        same = Path(input).resolve() == Path(outfile).resolve()
+    except OSError:
+        return
+    if same:
+        raise ValueError(f"The output file {outfile!r} is the input file; choose another path.")

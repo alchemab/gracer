@@ -75,7 +75,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", default="hmmer", choices=["hmmer", "nw"])
     parser.add_argument("--dataset", default="oas_heavy")
-    parser.add_argument("--database", default="germline")
     parser.add_argument(
         "--fasta",
         type=Path,
@@ -114,13 +113,13 @@ def main() -> None:
     def _profiles() -> None:
         from gracer.numbering.profiles import get_filtered_profiles
 
-        get_filtered_profiles(args.database, None, None)
+        get_filtered_profiles(None, None)
 
     def _hmms() -> None:
         from gracer.loci import IG_CHAINS
         from gracer.runner.workers import _hmm_pool_init
 
-        _hmm_pool_init(args.database, IG_CHAINS, None)
+        _hmm_pool_init(IG_CHAINS, None)
 
     def _germline() -> None:
         from gracer.annotation import germline
@@ -140,9 +139,7 @@ def main() -> None:
     import gracer
 
     def _scan(subset: list[str]):
-        return lambda: list(
-            gracer.stream(subset, backend=args.backend, ncpu=1, database=args.database)
-        )
+        return lambda: list(gracer.stream(subset, backend=args.backend, ncpu=1))
 
     step("+ first sequence scanned", _scan(seqs[:1]))
     step(f"+ {len(seqs) - 1:,} more sequences", _scan(seqs[1:]))

@@ -252,7 +252,6 @@ def _score(seqs: list[str], chain: str, ncpu: int):
     not exactly one domain."""
     results = hmm_mod.run_hmmer(
         [(f"s{i}", s) for i, s in enumerate(seqs)],
-        hmm_database="germline",
         ncpu=ncpu,
         score_threshold=80,
         hmmer_species=None,

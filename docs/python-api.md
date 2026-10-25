@@ -109,19 +109,18 @@ Related entry points share the same parameters:
 | `mutations` | `bool` | `False` | List where each domain differs from its V and J calls as `v_mutations` / `j_mutations`, with tied-allele ambiguity in `v_mutations_ambiguous` / `j_mutations_ambiguous`. Implies `assign_germline`. Ignored by igblast backends. See [how_it_works.md](how_it_works.md#germline-mutations) |
 | `assign_germline` | `bool` | `False` | Assign closest V/J germline genes (implied by `assign_d_gene` / `assign_c_gene`) |
 | `assign_d_gene` | `bool` | `False` | Also assign D gene (IGH, TRB, TRD only; implies `assign_germline=True`) |
-| `assign_c_gene` | `bool` | `False` | Also assign C gene / isotype (implies `assign_germline=True`; only useful when the input includes the constant region and the database has C genes, which IMGT/GENE-DB builds don't; a one-time warning is printed to stderr when none are available) |
-| `species` | `list[str] \| None` | `None` | Restrict both the HMM/NW profile scan and germline assignment to these species; `None` uses every species present in the loaded database. A bare string is rejected (`TypeError`) |
-| `restrict` | iterable of `str` | all chains | Chain types to accept: `H`, `K`, `L`, `A`, `B`, `G`, `D`. Any array-like works (list, tuple, set, numpy array); a bare string (`TypeError`) and an empty collection (`ValueError`) are rejected |
+| `assign_c_gene` | `bool` | `False` | Also assign C gene / isotype (implies `assign_germline=True`; only useful when the input includes the constant region and the database has C genes, which IMGT/GENE-DB builds don't; a `GracerWarning` is issued when none are available) |
+| `species` | `list[str] \| None` | `None` | Restrict both the HMM/NW profile scan and germline assignment to these species, matched case-insensitively with `_` read as a space; `None` uses every species present in the loaded database. A bare string (`TypeError`) and a species the database does not hold (`ValueError`) are rejected |
+| `restrict` | iterable of `str` | all chains | Chain types to accept, as chain codes (`H`, `K`, `L`, `A`, `B`, `G`, `D`) or AIRR loci (`IGH` … `TRD`), in any case. Any array-like works (list, tuple, set, numpy array); a bare string (`TypeError`), an unknown chain type and an empty collection (`ValueError`) are rejected |
 | `fill_fwr1` | `bool` | `False` | Give a domain that starts inside IMGT FWR1 (positions 2–26, as FR1-primer reads do) the missing residues from its V call, as `fwr1_fill_aa`. They are germline residues, so numbering, regions and identities leave them out. Implies `assign_germline`. Ignored by igblast backends |
 | `score_threshold` | `float \| None` | `None` (→ backend default) | Minimum domain score. Default is 80 for `hmmer` (bit-score); for `nw` (log2-odds) it scales with the query's length, 98 for a V domain, equivalent stringency to hmmer's 80 at every length. Ignored by igblast backends. See [score_threshold_calibration.md](score_threshold_calibration.md). |
 | `backend` | `str` | `"hmmer"` | Alignment backend: `"hmmer"`, `"nw"`, `"igblastp"` (AA input), or `"igblastn"` (NT input). The igblast backends bypass `scheme` |
 | `ncpu` | `int \| None` | `None` | CPU cores; `None` or `0` uses all available |
-| `database` | `str` | `"germline"` | HMM database name (advanced) |
-| `batch_size` | `int` | `2000` | Sequences per batch. `stream()` and `annotate()` hold one batch at a time, so it bounds their memory. `number()` keeps every result anyway and uses it only on the serial `nw` path |
+| `batch_size` | `int` | `2000` | Sequences per batch, a positive integer. `stream()` and `annotate()` hold one batch at a time, so it bounds their memory. `number()` keeps every result anyway and uses it only on the serial `nw` path |
 | `sequence_column` | `str` | `"sequence_aa"` | Column holding the sequences in a TSV/CSV/Parquet input |
 | `id_column` | `str` | `"sequence_id"` | Column holding the IDs in a TSV/CSV/Parquet input; the row index is used when it is absent or a cell is empty |
 
-The options are checked before any input is read, so a bad `scheme`, `restrict` or `species` fails at once rather than after a large file has been scanned.
+The options are checked before any input is read, so a bad `scheme`, `restrict`, `species` or `batch_size` fails at once rather than after a large file has been scanned. `annotate()` also rejects an `outfile` whose suffix is not `.tsv`, `.csv` (either optionally `.gz`) or `.parquet`, and one that is the input file.
 
 ```text
 input sequence → number() → SequenceResult
@@ -146,6 +145,8 @@ Flattens a list of `SequenceResult` into a pandas DataFrame, one row per domain 
 
 Every gracer exception derives from `GracerError`: `SchemeError` (an unknown scheme or CDR definition, or one that cannot number the requested chains), `DatabaseError` (a build that fails, or a database that is missing), and `AlignmentError`. Option misuse raises the built-in `TypeError`/`ValueError`. `gracer.__version__` is the installed version.
 
+A run that completes but may not give what was asked for issues a `gracer.GracerWarning` (a `UserWarning`): sequences with characters outside the amino-acid alphabet, domains the scheme could not number, a species × chain filter that matches no profile, C-gene assignment without C-gene references, or a database built by another major version. Each is issued at most once per call. Control them with the standard filters, e.g. `warnings.simplefilter("error", gracer.GracerWarning)` to fail instead, or `"ignore"` to silence them; the CLI prints them as `gracer: …` lines.
+
 ---
 
 ## `renumber(structure, scheme="imgt", ...)`
@@ -162,7 +163,7 @@ result.chain_breaks  # [ChainBreak(chain, domain, before, after, distance)]
 result.structure  # the renumbered Bio.PDB Structure
 ```
 
-Renumbers the antibody / TCR chains of a PDB or mmCIF file (path, optionally gzipped) or a Biopython `Structure` (copied, not modified), as `gracer renumber` does; see the [CLI reference](cli-reference.md#gracer-renumber-renumber-a-structure) for how residues outside a domain, multi-domain chains, missing density and insertion codes are handled. `restrict`, `species`, `score_threshold`, `backend` (`"hmmer"` or `"nw"`) and `database` are as for `number()`. `result.residues` is a list of `ResidueMapping(chain, resname, old_resseq, old_icode, new_resseq, new_icode, domain, locus)`.
+Renumbers the antibody / TCR chains of a PDB or mmCIF file (path, optionally gzipped) or a Biopython `Structure` (copied, not modified), as `gracer renumber` does; see the [CLI reference](cli-reference.md#gracer-renumber-renumber-a-structure) for how residues outside a domain, multi-domain chains, missing density and insertion codes are handled. `restrict`, `species`, `score_threshold` and `backend` (`"hmmer"` or `"nw"`) are as for `number()`. `result.residues` is a list of `ResidueMapping(chain, resname, old_resseq, old_icode, new_resseq, new_icode, domain, locus)`.
 
 ---
 

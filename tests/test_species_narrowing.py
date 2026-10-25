@@ -70,13 +70,13 @@ class TestDecideSpecies:
 
 
 def test_predict_scan_targets_on_the_test_database():
-    profiles = get_filtered_profiles("germline", None, None)
+    profiles = get_filtered_profiles(None, None)
     hs = frozenset({"Homo sapiens"})
     assert predict_scan_targets([VH, VL], profiles) == [("H", hs), ("KL", hs)]
 
 
 def test_one_species_in_one_bucket_does_not_narrow():
-    profiles = get_filtered_profiles("germline", None, None)
+    profiles = get_filtered_profiles(None, None)
     assert not _narrows_scan(profiles, {"H"})
     assert _narrows_scan(profiles, {"H", "K", "L"})
     two_species = [_profile("Homo sapiens", "H"), _profile("Mus musculus", "H")]

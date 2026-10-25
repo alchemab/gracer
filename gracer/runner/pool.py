@@ -6,6 +6,7 @@ collector tuning that pooled runs need.
 import contextlib
 import gc
 import threading
+from collections.abc import Sized
 from multiprocessing import spawn
 from multiprocessing.context import SpawnContext, SpawnProcess
 from multiprocessing.pool import Pool as MPPool
@@ -224,7 +225,7 @@ _POOL_THRESHOLD_PROFILE_STREAM = 5_000
 def _count_input_sequences(input: Any) -> int | None:
     """Cheap upper bound on how many sequences ``input`` holds, or None.
 
-    Free for an already-materialised list or tuple; for a seekable,
+    Free for an already-materialised collection; for a seekable,
     uncompressed path it costs one scan of a file the run is about to read
     anyway. Knowing the total turns the
     streaming pool from a ramp into the same one-shot sizing number() does, so
@@ -236,9 +237,9 @@ def _count_input_sequences(input: Any) -> int | None:
     Duplicates are not discounted — dedup happens per batch — so this is an
     upper bound, the same direction the old full-width spawn erred in.
     """
-    if isinstance(input, (list, tuple)):
-        # Already materialised, so the total is free. A generator has no
-        # length and keeps the ramp.
+    if isinstance(input, Sized) and not isinstance(input, (str, bytes, Path)):
+        # Already materialised (a list, a pandas Series, a numpy array), so
+        # the total is free. A generator has no length and keeps the ramp.
         return len(input)
     if not isinstance(input, (str, Path)):
         return None

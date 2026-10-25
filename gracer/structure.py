@@ -173,7 +173,6 @@ def renumber(
     species: list[str] | None = None,
     score_threshold: float | None = None,
     backend: str = "hmmer",
-    database: str = "germline",
 ) -> RenumberedStructure:
     """Renumber the antibody / TCR chains of a structure under ``scheme``.
 
@@ -222,7 +221,6 @@ def renumber(
         sequences,
         ncpu=1,
         scheme=scheme,
-        database=database,
         restrict=restrict,
         species=species,
         score_threshold=score_threshold,

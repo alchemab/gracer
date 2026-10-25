@@ -60,7 +60,7 @@ class Profile(NamedTuple):
     chain_type: str
 
 
-_profile_cache: dict[str, list[Profile]] = {}
+_profile_cache: list[list[Profile]] = []
 
 # Column order of pyhmmer's HMM.transition_probabilities (HMMER's Plan7 layout).
 _T_MM, _T_MI, _T_MD, _T_IM, _T_II, _T_DM, _T_DD = range(7)
@@ -83,8 +83,8 @@ def _shift_for_jit(arr: np.ndarray) -> np.ndarray:
     return out
 
 
-def _build_profiles(hmm_database: str) -> list[Profile]:
-    hmms = _get_hmms(hmm_database)
+def _build_profiles() -> list[Profile]:
+    hmms = _get_hmms()
     if not hmms:
         return []
     bg = np.array(pyhmmer.plan7.Background(hmms[0].alphabet).residue_frequencies, dtype=np.float64)
@@ -115,14 +115,13 @@ def _build_profiles(hmm_database: str) -> list[Profile]:
     return profiles
 
 
-def _get_profiles(hmm_database: str) -> list[Profile]:
-    if hmm_database not in _profile_cache:
-        _profile_cache[hmm_database] = _build_profiles(hmm_database)
-    return _profile_cache[hmm_database]
+def _get_profiles() -> list[Profile]:
+    if not _profile_cache:
+        _profile_cache.append(_build_profiles())
+    return _profile_cache[0]
 
 
 def get_filtered_profiles(
-    hmm_database: str,
     hmmer_species: list[str] | None = None,
     restrict: frozenset[str] | set[str] | None = None,
 ) -> list[Profile]:
@@ -132,7 +131,7 @@ def get_filtered_profiles(
     falling back to the unfiltered set — a user who asks for a species not
     in the DB should see zero hits, not human hits they weren't expecting.
     """
-    profiles = _get_profiles(hmm_database)
+    profiles = _get_profiles()
     if hmmer_species:
         sp_set = set(hmmer_species)
         profiles = [p for p in profiles if p.species in sp_set]

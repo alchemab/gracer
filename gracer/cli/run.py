@@ -140,26 +140,28 @@ def _resolve_restrict(restrict: "list[Locus] | None", scheme: str) -> set[str] |
     return chains
 
 
-def _resolve_species(restrict_species: str | None, scheme: str) -> list[str] | None:
-    """``--restrict-species`` matched case-insensitively against the database."""
+def _resolve_species(restrict_species: list[str] | None, scheme: str) -> list[str] | None:
+    """``--restrict-species`` as the database spells it (matched as the API
+    matches ``species``), checked against ``scheme``."""
     if not restrict_species:
         return None
-    from gracer.runner.domains import available_species, scheme_supports_species
+    from gracer.runner.domains import _canonical_species, scheme_supports_species
 
-    species_lookup = {s.lower(): s for s in available_species()}
-    match = species_lookup.get(restrict_species.lower())
-    if match is None:
-        _die(f"Unknown species '{restrict_species}'.")
-    # Catch an unsupported scheme/species pair here rather than crashing
-    # deep inside the numbering pass.
-    if not scheme_supports_species(scheme, match):
-        _die(
-            f"Shark VNAR species {match!r} can only be "
-            f"numbered with IMGT, not {scheme!r}. VNAR has a deleted "
-            "CDR2 and non-canonical framework, so Chothia/Kabat/Martin/AHo "
-            "positions are undefined."
-        )
-    return [match]
+    try:
+        species = _canonical_species(restrict_species)
+    except ValueError as e:
+        _die(str(e))
+    for match in species or []:
+        # Catch an unsupported scheme/species pair here rather than crashing
+        # deep inside the numbering pass.
+        if not scheme_supports_species(scheme, match):
+            _die(
+                f"Shark VNAR species {match!r} can only be "
+                f"numbered with IMGT, not {scheme!r}. VNAR has a deleted "
+                "CDR2 and non-canonical framework, so Chothia/Kabat/Martin/AHo "
+                "positions are undefined."
+            )
+    return species
 
 
 @app.command(
@@ -213,10 +215,13 @@ def annotate(
         ),
     ] = None,
     restrict_species: Annotated[
-        str | None,
+        list[str] | None,
         typer.Option(
             "--restrict-species",
-            help="Restrict HMM profiles and germline assignment to specific species (e.g. 'Homo sapiens')",
+            help=(
+                "Restrict HMM profiles and germline assignment to a species, e.g. "
+                "'Homo sapiens' (repeatable)"
+            ),
             rich_help_panel="Numbering",
         ),
     ] = None,

@@ -3,6 +3,7 @@ __all__ = [
     "SchemeError",
     "DatabaseError",
     "AlignmentError",
+    "GracerWarning",
     "DomainResult",
     "SequenceResult",
     "GracerResults",
@@ -33,6 +34,7 @@ from .exceptions import (
     AlignmentError,
     DatabaseError,
     GracerError,
+    GracerWarning,
     SchemeError,
 )
 

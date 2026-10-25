@@ -13,7 +13,6 @@ import pytest
 from _data import BLV1H12_VH, BOV2_VH, LYSOZYME, VH, VL, point_mutants
 
 import gracer.runner.core as runner
-import gracer.runner.notices as notices
 import gracer.runner.pool as gracer_pool
 from gracer import number
 from gracer.runner.pool import (
@@ -265,24 +264,21 @@ class TestPooledStreamMatchesSerial:
         tmp_path,
         small_stream_pool,
         backend,
-        monkeypatch,
-        capsys,
     ):
         """Workers drop the domain Chothia declines (BLV1H12, 63-residue CDR3)
         and number BOV2's 61 with two-letter codes, exactly as ncpu=1 does,
         and the main process still hears about the dropped domain."""
-        from gracer import annotate
+        from gracer import GracerWarning, annotate
 
         seqs = _STREAM_SEQS + [BOV2_VH, BLV1H12_VH]
         kw = dict(backend=backend, scheme="chothia", assign_germline=True, batch_size=25)
         serial, pooled = tmp_path / "serial.tsv", tmp_path / "pooled.tsv"
-        monkeypatch.setattr(notices, "_unnumbered_notified", True)
-        annotate(seqs, str(serial), ncpu=1, **kw)
-        monkeypatch.setattr(notices, "_unnumbered_notified", False)
-        capsys.readouterr()
-        annotate(seqs, str(pooled), ncpu=4, **kw)
+        with pytest.warns(GracerWarning, match="could not number"):
+            annotate(seqs, str(serial), ncpu=1, **kw)
+        with pytest.warns(GracerWarning) as caught:
+            annotate(seqs, str(pooled), ncpu=4, **kw)
 
-        assert capsys.readouterr().err.count("could not number") == 1
+        assert sum("could not number" in str(w.message) for w in caught) == 1
         assert ("spawn", 4) in small_stream_pool
         assert pooled.read_bytes() == serial.read_bytes()
         last = serial.read_text().splitlines()[-1].split("\t")

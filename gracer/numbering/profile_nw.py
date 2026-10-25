@@ -609,7 +609,6 @@ def _process_sequence(
 
 def run_profile_nw(
     sequence_list: list[tuple[str, str]],
-    hmm_database: str = "germline",
     ncpu: int | None = None,
     score_threshold: float | None = None,
     hmmer_species: list[str] | None = None,
@@ -621,7 +620,7 @@ def run_profile_nw(
     Returns list of (hit_table, state_vectors, top_descriptions, top_score),
     one tuple per input sequence, in the same order.
     """
-    sp_profiles = get_filtered_profiles(hmm_database, hmmer_species, restrict)
+    sp_profiles = get_filtered_profiles(hmmer_species, restrict)
     buckets = bucket_profiles(sp_profiles)
 
     def _chunk_worker(chunk: list[tuple[str, str]]) -> list[AlignmentResult]:

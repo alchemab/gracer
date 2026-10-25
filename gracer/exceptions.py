@@ -4,6 +4,7 @@ __all__ = [
     "DatabaseError",
     "AlignmentError",
     "CustomFastaError",
+    "GracerWarning",
 ]
 
 
@@ -25,3 +26,9 @@ class AlignmentError(GracerError):
 
 class CustomFastaError(GracerError):
     """Raised when a user-supplied custom FASTA fails structural validation."""
+
+
+class GracerWarning(UserWarning):
+    """Issued for a run that completes but may not give what was asked for:
+    sequences left unannotated, an empty profile filter, a database built by
+    another major version. Filter it with :mod:`warnings` as usual."""

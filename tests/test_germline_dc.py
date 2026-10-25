@@ -10,7 +10,7 @@ import pytest
 from _data import VH
 
 import gracer.runner.notices as notices
-from gracer import number
+from gracer import GracerWarning, number
 from gracer.annotation import germline
 
 # Human IGHG1 and IGHM CH1 domains (UniProt P01857 / P01871).
@@ -33,12 +33,6 @@ def human_c_references(monkeypatch):
         ("C", "H", "Homo sapiens"),
         germline._c_length_groups({"IGHG1*01": IGHG1_CH1, "IGHM*01": IGHM_CH1}),
     )
-
-
-@pytest.fixture
-def c_warning_armed(monkeypatch):
-    """Reset the once-per-process flag so each test sees the first call."""
-    monkeypatch.setattr(notices, "_no_c_genes_notified", False)
 
 
 class TestCGeneCall:
@@ -68,49 +62,43 @@ class TestCGeneCall:
         assert dom.c_call is None
 
 
+def _c_warnings(caught) -> list[str]:
+    return [str(w.message) for w in caught if "no C-gene references" in str(w.message)]
+
+
 class TestNoCReferencesWarning:
-    def test_warns_once_when_the_database_has_no_c_genes(self, capfd, c_warning_armed):
+    def test_warns_when_the_database_has_no_c_genes(self):
         assert not germline.has_c_references(), "test DB unexpectedly carries C genes"
-        number([VH], ncpu=1, assign_c_gene=True)
-        err = capfd.readouterr().err
-        assert "no C-gene references" in err
-        assert "OGRDB" in err and "C-REGION" in err
+        with pytest.warns(GracerWarning) as caught:
+            number([VH], ncpu=1, assign_c_gene=True)
+        (message,) = _c_warnings(caught)
+        assert "OGRDB" in message and "C-REGION" in message
 
-        number([VH], ncpu=1, assign_c_gene=True)
-        assert "no C-gene references" not in capfd.readouterr().err
+    def test_names_the_species_filter(self):
+        with pytest.warns(GracerWarning, match=r"for species \['Homo sapiens'\]"):
+            number([VH], ncpu=1, assign_c_gene=True, species=["Homo sapiens"])
 
-    def test_names_the_species_filter(self, capfd, c_warning_armed):
-        number([VH], ncpu=1, assign_c_gene=True, species=["Homo sapiens"])
-        assert "for species ['Homo sapiens']" in capfd.readouterr().err
-
-    def test_stream_and_annotate_warn_too(self, capfd, c_warning_armed, monkeypatch, tmp_path):
+    def test_stream_and_annotate_warn_too(self, tmp_path):
         from gracer import annotate, stream
 
-        list(stream([VH], ncpu=1, assign_c_gene=True))
-        assert "no C-gene references" in capfd.readouterr().err
+        with pytest.warns(GracerWarning, match="no C-gene references"):
+            list(stream([VH], ncpu=1, assign_c_gene=True))
+        with pytest.warns(GracerWarning, match="no C-gene references"):
+            annotate([VH], str(tmp_path / "out.tsv"), ncpu=1, assign_c_gene=True)
 
-        monkeypatch.setattr(notices, "_no_c_genes_notified", False)
-        annotate([VH], str(tmp_path / "out.tsv"), ncpu=1, assign_c_gene=True)
-        assert "no C-gene references" in capfd.readouterr().err
-
-    def test_silent_without_the_flag(self, capfd, c_warning_armed):
+    def test_silent_without_the_flag(self, recwarn):
         number([VH], ncpu=1, assign_germline=True, assign_d_gene=True)
-        assert "no C-gene references" not in capfd.readouterr().err
+        assert not _c_warnings(recwarn)
 
-    def test_silent_when_references_exist(self, capfd, c_warning_armed, human_c_references):
+    def test_silent_when_references_exist(self, recwarn, human_c_references):
         number([VH], ncpu=1, assign_c_gene=True)
-        assert "no C-gene references" not in capfd.readouterr().err
+        assert not _c_warnings(recwarn)
 
-    def test_references_for_another_species_still_warn(
-        self,
-        capfd,
-        c_warning_armed,
-        human_c_references,
-    ):
+    def test_references_for_another_species_still_warn(self, human_c_references):
         assert germline.has_c_references(["Homo sapiens"])
         assert not germline.has_c_references(["Mus musculus"])
-        notices._maybe_warn_no_c_genes(True, ["Mus musculus"])
-        assert "for species ['Mus musculus']" in capfd.readouterr().err
+        with pytest.warns(GracerWarning, match=r"for species \['Mus musculus'\]"):
+            notices._maybe_warn_no_c_genes(True, ["Mus musculus"])
 
 
 def _forward_translations(allele: str) -> list[str]:

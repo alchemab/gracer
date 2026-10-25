@@ -1,9 +1,12 @@
+import warnings
 from importlib.metadata import version as _pkg_version
-from typing import Annotated, Any, NoReturn
+from typing import Annotated, Any, NoReturn, TextIO
 
 import typer
 from rich.console import Console
 from typer.core import TyperGroup
+
+from gracer.exceptions import GracerWarning
 
 
 class _OrderedGroup(TyperGroup):
@@ -49,6 +52,25 @@ def _die(message: str) -> NoReturn:
     raise typer.Exit(1)
 
 
+def _show_warning(
+    message: Warning | str,
+    category: type[Warning],
+    filename: str,
+    lineno: int,
+    file: TextIO | None = None,
+    line: str | None = None,
+) -> None:
+    """Print a GracerWarning as a ``gracer: <message>`` line, without the
+    source location Python's default adds; other warnings as Python would."""
+    if issubclass(category, GracerWarning):
+        _err.print(f"gracer: {message}", soft_wrap=True, markup=False, highlight=False)
+        return
+    _python_showwarning(message, category, filename, lineno, file, line)
+
+
+_python_showwarning = warnings.showwarning
+
+
 def _version_callback(value: bool) -> None:
     if value:
         _console.print(_pkg_version("gracer"))
@@ -61,7 +83,7 @@ def _root(
         bool,
         typer.Option(
             "--version",
-            "-v",
+            "-V",
             help="Print version and exit",
             callback=_version_callback,
             is_eager=True,
@@ -69,4 +91,4 @@ def _root(
     ] = False,
 ) -> None:
     """AIRR-schema numbering, germline assignment, and region extraction for antibody (IG), TCR, VHH, and VNAR sequences."""
-    return
+    warnings.showwarning = _show_warning

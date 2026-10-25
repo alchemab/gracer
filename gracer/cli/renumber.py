@@ -61,10 +61,10 @@ def renumber(
         ),
     ] = None,
     restrict_species: Annotated[
-        str | None,
+        list[str] | None,
         typer.Option(
             "--restrict-species",
-            help="Restrict HMM profiles to specific species (e.g. 'Homo sapiens')",
+            help="Restrict HMM profiles to a species, e.g. 'Homo sapiens' (repeatable)",
             rich_help_panel="Numbering",
         ),
     ] = None,

@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from _data import SEQUENCES_DIR, VL, parse_fasta
 
-from gracer import DatabaseError, SequenceResult, number
+from gracer import DatabaseError, GracerWarning, SequenceResult, available_species, number
 from gracer.numbering import StateVector
 
 _all_entries: list[tuple[str, str, str]] = []
@@ -70,7 +70,10 @@ def test_vl_numbered_with_alpaca_in_species(backend):
         vl_sequences,
         scheme="imgt",
         assign_germline=True,
-        species=["Homo sapiens", "Mus musculus", "Vicugna pacos"],
+        # Unknown species raise, so list those of the three the database holds.
+        species=[
+            s for s in ("Homo sapiens", "Mus musculus", "Vicugna pacos") if s in available_species()
+        ],
         backend=backend,
     )
 
@@ -121,15 +124,15 @@ def test_pembrolizumab_vh_germline_call(backend):
 
 @pytest.mark.parametrize("backend", ["hmmer", "nw"])
 def test_species_filter_matches_whole_labels(backend):
-    """``species=`` selects by exact label on both backends. The HMM filter
+    """``species=`` selects by whole label on both backends. The HMM filter
     used to match HMM names by prefix, so ``species=["Homo"]`` scanned the
-    Homo_sapiens HMMs on hmmer while the nw profiles and the empty-filter
-    warning selected nothing."""
+    Homo_sapiens HMMs on hmmer while the nw profiles selected nothing; a
+    partial label is now an unknown species."""
     pembro_vh = next(
         seq for stem, header, seq in _all_entries if stem == "pembrolizumab" and header == "vh"
     )
-    results = number([pembro_vh], backend=backend, species=["Homo"], ncpu=1)
-    assert results[0].domains == []
+    with pytest.raises(ValueError, match="Unknown species 'Homo'"):
+        number([pembro_vh], backend=backend, species=["Homo"], ncpu=1)
 
 
 def test_empty_sequence_list_returns_empty():
@@ -279,15 +282,12 @@ def test_effective_hmm_restrict_narrows_to_bucket():
     assert _scan_group(("TR", hs), ig_only) == (ig_only, None)
 
 
-def test_empty_filter_warns_and_returns_zero_domains(capfd, monkeypatch):
-    """Regression for the silent 0-domain bug: --restrict-locus TRA/TRB (or
-    --restrict-species for an unavailable species) against a DB that lacks the
-    requested chain/species used to return ``annotated=F`` with no signal.
-    The one-shot warning fires exactly once per process and only when the
-    filter — not the DB — is at fault.
+def test_empty_filter_warns_and_returns_zero_domains(recwarn):
+    """Regression for the silent 0-domain bug: a valid restrict against a DB
+    that lacks the requested chain used to return ``annotated=F`` with no
+    signal. It warns on every such call, and only when the filter — not the
+    DB — is at fault.
     """
-    import gracer.runner.notices as _notices
-
     igh = (
         "EVQLVESGGGLVQPGGSLRLSCAASGFTFSSYAMSWVRQAPGKGLEWVSAISGSGGSTYYADSVKG"
         "RFTISRDNSKNTLYLQMNSLRAEDTAVYYCAKGPYNWNDGFDVWGQGTLVTVSS"
@@ -295,25 +295,71 @@ def test_empty_filter_warns_and_returns_zero_domains(capfd, monkeypatch):
 
     # Use TRG/TRD chains: the test build config includes IGH/IGK/IGL/TRA/TRB,
     # so G and D are guaranteed absent regardless of fixture state.
-    monkeypatch.setattr(_notices, "_empty_filter_notified", False)
-    results = number([igh], restrict=frozenset({"G", "D"}), backend="nw")
-    assert len(results[0].domains) == 0
-    err = capfd.readouterr().err
-    assert "profile filter eliminated every HMM" in err
-    assert "'D'" in err and "'G'" in err
-
-    # Second invocation on the same flag state must stay silent — matches the
-    # once-per-process pattern used by the other notices.
-    monkeypatch.setattr(_notices, "_empty_filter_notified", True)
-    results = number([igh], restrict=frozenset({"G", "D"}), backend="nw")
-    assert len(results[0].domains) == 0
-    assert "profile filter eliminated" not in capfd.readouterr().err
+    for _ in range(2):
+        with pytest.warns(GracerWarning, match="profile filter eliminated every HMM") as caught:
+            results = number([igh], restrict=frozenset({"G", "D"}), backend="nw")
+        assert len(results[0].domains) == 0
+        message = str(caught[0].message)
+        assert "'D'" in message and "'G'" in message
 
     # Valid restrict must not warn.
-    monkeypatch.setattr(_notices, "_empty_filter_notified", False)
+    recwarn.clear()
     results = number([igh], backend="nw")
     assert len(results[0].domains) == 1
-    assert "profile filter eliminated" not in capfd.readouterr().err
+    assert not [w for w in recwarn if "profile filter" in str(w.message)]
+
+
+class TestRestrictAndSpeciesValidation:
+    """Unknown chain types and species fail the call: they used to remove
+    every profile and number nothing, with a notice shown once per process."""
+
+    @pytest.mark.parametrize("restrict", [["h"], ["IGH"], ["igh"], (" H ",)])
+    def test_restrict_reads_chain_codes_and_loci_in_any_case(self, restrict):
+        results = number([_PEMBRO_VH], restrict=restrict, ncpu=1)
+        assert results[0].chain_type == "H"
+
+    @pytest.mark.parametrize("restrict", [["Z"], ["heavy"], ["H", "TRX"], [1]])
+    def test_unknown_chain_type_raises(self, restrict):
+        with pytest.raises(ValueError, match="Unknown chain type"):
+            number([_PEMBRO_VH], restrict=restrict, ncpu=1)
+
+    @pytest.mark.parametrize("species", [["homo sapiens"], ["Homo_sapiens"], ["HOMO  SAPIENS"]])
+    def test_species_matched_case_insensitively(self, species):
+        results = number([_PEMBRO_VH], species=species, ncpu=1)
+        assert results[0].species == "Homo sapiens"
+
+    def test_unknown_species_raises_before_reading_input(self, tmp_path):
+        from gracer import annotate, stream
+
+        with pytest.raises(ValueError, match="Unknown species 'Martian'"):
+            number([_PEMBRO_VH], species=["Martian"], ncpu=1)
+        with pytest.raises(ValueError, match="Unknown species"):
+            stream([_PEMBRO_VH], species=["Martian"])
+        with pytest.raises(ValueError, match="Unknown species"):
+            annotate([_PEMBRO_VH], str(tmp_path / "out.tsv"), species=["Martian"])
+        assert not (tmp_path / "out.tsv").exists()
+
+
+_PEMBRO_VH = (
+    "QVQLVQSGVEVKKPGASVKVSCKASGYTFTNYYMYWVRQAPGQGLEWMGGINPSNGGTNFNEKFKN"
+    "RVTLTTDSSTTTAYMELKSLQFDDTAVYYCARRDYRFDMGFDYWGQGTTVTVSS"
+)
+
+
+class TestBatchSizeValidation:
+    """A batch_size of 0 used to end the batch loop at once, so stream() and
+    annotate() returned nothing for the whole input."""
+
+    @pytest.mark.parametrize("batch_size", [0, -5, 2.5, True])
+    def test_non_positive_or_non_int_batch_size_raises(self, batch_size, tmp_path):
+        from gracer import annotate, stream
+
+        with pytest.raises(ValueError, match="batch_size"):
+            number([_PEMBRO_VH], batch_size=batch_size, backend="nw", ncpu=1)
+        with pytest.raises(ValueError, match="batch_size"):
+            stream([_PEMBRO_VH], batch_size=batch_size)
+        with pytest.raises(ValueError, match="batch_size"):
+            annotate([_PEMBRO_VH], str(tmp_path / "out.tsv"), batch_size=batch_size)
 
 
 def test_vnar_species_set_registered():
@@ -629,7 +675,7 @@ def test_hmmer_worker_task_leaves_no_pyhmmer_garbage():
     from gracer.runner.workers import _hmm_align_and_number_worker, _NumberOpts
 
     opts = _NumberOpts("imgt", frozenset({"H"}), False, False, False, None, False, None)
-    args = ([(str(i), VH) for i in range(20)], [None] * 20, "germline", 80.0, opts, None)
+    args = ([(str(i), VH) for i in range(20)], [None] * 20, 80.0, opts, None)
     _hmm_align_and_number_worker(args)  # warm the HMM cache
     gc.collect()
 
@@ -673,7 +719,7 @@ class TestNumbaIsNotImportedEagerly:
         out = self._in_subprocess(
             "import sys\n"
             "from gracer.runner.workers import _hmm_pool_init\n"
-            "_hmm_pool_init('germline', frozenset({'H'}), None)\n"
+            "_hmm_pool_init(frozenset({'H'}), None)\n"
             "print('numba' in sys.modules)"
         )
         assert out == "False", "the hmmer worker spawn path imported numba"

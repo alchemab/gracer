@@ -1,5 +1,14 @@
 from dataclasses import dataclass, field
-from typing import Any, Generic, Iterator, NoReturn, TypedDict, TypeVar, overload
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Generic,
+    Iterator,
+    NoReturn,
+    TypedDict,
+    TypeVar,
+    overload,
+)
 
 import numpy as np
 
@@ -7,6 +16,9 @@ from .annotation.germline import _D_CHAINS, GermlineHit
 from .annotation.vhh_score import compute_vhh_score
 from .numbering.compact import NumberingList, _CompactNumbering  # noqa: F401 (quoted type below)
 from .output.regions import _REGION_DEFS, _region_key, extract_regions
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 _T = TypeVar("_T")
 
@@ -171,7 +183,7 @@ class DomainResult:
     start: int | None  # 0-based start index in query sequence (inclusive)
     end: int | None  # 0-based end index in query sequence (inclusive)
     chain_type: str  # H, K, L, A, B, G, D
-    species: str  # e.g. Homo_sapiens
+    species: str  # e.g. Homo sapiens
     scheme: str  # imgt, chothia, kabat, etc.
     evalue: float
     bitscore: float
@@ -681,6 +693,10 @@ class GracerResults:
     def __len__(self) -> int:
         return len(self._results)
 
+    @overload
+    def __getitem__(self, index: int) -> "SequenceResult": ...
+    @overload
+    def __getitem__(self, index: slice) -> "list[SequenceResult]": ...
     def __getitem__(self, index: "int | slice") -> "SequenceResult | list[SequenceResult]":
         return self._results[index]
 
@@ -691,7 +707,7 @@ class GracerResults:
         self,
         seq_ids: "list[str] | None" = None,
         annotate_regions: bool = False,
-    ) -> object:
+    ) -> "pd.DataFrame":
         """Convert results to a pandas DataFrame. See :func:`gracer.to_dataframe` for column docs.
 
         When ``seq_ids`` is omitted, ``sequence_id`` holds each result's

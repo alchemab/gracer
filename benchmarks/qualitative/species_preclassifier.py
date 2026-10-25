@@ -70,7 +70,7 @@ DEFAULT_DATASETS = (
 
 def _margins(seqs: list[str], results: list) -> dict[str, float]:
     """Winner gap and profiles kept, over single-domain sequences."""
-    profiles = get_filtered_profiles("germline", None, None)
+    profiles = get_filtered_profiles(None, None)
     pssms, lengths = _stack_pssms(profiles)
     col = {(p.species, p.chain_type): i for i, p in enumerate(profiles)}
     encs = [_encode(s) for s in seqs]

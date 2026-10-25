@@ -100,7 +100,6 @@ def _count_failures(seqs: list[str], ncpu: int) -> int:
     named = [(f"s{i}", s) for i, s in enumerate(seqs)]
     results = hmm_mod.run_hmmer(
         named,
-        hmm_database="germline",
         ncpu=ncpu,
         score_threshold=80,
         hmmer_species=None,

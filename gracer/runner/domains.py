@@ -17,7 +17,14 @@ from ..annotation.germline import (
     v_layout_alleles,
 )
 from ..exceptions import SchemeError
-from ..loci import ALL_CHAINS, IG_CHAINS, TCR_CHAINS, VNAR_SPECIES_LABELS
+from ..loci import (
+    ALL_CHAINS,
+    CHAIN_TYPE_TO_LOCUS,
+    IG_CHAINS,
+    LOCUS_TO_CHAIN,
+    TCR_CHAINS,
+    VNAR_SPECIES_LABELS,
+)
 from ..models import DomainResult, SequenceResult
 from ..numbering import INSERT, MATCH, StateVector
 from ..numbering.cdr3_tail import cdr3_from_short_fwr4, extend_cdr3_to_j_motif
@@ -25,6 +32,8 @@ from ..numbering.compact import _CompactNumbering
 from ..numbering.germline_layout import transfer_layout
 from ..numbering.schemes import SCHEMES, Scheme, number_batch
 from ..output.regions import CDR_DEFINITIONS, SCHEME_CDR_DEFINITION, extract_regions
+
+logger = logging.getLogger(__name__)
 
 _Numbering = list[tuple[tuple[int, str], str]]
 
@@ -91,14 +100,31 @@ def scheme_supports_species(scheme: str, species: str) -> bool:
     return species not in _VNAR_SPECIES_LABELS or scheme.lower() == "imgt"
 
 
+def _chain_code(item: object) -> str:
+    """One ``restrict`` entry as a chain code, matched case-insensitively:
+    ``"H"``, ``"h"``, ``"IGH"`` and ``"igh"`` are all ``"H"``. ValueError for
+    anything else, so a typo fails the call rather than matching no profile."""
+    if isinstance(item, str):
+        code = item.strip().upper()
+        if code in ALL_CHAINS:
+            return code
+        if code in LOCUS_TO_CHAIN:
+            return LOCUS_TO_CHAIN[code]
+    raise ValueError(
+        f"Unknown chain type {item!r} in restrict. Use chain codes "
+        f"({', '.join(CHAIN_TYPE_TO_LOCUS)}) or AIRR loci ({', '.join(LOCUS_TO_CHAIN)})."
+    )
+
+
 def _as_chain_set(restrict: Iterable[str] | None) -> frozenset[str] | None:
-    """``restrict`` as given by a caller — any array-like of chain letters
-    (list, tuple, set, numpy array, pandas Series) — as a frozenset.
+    """``restrict`` as given by a caller — any array-like (list, tuple, set,
+    numpy array, pandas Series) of chain codes or AIRR loci, in any case — as
+    a frozenset of chain codes.
 
     Everything past the public entry points does set algebra on it
     (``restrict & IG_CHAINS``), which a list does not support. A bare string
     is rejected rather than read letter by letter: ``"heavy"`` would silently
-    become {h, e, a, v, y} and match nothing.
+    become {h, e, a, v, y}.
     """
     if restrict is None:
         return None
@@ -107,7 +133,7 @@ def _as_chain_set(restrict: Iterable[str] | None) -> frozenset[str] | None:
             f"restrict must be a collection of chain types such as ['H', 'K'], "
             f"not a string ({restrict!r})"
         )
-    chains = frozenset(restrict)
+    chains = frozenset(_chain_code(c) for c in restrict)
     if not chains:
         # Every filter treats an empty set as "no filter", so the scan would
         # take every chain and the domain filter would then drop them all.
@@ -115,14 +141,41 @@ def _as_chain_set(restrict: Iterable[str] | None) -> frozenset[str] | None:
     return chains
 
 
-def _check_species(species: Iterable[str] | None) -> None:
-    """Reject a bare string ``species``: the profile filters build a set from
-    it, so ``"Homo sapiens"`` would become its letters and match nothing."""
+def _species_key(name: str) -> str:
+    return " ".join(name.replace("_", " ").split()).lower()
+
+
+def _canonical_species(species: Iterable[str] | None) -> list[str] | None:
+    """``species`` as the database spells it, matched case-insensitively with
+    ``_`` read as a space (``"homo_sapiens"`` is ``"Homo sapiens"``). None or
+    an empty collection means every species.
+
+    TypeError for a bare string, which the profile filters would read as its
+    letters; ValueError for a name the database does not hold, which would
+    otherwise remove every profile and number nothing.
+    """
+    if species is None:
+        return None
     if isinstance(species, (str, bytes)):
         raise TypeError(
             f"species must be a list of species such as ['Homo sapiens'], "
             f"not a string ({species!r})"
         )
+    names = list(species)
+    if not names:
+        return None
+    known = available_species()
+    lookup = {_species_key(s): s for s in known}
+    resolved: list[str] = []
+    for name in names:
+        match = lookup.get(_species_key(name)) if isinstance(name, str) else None
+        if match is None:
+            raise ValueError(
+                f"Unknown species {name!r}. The germline database holds: {', '.join(known)}."
+            )
+        if match not in resolved:
+            resolved.append(match)
+    return resolved
 
 
 def _resolve_restrict(restrict: Iterable[str] | None, scheme: str) -> frozenset[str]:
@@ -535,7 +588,7 @@ def number_sequences_from_alignment(
             fill_fwr1,
             mutations,
         )
-        logging.debug(
+        logger.debug(
             "[timing] Germline assignment (%d domains): %.3fs",
             len(pending_germline),
             time.perf_counter() - _t_germ,

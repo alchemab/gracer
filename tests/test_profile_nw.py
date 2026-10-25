@@ -40,7 +40,7 @@ def _encode(seq: str) -> np.ndarray:
 
 def _h_profile():
     """Return the first heavy-chain profile from the germline database."""
-    h_profiles = [p for p in _get_profiles("germline") if p.chain_type == "H"]
+    h_profiles = [p for p in _get_profiles() if p.chain_type == "H"]
     assert h_profiles, "no H-chain profile found in germline database"
     return h_profiles[0]
 
@@ -50,35 +50,35 @@ def _h_profile():
 
 class TestGetProfiles:
     def test_returns_nonempty_list(self):
-        assert len(_get_profiles("germline")) > 0
+        assert len(_get_profiles()) > 0
 
     def test_profile_tuple_has_six_elements(self):
-        assert len(_get_profiles("germline")[0]) == 6
+        assert len(_get_profiles()[0]) == 6
 
     def test_pssm_shape_matches_hmm_length(self):
-        for p in _get_profiles("germline"):
+        for p in _get_profiles():
             assert p.pssm.shape == (20, p.M), f"bad pssm shape for {p.name}"
             assert p.gaps.ins_open.shape == (p.M,)
             assert p.gaps.del_ext.shape == (p.M,)
 
     def test_heavy_chain_profile_present(self):
-        chain_types = {p.chain_type for p in _get_profiles("germline")}
+        chain_types = {p.chain_type for p in _get_profiles()}
         assert "H" in chain_types
 
     def test_pssm_values_are_finite(self):
-        for p in _get_profiles("germline"):
+        for p in _get_profiles():
             assert np.all(np.isfinite(p.pssm)), "PSSM contains non-finite values"
 
     def test_gap_costs_are_nonnegative(self):
-        for p in _get_profiles("germline"):
+        for p in _get_profiles():
             assert np.all(p.gaps.ins_open >= 0)
             assert np.all(p.gaps.del_open >= 0)
             assert np.all(p.gaps.ins_ext >= 0)
             assert np.all(p.gaps.del_ext >= 0)
 
     def test_result_is_cached(self):
-        p1 = _get_profiles("germline")
-        p2 = _get_profiles("germline")
+        p1 = _get_profiles()
+        p2 = _get_profiles()
         assert p1 is p2
 
 
@@ -163,7 +163,7 @@ class TestDefaultScoreThreshold:
         assert 94 < values[0] < 98 < values[-1] < 106
 
     def test_none_applies_the_default_for_the_query_length(self):
-        profiles = _get_profiles("germline")
+        profiles = _get_profiles()
         for seq in (VH, VH[20:85], LYSOZYME):
             got = _process_sequence(seq, profiles, None)
             ref = _process_sequence(seq, profiles, default_score_threshold(len(seq)))
@@ -183,7 +183,7 @@ class TestDefaultScoreThreshold:
 
 class TestProcessSequence:
     def _all_profiles(self):
-        return _get_profiles("germline")
+        return _get_profiles()
 
     def test_vh_identified_as_heavy_chain(self):
         _, svs, descs, _ = _process_sequence(VH, self._all_profiles(), score_threshold=10)
@@ -276,7 +276,7 @@ class TestPreClassifier:
     the canonical cases are pinned here."""
 
     def _all(self):
-        return get_filtered_profiles("germline", None, None)
+        return get_filtered_profiles(None, None)
 
     @staticmethod
     def _buckets(seqs, profiles, ncpu=1):
@@ -303,7 +303,7 @@ class TestPreClassifier:
         assert self._buckets(seqs, self._all(), ncpu=3) == self._buckets(seqs, self._all())
 
     def test_bucket_profiles_none_for_single_bucket(self):
-        assert bucket_profiles(get_filtered_profiles("germline", None, {"H"})) is None
+        assert bucket_profiles(get_filtered_profiles(None, {"H"})) is None
         buckets = bucket_profiles(self._all())
         assert buckets is not None and set(buckets.groups) >= {"H", "KL"}
 

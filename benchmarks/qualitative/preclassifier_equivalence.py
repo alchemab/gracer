@@ -86,7 +86,7 @@ def _narrowed(seqs: list[str]) -> float:
     from gracer.numbering.profile_nw import predict_chain_types
     from gracer.numbering.profiles import get_filtered_profiles
 
-    preds = predict_chain_types(seqs, get_filtered_profiles("germline", None, restrict=None), 1)
+    preds = predict_chain_types(seqs, get_filtered_profiles(None, restrict=None), 1)
     return sum(p is not None for p in preds) / len(seqs)
 
 

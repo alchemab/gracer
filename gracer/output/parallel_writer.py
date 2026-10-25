@@ -398,6 +398,10 @@ def write_row_batches(
             used_meta_cols |= batch.present
             spiller.add(batch)
         spiller.finish()
+        if not used_meta_cols:
+            # No input rows. Give the columns an unannotated row carries, so
+            # the file still has a header (and a Parquet file a schema).
+            used_meta_cols = {"sequence_id", "sequence_aa", "annotated"}
 
         # The column set is settled; format the parts against it.
         keep_cols, pos_col_set = _final_columns(

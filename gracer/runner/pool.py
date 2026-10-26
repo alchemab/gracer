@@ -80,9 +80,9 @@ _POOL_CTX = _WorkerContext()
 
 
 # ── Pool sizing ──────────────────────────────────────────────────────────────
-# A worker costs ~86 MB of physical footprint on `hmmer` and ~111 MB on `nw`
-# (the NW kernel JIT-compiles per worker), almost none of it gracer data, so ten
-# workers cost ~1 GB before any sequence is aligned. Speed saturates early on small inputs:
+# A worker costs ~41 MB of physical footprint on `hmmer` and ~89 MB on `nw`
+# (numba, and the NW kernel loaded per worker), almost none of it gracer data,
+# so ten workers cost 0.4-0.9 GB before any sequence is aligned. Speed saturates early on small inputs:
 # at 1k sequences a full pool was slower than serial. _pool_width therefore
 # scales the width with the input and returns 1 ("no pool") below the point where
 # a second worker pays for itself: one worker per 1,250 sequences on `hmmer`, per

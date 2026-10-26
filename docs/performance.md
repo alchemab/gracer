@@ -4,10 +4,10 @@
 
 GRACER ships two alignment backends selectable via `backend=` (Python API) or `--backend` (CLI):
 
-| Backend | Speed | Multi-domain | Notes |
+| Backend | Speed (100k OAS heavy) | Multi-domain | Notes |
 | --- | --- | --- | --- |
-| `hmmer` (default) | baseline (still ~23× ANARCI) | Yes | pyhmmer Viterbi HMM scan |
-| `nw` | ~4.5× faster end-to-end vs HMMER | Yes | JIT-compiled via numba |
+| `hmmer` (default) | ~26,100 seq/s (32× ANARCI) | Yes | pyhmmer Viterbi HMM scan |
+| `nw` | ~35,300 seq/s (43× ANARCI, 1.4× `hmmer`) | Yes | JIT-compiled via numba |
 
 ```bash
 # CLI (opt into nw for speed)
@@ -19,126 +19,72 @@ for result in stream(sequences, backend="nw"):
     ...
 ```
 
-Both backends return every domain of a multi-domain construct (scFv, bispecifics, tandem VH). The `nw` backend extracts a PSSM and position-specific gap penalties directly from the same HMM objects used by the `hmmer` backend, then runs a semi-global profile NW alignment using a numba JIT-compiled inner loop. End-to-end, `nw` runs in ~4.2s vs ~18.9s for `hmmer` on 50K OAS heavy-chain sequences (≈4.5× faster), with both backends sharing the same post-alignment numbering and germline-assignment phases.
+Both backends return every domain of a multi-domain construct (scFv, bispecifics, tandem VH). The `nw` backend extracts a PSSM and position-specific gap penalties directly from the same HMM objects used by the `hmmer` backend, then runs a semi-global profile NW alignment using a numba JIT-compiled inner loop. On 100K OAS heavy-chain sequences `nw` numbers in 2.83 s against 3.83 s for `hmmer` (see below), with both backends sharing the same post-alignment numbering and germline-assignment phases.
 
 **When to opt into `nw`:** when you want the extra speed. `nw` reports no e-values (it has no null model), so its `evalue` column is empty.
 
 ---
 
-## Large-input throughput (September 2026)
+## Speed vs other tools
 
-Measured on 163,052 unique OAS heavy-chain sequences, 10-core M-series
-(8P+2E), `ncpu=10`, IMGT, no germline assignment, 4-HMM GENE-DB build
-(human H/K/L + mouse H). "restricted" passes `restrict={"H"}` and
-`species=["Homo sapiens"]`; "defaults" passes neither.
+`python -m benchmarks.performance speed` (and `germline`, `regions`), 100,000
+unique OAS heavy-chain sequences (ERR220445), `restrict={"H"}`,
+`species=["Homo sapiens"]`, IMGT, `ncpu=10`, Apple M1 Pro (10 cores, 16 GB),
+medians of three; measured 2026-10-26 at `2ec3063`.
 
-| path | before | after |
-| --- | --- | --- |
-| `number(backend="hmmer")`, restricted | ~10.9 s | 8.2 s |
-| `number(backend="hmmer")`, defaults | 27.6 s | 13.9 s |
-| `number(backend="nw")`, restricted | 7.8 s | 5.3 s |
-| `number(backend="nw")`, defaults | 13.4 s | 7.6 s |
-| `annotate(fasta → tsv, backend="hmmer")`, restricted | 68.1 s | 15.9 s |
-| `annotate(fasta → tsv, backend="nw")`, restricted | 75.2 s | 13.4 s |
+| Tool | Numbering only | + germline | + regions |
+| --- | ---: | ---: | ---: |
+| immunum (Polars plugin) | **1.49 s** | N/A | **1.42 s** |
+| GRACER-NW | *2.83 s* | **3.80 s** | *4.03 s* |
+| GRACER-HMMER | 3.83 s | *4.76 s* | 5.12 s |
+| AntPack | 9.57 s | 12.63 s | 12.80 s |
+| ANARCI | 121.98 s | 146.92 s | N/A |
 
-(The two `annotate` rows compare against master measured in the same session
-as the final change; this machine's absolute timings drift by ~30 % with
-thermal state, so only same-session pairs are meaningful.)
-
-Since 2026-10-01 the default build also carries mouse IGK and IGL (6 HMMs),
-because GENE-DB labels mouse alleles by strain and a bare species label now
-selects every strain. The restricted rows load human HMMs only and are
-unaffected. At defaults, alternating 4-HMM and 6-HMM pairs in one session
-(medians of three, current code) gave `hmmer` 12.6 → 13.2 s and `nw`
-8.0 → 8.3 s, about 5 % slower, with 8 (`hmmer`) and 26 (`nw`) more
-sequences numbered.
-
-What changed, in order of impact:
-
-1. **AIRR writing moved into the pool workers**
-   (`workers.py`, `output/writers.py`). Row building, the DataFrame, the
-   spill and the formatted merge all ran serially on the main process: ~25 s
-   of a 35 s run against 9.5 s of pool time. Workers now return AIRR row
-   dicts plus column bookkeeping, the main process only merges bookkeeping and
-   spills compressed parts, and the final formatting runs back in the pool.
-   Main-process peak RSS drops 1426 → 554 MB; whole-tree peak RSS rises a few
-   hundred MB (2322 → 2653 for `hmmer`, 2489 → 2894 for `nw`) because ten
-   workers now do the formatting. Details, the tool-to-tool memory comparison
-   and the trade-offs in [parallel_writer_plan.md](parallel_writer_plan.md).
-2. **AIRR writer per-row cost** (`output/writers.py`, `models.py`,
-   `vhh_score.py`): 254 → 102 µs per row. The per-row model properties no
-   longer reify the compact numbering, `vhh_score` uses a precomputed residue
-   table, column bookkeeping runs once per distinct numbering layout, and rows
-   are written through `csv.writer` directly.
-3. **Pre-classifier** (`profile_nw.py`): the per-sequence chain-class
-   decision that narrows the HMM/profile set is now an ungapped score
-   (~9 µs/profile) instead of a full NW DP (~70 µs/profile), and the `nw`
-   backend narrows too. See [how_it_works.md](how_it_works.md#chain-class-pre-classification).
-4. **NW kernel**: rolling-row DP with a packed traceback and a transposed
-   PSSM, ~110 → ~68 µs per call.
-5. **IMGT numbering** is built straight into the compact store, skipping the
-   intermediate gapped list of tuples (−20 % on the numbering phase).
-
-Per-sequence cost inside one worker after these changes (serial, restricted):
-`hmmer` ≈ 180 µs C scan + 40 µs hit parsing + 48 µs numbering; `nw` ≈ 68 µs
-kernel + 22 µs state-vector tail + 48 µs numbering. The pyhmmer pipeline
-itself is at HMMER's intrinsic cost (disabling `null2`/`bias_filter` gains
-≤1 % and changes bitscores). The remaining Python share was the
-list-of-tuples `StateVector` / numbering interface. It is now arrays end to
-end (October 2026): backends emit three int32 arrays per domain and Phase 2
-numbers a batch in one numpy pass, ~16–23 µs per domain against ~65–76 µs, with
-no numba in the hmmer workers. At 30k OAS heavy, `ncpu=10`: `number()` −6 to
-−8 % (hmmer) and −10 to −12 % (nw), `annotate()` −5 %; peak memory at 50k
-`stream()` −5 % (hmmer) and +3 % (nw, ~3 MB a worker). Output byte-identical
-on `annotate()` for all five schemes and both backends.
-
-Every change above was verified output-identical on 122k sequences across six
-datasets for both backends (domains, numbering, bitscores) and byte-identical
-on `annotate()` TSV/CSV/Parquet, with one exception: e-values move by ×2 for
-the ≤0.2 % of sequences whose pre-classification decision changed, because
-pyhmmer's e-value normalisation depends on how many HMMs were scanned.
+The suite calls `number()` on an in-memory list: it times pool start-up,
+alignment, numbering and returning results, but not reading an input file.
 
 ---
 
 ## Memory scaling vs other tools
 
-Peak RSS sampled over the whole process tree (`python -m benchmarks.performance memory`;
-see `benchmarks/performance/results/memory_all.csv`), ncpu=10. gracer rows are
-`stream()`.
+`python -m benchmarks.performance memory`, HIV-donor bulk heavy chains
+(`hiv_bulk_heavy`), `ncpu=10`, medians of three. Peak physical footprint
+(macOS `phys_footprint`) summed over the whole process tree, sampled from a
+separate process; see `benchmarks/performance/results/memory_all.csv`. GRACER
+rows are `stream()` from a FASTA path, measured 2026-10-26 at `2ec3063`;
+AntPack and immunum the night before on in-memory input. MB:
 
-HIV bulk heavy, 100k → 2M sequences, MB:
+| N | GRACER-NW | GRACER-HMMER | AntPack | immunum | immunum, streaming |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 5 | 9 | 3 | 2 | 6 |
+| 5,000 | 185 | 166 | 15 | 19 | 81 |
+| 10,000 | 363 | 358 | 30 | 64 | 153 |
+| 50,000 | 898 | 492 | 342 | 425 | 731 |
+| 100,000 | 906 | 501 | 903 | 803 | 1,080 |
+| 250,000 | 912 | 501 | 2,289 | 1,804 | 1,622 |
+| 500,000 | 905 | 512 | 4,669 | 3,462 | 1,867 |
+| 1,000,000 | 904 | 528 | 9,351 | 6,126 | 2,283 |
+| 2,000,000 | 906 | 528 | 18,931 | 11,390 | 2,529 |
 
-| N | gracer nw | gracer hmmer | antpack | immunum |
-| --- | --- | --- | --- | --- |
-| 100,000 | 1793 | 2130 | 885 | 821 |
-| 250,000 | 1795 | 2383 | 2317 | 1853 |
-| 500,000 | 1795 | 2549 | 3712 | 3705 |
-| 1,000,000 | 1796 | 2709 | 4203 | 4499 |
-| 2,000,000 | 1797 | 2789 | 4393 | 7175 |
+**GRACER's footprint is flat in input size; the others' is not.** `stream()`
+holds one batch at a time, so its cost is the pool: each worker costs ~41 MB
+on `hmmer` and ~89 MB on `nw` (numba), from a fit of peak against `ncpu` 2–10
+at 50k (r² ≥ 0.99). One worker is spawned per 1,250 (`hmmer`) or 2,500 (`nw`)
+sequences, so the curve rises to 10k–25k and is flat from there. AntPack and
+immunum hold the whole input and grow with it, crossing both GRACER backends
+between 100k and 250k; immunum on Polars' streaming engine grows more slowly
+but stays above GRACER from 100k. Below ~50k GRACER is the heaviest of the
+modern tools.
 
-**gracer's footprint is flat in input size; the others' is not.** `stream()`
-holds one batch at a time, so its cost is the ten spawned workers each loading
-pyhmmer profiles, numba and the germline database, about 1.8 GB for `nw`,
-rising only to 2.8 GB for `hmmer` at 2M. antpack and immunum materialise the
-whole input, so they start far lighter and cross over between 250k and 500k:
-by 2M, immunum uses 2.6× gracer-nw and antpack 2.4×.
+`annotate()`, which also builds and writes AIRR rows, sits 2–61 MB above
+`stream()`: flat on `nw` (937–951 MB from 50k) and rising slowly on `hmmer`
+(496 MB at 50k, 589 MB at 2M).
 
-So the comparison depends entirely on scale. Below ~250k sequences gracer is
-the heaviest of the three by a wide margin and the fixed pool cost dominates;
-above ~500k it is the lightest and the only one that does not grow. On the
-same runs gracer is also 2–4× faster than antpack throughout, while immunum
-stays the fastest.
-
-Smaller inputs, OAS heavy (includes ANARCI, which is the tool gracer replaced):
-
-| N | gracer nw | gracer hmmer | antpack | immunum | anarci 10cpu | anarci 1cpu |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1,000 | 1 | 1498 | 4 | 0 | 1244 | 21 |
-| 10,000 | 1791 | 1689 | 82 | 42 | 1677 | 320 |
-| 100,000 | 1795 | 2141 | 625 | 731 | 5066 | 3161 |
-
-`gracer_nw` at N=1,000 is 1 MB because that is below the Pool gate, so the
-backend runs serially in the parent and spawns no workers at all.
+The workers carry only what they use. Until `54b1f92` every spawned worker
+re-ran the caller's main script, so a caller importing pandas (as the
+benchmark scripts do) added ~30 MB a worker; until `940ed70` each also
+imported Biopython (~8 MB). Before both, the same series read ~0.9 GB
+(`hmmer`) and ~1.1 GB (`nw`).
 
 ### ANARCI's fork cost, on HIV-donor bulk heavy (September 2026)
 

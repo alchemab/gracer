@@ -83,7 +83,7 @@ One numbered variable domain.
 | `cdr_definition` | `str \| None` | The CDR definition, when one other than the scheme's own was requested |
 | `evalue` / `bitscore` | `float` | Domain e-value and score ([scores](output-format.md#scores)) |
 | `fwr1_aa` … `fwr4_aa`, `cdr1_aa` … `cdr3_aa` | `str \| None` | Region sequences |
-| `junction_aa` | `str \| None` | Last FWR3 residue + CDR3 + first FWR4 residue |
+| `junction_aa` | `str \| None` | Last FWR3 residue + CDR3 + first FWR4 residue; None when the domain lacks CDR3 or either anchor |
 | `productive` | `bool \| None` | No stop codon in the domain; `None` on `igblastp` |
 | `stop_codon` / `contains_x` | `bool` | The domain contains `*` / `X` |
 | `complete_vdj` | `bool \| None` | Starts at FWR1 and reaches FWR4 |

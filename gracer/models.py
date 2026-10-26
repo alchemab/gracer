@@ -361,9 +361,11 @@ class DomainResult:
         if not r:
             return None
         fwr3, cdr3, fwr4 = r["fwr3"], r["cdr3"], r["fwr4"]
-        anchor_n = fwr3[-1] if fwr3 else ""
-        anchor_c = fwr4[0] if fwr4 else ""
-        return anchor_n + cdr3 + anchor_c
+        # A junction runs anchor to anchor: a read that stops in FWR3 or CDR3
+        # has none, rather than a fragment of one.
+        if not (fwr3 and cdr3 and fwr4):
+            return None
+        return fwr3[-1] + cdr3 + fwr4[0]
 
     @property
     def contains_x(self) -> bool:

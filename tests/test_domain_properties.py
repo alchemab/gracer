@@ -36,6 +36,8 @@ def test_truncation_cterm(seq, cterm, complete):
     assert d.truncation_cterm == cterm
     assert d.truncation_nterm == "none"
     assert d.complete_vdj is complete
+    # Without both anchors there is no junction, not a fragment of one.
+    assert (d.junction_aa is not None) is complete
 
 
 @pytest.mark.parametrize(

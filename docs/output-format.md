@@ -76,7 +76,7 @@ See [Scores](#scores) below.
 | Column | Description |
 | --- | --- |
 | `fwr1_aa` … `fwr4_aa`, `cdr1_aa` … `cdr3_aa` | Region sequences, by `--cdr-definition` when given, else the scheme's own boundaries ([region boundaries](numbering-schemes.md#region-boundaries)) |
-| `junction_aa`, `junction_aa_length` | Last FWR3 residue + CDR3 + first FWR4 residue, and its length |
+| `junction_aa`, `junction_aa_length` | Last FWR3 residue + CDR3 + first FWR4 residue, and its length. Empty when the domain lacks CDR3 or either anchor |
 | `1`, `2`, …, `111A`, … | One column per numbered position, holding the residue. `-` is a gap: a position inside the domain's aligned stretch (first to last numbered residue) that holds none. Empty (null in Parquet, NaN in pandas) is a position outside that stretch, which the read did not reach. So `-` always means a deletion, never truncation |
 
 ## Scores

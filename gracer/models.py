@@ -198,6 +198,11 @@ class DomainResult:
     _cached_regions: dict[str, str] | None = field(
         default=None, init=False, repr=False, compare=False
     )
+    # A stop codon in the residues the read has past this domain's end, up to
+    # the next domain or the end of the read. stop_codon counts it only when
+    # the domain ends before FWR4 does, where those residues are what should
+    # have been the rest of the V(D)J (a frameshifted read's J, say).
+    _stop_after: bool = field(default=False, repr=False)
     _cached_real_pos: Any = field(default=None, init=False, repr=False, compare=False)
 
     def _real_positions(self) -> Any:
@@ -379,20 +384,30 @@ class DomainResult:
 
     @property
     def stop_codon(self) -> bool:
-        """True if the numbered domain contains a stop codon (*)."""
+        """True if the numbered domain contains a stop codon (*), or ends
+        before the end of FWR4 and the residues after it do."""
         n = self.numbering
         if isinstance(n, _CompactNumbering):
-            return b"*" in n.aa
-        return any(aa == "*" for _, aa in n)
+            if b"*" in n.aa:
+                return True
+        elif any(aa == "*" for _, aa in n):
+            return True
+        return self._stop_after and self.truncation_cterm not in ("none", None)
 
     @property
     def productive(self) -> bool | None:
-        """True if the numbered domain contains no stop codon (*). None from
-        igblastp, which has no reading frame to judge it by."""
+        """False on a stop codon; else True if the domain reaches FWR4, so the
+        junction is whole, and None if it does not: an amino-acid read that
+        stops in FWR3 or CDR3 cannot show whether V and J are in frame. None
+        from igblastp, which has no reading frame to judge it by."""
         if "_igblast_productive" in self.germlines:
             v = self.germlines["_igblast_productive"]
             return None if v is None else bool(v)
-        return not self.stop_codon
+        if self.stop_codon:
+            return False
+        if self.truncation_cterm not in ("none", "fwr4_short"):
+            return None
+        return True
 
     def _region_def(self) -> dict[str, Any] | None:
         return _REGION_DEFS.get(_region_key(self.scheme, self.chain_type))

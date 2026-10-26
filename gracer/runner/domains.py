@@ -577,6 +577,14 @@ def number_sequences_from_alignment(
                 extract_regions(native, region_prefix, ct) if native else {}
             )
 
+    # Each domain's following residues, up to the next domain or the end of
+    # the read, for stop_codon.
+    for result in results:
+        for domain, following in zip(result.domains, result.domains[1:] + [None]):
+            if domain.end is not None:
+                stop = following.start if following is not None else None
+                domain._stop_after = "*" in result.sequence[domain.end + 1 : stop]
+
     # Phase 2: batch germline assignment across all collected domains at once
     if pending_germline:
         _t_germ = time.perf_counter()

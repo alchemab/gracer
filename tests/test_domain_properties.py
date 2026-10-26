@@ -36,8 +36,33 @@ def test_truncation_cterm(seq, cterm, complete):
     assert d.truncation_cterm == cterm
     assert d.truncation_nterm == "none"
     assert d.complete_vdj is complete
-    # Without both anchors there is no junction, not a fragment of one.
+    # Without both anchors there is no junction, not a fragment of one, and
+    # no telling whether V and J are in frame.
     assert (d.junction_aa is not None) is complete
+    assert d.productive is (True if complete else None)
+    assert d.stop_codon is False
+
+
+_FWR3_END = VH.index("YYCAR")
+
+
+@pytest.mark.parametrize(
+    "seq,stop,productive",
+    [
+        # A read frameshifted in CDR3: out-of-frame residues with a stop
+        # where the CDR3 and J should be.
+        pytest.param(VH[:_FWR3_END] + "SVTRPGAREPW*SPSP", True, False, id="truncated_then_stop"),
+        pytest.param(VH[:_FWR3_END] + "SVTRPGAREPWSPSP", False, None, id="truncated_no_stop"),
+        # Past a whole domain the residues are no longer V(D)J.
+        pytest.param(VH + "ASTKGP*", False, True, id="complete_then_stop"),
+    ],
+)
+def test_stop_codon_after_the_domain(seq, stop, productive):
+    d = _domain(seq)
+    # The stop lies outside the numbered domain, so only _stop_after sees it.
+    assert "*" not in seq[: d.end + 1]
+    assert d.stop_codon is stop
+    assert d.productive is productive
 
 
 @pytest.mark.parametrize(

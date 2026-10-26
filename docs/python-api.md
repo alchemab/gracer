@@ -163,12 +163,12 @@ results.to_pandas(annotate_regions=True).to_csv("numbered.csv", index=False)
 from gracer import renumber
 
 result = renumber("1fvc.cif.gz", scheme="chothia")
-result.save("1fvc_chothia.pdb")          # or .cif; .gz compresses; fmt= for a stream
+result.save("1fvc_chothia.pdb")  # or .cif; .gz compresses; fmt= for a stream
 result.save_mapping("1fvc_chothia.tsv")  # old number -> new number per residue
 
-result.chains["B"].domains[0].cdr3_aa    # the SequenceResult of each protein chain
-result.chain_breaks                      # [ChainBreak(chain, domain, before, after, distance)]
-result.structure                         # the renumbered Bio.PDB Structure
+result.chains["B"].domains[0].cdr3_aa  # the SequenceResult of each protein chain
+result.chain_breaks  # [ChainBreak(chain, domain, before, after, distance)]
+result.structure  # the renumbered Bio.PDB Structure
 ```
 
 Renumbers the antibody and TCR chains of a PDB or mmCIF file (optionally gzipped) or a Biopython `Structure` (copied, not modified), as `gracer renumber` does; see the [CLI reference](cli-reference.md#gracer-renumber-renumber-a-structure) for how residues outside a domain, multi-domain chains, missing density and insertion codes are handled. `restrict`, `species`, `score_threshold` and `backend` (`"hmmer"` or `"nw"`) are as for `number()`. `result.residues` lists `ResidueMapping(chain, resname, old_resseq, old_icode, new_resseq, new_icode, domain, locus)`.
@@ -207,7 +207,8 @@ Places per-residue language-model embeddings (ESM-2, AbLang2, AntiBERTy, …) on
 
 ```python
 df = gracer.number(seqs).to_pandas()
-embs = [embed(s) for s in df["sequence_aa"]]   # your model: one (L + 2, D) array per row, <cls> first
+# your model: one (L + 2, D) array per row, <cls> first
+embs = [embed(s) for s in df["sequence_aa"]]
 arr, codes, positions = gracer.align_embeddings(df, embs, offset=1)
 ```
 
@@ -225,11 +226,11 @@ The array is `rows × len(positions) × D`: 100,000 rows × 150 positions × 1,2
 ```python
 from gracer import build_database
 
-build_database(preset="antibody")                       # human IG from IMGT/GENE-DB
-build_database(preset=["antibody", "tcr"])              # combined
-build_database(build_config="gracer-build.lock.yml")    # reproduce a lockfile
-build_database(custom_fasta="my_v_genes.fasta")         # own germlines only, no downloads
-build_database(preset="vhh", force=True)                # replace an existing database
+build_database(preset="antibody")  # human IG from IMGT/GENE-DB
+build_database(preset=["antibody", "tcr"])  # combined
+build_database(build_config="gracer-build.lock.yml")  # reproduce a lockfile
+build_database(custom_fasta="my_v_genes.fasta")  # own germlines only, no downloads
+build_database(preset="vhh", force=True)  # replace an existing database
 ```
 
 | Parameter | Default | Description |

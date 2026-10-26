@@ -395,6 +395,85 @@ def _temp_fasta(seqs: list[tuple[str, str]], suffix: str) -> Iterator[Path]:
         path.unlink(missing_ok=True)
 
 
+@contextmanager
+def _species_seqidlists(
+    db_dir: Path, segments: tuple[str, ...], species: list[str] | None
+) -> Iterator[dict[str, Path]]:
+    """Per segment, a seqid list of ``species``' germlines in ``db_dir``, for
+    IgBLAST's ``-germline_db_<segment>_seqidlist``; deleted on exit.
+
+    The databases hold every species of the build. Searched whole, they cost
+    ~40% more time on human heavy chains (1,482 V genes against 763), lost the
+    V call of the ~0.2% whose best V was another species' allele (the species
+    filter then dropped them), and took D and J from any species: igblastn
+    gave a shark, ray, mouse or alpaca D to 35% of human reads, and igblastp a
+    non-human J to 14%. A segment gets no list when no species is asked for,
+    or none of its germlines are from one (the filter then leaves no call, as
+    before). Lists are converted to BLAST's binary form when
+    ``blastdb_aliastool`` is on PATH; IgBLAST also reads them as text.
+    """
+    if not species:
+        yield {}
+        return
+    wanted = set(species)
+    aliastool = shutil.which("blastdb_aliastool")
+    with tempfile.TemporaryDirectory(prefix="gracer_seqids_") as tmp:
+        lists: dict[str, Path] = {}
+        for segment in segments:
+            fasta = db_dir / f"{segment}.fasta"
+            if not fasta.is_file():
+                continue
+            with open(fasta) as fh:
+                ids = [
+                    line[1:].split()[0]
+                    for line in fh
+                    if line.startswith(">")
+                    and _parse_species_gene(line[1:].split()[0])[0] in wanted
+                ]
+            if not ids:
+                continue
+            text = Path(tmp) / f"{segment}.txt"
+            text.write_text("\n".join(ids) + "\n")
+            lists[segment] = text
+            if aliastool:
+                binary = Path(tmp) / f"{segment}.bsl"
+                done = subprocess.run(
+                    [aliastool, "-seqid_file_in", str(text), "-seqid_file_out", str(binary)],
+                    capture_output=True,
+                )
+                if done.returncode == 0 and binary.is_file():
+                    lists[segment] = binary
+        yield lists
+
+
+def _species_alias_db(db: Path, seqidlist: Path | None) -> Path | None:
+    """A protein alias database of ``db`` holding only the ids in
+    ``seqidlist``, written beside the list; None when there is no list or
+    ``blastdb_aliastool`` cannot make one. igblastp searches J as a plain
+    ``-db``, which takes no seqid list."""
+    aliastool = shutil.which("blastdb_aliastool")
+    if seqidlist is None or aliastool is None or seqidlist.suffix != ".bsl":
+        return None
+    alias = seqidlist.with_name(f"{db.name}_species")
+    done = subprocess.run(
+        [
+            aliastool,
+            "-db",
+            str(db),
+            "-dbtype",
+            "prot",
+            "-seqidlist",
+            str(seqidlist),
+            "-out",
+            str(alias),
+            "-title",
+            alias.name,
+        ],
+        capture_output=True,
+    )
+    return alias if done.returncode == 0 and alias.with_suffix(".pal").is_file() else None
+
+
 def _fan_out(
     sequences: list[tuple[str, str]],
     ncpu: int,
@@ -455,6 +534,8 @@ def _run_igblastp_once(
     seqtype: str,
     organism: str,
     ncpu: int = 1,
+    seqidlists: dict[str, Path] | None = None,
+    species_j_db: Path | None = None,
 ) -> dict[str, _QueryResult]:
     """Run igblastp for one seqtype. Returns {sequence_id → _QueryResult}.
 
@@ -485,6 +566,8 @@ def _run_igblastp_once(
         "-num_threads",
         str(ncpu),
     ]
+    if seqidlists and "V" in seqidlists:
+        cmd += ["-germline_db_V_seqidlist", str(seqidlists["V"])]
     # J searched as an auxiliary BLAST database because igblastp is V-only
     # by architectural design — J-gene assignment in IgBLAST relies on
     # nucleotide-level junction analysis (via the .aux file) that a protein
@@ -494,7 +577,8 @@ def _run_igblastp_once(
     # the default HMM pipeline for D-gene assignment.
     j_exists = j_db.with_suffix(".pdb").exists() or j_db.with_suffix(".pin").exists()
     if j_exists:
-        cmd += ["-db", str(j_db), "-num_alignments", "3"]
+        # The requested species' J genes only, when an alias could be made.
+        cmd += ["-db", str(species_j_db or j_db), "-num_alignments", "3"]
 
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
@@ -536,15 +620,30 @@ def run_igblastp(
     run_ig = not restrict or bool(restrict & IG_CHAINS)
     run_tcr = not restrict or bool(restrict & TCR_CHAINS)
 
-    def _run_chunk(
-        chunk: list[tuple[str, str]],
-    ) -> tuple[dict[str, _QueryResult], dict[str, _QueryResult]]:
-        with _temp_fasta(chunk, ".faa") as fasta_path:
-            ig_qrs = _run_igblastp_once(fasta_path, db_dir, "Ig", organism, 1) if run_ig else {}
-            tcr_qrs = _run_igblastp_once(fasta_path, db_dir, "TCR", organism, 1) if run_tcr else {}
-        return ig_qrs, tcr_qrs
+    with _species_seqidlists(db_dir, ("V", "J"), species) as seqidlists:
+        species_j_db = _species_alias_db(db_dir / "J", seqidlists.get("J"))
 
-    ig_qrs, tcr_qrs = _fan_out(sequences, ncpu, _run_chunk)
+        def _run_chunk(
+            chunk: list[tuple[str, str]],
+        ) -> tuple[dict[str, _QueryResult], dict[str, _QueryResult]]:
+            with _temp_fasta(chunk, ".faa") as fasta_path:
+                ig_qrs = (
+                    _run_igblastp_once(
+                        fasta_path, db_dir, "Ig", organism, 1, seqidlists, species_j_db
+                    )
+                    if run_ig
+                    else {}
+                )
+                tcr_qrs = (
+                    _run_igblastp_once(
+                        fasta_path, db_dir, "TCR", organism, 1, seqidlists, species_j_db
+                    )
+                    if run_tcr
+                    else {}
+                )
+            return ig_qrs, tcr_qrs
+
+        ig_qrs, tcr_qrs = _fan_out(sequences, ncpu, _run_chunk)
     merged = _merge_ig_tcr(
         ig_qrs,
         tcr_qrs,
@@ -585,6 +684,7 @@ def _run_igblastn_once(
     seqtype: str,
     organism: str,
     ncpu: int,
+    seqidlists: dict[str, Path] | None = None,
 ) -> dict[str, dict[str, str]]:
     """Run igblastn for one seqtype. Returns {sequence_id → AIRR row dict}."""
     v_db = db_dir / "V"
@@ -613,8 +713,13 @@ def _run_igblastn_once(
         "-num_threads",
         str(ncpu),
     ]
+    searched = ["V", "J"]
     if d_db.with_suffix(".ndb").exists() or d_db.with_suffix(".nin").exists():
         cmd += ["-germline_db_D", str(d_db), "-num_alignments_D", "3"]
+        searched.append("D")
+    for segment in searched:
+        if seqidlists and segment in seqidlists:
+            cmd += [f"-germline_db_{segment}_seqidlist", str(seqidlists[segment])]
     if aux.is_file():
         cmd += ["-auxiliary_data", str(aux)]
 
@@ -790,21 +895,31 @@ def run_igblastn(
     run_ig = not restrict or bool(restrict & IG_CHAINS)
     run_tcr = not restrict or bool(restrict & TCR_CHAINS)
 
-    def _run_chunk(
-        chunk: list[tuple[str, str]],
-    ) -> tuple[dict[str, dict[str, str]], dict[str, dict[str, str]]]:
-        with _temp_fasta(chunk, ".fna") as fasta_path:
-            ig_rows = _run_igblastn_once(fasta_path, db_dir, "Ig", organism, 1) if run_ig else {}
-            tcr_rows = _run_igblastn_once(fasta_path, db_dir, "TCR", organism, 1) if run_tcr else {}
-        return ig_rows, tcr_rows
-
     def _identity(row: dict[str, str]) -> float:
         try:
             return float(row.get("v_identity", 0))
         except (ValueError, TypeError):
             return 0.0
 
-    ig_rows, tcr_rows = _fan_out(sequences, ncpu, _run_chunk)
+    with _species_seqidlists(db_dir, ("V", "D", "J"), species) as seqidlists:
+
+        def _run_chunk(
+            chunk: list[tuple[str, str]],
+        ) -> tuple[dict[str, dict[str, str]], dict[str, dict[str, str]]]:
+            with _temp_fasta(chunk, ".fna") as fasta_path:
+                ig_rows = (
+                    _run_igblastn_once(fasta_path, db_dir, "Ig", organism, 1, seqidlists)
+                    if run_ig
+                    else {}
+                )
+                tcr_rows = (
+                    _run_igblastn_once(fasta_path, db_dir, "TCR", organism, 1, seqidlists)
+                    if run_tcr
+                    else {}
+                )
+            return ig_rows, tcr_rows
+
+        ig_rows, tcr_rows = _fan_out(sequences, ncpu, _run_chunk)
     merged = _merge_ig_tcr(
         ig_rows,
         tcr_rows,

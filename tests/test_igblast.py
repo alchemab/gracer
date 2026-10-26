@@ -349,3 +349,65 @@ def test_fwr4_starts_at_the_j_gapping_motif(j_germline, fwr4):
 
     hit = _Hit("J", "Homo_sapiens_X", 100.0, 10, 0, 1, 0, j_germline, j_germline, 1e-5, 30.0)
     assert _fwr4_start_in_query(hit) == 10 + j_germline.index(fwr4)
+
+
+# ── Species-restricted germline search ───────────────────────────────────────
+
+
+def _germline_dir(tmp_path: Path) -> Path:
+    (tmp_path / "V.fasta").write_text(
+        ">Homo_sapiens_IGHV1-2*02\nQVQL\n>Mus_musculus_IGHV1-2*01\nEVQL\n"
+        ">Mus_musculus_castaneus_IGHV1-1*01\nEVKL\n>Homo_sapiens_TRAV1-1*01\nGQSL\n"
+    )
+    (tmp_path / "J.fasta").write_text(">Vicugna_pacos_IGHJ4*01\nYFDY\n")
+    return tmp_path
+
+
+class TestSpeciesSeqidLists:
+    """IgBLAST searched every species of the build and filtered afterwards:
+    slower, a lost V call when another species' allele won, and D/J calls from
+    any species. The search is now limited to the requested species' ids."""
+
+    def _lists(self, monkeypatch, db_dir, segments, species):
+        from gracer.annotation import igblast
+
+        # Text lists, so the test reads them whether or not BLAST+ is installed.
+        monkeypatch.setattr(igblast.shutil, "which", lambda _name: None)
+        with igblast._species_seqidlists(db_dir, segments, species) as lists:
+            return {seg: p.read_text().split() for seg, p in lists.items()}
+
+    def test_lists_only_the_requested_species(self, tmp_path, monkeypatch):
+        lists = self._lists(monkeypatch, _germline_dir(tmp_path), ("V", "J"), ["Homo sapiens"])
+        assert lists == {"V": ["Homo_sapiens_IGHV1-2*02", "Homo_sapiens_TRAV1-1*01"]}
+
+    def test_species_match_is_exact(self, tmp_path, monkeypatch):
+        lists = self._lists(monkeypatch, _germline_dir(tmp_path), ("V",), ["Mus musculus"])
+        assert lists == {"V": ["Mus_musculus_IGHV1-2*01"]}
+
+    def test_no_species_means_no_restriction(self, tmp_path, monkeypatch):
+        assert self._lists(monkeypatch, _germline_dir(tmp_path), ("V", "J"), None) == {}
+
+    def test_runners_pass_the_lists_to_igblast(self, tmp_path, monkeypatch):
+        from gracer.annotation import igblast
+
+        commands: list[list[str]] = []
+
+        class Done:
+            returncode, stdout, stderr = 0, "", ""
+
+        monkeypatch.setattr(
+            igblast.subprocess, "run", lambda cmd, **_: commands.append(cmd) or Done()
+        )
+        for name in ("J.pin", "D.nin", "V.nin"):
+            (tmp_path / name).write_text("")
+        lists = {seg: tmp_path / f"{seg}.bsl" for seg in ("V", "D", "J")}
+        igblast._run_igblastp_once(
+            tmp_path / "q.faa", tmp_path, "Ig", "human", 1, lists, tmp_path / "J_species"
+        )
+        igblast._run_igblastn_once(tmp_path / "q.fna", tmp_path, "Ig", "human", 1, lists)
+        protein, nucleotide = commands
+        assert protein[protein.index("-germline_db_V_seqidlist") + 1] == str(lists["V"])
+        assert protein[protein.index("-db") + 1] == str(tmp_path / "J_species")
+        for seg in ("V", "D", "J"):
+            flag = f"-germline_db_{seg}_seqidlist"
+            assert nucleotide[nucleotide.index(flag) + 1] == str(lists[seg])

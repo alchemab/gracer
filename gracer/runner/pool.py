@@ -86,7 +86,7 @@ _POOL_CTX = _WorkerContext()
 # at 1k sequences a full pool was slower than serial. _pool_width therefore
 # scales the width with the input and returns 1 ("no pool") below the point where
 # a second worker pays for itself: one worker per 1,250 sequences on `hmmer`, per
-# 2,500 on `nw`. Measurements: docs/how_it_works.md#python-pool-parallelism.
+# 2,500 on `nw`. Measurements: docs/how_it_works.md#pool-sizing.
 _POOL_SEQS_PER_WORKER_HMMER = 1_250
 _POOL_SEQS_PER_WORKER_NW = 2_500
 

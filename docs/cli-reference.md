@@ -37,14 +37,14 @@ AIRR-schema numbering, germline assignment, and region extraction for antibody (
 | Option | Description |
 | --- | --- |
 | `--sequence-column`, `-c` | Column name containing amino acid sequences (default: `sequence_aa`) |
-| `--outfile`, `-o` | Output file: AIRR TSV (`.tsv`[`.gz`]), AIRR CSV (`.csv`[`.gz`]), or Parquet (`.parquet`). Format is inferred from the extension. Pass `-` to write to stdout (TSV/CSV only). Default: `<input_stem>_gracer_output.tsv` next to the input file (e.g. `foo.csv` → `foo_gracer_output.tsv`); `gracer_output.tsv` when reading from stdin. |
+| `--outfile`, `-o` | Output file: AIRR TSV (`.tsv`[`.gz`]), AIRR CSV (`.csv`[`.gz`]), or Parquet (`.parquet`). Format is inferred from the extension. Pass `-` to write TSV to stdout. Default: `<input_stem>_gracer_output.tsv` next to the input file (e.g. `foo.csv` → `foo_gracer_output.tsv`); `gracer_output.tsv` when reading from stdin. |
 
 ### Numbering
 
 | Option | Description |
 | --- | --- |
 | `--scheme`, `-s` | Numbering scheme: `imgt` (default), `chothia`, `chothia_legacy`, `kabat`, `martin`, `aho` (case-insensitive). TCR chains (TRA/TRB/TRG/TRD) support only `imgt` and `aho`; VNAR supports only `imgt`. `chothia_legacy` numbers identically to `chothia` but uses the wider CDR boundaries that bioinf.org.uk superseded in June 2021; pick it to match ANARCI-derived tooling such as AbNumber. |
-| `--restrict-locus` | Restrict to AIRR locus names: `IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD` (case-insensitive) |
+| `--restrict-locus` | Restrict to AIRR loci: `IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD` (repeatable, case-insensitive) |
 | `--restrict-species` | Restrict HMM profiles and germline assignment to a species, e.g. `Homo sapiens` (repeatable; case-insensitive, `_` reads as a space) |
 | `--score-threshold`, `-t` | Minimum domain score. Default is backend-specific: 80 for `hmmer` (bit-score); for `nw` (log2-odds) it scales with the query's length, 98 for a V domain, equivalent stringency to hmmer's 80 at every length. Ignored by igblast backends. See [score_threshold_calibration.md](score_threshold_calibration.md). |
 | `--backend` | Alignment backend: `hmmer` (default, pyhmmer, multi-domain capable), `nw` (profile Needleman-Wunsch, multi-domain capable, faster), `igblastp` (NCBI IgBLAST, AA input), or `igblastn` (NCBI IgBLAST, NT input). `igblastp`/`igblastn` bypass `--scheme`. |
@@ -56,9 +56,9 @@ AIRR-schema numbering, germline assignment, and region extraction for antibody (
 | Option | Description |
 | --- | --- |
 | `--assign-germline`, `-a` | Assign the closest V/J germline genes (implied by `--assign-d-gene` / `--assign-c-gene` / `--fill-fwr1` / `--mutations`) |
-| `--assign-d-gene`, `-d` | Assign D and D2 genes (heavy/TRB/TRD only; implies `--assign-germline`). An amino-acid-level hint, not a gene-usage estimate; see the D-call note in [python-api.md](python-api.md#domainresult) |
+| `--assign-d-gene`, `-d` | Assign D and D2 genes (heavy/TRB/TRD only; implies `--assign-germline`). An amino-acid-level hint, not a gene-usage estimate; see the D-call note in [python-api.md](python-api.md#d-calls) |
 | `--assign-c-gene` | Assign C gene (implies `--assign-germline`; only useful when the input includes the constant region and the database has C genes, which IMGT/GENE-DB builds don't, so add an OGRDB source or a custom FASTA with C-REGION records; gracer warns once when none are available) |
-| `--fill-fwr1` | For domains that start inside FWR1 (as reads from FR1 primers do), report the missing residues from the V germline call in the `fwr1_fill_aa`, `fwr1_fill_ambiguous` and `fwr1_unfilled` columns, see [output-format.md](output-format.md#tsv-columns). Implies `--assign-germline`; ignored by the igblast backends |
+| `--fill-fwr1` | For domains that start inside FWR1 (as reads from FR1 primers do), report the missing residues from the V germline call in the `fwr1_fill_aa`, `fwr1_fill_ambiguous` and `fwr1_unfilled` columns, see [output-format.md](output-format.md#columns). Implies `--assign-germline`; ignored by the igblast backends |
 | `--mutations` | List where each domain differs from its V and J calls, as `S35T,G58D` in the `v_mutations_aa` / `j_mutations_aa` columns, positions labelled in `--scheme`; tied alleles that carry the query's residue are noted in `v_mutations_ambiguous` / `j_mutations_ambiguous`. The codons next to the recombination junction are left out, see [how_it_works.md](how_it_works.md#germline-mutations). Implies `--assign-germline`; ignored by the igblast backends |
 
 ### Execution

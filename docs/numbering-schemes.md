@@ -12,9 +12,8 @@
 
 A numbering scheme says where each residue sits; a CDR definition says which
 positions count as CDR. The two are separate conventions, and any definition
-can be paired with any numbering. gracer pairs them as below (inclusive
-endpoints; defined in `gracer/output/regions.py`, `_REGION_DEFS`, and pinned
-against their published sources by `tests/test_region_definitions.py`).
+can be paired with any numbering. By default gracer pairs them as below
+(inclusive endpoints); `--cdr-definition` picks another pairing.
 
 | Scheme | Chain | FWR1 | CDR1 | FWR2 | CDR2 | FWR3 | CDR3 | FWR4 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -103,8 +102,7 @@ loop's insertions somewhere else (Kabat CDR-H1 grows at 35A/B, Chothia's at
 31A/B). So each domain is numbered a second time under the native scheme and
 its regions are read from that numbering. The residues are the same; only
 their labels differ. Where the native scheme is the output scheme (North on
-IMGT, Contact on Chothia), no second pass runs. Otherwise it added up to 0.2 s
-to a 4.4 s `annotate -r` run on 50,000 human heavy chains.
+IMGT, Contact on Chothia), no second pass runs.
 
 Contact uses Chothia numbering, not Kabat. Kabat places the extra residues of
 a long CDR-L1 at 27A–F, outside the published L30–L36, while Chothia places
@@ -120,8 +118,8 @@ TSV/CSV output does not record which definition was used.
 
 Only IMGT defines CDRs for TCR and VNAR chains. Under any other definition, TCR
 chains are skipped unless `--restrict-locus` asks for them (which is an error),
-and a VNAR hit is left out (counted in `unnumbered_domains`, with a one-time
-notice), as under the non-IMGT schemes. A definition that is
+and a VNAR hit is left out (counted in `unnumbered_domains`, with a
+`GracerWarning`), as under the non-IMGT schemes. A definition that is
 the scheme's own (`-s martin --cdr-definition abm`) changes nothing.
 
 ## Long CDRs and insertion codes
@@ -148,8 +146,8 @@ CDR3s about 60–70, so some of those cross the Chothia/Kabat/Martin limit.
 When a domain exceeds its scheme's limit, the scheme declines it. The domain is
 left out of `SequenceResult.domains` and counted in
 `SequenceResult.unnumbered_domains`. A sequence with no other domain is written
-as an `annotated=F` row, with `top_score` kept. gracer prints a one-time notice
-naming the scheme. Re-run with `-s imgt` to number these sequences.
+as an `annotated=F` row, with `top_score` kept, and a `GracerWarning` names the
+scheme. Re-run with `-s imgt` to number these sequences.
 
 No published scheme defines codes beyond single letters: Kabat's tables go up to
 H100K. Continuing with `AA`–`ZZ` matches AntPack's Kabat and Martin numbering.

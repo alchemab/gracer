@@ -35,8 +35,8 @@ from .rows import _final_columns
 # only merges bookkeeping, spills the batches as they came, and — once the
 # column set is known — formats the spilled parts back in the pool. Every other writer
 # (igblast, airr_*_output, to_dataframe) builds the same batches from
-# SequenceResults. Why the work moved off the main process:
-# docs/parallel_writer_plan.md.
+# SequenceResults. The work runs off the main process because, done there
+# serially, building and formatting rows was ~70% of the CLI's wall time.
 
 _SUB_CHUNKS_PER_CHUNK = 25
 

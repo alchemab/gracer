@@ -1,54 +1,46 @@
 # GRACER: Germline-Resolved Adaptive receptor Characterization Engine for Repertoires
 
-- **Declarative and versioned germline build pipeline**: driven by a single `build_config.yml`; downloads from IMGT/GENE-DB (default), OGRDB and the IMGT/V-QUEST reference directory, or takes your own FASTA
-- **Build presets**: `gracer db build --preset {antibody,tcr,vhh,vnar,vertebrate}` for frictionless TCR, VHH, shark VNAR and mixed-species database builds without writing a config
-- **AIRR-schema-conformant TSV (amino-acid subset)**: output follows the [AIRR Community rearrangement schema](https://docs.airr-community.org/en/stable/datarep/rearrangements.html) for the amino-acid-derivable fields. See [docs/output-format.md](docs/output-format.md#airr-conformance-note).
-- **No external binaries**: HMM operations use [pyhmmer](https://pyhmmer.readthedocs.io); no HMMER3 or muscle installation required
-- **Two alignment backends**: `hmmer` (the default; profile HMMs scanned with pyhmmer) and `nw` (a profile Needleman-Wunsch aligner over the same germline profiles, compiled with numba), which is faster. Both number multi-domain constructs such as scFvs
-- **IgBLAST**: `--backend igblastp` (amino-acid input) and `--backend igblastn` (nucleotide input) route through [NCBI IgBLAST](https://ncbi.github.io/igblast/) for V/J/D assignment and FWR/CDR annotation in a single pass
+Numbers antibody, TCR, camelid VHH and shark VNAR variable domains, calls their germline genes and writes AIRR-style output, in one pass.
+
+- **Numbering** in IMGT, Chothia, Kabat, Martin and AHo, with CDR/FWR regions under any of seven CDR definitions (IMGT, Kabat, Chothia, AbM, Contact, North, …), for every domain of a construct (scFv, bispecific, tandem)
+- **Germline calls**: V and J (D and C optional) with identities, mismatches and per-position mutation lists, against a germline database you build from pinned IMGT/GENE-DB, OGRDB or IMGT/V-QUEST releases, or your own FASTA, and reproduce from a lockfile
+- **AIRR rearrangement output** (amino-acid subset) as TSV, CSV or Parquet, or a pandas DataFrame
+- **Fast, bounded memory**: ~26,000 sequences per second with HMMER3 and ~35,000 with the profile Needleman–Wunsch backend on a 10-core laptop; streaming keeps memory flat whatever the input size (under 1 GB at 10 cores)
+- **No external binaries**: HMMER3 runs in-process through [pyhmmer](https://pyhmmer.readthedocs.io); [NCBI IgBLAST](https://ncbi.github.io/igblast/) is available as an optional backend, for nucleotide input too
+- **Structures and ML**: renumber PDB/mmCIF files, and encode numbered sequences or language-model embeddings on a common position axis
 
 ---
 
 ## Installation
 
 ```bash
-pip install gracer
+pip install gracer   # Python 3.12+
 ```
 
-After installing, build the germline HMM database (required before numbering):
+Then build a germline database, needed once per environment before numbering:
 
 ```bash
-gracer db build --preset antibody
+gracer db build --preset antibody                       # human IG (IGH, IGK, IGL) from IMGT/GENE-DB
+gracer db build --preset tcr                            # human and mouse TCR
+gracer db build --preset vhh                            # alpaca IGH
+gracer db build --preset vnar                           # shark VNAR (IMGT scheme only)
+gracer db build --preset vertebrate                     # an IG panel across vertebrate clades, for mixed-origin data
+gracer db build --preset antibody --preset tcr --force  # combine presets; --force replaces an existing database
 ```
 
-The database lives inside the installed package and survives upgrades of gracer; each new environment starts without one. To keep it elsewhere (a read-only install, or one database shared by several environments), set `GRACER_DB_DIR` wherever you build and wherever you run gracer:
+Presets download a pinned [IMGT/GENE-DB](https://www.imgt.org/genedb/) release (or the IMGT/V-QUEST reference for sharks). For other species, strains, [OGRDB](https://ogrdb.airr-community.org) or your own germlines, write a build config: see [Customising the build](docs/build-config.md).
+
+The database lives inside the installed package and survives upgrades. To keep it elsewhere (a read-only install, or one database shared by several environments), set `GRACER_DB_DIR` wherever you build and wherever you run gracer:
 
 ```bash
 export GRACER_DB_DIR=~/.local/share/gracer/db
-gracer db build --preset antibody
 ```
 
-After a major gracer upgrade, gracer says so and gives the command that rebuilds the database from its own lockfile, with the same germline releases (see [Upgrading gracer](docs/build-config.md#upgrading-gracer)).
-
-This downloads a pinned [IMGT/GENE-DB](https://www.imgt.org/genedb/) release (via the [JamieHeather/genedb-releases](https://github.com/JamieHeather/genedb-releases) archive) for *Homo sapiens* IG (IGH, IGK, IGL); add *Mus musculus* or other species with a build config. 
-
-To use [OGRDB](https://ogrdb.airr-community.org) instead, or the [IMGT/V-QUEST reference directory](https://www.imgt.org/download/V-QUEST/IMGT_V-QUEST_reference_directory/), for taxa GENE-DB does not carry (such as sharks), see [Customising the build](docs/build-config.md).
-
-For TCR, VHH, or shark VNAR databases, use `--preset`:
-
-```bash
-gracer db build --preset tcr    # human + mouse TRA/B/G/D from IMGT/GENE-DB
-gracer db build --preset vhh    # Vicugna pacos IGH from IMGT/GENE-DB
-gracer db build --preset vnar   # Chondrichthyes IGH from IMGT/V-QUEST reference (imgt scheme only)
-gracer db build --preset vertebrate   # IG panel across vertebrate clades, for mining mixed-origin data
-gracer db build --preset antibody --preset tcr --preset vhh    # combined
-```
-
-See [Customising the build](docs/build-config.md) for full source/species control.
+`gracer validate` checks the install end to end. After a major gracer upgrade, gracer tells you how to rebuild the database from the same germline releases ([Upgrading gracer](docs/build-config.md#upgrading-gracer)).
 
 ### Docker
 
-[Dockerfile](Dockerfile) and [docker-compose.yml](docker-compose.yml) build the image and run `gracer db build --preset antibody` during the image build step:
+[Dockerfile](Dockerfile) and [docker-compose.yml](docker-compose.yml) build an image with the `antibody` database already built:
 
 ```bash
 docker compose build
@@ -62,13 +54,14 @@ docker compose run --rm gracer sequences.fasta --scheme chothia --assign-germlin
 **Number sequences from a file:**
 
 ```bash
-gracer sequences.fasta                      # FASTA (.fa/.fasta/.faa/.fna, optionally .gz)
-gracer repertoire.tsv                       # AIRR TSV, CSV or Parquet with a sequence_aa column
-gracer table.csv --sequence-column heavy    # any other column name
-cat sequences.fasta | gracer -o - > out.tsv # stdin to stdout
+gracer sequences.fasta                                  # FASTA (.fa/.fasta/.faa/.fna, optionally .gz)
+gracer repertoire.tsv                                   # AIRR TSV, CSV or Parquet with a sequence_aa column
+gracer table.csv --sequence-column heavy                # any other column name
+gracer sequences.fasta -s kabat -a -r -o numbered.csv   # Kabat, germline calls, regions, CSV output
+cat sequences.fasta | gracer -o - > out.tsv             # stdin to stdout
 ```
 
-Output is written next to the input as `<input>_gracer_output.tsv` (AIRR-schema-conformant), e.g. `sequences_gracer_output.tsv`. Override with `--outfile`; the extension picks the format: `.tsv`, `.csv` (either optionally `.gz`) or `.parquet`.
+Output goes next to the input as `<input>_gracer_output.tsv` unless `--outfile` says otherwise; its extension picks the format (`.tsv`, `.csv`, either optionally `.gz`, or `.parquet`). See [Output format](docs/output-format.md) for the columns.
 
 **Number sequences in Python:**
 
@@ -80,24 +73,22 @@ sequences = [
     "DIEIVLTQSPATLSLSPGERATLSCRASKGVSTSGYSYLHWYQQKPGQAPRLLIYLASYLESGVPARFSGSGSGTDFTLTISSLEPEDFAVYYCQHSRDLPLTFGGGTKVEIK",
 ]
 
-results = number(sequences, scheme="imgt", assign_germline=True, assign_d_gene=True)
+results = number(sequences, scheme="imgt", assign_germline=True, species=["Homo sapiens"])
+print(results[0].v_call, results[0].cdr3_aa)
 df = results.to_pandas()
 ```
 
-**Renumber a structure (PDB / mmCIF) to Chothia, Kabat, IMGT, ...:**
+**Renumber a structure (PDB / mmCIF):**
 
 ```bash
 gracer renumber 1fvc.cif -s chothia -o 1fvc_chothia.pdb
 ```
 
-**Reproducible germline databases:**
+**Share a reproducible germline database:**
 
 ```bash
-# Export the lockfile of this database
-gracer db export-lock
-
-# Collaborators can reproduce the identical database with:
-gracer db build --build-config gracer-build.lock.yml
+gracer db export-lock                                  # writes gracer-build.lock.yml
+gracer db build --build-config gracer-build.lock.yml   # rebuilds the identical database elsewhere
 ```
 
 ---
@@ -112,8 +103,9 @@ gracer db build --build-config gracer-build.lock.yml
 | Customising the build | [docs/build-config.md](docs/build-config.md) |
 | Output format (AIRR TSV columns, conformance scope) | [docs/output-format.md](docs/output-format.md) |
 | IgBLAST | [docs/igblast.md](docs/igblast.md) |
-| Performance, backends, and benchmark | [docs/performance.md](docs/performance.md) |
-| How it works (internals) | [docs/how_it_works.md](docs/how_it_works.md) |
+| Score thresholds | [docs/score_threshold_calibration.md](docs/score_threshold_calibration.md) |
+| Performance and benchmarks | [docs/performance.md](docs/performance.md) |
+| How it works | [docs/how_it_works.md](docs/how_it_works.md) |
 
 ---
 

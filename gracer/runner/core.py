@@ -103,6 +103,20 @@ def _validate_batch_size(batch_size: int) -> None:
         raise ValueError(f"batch_size must be a positive integer, not {batch_size!r}")
 
 
+def _validate_top_counts(
+    top_v_alleles: int, top_j_alleles: int, top_v_genes: int, top_j_genes: int
+) -> None:
+    # A negative count would quietly list nothing.
+    for name, count in (
+        ("top_v_alleles", top_v_alleles),
+        ("top_j_alleles", top_j_alleles),
+        ("top_v_genes", top_v_genes),
+        ("top_j_genes", top_j_genes),
+    ):
+        if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+            raise ValueError(f"{name} must be 0 (off) or a positive integer, not {count!r}")
+
+
 def _validate_call(
     backend: str,
     scheme: str,
@@ -221,6 +235,10 @@ def _prepare_run(
     fill_fwr1: bool,
     cdr_definition: str | None,
     mutations: bool = False,
+    top_v_alleles: int = 0,
+    top_j_alleles: int = 0,
+    top_v_genes: int = 0,
+    top_j_genes: int = 0,
 ) -> tuple[_NumberOpts, float | None]:
     """Resolve a hmmer/nw run's options, load the germline data and issue the
     once-per-process filter warnings. Shared by :func:`number` and
@@ -244,6 +262,10 @@ def _prepare_run(
         fill_fwr1,
         cdr_definition,
         mutations,
+        top_v_alleles,
+        top_j_alleles,
+        top_v_genes,
+        top_j_genes,
     )
     return opts, score_threshold
 
@@ -259,6 +281,10 @@ def number(
     fill_fwr1: bool = False,
     cdr_definition: str | None = None,
     mutations: bool = False,
+    top_v_alleles: int = 0,
+    top_j_alleles: int = 0,
+    top_v_genes: int = 0,
+    top_j_genes: int = 0,
     species: list[str] | None = None,
     score_threshold: float | None = None,
     batch_size: int = 2_000,
@@ -318,6 +344,23 @@ def number(
     ``v_mutations_ambiguous`` / ``j_mutations_ambiguous``. Ignored by igblast
     backends.
 
+    ``top_v_alleles`` / ``top_j_alleles`` (counts; either implies
+    ``assign_germline``) list that many of each domain's best V / J alleles
+    as ``v_call_top`` / ``j_call_top``: ``(species, allele, identity)``, best
+    first, the same unit and score as ``v_call`` / ``j_call``. Equal
+    identities list in allele-name order, so the V list starts with
+    ``v_call``'s first allele. The J list competes across every allowed
+    species, while ``j_call`` follows the V call's species, so ``j_call``
+    need not come first in it. 0 (the default) lists none. Ignored by
+    igblast backends.
+
+    ``top_v_genes`` / ``top_j_genes`` (counts; either implies
+    ``assign_germline``) do the same per gene, as ``v_gene_top`` /
+    ``j_gene_top``: ``(species, gene, identity)``, where a gene is the allele
+    name before ``*`` and scores its best allele's identity, so its other
+    alleles do not fill the list. Equal identities list in gene-name order.
+    Both kinds of list can be requested together.
+
     ``cdr_definition`` picks the CDR/FWR boundaries independently of
     ``scheme``: ``"imgt"``, ``"kabat"``, ``"chothia"``, ``"chothia_legacy"``,
     ``"abm"``, ``"contact"`` or ``"north"``. None (the default) uses the scheme's own. Each
@@ -338,6 +381,7 @@ def number(
     :func:`stream` for bounded memory.
     """
     species = _validate_call(backend, scheme, restrict, cdr_definition, species, batch_size)
+    _validate_top_counts(top_v_alleles, top_j_alleles, top_v_genes, top_j_genes)
 
     pairs = list(_iter_id_seq_pairs(sequences, sequence_column, id_column))
     sequence_ids = [i for i, _ in pairs]
@@ -370,6 +414,10 @@ def number(
         fill_fwr1,
         cdr_definition,
         mutations,
+        top_v_alleles,
+        top_j_alleles,
+        top_v_genes,
+        top_j_genes,
     )
     scheme, restrict = opts.scheme, opts.restrict
 
@@ -469,6 +517,10 @@ def stream(
     fill_fwr1: bool = False,
     cdr_definition: str | None = None,
     mutations: bool = False,
+    top_v_alleles: int = 0,
+    top_j_alleles: int = 0,
+    top_v_genes: int = 0,
+    top_j_genes: int = 0,
     species: list[str] | None = None,
     score_threshold: float | None = None,
     batch_size: int = 2_000,
@@ -504,6 +556,7 @@ def stream(
     # Fail here, at the call, rather than on the first next(): the generator
     # below runs nothing until it is consumed, and counting a file reads it.
     species = _validate_call(backend, scheme, restrict, cdr_definition, species, batch_size)
+    _validate_top_counts(top_v_alleles, top_j_alleles, top_v_genes, top_j_genes)
     if isinstance(input, (str, Path)) and not Path(input).is_file():
         raise _missing_input(input)
     return _stream_iter(
@@ -517,6 +570,10 @@ def stream(
         fill_fwr1=fill_fwr1,
         cdr_definition=cdr_definition,
         mutations=mutations,
+        top_v_alleles=top_v_alleles,
+        top_j_alleles=top_j_alleles,
+        top_v_genes=top_v_genes,
+        top_j_genes=top_j_genes,
         species=species,
         score_threshold=score_threshold,
         batch_size=batch_size,
@@ -539,6 +596,10 @@ def _stream_iter(
     fill_fwr1: bool = False,
     cdr_definition: str | None = None,
     mutations: bool = False,
+    top_v_alleles: int = 0,
+    top_j_alleles: int = 0,
+    top_v_genes: int = 0,
+    top_j_genes: int = 0,
     species: list[str] | None = None,
     score_threshold: float | None = None,
     batch_size: int = 2_000,
@@ -590,6 +651,10 @@ def _stream_iter(
         fill_fwr1,
         cdr_definition,
         mutations,
+        top_v_alleles,
+        top_j_alleles,
+        top_v_genes,
+        top_j_genes,
     )
     scheme, restrict = opts.scheme, opts.restrict
 

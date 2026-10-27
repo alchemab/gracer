@@ -71,6 +71,14 @@ class GermlinesDict(TypedDict, total=False):
     v_mutations_ambiguous: list[str]
     j_mutations: list[tuple[str, str, str]]
     j_mutations_ambiguous: list[str]
+    # top_v_alleles / top_j_alleles only: the best V / J alleles, (species,
+    # allele, identity), best first; and with top_v_genes / top_j_genes, the
+    # best genes, (species, gene, identity). J across every allowed species,
+    # not just the V call's.
+    v_top_alleles: list[tuple[str, str, float]]
+    j_top_alleles: list[tuple[str, str, float]]
+    v_top_genes: list[tuple[str, str, float]]
+    j_top_genes: list[tuple[str, str, float]]
 
     # IgBLAST pipeline — populated when routed through igblastp/igblastn.
     # Underscore-prefixed to signal "internal cache for convenience properties";
@@ -297,6 +305,20 @@ class DomainResult:
     v_mutations_ambiguous = _Germline[list[str]]("v_mutations_ambiguous")
     j_mutations = _Germline[list[tuple[str, str, str]]]("j_mutations")
     j_mutations_ambiguous = _Germline[list[str]]("j_mutations_ambiguous")
+
+    # ── Top alleles and genes (top_v_alleles, …, top_j_genes) ───────────
+    # v_call_top / j_call_top: the best V / J alleles, (species, allele,
+    # identity), best first, scored as the call is; equal identities in
+    # allele-name order, so the V list starts with v_call's first allele.
+    # v_gene_top / j_gene_top: the best genes, (species, gene, identity), a
+    # gene being the allele name before "*" at its best allele's identity;
+    # equal identities in gene-name order. The J lists compete across every
+    # allowed species, while j_call follows the V call's species, so j_call
+    # need not lead them. None when not requested.
+    v_call_top = _Germline[list[tuple[str, str, float]]]("v_top_alleles")
+    j_call_top = _Germline[list[tuple[str, str, float]]]("j_top_alleles")
+    v_gene_top = _Germline[list[tuple[str, str, float]]]("v_top_genes")
+    j_gene_top = _Germline[list[tuple[str, str, float]]]("j_top_genes")
 
     # ── Regions ───────────────────────────────────────────────────────────
     # These, and everything built from them (v_region, j_region, junction_aa),
@@ -667,6 +689,10 @@ class SequenceResult:
     v_mutations_ambiguous = _FromDomain0[list[str]]()
     j_mutations = _FromDomain0[list[tuple[str, str, str]]]()
     j_mutations_ambiguous = _FromDomain0[list[str]]()
+    v_call_top = _FromDomain0[list[tuple[str, str, float]]]()
+    j_call_top = _FromDomain0[list[tuple[str, str, float]]]()
+    v_gene_top = _FromDomain0[list[tuple[str, str, float]]]()
+    j_gene_top = _FromDomain0[list[tuple[str, str, float]]]()
     v_region = _FromDomain0[str]()
     j_region = _FromDomain0[str]()
     d_region = _FromDomain0[str]()

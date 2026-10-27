@@ -320,6 +320,58 @@ def annotate(
             rich_help_panel="Germline assignment",
         ),
     ] = False,
+    top_v_alleles: Annotated[
+        int,
+        typer.Option(
+            "--top-v-alleles",
+            min=0,
+            help=(
+                "List each domain's N best V alleles with their species and identities, as "
+                "v_call_top / v_call_top_species / v_call_top_identities "
+                "(implies --assign-germline; not with igblast backends)"
+            ),
+            rich_help_panel="Germline assignment",
+        ),
+    ] = 0,
+    top_j_alleles: Annotated[
+        int,
+        typer.Option(
+            "--top-j-alleles",
+            min=0,
+            help=(
+                "List each domain's N best J alleles, from every allowed species, as "
+                "j_call_top / j_call_top_species / j_call_top_identities "
+                "(implies --assign-germline; not with igblast backends)"
+            ),
+            rich_help_panel="Germline assignment",
+        ),
+    ] = 0,
+    top_v_genes: Annotated[
+        int,
+        typer.Option(
+            "--top-v-genes",
+            min=0,
+            help=(
+                "List each domain's N best V genes, each at its best allele's identity, as "
+                "v_gene_top / v_gene_top_species / v_gene_top_identities "
+                "(implies --assign-germline; not with igblast backends)"
+            ),
+            rich_help_panel="Germline assignment",
+        ),
+    ] = 0,
+    top_j_genes: Annotated[
+        int,
+        typer.Option(
+            "--top-j-genes",
+            min=0,
+            help=(
+                "List each domain's N best J genes, from every allowed species, as "
+                "j_gene_top / j_gene_top_species / j_gene_top_identities "
+                "(implies --assign-germline; not with igblast backends)"
+            ),
+            rich_help_panel="Germline assignment",
+        ),
+    ] = 0,
     # ── Execution ───────────────────────────────────────────────────
     ncpu: Annotated[
         int,
@@ -393,6 +445,11 @@ def annotate(
         _err.print(
             "[yellow]Warning:[/yellow] --mutations is ignored when --backend is 'igblastp' or 'igblastn'."
         )
+    if igblast_mode and (top_v_alleles or top_j_alleles or top_v_genes or top_j_genes):
+        _err.print(
+            "[yellow]Warning:[/yellow] --top-v-alleles / --top-j-alleles / --top-v-genes / "
+            "--top-j-genes are ignored when --backend is 'igblastp' or 'igblastn'."
+        )
 
     # Stdin streams as a lazy (id, seq) iterator after a one-line peek for
     # format detection; file paths flow through annotate() untouched.
@@ -424,6 +481,10 @@ def annotate(
                 fill_fwr1=fill_fwr1,
                 cdr_definition=cdr_definition.value if cdr_definition else None,
                 mutations=mutations,
+                top_v_alleles=top_v_alleles,
+                top_j_alleles=top_j_alleles,
+                top_v_genes=top_v_genes,
+                top_j_genes=top_j_genes,
                 species=species,
                 score_threshold=score_threshold,
                 backend=runner_backend,

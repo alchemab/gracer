@@ -426,21 +426,36 @@ def number_sequences_from_alignment(
     fill_fwr1: bool = False,
     cdr_definition: str | None = None,
     mutations: bool = False,
+    top_v_alleles: int = 0,
+    top_j_alleles: int = 0,
+    top_v_genes: int = 0,
+    top_j_genes: int = 0,
 ) -> list[SequenceResult]:
     """
     Apply a numbering scheme to sequences already aligned by run_hmmer.
     Returns list[SequenceResult].
 
-    ``assign_d_gene``, ``assign_c_gene``, ``fill_fwr1`` and ``mutations``
-    imply ``assign_germline``: D and C calls are scored against the species of
-    the winning V gene, and the FWR1 fill and the mutation lists are read from
-    the V and J calls, so they need V/J assignment to run first.
+    ``assign_d_gene``, ``assign_c_gene``, ``fill_fwr1``, ``mutations``,
+    and the ``top_*`` counts imply ``assign_germline``: D and C calls are
+    scored against the species of the winning V gene, and the FWR1 fill, the
+    mutation lists and the top-allele and top-gene lists are read from V/J
+    scoring, so they need it to run.
 
     ``cdr_definition`` (validated, and None when it is the scheme's own; see
     :func:`_validate_cdr_definition`) numbers each domain a second time under
     the definition's native scheme and reads the regions from that.
     """
-    assign_germline = assign_germline or assign_d_gene or assign_c_gene or fill_fwr1 or mutations
+    assign_germline = (
+        assign_germline
+        or assign_d_gene
+        or assign_c_gene
+        or fill_fwr1
+        or mutations
+        or top_v_alleles > 0
+        or top_j_alleles > 0
+        or top_v_genes > 0
+        or top_j_genes > 0
+    )
     native_scheme, region_prefix = (
         CDR_DEFINITIONS[cdr_definition] if cdr_definition is not None else (scheme, scheme)
     )
@@ -595,6 +610,10 @@ def number_sequences_from_alignment(
             assign_c_gene,
             fill_fwr1,
             mutations,
+            top_v_alleles,
+            top_j_alleles,
+            top_v_genes,
+            top_j_genes,
         )
         logger.debug(
             "[timing] Germline assignment (%d domains): %.3fs",

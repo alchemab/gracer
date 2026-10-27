@@ -187,6 +187,10 @@ class _NumberOpts(NamedTuple):
     fill_fwr1: bool
     cdr_definition: str | None
     mutations: bool = False
+    top_v_alleles: int = 0
+    top_j_alleles: int = 0
+    top_v_genes: int = 0
+    top_j_genes: int = 0
 
 
 def _run_hmmer_grouped(

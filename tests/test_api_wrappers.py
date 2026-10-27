@@ -395,6 +395,10 @@ class TestUnalignableSequences:
         "blank": "   ",
         "space": VH[:50] + " " + VH[50:],
         "nonascii": VH[:40] + "\u00e9" + VH[40:],
+        # An aligner reads a gap as a residue: it took IMGT 28-29 and shifted
+        # CDR1 two positions right, with end counting the gaps.
+        "gap": VH[:26] + "--" + VH[26:],
+        "dot": VH[:60] + "." + VH[60:],
     }
 
     @pytest.mark.parametrize("backend", ["hmmer", "nw"])
@@ -425,9 +429,10 @@ class TestUnalignableSequences:
     def test_alphabet(self):
         from gracer.numbering import is_alignable, unalignable_chars
 
-        assert is_alignable("EVQLvesgg*-._~XBZJOU")
+        assert is_alignable("EVQLvesgg*XBZJOU")
         assert is_alignable("")
         assert unalignable_chars("EV1Q L\u00e9") == "1 \u00e9"
+        assert unalignable_chars("EV-Q.L_~") == "-._~"
 
 
 class TestStreamSequenceIds:
@@ -446,6 +451,18 @@ class TestStreamSequenceIds:
     def test_two_item_lists_are_pairs(self):
         """``df[["id", "seq"]].values.tolist()`` gives lists, not tuples."""
         results = list(stream([["h1", VH], ["l1", VL]], backend="nw"))
+        assert [r.sequence_id for r in results] == ["h1", "l1"]
+        assert all(r.domains for r in results)
+
+    def test_mapping_reads_id_to_sequence(self):
+        """Iterating a dict gives its keys, which were numbered as sequences."""
+        results = list(stream({"h1": VH, "l1": VL}, backend="nw"))
+        assert [r.sequence_id for r in results] == ["h1", "l1"]
+        assert [r.sequence for r in results] == [VH, VL]
+        assert all(r.domains for r in results)
+
+    def test_number_accepts_a_mapping(self):
+        results = number({"h1": VH, "l1": VL}, backend="nw", ncpu=1)
         assert [r.sequence_id for r in results] == ["h1", "l1"]
         assert all(r.domains for r in results)
 
@@ -553,6 +570,33 @@ class TestAnnotate:
         annotate(self._fasta(tmp_path), str(outp), backend="nw", annotate_regions=True)
         header = outp.read_text().splitlines()[0].split("\t")
         assert "cdr3_aa" in header
+
+    @pytest.mark.parametrize("suffix", [".tsv", ".csv.gz", ".parquet"])
+    def test_path_outfile(self, tmp_path, suffix):
+        import pandas as pd
+
+        outp = tmp_path / f"out{suffix}"
+        annotate(self._fasta(tmp_path), outp, backend="nw")
+        df = (
+            pd.read_parquet(outp)
+            if suffix == ".parquet"
+            else pd.read_csv(outp, sep="\t" if suffix == ".tsv" else ",")
+        )
+        assert df["sequence_id"].tolist() == ["vh", "vl"]
+
+    @pytest.mark.parametrize("fmt", ["tsv", "csv", "parquet"])
+    def test_writers_take_a_path(self, tmp_path, fmt):
+        from gracer.output import writers
+
+        outp = tmp_path / f"out.{fmt}"
+        getattr(writers, f"airr_{fmt}_output")(number([VH], backend="nw", ncpu=1), outp)
+        assert outp.stat().st_size > 0
+
+    def test_mapping_input(self, tmp_path):
+        outp = tmp_path / "out.tsv"
+        annotate({"h1": VH, "l1": VL}, outp, backend="nw")
+        rows = [ln.split("\t") for ln in outp.read_text().splitlines()]
+        assert [row[rows[0].index("sequence_id")] for row in rows[1:]] == ["h1", "l1"]
 
     def test_iterable_input(self, tmp_path):
         outp = tmp_path / "out.tsv"

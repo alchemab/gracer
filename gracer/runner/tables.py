@@ -3,8 +3,9 @@ DataFrame and :func:`annotate` writes a file. Both are layered on runner's
 streaming path.
 """
 
+import os
 from pathlib import Path
-from typing import Any, Callable, Iterable, Iterator
+from typing import Any, Callable, Iterable, Iterator, Mapping
 
 from ..io import _check_not_input, _infer_output_format, _iter_id_seq_pairs
 from ..models import SequenceResult
@@ -129,8 +130,8 @@ def _tick_results(
 
 
 def annotate(
-    input: "Iterable[str] | Iterable[tuple[str, str]] | str | Path",
-    outfile: str,
+    input: "Mapping[str, str] | Iterable[str] | Iterable[tuple[str, str]] | str | Path",
+    outfile: "str | os.PathLike[str]",
     ncpu: int | None = None,
     scheme: str = "imgt",
     restrict: Iterable[str] | None = None,
@@ -150,7 +151,8 @@ def annotate(
     progress: "Callable[[int], None] | None" = None,
 ) -> None:
     """End-to-end file-in-file-out: reads ``input`` (FASTA/CSV/TSV/Parquet
-    path, iterable of sequences, or iterable of ``(id, seq)`` tuples), streams
+    path, iterable of sequences, iterable of ``(id, seq)`` tuples, or a mapping
+    of id to sequence), streams
     through gracer, and writes AIRR-format ``outfile``.
 
     Output format is inferred from ``outfile``'s suffix:
@@ -168,6 +170,7 @@ def annotate(
     See :func:`number` for shared parameter semantics (``backend``, ``species``,
     ``score_threshold``, ``ncpu``, ``batch_size``, etc.).
     """
+    outfile = os.fspath(outfile)
     fmt = _infer_output_format(outfile)
     _check_not_input(input, outfile)
     species = _validate_call(backend, scheme, restrict, cdr_definition, species, batch_size)

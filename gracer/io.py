@@ -8,6 +8,7 @@ import csv
 import gzip
 import string
 import sys
+from collections.abc import Mapping
 from itertools import chain
 from pathlib import Path
 from typing import Any, Generator, Iterable, Iterator, Union
@@ -238,13 +239,14 @@ def _csv_header(path: Path, delimiter: str, is_gz: bool) -> list[str]:
 
 
 def _iter_id_seq_pairs(
-    input: "Iterable[str] | Iterable[tuple[str, str]] | str | Path",
+    input: "Mapping[str, str] | Iterable[str] | Iterable[tuple[str, str]] | str | Path",
     sequence_column: str,
     id_column: str,
 ) -> Iterator[tuple[str, str]]:
-    """Normalise the four accepted input shapes into a stream of ``(id, seq)``:
+    """Normalise the five accepted input shapes into a stream of ``(id, seq)``:
 
     - ``str``/``Path``: dispatch to :func:`_stream_id_seq_from_file`.
+    - ``Mapping[str, str]``: its ``(id, seq)`` items, in the mapping's order.
     - ``Iterable[tuple[str, str]]`` (or two-item lists, as
       ``df.values.tolist()`` gives): passed through, a missing ID replaced by
       the row index as for tabular input.
@@ -262,6 +264,10 @@ def _iter_id_seq_pairs(
         ):
             yield id_, _upper(seq)
         return
+    if isinstance(input, Mapping):
+        # Iterating a dict gives its keys, which would be numbered as
+        # sequences without a word; read it as id -> sequence instead.
+        input = input.items()
 
     it: Iterator[Any] = iter(input)
     try:

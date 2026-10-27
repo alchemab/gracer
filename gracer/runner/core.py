@@ -12,7 +12,7 @@ import os
 import time
 from itertools import islice
 from pathlib import Path
-from typing import Any, Callable, Iterable, Iterator, TypeVar
+from typing import Any, Callable, Iterable, Iterator, Mapping, TypeVar
 
 from ..annotation.germline import _ensure_loaded
 from ..io import _iter_id_seq_pairs, _missing_input
@@ -249,7 +249,7 @@ def _prepare_run(
 
 
 def number(
-    sequences: "Iterable[str] | Iterable[tuple[str, str]] | str | Path",
+    sequences: "Mapping[str, str] | Iterable[str] | Iterable[tuple[str, str]] | str | Path",
     ncpu: int | None = None,
     scheme: str = "imgt",
     restrict: Iterable[str] | None = None,
@@ -267,14 +267,14 @@ def number(
     id_column: str = "sequence_id",
 ) -> GracerResults:
     """
-    Accepts amino-acid sequence strings, ``(id, sequence)`` pairs, or a
-    ``str`` / ``pathlib.Path`` pointing to a FASTA (.fa/.fasta/.faa/.fna[.gz]),
+    Accepts amino-acid sequence strings, ``(id, sequence)`` pairs, a mapping
+    of id to sequence, or a ``str`` / ``pathlib.Path`` pointing to a FASTA (.fa/.fasta/.faa/.fna[.gz]),
     AIRR TSV (.tsv), CSV (.csv), or Parquet (.parquet) file. Returns
     GracerResults, one SequenceResult per input sequence in the same order.
 
     Each result's ``sequence_id`` is the first token of its FASTA description,
     the tabular ``id_column`` value (else the row index), the ID of its
-    ``(id, sequence)`` pair, or the 0-based index of a plain sequence;
+    ``(id, sequence)`` pair or mapping key, or the 0-based index of a plain sequence;
     ``result.to_pandas()`` writes it to the ``sequence_id`` column.
 
     backend selects the alignment engine:
@@ -459,7 +459,7 @@ def number(
 
 
 def stream(
-    input: "Iterable[str] | Iterable[tuple[str, str]] | str | Path",
+    input: "Mapping[str, str] | Iterable[str] | Iterable[tuple[str, str]] | str | Path",
     ncpu: int | None = None,
     scheme: str = "imgt",
     restrict: Iterable[str] | None = None,

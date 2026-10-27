@@ -24,7 +24,7 @@ They share these parameters:
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `sequences` / `input` | iterable of `str` or `(id, str)`, or `str \| Path` | — | Amino-acid sequences (nucleotide for `backend="igblastn"`), `(id, sequence)` pairs, or a FASTA/TSV/CSV/Parquet path (optionally `.gz`) |
+| `sequences` / `input` | iterable of `str` or `(id, str)`, mapping of id to `str`, or `str \| Path` | — | Amino-acid sequences (nucleotide for `backend="igblastn"`), `(id, sequence)` pairs, a dict of id to sequence, or a FASTA/TSV/CSV/Parquet path (optionally `.gz`) |
 | `scheme` | `str` | `"imgt"` | `imgt`, `chothia`, `chothia_legacy`, `kabat`, `martin`, `aho` ([numbering-schemes.md](numbering-schemes.md)) |
 | `cdr_definition` | `str \| None` | `None` | CDR/FWR boundaries independent of `scheme`: `imgt`, `kabat`, `chothia`, `chothia_legacy`, `abm`, `contact`, `north`. Region strings, `junction_aa`, `v_region` and `j_region` follow it; numbering, D calls and position fields follow `scheme`. Antibody chains only, apart from `imgt` ([details](numbering-schemes.md#choosing-the-cdr-definition-separately---cdr-definition)) |
 | `restrict` | iterable of `str` | all chains | Chain types to accept: chain codes (`H`, `K`, `L`, `A`, `B`, `G`, `D`) or AIRR loci (`IGH` … `TRD`), any case |

@@ -168,7 +168,7 @@ def _maybe_warn_empty_filter(
 
 # ── Sequences no backend can align ───────────────────────────────────────────
 # A sequence with a character outside the amino-acid alphabet (a digit,
-# whitespace, other punctuation, a non-ASCII character) is not aligned and
+# whitespace, an alignment gap, other punctuation, a non-ASCII character) is not aligned and
 # comes out unannotated; see numbering.is_alignable. Checked on the main
 # process before dispatch, so pool workers need not report it.
 

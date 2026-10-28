@@ -172,6 +172,11 @@ def _maybe_warn_empty_filter(
 # comes out unannotated; see numbering.is_alignable. Checked on the main
 # process before dispatch, so pool workers need not report it.
 
+# Alignment gap marks. Gapped input usually comes from an MSA or IMGT-gapped
+# export, so every row is affected while the notice names only the first:
+# say how to fix it.
+_GAP_MARKS = frozenset("-._~")
+
 
 def _maybe_notify_unalignable(ids: Iterable[str], sequences: Iterable[str]) -> bool:
     """Warn about the first sequence in ``sequences`` that has characters no
@@ -181,10 +186,15 @@ def _maybe_notify_unalignable(ids: Iterable[str], sequences: Iterable[str]) -> b
         bad = unalignable_chars(seq)
         if bad:
             shown = "".join(dict.fromkeys(bad))
+            hint = (
+                " Remove alignment gaps before numbering, e.g. seq.replace('-', '')."
+                if _GAP_MARKS.intersection(bad)
+                else ""
+            )
             _warn(
                 f"sequence {sid!r} contains {shown!r}, which is not an "
                 "amino-acid code; sequences with characters outside the amino-acid "
-                "alphabet are left unannotated (annotated=F)."
+                f"alphabet are left unannotated (annotated=F).{hint}"
             )
             return True
     return False

@@ -416,6 +416,15 @@ class TestUnalignableSequences:
             number([("good", VH), ("digit", self.BAD["digit"])], backend="nw", ncpu=1)
         messages = [str(w.message) for w in caught if "amino-acid code" in str(w.message)]
         assert len(messages) == 1 and "'digit' contains '1'" in messages[0]
+        assert "alignment gaps" not in messages[0]
+
+    @pytest.mark.parametrize("key", ["gap", "dot"])
+    def test_gapped_input_is_told_to_remove_the_gaps(self, key):
+        """Gapped input is usually a whole MSA, so the one notice says the fix."""
+        from gracer import GracerWarning
+
+        with pytest.warns(GracerWarning, match="Remove alignment gaps before numbering"):
+            number([(key, self.BAD[key])], backend="nw", ncpu=1)
 
     def test_stream_warns_once_per_call(self):
         """stream() checks batch by batch; once it has warned it stops looking."""

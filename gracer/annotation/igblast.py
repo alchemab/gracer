@@ -360,8 +360,11 @@ def _check_available(tool: str) -> None:
     """Raise GracerError if *tool* (igblastp / igblastn) is not found in PATH."""
     if not shutil.which(tool):
         raise GracerError(
-            f"{tool} not found in PATH. Install NCBI IgBLAST "
-            f"(https://ncbi.github.io/igblast/) to use --backend {tool}."
+            f"{tool} not found in PATH. --backend {tool} needs NCBI IgBLAST and "
+            "BLAST+ ('conda install bioconda::igblast==1.22.0 "
+            "bioconda::blast==2.16.0'), then a database rebuild so it includes "
+            "the IgBLAST databases: 'gracer db export-lock && gracer db build "
+            "--build-config gracer-build.lock.yml --force'."
         )
 
 

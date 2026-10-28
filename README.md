@@ -6,7 +6,7 @@ Numbers antibody, TCR, camelid VHH and shark VNAR variable domains, calls their 
 - **Germline calls**: V and J (D and C optional) with identities, mismatches and per-position mutation lists, against a germline database you build from pinned IMGT/GENE-DB, OGRDB or IMGT/V-QUEST releases, or your own FASTA, and reproduce from a lockfile
 - **AIRR rearrangement output** (amino-acid subset) as TSV, CSV or Parquet, or a pandas DataFrame
 - **Fast, bounded memory**: ~26,000 sequences per second with HMMER3 and ~35,000 with the profile Needleman–Wunsch backend on a 10-core laptop; streaming keeps memory flat whatever the input size (under 1 GB at 10 cores)
-- **No external binaries**: HMMER3 runs in-process through [pyhmmer](https://pyhmmer.readthedocs.io); [NCBI IgBLAST](https://ncbi.github.io/igblast/) is available as an optional backend, for nucleotide input too
+- **No external binaries**: HMMER3 runs in-process through [pyhmmer](https://pyhmmer.readthedocs.io); [NCBI IgBLAST](https://ncbi.github.io/igblast/) is available as an optional backend, for nucleotide input too (installed separately; see [IgBLAST setup](docs/igblast.md#setup))
 - **Structures and ML**: renumber PDB/mmCIF files, and encode numbered sequences or language-model embeddings on a common position axis
 
 ---

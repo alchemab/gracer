@@ -163,8 +163,8 @@ def _build_igblast_dbs() -> None:
         shutil.rmtree(stale, ignore_errors=True)
     if not shutil.which("makeblastdb"):
         _report(
-            "[yellow]makeblastdb not found — skipping IgBLAST database build.[/yellow] "
-            "The igblastp/igblastn backends need NCBI BLAST+ on PATH and a rebuild."
+            "[dim]IgBLAST databases not built (makeblastdb not on PATH); they are "
+            "needed only for the igblastp/igblastn backends.[/dim]"
         )
         return
     _report("[bold cyan]\\[5/5][/bold cyan] Building IgBLAST databases...")

@@ -22,20 +22,45 @@ _TABULAR_READ_CHUNK = 10_000
 _CSV_BLOCK_BYTES = 1 << 22
 
 
+_SEQ_WHITESPACE = str.maketrans("", "", " \t\r\n")
+
+
+def parse_fasta(lines: Iterable[str]) -> Iterator[tuple[str, str]]:
+    """``(title, sequence)`` per FASTA record in *lines*: the header without
+    its ``>`` and trailing whitespace, and the sequence lines joined with all
+    whitespace removed, as Biopython's ``fasta`` parser reads them. Blank
+    lines before the first record are skipped; other text there raises
+    ValueError.
+
+    Not Biopython itself: importing ``Bio.SeqIO`` loads every format module it
+    has, ~80 ms of a one-sequence CLI run.
+    """
+    title: str | None = None
+    chunks: list[str] = []
+    for line in lines:
+        if line.startswith(">"):
+            if title is not None:
+                yield title, "".join(chunks).translate(_SEQ_WHITESPACE)
+            title = line[1:].rstrip()
+            chunks = []
+        elif title is not None:
+            chunks.append(line)
+        elif line.strip():
+            raise ValueError(
+                f"FASTA input must start with a '>' header line, found {line[:40].rstrip()!r}"
+            )
+    if title is not None:
+        yield title, "".join(chunks).translate(_SEQ_WHITESPACE)
+
+
 def read_fasta(filename: str) -> Generator[tuple[str, str], None, None]:
     """
     Read a fasta file (plain or gzipped) and yield (description, sequence) tuples.
     Streams records one at a time to avoid loading millions of sequences into memory.
     """
-    # Imported here, not at module scope: pool workers import this module
-    # (through runner.pool) and never read FASTA, and Biopython cost each
-    # ~50-90 ms of start-up.
-    from Bio import SeqIO
-
     opener = gzip.open(filename, "rt") if filename.endswith(".gz") else open(filename, "r")
     with opener as fh:
-        for r in SeqIO.parse(fh, "fasta"):
-            yield (r.description, str(r.seq))
+        yield from parse_fasta(fh)
 
 
 def _classify_suffix(path: Path) -> tuple[str, str, bool]:

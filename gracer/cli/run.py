@@ -99,10 +99,10 @@ def _stdin_id_seq_pairs(
         )
 
     if first.startswith(">"):
-        from Bio.SeqIO.FastaIO import SimpleFastaParser
+        from gracer.io import parse_fasta
 
         def _fasta() -> "Iterator[tuple[str, str]]":
-            for title, seq in SimpleFastaParser(itertools.chain([first], lines)):
+            for title, seq in parse_fasta(itertools.chain([first], lines)):
                 yield (title.split(None, 1)[0] if title.strip() else ""), seq
 
         return _fasta()

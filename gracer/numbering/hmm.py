@@ -33,7 +33,7 @@ from ..annotation.germline import (
 from ..exceptions import AlignmentError, DatabaseError
 from ..germline_db import key_to_label
 from ..loci import IG_CHAINS
-from ..paths import HMM_DIR
+from ..paths import HMM_DIR, INSTALL_MARKER
 from . import DELETE, INSERT, MATCH, AlignmentResult, StateVector, is_alignable
 
 
@@ -123,6 +123,10 @@ def _get_hmms(
     cache_key = (restrict, species)
     if cache_key not in _hmm_cache:
         hmm_file_path = HMM_DIR / "germline.hmm"
+        if INSTALL_MARKER.exists():
+            from ..germline_db.builder.config import interrupted_install_message
+
+            raise DatabaseError(interrupted_install_message(HMM_DIR.parent))
         if not hmm_file_path.exists():
             from ..germline_db.builder.config import missing_database_message
 
@@ -140,6 +144,13 @@ def _get_hmms(
                 hmms.append(hmm)
         _hmm_cache[cache_key] = hmms
     return _hmm_cache[cache_key]
+
+
+def _forget_database() -> None:
+    """Drop the HMMs read from the database and the lengths read from its
+    germlines; see germline_db.builder.pipeline._forget_loaded_database."""
+    _hmm_cache.clear()
+    get_hmm_length.cache_clear()
 
 
 @functools.cache

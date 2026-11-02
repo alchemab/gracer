@@ -20,7 +20,7 @@ from Bio import SeqIO
 from gracer.exceptions import CustomFastaError
 
 from .. import is_safe_species_key, label_to_key
-from .._imgt import GENE_PREFIXES, GERMLINE_AA_CHARS, IMGT_FIELDS, REGION_GENE
+from .._imgt import GENE_PREFIXES, GERMLINE_AA_CHARS, IMGT_FIELDS, REGION_GENE, partial_excluded
 from ..builder._common import _report
 from ..translate import _j_frame, _translate, _translate_gapped_nt
 
@@ -150,6 +150,8 @@ def process_custom_fasta(
     file_path: str | Path,
     output_dir: str | Path,
     is_nt: bool | None = None,
+    exclude_pseudogenes: bool = False,
+    exclude_partial: str = "none",
 ) -> set[str]:
     """
     Parse *file_path* (IMGT-formatted FASTA, NT or AA) and append each
@@ -157,6 +159,11 @@ def process_custom_fasta(
     under *output_dir*/fasta/.
 
     *is_nt*  None = auto-detect from sequence content, True/False = override.
+
+    *exclude_pseudogenes* and *exclude_partial* are the build's filters
+    (see ``alignments.formatting.read_alignment``). Records they remove are
+    skipped before the checks below, so a non-functional reference in a file
+    downloaded from IMGT does not fail the build it would never have reached.
 
     Returns the set of species keys (e.g. ``"Homo_sapiens"``) encountered.
 
@@ -184,6 +191,7 @@ def process_custom_fasta(
     bad_j: list[str] = []
     bad_species: list[str] = []
     bad_chars: list[str] = []
+    filtered = 0
 
     _preflight(Path(file_path))
 
@@ -209,6 +217,13 @@ def process_custom_fasta(
 
             if chain_type is None or gene_type is None:
                 header_skips.append(allele or record_id)
+                continue
+
+            functionality = fields.get("functionality", "").strip()
+            if (exclude_pseudogenes and functionality.strip("()[]") != "F") or partial_excluded(
+                fields.get("partial", ""), exclude_partial
+            ):
+                filtered += 1
                 continue
 
             sequence = str(record.seq)
@@ -262,6 +277,13 @@ def process_custom_fasta(
     errors: list[str] = []
 
     if written == 0:
+        if filtered and not (header_skips or bad_chars or bad_v or bad_j or bad_species):
+            raise CustomFastaError(
+                f"\n  - Every record in {file_name} ({filtered}) was removed by the "
+                "build filters: exclude_pseudogenes keeps functional ('F') genes "
+                "only, and exclude_partial drops references IMGT flags partial. "
+                "Relax them under filters: in a build config to keep these."
+            )
         hint = (
             " Check that FASTA headers follow the IMGT pipe-delimited format "
             "(>ACC|ALLELE|SPECIES|F|V-REGION|...)."
@@ -314,6 +336,11 @@ def process_custom_fasta(
         _report(
             f"  Warning: {file_name} — skipped {len(header_skips)} record(s) "
             "(unrecognised format or missing chain/region fields)"
+        )
+    if filtered:
+        _report(
+            f"  {file_name}: skipped {filtered} non-functional or partial record(s) "
+            "(exclude_pseudogenes / exclude_partial)"
         )
     _report(f"  {file_name}: wrote {written} sequences")
 

@@ -976,3 +976,34 @@ class TestUnreadableInput:
         f = self._write(tmp_path, b"\xef\xbb\xbf" + self._valid_record())
         written = process_custom_fasta(file_path=str(f), output_dir=str(tmp_path / "out"))
         assert written == {"Homo_sapiens"}
+
+
+class TestBuildFiltersApplyFirst:
+    """A file downloaded from IMGT carries pseudogenes that are not IMGT-gapped;
+    the build's filters drop them, so they must not fail the build first."""
+
+    def _write(self, path, *, pseudo_functionality="P"):
+        ok_v = _imgt_header("X1", "IGHV1-1*01", "Homo sapiens", "V-REGION")
+        pseudo_v = _imgt_header(
+            "X2", "IGHV1-2*01", "Homo sapiens", "V-REGION", functionality=pseudo_functionality
+        )
+        j = _imgt_header("X3", "IGHJ1*01", "Homo sapiens", "J-REGION")
+        path.write_text(
+            f">{ok_v}\n{_make_aa_v_seq()}\n>{pseudo_v}\nKKKK\n>{j}\n{_make_aa_j_seq()}\n"
+        )
+
+    def test_filtered_pseudogene_is_skipped_not_rejected(self, tmp_path):
+        fasta = tmp_path / "in.fa"
+        self._write(fasta)
+        with pytest.raises(CustomFastaError, match="not IMGT-gapped"):
+            process_custom_fasta(fasta, tmp_path / "out")
+        process_custom_fasta(fasta, tmp_path / "out2", exclude_pseudogenes=True)
+        written = (tmp_path / "out2" / "fasta" / "Homo_sapiens_HV.fasta").read_text()
+        assert "IGHV1-1*01" in written and "IGHV1-2*01" not in written
+
+    def test_everything_filtered_says_which_filter(self, tmp_path):
+        fasta = tmp_path / "in.fa"
+        header = _imgt_header("X1", "IGHV1-1*01", "Homo sapiens", "V-REGION", functionality="P")
+        fasta.write_text(f">{header}\n{_make_aa_v_seq()}\n")
+        with pytest.raises(CustomFastaError, match="removed by the build filters"):
+            process_custom_fasta(fasta, tmp_path / "out", exclude_pseudogenes=True)

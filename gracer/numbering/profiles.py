@@ -118,6 +118,12 @@ def _build_profiles() -> list[Profile]:
     return profiles
 
 
+def _forget_database() -> None:
+    """Drop the profiles derived from the database's HMMs; see
+    germline_db.builder.pipeline._forget_loaded_database."""
+    _profile_cache.clear()
+
+
 def _get_profiles() -> list[Profile]:
     if not _profile_cache:
         _profile_cache.append(_build_profiles())

@@ -109,6 +109,25 @@ _loaded = False
 _CDR3_SLICE = {"V": slice(104, 108), "J": slice(108, 117)}
 
 
+def _forget_database() -> None:
+    """Drop the loaded germlines and everything derived from them, so the next
+    call reads database.json again. Run after a build replaces the database
+    in this process (see germline_db.builder.pipeline)."""
+    global _loaded
+    _loaded = False
+    # Cleared in place: other modules hold references to these containers.
+    all_germlines.clear()
+    all_species.clear()
+    for cache in (
+        _germline_np,
+        _dc_germlines_np,
+        _species_mask_cache,
+        _j_motif_cache,
+        _encoding_cache,
+    ):
+        cache.clear()
+
+
 def _ensure_loaded() -> None:
     """Load database.json and build numpy matrices on first call; no-op thereafter."""
     global _loaded

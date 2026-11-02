@@ -146,7 +146,7 @@ Download germlines and build the HMM database. Name what to build with `--preset
 
 ### `gracer db info`
 
-Print build metadata (timestamp, version, SHA-256 hashes of the HMMs and germline table, sequence filters) for the current database, along with the sources and species that fed the build (read from its lockfile).
+Print build metadata (timestamp, version, SHA-256 hashes of the HMMs and germline table, sequence filters) for the current database, along with the sources and species that fed the build (read from its lockfile), and how many replaced databases' lockfiles are kept in its `history/` directory (see [Rebuilding](build-config.md#rebuilding)).
 
 ### `gracer db export-lock [PATH]`
 

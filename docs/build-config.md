@@ -37,7 +37,7 @@ For anything a preset doesn't cover (other species, strains, custom germlines), 
 
 ## Discovering available species
 
-`gracer db list-species` prints the species and loci in OGRDB, IMGT/GENE-DB and the IMGT/V-QUEST reference (latest releases), with per-locus V/J/D allele counts. Labels are shown exactly as they go under `ogrdb.species[*].label`, `gene_db.species[*].label` and `v_quest.species[*].label`.
+`gracer db list-species` prints the species and loci in OGRDB, IMGT/GENE-DB and the IMGT/V-QUEST reference (latest releases), with per-locus V/J/D allele counts. Labels match exactly, case included (a GENE-DB label the release does not carry fails the build, naming the closest labels it does). They are shown exactly as they go under `ogrdb.species[*].label`, `gene_db.species[*].label` and `v_quest.species[*].label`.
 
 - V-QUEST labels are its directory names, so some are groups (`Chondrichthyes`, `Teleostei`, `Nonhuman primates`) rather than species.
 - GENE-DB lists a strain row (`Bos taurus_Hereford`, that strain's alleles only) and a bare species row (`Mus musculus (+64 strains)`, its own records plus every strain's). Write the label without the `(+N strains)` note.
@@ -170,10 +170,11 @@ custom_fasta:
     sequence_type: nt
 ```
 
+- Records the build's `filters` remove (pseudogenes, partial references) are skipped before anything else is checked, so a file downloaded from IMGT can be used as it is.
 - Sequences must be IMGT-gapped (`.` for gaps; `-` is read as `.`). After translation every residue must be one of the 20 amino acids (D genes may also carry `X`); the build fails on an `X`, `*` or ambiguity code, including an NT codon containing `N`, and names the alleles.
 - Custom entries are processed after the other sources and not de-duplicated against them.
 - Relative paths resolve against the directory holding the config file; paths passed with `--custom-fasta` resolve against the working directory.
-- The lockfile records every custom FASTA the build used, `--custom-fasta` ones included, with its SHA-256. A rebuild checks each file against its hash before downloading anything and fails if one changed; delete its `sha256:` line to build from the edited file.
+- The lockfile records every custom FASTA the build used, `--custom-fasta` ones included, with its SHA-256. A rebuild checks each file against its hash before downloading anything and fails if one changed; rerun with `--allow-mismatch` to build from the edited file, and the lockfile that build writes records its new hash.
 
 ## Pinning versions
 
@@ -234,7 +235,7 @@ v_quest:
 ```
 
 - `export-lock` writes custom FASTA paths relative to the lockfile when the files sit in its directory or below, so a lockfile committed beside its FASTA files works from any checkout; other paths stay absolute.
-- A rebuild from a lockfile is hashed before it is installed. If a hash differs, the build fails, leaves the installed database as it was, and names the cause: a different gracer version, or (with matching versions) an upstream release that changed. `--allow-mismatch` (`allow_mismatch=True` in Python) installs the new build anyway; the lockfile it writes describes the new build. A lockfile without `database_sha256` is checked on `hmm_sha256` alone, and one with a newer `schema_version` than this gracer reads is refused.
+- A rebuild from a lockfile is hashed before it is installed. If a hash differs, the build fails, leaves the installed database as it was, and names the cause: a different gracer version, or (with matching versions) a custom FASTA or an upstream release that changed. A build that does reproduce says so. `--allow-mismatch` (`allow_mismatch=True` in Python) installs the new build anyway; the lockfile it writes describes the new build. A lockfile without `database_sha256` is checked on `hmm_sha256` alone, and one with a newer `schema_version` than this gracer reads is refused.
 - In Python, `gracer.export_lockfile()` / `gracer.export_lockfile("custom/path.yml")` does the same as `gracer db export-lock`.
 
 ## Database location
@@ -246,12 +247,24 @@ export GRACER_DB_DIR=~/.local/share/gracer/db
 gracer db build --preset antibody
 ```
 
+A build fails before downloading anything when it cannot write to the directory (a system-wide install, a container running as another user), and suggests `GRACER_DB_DIR`.
+
+## Rebuilding
+
+- A build replaces the installed database; it never adds to it. To add TCR germlines to an antibody database, name both: `gracer db build --preset antibody --preset tcr --force`. Without `--force`, the error names what the installed database holds.
+- One build at a time writes a database directory: a second build into the same directory, for example from a job array where every job builds on start-up, fails at once saying another build is running. The first installs a complete database. The lock is a file lock, so it has limits: on a network filesystem mounted without lock support (some Lustre and NFS setups) the build warns and runs unlocked, a few such filesystems accept the lock without enforcing it, and on Windows there is no lock. On shared cluster storage, run one build at a time.
+- Do not rebuild a database while jobs are numbering with it: a running job keeps what it has loaded, but pool workers it starts later read the new files, so one run could mix two databases. To change a shared database, build into a new directory (`GRACER_DB_DIR`) and point new jobs at it.
+- In Python, numbering after `build_database()` in the same process (a notebook) uses the new database.
+- A build that replaces a database keeps the replaced database's lockfile in `<database dir>/history/`, named by when that database was built (`gracer-build.2026-10-13T09-41-02Z.lock.yml`), and prints the command that rebuilds it. Overwriting a database therefore never loses the record of the one earlier results came from. Rebuilding an identical database keeps nothing, and nothing is pruned (each file is a few KB). `gracer db info` shows how many there are. A kept lockfile rebuilds the old database exactly only while its pinned releases are still published and with the gracer version that built it; otherwise the build reports the mismatch and needs `--allow-mismatch`.
+- A failed build leaves the installed database as it was. The new one is swapped in by a few renames at the very end; if the process dies during them (a kill, a power cut), numbering refuses the half-swapped database until a build completes, rather than reading germlines from two builds.
+- A build config is checked for keys gracer does not read (`locus:` for `loci:`, say), which fail the build with the key they most resemble rather than being silently ignored.
+
 ## Upgrading gracer
 
 A database built by an older gracer keeps working. When the major version differs (a 1.x database read by gracer 2.x), each run issues a one-time warning, since a new major version may number or annotate differently with the same germlines. To rebuild with the running version from the same germline releases, use the database's own lockfile:
 
 ```bash
-gracer db build --build-config <database dir>/gracer-build.lock.yml --force
+gracer db build --build-config <database dir>/gracer-build.lock.yml --force --allow-mismatch
 ```
 
-The warning prints the full path. A byte-identical rebuild installs with a warning that the code reading it has changed; a different one stops and leaves the old database in place unless `--allow-mismatch` is given. `gracer db info` shows the version a database was built with.
+The warning prints the full command. `--allow-mismatch` is part of it because a new gracer is not expected to reproduce the old build's hashes; the build still reports whether it did. `gracer db info` shows the version a database was built with.

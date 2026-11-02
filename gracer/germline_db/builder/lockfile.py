@@ -66,6 +66,7 @@ def _check_reproduces(
     cfg: dict[str, Any],
     build_info: dict[str, str],
     allow_mismatch: bool,
+    plan: "_SourcePlan | None" = None,
 ) -> None:
     """Fail when *cfg* is a lockfile whose hashes this build does not match.
 
@@ -85,6 +86,8 @@ def _check_reproduces(
         if expected.get(key) and expected[key] != build_info[key]
     ]
     if not mismatched:
+        if any(expected.get(key) for key, _ in _HASHED_FILES):
+            _report("[green]Reproduced the lockfile:[/green] database hashes match.")
         # An identical database says nothing about the code that reads it.
         if other_gracer:
             _report(
@@ -101,10 +104,7 @@ def _check_reproduces(
             f"{this_version}; a different gracer cannot be expected to reproduce it."
         )
     else:
-        cause = (
-            "gracer versions match, so an upstream germline release changed "
-            "since the lockfile was written."
-        )
+        cause = "gracer versions match, so " + _mismatch_cause(cfg, plan)
     message = (
         "this build does not reproduce the supplied lockfile.\n"
         + "\n".join(mismatched)
@@ -118,6 +118,35 @@ def _check_reproduces(
         "build instead, rerun with --allow-mismatch (CLI) or allow_mismatch=True "
         "(Python); the lockfile it writes records the new build."
     )
+
+
+def _mismatch_cause(cfg: dict[str, Any], plan: "_SourcePlan | None") -> str:
+    """What else can change a database between two builds by one gracer: a
+    custom FASTA (named when the lockfile pinned its hash, which then failed or
+    was overridden), or a germline release republished upstream."""
+    causes = []
+    if plan is not None:
+        changed = [
+            c.path.name
+            for c in plan.custom_fasta
+            if c.recorded_sha256 and c.recorded_sha256 != c.sha256
+        ]
+        unpinned = [c.path.name for c in plan.custom_fasta if not c.recorded_sha256]
+        if changed:
+            causes.append(
+                f"the custom FASTA {', '.join(changed)} differs from the file the "
+                "lockfile was built from"
+            )
+        if unpinned:
+            causes.append(
+                f"the custom FASTA {', '.join(unpinned)}, whose hash the lockfile "
+                "does not record, has changed"
+            )
+    if any((cfg.get(src) or {}).get("enabled") for src in ("gene_db", "ogrdb", "v_quest")):
+        causes.append("an upstream germline release was changed after it was pinned")
+    if not causes:
+        return "the inputs changed since the lockfile was written."
+    return " or ".join(causes) + "."
 
 
 def _write_lockfile(

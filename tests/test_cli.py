@@ -721,7 +721,11 @@ class TestDatabaseVersionNotice:
         db = self._db(tmp_path, "1.3.0")
         with pytest.warns(GracerWarning, match="built by gracer 1.3.0") as caught:
             notices._maybe_warn_db_version(db)
-        assert f"--build-config {db / 'gracer-build.lock.yml'} --force" in str(caught[0].message)
+        # --allow-mismatch: a new gracer is not expected to reproduce the old
+        # hashes, so without it the advised command fails.
+        assert f"--build-config {db / 'gracer-build.lock.yml'} --force --allow-mismatch" in str(
+            caught[0].message
+        )
 
     def test_no_database_is_quiet(self, notices, tmp_path, recwarn):
         notices._maybe_warn_db_version(tmp_path / "missing")

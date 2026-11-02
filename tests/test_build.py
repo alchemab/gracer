@@ -9,6 +9,7 @@ import yaml
 from typer.testing import CliRunner
 
 from gracer.cli import app
+from gracer.exceptions import DatabaseError
 from gracer.germline_db.builder.config import (
     _PRESET_GENEDB_VERSION,
     VALID_PRESETS,
@@ -552,8 +553,10 @@ class TestInstallIsCrashSafe:
         )
 
     def _leftovers(self):
-        db = DB_DIR
-        return sorted(p.name for p in db.iterdir() if p.name.startswith("."))
+        # .build.lock stays by design: it is the lock, not a staged entry.
+        return sorted(
+            p.name for p in DB_DIR.iterdir() if p.name.startswith(".") and p.name != ".build.lock"
+        )
 
     @pytest.mark.network
     @pytest.mark.usefixtures("preserve_test_database")
@@ -593,8 +596,9 @@ class TestInstallIsCrashSafe:
         else:
             patcher = mock.patch("os.replace", side_effect=exploding_replace)
 
+        # Reported as a DatabaseError (a CLI error line, not a traceback).
         with patcher:
-            with pytest.raises(OSError):
+            with pytest.raises(DatabaseError, match="previous database was kept"):
                 _build_database(force=True, build_config=str(config))
 
         assert self._fingerprint() == before, "database was not restored intact"
@@ -780,3 +784,254 @@ def test_downloads_retry_transient_failures():
     retry = session.get_adapter("https://example.org").max_retries
     assert retry.total == 3
     assert {429, 500, 502, 503, 504} <= set(retry.status_forcelist)
+
+
+class TestRebuildFriction:
+    """What a user hits when a database is already installed, a build is
+    already running, or the directory cannot be written."""
+
+    def test_existing_database_names_its_contents_and_how_to_combine(self):
+        from gracer.germline_db.builder.pipeline import _build_database
+
+        with pytest.raises(DatabaseError) as exc:
+            _build_database(presets=["tcr"])
+        message = str(exc.value)
+        assert "already installed" in message
+        assert "Homo sapiens" in message  # what the test database holds
+        assert "--preset antibody --preset tcr" in message
+        assert "--force" in message
+
+    def test_a_second_build_into_one_directory_is_refused(self, tmp_path, monkeypatch):
+        from gracer.germline_db.builder import pipeline
+
+        monkeypatch.setattr(pipeline, "_DB_DIR", tmp_path)
+        with pipeline._exclusive_build():
+            with pytest.raises(DatabaseError, match="another `gracer db build`"):
+                with pipeline._exclusive_build():
+                    pass
+        # Released on exit: the next build gets it.
+        with pipeline._exclusive_build():
+            pass
+
+    def test_filesystem_without_locks_builds_with_a_warning(self, tmp_path, monkeypatch):
+        import errno
+
+        from gracer.germline_db.builder import _common, pipeline
+
+        if not hasattr(pipeline, "fcntl"):
+            pytest.skip("no locking on Windows")
+
+        def no_locks(*_args):
+            raise OSError(errno.ENOLCK, "No locks available")
+
+        monkeypatch.setattr(pipeline, "_DB_DIR", tmp_path)
+        monkeypatch.setattr(pipeline.fcntl, "flock", no_locks)
+        messages: list[str] = []
+        entered = False
+        with _common._reporting(messages.append):
+            with pipeline._exclusive_build():
+                entered = True
+        assert entered
+        assert "does not support file locking (No locks available)" in messages[-1]
+
+    def test_unwritable_directory_fails_before_any_download(self, tmp_path, monkeypatch):
+        import os
+
+        from gracer.germline_db.builder import pipeline
+
+        if os.geteuid() == 0:
+            pytest.skip("root writes through permission bits")
+        db = tmp_path / "db"
+        db.mkdir()
+        db.chmod(0o500)
+        monkeypatch.setattr(pipeline, "_DB_DIR", db)
+        try:
+            with pytest.raises(DatabaseError, match="GRACER_DB_DIR"):
+                with pipeline._exclusive_build():
+                    pass
+        finally:
+            db.chmod(0o700)
+
+    def test_removing_igblast_without_makeblastdb_says_so(self, tmp_path, monkeypatch):
+        from gracer.germline_db.builder import _common, pipeline
+
+        igblast = tmp_path / "igblast"
+        igblast.mkdir()
+        monkeypatch.setattr(pipeline, "_IGBLAST_DB_DIR", igblast)
+        monkeypatch.setattr(pipeline, "_IGBLAST_NT_DB_DIR", tmp_path / "igblast_nt")
+        monkeypatch.setattr(pipeline.shutil, "which", lambda _name: None)
+        messages: list[str] = []
+        with _common._reporting(messages.append):
+            pipeline._build_igblast_dbs()
+        assert not igblast.exists()
+        assert "removed the previous IgBLAST databases" in messages[-1]
+
+
+class TestReplacedLockfileHistory:
+    """A --force rebuild keeps the replaced database's lockfile, so the
+    database a user's earlier results came from can be rebuilt."""
+
+    OLD = {"built_at": "2026-10-13T09:41:02Z", "hmm_sha256": "a" * 64, "database_sha256": "b" * 64}
+    NEW = {"built_at": "2026-11-02T10:00:00Z", "hmm_sha256": "c" * 64, "database_sha256": "d" * 64}
+
+    def _keep(self, monkeypatch, tmp_path, text, new_info):
+        from gracer.germline_db.builder import _common, pipeline
+
+        monkeypatch.setattr(pipeline, "_HISTORY_DIR", tmp_path / "history")
+        messages: list[str] = []
+        with _common._reporting(messages.append):
+            pipeline._keep_replaced_lockfile(text, new_info)
+        return pipeline, messages
+
+    def test_kept_under_its_build_date_with_the_rebuild_command(self, monkeypatch, tmp_path):
+        text = yaml.dump({"schema_version": 1, "build_info": self.OLD})
+        pipeline, messages = self._keep(monkeypatch, tmp_path, text, self.NEW)
+        kept = tmp_path / "history" / "gracer-build.2026-10-13T09-41-02Z.lock.yml"
+        assert kept.read_text() == text  # byte for byte, rebuildable as is
+        assert f"gracer db build --build-config {kept} --force" in messages[-1]
+        assert pipeline.previous_lockfiles() == [kept]
+
+    def test_rebuilding_the_same_database_keeps_nothing(self, monkeypatch, tmp_path):
+        text = yaml.dump({"build_info": self.OLD})
+        pipeline, messages = self._keep(monkeypatch, tmp_path, text, dict(self.OLD))
+        assert not messages
+        assert pipeline.previous_lockfiles() == []
+
+    def test_no_lockfile_to_keep_says_nothing(self, monkeypatch, tmp_path):
+        pipeline, messages = self._keep(monkeypatch, tmp_path, None, self.NEW)
+        assert not messages
+        assert pipeline.previous_lockfiles() == []
+
+    def test_a_write_failure_only_warns(self, monkeypatch, tmp_path):
+        (tmp_path / "history").write_text("a file where the directory should be")
+        text = yaml.dump({"build_info": self.OLD})
+        _, messages = self._keep(monkeypatch, tmp_path, text, self.NEW)
+        assert "could not keep the replaced database's lockfile" in messages[-1]
+
+
+class TestBuildForgetsTheReplacedDatabase:
+    """A build replaces the database on disk; numbering in the same process
+    (a notebook) must then read the new one, not what it cached."""
+
+    def test_caches_are_dropped_and_reload(self):
+        from gracer.annotation import germline
+        from gracer.germline_db.builder.pipeline import _forget_loaded_database
+        from gracer.numbering import hmm
+
+        germline._ensure_loaded()
+        hmm._get_hmms()
+        hmm.get_hmm_length(germline.all_species[0], "H")
+        species_before = list(germline.all_species)
+        assert germline._loaded and hmm._hmm_cache
+
+        _forget_loaded_database()
+        assert not germline._loaded
+        assert not germline.all_germlines and not germline.all_species
+        assert not germline._germline_np
+        assert not hmm._hmm_cache
+        assert hmm.get_hmm_length.cache_info().currsize == 0
+
+        germline._ensure_loaded()
+        assert germline.all_species == species_before
+
+
+class TestUnknownConfigKeys:
+    """An unread key changes what gets built without a word (`locus:` builds
+    every locus), so every level refuses keys it does not know."""
+
+    @pytest.mark.parametrize(
+        "cfg, match",
+        [
+            (
+                {"genedb": {"enabled": True}},
+                r"unknown key 'genedb' in the build config\. Did you mean 'gene_db'\?",
+            ),
+            (
+                {"gene_db": {"enabled": True, "verison": "latest", "species": ["Homo sapiens"]}},
+                r"'verison' in gene_db\. Did you mean 'version'\?",
+            ),
+            (
+                {
+                    "gene_db": {
+                        "enabled": True,
+                        "species": [{"label": "Homo sapiens", "locus": ["IGH"]}],
+                    }
+                },
+                r"'locus' in gene_db\.species entries\. Did you mean 'loci'\?",
+            ),
+            (
+                {"filters": {"exclude_pseudogene": True}, "custom_fasta": ["a.fa"]},
+                r"'exclude_pseudogene' in filters\. Did you mean 'exclude_pseudogenes'\?",
+            ),
+            (
+                {"custom_fasta": [{"path": "a.fa", "sha": "x"}]},
+                r"'sha' in custom_fasta entries\. Did you mean 'sha256'\?",
+            ),
+        ],
+    )
+    def test_refused_with_suggestion(self, cfg, match):
+        from gracer.germline_db.builder.config import _validate_build_config
+
+        with pytest.raises(DatabaseError, match=match):
+            _validate_build_config(cfg)
+
+    def test_every_preset_and_the_written_lockfile_pass(self):
+        from gracer.germline_db.builder.config import VALID_PRESETS, _validate_build_config
+
+        for preset in VALID_PRESETS:
+            _validate_build_config(_expand_presets([preset]))
+        _validate_build_config(yaml.safe_load((DB_DIR / "gracer-build.lock.yml").read_text()))
+
+
+class TestLockfileMismatchAdvice:
+    """Each way out of a failed reproduction is one step, and says why."""
+
+    def _fasta(self, tmp_path):
+        fasta = tmp_path / "mine.fa"
+        fasta.write_text(">a\nA\n")
+        return fasta
+
+    def test_changed_custom_fasta_points_at_allow_mismatch(self, tmp_path):
+        from gracer.germline_db.builder.steps import _plan_custom_fasta
+
+        self._fasta(tmp_path)
+        cfg = {"custom_fasta": [{"path": "mine.fa", "sha256": "0" * 64}]}
+        with pytest.raises(DatabaseError, match="rerun with --allow-mismatch"):
+            _plan_custom_fasta(cfg, tmp_path, [])
+        (planned,) = _plan_custom_fasta(cfg, tmp_path, [], allow_mismatch=True)
+        assert planned.recorded_sha256 == "0" * 64 != planned.sha256
+
+    def test_cause_names_the_changed_custom_fasta_not_upstream(self, tmp_path):
+        from gracer.germline_db.builder.lockfile import _mismatch_cause
+        from gracer.germline_db.builder.steps import _plan_custom_fasta
+
+        self._fasta(tmp_path)
+        cfg = {
+            "gene_db": {"enabled": False},
+            "custom_fasta": [{"path": "mine.fa", "sha256": "0" * 64}],
+        }
+        planned = _plan_custom_fasta(cfg, tmp_path, [], allow_mismatch=True)
+
+        class Plan:
+            custom_fasta = planned
+
+        cause = _mismatch_cause(cfg, Plan())
+        assert "mine.fa differs" in cause
+        assert "upstream" not in cause
+        assert "upstream" in _mismatch_cause({"gene_db": {"enabled": True}}, None)
+
+
+def test_numbering_refuses_a_database_mid_install(tmp_path, monkeypatch):
+    """A build killed between the install renames leaves new HMMs beside the
+    previous database.json; numbering must refuse that, not mix the two."""
+    from gracer.numbering import hmm
+
+    marker = tmp_path / ".install-incomplete"
+    marker.touch()
+    monkeypatch.setattr(hmm, "INSTALL_MARKER", marker)
+    hmm._forget_database()
+    try:
+        with pytest.raises(DatabaseError, match="interrupted while replacing it"):
+            hmm._get_hmms()
+    finally:
+        hmm._forget_database()

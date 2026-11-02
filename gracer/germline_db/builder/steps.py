@@ -1,6 +1,7 @@
 """Planning and fetching the germline sources a validated config names,
 then building the HMMs from them (build steps 1-4)."""
 
+import json
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator, NamedTuple
@@ -38,6 +39,16 @@ def _fetch_errors(reachable_as: str, failed_as: str) -> Iterator[None]:
             f"Could not reach {reachable_as} ({exc.__class__.__name__}). "
             "Check your network connection and try again."
         )
+    except json.JSONDecodeError:
+        # requests' JSONDecodeError subclasses this one. Caught before
+        # ValueError, which it also is, and whose bare message ("Expecting
+        # value: line 1 column 1") names neither the source nor the cause.
+        _fail(
+            f"{failed_as} download failed: the server's reply was not the JSON "
+            "listing expected. A proxy, firewall or captive portal answering in "
+            "the source's place is the usual cause; check that the machine can "
+            "reach github.com, then try again."
+        )
     except ValueError as exc:
         _fail(str(exc))
     except Exception as exc:
@@ -48,6 +59,7 @@ class _CustomFasta(NamedTuple):
     path: Path  # absolute
     sequence_type: str | None  # "nt" / "aa"; None = detect per record
     sha256: str  # of the file as read for this build
+    recorded_sha256: str | None  # what the config or lockfile pinned, if anything
 
 
 class _SourcePlan(NamedTuple):
@@ -81,13 +93,16 @@ def _plan_custom_fasta(
     cfg: dict[str, Any],
     base_dir: Path,
     cli_custom_fasta: list[str],
+    allow_mismatch: bool = False,
 ) -> list[_CustomFasta]:
     """Config entries (a path, or a mapping with 'path' and optional
     'sequence_type' and 'sha256') then --custom-fasta paths, which always
     auto-detect. Config paths resolve against *base_dir*, CLI ones against the
     working directory. Fails on a missing file, or on one whose content no
     longer matches the sha256 a lockfile recorded for it — caught here, before
-    any download, rather than as an unexplained database hash mismatch."""
+    any download, rather than as an unexplained database hash mismatch.
+    *allow_mismatch* turns that second failure into a warning, as it does the
+    database hash check the changed file would then fail."""
     entries: list[tuple[Path, str | None, str | None]] = []
     for item in cfg.get("custom_fasta") or []:
         if isinstance(item, str):
@@ -103,14 +118,21 @@ def _plan_custom_fasta(
             _fail(f"custom_fasta path not found: {path}")
         sha = _hash_file(path)
         if expected_sha and expected_sha != sha:
-            _fail(
+            changed = (
                 f"custom FASTA {path} has changed since the lockfile was written.\n"
                 f"  expected {expected_sha}\n"
-                f"  got      {sha}\n"
-                "To build from the file as it is now, delete its sha256 line from "
-                "the lockfile."
+                f"  got      {sha}"
             )
-        planned.append(_CustomFasta(path, sequence_type, sha))
+            if not allow_mismatch:
+                _fail(
+                    f"{changed}\nTo build from the file as it is now, rerun with "
+                    "--allow-mismatch (CLI) or allow_mismatch=True (Python); the "
+                    "lockfile that build writes records the file's new hash."
+                )
+            _report(
+                f"[yellow]Warning:[/yellow] {changed}\nBuilding from it anyway (allow_mismatch)."
+            )
+        planned.append(_CustomFasta(path, sequence_type, sha, expected_sha))
     return planned
 
 
@@ -118,6 +140,7 @@ def _plan_sources(
     cfg: dict[str, Any],
     base_dir: Path,
     cli_custom_fasta: list[str],
+    allow_mismatch: bool = False,
 ) -> _SourcePlan:
     """Flatten the validated config into per-source fetch lists; fails when
     nothing is configured or a custom FASTA path is missing."""
@@ -152,7 +175,7 @@ def _plan_sources(
             item["version"] = str(item.get("version") or vquest_global)
             vquest_species.append(item)
 
-    custom_fasta = _plan_custom_fasta(cfg, base_dir, cli_custom_fasta)
+    custom_fasta = _plan_custom_fasta(cfg, base_dir, cli_custom_fasta, allow_mismatch)
 
     plan = _SourcePlan(
         genedb_entries=genedb_entries,
@@ -275,7 +298,13 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
         for custom in plan.custom_fasta:
             is_nt = None if custom.sequence_type is None else custom.sequence_type == "nt"
             try:
-                process_custom_fasta(file_path=custom.path, output_dir=tmpdir, is_nt=is_nt)
+                process_custom_fasta(
+                    file_path=custom.path,
+                    output_dir=tmpdir,
+                    is_nt=is_nt,
+                    exclude_pseudogenes=plan.exclude_pseudogenes,
+                    exclude_partial=plan.exclude_partial,
+                )
             except CustomFastaError as exc:
                 _fail(str(exc))
 

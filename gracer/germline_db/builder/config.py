@@ -101,6 +101,18 @@ def missing_database_message(db_dir: Path) -> str:
     )
 
 
+def interrupted_install_message(db_dir: Path) -> str:
+    """What to do when a build died while swapping a new database into
+    *db_dir*, or one is swapping it right now."""
+    return (
+        f"the germline database at {db_dir} is being replaced, or a build was "
+        "interrupted while replacing it, so its files may come from two different "
+        "builds. If a `gracer db build` is running, wait for it and retry; "
+        "otherwise rebuild it (for example gracer db build --build-config "
+        f"{db_dir / 'gracer-build.lock.yml'} --force)."
+    )
+
+
 #: Germline releases the presets pin to, bumped with each gracer release. Pinning
 #: rather than tracking "latest" means two people on the same gracer get the same
 #: database from the same preset, without having to exchange a lockfile first —
@@ -257,6 +269,35 @@ _VERSION_FORMATS: dict[str, tuple[str, str]] = {
 }
 
 
+# The keys each level of a config or lockfile may carry. Anything else is
+# refused: an unread key is a silent change of meaning (`locus:` for `loci:`
+# builds every locus), which is the drift a build config exists to rule out.
+_TOP_LEVEL_KEYS = frozenset(
+    {"schema_version", "filters", "ogrdb", "gene_db", "v_quest", "custom_fasta", "build_info"}
+)
+_FILTER_KEYS = frozenset({"exclude_pseudogenes", "exclude_partial"})
+_SOURCE_KEYS = frozenset({"enabled", "version", "species"})
+_SPECIES_KEYS = {
+    "gene_db": frozenset({"label", "loci", "version"}),
+    "v_quest": frozenset({"label", "loci", "version"}),
+    "ogrdb": frozenset({"label", "loci", "strains", "set_versions"}),
+}
+_CUSTOM_FASTA_KEYS = frozenset({"path", "sequence_type", "sha256"})
+
+
+def _check_keys(mapping: dict[str, Any], allowed: frozenset[str], what: str) -> None:
+    """Fail on a key *mapping* has that *allowed* does not, naming the
+    closest allowed key when it looks like a typo."""
+    import difflib
+
+    for key in mapping:
+        if key in allowed:
+            continue
+        close = difflib.get_close_matches(str(key), sorted(allowed), n=1)
+        hint = f" Did you mean {close[0]!r}?" if close else ""
+        _fail(f"unknown key {key!r} in {what}.{hint} Allowed: {', '.join(sorted(allowed))}.")
+
+
 def _validate_build_config(cfg: dict[str, Any]) -> None:
     """Validate build config; raises DatabaseError on hard errors."""
     import re
@@ -280,10 +321,17 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
             "Upgrade gracer to build from this config."
         )
 
+    _check_keys(cfg, _TOP_LEVEL_KEYS, "the build config")
     ogrdb_cfg = _require_mapping(cfg.get("ogrdb"), "ogrdb")
     gene_db_cfg = _require_mapping(cfg.get("gene_db"), "gene_db")
     v_quest_cfg = _require_mapping(cfg.get("v_quest"), "v_quest")
-    _require_mapping(cfg.get("filters"), "filters")
+    _check_keys(_require_mapping(cfg.get("filters"), "filters"), _FILTER_KEYS, "filters")
+    for _src_name, _src_cfg in (
+        ("ogrdb", ogrdb_cfg),
+        ("gene_db", gene_db_cfg),
+        ("v_quest", v_quest_cfg),
+    ):
+        _check_keys(_src_cfg, _SOURCE_KEYS, _src_name)
 
     custom_fasta = cfg.get("custom_fasta")
     if custom_fasta is not None and not isinstance(custom_fasta, list):
@@ -295,6 +343,7 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
                 f"'path' key, got {_describe_type(item)} ({item!r})."
             )
         if isinstance(item, dict):
+            _check_keys(item, _CUSTOM_FASTA_KEYS, "custom_fasta entries")
             if not item.get("path"):
                 _fail(f"custom_fasta entry {item!r} has no 'path'.")
             if item.get("sequence_type") not in (None, "nt", "aa"):
@@ -348,6 +397,7 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
             _check_species_item(item, f"{_src_name}.species")
             if not isinstance(item, dict):
                 continue
+            _check_keys(item, _SPECIES_KEYS[_src_name], f"{_src_name}.species entries")
             _check_loci(item, f"{_src_name}.species")
             per_ver = item.get("version")
             if _src_name not in _VERSION_FORMATS or per_ver is None:

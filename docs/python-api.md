@@ -233,6 +233,8 @@ build_database(custom_fasta="my_v_genes.fasta")  # own germlines only, no downlo
 build_database(preset="vhh", force=True)  # replace an existing database
 ```
 
+A build replaces the installed database rather than adding to it, so name everything it should hold. `number()` and the other entry points read the new database straight away, in the same process too.
+
 | Parameter | Default | Description |
 | --- | --- | --- |
 | `preset` | `None` | `"antibody"`, `"tcr"`, `"vhh"`, `"vnar"`, `"vertebrate"`, or a list ([presets](build-config.md#presets)). Not with `build_config` |

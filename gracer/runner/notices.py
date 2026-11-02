@@ -113,8 +113,15 @@ def _db_version_message(db_dir: Path) -> str | None:
         f"the germline database at {db_dir} was built by gracer {built_with} "
         f"and you are running {running}. Rebuild it with this version, from the "
         "same germline releases: gracer db build --build-config "
-        f"{db_dir / 'gracer-build.lock.yml'} --force"
+        f"{db_dir / 'gracer-build.lock.yml'} --force --allow-mismatch "
+        "(a new gracer is not expected to reproduce the old build's hashes)"
     )
+
+
+def _forget_database() -> None:
+    """Forget which databases were checked; see
+    germline_db.builder.pipeline._forget_loaded_database."""
+    _db_version_message.cache_clear()
 
 
 def _maybe_warn_db_version(db_dir: Path | None = None) -> None:

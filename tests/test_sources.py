@@ -797,3 +797,63 @@ class TestJFrame:
         c = _classify_record(header, None)
         assert c is not None and c.j_frame == 0
         assert [aa for _, aa in _aa_records(c, self.IGLJ2A)] == ["VVFGGGTKLTVL"]
+
+
+class TestGenedbRequestedLabels:
+    """A label GENE-DB does not carry builds nothing, so it fails, and names
+    the label that was probably meant."""
+
+    CARRIED = {"Homo sapiens", "Mus musculus", "Mus musculus_C57BL/6", "Vicugna pacos"}
+
+    def _check(self, *labels):
+        from gracer.germline_db.sources.genedb import _check_labels_carried
+
+        _check_labels_carried(labels, self.CARRIED)
+
+    def test_carried_labels_pass(self):
+        self._check("Homo sapiens", "Mus musculus_C57BL/6")
+
+    def test_wrong_case_suggests_the_carried_spelling(self):
+        with pytest.raises(ValueError, match=r"'homo sapiens' \(did you mean 'Homo sapiens'\?\)"):
+            self._check("homo sapiens")
+
+    def test_typo_suggests_close_labels(self):
+        with pytest.raises(ValueError, match=r"'Homo sapien' \(did you mean 'Homo sapiens'\?\)"):
+            self._check("Homo sapien", "Mus musculus")
+
+    def test_main_fails_on_a_label_the_release_lacks(self, monkeypatch, tmp_path):
+        from gracer.germline_db.sources import genedb as fetch_genedb
+
+        monkeypatch.setattr(fetch_genedb, "resolve_release", lambda v: "2026-05-11_stub")
+        monkeypatch.setattr(
+            fetch_genedb,
+            "download_nt_fasta",
+            lambda d: ">A|IGHV1-2*01|Homo sapiens|F|V-REGION|||||||||| | \nATG\n",
+        )
+        with pytest.raises(ValueError, match="'Homo sapien'"):
+            fetch_genedb.main(species=[{"label": "Homo sapien"}], output_dir=tmp_path)
+
+
+def test_genedb_missing_date_lists_nearest_not_all():
+    from gracer.germline_db.sources.genedb import nearest_dates
+
+    dates = ["2013-01-20", "2020-01-31", "2026-08-31", "2026-09-07", "2026-09-14", "2026-09-21"]
+    assert nearest_dates(dates, "2026-09-10") == [
+        "2026-08-31",
+        "2026-09-07",
+        "2026-09-14",
+        "2026-09-21",
+    ]
+    assert nearest_dates(dates, "2000-01-01") == ["2013-01-20", "2020-01-31"]
+    assert nearest_dates(dates, "2030-01-01") == ["2026-09-14", "2026-09-21"]
+
+
+def test_non_json_reply_names_the_source_and_likely_cause():
+    import json
+
+    from gracer.exceptions import DatabaseError
+    from gracer.germline_db.builder.steps import _fetch_errors
+
+    with pytest.raises(DatabaseError, match="IMGT/GENE-DB download failed: .*proxy"):
+        with _fetch_errors("IMGT/GENE-DB", "IMGT/GENE-DB"):
+            raise json.JSONDecodeError("Expecting value", "<html>", 0)

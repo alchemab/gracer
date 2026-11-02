@@ -33,6 +33,15 @@ HMM_DIR = DB_DIR / "hmms"
 #: Germline sequences (IMGT-gapped V/J, raw D/C) used for germline assignment.
 GERMLINE_JSON = DB_DIR / "database.json"
 
+#: Present only while a build swaps a new database into place (or after one
+#: died doing so): the pieces may then come from two builds, so numbering
+#: refuses to read them. See ``germline_db.builder.pipeline._install``.
+INSTALL_MARKER = DB_DIR / ".install-incomplete"
+
+#: Lockfiles of the databases a build replaced, one per replaced build, so
+#: overwriting a database never loses the record needed to rebuild it.
+LOCKFILE_HISTORY_DIR = DB_DIR / "history"
+
 #: BLAST databases for the ``igblastp`` and ``igblastn`` backends.
 IGBLAST_DB_DIR = DB_DIR / "igblast"
 IGBLAST_NT_DB_DIR = DB_DIR / "igblast_nt"

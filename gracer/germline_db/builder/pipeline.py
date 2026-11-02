@@ -6,11 +6,14 @@ The steps live beside it: config.py (presets, validation), steps.py
 (planning, fetching, HMM building) and lockfile.py.
 """
 
+import errno
 import os
 import shutil
+import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Iterator, Sequence
 
 import yaml
 
@@ -28,7 +31,25 @@ from gracer.paths import DB_DIR as _DB_DIR
 from gracer.paths import HMM_DIR as _HMM_DIR
 from gracer.paths import IGBLAST_DB_DIR as _IGBLAST_DB_DIR
 from gracer.paths import IGBLAST_NT_DB_DIR as _IGBLAST_NT_DB_DIR
+from gracer.paths import INSTALL_MARKER as _INSTALL_MARKER
+from gracer.paths import LOCKFILE_HISTORY_DIR as _HISTORY_DIR
 from gracer.paths import PIPELINE_DIR as _PIPELINE_DIR
+
+if sys.platform != "win32":
+    import fcntl
+
+# Held for the length of a build, so two builds into one directory cannot
+# delete each other's staged files (see _exclusive_build).
+_BUILD_LOCK = ".build.lock"
+
+# Modules that cache what they read from the database, each with a
+# _forget_database() (see _forget_loaded_database).
+_DATABASE_CACHES = (
+    "gracer.annotation.germline",
+    "gracer.numbering.hmm",
+    "gracer.numbering.profiles",
+    "gracer.runner.notices",
+)
 
 
 def _build_database(
@@ -44,10 +65,14 @@ def _build_database(
     it against the lockfile supplied (if any), then install it and write the
     lockfile describing it."""
     with _reporting(reporter):
-        if _HMM_DIR.exists() and not force:
+        installed = _installed_contents() if _HMM_DIR.exists() else None
+        if installed is not None and not force:
+            holding = f", holding {installed}" if installed else ""
             _fail(
-                f"HMM database already exists at {_HMM_DIR}. Rebuild with --force "
-                "(CLI) or force=True (Python)."
+                f"a germline database is already installed at {_DB_DIR}{holding}.\n"
+                "A build replaces it rather than adding to it, so name everything the "
+                "new database should hold (e.g. --preset antibody --preset tcr), then "
+                "rebuild with --force (CLI) or force=True (Python)."
             )
         if presets and build_config:
             _fail("preset and build_config are mutually exclusive.")
@@ -58,19 +83,180 @@ def _build_database(
             )
 
         cfg, base_dir = _resolve_config(build_config, presets, bool(cli_custom_fasta), latest)
-        plan = _plan_sources(cfg, base_dir, cli_custom_fasta or [])
-        with tempfile.TemporaryDirectory() as tmp:
+        plan = _plan_sources(cfg, base_dir, cli_custom_fasta or [], allow_mismatch)
+        with _exclusive_build(), tempfile.TemporaryDirectory() as tmp:
+            if installed:
+                _report(f"Replacing the installed database, which holds {installed}.")
             tmpdir = Path(tmp)
             fetched = _fetch_sources(plan, tmpdir)
             _build_hmms(tmpdir, plan)
             build_info = _hash_build(tmpdir)
             # Before _install, so a lockfile that does not reproduce leaves the
             # live database untouched instead of replacing it.
-            _check_reproduces(cfg, build_info, allow_mismatch)
+            _check_reproduces(cfg, build_info, allow_mismatch, plan)
             _write_lockfile(tmpdir, plan, fetched, build_info)
-            _install(tmpdir)
-        _build_igblast_dbs()
+            replaced_lockfile = _read_installed_lockfile()
+            try:
+                _install(tmpdir)
+            except OSError as exc:
+                _fail(
+                    f"could not install the new database into {_DB_DIR}: {exc}. "
+                    "The previous database was kept."
+                )
+            _keep_replaced_lockfile(replaced_lockfile, build_info)
+            _forget_loaded_database()
+            _build_igblast_dbs()
         _report("[bold green]gracer database built successfully.[/bold green]")
+
+
+@contextmanager
+def _exclusive_build() -> Iterator[None]:
+    """Hold the database directory for this build alone, and find out before
+    anything is downloaded whether it can be written at all.
+
+    Two builds into one directory (a job array where every job builds on
+    start-up) would otherwise clear each other's staged files mid-install. The
+    lock is advisory and per open file, so the operating system drops it when
+    the build exits, however it exits. No locking on Windows, where fcntl does
+    not exist.
+    """
+    try:
+        _DB_DIR.mkdir(parents=True, exist_ok=True)
+        if not os.access(_DB_DIR, os.W_OK):
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+        handle = open(_DB_DIR / _BUILD_LOCK, "a")
+    except OSError as exc:
+        _fail(
+            f"cannot write to the germline database directory {_DB_DIR} "
+            f"({exc.strerror or exc}). Build into a directory you can write to by "
+            "setting GRACER_DB_DIR (e.g. GRACER_DB_DIR=~/gracer-db), and set it for "
+            "every gracer run that should use that database."
+        )
+    with handle:
+        if sys.platform != "win32":
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                _fail(
+                    f"another `gracer db build` is writing to {_DB_DIR}. Wait for it "
+                    "to finish; it installs a complete database. Rerun with --force "
+                    "afterwards only if you want this build instead."
+                )
+            except OSError as exc:
+                # Some network filesystems (Lustre, NFS) are mounted without
+                # lock support and refuse the call outright. The build is as
+                # safe there as it was before builds were locked: only two at
+                # once into one directory can clash.
+                _report(
+                    f"[yellow]Warning:[/yellow] the filesystem holding {_DB_DIR} "
+                    f"does not support file locking ({exc.strerror or exc}), so "
+                    "concurrent builds into it are not prevented; run one at a time."
+                )
+        yield
+
+
+def _forget_loaded_database() -> None:
+    """Make this process read the database just installed.
+
+    Numbering and germline calls cache what they read from the database for
+    the life of the process, so without this a ``number()`` after
+    ``build_database()`` in one session (a notebook, say) would go on using the
+    replaced germlines. Only modules already imported can hold anything, and
+    importing the rest here would cost the build pyhmmer and numpy for nothing.
+    """
+    for name in _DATABASE_CACHES:
+        module = sys.modules.get(name)
+        if module is not None:
+            module._forget_database()
+
+
+def _read_installed_lockfile() -> str | None:
+    """The installed database's lockfile, read before a build replaces it."""
+    try:
+        return (_DB_DIR / _LOCKFILE_NAME).read_text()
+    except OSError:
+        return None
+
+
+def _keep_replaced_lockfile(text: str | None, new_build_info: dict[str, str]) -> None:
+    """Save the lockfile of the database a build just replaced to the history
+    directory, named by when that database was built, and say how to rebuild
+    it. Nothing is kept when the replaced database is the one just built
+    (same hashes), so rebuilding one database repeatedly adds no duplicates.
+
+    Runs after the install: a build that fails keeps the old database live, so
+    there is nothing to record. Failing to write the copy only warns, since
+    the new database is already in place.
+    """
+    if not text:
+        return
+    try:
+        old = yaml.safe_load(text) or {}
+    except yaml.YAMLError:
+        old = {}
+    old_info = (old.get("build_info") if isinstance(old, dict) else None) or {}
+    if all(old_info.get(k) == new_build_info.get(k) for k in ("hmm_sha256", "database_sha256")):
+        return
+    stamp = str(old_info.get("built_at") or "unknown-date").replace(":", "-")
+    dest = _HISTORY_DIR / f"gracer-build.{stamp}.lock.yml"
+    try:
+        _HISTORY_DIR.mkdir(exist_ok=True)
+        if not dest.exists():
+            dest.write_text(text)
+    except OSError as exc:
+        _report(
+            f"[yellow]Warning:[/yellow] could not keep the replaced database's "
+            f"lockfile in {_HISTORY_DIR}: {exc}"
+        )
+        return
+    _report(
+        f"Previous database's lockfile kept at {dest}\n"
+        f"  (rebuild it with: gracer db build --build-config {dest} --force)"
+    )
+
+
+def previous_lockfiles() -> list[Path]:
+    """Lockfiles of the databases earlier builds replaced, oldest first."""
+    if not _HISTORY_DIR.is_dir():
+        return []
+    return sorted(_HISTORY_DIR.glob("gracer-build.*.lock.yml"))
+
+
+def _installed_contents() -> str:
+    """What the installed database holds, from its lockfile, as one line ('' if
+    that cannot be read: a database built before lockfiles, or a damaged one)."""
+    try:
+        sources = get_database_info().get("sources") or {}
+    except (DatabaseError, OSError, yaml.YAMLError):
+        return ""
+    return "; ".join(
+        f"{source}: {describe_source_entry(source, entry)}"
+        for source, entries in sources.items()
+        for entry in entries
+    )
+
+
+def describe_source_entry(source: str, entry: object) -> str:
+    """One-line summary of a species or custom-FASTA entry from a lockfile."""
+    if source == "custom_fasta":
+        if isinstance(entry, dict):
+            sha = entry.get("sha256")
+            return f"{entry.get('path')} (sha256 {sha[:12]}…)" if sha else str(entry.get("path"))
+        return str(entry)
+    if not isinstance(entry, dict):
+        return str(entry)
+    label = entry.get("label", "?")
+    qualifiers: list[str] = []
+    strains = entry.get("strains")
+    if strains:
+        qualifiers.append(", ".join(strains))
+    loci = entry.get("loci")
+    if loci:
+        qualifiers.append(", ".join(loci))
+    version = entry.get("version")
+    if version:
+        qualifiers.append(str(version))
+    return f"{label} ({'; '.join(qualifiers)})" if qualifiers else str(label)
 
 
 def _install(tmpdir: Path) -> None:
@@ -129,6 +315,10 @@ def _install(tmpdir: Path) -> None:
                 shutil.copytree(source, incoming(name))
             else:
                 shutil.copy(source, incoming(name))
+        # Marks the swap below: if the process dies partway (a kill, a power
+        # cut), live entries from two builds sit side by side, and numbering
+        # refuses to read them until a build completes.
+        _INSTALL_MARKER.touch()
         for name, _ in entries:
             live = _DB_DIR / name
             if live.exists():
@@ -141,10 +331,12 @@ def _install(tmpdir: Path) -> None:
             os.replace(_DB_DIR / name, incoming(name))
         for name in reversed(backed_up):
             os.replace(backup(name), _DB_DIR / name)
+        _INSTALL_MARKER.unlink(missing_ok=True)
         raise
     else:
         # Only once the swap has succeeded: if the rollback above fails
         # partway, the backups are the previous database and must survive.
+        _INSTALL_MARKER.unlink()
         for name, _ in entries:
             remove(backup(name))
     finally:
@@ -159,13 +351,23 @@ def _build_igblast_dbs() -> None:
     The previous build's BLAST databases are removed first, so a skipped or
     failed build leaves none rather than ones made from different germlines,
     which the igblast backends would otherwise use without complaint."""
+    had_igblast = _IGBLAST_DB_DIR.exists() or _IGBLAST_NT_DB_DIR.exists()
     for stale in (_IGBLAST_DB_DIR, _IGBLAST_NT_DB_DIR):
         shutil.rmtree(stale, ignore_errors=True)
     if not shutil.which("makeblastdb"):
-        _report(
-            "[dim]IgBLAST databases not built (makeblastdb not on PATH); they are "
-            "needed only for the igblastp/igblastn backends.[/dim]"
-        )
+        if had_igblast:
+            _report(
+                "[yellow]Warning:[/yellow] removed the previous IgBLAST databases, "
+                "which were built from the replaced germlines, and could not rebuild "
+                "them: makeblastdb is not on PATH. They are needed only for the "
+                "igblastp/igblastn backends; put NCBI BLAST+ on PATH and rebuild to "
+                "restore them."
+            )
+        else:
+            _report(
+                "[dim]IgBLAST databases not built (makeblastdb not on PATH); they are "
+                "needed only for the igblastp/igblastn backends.[/dim]"
+            )
         return
     _report("[bold cyan]\\[5/5][/bold cyan] Building IgBLAST databases...")
     try:

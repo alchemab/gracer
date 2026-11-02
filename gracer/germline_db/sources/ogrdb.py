@@ -31,6 +31,7 @@ import warnings
 from pathlib import Path
 from typing import Any
 
+from ...exceptions import GracerWarning
 from ...loci import IG_LOCI, LOCUS_TO_CHAIN
 from .. import label_to_key
 from .._imgt import make_header
@@ -251,13 +252,16 @@ def _resolve_set_version(
     available = {int(v) for v in get_germline_set_versions(gset_id)}
     if str(version).lower() == "latest":
         if not available:
-            warnings.warn(f"No versions found for {set_name}; skipping", stacklevel=3)
+            warnings.warn(
+                f"No versions found for {set_name}; skipping", GracerWarning, stacklevel=3
+            )
             return None
         return max(available)
     if int(version) not in available:
         warnings.warn(
             f"Version {int(version)} not available for {set_name} "
             f"(available: {sorted(available)}); skipping",
+            GracerWarning,
             stacklevel=3,
         )
         return None
@@ -407,7 +411,9 @@ def fetch_species(
             set_record_count += 1
 
         if set_record_count == 0:
-            warnings.warn(f"Skipping empty germline set: {set_name} v{set_ver}", stacklevel=2)
+            warnings.warn(
+                f"Skipping empty germline set: {set_name} v{set_ver}", GracerWarning, stacklevel=2
+            )
             continue
 
         resolved_set_versions[set_name] = set_ver

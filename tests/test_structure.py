@@ -6,7 +6,11 @@ The fixtures in tests/test_structures/ are unmodified RCSB entries:
 - 1MEL.pdb.gz: camel VHH (A, B) with lysozyme (L, M), in PDB format.
 - 1X9Q.cif.gz: 4m5.3 scFv, VL-linker-VH in one chain A.
 - 1AO7.cif.gz: A6 TCR (D alpha, E beta) with HLA-A2 (A, B) and Tax peptide (C).
-- 1FH5.cif.gz: Fab whose CDR-H3 residues 97-105 have no density.
+- 1FH5.cif.gz: Fab whose CDR-H3 residues 97-105 have no density and are
+  missing from the deposited sequence too.
+- 5IES.cif.gz: VRC01c-HuGL2 Fab (H, L) with eOD-GT8 (G), Kabat-numbered; light
+  residues 27A-27H (CDR-L1) have no density but are listed in the deposited
+  sequence.
 """
 
 import gzip
@@ -16,13 +20,21 @@ from pathlib import Path
 import pytest
 from Bio.PDB import MMCIFParser, PDBParser
 from Bio.PDB.Atom import Atom
+from Bio.PDB.MMCIF2Dict import MMCIF2Dict
 from Bio.PDB.Residue import Residue
 from typer.testing import CliRunner
 
 from gracer.cli import app
 from gracer.exceptions import GracerError, SchemeError
 from gracer.models import DomainResult, SequenceResult
-from gracer.structure import DOMAIN_OFFSET, _assign, _read, renumber
+from gracer.structure import (
+    DOMAIN_OFFSET,
+    _check_numberable,
+    _deposited,
+    _Missing,
+    _read,
+    renumber,
+)
 
 STRUCTURES = Path(__file__).parent / "test_structures"
 FV = STRUCTURES / "1FVC.cif.gz"
@@ -30,6 +42,7 @@ VHH = STRUCTURES / "1MEL.pdb.gz"
 SCFV = STRUCTURES / "1X9Q.cif.gz"
 TCR = STRUCTURES / "1AO7.cif.gz"
 GAPPED = STRUCTURES / "1FH5.cif.gz"
+LISTED_GAP = STRUCTURES / "5IES.cif.gz"
 
 runner = CliRunner()
 
@@ -103,8 +116,9 @@ class TestUnnumberedResidues:
 
     def test_leading_residue_counts_down_to_zero(self, scfv_imgt):
         chain = scfv_imgt.structure[0]["A"]
-        first = scfv_imgt.chains["A"].domains[0].start
-        assert first == 1
+        # Residues 1-13 (a tag) have no density but are in the deposited
+        # sequence; the first observed one, 14, sits just before the VL.
+        assert scfv_imgt.chains["A"].domains[0].start == 14
         assert _protein(chain)[0].id[1:] == (0, " ")
 
     def test_second_domain_is_offset(self, scfv_imgt):
@@ -113,12 +127,13 @@ class TestUnnumberedResidues:
         assert [d.chain_type for d in result.domains] == ["K", "H"]
         assert (_at(chain, 23), _at(chain, 104)) == ("CYS", "CYS")
         assert (_at(chain, DOMAIN_OFFSET + 23), _at(chain, DOMAIN_OFFSET + 104)) == ("CYS", "CYS")
-        # The linker continues the first domain's numbering past IMGT 128.
+        # The linker continues the first domain's numbering past IMGT 128;
+        # residues 125-148 have no density, so the observed rest of it, 149-152,
+        # reads 151-154 (VL 126-128, then linker 129-150 unobserved).
         linker = [
             r.new_resseq for r in scfv_imgt.residues if r.domain is None and r.resname != "HOH"
         ]
-        between = [n for n in linker if 128 < n < DOMAIN_OFFSET]
-        assert between == list(range(129, 129 + len(between)))
+        assert [n for n in linker if 128 < n < DOMAIN_OFFSET] == [151, 152, 153, 154]
         ids = [r.id[1:] for r in _protein(chain)]
         assert len(ids) == len(set(ids))
 
@@ -160,6 +175,39 @@ class TestMissingDensity:
     def test_complete_chains_report_no_breaks(self, fv_chothia):
         assert fv_chothia.chain_breaks == []
 
+    @pytest.mark.parametrize("scheme, k30", [("imgt", (36, " ")), ("chothia", (30, "F"))])
+    def test_listed_missing_residues_keep_their_places(self, scheme, k30):
+        # Light Lys30 follows the eight unobserved CDR-L1 residues. Numbered from
+        # the observed residues alone it moves up the CDR (IMGT 28, Chothia 28).
+        result = renumber(LISTED_GAP, scheme=scheme)
+        light = result.structure[0]["L"]
+        assert _at(light, *k30) == "LYS"
+        assert result.chain_breaks == []
+        old = {(r.old_resseq, r.old_icode.strip()) for r in result.residues if r.chain == "L"}
+        assert (27, "A") not in old
+
+    def test_unlisted_missing_residues_are_numbered_from_the_observed(self):
+        structure = _read(LISTED_GAP)
+        structure.header["missing_residues"] = []
+        result = renumber(structure)
+        assert _at(result.structure[0]["L"], 28) == "LYS"
+        assert [(b.chain, b.before, b.after) for b in result.chain_breaks] == [
+            ("L", (27, " "), (30, " "))
+        ]
+
+    def test_out_of_order_numbering_keeps_the_observed_residues(self):
+        # IMGT-numbered files run 112A, 112 in CDR3: residue numbers cannot
+        # place a missing residue, so none is added.
+        residues = [
+            Residue((" ", n, i), "GLY", " ") for n, i in [(111, " "), (112, "A"), (112, " ")]
+        ]
+        missing = [
+            {"model": None, "res_name": "ALA", "chain": "H", "ssseq": 113, "insertion": None}
+        ]
+        assert _deposited("H", residues, missing) == residues
+        ordered = residues[:1] + residues[2:]
+        assert [type(x) for x in _deposited("H", ordered, missing)] == [Residue, Residue, _Missing]
+
 
 class TestWriting:
     @pytest.mark.parametrize("name", ["out.pdb", "out.cif", "out.cif.gz", "out.pdb.gz"])
@@ -177,7 +225,20 @@ class TestWriting:
             fv_chothia.save(io.StringIO())
         buf = io.StringIO()
         fv_chothia.save(buf, fmt="pdb")
-        assert buf.getvalue().startswith(("ATOM", "HETATM", "MODEL", "REMARK"))
+        assert buf.getvalue().startswith("CRYST1")
+        assert "\nATOM  " in buf.getvalue()
+
+    @pytest.mark.parametrize("source", [FV, VHH])
+    @pytest.mark.parametrize("name", ["out.pdb", "out.cif"])
+    def test_unit_cell_is_kept(self, source, name, tmp_path):
+        result = renumber(source)
+        path = tmp_path / name
+        result.save(path)
+        reread = _read(path)
+        assert reread.header["cell"] == result.structure.header["cell"]
+        assert reread.header["cell"]["space_group"] in ("P 1 21 1", "P 21 21 21")
+        if name.endswith(".cif"):
+            assert MMCIF2Dict(str(path))["_cell.length_a"]
 
     def test_pdb_refuses_long_chain_ids(self, fv_chothia, tmp_path):
         structure = fv_chothia.structure.copy()
@@ -198,12 +259,12 @@ class TestWriting:
 
 
 class TestErrors:
-    def test_two_letter_insertion_code_is_refused(self):
-        residues = [Residue((" ", i + 1, " "), "GLY", " ") for i in range(2)]
-        domain = DomainResult(
-            numbering=[((110, " "), "G"), ((111, "AA"), "G")],
+    @staticmethod
+    def _domain(numbering):
+        return DomainResult(
+            numbering=numbering,
             start=0,
-            end=1,
+            end=len(numbering) - 1,
             chain_type="H",
             species="Homo sapiens",
             scheme="imgt",
@@ -211,9 +272,19 @@ class TestErrors:
             bitscore=100.0,
             top_score=100.0,
         )
+
+    def test_two_letter_insertion_code_is_refused(self):
+        residues = [Residue((" ", i + 1, " "), "GLY", " ") for i in range(2)]
+        domain = self._domain([((110, " "), "G"), ((111, "AA"), "G")])
         result = SequenceResult("GG", [domain], 100.0, [])
-        with pytest.raises(SchemeError, match="111AA"):
-            _assign("H", residues, result, "imgt")
+        with pytest.raises(SchemeError, match=r"chain H residue 2 \(GLY\) numbers as 111AA"):
+            _check_numberable(["H"], [result], {"H": residues}, "imgt")
+
+    def test_domain_the_scheme_dropped_is_refused(self):
+        # Partial renumbering would look complete; nothing is renumbered instead.
+        result = SequenceResult("G" * 120, [], 100.0, [], unnumbered_domains=1)
+        with pytest.raises(SchemeError, match="could not number.*--scheme imgt"):
+            _check_numberable(["H"], [result], {"H": []}, "kabat")
 
     def test_igblast_backend_is_refused(self):
         with pytest.raises(GracerError, match="numbering backend"):

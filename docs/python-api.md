@@ -171,7 +171,7 @@ result.chain_breaks  # [ChainBreak(chain, domain, before, after, distance)]
 result.structure  # the renumbered Bio.PDB Structure
 ```
 
-Renumbers the antibody and TCR chains of a PDB or mmCIF file (optionally gzipped) or a Biopython `Structure` (copied, not modified), as `gracer renumber` does; see the [CLI reference](cli-reference.md#gracer-renumber-renumber-a-structure) for how residues outside a domain, multi-domain chains, missing density and insertion codes are handled. `restrict`, `species`, `score_threshold` and `backend` (`"hmmer"` or `"nw"`) are as for `number()`. `result.residues` lists `ResidueMapping(chain, resname, old_resseq, old_icode, new_resseq, new_icode, domain, locus)`.
+Renumbers the antibody and TCR chains of a PDB or mmCIF file (optionally gzipped) or a Biopython `Structure` (copied, not modified), as `gracer renumber` does; see the [CLI reference](cli-reference.md#gracer-renumber-renumber-a-structure) for how residues outside a domain, multi-domain chains, missing density and insertion codes are handled. `restrict`, `species`, `score_threshold` and `backend` (`"hmmer"` or `"nw"`) are as for `number()`. `result.residues` lists `ResidueMapping(chain, resname, old_resseq, old_icode, new_resseq, new_icode, domain, locus)`. `result.chains` holds each chain's `SequenceResult` for its deposited sequence, missing residues included when the file lists them (a Biopython structure's `header["missing_residues"]` is read the same way); `result.chain_breaks` lists the gaps it does not account for. A domain that would need a two-letter insertion code, or that the scheme cannot number at all, raises `SchemeError` before anything is renumbered.
 
 ---
 

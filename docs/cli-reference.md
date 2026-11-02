@@ -95,7 +95,7 @@ curl -s https://example.org/reads.fasta.gz | gunzip | gracer - -o output.parquet
 gracer renumber [OPTIONS] STRUCTURE
 ```
 
-Rewrite the residue numbers of every antibody / TCR chain in a PDB (`.pdb`, `.ent`) or mmCIF (`.cif`, `.mmcif`) file, optionally gzipped, to their positions under `--scheme`, so structures can be compared position by position. Every protein chain is numbered in one pass; chains with no domain (antigen, MHC) are written unchanged. Only the first model is written.
+Rewrite the residue numbers of every antibody / TCR chain in a PDB (`.pdb`, `.ent`) or mmCIF (`.cif`, `.mmcif`) file, optionally gzipped, to their positions under `--scheme`, so structures can be compared position by position. Every protein chain is numbered in one pass; chains with no domain (antigen, MHC) are written unchanged. Only the first model is written, with the unit cell and space group when the input has them; other header records (SEQRES, disulfides, secondary structure, other mmCIF categories) are not carried over.
 
 | Option | Description |
 | --- | --- |
@@ -109,14 +109,14 @@ Rewrite the residue numbers of every antibody / TCR chain in a PDB (`.pdb`, `.en
 
 Residues outside a numbered domain get numbers that cannot collide with it:
 
-- **Before the first domain** (tags, a stray N-terminal residue): counting down to 0, so the residue just before the domain is 0.
+- **Before the first domain** (tags, a stray N-terminal residue): counting down to 0, so the residue just before the domain is 0 (or below, if the residues between are listed as missing).
 - **After a domain** (constant domain, linker, C-terminal tag): counting up from one past the scheme's last position (IMGT 129, Kabat light 108, Chothia heavy 114, AHo 150), or past the domain's last numbered position if that is higher.
 - **A second domain in the same chain** (scFv, bispecific, single-chain TCR) is offset by 1000: an scFv's VL keeps IMGT 1–128, its linker continues from 129, and its VH reads 1001–1128.
 - **Waters and ligands** keep their numbers unless a protein residue now holds that number; those few move past the chain's highest number (and appear in `--map`).
 
-**Missing density.** A gap in the structure is numbered from the observed residues only, so the alignment treats the missing ones as deletions. For a short gap in a framework that is right. For a disordered CDR the residues after the gap can land a few positions early (they fill the CDR from its N-terminal side). Each break inside a domain (backbone C–N over 2 Å) is reported on stderr.
+**Missing density.** Residues the file lists as missing (mmCIF `_pdbx_poly_seq_scheme`, PDB `REMARK 465`) are numbered with the rest of the deposited sequence and left out of the output, so the residues either side keep their places; numbers after them skip the missing ones. This matters because a CDR's numbering depends on its length: numbered from the observed residues alone, a gap in a Chothia or Kabat CDR almost always relabels its neighbours, and even a framework gap can shift a residue. A gap the file does not list (or a numbering that does not increase along the chain, as in IMGT-numbered files, so missing residues cannot be placed) is numbered from the observed residues only, and each such break inside a domain (backbone C–N over 2 Å) is reported on stderr.
 
-**Insertion codes.** PDB and mmCIF hold one character. A residue that would need gracer's two-letter codes (more than 26 insertions at one position, possible for very long IMGT CDR-H3s) is an error naming the residue.
+**Insertion codes.** PDB and mmCIF hold one character. A domain that would need gracer's two-letter codes (more than 26 insertions at one position: an IMGT-defined heavy CDR3 over 36 residues under Chothia, Kabat or Martin, 58 under AHo, 65 under IMGT) is an error naming the chain and residue and a scheme that covers it, and nothing is written: a structure with one chain left in its old numbering would look complete. A domain the scheme cannot number at all (a CDR3 past its two-letter limit, or a VNAR outside IMGT) is the same error.
 
 ```bash
 gracer renumber 1fvc.cif -s chothia -o 1fvc_chothia.pdb --map 1fvc_chothia.tsv

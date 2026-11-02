@@ -149,6 +149,11 @@ left out of `SequenceResult.domains` and counted in
 as an `annotated=F` row, with `top_score` kept, and a `GracerWarning` names the
 scheme. Re-run with `-s imgt` to number these sequences.
 
+Structure files hold one-letter insertion codes only, so `gracer renumber`
+stops 26 residues sooner (heavy CDR3s of 65 under IMGT, 58 under AHo, 36 under
+Chothia / Kabat / Martin). A longer one, or one the scheme declines, is an
+error rather than a chain left in its old numbering, and nothing is written.
+
 No published scheme defines codes beyond single letters: Kabat's tables go up to
 H100K. Continuing with `AA`–`ZZ` matches AntPack's Kabat and Martin numbering.
 ANARCI declines these CDR3s instead.

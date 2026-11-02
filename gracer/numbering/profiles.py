@@ -1,8 +1,9 @@
 """Germline profiles shared by both alignment backends.
 
 Everything here is pure numpy: the PSSM/gap-cost extraction from the pyhmmer
-HMMs, the chain-class bucket definitions, and the pre-classifier's decision
-rule. The numba kernels that consume these live in ``profile_nw``.
+HMMs, the chain-class bucket definitions, the pre-classifier's decision rule,
+and its scorer for small batches (:func:`scan_targets`). The numba kernels
+that consume these live in ``profile_nw``.
 
 The split exists so importing ``gracer.runner.core`` does not pull numba. A numba
 import costs ~44 MB resident — 44% of a fully-loaded worker — and the hmmer
@@ -14,6 +15,7 @@ is ~395 MB saved on every hmmer run. Import these names from here, not from
 
 from __future__ import annotations
 
+import sys
 from collections import defaultdict
 from typing import NamedTuple
 
@@ -21,6 +23,7 @@ import numpy as np
 import pyhmmer.plan7
 
 from ..loci import VNAR_SPECIES_LABELS
+from . import is_alignable
 from .hmm import _as_str, _get_hmms, _split_hmm_name
 
 _AA_ORDER = "ACDEFGHIKLMNPQRSTVWY"
@@ -287,6 +290,93 @@ def _decide_species(
                 species = seen[key] = frozenset(n for n, k in zip(names, mask) if k)
             out[i] = species
     return out
+
+
+def _scan_targets_from_scores(
+    scores: np.ndarray,
+    seq_lens: np.ndarray,
+    profiles: list[Profile],
+    bucket_cols: list[tuple[str, np.ndarray]],
+) -> list[tuple[str, frozenset[str]] | None]:
+    """The bucket and species decisions on a (sequences, profiles) matrix of
+    ungapped scores, as :func:`scan_targets` returns them."""
+    buckets = _decide_buckets(scores, seq_lens, bucket_cols)
+    species = _decide_species(scores, buckets, profiles, bucket_cols)
+    return [None if b is None or sp is None else (b, sp) for b, sp in zip(buckets, species)]
+
+
+# Residues × profiles a process scores in numpy before scan_targets moves to
+# the numba kernel for good. The kernel's first call in a process costs ~0.3 s
+# to import numba and load it from its disk cache (~1.5 s with no cache), most
+# of a one-sequence run's start-up; numpy takes ~0.27 µs per residue × profile,
+# ~14x the kernel. This budget is about that load (~400 heavy chains against an
+# antibody + VHH + VNAR build's 19 profiles), so a process that only ever sees
+# a few sequences never loads numba, and one that sees many loses at most the
+# budget's ~0.27 s to numpy.
+_NUMPY_PRECLASS_BUDGET_CELLS = 1_000_000
+_numpy_cells_spent = 0
+_BREAK = np.float32(-1e30)
+
+
+def _ungapped_scores_numpy(
+    encs: list[np.ndarray], pssms: np.ndarray, lengths: np.ndarray
+) -> np.ndarray:
+    """``profile_nw._ungapped_scores_batch`` in numpy, bit for bit: the same
+    float32 add and max per cell, one residue of every sequence per step.
+
+    An unknown residue (and the padding past a shorter sequence) reads a row
+    of ``_BREAK``, which the floor at 0 turns into the kernel's reset. Columns
+    past a profile's length are zero in ``pssms`` and dropped at the end.
+    """
+    n = len(encs)
+    n_prof, _, m = pssms.shape
+    length = max((len(e) for e in encs), default=0)
+    seq = np.full((n, length), len(_AA_ORDER), dtype=np.intp)
+    for i, e in enumerate(encs):
+        seq[i, : len(e)] = np.where(e < 0, len(_AA_ORDER), e)
+    table = np.concatenate([pssms, np.full((n_prof, 1, m), _BREAK, np.float32)], axis=1)
+    prev = np.zeros((n_prof, n, m + 1), dtype=np.float32)
+    cur = np.zeros_like(prev)
+    best = np.zeros((n_prof, n, m), dtype=np.float32)
+    for i in range(length):
+        row = cur[:, :, 1:]
+        np.add(prev[:, :, :m], table[:, seq[:, i], :], out=row)
+        np.maximum(row, np.float32(0.0), out=row)
+        np.maximum(best, row, out=best)
+        prev, cur = cur, prev
+    best *= np.arange(m)[None, None, :] < lengths[:, None, None]
+    out: np.ndarray = best.max(axis=2).T
+    return out
+
+
+def _numba_scorer_loaded() -> bool:
+    """Whether this process has already paid for the numba scorer."""
+    profile_nw = sys.modules.get(f"{__package__}.profile_nw")
+    return profile_nw is not None and bool(profile_nw._ungapped_scores_batch.signatures)
+
+
+def scan_targets(
+    seqs: list[str],
+    profiles: list[Profile],
+    ncpu: int = 1,
+) -> list[tuple[str, frozenset[str]] | None]:
+    """:func:`profile_nw.predict_scan_targets`, scored in numpy while the
+    process is within :data:`_NUMPY_PRECLASS_BUDGET_CELLS` and the numba kernel
+    is not loaded yet, so a small hmmer run never imports numba."""
+    global _numpy_cells_spent
+    if not profiles:
+        return [None] * len(seqs)
+    cells = sum(map(len, seqs)) * len(profiles)
+    if _numpy_cells_spent + cells > _NUMPY_PRECLASS_BUDGET_CELLS or _numba_scorer_loaded():
+        from .profile_nw import predict_scan_targets
+
+        return predict_scan_targets(seqs, profiles, ncpu)
+    _numpy_cells_spent += cells
+    encs = [_encode(s if is_alignable(s) else "") for s in seqs]
+    pssms, lengths = _stack_pssms(profiles)
+    scores = _ungapped_scores_numpy(encs, pssms, lengths)
+    seq_lens = np.array([len(e) for e in encs], dtype=np.int64)
+    return _scan_targets_from_scores(scores, seq_lens, profiles, _bucket_columns(profiles))
 
 
 def _bucket_columns(profiles: list[Profile]) -> list[tuple[str, np.ndarray]]:

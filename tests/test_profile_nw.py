@@ -29,8 +29,10 @@ from gracer.numbering.profiles import (
     _AA_IDX,
     _get_profiles,
     _stack_pssms,
+    _ungapped_scores_numpy,
     bucket_profiles,
     get_filtered_profiles,
+    scan_targets,
 )
 
 
@@ -346,6 +348,49 @@ class TestPreClassifier:
         for i, enc in enumerate(encs):
             for j, p in enumerate(profiles):
                 assert batch[i, j] == _ungapped_score(enc, p.pssm)
+
+    def test_numpy_scores_match_kernel_exactly(self):
+        # The floor/margin rules compare scores directly, so the small-batch
+        # numpy scorer must give the kernel's scores bit for bit, across
+        # unknown residues, ragged lengths and empty sequences.
+        profiles = self._all()
+        seqs = [VH, VL, LYSOZYME, VH[:40] + "X" + VH[41:], "", "W", "XX", VH + "X" + VL]
+        encs = [_encode(s) for s in seqs]
+        offsets = np.zeros(len(encs) + 1, dtype=np.int64)
+        np.cumsum([len(e) for e in encs], out=offsets[1:])
+        pssms, lengths = _stack_pssms(profiles)
+        kernel = _ungapped_scores_batch(np.concatenate(encs), offsets, pssms, lengths)
+        assert np.array_equal(_ungapped_scores_numpy(encs, pssms, lengths), kernel)
+
+    def test_scan_targets_matches_predict_scan_targets(self, monkeypatch):
+        import gracer.numbering.profiles as profiles_mod
+
+        profiles = self._all()
+        seqs = [VH, VL, LYSOZYME, VH + "GGGGSGGGGSGGGGS" + VL, "", "VH*"]
+        expected = predict_scan_targets(seqs, profiles)
+        # profile_nw is loaded here, so force the numpy path explicitly.
+        monkeypatch.setattr(profiles_mod, "_numba_scorer_loaded", lambda: False)
+        monkeypatch.setattr(profiles_mod, "_numpy_cells_spent", 0)
+        assert scan_targets(seqs, profiles) == expected
+        assert profiles_mod._numpy_cells_spent == sum(map(len, seqs)) * len(profiles)
+
+    def test_scan_targets_moves_to_the_kernel_past_its_budget(self, monkeypatch):
+        import gracer.numbering.profile_nw as profile_nw
+        import gracer.numbering.profiles as profiles_mod
+
+        calls = []
+        real = profile_nw.predict_scan_targets
+        monkeypatch.setattr(
+            profile_nw, "predict_scan_targets", lambda *a: calls.append(1) or real(*a)
+        )
+        monkeypatch.setattr(profiles_mod, "_numba_scorer_loaded", lambda: False)
+        cells = len(VH) * len(self._all())
+        monkeypatch.setattr(profiles_mod, "_NUMPY_PRECLASS_BUDGET_CELLS", cells)
+        monkeypatch.setattr(profiles_mod, "_numpy_cells_spent", 0)
+        first = scan_targets([VH], self._all())
+        assert not calls  # within the budget: numpy
+        assert scan_targets([VH], self._all()) == first
+        assert calls == [1]  # the budget is spent: the kernel from here on
 
     def test_vectorised_bucket_decision_matches_per_row(self):
         # Random scores around the floor and margin, plus exact ties and

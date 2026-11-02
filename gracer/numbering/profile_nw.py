@@ -39,9 +39,9 @@ from .profiles import (
     ProfileBuckets,
     _bucket_columns,
     _decide_bucket,
-    _decide_buckets,
     _decide_species,
     _encode,
+    _scan_targets_from_scores,
     _stack_pssms,
     bucket_profiles,
     get_filtered_profiles,
@@ -194,9 +194,7 @@ def predict_scan_targets(
         np.cumsum([len(e) for e in encs], out=offsets[1:])
         flat = np.concatenate(encs) if encs else np.empty(0, dtype=np.int32)
         scores = _ungapped_scores_batch(flat, offsets, pssms, lengths)
-        buckets = _decide_buckets(scores, np.diff(offsets), bucket_cols)
-        species = _decide_species(scores, buckets, profiles, bucket_cols)
-        return [None if b is None or sp is None else (b, sp) for b, sp in zip(buckets, species)]
+        return _scan_targets_from_scores(scores, np.diff(offsets), profiles, bucket_cols)
 
     return [r for part in map_chunks(_chunk_classify, seqs, ncpu) for r in part]
 

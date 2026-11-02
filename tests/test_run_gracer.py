@@ -746,12 +746,31 @@ class TestNumbaIsNotImportedEagerly:
         )
         assert out == "False", "a single-bucket hmmer run imported numba"
 
-    def test_multi_bucket_hmmer_run_does_import_numba(self):
-        # The converse: spanning buckets needs the ungapped pre-classifier,
-        # which is a numba kernel. Pinned so the guard above cannot pass by
-        # accidentally disabling pre-classification.
+    def test_small_multi_bucket_hmmer_run_never_imports_numba(self):
+        # Spanning buckets needs the ungapped pre-classifier; on a small batch
+        # it scores in numpy, since importing numba and loading the kernel
+        # would be most of the run's start-up. The FASTA input pins that
+        # reading one does not import Biopython either.
+        out = self._in_subprocess(
+            "import sys, tempfile, gracer\n"
+            "VH = ('QVQLVQSGVEVKKPGASVKVSCKASGYTFTNYYMYWVRQAPGQGLEWMGGINPSNGGTNFNE'\n"
+            "      'KFKNRVTLTTDSSTTTAYMELKSLQFDDTAVYYCARRDYRFDMGFDYWGQGTTVTVSS')\n"
+            "with tempfile.NamedTemporaryFile('w', suffix='.fasta', delete=False) as fh:\n"
+            "    fh.write('>a\\n' + VH + '\\n')\n"
+            "[r] = gracer.number(fh.name, ncpu=1, backend='hmmer')\n"
+            "assert r.domains[0].chain_type == 'H'\n"
+            "print('numba' in sys.modules, 'Bio' in sys.modules)"
+        )
+        assert out == "False False"
+
+    def test_large_multi_bucket_hmmer_run_does_import_numba(self):
+        # The converse, with the numpy budget at 0 standing in for a large batch.
+        # Pinned so the guards above cannot pass by accidentally disabling
+        # pre-classification.
         out = self._in_subprocess(
             "import sys, gracer\n"
+            "import gracer.numbering.profiles as profiles\n"
+            "profiles._NUMPY_PRECLASS_BUDGET_CELLS = 0\n"
             "VH = ('QVQLVQSGVEVKKPGASVKVSCKASGYTFTNYYMYWVRQAPGQGLEWMGGINPSNGGTNFNE'\n"
             "      'KFKNRVTLTTDSSTTTAYMELKSLQFDDTAVYYCARRDYRFDMGFDYWGQGTTVTVSS')\n"
             "gracer.number([VH] * 20, ncpu=1, backend='hmmer')\n"

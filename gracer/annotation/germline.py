@@ -84,7 +84,9 @@ all_species: list[str] = []
 
 # Layout: _germline_np[(gene_type, chain_type)] = {'names': [(sp, gene), ...],
 #                                                   'matrix': ndarray (n_genes, 128),
-#                                                   'nongap': ndarray (n_genes, 128) float32}
+#                                                   'nongap': ndarray (n_genes, 128) float32,
+#                                                   'cdr3_len': ndarray (n_genes,) int32,
+#                                                   'junction': ndarray (n_genes, 128) bool, added by _junction}
 _germline_np: dict[tuple[str, str], Any] = {}
 
 # D/C genes use variable-length raw AA sequences rather than the 128-state
@@ -130,8 +132,7 @@ def _ensure_loaded() -> None:
     )
     for gene_type in ("V", "J"):
         for chain_type, by_species in all_germlines.get(gene_type, {}).items():
-            nt = all_germlines.get(f"{gene_type}_nt", {}).get(chain_type, {})
-            entry = _vj_matrix(gene_type, chain_type, by_species, nt)
+            entry = _vj_matrix(gene_type, by_species)
             if entry is not None:
                 _germline_np[(gene_type, chain_type)] = entry
     for gene_type, build in (("D", _d_table), ("C", _c_length_groups)):
@@ -151,26 +152,15 @@ def has_c_references(species: list[str] | None = None) -> bool:
     )
 
 
-def _vj_matrix(
-    gene_type: str,
-    chain_type: str,
-    by_species: dict[str, dict[str, str]],
-    nt: dict[str, dict[str, str]],
-) -> dict[str, Any] | None:
-    """The (n_genes, 128) matrix, its non-gap mask, per-gene CDR3 counts and
-    junction mask (see _junction_columns) for one V or J chain type."""
+def _vj_matrix(gene_type: str, by_species: dict[str, dict[str, str]]) -> dict[str, Any] | None:
+    """The (n_genes, 128) matrix, its non-gap mask and per-gene CDR3 counts for
+    one V or J chain type. Its junction mask is built on first use (_junction)."""
     names: list[tuple[str, str]] = []
     rows: list[Any] = []
-    junction: list[Any] = []
     for species, alleles in by_species.items():
         for gene, seq in alleles.items():
             names.append((species, gene))
             rows.append(np.frombuffer(seq.encode("ascii"), dtype=np.uint8))
-            mask = np.zeros(IMGT_N_STATES, dtype=bool)
-            mask[_junction_columns(gene_type, chain_type, seq, nt.get(species, {}).get(gene))] = (
-                True
-            )
-            junction.append(mask)
     if not rows:
         return None
     mat: Any = np.vstack(rows)
@@ -179,8 +169,24 @@ def _vj_matrix(
         "matrix": mat,
         "nongap": (mat != ord("-")).astype(np.float32),
         "cdr3_len": (mat[:, _CDR3_SLICE[gene_type]] != ord("-")).sum(axis=1).astype(np.int32),
-        "junction": np.vstack(junction),
     }
+
+
+def _junction(gene_type: str, chain_type: str) -> Any:
+    """The (n_genes, 128) junction mask (see _junction_columns) of
+    ``_germline_np[(gene_type, chain_type)]``, built on first use. Only
+    germline calling reads it, and building it translates every nucleotide
+    germline in pure Python: ~60 ms of every process's start-up otherwise."""
+    entry = _germline_np[(gene_type, chain_type)]
+    if "junction" not in entry:
+        rows = all_germlines[gene_type][chain_type]
+        nt = all_germlines.get(f"{gene_type}_nt", {}).get(chain_type, {})
+        mask = np.zeros(entry["matrix"].shape, dtype=bool)
+        for i, (species, gene) in enumerate(entry["names"]):
+            seq_nt = nt.get(species, {}).get(gene)
+            mask[i, _junction_columns(gene_type, chain_type, rows[species][gene], seq_nt)] = True
+        entry["junction"] = mask
+    return entry["junction"]
 
 
 # ── Junction-adjacent positions ───────────────────────────────────────────────
@@ -845,7 +851,7 @@ def _assign_j_genes(
             j_data["nongap"],
             j_names,
             exclude=~_species_mask_cache[j_cache_key],
-            junction=j_data["junction"],
+            junction=_junction("J", chain_type),
             encoding=_encoding(j_data["matrix"], ("J", chain_type)),
         )
         for (local_idx, global_idx), (hit, mismatch, row) in zip(species_domain_pairs, best):
@@ -857,7 +863,12 @@ def _assign_j_genes(
             results[global_idx]["j_cdr3_residues"] = int(j_data["cdr3_len"][row])
             if mutations:
                 muts, ambiguous = _mutation_list(
-                    query_arr[local_idx], j_data["matrix"], row, j_data["junction"], hit, index
+                    query_arr[local_idx],
+                    j_data["matrix"],
+                    row,
+                    _junction("J", chain_type),
+                    hit,
+                    index,
                 )
                 results[global_idx]["j_mutations"] = muts
                 results[global_idx]["j_mutations_ambiguous"] = ambiguous
@@ -922,7 +933,7 @@ def _batch_germline_assignment(
         v_nongap = v_data["nongap"][sp_indices]
         v_names = [v_data["names"][i] for i in sp_indices]
         v_cdr3_len = v_data["cdr3_len"][sp_indices]
-        v_junction = v_data["junction"][sp_indices]
+        v_junction = _junction("V", chain_type)[sp_indices]
 
         for chunk_start in range(0, len(indices), _chunk):
             chunk_idx = indices[chunk_start : chunk_start + _chunk]

@@ -745,6 +745,39 @@ class TestFetchVquestMainReturnShape:
         assert resolved == [{"label": "Chondrichthyes", "version": "202631-1"}]
 
 
+class TestVquestTcrLoci:
+    """TCR germlines are built for human and mouse only by default; a V-QUEST
+    entry that names TCR loci asks for them, so it overrides that default."""
+
+    _TRAV = ">A|TRAV1-1*01|Macaca mulatta|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+
+    @pytest.fixture(autouse=True)
+    def _stub_network(self, monkeypatch):
+        from gracer.germline_db.sources import vquest as fetch_vquest
+
+        monkeypatch.setattr(
+            fetch_vquest,
+            "resolve_release",
+            lambda v: ("2026-08-17_VQUEST_202631-1", "202631-1"),
+        )
+        monkeypatch.setattr(fetch_vquest, "_download_fasta", lambda *a: self._TRAV)
+
+    def test_explicit_tcr_loci_override_the_human_mouse_default(self, tmp_path):
+        from gracer.germline_db.sources import vquest as fetch_vquest
+
+        _, written = fetch_vquest.main(
+            species=[{"label": "Macaca mulatta", "loci": ["TRA"]}], output_dir=tmp_path
+        )
+        assert written == {"Macaca_mulatta"}
+        assert (tmp_path / "fasta" / "Macaca_mulatta_AV.fasta").exists()
+
+    def test_bare_label_keeps_the_default(self, tmp_path):
+        from gracer.germline_db.sources import vquest as fetch_vquest
+
+        _, written = fetch_vquest.main(species=[{"label": "Macaca mulatta"}], output_dir=tmp_path)
+        assert written == set()
+
+
 class TestPartialFlag:
     """IMGT's partial field must survive the fetchers' header rewrite, or
     exclude_partial cannot see it. It used to be written empty, so the filter

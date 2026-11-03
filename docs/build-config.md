@@ -98,11 +98,13 @@ custom_fasta: []
 
 ### Restricting chain types
 
-The optional `loci:` key on a species entry limits which chain types are downloaded: `IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD`. Omitting it includes every available chain. A requested label and locus that ends up without both V and J genes builds no HMM, and the build warns about it.
+The optional `loci:` key on a species entry limits which chain types are downloaded: `IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD`. Omitting it includes every IG locus the source has, but TCR loci only for human and mouse. Naming TCR loci (e.g. `loci: [TRA, TRB]`) builds them for any species on GENE-DB and V-QUEST; OGRDB carries IG loci only. A requested label and locus that ends up without both V and J genes builds no HMM, and the build warns about it.
 
 ```yaml
 - label: "Sus scrofa"
-  loci: [IGH, IGK, IGL]       # IG only; skip TCR
+  loci: [IGH]                 # heavy chains only
+- label: "Macaca mulatta"
+  loci: [IGH, IGK, IGL, TRA, TRB]   # TCR too, which a bare label leaves out
 ```
 
 ## Germline sources

@@ -57,9 +57,10 @@ def read_fasta(filename: str) -> Generator[tuple[str, str], None, None]:
     """
     Read a fasta file (plain or gzipped) and yield (description, sequence) tuples.
     Streams records one at a time to avoid loading millions of sequences into memory.
+    The file is read as UTF-8, like tabular input; a byte-order mark is dropped.
     """
-    opener = gzip.open(filename, "rt") if filename.endswith(".gz") else open(filename, "r")
-    with opener as fh:
+    opener = gzip.open if filename.lower().endswith(".gz") else open
+    with opener(filename, "rt", encoding="utf-8-sig") as fh:
         yield from parse_fasta(fh)
 
 

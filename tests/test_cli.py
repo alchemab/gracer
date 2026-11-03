@@ -459,7 +459,7 @@ class TestDefaultToAnnotate:
 
 
 class TestStdinInput:
-    def _run(self, tmp_path, stdin: str, *args: str):
+    def _run(self, tmp_path, stdin: str | bytes, *args: str):
         out = tmp_path / "out.tsv"
         result = runner.invoke(
             app, ["annotate", *args, "--outfile", str(out), "--ncpu", "1"], input=stdin
@@ -490,6 +490,33 @@ class TestStdinInput:
         result, out = self._run(tmp_path, stdin, "-")
         assert result.exit_code == 0, result.output
         assert self._ids(out) == ["0", "1", "2"]
+
+    @pytest.mark.parametrize("fmt", ["fasta", "tsv"])
+    def test_stdin_byte_order_mark_is_dropped(self, tmp_path, fmt):
+        """A BOM made FASTA look like TSV, and hid a leading sequence_id
+        column so the IDs fell back to the row index."""
+        if fmt == "fasta":
+            text = "".join(f">{n}\n{s}\n" for n, s in zip(NAMES, SEQUENCES))
+        else:
+            text = "sequence_id\tsequence_aa\n" + "".join(
+                f"{n}\t{s}\n" for n, s in zip(NAMES, SEQUENCES)
+            )
+        result, out = self._run(tmp_path, b"\xef\xbb\xbf" + text.encode(), "-")
+        assert result.exit_code == 0, result.output
+        assert self._ids(out) == NAMES
+
+    def test_stdin_is_read_as_utf8(self, tmp_path):
+        """Piped input is UTF-8 whatever the locale, like file input."""
+        out = tmp_path / "out.tsv"
+        result = CliRunner(charset="cp1252").invoke(
+            app,
+            ["annotate", "-", "--outfile", str(out), "--ncpu", "1"],
+            input=f">żółw\n{SEQUENCES[0]}\n".encode(),
+        )
+        assert result.exit_code == 0, result.output
+        with out.open(newline="", encoding="utf-8") as fh:
+            ids = [r["sequence_id"] for r in csv.DictReader(fh, delimiter="\t")]
+        assert ids == ["żółw"]
 
     def test_empty_stdin_errors(self, tmp_path):
         result, _ = self._run(tmp_path, "\n\n", "-")

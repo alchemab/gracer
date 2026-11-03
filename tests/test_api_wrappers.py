@@ -44,6 +44,40 @@ class TestStreamGracerFromFile:
         results = list(stream(p, backend="nw"))
         assert len(results) == 2
 
+    @pytest.mark.offline
+    @pytest.mark.parametrize("name", ["in.fasta", "in.fasta.gz"])
+    def test_fasta_byte_order_mark_is_dropped(self, tmp_path, name):
+        import gzip
+
+        p = tmp_path / name
+        data = f"\ufeff>vh\n{VH}\n>vl\n{VL}\n".encode()
+        p.write_bytes(gzip.compress(data) if name.endswith(".gz") else data)
+        assert [i for i, _ in _stream_id_seq_from_file(p)] == ["vh", "vl"]
+
+    @pytest.mark.offline
+    def test_fasta_gz_suffix_in_any_case(self, tmp_path):
+        import gzip
+
+        p = tmp_path / "in.fasta.GZ"
+        p.write_bytes(gzip.compress(f">vh\n{VH}\n".encode()))
+        assert list(_stream_id_seq_from_file(p)) == [("vh", VH)]
+
+    @pytest.mark.offline
+    def test_fasta_is_read_as_utf8_whatever_the_locale(self, tmp_path, monkeypatch):
+        """A Windows locale codec read a UTF-8 header as mojibake; the partial
+        stands in for one on any platform."""
+        import builtins
+        import functools
+
+        import gracer.io
+
+        monkeypatch.setattr(
+            gracer.io, "open", functools.partial(builtins.open, encoding="cp1252"), raising=False
+        )
+        p = tmp_path / "in.fasta"
+        p.write_bytes(f">żółw d\n{VH}\n".encode())
+        assert [i for i, _ in _stream_id_seq_from_file(p)] == ["żółw"]
+
     @pytest.mark.parametrize("suffix", [".fa", ".faa", ".fna"])
     def test_every_fasta_suffix_reads_as_fasta(self, tmp_path, suffix):
         """Suffixes the reader and the pool-size counter treat as FASTA must

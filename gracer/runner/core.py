@@ -104,6 +104,7 @@ def _validate_batch_size(batch_size: int) -> None:
 
 
 def _validate_call(
+    input: object,
     backend: str,
     scheme: str,
     restrict: Iterable[str] | None,
@@ -111,18 +112,22 @@ def _validate_call(
     species: Iterable[str] | None,
     batch_size: int,
 ) -> list[str] | None:
-    """Check a call's options before any input is read, so a typo fails at
-    once rather than after a large file has been scanned. Returns ``species``
-    as the database spells it."""
+    """Check a call's options and input path before any input is read, so a
+    typo fails at once rather than after a large file has been scanned or the
+    germline data has loaded. Returns ``species`` as the database spells it."""
     _validate_backend(backend)
     _validate_batch_size(batch_size)
-    canonical = _canonical_species(species)
     if backend in ("hmmer", "nw"):
         checked = _validate_scheme(scheme)
         _resolve_restrict(restrict, checked)
         _validate_cdr_definition(cdr_definition, checked)
     else:
         _as_chain_set(restrict)
+    if isinstance(input, (str, Path)) and not Path(input).is_file():
+        raise _missing_input(input)
+    # Last: it loads the germline data, or fails when there is no database,
+    # which would hide any mistake above.
+    canonical = _canonical_species(species)
     return canonical
 
 
@@ -337,7 +342,9 @@ def number(
     every result in memory, so smaller batches would bound nothing. Use
     :func:`stream` for bounded memory.
     """
-    species = _validate_call(backend, scheme, restrict, cdr_definition, species, batch_size)
+    species = _validate_call(
+        sequences, backend, scheme, restrict, cdr_definition, species, batch_size
+    )
 
     pairs = list(_iter_id_seq_pairs(sequences, sequence_column, id_column))
     sequence_ids = [i for i, _ in pairs]
@@ -503,9 +510,7 @@ def stream(
     """
     # Fail here, at the call, rather than on the first next(): the generator
     # below runs nothing until it is consumed, and counting a file reads it.
-    species = _validate_call(backend, scheme, restrict, cdr_definition, species, batch_size)
-    if isinstance(input, (str, Path)) and not Path(input).is_file():
-        raise _missing_input(input)
+    species = _validate_call(input, backend, scheme, restrict, cdr_definition, species, batch_size)
     return _stream_iter(
         _iter_id_seq_pairs(input, sequence_column, id_column),
         ncpu=ncpu,

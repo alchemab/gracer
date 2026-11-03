@@ -255,7 +255,7 @@ def transfer_layout(
     it adds at most ``_MAX_ADDED`` residues, and it scores better than the
     aligner's layout (see the module docstring).
     """
-    seq = np.frombuffer(sequence.encode("latin-1"), dtype=np.uint8) & 0xDF
+    seq = np.frombuffer(sequence.encode("latin-1").upper(), dtype=np.uint8)
     current: _Layout = {}
     matched: dict[int, list[int]] = {}
     for s, k, i in zip(imgt.state.tolist(), imgt.kind.tolist(), imgt.si.tolist()):

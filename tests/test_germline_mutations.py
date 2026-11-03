@@ -9,6 +9,7 @@ import pytest
 from gracer import annotate, number
 from gracer.annotation import germline
 from gracer.annotation.germline import GermlineHit, _junction_columns, _mutation_list
+from gracer.numbering import StateVector
 
 # IGHV3-23*01 + a CDR3 + IGHJ4: identical to its germlines outside the junction.
 _VH = (
@@ -61,6 +62,24 @@ def test_mutations_are_labelled_in_the_scheme(scheme, expected):
 def test_x_is_not_a_mutation():
     d = _domain(_VH.replace("GGGLVQPGG", "GGGLXQPGG"))
     assert (d.v_mutations, d.v_aa_mismatch) == ([], 0)
+
+
+@pytest.mark.offline
+def test_state_matrix_upper_cases_letters_only():
+    # Clearing bit 5 upper-cases a letter but turns '*' into a newline.
+    sv = StateVector.from_pairs([((i + 1, "m"), i) for i in range(4)])
+    rows = germline._build_state_matrix([germline._DomainSpec(sv, "qv*X", "H", "", "")])
+    assert rows[0][:4].tobytes() == b"QV*X"
+
+
+def test_a_stop_in_v_is_a_mutation_to_star(tmp_path):
+    seq = _VH.replace("FSSYAMS", "F*SYAMS")
+    assert ("35", "S", "*") in _domain(seq).v_mutations
+    out = tmp_path / "out.tsv"
+    annotate([("s", seq)], str(out), ncpu=1, species=_HUMAN, mutations=True)
+    assert len(out.read_text().splitlines()) == 2
+    (row,) = csv.DictReader(open(out), delimiter="\t")
+    assert "S35*" in row["v_mutations_aa"].split(",")
 
 
 def test_not_requested_is_none():

@@ -341,6 +341,67 @@ def test_igblastp_productive_is_unknown_not_false():
     assert domain.stop_codon is False
 
 
+_VH_REGIONS = {
+    "fwr1": "EVQLVESGGGLVQPGGSLRLSCAAS",
+    "cdr1": "GFTFSSYA",
+    "fwr2": "MSWVRQAPGKGLEWVS",
+    "cdr2": "AISGSGGST",
+    "fwr3": "YYADSVKGRFTISRDNSKNTLYLQMNSLRAEDTAVYYC",
+}
+_VH_V = "".join(_VH_REGIONS.values()) + "AR"
+_VH_J = "YFDYWGQGTLVTVSS"
+
+
+def _igblastp_query(cdr3_mid: str = "", tail: str = "", n_trim: int = 0, j: str = _VH_J):
+    """igblastp's parsed output for a human VH (IGHV3-23 / IGHJ4): the V
+    aligned through CDR3's first two residues, *cdr3_mid*, then *j* aligned
+    to the J (no J hit when empty), then *tail*; *n_trim* residues are cut
+    from the N-terminus. Returns the query sequence and its _QueryResult."""
+    from gracer.annotation.igblast import _Hit, _QueryResult
+
+    seq = (_VH_V + cdr3_mid + j + tail)[n_trim:]
+    coords, pos = {}, 1 - n_trim
+    for name, region in _VH_REGIONS.items():
+        coords[name] = (max(pos, 1), pos + len(region) - 1)
+        pos += len(region)
+    coords["cdr3"] = (pos, pos + 1)
+
+    def hit(hit_type, sseqid, qstart, query, germline, sstart=1):
+        return _Hit(
+            hit_type=hit_type,
+            sseqid=sseqid,
+            pident=100.0,
+            qstart=qstart,
+            qend=qstart + len(query) - 1,
+            sstart=sstart,
+            send=sstart + len(germline) - 1,
+            qseq=query,
+            sseq=germline,
+            evalue=1e-10,
+            bitscore=50.0,
+        )
+
+    v_hit = hit("V", "Homo_sapiens_IGHV3-23*01", 1, _VH_V[n_trim:], _VH_V[n_trim:], 1 + n_trim)
+    j_start = len(_VH_V) + len(cdr3_mid) + 1 - n_trim
+    j_hits = [hit("N/A", "Homo_sapiens_IGHJ4*02", j_start, j, _VH_J[: len(j)])] if j else []
+    return seq, _QueryResult(region_coords=coords, v_hits=[v_hit], j_hits=j_hits)
+
+
+def test_igblastp_calls_drop_the_species_prefix():
+    """The BLAST subject ids carry the species key; the calls, and the AIRR
+    columns written from them, hold the allele alone."""
+    from gracer.annotation.igblast import _query_result_to_domain, _sequence_result
+    from gracer.output.rows import _domain_meta_row
+
+    seq, qr = _igblastp_query()
+    d = _query_result_to_domain(seq, qr)
+    assert d is not None
+    assert (d.v_call, d.j_call) == ("IGHV3-23*01", "IGHJ4*02")
+    assert d.v_call_species == "Homo sapiens"
+    row = _domain_meta_row(_sequence_result(seq, d), "q", d, 0, None, annotate_regions=False)
+    assert (row["v_call"], row["j_call"]) == ("IGHV3-23*01", "IGHJ4*02")
+
+
 @pytest.mark.parametrize(
     "sseqid, expected",
     [

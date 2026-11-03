@@ -413,6 +413,24 @@ def test_igblastp_domain_species_is_the_label():
     assert d.species == "Homo sapiens"
 
 
+def test_igblastp_regions_end_with_the_j_alignment():
+    """FWR4 ends where the J alignment does (CDR3 where the V's does, with no
+    J hit), so a tag or a second domain after it is not taken into the
+    regions or the v/d/j_region columns built from them."""
+    from gracer.annotation.igblast import _query_result_to_domain
+
+    seq, qr = _igblastp_query(tail="GSHHHHHH")
+    d = _query_result_to_domain(seq, qr)
+    assert d is not None
+    assert d.fwr4_aa == "WGQGTLVTVSS"
+    assert d.j_region == "YFDYWGQGTLVTVSS"
+    assert d.v_region + d.d_region + d.j_region == seq[d.start : d.end + 1]
+
+    d = _query_result_to_domain(*_igblastp_query(j="", tail="YFDYGGGGSDIQMTQ"))
+    assert d is not None
+    assert d.cdr3_aa == "AR"
+
+
 @pytest.mark.parametrize(
     "sseqid, expected",
     [

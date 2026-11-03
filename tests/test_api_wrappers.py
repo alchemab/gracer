@@ -614,6 +614,40 @@ class TestAnnotate:
         rows = outp.read_text().splitlines()
         assert len(rows) == 3  # header + 2 rows
 
+    @pytest.mark.offline
+    def test_missing_input_path_fails_before_loading(self, tmp_path, monkeypatch):
+        """The path used to be checked only when the first batch was read,
+        after the germline data and profiles had loaded, so a missing
+        database or a load error hid the real mistake."""
+
+        def prepared(*args, **kwargs):
+            raise AssertionError("prepared before checking the input")
+
+        monkeypatch.setattr("gracer.runner.core._prepare_run", prepared)
+        outp = tmp_path / "out.tsv"
+        with pytest.raises(FileNotFoundError, match="Input file not found"):
+            annotate(tmp_path / "nope.fasta", str(outp), backend="nw")
+        assert not outp.exists()
+
+    @pytest.mark.offline
+    def test_species_is_resolved_after_the_other_checks(self, tmp_path, monkeypatch):
+        """Resolving species reads the germline database. It came first, so
+        with no database a missing file or a scheme typo was reported as the
+        database's absence, and with one the data loaded before either."""
+        from gracer.exceptions import SchemeError
+
+        monkeypatch.setattr("gracer.runner.domains.available_species", lambda: [])
+        human = {"species": ["Homo sapiens"]}
+        missing = tmp_path / "nope.fasta"
+        with pytest.raises(FileNotFoundError, match="Input file not found"):
+            number(missing, **human)
+        with pytest.raises(FileNotFoundError, match="Input file not found"):
+            stream(missing, **human)
+        with pytest.raises(FileNotFoundError, match="Input file not found"):
+            annotate(missing, str(tmp_path / "out.tsv"), **human)
+        with pytest.raises(SchemeError, match="Unrecognised scheme"):
+            number([VH], scheme="nope", **human)
+
 
 class TestRunGracerFromFile:
     """Path input for number + ID propagation into GracerResults.to_pandas()."""

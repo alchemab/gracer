@@ -173,7 +173,7 @@ def annotate(
     outfile = os.fspath(outfile)
     fmt = _infer_output_format(outfile)
     _check_not_input(input, outfile)
-    species = _validate_call(backend, scheme, restrict, cdr_definition, species, batch_size)
+    species = _validate_call(input, backend, scheme, restrict, cdr_definition, species, batch_size)
 
     if backend in ("hmmer", "nw"):
         # Rows are built inside the pool workers and only bookkeeping, a

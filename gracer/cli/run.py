@@ -87,9 +87,16 @@ def _stdin_id_seq_pairs(
     without the sequence column still fails before numbering starts. The rest
     is consumed lazily, so a piped input of any length is never held in memory.
     """
+    import io
     import itertools
 
-    lines = iter(sys.stdin)
+    # Piped stdin is decoded with the locale codec, but file input and all
+    # output are UTF-8: read stdin the same way, dropping a BOM as the file
+    # readers do. Nothing has been read yet, so the codec can still change.
+    stdin = sys.stdin
+    if isinstance(stdin, io.TextIOWrapper):
+        stdin.reconfigure(encoding="utf-8-sig")
+    lines = iter(stdin)
     first = next((line for line in lines if line.strip()), "")
 
     if not first:

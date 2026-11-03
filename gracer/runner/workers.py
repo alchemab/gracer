@@ -6,6 +6,7 @@ Everything a worker runs lives here, so a spawned worker imports this module
 and what it needs, never the entry points in runner.py.
 """
 
+import functools
 import gc
 import math
 import pickle
@@ -314,8 +315,7 @@ def _collector(
     if isinstance(pool, _GrowingPool):
         get = pool.map_async(fn, chunk_args)
     else:
-        handle = pool.map_async(fn, chunk_args)
-        get = handle.get
+        get = functools.partial(pool.get, pool.map_async(fn, chunk_args))
 
     def collect() -> Any:
         outputs = get()

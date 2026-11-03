@@ -9,12 +9,19 @@ it is not.
 
 from __future__ import annotations
 
+import operator
+import os
+import threading
+import time
+
 import pytest
 from _data import BLV1H12_VH, BOV2_VH, LYSOZYME, VH, VL, point_mutants
 
 import gracer.runner.core as runner
 import gracer.runner.pool as gracer_pool
-from gracer import number
+import gracer.runner.workers as workers
+from gracer import GracerError, number
+from gracer.output import parallel_writer
 from gracer.runner.pool import (
     _POOL_CTX,
     _count_input_sequences,
@@ -25,6 +32,12 @@ from gracer.runner.pool import (
 
 def _square(x: int) -> int:
     return x * x
+
+
+def _nap(seconds: float) -> list[float]:
+    # A list, as _collector chains the lists the numbering workers return.
+    time.sleep(seconds)
+    return [seconds]
 
 
 class TestCountInputSequences:
@@ -171,6 +184,97 @@ class TestGrowingPool:
         finally:
             pool.terminate()
             pool.join()
+
+
+def _outcome(fn, timeout: float = 60):
+    """Run ``fn`` on a daemon thread and return the exception it raised, or
+    None. A pool that never reports back fails the test rather than stalling
+    the suite."""
+    outcome: list[BaseException | None] = []
+
+    def run() -> None:
+        try:
+            fn()
+        except BaseException as exc:
+            outcome.append(exc)
+        else:
+            outcome.append(None)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(timeout)
+    assert outcome, f"still waiting after {timeout} s"
+    return outcome[0]
+
+
+@pytest.mark.offline
+class TestWorkerDeath:
+    """multiprocessing.Pool replaces a worker that exits but never fails the
+    task it held, and respawns forever when the initializer raises, so a
+    killed worker (an OOM kill) used to hang the run. Each timed call includes
+    the pool's teardown, which could hang on a queue lock the dead worker held.
+    """
+
+    def test_dead_worker_fails_the_number_pool(self):
+        def run() -> None:
+            with _POOL_CTX.Pool(2) as pool:
+                workers._collector(pool, os._exit, [3], None)()
+
+        exc = _outcome(run)
+        assert isinstance(exc, GracerError) and "exit code 3" in str(exc), exc
+
+    def test_dead_worker_fails_a_growing_pool(self):
+        def run() -> None:
+            pool = _GrowingPool(_POOL_CTX, 1)
+            try:
+                pool.grow_to(2)
+                pool.map_async(_square, [1, 2])()  # the new segment has warmed
+                pool.map_async(os._exit, [3, 3])()
+            finally:
+                pool.terminate()
+                pool.join()
+
+        assert isinstance(_outcome(run), GracerError)
+
+    def test_failing_initializer_fails_the_run(self):
+        # The workers print the ZeroDivisionError to stderr as they exit.
+        def run() -> None:
+            pool = _GrowingPool(_POOL_CTX, 2, operator.truediv, (1, 0))
+            try:
+                pool.map_async(_square, [1])()
+            finally:
+                pool.terminate()
+                pool.join()
+
+        exc = _outcome(run)
+        assert isinstance(exc, GracerError) and "exit code 1" in str(exc), exc
+
+    def test_dead_worker_fails_formatting(self):
+        def run() -> None:
+            with _POOL_CTX.Pool(2) as pool:
+                list(parallel_writer._windowed_imap(pool, os._exit, [5, 5, 5]))
+
+        assert isinstance(_outcome(run), GracerError)
+
+    def test_worker_killed_while_idle_does_not_hang_teardown(self):
+        # An idle worker waits for a task holding the task queue's read lock,
+        # which CPython's terminate() acquires with no timeout.
+        def run() -> None:
+            with _POOL_CTX.Pool(2) as pool:
+                workers._collector(pool, _nap, [0, 0], None)()
+                for proc in list(pool._pool):
+                    proc.kill()
+                    proc.join()
+                workers._collector(pool, _nap, [0, 0], None)()
+
+        assert isinstance(_outcome(run), GracerError)
+
+    def test_long_task_is_not_cut_off(self, monkeypatch):
+        # The liveness check bounds how late a death is noticed, never how
+        # long a task may run.
+        monkeypatch.setattr(gracer_pool, "_WORKER_CHECK_INTERVAL_S", 0.05)
+        with _POOL_CTX.Pool(2) as pool:
+            assert workers._collector(pool, _nap, [0.5], None)() == [0.5]
 
 
 class _RecordingPool(_GrowingPool):

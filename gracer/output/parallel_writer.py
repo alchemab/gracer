@@ -217,16 +217,18 @@ def _windowed_imap(pool: Any, fn: Any, jobs: list[Any]) -> Iterator[Any]:
     the parent — measured at ~0.25 MB per 1,000 input sequences. Submitting
     windows of one pool width, the next queued before the current one is
     drained, keeps every worker busy while capping the backlog at two
-    windows (each part ~2.4 MB of text) regardless of input size.
+    windows (each part ~2.4 MB of text) regardless of input size. A worker
+    that dies raises GracerError rather than stalling the output (see
+    runner.pool._Pool).
     """
     window = max(2, _width_of(pool))
     chunks = [jobs[i : i + window] for i in range(0, len(jobs), window)]
-    current = iter(pool.imap(fn, chunks[0], chunksize=1))
+    current = pool.imap(fn, chunks[0], chunksize=1)
     for following in chunks[1:]:
-        queued = iter(pool.imap(fn, following, chunksize=1))
-        yield from current
+        queued = pool.imap(fn, following, chunksize=1)
+        yield from pool.iterate(current)
         current = queued
-    yield from current
+    yield from pool.iterate(current)
 
 
 def _segment(batch: _RowBatch, cum: list[int], start: int, end: int) -> _Segment:

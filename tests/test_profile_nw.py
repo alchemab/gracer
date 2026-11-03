@@ -230,6 +230,15 @@ class TestProcessSequence:
         _, _, _, score = _process_sequence(VH, self._all_profiles(), score_threshold=10)
         assert score > 10
 
+    def test_top_score_is_kept_when_no_hit_clears_the_threshold(self):
+        """top_score is the best score before the threshold, as on hmmer."""
+        accepted = _process_sequence(VH, self._all_profiles(), score_threshold=10)[3]
+        hits, svs, _, below = _process_sequence(
+            VH, self._all_profiles(), score_threshold=accepted + 1
+        )
+        assert svs == [] and hits == []
+        assert below == accepted
+
     def test_details_dict_has_required_keys(self):
         _, svs, descs, _ = _process_sequence(VH, self._all_profiles(), score_threshold=10)
         required = {"id", "chain_type", "species", "evalue", "bitscore", "query_start", "query_end"}

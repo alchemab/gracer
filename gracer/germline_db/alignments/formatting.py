@@ -93,7 +93,7 @@ def read_alignment(
     records: GeneDict = {}
     conflicting: dict[tuple[str, str], None] = {}
     try:
-        with open(input_file, "r") as handle:
+        with open(input_file, "r", encoding="utf-8") as handle:
             region = ""
             for record in SeqIO.parse(handle, "fasta"):
                 fields = dict(zip(IMGT_FIELDS, record.description.split("|")))
@@ -316,7 +316,7 @@ def read_nt_alignment(
     """
     records: GeneDict = {}
     try:
-        with open(input_file) as fh:
+        with open(input_file, encoding="utf-8") as fh:
             for record in SeqIO.parse(fh, "fasta"):
                 fields = dict(zip(IMGT_FIELDS, record.description.split("|")))
                 if "species" not in fields:

@@ -462,7 +462,7 @@ def _resolve_config(
         if not config_path.is_file():
             _fail(f"build config not found at {str(config_path)!r}.")
         _report(f"Using build config: {config_path}")
-        cfg = yaml.safe_load(config_path.read_text())
+        cfg = yaml.safe_load(config_path.read_text(encoding="utf-8"))
         base_dir = config_path.resolve().parent
     elif has_cli_custom_fasta:
         # No presets means every source disabled — exactly this config.

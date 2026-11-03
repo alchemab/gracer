@@ -185,7 +185,7 @@ def _forget_loaded_database() -> None:
 def _read_installed_lockfile() -> str | None:
     """The installed database's lockfile, read before a build replaces it."""
     try:
-        return (_DB_DIR / _LOCKFILE_NAME).read_text()
+        return (_DB_DIR / _LOCKFILE_NAME).read_text(encoding="utf-8")
     except OSError:
         return None
 
@@ -214,7 +214,7 @@ def _keep_replaced_lockfile(text: str | None, new_build_info: dict[str, str]) ->
     try:
         _HISTORY_DIR.mkdir(exist_ok=True)
         if not dest.exists():
-            dest.write_text(text)
+            dest.write_text(text, encoding="utf-8")
     except OSError as exc:
         _report(
             f"[yellow]Warning:[/yellow] could not keep the replaced database's "
@@ -512,7 +512,7 @@ def build_database(
         allow_mismatch=allow_mismatch,
     )
 
-    info = yaml.safe_load((_DB_DIR / "build_info.yml").read_text())
+    info = yaml.safe_load((_DB_DIR / "build_info.yml").read_text(encoding="utf-8"))
     return {
         "database_dir": _DB_DIR,
         **{
@@ -558,11 +558,11 @@ def get_database_info() -> dict[str, Any]:
     info_path = _DB_DIR / "build_info.yml"
     if not info_path.exists():
         raise DatabaseError(missing_database_message(_DB_DIR))
-    info: dict[str, Any] = yaml.safe_load(info_path.read_text()) or {}
+    info: dict[str, Any] = yaml.safe_load(info_path.read_text(encoding="utf-8")) or {}
 
     lock_file = _DB_DIR / _LOCKFILE_NAME
     if lock_file.exists():
-        cfg = yaml.safe_load(lock_file.read_text()) or {}
+        cfg = yaml.safe_load(lock_file.read_text(encoding="utf-8")) or {}
         if cfg.get("filters"):
             info["filters"] = cfg["filters"]
         sources: dict[str, Any] = {}

@@ -410,6 +410,26 @@ class TestWriteFastas:
         assert "SEQ1" in content
         assert "SEQ2" in content
 
+    def test_non_ascii_header_round_trips(self, tmp_path):
+        """The fetched FASTAs were written and read in the locale's encoding,
+        so on Windows a header character the code page lacks failed the build."""
+        from gracer.germline_db._imgt import make_header
+        from gracer.germline_db.alignments.formatting import read_alignment, read_nt_alignment
+        from gracer.germline_db.sources.genedb import _write_bucket_dir
+
+        header = make_header("XαÐ", "IGHV1-2*01", "Homo sapiens", "F", "V-REGION")
+        _write_bucket_dir({("Homo_sapiens", "H", "V"): [(header, "MKVS")]}, tmp_path, "fasta")
+        _write_bucket_dir({("Homo_sapiens", "H", "V"): [(header, "ATG")]}, tmp_path, "fasta_nt")
+
+        fasta = tmp_path / "fasta" / "Homo_sapiens_HV.fasta"
+        assert header in fasta.read_bytes().decode("utf-8")
+        assert read_alignment(fasta, read_all=True, region_name="V-REGION") == {
+            ("Homo sapiens", "IGHV1-2*01"): "MKVS"
+        }
+        assert read_nt_alignment(tmp_path / "fasta_nt" / "Homo_sapiens_HV.fasta") == {
+            ("Homo_sapiens", "IGHV1-2*01"): "ATG"
+        }
+
 
 # ── sources.genedb pure-function unit tests ─────────────────────────────────────
 

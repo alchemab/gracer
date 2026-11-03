@@ -101,7 +101,7 @@ def _db_version_message(db_dir: Path) -> str | None:
     from importlib.metadata import version
 
     try:
-        info = yaml.safe_load((db_dir / "build_info.yml").read_text()) or {}
+        info = yaml.safe_load((db_dir / "build_info.yml").read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError):
         return None  # no database yet, or an unreadable one: other errors cover it
     built_with = str(info.get("gracer_version", ""))

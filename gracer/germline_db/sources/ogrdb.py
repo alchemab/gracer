@@ -71,6 +71,9 @@ def _supported_ogrdb_labels() -> frozenset[str]:
 
 _GENE_TYPES = ("V", "J", "D", "C")
 
+# Left-out alleles named in a set's warning; the rest are counted.
+_OMITTED_SHOWN = 5
+
 # (species_key, chain, gene_type) → [(header, aa_seq), ...]
 Buckets = dict[tuple[str, str, str], list[tuple[str, str]]]
 
@@ -306,7 +309,8 @@ def fetch_species(
     one set with the same sequence is written once; a label that names
     different sequences in different strains (OGRDB reuses some temporary
     labels) is written for each, with the strain appended (``IGKV-YKPT_NZB-BlNJ``),
-    so no gene is lost.
+    so no gene is lost. An allele a set lists with no usable sequence (a V
+    with no IMGT-gapped record) is left out, with a warning naming it.
 
     Returns (buckets, resolved_set_versions) where resolved_set_versions maps
     germline_set_name → integer version actually used.
@@ -373,6 +377,7 @@ def fetch_species(
             gapped_nt = _fetch_gapped_fasta(gset_id, ver)
 
         set_record_count = 0
+        omitted: list[str] = []  # alleles with no usable sequence
         for allele in allele_descs:
             gene_type = allele.get("sequence_type")
             if gene_type not in _GENE_TYPES:
@@ -382,10 +387,9 @@ def fetch_species(
 
             if gene_type == "V":
                 gapped = _lookup_gapped(gapped_nt, label)
-                if not gapped:
-                    continue
-                aa_seq = _translate_gapped_nt(gapped)
-                if not aa_seq:
+                aa_seq = _translate_gapped_nt(gapped) if gapped else ""
+                if not gapped or not aa_seq:
+                    omitted.append(label)
                     continue
                 ungapped_nt = gapped.replace(".", "").replace("-", "")
                 records.append((subgroup, chain, gene_type, label, functional, aa_seq, ungapped_nt))
@@ -394,6 +398,7 @@ def fetch_species(
 
             nt_seq = allele.get("coding_sequence", "")
             if not nt_seq:
+                omitted.append(label)
                 continue
             if gene_type == "D":
                 records.append((subgroup, chain, gene_type, label, functional, None, nt_seq))
@@ -406,6 +411,7 @@ def fetch_species(
                 frame = _j_frame(nt_seq, frame)
             aa_seq = _translate(nt_seq, frame)
             if not aa_seq:
+                omitted.append(label)
                 continue
             records.append((subgroup, chain, gene_type, label, functional, aa_seq, nt_seq))
             set_record_count += 1
@@ -415,6 +421,17 @@ def fetch_species(
                 f"Skipping empty germline set: {set_name} v{set_ver}", GracerWarning, stacklevel=2
             )
             continue
+        # A first build has no lockfile hash to catch a gene upstream lost.
+        if omitted:
+            more = len(omitted) - _OMITTED_SHOWN
+            warnings.warn(
+                f"{set_name} v{set_ver}: left out {len(omitted)} allele(s) OGRDB lists "
+                "with no usable sequence (a V needs an IMGT-gapped record): "
+                + ", ".join(omitted[:_OMITTED_SHOWN])
+                + (f" and {more} more" if more > 0 else ""),
+                GracerWarning,
+                stacklevel=2,
+            )
 
         resolved_set_versions[set_name] = set_ver
         if set_strains is not None:

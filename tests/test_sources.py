@@ -82,6 +82,47 @@ class TestFetchSpeciesFailuresAreFatal:
             ogrdb.fetch_species("Homo sapiens", species_id="1")
 
 
+class TestFetchSpeciesOmittedAlleles:
+    """An allele OGRDB lists without a usable sequence (a V with no gapped
+    record) cannot be built; leaving it out must not go unnoticed."""
+
+    @pytest.fixture
+    def ogrdb(self, monkeypatch):
+        from gracer.germline_db.sources import ogrdb
+
+        set_meta = {"germline_set_id": "S1", "germline_set_name": "Human IGH", "locus": "IGH"}
+        descs = [
+            {"sequence_type": "V", "label": label, "functional": True}
+            for label in ("IGHV1-2*02", "IGHV1-2*05")
+        ]
+        monkeypatch.setattr(ogrdb, "list_germline_sets", lambda _id: [dict(set_meta)])
+        monkeypatch.setattr(ogrdb, "get_germline_set_versions", lambda _id: [1])
+        monkeypatch.setattr(
+            ogrdb,
+            "get_germline_set",
+            lambda *_a: {"GermlineSet": [{"allele_descriptions": descs}]},
+        )
+        return ogrdb
+
+    def test_partially_gapped_set_names_the_left_out_alleles(self, ogrdb, monkeypatch):
+        from gracer.exceptions import GracerWarning
+
+        monkeypatch.setattr(ogrdb, "_fetch_gapped_fasta", lambda *_a: {"IGHV1-2*02": "CAGGTGCAG"})
+        with pytest.warns(GracerWarning, match=r"Human IGH v1: left out 1 allele.*IGHV1-2\*05"):
+            buckets, _ = ogrdb.fetch_species("Homo sapiens", species_id="1")
+        headers = buckets[("Homo_sapiens", "H", "V")]
+        assert [h.split("|")[1] for h, _ in headers] == ["IGHV1-2*02"]
+
+    def test_complete_set_is_silent(self, ogrdb, monkeypatch, recwarn):
+        monkeypatch.setattr(
+            ogrdb,
+            "_fetch_gapped_fasta",
+            lambda *_a: {"IGHV1-2*02": "CAGGTGCAG", "IGHV1-2*05": "CAGGTGCAA"},
+        )
+        ogrdb.fetch_species("Homo sapiens", species_id="1")
+        assert not recwarn.list
+
+
 class TestFetchSpeciesStrains:
     """Mouse in OGRDB: heavy and light chains are filed under different strain
     names, the light-chain J genes sit in sets filed under no strain, and a

@@ -268,6 +268,24 @@ def test_build_nt_writes_j_rows_to_the_auxiliary_file(monkeypatch, tmp_path):
     assert aux == ["Homo_sapiens_IGHJ1*01\t0\tJH\t17\t1"]
 
 
+def test_build_nt_says_the_germlines_have_no_nucleotides(monkeypatch, tmp_path):
+    """A database from protein-only sources (custom amino-acid FASTA) has no
+    nucleotide germlines. Advice to rebuild it with --force would give the
+    same database again."""
+    import json
+
+    from gracer.germline_db.builder import igblast as builder
+
+    db_json = tmp_path / "database.json"
+    db_json.write_text(json.dumps({"V": {"H": {"Homo sapiens": {"IGHV3-23*01": "-" * 128}}}}))
+    monkeypatch.setattr(builder.shutil, "which", lambda name: "/bin/makeblastdb")
+
+    with pytest.raises(RuntimeError, match="no nucleotide germlines") as excinfo:
+        builder.build_nt(db_json, tmp_path / "igblast_nt")
+    assert "--force" not in str(excinfo.value)
+    assert not (tmp_path / "igblast_nt").exists()
+
+
 def _has_igblastn_ready() -> bool:
     if not shutil.which("igblastn"):
         return False

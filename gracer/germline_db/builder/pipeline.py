@@ -383,7 +383,9 @@ def _install(tmpdir: Path) -> None:
 
 def _build_igblast_dbs() -> None:
     """Step 5 (optional): IgBLAST BLAST databases from the installed
-    database.json. A failure here only warns: the HMM database is complete.
+    database.json, the protein one and the nucleotide one each on its own. A
+    failure only warns and removes that database: the HMM database is
+    complete.
 
     The previous build's BLAST databases are removed first, so a skipped or
     failed build leaves none rather than ones made from different germlines,
@@ -407,17 +409,21 @@ def _build_igblast_dbs() -> None:
             )
         return
     _report("[bold cyan]\\[5/5][/bold cyan] Building IgBLAST databases...")
-    try:
-        from gracer.germline_db.builder.igblast import build, build_nt
+    from gracer.germline_db.builder import igblast
 
-        build()
-        build_nt()
-    except Exception as exc:
-        # A gene type can fail after others were copied in, and a database
-        # missing its J genes still runs (V-only, with no J calls).
-        for partial in (_IGBLAST_DB_DIR, _IGBLAST_NT_DB_DIR):
-            shutil.rmtree(partial, ignore_errors=True)
-        _report(f"[yellow]Warning:[/yellow] IgBLAST database build failed: {exc}")
+    for kind, build, out_dir in (
+        ("protein", igblast.build, _IGBLAST_DB_DIR),
+        ("nucleotide", igblast.build_nt, _IGBLAST_NT_DB_DIR),
+    ):
+        try:
+            build()
+        except Exception as exc:
+            # A gene type can fail after others were copied in, and a database
+            # missing its J genes still runs (V-only, with no J calls).
+            # igblastp reads only the protein database and igblastn only the
+            # nucleotide one, so a failure removes just its own.
+            shutil.rmtree(out_dir, ignore_errors=True)
+            _report(f"[yellow]Warning:[/yellow] IgBLAST {kind} database build failed: {exc}")
 
 
 def build_database(

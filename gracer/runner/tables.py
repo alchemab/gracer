@@ -173,7 +173,9 @@ def annotate(
     outfile = os.fspath(outfile)
     fmt = _infer_output_format(outfile)
     _check_not_input(input, outfile)
-    species = _validate_call(input, backend, scheme, restrict, cdr_definition, species, batch_size)
+    call = _validate_call(
+        input, backend, scheme, restrict, cdr_definition, species, batch_size, ncpu
+    )
 
     if backend in ("hmmer", "nw"):
         # Rows are built inside the pool workers and only bookkeeping, a
@@ -183,19 +185,14 @@ def annotate(
         pool_holder: dict[str, Any] = {}
         batches = _stream_iter(
             _iter_id_seq_pairs(input, sequence_column, id_column),
-            ncpu=ncpu,
-            scheme=scheme,
-            restrict=restrict,
+            call,
             assign_germline=assign_germline,
             assign_d_gene=assign_d_gene,
             assign_c_gene=assign_c_gene,
             fill_fwr1=fill_fwr1,
-            cdr_definition=cdr_definition,
             mutations=mutations,
-            species=species,
             score_threshold=score_threshold,
             batch_size=batch_size,
-            backend=backend,
             _emit_rows=annotate_regions,
             _total_hint=_count_input_sequences(input),
             _pool_holder=pool_holder,
@@ -223,23 +220,9 @@ def annotate(
         "parquet": airr_parquet_output,
     }[fmt]
 
-    results = stream(
-        input,
-        ncpu=ncpu,
-        scheme=scheme,
-        restrict=restrict,
-        assign_germline=assign_germline,
-        assign_d_gene=assign_d_gene,
-        assign_c_gene=assign_c_gene,
-        fill_fwr1=fill_fwr1,
-        cdr_definition=cdr_definition,
-        mutations=mutations,
-        species=species,
-        score_threshold=score_threshold,
-        batch_size=batch_size,
-        backend=backend,
-        sequence_column=sequence_column,
-        id_column=id_column,
+    # igblast reads none of the numbering options.
+    results = _stream_iter(
+        _iter_id_seq_pairs(input, sequence_column, id_column), call, batch_size=batch_size
     )
     if progress is not None:
         results = _tick_results(results, progress)

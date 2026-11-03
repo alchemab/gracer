@@ -41,7 +41,7 @@ They share these parameters:
 | `sequence_column` | `str` | `"sequence_aa"` | Sequence column of a TSV/CSV/Parquet input |
 | `id_column` | `str` | `"sequence_id"` | ID column of a tabular input; the row index is used when it is absent or a cell is empty |
 
-Options are checked before any input is read: a bad `scheme`, `restrict`, `species` (a bare string or a species not in the database) or `batch_size` raises at once, as does an input path that does not exist (`FileNotFoundError`). `annotate()` also rejects an `outfile` whose suffix is not `.tsv`, `.csv` (either optionally `.gz`) or `.parquet`, and one that is the input file.
+Options are checked before any input is read: a bad `scheme`, `restrict`, `species` (a bare string or a species not in the database) or `batch_size` raises at once, as do an input path that does not exist (`FileNotFoundError`) and a TCR chain in `restrict` that the `scheme` (other than IMGT or AHo) or the `cdr_definition` (other than IMGT) cannot number (`SchemeError`). `annotate()` also rejects an `outfile` whose suffix is not `.tsv`, `.csv` (either optionally `.gz`) or `.parquet`, and one that is the input file.
 
 ---
 

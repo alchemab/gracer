@@ -33,7 +33,7 @@ from typing import Any
 from ...loci import LOCUS_TO_CHAIN
 from .. import label_to_key
 from ..builder._common import _report
-from ._http import fetch_text, list_archive_dirs, session
+from ._http import _github_headers, fetch_text, list_archive_dirs, session
 from .genedb import (
     Buckets,
     _accumulate_buckets,
@@ -108,6 +108,7 @@ def list_release_files(release_dir: str) -> list[str]:
     One recursive git-trees call for the whole release (e.g.
     ``"Chondrichthyes/IG/IGHV.fasta.gz"``), rather than a contents-API call
     per directory: unauthenticated GitHub API calls are limited to 60 an hour.
+    ``GITHUB_TOKEN``, when set, is sent with it.
     """
     url = (
         "https://api.github.com/repos/aretasg/vquest-releases/git/trees/"
@@ -116,7 +117,7 @@ def list_release_files(release_dir: str) -> list[str]:
     resp = session.get(
         url,
         params={"recursive": "1"},
-        headers={"Accept": "application/vnd.github.v3+json"},
+        headers=_github_headers(),
         timeout=10,
     )
     resp.raise_for_status()

@@ -647,6 +647,20 @@ def test_archive_listing_is_fetched_once_per_process():
     assert get.call_count == 1
 
 
+def test_release_file_listing_sends_the_github_token(monkeypatch):
+    """`db list-species` lists a V-QUEST release through the GitHub API, so it
+    needs the token's higher limit as much as a build does."""
+    from unittest import mock
+
+    from gracer.germline_db.sources import _http, vquest
+
+    monkeypatch.setenv("GITHUB_TOKEN", "tok")
+    resp = mock.Mock(json=lambda: {"tree": []})
+    with mock.patch.object(_http.session, "get", return_value=resp) as get:
+        assert vquest.list_release_files("x") == []
+    assert get.call_args.kwargs["headers"]["Authorization"] == "Bearer tok"
+
+
 # ── sources.vquest pure-function unit tests ────────────────────────────────────
 
 

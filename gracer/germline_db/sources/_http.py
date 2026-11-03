@@ -31,6 +31,20 @@ session.mount("https://", HTTPAdapter(max_retries=_retry))
 session.mount("http://", HTTPAdapter(max_retries=_retry))
 
 
+def _github_headers() -> dict[str, str]:
+    """Headers for a GitHub API call, with ``GITHUB_TOKEN`` when it is set.
+
+    Only API calls carry the token, not the shared session: its downloads go
+    to raw.githubusercontent.com and OGRDB, which need none.
+    """
+    headers = {"Accept": "application/vnd.github.v3+json"}
+    # A token lifts the limit to 5,000 an hour (shared CI runners hit 60).
+    token = os.environ.get("GITHUB_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
 @functools.cache
 def list_archive_dirs(api_url: str) -> tuple[str, ...]:
     """Names of the directories listed by a GitHub contents-API URL.
@@ -40,12 +54,7 @@ def list_archive_dirs(api_url: str) -> tuple[str, ...]:
     pinned one; ``GITHUB_TOKEN``, when set, is sent with it. A tuple, so a
     caller cannot mutate the cached value.
     """
-    headers = {"Accept": "application/vnd.github.v3+json"}
-    # A token lifts the limit to 5,000 an hour (shared CI runners hit 60).
-    token = os.environ.get("GITHUB_TOKEN")
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    resp = session.get(api_url, headers=headers, timeout=10)
+    resp = session.get(api_url, headers=_github_headers(), timeout=10)
     resp.raise_for_status()
     return tuple(e["name"] for e in resp.json() if e.get("type") == "dir")
 

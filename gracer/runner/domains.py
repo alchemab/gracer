@@ -17,7 +17,7 @@ from ..annotation.germline import (
     usual_j_end,
     v_layout_alleles,
 )
-from ..exceptions import SchemeError
+from ..exceptions import DatabaseError, SchemeError
 from ..loci import (
     ALL_CHAINS,
     CHAIN_TYPE_TO_LOCUS,
@@ -33,6 +33,7 @@ from ..numbering.compact import _CompactNumbering
 from ..numbering.germline_layout import transfer_layout
 from ..numbering.schemes import SCHEMES, Scheme, number_batch
 from ..output.regions import CDR_DEFINITIONS, SCHEME_CDR_DEFINITION, extract_regions
+from ..paths import DB_DIR, INSTALL_MARKER
 
 logger = logging.getLogger(__name__)
 
@@ -153,7 +154,8 @@ def _canonical_species(species: Iterable[str] | None) -> list[str] | None:
 
     TypeError for a bare string, which the profile filters would read as its
     letters; ValueError for a name the database does not hold, which would
-    otherwise remove every profile and number nothing.
+    otherwise remove every profile and number nothing; DatabaseError when no
+    database is built.
     """
     if species is None:
         return None
@@ -166,6 +168,19 @@ def _canonical_species(species: Iterable[str] | None) -> list[str] | None:
     if not names:
         return None
     known = available_species()
+    if not known:
+        # No database.json: say how to build a database, as the HMM loader
+        # would, rather than list the species of none.
+        from ..germline_db.builder.config import (
+            interrupted_install_message,
+            missing_database_message,
+        )
+
+        raise DatabaseError(
+            interrupted_install_message(DB_DIR)
+            if INSTALL_MARKER.exists()
+            else missing_database_message(DB_DIR)
+        )
     lookup = {_species_key(s): s for s in known}
     resolved: list[str] = []
     for name in names:

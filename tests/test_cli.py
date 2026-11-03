@@ -418,14 +418,40 @@ class TestDefaultToAnnotate:
     def test_subcommands_are_left_alone(self, sub):
         assert self._rewrite(*sub) == ["gracer", *sub]
 
-    @pytest.mark.parametrize("flag", ["--help", "-h", "--version", "-V"])
+    @pytest.mark.parametrize(
+        "flag", ["--help", "-h", "--version", "-V", "--install-completion", "--show-completion"]
+    )
     def test_root_exit_flags_are_left_alone(self, flag):
         assert self._rewrite(flag) == ["gracer", flag]
 
-    @pytest.mark.parametrize("flag", ["--help", "-h", "--version", "-V"])
+    @pytest.mark.parametrize(
+        "flag", ["--help", "-h", "--version", "-V", "--install-completion", "--show-completion"]
+    )
     def test_root_exit_flags_are_left_alone_with_piped_stdin(self, flag, monkeypatch):
         monkeypatch.setattr("sys.stdin", _Stdin(tty=False))
         assert self._rewrite(flag) == ["gracer", flag]
+
+    @pytest.mark.offline
+    @pytest.mark.parametrize("tty", [True, False], ids=["tty", "piped"])
+    @pytest.mark.parametrize(
+        "args", [["--show-completion", "bash"], ["--install-completion=zsh"]], ids=str
+    )
+    def test_completion_flag_with_a_shell_is_left_alone(self, args, tty, monkeypatch):
+        """The shell after a completion flag is its value, not an input file."""
+        monkeypatch.setattr("sys.stdin", _Stdin(tty=tty))
+        assert self._rewrite(*args) == ["gracer", *args]
+
+    @pytest.mark.offline
+    def test_root_exit_flags_are_every_root_option(self):
+        """A root option missing from the set would be rewritten into an
+        annotate option whenever stdin is piped."""
+        import typer
+
+        from gracer.cli.__main__ import _ROOT_EXIT_FLAGS
+
+        root = typer.main.get_command(app)
+        options = {o for p in root.params for o in p.opts + p.secondary_opts}
+        assert options | set(root.context_settings["help_option_names"]) == _ROOT_EXIT_FLAGS
 
     def test_no_arguments_is_left_alone(self):
         assert self._rewrite() == ["gracer"]

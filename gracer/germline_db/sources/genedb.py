@@ -301,6 +301,7 @@ class _Classified(NamedTuple):
 def _classify_record(
     header: str,
     label_chains: "dict[str, frozenset[str] | None] | None",
+    chains: frozenset[str] | None = None,
 ) -> _Classified | None:
     """Apply species/chain/gene-type filters to an IMGT FASTA header.
 
@@ -311,7 +312,8 @@ def _classify_record(
     *label_chains* maps a requested species label (bare species, or with a
     strain suffix; see :func:`_requested_chains`) → frozenset of allowed chain
     letters (or ``None`` = all chains for that label).  Pass ``None`` to include
-    all species/chains (subject to the default ``TCR_CHAINS`` heuristic).
+    all species; *chains*, when given, are then the allowed chains for every
+    species, else the default heuristic applies (TCR for human and mouse only).
     """
     parts = header.split("|")
     if len(parts) < 5:
@@ -336,7 +338,7 @@ def _classify_record(
         if not requested:
             return None
     else:
-        allowed_chains = None
+        allowed_chains = chains
 
     species_key = _label_to_key(species_raw)
 
@@ -399,17 +401,19 @@ def _accumulate_buckets(
     aa_buckets: Buckets,
     nt_buckets: Buckets | None,
     carried: set[str] | None = None,
+    chains: frozenset[str] | None = None,
 ) -> None:
     """Parse *nt_fasta_text* and accumulate matching records into *aa_buckets*
     and, when given, the ungapped NT records into *nt_buckets* (D genes as one
     forward record there, not six frames). *carried*, when given, collects
-    every label the release could be asked for (see :func:`matching_labels`)."""
+    every label the release could be asked for (see :func:`matching_labels`);
+    *chains* are passed on to :func:`_classify_record`."""
     for header, raw_nt in _iter_fasta(nt_fasta_text):
         if carried is not None:
             fields = header.split("|", 3)
             if len(fields) > 2:
                 carried.update(matching_labels(fields[2].strip()))
-        c = _classify_record(header, label_chains)
+        c = _classify_record(header, label_chains, chains)
         if c is None:
             continue
         key = (c.species_key, c.chain, c.gene_type)

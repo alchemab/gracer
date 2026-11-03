@@ -30,6 +30,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+from ...loci import LOCUS_TO_CHAIN
 from .. import label_to_key
 from ..builder._common import _report
 from ._http import fetch_text, list_archive_dirs, session
@@ -198,6 +199,12 @@ def main(
             label = item["label"]
             loci = item.get("loci")
             loci_tuple: tuple[str, ...] = tuple(loci) if loci else _ALL_LOCI
+            # V-QUEST labels are directories (often taxa), not the species in
+            # the FASTA headers, so requested loci pass as chains for every
+            # species: naming a TCR locus overrides the human/mouse default.
+            chains = (
+                frozenset(LOCUS_TO_CHAIN[l] for l in loci if l in LOCUS_TO_CHAIN) if loci else None
+            )
 
             dir_name = label_to_key(label.strip())
 
@@ -210,7 +217,7 @@ def main(
                     fasta_text = _download_fasta(release_dir, dir_name, ig_or_tr, gene_prefix)
                     if fasta_text is None:
                         continue
-                    _accumulate_buckets(fasta_text, None, aa_buckets, nt_buckets)
+                    _accumulate_buckets(fasta_text, None, aa_buckets, nt_buckets, chains=chains)
                     any_hit = True
 
             if not any_hit:

@@ -200,8 +200,9 @@ def _fwr4_start_in_query(j_hit: _Hit) -> int | None:
     return None
 
 
-def _extract_regions(seq: str, qr: _QueryResult) -> dict[str, str]:
-    """Slice FWR/CDR sequences from *seq* using igblastp alignment-summary coords.
+def _extract_regions(seq: str, qr: _QueryResult, fwr4_start: int | None) -> dict[str, str]:
+    """Slice FWR/CDR sequences from *seq* using igblastp alignment-summary coords,
+    and *fwr4_start* (:func:`_fwr4_start_in_query` on the top J hit) for FWR4.
 
     CDR3 and FWR4 end with the J alignment (CDR3 with the V alignment when
     there is no J hit), so a tag or a second domain after it is not taken in.
@@ -226,9 +227,9 @@ def _extract_regions(seq: str, qr: _QueryResult) -> dict[str, str]:
     if cdr3_start is not None and qr.j_hits:
         j_hit = qr.j_hits[0]
         # Without the J motif, the whole J hit is taken as FWR4.
-        fwr4_start = _fwr4_start_in_query(j_hit) or j_hit.qstart
-        cdr3 = seq[cdr3_start - 1 : fwr4_start - 1]
-        fwr4 = seq[fwr4_start - 1 : j_hit.qend]
+        split = fwr4_start if fwr4_start is not None else j_hit.qstart
+        cdr3 = seq[cdr3_start - 1 : split - 1]
+        fwr4 = seq[split - 1 : j_hit.qend]
     elif cdr3_start is not None:
         cdr3 = seq[cdr3_start - 1 : qr.v_hits[0].qend]
 
@@ -291,6 +292,7 @@ def _query_result_to_domain(seq: str, qr: _QueryResult) -> DomainResult | None:
         return None
 
     v_hit = qr.v_hits[0]
+    j_hit = qr.j_hits[0] if qr.j_hits else None
     species, v_gene_name = _parse_species_gene(v_hit.sseqid)
 
     # Locus from V gene name prefix (IGHV → IGH → H)
@@ -302,14 +304,14 @@ def _query_result_to_domain(seq: str, qr: _QueryResult) -> DomainResult | None:
         "v_gene": _make_germline_hit(v_hit),
         "v_aa_mismatch": _count_mismatches(v_hit.qseq, v_hit.sseq),
     }
-    if qr.j_hits:
-        j_hit = qr.j_hits[0]
+    if j_hit:
         germlines["j_gene"] = _make_germline_hit(j_hit)
         germlines["j_aa_mismatch"] = _count_mismatches(j_hit.qseq, j_hit.sseq)
     if qr.d_hits:
         germlines["d_gene"] = _make_germline_hit(qr.d_hits[0])
 
-    regions = _extract_regions(seq, qr)
+    fwr4_start = _fwr4_start_in_query(j_hit) if j_hit else None
+    regions = _extract_regions(seq, qr, fwr4_start)
     germlines["_igblast_regions"] = regions
     if qr.region_coords:
         # The regions run contiguously from the first one IgBLAST reports.
@@ -318,21 +320,27 @@ def _query_result_to_domain(seq: str, qr: _QueryResult) -> DomainResult | None:
             germlines,
             sum(map(len, regions.values())),
             v_hit.qend - first + 1,
-            qr.j_hits[0].qstart - first if qr.j_hits else None,
+            j_hit.qstart - first if j_hit else None,
         )
     # igblastp sees no nucleotides, so productivity is unknown, not false.
     germlines["_igblast_productive"] = None
     germlines["_igblast_contains_x"] = "X" in seq
-    germlines["_igblast_junction_aa"] = regions.get("cdr3", "")
+    # The junction runs from FWR3's last residue (Cys 104) to the J motif's
+    # first (Trp/Phe 118); without the motif FWR4's start is a guess, so
+    # there is none, as on the numbered backends.
+    anchored = fwr4_start is not None and bool(regions["fwr3"] and regions["cdr3"])
+    germlines["_igblast_junction_aa"] = (
+        regions["fwr3"][-1] + regions["cdr3"] + regions["fwr4"][0] if anchored else None
+    )
     germlines["_igblast_complete_vdj"] = bool(qr.v_hits and qr.j_hits)
     germlines["_igblast_v_germline_start"] = v_hit.sstart
     germlines["_igblast_v_germline_end"] = v_hit.send
-    if qr.j_hits:
-        germlines["_igblast_j_germline_start"] = qr.j_hits[0].sstart
-        germlines["_igblast_j_germline_end"] = qr.j_hits[0].send
+    if j_hit:
+        germlines["_igblast_j_germline_start"] = j_hit.sstart
+        germlines["_igblast_j_germline_end"] = j_hit.send
 
     start = v_hit.qstart - 1  # 0-based
-    end = (qr.j_hits[0].qend - 1) if qr.j_hits else (v_hit.qend - 1)
+    end = (j_hit.qend if j_hit else v_hit.qend) - 1
 
     return DomainResult(
         numbering=[],

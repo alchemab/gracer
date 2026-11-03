@@ -347,11 +347,14 @@ def _build_state_matrix(domains: Sequence[_DomainSpec]) -> np.ndarray:
     data = np.concatenate([d.state_vector.data for d in domains], axis=1)
     lens = [len(d.state_vector) for d in domains]
     row = np.repeat(np.arange(len(domains)), lens)
-    seq = np.frombuffer("".join(d.sequence for d in domains).encode("latin-1"), dtype=np.uint8)
+    # bytes.upper() changes a-z only; clearing bit 5 would also turn a
+    # matched stop '*' into a newline.
+    joined = "".join(d.sequence for d in domains).encode("latin-1").upper()
+    seq = np.frombuffer(joined, dtype=np.uint8)
     seq_off = np.cumsum([0] + [len(d.sequence) for d in domains[:-1]])
     state, kind, si = data[0], data[1], data[2]
     m = (kind == MATCH) & (si >= 0) & (state >= 1) & (state <= IMGT_N_STATES)
-    row, col, res = row[m], state[m] - 1, seq[seq_off[row[m]] + si[m]] & 0xDF
+    row, col, res = row[m], state[m] - 1, seq[seq_off[row[m]] + si[m]]
     key = row * IMGT_N_STATES + col
     if len(key) and np.bincount(key).max() > 1:
         # A state matched twice: the later residue wins, as it always has.

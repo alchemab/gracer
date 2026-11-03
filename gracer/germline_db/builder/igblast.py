@@ -103,9 +103,10 @@ def _j_anchor(nt: str, gapped_aa: str) -> tuple[int, int] | None:
     With a stored J amino-acid sequence, the frame is the one whose
     translation contains it and IMGT 118 is where the stored gapping puts it
     (``alignments.formatting._j_anchor``). An allele with no stored sequence
-    (pseudogenes and ORFs that are in J_nt but not in J) takes the most
-    specific motif any frame shows, searched pattern by pattern so a loose
-    match in one frame never beats a canonical one in another.
+    (in J_nt but not in J, as its translation carries a stop: pseudogenes
+    when the build keeps them) takes the most specific motif any frame
+    shows, searched pattern by pattern so a loose match in one frame never
+    beats a canonical one in another.
     """
     aa = gapped_aa.replace("-", "")
     frames = [_translate_with_stops(nt, f) for f in range(3)]

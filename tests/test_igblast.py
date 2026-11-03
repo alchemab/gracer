@@ -75,7 +75,7 @@ def test_airr_row_to_domain_returns_domain_result():
     domain = _airr_row_to_domain(_minimal_airr_row(), "EVQLVESGGGLVQPGGSLRLSCAASGFTFSSYAMSWVRQ")
     assert isinstance(domain, DomainResult)
     assert domain.chain_type == "H"
-    assert domain.species == "Homo_sapiens"
+    assert domain.species == "Homo sapiens"
     assert domain.start == 0  # v_sequence_start=1 → 0-based
     assert domain.end == 119  # j_sequence_end=120 → 0-based
     assert domain.germlines["v_gene"].gene == "IGHV3-23*01"
@@ -84,9 +84,10 @@ def test_airr_row_to_domain_returns_domain_result():
     assert domain.germlines["_igblast_productive"] is True
 
 
-def test_airr_row_to_domain_missing_v_call_returns_none():
+@pytest.mark.parametrize("v_call", ["", ","])
+def test_airr_row_to_domain_missing_v_call_returns_none(v_call):
     row = _minimal_airr_row()
-    row["v_call"] = ""
+    row["v_call"] = v_call
     assert _airr_row_to_domain(row, "AAA") is None
 
 
@@ -400,6 +401,16 @@ def test_igblastp_calls_drop_the_species_prefix():
     assert d.v_call_species == "Homo sapiens"
     row = _domain_meta_row(_sequence_result(seq, d), "q", d, 0, None, annotate_regions=False)
     assert (row["v_call"], row["j_call"]) == ("IGHV3-23*01", "IGHJ4*02")
+
+
+def test_igblastp_domain_species_is_the_label():
+    """hmm_species carries the species label on every backend, as hmmer and nw
+    write it, not the database key with underscores."""
+    from gracer.annotation.igblast import _query_result_to_domain
+
+    d = _query_result_to_domain(*_igblastp_query())
+    assert d is not None
+    assert d.species == "Homo sapiens"
 
 
 @pytest.mark.parametrize(

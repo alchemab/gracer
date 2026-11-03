@@ -189,13 +189,19 @@ def _resolve_restrict(restrict: Iterable[str] | None, scheme: str) -> frozenset[
     reach the scheme dispatch and raise SchemeError, failing the whole run
     because of one off-target hit. Skipping those chains matches what the CLI
     has always done and treats the scheme choice as the statement of intent it
-    is. An explicit ``restrict`` is always honoured — asking for a TCR chain
-    under Chothia still raises, which is the right answer for a direct request.
+    is. An explicit ``restrict`` is honoured, but asking for a TCR chain under
+    Chothia raises SchemeError here, as the CLI does, rather than once a TCR
+    domain reaches the scheme dispatch after the input has been read.
     """
     chains = _as_chain_set(restrict)
-    if chains is not None:
-        return chains
-    return _DEFAULT_ALLOW if scheme.lower() in _TCR_CAPABLE_SCHEMES else IG_CHAINS
+    tcr_capable = scheme.lower() in _TCR_CAPABLE_SCHEMES
+    if chains is None:
+        return _DEFAULT_ALLOW if tcr_capable else IG_CHAINS
+    if chains - IG_CHAINS and not tcr_capable:
+        raise SchemeError(
+            f"TCR chains can only be numbered with IMGT or AHo schemes, not {scheme!r}."
+        )
+    return chains
 
 
 def _validate_cdr_definition(cdr_definition: str | None, scheme: str) -> str | None:

@@ -62,7 +62,7 @@ def test_airr_row_to_domain_returns_domain_result():
     ``TypeError: 'GermlineHit' object is not subscriptable`` because the code
     still indexed as ``v_gene[0][0]``.
     """
-    domain = _airr_row_to_domain(_minimal_airr_row(), "EVQLVESGGGLVQPGGSLRLSCAASGFTFSSYAMSWVRQ")
+    domain = _airr_row_to_domain(_minimal_airr_row())
     assert isinstance(domain, DomainResult)
     assert domain.chain_type == "H"
     assert domain.species == "Homo sapiens"
@@ -78,13 +78,13 @@ def test_airr_row_to_domain_returns_domain_result():
 def test_airr_row_to_domain_missing_v_call_returns_none(v_call):
     row = _minimal_airr_row()
     row["v_call"] = v_call
-    assert _airr_row_to_domain(row, "AAA") is None
+    assert _airr_row_to_domain(row) is None
 
 
 def test_airr_row_to_domain_unknown_locus_defaults_to_heavy():
     row = _minimal_airr_row()
     row["locus"] = ""
-    domain = _airr_row_to_domain(row, "AAA")
+    domain = _airr_row_to_domain(row)
     assert domain is not None
     assert domain.chain_type == "H"
 
@@ -100,7 +100,7 @@ def _reverse_complemented_row() -> dict[str, str]:
 
 
 def test_airr_row_to_domain_keeps_igblast_orientation_and_translation():
-    domain = _airr_row_to_domain(_reverse_complemented_row(), "AAA")
+    domain = _airr_row_to_domain(_reverse_complemented_row())
     assert domain is not None
     assert domain.rev_comp is True
     assert domain.translation == "EVQLVESGGGLVQPGGSLRLSCAAS"
@@ -116,7 +116,7 @@ def test_igblastn_rows_put_nucleotides_in_sequence_and_translation_in_sequence_a
     from gracer.output.writers import to_dataframe
 
     read = "CTGCACCTC" * 13 + "GT"
-    hit = _sequence_result(read, _airr_row_to_domain(_reverse_complemented_row(), read), True)
+    hit = _sequence_result(read, _airr_row_to_domain(_reverse_complemented_row()), True)
     miss = _sequence_result("ACGTACGT", None, nucleotide=True)
     df = to_dataframe([hit, miss], seq_ids=["hit", "miss"])
     assert list(df.columns[:4]) == ["sequence_id", "sequence", "sequence_aa", "rev_comp"]
@@ -371,9 +371,41 @@ def test_igblast_domains_report_stop_codons():
     assert d.stop_codon is True and d.productive is False
 
     row = _minimal_airr_row()
-    assert _airr_row_to_domain(row, "AAA").stop_codon is False
+    assert _airr_row_to_domain(row).stop_codon is False
     row["stop_codon"] = "T"
-    assert _airr_row_to_domain(row, "AAA").stop_codon is True
+    assert _airr_row_to_domain(row).stop_codon is True
+
+
+def test_igblast_contains_x_and_complete_vdj_follow_the_domain():
+    """contains_x looks at the domain's residues only, not a tag or constant
+    region after it; igblastp's complete_vdj needs the read to start at
+    FWR1 and reach FWR4 at the J motif, as on the numbered backends."""
+    from gracer.annotation.igblast import _query_result_to_domain
+
+    def domain(**kwargs):
+        d = _query_result_to_domain(*_igblastp_query(**kwargs))
+        assert d is not None
+        return d
+
+    assert domain(tail="GGX").contains_x is False
+    assert domain(cdr3_mid="X").contains_x is True
+    d = _query_result_to_domain(*_v_ends_at_cys(*_igblastp_query(cdr3_mid="X")))
+    assert d is not None and d.contains_x is True
+    assert domain().complete_vdj is True
+    assert domain(n_trim=9).complete_vdj is False
+    assert domain(j="YFDYW").complete_vdj is False
+    # With no CDR3 in IgBLAST's summary the regions stop at FWR3, so the
+    # domain has no FWR4 region, though its J alignment passes the motif.
+    d = _query_result_to_domain(*_v_ends_at_cys(*_igblastp_query()))
+    assert d is not None
+    assert d.fwr4_aa == "" and d.complete_vdj is False
+
+    row = _minimal_airr_row()
+    regions = ("fwr1", "cdr1", "fwr2", "cdr2", "fwr3", "cdr3", "fwr4")
+    row["sequence_aa"] = "".join(row[f"{r}_aa"] for r in regions) + "ASTKGPX"
+    assert _airr_row_to_domain(row).contains_x is False
+    row["cdr3_aa"] = "ARXFDY"
+    assert _airr_row_to_domain(row).contains_x is True
 
 
 @pytest.mark.parametrize(

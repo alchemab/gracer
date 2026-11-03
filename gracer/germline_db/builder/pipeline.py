@@ -398,8 +398,9 @@ def _install(tmpdir: Path) -> None:
 
 def _build_igblast_dbs(tmpdir: Path) -> None:
     """Step 5 (optional): IgBLAST BLAST databases from the staged
-    database.json, built into *tmpdir* for _install to swap in with the rest.
-    A failure here only warns: the HMM database is complete.
+    database.json, built into *tmpdir* for _install to swap in with the rest,
+    the protein one and the nucleotide one each on its own. A failure only
+    warns and stages none of that database: the HMM database is complete.
 
     Built off to the side so the live directory never holds BLAST databases
     from two builds, or a partial one: a database missing its J genes still
@@ -425,17 +426,21 @@ def _build_igblast_dbs(tmpdir: Path) -> None:
         return
     _report("[bold cyan]\\[5/5][/bold cyan] Building IgBLAST databases...")
     db_json = tmpdir / "alignments" / "database.json"
-    try:
-        from gracer.germline_db.builder.igblast import build, build_nt
+    from gracer.germline_db.builder import igblast
 
-        build(db_json, tmpdir / "igblast")
-        build_nt(db_json, tmpdir / "igblast_nt")
-    except Exception as exc:
-        # A gene type can fail after others were written; stage none rather
-        # than a partial database.
-        for partial in (tmpdir / "igblast", tmpdir / "igblast_nt"):
-            shutil.rmtree(partial, ignore_errors=True)
-        _report(f"[yellow]Warning:[/yellow] IgBLAST database build failed: {exc}")
+    for kind, build, out_dir in (
+        ("protein", igblast.build, tmpdir / "igblast"),
+        ("nucleotide", igblast.build_nt, tmpdir / "igblast_nt"),
+    ):
+        try:
+            build(db_json, out_dir)
+        except Exception as exc:
+            # A gene type can fail after others were written; stage none of
+            # this database rather than a partial one. igblastp reads only the
+            # protein database and igblastn only the nucleotide one, so a
+            # failure drops just its own.
+            shutil.rmtree(out_dir, ignore_errors=True)
+            _report(f"[yellow]Warning:[/yellow] IgBLAST {kind} database build failed: {exc}")
 
 
 def build_database(

@@ -969,26 +969,40 @@ class TestPresetsArePinned:
         assert "preset" in result.output
 
 
-def test_failed_igblast_build_leaves_no_partial_database(tmp_path, monkeypatch):
-    """The nucleotide build failing after the protein one was written used to
-    leave a database the igblast backends then ran without complaint."""
-    from gracer.germline_db.builder import igblast, pipeline
+@pytest.mark.offline
+@pytest.mark.parametrize("failing", ["protein", "nucleotide"])
+def test_failed_igblast_build_stages_only_the_other_database(tmp_path, monkeypatch, failing):
+    """A build failing after a gene type was written would leave a database the
+    igblast backends run without complaint, so it is not staged. The other one
+    is: igblastp reads only the protein database and igblastn only the
+    nucleotide one, and a database.json from protein-only sources cannot
+    give a nucleotide one at all."""
+    from gracer.germline_db.builder import _common, igblast, pipeline
 
     _live_db(tmp_path, monkeypatch, igblast=False)
     staged = _staged_build(tmp_path, igblast=False)
+    dirs = {"protein": staged / "igblast", "nucleotide": staged / "igblast_nt"}
     monkeypatch.setattr(pipeline.shutil, "which", lambda _name: "/usr/bin/makeblastdb")
 
-    def build(db_json, output_dir):
-        output_dir.mkdir()
-        (output_dir / "V.pin").write_text("")
+    def builder(kind):
+        def build(db_json, output_dir):
+            output_dir.mkdir()
+            (output_dir / "V.pin").write_text("")
+            if kind == failing:
+                raise RuntimeError("makeblastdb failed for J genes")
 
-    def build_nt(db_json, output_dir):
-        raise RuntimeError("makeblastdb (nucl) failed for J genes")
+        return build
 
-    monkeypatch.setattr(igblast, "build", build)
-    monkeypatch.setattr(igblast, "build_nt", build_nt)
-    pipeline._build_igblast_dbs(staged)
-    assert not (staged / "igblast").exists() and not (staged / "igblast_nt").exists()
+    monkeypatch.setattr(igblast, "build", builder("protein"))
+    monkeypatch.setattr(igblast, "build_nt", builder("nucleotide"))
+    messages: list[str] = []
+    with _common._reporting(messages.append):
+        pipeline._build_igblast_dbs(staged)
+
+    (kept,) = set(dirs) - {failing}
+    assert not dirs[failing].exists()
+    assert (dirs[kept] / "V.pin").exists()
+    assert f"IgBLAST {failing} database build failed" in messages[-1]
 
 
 def test_downloads_retry_transient_failures():

@@ -266,14 +266,19 @@ def build_nt(
     Args:
         db_json_path: path to database.json (defaults to installed package database).
         output_dir:   destination for igblast_nt/ databases.
+
+    Raises:
+        FileNotFoundError: if database.json is missing
+        RuntimeError:      if database.json has no nucleotide germlines (protein-only
+                           sources) or makeblastdb fails
     """
     output_dir = output_dir or IGBLAST_NT_DB_DIR
     makeblastdb, db = _load_db(db_json_path or GERMLINE_JSON)
 
     if "V_nt" not in db:
         raise RuntimeError(
-            "No NT sequences found in database.json. "
-            "Rebuild the database with 'gracer db build --force' to add NT support."
+            "database.json has no nucleotide germlines (its sources gave protein "
+            "sequences only), so there is nothing to build an igblastn database from."
         )
 
     output_dir.mkdir(parents=True, exist_ok=True)

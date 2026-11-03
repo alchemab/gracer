@@ -1341,6 +1341,43 @@ def test_numbering_refuses_a_database_mid_install(tmp_path, monkeypatch):
 
 
 @pytest.mark.offline
+def test_lockfile_with_a_non_ascii_path_round_trips_as_utf8(tmp_path, monkeypatch):
+    """The lockfile records custom FASTA paths verbatim but was written and
+    read in the locale's encoding: on Windows a path the code page lacks
+    failed the build at its very end, and one it had was written in a form a
+    UTF-8 platform could not read back."""
+    from gracer.germline_db.builder import lockfile, pipeline
+    from gracer.germline_db.builder.config import _expand_presets, _resolve_config
+
+    fasta = "/data/αβ-Ðanio/germlines.fasta"
+    built = {
+        "built_at": "2026-10-13T09:41:02Z",
+        "hmm_sha256": "a" * 64,
+        "database_sha256": "b" * 64,
+    }
+    lock = {**_expand_presets([]), "custom_fasta": [{"path": fasta}], "build_info": built}
+
+    db = tmp_path / "db"
+    db.mkdir()
+    for module in (pipeline, lockfile):
+        monkeypatch.setattr(module, "_DB_DIR", db)
+        monkeypatch.setattr(module, "_INSTALL_MARKER", db / ".install-incomplete")
+    monkeypatch.setattr(pipeline, "_HISTORY_DIR", db / "history")
+    (db / "build_info.yml").write_bytes(yaml.dump(built).encode())
+    lockfile._dump_lockfile(lock, db / lockfile._LOCKFILE_NAME)
+    assert fasta in (db / lockfile._LOCKFILE_NAME).read_bytes().decode("utf-8")
+
+    assert pipeline.get_database_info()["sources"]["custom_fasta"] == [{"path": fasta}]
+    exported = lockfile.export_lockfile(tmp_path / "out.yml")
+    cfg, _ = _resolve_config(str(exported), None, False, False)
+    assert cfg["custom_fasta"] == [{"path": fasta}]
+
+    pipeline._keep_replaced_lockfile(pipeline._read_installed_lockfile(), {})
+    [kept] = pipeline.previous_lockfiles()
+    assert kept.read_bytes() == (db / lockfile._LOCKFILE_NAME).read_bytes()
+
+
+@pytest.mark.offline
 def test_metadata_commands_refuse_a_database_mid_install(tmp_path, monkeypatch):
     """db info, export-lock and validate read the same half-swapped files as
     numbering: metadata from one build next to germlines from another."""

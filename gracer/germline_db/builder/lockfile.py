@@ -195,13 +195,18 @@ def _write_lockfile(
         "custom_fasta": custom_fasta,
         "build_info": build_info,
     }
-    (tmpdir / "build_info.yml").write_text(yaml.dump(build_info, default_flow_style=False))
+    (tmpdir / "build_info.yml").write_text(
+        yaml.dump(build_info, default_flow_style=False), encoding="utf-8"
+    )
     _dump_lockfile(lockfile, tmpdir / _LOCKFILE_NAME)
 
 
 def _dump_lockfile(lockfile: dict[str, Any], path: Path) -> None:
+    # UTF-8, not the locale's encoding: custom FASTA paths are kept verbatim,
+    # and a lockfile has to rebuild the same database on any platform.
     path.write_text(
-        yaml.dump(lockfile, Dumper=_LockFileDumper, default_flow_style=False, allow_unicode=True)
+        yaml.dump(lockfile, Dumper=_LockFileDumper, default_flow_style=False, allow_unicode=True),
+        encoding="utf-8",
     )
 
 
@@ -220,7 +225,7 @@ def export_lockfile(dest: str | Path | None = None) -> Path:
     if not installed.exists():
         _fail(missing_database_message(_DB_DIR))
     out = Path(dest) if dest else Path(_LOCKFILE_NAME)
-    lockfile = yaml.safe_load(installed.read_text())
+    lockfile = yaml.safe_load(installed.read_text(encoding="utf-8"))
     out_dir = out.resolve().parent
     for item in lockfile.get("custom_fasta") or []:
         path = Path(item["path"])

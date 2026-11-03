@@ -447,7 +447,7 @@ def _write_bucket_dir(
     outpath.mkdir(parents=True, exist_ok=True)
     written: set[str] = set()
     for (species_key, chain, gene_type), records in buckets.items():
-        with open(outpath / f"{species_key}_{chain}{gene_type}.fasta", mode) as f:
+        with open(outpath / f"{species_key}_{chain}{gene_type}.fasta", mode, encoding="utf-8") as f:
             for header, seq in records:
                 print(f">{header}", file=f)
                 print(seq, file=f)

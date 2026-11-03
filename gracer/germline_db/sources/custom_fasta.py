@@ -267,7 +267,7 @@ def process_custom_fasta(
             custom_species.add(species_key)
 
             target = fasta_dir / f"{species_key}_{chain_type}{gene_type}.fasta"
-            with open(target, "a") as out:
+            with open(target, "a", encoding="utf-8") as out:
                 print(f">{record.description}", file=out)
                 print(sequence, file=out)
 

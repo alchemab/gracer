@@ -997,6 +997,24 @@ class TestUnreadableInput:
         written = process_custom_fasta(file_path=str(f), output_dir=str(tmp_path / "out"))
         assert written == {"Homo_sapiens"}
 
+    @pytest.mark.offline
+    def test_non_ascii_header_round_trips_as_utf8(self, tmp_path):
+        """The input is read as UTF-8, but the per-species FASTA was written
+        and read back in the locale's encoding: on Windows (cp1252, cp1250) a
+        character the code page lacks failed the build with
+        UnicodeEncodeError."""
+        from gracer.germline_db.alignments.formatting import read_alignment
+
+        header = "XαÐ1|IGHV1-1*01|Homo sapiens|F|V-REGION|x|x"
+        f = self._write(tmp_path, f">{header}\n{_make_aa_v_seq()}\n".encode())
+        process_custom_fasta(file_path=str(f), output_dir=str(tmp_path / "out"))
+
+        out = tmp_path / "out" / "fasta" / "Homo_sapiens_HV.fasta"
+        assert f">{header}" in out.read_bytes().decode("utf-8")
+        assert list(read_alignment(out, read_all=True, region_name="V-REGION")) == [
+            ("Homo sapiens", "IGHV1-1*01")
+        ]
+
 
 class TestBuildFiltersApplyFirst:
     """A file downloaded from IMGT carries pseudogenes that are not IMGT-gapped;

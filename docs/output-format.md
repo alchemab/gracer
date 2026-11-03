@@ -27,8 +27,8 @@ V/J columns need `--assign-germline`; D columns also `--assign-d-gene`, C column
 | `sequence_start`, `sequence_end` | 1-based first and last residue of the domain in `sequence_aa` (in `sequence` on `igblastn`) |
 | `locus` | AIRR locus (`IGH`, `IGK`, …) |
 | `hmm_species` | Species of the best-scoring HMM. For the species of the germline, use `v_call_species` |
-| `productive` | `F` on a stop codon (`stop_codon`). Otherwise `T` when the domain reaches FWR4, and empty when it ends in FWR3 or CDR3, where an amino-acid read cannot show whether V and J are in frame. Empty on `igblastp`, which has no reading frame |
-| `stop_codon` | `T` when the domain contains `*`, or ends before the end of FWR4 and the residues after it (up to the next domain) do, as on a read frameshifted before J |
+| `productive` | `F` on a stop codon (`stop_codon`). Otherwise `T` when the domain reaches FWR4, and empty when it ends in FWR3 or CDR3, where an amino-acid read cannot show whether V and J are in frame. On `igblastp`, empty unless there is a stop codon, since a protein has no reading frame |
+| `stop_codon` | `T` when the domain contains `*`, or ends before the end of FWR4 and the residues after it (up to the next domain) do, as on a read frameshifted before J. On `igblastp`, the residues after count only when the domain stops before FWR4 (its J alignment has no J motif). On `igblastn`, IgBLAST's own `stop_codon` |
 | `contains_x` | `T` when the domain contains an `X` |
 | `complete_vdj` | `T` when the domain starts at FWR1 and reaches FWR4 |
 | `truncation_nterm` | Where the domain starts: `none` (at FWR1's first position), `fwr1_short` (inside FWR1), `fwr1_missing` (CDR1 intact), `cdr1_partial`, `cdr1_missing` |

@@ -79,6 +79,7 @@ class GermlinesDict(TypedDict, total=False):
     _igblast_regions: dict[str, str]
     _igblast_junction_aa: str | None
     _igblast_contains_x: bool
+    _igblast_stop_codon: bool
     _igblast_productive: bool | None
     _igblast_complete_vdj: bool | None
     _igblast_v_germline_start: int | None
@@ -389,7 +390,10 @@ class DomainResult:
     @property
     def stop_codon(self) -> bool:
         """True if the numbered domain contains a stop codon (*), or ends
-        before the end of FWR4 and the residues after it do."""
+        before the end of FWR4 and the residues after it do. On igblastn,
+        IgBLAST's own call over the V(D)J alignment."""
+        if "_igblast_stop_codon" in self.germlines:
+            return bool(self.germlines["_igblast_stop_codon"])
         n = self.numbering
         if isinstance(n, _CompactNumbering):
             if b"*" in n.aa:
@@ -403,12 +407,13 @@ class DomainResult:
         """False on a stop codon; else True if the domain reaches FWR4, so the
         junction is whole, and None if it does not: an amino-acid read that
         stops in FWR3 or CDR3 cannot show whether V and J are in frame. None
-        from igblastp, which has no reading frame to judge it by."""
+        from igblastp otherwise, since a protein has no reading frame to
+        judge it by."""
+        if self.stop_codon:
+            return False
         if "_igblast_productive" in self.germlines:
             v = self.germlines["_igblast_productive"]
             return None if v is None else bool(v)
-        if self.stop_codon:
-            return False
         if self.truncation_cterm not in ("none", "fwr4_short"):
             return None
         return True

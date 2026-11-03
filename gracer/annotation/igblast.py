@@ -322,8 +322,22 @@ def _query_result_to_domain(seq: str, qr: _QueryResult) -> DomainResult | None:
             v_hit.qend - first + 1,
             j_hit.qstart - first if j_hit else None,
         )
-    # igblastp sees no nucleotides, so productivity is unknown, not false.
+    start = v_hit.qstart - 1  # 0-based
+    end = (j_hit.qend if j_hit else v_hit.qend) - 1
+    # Read off the domain, not the regions: when the V alignment ends at
+    # Cys 104, IgBLAST reports no CDR3, so the regions stop at FWR3 while
+    # the domain runs on to the end of the J alignment.
+    domain_aa = seq[start : end + 1]
+    # igblastp sees no nucleotides, so productivity is unknown, not false
+    # (DomainResult.productive still makes a stop codon unproductive).
     germlines["_igblast_productive"] = None
+    # Past a domain that stops before FWR4, the residues are what should have
+    # been the rest of the V(D)J (a read frameshifted before J), so a stop
+    # there counts, as on the numbered backends. igblastp finds one domain per
+    # query, so they run to the end of the read.
+    germlines["_igblast_stop_codon"] = "*" in domain_aa or (
+        fwr4_start is None and "*" in seq[end + 1 :]
+    )
     germlines["_igblast_contains_x"] = "X" in seq
     # The junction runs from FWR3's last residue (Cys 104) to the J motif's
     # first (Trp/Phe 118); without the motif FWR4's start is a guess, so
@@ -338,9 +352,6 @@ def _query_result_to_domain(seq: str, qr: _QueryResult) -> DomainResult | None:
     if j_hit:
         germlines["_igblast_j_germline_start"] = j_hit.sstart
         germlines["_igblast_j_germline_end"] = j_hit.send
-
-    start = v_hit.qstart - 1  # 0-based
-    end = (j_hit.qend if j_hit else v_hit.qend) - 1
 
     return DomainResult(
         numbering=[],
@@ -847,6 +858,7 @@ def _airr_row_to_domain(row: dict[str, str], sequence: str) -> DomainResult | No
             -((origin - j_seq_start) // 3) if j_seq_start is not None else None,
         )
     germlines["_igblast_productive"] = _bool_field(row.get("productive", "F"))
+    germlines["_igblast_stop_codon"] = _bool_field(row.get("stop_codon", "F"))
     germlines["_igblast_contains_x"] = "X" in sequence
     germlines["_igblast_junction_aa"] = _str_field(row.get("junction_aa", ""))
     germlines["_igblast_complete_vdj"] = _bool_field(row.get("complete_vdj", "F"))

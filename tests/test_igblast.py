@@ -278,6 +278,18 @@ def _igblastp_query(cdr3_mid: str = "", tail: str = "", n_trim: int = 0, j: str 
     return seq, _QueryResult(region_coords=coords, v_hits=[v_hit], j_hits=j_hits)
 
 
+def _v_ends_at_cys(seq, qr):
+    """*seq* and *qr* with the V alignment stopped at Cys 104, as when the
+    residues after it are mutated or N-added: IgBLAST then reports no CDR3,
+    though the J alignment still ends the domain."""
+    from dataclasses import replace
+
+    v = qr.v_hits[0]
+    v = replace(v, qend=v.qend - 2, send=v.send - 2, qseq=v.qseq[:-2], sseq=v.sseq[:-2])
+    coords = {name: c for name, c in qr.region_coords.items() if name != "cdr3"}
+    return seq, replace(qr, region_coords=coords, v_hits=[v])
+
+
 def test_igblastp_calls_drop_the_species_prefix():
     """The BLAST subject ids carry the species key; the calls, and the AIRR
     columns written from them, hold the allele alone."""
@@ -334,6 +346,34 @@ def test_igblastp_junction_runs_anchor_to_anchor():
     d = _query_result_to_domain(*_igblastp_query(j="YFDYW"))
     assert d is not None
     assert d.junction_aa is None
+
+
+def test_igblast_domains_report_stop_codons():
+    """stop_codon reads the domain's residues on igblastp and IgBLAST's own
+    stop_codon field on igblastn; a stop makes the domain unproductive."""
+    from gracer.annotation.igblast import _query_result_to_domain
+
+    d = _query_result_to_domain(*_igblastp_query(cdr3_mid="G*"))
+    assert d is not None
+    assert d.stop_codon is True and d.productive is False
+    # Past the J alignment, so outside the domain.
+    d = _query_result_to_domain(*_igblastp_query(tail="GS*"))
+    assert d is not None
+    assert d.stop_codon is False and d.productive is None
+    # Past a domain that stops before FWR4, it is in what should have been
+    # the rest of the V(D)J, as on a read frameshifted before J.
+    d = _query_result_to_domain(*_igblastp_query(j="", tail="GGDY*WGQGTLVTVSS"))
+    assert d is not None
+    assert d.stop_codon is True and d.productive is False
+    # With no CDR3 in IgBLAST's summary, the regions stop at FWR3.
+    d = _query_result_to_domain(*_v_ends_at_cys(*_igblastp_query(cdr3_mid="G*")))
+    assert d is not None
+    assert d.stop_codon is True and d.productive is False
+
+    row = _minimal_airr_row()
+    assert _airr_row_to_domain(row, "AAA").stop_codon is False
+    row["stop_codon"] = "T"
+    assert _airr_row_to_domain(row, "AAA").stop_codon is True
 
 
 @pytest.mark.parametrize(

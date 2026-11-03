@@ -138,7 +138,7 @@ the junction minus its two anchors), is:
 | --- | --- | --- |
 | IMGT | 117 | 117 |
 | AHo | 84 | 84 |
-| Chothia / Kabat / Martin | 62 | 61 |
+| Chothia / Chothia-legacy / Kabat / Martin | 62 | 61 |
 
 Most repertoires never get close. HIV bnAbs reach about 40, and bovine ultralong
 CDR3s about 60–70, so some of those cross the Chothia/Kabat/Martin limit.
@@ -150,8 +150,9 @@ as an `annotated=F` row, with `top_score` kept, and a `GracerWarning` names the
 scheme. Re-run with `-s imgt` to number these sequences.
 
 Structure files hold one-letter insertion codes only, so `gracer renumber`
-stops 26 residues sooner (heavy CDR3s of 65 under IMGT, 58 under AHo, 36 under
-Chothia / Kabat / Martin). A longer one, or one the scheme declines, is an
+stops 26 residues sooner per insertion site, 52 under IMGT, which has two
+(heavy CDR3s of 65 under IMGT, 58 under AHo, 36 under Chothia, Chothia-legacy,
+Kabat and Martin). A longer one, or one the scheme declines, is an
 error rather than a chain left in its old numbering, and nothing is written.
 
 No published scheme defines codes beyond single letters: Kabat's tables go up to

@@ -27,6 +27,7 @@ from typer.testing import CliRunner
 from gracer.cli import app
 from gracer.exceptions import GracerError, SchemeError
 from gracer.models import DomainResult, SequenceResult
+from gracer.numbering.schemes import SCHEMES
 from gracer.structure import (
     DOMAIN_OFFSET,
     _check_numberable,
@@ -290,8 +291,19 @@ class TestErrors:
     def test_domain_the_scheme_dropped_is_refused(self):
         # Partial renumbering would look complete; nothing is renumbered instead.
         result = SequenceResult("G" * 120, [], 100.0, [], unnumbered_domains=1)
-        with pytest.raises(SchemeError, match="could not number.*--scheme imgt"):
+        with pytest.raises(SchemeError, match="could not number.*the imgt scheme covers 65"):
             _check_numberable(["H"], [result], {"H": []}, "kabat")
+
+    @pytest.mark.offline
+    @pytest.mark.parametrize("scheme", sorted(SCHEMES))
+    def test_dropped_domain_names_the_one_letter_limit(self, scheme):
+        """Every scheme has a limit (chothia_legacy used to say 'None'), and
+        the VNAR note is left out under imgt, which numbers VNARs."""
+        limits = {"imgt": 65, "aho": 58, "chothia": 36, "chothia_legacy": 36}
+        result = SequenceResult("G" * 120, [], 100.0, [], unnumbered_domains=1)
+        with pytest.raises(SchemeError, match=f"up to {limits.get(scheme, 36)} residues") as err:
+            _check_numberable(["H"], [result], {"H": []}, scheme)
+        assert ("VNAR" in str(err.value)) == (scheme != "imgt")
 
     def test_igblast_backend_is_refused(self):
         with pytest.raises(GracerError, match="numbering backend"):

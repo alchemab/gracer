@@ -275,7 +275,7 @@ def _count_mismatches(query: str, germline: str, gaps: str = "-") -> int:
 
 def _make_germline_hit(hit: _Hit) -> GermlineHit:
     species, gene = _parse_species_gene(hit.sseqid)
-    return GermlineHit(species, gene, hit.pident / 100.0, [(species, hit.sseqid)])
+    return GermlineHit(species, gene, hit.pident / 100.0, [(species, gene)])
 
 
 def _set_region_lens(

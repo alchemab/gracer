@@ -649,6 +649,41 @@ class TestValidateCommand:
         message = _message(result)
         assert "OGRDB" in message and "2026-09-14" in message and "202631-1" in message
 
+    @pytest.mark.offline
+    def test_db_list_species_fails_when_no_source_answers(self, monkeypatch):
+        """Offline, it printed three warnings and exited 0, as if it had
+        listed everything."""
+        import requests
+
+        from gracer.germline_db.sources import list_available
+
+        def offline(*_a):
+            raise requests.ConnectionError("offline")
+
+        for lister in ("list_ogrdb_available", "list_genedb_available", "list_vquest_available"):
+            monkeypatch.setattr(list_available, lister, offline)
+        result = runner.invoke(app, ["db", "list-species"])
+        assert result.exit_code == 1
+        assert "none of OGRDB, IMGT/GENE-DB or V-QUEST could be listed" in _message(result)
+
+    @pytest.mark.offline
+    def test_db_list_species_lists_what_answered(self, monkeypatch):
+        import requests
+
+        from gracer.germline_db.sources import list_available
+
+        def offline(*_a):
+            raise requests.ConnectionError("offline")
+
+        monkeypatch.setattr(list_available, "list_ogrdb_available", offline)
+        monkeypatch.setattr(list_available, "list_genedb_available", lambda *_a: ("2026-09-14", []))
+        monkeypatch.setattr(list_available, "list_vquest_available", lambda *_a: ("202631-1", []))
+        result = runner.invoke(app, ["db", "list-species"])
+        assert result.exit_code == 0, result.output
+        message = _message(result)
+        assert "Could not reach OGRDB" in message
+        assert "2026-09-14" in message and "202631-1" in message
+
 
 class TestDbCommands:
     def test_info_reports_the_installed_build(self):

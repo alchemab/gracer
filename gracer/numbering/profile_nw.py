@@ -368,10 +368,11 @@ def _apply_ctermflank_policy(last_M, last_I, last_D, L, best):  # type: ignore[n
 def _traceback(tb, best):  # type: ignore[no-untyped-def]
     """Reconstruct the alignment path from the endpoint back to the origin.
 
-    Returns (j_path, si_path, st_path) in forward (5'→3') order. Insertion
-    positions are shifted to match HMMER's convention: an insertion after the
-    match at column j is recorded at j+1, not j. tb is the packed traceback
-    from _nw_forward.
+    Returns (j_path, si_path, st_path) in forward (5'→3') order, without the
+    insertions a path may open with (N-terminal flank). Insertion positions
+    are shifted to match HMMER's convention: an insertion after the match at
+    column j is recorded at j+1, not j. tb is the packed traceback from
+    _nw_forward.
     """
     _, i, j, state = best
     max_path = tb.shape[0] + tb.shape[1]
@@ -400,19 +401,20 @@ def _traceback(tb, best):  # type: ignore[no-untyped-def]
             state = _ST_D if cell & _TB_D_FROM_D else _ST_M
             j -= 1
 
-    # Built endpoint-first; reverse to 5'→3'.
+    # Built endpoint-first. A path that starts with insertions inserted them
+    # off row 0 to reach a profile start past column 1. They are N-terminal
+    # flank, as on the hmmer backend and on the DP's other route to a late
+    # start (a free sequence prefix, then deletions), so they are dropped.
+    while n > 0 and st_path[n - 1] == _ST_I:
+        n -= 1
     j_path = j_path[:n][::-1]
     si_path = si_path[:n][::-1]
     st_path = st_path[:n][::-1]
 
-    # An insertion is opened from a match in its own column, so after the
-    # first match every insertion moves one column on. Insertions before it
-    # (a sequence prefix inserted off row 0) keep their column.
-    seen_match = False
+    # An insertion is opened from a match in its own column, so it moves one
+    # column on.
     for k in range(n):
-        if st_path[k] == _ST_M:
-            seen_match = True
-        elif st_path[k] == _ST_I and seen_match:
+        if st_path[k] == _ST_I:
             j_path[k] += 1
 
     return j_path, si_path, st_path

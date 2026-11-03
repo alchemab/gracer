@@ -147,6 +147,28 @@ class TestProfileNW:
         assert got[0] == ref[0]
         assert [s for s in got if s[0][1] == "i"] == [s for s in ref if s[0][1] == "i"]
 
+    @pytest.mark.offline
+    def test_prefix_inserted_before_a_late_profile_start_is_flank(self):
+        """A prefix the DP inserts off row 0 to start at column 42 is left
+        unaligned, as on hmmer; kept, it was labelled as insertions before
+        the profile's first state."""
+        from gracer.numbering import MATCH
+        from gracer.numbering.profiles import GapCosts, Profile
+
+        m = 128
+        target = "".join(np.random.default_rng(0).choice(list("ACDEFGHILMNPQRSTVWY"), m))
+        pssm = np.full((20, m), -4.0, dtype=np.float32)
+        pssm[[_AA_IDX[c] for c in target], np.arange(m)] = 6.0
+        pssm[_AA_IDX["K"]] = -10.0
+
+        def cost(v):
+            return np.full(m, v, dtype=np.float32)
+
+        gaps = GapCosts(cost(3.0), cost(1.0), cost(8.0), cost(4.0), cost(0.0), cost(0.0))
+        profile = Profile("synthetic_H", m, pssm, gaps, "synthetic", "H")
+        _, sv = _profile_nw(_encode("KKKK" + target[41:]), profile)
+        assert (sv.kind[0], sv.state[0], sv.si[0]) == (MATCH, 42, 4)
+
 
 # ── Default score threshold ────────────────────────────────────────────────────
 

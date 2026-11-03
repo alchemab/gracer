@@ -581,3 +581,74 @@ class TestPathFixUps:
         assert [p for p in nw.numbering if p[0][0] >= 105] == [
             p for p in hm.numbering if p[0][0] >= 105
         ]
+
+    @pytest.mark.parametrize("constant", ["", "ASTKGPSVFPLAP"])
+    def test_heavy_fwr4_reanchor_keeps_the_whole_fwr4(self, monkeypatch, constant):
+        """NW anchored FWR4 on the internal WG, so its path runs off 128 and
+        leaves TVSS as flank: the whole FWR4 is laid out from the true WG, and
+        a CH1 after it stays unnumbered."""
+        from gracer.numbering import StateVector
+        from gracer.numbering import profile_nw as nw
+
+        seq = VH.replace("WGQGT", "WGRSWGWGQGT", 1) + constant
+        prof = _h_profile()
+        cdr3 = _profile_nw(_encode(VH), prof)[1].data
+        cdr3 = cdr3[:, cdr3[0] < 118]
+        anchor = seq.index("WGRS")
+        shifted = np.array([np.arange(118, 129), np.zeros(11), anchor + np.arange(11)])
+        path = StateVector.from_data(np.concatenate([cdr3, shifted], axis=1).astype(np.int32))
+        monkeypatch.setattr(nw, "_best_domain", lambda *_a: (200.0, prof, path.copy()))
+
+        (d,) = number([seq], backend="nw")[0].domains
+        assert d.fwr4_aa == "WGQGTTVTVSS"
+        assert all(aa != "-" for p, aa in d.numbering if p[0] >= 118)
+        assert d.end == len(VH) + 5
+
+    @pytest.mark.offline
+    @pytest.mark.parametrize(
+        "fwr4,numbered",
+        [("WGQGTLVTVSS", "WGQGTLVTVSS"), ("WGQGTLVTVS", "WGQGTLVTVS")],
+    )
+    def test_heavy_fwr4_reanchor_recovers_only_residues_that_score(self, fwr4, numbered):
+        """The residues the misplaced anchor pushed past 128 are taken back
+        while they score, so a short FWR4 does not take CH1's A as 128."""
+        from gracer.numbering import StateVector
+        from gracer.numbering.profile_nw import _fix_heavy_fwr4_anchor
+        from gracer.numbering.profiles import Profile
+        from gracer.numbering.schemes import number_imgt
+
+        pssm = np.zeros((20, 128), dtype=np.float32)
+        pssm[:, 117:] = -3.0
+        pssm[[_AA_IDX[c] for c in "WGQGTLVTVSS"], np.arange(117, 128)] = 3.0
+        prof = Profile("Homo_sapiens_H", 128, pssm, None, "Homo sapiens", "H")
+        seq = VH[: VH.index("WGQGT")] + "WGRSWG" + fwr4 + "ASTKGP"
+        anchor = seq.index("WGRS")
+        sv = StateVector.from_pairs(
+            [((117 - anchor + 1 + i, "m"), i) for i in range(anchor)]
+            + [((118 + k, "m"), anchor + k) for k in range(11)]
+        )
+        numbering, _start, end = number_imgt(_fix_heavy_fwr4_anchor(sv, seq, prof), seq)
+        assert "".join(aa for p, aa in numbering if p[0] >= 118) == numbered
+        assert end == anchor + 5 + len(numbered)
+
+    @pytest.mark.offline
+    def test_heavy_fwr4_reanchor_does_not_extend_a_path_that_ended_early(self):
+        """A truncated FWR4 before a linker: the path stops at 126, so it is
+        laid out again but not lengthened into the linker."""
+        from gracer.numbering import StateVector
+        from gracer.numbering.profile_nw import _fix_heavy_fwr4_anchor
+        from gracer.numbering.profiles import Profile
+        from gracer.numbering.schemes import number_imgt
+
+        prof = Profile("Homo_sapiens_H", 128, np.ones((20, 128)), None, "Homo sapiens", "H")
+        seq = VH[: VH.index("WGQGT")] + "WGRSWGWGQGTTV" + "GGGGS" * 2
+        anchor, w = seq.index("WGRS"), seq.index("WGQGT")
+        sv = StateVector.from_pairs(
+            [((117 - anchor + 1 + i, "m"), i) for i in range(anchor)]
+            + [((118, "m"), anchor), ((119, "m"), anchor + 1)]
+            + [((120, "i"), anchor + 2 + k) for k in range(4)]
+            + [((120 + k, "m"), w + k) for k in range(7)]
+        )
+        numbering, _start, end = number_imgt(_fix_heavy_fwr4_anchor(sv, seq, prof), seq)
+        assert "".join(aa for p, aa in numbering if p[0] >= 118) == "WGQGTTV"
+        assert end == w + 6

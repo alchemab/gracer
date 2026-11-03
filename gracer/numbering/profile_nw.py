@@ -477,29 +477,45 @@ def _fix_lambda_cdr2_orphan(sv: StateVector) -> None:
     kind[idx], si[idx] = DELETE, -1
 
 
-def _fix_heavy_fwr4_anchor(sv: StateVector, seq: str) -> None:
+def _fix_heavy_fwr4_anchor(sv: StateVector, seq: str, prof: Profile) -> StateVector:
     # When CDR3 contains an internal WGxy motif, NW may anchor FWR4 there
-    # instead of the true WG.GT.  Search for the canonical heavy-chain FWR4
-    # pattern in the FWR4 residues; if found at offset > 0, relabel the prefix
-    # as CDR3 insertions (at IMGT 117) and correct the true W/G to match
-    # states at 118/119.  smooth_insertions (downstream, in Phase 2) then
-    # places these insertions correctly.  Mutates sv in place.
-    state, kind, si = sv.state, sv.kind, sv.si
+    # instead of the true WG.GT. Search for the canonical heavy-chain FWR4
+    # pattern in the FWR4 residues; if found at offset > 0, the residues
+    # before it become CDR3 insertions (at IMGT 117; smooth_insertions places
+    # them in Phase 2) and FWR4 is laid out again from the true W, one residue
+    # per state, so no gap opens where the misplaced anchor left a residue.
+    #
+    # A path the misplaced anchor ran off the profile's last state lost the
+    # FWR4 residues it pushed past it, so the tail goes on into them while
+    # they add to its score, as the DP's free C-terminal end would take them
+    # ungapped. ``seq`` ends where the segment does, so the tail never takes
+    # another domain's residue. An FWR4 a residue short still takes the next
+    # one as 128 (CH1's A) when it scores above zero there, as hmmer and an
+    # unshifted path do.
+    state, si = sv.state, sv.si
     fwr4 = np.flatnonzero((state >= 118) & (si >= 0))
     if not len(fwr4):
-        return
-    fwr4_aas = "".join(seq[i] for i in si[fwr4].tolist())
-    m = re.search(r"WG.GT", fwr4_aas)
+        return sv
+    m = re.search(r"WG.GT", "".join(seq[i] for i in si[fwr4].tolist()))
     if not m or m.start() == 0:
-        return
-    n_prefix = m.start()
-    if len(fwr4) < n_prefix + 2:
-        return
-    prefix = fwr4[:n_prefix]
-    state[prefix], kind[prefix] = 117, INSERT
-    w, g = fwr4[n_prefix], fwr4[n_prefix + 1]
-    state[w], kind[w] = 118, MATCH
-    state[g], kind[g] = 119, MATCH
+        return sv
+    w = fwr4[m.start()]
+    head = sv.data[:, :w].copy()
+    moved = head[0] >= 118
+    head[0, moved], head[1, moved] = 117, INSERT
+    head = head[:, ~moved | (head[2] >= 0)]  # FWR4 deletions before the true W go
+
+    first = int(si[w])
+    n = int(si[fwr4[-1]]) + 1 - first  # the residues the path aligned from the true W
+    if state[fwr4[-1]] >= prof.M:
+        cols = np.arange(117 + n, min(prof.M, 117 + len(seq) - first))  # states 118 + n on
+        enc = _encode(seq[first + n : first + n + len(cols)])
+        gain = np.cumsum(np.where(enc >= 0, prof.pssm[enc, cols], 0))
+        if len(gain) and gain.max() > 0:
+            n += int(np.argmax(gain)) + 1
+    k = np.arange(min(n, prof.M - 117), dtype=np.int32)
+    tail = np.stack([118 + k, np.full(len(k), MATCH, dtype=np.int32), first + k])
+    return StateVector.from_data(np.concatenate([head, tail], axis=1))
 
 
 def _best_domain(
@@ -592,7 +608,7 @@ def _process_sequence(
         if ct == "L":
             _fix_lambda_cdr2_orphan(sv)
         elif ct == "H":
-            _fix_heavy_fwr4_anchor(sv, seq)
+            sv = _fix_heavy_fwr4_anchor(sv, seq[:hi], prof)
 
         residues = sv.si[sv.si >= 0]
         query_start = int(residues[0]) if len(residues) else lo

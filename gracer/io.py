@@ -8,6 +8,7 @@ import csv
 import gzip
 import string
 import sys
+import zlib
 from collections.abc import Mapping
 from itertools import chain
 from pathlib import Path
@@ -286,10 +287,16 @@ def _iter_id_seq_pairs(
     ``next()``; the peeked item is re-emitted so no data is lost.
     """
     if isinstance(input, (str, Path)):
-        for id_, seq in _stream_id_seq_from_file(
-            input, sequence_column=sequence_column, id_column=id_column
-        ):
-            yield id_, _upper(seq)
+        try:
+            for id_, seq in _stream_id_seq_from_file(
+                input, sequence_column=sequence_column, id_column=id_column
+            ):
+                yield id_, _upper(seq)
+        except (zlib.error, csv.Error) as e:
+            # A corrupt gzip stream or an unparseable CSV header is bad input
+            # like any other, but neither is the ValueError or OSError the
+            # rest of reading raises for it.
+            raise ValueError(f"Cannot read input {str(input)!r}: {e}") from e
         return
     if isinstance(input, Mapping):
         # Iterating a dict gives its keys, which would be numbered as

@@ -37,6 +37,7 @@ from __future__ import annotations
 import gzip
 import io
 import warnings
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, Iterable, NamedTuple
@@ -617,21 +618,32 @@ def _read(path: str | Path) -> Structure:
     parser gives them, so :func:`renumber` and ``save`` read both formats
     alike."""
     from Bio.PDB.MMCIFParser import MMCIFParser
+    from Bio.PDB.PDBExceptions import PDBConstructionException
     from Bio.PDB.PDBParser import PDBParser
 
     fmt, _ = _format_of(path)
     name = Path(path).name.split(".")[0]
-    with _open(path, "rt") as fh:
-        text = fh.read()
-    # Any: Biopython's stubs leave out the header the parsers attach.
+    try:
+        with _open(path, "rt") as fh:
+            text = fh.read()
+    except zlib.error as e:
+        # A corrupt gzip stream, which unlike a bad header or a truncated
+        # file is not an OSError.
+        raise GracerError(f"{str(path)!r} is not a readable {fmt} file: {e}") from e
+    # Any: Biopython leaves get_structure unannotated, and its stubs leave
+    # out the header the parsers attach.
+    parser: Any = PDBParser(QUIET=True) if fmt == "pdb" else MMCIFParser(QUIET=True)
     structure: Any
+    try:
+        structure = parser.get_structure(name, io.StringIO(text))
+    except (KeyError, PDBConstructionException) as e:
+        # A bare KeyError is how MMCIFParser reports a missing category,
+        # such as an mmCIF without atom records.
+        raise GracerError(f"{str(path)!r} is not a readable {fmt} file: {e}") from e
     if fmt == "pdb":
-        structure = PDBParser(QUIET=True).get_structure(name, io.StringIO(text))
         cryst1 = next((ln for ln in text.splitlines() if ln.startswith("CRYST1")), None)
         structure.header["cell"] = None if cryst1 is None else _cell_from_cryst1(cryst1)
     else:
-        parser = MMCIFParser(QUIET=True)
-        structure = parser.get_structure(name, io.StringIO(text))
         # The parser keeps the file's categories here, the only place it
         # exposes them without parsing the file a second time.
         d = getattr(parser, "_mmcif_dict", {})

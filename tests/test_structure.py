@@ -315,6 +315,33 @@ class TestErrors:
         with pytest.raises(GracerError, match="format"):
             renumber(path)
 
+    @pytest.mark.offline
+    def test_incomplete_mmcif_is_an_error_message(self, tmp_path):
+        """Biopython raises a bare KeyError for an mmCIF without atoms."""
+        path = tmp_path / "x.cif"
+        path.write_text("data_x\n_cell.length_a 1\n")
+        with pytest.raises(GracerError, match="not a readable cif file"):
+            renumber(path)
+        result = runner.invoke(app, ["renumber", str(path)])
+        assert result.exit_code == 1
+        assert "not a readable cif file" in result.output
+
+    @pytest.mark.offline
+    def test_corrupt_gzip_is_an_error_message(self, tmp_path):
+        """A corrupt deflate stream raises zlib.error, which is not an
+        OSError, unlike a bad gzip header or a truncated file."""
+        data = bytearray(FV.read_bytes())
+        for i in range(20, 60):
+            data[i] ^= 0xFF
+        path = tmp_path / "x.cif.gz"
+        path.write_bytes(bytes(data))
+        with pytest.raises(GracerError, match="not a readable cif file"):
+            renumber(path)
+        result = runner.invoke(app, ["renumber", str(path)])
+        assert result.exit_code == 1
+        assert isinstance(result.exception, SystemExit)
+        assert "not a readable cif file" in result.output
+
 
 class TestCli:
     def test_writes_structure_and_map(self, tmp_path):
@@ -343,6 +370,16 @@ class TestCli:
         result = runner.invoke(app, ["renumber", str(FV), "-o", str(tmp_path / "o.txt")])
         assert result.exit_code == 1
         assert "format" in result.output
+
+    @pytest.mark.offline
+    def test_internal_error_keeps_its_traceback(self, monkeypatch):
+        def broken(*args, **kwargs):
+            raise AttributeError("'NoneType' object has no attribute 'id'")
+
+        monkeypatch.setattr("gracer.structure.renumber", broken)
+        result = runner.invoke(app, ["renumber", str(FV)])
+        assert result.exit_code == 1
+        assert isinstance(result.exception, AttributeError)
 
     def test_implicit_annotate_does_not_swallow_renumber(self):
         from gracer.cli.__main__ import _default_to_annotate

@@ -517,6 +517,25 @@ class TestStreamSequenceIds:
         results = list(stream(p, backend="nw"))
         assert [r.sequence_id for r in results] == ["p_H", "p_L"]
 
+    @pytest.mark.offline
+    @pytest.mark.parametrize("fmt", ["csv", "tsv", "parquet", "ragged csv"])
+    def test_id_column_may_be_the_sequence_column(self, tmp_path, fmt):
+        """Selecting the sequence column twice gave pyarrow a duplicate field,
+        which its CSV reader then refused to pick from. The ragged file goes
+        through the pandas fallback."""
+        import pandas as pd
+
+        df = pd.DataFrame({"sequence_id": ["a", "b"], "sequence_aa": [VH, VL]})
+        p = tmp_path / f"in.{fmt.split()[-1]}"
+        if fmt == "parquet":
+            df.to_parquet(p, index=False)
+        elif fmt == "ragged csv":
+            p.write_text(f"sequence_id,sequence_aa,x\na,{VH},1\nb,{VL}\n")
+        else:
+            df.to_csv(p, sep="\t" if fmt == "tsv" else ",", index=False)
+        pairs = list(_stream_id_seq_from_file(p, id_column="sequence_aa"))
+        assert pairs == [(VH, VH), (VL, VL)]
+
     def test_order_preserved(self):
         seqs = [(f"s{i}", VH if i % 2 == 0 else VL) for i in range(6)]
         results = list(stream(seqs, backend="nw"))

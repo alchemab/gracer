@@ -158,13 +158,14 @@ def _stream_id_seq_from_file(
         return
 
     def _columns(available: Iterable[str]) -> list[str]:
-        """Columns to read, failing early if the sequence column is absent."""
+        """Columns to read, failing early if the sequence column is absent.
+        The ID column may be the sequence column, which is then read once."""
         names = set(available)
         if sequence_column not in names:
             raise ValueError(
                 f"Tabular input {str(filepath)!r} must have a {sequence_column!r} column."
             )
-        if id_column is not None and id_column in names:
+        if id_column is not None and id_column in names and id_column != sequence_column:
             return [sequence_column, id_column]
         return [sequence_column]
 
@@ -189,7 +190,7 @@ def _stream_id_seq_from_file(
         pf = pq.ParquetFile(path)
         columns = _columns(pf.schema_arrow.names)
         for batch in pf.iter_batches(batch_size=chunk_size, columns=columns):
-            ids = batch.column(id_column).to_pylist() if len(columns) > 1 else None
+            ids = batch.column(id_column).to_pylist() if id_column in columns else None
             yield from _pairs(batch.column(sequence_column).to_pylist(), ids)
         return
 
@@ -226,7 +227,7 @@ def _stream_id_seq_from_file(
                 batch = reader.read_next_batch()
             except StopIteration:
                 return
-            ids = batch.column(id_column).to_pylist() if len(columns) > 1 else None
+            ids = batch.column(id_column).to_pylist() if id_column in columns else None
             yield from _pairs(batch.column(sequence_column).to_pylist(), ids)
     except pa.ArrowInvalid:
         # A row with too few or too many fields, which pyarrow rejects and
@@ -251,7 +252,7 @@ def _stream_id_seq_from_file(
             continue
         chunk = chunk.iloc[to_skip:]
         to_skip = 0
-        ids = chunk[id_column].tolist() if len(columns) > 1 else None
+        ids = chunk[id_column].tolist() if id_column in columns else None
         yield from _pairs(chunk[sequence_column].tolist(), ids)
 
 

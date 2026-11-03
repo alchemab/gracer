@@ -190,13 +190,15 @@ class TestFetchSpeciesStrains:
         assert len(vers) == 4
 
     def test_a_strain_still_gets_the_strain_free_sets(self, ogrdb):
-        buckets, _ = ogrdb.fetch_species("Mus musculus", strain="C57BL/6J", species_id="2")
+        buckets, _ = ogrdb.fetch_species(
+            "Mus musculus", entries=[("C57BL/6J", None)], species_id="2"
+        )
         assert self._names(buckets, "K", "J") == ["IGKJ1*01"]
         assert ("Mus_musculus", "H", "V") not in buckets
 
     def test_shared_allele_once_and_colliding_label_kept_per_strain(self, ogrdb):
         buckets, _ = ogrdb.fetch_species(
-            "Mus musculus", strain=["C57BL/6J", "NZB/BlNJ"], species_id="2"
+            "Mus musculus", entries=[("C57BL/6J", None), ("NZB/BlNJ", None)], species_id="2"
         )
         assert self._names(buckets, "K", "V") == [
             "IGKV-AAAA",
@@ -206,7 +208,7 @@ class TestFetchSpeciesStrains:
 
     def test_unknown_strain(self, ogrdb):
         with pytest.raises(ValueError, match="Strain 'BALB/c' not found"):
-            ogrdb.fetch_species("Mus musculus", strain="BALB/c", species_id="2")
+            ogrdb.fetch_species("Mus musculus", entries=[("BALB/c", None)], species_id="2")
 
     def test_main_pins_each_strain_with_the_strain_free_sets(self, ogrdb, tmp_path, monkeypatch):
         monkeypatch.setattr(
@@ -244,6 +246,53 @@ class TestFetchSpeciesStrains:
             "NZB/BlNJ IGK KNZB",
             "all strains IGK KJ",
         ]
+
+    _ALL_SETS = ["C57BL/6 IGH H6", "C57BL/6J IGK K6J", "NZB/BlNJ IGK KNZB", "all strains IGK KJ"]
+
+    @pytest.mark.parametrize(
+        "species, pins",
+        [
+            (
+                [{"label": "Mus musculus"}, {"label": "Mus musculus", "loci": ["IGK"]}],
+                {
+                    ("Mus musculus", None, None): _ALL_SETS,
+                    ("Mus musculus", None, ("IGK",)): _ALL_SETS[1:],
+                },
+            ),
+            (
+                [
+                    {"label": "Mus musculus", "strains": ["C57BL/6J"], "loci": ["IGK"]},
+                    {"label": "Mus musculus"},
+                ],
+                {
+                    ("Mus musculus", "C57BL/6J", ("IGK",)): [
+                        "C57BL/6J IGK K6J",
+                        "all strains IGK KJ",
+                    ],
+                    ("Mus musculus", None, None): _ALL_SETS,
+                },
+            ),
+        ],
+    )
+    def test_main_writes_the_sets_entries_share_once(
+        self, ogrdb, tmp_path, monkeypatch, species, pins
+    ):
+        """Entries for one species whose loci overlap ask for some sets twice;
+        each set is written once, and a label two strains use for different
+        genes is kept apart whichever entry asked for which strain."""
+        monkeypatch.setattr(
+            ogrdb, "list_ogrdb_species", lambda: [{"label": "Mus musculus", "id": "2"}]
+        )
+        _, per_entry = ogrdb.main(species=species, output_dir=tmp_path)
+        fasta = tmp_path / "fasta"
+        kv = (fasta / "Mus_musculus_KV.fasta").read_text().splitlines()
+        assert [line.split("|")[1] for line in kv if line.startswith(">")] == [
+            "IGKV-AAAA",
+            "IGKV-YKPT_C57BL-6J",
+            "IGKV-YKPT_NZB-BlNJ",
+        ]
+        assert (fasta / "Mus_musculus_KJ.fasta").read_text().count(">") == 1
+        assert {key: sorted(vers) for key, vers in per_entry.items()} == pins
 
 
 class TestMakeHeader:

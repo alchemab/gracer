@@ -158,7 +158,7 @@ Write an annotated build config template to edit and pass to `--build-config`. `
 
 ### `gracer db list-species`
 
-List species and loci available from OGRDB, IMGT/GENE-DB and the IMGT/V-QUEST reference (latest releases). Useful when writing a custom `build_config.yml`.
+List species and loci available from OGRDB, IMGT/GENE-DB and the IMGT/V-QUEST reference (latest releases). Useful when writing a custom `build_config.yml`. A source that cannot be reached gets a warning in place of its table; the command exits 1 only when none of the three could be listed.
 
 ---
 

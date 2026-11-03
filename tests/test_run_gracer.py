@@ -2,7 +2,7 @@ from unittest.mock import patch
 
 import numpy as np
 import pytest
-from _data import SEQUENCES_DIR, VL, parse_fasta
+from _data import SEQUENCES_DIR, VH, VL, parse_fasta
 
 from gracer import DatabaseError, GracerWarning, SequenceResult, available_species, number
 from gracer.numbering import StateVector
@@ -811,6 +811,17 @@ def test_hmmer_light_chain_stops_at_127_before_its_constant_region(species):
     positions = [p for (p, _), a in result.domains[0].numbering if a != "-"]
     assert max(positions) == 127
     assert result.domains[0].fwr4_aa.endswith("EIK")
+
+
+def test_run_hmmer_keeps_every_hit_when_names_repeat():
+    """hmmsearch (more CPUs than HMMs) reports hits by sequence name; with
+    two sequences named alike, the first's hits went to the second."""
+    from gracer.numbering import hmm
+
+    ncpu = len(hmm._get_hmms(frozenset({"H"}), None)) + 1
+    a, b = hmm.run_hmmer([("x", VH), ("x", VH)], restrict={"H"}, ncpu=ncpu)
+    assert len(a[1]) == len(b[1]) == 1
+    assert a[1][0] == b[1][0]
 
 
 def test_hmm_length_is_the_most_common_j_length(monkeypatch):

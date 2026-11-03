@@ -824,24 +824,26 @@ def test_run_hmmer_keeps_every_hit_when_names_repeat():
     assert a[1][0] == b[1][0]
 
 
-def test_hmm_length_is_the_most_common_j_length(monkeypatch):
+def test_domain_end_is_the_most_common_j_length(monkeypatch):
     """Human TRG mixes J genes ending at 127 (TRGJ1, TRGJ2, TRGJP) and 128
     (TRGJP1/P2); padding to 128 would number the first constant-region
     residue of most TRG chains."""
-    from gracer.numbering import hmm
+    from gracer.annotation import germline
 
     j_127 = "-" * 117 + "FGSGTTLVVT" + "-"
     j_128 = "-" * 117 + "FAEGTKLIVTS"
+    germline._ensure_loaded()
     monkeypatch.setitem(
-        hmm.all_germlines,
+        germline.all_germlines,
         "J",
         {"G": {"Homo sapiens": {"TRGJ1*01": j_127, "TRGJ2*01": j_127, "TRGJP1*01": j_128}}},
     )
-    assert hmm.get_hmm_length.__wrapped__("Homo sapiens", "G") == 127
-    assert hmm.get_hmm_length.__wrapped__("Mus musculus", "G") == 128  # unknown: IMGT_N_STATES
+    monkeypatch.setattr(germline, "_domain_end_cache", {})
+    assert germline.domain_end_state("G", "Homo sapiens") == 127
+    assert germline.domain_end_state("G", "Mus musculus") == 128  # unknown: IMGT_N_STATES
 
 
-def test_hmm_length_loads_the_database_before_caching(tmp_path):
+def test_domain_end_loads_the_database_before_caching(tmp_path):
     """A lookup before the germlines were loaded used to cache the 128
     fallback for the process; run in a fresh one to see the first call."""
     import os
@@ -849,8 +851,8 @@ def test_hmm_length_loads_the_database_before_caching(tmp_path):
     import sys
 
     code = (
-        "from gracer.numbering.hmm import get_hmm_length; "
-        "print(get_hmm_length('Homo sapiens', 'K'))"
+        "from gracer.annotation.germline import domain_end_state; "
+        "print(domain_end_state('K', 'Homo sapiens'))"
     )
     out = subprocess.run(
         [sys.executable, "-c", code], capture_output=True, text=True, env=os.environ, check=True

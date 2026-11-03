@@ -93,7 +93,8 @@ class Scheme:
     insertion_states: frozenset[int] = frozenset()
     #: AHo numbers one residue past the end of the IMGT domain: when this
     #: position's predecessor is the last numbered residue and the sequence
-    #: carries on, the next residue takes it.
+    #: carries on, the next residue takes it, unless it is a stop, which
+    #: ends the translated chain rather than extending its domain.
     extend_to: int | None = None
 
     # Per-state lookups, indexed by IMGT state 1–128 (index 0 unused), as
@@ -385,3 +386,17 @@ SCHEMES: dict[str, dict[str, Scheme]] = {
     "aho": {c: _aho(c) for c in _ALL_CHAINS},
     **{name: {"H": heavy, "K": light, "L": light} for name, (heavy, light) in _HEAVY_LIGHT.items()},
 }
+
+
+def last_position(scheme: str, chain_type: str, state: int) -> int | None:
+    """The label a whole domain of *chain_type* ends on under *scheme*, given
+    the IMGT *state* it ends on (127 or 128, see
+    :func:`gracer.annotation.germline.domain_end_state`).
+
+    FW4 has no relabelling rule, so the label is the state plus its region's
+    offset. None when *scheme* does not cover *chain_type*.
+    """
+    table = SCHEMES.get(scheme, {}).get(chain_type)
+    if table is None:
+        return None
+    return state + int(table.offsets[table.region_of[state]])

@@ -16,9 +16,7 @@ from ANARCI. See LICENSE.ANARCI.
 
 from __future__ import annotations
 
-import functools
 import os
-from collections import Counter
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -27,8 +25,7 @@ import pyhmmer
 from ..annotation.germline import (
     IMGT_J_COMPLETE_STATE,
     IMGT_N_STATES,
-    _ensure_loaded,
-    all_germlines,
+    domain_end_state,
 )
 from ..exceptions import AlignmentError, DatabaseError
 from ..germline_db import key_to_label
@@ -147,32 +144,9 @@ def _get_hmms(
 
 
 def _forget_database() -> None:
-    """Drop the HMMs read from the database and the lengths read from its
-    germlines; see germline_db.builder.pipeline._forget_loaded_database."""
+    """Drop the HMMs read from the database; see
+    germline_db.builder.pipeline._forget_loaded_database."""
     _hmm_cache.clear()
-    get_hmm_length.cache_clear()
-
-
-@functools.cache
-def get_hmm_length(species: str, ctype: str) -> int:
-    """The last IMGT position a domain of this species and chain type reaches.
-
-    127 where FR4 is 10 residues (kappa, lambda, TRB, and most TRG J genes),
-    128 where it is 11. It is the most common J length rather than the
-    longest: the C-terminal extension pads a partial FR4 up to it, and human
-    TRGJP1/P2 reach 128 while TRGJ1, TRGJ2 and TRGJP stop at 127, so the
-    longest would number the first constant-region residue of most TRG chains
-    as 128. A J that does reach 128 still gets it from the alignment itself.
-    """
-    # Cached, so the database must be loaded first: a lookup before it would
-    # pin the 128 fallback for the rest of the process.
-    _ensure_loaded()
-    try:
-        alleles = all_germlines["J"][ctype][species]
-    except KeyError:
-        return IMGT_N_STATES
-    lengths = Counter(len(seq.rstrip("-")) for seq in alleles.values())
-    return max(lengths, key=lambda n: (lengths[n], n))
 
 
 def _hmm_alignment_to_states(
@@ -188,7 +162,7 @@ def _hmm_alignment_to_states(
     order      – 0-based index of this domain among all domains for this query
     n          – total number of domains found for this query
     seq_length – full length of the query sequence
-    hmm_length – IMGT positions covered by this domain's HMM (from get_hmm_length)
+    hmm_length – IMGT positions covered by this domain's HMM (from domain_end_state)
     """
     return _columns_to_states([_alignment_columns(domain, order, n, seq_length, hmm_length)])[0]
 
@@ -366,7 +340,7 @@ def _select_domains(
                 name,
                 hmm_species,
                 chain,
-                get_hmm_length(hmm_species, chain),
+                domain_end_state(chain, hmm_species),
                 domain.i_evalue,
                 aln.target_from,
                 aln.target_to,

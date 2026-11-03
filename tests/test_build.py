@@ -1150,16 +1150,15 @@ class TestBuildForgetsTheReplacedDatabase:
 
         germline._ensure_loaded()
         hmm._get_hmms()
-        hmm.get_hmm_length(germline.all_species[0], "H")
+        germline.domain_end_state("H", germline.all_species[0])
         species_before = list(germline.all_species)
         assert germline._loaded and hmm._hmm_cache
 
         _forget_loaded_database()
         assert not germline._loaded
         assert not germline.all_germlines and not germline.all_species
-        assert not germline._germline_np
+        assert not germline._germline_np and not germline._domain_end_cache
         assert not hmm._hmm_cache
-        assert hmm.get_hmm_length.cache_info().currsize == 0
 
         germline._ensure_loaded()
         assert germline.all_species == species_before

@@ -450,6 +450,7 @@ def _extend(
         and numbering[-1][0] == (ext - 1, " ")
         and numbering[-1][1] != "-"
         and end + 1 < len(sequence)
+        and sequence[end + 1] != "*"
     ):
         numbering.append(((ext, " "), sequence[end + 1]))
         end += 1
@@ -550,6 +551,7 @@ def _number_group(
             ext is not None
             and end is not None
             and end + 1 < len(sequences[d])
+            and sequences[d][end + 1] != "*"
             and out_pos[b - 1] == ext - 1
             and out_ins[b - 1] == 32
             and out_aa[b - 1] != 45

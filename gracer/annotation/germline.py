@@ -7,7 +7,7 @@ so importing this module has no RAM cost until germline data is actually needed.
 
 import json as _json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -123,6 +123,7 @@ def _forget_database() -> None:
         _dc_germlines_np,
         _species_mask_cache,
         _j_motif_cache,
+        _domain_end_cache,
         _encoding_cache,
     ):
         cache.clear()
@@ -437,6 +438,38 @@ def j_cdr3_end_motifs(chain_type: str, species: str) -> frozenset[str]:
     motifs = frozenset(h[-_J_MOTIF_LEN:] for h in heads.values() if len(h) >= _J_MOTIF_LEN)
     _j_motif_cache[key] = motifs
     return motifs
+
+
+_domain_end_cache: dict[tuple[str, str], int] = {}
+
+
+def domain_end_state(chain_type: str, species: str) -> int:
+    """The last IMGT position a whole domain of this chain type and species
+    reaches: where numbering ends it, and where truncation_cterm judges it
+    complete.
+
+    127 where FR4 is 10 residues (kappa, lambda, TRB, and most TRG J genes),
+    128 where it is 11. It is the most common J length rather than the
+    longest: the C-terminal extension pads a partial FR4 up to it, and human
+    TRGJP1/P2 reach 128 while TRGJ1, TRGJ2 and TRGJP stop at 127, so the
+    longest would number the first constant-region residue of most TRG chains
+    as 128. A J that does reach 128 still gets it from the alignment itself.
+    """
+    key = (chain_type, species)
+    cached = _domain_end_cache.get(key)
+    if cached is not None:
+        return cached
+    # Cached, so the database must be loaded first: a lookup before it would
+    # pin the 128 fallback for the rest of the process.
+    _ensure_loaded()
+    alleles = all_germlines.get("J", {}).get(chain_type, {}).get(species)
+    if alleles:
+        lengths = Counter(len(seq.rstrip("-")) for seq in alleles.values())
+        end = max(lengths, key=lambda n: (lengths[n], n))
+    else:
+        end = IMGT_N_STATES
+    _domain_end_cache[key] = end
+    return end
 
 
 def _d_scores(region: str, table: dict[str, Any]) -> tuple[Any, Any]:

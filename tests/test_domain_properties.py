@@ -4,9 +4,10 @@ API: N/C-terminal truncation labels, complete_vdj, and the V/J region split."""
 import dataclasses
 
 import pytest
-from _data import VH, VL
+from _data import VH, VL, corpus_sequence
 
 from gracer import number
+from gracer.annotation import germline
 
 # Pembrolizumab VH under IMGT:
 #   fwr1 QVQLVQSGVEVKKPGASVKVSCKAS  cdr1 GYTFTNYY  fwr2 MYWVRQAPGQGLEWMGG
@@ -63,6 +64,67 @@ def test_stop_codon_after_the_domain(seq, stop, productive):
     assert "*" not in seq[: d.end + 1]
     assert d.stop_codon is stop
     assert d.productive is productive
+
+
+# The first residues of each short-J chain's C region, ending in a stop as a
+# translated transcript does.
+_C_STARTS = {"K": "RTVAAPS*", "L": "GQPKAAPS*", "B": "EDLNKVFPP*"}
+
+
+@pytest.mark.parametrize(
+    "tail", ["", "c", "*"], ids=["domain", "domain_then_c", "domain_then_stop"]
+)
+@pytest.mark.parametrize(
+    "chain,scheme",
+    [
+        *(
+            (chain, scheme)
+            for chain in "KL"
+            for scheme in ("imgt", "kabat", "chothia", "martin", "aho")
+        ),
+        ("B", "imgt"),
+        ("B", "aho"),
+    ],
+)
+def test_a_whole_short_j_chain_reaches_the_end_of_fwr4(chain, scheme, tail):
+    # IGK, IGL and TRB J genes end at IMGT 127, short of FWR4's last position
+    # under most schemes, so that is where a complete domain stops. AHo's
+    # extend_to position past it takes a C residue but never a stop.
+    seq = {"K": VL, "L": _VL_LAMBDA, "B": corpus_sequence("tcr_1g4", "tcr_beta")}[chain]
+    seq += _C_STARTS[chain] if tail == "c" else tail
+    d = number([seq], ncpu=1, scheme=scheme, restrict={chain})[0].domains[0]
+    assert d.truncation_cterm == "none"
+    assert d.stop_codon is False
+    assert d.productive is True
+
+
+def test_a_short_j_chain_one_residue_short_is_still_cut():
+    d = number([VL[:-1]], ncpu=1, restrict={"K"})[0].domains[0]
+    assert d.truncation_cterm == "fwr4_short"
+
+
+@pytest.mark.parametrize("scheme", ["imgt", "aho"])
+@pytest.mark.parametrize("j_end,cterm", [(127, "none"), (128, "fwr4_short")])
+def test_a_whole_domain_ends_where_most_of_its_species_j_genes_do(
+    monkeypatch, scheme, j_end, cterm
+):
+    # Human TRG mixes J genes ending at IMGT 127 (TRGJ1, TRGJ2, TRGJP) and 128
+    # (TRGJP1/P2), and numbering pads a domain only to the most common end.
+    # The test database has no TRG, so a TRB domain ending at 127 stands in.
+    short, long = "-" * 117 + "FGSGTTLVVT" + "-", "-" * 117 + "FAEGTKLIVTS"
+    common, rare = (short, long) if j_end == 127 else (long, short)
+    germline._ensure_loaded()
+    monkeypatch.setitem(
+        germline.all_germlines["J"],
+        "G",
+        {"Homo sapiens": {"TRGJ1*01": common, "TRGJ2*01": common, "TRGJP1*01": rare}},
+    )
+    monkeypatch.setattr(germline, "_domain_end_cache", {})
+    seq = corpus_sequence("tcr_1g4", "tcr_beta") + "*"
+    d = number([seq], ncpu=1, scheme=scheme, restrict={"B"})[0].domains[0]
+    d = dataclasses.replace(d, chain_type="G")
+    assert d.truncation_cterm == cterm
+    assert d.productive is (cterm == "none")
 
 
 @pytest.mark.parametrize(

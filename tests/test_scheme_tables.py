@@ -9,7 +9,7 @@ import pytest
 
 from gracer.numbering import StateVector
 from gracer.numbering.schemes import SCHEMES, number
-from gracer.numbering.schemes.tables import Anchored, FromStart
+from gracer.numbering.schemes.tables import Anchored, FromStart, last_position
 
 # Neither the network nor the test database (see conftest.build_database).
 pytestmark = pytest.mark.offline
@@ -97,3 +97,21 @@ def test_derived_offsets_match_the_insertion_states():
     # is 5 behind IMGT, as ANARCI's hand-written rels had it.
     assert SCHEMES["chothia"]["H"].offsets.tolist() == [0, -1, -1, -5, -5, -8, -12, -15]
     assert SCHEMES["chothia"]["K"].offsets.tolist() == [0, 0, -6, -6, -13, -16, -20]
+
+
+@pytest.mark.parametrize(
+    "scheme,ends",
+    [
+        ("imgt", {"H": 128, "A": 128, "G": 128, "D": 128, "K": 127, "L": 127, "B": 127}),
+        ("aho", {"H": 149, "A": 149, "G": 149, "D": 149, "K": 148, "L": 148, "B": 148}),
+        ("chothia", {"H": 113, "K": 107, "L": 107}),
+        ("chothia_legacy", {"H": 113, "K": 107, "L": 107}),
+        ("kabat", {"H": 113, "K": 107, "L": 107}),
+        ("martin", {"H": 113, "K": 107, "L": 107}),
+    ],
+)
+def test_last_position_is_the_label_of_the_chains_last_state(scheme, ends):
+    # Human IGK, IGL and TRB J genes end at IMGT 127, IGH, TRA and TRD at 128.
+    state = {"H": 128, "A": 128, "G": 128, "D": 128, "K": 127, "L": 127, "B": 127}
+    assert {c: last_position(scheme, c, state[c]) for c in SCHEMES[scheme]} == ends
+    assert last_position("kabat", "B", 127) is None

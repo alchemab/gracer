@@ -12,9 +12,10 @@ from typing import (
 
 import numpy as np
 
-from .annotation.germline import _D_CHAINS, GermlineHit
+from .annotation.germline import _D_CHAINS, GermlineHit, domain_end_state
 from .annotation.vhh_score import compute_vhh_score
 from .numbering.compact import NumberingList, _CompactNumbering  # noqa: F401 (quoted type below)
+from .numbering.schemes.tables import last_position
 from .output.regions import _REGION_DEFS, _region_key, extract_regions
 
 if TYPE_CHECKING:
@@ -472,7 +473,9 @@ class DomainResult:
         """Where the C-terminus of the numbered sequence falls relative to CDR3/FWR4.
 
         Values:
-          - ``none``: last numbered position at or past the FWR4 end position.
+          - ``none``: last numbered position at or past where a whole domain of
+            the chain ends: FWR4's last position, or IMGT 127 where most of the
+            species' J genes are a residue shorter (IGK, IGL, TRB, human TRG).
           - ``fwr4_short``: last position inside FWR4 but before its end (backfillable).
           - ``fwr4_missing``: FWR4 entirely absent, CDR3 intact.
           - ``cdr3_partial``: last position inside CDR3 (some CDR3 residues lost).
@@ -492,7 +495,14 @@ class DomainResult:
         if rp.size == 0:
             return None
         last_pos = int(rp[-1])
-        if last_pos >= fwr4_end:
+        # The region table's FWR4 end is shared by a scheme's chains, but a
+        # whole domain stops where numbering ends it, at its species' most
+        # common J end: IMGT 127 on IGK/IGL/TRB, short of that end under most
+        # schemes.
+        end = last_position(
+            self.scheme, self.chain_type, domain_end_state(self.chain_type, self.species)
+        )
+        if last_pos >= (fwr4_end if end is None else end):
             return "none"
         if last_pos >= fwr4_start:
             return "fwr4_short"

@@ -289,9 +289,13 @@ def _state_map(c: _Columns, scheme: Scheme) -> tuple[np.ndarray, np.ndarray, np.
     rels = scheme.offsets[region] - passed - np.where(region == first_region[c.dom], pre[c.dom], 0)
 
     # An insertion takes the last match's (or scheme-state deletion's) label.
+    # One that opens the path has none: it follows the state before its own,
+    # which the alignment did not reach (smooth_insertions can open a path
+    # with a CDR insertion, e.g. (38, 'i') on a domain starting at FW2).
     scheme_col = is_m | (is_d & ~istate)
     last_col = np.maximum.accumulate(np.where(scheme_col | seg, entry, 0))
-    prev_state = np.where(scheme_col[last_col], state[last_col], 1)
+    prev = state[last_col]
+    prev_state = np.where(scheme_col[last_col], prev, np.maximum(prev - 1, 1))
     pos = np.where(is_i, prev_state, state) + rels
     code, overflow = _insertion_codes(c, istate, region, scheme)
     return region, pos, code, overflow

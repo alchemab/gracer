@@ -180,6 +180,66 @@ def test_fw3_end_surplus_becomes_cdr3_insertions_not_repeated_105():
     assert len(labels) == len(set(labels)) == 9
 
 
+# ── An insertion that opens the path ─────────────────────────────────────────
+
+
+@pytest.mark.offline
+@pytest.mark.parametrize("scheme", ["imgt", "chothia", "kabat", "martin", "aho"])
+def test_leading_insertion_follows_the_state_before_it(scheme):
+    """No match precedes the insertion, so it is labelled as one after the
+    state before its own; it used to take position 1 (IMGT 1A and gap rows
+    up to the next residue, Chothia/Kabat 252A once the label wrapped)."""
+    got, _s, _e = _number(
+        StateVector.from_pairs([((45, "i"), 0)] + [((s, "m"), s - 44) for s in (45, 46, 47)]),
+        "ACDE",
+        scheme,
+        "H",
+    )
+    ref, _s, _e = _number(
+        StateVector.from_pairs([((s, "m"), s - 44) for s in (44, 45, 46, 47)]), "ACDE", scheme, "H"
+    )
+    assert [p[0] for p, _ in got] == [p[0] for p, _ in ref]
+    assert got[0][0][1] == "A"
+    assert all(aa != "-" for _p, aa in got)
+
+
+@pytest.mark.offline
+def test_smoothing_that_opens_a_path_with_an_insertion_numbers_it_in_place():
+    # A hmmer domain starting on FW2 with a CDR1-buffer insertion: smoothing
+    # moves it onto 38 as an insertion, ahead of every match.
+    sv = StateVector.from_pairs(
+        [((38, "m"), 0), ((39, "i"), 1), ((39, "m"), 2), ((40, "m"), 3)]
+        + [((s, "m"), s - 37) for s in range(41, 60)]
+    )
+    seq = "ACDEFGHIKLMNPQRSTVWYACDE"
+    assert _base.smooth_insertions(sv.pairs())[0] == ((38, "i"), 0)
+    numbering, _s, _e = _number(sv, seq, "imgt", "H")
+    assert numbering[:3] == [((37, "A"), "A"), ((38, " "), "C"), ((39, " "), "D")]
+    assert all(aa != "-" for _p, aa in numbering)
+
+
+@pytest.mark.offline
+@pytest.mark.parametrize("scheme", ["imgt", "chothia", "kabat", "martin", "aho"])
+def test_leading_insertion_at_any_state_is_numbered_in_order(scheme):
+    """A leading insertion at every state, under every chain's table: its
+    label stays in range and before the residues after it, including at
+    region starts, where its region is its own state's."""
+    from gracer.numbering.schemes import SCHEMES, number_batch
+
+    states = range(2, 126)
+    svs = [
+        StateVector.from_pairs([((s, "i"), 0)] + [((s + k, "m"), k + 1) for k in range(3)])
+        for s in states
+    ]
+    for chain, table in SCHEMES[scheme].items():
+        for s, (numbering, _s, _e) in zip(
+            states, number_batch(svs, ["ACDE"] * len(svs), [table] * len(svs))
+        ):
+            labels = [p[0] for p, aa in numbering if aa != "-"]
+            assert numbering[0][1] != "-", (chain, s)
+            assert 1 <= labels[0] <= labels[1], (chain, s, numbering)
+
+
 # ── Chothia light FW3 ─────────────────────────────────────────────────────────
 
 

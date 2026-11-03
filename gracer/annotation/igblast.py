@@ -201,7 +201,11 @@ def _fwr4_start_in_query(j_hit: _Hit) -> int | None:
 
 
 def _extract_regions(seq: str, qr: _QueryResult) -> dict[str, str]:
-    """Slice FWR/CDR sequences from *seq* using igblastp alignment-summary coords."""
+    """Slice FWR/CDR sequences from *seq* using igblastp alignment-summary coords.
+
+    CDR3 and FWR4 end with the J alignment (CDR3 with the V alignment when
+    there is no J hit), so a tag or a second domain after it is not taken in.
+    """
     rc = qr.region_coords  # {name: (from_1based, to_1based)}
 
     def _slice(name: str) -> str:
@@ -218,24 +222,15 @@ def _extract_regions(seq: str, qr: _QueryResult) -> dict[str, str]:
 
     # CDR3: from alignment-summary CDR3-germline start to just before FWR4
     cdr3_start = rc.get("cdr3", (None, None))[0]
-    fwr4_start: int | None = None
-    if qr.j_hits:
-        fwr4_start = _fwr4_start_in_query(qr.j_hits[0])
-
-    if cdr3_start is not None and fwr4_start is not None:
+    cdr3 = fwr4 = ""
+    if cdr3_start is not None and qr.j_hits:
+        j_hit = qr.j_hits[0]
+        # Without the J motif, the whole J hit is taken as FWR4.
+        fwr4_start = _fwr4_start_in_query(j_hit) or j_hit.qstart
         cdr3 = seq[cdr3_start - 1 : fwr4_start - 1]
-        fwr4 = seq[fwr4_start - 1 :]
-    elif cdr3_start is not None and qr.j_hits:
-        # FWR4 motif not found — use whole J hit as FWR4 heuristic
-        j_qstart = qr.j_hits[0].qstart
-        cdr3 = seq[cdr3_start - 1 : j_qstart - 1]
-        fwr4 = seq[j_qstart - 1 :]
+        fwr4 = seq[fwr4_start - 1 : j_hit.qend]
     elif cdr3_start is not None:
-        cdr3 = seq[cdr3_start - 1 :]
-        fwr4 = ""
-    else:
-        cdr3 = ""
-        fwr4 = ""
+        cdr3 = seq[cdr3_start - 1 : qr.v_hits[0].qend]
 
     return {
         "fwr1": fwr1,

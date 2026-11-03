@@ -842,6 +842,23 @@ class TestAnnotateRowBatchWriter:
         assert [r.split("\t")[0] for r in rows[1:]] == ["alpha", "beta"]
 
 
+@pytest.mark.offline
+@pytest.mark.parametrize("chunk_size", [0, -1])
+@pytest.mark.parametrize(
+    "writer,suffix",
+    [("airr_tsv_output", ".tsv"), ("airr_csv_output", ".csv"), ("airr_parquet_output", ".parquet")],
+)
+def test_writer_rejects_non_positive_chunk_size(tmp_path, writer, suffix, chunk_size):
+    # The spiller cuts rows into chunks of chunk_size: at 0 it never advanced
+    # (a CPU spin) and at -1 it wrote empty part files until the disk filled.
+    from gracer.output import writers
+
+    out = tmp_path / f"out{suffix}"
+    with pytest.raises(ValueError, match="chunk_size must be a positive integer"):
+        getattr(writers, writer)([], out, chunk_size=chunk_size)
+    assert not out.exists()
+
+
 class TestIntegerColumnsStayIntegers:
     """Integer meta fields used to render as ``1.0`` and land in Parquet as
     double, because a chunk containing one unannotated row made pandas widen

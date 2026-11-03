@@ -77,7 +77,8 @@ def airr_tsv_output(
                        result's own, or its 0-based index when it has none.
     outfile          : destination path, or ``"-"`` for stdout.
     annotate_regions : when True, append fwr1_aa … fwr4_aa columns.
-    chunk_size       : rows buffered per intermediate spill (memory/IO tradeoff).
+    chunk_size       : rows buffered per intermediate spill (a positive integer;
+                       memory/IO tradeoff).
 
     Every input sequence yields at least one row. Sequences that did not reach
     the HMM bitscore threshold appear with empty domain columns; their

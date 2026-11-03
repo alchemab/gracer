@@ -321,6 +321,21 @@ def test_igblastp_regions_end_with_the_j_alignment():
     assert d.cdr3_aa == "AR"
 
 
+def test_igblastp_junction_runs_anchor_to_anchor():
+    """junction_aa runs from Cys 104 to the J motif's Trp/Phe 118, as on the
+    numbered backends; without the motif there is no junction, not a CDR3
+    fragment."""
+    from gracer.annotation.igblast import _query_result_to_domain
+
+    d = _query_result_to_domain(*_igblastp_query())
+    assert d is not None
+    assert d.junction_aa == "CARYFDYW"
+    # The J alignment stops at the W, before the motif W-G-x-G is complete.
+    d = _query_result_to_domain(*_igblastp_query(j="YFDYW"))
+    assert d is not None
+    assert d.junction_aa is None
+
+
 @pytest.mark.parametrize(
     "sseqid, expected",
     [

@@ -476,6 +476,21 @@ class TestNumberAndStreamNW:
             if rh.domains and rn.domains:
                 assert rh.domains[0].chain_type == rn.domains[0].chain_type
 
+    def test_hit_table_entries_have_the_documented_keys(self):
+        """No scheme key: it read "imgt" whatever the run's scheme was."""
+        (r,) = number([VH], backend="nw", scheme="kabat")
+        assert set(r.hit_table[0]) == {
+            "id",
+            "description",
+            "evalue",
+            "bitscore",
+            "bias",
+            "query_start",
+            "query_end",
+            "species",
+            "chain_type",
+        }
+
     def test_empty_list_returns_empty(self):
         assert len(number([], backend="nw")) == 0
 

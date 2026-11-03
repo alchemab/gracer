@@ -62,7 +62,7 @@ One per input sequence.
 | `domains` | `list[DomainResult]`, N to C; empty when nothing was numbered |
 | `unnumbered_domains` | Domains found but not numbered: a CDR too long for the scheme's insertion codes ([long CDRs](numbering-schemes.md#long-cdrs-and-insertion-codes)), or a shark VNAR hit under a non-IMGT scheme or CDR definition |
 | `top_score` | Best score any profile gave the sequence, before the threshold |
-| `hit_table` | Every hit above the threshold |
+| `hit_table` | The aligner's hits, one dict each with `id` (the profile), `description`, `evalue`, `bitscore`, `bias` and the 0-based, half-open `query_start` / `query_end`. On `hmmer`, every profile hit above the threshold in e-value order, overlapping ones included; on `nw`, one per domain found, N to C, adding `species` and `chain_type` (`evalue` is NaN, `bias` 0); empty on the igblast backends |
 | `nucleotide` | True on `igblastn` |
 
 A sequence that is missing (an empty table cell, `None`) or holds a character outside the amino-acid alphabet (letters in either case, `*`, `-`, `.`, `_`, `~`) is not aligned and has no domains; the latter also issues a [`GracerWarning`](#warnings-and-errors).

@@ -134,31 +134,37 @@ def _ensure_loaded() -> None:
     global _loaded
     if _loaded:
         return
-    # Marked loaded only once the data is in: a missing file (no database
-    # built yet) is retried on the next call, and a corrupt one raises on
-    # every call rather than leaving a silently empty germline set.
+    # Marked loaded only once everything is built: a missing file (no
+    # database built yet) is retried on the next call, and a corrupt one
+    # raises on every call rather than leaving a silently empty or partial
+    # germline set; a build that fails empties the containers again, so the
+    # retry starts clean.
     try:
         with open(GERMLINE_JSON) as fh:
             data: dict[str, Any] = _json.load(fh)
     except FileNotFoundError:
         return
+    try:
+        all_germlines.update(data)
+        # Every species with V genes for any chain, heavy first: a TCR-only or
+        # TCR-only-species build has none (or not all) of its species under "H".
+        v_by_chain = all_germlines.get("V", {})
+        all_species.extend(
+            dict.fromkeys(sp for chain in ("H", *v_by_chain) for sp in v_by_chain.get(chain, {}))
+        )
+        for gene_type in ("V", "J"):
+            for chain_type, by_species in all_germlines.get(gene_type, {}).items():
+                entry = _vj_matrix(gene_type, by_species)
+                if entry is not None:
+                    _germline_np[(gene_type, chain_type)] = entry
+        for gene_type, build in (("D", _d_table), ("C", _c_length_groups)):
+            for chain_type, by_species in all_germlines.get(gene_type, {}).items():
+                for species, alleles in by_species.items():
+                    _dc_germlines_np[(gene_type, chain_type, species)] = build(alleles)
+    except BaseException:
+        _forget_database()
+        raise
     _loaded = True
-    all_germlines.update(data)
-    # Every species with V genes for any chain, heavy first: a TCR-only or
-    # TCR-only-species build has none (or not all) of its species under "H".
-    v_by_chain = all_germlines.get("V", {})
-    all_species.extend(
-        dict.fromkeys(sp for chain in ("H", *v_by_chain) for sp in v_by_chain.get(chain, {}))
-    )
-    for gene_type in ("V", "J"):
-        for chain_type, by_species in all_germlines.get(gene_type, {}).items():
-            entry = _vj_matrix(gene_type, by_species)
-            if entry is not None:
-                _germline_np[(gene_type, chain_type)] = entry
-    for gene_type, build in (("D", _d_table), ("C", _c_length_groups)):
-        for chain_type, by_species in all_germlines.get(gene_type, {}).items():
-            for species, alleles in by_species.items():
-                _dc_germlines_np[(gene_type, chain_type, species)] = build(alleles)
 
 
 def has_c_references(species: list[str] | None = None) -> bool:

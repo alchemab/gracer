@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+
+import pytest
 from _data import VH
 
 from gracer import number
@@ -28,18 +31,11 @@ def test_reaches_the_result_and_the_table():
     assert results.to_pandas()["v_call_species"].tolist() == [HS]
 
 
-def _load_database(monkeypatch, tmp_path, edit):
-    """Point the germline module at a copy of the test database changed by
-    ``edit``, with its loaded state reset (monkeypatch restores both)."""
-    import json
-
+def _point_loader_at(monkeypatch, path):
+    """Point the germline module at the database.json *path*, with its loaded
+    state reset to empty containers (monkeypatch restores both)."""
     from gracer.annotation import germline
-    from gracer.paths import GERMLINE_JSON
 
-    data = json.loads(GERMLINE_JSON.read_text())
-    edit(data)
-    path = tmp_path / "database.json"
-    path.write_text(json.dumps(data))
     monkeypatch.setattr(germline, "GERMLINE_JSON", path)
     monkeypatch.setattr(germline, "_loaded", False)
     for name, empty in (
@@ -48,8 +44,22 @@ def _load_database(monkeypatch, tmp_path, edit):
         ("_germline_np", {}),
         ("_dc_germlines_np", {}),
         ("_species_mask_cache", {}),
+        ("_j_motif_cache", {}),
+        ("_encoding_cache", {}),
     ):
         monkeypatch.setattr(germline, name, empty)
+    return germline
+
+
+def _load_database(monkeypatch, tmp_path, edit):
+    """Load a copy of the test database changed by ``edit``."""
+    from gracer.paths import GERMLINE_JSON
+
+    data = json.loads(GERMLINE_JSON.read_text())
+    edit(data)
+    path = tmp_path / "database.json"
+    path.write_text(json.dumps(data))
+    germline = _point_loader_at(monkeypatch, path)
     germline._ensure_loaded()
     return germline
 
@@ -66,6 +76,25 @@ def test_species_are_read_from_every_chain_not_only_heavy(monkeypatch, tmp_path)
     germline = _load_database(monkeypatch, tmp_path, drop_ig)
     assert germline.all_species == [HS]
     assert ("V", "B") in germline._germline_np
+
+
+@pytest.mark.offline
+def test_a_failed_load_is_retried_from_scratch(monkeypatch, tmp_path):
+    """A load that failed part-way used to stay marked loaded, so the next
+    call carried on with no V matrices and every V call silently missing."""
+    path = tmp_path / "database.json"
+    germline = _point_loader_at(monkeypatch, path)
+    # Ragged V rows: the species list is filled before the matrix build fails.
+    path.write_text(json.dumps({"V": {"H": {HS: {"A*01": "QV" + "-" * 126, "B*01": "QVQ"}}}}))
+    for _ in range(2):
+        with pytest.raises(ValueError):
+            germline._ensure_loaded()
+        assert not germline._loaded
+        assert not germline.all_species
+    path.write_text(json.dumps({"V": {"H": {HS: {"A*01": "QV" + "-" * 126}}}}))
+    germline._ensure_loaded()
+    assert germline.all_species == [HS]
+    assert ("V", "H") in germline._germline_np
 
 
 def test_no_j_call_when_the_v_species_has_no_j_genes(monkeypatch, tmp_path):

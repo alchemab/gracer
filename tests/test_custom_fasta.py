@@ -215,6 +215,26 @@ class TestProcessCustomFasta:
         assert "IGHV1-1*01" in content
         assert _make_aa_v_seq() in content
 
+    @pytest.mark.offline
+    def test_five_field_header_reaches_the_database(self, tmp_path):
+        """The reader accepts a header cut after the region (its own hint
+        shows one), and the formatter used to skip the record it wrote as
+        malformed, for want of IMGT's partial field."""
+        from gracer.germline_db.alignments.formatting import read_alignment
+
+        fasta = tmp_path / "genes.fasta"
+        fasta.write_text(f">X1|IGHV1-1*01|Felis catus|F|V-REGION\n{_make_aa_v_seq()}\n")
+        process_custom_fasta(fasta, tmp_path)
+
+        records = read_alignment(
+            tmp_path / "fasta" / "Felis_catus_HV.fasta",
+            read_all=True,
+            region_name="V-REGION",
+            exclude_pseudogenes=True,
+            exclude_partial="5prime",
+        )
+        assert records == {("Felis catus", "IGHV1-1*01"): _make_aa_v_seq()}
+
     def test_nt_auto_detected_and_translated(self, tmp_path):
         fasta = tmp_path / "genes.fasta"
         _write_fasta(fasta, "Felis catus", "H", use_nt=True)

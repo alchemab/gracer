@@ -221,9 +221,9 @@ def _windowed_imap(pool: Any, fn: Any, jobs: list[Any]) -> Iterator[Any]:
     """
     window = max(2, _width_of(pool))
     chunks = [jobs[i : i + window] for i in range(0, len(jobs), window)]
-    current = iter(pool.imap(fn, chunks[0], chunksize=1))
+    current = pool.imap_collect(fn, chunks[0])
     for following in chunks[1:]:
-        queued = iter(pool.imap(fn, following, chunksize=1))
+        queued = pool.imap_collect(fn, following)
         yield from current
         current = queued
     yield from current

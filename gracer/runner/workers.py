@@ -315,7 +315,9 @@ def _collector(
         get = pool.map_async(fn, chunk_args)
     else:
         handle = pool.map_async(fn, chunk_args)
-        get = handle.get
+
+        def get() -> Any:
+            return pool.collect(handle)
 
     def collect() -> Any:
         outputs = get()

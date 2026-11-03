@@ -230,6 +230,11 @@ def renumber(
     from Bio.PDB.Polypeptide import is_aa
 
     from .runner.core import number
+    from .runner.domains import _validate_scheme
+
+    # The region table, the CDR3 limits and the returned record all key on
+    # the lower-case name number() uses.
+    scheme = _validate_scheme(scheme)
 
     if isinstance(structure, (str, Path)):
         struct = _read(structure)

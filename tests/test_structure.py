@@ -114,6 +114,13 @@ class TestUnnumberedResidues:
         # Chothia light ends at 109 in gracer's region table.
         assert [r.id[1] for r in tail] == list(range(110, 110 + len(tail)))
 
+    def test_scheme_name_is_case_insensitive(self, fv_chothia):
+        """'Chothia' missed the region table, so the tail after a domain
+        numbered on from its last residue rather than past the scheme end."""
+        upper = renumber(FV, scheme="Chothia")
+        assert upper.scheme == "chothia"
+        assert upper.residues == fv_chothia.residues
+
     def test_leading_residue_counts_down_to_zero(self, scfv_imgt):
         chain = scfv_imgt.structure[0]["A"]
         # Residues 1-13 (a tag) have no density but are in the deposited

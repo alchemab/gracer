@@ -601,6 +601,7 @@ def _process_sequence(
         if found and max(_ungapped_score(sub, p.pssm) for p in profiles) < _MIN_SEGMENT_UNGAPPED:
             continue
         score, prof, sv = _best_domain(sub, profiles, buckets)
+        top_score = max(top_score, score)
         if score < score_threshold or prof is None or sv is None or not len(sv):
             continue
         sv.si[sv.si >= 0] += lo
@@ -613,7 +614,6 @@ def _process_sequence(
         residues = sv.si[sv.si >= 0]
         query_start = int(residues[0]) if len(residues) else lo
         query_end = int(residues[-1]) + 1 if len(residues) else lo
-        top_score = max(top_score, score)
         found.append(
             (
                 query_start,

@@ -2,6 +2,7 @@
 fetchers, their archive plumbing and the availability listings."""
 
 import pytest
+import requests
 
 from gracer.germline_db.sources.genedb import (
     _accumulate_buckets,
@@ -1046,3 +1047,72 @@ def test_non_json_reply_names_the_source_and_likely_cause():
     with pytest.raises(DatabaseError, match="IMGT/GENE-DB download failed: .*proxy"):
         with _fetch_errors("IMGT/GENE-DB", "IMGT/GENE-DB"):
             raise json.JSONDecodeError("Expecting value", "<html>", 0)
+
+
+@pytest.mark.parametrize(
+    "exc", [KeyError("species"), OSError(28, "No space left on device")], ids=repr
+)
+def test_unexpected_errors_are_not_called_download_failures(exc):
+    """A bug or a full disk while writing the fetched FASTAs used to be
+    reported as '<source> download failed', with the traceback hidden."""
+    from gracer.germline_db.builder.steps import _fetch_errors
+
+    with pytest.raises(type(exc)):
+        with _fetch_errors("IMGT/GENE-DB", "IMGT/GENE-DB"):
+            raise exc
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        pytest.param(requests.HTTPError("503 Server Error"), id="http_error"),
+        pytest.param(RuntimeError("No releases found"), id="no_releases"),
+    ],
+)
+def test_source_errors_still_name_the_source(exc):
+    from gracer.exceptions import DatabaseError
+    from gracer.germline_db.builder.steps import _fetch_errors
+
+    with pytest.raises(DatabaseError, match="IMGT/GENE-DB download failed"):
+        with _fetch_errors("IMGT/GENE-DB", "IMGT/GENE-DB"):
+            raise exc
+
+
+def test_release_without_a_fasta_is_a_source_error(monkeypatch):
+    from gracer.exceptions import DatabaseError
+    from gracer.germline_db.builder.steps import _fetch_errors
+    from gracer.germline_db.sources import genedb
+
+    monkeypatch.setattr(genedb, "fetch_text", lambda url: None)
+    with pytest.raises(DatabaseError, match="download failed: No FASTA"):
+        with _fetch_errors("IMGT/GENE-DB", "IMGT/GENE-DB"):
+            genedb.download_nt_fasta("2026-09-14")
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        pytest.param(lambda gz: gz[:20], id="cut_off"),  # EOFError
+        pytest.param(lambda gz: gz[:10] + bytes(len(gz) - 10), id="bad_deflate"),  # zlib.error
+        pytest.param(lambda gz: gz[:-8] + bytes(8), id="bad_crc"),  # gzip.BadGzipFile
+    ],
+)
+def test_a_damaged_gzip_download_is_a_source_failure(damage):
+    """A truncated or corrupt gzip reply is the source's fault, so it is
+    reported as a failed download naming the URL, not as a traceback."""
+    import gzip
+    import re
+    from unittest import mock
+
+    from gracer.exceptions import DatabaseError
+    from gracer.germline_db.builder.steps import _fetch_errors
+    from gracer.germline_db.sources import _http
+
+    gz = gzip.compress(b">IGHV1-2*01\n" + b"CAGGTGCAG" * 200)
+    resp = mock.Mock(status_code=200, content=damage(gz))
+    url = "https://example.org/IMGTGENEDB-ReferenceSequences.fasta.gz"
+    match = f"IMGT/GENE-DB download failed: .*{re.escape(url)}"
+    with mock.patch.object(_http.session, "get", return_value=resp):
+        with pytest.raises(DatabaseError, match=match):
+            with _fetch_errors("IMGT/GENE-DB", "IMGT/GENE-DB"):
+                _http.fetch_text(url)

@@ -31,6 +31,11 @@ def _fetch_errors(reachable_as: str, failed_as: str) -> Iterator[None]:
 
     ``reachable_as`` names the service in the network-unreachable message,
     ``failed_as`` in the generic one — V-QUEST spells those differently.
+    Only source failures are translated: HTTP errors, and the RuntimeError
+    a fetcher raises for a release it cannot use or a download that will not
+    decompress. Anything else (a bug, a full disk while writing the fetched
+    FASTAs) propagates unchanged rather than being reported as a failed
+    download.
     """
     try:
         yield
@@ -51,7 +56,7 @@ def _fetch_errors(reachable_as: str, failed_as: str) -> Iterator[None]:
         )
     except ValueError as exc:
         _fail(str(exc))
-    except Exception as exc:
+    except (requests.RequestException, RuntimeError) as exc:
         _fail(f"{failed_as} download failed: {exc}")
 
 

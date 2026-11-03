@@ -879,6 +879,40 @@ class TestPartialFlag:
         alleles = read_alignment(fasta, read_all=True, region_name="V-REGION", exclude_partial=mode)
         assert {allele[-3:] for _, allele in alleles} == kept
 
+    def test_nt_germlines_follow_the_build_filters(self, tmp_path):
+        """The nucleotide germlines igblastn is built from used to keep the
+        pseudogenes and partial references the filters drop from V."""
+        import json
+
+        from gracer.germline_db.alignments import formatting
+
+        codons = ["AAG"] * 108
+        codons[22] = codons[103] = "TGT"  # the conserved Cys at IMGT 23 and 104
+        v_nt = "".join(codons)
+        tail = " | | | | |324+0=324|{}| |"
+        fasta = "".join(
+            f">{acc}|IGHV1-1*{n}|Homo sapiens|{func}|V-REGION|1..324|324 nt|1"
+            + tail.format(partial)
+            + f"\n{v_nt}\n"
+            for acc, n, func, partial in (
+                ("A", "01", "F", " "),
+                ("B", "02", "P", " "),
+                ("C", "03", "F", "partial in 5'"),
+                ("D", "04", "ORF", " "),
+            )
+        ) + (
+            ">E|IGHJ1*01|Homo sapiens|F|J-REGION|1..42|42 nt|1| | | | |42+0=42| | |\n"
+            "TGGGGTCAGGGTACCCTGGTGACCGTGAGCAGCGCCACCAAG\n"
+        )
+        aa, nt = {}, {}
+        _accumulate_buckets(fasta, None, aa, nt)
+        _write_buckets(aa, tmp_path, nt, tmp_path)
+        (tmp_path / "alignments").mkdir()
+        formatting.main(work_dir=tmp_path, exclude_pseudogenes=True, exclude_partial="5prime")
+        db = json.loads((tmp_path / "alignments" / "database.json").read_text())
+        assert set(db["V_nt"]["H"]["Homo sapiens"]) == set(db["V"]["H"]["Homo sapiens"])
+        assert set(db["V"]["H"]["Homo sapiens"]) == {"IGHV1-1*01"}
+
     def test_unflagged_header_is_unchanged(self):
         from gracer.germline_db._imgt import make_header
 

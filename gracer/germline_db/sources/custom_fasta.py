@@ -20,7 +20,7 @@ from Bio import SeqIO
 from gracer.exceptions import CustomFastaError
 
 from .. import is_safe_species_key, label_to_key
-from .._imgt import GENE_PREFIXES, GERMLINE_AA_CHARS, IMGT_FIELDS, REGION_GENE, partial_excluded
+from .._imgt import GENE_PREFIXES, GERMLINE_AA_CHARS, IMGT_FIELDS, REGION_GENE, excluded_by_filters
 from ..builder._common import _report
 from ..translate import _j_frame, _translate, _translate_gapped_nt
 
@@ -161,7 +161,7 @@ def process_custom_fasta(
     *is_nt*  None = auto-detect from sequence content, True/False = override.
 
     *exclude_pseudogenes* and *exclude_partial* are the build's filters
-    (see ``alignments.formatting.read_alignment``). Records they remove are
+    (see ``_imgt.excluded_by_filters``). Records they remove are
     skipped before the checks below, so a non-functional reference in a file
     downloaded from IMGT does not fail the build it would never have reached.
 
@@ -219,9 +219,11 @@ def process_custom_fasta(
                 header_skips.append(allele or record_id)
                 continue
 
-            functionality = fields.get("functionality", "").strip()
-            if (exclude_pseudogenes and functionality.strip("()[]") != "F") or partial_excluded(
-                fields.get("partial", ""), exclude_partial
+            if excluded_by_filters(
+                fields.get("functionality", ""),
+                fields.get("partial", ""),
+                exclude_pseudogenes,
+                exclude_partial,
             ):
                 filtered += 1
                 continue

@@ -88,6 +88,8 @@ gene_db:
 custom_fasta: []
 ```
 
+The filters govern every germline the build keeps: the amino-acid germlines that numbering and V/D/J calls use, and the nucleotide germlines the `igblastn` database is built from.
+
 `exclude_partial` reads IMGT's *partial* header field, so it applies to GENE-DB, V-QUEST and custom FASTA records that carry one (OGRDB sets have no such field):
 
 | Value | Drops |

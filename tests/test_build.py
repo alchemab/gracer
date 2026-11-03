@@ -1258,3 +1258,28 @@ def test_numbering_refuses_a_database_mid_install(tmp_path, monkeypatch):
             hmm._get_hmms()
     finally:
         hmm._forget_database()
+
+
+@pytest.mark.offline
+def test_metadata_commands_refuse_a_database_mid_install(tmp_path, monkeypatch):
+    """db info, export-lock and validate read the same half-swapped files as
+    numbering: metadata from one build next to germlines from another."""
+    import gracer.paths
+    from gracer.germline_db.builder import lockfile, pipeline
+
+    marker = tmp_path / ".install-incomplete"
+    marker.touch()
+    for module in (pipeline, lockfile):
+        monkeypatch.setattr(module, "_INSTALL_MARKER", marker)
+    monkeypatch.setattr(gracer.paths, "INSTALL_MARKER", marker)
+
+    with pytest.raises(DatabaseError, match="interrupted while replacing it"):
+        pipeline.get_database_info()
+    with pytest.raises(DatabaseError, match="interrupted while replacing it"):
+        lockfile.export_lockfile(tmp_path / "out.yml")
+    assert not (tmp_path / "out.yml").exists()
+
+    for args in (["validate"], ["db", "info"], ["db", "export-lock", str(tmp_path / "x.yml")]):
+        result = runner.invoke(app, args)
+        assert result.exit_code == 1, args
+        assert "interrupted while replacing it" in result.output, args

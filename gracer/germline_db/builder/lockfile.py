@@ -9,9 +9,10 @@ from typing import Any
 import yaml
 
 from gracer.germline_db.builder._common import _fail, _hash_file, _report
-from gracer.germline_db.builder.config import missing_database_message
+from gracer.germline_db.builder.config import interrupted_install_message, missing_database_message
 from gracer.germline_db.builder.steps import _Fetched, _SourcePlan
 from gracer.paths import DB_DIR as _DB_DIR
+from gracer.paths import INSTALL_MARKER as _INSTALL_MARKER
 
 _FLOW_SEQUENCE_KEYS = {"loci"}
 
@@ -218,8 +219,11 @@ def export_lockfile(dest: str | Path | None = None) -> Path:
 
     Custom FASTA paths inside *dest*'s directory are written relative to it, so
     a lockfile committed beside its FASTA files rebuilds from any checkout.
-    Fails when no database has been built.
+    Fails when no database has been built, or while a build is installing one
+    or was interrupted doing so (the live lockfile may not describe it).
     """
+    if _INSTALL_MARKER.exists():
+        _fail(interrupted_install_message(_DB_DIR))
     installed = _DB_DIR / _LOCKFILE_NAME
     if not installed.exists():
         _fail(missing_database_message(_DB_DIR))

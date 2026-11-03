@@ -339,6 +339,21 @@ class TestRestrictAndSpeciesValidation:
             annotate([_PEMBRO_VH], str(tmp_path / "out.tsv"), species=["Martian"])
         assert not (tmp_path / "out.tsv").exists()
 
+    @pytest.mark.offline
+    def test_species_filter_without_a_database_says_build_one(self, tmp_path, monkeypatch):
+        """With no database, the species check used to report "Unknown
+        species ... The germline database holds: ." instead."""
+        from gracer import annotate, stream
+
+        monkeypatch.setattr("gracer.runner.domains.available_species", lambda: [])
+        species = ["Homo sapiens"]
+        with pytest.raises(DatabaseError, match="gracer db build --preset"):
+            number([_PEMBRO_VH], species=species, ncpu=1)
+        with pytest.raises(DatabaseError, match="gracer db build --preset"):
+            stream([_PEMBRO_VH], species=species)
+        with pytest.raises(DatabaseError, match="gracer db build --preset"):
+            annotate([_PEMBRO_VH], str(tmp_path / "out.tsv"), species=species)
+
 
 _PEMBRO_VH = (
     "QVQLVQSGVEVKKPGASVKVSCKASGYTFTNYYMYWVRQAPGQGLEWMGGINPSNGGTNFNEKFKN"

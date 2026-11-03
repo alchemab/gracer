@@ -793,6 +793,26 @@ class TestMissingDatabaseMessage:
         assert result.exception is None or isinstance(result.exception, SystemExit)
         assert "--preset vertebrate" in _message(result)
 
+    @pytest.mark.offline
+    def test_species_filter_without_a_database_is_a_message(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("gracer.runner.domains.available_species", lambda: [])
+        fasta = tmp_path / "in.fasta"
+        fasta.write_text(f">vh\n{SEQUENCES[0]}\n")
+        result = runner.invoke(
+            app,
+            [
+                "annotate",
+                str(fasta),
+                "--outfile",
+                str(tmp_path / "out.tsv"),
+                "--restrict-species",
+                "Homo sapiens",
+            ],
+        )
+        assert result.exit_code == 1
+        assert result.exception is None or isinstance(result.exception, SystemExit)
+        assert "--preset antibody" in _message(result)
+
     def test_validate_without_human_ig_says_why(self, monkeypatch):
         from gracer.annotation import germline
 

@@ -297,12 +297,6 @@ def renumber(
     return RenumberedStructure(struct, scheme, chains, mapping, breaks)
 
 
-# Longest IMGT-defined heavy CDR3 each scheme numbers in one-letter insertion
-# codes, the only kind PDB and mmCIF hold: 26 fewer per insertion site than
-# runner.notices._CDR3_LIMIT (IMGT has two sites, 111 and 112).
-_ONE_LETTER_CDR3 = {"imgt": 65, "aho": 58, "chothia": 36, "kabat": 36, "martin": 36}
-
-
 def _check_numberable(
     cids: list[str], results: Iterable[SequenceResult], deposited: dict[str, list[Any]], scheme: str
 ) -> None:
@@ -325,18 +319,21 @@ def _check_numberable(
                 )
     if not problems:
         return
-    limit = _ONE_LETTER_CDR3.get(scheme)
-    longer = [s for s, n in _ONE_LETTER_CDR3.items() if limit is not None and n > limit]
+    from .runner.notices import _cdr3_limit
+
+    # PDB and mmCIF hold one-letter insertion codes only.
+    limit, best = _cdr3_limit(scheme, 26), _cdr3_limit("imgt", 26)
     raise SchemeError(
         f"Cannot renumber under {scheme}: {'; '.join(problems)}. PDB and mmCIF hold "
         f"one-letter insertion codes only, which under {scheme} cover a heavy CDR3 "
         f"(IMGT definition) of up to {limit} residues"
         + (
-            f"; re-run with --scheme imgt, which covers {_ONE_LETTER_CDR3['imgt']}."
-            if longer
+            f"; the imgt scheme covers {best}."
+            if limit < best
             else ", the longest any scheme covers."
         )
-        + (" (A shark VNAR numbers under imgt only.)" if dropped else "")
+        # imgt numbers a VNAR, so a domain it dropped is not one.
+        + (" (A shark VNAR numbers under imgt only.)" if dropped and scheme != "imgt" else "")
         + " Nothing was renumbered."
     )
 

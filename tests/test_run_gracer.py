@@ -362,6 +362,31 @@ class TestBatchSizeValidation:
             annotate([_PEMBRO_VH], str(tmp_path / "out.tsv"), batch_size=batch_size)
 
 
+class TestNcpuValidation:
+    """A negative ncpu used to pass straight through to the pool sizing and
+    pyhmmer, and stream() accepted it without a word."""
+
+    @pytest.mark.offline
+    @pytest.mark.parametrize("ncpu", [-1, 2.5, True])
+    def test_negative_or_non_int_ncpu_raises(self, ncpu, tmp_path):
+        from gracer import annotate, stream
+
+        with pytest.raises(ValueError, match="ncpu"):
+            number([_PEMBRO_VH], ncpu=ncpu)
+        with pytest.raises(ValueError, match="ncpu"):
+            stream([_PEMBRO_VH], ncpu=ncpu)
+        with pytest.raises(ValueError, match="ncpu"):
+            annotate([_PEMBRO_VH], str(tmp_path / "out.tsv"), ncpu=ncpu)
+        assert not (tmp_path / "out.tsv").exists()
+        # An option mistake is reported before a missing input path.
+        with pytest.raises(ValueError, match="ncpu"):
+            number(tmp_path / "nope.fasta", ncpu=ncpu)
+
+    @pytest.mark.parametrize("ncpu", [0, np.int64(2)], ids=["zero", "np.int64"])
+    def test_zero_and_numpy_integers_are_accepted(self, ncpu):
+        assert number([_PEMBRO_VH], ncpu=ncpu)[0].chain_type == "H"
+
+
 def test_vnar_species_set_registered():
     """Sanity check: the guard's shark species set covers all 8 taxa carried by
     IMGT V-QUEST reference under Chondrichthyes/IG/. Guards against a preset

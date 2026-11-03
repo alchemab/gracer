@@ -8,6 +8,7 @@ import contextlib
 import copy
 import logging
 import math
+import numbers
 import os
 import time
 from itertools import islice
@@ -106,7 +107,13 @@ def _validate_batch_size(batch_size: int) -> None:
 
 def _resolve_ncpu(ncpu: int | None) -> int:
     """None or 0 both mean "use all cores", matching the CLI's ncpu=0."""
-    return ncpu or os.cpu_count() or 1
+    # A negative count used to reach the pool sizing and pyhmmer unchecked.
+    # numpy integers are accepted, as they always worked.
+    if ncpu is not None and (
+        isinstance(ncpu, bool) or not isinstance(ncpu, numbers.Integral) or ncpu < 0
+    ):
+        raise ValueError(f"ncpu must be a non-negative integer or None, not {ncpu!r}")
+    return int(ncpu or 0) or os.cpu_count() or 1
 
 
 class _Call(NamedTuple):
@@ -142,6 +149,7 @@ def _validate_call(
     only: ``restrict`` may be a one-shot iterator."""
     _validate_backend(backend)
     _validate_batch_size(batch_size)
+    cpus = _resolve_ncpu(ncpu)
     explicit = _as_chain_set(restrict)
     chains = explicit or _DEFAULT_ALLOW
     if backend in ("hmmer", "nw"):
@@ -155,7 +163,7 @@ def _validate_call(
     # Last: it loads the germline data, or fails when there is no database,
     # which would hide any mistake above.
     canonical = _canonical_species(species)
-    return _Call(backend, _resolve_ncpu(ncpu), canonical, explicit, scheme, cdr_definition, chains)
+    return _Call(backend, cpus, canonical, explicit, scheme, cdr_definition, chains)
 
 
 def _igblast_runner(backend: str) -> Callable[..., list[SequenceResult]]:

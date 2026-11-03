@@ -119,6 +119,13 @@ class TestUnnumberedResidues:
         assert upper.scheme == "imgt"
         assert upper.residues == lower.residues
 
+    def test_mixed_case_scheme_finds_the_region_table(self, fv_chothia):
+        """'Chothia' missed the region table, so the tail after a domain
+        numbered on from its last residue rather than past the scheme end."""
+        upper = renumber(FV, scheme="Chothia")
+        assert upper.scheme == "chothia"
+        assert upper.residues == fv_chothia.residues
+
     def test_leading_residue_counts_down_to_zero(self, scfv_imgt):
         chain = scfv_imgt.structure[0]["A"]
         # Residues 1-13 (a tag) have no density but are in the deposited

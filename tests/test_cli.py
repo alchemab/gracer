@@ -766,6 +766,19 @@ class TestDatabaseVersionNotice:
         notices._maybe_warn_db_version(tmp_path / "missing")
         assert not recwarn
 
+    @pytest.mark.offline
+    def test_no_package_metadata_is_quiet(self, notices, tmp_path, monkeypatch, recwarn):
+        """A source tree run without an install has no version to compare,
+        and the notice used to raise PackageNotFoundError on every run."""
+        from importlib.metadata import PackageNotFoundError
+
+        def no_metadata(name):
+            raise PackageNotFoundError(name)
+
+        monkeypatch.setattr("importlib.metadata.version", no_metadata)
+        notices._maybe_warn_db_version(self._db(tmp_path, "1.0.0"))
+        assert not recwarn
+
 
 class TestMissingDatabaseMessage:
     def test_names_every_preset(self):

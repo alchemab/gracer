@@ -498,6 +498,43 @@ class TestMalformedBuildConfig:
         with pytest.raises(DatabaseError):
             _validate_build_config(cfg)
 
+    @pytest.mark.offline
+    @pytest.mark.parametrize(
+        "cfg,match",
+        [
+            pytest.param(
+                {"gene_db": {"enabled": "false", "species": ["Homo sapiens"]}},
+                "gene_db.enabled must be true or false",
+                id="enabled_is_string",
+            ),
+            pytest.param(
+                {"filters": {"exclude_pseudogenes": "false"}, "custom_fasta": ["a.fa"]},
+                "filters.exclude_pseudogenes must be true or false",
+                id="exclude_pseudogenes_is_string",
+            ),
+            pytest.param(
+                {"filters": {"exclude_pseudogenes": None}, "custom_fasta": ["a.fa"]},
+                "filters.exclude_pseudogenes must be true or false",
+                id="exclude_pseudogenes_is_blank",
+            ),
+            pytest.param(
+                {"filters": {"exclude_partial": "3prime"}, "custom_fasta": ["a.fa"]},
+                "filters.exclude_partial must be one of",
+                id="exclude_partial_unknown",
+            ),
+        ],
+    )
+    def test_switches_are_checked_with_the_config(self, cfg, match):
+        """A switch used to be read by truthiness when the build was planned,
+        so the string 'false' enabled a source or kept the pseudogene filter
+        on, and a blank one turned the filter off; an unknown exclude_partial
+        passed validation and failed only at planning."""
+        from gracer.exceptions import DatabaseError
+        from gracer.germline_db.builder.config import _validate_build_config
+
+        with pytest.raises(DatabaseError, match=match):
+            _validate_build_config(cfg)
+
     def test_empty_config_file_via_cli(self, tmp_path):
         """An empty/comment-only build config fails cleanly through the CLI."""
         cfg = tmp_path / "empty.yml"

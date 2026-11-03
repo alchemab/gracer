@@ -9,8 +9,8 @@ from typing import Any, Iterator, NamedTuple
 import pyhmmer
 import requests
 
-from gracer.germline_db._imgt import PARTIAL_MODES
 from gracer.germline_db.builder._common import _fail, _hash_file, _report
+from gracer.germline_db.builder.config import _partial_mode
 from gracer.loci import IG_LOCI
 
 # Attribution reminders, emitted once per build for each upstream source that
@@ -72,21 +72,6 @@ class _SourcePlan(NamedTuple):
     custom_fasta: list[_CustomFasta]
     exclude_pseudogenes: bool
     exclude_partial: str  # one of _imgt.PARTIAL_MODES
-
-
-def _partial_mode(value: Any) -> str:
-    """``filters.exclude_partial`` as one of _imgt.PARTIAL_MODES. ``false``
-    and ``true`` read as ``none`` and ``all``."""
-    if value is False:
-        return "none"
-    if value is True:
-        return "all"
-    if value in PARTIAL_MODES:
-        return str(value)
-    _fail(
-        f"filters.exclude_partial must be one of {', '.join(PARTIAL_MODES)} "
-        f"(or true / false), got {value!r}."
-    )
 
 
 def _plan_custom_fasta(
@@ -183,7 +168,7 @@ def _plan_sources(
         ogrdb_version=ogrdb_cfg.get("version", "latest"),
         vquest_species=vquest_species,
         custom_fasta=custom_fasta,
-        exclude_pseudogenes=bool(filters_cfg.get("exclude_pseudogenes", True)),
+        exclude_pseudogenes=filters_cfg.get("exclude_pseudogenes", True),
         exclude_partial=_partial_mode(filters_cfg.get("exclude_partial", "5prime")),
     )
     if not (plan.genedb_entries or plan.ogrdb_species or plan.vquest_species or plan.custom_fasta):

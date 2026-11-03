@@ -929,13 +929,13 @@ class TestPartialFlag:
         ],
     )
     def test_config_values(self, value, mode):
-        from gracer.germline_db.builder.steps import _partial_mode
+        from gracer.germline_db.builder.config import _partial_mode
 
         assert _partial_mode(value) == mode
 
     def test_config_rejects_unknown_value(self):
         from gracer.exceptions import DatabaseError
-        from gracer.germline_db.builder.steps import _partial_mode
+        from gracer.germline_db.builder.config import _partial_mode
 
         with pytest.raises(DatabaseError, match="exclude_partial"):
             _partial_mode("3prime")

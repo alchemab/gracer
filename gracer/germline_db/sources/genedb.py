@@ -245,9 +245,7 @@ def download_nt_fasta(release_dir: str) -> str:
             continue
         _report(f"  Downloaded {url}")
         return text
-    raise FileNotFoundError(
-        f"No FASTA (plain or .gz) found for release {release_dir!r} at {RAW_BASE}."
-    )
+    raise RuntimeError(f"No FASTA (plain or .gz) found for release {release_dir!r} at {RAW_BASE}.")
 
 
 def matching_labels(species_raw: str) -> list[str]:

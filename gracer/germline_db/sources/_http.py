@@ -10,6 +10,7 @@ from __future__ import annotations
 import functools
 import gzip
 import os
+import zlib
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -63,7 +64,10 @@ def fetch_text(url: str, timeout: float = 10) -> str | None:
     """The text at *url*, or None on 404.
 
     A gzip body is decompressed, detected by magic bytes so a reply the server
-    already decompressed in transit is handled the same as a raw one.
+    already decompressed in transit is handled the same as a raw one. One that
+    will not decompress raises RuntimeError naming the URL: like an HTTP
+    error, it is the source's fault, and the build reports it as a failed
+    download rather than as a traceback.
     """
     resp = session.get(url, timeout=timeout)
     if resp.status_code == 404:
@@ -71,5 +75,8 @@ def fetch_text(url: str, timeout: float = 10) -> str | None:
     resp.raise_for_status()
     data = resp.content
     if data[:2] == b"\x1f\x8b":
-        data = gzip.decompress(data)
+        try:
+            data = gzip.decompress(data)
+        except (EOFError, zlib.error, gzip.BadGzipFile) as exc:
+            raise RuntimeError(f"{url} is not a valid gzip file ({exc})") from exc
     return data.decode("utf-8")

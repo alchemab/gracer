@@ -7,7 +7,7 @@ spawned pool workers load their own tables and would not see the injection.
 """
 
 import pytest
-from _data import VH
+from _data import VH, VL
 
 import gracer.runner.notices as notices
 from gracer import GracerWarning, number
@@ -21,6 +21,11 @@ IGHG1_CH1 = (
 IGHM_CH1 = (
     "GSASAPTLFPLVSCENSPSDTSSVAVGCLAQDFLPDSITFSWKYKNNSDISSTRGFPSVLRGGKYAATSQVLL"
     "PSEEVLQGTDEHVVCKVQHPNGNKEKNVPLP"
+)
+# Human IGKC (UniProt P01834).
+IGKC = (
+    "RTVAAPSVFIFPPSDEQLKSGTASVVCLLNNFYPREAKVQWKVDNALQSGNSQESVTEQDSKDSTYSLSSTLTLSKADYEKHK"
+    "VYACEVTHQGLSSPVTKSFNRGEC"
 )
 
 
@@ -45,6 +50,21 @@ class TestCGeneCall:
         assert dom.c_call_species == "Homo sapiens"
         assert dom.germlines["c_region_seq"] == IGHG1_CH1
 
+    @pytest.mark.parametrize("scheme", ["imgt", "aho"])
+    def test_light_chain_c_region_starts_after_the_imgt_domain(self, monkeypatch, scheme):
+        # AHo numbers the first residue past a kappa domain (its 149), but the
+        # C region still starts at that residue.
+        germline._ensure_loaded()
+        monkeypatch.setitem(
+            germline._dc_germlines_np,
+            ("C", "K", "Homo sapiens"),
+            germline._c_length_groups({"IGKC*01": IGKC}),
+        )
+        dom = number([VL + IGKC], ncpu=1, scheme=scheme, assign_c_gene=True)[0].domains[0]
+        assert dom.c_call == "IGKC*01"
+        assert dom.c_call_identity == 1.0
+        assert dom.germlines["c_region_seq"] == IGKC
+
     def test_mutated_tail_reports_mismatches(self, human_c_references):
         tail = "G" + IGHG1_CH1[1:20] + "W" + IGHG1_CH1[21:]
         dom = number([VH + tail], ncpu=1, assign_c_gene=True)[0].domains[0]
@@ -60,6 +80,47 @@ class TestCGeneCall:
     def test_flag_off_skips_c(self, human_c_references):
         dom = number([VH + IGHG1_CH1], ncpu=1, assign_germline=True)[0].domains[0]
         assert dom.c_call is None
+
+    def test_scfv_linker_and_second_domain_are_not_a_c_region(self, human_c_references):
+        (result,) = number([VH + "GGGGS" * 3 + VL], ncpu=1, assign_c_gene=True)
+        assert [d.chain_type for d in result.domains] == ["H", "K"]
+        assert result.domains[0].c_call is None
+        assert "c_region_seq" not in result.domains[0].germlines
+
+    def test_c_region_ends_at_the_next_domain(self, human_c_references):
+        (result,) = number([VH + IGHG1_CH1[:40] + VL], ncpu=1, assign_c_gene=True)
+        dom = result.domains[0]
+        assert len(result.domains) == 2
+        assert dom.c_call == "IGHG1*01"
+        assert dom.c_call_identity == 1.0
+        assert dom.germlines["c_region_seq"] == IGHG1_CH1[:40]
+
+    def test_an_unrelated_tail_gets_no_c_call(self, monkeypatch):
+        # IGHM against IGHG1 alone: about one residue in eight matches by chance.
+        germline._ensure_loaded()
+        monkeypatch.setitem(
+            germline._dc_germlines_np,
+            ("C", "H", "Homo sapiens"),
+            germline._c_length_groups({"IGHG1*01": IGHG1_CH1}),
+        )
+        dom = number([VH + IGHM_CH1], ncpu=1, assign_c_gene=True)[0].domains[0]
+        assert dom.c_call is None
+
+    @pytest.mark.offline
+    def test_identity_below_the_floor_is_no_call(self, monkeypatch):
+        monkeypatch.setitem(
+            germline._dc_germlines_np,
+            ("C", "H", "Homo sapiens"),
+            germline._c_length_groups({"C*01": "A" * 20}),
+        )
+        floor = int(20 * germline._C_MIN_IDENTITY)
+        below = "A" * (floor - 1) + "G" * (21 - floor)
+        at = "A" * floor + "G" * (20 - floor)
+        assert germline._score_c_gene(below, "H", "Homo sapiens") == (None, 0.0, "", [])
+        assert germline._score_c_gene(at, "H", "Homo sapiens")[:2] == (
+            "C*01",
+            germline._C_MIN_IDENTITY,
+        )
 
 
 def _c_warnings(caught) -> list[str]:

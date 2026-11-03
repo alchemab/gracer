@@ -382,6 +382,17 @@ _D2_MIN_SCORE = 5
 # V/J anchoring scores -2 per mismatch, so one somatic mutation does not end
 # the germline-explained stretch but a run of N additions does.
 _EDGE_MISMATCH = 2
+# A C call needs this identity over the tail's ungapped prefix. Against
+# OGRDB's human IGHC set plus IGKC, IGLC2, TRAC and TRBC1, tails that are
+# not that C region score at most 0.40 (p99 0.25) at 20, 40 or all
+# residues: every GENE-DB human V allele alone or behind an scFv linker or
+# tag, shuffled C alleles, another chain's C. An isotype missing from the
+# references scores up to 0.45 (IGHA/D/E/M against IGHG alone), a missing
+# IgG subclass about 0.9, and a C region with 10% of its residues
+# substituted at least 0.65 (0.45 at 20%, on a 20-residue tail). A C
+# region read one residue out of register scores up to 0.70, so the tail
+# must start right after the IMGT domain.
+_C_MIN_IDENTITY = 0.5
 
 
 def _germline_explained(cdr3: str, germline: str, from_end: bool) -> int:
@@ -613,7 +624,8 @@ def _score_c_gene(
 
     Returns (allele_name, identity, matched_seq, all_tied) where matched_seq is the
     overlap prefix used for scoring and all_tied is the list of (species, allele) tuples
-    sharing the best identity. Returns (None, 0.0, "", []) when unavailable.
+    sharing the best identity. Returns (None, 0.0, "", []) when unavailable
+    or below _C_MIN_IDENTITY.
     """
     if len(c_tail_aa) < 20:
         return None, 0.0, "", []
@@ -648,6 +660,8 @@ def _score_c_gene(
             for ai in np.where(identities == identity)[0]:
                 tied.setdefault(group["alleles"][int(ai)])
 
+    if best_identity < _C_MIN_IDENTITY:
+        return None, 0.0, "", []
     all_tied = sorted([(species, a) for a in tied], key=lambda x: x[1])
     return best_allele, best_identity, best_window, all_tied
 

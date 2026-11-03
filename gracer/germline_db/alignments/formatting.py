@@ -86,7 +86,8 @@ def read_alignment(
     and are kept only when near-complete. *read_all* keeps every allele
     rather than only ``*01``. *exclude_partial* is one of
     :data:`._imgt.PARTIAL_MODES`. An allele seen twice with different
-    sequences keeps the later one, with a warning.
+    sequences keeps the later one, with a warning. A header without the
+    first five IMGT fields (accession to region) is skipped as malformed.
     """
     allowed = GERMLINE_AA_CHARS | {"X"} if allow_stops else GERMLINE_AA_CHARS
     records: GeneDict = {}
@@ -100,9 +101,11 @@ def read_alignment(
                 try:
                     if fields["accession_number"] == "None":
                         continue
+                    # Custom FASTA headers may stop after the region (custom_fasta
+                    # accepts five fields); a missing partial field is unflagged.
                     if excluded_by_filters(
                         fields["functionality"],
-                        fields["partial"],
+                        fields.get("partial", ""),
                         exclude_pseudogenes,
                         exclude_partial,
                     ):

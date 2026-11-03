@@ -126,7 +126,10 @@ def _stdin_id_seq_pairs(
     id_at = header.index(id_column) if id_column in header else None
 
     def _tsv() -> "Iterator[tuple[str, str]]":
-        rows = (r for r in csv.reader(lines, delimiter="\t") if r)
+        # A short row is padded with empty cells, as file input pads it: a
+        # missing sequence is an unannotated row, a missing ID the row index.
+        width = len(header)
+        rows = (r + [""] * (width - len(r)) for r in csv.reader(lines, delimiter="\t") if r)
         for idx, row in enumerate(rows):
             ident = row[id_at] if id_at is not None and row[id_at] else str(idx)
             yield ident, row[seq_at]

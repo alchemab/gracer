@@ -491,6 +491,20 @@ class TestStdinInput:
         assert result.exit_code == 0, result.output
         assert self._ids(out) == ["0", "1", "2"]
 
+    def test_tsv_short_rows_are_padded(self, tmp_path):
+        """A short row raised IndexError; file input pads it with empty
+        cells, so a missing sequence is an unannotated row and a missing ID
+        the row index."""
+        vh, vl = SEQUENCES[0], SEQUENCES[1]
+        stdin = f"sequence_id\tsequence_aa\na\t{vh}\nb\n\t{vl}\n"
+        result, out = self._run(tmp_path, stdin, "-")
+        assert result.exit_code == 0, result.output
+        with out.open(newline="") as fh:
+            rows = list(csv.DictReader(fh, delimiter="\t"))
+        assert list(dict.fromkeys(r["sequence_id"] for r in rows)) == ["a", "b", "2"]
+        b = [(r["sequence_aa"], r["annotated"]) for r in rows if r["sequence_id"] == "b"]
+        assert b == [("", "F")]
+
     @pytest.mark.parametrize("fmt", ["fasta", "tsv"])
     def test_stdin_byte_order_mark_is_dropped(self, tmp_path, fmt):
         """A BOM made FASTA look like TSV, and hid a leading sequence_id

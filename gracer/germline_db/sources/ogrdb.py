@@ -542,8 +542,9 @@ def main(
     version: str | int = "latest",
     output_dir: str | Path | None = None,
     nt_output_dir: str | Path | None = None,
-    pre_resolved: dict[tuple[str, str | None], dict[str, int]] | None = None,
-) -> tuple[set[str], dict[tuple[str, str | None], dict[str, int]]]:
+    pre_resolved: dict[tuple[str, str | None, tuple[str, ...] | None], dict[str, int]]
+    | None = None,
+) -> tuple[set[str], dict[tuple[str, str | None, tuple[str, ...] | None], dict[str, int]]]:
     """
     *species*       – list of species items; each item may be:
                       - a plain label string: ``"Homo sapiens"``
@@ -556,12 +557,13 @@ def main(
     *output_dir*    – root directory for fasta/ output.
     *nt_output_dir* – if provided, also write ungapped NT FASTA files to
                       fasta_nt/ relative to this directory.
-    *pre_resolved*  – ``{(label, strain_or_None): {set_name: int}}`` from a
-                      resolved config for exact reproducibility.
+    *pre_resolved*  – ``{(label, strain_or_None, loci_or_None): {set_name: int}}``
+                      from a resolved config for exact reproducibility; loci
+                      is the entry's ``loci`` as a tuple.
 
     Returns ``(written_species, per_entry_set_versions)`` where
-    ``per_entry_set_versions`` maps ``(label, strain_or_None)`` →
-    ``{set_name: actual_int_version}``.
+    ``per_entry_set_versions`` maps ``(label, strain_or_None, loci_or_None)``
+    → ``{set_name: actual_int_version}``.
     """
     species_items = _expand_species_items(species or [])
     labels_raw = [_parse_species_item(item)[0] for item in species_items]
@@ -573,7 +575,9 @@ def main(
         validate_species(labels_str, available={s["label"] for s in all_sp})
     all_buckets: Buckets = {}
     all_nt_buckets: Buckets = {}
-    per_entry_set_versions: dict[tuple[str, str | None], dict[str, int]] = {}
+    per_entry_set_versions: dict[
+        tuple[str, str | None, tuple[str, ...] | None], dict[str, int]
+    ] = {}
 
     # No explicit list means "every species OGRDB advertises". Plain string
     # items carry neither a strain nor a loci restriction, so the two cases
@@ -601,7 +605,7 @@ def main(
         entries: list[str | None] = [None] if wanted is None else list(wanted)
         pinned: dict[str, int] = {}
         for entry_strain in entries:
-            pinned.update((pre_resolved or {}).get((label, entry_strain), {}))
+            pinned.update((pre_resolved or {}).get((label, entry_strain, loci_key), {}))
         set_strains: dict[str, str] = {}
         buckets, set_vers = fetch_species(
             label,
@@ -615,8 +619,8 @@ def main(
         )
         for k, v in buckets.items():
             all_buckets.setdefault(k, []).extend(v)
-        # The lockfile keeps one entry per requested (label, strain): each
-        # pins its own strain's sets and the strain-free ones.
+        # The lockfile keeps one entry per requested (label, strain, loci):
+        # each pins its own strain's sets and the strain-free ones.
         for entry_strain in entries:
             vers = {
                 name: ver
@@ -624,7 +628,7 @@ def main(
                 if entry_strain is None or set_strains.get(name) in ("", entry_strain)
             }
             if vers:
-                per_entry_set_versions[(label, entry_strain)] = vers
+                per_entry_set_versions[(label, entry_strain, loci_key)] = vers
 
     written_species = write_fastas(all_buckets, output_dir=output_dir)
     if nt_output_dir is not None and all_nt_buckets:

@@ -175,16 +175,34 @@ class TestFetchSpeciesStrains:
             species=[{"label": "Mus musculus", "strains": ["C57BL/6", "C57BL/6J"]}],
             output_dir=tmp_path,
         )
-        assert sorted(per_entry[("Mus musculus", "C57BL/6")]) == [
+        assert sorted(per_entry[("Mus musculus", "C57BL/6", None)]) == [
             "C57BL/6 IGH H6",
             "all strains IGK KJ",
         ]
-        assert sorted(per_entry[("Mus musculus", "C57BL/6J")]) == [
+        assert sorted(per_entry[("Mus musculus", "C57BL/6J", None)]) == [
             "C57BL/6J IGK K6J",
             "all strains IGK KJ",
         ]
         kj = (tmp_path / "fasta" / "Mus_musculus_KJ.fasta").read_text()
         assert kj.count(">") == 1  # the strain-free set, written once
+
+    def test_main_pins_entries_that_differ_only_in_loci_apart(self, ogrdb, tmp_path, monkeypatch):
+        monkeypatch.setattr(
+            ogrdb, "list_ogrdb_species", lambda: [{"label": "Mus musculus", "id": "2"}]
+        )
+        _, per_entry = ogrdb.main(
+            species=[
+                {"label": "Mus musculus", "loci": ["IGH"]},
+                {"label": "Mus musculus", "loci": ["IGK"]},
+            ],
+            output_dir=tmp_path,
+        )
+        assert sorted(per_entry[("Mus musculus", None, ("IGH",))]) == ["C57BL/6 IGH H6"]
+        assert sorted(per_entry[("Mus musculus", None, ("IGK",))]) == [
+            "C57BL/6J IGK K6J",
+            "NZB/BlNJ IGK KNZB",
+            "all strains IGK KJ",
+        ]
 
 
 class TestMakeHeader:

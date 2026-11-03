@@ -604,26 +604,14 @@ class TestInstallIsCrashSafe:
         assert self._fingerprint() == before, "database was not restored intact"
         assert self._leftovers() == [], "staging directories were left behind"
 
-    def test_orphaned_backups_are_restored_not_deleted(self, tmp_path, monkeypatch):
-        """A rollback that failed partway leaves backups with no live entry
-        beside them: they are the previous database, so the next install puts
-        them all back before doing anything else."""
+    @staticmethod
+    def _failing_install(tmp_path):
+        """Run _install on a staged build whose first copy fails (a full disk)."""
         import shutil
         from unittest import mock
 
         from gracer.germline_db.builder import pipeline
         from gracer.germline_db.builder.lockfile import _LOCKFILE_NAME
-
-        db = tmp_path / "db"
-        db.mkdir()
-        monkeypatch.setattr(pipeline, "_DB_DIR", db)
-        (db / ".hmms.backup").mkdir()
-        (db / ".hmms.backup" / "germline.hmm").write_text("old hmm")
-        (db / "hmms").mkdir()  # the failed build's, left live
-        (db / "hmms" / "germline.hmm").write_text("new hmm")
-        (db / ".database.json.backup").write_text("old db")  # no live entry
-        (db / ".build_info.yml.backup").write_text("old info")
-        (db / f".{_LOCKFILE_NAME}.backup").write_text("old lock")
 
         staged = tmp_path / "staged"
         (staged / "hmms").mkdir(parents=True)
@@ -635,11 +623,160 @@ class TestInstallIsCrashSafe:
             with pytest.raises(OSError):
                 pipeline._install(staged)
 
+    @pytest.mark.offline
+    @pytest.mark.parametrize(
+        "placed, previous_had_lockfile",
+        [(1, True), (4, False)],
+        ids=["killed_after_first_rename", "killed_before_unlinking_marker"],
+    )
+    def test_install_killed_mid_swap_is_rolled_back_first(
+        self, tmp_path, monkeypatch, placed, previous_had_lockfile
+    ):
+        """A build killed after placing some entries leaves each beside its
+        backup, so no backup looks orphaned. The next install must still put
+        the previous database back before anything else, even when it then
+        fails itself, rather than discard the backups as stale."""
+        from gracer.germline_db.builder import pipeline
+        from gracer.germline_db.builder.lockfile import _LOCKFILE_NAME
+
+        db = tmp_path / "db"
+        db.mkdir()
+        monkeypatch.setattr(pipeline, "_DB_DIR", db)
+        monkeypatch.setattr(pipeline, "_INSTALL_MARKER", db / ".install-incomplete")
+        names = ["hmms", "database.json", "build_info.yml", _LOCKFILE_NAME]
+        previous = names if previous_had_lockfile else names[:-1]
+
+        def write(path, text):
+            if path.name.endswith(("hmms", "hmms.backup")):
+                path.mkdir()
+                (path / "germline.hmm").write_text(text)
+            else:
+                path.write_text(text)
+
+        for i, name in enumerate(names):
+            if i < placed:
+                write(db / name, f"new {name}")
+                if name in previous:
+                    write(db / f".{name}.backup", f"old {name}")
+            elif name in previous:
+                write(db / name, f"old {name}")
+        # What the killed install wrote before its first rename: the entries
+        # the previous database lacked. Empty in the first case, which is
+        # also how a marker from an older gracer reads.
+        (db / ".install-incomplete").write_text(
+            "".join(f"{n}\n" for n in names if n not in previous)
+        )
+
+        self._failing_install(tmp_path)
+
+        def read(name):
+            path = db / name
+            return (path / "germline.hmm").read_text() if name == "hmms" else path.read_text()
+
+        assert {n: read(n) for n in names if (db / n).exists()} == {n: f"old {n}" for n in previous}
+        assert not [p.name for p in db.iterdir() if p.name.startswith(".")]
+
+    @pytest.mark.offline
+    def test_backups_without_a_marker_are_stale(self, tmp_path, monkeypatch):
+        """The marker goes only after a swap or its rollback completes, so a
+        backup left without one (a kill while discarding them) is the replaced
+        database: the live one is whole and stays."""
+        from gracer.germline_db.builder import pipeline
+
+        db = tmp_path / "db"
+        db.mkdir()
+        monkeypatch.setattr(pipeline, "_DB_DIR", db)
+        monkeypatch.setattr(pipeline, "_INSTALL_MARKER", db / ".install-incomplete")
+        (db / "database.json").write_text("new db")
+        (db / ".database.json.backup").write_text("old db")
+
+        self._failing_install(tmp_path)
+
+        assert (db / "database.json").read_text() == "new db"
+        assert not [p.name for p in db.iterdir() if p.name.startswith(".")]
+
+    @pytest.mark.offline
+    def test_orphaned_backups_are_restored_not_deleted(self, tmp_path, monkeypatch):
+        """A rollback that failed partway leaves backups with no live entry
+        beside them, and the marker: the backups are the previous database, so
+        the next install puts them all back before doing anything else."""
+        from gracer.germline_db.builder import pipeline
+        from gracer.germline_db.builder.lockfile import _LOCKFILE_NAME
+
+        db = tmp_path / "db"
+        db.mkdir()
+        monkeypatch.setattr(pipeline, "_DB_DIR", db)
+        monkeypatch.setattr(pipeline, "_INSTALL_MARKER", db / ".install-incomplete")
+        (db / ".install-incomplete").touch()
+        (db / ".hmms.backup").mkdir()
+        (db / ".hmms.backup" / "germline.hmm").write_text("old hmm")
+        (db / "hmms").mkdir()  # the failed build's, left live
+        (db / "hmms" / "germline.hmm").write_text("new hmm")
+        (db / ".database.json.backup").write_text("old db")  # no live entry
+        (db / ".build_info.yml.backup").write_text("old info")
+        (db / f".{_LOCKFILE_NAME}.backup").write_text("old lock")
+
+        self._failing_install(tmp_path)
+
         assert (db / "hmms" / "germline.hmm").read_text() == "old hmm"
         assert (db / "database.json").read_text() == "old db"
         assert (db / "build_info.yml").read_text() == "old info"
         assert (db / _LOCKFILE_NAME).read_text() == "old lock"
         assert not [p.name for p in db.iterdir() if p.name.startswith(".")]
+
+    @pytest.mark.offline
+    @pytest.mark.parametrize("new_build", ["dead", "fresh"])
+    def test_history_keeps_the_lockfile_of_the_database_put_back(
+        self, tmp_path, monkeypatch, new_build
+    ):
+        """A build killed after placing its lockfile, before dropping the
+        marker, leaves its own lockfile live and the previous one as a backup.
+        The next build replaces the previous database, which it puts back
+        first, so that is the lockfile history must keep: not the dead
+        build's, and not nothing when the new build repeats the dead one."""
+        from gracer.germline_db.builder import pipeline
+        from gracer.germline_db.builder.lockfile import _LOCKFILE_NAME
+
+        def info(stamp, sha):
+            return {"built_at": stamp, "hmm_sha256": sha * 64, "database_sha256": sha * 64}
+
+        old_info = info("2025-01-01T00:00:00Z", "a")
+        dead_info = info("2026-11-01T00:00:00Z", "b")
+        new_info = dead_info if new_build == "dead" else info("2026-11-02T00:00:00Z", "c")
+        old_lock = yaml.dump({"build_info": old_info})
+
+        db = tmp_path / "db"
+        for prefix, built in (("", dead_info), (".", old_info)):
+            suffix = ".backup" if prefix else ""
+            (db / f"{prefix}hmms{suffix}").mkdir(parents=True)
+            (db / f"{prefix}database.json{suffix}").write_text("database.json")
+            (db / f"{prefix}build_info.yml{suffix}").write_text(yaml.dump(built))
+            (db / f"{prefix}{_LOCKFILE_NAME}{suffix}").write_text(yaml.dump({"build_info": built}))
+        (db / ".install-incomplete").touch()  # the previous database had every entry
+
+        def stage(tmpdir, *_args):
+            (tmpdir / "hmms").mkdir()
+            (tmpdir / "alignments").mkdir()
+            (tmpdir / "alignments" / "database.json").write_text("new")
+            (tmpdir / "build_info.yml").write_text(yaml.dump(new_info))
+            (tmpdir / _LOCKFILE_NAME).write_text(yaml.dump({"build_info": new_info}))
+
+        monkeypatch.setattr(pipeline, "_DB_DIR", db)
+        monkeypatch.setattr(pipeline, "_HMM_DIR", db / "hmms")
+        monkeypatch.setattr(pipeline, "_INSTALL_MARKER", db / ".install-incomplete")
+        monkeypatch.setattr(pipeline, "_HISTORY_DIR", db / "history")
+        monkeypatch.setattr(pipeline, "_resolve_config", lambda *_args: ({}, tmp_path))
+        monkeypatch.setattr(pipeline, "_plan_sources", lambda *_args: None)
+        monkeypatch.setattr(pipeline, "_fetch_sources", lambda *_args: None)
+        monkeypatch.setattr(pipeline, "_build_hmms", lambda *_args: None)
+        monkeypatch.setattr(pipeline, "_hash_build", lambda _tmpdir: new_info)
+        monkeypatch.setattr(pipeline, "_check_reproduces", lambda *_args: None)
+        monkeypatch.setattr(pipeline, "_write_lockfile", stage)
+        monkeypatch.setattr(pipeline, "_forget_loaded_database", lambda: None)
+        monkeypatch.setattr(pipeline, "_build_igblast_dbs", lambda: None)
+        pipeline._build_database(force=True, presets=["antibody"])
+
+        assert [p.read_text() for p in pipeline.previous_lockfiles()] == [old_lock]
 
 
 @pytest.mark.network

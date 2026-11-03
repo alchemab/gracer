@@ -42,6 +42,9 @@ if sys.platform != "win32":
 # delete each other's staged files (see _exclusive_build).
 _BUILD_LOCK = ".build.lock"
 
+# The entries an install swaps into the database directory, in swap order.
+_INSTALLED = ("hmms", "database.json", "build_info.yml", _LOCKFILE_NAME)
+
 # Modules that cache what they read from the database, each with a
 # _forget_database() (see _forget_loaded_database).
 _DATABASE_CACHES = (
@@ -95,8 +98,13 @@ def _build_database(
             # live database untouched instead of replacing it.
             _check_reproduces(cfg, build_info, allow_mismatch, plan)
             _write_lockfile(tmpdir, plan, fetched, build_info)
-            replaced_lockfile = _read_installed_lockfile()
             try:
+                # Recovery first: after a killed install the live lockfile can
+                # be the dead build's, while the database this build replaces
+                # is the one recovery puts back, and history must keep its
+                # lockfile.
+                _recover_interrupted_install()
+                replaced_lockfile = _read_installed_lockfile()
                 _install(tmpdir)
             except OSError as exc:
                 _fail(
@@ -259,6 +267,39 @@ def describe_source_entry(source: str, entry: object) -> str:
     return f"{label} ({'; '.join(qualifiers)})" if qualifiers else str(label)
 
 
+def _backup(name: str) -> Path:
+    """Where an install keeps the live entry *name* while it swaps in the new one."""
+    return _DB_DIR / f".{name}.backup"
+
+
+def _remove(path: Path) -> None:
+    if path.is_dir():
+        shutil.rmtree(path, ignore_errors=True)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def _recover_interrupted_install() -> None:
+    """Put the previous database back if an earlier install died mid-swap, or
+    its rollback failed partway.
+
+    The backups are then the previous database and every other live entry is
+    from the dead build. A backup is whatever the live entry was before the
+    swap, and the marker names the entries the previous database lacked. The
+    marker goes only after the loop, so dying here just repeats it next time.
+    """
+    if not _INSTALL_MARKER.exists():
+        return
+    added = _INSTALL_MARKER.read_text().split()
+    for name in _INSTALLED:
+        if _backup(name).exists():
+            _remove(_DB_DIR / name)
+            os.replace(_backup(name), _DB_DIR / name)
+        elif name in added:
+            _remove(_DB_DIR / name)
+    _INSTALL_MARKER.unlink()
+
+
 def _install(tmpdir: Path) -> None:
     """Move the built database and its metadata from *tmpdir* into the live
     database directory, all or nothing.
@@ -273,38 +314,30 @@ def _install(tmpdir: Path) -> None:
     in the swap block, and a failure there is rolled back.
     """
     # (name in the live directory, where the build left it)
-    entries = [
-        ("hmms", tmpdir / "hmms"),
-        ("database.json", tmpdir / "alignments" / "database.json"),
-        ("build_info.yml", tmpdir / "build_info.yml"),
-        (_LOCKFILE_NAME, tmpdir / _LOCKFILE_NAME),
-    ]
+    entries = list(
+        zip(
+            _INSTALLED,
+            (
+                tmpdir / "hmms",
+                tmpdir / "alignments" / "database.json",
+                tmpdir / "build_info.yml",
+                tmpdir / _LOCKFILE_NAME,
+            ),
+        )
+    )
     _DB_DIR.mkdir(parents=True, exist_ok=True)
 
     def incoming(name: str) -> Path:
         return _DB_DIR / f".{name}.incoming"
 
-    def backup(name: str) -> Path:
-        return _DB_DIR / f".{name}.backup"
-
-    def remove(path: Path) -> None:
-        if path.is_dir():
-            shutil.rmtree(path, ignore_errors=True)
-        else:
-            path.unlink(missing_ok=True)
-
-    # Clear leftovers from an earlier interrupted install. A backup with no
-    # live entry beside it means a rollback failed partway: the backups are
-    # then the previous database, so all of them go back into place (a live
-    # entry beside one is from the failed build). Otherwise they are stale.
-    orphaned = any(backup(n).exists() and not (_DB_DIR / n).exists() for n, _ in entries)
+    # A build has already recovered; this is for any other caller, since the
+    # clean-up below would otherwise delete the previous database's backups.
+    _recover_interrupted_install()
+    # Without a marker the last swap or rollback completed, so whatever is
+    # left beside the live database is stale.
     for name, _ in entries:
-        remove(incoming(name))
-        if orphaned and backup(name).exists():
-            remove(_DB_DIR / name)
-            os.replace(backup(name), _DB_DIR / name)
-        else:
-            remove(backup(name))
+        _remove(incoming(name))
+        _remove(_backup(name))
 
     # Track what has moved so a partial swap can be unwound in reverse.
     backed_up: list[str] = []
@@ -317,12 +350,16 @@ def _install(tmpdir: Path) -> None:
                 shutil.copy(source, incoming(name))
         # Marks the swap below: if the process dies partway (a kill, a power
         # cut), live entries from two builds sit side by side, and numbering
-        # refuses to read them until a build completes.
-        _INSTALL_MARKER.touch()
+        # refuses to read them until the next install has put the previous
+        # database back (_recover_interrupted_install). It lists the entries
+        # the swap adds, which that has to remove rather than restore.
+        _INSTALL_MARKER.write_text(
+            "".join(f"{name}\n" for name, _ in entries if not (_DB_DIR / name).exists())
+        )
         for name, _ in entries:
             live = _DB_DIR / name
             if live.exists():
-                os.replace(live, backup(name))
+                os.replace(live, _backup(name))
                 backed_up.append(name)
             os.replace(incoming(name), live)
             placed.append(name)
@@ -330,7 +367,7 @@ def _install(tmpdir: Path) -> None:
         for name in reversed(placed):
             os.replace(_DB_DIR / name, incoming(name))
         for name in reversed(backed_up):
-            os.replace(backup(name), _DB_DIR / name)
+            os.replace(_backup(name), _DB_DIR / name)
         _INSTALL_MARKER.unlink(missing_ok=True)
         raise
     else:
@@ -338,10 +375,10 @@ def _install(tmpdir: Path) -> None:
         # partway, the backups are the previous database and must survive.
         _INSTALL_MARKER.unlink()
         for name, _ in entries:
-            remove(backup(name))
+            _remove(_backup(name))
     finally:
         for name, _ in entries:
-            remove(incoming(name))
+            _remove(incoming(name))
 
 
 def _build_igblast_dbs() -> None:

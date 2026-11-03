@@ -284,9 +284,11 @@ def test_build_with_vquest(tmp_path):
     assert resolved[0]["loci"] == ["IGH"]
 
 
+@pytest.mark.offline
 def test_lockfile_keeps_ogrdb_loci(tmp_path):
     """A loci-restricted OGRDB entry is pinned with its loci, so a rebuild from
-    the lockfile does not fetch the other loci at "latest"."""
+    the lockfile does not fetch the other loci at "latest". Two entries for one
+    label and strain that differ only in loci stay two entries."""
     from gracer.germline_db.builder.lockfile import _LOCKFILE_NAME, _write_lockfile
     from gracer.germline_db.builder.steps import _Fetched, _SourcePlan
 
@@ -294,6 +296,7 @@ def test_lockfile_keeps_ogrdb_loci(tmp_path):
         genedb_entries=[],
         ogrdb_species=[
             {"label": "Mus musculus", "strains": ["C57BL/6"], "loci": ["IGH"]},
+            {"label": "Mus musculus", "strains": ["C57BL/6"], "loci": ["IGK"]},
             "Homo sapiens",
         ],
         ogrdb_version="latest",
@@ -305,8 +308,9 @@ def test_lockfile_keeps_ogrdb_loci(tmp_path):
     fetched = _Fetched(
         genedb_entries=[],
         ogrdb_set_versions={
-            ("Mus musculus", "C57BL/6"): {"Mouse IGH C57BL/6": 3},
-            ("Homo sapiens", None): {"Human IGH": 7},
+            ("Mus musculus", "C57BL/6", ("IGH",)): {"Mouse IGH C57BL/6": 3},
+            ("Mus musculus", "C57BL/6", ("IGK",)): {"Mouse IGK C57BL/6": 2},
+            ("Homo sapiens", None, None): {"Human IGH": 7},
         },
         vquest_entries=[],
     )
@@ -319,8 +323,47 @@ def test_lockfile_keeps_ogrdb_loci(tmp_path):
             "loci": ["IGH"],
             "set_versions": {"Mouse IGH C57BL/6": 3},
         },
+        {
+            "label": "Mus musculus",
+            "strains": ["C57BL/6"],
+            "loci": ["IGK"],
+            "set_versions": {"Mouse IGK C57BL/6": 2},
+        },
         {"label": "Homo sapiens", "set_versions": {"Human IGH": 7}},
     ]
+
+
+@pytest.mark.offline
+def test_ogrdb_lockfile_pins_reach_their_own_loci_entry(tmp_path, monkeypatch):
+    """Rebuilding from a lockfile hands each OGRDB entry its own pins, even
+    when another entry shares its label and strain."""
+    from gracer.germline_db.builder.steps import _fetch_sources, _SourcePlan
+    from gracer.germline_db.sources import ogrdb
+
+    seen = {}
+
+    def fake_main(**kwargs):
+        seen.update(kwargs["pre_resolved"])
+        return set(), {}
+
+    monkeypatch.setattr(ogrdb, "main", fake_main)
+    plan = _SourcePlan(
+        genedb_entries=[],
+        ogrdb_species=[
+            {"label": "Mus musculus", "loci": ["IGH"], "set_versions": {"Mouse IGH": 3}},
+            {"label": "Mus musculus", "loci": ["IGK"], "set_versions": {"Mouse IGK": 2}},
+        ],
+        ogrdb_version="latest",
+        vquest_species=[],
+        custom_fasta=[],
+        exclude_pseudogenes=True,
+        exclude_partial="5prime",
+    )
+    _fetch_sources(plan, tmp_path)
+    assert seen == {
+        ("Mus musculus", None, ("IGH",)): {"Mouse IGH": 3},
+        ("Mus musculus", None, ("IGK",)): {"Mouse IGK": 2},
+    }
 
 
 def test_test_database_uses_the_preset_genedb_release():

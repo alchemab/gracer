@@ -198,7 +198,7 @@ class _Fetched(NamedTuple):
     """What each source actually contributed, pinned for the lockfile."""
 
     genedb_entries: list[dict[str, Any]]
-    ogrdb_set_versions: dict[tuple[str, str | None], dict[str, int]]
+    ogrdb_set_versions: dict[tuple[str, str | None, tuple[str, ...] | None], dict[str, int]]
     vquest_entries: list[dict[str, Any]]
 
 
@@ -239,7 +239,7 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
 
     # ── Step 1b: OGRDB (skipped for species where gene_db wrote IG) ─────────
     ogrdb_written: set[str] = set()
-    ogrdb_set_versions: dict[tuple[str, str | None], dict[str, int]] = {}
+    ogrdb_set_versions: dict[tuple[str, str | None, tuple[str, ...] | None], dict[str, int]] = {}
     remaining_ogrdb: list[Any] = [
         entry
         for entry in plan.ogrdb_species
@@ -250,14 +250,17 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
     ]
     if remaining_ogrdb:
         _report("[bold cyan]\\[1b/5][/bold cyan] Downloading from OGRDB...")
-        # Extract pinned set versions keyed by (label, strain) from resolved config
-        pre_resolved: dict[tuple[str, str | None], dict[str, int]] = {}
+        # Pinned set versions from a resolved config, keyed as ogrdb.main
+        # groups its fetches: entries for one label and strain that differ
+        # in loci pin different sets.
+        pre_resolved: dict[tuple[str, str | None, tuple[str, ...] | None], dict[str, int]] = {}
         for item in fetch_ogrdb._expand_species_items(remaining_ogrdb):
             if isinstance(item, dict) and "set_versions" in item:
                 label = item.get("label", "")
-                strain = item.get("strains")
+                loci = item.get("loci")
                 if label:
-                    pre_resolved[(label, strain)] = item["set_versions"]
+                    key = (label, item.get("strains"), tuple(loci) if loci else None)
+                    pre_resolved[key] = item["set_versions"]
         with _fetch_errors("OGRDB", "OGRDB"):
             result = fetch_ogrdb.main(
                 species=remaining_ogrdb,

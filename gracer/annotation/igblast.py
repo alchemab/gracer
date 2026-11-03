@@ -344,7 +344,7 @@ def _query_result_to_domain(seq: str, qr: _QueryResult) -> DomainResult | None:
         start=start,
         end=end,
         chain_type=chain_type,
-        species=species.replace(" ", "_"),
+        species=species,
         scheme="imgt",
         evalue=v_hit.evalue,
         bitscore=v_hit.bitscore,
@@ -788,14 +788,13 @@ def _parse_gene_call(call_str: str, identity_pct: str) -> GermlineHit | None:
 
 def _airr_row_to_domain(row: dict[str, str], sequence: str) -> DomainResult | None:
     """Convert one igblastn AIRR TSV row to a DomainResult."""
-    v_call = _str_field(row.get("v_call", ""))
-    if not v_call:
+    v_gene = _parse_gene_call(row.get("v_call", ""), row.get("v_identity", ""))
+    if v_gene is None:
         return None
 
     locus = _str_field(row.get("locus", ""))
     chain_type = LOCUS_TO_CHAIN.get(locus or "", "H")
 
-    v_gene = _parse_gene_call(v_call, row.get("v_identity", ""))
     j_gene = _parse_gene_call(row.get("j_call", ""), row.get("j_identity", ""))
     d_gene = _parse_gene_call(row.get("d_call", ""), row.get("d_identity", ""))
 
@@ -803,8 +802,6 @@ def _airr_row_to_domain(row: dict[str, str], sequence: str) -> DomainResult | No
     j_seq_end = _int_field(row.get("j_sequence_end", ""))
     start = (v_seq_start - 1) if v_seq_start is not None else None
     end = (j_seq_end - 1) if j_seq_end is not None else None
-
-    species = v_gene.species.replace(" ", "_") if v_gene else "unknown"
 
     v_germ_start = _int_field(row.get("v_germline_start", ""))
     v_germ_end = _int_field(row.get("v_germline_end", ""))
@@ -819,12 +816,10 @@ def _airr_row_to_domain(row: dict[str, str], sequence: str) -> DomainResult | No
     def _mismatches(q_key: str, g_key: str) -> int:
         return _count_mismatches(row.get(q_key, ""), row.get(g_key, ""), gaps=".-")
 
-    germlines: GermlinesDict = {}
-    if v_gene:
-        germlines["v_gene"] = v_gene
-        germlines["v_aa_mismatch"] = _mismatches(
-            "v_sequence_alignment_aa", "v_germline_alignment_aa"
-        )
+    germlines: GermlinesDict = {
+        "v_gene": v_gene,
+        "v_aa_mismatch": _mismatches("v_sequence_alignment_aa", "v_germline_alignment_aa"),
+    }
     if j_gene:
         germlines["j_gene"] = j_gene
         germlines["j_aa_mismatch"] = _mismatches(
@@ -866,7 +861,7 @@ def _airr_row_to_domain(row: dict[str, str], sequence: str) -> DomainResult | No
         start=start,
         end=end,
         chain_type=chain_type,
-        species=species,
+        species=v_gene.species,
         scheme="imgt",
         evalue=0.0,
         bitscore=0.0,

@@ -453,7 +453,6 @@ def number_sequences_from_alignment(
         zip(sequences, alignments)
     ):
         for d_idx, (state_vector, details) in enumerate(zip(state_vectors, details_list)):
-            details["scheme"] = scheme
             if not len(state_vector) or details["chain_type"] not in restrict:
                 continue
             vnar_elsewhere = not scheme_supports_species(scheme, details.get("species")) or (

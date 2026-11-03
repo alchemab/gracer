@@ -632,7 +632,6 @@ def _process_sequence(
                     "query_end": query_end,
                     "species": prof.species,
                     "chain_type": ct,
-                    "scheme": "imgt",
                 },
             )
         )

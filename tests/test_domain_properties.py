@@ -4,7 +4,7 @@ API: N/C-terminal truncation labels, complete_vdj, and the V/J region split."""
 import dataclasses
 
 import pytest
-from _data import VH, VL
+from _data import VH, VL, corpus_sequence
 
 from gracer import number
 from gracer.output.regions import fwr4_last_position
@@ -64,6 +64,33 @@ def test_stop_codon_after_the_domain(seq, stop, productive):
     assert "*" not in seq[: d.end + 1]
     assert d.stop_codon is stop
     assert d.productive is productive
+
+
+# The first residues of the lambda and TRB C regions, ending in a stop as a
+# translated transcript does (kappa: test_complete_light_chain_is_complete).
+_C_STARTS = {"L": "GQPKAAPS*", "B": "EDLNKVFPP*"}
+
+
+@pytest.mark.parametrize(
+    "tail", ["", "c", "*"], ids=["domain", "domain_then_c", "domain_then_stop"]
+)
+@pytest.mark.parametrize(
+    "chain,scheme",
+    [
+        *(("L", scheme) for scheme in ("imgt", "kabat", "chothia", "martin", "aho")),
+        ("B", "imgt"),
+        ("B", "aho"),
+    ],
+)
+def test_a_whole_short_j_chain_reaches_the_end_of_fwr4(chain, scheme, tail):
+    # IGL and TRB J genes end at IMGT 127, as IGK's do. AHo's extend_to
+    # position past it takes a C residue but never a stop.
+    seq = {"L": _VL_LAMBDA, "B": corpus_sequence("tcr_1g4", "tcr_beta")}[chain]
+    seq += _C_STARTS[chain] if tail == "c" else tail
+    d = number([seq], ncpu=1, scheme=scheme, restrict={chain})[0].domains[0]
+    assert d.truncation_cterm == "none"
+    assert d.stop_codon is False
+    assert d.productive is True
 
 
 # A light chain's J germline ends at IMGT 127: its next residue, R in a kappa

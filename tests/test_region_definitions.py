@@ -55,7 +55,7 @@ EXPECTED: dict[str, dict[str, tuple[int, int]]] = {
         "cdr2": (50, 52),
         "fwr3": (53, 90),
         "cdr3": (91, 96),
-        "fwr4": (97, 109),
+        "fwr4": (97, 108),
     },
     "chothia_legacy_H": {
         "fwr1": (1, 25),
@@ -73,7 +73,7 @@ EXPECTED: dict[str, dict[str, tuple[int, int]]] = {
         "cdr2": (50, 56),
         "fwr3": (57, 88),
         "cdr3": (89, 97),
-        "fwr4": (98, 109),
+        "fwr4": (98, 108),
     },
     "kabat_H": {
         "fwr1": (1, 30),
@@ -109,7 +109,7 @@ EXPECTED: dict[str, dict[str, tuple[int, int]]] = {
         "cdr2": (50, 56),
         "fwr3": (57, 88),
         "cdr3": (89, 97),
-        "fwr4": (98, 109),
+        "fwr4": (98, 108),
     },
     "aho": {
         "fwr1": (1, 25),
@@ -137,7 +137,7 @@ EXPECTED: dict[str, dict[str, tuple[int, int]]] = {
         "cdr2": (46, 55),
         "fwr3": (56, 88),
         "cdr3": (89, 96),
-        "fwr4": (97, 109),
+        "fwr4": (97, 108),
     },
     # A CDR definition only (cdr_definition="north"), in IMGT numbering.
     "north_H": {

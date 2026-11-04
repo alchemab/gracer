@@ -111,8 +111,8 @@ class TestUnnumberedResidues:
         domain = fv_chothia.chains["A"].domains[0]
         tail = _protein(light)[domain.end + 1 :]
         assert tail, "1FVC light chains run past the V domain"
-        # Chothia light ends at 109 in gracer's region table.
-        assert [r.id[1] for r in tail] == list(range(110, 110 + len(tail)))
+        # Chothia light ends at 108 (IMGT 128) in gracer's region table.
+        assert [r.id[1] for r in tail] == list(range(109, 109 + len(tail)))
 
     def test_leading_residue_counts_down_to_zero(self, scfv_imgt):
         chain = scfv_imgt.structure[0]["A"]

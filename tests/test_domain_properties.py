@@ -7,6 +7,7 @@ import pytest
 from _data import VH, VL
 
 from gracer import number
+from gracer.output.regions import fwr4_last_position
 
 # Pembrolizumab VH under IMGT:
 #   fwr1 QVQLVQSGVEVKKPGASVKVSCKAS  cdr1 GYTFTNYY  fwr2 MYWVRQAPGQGLEWMGG
@@ -63,6 +64,111 @@ def test_stop_codon_after_the_domain(seq, stop, productive):
     assert "*" not in seq[: d.end + 1]
     assert d.stop_codon is stop
     assert d.productive is productive
+
+
+# A light chain's J germline ends at IMGT 127: its next residue, R in a kappa
+# constant region, is not part of the V domain. Pembrolizumab VL is kappa and
+# ends ...FGGGTKVEIK, on 127.
+_SCHEMES = ["imgt", "kabat", "chothia", "martin", "aho"]
+
+
+def _light(seq: str, scheme: str, **kwargs):
+    res = number([seq], ncpu=1, scheme=scheme, restrict={"K"}, **kwargs)[0]
+    assert len(res.domains) == 1
+    return res.domains[0]
+
+
+@pytest.mark.parametrize("assign_germline", [False, True])
+@pytest.mark.parametrize("scheme", _SCHEMES)
+@pytest.mark.parametrize(
+    "tail",
+    [
+        pytest.param("", id="bare"),
+        pytest.param("RTVAAPSVFIFPPS", id="constant_region"),
+        pytest.param("*GSHHHHHH", id="stop_then_tag"),
+    ],
+)
+def test_complete_light_chain_is_complete(scheme, tail, assign_germline):
+    d = _light(VL + tail, scheme, assign_germline=assign_germline)
+    assert d.truncation_cterm == "none"
+    # A stop past a whole domain is not part of it.
+    assert d.stop_codon is False
+    assert d.productive is True
+
+
+@pytest.mark.parametrize("scheme", _SCHEMES)
+def test_light_chain_one_residue_short(scheme):
+    d = _light(VL[:-1], scheme)
+    assert d.truncation_cterm == "fwr4_short"
+    assert d.productive is True
+
+
+def test_heavy_chain_one_residue_short_is_still_short():
+    # Heavy J genes end on 128: reaching 127 is one residue short.
+    d = _domain(VH[:-1])
+    assert d.truncation_cterm == "fwr4_short"
+
+
+def test_aho_does_not_number_a_stop_past_the_domain():
+    # AHo takes the residue after IMGT 127 as 149, but not a stop.
+    d = _light(VL + "*GSHHHHHH", "aho")
+    assert d.end == len(VL) - 1
+    assert d.numbering[-1] == ((148, " "), "K")
+    # A residue there is still numbered.
+    assert _light(VL + "RTVAAP", "aho").numbering[-1] == ((149, " "), "R")
+
+
+def test_j_call_records_its_germline_end():
+    k = _light(VL, "imgt", assign_germline=True)
+    h = number([VH], ncpu=1, restrict={"H"}, assign_germline=True)[0].domains[0]
+    assert k.germlines["j_imgt_end"] == 127
+    assert h.germlines["j_imgt_end"] == 128
+
+
+def test_without_a_j_call_the_species_usual_j_end_decides():
+    k = _light(VL, "imgt")
+    assert "j_imgt_end" not in k.germlines
+    assert k._usual_j_end == 127
+    # A species whose J genes mostly end on 127 (human TRG, a shark): a heavy
+    # domain reaching 127 is then complete, without a J call.
+    h = _domain(VH[:-1])
+    assert h._usual_j_end == 128 and h.truncation_cterm == "fwr4_short"
+    assert dataclasses.replace(h, _usual_j_end=127).truncation_cterm == "none"
+
+
+def test_usual_j_end_is_the_majority_end_and_the_earlier_on_a_tie(monkeypatch):
+    from gracer.annotation import germline
+
+    germline._ensure_loaded()
+    full, short = "A" * 128, "A" * 127 + "-"
+    monkeypatch.setitem(
+        germline.all_germlines["J"],
+        "Z",
+        {"Mostly127": {"a": short, "b": short, "c": full}, "Tie": {"a": short, "b": full}},
+    )
+    monkeypatch.setattr(germline, "_j_end_cache", {})
+    assert germline.usual_j_end("Z", "Mostly127") == 127
+    assert germline.usual_j_end("Z", "Tie") == 127
+    assert germline.usual_j_end("Z", "Absent") is None
+
+
+@pytest.mark.offline
+@pytest.mark.parametrize(
+    "scheme,chain,j_end,expected",
+    [
+        ("imgt", "K", None, 127),
+        ("imgt", "B", None, 127),
+        ("imgt", "H", None, 128),
+        ("imgt", "G", 127, 127),
+        ("kabat", "L", None, 107),
+        ("chothia", "H", None, 113),
+        ("martin", "K", None, 107),
+        ("aho", "L", None, 148),
+        ("aho", "H", 127, 148),
+    ],
+)
+def test_fwr4_last_position(scheme, chain, j_end, expected):
+    assert fwr4_last_position(scheme, chain, j_end) == expected
 
 
 @pytest.mark.parametrize(

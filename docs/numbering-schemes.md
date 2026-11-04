@@ -19,13 +19,13 @@ can be paired with any numbering. By default gracer pairs them as below
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | IMGT | H / L | 1–26 | 27–38 | 39–55 | 56–65 | 66–104 | 105–117 | 118–128 |
 | Chothia | H | 1–25 | 26–32 | 33–51 | 52–56 | 57–95 | 96–101 | 102–113 |
-| Chothia | L | 1–25 | 26–32 | 33–49 | 50–52 | 53–90 | 91–96 | 97–109 |
+| Chothia | L | 1–25 | 26–32 | 33–49 | 50–52 | 53–90 | 91–96 | 97–108 |
 | Chothia-legacy | H | 1–25 | 26–32 | 33–51 | 52–56 | 57–94 | 95–102 | 103–113 |
-| Chothia-legacy | L | 1–23 | 24–34 | 35–49 | 50–56 | 57–88 | 89–97 | 98–109 |
+| Chothia-legacy | L | 1–23 | 24–34 | 35–49 | 50–56 | 57–88 | 89–97 | 98–108 |
 | Kabat | H | 1–30 | 31–35 | 36–49 | 50–65 | 66–94 | 95–102 | 103–113 |
 | Kabat | L | 1–23 | 24–34 | 35–49 | 50–56 | 57–88 | 89–97 | 98–107 |
 | Martin | H | 1–25 | 26–35 | 36–49 | 50–58 | 59–94 | 95–102 | 103–113 |
-| Martin | L | 1–23 | 24–34 | 35–49 | 50–56 | 57–88 | 89–97 | 98–109 |
+| Martin | L | 1–23 | 24–34 | 35–49 | 50–56 | 57–88 | 89–97 | 98–108 |
 | AHo | H / L | 1–25 | 26–42 | 43–57 | 58–77 | 78–106 | 107–138 | 139–149 |
 
 Insertion positions (`31A`, `31B`, …) take the region of their base position,
@@ -77,7 +77,7 @@ CDRs on IMGT numbering:
 | `chothia` | Chothia | the Chothia rows above |
 | `chothia_legacy` | Chothia | the Chothia-legacy rows above |
 | `abm` | Martin | the Martin rows above |
-| `contact` | Chothia | H: 1–29, 30–35, 36–46, 47–58, 59–92, 93–101, 102–113; L: 1–29, 30–36, 37–45, 46–55, 56–88, 89–96, 97–109 |
+| `contact` | Chothia | H: 1–29, 30–35, 36–46, 47–58, 59–92, 93–101, 102–113; L: 1–29, 30–36, 37–45, 46–55, 56–88, 89–96, 97–108 |
 | `north` | IMGT | H: 1–23, 24–40, 41–54, 55–66, 67–104, 105–117, 118–128; L: the same but CDR2 55–69, FWR3 70–104 |
 
 Contact (MacCallum, Martin & Thornton 1996) is the column of that name on

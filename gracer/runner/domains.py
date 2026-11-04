@@ -14,6 +14,7 @@ from ..annotation.germline import (
     _ensure_loaded,
     all_species,
     j_cdr3_end_motifs,
+    usual_j_end,
     v_layout_alleles,
 )
 from ..exceptions import SchemeError
@@ -578,9 +579,11 @@ def number_sequences_from_alignment(
             )
 
     # Each domain's following residues, up to the next domain or the end of
-    # the read, for stop_codon.
+    # the read, for stop_codon; and where its species' J genes usually end,
+    # for truncation_cterm when there is no J call.
     for result in results:
         for domain, following in zip(result.domains, result.domains[1:] + [None]):
+            domain._usual_j_end = usual_j_end(domain.chain_type, domain.species)
             if domain.end is not None:
                 stop = following.start if following is not None else None
                 domain._stop_after = "*" in result.sequence[domain.end + 1 : stop]

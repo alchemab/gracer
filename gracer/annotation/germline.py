@@ -7,7 +7,7 @@ so importing this module has no RAM cost until germline data is actually needed.
 
 import json as _json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -86,6 +86,7 @@ all_species: list[str] = []
 #                                                   'matrix': ndarray (n_genes, 128),
 #                                                   'nongap': ndarray (n_genes, 128) float32,
 #                                                   'cdr3_len': ndarray (n_genes,) int32,
+#                                                   'last': ndarray (n_genes,) int32, last IMGT position,
 #                                                   'junction': ndarray (n_genes, 128) bool, added by _junction}
 _germline_np: dict[tuple[str, str], Any] = {}
 
@@ -123,6 +124,7 @@ def _forget_database() -> None:
         _dc_germlines_np,
         _species_mask_cache,
         _j_motif_cache,
+        _j_end_cache,
         _encoding_cache,
     ):
         cache.clear()
@@ -188,6 +190,8 @@ def _vj_matrix(gene_type: str, by_species: dict[str, dict[str, str]]) -> dict[st
         "matrix": mat,
         "nongap": (mat != ord("-")).astype(np.float32),
         "cdr3_len": (mat[:, _CDR3_SLICE[gene_type]] != ord("-")).sum(axis=1).astype(np.int32),
+        # IMGT position of each gene's last residue (its last non-gap column).
+        "last": (mat.shape[1] - np.argmax(mat[:, ::-1] != ord("-"), axis=1)).astype(np.int32),
     }
 
 
@@ -437,6 +441,25 @@ def j_cdr3_end_motifs(chain_type: str, species: str) -> frozenset[str]:
     motifs = frozenset(h[-_J_MOTIF_LEN:] for h in heads.values() if len(h) >= _J_MOTIF_LEN)
     _j_motif_cache[key] = motifs
     return motifs
+
+
+_j_end_cache: dict[tuple[str, str], int | None] = {}
+
+
+def usual_j_end(chain_type: str, species: str) -> int | None:
+    """The IMGT position most of *species*' J alleles for *chain_type* end on
+    (127 or 128), the earlier on a tie; None when the database has none. A
+    domain with no J call is judged complete against it: human TRGJ1, TRGJ2
+    and TRGJP end on 127, TRGJP1 and TRGJP2 on 128."""
+    key = (chain_type, species)
+    if key in _j_end_cache:
+        return _j_end_cache[key]
+    _ensure_loaded()
+    alleles = all_germlines.get("J", {}).get(chain_type, {}).get(species, {})
+    ends = Counter(len(seq.rstrip("-")) for seq in alleles.values())
+    end = max(ends, key=lambda e: (ends[e], -e)) if ends else None
+    _j_end_cache[key] = end
+    return end
 
 
 def _d_scores(region: str, table: dict[str, Any]) -> tuple[Any, Any]:
@@ -880,6 +903,7 @@ def _assign_j_genes(
             results[global_idx]["j_gene"] = hit
             results[global_idx]["j_aa_mismatch"] = mismatch
             results[global_idx]["j_cdr3_residues"] = int(j_data["cdr3_len"][row])
+            results[global_idx]["j_imgt_end"] = int(j_data["last"][row])
             if mutations:
                 muts, ambiguous = _mutation_list(
                     query_arr[local_idx],

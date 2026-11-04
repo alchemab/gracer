@@ -32,7 +32,7 @@ V/J columns need `--assign-germline`; D columns also `--assign-d-gene`, C column
 | `contains_x` | `T` when the domain contains an `X` |
 | `complete_vdj` | `T` when the domain starts at FWR1 and reaches FWR4 |
 | `truncation_nterm` | Where the domain starts: `none` (at FWR1's first position), `fwr1_short` (inside FWR1), `fwr1_missing` (CDR1 intact), `cdr1_partial`, `cdr1_missing` |
-| `truncation_cterm` | Where it ends: `none` (FWR4 complete), `fwr4_short`, `fwr4_missing` (CDR3 intact), `cdr3_partial`, `cdr3_missing` |
+| `truncation_cterm` | Where it ends: `none` (FWR4 complete: through the called J allele's last residue or, with no J call, the position most of the species' J alleles end on: IMGT 127 for IGK, IGL, TRB and human TRG, 128 for the others), `fwr4_short`, `fwr4_missing` (CDR3 intact), `cdr3_partial`, `cdr3_missing` |
 | `vhh_score` | Heavy chains under IMGT/Kabat/Chothia/Martin: 0–1 from the FR2 hallmark tetrad (IMGT 42/49/50/52), 1 for the VHH tetrad F/E/R/G, 0 for the classical VH tetrad V/G/L/W. A score, not a probability |
 
 ### Alignment scores

@@ -387,3 +387,26 @@ faster. `stream` only saves memory if results are discarded as they arrive
 (written to a file, filtered or aggregated on the fly). Collecting them into a
 list or DataFrame is O(N) anyway; use `number` then. `annotate`, which writes
 AIRR output from a path, streams internally.
+
+---
+
+## Writing AIRR output: `annotate`
+
+`annotate` streams internally but does not go through `stream`. On the `hmmer`
+and `nw` backends it drives the same streaming loop in a rows mode: each pool
+worker builds the AIRR column batches for its chunk (`output.columns.Columns`)
+rather than returning `SequenceResult`s for the parent to turn into rows.
+[parallel_writer.py](../gracer/output/parallel_writer.py) only merges the
+batches' column bookkeeping and spills the compressed batches; once numbering
+finishes, it terminates the numbering pool and formats the batches back in a
+fresh pool of the same width. Formatting runs in a pool because, serial on the
+main process, it was ~70% of CLI wall time; it gets a fresh pool because
+formatting on the heap numbering had churned cost ~0.85 GB of peak on a
+2M-sequence `nw` run.
+
+Every other output (igblast, `airr_*_output`, `to_dataframe`) builds the same
+batches on the main process and goes through the same writer, so there is one
+output path. Columns have one type for the whole run (`columns.META_SCHEMA`),
+so a value prints the same whichever rows share its file chunk. Numbering
+workers never import pyarrow (~11 MB footprint each); Arrow is used only for
+Parquet and DataFrame output.

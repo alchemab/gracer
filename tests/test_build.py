@@ -20,20 +20,97 @@ from gracer.paths import DB_DIR, GERMLINE_JSON, HMM_DIR
 runner = CliRunner()
 
 
+def _staged_build(tmp_path, *, igblast: bool):
+    """A build directory as _install receives it, optionally with BLAST databases."""
+    from gracer.germline_db.builder.lockfile import _LOCKFILE_NAME
+
+    staged = tmp_path / "staged"
+    (staged / "hmms").mkdir(parents=True)
+    (staged / "alignments").mkdir()
+    for rel in ("alignments/database.json", "build_info.yml", _LOCKFILE_NAME):
+        (staged / rel).write_text("new")
+    if igblast:
+        for name in ("igblast", "igblast_nt"):
+            (staged / name).mkdir()
+            (staged / name / "V.pin").write_text("new")
+    return staged
+
+
+def _live_db(tmp_path, monkeypatch, *, igblast: bool):
+    """A live database directory holding the previous build's BLAST databases."""
+    from gracer.germline_db.builder import pipeline
+
+    db = tmp_path / "db"
+    db.mkdir()
+    monkeypatch.setattr(pipeline, "_DB_DIR", db)
+    monkeypatch.setattr(pipeline, "_INSTALL_MARKER", db / ".install-incomplete")
+    monkeypatch.setattr(pipeline, "_IGBLAST_DB_DIR", db / "igblast")
+    monkeypatch.setattr(pipeline, "_IGBLAST_NT_DB_DIR", db / "igblast_nt")
+    if igblast:
+        for name in ("igblast", "igblast_nt"):
+            (db / name).mkdir()
+            (db / name / "V.pin").write_text("old")
+    return db
+
+
 def test_skipped_igblast_build_removes_stale_databases(monkeypatch, tmp_path):
     """Without makeblastdb the previous build's BLAST databases must go: the
     igblast backends would otherwise run against different germlines."""
     from gracer.germline_db.builder import pipeline
 
-    nt, aa = tmp_path / "igblast_nt", tmp_path / "igblast"
-    for d in (nt, aa):
-        d.mkdir()
-        (d / "V.pin").write_text("stale")
-    monkeypatch.setattr(pipeline, "_IGBLAST_DB_DIR", aa)
-    monkeypatch.setattr(pipeline, "_IGBLAST_NT_DB_DIR", nt)
+    db = _live_db(tmp_path, monkeypatch, igblast=True)
+    staged = _staged_build(tmp_path, igblast=False)
     monkeypatch.setattr(pipeline.shutil, "which", lambda name: None)
-    pipeline._build_igblast_dbs()
-    assert not aa.exists() and not nt.exists()
+    pipeline._build_igblast_dbs(staged)
+    pipeline._install(staged)
+    assert not (db / "igblast").exists() and not (db / "igblast_nt").exists()
+    assert (db / "database.json").read_text() == "new"
+
+
+def test_igblast_databases_are_swapped_in_with_the_rest(monkeypatch, tmp_path):
+    from gracer.germline_db.builder import pipeline
+
+    db = _live_db(tmp_path, monkeypatch, igblast=True)
+    pipeline._install(_staged_build(tmp_path, igblast=True))
+    for name in ("igblast", "igblast_nt"):
+        assert (db / name / "V.pin").read_text() == "new"
+    assert sorted(p.name for p in db.iterdir() if p.name.startswith(".")) == []
+
+
+def test_interrupted_igblast_build_leaves_the_live_database(monkeypatch, tmp_path):
+    """Ctrl-C while makeblastdb runs used to leave a V-only protein database
+    and no install marker; the igblast backends then ran it without J calls.
+    The BLAST databases are now built off to the side, so the live ones are
+    untouched until the swap."""
+    from gracer.germline_db.builder import igblast, pipeline
+
+    db = _live_db(tmp_path, monkeypatch, igblast=True)
+    staged = _staged_build(tmp_path, igblast=False)
+    monkeypatch.setattr(pipeline.shutil, "which", lambda _name: "/usr/bin/makeblastdb")
+
+    def build(db_json, output_dir):
+        output_dir.mkdir()
+        (output_dir / "V.pin").write_text("partial")
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(igblast, "build", build)
+    with pytest.raises(KeyboardInterrupt):
+        pipeline._build_igblast_dbs(staged)
+    for name in ("igblast", "igblast_nt"):
+        assert sorted(p.name for p in (db / name).iterdir()) == ["V.pin"]
+        assert (db / name / "V.pin").read_text() == "old"
+    assert not (db / ".install-incomplete").exists()
+
+
+def test_igblast_backends_refuse_a_database_mid_install(tmp_path, monkeypatch):
+    from gracer.annotation import igblast
+
+    marker = tmp_path / ".install-incomplete"
+    marker.touch()
+    monkeypatch.setattr(igblast, "INSTALL_MARKER", marker)
+    for db_dir in (igblast._igblast_db_dir, igblast._igblast_nt_db_dir):
+        with pytest.raises(DatabaseError, match="interrupted while replacing it"):
+            db_dir()
 
 
 def test_build_database_reporter_receives_steps():
@@ -756,26 +833,25 @@ class TestPresetsArePinned:
 
 
 def test_failed_igblast_build_leaves_no_partial_database(tmp_path, monkeypatch):
-    """The nucleotide build failing after the protein one was copied in used to
+    """The nucleotide build failing after the protein one was written used to
     leave a database the igblast backends then ran without complaint."""
     from gracer.germline_db.builder import igblast, pipeline
 
-    prot, nt = tmp_path / "igblast", tmp_path / "igblast_nt"
-    monkeypatch.setattr(pipeline, "_IGBLAST_DB_DIR", prot)
-    monkeypatch.setattr(pipeline, "_IGBLAST_NT_DB_DIR", nt)
+    _live_db(tmp_path, monkeypatch, igblast=False)
+    staged = _staged_build(tmp_path, igblast=False)
     monkeypatch.setattr(pipeline.shutil, "which", lambda _name: "/usr/bin/makeblastdb")
 
-    def build():
-        prot.mkdir()
-        (prot / "V.pin").write_text("")
+    def build(db_json, output_dir):
+        output_dir.mkdir()
+        (output_dir / "V.pin").write_text("")
 
-    def build_nt():
+    def build_nt(db_json, output_dir):
         raise RuntimeError("makeblastdb (nucl) failed for J genes")
 
     monkeypatch.setattr(igblast, "build", build)
     monkeypatch.setattr(igblast, "build_nt", build_nt)
-    pipeline._build_igblast_dbs()
-    assert not prot.exists() and not nt.exists()
+    pipeline._build_igblast_dbs(staged)
+    assert not (staged / "igblast").exists() and not (staged / "igblast_nt").exists()
 
 
 def test_downloads_retry_transient_failures():
@@ -855,16 +931,12 @@ class TestRebuildFriction:
     def test_removing_igblast_without_makeblastdb_says_so(self, tmp_path, monkeypatch):
         from gracer.germline_db.builder import _common, pipeline
 
-        igblast = tmp_path / "igblast"
-        igblast.mkdir()
-        monkeypatch.setattr(pipeline, "_IGBLAST_DB_DIR", igblast)
-        monkeypatch.setattr(pipeline, "_IGBLAST_NT_DB_DIR", tmp_path / "igblast_nt")
+        _live_db(tmp_path, monkeypatch, igblast=True)
         monkeypatch.setattr(pipeline.shutil, "which", lambda _name: None)
         messages: list[str] = []
         with _common._reporting(messages.append):
-            pipeline._build_igblast_dbs()
-        assert not igblast.exists()
-        assert "removed the previous IgBLAST databases" in messages[-1]
+            pipeline._build_igblast_dbs(_staged_build(tmp_path, igblast=False))
+        assert "removing the previous IgBLAST databases" in messages[-1]
 
 
 class TestReplacedLockfileHistory:

@@ -95,6 +95,7 @@ def _build_database(
             # live database untouched instead of replacing it.
             _check_reproduces(cfg, build_info, allow_mismatch, plan)
             _write_lockfile(tmpdir, plan, fetched, build_info)
+            _build_igblast_dbs(tmpdir)
             replaced_lockfile = _read_installed_lockfile()
             try:
                 _install(tmpdir)
@@ -105,7 +106,6 @@ def _build_database(
                 )
             _keep_replaced_lockfile(replaced_lockfile, build_info)
             _forget_loaded_database()
-            _build_igblast_dbs()
         _report("[bold green]gracer database built successfully.[/bold green]")
 
 
@@ -278,6 +278,10 @@ def _install(tmpdir: Path) -> None:
         ("database.json", tmpdir / "alignments" / "database.json"),
         ("build_info.yml", tmpdir / "build_info.yml"),
         (_LOCKFILE_NAME, tmpdir / _LOCKFILE_NAME),
+        # Optional: absent when makeblastdb is not on PATH or the BLAST build
+        # failed, and then the previous build's are removed, not kept.
+        (_IGBLAST_DB_DIR.name, tmpdir / "igblast"),
+        (_IGBLAST_NT_DB_DIR.name, tmpdir / "igblast_nt"),
     ]
     _DB_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -311,6 +315,8 @@ def _install(tmpdir: Path) -> None:
     placed: list[str] = []
     try:
         for name, source in entries:
+            if not source.exists():
+                continue
             if source.is_dir():
                 shutil.copytree(source, incoming(name))
             else:
@@ -324,8 +330,9 @@ def _install(tmpdir: Path) -> None:
             if live.exists():
                 os.replace(live, backup(name))
                 backed_up.append(name)
-            os.replace(incoming(name), live)
-            placed.append(name)
+            if incoming(name).exists():
+                os.replace(incoming(name), live)
+                placed.append(name)
     except BaseException:
         for name in reversed(placed):
             os.replace(_DB_DIR / name, incoming(name))
@@ -344,21 +351,23 @@ def _install(tmpdir: Path) -> None:
             remove(incoming(name))
 
 
-def _build_igblast_dbs() -> None:
-    """Step 5 (optional): IgBLAST BLAST databases from the installed
-    database.json. A failure here only warns: the HMM database is complete.
+def _build_igblast_dbs(tmpdir: Path) -> None:
+    """Step 5 (optional): IgBLAST BLAST databases from the staged
+    database.json, built into *tmpdir* for _install to swap in with the rest.
+    A failure here only warns: the HMM database is complete.
 
-    The previous build's BLAST databases are removed first, so a skipped or
-    failed build leaves none rather than ones made from different germlines,
-    which the igblast backends would otherwise use without complaint."""
+    Built off to the side so the live directory never holds BLAST databases
+    from two builds, or a partial one: a database missing its J genes still
+    runs (V-only, with no J calls), so a build interrupted here used to leave
+    one the igblast backends ran without complaint. A skipped or failed build
+    stages none, and the install then removes the previous build's, which were
+    made from different germlines."""
     had_igblast = _IGBLAST_DB_DIR.exists() or _IGBLAST_NT_DB_DIR.exists()
-    for stale in (_IGBLAST_DB_DIR, _IGBLAST_NT_DB_DIR):
-        shutil.rmtree(stale, ignore_errors=True)
     if not shutil.which("makeblastdb"):
         if had_igblast:
             _report(
-                "[yellow]Warning:[/yellow] removed the previous IgBLAST databases, "
-                "which were built from the replaced germlines, and could not rebuild "
+                "[yellow]Warning:[/yellow] removing the previous IgBLAST databases, "
+                "which were built from the replaced germlines, and cannot rebuild "
                 "them: makeblastdb is not on PATH. They are needed only for the "
                 "igblastp/igblastn backends; put NCBI BLAST+ on PATH and rebuild to "
                 "restore them."
@@ -370,15 +379,16 @@ def _build_igblast_dbs() -> None:
             )
         return
     _report("[bold cyan]\\[5/5][/bold cyan] Building IgBLAST databases...")
+    db_json = tmpdir / "alignments" / "database.json"
     try:
         from gracer.germline_db.builder.igblast import build, build_nt
 
-        build()
-        build_nt()
+        build(db_json, tmpdir / "igblast")
+        build_nt(db_json, tmpdir / "igblast_nt")
     except Exception as exc:
-        # A gene type can fail after others were copied in, and a database
-        # missing its J genes still runs (V-only, with no J calls).
-        for partial in (_IGBLAST_DB_DIR, _IGBLAST_NT_DB_DIR):
+        # A gene type can fail after others were written; stage none rather
+        # than a partial database.
+        for partial in (tmpdir / "igblast", tmpdir / "igblast_nt"):
             shutil.rmtree(partial, ignore_errors=True)
         _report(f"[yellow]Warning:[/yellow] IgBLAST database build failed: {exc}")
 

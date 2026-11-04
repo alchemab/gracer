@@ -35,11 +35,11 @@ from pathlib import Path
 from typing import Callable, Iterator, TypeVar
 
 from .._parallel import map_chunks
-from ..exceptions import GracerError
+from ..exceptions import DatabaseError, GracerError
 from ..germline_db._imgt import J_118_MOTIFS
 from ..loci import IG_CHAINS, LOCUS_TO_CHAIN, TCR_CHAINS
 from ..models import DomainResult, GermlinesDict, SequenceResult
-from ..paths import IGBLAST_DB_DIR, IGBLAST_NT_DB_DIR
+from ..paths import IGBLAST_DB_DIR, IGBLAST_NT_DB_DIR, INSTALL_MARKER
 from .germline import GermlineHit
 
 _SPECIES_TO_IGBLAST_ORG: dict[str, str] = {
@@ -368,11 +368,22 @@ def _check_available(tool: str) -> None:
         )
 
 
+def _refuse_interrupted_install() -> None:
+    """Refuse the installed BLAST databases while a build is swapping them in,
+    or after one died doing so: they may come from two builds."""
+    if INSTALL_MARKER.exists():
+        from ..germline_db.builder.config import interrupted_install_message
+
+        raise DatabaseError(interrupted_install_message(INSTALL_MARKER.parent))
+
+
 def _igblast_db_dir() -> Path:
+    _refuse_interrupted_install()
     return IGBLAST_DB_DIR
 
 
 def _igblast_nt_db_dir() -> Path:
+    _refuse_interrupted_install()
     return IGBLAST_NT_DB_DIR
 
 

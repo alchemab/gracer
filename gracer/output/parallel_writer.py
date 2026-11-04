@@ -217,7 +217,9 @@ def _windowed_imap(pool: Any, fn: Any, jobs: list[Any]) -> Iterator[Any]:
     the parent — measured at ~0.25 MB per 1,000 input sequences. Submitting
     windows of one pool width, the next queued before the current one is
     drained, keeps every worker busy while capping the backlog at two
-    windows (each part ~2.4 MB of text) regardless of input size.
+    windows (each part ~2.4 MB of text) regardless of input size. A worker
+    that dies raises WorkerError rather than stalling the output (see
+    runner.pool._WatchedPool).
     """
     window = max(2, _width_of(pool))
     chunks = [jobs[i : i + window] for i in range(0, len(jobs), window)]

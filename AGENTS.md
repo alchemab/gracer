@@ -70,7 +70,7 @@ Top-level [gracer/\_\_init\_\_.py](gracer/__init__.py) exports everything via a 
 
 ## Benchmarking
 
-**A performance suite already exists in [benchmarks/performance/](benchmarks/performance/). Use it before writing anything custom.** Run it through the unified entry point from the repo root:
+**A performance suite already exists in [benchmarks/performance/](benchmarks/performance/). Use it before writing anything custom.** The full procedure (pre-flight, A/B across revisions, output-identity checks, reporting) is the `/benchmark` skill in [.claude/skills/benchmark/SKILL.md](.claude/skills/benchmark/SKILL.md). Run the suite through the unified entry point from the repo root:
 
 ```bash
 python -m benchmarks.performance speed --counts 1000 5000 50000   # wall time, per tool

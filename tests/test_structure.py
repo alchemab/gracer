@@ -114,6 +114,11 @@ class TestUnnumberedResidues:
         # Chothia light ends at 108 (IMGT 128) in gracer's region table.
         assert [r.id[1] for r in tail] == list(range(109, 109 + len(tail)))
 
+    def test_scheme_name_is_case_insensitive(self):
+        lower, upper = renumber(GAPPED, scheme="imgt"), renumber(GAPPED, scheme="IMGT")
+        assert upper.scheme == "imgt"
+        assert upper.residues == lower.residues
+
     def test_leading_residue_counts_down_to_zero(self, scfv_imgt):
         chain = scfv_imgt.structure[0]["A"]
         # Residues 1-13 (a tag) have no density but are in the deposited

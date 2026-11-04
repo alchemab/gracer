@@ -230,7 +230,11 @@ def renumber(
     from Bio.PDB.Polypeptide import is_aa
 
     from .runner.core import number
+    from .runner.domains import _validate_scheme
 
+    # number() lower-cases the scheme itself, but the tail numbering and
+    # insertion-code limits below key on it too.
+    scheme = _validate_scheme(scheme)
     if isinstance(structure, (str, Path)):
         struct = _read(structure)
     else:

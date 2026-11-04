@@ -76,6 +76,44 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: .venv/bin/pytest tests/
 
+  # The igblastp/igblastn backends against real IgBLAST binaries, at the versions
+  # docs/igblast.md pins. The session's database build runs makeblastdb, and
+  # GRACER_REQUIRE_IGBLAST turns the end-to-end tests' skip into a failure, so
+  # a broken install cannot pass here as skipped tests.
+  igblast:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        # A login shell, so the micromamba environment's binaries are on PATH.
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install IgBLAST and BLAST+
+        uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: igblast
+          create-args: >-
+            -c conda-forge -c bioconda
+            igblast=1.22.0 blast=2.16.0
+          cache-environment: true
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install package and test dependencies
+        run: uv sync --locked --extra dev
+
+      - name: Run the IgBLAST tests
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GRACER_REQUIRE_IGBLAST: "1"
+        run: |
+          igblastp -version
+          uv run pytest tests/test_igblast.py tests/test_igblast_end_to_end.py -rs
+
   # Build the sdist and wheel and run gracer from the installed wheel, so a
   # package-data file missing from the distribution fails here, not after release.
   package:

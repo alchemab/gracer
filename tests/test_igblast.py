@@ -1,32 +1,22 @@
-"""IgBLAST wrapper tests.
+"""IgBLAST wrapper tests that need neither the binaries nor a database.
 
-Covers two levels:
-  * unit test of ``_airr_row_to_domain`` — the row parser used by
-    ``run_igblastn``.  This is the specific spot where a stale
-    ``v_gene[0][0]`` indexer would blow up on a ``GermlineHit`` dataclass.
-  * end-to-end test of ``run_igblastp`` on real AA test sequences.  Skipped
-    if the ``igblastp`` binary or the IgBLAST protein DB aren't present
-    (e.g. ``makeblastdb`` wasn't available during ``gracer db build``).
+Unit tests of the parsing and build helpers, e.g. ``_airr_row_to_domain``, the
+row parser used by ``run_igblastn`` (the spot where a stale ``v_gene[0][0]``
+indexer would blow up on a ``GermlineHit`` dataclass). The tests that run real
+``igblastp`` / ``igblastn`` are in ``test_igblast_end_to_end.py``.
 """
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 
 import pytest
 
-from gracer.annotation.igblast import (
-    _airr_row_to_domain,
-    _igblast_db_dir,
-    run_igblastp,
-)
+from gracer.annotation.igblast import _airr_row_to_domain
 from gracer.models import DomainResult
 
 # Neither the network nor the test database (see conftest.build_database).
 pytestmark = pytest.mark.offline
-
-TESTS_DIR = Path(__file__).parent
 
 
 def _minimal_airr_row() -> dict[str, str]:
@@ -145,48 +135,6 @@ def test_amino_acid_rows_have_no_nucleotide_columns():
     assert df.loc[0, "sequence_aa"] == "EVQLVESGG"
 
 
-def _has_igblastp_ready() -> bool:
-    if not shutil.which("igblastp"):
-        return False
-    db = _igblast_db_dir()
-    return (db / "V.pin").exists() or (db / "V.pdb").exists()
-
-
-@pytest.mark.skipif(not _has_igblastp_ready(), reason="igblastp binary or DB not available")
-def test_run_igblastp_end_to_end():
-    """End-to-end: real igblastp subprocess call, chunk-parallel wrapper.
-
-    Uses the AA test sequences already bundled for ``test_run_gracer``.  We
-    assert each input produces a ``SequenceResult`` in order and that at
-    least the antibody sequences (not lysozyme) get a V gene call — this
-    also exercises the ThreadPoolExecutor chunk fan-out with ncpu=2.
-    """
-    adalimumab = (TESTS_DIR / "test_sequences" / "adalimumab.fasta").read_text()
-    seq = "".join(line for line in adalimumab.splitlines() if not line.startswith(">"))
-    named = [(f"seq{i}", seq) for i in range(4)]  # 4 copies → 2 chunks of 2
-    results = run_igblastp(named, species=["Homo sapiens"], ncpu=2)
-    assert len(results) == len(named)
-    with_v = [r for r in results if r.domains and r.domains[0].germlines.get("v_gene")]
-    assert with_v, "igblastp returned no V gene calls on adalimumab VH"
-    v_call = with_v[0].domains[0].germlines["v_gene"]
-    assert v_call.gene.startswith("IGHV"), f"unexpected V gene: {v_call.gene!r}"
-
-
-@pytest.mark.skipif(not _has_igblastp_ready(), reason="igblastp binary or DB not available")
-def test_run_igblastp_splits_cdr3_at_the_alignment_ends():
-    """v_region runs to the end of IgBLAST's V alignment and j_region from the
-    start of its J alignment; d_region is what lies between."""
-    vh = (
-        "EVQLVESGGGLVQPGGSLRLSCAASGFTFSSYAMSWVRQAPGKGLEWVSAISGSGGSTYYADSVKGRFTISRDNSKNTL"
-        "YLQMNSLRAEDTAVYYCAKDRGYSSGWYFDYWGQGTLVTVSS"
-    )
-    [result] = run_igblastp([("vh", vh)], species=["Homo sapiens"])
-    d = result.domains[0]
-    assert d.v_region == vh[: vh.index("DRGY")]
-    assert d.d_region == "DRGYSSGWY"
-    assert d.j_region == "FDYWGQGTLVTVSS"
-
-
 # ── igblastn J auxiliary file ─────────────────────────────────────────────────
 
 
@@ -266,46 +214,6 @@ def test_build_nt_writes_j_rows_to_the_auxiliary_file(monkeypatch, tmp_path):
 
     aux = (tmp_path / "igblast_nt" / "auxiliary.txt").read_text().splitlines()
     assert aux == ["Homo_sapiens_IGHJ1*01\t0\tJH\t17\t1"]
-
-
-def _has_igblastn_ready() -> bool:
-    if not shutil.which("igblastn"):
-        return False
-    from gracer.annotation.igblast import _igblast_nt_db_dir
-
-    db = _igblast_nt_db_dir()
-    return (db / "V.nin").exists() or (db / "V.ndb").exists()
-
-
-@pytest.mark.skipif(not _has_igblastn_ready(), reason="igblastn binary or NT DB not available")
-def test_run_igblastn_reports_cdr3_and_junction():
-    """End-to-end: a simulated human IGH read (AIRRship, IGHV1-18 / IGHJ5,
-    7% SHM) comes back with the true CDR3, FWR4 and junction."""
-    from gracer.annotation.igblast import run_igblastn
-
-    read = (
-        "CAGGTTCAACTGGTGCAGTCTGGAGCTGAAGTGCAGAAGCCGGGGGCCTCAGCGAAAGTCTCCTGCAAG"
-        "ACCTCTGGTGACACCTTTACCAGTTACGGTATCAGCTGGGTGCGACAGGCCCCTGGACAAGGGCTTGAG"
-        "TGGATTGGATGGGTCAGCGCTTATAAGGGTAATTCAAACTATGCACAGAGGTTCCAGGGTAGAGTCACT"
-        "ATGACCACAGACACATCCACGAACATAGCCGACATGGAGCTGACGCGCCTGACGTCTGACGACATGGCC"
-        "GTATATTACTGTGCGAGGATGGTGATTGCTCGGCAGCACCTCTGGTTCGACTCCTGGGGCCAAGGAATC"
-        "CTGGTCAGCGTCTCGTCAG"
-    )
-    [result] = run_igblastn([("read", read)], species=["Homo sapiens"])
-    domain = result.domains[0]
-    assert domain.cdr3_aa == "ARMVIARQHLWFDS"
-    assert domain.germlines["_igblast_junction_aa"] == "CARMVIARQHLWFDSW"
-    assert domain.fwr4_aa.startswith("WGQG")
-    assert domain.rev_comp is False
-    # V keeps the codons its alignment fully covers, J likewise; IgBLAST's
-    # own v/j_sequence_alignment_aa end and start there too.
-    assert domain.v_region.endswith("YYCA")
-    assert domain.d_region == "RMVIARQHL"
-    assert domain.j_region == "WFDS" + domain.fwr4_aa
-    assert domain.v_region + domain.d_region + domain.j_region == domain.translation
-    assert domain.translation == domain.fwr1_aa + "".join(
-        getattr(domain, f"{r}_aa") for r in ("cdr1", "fwr2", "cdr2", "fwr3", "cdr3", "fwr4")
-    )
 
 
 def test_igblastp_productive_is_unknown_not_false():

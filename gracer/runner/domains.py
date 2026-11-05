@@ -169,8 +169,11 @@ def _canonical_species(species: Iterable[str] | None) -> list[str] | None:
         return None
     known = available_species()
     if not known:
-        # No database.json: say how to build a database, as the HMM loader
-        # would, rather than list the species of none.
+        # No species means no database is built: the germline loader
+        # returns quietly without database.json. Raise the HMM loader's
+        # error (build one, or an install was interrupted) rather than
+        # "Unknown species ... The germline database holds: ." over an
+        # empty list.
         from ..germline_db.builder.config import (
             interrupted_install_message,
             missing_database_message,

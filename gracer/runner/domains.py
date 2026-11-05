@@ -426,10 +426,7 @@ def number_sequences_from_alignment(
     fill_fwr1: bool = False,
     cdr_definition: str | None = None,
     mutations: bool = False,
-    top_v_alleles: int = 0,
-    top_j_alleles: int = 0,
-    top_v_genes: int = 0,
-    top_j_genes: int = 0,
+    top_germlines: int = 0,
 ) -> list[SequenceResult]:
     """
     Apply a numbering scheme to sequences already aligned by run_hmmer.
@@ -451,10 +448,7 @@ def number_sequences_from_alignment(
         or assign_c_gene
         or fill_fwr1
         or mutations
-        or top_v_alleles > 0
-        or top_j_alleles > 0
-        or top_v_genes > 0
-        or top_j_genes > 0
+        or top_germlines > 0
     )
     native_scheme, region_prefix = (
         CDR_DEFINITIONS[cdr_definition] if cdr_definition is not None else (scheme, scheme)
@@ -610,10 +604,7 @@ def number_sequences_from_alignment(
             assign_c_gene,
             fill_fwr1,
             mutations,
-            top_v_alleles,
-            top_j_alleles,
-            top_v_genes,
-            top_j_genes,
+            top_germlines,
         )
         logger.debug(
             "[timing] Germline assignment (%d domains): %.3fs",

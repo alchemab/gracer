@@ -184,16 +184,14 @@ def to_dataframe(
         locus, hmm_species, top_score, evalue, bitscore,
         sequence_start, sequence_end,
         v_call, v_call_species, v_identity | v_aa_identity, v_aa_mismatch,
-        [v_call_top, v_call_top_species, v_call_top_identities,]  (if top_v_alleles)
-        [v_gene_top, v_gene_top_species, v_gene_top_identities,]  (if top_v_genes)
+        [v_call_top, v_call_top_species, v_call_top_identities,]  (if top_germlines)
         [v_mutations_aa, v_mutations_ambiguous,]  (if mutations)
         v_germline_start, v_germline_end | v_numbering_start, v_numbering_end,
         [fwr1_fill_aa, fwr1_fill_ambiguous, fwr1_unfilled,]  (if fill_fwr1)
         d_call, d_call_species, d_identity | d_aa_identity, d_aa_mismatch, d_frame,
         d2_call, d2_call_species, d2_identity | d2_aa_identity, d2_aa_mismatch, d2_frame,
         j_call, j_call_species, j_identity | j_aa_identity, j_aa_mismatch,
-        [j_call_top, j_call_top_species, j_call_top_identities,]  (if top_j_alleles)
-        [j_gene_top, j_gene_top_species, j_gene_top_identities,]  (if top_j_genes)
+        [j_call_top, j_call_top_species, j_call_top_identities,]  (if top_germlines)
         [j_mutations_aa, j_mutations_ambiguous,]  (if mutations)
         j_germline_start, j_germline_end | j_numbering_start, j_numbering_end,
         c_call, c_call_species, c_identity | c_aa_identity, c_aa_mismatch,

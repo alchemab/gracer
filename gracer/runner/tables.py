@@ -15,7 +15,7 @@ from ..output.writers import (
     airr_tsv_output,
     to_dataframe,
 )
-from .core import _stream_iter, _validate_call, _validate_top_counts, stream
+from .core import _stream_iter, _validate_call, _validate_top_germlines, stream
 from .pool import _count_input_sequences
 
 
@@ -32,10 +32,7 @@ def number_dataframe(
     fill_fwr1: bool = False,
     cdr_definition: str | None = None,
     mutations: bool = False,
-    top_v_alleles: int = 0,
-    top_j_alleles: int = 0,
-    top_v_genes: int = 0,
-    top_j_genes: int = 0,
+    top_germlines: int = 0,
     species: list[str] | None = None,
     score_threshold: float | None = None,
     batch_size: int = 2_000,
@@ -75,10 +72,7 @@ def number_dataframe(
             fill_fwr1=fill_fwr1,
             cdr_definition=cdr_definition,
             mutations=mutations,
-            top_v_alleles=top_v_alleles,
-            top_j_alleles=top_j_alleles,
-            top_v_genes=top_v_genes,
-            top_j_genes=top_j_genes,
+            top_germlines=top_germlines,
             species=species,
             score_threshold=score_threshold,
             batch_size=batch_size,
@@ -148,10 +142,7 @@ def annotate(
     fill_fwr1: bool = False,
     cdr_definition: str | None = None,
     mutations: bool = False,
-    top_v_alleles: int = 0,
-    top_j_alleles: int = 0,
-    top_v_genes: int = 0,
-    top_j_genes: int = 0,
+    top_germlines: int = 0,
     species: list[str] | None = None,
     score_threshold: float | None = None,
     batch_size: int = 2_000,
@@ -183,7 +174,7 @@ def annotate(
     fmt = _infer_output_format(outfile)
     _check_not_input(input, outfile)
     species = _validate_call(backend, scheme, restrict, cdr_definition, species, batch_size)
-    _validate_top_counts(top_v_alleles, top_j_alleles, top_v_genes, top_j_genes)
+    _validate_top_germlines(top_germlines)
 
     if backend in ("hmmer", "nw"):
         # Rows are built inside the pool workers and only bookkeeping, a
@@ -202,10 +193,7 @@ def annotate(
             fill_fwr1=fill_fwr1,
             cdr_definition=cdr_definition,
             mutations=mutations,
-            top_v_alleles=top_v_alleles,
-            top_j_alleles=top_j_alleles,
-            top_v_genes=top_v_genes,
-            top_j_genes=top_j_genes,
+            top_germlines=top_germlines,
             species=species,
             score_threshold=score_threshold,
             batch_size=batch_size,
@@ -248,10 +236,7 @@ def annotate(
         fill_fwr1=fill_fwr1,
         cdr_definition=cdr_definition,
         mutations=mutations,
-        top_v_alleles=top_v_alleles,
-        top_j_alleles=top_j_alleles,
-        top_v_genes=top_v_genes,
-        top_j_genes=top_j_genes,
+        top_germlines=top_germlines,
         species=species,
         score_threshold=score_threshold,
         batch_size=batch_size,

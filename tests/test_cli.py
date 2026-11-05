@@ -418,14 +418,40 @@ class TestDefaultToAnnotate:
     def test_subcommands_are_left_alone(self, sub):
         assert self._rewrite(*sub) == ["gracer", *sub]
 
-    @pytest.mark.parametrize("flag", ["--help", "-h", "--version", "-V"])
+    @pytest.mark.parametrize(
+        "flag", ["--help", "-h", "--version", "-V", "--install-completion", "--show-completion"]
+    )
     def test_root_exit_flags_are_left_alone(self, flag):
         assert self._rewrite(flag) == ["gracer", flag]
 
-    @pytest.mark.parametrize("flag", ["--help", "-h", "--version", "-V"])
+    @pytest.mark.parametrize(
+        "flag", ["--help", "-h", "--version", "-V", "--install-completion", "--show-completion"]
+    )
     def test_root_exit_flags_are_left_alone_with_piped_stdin(self, flag, monkeypatch):
         monkeypatch.setattr("sys.stdin", _Stdin(tty=False))
         assert self._rewrite(flag) == ["gracer", flag]
+
+    @pytest.mark.offline
+    @pytest.mark.parametrize("tty", [True, False], ids=["tty", "piped"])
+    @pytest.mark.parametrize(
+        "args", [["--show-completion", "bash"], ["--install-completion=zsh"]], ids=str
+    )
+    def test_completion_flag_with_a_shell_is_left_alone(self, args, tty, monkeypatch):
+        """The shell after a completion flag is its value, not an input file."""
+        monkeypatch.setattr("sys.stdin", _Stdin(tty=tty))
+        assert self._rewrite(*args) == ["gracer", *args]
+
+    @pytest.mark.offline
+    def test_root_exit_flags_are_every_root_option(self):
+        """A root option missing from the set would be rewritten into an
+        annotate option whenever stdin is piped."""
+        import typer
+
+        from gracer.cli.__main__ import _ROOT_EXIT_FLAGS
+
+        root = typer.main.get_command(app)
+        options = {o for p in root.params for o in p.opts + p.secondary_opts}
+        assert options | set(root.context_settings["help_option_names"]) == _ROOT_EXIT_FLAGS
 
     def test_no_arguments_is_left_alone(self):
         assert self._rewrite() == ["gracer"]
@@ -459,7 +485,7 @@ class TestDefaultToAnnotate:
 
 
 class TestStdinInput:
-    def _run(self, tmp_path, stdin: str, *args: str):
+    def _run(self, tmp_path, stdin: str | bytes, *args: str):
         out = tmp_path / "out.tsv"
         result = runner.invoke(
             app, ["annotate", *args, "--outfile", str(out), "--ncpu", "1"], input=stdin
@@ -490,6 +516,47 @@ class TestStdinInput:
         result, out = self._run(tmp_path, stdin, "-")
         assert result.exit_code == 0, result.output
         assert self._ids(out) == ["0", "1", "2"]
+
+    def test_tsv_short_rows_are_padded(self, tmp_path):
+        """A short row raised IndexError; file input pads it with empty
+        cells, so a missing sequence is an unannotated row and a missing ID
+        the row index."""
+        vh, vl = SEQUENCES[0], SEQUENCES[1]
+        stdin = f"sequence_id\tsequence_aa\na\t{vh}\nb\n\t{vl}\n"
+        result, out = self._run(tmp_path, stdin, "-")
+        assert result.exit_code == 0, result.output
+        with out.open(newline="") as fh:
+            rows = list(csv.DictReader(fh, delimiter="\t"))
+        assert list(dict.fromkeys(r["sequence_id"] for r in rows)) == ["a", "b", "2"]
+        b = [(r["sequence_aa"], r["annotated"]) for r in rows if r["sequence_id"] == "b"]
+        assert b == [("", "F")]
+
+    @pytest.mark.parametrize("fmt", ["fasta", "tsv"])
+    def test_stdin_byte_order_mark_is_dropped(self, tmp_path, fmt):
+        """A BOM made FASTA look like TSV, and hid a leading sequence_id
+        column so the IDs fell back to the row index."""
+        if fmt == "fasta":
+            text = "".join(f">{n}\n{s}\n" for n, s in zip(NAMES, SEQUENCES))
+        else:
+            text = "sequence_id\tsequence_aa\n" + "".join(
+                f"{n}\t{s}\n" for n, s in zip(NAMES, SEQUENCES)
+            )
+        result, out = self._run(tmp_path, b"\xef\xbb\xbf" + text.encode(), "-")
+        assert result.exit_code == 0, result.output
+        assert self._ids(out) == NAMES
+
+    def test_stdin_is_read_as_utf8(self, tmp_path):
+        """Piped input is UTF-8 whatever the locale, like file input."""
+        out = tmp_path / "out.tsv"
+        result = CliRunner(charset="cp1252").invoke(
+            app,
+            ["annotate", "-", "--outfile", str(out), "--ncpu", "1"],
+            input=f">żółw\n{SEQUENCES[0]}\n".encode(),
+        )
+        assert result.exit_code == 0, result.output
+        with out.open(newline="", encoding="utf-8") as fh:
+            ids = [r["sequence_id"] for r in csv.DictReader(fh, delimiter="\t")]
+        assert ids == ["żółw"]
 
     def test_empty_stdin_errors(self, tmp_path):
         result, _ = self._run(tmp_path, "\n\n", "-")
@@ -601,6 +668,86 @@ class TestAnnotatePaths:
         assert result.exit_code == 0, result.output
         assert "gracer: sequence 'bad' contains '1'" in result.output
         assert "GracerWarning" not in result.output
+
+
+@pytest.mark.offline
+class TestErrorReporting:
+    """Bad input, options or a missing database print one line; anything
+    else is a bug and keeps its traceback."""
+
+    @staticmethod
+    def _annotate_raising(monkeypatch, fasta_file, exc):
+        def broken(*args, **kwargs):
+            raise exc
+
+        monkeypatch.setattr("gracer.runner.tables.annotate", broken)
+        return runner.invoke(app, ["annotate", str(fasta_file), "-o", "-"])
+
+    def test_user_error_is_one_line(self, monkeypatch, fasta_file):
+        result = self._annotate_raising(monkeypatch, fasta_file, ValueError("bad input"))
+        assert result.exit_code == 1
+        assert "Error: bad input" in _message(result)
+        assert isinstance(result.exception, SystemExit)
+
+    def test_internal_error_keeps_its_traceback(self, monkeypatch, fasta_file):
+        result = self._annotate_raising(monkeypatch, fasta_file, KeyError("x"))
+        assert result.exit_code == 1
+        assert isinstance(result.exception, KeyError)
+
+    def test_undecodable_stdin_is_one_line(self):
+        result = runner.invoke(app, ["annotate", "-", "-o", "-"], input=b">\xff\nEVQL\n")
+        assert result.exit_code == 1
+        assert "Error reading input" in _message(result)
+        assert isinstance(result.exception, SystemExit)
+
+    @staticmethod
+    def _annotate_reading(monkeypatch, args, input=None):
+        """Run the CLI with annotate stubbed to read its whole input, as the
+        real one does before it needs the database."""
+        from gracer.io import _iter_id_seq_pairs
+
+        def reading(labelled_input, *args, **kwargs):
+            list(_iter_id_seq_pairs(labelled_input, "sequence_aa", "sequence_id"))
+
+        monkeypatch.setattr("gracer.runner.tables.annotate", reading)
+        return runner.invoke(app, ["annotate", *args, "-o", "-"], input=input)
+
+    # For the TSV, the header peek is what meets the corrupt bytes.
+    @pytest.mark.parametrize("name", ["in.fasta.gz", "in.tsv.gz"])
+    def test_corrupt_gzip_input_is_one_line(self, monkeypatch, tmp_path, name):
+        """A corrupt deflate stream raises zlib.error, which is not an
+        OSError, unlike a bad gzip header or a truncated file."""
+        import gzip
+
+        if name.endswith(".fasta.gz"):
+            text = "".join(f">s{i}\nEVQLVESGGGLVQPGGSLRLSCAAS{i}\n" for i in range(2000))
+        else:
+            text = "sequence_aa\n" + "".join(f"EVQLVESGGGLVQ{i}\n" for i in range(2000))
+        data = bytearray(gzip.compress(text.encode()))
+        for i in range(20, 60):
+            data[i] ^= 0xFF
+        path = tmp_path / name
+        path.write_bytes(bytes(data))
+        result = self._annotate_reading(monkeypatch, [str(path)])
+        assert result.exit_code == 1
+        assert isinstance(result.exception, SystemExit)
+        assert f"Cannot read input {str(path)!r}" in _message(result)
+
+    @pytest.mark.parametrize(
+        "tsv",
+        [
+            "sequence_id\tsequence_aa\nx\t" + "E" * 200_000 + "\n",
+            "E" * 200_000 + "\tsequence_aa\n",
+        ],
+        ids=["row", "header"],
+    )
+    def test_malformed_stdin_tsv_is_one_line(self, monkeypatch, tsv):
+        """A cell over the csv module's field size limit raises csv.Error,
+        whether in the header stdin is sniffed by or in a later row."""
+        result = self._annotate_reading(monkeypatch, ["-"], input=tsv)
+        assert result.exit_code == 1
+        assert isinstance(result.exception, SystemExit)
+        assert "Cannot read input from stdin" in _message(result)
 
 
 # ── validate / db info / db export-lock ───────────────────────────────────────

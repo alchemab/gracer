@@ -7,7 +7,7 @@ from typing import Annotated
 
 import typer
 
-from gracer.cli.common import _die, _err, app
+from gracer.cli.common import _USER_ERRORS, _die, _err, app
 
 
 class Scheme(str, Enum):
@@ -87,9 +87,16 @@ def _stdin_id_seq_pairs(
     without the sequence column still fails before numbering starts. The rest
     is consumed lazily, so a piped input of any length is never held in memory.
     """
+    import io
     import itertools
 
-    lines = iter(sys.stdin)
+    # Piped stdin is decoded with the locale codec, but file input and all
+    # output are UTF-8: read stdin the same way, dropping a BOM as the file
+    # readers do. Nothing has been read yet, so the codec can still change.
+    stdin = sys.stdin
+    if isinstance(stdin, io.TextIOWrapper):
+        stdin.reconfigure(encoding="utf-8-sig")
+    lines = iter(stdin)
     first = next((line for line in lines if line.strip()), "")
 
     if not first:
@@ -109,7 +116,15 @@ def _stdin_id_seq_pairs(
 
     import csv
 
-    header = next(csv.reader([first], delimiter="\t"))
+    def _unreadable(e: csv.Error) -> ValueError:
+        # Such as a cell over the csv module's size limit: bad input, so a
+        # ValueError, as file input raises for its parse errors.
+        return ValueError(f"Cannot read input from stdin: {e}")
+
+    try:
+        header = next(csv.reader([first], delimiter="\t"))
+    except csv.Error as e:
+        raise _unreadable(e) from e
     if sequence_column not in header:
         _die(
             f"Input from stdin must have a '{sequence_column}' column "
@@ -119,10 +134,16 @@ def _stdin_id_seq_pairs(
     id_at = header.index(id_column) if id_column in header else None
 
     def _tsv() -> "Iterator[tuple[str, str]]":
-        rows = (r for r in csv.reader(lines, delimiter="\t") if r)
-        for idx, row in enumerate(rows):
-            ident = row[id_at] if id_at is not None and row[id_at] else str(idx)
-            yield ident, row[seq_at]
+        # A short row is padded with empty cells, as file input pads it: a
+        # missing sequence is an unannotated row, a missing ID the row index.
+        width = len(header)
+        rows = (r + [""] * (width - len(r)) for r in csv.reader(lines, delimiter="\t") if r)
+        try:
+            for idx, row in enumerate(rows):
+                ident = row[id_at] if id_at is not None and row[id_at] else str(idx)
+                yield ident, row[seq_at]
+        except csv.Error as e:
+            raise _unreadable(e) from e
 
     return _tsv()
 
@@ -402,9 +423,7 @@ def annotate(
                 sequence_column,
                 id_column="sequence_id",
             )
-        except typer.Exit:
-            raise
-        except Exception as e:
+        except _USER_ERRORS as e:
             _err.print(f"[bold red]Error reading input:[/bold red] {e}")
             raise typer.Exit(1)
     else:
@@ -432,7 +451,7 @@ def annotate(
                 progress=tick,
             )
 
-    except Exception as e:
+    except _USER_ERRORS as e:
         _die(str(e))
 
     if outfile != "-":

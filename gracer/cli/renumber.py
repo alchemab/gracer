@@ -5,7 +5,7 @@ from typing import Annotated
 
 import typer
 
-from gracer.cli.common import _die, _err, app
+from gracer.cli.common import _USER_ERRORS, _die, _err, app
 from gracer.cli.run import Locus, Scheme, _resolve_restrict, _resolve_species
 
 
@@ -127,9 +127,7 @@ def renumber(
             result.save(outfile)
         if map_file is not None:
             result.save_mapping(map_file)
-    except typer.Exit:
-        raise
-    except Exception as e:
+    except _USER_ERRORS as e:
         _die(str(e))
 
     numbered = list(dict.fromkeys(r.chain for r in result.residues if r.domain is not None))

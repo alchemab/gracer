@@ -8,6 +8,7 @@ import csv
 import gzip
 import string
 import sys
+import zlib
 from collections.abc import Mapping
 from itertools import chain
 from pathlib import Path
@@ -57,9 +58,10 @@ def read_fasta(filename: str) -> Generator[tuple[str, str], None, None]:
     """
     Read a fasta file (plain or gzipped) and yield (description, sequence) tuples.
     Streams records one at a time to avoid loading millions of sequences into memory.
+    The file is read as UTF-8, like tabular input; a byte-order mark is dropped.
     """
-    opener = gzip.open(filename, "rt") if filename.endswith(".gz") else open(filename, "r")
-    with opener as fh:
+    opener = gzip.open if filename.lower().endswith(".gz") else open
+    with opener(filename, "rt", encoding="utf-8-sig") as fh:
         yield from parse_fasta(fh)
 
 
@@ -158,13 +160,14 @@ def _stream_id_seq_from_file(
         return
 
     def _columns(available: Iterable[str]) -> list[str]:
-        """Columns to read, failing early if the sequence column is absent."""
+        """Columns to read, failing early if the sequence column is absent.
+        The ID column may be the sequence column, which is then read once."""
         names = set(available)
         if sequence_column not in names:
             raise ValueError(
                 f"Tabular input {str(filepath)!r} must have a {sequence_column!r} column."
             )
-        if id_column is not None and id_column in names:
+        if id_column is not None and id_column in names and id_column != sequence_column:
             return [sequence_column, id_column]
         return [sequence_column]
 
@@ -189,7 +192,7 @@ def _stream_id_seq_from_file(
         pf = pq.ParquetFile(path)
         columns = _columns(pf.schema_arrow.names)
         for batch in pf.iter_batches(batch_size=chunk_size, columns=columns):
-            ids = batch.column(id_column).to_pylist() if len(columns) > 1 else None
+            ids = batch.column(id_column).to_pylist() if id_column in columns else None
             yield from _pairs(batch.column(sequence_column).to_pylist(), ids)
         return
 
@@ -226,7 +229,7 @@ def _stream_id_seq_from_file(
                 batch = reader.read_next_batch()
             except StopIteration:
                 return
-            ids = batch.column(id_column).to_pylist() if len(columns) > 1 else None
+            ids = batch.column(id_column).to_pylist() if id_column in columns else None
             yield from _pairs(batch.column(sequence_column).to_pylist(), ids)
     except pa.ArrowInvalid:
         # A row with too few or too many fields, which pyarrow rejects and
@@ -251,7 +254,7 @@ def _stream_id_seq_from_file(
             continue
         chunk = chunk.iloc[to_skip:]
         to_skip = 0
-        ids = chunk[id_column].tolist() if len(columns) > 1 else None
+        ids = chunk[id_column].tolist() if id_column in columns else None
         yield from _pairs(chunk[sequence_column].tolist(), ids)
 
 
@@ -284,10 +287,16 @@ def _iter_id_seq_pairs(
     ``next()``; the peeked item is re-emitted so no data is lost.
     """
     if isinstance(input, (str, Path)):
-        for id_, seq in _stream_id_seq_from_file(
-            input, sequence_column=sequence_column, id_column=id_column
-        ):
-            yield id_, _upper(seq)
+        try:
+            for id_, seq in _stream_id_seq_from_file(
+                input, sequence_column=sequence_column, id_column=id_column
+            ):
+                yield id_, _upper(seq)
+        except (zlib.error, csv.Error) as e:
+            # A corrupt gzip stream or an unparseable CSV header is bad input
+            # like any other, but neither is the ValueError or OSError the
+            # rest of reading raises for it.
+            raise ValueError(f"Cannot read input {str(input)!r}: {e}") from e
         return
     if isinstance(input, Mapping):
         # Iterating a dict gives its keys, which would be numbered as

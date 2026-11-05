@@ -6,7 +6,7 @@ import typer
 from rich.console import Console
 from typer.core import TyperGroup
 
-from gracer.exceptions import GracerWarning
+from gracer.exceptions import GracerError, GracerWarning
 
 
 class _OrderedGroup(TyperGroup):
@@ -38,10 +38,20 @@ app = typer.Typer(
     no_args_is_help=True,
     context_settings={"help_option_names": ["-h", "--help"]},
     cls=_OrderedGroup,
+    # A traceback's locals would print whole sequence batches; set rather
+    # than left to the default of whichever typer is installed.
+    pretty_exceptions_show_locals=False,
 )
 
 _console = Console()
 _err = Console(stderr=True)
+
+# What the API raises for bad input or options, or a missing database,
+# reported as one line. ValueError covers pyarrow's and pandas' parse errors
+# and undecodable text; EOFError is a truncated gzip (the readers turn a
+# corrupt one's zlib.error, and csv.Error, into a ValueError or GracerError
+# naming the input). Anything else is a bug and keeps its traceback.
+_USER_ERRORS = (GracerError, ValueError, OSError, EOFError)
 
 
 def _die(message: str) -> NoReturn:

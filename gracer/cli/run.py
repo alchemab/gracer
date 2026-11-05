@@ -166,11 +166,12 @@ def _resolve_species(restrict_species: list[str] | None, scheme: str) -> list[st
     matches ``species``), checked against ``scheme``."""
     if not restrict_species:
         return None
+    from gracer.exceptions import GracerError
     from gracer.runner.domains import _canonical_species, scheme_supports_species
 
     try:
         species = _canonical_species(restrict_species)
-    except ValueError as e:
+    except (ValueError, GracerError) as e:
         _die(str(e))
     for match in species or []:
         # Catch an unsupported scheme/species pair here rather than crashing

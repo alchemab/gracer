@@ -35,9 +35,26 @@ def _warn(message: str) -> None:
 # The main process warns: annotate()'s pool workers build the rows and hand
 # back a flag instead.
 
-# Longest heavy CDR3 (IMGT definition) each scheme can number. Light chains get
-# one residue less under Chothia/Kabat/Martin, whose CDR-L3 has 9 base positions.
-_CDR3_LIMIT = {"chothia": 62, "kabat": 62, "martin": 62, "aho": 84, "imgt": 117}
+# Each scheme's heavy CDR3 (IMGT definition) without insertions, in positions,
+# and its number of insertion sites (IMGT 111 and 112, the others one). Light
+# chains get one residue less under Chothia/Kabat/Martin, whose CDR-L3 has 9
+# base positions. tests/test_long_cdr3_numbering.py checks every scheme has one.
+_CDR3_BASE_AND_SITES = {
+    "imgt": (13, 2),
+    "aho": (32, 1),
+    "chothia": (10, 1),
+    "chothia_legacy": (10, 1),
+    "kabat": (10, 1),
+    "martin": (10, 1),
+}
+
+
+def _cdr3_limit(scheme: str, codes: int = 52) -> int:
+    """Longest heavy CDR3 (IMGT definition) ``scheme`` numbers with ``codes``
+    insertion codes per site: 52 (A-Z, then AA-ZZ) in gracer's output, 26
+    where only one-letter codes fit (PDB and mmCIF)."""
+    base, sites = _CDR3_BASE_AND_SITES[scheme]
+    return base + codes * sites
 
 
 def _notify_unnumbered(found: bool, scheme: str) -> bool:
@@ -48,13 +65,13 @@ def _notify_unnumbered(found: bool, scheme: str) -> bool:
     hint = (
         ""
         if scheme == "imgt"
-        else f" Re-run with -s imgt, which numbers CDR3s up to {_CDR3_LIMIT['imgt']} residues."
+        else f" Re-run with -s imgt, which numbers CDR3s up to {_cdr3_limit('imgt')} residues."
     )
     _warn(
         f"the {scheme} scheme could not number some domains, so they were "
         "left out; a sequence with no other domain is reported as not annotated. "
         f"Either a region needed more insertion codes than {scheme} has (A-Z, then "
-        f"AA-ZZ; it numbers a heavy CDR3 of up to {_CDR3_LIMIT.get(scheme, '?')} "
+        f"AA-ZZ; it numbers a heavy CDR3 of up to {_cdr3_limit(scheme)} "
         "residues, IMGT definition), or the domain is a shark VNAR, which only "
         f"IMGT numbering and the IMGT CDR definition cover.{hint}"
     )
@@ -98,14 +115,18 @@ def _major(version: str) -> int | None:
 
 @functools.cache
 def _db_version_message(db_dir: Path) -> str | None:
-    from importlib.metadata import version
+    from importlib.metadata import PackageNotFoundError, version
 
     try:
         info = yaml.safe_load((db_dir / "build_info.yml").read_text()) or {}
     except (OSError, yaml.YAMLError):
         return None  # no database yet, or an unreadable one: other errors cover it
     built_with = str(info.get("gracer_version", ""))
-    running = version("gracer")
+    try:
+        running = version("gracer")
+    except PackageNotFoundError:
+        return None  # a source tree with no installed metadata: nothing to compare
+
     built_major, running_major = _major(built_with), _major(running)
     if built_major is None or running_major is None or built_major == running_major:
         return None

@@ -17,7 +17,7 @@ from ..annotation.germline import (
     usual_j_end,
     v_layout_alleles,
 )
-from ..exceptions import SchemeError
+from ..exceptions import DatabaseError, SchemeError
 from ..loci import (
     ALL_CHAINS,
     CHAIN_TYPE_TO_LOCUS,
@@ -33,6 +33,7 @@ from ..numbering.compact import _CompactNumbering
 from ..numbering.germline_layout import transfer_layout
 from ..numbering.schemes import SCHEMES, Scheme, number_batch
 from ..output.regions import CDR_DEFINITIONS, SCHEME_CDR_DEFINITION, extract_regions
+from ..paths import DB_DIR, INSTALL_MARKER
 
 logger = logging.getLogger(__name__)
 
@@ -153,7 +154,8 @@ def _canonical_species(species: Iterable[str] | None) -> list[str] | None:
 
     TypeError for a bare string, which the profile filters would read as its
     letters; ValueError for a name the database does not hold, which would
-    otherwise remove every profile and number nothing.
+    otherwise remove every profile and number nothing; DatabaseError when no
+    database is built.
     """
     if species is None:
         return None
@@ -166,6 +168,22 @@ def _canonical_species(species: Iterable[str] | None) -> list[str] | None:
     if not names:
         return None
     known = available_species()
+    if not known:
+        # No species means no database is built: the germline loader
+        # returns quietly without database.json. Raise the HMM loader's
+        # error (build one, or an install was interrupted) rather than
+        # "Unknown species ... The germline database holds: ." over an
+        # empty list.
+        from ..germline_db.builder.config import (
+            interrupted_install_message,
+            missing_database_message,
+        )
+
+        raise DatabaseError(
+            interrupted_install_message(DB_DIR)
+            if INSTALL_MARKER.exists()
+            else missing_database_message(DB_DIR)
+        )
     lookup = {_species_key(s): s for s in known}
     resolved: list[str] = []
     for name in names:
@@ -190,13 +208,19 @@ def _resolve_restrict(restrict: Iterable[str] | None, scheme: str) -> frozenset[
     reach the scheme dispatch and raise SchemeError, failing the whole run
     because of one off-target hit. Skipping those chains matches what the CLI
     has always done and treats the scheme choice as the statement of intent it
-    is. An explicit ``restrict`` is always honoured — asking for a TCR chain
-    under Chothia still raises, which is the right answer for a direct request.
+    is. An explicit ``restrict`` is honoured, but asking for a TCR chain under
+    Chothia raises SchemeError here, as the CLI does, rather than once a TCR
+    domain reaches the scheme dispatch after the input has been read.
     """
     chains = _as_chain_set(restrict)
-    if chains is not None:
-        return chains
-    return _DEFAULT_ALLOW if scheme.lower() in _TCR_CAPABLE_SCHEMES else IG_CHAINS
+    tcr_capable = scheme.lower() in _TCR_CAPABLE_SCHEMES
+    if chains is None:
+        return _DEFAULT_ALLOW if tcr_capable else IG_CHAINS
+    if chains - IG_CHAINS and not tcr_capable:
+        raise SchemeError(
+            f"TCR chains can only be numbered with IMGT or AHo schemes, not {scheme!r}."
+        )
+    return chains
 
 
 def _validate_cdr_definition(cdr_definition: str | None, scheme: str) -> str | None:

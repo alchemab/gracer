@@ -384,6 +384,10 @@ def write_row_batches(
     """
     if fmt not in ("tsv", "csv", "parquet"):
         raise ValueError(f"Unknown output format: {fmt!r}")
+    # The spiller advances chunk_size rows at a time, so it would never finish
+    # below 1: at 0 it spins, below 0 it writes empty parts until the disk fills.
+    if isinstance(chunk_size, bool) or not isinstance(chunk_size, int) or chunk_size < 1:
+        raise ValueError(f"chunk_size must be a positive integer, not {chunk_size!r}")
     sep = "," if fmt == "csv" else "\t"
     tmpdir = Path(tempfile.mkdtemp(prefix="gracer_out_"))
     try:

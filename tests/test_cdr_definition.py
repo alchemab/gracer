@@ -171,6 +171,27 @@ class TestTCR:
         with pytest.raises(SchemeError, match="TCR chains have only IMGT CDRs"):
             number([TCR_ALPHA], restrict=["A", "H"], cdr_definition="contact")
 
+    @pytest.mark.offline
+    def test_explicit_tcr_restrict_raises_before_the_input_is_read(self, tmp_path):
+        """It used to be found only when the run's options were resolved a
+        second time: after number() had read every input, on stream()'s first
+        next(), and after annotate() had set up its writer."""
+        from gracer import annotate, stream
+
+        def unread():
+            raise AssertionError("input was read")
+            yield
+
+        tcr_kabat = {"restrict": ["A"], "cdr_definition": "kabat"}
+        with pytest.raises(SchemeError, match="TCR chains have only IMGT CDRs"):
+            number(unread(), **tcr_kabat)
+        with pytest.raises(SchemeError, match="TCR chains have only IMGT CDRs"):
+            stream([TCR_ALPHA], **tcr_kabat)
+        out = tmp_path / "out.tsv"
+        with pytest.raises(SchemeError, match="TCR chains have only IMGT CDRs"):
+            annotate(unread(), out, **tcr_kabat)
+        assert not out.exists()
+
     def test_imgt_definition_numbers_tcr_on_aho(self):
         (got,) = number([TCR_ALPHA], scheme="aho", cdr_definition="imgt")
         (want,) = number([TCR_ALPHA], scheme="imgt")

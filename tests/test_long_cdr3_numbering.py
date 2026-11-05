@@ -17,7 +17,9 @@ import pytest
 from _data import BLV1H12_VH, BOV2_VH
 
 from gracer import GracerWarning, annotate, number
+from gracer.numbering.schemes import SCHEMES
 from gracer.numbering.schemes._base import alphabet
+from gracer.runner.notices import _notify_unnumbered
 
 # Alextatug heavy variable region — therapeutic mAb (TheraSAbDab) with a
 # 31-AA HCDR3. Pre-tuning the alignment stopped at IMGT 108 and required a
@@ -312,6 +314,15 @@ def test_unnumbered_warning(recwarn):
         number([BLV1H12_VH], scheme="kabat", ncpu=1)
     (message,) = _unnumbered_warnings(caught)
     assert "kabat" in message and "62 residues" in message and "-s imgt" in message
+
+
+@pytest.mark.offline
+@pytest.mark.parametrize("scheme", sorted(SCHEMES))
+def test_unnumbered_notice_names_the_schemes_cdr3_limit(scheme):
+    """Every scheme has a limit; chothia_legacy's used to read '?'."""
+    limits = {"imgt": 117, "aho": 84}
+    with pytest.warns(GracerWarning, match=f"up to {limits.get(scheme, 62)} residues"):
+        _notify_unnumbered(True, scheme)
 
 
 def test_unnumbered_warning_reaches_annotate(tmp_path):

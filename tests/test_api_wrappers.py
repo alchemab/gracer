@@ -667,6 +667,40 @@ class TestAnnotate:
         rows = outp.read_text().splitlines()
         assert len(rows) == 3  # header + 2 rows
 
+    @pytest.mark.offline
+    def test_missing_input_path_fails_before_loading(self, tmp_path, monkeypatch):
+        """The path used to be checked only when the first batch was read,
+        after the germline data and profiles had loaded, so a missing
+        database or a load error hid the real mistake."""
+
+        def prepared(*args, **kwargs):
+            raise AssertionError("prepared before checking the input")
+
+        monkeypatch.setattr("gracer.runner.core._prepare_run", prepared)
+        outp = tmp_path / "out.tsv"
+        with pytest.raises(FileNotFoundError, match="Input file not found"):
+            annotate(tmp_path / "nope.fasta", str(outp), backend="nw")
+        assert not outp.exists()
+
+    @pytest.mark.offline
+    def test_species_is_resolved_after_the_other_checks(self, tmp_path, monkeypatch):
+        """Resolving species reads the germline database. It came first, so
+        with no database a missing file or a scheme typo was reported as the
+        database's absence, and with one the data loaded before either."""
+        from gracer.exceptions import SchemeError
+
+        monkeypatch.setattr("gracer.runner.domains.available_species", lambda: [])
+        human = {"species": ["Homo sapiens"]}
+        missing = tmp_path / "nope.fasta"
+        with pytest.raises(FileNotFoundError, match="Input file not found"):
+            number(missing, **human)
+        with pytest.raises(FileNotFoundError, match="Input file not found"):
+            stream(missing, **human)
+        with pytest.raises(FileNotFoundError, match="Input file not found"):
+            annotate(missing, str(tmp_path / "out.tsv"), **human)
+        with pytest.raises(SchemeError, match="Unrecognised scheme"):
+            number([VH], scheme="nope", **human)
+
 
 class TestRunGracerFromFile:
     """Path input for number + ID propagation into GracerResults.to_pandas()."""
@@ -859,6 +893,23 @@ class TestAnnotateRowBatchWriter:
         annotate(str(p), str(out), ncpu=1, backend="nw")
         rows = out.read_text().splitlines()
         assert [r.split("\t")[0] for r in rows[1:]] == ["alpha", "beta"]
+
+
+@pytest.mark.offline
+@pytest.mark.parametrize("chunk_size", [0, -1])
+@pytest.mark.parametrize(
+    "writer,suffix",
+    [("airr_tsv_output", ".tsv"), ("airr_csv_output", ".csv"), ("airr_parquet_output", ".parquet")],
+)
+def test_writer_rejects_non_positive_chunk_size(tmp_path, writer, suffix, chunk_size):
+    # The spiller cuts rows into chunks of chunk_size: at 0 it never advanced
+    # (a CPU spin) and at -1 it wrote empty part files until the disk filled.
+    from gracer.output import writers
+
+    out = tmp_path / f"out{suffix}"
+    with pytest.raises(ValueError, match="chunk_size must be a positive integer"):
+        getattr(writers, writer)([], out, chunk_size=chunk_size)
+    assert not out.exists()
 
 
 class TestIntegerColumnsStayIntegers:

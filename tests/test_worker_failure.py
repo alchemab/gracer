@@ -20,6 +20,7 @@ import pytest
 from _data import VH
 
 import gracer.runner.core as core
+import gracer.runner.pool as gracer_pool
 from gracer import WorkerError, annotate, number
 from gracer.output import parallel_writer
 from gracer.runner.pool import _POOL_CTX, _GrowingPool
@@ -106,6 +107,28 @@ class TestWatchedPool:
         with _POOL_CTX.Pool(2) as pool:
             assert pool.collect(pool.map_async(abs, [-1, -2, -3])) == [1, 2, 3]
             assert list(pool.imap_collect(abs, [-4, -5])) == [4, 5]
+
+    def test_worker_killed_while_idle_does_not_hang_teardown(self):
+        # An idle worker waits for a task holding the task queue's read lock,
+        # which CPython's terminate() acquires with no timeout. The teardown
+        # runs inside the deadline here.
+        def run() -> None:
+            with _POOL_CTX.Pool(2) as pool:
+                pool.collect(pool.map_async(abs, [-1, -2]))  # workers are up
+                for proc in list(pool._pool):
+                    proc.kill()
+                    proc.join()
+                pool.collect(pool.map_async(_slow_square, [1, 2]))
+
+        with pytest.raises(WorkerError):
+            _within(run)
+
+    def test_long_task_is_not_cut_off(self, monkeypatch):
+        # The liveness poll bounds how late a death is noticed, never how
+        # long a task may run.
+        monkeypatch.setattr(gracer_pool, "_LIVENESS_POLL_S", 0.05)
+        with _POOL_CTX.Pool(2) as pool:
+            assert pool.collect(pool.map_async(_slow_square, [3])) == [9]
 
     def test_growing_pool_segment_death_raises(self):
         pool = _GrowingPool(_POOL_CTX, 1)

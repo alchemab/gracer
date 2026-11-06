@@ -11,7 +11,7 @@ from collections.abc import Iterable, Sized
 from multiprocessing import TimeoutError as MPTimeoutError
 from multiprocessing import spawn
 from multiprocessing.context import SpawnContext, SpawnProcess
-from multiprocessing.pool import AsyncResult
+from multiprocessing.pool import TERMINATE, AsyncResult
 from multiprocessing.pool import Pool as MPPool
 from pathlib import Path
 from typing import Any, Callable, Iterator, TypeVar
@@ -92,7 +92,8 @@ def _describe_exit(code: int) -> str:
         name = signal.Signals(-code).name
     except ValueError:
         name = f"signal {-code}"
-    if -code == signal.SIGKILL:
+    # Windows has no SIGKILL: a worker killed there reports -SIGTERM.
+    if -code == getattr(signal, "SIGKILL", None):
         return f"was killed by {name}, usually the out-of-memory killer; a lower ncpu needs less memory"
     return f"was killed by {name}"
 
@@ -109,7 +110,20 @@ class _WatchedPool(MPPool):
     :class:`WorkerError` on the first one found dead. That is conservative:
     an idle worker killed between tasks fails the run too, since the pool
     cannot say whether it held a task.
+
+    :meth:`terminate` relies on CPython's Pool internals, declared below for
+    mypy because typeshed leaves them out: ``_pool`` (the live workers),
+    ``_worker_handler`` and its ``_state``, ``_change_notifier``,
+    ``_inqueue._rlock`` and ``_outqueue._wlock``, and
+    ``multiprocessing.pool.TERMINATE``. They are unchanged from 3.8 to 3.14;
+    tests/test_worker_failure.py would catch a change.
     """
+
+    _pool: list[Any]
+    _worker_handler: Any
+    _change_notifier: Any
+    _inqueue: Any
+    _outqueue: Any
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         # Every worker the pool has started, replacements included, so a
@@ -124,6 +138,23 @@ class _WatchedPool(MPPool):
 
     def terminate(self) -> None:
         self._stopping = True
+        if any(p.exitcode is not None for p in self._started):
+            # A worker waiting for a task holds the task queue's read lock, and
+            # one sending a result (POSIX) the result queue's write lock;
+            # CPython's terminate() takes both with no timeout, so a worker
+            # that died holding one would hang the cleanup too. Stop the
+            # respawning and kill every worker: a lock still held is then a
+            # dead one's to release (ValueError: it was free).
+            self._worker_handler._state = TERMINATE
+            self._change_notifier.put(None)
+            self._worker_handler.join()
+            for p in self._pool:
+                p.kill()
+                p.join()
+            for lock in (self._inqueue._rlock, self._outqueue._wlock):
+                if lock is not None:  # _wlock is None on Windows
+                    with contextlib.suppress(ValueError):
+                        lock.release()
         super().terminate()
 
     # Pool starts every worker, replacements included, through self.Process.

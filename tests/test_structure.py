@@ -11,6 +11,9 @@ The fixtures in tests/test_structures/ are unmodified RCSB entries:
 - 5IES.cif.gz: VRC01c-HuGL2 Fab (H, L) with eOD-GT8 (G), Kabat-numbered; light
   residues 27A-27H (CDR-L1) have no density but are listed in the deposited
   sequence.
+- 1HZH.pdb.gz: intact IgG1 b12 (heavy H, K; light L, M) with N-glycans (A, B),
+  in PDB format: interchain disulfides, glycan LINKs, CONECT, CISPEP, HELIX,
+  SHEET, REMARK 465 for a heavy-chain constant-region gap, REMARK 500.
 """
 
 import gzip
@@ -25,11 +28,12 @@ from Bio.PDB.Residue import Residue
 from typer.testing import CliRunner
 
 from gracer.cli import app
-from gracer.exceptions import GracerError, SchemeError
+from gracer.exceptions import GracerError, GracerWarning, SchemeError
 from gracer.models import DomainResult, SequenceResult
 from gracer.numbering.schemes import SCHEMES
 from gracer.structure import (
     DOMAIN_OFFSET,
+    _carry_records,
     _check_numberable,
     _deposited,
     _Missing,
@@ -44,6 +48,7 @@ SCFV = STRUCTURES / "1X9Q.cif.gz"
 TCR = STRUCTURES / "1AO7.cif.gz"
 GAPPED = STRUCTURES / "1FH5.cif.gz"
 LISTED_GAP = STRUCTURES / "5IES.cif.gz"
+IGG = STRUCTURES / "1HZH.pdb.gz"
 
 runner = CliRunner()
 
@@ -243,6 +248,7 @@ class TestWriting:
 
     @pytest.mark.parametrize("source", [FV, VHH])
     @pytest.mark.parametrize("name", ["out.pdb", "out.cif"])
+    @pytest.mark.filterwarnings("ignore::gracer.exceptions.GracerWarning")  # 1MEL's REMARK 500
     def test_unit_cell_is_kept(self, source, name, tmp_path):
         result = renumber(source)
         path = tmp_path / name
@@ -269,6 +275,150 @@ class TestWriting:
         assert len(lines) == len(fv_chothia.residues) + 1
         assert "B\tTRP\t" in path.read_text()
         assert any(line.split("\t")[3] == "82C" for line in lines[1:])
+
+
+@pytest.fixture(scope="module")
+def igg():
+    """1HZH renumbered and written as PDB: (result, input text, output text,
+    the output's first model)."""
+    result = renumber(IGG)
+    buf = io.StringIO()
+    with pytest.warns(GracerWarning, match=r"REMARK 500 \(122 lines\)"):
+        result.save(buf, fmt="pdb")
+    text = buf.getvalue()
+    source = gzip.open(IGG, "rt").read()
+    model = PDBParser(QUIET=True).get_structure("x", io.StringIO(text))[0]
+    return result, source, text, model
+
+
+class TestPdbRecords:
+    """A PDB written as PDB keeps the records PDBIO drops, with the residues
+    they name renumbered. Checked against the written file's geometry, so a
+    record pointing at the wrong residue fails."""
+
+    @staticmethod
+    def _lines(text, record):
+        return [ln.ljust(80) for ln in text.splitlines() if ln[:6].rstrip() == record]
+
+    @staticmethod
+    def _residue(model, chain, number, icode):
+        return next(r for r in model[chain] if r.id[1] == int(number) and r.id[2] == (icode or " "))
+
+    def test_ssbonds_join_bonded_cysteines(self, igg):
+        result, source, text, model = igg
+        lines = self._lines(text, "SSBOND")
+        assert len(lines) == len(self._lines(source, "SSBOND")) == 15
+        for ln in lines:
+            a = self._residue(model, ln[15], ln[17:21], ln[21])
+            b = self._residue(model, ln[29], ln[31:35], ln[35])
+            assert a.get_resname() == b.get_resname() == "CYS"
+            assert a["SG"] - b["SG"] == pytest.approx(float(ln[73:78]), abs=0.01)
+        # The heavy chains are renumbered, so the records changed.
+        assert lines != self._lines(source, "SSBOND")
+
+    def test_links_match_their_distance(self, igg):
+        _, source, text, model = igg
+        lines = self._lines(text, "LINK")
+        assert len(lines) == len(self._lines(source, "LINK")) == 16
+        for ln in lines:
+            a = self._residue(model, ln[21], ln[22:26], ln[26])[ln[12:16].strip()]
+            b = self._residue(model, ln[51], ln[52:56], ln[56])[ln[42:46].strip()]
+            assert a - b == pytest.approx(float(ln[73:78]), abs=0.01)
+
+    def test_conect_joins_bonded_atoms(self, igg):
+        _, source, text, model = igg
+        atoms = {a.serial_number: a for a in model.get_atoms()}
+        lines = self._lines(text, "CONECT")
+        assert lines == self._lines(source, "CONECT")
+        for ln in lines:
+            for col in range(11, 31, 5):
+                if ln[col : col + 5].strip():
+                    assert atoms[int(ln[6:11])] - atoms[int(ln[col : col + 5])] < 2.1
+
+    @pytest.mark.parametrize(
+        "record, fields",
+        [
+            ("HELIX", [(15, 19, 21), (27, 31, 33)]),
+            ("SHEET", [(17, 21, 22), (28, 32, 33)]),
+            ("CISPEP", [(11, 15, 17), (25, 29, 31)]),
+            ("HET", [(7, 12, 13)]),
+        ],
+    )
+    def test_named_residues_carry_the_named_residue(self, igg, record, fields):
+        _, source, text, model = igg
+        lines = self._lines(text, record)
+        assert lines and len(lines) == len(self._lines(source, record))
+        for ln in lines:
+            for name, chain, lo in fields:
+                residue = self._residue(model, ln[chain], ln[lo : lo + 4], ln[lo + 4])
+                assert residue.get_resname() == ln[name : name + 3].strip()
+
+    def test_missing_residues_sit_in_their_gap(self, igg):
+        """K 130-136 have no density (the file skips from 127 to 137); their
+        new numbers fill the gap between the renumbered K 127 and K 137."""
+        result, _, text, _ = igg
+        listed = [
+            int(ln[21:26])
+            for ln in self._lines(text, "REMARK")
+            if ln.startswith("REMARK 465") and ln[19] == "K" and ln[21:26].strip().isdigit()
+        ]
+        new = {(m.old_resseq, m.old_icode): m.new_resseq for m in result.residues if m.chain == "K"}
+        assert new[(127, " ")] != 127  # the tail moved, so the gap did too
+        gap = list(range(new[(127, " ")] + 1, new[(137, " ")]))
+        assert len(gap) == 7 and [n for n in listed if n in gap] == gap
+
+    def test_other_records_are_unchanged(self, igg):
+        _, source, text, _ = igg
+        for record in ("HEADER", "TITLE", "COMPND", "SOURCE", "SEQRES", "JRNL", "CRYST1"):
+            assert self._lines(text, record) == self._lines(source, record)
+        remark350 = [ln for ln in source.splitlines() if ln.startswith("REMARK 350")]
+        assert remark350 and all(ln + "\n" in text for ln in remark350)
+        assert "REMARK 500" not in text and "MASTER" not in text
+        assert text.endswith("END\n")
+
+    def test_atom_serials_are_kept_and_unique(self, igg):
+        _, source, text, _ = igg
+        serials = [ln[6:11] for ln in text.splitlines() if ln.startswith(("ATOM", "HETATM"))]
+        assert sorted(serials) == sorted(
+            ln[6:11] for ln in source.splitlines() if ln.startswith(("ATOM", "HETATM"))
+        )
+        ters = {ln[6:11] for ln in text.splitlines() if ln.startswith("TER")}
+        assert not ters & set(serials)
+
+    def test_mmcif_output_of_a_pdb_does_not_carry_them(self, igg):
+        result, _, _, _ = igg
+        buf = io.StringIO()
+        result.save(buf, fmt="cif")
+        assert "SSBOND" not in buf.getvalue() and "_struct_conn" not in buf.getvalue()
+
+    def test_a_residue_without_a_new_number_drops_its_record(self):
+        renamed = {("H", 22, " "): (23, " ")}
+        records = [
+            "SSBOND   1 CYS H   22    CYS H   92                          1555   1555  2.04\n",
+            "SSBOND   2 CYS H   22    CYS L   92                          1555   1555  2.04\n",
+        ]
+        head, _, dropped = _carry_records(records, renamed)
+        # H 92 is in a renumbered chain but has no new number; L is untouched.
+        assert dropped == {"SSBOND": 1}
+        assert head == [
+            "SSBOND   2 CYS H   23    CYS L   92                          1555   1555  2.04\n"
+        ]
+
+    def test_remark3_keeps_statistics_drops_residue_ranges(self):
+        renamed = {("H", 1, " "): (1, " ")}
+        records = [
+            "REMARK   3   R VALUE            (WORKING SET) : 0.230\n",
+            "REMARK   3    RESIDUE RANGE :   H     1        H   107\n",
+            "REMARK   3    SELECTION: CHAIN H AND RESID 1:107\n",
+        ]
+        head, _, dropped = _carry_records(records, renamed)
+        assert head == records[:1]
+        assert dropped == {"REMARK 3": 2}
+
+    def test_nothing_renumbered_keeps_every_record(self):
+        records = ["REMARK 500 GEOMETRY\n", "SSBOND   1 CYS H   22    CYS H   92\n"]
+        head, _, dropped = _carry_records(records, {})
+        assert head == records and not dropped
 
 
 class TestErrors:

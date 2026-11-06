@@ -93,7 +93,9 @@ curl -s https://example.org/reads.fasta.gz | gunzip | gracer annotate - -o outpu
 gracer renumber [OPTIONS] STRUCTURE
 ```
 
-Rewrite the residue numbers of every antibody / TCR chain in a PDB (`.pdb`, `.ent`) or mmCIF (`.cif`, `.mmcif`) file, optionally gzipped, to their positions under `--scheme`, so structures can be compared position by position. Every protein chain is numbered in one pass; chains with no domain (antigen, MHC) are written unchanged. Only the first model is written, with the unit cell and space group when the input has them; other header records (SEQRES, disulfides, secondary structure, other mmCIF categories) are not carried over.
+Rewrite the residue numbers of every antibody / TCR chain in a PDB (`.pdb`, `.ent`) or mmCIF (`.cif`, `.mmcif`) file, optionally gzipped, to their positions under `--scheme`, so structures can be compared position by position. Every protein chain is numbered in one pass; chains with no domain (antigen, MHC) are written unchanged. Only the first model is written, with the unit cell and space group when the input has them.
+
+A PDB input written as PDB keeps its other records. Those that name residues (SSBOND, LINK, HELIX, SHEET, CISPEP, SITE, HET, MODRES, SEQADV, DBREF, REMARK 465/470/610) are rewritten with the residues' new numbers; CONECT is copied as it was, since atoms keep their serial numbers; the rest (HEADER, TITLE, COMPND, SOURCE, SEQRES, REMARK 350, ...) are copied unchanged. A REMARK that cites residues in free text (REMARK 500 geometry outliers, REMARK 3 TLS ranges, REMARK 800 sites, ...) cannot be rewritten, so it is left out and a `gracer:` notice names it; so is MASTER, whose counts no longer hold. ANISOU records are not written. mmCIF output, and PDB output of an mmCIF input, carry only the coordinates and the unit cell: disulfides (`_struct_conn`) and the other mmCIF categories are not carried over.
 
 | Option | Description |
 | --- | --- |

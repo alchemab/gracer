@@ -30,19 +30,27 @@ so a renumbered structure is always complete. Hetero residues that
 are not amino acids (waters, ligands) keep their numbers, except one whose
 number a protein residue now holds, which moves past the chain's highest
 number. Only the first model is kept.
+
+A PDB file's other records go with it when it is written as PDB: the ones that
+name residues (SSBOND, LINK, HELIX, SHEET, CISPEP, SITE, HET, MODRES, SEQADV,
+DBREF, REMARK 465/470/610) with those residues' new numbers, CONECT unchanged
+(atom serials are kept), the rest as they were. A free-text REMARK that cites
+residues (REMARK 500, a REMARK 3 TLS range, ...) cannot be rewritten and is
+left out with a notice. mmCIF output keeps the coordinates and unit cell only.
 """
 
 from __future__ import annotations
 
 import gzip
 import io
+import re
 import warnings
 import zlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, Iterable, NamedTuple
 
-from .exceptions import AlignmentError, GracerError, SchemeError
+from .exceptions import AlignmentError, GracerError, GracerWarning, SchemeError
 from .loci import CHAIN_TYPE_TO_LOCUS
 from .output.regions import _REGION_DEFS, _region_key
 
@@ -124,14 +132,22 @@ class RenumberedStructure:
     chains: dict[str, SequenceResult]
     residues: list[ResidueMapping]
     chain_breaks: list[ChainBreak]
+    # (chain, old resseq, old icode) -> (new resseq, new icode) for every
+    # residue of a renumbered chain, missing ones included: what save()
+    # rewrites the PDB records that name residues with.
+    _renamed: dict[tuple[str, int, str], ResidueId] = field(default_factory=dict, repr=False)
 
     def save(self, path: str | Path | IO[str], fmt: str | None = None) -> None:
         """Write the structure as PDB or mmCIF (``fmt`` "pdb" / "cif"), by
         default inferred from the file extension; ``.gz`` compresses.
 
         The coordinates are written, with the unit cell and space group when
-        the input file had them; other header records (SEQRES, disulfides,
-        secondary structure, other mmCIF categories) are not."""
+        the input file had them. A PDB file written as PDB keeps its other
+        records too: those naming residues (SSBOND, LINK, HELIX, SHEET, ...)
+        with the new numbers, CONECT as it was, since atom serials are kept.
+        A record that cannot be rewritten is left out, with a GracerWarning
+        naming it. mmCIF output, and PDB output of an mmCIF input, carry the
+        unit cell only."""
         if fmt is None:
             if not isinstance(path, (str, Path)):
                 raise GracerError("Pass fmt='pdb' or fmt='cif' when writing to a stream.")
@@ -143,15 +159,32 @@ class RenumberedStructure:
         from Bio.PDB.mmcifio import MMCIFIO
         from Bio.PDB.PDBIO import PDBIO
 
+        header = getattr(self.structure, "header", {})
+        records = header.get("pdb_records") if fmt == "pdb" else None
         writer: Any = PDBIO() if fmt == "pdb" else MMCIFIO()
         writer.set_structure(self.structure)
         # PDBIO seeks in its handle, which a pipe cannot do.
         buf = io.StringIO()
-        writer.save(buf)
-        text = buf.getvalue()
-        cell = getattr(self.structure, "header", {}).get("cell")
-        if cell is not None:
-            text = _cryst1(cell) + text if fmt == "pdb" else text + _cif_cell(cell)
+        if records is not None:
+            # Original serials, so the file's CONECT records still hold.
+            writer.save(buf, write_end=False, preserve_atom_numbering=True)
+            head, conect, dropped = _carry_records(records, self._renamed)
+            body = _clear_ter_serials(buf.getvalue())
+            text = "".join(head) + body + "".join(conect) + "END\n"
+            if dropped:
+                warnings.warn(
+                    "renumbered PDB written without these records, which cite residues "
+                    "by their old numbers and could not be rewritten: "
+                    + ", ".join(f"{k} ({n} line{'s' * (n > 1)})" for k, n in dropped.items()),
+                    GracerWarning,
+                    stacklevel=2,
+                )
+        else:
+            writer.save(buf)
+            text = buf.getvalue()
+            cell = header.get("cell")
+            if cell is not None:
+                text = _cryst1(cell) + text if fmt == "pdb" else text + _cif_cell(cell)
         if isinstance(path, (str, Path)):
             with _open(path, "wt") as fh:
                 fh.write(text)
@@ -278,6 +311,7 @@ def renumber(
     mapping: list[ResidueMapping] = []
     breaks: list[ChainBreak] = []
     chains: dict[str, SequenceResult] = {}
+    renamed: dict[tuple[str, int, str], ResidueId] = {}
     for (cid, _), result in zip(sequences, results):
         chains[cid] = result
         if not result.domains:
@@ -286,6 +320,10 @@ def renumber(
         new_ids, domain_of = _assign(cid, items, result, scheme)
         breaks.extend(_breaks(cid, items, domain_of))
         seen = [i for i, x in enumerate(items) if not isinstance(x, _Missing)]
+        for i, x in enumerate(items):
+            if isinstance(x, _Missing):
+                renamed[(cid, x.id[1], x.id[2] or " ")] = new_ids[i]
+        before = [(r, r.id) for r in model[cid]]
         mapping.extend(
             _apply(
                 model[cid],
@@ -295,7 +333,9 @@ def renumber(
                 result,
             )
         )
-    return RenumberedStructure(struct, scheme, chains, mapping, breaks)
+        for r, (_, oseq, oins) in before:
+            renamed[(cid, oseq, oins)] = (r.id[1], r.id[2])
+    return RenumberedStructure(struct, scheme, chains, mapping, breaks, renamed)
 
 
 def _check_numberable(
@@ -518,6 +558,139 @@ def _long_insertion_code(domain: Any) -> tuple[int, tuple[int, str]] | None:
     return None
 
 
+# ── PDB records PDBIO does not write ─────────────────────────────────────────
+# PDBIO writes atoms, TER and END only. renumber() keeps the rest of a PDB
+# file's lines and save() writes them back around the atoms, rewriting the
+# residues they name. Record layouts follow the PDB format 3.3.
+
+# Written by PDBIO, or meaningless once the coordinates are rewritten (MASTER
+# counts records; ANISOU and friends sit between atoms, which PDBIO reorders).
+_COORDINATE_RECORDS = (
+    "ATOM",
+    "HETATM",
+    "ANISOU",
+    "SIGATM",
+    "SIGUIJ",
+    "TER",
+    "MODEL",
+    "ENDMDL",
+    "END",
+    "MASTER",
+)
+
+# Each residue a record names: (chain column, resseq slice, icode column).
+_ResidueField = tuple[int, tuple[int, int], int]
+_RESIDUE_FIELDS: dict[str, tuple[_ResidueField, ...]] = {
+    "SSBOND": ((15, (17, 21), 21), (29, (31, 35), 35)),
+    "LINK": ((21, (22, 26), 26), (51, (52, 56), 56)),
+    "LINKR": ((21, (22, 26), 26), (51, (52, 56), 56)),
+    "CISPEP": ((15, (17, 21), 21), (29, (31, 35), 35)),
+    "HELIX": ((19, (21, 25), 25), (31, (33, 37), 37)),
+    "SHEET": ((21, (22, 26), 26), (32, (33, 37), 37), (49, (50, 54), 54), (64, (65, 69), 69)),
+    "SITE": ((22, (23, 27), 27), (33, (34, 38), 38), (44, (45, 49), 49), (55, (56, 60), 60)),
+    "MODRES": ((16, (18, 22), 22),),
+    "SEQADV": ((16, (18, 22), 22),),
+    "HET": ((12, (13, 17), 17),),
+    "DBREF": ((12, (14, 18), 18), (12, (20, 24), 24)),
+    "DBREF1": ((12, (14, 18), 18), (12, (20, 24), 24)),
+    "REMARK 465": ((19, (21, 26), 26),),
+    "REMARK 470": ((19, (20, 24), 24),),
+    "REMARK 610": ((19, (21, 25), 25),),
+}
+
+# REMARKs that cite residues in free text, which cannot be rewritten safely:
+# geometry outliers, special positions, zero-occupancy and distant atoms,
+# missing hetero atoms at zero occupancy, metal coordination, sites.
+_FREE_TEXT_RESIDUE_REMARKS = frozenset(
+    f"REMARK {n}" for n in (375, 475, 480, 500, 525, 615, 620, 800)
+)
+# REMARK 3 is refinement statistics; only its TLS / NCS group selections name
+# residues.
+_REMARK3_RESIDUES = re.compile(r"\b(RESIDUE RANGE|RESID|RESSEQ)\b")
+
+
+def _clear_ter_serials(text: str) -> str:
+    """Blank the serial of a TER that repeats an atom's. With the original
+    serials kept, PDBIO numbers a TER one past the chain's last atom, which
+    another atom holds when the file numbered, say, its waters after every
+    chain. Nothing refers to a TER's serial, so a blank one loses nothing."""
+    lines = text.splitlines(keepends=True)
+    taken = {ln[6:11] for ln in lines if ln.startswith(("ATOM", "HETATM"))}
+    return "".join(
+        ln[:6] + " " * 5 + ln[11:] if ln.startswith("TER") and ln[6:11] in taken else ln
+        for ln in lines
+    )
+
+
+def _record_key(line: str) -> str:
+    """ "REMARK 465", "REMARK 3" (from "REMARK   3"), or the record name."""
+    if line.startswith("REMARK"):
+        return f"REMARK {line[6:10].strip()}"
+    return line[:6].rstrip()
+
+
+def _carry_records(
+    records: list[str], renamed: dict[tuple[str, int, str], ResidueId]
+) -> tuple[list[str], list[str], dict[str, int]]:
+    """A PDB file's non-coordinate lines, split into the header and CONECT,
+    with the residues they name renumbered, and the count of each kind of
+    record left out because a residue it names could not be renumbered."""
+    chains = {chain for chain, _, _ in renamed}
+    head: list[str] = []
+    conect: list[str] = []
+    dropped: dict[str, int] = {}
+    for line in records:
+        key = _record_key(line)
+        if key == "CONECT":
+            conect.append(line)
+            continue
+        if chains and (
+            key in _FREE_TEXT_RESIDUE_REMARKS
+            or (key == "REMARK 3" and _REMARK3_RESIDUES.search(line))
+        ):
+            dropped[key] = dropped.get(key, 0) + 1
+            continue
+        fields = _RESIDUE_FIELDS.get(key)
+        if fields is not None:
+            rewritten = _rewrite_residues(line, fields, renamed, chains)
+            if rewritten is None:
+                dropped[key] = dropped.get(key, 0) + 1
+                continue
+            line = rewritten
+        head.append(line)
+    return head, conect, dropped
+
+
+def _rewrite_residues(
+    line: str,
+    fields: tuple[_ResidueField, ...],
+    renamed: dict[tuple[str, int, str], ResidueId],
+    chains: set[str],
+) -> str | None:
+    """``line`` with each residue it names renumbered; None when one is in a
+    renumbered chain but has no new number (it would be left pointing at a
+    stale one). A field that holds no number (a REMARK's column header, an
+    unused SITE slot) is left alone."""
+    width = max(icode for _, _, icode in fields) + 1
+    chars = list(line.rstrip("\n").ljust(width))
+    for chain_col, (lo, hi), icode_col in fields:
+        number = "".join(chars[lo:hi]).strip()
+        if not number.lstrip("-").isdigit():
+            continue
+        chain = chars[chain_col]
+        if chain not in chains:
+            continue
+        new = renamed.get((chain, int(number), chars[icode_col]))
+        if new is None:
+            return None
+        seq = f"{new[0]:>{hi - lo}}"
+        if len(seq) > hi - lo:
+            return None
+        chars[lo:hi] = seq
+        chars[icode_col] = new[1] or " "
+    return "".join(chars).rstrip() + "\n"
+
+
 _CELL_KEYS = ("a", "b", "c", "alpha", "beta", "gamma")
 # Their mmCIF _cell items, and their (start, end) slices in a CRYST1 record.
 _CIF_CELL = ("length_a", "length_b", "length_c", "angle_alpha", "angle_beta", "angle_gamma")
@@ -642,6 +815,11 @@ def _read(path: str | Path) -> Structure:
     if fmt == "pdb":
         cryst1 = next((ln for ln in text.splitlines() if ln.startswith("CRYST1")), None)
         structure.header["cell"] = None if cryst1 is None else _cell_from_cryst1(cryst1)
+        structure.header["pdb_records"] = [
+            ln + "\n"
+            for ln in text.splitlines()
+            if ln.strip() and not ln.startswith(_COORDINATE_RECORDS)
+        ]
     else:
         # The parser keeps the file's categories here, the only place it
         # exposes them without parsing the file a second time.

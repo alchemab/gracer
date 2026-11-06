@@ -129,7 +129,7 @@ d.j_region  # FDY + WGQGTLVTVSS
 
 ## Warnings and errors
 
-A run that completes but may not give what was asked for issues a `gracer.GracerWarning` (a `UserWarning`), at most once per call per kind: sequences with characters outside the amino-acid alphabet, domains the scheme could not number, a species × chain filter that matches no profile, C-gene assignment without C-gene references, or a database built by another major gracer version. Use the standard filters, e.g. `warnings.simplefilter("error", gracer.GracerWarning)`; the CLI prints them as `gracer: …` lines.
+A run that completes but may not give what was asked for issues a `gracer.GracerWarning` (a `UserWarning`), at most once per call per kind: sequences with characters outside the amino-acid alphabet, input that looks like nucleotides (almost all A/C/G/T/N; use `igblastn`), domains the scheme could not number, a species × chain filter that matches no profile, C-gene assignment without C-gene references, or a database built by another major gracer version. Use the standard filters, e.g. `warnings.simplefilter("error", gracer.GracerWarning)`; the CLI prints them as `gracer: …` lines.
 
 Errors derive from `GracerError`: `SchemeError` (an unknown scheme or CDR definition, or one that cannot number the requested chains), `DatabaseError` (a missing database or a failed build), `AlignmentError` and `WorkerError` (a worker process of a pooled run was killed or crashed, or failed to start). Misused options raise `TypeError`/`ValueError`. `gracer.__version__` is the installed version.
 

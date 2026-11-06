@@ -28,6 +28,7 @@ from .domains import (
     _validate_scheme,
 )
 from .notices import (
+    _maybe_notify_nucleotide,
     _maybe_notify_unalignable,
     _maybe_notify_unnumbered,
     _maybe_warn_db_version,
@@ -434,6 +435,7 @@ def number(
     pool_width = _pool_width(n_unique, ncpu, backend)
     if pool_width <= 1:
         _maybe_notify_unalignable(sequence_ids, seqs)
+        _maybe_notify_nucleotide(sequence_ids, seqs)
         # pyhmmer threads its own scan, so hmmer takes the whole input in one
         # call; the nw kernel is single-threaded and runs batch by batch.
         serial_batch = max(1, n_unique) if backend == "hmmer" else batch_size
@@ -453,6 +455,7 @@ def number(
         with _POOL_CTX.Pool(pool_width, initializer=initializer, initargs=initargs) as pool:
             # Checked while the workers import, rather than before spawning them.
             _maybe_notify_unalignable(sequence_ids, seqs)
+            _maybe_notify_nucleotide(sequence_ids, seqs)
             if backend == "nw":
                 with _gc_paused():
                     unique_results = _nw_pool_batch(
@@ -695,13 +698,15 @@ def _stream_iter(
     # the workers' compute instead of idling them. Batches still come out in
     # input order.
     pending: tuple[Callable[[], Any], list[str], list[int], list[str]] | None = None
-    unalignable_warned = False
+    unalignable_warned = nucleotide_warned = False
     try:
         for items in _grouper(batch_size, pairs):
             ids = [i for i, _ in items]
             batch = [s for _, s in items]
             if not unalignable_warned:
                 unalignable_warned = _maybe_notify_unalignable(ids, batch)
+            if not nucleotide_warned:
+                nucleotide_warned = _maybe_notify_nucleotide(ids, batch)
             unique_seqs, batch_to_unique = _dedup_batch(batch)
             seen_unique += len(unique_seqs)
             if pool is None and ncpu > 1 and (spawn_now or seen_unique >= gate):

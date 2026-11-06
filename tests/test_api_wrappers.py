@@ -478,6 +478,58 @@ class TestUnalignableSequences:
         assert unalignable_chars("EV-Q.L_~") == "-._~"
 
 
+class TestNucleotideInput:
+    """A, C, G and T are amino-acid codes, so a nucleotide read passes the
+    alphabet check and came out unannotated with no notice."""
+
+    # Human IGHV3-23 leader-less V region, nucleotides.
+    NT = (
+        "GAGGTGCAGCTGGTGGAGTCTGGGGGAGGCTTGGTACAGCCTGGGGGGTCCCTGAGACTCTCCTGTGCAGCC"
+        "TCTGGATTCACCTTTAGCAGCTATGCCATGAGCTGGGTCCGCCAGGCTCCAGGGAAGGGGCTGGAGTGGGTC"
+        "TCAGCTATTAGTGGTAGTGGTGGTAGCACATACTACGCAGACTCCGTGAAGGGCCGGTTCACCATCTCCAGA"
+    )
+
+    @pytest.mark.parametrize("backend", ["hmmer", "nw"])
+    def test_warns_naming_the_read(self, backend):
+        from gracer import GracerWarning
+
+        with pytest.warns(GracerWarning, match="looks like nucleotides") as caught:
+            results = number([("good", VH), ("read", self.NT)], backend=backend, ncpu=1)
+        messages = [str(w.message) for w in caught if "nucleotides" in str(w.message)]
+        assert len(messages) == 1 and "'read'" in messages[0] and "igblastn" in messages[0]
+        assert [bool(r.domains) for r in results] == [True, False]
+
+    def test_lowercase_and_n_count(self):
+        from gracer import GracerWarning
+
+        read = self.NT[:100].lower() + "N" * 5
+        with pytest.warns(GracerWarning, match="looks like nucleotides"):
+            number([read], backend="nw", ncpu=1)
+
+    def test_stream_warns_once_per_call(self):
+        from gracer import GracerWarning, stream
+
+        with pytest.warns(GracerWarning) as caught:
+            list(stream([self.NT, self.NT[::-1]], backend="nw", ncpu=1, batch_size=1))
+        assert sum("nucleotides" in str(w.message) for w in caught) == 1
+
+    def test_proteins_are_not_flagged(self):
+        """No protein in the test corpus trips it, nor a long (G4S) linker."""
+        from _data import SEQUENCES_DIR, parse_fasta
+
+        from gracer.runner.notices import _maybe_notify_nucleotide
+
+        proteins = [s for f in SEQUENCES_DIR.glob("*.fasta") for _, s in parse_fasta(f)]
+        proteins += [VH, VL, LYSOZYME, "GGGGS" * 20]
+        assert proteins
+        assert not _maybe_notify_nucleotide(map(str, range(len(proteins))), proteins)
+
+    def test_short_reads_are_not_flagged(self):
+        from gracer.runner.notices import _maybe_notify_nucleotide
+
+        assert not _maybe_notify_nucleotide(["short"], [self.NT[:59]])
+
+
 class TestStreamSequenceIds:
     """stream() labels each result with its input ID, in order, across all
     input shapes."""

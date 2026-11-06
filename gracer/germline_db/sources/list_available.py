@@ -250,12 +250,18 @@ def _format_locus_counts(locus: str, counts: dict[str, int]) -> str:
 def print_available_species(
     genedb_date: str | None = None,
     vquest_version: str | None = None,
-) -> None:
-    """Print OGRDB, GENE-DB and V-QUEST availability as rich tables to stdout."""
+) -> bool:
+    """Print OGRDB, GENE-DB and V-QUEST availability as rich tables to stdout.
+
+    A source that cannot be listed gets a warning line in its place. Returns
+    whether any source answered (an empty listing counts), so the caller can
+    tell a partial listing from none at all.
+    """
     from rich.console import Console
     from rich.table import Table
 
     console = Console()
+    answered = 0
 
     console.print("[bold cyan]OGRDB[/bold cyan]  https://ogrdb.airr-community.org")
     try:
@@ -263,6 +269,8 @@ def print_available_species(
     except Exception as exc:
         console.print(f"  [yellow]Could not reach OGRDB: {exc}[/yellow]")
         ogrdb = []
+    else:
+        answered += 1
 
     if ogrdb:
         shown_ogrdb: list[tuple[str, str | None, list[str], dict[str, dict[str, int]]]] = []
@@ -296,6 +304,7 @@ def print_available_species(
 
         genedb = []
     else:
+        answered += 1
         console.print(f"  release: [bold]{resolved_date}[/bold]")
     if genedb:
         # Filter: keep only labels with ≥1 buildable locus, and within those,
@@ -334,6 +343,7 @@ def print_available_species(
         console.print(f"  [yellow]Could not fetch V-QUEST release: {exc}[/yellow]")
         vquest = []
     else:
+        answered += 1
         console.print(f"  release: [bold]{imgt_release}[/bold]")
     if vquest:
         shown_vq: list[tuple[str, list[str], dict[str, dict[str, int]]]] = []
@@ -366,3 +376,4 @@ def print_available_species(
         "are shown; use gracer.list_genedb_available() / gracer.list_vquest_available() "
         "to inspect fragmentary entries.[/dim]"
     )
+    return answered > 0

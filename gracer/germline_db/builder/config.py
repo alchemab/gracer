@@ -7,6 +7,7 @@ from typing import Any
 
 import yaml
 
+from gracer.germline_db._imgt import PARTIAL_MODES
 from gracer.germline_db.builder._common import _fail, _report
 from gracer.loci import ALL_LOCI
 
@@ -202,6 +203,29 @@ def _require_mapping(value: Any, what: str) -> dict[str, Any]:
     return value
 
 
+def _check_bool(mapping: dict[str, Any], key: str, what: str) -> None:
+    """Fail unless *mapping*'s *key*, when present, is a YAML boolean. Read by
+    truthiness, the string "false" would switch it on and a blank value off."""
+    if key in mapping and not isinstance(mapping[key], bool):
+        value = mapping[key]
+        _fail(f"{what} must be true or false, got {_describe_type(value)} ({value!r}).")
+
+
+def _partial_mode(value: Any) -> str:
+    """``filters.exclude_partial`` as one of _imgt.PARTIAL_MODES. ``false``
+    and ``true`` read as ``none`` and ``all``."""
+    if value is False:
+        return "none"
+    if value is True:
+        return "all"
+    if value in PARTIAL_MODES:
+        return str(value)
+    _fail(
+        f"filters.exclude_partial must be one of {', '.join(PARTIAL_MODES)} "
+        f"(or true / false), got {value!r}."
+    )
+
+
 def _require_species_list(value: Any, what: str) -> list[Any]:
     """Return *value* as a list of species entries, or fail cleanly.
 
@@ -325,13 +349,17 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
     ogrdb_cfg = _require_mapping(cfg.get("ogrdb"), "ogrdb")
     gene_db_cfg = _require_mapping(cfg.get("gene_db"), "gene_db")
     v_quest_cfg = _require_mapping(cfg.get("v_quest"), "v_quest")
-    _check_keys(_require_mapping(cfg.get("filters"), "filters"), _FILTER_KEYS, "filters")
+    filters_cfg = _require_mapping(cfg.get("filters"), "filters")
+    _check_keys(filters_cfg, _FILTER_KEYS, "filters")
+    _check_bool(filters_cfg, "exclude_pseudogenes", "filters.exclude_pseudogenes")
+    _partial_mode(filters_cfg.get("exclude_partial", "5prime"))
     for _src_name, _src_cfg in (
         ("ogrdb", ogrdb_cfg),
         ("gene_db", gene_db_cfg),
         ("v_quest", v_quest_cfg),
     ):
         _check_keys(_src_cfg, _SOURCE_KEYS, _src_name)
+        _check_bool(_src_cfg, "enabled", f"{_src_name}.enabled")
 
     custom_fasta = cfg.get("custom_fasta")
     if custom_fasta is not None and not isinstance(custom_fasta, list):
@@ -434,7 +462,7 @@ def _resolve_config(
         if not config_path.is_file():
             _fail(f"build config not found at {str(config_path)!r}.")
         _report(f"Using build config: {config_path}")
-        cfg = yaml.safe_load(config_path.read_text())
+        cfg = yaml.safe_load(config_path.read_text(encoding="utf-8"))
         base_dir = config_path.resolve().parent
     elif has_cli_custom_fasta:
         # No presets means every source disabled — exactly this config.

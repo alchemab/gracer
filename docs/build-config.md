@@ -88,6 +88,8 @@ gene_db:
 custom_fasta: []
 ```
 
+The filters govern every germline the build keeps: the amino-acid germlines that numbering and V/D/J calls use, and the nucleotide germlines the `igblastn` database is built from.
+
 `exclude_partial` reads IMGT's *partial* header field, so it applies to GENE-DB, V-QUEST and custom FASTA records that carry one (OGRDB sets have no such field):
 
 | Value | Drops |
@@ -98,11 +100,13 @@ custom_fasta: []
 
 ### Restricting chain types
 
-The optional `loci:` key on a species entry limits which chain types are downloaded: `IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD`. Omitting it includes every available chain. A requested label and locus that ends up without both V and J genes builds no HMM, and the build warns about it.
+The optional `loci:` key on a species entry limits which chain types are downloaded: `IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD`. Omitting it includes every IG locus the source has, but TCR loci only for human and mouse. Naming TCR loci (e.g. `loci: [TRA, TRB]`) builds them for any species on GENE-DB and V-QUEST; OGRDB carries IG loci only. A requested label and locus that ends up without both V and J genes builds no HMM, and the build warns about it.
 
 ```yaml
 - label: "Sus scrofa"
-  loci: [IGH, IGK, IGL]       # IG only; skip TCR
+  loci: [IGH]                 # heavy chains only
+- label: "Macaca mulatta"
+  loci: [IGH, IGK, IGL, TRA, TRB]   # TCR too, which a bare label leaves out
 ```
 
 ## Germline sources
@@ -256,7 +260,7 @@ A build fails before downloading anything when it cannot write to the directory 
 - Do not rebuild a database while jobs are numbering with it: a running job keeps what it has loaded, but pool workers it starts later read the new files, so one run could mix two databases. To change a shared database, build into a new directory (`GRACER_DB_DIR`) and point new jobs at it.
 - In Python, numbering after `build_database()` in the same process (a notebook) uses the new database.
 - A build that replaces a database keeps the replaced database's lockfile in `<database dir>/history/`, named by when that database was built (`gracer-build.2026-10-13T09-41-02Z.lock.yml`), and prints the command that rebuilds it. Overwriting a database therefore never loses the record of the one earlier results came from. Rebuilding an identical database keeps nothing, and nothing is pruned (each file is a few KB). `gracer db info` shows how many there are. A kept lockfile rebuilds the old database exactly only while its pinned releases are still published and with the gracer version that built it; otherwise the build reports the mismatch and needs `--allow-mismatch`.
-- A failed build leaves the installed database as it was. The new one is swapped in by a few renames at the very end; if the process dies during them (a kill, a power cut), numbering refuses the half-swapped database until a build completes, rather than reading germlines from two builds.
+- A failed build leaves the installed database as it was. The new one is swapped in by a few renames at the very end; if the process dies during them (a kill, a power cut), numbering, the igblast backends, `gracer validate`, `db info` and `db export-lock` refuse the half-swapped database until a build completes, rather than reading germlines or metadata from two builds. The next build first puts the previous database back, so it is kept if that build fails too.
 - A build config is checked for keys gracer does not read (`locus:` for `loci:`, say), which fail the build with the key they most resemble rather than being silently ignored.
 
 ## Upgrading gracer

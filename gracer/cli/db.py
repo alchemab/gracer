@@ -229,8 +229,13 @@ def init_config(
 def list_species() -> None:
     """List species and loci available from OGRDB, IMGT/GENE-DB and IMGT/V-QUEST.
 
-    Useful when writing a custom build_config.yml.
+    Useful when writing a custom build_config.yml. Exits non-zero only when
+    no source could be listed.
     """
     from gracer.germline_db.sources.list_available import print_available_species
 
-    print_available_species()
+    if not print_available_species():
+        _die(
+            "none of OGRDB, IMGT/GENE-DB or V-QUEST could be listed; check your "
+            "network connection and try again."
+        )

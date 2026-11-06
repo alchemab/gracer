@@ -19,7 +19,11 @@ import yaml
 
 from gracer.exceptions import DatabaseError
 from gracer.germline_db.builder._common import _fail, _report, _Reporter, _reporting
-from gracer.germline_db.builder.config import _resolve_config, missing_database_message
+from gracer.germline_db.builder.config import (
+    _resolve_config,
+    interrupted_install_message,
+    missing_database_message,
+)
 from gracer.germline_db.builder.lockfile import (
     _LOCKFILE_NAME,
     _check_reproduces,
@@ -41,6 +45,16 @@ if sys.platform != "win32":
 # Held for the length of a build, so two builds into one directory cannot
 # delete each other's staged files (see _exclusive_build).
 _BUILD_LOCK = ".build.lock"
+
+# The entries an install swaps into the database directory, in swap order.
+_INSTALLED = (
+    "hmms",
+    "database.json",
+    "build_info.yml",
+    _LOCKFILE_NAME,
+    _IGBLAST_DB_DIR.name,
+    _IGBLAST_NT_DB_DIR.name,
+)
 
 # Modules that cache what they read from the database, each with a
 # _forget_database() (see _forget_loaded_database).
@@ -96,8 +110,13 @@ def _build_database(
             _check_reproduces(cfg, build_info, allow_mismatch, plan)
             _write_lockfile(tmpdir, plan, fetched, build_info)
             _build_igblast_dbs(tmpdir)
-            replaced_lockfile = _read_installed_lockfile()
             try:
+                # Recovery first: after a killed install the live lockfile can
+                # be the dead build's, while the database this build replaces
+                # is the one recovery puts back, and history must keep its
+                # lockfile.
+                _recover_interrupted_install()
+                replaced_lockfile = _read_installed_lockfile()
                 _install(tmpdir)
             except OSError as exc:
                 _fail(
@@ -173,7 +192,7 @@ def _forget_loaded_database() -> None:
 def _read_installed_lockfile() -> str | None:
     """The installed database's lockfile, read before a build replaces it."""
     try:
-        return (_DB_DIR / _LOCKFILE_NAME).read_text()
+        return (_DB_DIR / _LOCKFILE_NAME).read_text(encoding="utf-8")
     except OSError:
         return None
 
@@ -202,7 +221,7 @@ def _keep_replaced_lockfile(text: str | None, new_build_info: dict[str, str]) ->
     try:
         _HISTORY_DIR.mkdir(exist_ok=True)
         if not dest.exists():
-            dest.write_text(text)
+            dest.write_text(text, encoding="utf-8")
     except OSError as exc:
         _report(
             f"[yellow]Warning:[/yellow] could not keep the replaced database's "
@@ -259,6 +278,39 @@ def describe_source_entry(source: str, entry: object) -> str:
     return f"{label} ({'; '.join(qualifiers)})" if qualifiers else str(label)
 
 
+def _backup(name: str) -> Path:
+    """Where an install keeps the live entry *name* while it swaps in the new one."""
+    return _DB_DIR / f".{name}.backup"
+
+
+def _remove(path: Path) -> None:
+    if path.is_dir():
+        shutil.rmtree(path, ignore_errors=True)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def _recover_interrupted_install() -> None:
+    """Put the previous database back if an earlier install died mid-swap, or
+    its rollback failed partway.
+
+    The backups are then the previous database and every other live entry is
+    from the dead build. A backup is whatever the live entry was before the
+    swap, and the marker names the entries the previous database lacked. The
+    marker goes only after the loop, so dying here just repeats it next time.
+    """
+    if not _INSTALL_MARKER.exists():
+        return
+    added = _INSTALL_MARKER.read_text().split()
+    for name in _INSTALLED:
+        if _backup(name).exists():
+            _remove(_DB_DIR / name)
+            os.replace(_backup(name), _DB_DIR / name)
+        elif name in added:
+            _remove(_DB_DIR / name)
+    _INSTALL_MARKER.unlink()
+
+
 def _install(tmpdir: Path) -> None:
     """Move the built database and its metadata from *tmpdir* into the live
     database directory, all or nothing.
@@ -273,42 +325,35 @@ def _install(tmpdir: Path) -> None:
     in the swap block, and a failure there is rolled back.
     """
     # (name in the live directory, where the build left it)
-    entries = [
-        ("hmms", tmpdir / "hmms"),
-        ("database.json", tmpdir / "alignments" / "database.json"),
-        ("build_info.yml", tmpdir / "build_info.yml"),
-        (_LOCKFILE_NAME, tmpdir / _LOCKFILE_NAME),
-        # Optional: absent when makeblastdb is not on PATH or the BLAST build
-        # failed, and then the previous build's are removed, not kept.
-        (_IGBLAST_DB_DIR.name, tmpdir / "igblast"),
-        (_IGBLAST_NT_DB_DIR.name, tmpdir / "igblast_nt"),
-    ]
+    entries = list(
+        zip(
+            _INSTALLED,
+            (
+                tmpdir / "hmms",
+                tmpdir / "alignments" / "database.json",
+                tmpdir / "build_info.yml",
+                tmpdir / _LOCKFILE_NAME,
+                # Optional: absent when makeblastdb is not on PATH or the BLAST
+                # build failed, and then the previous build's are removed, not
+                # kept.
+                tmpdir / "igblast",
+                tmpdir / "igblast_nt",
+            ),
+        )
+    )
     _DB_DIR.mkdir(parents=True, exist_ok=True)
 
     def incoming(name: str) -> Path:
         return _DB_DIR / f".{name}.incoming"
 
-    def backup(name: str) -> Path:
-        return _DB_DIR / f".{name}.backup"
-
-    def remove(path: Path) -> None:
-        if path.is_dir():
-            shutil.rmtree(path, ignore_errors=True)
-        else:
-            path.unlink(missing_ok=True)
-
-    # Clear leftovers from an earlier interrupted install. A backup with no
-    # live entry beside it means a rollback failed partway: the backups are
-    # then the previous database, so all of them go back into place (a live
-    # entry beside one is from the failed build). Otherwise they are stale.
-    orphaned = any(backup(n).exists() and not (_DB_DIR / n).exists() for n, _ in entries)
+    # A build has already recovered; this is for any other caller, since the
+    # clean-up below would otherwise delete the previous database's backups.
+    _recover_interrupted_install()
+    # Without a marker the last swap or rollback completed, so whatever is
+    # left beside the live database is stale.
     for name, _ in entries:
-        remove(incoming(name))
-        if orphaned and backup(name).exists():
-            remove(_DB_DIR / name)
-            os.replace(backup(name), _DB_DIR / name)
-        else:
-            remove(backup(name))
+        _remove(incoming(name))
+        _remove(_backup(name))
 
     # Track what has moved so a partial swap can be unwound in reverse.
     backed_up: list[str] = []
@@ -323,12 +368,16 @@ def _install(tmpdir: Path) -> None:
                 shutil.copy(source, incoming(name))
         # Marks the swap below: if the process dies partway (a kill, a power
         # cut), live entries from two builds sit side by side, and numbering
-        # refuses to read them until a build completes.
-        _INSTALL_MARKER.touch()
+        # refuses to read them until the next install has put the previous
+        # database back (_recover_interrupted_install). It lists the entries
+        # the swap adds, which that has to remove rather than restore.
+        _INSTALL_MARKER.write_text(
+            "".join(f"{name}\n" for name, _ in entries if not (_DB_DIR / name).exists())
+        )
         for name, _ in entries:
             live = _DB_DIR / name
             if live.exists():
-                os.replace(live, backup(name))
+                os.replace(live, _backup(name))
                 backed_up.append(name)
             if incoming(name).exists():
                 os.replace(incoming(name), live)
@@ -337,7 +386,7 @@ def _install(tmpdir: Path) -> None:
         for name in reversed(placed):
             os.replace(_DB_DIR / name, incoming(name))
         for name in reversed(backed_up):
-            os.replace(backup(name), _DB_DIR / name)
+            os.replace(_backup(name), _DB_DIR / name)
         _INSTALL_MARKER.unlink(missing_ok=True)
         raise
     else:
@@ -345,16 +394,17 @@ def _install(tmpdir: Path) -> None:
         # partway, the backups are the previous database and must survive.
         _INSTALL_MARKER.unlink()
         for name, _ in entries:
-            remove(backup(name))
+            _remove(_backup(name))
     finally:
         for name, _ in entries:
-            remove(incoming(name))
+            _remove(incoming(name))
 
 
 def _build_igblast_dbs(tmpdir: Path) -> None:
     """Step 5 (optional): IgBLAST BLAST databases from the staged
-    database.json, built into *tmpdir* for _install to swap in with the rest.
-    A failure here only warns: the HMM database is complete.
+    database.json, built into *tmpdir* for _install to swap in with the rest,
+    the protein one and the nucleotide one each on its own. A failure only
+    warns and stages none of that database: the HMM database is complete.
 
     Built off to the side so the live directory never holds BLAST databases
     from two builds, or a partial one: a database missing its J genes still
@@ -380,17 +430,21 @@ def _build_igblast_dbs(tmpdir: Path) -> None:
         return
     _report("[bold cyan]\\[5/5][/bold cyan] Building IgBLAST databases...")
     db_json = tmpdir / "alignments" / "database.json"
-    try:
-        from gracer.germline_db.builder.igblast import build, build_nt
+    from gracer.germline_db.builder import igblast
 
-        build(db_json, tmpdir / "igblast")
-        build_nt(db_json, tmpdir / "igblast_nt")
-    except Exception as exc:
-        # A gene type can fail after others were written; stage none rather
-        # than a partial database.
-        for partial in (tmpdir / "igblast", tmpdir / "igblast_nt"):
-            shutil.rmtree(partial, ignore_errors=True)
-        _report(f"[yellow]Warning:[/yellow] IgBLAST database build failed: {exc}")
+    for kind, build, out_dir in (
+        ("protein", igblast.build, tmpdir / "igblast"),
+        ("nucleotide", igblast.build_nt, tmpdir / "igblast_nt"),
+    ):
+        try:
+            build(db_json, out_dir)
+        except Exception as exc:
+            # A gene type can fail after others were written; stage none of
+            # this database rather than a partial one. igblastp reads only the
+            # protein database and igblastn only the nucleotide one, so a
+            # failure drops just its own.
+            shutil.rmtree(out_dir, ignore_errors=True)
+            _report(f"[yellow]Warning:[/yellow] IgBLAST {kind} database build failed: {exc}")
 
 
 def build_database(
@@ -475,7 +529,7 @@ def build_database(
         allow_mismatch=allow_mismatch,
     )
 
-    info = yaml.safe_load((_DB_DIR / "build_info.yml").read_text())
+    info = yaml.safe_load((_DB_DIR / "build_info.yml").read_text(encoding="utf-8"))
     return {
         "database_dir": _DB_DIR,
         **{
@@ -510,16 +564,22 @@ def get_database_info() -> dict[str, Any]:
     Raises
     ------
     DatabaseError
-        When no database has been built (``build_info.yml`` is missing).
+        When no database has been built (``build_info.yml`` is missing), or
+        while a build is installing one or was interrupted doing so: the
+        metadata may then describe a build that is not on disk.
     """
+    # Before the existence check: an interrupted install can also leave
+    # build_info.yml missing, and this message is then the accurate one.
+    if _INSTALL_MARKER.exists():
+        raise DatabaseError(interrupted_install_message(_DB_DIR))
     info_path = _DB_DIR / "build_info.yml"
     if not info_path.exists():
         raise DatabaseError(missing_database_message(_DB_DIR))
-    info: dict[str, Any] = yaml.safe_load(info_path.read_text()) or {}
+    info: dict[str, Any] = yaml.safe_load(info_path.read_text(encoding="utf-8")) or {}
 
     lock_file = _DB_DIR / _LOCKFILE_NAME
     if lock_file.exists():
-        cfg = yaml.safe_load(lock_file.read_text()) or {}
+        cfg = yaml.safe_load(lock_file.read_text(encoding="utf-8")) or {}
         if cfg.get("filters"):
             info["filters"] = cfg["filters"]
         sources: dict[str, Any] = {}

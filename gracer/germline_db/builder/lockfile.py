@@ -9,9 +9,10 @@ from typing import Any
 import yaml
 
 from gracer.germline_db.builder._common import _fail, _hash_file, _report
-from gracer.germline_db.builder.config import missing_database_message
+from gracer.germline_db.builder.config import interrupted_install_message, missing_database_message
 from gracer.germline_db.builder.steps import _Fetched, _SourcePlan
 from gracer.paths import DB_DIR as _DB_DIR
+from gracer.paths import INSTALL_MARKER as _INSTALL_MARKER
 
 _FLOW_SEQUENCE_KEYS = {"loci"}
 
@@ -163,23 +164,15 @@ def _write_lockfile(
     (so a rebuild diffed against its export always "matched") and drop any
     --custom-fasta paths, which never appear in the config.
     """
-    from gracer.germline_db.sources.ogrdb import _expand_species_items
-
-    # A loci restriction must be kept, or a rebuild fetches every locus and
-    # the sets this build never pinned come in at "latest".
-    ogrdb_loci = {
-        (item.get("label"), item.get("strains")): item["loci"]
-        for item in _expand_species_items(plan.ogrdb_species)
-        if isinstance(item, dict) and item.get("loci")
-    }
     ogrdb_species: list[dict[str, object]] = []
-    for (label, strain), set_vers in fetched.ogrdb_set_versions.items():
+    for (label, strain, loci), set_vers in fetched.ogrdb_set_versions.items():
         entry: dict[str, object] = {"label": label}
         if strain:
             entry["strains"] = [strain]
-        loci = ogrdb_loci.get((label, strain))
+        # A loci restriction must be kept, or a rebuild fetches every locus
+        # and the sets this build never pinned come in at "latest".
         if loci:
-            entry["loci"] = loci
+            entry["loci"] = list(loci)
         if set_vers:
             entry["set_versions"] = set_vers
         ogrdb_species.append(entry)
@@ -202,13 +195,18 @@ def _write_lockfile(
         "custom_fasta": custom_fasta,
         "build_info": build_info,
     }
-    (tmpdir / "build_info.yml").write_text(yaml.dump(build_info, default_flow_style=False))
+    (tmpdir / "build_info.yml").write_text(
+        yaml.dump(build_info, default_flow_style=False), encoding="utf-8"
+    )
     _dump_lockfile(lockfile, tmpdir / _LOCKFILE_NAME)
 
 
 def _dump_lockfile(lockfile: dict[str, Any], path: Path) -> None:
+    # UTF-8, not the locale's encoding: custom FASTA paths are kept verbatim,
+    # and a lockfile has to rebuild the same database on any platform.
     path.write_text(
-        yaml.dump(lockfile, Dumper=_LockFileDumper, default_flow_style=False, allow_unicode=True)
+        yaml.dump(lockfile, Dumper=_LockFileDumper, default_flow_style=False, allow_unicode=True),
+        encoding="utf-8",
     )
 
 
@@ -218,13 +216,16 @@ def export_lockfile(dest: str | Path | None = None) -> Path:
 
     Custom FASTA paths inside *dest*'s directory are written relative to it, so
     a lockfile committed beside its FASTA files rebuilds from any checkout.
-    Fails when no database has been built.
+    Fails when no database has been built, or while a build is installing one
+    or was interrupted doing so (the live lockfile may not describe it).
     """
+    if _INSTALL_MARKER.exists():
+        _fail(interrupted_install_message(_DB_DIR))
     installed = _DB_DIR / _LOCKFILE_NAME
     if not installed.exists():
         _fail(missing_database_message(_DB_DIR))
     out = Path(dest) if dest else Path(_LOCKFILE_NAME)
-    lockfile = yaml.safe_load(installed.read_text())
+    lockfile = yaml.safe_load(installed.read_text(encoding="utf-8"))
     out_dir = out.resolve().parent
     for item in lockfile.get("custom_fasta") or []:
         path = Path(item["path"])

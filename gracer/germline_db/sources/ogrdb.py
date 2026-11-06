@@ -71,8 +71,15 @@ def _supported_ogrdb_labels() -> frozenset[str]:
 
 _GENE_TYPES = ("V", "J", "D", "C")
 
+# Left-out alleles named in a set's warning; the rest are counted.
+_OMITTED_SHOWN = 5
+
 # (species_key, chain, gene_type) → [(header, aa_seq), ...]
 Buckets = dict[tuple[str, str, str], list[tuple[str, str]]]
+
+# One requested entry for a species: (strain, or None for every strain;
+# loci, or None for all of them).
+_Entry = tuple[str | None, tuple[str, ...] | None]
 
 
 # ── Species config helpers ───────────────────────────────────────────────────
@@ -273,24 +280,31 @@ def _strain_tag(strain: str) -> str:
     return (strain or "all-strains").replace("/", "-").replace(" ", "-")
 
 
+def _asks_for(entry: _Entry, set_strain: str, set_locus: str) -> bool:
+    """Whether *entry* asks for a set of *set_locus* filed under *set_strain*
+    ("" for none). A strain's entry also asks for the sets filed under none:
+    they hold genes no strain set carries (mouse ``IGKJ (all strains)``)."""
+    strain, loci = entry
+    return (loci is None or set_locus in loci) and (strain is None or set_strain in ("", strain))
+
+
 def fetch_species(
     species_label: str,
     version: str | int = "latest",
-    strain: str | list[str] | None = None,
+    entries: list[_Entry] | None = None,
     pinned_set_versions: dict[str, int] | None = None,
     nt_buckets: "Buckets | None" = None,
-    allowed_loci: set[str] | None = None,
     species_id: str | None = None,
-    set_strains: dict[str, str] | None = None,
+    set_origins: dict[str, tuple[str, str]] | None = None,
 ) -> tuple[Buckets, dict[str, int]]:
     """
     Fetch the germline sets for *species_label*.
 
-    *strain*            – one strain or a list of them. Without one, every
-                          strain's sets are fetched, as a bare GENE-DB label
-                          selects all strains. Sets OGRDB files under no
-                          strain (mouse ``IGKJ (all strains)``) are always
-                          fetched: they hold genes no strain set carries.
+    *entries*           – the requested ``(strain, loci)`` entries, None in
+                          either meaning all (see :func:`_asks_for`); a set is
+                          fetched when any entry asks for it. Without any,
+                          every set is fetched, as a bare GENE-DB label
+                          selects all strains.
     *version*           – version to use for all germline sets: an integer or
                           "latest".  OGRDB sets (e.g. IGH_VDJ, IGHC) each have
                           their own independent version history.
@@ -299,20 +313,23 @@ def fetch_species(
                             build from a resolved config.
     *species_id*        – OGRDB's id for *species_label*, when the caller already
                           has the species list; looked up otherwise.
-    *set_strains*       – if given, filled with germline_set_name → its strain
-                          ("" for a set filed under none).
+    *set_origins*       – if given, filled with germline_set_name → (its
+                          strain, "" for a set filed under none; its locus).
 
-    The strains are merged under one species. An allele listed by more than
+    The entries are fetched together and merged under one species, so a set
+    two entries ask for is fetched once. An allele listed by more than
     one set with the same sequence is written once; a label that names
     different sequences in different strains (OGRDB reuses some temporary
     labels) is written for each, with the strain appended (``IGKV-YKPT_NZB-BlNJ``),
-    so no gene is lost.
+    so no gene is lost. An allele a set lists with no usable sequence (a V
+    with no IMGT-gapped record) is left out, with a warning naming it.
 
     Returns (buckets, resolved_set_versions) where resolved_set_versions maps
     germline_set_name → integer version actually used.
     """
     species_key = label_to_key(species_label)
-    strains = [strain] if isinstance(strain, str) else list(strain or [])
+    entries = entries or [(None, None)]
+    strains = list(dict.fromkeys(s for s, _ in entries if s is not None))
 
     sp_id = species_id
     if sp_id is None:
@@ -345,11 +362,8 @@ def fetch_species(
         if chain is None:
             continue
 
-        if allowed_loci is not None and locus[:3] not in allowed_loci:
-            continue
-
         subgroup = (gset_meta.get("species_subgroup") or "").strip()
-        if strains and subgroup and subgroup not in strains:
+        if not any(_asks_for(entry, subgroup, locus[:3]) for entry in entries):
             continue
 
         gset_id = gset_meta["germline_set_id"]
@@ -373,6 +387,7 @@ def fetch_species(
             gapped_nt = _fetch_gapped_fasta(gset_id, ver)
 
         set_record_count = 0
+        omitted: list[str] = []  # alleles with no usable sequence
         for allele in allele_descs:
             gene_type = allele.get("sequence_type")
             if gene_type not in _GENE_TYPES:
@@ -382,10 +397,9 @@ def fetch_species(
 
             if gene_type == "V":
                 gapped = _lookup_gapped(gapped_nt, label)
-                if not gapped:
-                    continue
-                aa_seq = _translate_gapped_nt(gapped)
-                if not aa_seq:
+                aa_seq = _translate_gapped_nt(gapped) if gapped else ""
+                if not gapped or not aa_seq:
+                    omitted.append(label)
                     continue
                 ungapped_nt = gapped.replace(".", "").replace("-", "")
                 records.append((subgroup, chain, gene_type, label, functional, aa_seq, ungapped_nt))
@@ -394,6 +408,7 @@ def fetch_species(
 
             nt_seq = allele.get("coding_sequence", "")
             if not nt_seq:
+                omitted.append(label)
                 continue
             if gene_type == "D":
                 records.append((subgroup, chain, gene_type, label, functional, None, nt_seq))
@@ -406,6 +421,7 @@ def fetch_species(
                 frame = _j_frame(nt_seq, frame)
             aa_seq = _translate(nt_seq, frame)
             if not aa_seq:
+                omitted.append(label)
                 continue
             records.append((subgroup, chain, gene_type, label, functional, aa_seq, nt_seq))
             set_record_count += 1
@@ -415,10 +431,21 @@ def fetch_species(
                 f"Skipping empty germline set: {set_name} v{set_ver}", GracerWarning, stacklevel=2
             )
             continue
+        # A first build has no lockfile hash to catch a gene upstream lost.
+        if omitted:
+            more = len(omitted) - _OMITTED_SHOWN
+            warnings.warn(
+                f"{set_name} v{set_ver}: left out {len(omitted)} allele(s) OGRDB lists "
+                "with no usable sequence (a V needs an IMGT-gapped record): "
+                + ", ".join(omitted[:_OMITTED_SHOWN])
+                + (f" and {more} more" if more > 0 else ""),
+                GracerWarning,
+                stacklevel=2,
+            )
 
         resolved_set_versions[set_name] = set_ver
-        if set_strains is not None:
-            set_strains[set_name] = subgroup
+        if set_origins is not None:
+            set_origins[set_name] = (subgroup, locus[:3])
         seen_loci.add(locus)
 
     # Labels that name different sequences in different sets get the strain.
@@ -453,10 +480,11 @@ def fetch_species(
         if nt_buckets is not None and r_type in ("V", "J") and r_nt:
             nt_buckets.setdefault(key, []).append((header, r_nt))
 
-    expected_ig = IG_LOCI if allowed_loci is None else IG_LOCI & allowed_loci
+    expected_ig = {l for l in IG_LOCI if any(loci is None or l in loci for _, loci in entries)}
     missing_ig = expected_ig - seen_loci
     if missing_ig:
-        strain_desc = f" (strains={', '.join(strains)})" if strains else ""
+        every_strain = any(s is None for s, _ in entries)
+        strain_desc = "" if every_strain else f" (strains={', '.join(strains)})"
         _report(
             f"  [yellow]Warning:[/yellow] {species_label!r}{strain_desc} is missing "
             f"IG loci in OGRDB: {', '.join(sorted(missing_ig))}"
@@ -515,7 +543,13 @@ def get_ogrdb_dataframe(
         label, strain = _parse_species_item(item)
         if label is None:
             continue
-        buckets, _ = fetch_species(label, version=version, strain=strain, species_id=ids.get(label))
+        strains = [strain] if isinstance(strain, str) else strain or [None]
+        buckets, _ = fetch_species(
+            label,
+            version=version,
+            entries=[(s, None) for s in strains],
+            species_id=ids.get(label),
+        )
         for (species_key, chain, gene_type), records in buckets.items():
             for header, aa_seq in records:
                 parts = header.split("|")
@@ -542,8 +576,9 @@ def main(
     version: str | int = "latest",
     output_dir: str | Path | None = None,
     nt_output_dir: str | Path | None = None,
-    pre_resolved: dict[tuple[str, str | None], dict[str, int]] | None = None,
-) -> tuple[set[str], dict[tuple[str, str | None], dict[str, int]]]:
+    pre_resolved: dict[tuple[str, str | None, tuple[str, ...] | None], dict[str, int]]
+    | None = None,
+) -> tuple[set[str], dict[tuple[str, str | None, tuple[str, ...] | None], dict[str, int]]]:
     """
     *species*       – list of species items; each item may be:
                       - a plain label string: ``"Homo sapiens"``
@@ -556,12 +591,13 @@ def main(
     *output_dir*    – root directory for fasta/ output.
     *nt_output_dir* – if provided, also write ungapped NT FASTA files to
                       fasta_nt/ relative to this directory.
-    *pre_resolved*  – ``{(label, strain_or_None): {set_name: int}}`` from a
-                      resolved config for exact reproducibility.
+    *pre_resolved*  – ``{(label, strain_or_None, loci_or_None): {set_name: int}}``
+                      from a resolved config for exact reproducibility; loci
+                      is the entry's ``loci`` as a tuple.
 
     Returns ``(written_species, per_entry_set_versions)`` where
-    ``per_entry_set_versions`` maps ``(label, strain_or_None)`` →
-    ``{set_name: actual_int_version}``.
+    ``per_entry_set_versions`` maps ``(label, strain_or_None, loci_or_None)``
+    → ``{set_name: actual_int_version}``.
     """
     species_items = _expand_species_items(species or [])
     labels_raw = [_parse_species_item(item)[0] for item in species_items]
@@ -573,7 +609,9 @@ def main(
         validate_species(labels_str, available={s["label"] for s in all_sp})
     all_buckets: Buckets = {}
     all_nt_buckets: Buckets = {}
-    per_entry_set_versions: dict[tuple[str, str | None], dict[str, int]] = {}
+    per_entry_set_versions: dict[
+        tuple[str, str | None, tuple[str, ...] | None], dict[str, int]
+    ] = {}
 
     # No explicit list means "every species OGRDB advertises". Plain string
     # items carry neither a strain nor a loci restriction, so the two cases
@@ -581,50 +619,55 @@ def main(
     if not species_items:
         species_items = [s["label"] for s in all_sp if isinstance(s.get("label"), str)]
 
-    # One fetch per species (and loci restriction), with all its requested
-    # strains together: the strain-free sets are then fetched once, and a
+    # One fetch per species, with all its entries together: a set two
+    # entries ask for (a bare entry and a loci-restricted one, or two
+    # strains' strain-free sets) is then fetched and written once, and a
     # label two strains use for different genes is seen, and kept apart.
-    groups: dict[tuple[str, tuple[str, ...] | None], list[str | None]] = {}
+    groups: dict[str, list[_Entry]] = {}
     for item in species_items:
         label, strain = _parse_species_item(item)
         if label is None:
             continue
         loci = item.get("loci") if isinstance(item, dict) else None
-        groups.setdefault((label, tuple(loci) if loci else None), []).append(strain)
+        entry = (strain, tuple(loci) if loci else None)
+        if entry not in groups.setdefault(label, []):
+            groups[label].append(entry)
 
-    for (label, loci_key), strains in groups.items():
-        # A bare entry asks for every strain, which covers the named ones.
-        wanted = None if None in strains else [s for s in strains if s is not None]
+    for label, requested in groups.items():
+        # A bare entry asks for every strain, which covers the named ones
+        # with the same loci.
+        entries = [(s, loci) for s, loci in requested if s is None or (None, loci) not in requested]
+        named = list(dict.fromkeys(s for s, _ in entries if s is not None))
+        every_strain = any(s is None for s, _ in entries)
         _report(
-            f"  Fetching OGRDB: {label}" + (f" (strains={', '.join(wanted)})" if wanted else "")
+            f"  Fetching OGRDB: {label}"
+            + ("" if every_strain else f" (strains={', '.join(named)})")
         )
-        entries: list[str | None] = [None] if wanted is None else list(wanted)
         pinned: dict[str, int] = {}
-        for entry_strain in entries:
-            pinned.update((pre_resolved or {}).get((label, entry_strain), {}))
-        set_strains: dict[str, str] = {}
+        for strain, loci_key in entries:
+            pinned.update((pre_resolved or {}).get((label, strain, loci_key), {}))
+        set_origins: dict[str, tuple[str, str]] = {}
         buckets, set_vers = fetch_species(
             label,
             version=version,
-            strain=wanted,
+            entries=entries,
             pinned_set_versions=pinned or None,
             nt_buckets=all_nt_buckets if nt_output_dir is not None else None,
-            allowed_loci=set(loci_key) if loci_key else None,
             species_id=species_ids.get(label),
-            set_strains=set_strains,
+            set_origins=set_origins,
         )
         for k, v in buckets.items():
             all_buckets.setdefault(k, []).extend(v)
-        # The lockfile keeps one entry per requested (label, strain): each
-        # pins its own strain's sets and the strain-free ones.
-        for entry_strain in entries:
+        # The lockfile keeps one entry per requested (label, strain, loci):
+        # each pins the sets it asked for, the strain-free ones included.
+        for strain, loci_key in entries:
             vers = {
                 name: ver
                 for name, ver in set_vers.items()
-                if entry_strain is None or set_strains.get(name) in ("", entry_strain)
+                if _asks_for((strain, loci_key), *set_origins[name])
             }
             if vers:
-                per_entry_set_versions[(label, entry_strain)] = vers
+                per_entry_set_versions[(label, strain, loci_key)] = vers
 
     written_species = write_fastas(all_buckets, output_dir=output_dir)
     if nt_output_dir is not None and all_nt_buckets:

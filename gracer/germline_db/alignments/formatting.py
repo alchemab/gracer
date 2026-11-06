@@ -39,7 +39,7 @@ from Bio import SeqIO
 
 from ...paths import PIPELINE_DIR
 from .. import key_to_label, label_to_key
-from .._imgt import GERMLINE_AA_CHARS, IMGT_FIELDS, J_118_MOTIFS, partial_excluded
+from .._imgt import GERMLINE_AA_CHARS, IMGT_FIELDS, J_118_MOTIFS, excluded_by_filters
 from ..builder._common import _report
 from . import regap
 
@@ -86,13 +86,14 @@ def read_alignment(
     and are kept only when near-complete. *read_all* keeps every allele
     rather than only ``*01``. *exclude_partial* is one of
     :data:`._imgt.PARTIAL_MODES`. An allele seen twice with different
-    sequences keeps the later one, with a warning.
+    sequences keeps the later one, with a warning. A header without the
+    first five IMGT fields (accession to region) is skipped as malformed.
     """
     allowed = GERMLINE_AA_CHARS | {"X"} if allow_stops else GERMLINE_AA_CHARS
     records: GeneDict = {}
     conflicting: dict[tuple[str, str], None] = {}
     try:
-        with open(input_file, "r") as handle:
+        with open(input_file, "r", encoding="utf-8") as handle:
             region = ""
             for record in SeqIO.parse(handle, "fasta"):
                 fields = dict(zip(IMGT_FIELDS, record.description.split("|")))
@@ -100,14 +101,14 @@ def read_alignment(
                 try:
                     if fields["accession_number"] == "None":
                         continue
-                    # IMGT functionality convention: "F" = functional; "(F)"
-                    # and "[F]" = functional with weaker germline evidence
-                    # (cDNA-only, or potentially deleterious change) — still
-                    # functional. "P" = pseudogene, "ORF" = open reading frame.
-                    # V-QUEST ships ~93% of Chondrichthyes IGHV as "(F)".
-                    if exclude_pseudogenes and fields["functionality"].strip("()[]") != "F":
-                        continue
-                    if partial_excluded(fields["partial"], exclude_partial):
+                    # Custom FASTA headers may stop after the region (custom_fasta
+                    # accepts five fields); a missing partial field is unflagged.
+                    if excluded_by_filters(
+                        fields["functionality"],
+                        fields.get("partial", ""),
+                        exclude_pseudogenes,
+                        exclude_partial,
+                    ):
                         continue
                     if not read_all and fields["allele"].split("*")[-1].strip() != "01":
                         continue
@@ -298,23 +299,37 @@ def putative_alignments(
     return alignments
 
 
-def read_nt_alignment(input_file: str | Path) -> GeneDict:
+def read_nt_alignment(
+    input_file: str | Path,
+    exclude_pseudogenes: bool = False,
+    exclude_partial: str = "none",
+) -> GeneDict:
     """Read ungapped NT sequences from a fasta_nt/ FASTA file.
 
     Headers follow the OGRDB/GENEDB pipe-delimited format:
         >SOURCE|allele|species label|functional|region|...
 
+    *exclude_pseudogenes* and *exclude_partial* drop the records they drop
+    from the amino-acid germlines (see :func:`._imgt.excluded_by_filters`).
+
     Returns {(species_key, allele): ungapped_nt_seq}.
     """
     records: GeneDict = {}
     try:
-        with open(input_file) as fh:
+        with open(input_file, encoding="utf-8") as fh:
             for record in SeqIO.parse(fh, "fasta"):
-                parts = record.description.split("|")
-                if len(parts) < 3:
+                fields = dict(zip(IMGT_FIELDS, record.description.split("|")))
+                if "species" not in fields:
                     continue
-                allele = parts[1].strip()
-                species_key = label_to_key(parts[2].strip())
+                if excluded_by_filters(
+                    fields.get("functionality", ""),
+                    fields.get("partial", ""),
+                    exclude_pseudogenes,
+                    exclude_partial,
+                ):
+                    continue
+                allele = fields["allele"].strip()
+                species_key = label_to_key(fields["species"].strip())
                 nt_seq = str(record.seq).replace(".", "").replace("-", "")
                 if nt_seq:
                     records[(species_key, allele)] = nt_seq
@@ -538,7 +553,11 @@ def main(
             ):
                 nt_file = fasta_nt_path / f"{species}_{chain_type}{gene_type}.fasta"
                 if nt_file.is_file():
-                    genes = read_nt_alignment(nt_file)
+                    genes = read_nt_alignment(
+                        nt_file,
+                        exclude_pseudogenes=exclude_pseudogenes,
+                        exclude_partial=exclude_partial,
+                    )
                     if genes:
                         storage[(species, chain_type)] = genes
                         loaded.append(gene_type)

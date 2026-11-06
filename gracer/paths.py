@@ -35,7 +35,9 @@ GERMLINE_JSON = DB_DIR / "database.json"
 
 #: Present only while a build swaps a new database into place (or after one
 #: died doing so): the pieces may then come from two builds, so numbering
-#: refuses to read them. See ``germline_db.builder.pipeline._install``.
+#: refuses to read them. It lists the entries the swap adds, so the next
+#: install can put the previous database back before installing its own.
+#: See ``germline_db.builder.pipeline._install``.
 INSTALL_MARKER = DB_DIR / ".install-incomplete"
 
 #: Lockfiles of the databases a build replaced, one per replaced build, so

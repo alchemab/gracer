@@ -9,8 +9,8 @@ from typing import Any, Iterator, NamedTuple
 import pyhmmer
 import requests
 
-from gracer.germline_db._imgt import PARTIAL_MODES
 from gracer.germline_db.builder._common import _fail, _hash_file, _report
+from gracer.germline_db.builder.config import _partial_mode
 from gracer.loci import IG_LOCI
 
 # Attribution reminders, emitted once per build for each upstream source that
@@ -31,6 +31,11 @@ def _fetch_errors(reachable_as: str, failed_as: str) -> Iterator[None]:
 
     ``reachable_as`` names the service in the network-unreachable message,
     ``failed_as`` in the generic one — V-QUEST spells those differently.
+    Only source failures are translated: HTTP errors, and the RuntimeError
+    a fetcher raises for a release it cannot use or a download that will not
+    decompress. Anything else (a bug, a full disk while writing the fetched
+    FASTAs) propagates unchanged rather than being reported as a failed
+    download.
     """
     try:
         yield
@@ -51,7 +56,7 @@ def _fetch_errors(reachable_as: str, failed_as: str) -> Iterator[None]:
         )
     except ValueError as exc:
         _fail(str(exc))
-    except Exception as exc:
+    except (requests.RequestException, RuntimeError) as exc:
         _fail(f"{failed_as} download failed: {exc}")
 
 
@@ -72,21 +77,6 @@ class _SourcePlan(NamedTuple):
     custom_fasta: list[_CustomFasta]
     exclude_pseudogenes: bool
     exclude_partial: str  # one of _imgt.PARTIAL_MODES
-
-
-def _partial_mode(value: Any) -> str:
-    """``filters.exclude_partial`` as one of _imgt.PARTIAL_MODES. ``false``
-    and ``true`` read as ``none`` and ``all``."""
-    if value is False:
-        return "none"
-    if value is True:
-        return "all"
-    if value in PARTIAL_MODES:
-        return str(value)
-    _fail(
-        f"filters.exclude_partial must be one of {', '.join(PARTIAL_MODES)} "
-        f"(or true / false), got {value!r}."
-    )
 
 
 def _plan_custom_fasta(
@@ -183,7 +173,7 @@ def _plan_sources(
         ogrdb_version=ogrdb_cfg.get("version", "latest"),
         vquest_species=vquest_species,
         custom_fasta=custom_fasta,
-        exclude_pseudogenes=bool(filters_cfg.get("exclude_pseudogenes", True)),
+        exclude_pseudogenes=filters_cfg.get("exclude_pseudogenes", True),
         exclude_partial=_partial_mode(filters_cfg.get("exclude_partial", "5prime")),
     )
     if not (plan.genedb_entries or plan.ogrdb_species or plan.vquest_species or plan.custom_fasta):
@@ -198,7 +188,7 @@ class _Fetched(NamedTuple):
     """What each source actually contributed, pinned for the lockfile."""
 
     genedb_entries: list[dict[str, Any]]
-    ogrdb_set_versions: dict[tuple[str, str | None], dict[str, int]]
+    ogrdb_set_versions: dict[tuple[str, str | None, tuple[str, ...] | None], dict[str, int]]
     vquest_entries: list[dict[str, Any]]
 
 
@@ -239,7 +229,7 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
 
     # ── Step 1b: OGRDB (skipped for species where gene_db wrote IG) ─────────
     ogrdb_written: set[str] = set()
-    ogrdb_set_versions: dict[tuple[str, str | None], dict[str, int]] = {}
+    ogrdb_set_versions: dict[tuple[str, str | None, tuple[str, ...] | None], dict[str, int]] = {}
     remaining_ogrdb: list[Any] = [
         entry
         for entry in plan.ogrdb_species
@@ -250,14 +240,17 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
     ]
     if remaining_ogrdb:
         _report("[bold cyan]\\[1b/5][/bold cyan] Downloading from OGRDB...")
-        # Extract pinned set versions keyed by (label, strain) from resolved config
-        pre_resolved: dict[tuple[str, str | None], dict[str, int]] = {}
+        # Pinned set versions from a resolved config, keyed as ogrdb.main
+        # groups its fetches: entries for one label and strain that differ
+        # in loci pin different sets.
+        pre_resolved: dict[tuple[str, str | None, tuple[str, ...] | None], dict[str, int]] = {}
         for item in fetch_ogrdb._expand_species_items(remaining_ogrdb):
             if isinstance(item, dict) and "set_versions" in item:
                 label = item.get("label", "")
-                strain = item.get("strains")
+                loci = item.get("loci")
                 if label:
-                    pre_resolved[(label, strain)] = item["set_versions"]
+                    key = (label, item.get("strains"), tuple(loci) if loci else None)
+                    pre_resolved[key] = item["set_versions"]
         with _fetch_errors("OGRDB", "OGRDB"):
             result = fetch_ogrdb.main(
                 species=remaining_ogrdb,

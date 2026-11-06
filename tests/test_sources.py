@@ -2,6 +2,7 @@
 fetchers, their archive plumbing and the availability listings."""
 
 import pytest
+import requests
 
 from gracer.germline_db.sources.genedb import (
     _accumulate_buckets,
@@ -82,6 +83,47 @@ class TestFetchSpeciesFailuresAreFatal:
             ogrdb.fetch_species("Homo sapiens", species_id="1")
 
 
+class TestFetchSpeciesOmittedAlleles:
+    """An allele OGRDB lists without a usable sequence (a V with no gapped
+    record) cannot be built; leaving it out must not go unnoticed."""
+
+    @pytest.fixture
+    def ogrdb(self, monkeypatch):
+        from gracer.germline_db.sources import ogrdb
+
+        set_meta = {"germline_set_id": "S1", "germline_set_name": "Human IGH", "locus": "IGH"}
+        descs = [
+            {"sequence_type": "V", "label": label, "functional": True}
+            for label in ("IGHV1-2*02", "IGHV1-2*05")
+        ]
+        monkeypatch.setattr(ogrdb, "list_germline_sets", lambda _id: [dict(set_meta)])
+        monkeypatch.setattr(ogrdb, "get_germline_set_versions", lambda _id: [1])
+        monkeypatch.setattr(
+            ogrdb,
+            "get_germline_set",
+            lambda *_a: {"GermlineSet": [{"allele_descriptions": descs}]},
+        )
+        return ogrdb
+
+    def test_partially_gapped_set_names_the_left_out_alleles(self, ogrdb, monkeypatch):
+        from gracer.exceptions import GracerWarning
+
+        monkeypatch.setattr(ogrdb, "_fetch_gapped_fasta", lambda *_a: {"IGHV1-2*02": "CAGGTGCAG"})
+        with pytest.warns(GracerWarning, match=r"Human IGH v1: left out 1 allele.*IGHV1-2\*05"):
+            buckets, _ = ogrdb.fetch_species("Homo sapiens", species_id="1")
+        headers = buckets[("Homo_sapiens", "H", "V")]
+        assert [h.split("|")[1] for h, _ in headers] == ["IGHV1-2*02"]
+
+    def test_complete_set_is_silent(self, ogrdb, monkeypatch, recwarn):
+        monkeypatch.setattr(
+            ogrdb,
+            "_fetch_gapped_fasta",
+            lambda *_a: {"IGHV1-2*02": "CAGGTGCAG", "IGHV1-2*05": "CAGGTGCAA"},
+        )
+        ogrdb.fetch_species("Homo sapiens", species_id="1")
+        assert not recwarn.list
+
+
 class TestFetchSpeciesStrains:
     """Mouse in OGRDB: heavy and light chains are filed under different strain
     names, the light-chain J genes sit in sets filed under no strain, and a
@@ -149,13 +191,15 @@ class TestFetchSpeciesStrains:
         assert len(vers) == 4
 
     def test_a_strain_still_gets_the_strain_free_sets(self, ogrdb):
-        buckets, _ = ogrdb.fetch_species("Mus musculus", strain="C57BL/6J", species_id="2")
+        buckets, _ = ogrdb.fetch_species(
+            "Mus musculus", entries=[("C57BL/6J", None)], species_id="2"
+        )
         assert self._names(buckets, "K", "J") == ["IGKJ1*01"]
         assert ("Mus_musculus", "H", "V") not in buckets
 
     def test_shared_allele_once_and_colliding_label_kept_per_strain(self, ogrdb):
         buckets, _ = ogrdb.fetch_species(
-            "Mus musculus", strain=["C57BL/6J", "NZB/BlNJ"], species_id="2"
+            "Mus musculus", entries=[("C57BL/6J", None), ("NZB/BlNJ", None)], species_id="2"
         )
         assert self._names(buckets, "K", "V") == [
             "IGKV-AAAA",
@@ -165,7 +209,7 @@ class TestFetchSpeciesStrains:
 
     def test_unknown_strain(self, ogrdb):
         with pytest.raises(ValueError, match="Strain 'BALB/c' not found"):
-            ogrdb.fetch_species("Mus musculus", strain="BALB/c", species_id="2")
+            ogrdb.fetch_species("Mus musculus", entries=[("BALB/c", None)], species_id="2")
 
     def test_main_pins_each_strain_with_the_strain_free_sets(self, ogrdb, tmp_path, monkeypatch):
         monkeypatch.setattr(
@@ -175,16 +219,81 @@ class TestFetchSpeciesStrains:
             species=[{"label": "Mus musculus", "strains": ["C57BL/6", "C57BL/6J"]}],
             output_dir=tmp_path,
         )
-        assert sorted(per_entry[("Mus musculus", "C57BL/6")]) == [
+        assert sorted(per_entry[("Mus musculus", "C57BL/6", None)]) == [
             "C57BL/6 IGH H6",
             "all strains IGK KJ",
         ]
-        assert sorted(per_entry[("Mus musculus", "C57BL/6J")]) == [
+        assert sorted(per_entry[("Mus musculus", "C57BL/6J", None)]) == [
             "C57BL/6J IGK K6J",
             "all strains IGK KJ",
         ]
         kj = (tmp_path / "fasta" / "Mus_musculus_KJ.fasta").read_text()
         assert kj.count(">") == 1  # the strain-free set, written once
+
+    def test_main_pins_entries_that_differ_only_in_loci_apart(self, ogrdb, tmp_path, monkeypatch):
+        monkeypatch.setattr(
+            ogrdb, "list_ogrdb_species", lambda: [{"label": "Mus musculus", "id": "2"}]
+        )
+        _, per_entry = ogrdb.main(
+            species=[
+                {"label": "Mus musculus", "loci": ["IGH"]},
+                {"label": "Mus musculus", "loci": ["IGK"]},
+            ],
+            output_dir=tmp_path,
+        )
+        assert sorted(per_entry[("Mus musculus", None, ("IGH",))]) == ["C57BL/6 IGH H6"]
+        assert sorted(per_entry[("Mus musculus", None, ("IGK",))]) == [
+            "C57BL/6J IGK K6J",
+            "NZB/BlNJ IGK KNZB",
+            "all strains IGK KJ",
+        ]
+
+    _ALL_SETS = ["C57BL/6 IGH H6", "C57BL/6J IGK K6J", "NZB/BlNJ IGK KNZB", "all strains IGK KJ"]
+
+    @pytest.mark.parametrize(
+        "species, pins",
+        [
+            (
+                [{"label": "Mus musculus"}, {"label": "Mus musculus", "loci": ["IGK"]}],
+                {
+                    ("Mus musculus", None, None): _ALL_SETS,
+                    ("Mus musculus", None, ("IGK",)): _ALL_SETS[1:],
+                },
+            ),
+            (
+                [
+                    {"label": "Mus musculus", "strains": ["C57BL/6J"], "loci": ["IGK"]},
+                    {"label": "Mus musculus"},
+                ],
+                {
+                    ("Mus musculus", "C57BL/6J", ("IGK",)): [
+                        "C57BL/6J IGK K6J",
+                        "all strains IGK KJ",
+                    ],
+                    ("Mus musculus", None, None): _ALL_SETS,
+                },
+            ),
+        ],
+    )
+    def test_main_writes_the_sets_entries_share_once(
+        self, ogrdb, tmp_path, monkeypatch, species, pins
+    ):
+        """Entries for one species whose loci overlap ask for some sets twice;
+        each set is written once, and a label two strains use for different
+        genes is kept apart whichever entry asked for which strain."""
+        monkeypatch.setattr(
+            ogrdb, "list_ogrdb_species", lambda: [{"label": "Mus musculus", "id": "2"}]
+        )
+        _, per_entry = ogrdb.main(species=species, output_dir=tmp_path)
+        fasta = tmp_path / "fasta"
+        kv = (fasta / "Mus_musculus_KV.fasta").read_text().splitlines()
+        assert [line.split("|")[1] for line in kv if line.startswith(">")] == [
+            "IGKV-AAAA",
+            "IGKV-YKPT_C57BL-6J",
+            "IGKV-YKPT_NZB-BlNJ",
+        ]
+        assert (fasta / "Mus_musculus_KJ.fasta").read_text().count(">") == 1
+        assert {key: sorted(vers) for key, vers in per_entry.items()} == pins
 
 
 class TestMakeHeader:
@@ -300,6 +409,26 @@ class TestWriteFastas:
         content = (tmp_path / "fasta" / "Homo_sapiens_HV.fasta").read_text()
         assert "SEQ1" in content
         assert "SEQ2" in content
+
+    def test_non_ascii_header_round_trips(self, tmp_path):
+        """The fetched FASTAs were written and read in the locale's encoding,
+        so on Windows a header character the code page lacks failed the build."""
+        from gracer.germline_db._imgt import make_header
+        from gracer.germline_db.alignments.formatting import read_alignment, read_nt_alignment
+        from gracer.germline_db.sources.genedb import _write_bucket_dir
+
+        header = make_header("XαÐ", "IGHV1-2*01", "Homo sapiens", "F", "V-REGION")
+        _write_bucket_dir({("Homo_sapiens", "H", "V"): [(header, "MKVS")]}, tmp_path, "fasta")
+        _write_bucket_dir({("Homo_sapiens", "H", "V"): [(header, "ATG")]}, tmp_path, "fasta_nt")
+
+        fasta = tmp_path / "fasta" / "Homo_sapiens_HV.fasta"
+        assert header in fasta.read_bytes().decode("utf-8")
+        assert read_alignment(fasta, read_all=True, region_name="V-REGION") == {
+            ("Homo sapiens", "IGHV1-2*01"): "MKVS"
+        }
+        assert read_nt_alignment(tmp_path / "fasta_nt" / "Homo_sapiens_HV.fasta") == {
+            ("Homo_sapiens", "IGHV1-2*01"): "ATG"
+        }
 
 
 # ── sources.genedb pure-function unit tests ─────────────────────────────────────
@@ -588,6 +717,20 @@ def test_archive_listing_is_fetched_once_per_process():
     assert get.call_count == 1
 
 
+def test_release_file_listing_sends_the_github_token(monkeypatch):
+    """`db list-species` lists a V-QUEST release through the GitHub API, so it
+    needs the token's higher limit as much as a build does."""
+    from unittest import mock
+
+    from gracer.germline_db.sources import _http, vquest
+
+    monkeypatch.setenv("GITHUB_TOKEN", "tok")
+    resp = mock.Mock(json=lambda: {"tree": []})
+    with mock.patch.object(_http.session, "get", return_value=resp) as get:
+        assert vquest.list_release_files("x") == []
+    assert get.call_args.kwargs["headers"]["Authorization"] == "Bearer tok"
+
+
 # ── sources.vquest pure-function unit tests ────────────────────────────────────
 
 
@@ -686,6 +829,39 @@ class TestFetchVquestMainReturnShape:
         assert resolved == [{"label": "Chondrichthyes", "version": "202631-1"}]
 
 
+class TestVquestTcrLoci:
+    """TCR germlines are built for human and mouse only by default; a V-QUEST
+    entry that names TCR loci asks for them, so it overrides that default."""
+
+    _TRAV = ">A|TRAV1-1*01|Macaca mulatta|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+
+    @pytest.fixture(autouse=True)
+    def _stub_network(self, monkeypatch):
+        from gracer.germline_db.sources import vquest as fetch_vquest
+
+        monkeypatch.setattr(
+            fetch_vquest,
+            "resolve_release",
+            lambda v: ("2026-08-17_VQUEST_202631-1", "202631-1"),
+        )
+        monkeypatch.setattr(fetch_vquest, "_download_fasta", lambda *a: self._TRAV)
+
+    def test_explicit_tcr_loci_override_the_human_mouse_default(self, tmp_path):
+        from gracer.germline_db.sources import vquest as fetch_vquest
+
+        _, written = fetch_vquest.main(
+            species=[{"label": "Macaca mulatta", "loci": ["TRA"]}], output_dir=tmp_path
+        )
+        assert written == {"Macaca_mulatta"}
+        assert (tmp_path / "fasta" / "Macaca_mulatta_AV.fasta").exists()
+
+    def test_bare_label_keeps_the_default(self, tmp_path):
+        from gracer.germline_db.sources import vquest as fetch_vquest
+
+        _, written = fetch_vquest.main(species=[{"label": "Macaca mulatta"}], output_dir=tmp_path)
+        assert written == set()
+
+
 class TestPartialFlag:
     """IMGT's partial field must survive the fetchers' header rewrite, or
     exclude_partial cannot see it. It used to be written empty, so the filter
@@ -724,6 +900,40 @@ class TestPartialFlag:
         alleles = read_alignment(fasta, read_all=True, region_name="V-REGION", exclude_partial=mode)
         assert {allele[-3:] for _, allele in alleles} == kept
 
+    def test_nt_germlines_follow_the_build_filters(self, tmp_path):
+        """The nucleotide germlines igblastn is built from used to keep the
+        pseudogenes and partial references the filters drop from V."""
+        import json
+
+        from gracer.germline_db.alignments import formatting
+
+        codons = ["AAG"] * 108
+        codons[22] = codons[103] = "TGT"  # the conserved Cys at IMGT 23 and 104
+        v_nt = "".join(codons)
+        tail = " | | | | |324+0=324|{}| |"
+        fasta = "".join(
+            f">{acc}|IGHV1-1*{n}|Homo sapiens|{func}|V-REGION|1..324|324 nt|1"
+            + tail.format(partial)
+            + f"\n{v_nt}\n"
+            for acc, n, func, partial in (
+                ("A", "01", "F", " "),
+                ("B", "02", "P", " "),
+                ("C", "03", "F", "partial in 5'"),
+                ("D", "04", "ORF", " "),
+            )
+        ) + (
+            ">E|IGHJ1*01|Homo sapiens|F|J-REGION|1..42|42 nt|1| | | | |42+0=42| | |\n"
+            "TGGGGTCAGGGTACCCTGGTGACCGTGAGCAGCGCCACCAAG\n"
+        )
+        aa, nt = {}, {}
+        _accumulate_buckets(fasta, None, aa, nt)
+        _write_buckets(aa, tmp_path, nt, tmp_path)
+        (tmp_path / "alignments").mkdir()
+        formatting.main(work_dir=tmp_path, exclude_pseudogenes=True, exclude_partial="5prime")
+        db = json.loads((tmp_path / "alignments" / "database.json").read_text())
+        assert set(db["V_nt"]["H"]["Homo sapiens"]) == set(db["V"]["H"]["Homo sapiens"])
+        assert set(db["V"]["H"]["Homo sapiens"]) == {"IGHV1-1*01"}
+
     def test_unflagged_header_is_unchanged(self):
         from gracer.germline_db._imgt import make_header
 
@@ -740,13 +950,13 @@ class TestPartialFlag:
         ],
     )
     def test_config_values(self, value, mode):
-        from gracer.germline_db.builder.steps import _partial_mode
+        from gracer.germline_db.builder.config import _partial_mode
 
         assert _partial_mode(value) == mode
 
     def test_config_rejects_unknown_value(self):
         from gracer.exceptions import DatabaseError
-        from gracer.germline_db.builder.steps import _partial_mode
+        from gracer.germline_db.builder.config import _partial_mode
 
         with pytest.raises(DatabaseError, match="exclude_partial"):
             _partial_mode("3prime")
@@ -797,3 +1007,132 @@ class TestJFrame:
         c = _classify_record(header, None)
         assert c is not None and c.j_frame == 0
         assert [aa for _, aa in _aa_records(c, self.IGLJ2A)] == ["VVFGGGTKLTVL"]
+
+
+class TestGenedbRequestedLabels:
+    """A label GENE-DB does not carry builds nothing, so it fails, and names
+    the label that was probably meant."""
+
+    CARRIED = {"Homo sapiens", "Mus musculus", "Mus musculus_C57BL/6", "Vicugna pacos"}
+
+    def _check(self, *labels):
+        from gracer.germline_db.sources.genedb import _check_labels_carried
+
+        _check_labels_carried(labels, self.CARRIED)
+
+    def test_carried_labels_pass(self):
+        self._check("Homo sapiens", "Mus musculus_C57BL/6")
+
+    def test_wrong_case_suggests_the_carried_spelling(self):
+        with pytest.raises(ValueError, match=r"'homo sapiens' \(did you mean 'Homo sapiens'\?\)"):
+            self._check("homo sapiens")
+
+    def test_typo_suggests_close_labels(self):
+        with pytest.raises(ValueError, match=r"'Homo sapien' \(did you mean 'Homo sapiens'\?\)"):
+            self._check("Homo sapien", "Mus musculus")
+
+    def test_main_fails_on_a_label_the_release_lacks(self, monkeypatch, tmp_path):
+        from gracer.germline_db.sources import genedb as fetch_genedb
+
+        monkeypatch.setattr(fetch_genedb, "resolve_release", lambda v: "2026-05-11_stub")
+        monkeypatch.setattr(
+            fetch_genedb,
+            "download_nt_fasta",
+            lambda d: ">A|IGHV1-2*01|Homo sapiens|F|V-REGION|||||||||| | \nATG\n",
+        )
+        with pytest.raises(ValueError, match="'Homo sapien'"):
+            fetch_genedb.main(species=[{"label": "Homo sapien"}], output_dir=tmp_path)
+
+
+def test_genedb_missing_date_lists_nearest_not_all():
+    from gracer.germline_db.sources.genedb import nearest_dates
+
+    dates = ["2013-01-20", "2020-01-31", "2026-08-31", "2026-09-07", "2026-09-14", "2026-09-21"]
+    assert nearest_dates(dates, "2026-09-10") == [
+        "2026-08-31",
+        "2026-09-07",
+        "2026-09-14",
+        "2026-09-21",
+    ]
+    assert nearest_dates(dates, "2000-01-01") == ["2013-01-20", "2020-01-31"]
+    assert nearest_dates(dates, "2030-01-01") == ["2026-09-14", "2026-09-21"]
+
+
+def test_non_json_reply_names_the_source_and_likely_cause():
+    import json
+
+    from gracer.exceptions import DatabaseError
+    from gracer.germline_db.builder.steps import _fetch_errors
+
+    with pytest.raises(DatabaseError, match="IMGT/GENE-DB download failed: .*proxy"):
+        with _fetch_errors("IMGT/GENE-DB", "IMGT/GENE-DB"):
+            raise json.JSONDecodeError("Expecting value", "<html>", 0)
+
+
+@pytest.mark.parametrize(
+    "exc", [KeyError("species"), OSError(28, "No space left on device")], ids=repr
+)
+def test_unexpected_errors_are_not_called_download_failures(exc):
+    """A bug or a full disk while writing the fetched FASTAs used to be
+    reported as '<source> download failed', with the traceback hidden."""
+    from gracer.germline_db.builder.steps import _fetch_errors
+
+    with pytest.raises(type(exc)):
+        with _fetch_errors("IMGT/GENE-DB", "IMGT/GENE-DB"):
+            raise exc
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        pytest.param(requests.HTTPError("503 Server Error"), id="http_error"),
+        pytest.param(RuntimeError("No releases found"), id="no_releases"),
+    ],
+)
+def test_source_errors_still_name_the_source(exc):
+    from gracer.exceptions import DatabaseError
+    from gracer.germline_db.builder.steps import _fetch_errors
+
+    with pytest.raises(DatabaseError, match="IMGT/GENE-DB download failed"):
+        with _fetch_errors("IMGT/GENE-DB", "IMGT/GENE-DB"):
+            raise exc
+
+
+def test_release_without_a_fasta_is_a_source_error(monkeypatch):
+    from gracer.exceptions import DatabaseError
+    from gracer.germline_db.builder.steps import _fetch_errors
+    from gracer.germline_db.sources import genedb
+
+    monkeypatch.setattr(genedb, "fetch_text", lambda url: None)
+    with pytest.raises(DatabaseError, match="download failed: No FASTA"):
+        with _fetch_errors("IMGT/GENE-DB", "IMGT/GENE-DB"):
+            genedb.download_nt_fasta("2026-09-14")
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        pytest.param(lambda gz: gz[:20], id="cut_off"),  # EOFError
+        pytest.param(lambda gz: gz[:10] + bytes(len(gz) - 10), id="bad_deflate"),  # zlib.error
+        pytest.param(lambda gz: gz[:-8] + bytes(8), id="bad_crc"),  # gzip.BadGzipFile
+    ],
+)
+def test_a_damaged_gzip_download_is_a_source_failure(damage):
+    """A truncated or corrupt gzip reply is the source's fault, so it is
+    reported as a failed download naming the URL, not as a traceback."""
+    import gzip
+    import re
+    from unittest import mock
+
+    from gracer.exceptions import DatabaseError
+    from gracer.germline_db.builder.steps import _fetch_errors
+    from gracer.germline_db.sources import _http
+
+    gz = gzip.compress(b">IGHV1-2*01\n" + b"CAGGTGCAG" * 200)
+    resp = mock.Mock(status_code=200, content=damage(gz))
+    url = "https://example.org/IMGTGENEDB-ReferenceSequences.fasta.gz"
+    match = f"IMGT/GENE-DB download failed: .*{re.escape(url)}"
+    with mock.patch.object(_http.session, "get", return_value=resp):
+        with pytest.raises(DatabaseError, match=match):
+            with _fetch_errors("IMGT/GENE-DB", "IMGT/GENE-DB"):
+                _http.fetch_text(url)

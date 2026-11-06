@@ -93,7 +93,9 @@ class Scheme:
     insertion_states: frozenset[int] = frozenset()
     #: AHo numbers one residue past the end of the IMGT domain: when this
     #: position's predecessor is the last numbered residue and the sequence
-    #: carries on, the next residue takes it.
+    #: carries on, the next residue takes it, unless it is a stop (*): a stop
+    #: after a complete light chain's last J residue is the translated
+    #: constant region or a tag, not part of the domain.
     extend_to: int | None = None
 
     # Per-state lookups, indexed by IMGT state 1–128 (index 0 unused), as

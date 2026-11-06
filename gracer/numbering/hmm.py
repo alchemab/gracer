@@ -33,7 +33,7 @@ from ..annotation.germline import (
 from ..exceptions import AlignmentError, DatabaseError
 from ..germline_db import key_to_label
 from ..loci import IG_CHAINS
-from ..paths import HMM_DIR
+from ..paths import HMM_DIR, INSTALL_MARKER
 from . import DELETE, INSERT, MATCH, AlignmentResult, StateVector, is_alignable
 
 
@@ -123,6 +123,10 @@ def _get_hmms(
     cache_key = (restrict, species)
     if cache_key not in _hmm_cache:
         hmm_file_path = HMM_DIR / "germline.hmm"
+        if INSTALL_MARKER.exists():
+            from ..germline_db.builder.config import interrupted_install_message
+
+            raise DatabaseError(interrupted_install_message(HMM_DIR.parent))
         if not hmm_file_path.exists():
             from ..germline_db.builder.config import missing_database_message
 
@@ -140,6 +144,13 @@ def _get_hmms(
                 hmms.append(hmm)
         _hmm_cache[cache_key] = hmms
     return _hmm_cache[cache_key]
+
+
+def _forget_database() -> None:
+    """Drop the HMMs read from the database and the lengths read from its
+    germlines; see germline_db.builder.pipeline._forget_loaded_database."""
+    _hmm_cache.clear()
+    get_hmm_length.cache_clear()
 
 
 @functools.cache
@@ -462,11 +473,13 @@ def run_hmmer(
 
     alphabet = pyhmmer.easel.Alphabet.amino()
     seq_block: pyhmmer.easel.DigitalSequenceBlock[pyhmmer.easel.Alphabet]
+    # Named by position: hmmsearch reports hits by sequence name, and the
+    # caller's names need not be unique.
     seq_block = pyhmmer.easel.DigitalSequenceBlock(
         alphabet,
         (
-            pyhmmer.easel.TextSequence(name=name.encode(), sequence=seq).digitize(alphabet)
-            for name, seq in sequence_list
+            pyhmmer.easel.TextSequence(name=str(i).encode(), sequence=seq).digitize(alphabet)
+            for i, (_, seq) in enumerate(sequence_list)
         ),
     )
 
@@ -485,7 +498,6 @@ def run_hmmer(
 
     effective_cpus = ncpu if ncpu else (os.cpu_count() or 1)
     if hmms and len(hmms) < effective_cpus:
-        name_to_idx = {name: i for i, (name, _) in enumerate(sequence_list)}
         per_seq_pairs: list[list[tuple[str, Any]]] = [[] for _ in sequence_list]
         for hmm, tophits in zip(
             hmms,
@@ -501,7 +513,7 @@ def run_hmmer(
         ):
             hmm_name = _as_str(hmm.name)
             for hit in tophits:
-                per_seq_pairs[name_to_idx[hit.name]].append((hmm_name, hit))
+                per_seq_pairs[int(hit.name)].append((hmm_name, hit))
     else:
         per_seq_pairs = [
             [(_as_str(hit.name), hit) for hit in tophits]

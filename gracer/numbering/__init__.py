@@ -7,15 +7,17 @@ from typing import Any, cast
 
 import numpy as np
 
-# Characters pyhmmer's amino alphabet digitizes: residue letters in either
-# case, and its gap and stop marks. Mapped to None, so translate() deletes
-# them and leaves only what no backend can align.
-_ALIGNABLE = {ord(c): None for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz*-._~"}
+# Residue letters in either case and the stop mark. Mapped to None, so
+# translate() deletes them and leaves only what no backend can align.
+# pyhmmer also digitizes its gap marks (-._~), but an aligner reads each as a
+# residue: a gapped row would be numbered with its gaps occupying states and
+# coordinates that count them, so it is left unannotated instead.
+_ALIGNABLE = {ord(c): None for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz*"}
 
 
 def unalignable_chars(sequence: str) -> str:
     """The characters of ``sequence`` no backend can align (digits,
-    whitespace, other punctuation, non-ASCII), in sequence order; "" when
+    whitespace, gaps and other punctuation, non-ASCII), in sequence order; "" when
     there are none. Such a sequence is not aligned and gets no domains."""
     return sequence.translate(_ALIGNABLE)
 

@@ -26,12 +26,44 @@ os.environ["GRACER_DB_DIR"] = str(_TEST_DB_ROOT / "database")
 os.environ["_TYPER_FORCE_DISABLE_TERMINAL"] = "1"
 
 import pytest  # noqa: E402
+import requests  # noqa: E402
 from typer.testing import CliRunner  # noqa: E402
 
 from gracer.cli import app  # noqa: E402
 from gracer.paths import DB_DIR as _DB_DIR  # noqa: E402
 
 _TEST_CONFIG = Path(__file__).parent / "test_build_config.yml"
+
+
+def _upstream_unreachable(exc: BaseException | None) -> bool:
+    """True if *exc* (or what it was raised from) is an upstream outage.
+
+    A fetch raises the requests error itself; a build wraps it in
+    DatabaseError("Could not reach …"), which the CLI tests then see in the
+    output their exit-code assertion prints.
+    """
+    while exc is not None:
+        if isinstance(exc, (requests.ConnectionError, requests.Timeout)):
+            return True
+        if "Could not reach" in str(exc):
+            return True
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item):
+    """Skip a ``network`` test whose upstream source is down or timing out.
+
+    OGRDB and IMGT have outages that have nothing to do with gracer; only a
+    failure to connect is skipped, so a changed upstream API still fails.
+    """
+    try:
+        return (yield)
+    except Exception as exc:
+        if item.get_closest_marker("network") and _upstream_unreachable(exc):
+            pytest.skip(f"upstream unreachable: {exc.__class__.__name__}: {exc}"[:300])
+        raise
 
 
 def _snapshot_db(dest: Path) -> None:

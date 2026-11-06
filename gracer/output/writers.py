@@ -6,6 +6,7 @@ the one writer (parallel_writer.write_row_batches).
 
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING, Any, Iterable, Iterator, Sequence
 
 if TYPE_CHECKING:
@@ -42,7 +43,7 @@ def _row_batches(
 
 def _stream_write(
     results: Iterable["SequenceResult"],
-    outfile: str,
+    outfile: str | os.PathLike[str],
     fmt: str,
     annotate_regions: bool,
     chunk_size: int,
@@ -51,7 +52,7 @@ def _stream_write(
 
     write_row_batches(
         _row_batches(results, annotate_regions),
-        outfile,
+        os.fspath(outfile),
         fmt,
         annotate_regions=annotate_regions,
         chunk_size=chunk_size,
@@ -60,7 +61,7 @@ def _stream_write(
 
 def airr_tsv_output(
     results: Iterable["SequenceResult"],
-    outfile: str,
+    outfile: str | os.PathLike[str],
     annotate_regions: bool = False,
     chunk_size: int = 50_000,
 ) -> None:
@@ -76,7 +77,8 @@ def airr_tsv_output(
                        result's own, or its 0-based index when it has none.
     outfile          : destination path, or ``"-"`` for stdout.
     annotate_regions : when True, append fwr1_aa … fwr4_aa columns.
-    chunk_size       : rows buffered per intermediate spill (memory/IO tradeoff).
+    chunk_size       : rows buffered per intermediate spill (a positive integer;
+                       memory/IO tradeoff).
 
     Every input sequence yields at least one row. Sequences that did not reach
     the HMM bitscore threshold appear with empty domain columns; their
@@ -93,7 +95,7 @@ def airr_tsv_output(
 
 def airr_csv_output(
     results: Iterable["SequenceResult"],
-    outfile: str,
+    outfile: str | os.PathLike[str],
     annotate_regions: bool = False,
     chunk_size: int = 50_000,
 ) -> None:
@@ -114,7 +116,7 @@ def airr_csv_output(
 
 def airr_parquet_output(
     results: Iterable["SequenceResult"],
-    outfile: str,
+    outfile: str | os.PathLike[str],
     annotate_regions: bool = False,
     chunk_size: int = 50_000,
 ) -> None:
@@ -128,6 +130,7 @@ def airr_parquet_output(
 
     Peak memory is bounded by ``chunk_size`` rows.
     """
+    outfile = os.fspath(outfile)
     if outfile == "-":
         raise ValueError(
             "Parquet output does not support stdout ('-'); use --outfile with a file path."

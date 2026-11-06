@@ -17,10 +17,11 @@ from typing import Any, Callable, NamedTuple
 from ..models import SequenceResult
 from ..numbering.hmm import _get_hmms, run_hmmer, species_filter
 
-# Numba-free: safe to import eagerly. The three names that do need numba
-# (predict_scan_targets, _process_sequence, run_profile_nw) are imported inside
-# the functions that call them, so a process that never touches an NW kernel
-# never pays numba's ~44 MB. hmmer pool workers are exactly that case —
+# Numba-free: safe to import eagerly. The names that do need numba
+# (_process_sequence, run_profile_nw, and predict_scan_targets, which
+# scan_targets hands a large batch) are imported inside the functions that
+# call them, so a process that never touches an NW kernel never pays numba's
+# ~44 MB. hmmer pool workers are exactly that case —
 # pre-classification runs in the parent — which saves ~395 MB at ncpu=10.
 from ..numbering.profiles import (
     CHAIN_BUCKETS,
@@ -28,6 +29,7 @@ from ..numbering.profiles import (
     ProfileBuckets,
     bucket_profiles,
     get_filtered_profiles,
+    scan_targets,
 )
 from ..output.columns import Layout, present_meta
 from ..output.columns import from_results as columns_from_results
@@ -67,7 +69,7 @@ def _spans_buckets(restrict: frozenset[str] | set[str]) -> bool:
 
 
 # A pre-classifier prediction: the chain-class bucket and the species within it
-# worth scanning (profile_nw.predict_scan_targets), or None for the full set.
+# worth scanning (profiles.scan_targets), or None for the full set.
 _ScanTarget = tuple[str, frozenset[str]] | None
 
 
@@ -280,11 +282,7 @@ def _hmm_pool_batch(
     an assumption, so the policy stays at the call sites.
     """
     if pre_profiles is not None:
-        # Imported here, not at module scope: this pulls numba (~44 MB),
-        # which nothing else on the hmmer path needs.
-        from ..numbering.profile_nw import predict_scan_targets
-
-        preds: list[_ScanTarget] = predict_scan_targets(
+        preds: list[_ScanTarget] = scan_targets(
             [s for _, s in batch_seqs],
             pre_profiles,
             ncpu,
@@ -318,7 +316,9 @@ def _collector(
         get = pool.map_async(fn, chunk_args)
     else:
         handle = pool.map_async(fn, chunk_args)
-        get = handle.get
+
+        def get() -> Any:
+            return pool.collect(handle)
 
     def collect() -> Any:
         outputs = get()
@@ -420,12 +420,7 @@ def _hmmer_scan_batch(
             restrict=user_restrict,
         )
 
-    # Imported here, not at module scope: this pulls numba (~44 MB). Only a
-    # narrowable scan reaches it; one species in one bucket returns above and
-    # never loads numba at all.
-    from ..numbering.profile_nw import predict_scan_targets
-
-    predictions = predict_scan_targets([seq for _, seq in batch_seqs], pre_profiles, ncpu)
+    predictions = scan_targets([seq for _, seq in batch_seqs], pre_profiles, ncpu)
     return _run_hmmer_grouped(
         batch_seqs,
         predictions,

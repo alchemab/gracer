@@ -14,9 +14,10 @@ from ..annotation.germline import (
     _ensure_loaded,
     all_species,
     j_cdr3_end_motifs,
+    usual_j_end,
     v_layout_alleles,
 )
-from ..exceptions import SchemeError
+from ..exceptions import DatabaseError, SchemeError
 from ..loci import (
     ALL_CHAINS,
     CHAIN_TYPE_TO_LOCUS,
@@ -32,6 +33,7 @@ from ..numbering.compact import _CompactNumbering
 from ..numbering.germline_layout import transfer_layout
 from ..numbering.schemes import SCHEMES, Scheme, number_batch
 from ..output.regions import CDR_DEFINITIONS, SCHEME_CDR_DEFINITION, extract_regions
+from ..paths import DB_DIR, INSTALL_MARKER
 
 logger = logging.getLogger(__name__)
 
@@ -152,7 +154,8 @@ def _canonical_species(species: Iterable[str] | None) -> list[str] | None:
 
     TypeError for a bare string, which the profile filters would read as its
     letters; ValueError for a name the database does not hold, which would
-    otherwise remove every profile and number nothing.
+    otherwise remove every profile and number nothing; DatabaseError when no
+    database is built.
     """
     if species is None:
         return None
@@ -165,6 +168,22 @@ def _canonical_species(species: Iterable[str] | None) -> list[str] | None:
     if not names:
         return None
     known = available_species()
+    if not known:
+        # No species means no database is built: the germline loader
+        # returns quietly without database.json. Raise the HMM loader's
+        # error (build one, or an install was interrupted) rather than
+        # "Unknown species ... The germline database holds: ." over an
+        # empty list.
+        from ..germline_db.builder.config import (
+            interrupted_install_message,
+            missing_database_message,
+        )
+
+        raise DatabaseError(
+            interrupted_install_message(DB_DIR)
+            if INSTALL_MARKER.exists()
+            else missing_database_message(DB_DIR)
+        )
     lookup = {_species_key(s): s for s in known}
     resolved: list[str] = []
     for name in names:
@@ -189,13 +208,19 @@ def _resolve_restrict(restrict: Iterable[str] | None, scheme: str) -> frozenset[
     reach the scheme dispatch and raise SchemeError, failing the whole run
     because of one off-target hit. Skipping those chains matches what the CLI
     has always done and treats the scheme choice as the statement of intent it
-    is. An explicit ``restrict`` is always honoured — asking for a TCR chain
-    under Chothia still raises, which is the right answer for a direct request.
+    is. An explicit ``restrict`` is honoured, but asking for a TCR chain under
+    Chothia raises SchemeError here, as the CLI does, rather than once a TCR
+    domain reaches the scheme dispatch after the input has been read.
     """
     chains = _as_chain_set(restrict)
-    if chains is not None:
-        return chains
-    return _DEFAULT_ALLOW if scheme.lower() in _TCR_CAPABLE_SCHEMES else IG_CHAINS
+    tcr_capable = scheme.lower() in _TCR_CAPABLE_SCHEMES
+    if chains is None:
+        return _DEFAULT_ALLOW if tcr_capable else IG_CHAINS
+    if chains - IG_CHAINS and not tcr_capable:
+        raise SchemeError(
+            f"TCR chains can only be numbered with IMGT or AHo schemes, not {scheme!r}."
+        )
+    return chains
 
 
 def _validate_cdr_definition(cdr_definition: str | None, scheme: str) -> str | None:
@@ -414,6 +439,19 @@ def _apply_germline_layouts(
             numbered[k] = r
 
 
+def _following_residues(result: SequenceResult, i: int, end: int | None = None) -> str:
+    """The residues after domain *i* of *result* (after *end* when given), up
+    to the next domain or the end of the read: where stop_codon looks for a
+    stop and the C call for a constant region. An scFv's VH is followed by
+    its linker, not VL."""
+    domain = result.domains[i]
+    end = domain.end if end is None else end
+    if end is None:
+        return ""
+    stop = result.domains[i + 1].start if i + 1 < len(result.domains) else None
+    return result.sequence[end + 1 : stop]
+
+
 def number_sequences_from_alignment(
     sequences: list[tuple[str, str]],
     alignments: list[Any],
@@ -432,11 +470,11 @@ def number_sequences_from_alignment(
     Apply a numbering scheme to sequences already aligned by run_hmmer.
     Returns list[SequenceResult].
 
-    ``assign_d_gene``, ``assign_c_gene``, ``fill_fwr1``, ``mutations``,
-    and the ``top_*`` counts imply ``assign_germline``: D and C calls are
-    scored against the species of the winning V gene, and the FWR1 fill, the
-    mutation lists and the top-allele and top-gene lists are read from V/J
-    scoring, so they need it to run.
+    ``assign_d_gene``, ``assign_c_gene``, ``fill_fwr1``, ``mutations`` and
+    ``top_germlines`` imply ``assign_germline``: D and C calls are scored
+    against the species of the winning V gene, and the FWR1 fill, the
+    mutation lists and the top-germline lists are read from V/J scoring, so
+    they need it to run.
 
     ``cdr_definition`` (validated, and None when it is the scheme's own; see
     :func:`_validate_cdr_definition`) numbers each domain a second time under
@@ -461,7 +499,6 @@ def number_sequences_from_alignment(
         zip(sequences, alignments)
     ):
         for d_idx, (state_vector, details) in enumerate(zip(state_vectors, details_list)):
-            details["scheme"] = scheme
             if not len(state_vector) or details["chain_type"] not in restrict:
                 continue
             vnar_elsewhere = not scheme_supports_species(scheme, details.get("species")) or (
@@ -534,8 +571,10 @@ def number_sequences_from_alignment(
             sequences, alignments, skipped
         )
     ]
-    # (result index, domain index, germline input) for each domain to assign.
+    # (result index, domain index, germline input) for each domain to assign,
+    # and in imgt_ends the last residue its IMGT numbering reaches.
     pending_germline: list[tuple[int, int, _DomainSpec]] = []
+    imgt_ends: list[int | None] = []
     for k, (
         (r_idx, state_vector, seq, ct, details, top_score),
         (numbering, start, end),
@@ -571,11 +610,13 @@ def number_sequences_from_alignment(
                         seq,
                         ct,
                         cdr3_aa=result.domains[-1].cdr3_aa or "",
-                        c_tail_aa=seq[end + 1 :] if end is not None else "",
+                        # Set below, once the next domain is known.
+                        c_tail_aa="",
                         sp_hint=details["species"],
                     ),
                 )
             )
+            imgt_ends.append(imgt_numbered[k][2])
         # Set after the germline input above, which reads the scheme's CDR3:
         # D calls do not depend on the CDR definition.
         if cdr_definition is not None:
@@ -587,15 +628,21 @@ def number_sequences_from_alignment(
             )
 
     # Each domain's following residues, up to the next domain or the end of
-    # the read, for stop_codon.
+    # the read, for stop_codon; and where its species' J genes usually end,
+    # for truncation_cterm when there is no J call.
     for result in results:
-        for domain, following in zip(result.domains, result.domains[1:] + [None]):
-            if domain.end is not None:
-                stop = following.start if following is not None else None
-                domain._stop_after = "*" in result.sequence[domain.end + 1 : stop]
+        for i, domain in enumerate(result.domains):
+            domain._usual_j_end = usual_j_end(domain.chain_type, domain.species)
+            domain._stop_after = "*" in _following_residues(result, i)
 
     # Phase 2: batch germline assignment across all collected domains at once
     if pending_germline:
+        # The C region follows the IMGT domain, which AHo's extend_to
+        # position can overrun by a residue.
+        pending_germline = [
+            (r, d, spec._replace(c_tail_aa=_following_residues(results[r], d, imgt_end)))
+            for (r, d, spec), imgt_end in zip(pending_germline, imgt_ends)
+        ]
         _t_germ = time.perf_counter()
         germline_results = _batch_germline_assignment(
             [spec for _, _, spec in pending_germline],

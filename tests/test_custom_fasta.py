@@ -215,6 +215,26 @@ class TestProcessCustomFasta:
         assert "IGHV1-1*01" in content
         assert _make_aa_v_seq() in content
 
+    @pytest.mark.offline
+    def test_five_field_header_reaches_the_database(self, tmp_path):
+        """The reader accepts a header cut after the region (its own hint
+        shows one), and the formatter used to skip the record it wrote as
+        malformed, for want of IMGT's partial field."""
+        from gracer.germline_db.alignments.formatting import read_alignment
+
+        fasta = tmp_path / "genes.fasta"
+        fasta.write_text(f">X1|IGHV1-1*01|Felis catus|F|V-REGION\n{_make_aa_v_seq()}\n")
+        process_custom_fasta(fasta, tmp_path)
+
+        records = read_alignment(
+            tmp_path / "fasta" / "Felis_catus_HV.fasta",
+            read_all=True,
+            region_name="V-REGION",
+            exclude_pseudogenes=True,
+            exclude_partial="5prime",
+        )
+        assert records == {("Felis catus", "IGHV1-1*01"): _make_aa_v_seq()}
+
     def test_nt_auto_detected_and_translated(self, tmp_path):
         fasta = tmp_path / "genes.fasta"
         _write_fasta(fasta, "Felis catus", "H", use_nt=True)
@@ -976,3 +996,52 @@ class TestUnreadableInput:
         f = self._write(tmp_path, b"\xef\xbb\xbf" + self._valid_record())
         written = process_custom_fasta(file_path=str(f), output_dir=str(tmp_path / "out"))
         assert written == {"Homo_sapiens"}
+
+    @pytest.mark.offline
+    def test_non_ascii_header_round_trips_as_utf8(self, tmp_path):
+        """The input is read as UTF-8, but the per-species FASTA was written
+        and read back in the locale's encoding: on Windows (cp1252, cp1250) a
+        character the code page lacks failed the build with
+        UnicodeEncodeError."""
+        from gracer.germline_db.alignments.formatting import read_alignment
+
+        header = "XαÐ1|IGHV1-1*01|Homo sapiens|F|V-REGION|x|x"
+        f = self._write(tmp_path, f">{header}\n{_make_aa_v_seq()}\n".encode())
+        process_custom_fasta(file_path=str(f), output_dir=str(tmp_path / "out"))
+
+        out = tmp_path / "out" / "fasta" / "Homo_sapiens_HV.fasta"
+        assert f">{header}" in out.read_bytes().decode("utf-8")
+        assert list(read_alignment(out, read_all=True, region_name="V-REGION")) == [
+            ("Homo sapiens", "IGHV1-1*01")
+        ]
+
+
+class TestBuildFiltersApplyFirst:
+    """A file downloaded from IMGT carries pseudogenes that are not IMGT-gapped;
+    the build's filters drop them, so they must not fail the build first."""
+
+    def _write(self, path, *, pseudo_functionality="P"):
+        ok_v = _imgt_header("X1", "IGHV1-1*01", "Homo sapiens", "V-REGION")
+        pseudo_v = _imgt_header(
+            "X2", "IGHV1-2*01", "Homo sapiens", "V-REGION", functionality=pseudo_functionality
+        )
+        j = _imgt_header("X3", "IGHJ1*01", "Homo sapiens", "J-REGION")
+        path.write_text(
+            f">{ok_v}\n{_make_aa_v_seq()}\n>{pseudo_v}\nKKKK\n>{j}\n{_make_aa_j_seq()}\n"
+        )
+
+    def test_filtered_pseudogene_is_skipped_not_rejected(self, tmp_path):
+        fasta = tmp_path / "in.fa"
+        self._write(fasta)
+        with pytest.raises(CustomFastaError, match="not IMGT-gapped"):
+            process_custom_fasta(fasta, tmp_path / "out")
+        process_custom_fasta(fasta, tmp_path / "out2", exclude_pseudogenes=True)
+        written = (tmp_path / "out2" / "fasta" / "Homo_sapiens_HV.fasta").read_text()
+        assert "IGHV1-1*01" in written and "IGHV1-2*01" not in written
+
+    def test_everything_filtered_says_which_filter(self, tmp_path):
+        fasta = tmp_path / "in.fa"
+        header = _imgt_header("X1", "IGHV1-1*01", "Homo sapiens", "V-REGION", functionality="P")
+        fasta.write_text(f">{header}\n{_make_aa_v_seq()}\n")
+        with pytest.raises(CustomFastaError, match="removed by the build filters"):
+            process_custom_fasta(fasta, tmp_path / "out", exclude_pseudogenes=True)

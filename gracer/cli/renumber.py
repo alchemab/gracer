@@ -5,7 +5,7 @@ from typing import Annotated
 
 import typer
 
-from gracer.cli.common import _die, _err, app
+from gracer.cli.common import _USER_ERRORS, _die, _err, app
 from gracer.cli.run import Locus, Scheme, _resolve_restrict, _resolve_species
 
 
@@ -92,7 +92,9 @@ def renumber(
     Residues of each numbered domain take their position under --scheme.
     Residues before the first domain count down to 0, residues after a domain
     continue past the scheme's last position, and each further domain in a
-    chain (scFv) is offset by 1000. Other chains are left as they are; only
+    chain (scFv) is offset by 1000. Residues the file lists as missing
+    (mmCIF _pdbx_poly_seq_scheme, PDB REMARK 465) are numbered in place, so a
+    gap does not shift its neighbours. Other chains are left as they are; only
     the first model is written.
     """
     if not Path(input_file).is_file():
@@ -125,20 +127,19 @@ def renumber(
             result.save(outfile)
         if map_file is not None:
             result.save_mapping(map_file)
-    except typer.Exit:
-        raise
-    except Exception as e:
+    except _USER_ERRORS as e:
         _die(str(e))
 
-    numbered = [cid for cid, r in result.chains.items() if r.domains]
+    numbered = list(dict.fromkeys(r.chain for r in result.residues if r.domain is not None))
     if not numbered:
         _err.print("[yellow]Warning:[/yellow] no chain was numbered; the structure is unchanged.")
     for b in result.chain_breaks:
         _err.print(
             f"[yellow]Warning:[/yellow] chain {b.chain} has a break inside domain {b.domain} "
             f"between residues {b.before[0]}{b.before[1].strip()} and "
-            f"{b.after[0]}{b.after[1].strip()} ({b.distance} Å, missing density). Only the "
-            "observed residues were numbered, so numbers next to the gap may be shifted."
+            f"{b.after[0]}{b.after[1].strip()} ({b.distance} Å, missing density the file "
+            "does not list). Only the observed residues were numbered, so numbers next to "
+            "the gap may be shifted."
         )
     if outfile is not None:
         _err.print(

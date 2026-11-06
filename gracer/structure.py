@@ -5,7 +5,13 @@
 position under the scheme, so structures can be compared position by
 position. Nothing about the numbering itself is specific to structures: a
 domain's numbered residues are exactly ``sequence[start:end + 1]`` in order,
-so sequence index *i* is the *i*-th protein residue of the chain.
+so sequence index *i* is the *i*-th residue of the chain as deposited.
+
+Residues missing from the model (no density) are part of that sequence when
+the file lists them (mmCIF ``_pdbx_poly_seq_scheme``, PDB ``REMARK 465``): a
+CDR's numbering depends on its length, so numbering only the observed
+residues shifts the ones next to a gap. They take their numbers in the
+alignment and are then left out, as they are absent from the model.
 
 Residues outside a numbered domain keep a number that cannot collide:
 
@@ -18,19 +24,23 @@ Residues outside a numbered domain keep a number that cannot collide:
   offset by 1000, so an scFv's second domain starts at 1001 and the linker
   continues the first domain's numbering.
 
-Chains with no numbered domain are left untouched. Hetero residues that are
-not amino acids (waters, ligands) keep their numbers, except one whose number
-a protein residue now holds, which moves past the chain's highest number.
-Only the first model is kept.
+Chains with no numbered domain are left untouched. A domain the scheme cannot
+number in one-letter insertion codes is an error, not a chain left as it was,
+so a renumbered structure is always complete. Hetero residues that
+are not amino acids (waters, ligands) keep their numbers, except one whose
+number a protein residue now holds, which moves past the chain's highest
+number. Only the first model is kept.
 """
 
 from __future__ import annotations
 
 import gzip
 import io
+import warnings
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Any, Iterable
+from typing import IO, TYPE_CHECKING, Any, Iterable, NamedTuple
 
 from .exceptions import AlignmentError, GracerError, SchemeError
 from .loci import CHAIN_TYPE_TO_LOCUS
@@ -56,6 +66,17 @@ _FORMATS = {".pdb": "pdb", ".ent": "pdb", ".cif": "cif", ".mmcif": "cif"}
 ResidueId = tuple[int, str]
 
 
+class _Missing(NamedTuple):
+    """A residue of the deposited sequence that the model lacks; stands in
+    for a Biopython residue where only ``id`` and the name are read."""
+
+    resname: str
+    id: tuple[str, int, str]
+
+    def get_resname(self) -> str:
+        return self.resname
+
+
 @dataclass(frozen=True)
 class ResidueMapping:
     """One residue of a renumbered chain: its id before and after.
@@ -77,7 +98,8 @@ class ResidueMapping:
 @dataclass(frozen=True)
 class ChainBreak:
     """Two residues adjacent in a domain's sequence but not bonded in the
-    structure (missing density). ``before`` / ``after`` are original ids."""
+    structure: missing density the file does not list, so the numbers next to
+    it may be shifted. ``before`` / ``after`` are original ids."""
 
     chain: str
     domain: int
@@ -91,9 +113,10 @@ class RenumberedStructure:
     """What :func:`renumber` returns.
 
     ``structure`` is the renumbered Biopython structure; ``chains`` holds the
-    numbering result of every protein chain, keyed by chain id; ``residues``
-    maps each protein residue of a numbered chain to its new id, plus any
-    hetero residue (water, ligand) that had to move.
+    numbering result of every protein chain, keyed by chain id, for its
+    deposited sequence (missing residues included when the file lists them);
+    ``residues`` maps each protein residue of a renumbered chain to its new
+    id, plus any hetero residue (water, ligand) that had to move.
     """
 
     structure: Structure
@@ -104,7 +127,11 @@ class RenumberedStructure:
 
     def save(self, path: str | Path | IO[str], fmt: str | None = None) -> None:
         """Write the structure as PDB or mmCIF (``fmt`` "pdb" / "cif"), by
-        default inferred from the file extension; ``.gz`` compresses."""
+        default inferred from the file extension; ``.gz`` compresses.
+
+        The coordinates are written, with the unit cell and space group when
+        the input file had them; other header records (SEQRES, disulfides,
+        secondary structure, other mmCIF categories) are not."""
         if fmt is None:
             if not isinstance(path, (str, Path)):
                 raise GracerError("Pass fmt='pdb' or fmt='cif' when writing to a stream.")
@@ -121,11 +148,15 @@ class RenumberedStructure:
         # PDBIO seeks in its handle, which a pipe cannot do.
         buf = io.StringIO()
         writer.save(buf)
+        text = buf.getvalue()
+        cell = getattr(self.structure, "header", {}).get("cell")
+        if cell is not None:
+            text = _cryst1(cell) + text if fmt == "pdb" else text + _cif_cell(cell)
         if isinstance(path, (str, Path)):
             with _open(path, "wt") as fh:
-                fh.write(buf.getvalue())
+                fh.write(text)
         else:
-            path.write(buf.getvalue())
+            path.write(text)
 
     def save_mapping(self, path: str | Path | IO[str]) -> None:
         """Write ``residues`` as TSV, one row per residue."""
@@ -182,14 +213,17 @@ def renumber(
     backends number every domain of a multi-domain chain.
     See the module docstring for how residues outside a domain are numbered.
 
-    Gaps in the structure (missing density) are numbered as the observed
-    sequence: the alignment treats the missing residues as deletions, which
-    places the residues either side correctly in all but unusual cases. Every
-    such gap inside a domain is listed in ``chain_breaks``.
+    Residues with no density are numbered as part of the deposited sequence
+    when the file lists them (mmCIF ``_pdbx_poly_seq_scheme``, PDB
+    ``REMARK 465``, or a Biopython structure's ``header["missing_residues"]``).
+    A gap the file does not account for is numbered from the observed residues
+    alone, so the residues next to it can shift by a position or two; each
+    one inside a domain is listed in ``chain_breaks``.
 
-    Raises SchemeError when a residue would need a two-letter insertion code
-    (more than 26 insertions at one position), which PDB and mmCIF readers
-    cannot hold.
+    Raises SchemeError, before anything is renumbered, when a domain needs a
+    two-letter insertion code (more than 26 insertions at one position), which
+    PDB and mmCIF readers cannot hold, or when the scheme cannot number it at
+    all; the message names the chain and a scheme that covers it.
     """
     if backend in ("igblastp", "igblastn"):
         raise GracerError(f"renumber needs a numbering backend (hmmer or nw), not {backend!r}.")
@@ -197,7 +231,11 @@ def renumber(
     from Bio.PDB.Polypeptide import is_aa
 
     from .runner.core import number
+    from .runner.domains import _validate_scheme
 
+    # number() lower-cases the scheme itself, but the tail numbering and
+    # insertion-code limits below key on it too.
+    scheme = _validate_scheme(scheme)
     if isinstance(structure, (str, Path)):
         struct = _read(structure)
     else:
@@ -208,24 +246,34 @@ def renumber(
         raise GracerError("The structure has no models.")
     model = struct[0]
 
+    missing = getattr(struct, "header", {}).get("missing_residues") or []
     protein: dict[str, list[Any]] = {}
+    deposited: dict[str, list[Any]] = {}
     for chain in model:
         residues = [r for r in chain if is_aa(r)]
         if residues:
             protein[chain.id] = residues
+            deposited[chain.id] = _deposited(chain.id, residues, missing)
     sequences = [
         (cid, "".join(protein_letters_3to1_extended.get(r.get_resname().upper(), "X") for r in rs))
-        for cid, rs in protein.items()
+        for cid, rs in deposited.items()
     ]
-    results = number(
-        sequences,
-        ncpu=1,
-        scheme=scheme,
-        restrict=restrict,
-        species=species,
-        score_threshold=score_threshold,
-        backend=backend,
-    )
+    # number()'s notices wait until every chain is known to be renumberable:
+    # its "domains left out" notice would contradict the error below.
+    with warnings.catch_warnings(record=True) as notices:
+        warnings.simplefilter("always")
+        results = number(
+            sequences,
+            ncpu=1,
+            scheme=scheme,
+            restrict=restrict,
+            species=species,
+            score_threshold=score_threshold,
+            backend=backend,
+        )
+    _check_numberable([cid for cid, _ in sequences], results, deposited, scheme)
+    for w in notices:
+        warnings.warn(w.message, w.category, stacklevel=2)
 
     mapping: list[ResidueMapping] = []
     breaks: list[ChainBreak] = []
@@ -234,58 +282,131 @@ def renumber(
         chains[cid] = result
         if not result.domains:
             continue
-        chain, residues = model[cid], protein[cid]
-        new_ids, domain_of = _assign(cid, residues, result, scheme)
-        breaks.extend(_breaks(cid, residues, domain_of))
-        mapping.extend(_apply(chain, residues, new_ids, domain_of, result))
+        items = deposited[cid]
+        new_ids, domain_of = _assign(cid, items, result, scheme)
+        breaks.extend(_breaks(cid, items, domain_of))
+        seen = [i for i, x in enumerate(items) if not isinstance(x, _Missing)]
+        mapping.extend(
+            _apply(
+                model[cid],
+                protein[cid],
+                [new_ids[i] for i in seen],
+                [domain_of[i] for i in seen],
+                result,
+            )
+        )
     return RenumberedStructure(struct, scheme, chains, mapping, breaks)
+
+
+def _check_numberable(
+    cids: list[str], results: Iterable[SequenceResult], deposited: dict[str, list[Any]], scheme: str
+) -> None:
+    """Raise SchemeError, before anything is renumbered, when a chain has a
+    domain the scheme could not number or that needs a two-letter insertion
+    code: renumbering the rest would leave a structure that looks complete."""
+    problems = []
+    dropped = False
+    for cid, result in zip(cids, results):
+        if result.unnumbered_domains:
+            dropped = True
+            problems.append(f"chain {cid} has a domain {scheme} could not number at all")
+        for d in result.domains:
+            long_code = _long_insertion_code(d)
+            if long_code is not None:
+                i, (pos, ins) = long_code
+                r = deposited[cid][i]
+                problems.append(
+                    f"chain {cid} residue {_label(r.id)} ({r.get_resname()}) numbers as {pos}{ins}"
+                )
+    if not problems:
+        return
+    from .runner.notices import _cdr3_limit
+
+    # PDB and mmCIF hold one-letter insertion codes only.
+    limit, best = _cdr3_limit(scheme, 26), _cdr3_limit("imgt", 26)
+    raise SchemeError(
+        f"Cannot renumber under {scheme}: {'; '.join(problems)}. PDB and mmCIF hold "
+        f"one-letter insertion codes only, which under {scheme} cover a heavy CDR3 "
+        f"(IMGT definition) of up to {limit} residues"
+        + (
+            f"; the imgt scheme covers {best}."
+            if limit < best
+            else ", the longest any scheme covers."
+        )
+        # imgt numbers a VNAR, so a domain it dropped is not one.
+        + (" (A shark VNAR numbers under imgt only.)" if dropped and scheme != "imgt" else "")
+        + " Nothing was renumbered."
+    )
+
+
+def _deposited(cid: str, residues: list[Any], missing: list[dict[str, Any]]) -> list[Any]:
+    """The chain's residues in sequence order, with a :class:`_Missing` for
+    each residue the file lists as unobserved.
+
+    Placement goes by residue number, so a chain whose numbers do not
+    increase along it (an IMGT-numbered file, whose CDR3 insertions run
+    112B, 112A, 112) keeps only its observed residues."""
+    first_model = min((m["model"] for m in missing if m.get("model") is not None), default=None)
+    gaps = [m for m in missing if m["chain"] == cid and m.get("model") == first_model]
+    if not gaps:
+        return residues
+    keys = [(r.id[1], r.id[2].strip()) for r in residues]
+    if any(a >= b for a, b in zip(keys, keys[1:])):
+        return residues
+    absent = {
+        (m["ssseq"], (m.get("insertion") or "").strip()): _Missing(
+            m["res_name"], (" ", m["ssseq"], m.get("insertion") or " ")
+        )
+        for m in gaps
+    }
+    if len(absent) != len(gaps) or not absent.keys().isdisjoint(keys):
+        return residues
+    merged = sorted([*zip(keys, residues), *absent.items()], key=lambda kv: kv[0])
+    return [x for _, x in merged]
 
 
 def _assign(
     cid: str, residues: list[Any], result: SequenceResult, scheme: str
 ) -> tuple[list[ResidueId], list[int | None]]:
-    """New ids for a chain's protein residues, and the domain each falls in."""
+    """New ids for a chain's residues, and the domain each falls in."""
     n = len(residues)
     ids: list[ResidueId | None] = [None] * n
     domain_of: list[int | None] = [None] * n
-    order = sorted(range(len(result.domains)), key=lambda k: result.domains[k].start or 0)
-    for rank, k in enumerate(order):
-        d = result.domains[k]
+    usable: list[tuple[int, int, int]] = []  # (start, domain, end)
+    for k, d in enumerate(result.domains):
         if d.start is None or d.end is None:
             raise AlignmentError(f"Chain {cid}: domain {k} has no residue span to renumber.")
+        usable.append((d.start, k, d.end))
+    usable.sort()
+    starts = {start for start, _, _ in usable}
+    for rank, (start, k, end) in enumerate(usable):
+        d = result.domains[k]
         offset = rank * DOMAIN_OFFSET
-        i = d.start
+        i = start
         last = 0
         for (pos, ins), aa in d.numbering:
             if aa == "-":
                 continue
-            if len(ins) > 1:
-                raise SchemeError(
-                    f"Chain {cid} residue {_label(residues[i].id)} "
-                    f"({residues[i].get_resname()}) numbers as {scheme} {pos}{ins}, which "
-                    "needs a two-letter insertion code that PDB and mmCIF cannot hold."
-                )
             ids[i] = (pos + offset, ins)
             domain_of[i] = k
             last = max(last, pos)
             i += 1
-        if i != d.end + 1:
+        if i != end + 1:
             raise AlignmentError(
-                f"Chain {cid}: domain {k} numbers {i - d.start} residues "
-                f"but spans {d.end + 1 - d.start}."
+                f"Chain {cid}: domain {k} numbers {i - start} residues but spans {end + 1 - start}."
             )
         # The residues after this domain, up to the next one, continue from
         # past the scheme's last position.
         rd = _REGION_DEFS.get(_region_key(scheme, d.chain_type))
         next_number = max(last, rd["fwr4"][1] if rd else 0) + 1 + offset
-        j = d.end + 1
+        j = end + 1
         while j < n and ids[j] is None and domain_of[j] is None:
-            if any(result.domains[m].start == j for m in order):
+            if j in starts:
                 break
             ids[j] = (next_number, " ")
             next_number += 1
             j += 1
-    first = min(result.domains[k].start or 0 for k in order)
+    first = usable[0][0]
     for i in range(first):
         ids[i] = (i - first + 1, " ")
 
@@ -303,13 +424,16 @@ def _assign(
 
 
 def _breaks(cid: str, residues: list[Any], domain_of: list[int | None]) -> list[ChainBreak]:
-    """Adjacent residues of one domain that are not bonded in the structure."""
+    """Adjacent residues of one domain that are not bonded in the structure;
+    a gap filled with listed missing residues has none adjacent across it."""
     found = []
     for i in range(len(residues) - 1):
         k = domain_of[i]
         if k is None or domain_of[i + 1] != k:
             continue
         a, b = residues[i], residues[i + 1]
+        if isinstance(a, _Missing) or isinstance(b, _Missing):
+            continue
         if "C" in a and "N" in b:
             dist, limit = a["C"] - b["N"], _MAX_PEPTIDE_CN
         elif "CA" in a and "CA" in b:
@@ -381,6 +505,92 @@ def _label(rid: tuple[str, int, str]) -> str:
     return f"{rid[1]}{rid[2].strip()}"
 
 
+def _long_insertion_code(domain: Any) -> tuple[int, tuple[int, str]] | None:
+    """(sequence index, position) of a domain's first residue whose
+    insertion code is longer than one character, if any."""
+    i = domain.start
+    for (pos, ins), aa in domain.numbering:
+        if aa == "-":
+            continue
+        if len(ins) > 1:
+            return i, (pos, ins)
+        i += 1
+    return None
+
+
+_CELL_KEYS = ("a", "b", "c", "alpha", "beta", "gamma")
+# Their mmCIF _cell items, and their (start, end) slices in a CRYST1 record.
+_CIF_CELL = ("length_a", "length_b", "length_c", "angle_alpha", "angle_beta", "angle_gamma")
+_CRYST1_COLUMNS = ((6, 15), (15, 24), (24, 33), (33, 40), (40, 47), (47, 54))
+
+
+def _cell_from_cryst1(line: str) -> dict[str, Any] | None:
+    try:
+        cell: dict[str, Any] = {
+            k: float(line[lo:hi]) for k, (lo, hi) in zip(_CELL_KEYS, _CRYST1_COLUMNS)
+        }
+    except ValueError:
+        return None
+    cell["space_group"] = line[55:66].strip()
+    cell["z"] = line[66:70].strip()
+    return cell
+
+
+def _cell_from_cif(d: dict[str, list[str]]) -> dict[str, Any] | None:
+    try:
+        cell: dict[str, Any] = {k: float(d[f"_cell.{n}"][0]) for k, n in zip(_CELL_KEYS, _CIF_CELL)}
+    except (KeyError, ValueError):
+        return None
+    sg = d.get("_symmetry.space_group_name_H-M", ["?"])[0]
+    z = d.get("_cell.Z_PDB", ["?"])[0]
+    cell["space_group"] = "" if sg in ".?" else sg
+    cell["z"] = "" if z in ".?" else z
+    return cell
+
+
+def _cryst1(cell: dict[str, Any]) -> str:
+    return (
+        f"CRYST1{cell['a']:9.3f}{cell['b']:9.3f}{cell['c']:9.3f}"
+        f"{cell['alpha']:7.2f}{cell['beta']:7.2f}{cell['gamma']:7.2f} "
+        f"{cell['space_group']:<11}{cell['z']:>4}\n"
+    )
+
+
+def _cif_cell(cell: dict[str, Any]) -> str:
+    lines = [f"_cell.{n} {cell[k]}" for n, k in zip(_CIF_CELL, _CELL_KEYS)]
+    if cell["z"]:
+        lines.append(f"_cell.Z_PDB {cell['z']}")
+    lines.append("#")
+    if cell["space_group"]:
+        lines += [f"_symmetry.space_group_name_H-M '{cell['space_group']}'", "#"]
+    return "\n".join(lines) + "\n"
+
+
+def _cif_missing(d: dict[str, list[str]]) -> list[dict[str, Any]]:
+    """The unobserved residues of ``_pdbx_poly_seq_scheme``, in the form
+    Biopython's PDB header gives ``REMARK 465`` (author numbering)."""
+    k = "_pdbx_poly_seq_scheme."
+    try:
+        cols = [d[k + c] for c in ("pdb_strand_id", "mon_id", "pdb_seq_num", "pdb_ins_code")]
+        observed = d[k + "pdb_mon_id"]
+    except KeyError:
+        return []
+    missing = []
+    for (chain, name, num, ins), seen in zip(zip(*cols), observed):
+        if seen != "?" or not num.lstrip("-").isdigit():
+            continue
+        missing.append(
+            {
+                "model": None,
+                "res_name": name,
+                "chain": chain,
+                "ssseq": int(num),
+                "insertion": None if ins in ".?" else ins,
+            }
+        )
+    return missing
+
+
 def _format_of(path: str | Path) -> tuple[str, bool]:
     """(format, gzipped) from a path's extension."""
     suffixes = [s.lower() for s in Path(path).suffixes]
@@ -402,11 +612,41 @@ def _open(path: str | Path, mode: str) -> IO[str]:
 
 
 def _read(path: str | Path) -> Structure:
+    """Parse a structure file. Its header gains ``cell`` (the unit cell and
+    space group, or None) and, for mmCIF, ``missing_residues`` as the PDB
+    parser gives them, so :func:`renumber` and ``save`` read both formats
+    alike."""
     from Bio.PDB.MMCIFParser import MMCIFParser
+    from Bio.PDB.PDBExceptions import PDBConstructionException
     from Bio.PDB.PDBParser import PDBParser
 
     fmt, _ = _format_of(path)
+    name = Path(path).name.split(".")[0]
+    try:
+        with _open(path, "rt") as fh:
+            text = fh.read()
+    except zlib.error as e:
+        # A corrupt gzip stream, which unlike a bad header or a truncated
+        # file is not an OSError.
+        raise GracerError(f"{str(path)!r} is not a readable {fmt} file: {e}") from e
+    # Any: Biopython leaves get_structure unannotated, and its stubs leave
+    # out the header the parsers attach.
     parser: Any = PDBParser(QUIET=True) if fmt == "pdb" else MMCIFParser(QUIET=True)
-    with _open(path, "rt") as fh:
-        structure: Structure = parser.get_structure(Path(path).name.split(".")[0], fh)
-    return structure
+    structure: Any
+    try:
+        structure = parser.get_structure(name, io.StringIO(text))
+    except (KeyError, PDBConstructionException) as e:
+        # A bare KeyError is how MMCIFParser reports a missing category,
+        # such as an mmCIF without atom records.
+        raise GracerError(f"{str(path)!r} is not a readable {fmt} file: {e}") from e
+    if fmt == "pdb":
+        cryst1 = next((ln for ln in text.splitlines() if ln.startswith("CRYST1")), None)
+        structure.header["cell"] = None if cryst1 is None else _cell_from_cryst1(cryst1)
+    else:
+        # The parser keeps the file's categories here, the only place it
+        # exposes them without parsing the file a second time.
+        d = getattr(parser, "_mmcif_dict", {})
+        structure.header["cell"] = _cell_from_cif(d)
+        structure.header["missing_residues"] = _cif_missing(d)
+    parsed: Structure = structure
+    return parsed

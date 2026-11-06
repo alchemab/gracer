@@ -35,11 +35,11 @@ from pathlib import Path
 from typing import Callable, Iterator, TypeVar
 
 from .._parallel import map_chunks
-from ..exceptions import GracerError
+from ..exceptions import DatabaseError, GracerError
 from ..germline_db._imgt import J_118_MOTIFS
 from ..loci import IG_CHAINS, LOCUS_TO_CHAIN, TCR_CHAINS
 from ..models import DomainResult, GermlinesDict, SequenceResult
-from ..paths import IGBLAST_DB_DIR, IGBLAST_NT_DB_DIR
+from ..paths import IGBLAST_DB_DIR, IGBLAST_NT_DB_DIR, INSTALL_MARKER
 from .germline import GermlineHit
 
 _SPECIES_TO_IGBLAST_ORG: dict[str, str] = {
@@ -200,8 +200,13 @@ def _fwr4_start_in_query(j_hit: _Hit) -> int | None:
     return None
 
 
-def _extract_regions(seq: str, qr: _QueryResult) -> dict[str, str]:
-    """Slice FWR/CDR sequences from *seq* using igblastp alignment-summary coords."""
+def _extract_regions(seq: str, qr: _QueryResult, fwr4_start: int | None) -> dict[str, str]:
+    """Slice FWR/CDR sequences from *seq* using igblastp alignment-summary coords,
+    and *fwr4_start* (:func:`_fwr4_start_in_query` on the top J hit) for FWR4.
+
+    CDR3 and FWR4 end with the J alignment (CDR3 with the V alignment when
+    there is no J hit), so a tag or a second domain after it is not taken in.
+    """
     rc = qr.region_coords  # {name: (from_1based, to_1based)}
 
     def _slice(name: str) -> str:
@@ -218,24 +223,15 @@ def _extract_regions(seq: str, qr: _QueryResult) -> dict[str, str]:
 
     # CDR3: from alignment-summary CDR3-germline start to just before FWR4
     cdr3_start = rc.get("cdr3", (None, None))[0]
-    fwr4_start: int | None = None
-    if qr.j_hits:
-        fwr4_start = _fwr4_start_in_query(qr.j_hits[0])
-
-    if cdr3_start is not None and fwr4_start is not None:
-        cdr3 = seq[cdr3_start - 1 : fwr4_start - 1]
-        fwr4 = seq[fwr4_start - 1 :]
-    elif cdr3_start is not None and qr.j_hits:
-        # FWR4 motif not found — use whole J hit as FWR4 heuristic
-        j_qstart = qr.j_hits[0].qstart
-        cdr3 = seq[cdr3_start - 1 : j_qstart - 1]
-        fwr4 = seq[j_qstart - 1 :]
+    cdr3 = fwr4 = ""
+    if cdr3_start is not None and qr.j_hits:
+        j_hit = qr.j_hits[0]
+        # Without the J motif, the whole J hit is taken as FWR4.
+        split = fwr4_start if fwr4_start is not None else j_hit.qstart
+        cdr3 = seq[cdr3_start - 1 : split - 1]
+        fwr4 = seq[split - 1 : j_hit.qend]
     elif cdr3_start is not None:
-        cdr3 = seq[cdr3_start - 1 :]
-        fwr4 = ""
-    else:
-        cdr3 = ""
-        fwr4 = ""
+        cdr3 = seq[cdr3_start - 1 : qr.v_hits[0].qend]
 
     return {
         "fwr1": fwr1,
@@ -275,7 +271,7 @@ def _count_mismatches(query: str, germline: str, gaps: str = "-") -> int:
 
 def _make_germline_hit(hit: _Hit) -> GermlineHit:
     species, gene = _parse_species_gene(hit.sseqid)
-    return GermlineHit(species, gene, hit.pident / 100.0, [(species, hit.sseqid)])
+    return GermlineHit(species, gene, hit.pident / 100.0, [(species, gene)])
 
 
 def _set_region_lens(
@@ -296,6 +292,7 @@ def _query_result_to_domain(seq: str, qr: _QueryResult) -> DomainResult | None:
         return None
 
     v_hit = qr.v_hits[0]
+    j_hit = qr.j_hits[0] if qr.j_hits else None
     species, v_gene_name = _parse_species_gene(v_hit.sseqid)
 
     # Locus from V gene name prefix (IGHV → IGH → H)
@@ -307,14 +304,14 @@ def _query_result_to_domain(seq: str, qr: _QueryResult) -> DomainResult | None:
         "v_gene": _make_germline_hit(v_hit),
         "v_aa_mismatch": _count_mismatches(v_hit.qseq, v_hit.sseq),
     }
-    if qr.j_hits:
-        j_hit = qr.j_hits[0]
+    if j_hit:
         germlines["j_gene"] = _make_germline_hit(j_hit)
         germlines["j_aa_mismatch"] = _count_mismatches(j_hit.qseq, j_hit.sseq)
     if qr.d_hits:
         germlines["d_gene"] = _make_germline_hit(qr.d_hits[0])
 
-    regions = _extract_regions(seq, qr)
+    fwr4_start = _fwr4_start_in_query(j_hit) if j_hit else None
+    regions = _extract_regions(seq, qr, fwr4_start)
     germlines["_igblast_regions"] = regions
     if qr.region_coords:
         # The regions run contiguously from the first one IgBLAST reports.
@@ -323,28 +320,52 @@ def _query_result_to_domain(seq: str, qr: _QueryResult) -> DomainResult | None:
             germlines,
             sum(map(len, regions.values())),
             v_hit.qend - first + 1,
-            qr.j_hits[0].qstart - first if qr.j_hits else None,
+            j_hit.qstart - first if j_hit else None,
         )
-    # igblastp sees no nucleotides, so productivity is unknown, not false.
+    start = v_hit.qstart - 1  # 0-based
+    end = (j_hit.qend if j_hit else v_hit.qend) - 1
+    # Read off the domain, not the regions: when the V alignment ends at
+    # Cys 104, IgBLAST reports no CDR3, so the regions stop at FWR3 while
+    # the domain runs on to the end of the J alignment.
+    domain_aa = seq[start : end + 1]
+    # igblastp sees no nucleotides, so productivity is unknown, not false
+    # (DomainResult.productive still makes a stop codon unproductive).
     germlines["_igblast_productive"] = None
-    germlines["_igblast_contains_x"] = "X" in seq
-    germlines["_igblast_junction_aa"] = regions.get("cdr3", "")
-    germlines["_igblast_complete_vdj"] = bool(qr.v_hits and qr.j_hits)
+    # Past a domain that stops before FWR4, the residues are what should have
+    # been the rest of the V(D)J (a read frameshifted before J), so a stop
+    # there counts, as on the numbered backends. igblastp finds one domain per
+    # query, so they run to the end of the read.
+    germlines["_igblast_stop_codon"] = "*" in domain_aa or (
+        fwr4_start is None and "*" in seq[end + 1 :]
+    )
+    germlines["_igblast_contains_x"] = "X" in domain_aa
+    # The junction runs from FWR3's last residue (Cys 104) to the J motif's
+    # first (Trp/Phe 118); without the motif FWR4's start is a guess, so
+    # there is none, as on the numbered backends.
+    anchored = fwr4_start is not None and bool(regions["fwr3"] and regions["cdr3"])
+    germlines["_igblast_junction_aa"] = (
+        regions["fwr3"][-1] + regions["cdr3"] + regions["fwr4"][0] if anchored else None
+    )
+    # Complete from FWR1's first residue (the query has a residue for each
+    # germline one before the V alignment's start, which BLAST may trim on a
+    # mismatch) to FWR4, placed at the J motif. The FWR4 region must be there
+    # too: with no CDR3 in IgBLAST's summary the regions stop at FWR3, and a
+    # domain reported complete would have no CDR3, FWR4 or junction.
+    germlines["_igblast_complete_vdj"] = (
+        v_hit.qstart >= v_hit.sstart and fwr4_start is not None and bool(regions["fwr4"])
+    )
     germlines["_igblast_v_germline_start"] = v_hit.sstart
     germlines["_igblast_v_germline_end"] = v_hit.send
-    if qr.j_hits:
-        germlines["_igblast_j_germline_start"] = qr.j_hits[0].sstart
-        germlines["_igblast_j_germline_end"] = qr.j_hits[0].send
-
-    start = v_hit.qstart - 1  # 0-based
-    end = (qr.j_hits[0].qend - 1) if qr.j_hits else (v_hit.qend - 1)
+    if j_hit:
+        germlines["_igblast_j_germline_start"] = j_hit.sstart
+        germlines["_igblast_j_germline_end"] = j_hit.send
 
     return DomainResult(
         numbering=[],
         start=start,
         end=end,
         chain_type=chain_type,
-        species=species.replace(" ", "_"),
+        species=species,
         scheme="imgt",
         evalue=v_hit.evalue,
         bitscore=v_hit.bitscore,
@@ -360,16 +381,30 @@ def _check_available(tool: str) -> None:
     """Raise GracerError if *tool* (igblastp / igblastn) is not found in PATH."""
     if not shutil.which(tool):
         raise GracerError(
-            f"{tool} not found in PATH. Install NCBI IgBLAST "
-            f"(https://ncbi.github.io/igblast/) to use --backend {tool}."
+            f"{tool} not found in PATH. --backend {tool} needs NCBI IgBLAST and "
+            "BLAST+ ('conda install bioconda::igblast==1.22.0 "
+            "bioconda::blast==2.16.0'), then a database rebuild so it includes "
+            "the IgBLAST databases: 'gracer db export-lock && gracer db build "
+            "--build-config gracer-build.lock.yml --force'."
         )
 
 
+def _refuse_interrupted_install() -> None:
+    """Refuse the installed BLAST databases while a build is swapping them in,
+    or after one died doing so: they may come from two builds."""
+    if INSTALL_MARKER.exists():
+        from ..germline_db.builder.config import interrupted_install_message
+
+        raise DatabaseError(interrupted_install_message(INSTALL_MARKER.parent))
+
+
 def _igblast_db_dir() -> Path:
+    _refuse_interrupted_install()
     return IGBLAST_DB_DIR
 
 
 def _igblast_nt_db_dir() -> Path:
+    _refuse_interrupted_install()
     return IGBLAST_NT_DB_DIR
 
 
@@ -772,16 +807,15 @@ def _parse_gene_call(call_str: str, identity_pct: str) -> GermlineHit | None:
     return GermlineHit(sp, gene, identity, parsed)
 
 
-def _airr_row_to_domain(row: dict[str, str], sequence: str) -> DomainResult | None:
+def _airr_row_to_domain(row: dict[str, str]) -> DomainResult | None:
     """Convert one igblastn AIRR TSV row to a DomainResult."""
-    v_call = _str_field(row.get("v_call", ""))
-    if not v_call:
+    v_gene = _parse_gene_call(row.get("v_call", ""), row.get("v_identity", ""))
+    if v_gene is None:
         return None
 
     locus = _str_field(row.get("locus", ""))
     chain_type = LOCUS_TO_CHAIN.get(locus or "", "H")
 
-    v_gene = _parse_gene_call(v_call, row.get("v_identity", ""))
     j_gene = _parse_gene_call(row.get("j_call", ""), row.get("j_identity", ""))
     d_gene = _parse_gene_call(row.get("d_call", ""), row.get("d_identity", ""))
 
@@ -789,8 +823,6 @@ def _airr_row_to_domain(row: dict[str, str], sequence: str) -> DomainResult | No
     j_seq_end = _int_field(row.get("j_sequence_end", ""))
     start = (v_seq_start - 1) if v_seq_start is not None else None
     end = (j_seq_end - 1) if j_seq_end is not None else None
-
-    species = v_gene.species.replace(" ", "_") if v_gene else "unknown"
 
     v_germ_start = _int_field(row.get("v_germline_start", ""))
     v_germ_end = _int_field(row.get("v_germline_end", ""))
@@ -801,16 +833,15 @@ def _airr_row_to_domain(row: dict[str, str], sequence: str) -> DomainResult | No
         return _str_field(row.get(f"{key}_aa", row.get(key, ""))) or ""
 
     regions = {r: _region(r) for r in ("fwr1", "cdr1", "fwr2", "cdr2", "fwr3", "cdr3", "fwr4")}
+    aa = "".join(regions.values())
 
     def _mismatches(q_key: str, g_key: str) -> int:
         return _count_mismatches(row.get(q_key, ""), row.get(g_key, ""), gaps=".-")
 
-    germlines: GermlinesDict = {}
-    if v_gene:
-        germlines["v_gene"] = v_gene
-        germlines["v_aa_mismatch"] = _mismatches(
-            "v_sequence_alignment_aa", "v_germline_alignment_aa"
-        )
+    germlines: GermlinesDict = {
+        "v_gene": v_gene,
+        "v_aa_mismatch": _mismatches("v_sequence_alignment_aa", "v_germline_alignment_aa"),
+    }
     if j_gene:
         germlines["j_gene"] = j_gene
         germlines["j_aa_mismatch"] = _mismatches(
@@ -830,12 +861,14 @@ def _airr_row_to_domain(row: dict[str, str], sequence: str) -> DomainResult | No
         j_seq_start = _int_field(row.get("j_sequence_start", ""))
         _set_region_lens(
             germlines,
-            sum(map(len, regions.values())),
+            len(aa),
             (v_seq_end - origin + 1) // 3 if v_seq_end is not None else None,
             -((origin - j_seq_start) // 3) if j_seq_start is not None else None,
         )
     germlines["_igblast_productive"] = _bool_field(row.get("productive", "F"))
-    germlines["_igblast_contains_x"] = "X" in sequence
+    germlines["_igblast_stop_codon"] = _bool_field(row.get("stop_codon", "F"))
+    # The regions, not sequence_aa, which runs on past J to the end of the read.
+    germlines["_igblast_contains_x"] = "X" in aa
     germlines["_igblast_junction_aa"] = _str_field(row.get("junction_aa", ""))
     germlines["_igblast_complete_vdj"] = _bool_field(row.get("complete_vdj", "F"))
     germlines["_igblast_v_germline_start"] = v_germ_start
@@ -852,7 +885,7 @@ def _airr_row_to_domain(row: dict[str, str], sequence: str) -> DomainResult | No
         start=start,
         end=end,
         chain_type=chain_type,
-        species=species,
+        species=v_gene.species,
         scheme="imgt",
         evalue=0.0,
         bitscore=0.0,
@@ -946,7 +979,6 @@ def run_igblastn(
         row = merged.get(seq_id)
         domain = None
         if row is not None:
-            aa_seq = _str_field(row.get("sequence_aa", "")) or nt_seq
-            domain = _airr_row_to_domain(row, aa_seq)
+            domain = _airr_row_to_domain(row)
         results.append(_sequence_result(nt_seq, domain, nucleotide=True))
     return results

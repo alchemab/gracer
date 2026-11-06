@@ -7,7 +7,7 @@ from typing import Annotated
 
 import typer
 
-from gracer.cli.common import _die, _err, app
+from gracer.cli.common import _USER_ERRORS, _die, _err, app
 
 
 class Scheme(str, Enum):
@@ -87,9 +87,16 @@ def _stdin_id_seq_pairs(
     without the sequence column still fails before numbering starts. The rest
     is consumed lazily, so a piped input of any length is never held in memory.
     """
+    import io
     import itertools
 
-    lines = iter(sys.stdin)
+    # Piped stdin is decoded with the locale codec, but file input and all
+    # output are UTF-8: read stdin the same way, dropping a BOM as the file
+    # readers do. Nothing has been read yet, so the codec can still change.
+    stdin = sys.stdin
+    if isinstance(stdin, io.TextIOWrapper):
+        stdin.reconfigure(encoding="utf-8-sig")
+    lines = iter(stdin)
     first = next((line for line in lines if line.strip()), "")
 
     if not first:
@@ -99,17 +106,25 @@ def _stdin_id_seq_pairs(
         )
 
     if first.startswith(">"):
-        from Bio.SeqIO.FastaIO import SimpleFastaParser
+        from gracer.io import parse_fasta
 
         def _fasta() -> "Iterator[tuple[str, str]]":
-            for title, seq in SimpleFastaParser(itertools.chain([first], lines)):
+            for title, seq in parse_fasta(itertools.chain([first], lines)):
                 yield (title.split(None, 1)[0] if title.strip() else ""), seq
 
         return _fasta()
 
     import csv
 
-    header = next(csv.reader([first], delimiter="\t"))
+    def _unreadable(e: csv.Error) -> ValueError:
+        # Such as a cell over the csv module's size limit: bad input, so a
+        # ValueError, as file input raises for its parse errors.
+        return ValueError(f"Cannot read input from stdin: {e}")
+
+    try:
+        header = next(csv.reader([first], delimiter="\t"))
+    except csv.Error as e:
+        raise _unreadable(e) from e
     if sequence_column not in header:
         _die(
             f"Input from stdin must have a '{sequence_column}' column "
@@ -119,10 +134,16 @@ def _stdin_id_seq_pairs(
     id_at = header.index(id_column) if id_column in header else None
 
     def _tsv() -> "Iterator[tuple[str, str]]":
-        rows = (r for r in csv.reader(lines, delimiter="\t") if r)
-        for idx, row in enumerate(rows):
-            ident = row[id_at] if id_at is not None and row[id_at] else str(idx)
-            yield ident, row[seq_at]
+        # A short row is padded with empty cells, as file input pads it: a
+        # missing sequence is an unannotated row, a missing ID the row index.
+        width = len(header)
+        rows = (r + [""] * (width - len(r)) for r in csv.reader(lines, delimiter="\t") if r)
+        try:
+            for idx, row in enumerate(rows):
+                ident = row[id_at] if id_at is not None and row[id_at] else str(idx)
+                yield ident, row[seq_at]
+        except csv.Error as e:
+            raise _unreadable(e) from e
 
     return _tsv()
 
@@ -145,11 +166,12 @@ def _resolve_species(restrict_species: list[str] | None, scheme: str) -> list[st
     matches ``species``), checked against ``scheme``."""
     if not restrict_species:
         return None
+    from gracer.exceptions import GracerError
     from gracer.runner.domains import _canonical_species, scheme_supports_species
 
     try:
         species = _canonical_species(restrict_species)
-    except ValueError as e:
+    except (ValueError, GracerError) as e:
         _die(str(e))
     for match in species or []:
         # Catch an unsupported scheme/species pair here rather than crashing
@@ -420,9 +442,7 @@ def annotate(
                 sequence_column,
                 id_column="sequence_id",
             )
-        except typer.Exit:
-            raise
-        except Exception as e:
+        except _USER_ERRORS as e:
             _err.print(f"[bold red]Error reading input:[/bold red] {e}")
             raise typer.Exit(1)
     else:
@@ -451,7 +471,7 @@ def annotate(
                 progress=tick,
             )
 
-    except Exception as e:
+    except _USER_ERRORS as e:
         _die(str(e))
 
     if outfile != "-":

@@ -36,6 +36,12 @@ db_app = typer.Typer(
 )
 
 
+def _report(message: str) -> None:
+    """Build progress, unwrapped: the lines carry URLs and paths, which a
+    hard wrap at the terminal width (80 columns when piped) breaks mid-word."""
+    _console.print(message, soft_wrap=True)
+
+
 @db_app.command("build")
 def build(
     build_config: Annotated[
@@ -120,7 +126,7 @@ def build(
         from gracer.germline_db.builder.pipeline import build_database as _build_database_api
 
         _build_database_api(
-            reporter=_console.print,
+            reporter=_report,
             preset=[p.value for p in preset] if preset else None,
             build_config=build_config or None,
             custom_fasta=custom_fasta,
@@ -138,6 +144,7 @@ def info() -> None:
     from rich.table import Table
 
     try:
+        from gracer.germline_db.builder.pipeline import describe_source_entry, previous_lockfiles
         from gracer.germline_db.builder.pipeline import get_database_info as _get_database_info
 
         metadata = _get_database_info()
@@ -164,31 +171,16 @@ def info() -> None:
         sources_table.add_column("entry", overflow="fold")
         for src, entries in sources.items():
             for entry in entries:
-                sources_table.add_row(src, _format_source_entry(src, entry))
+                sources_table.add_row(src, describe_source_entry(src, entry))
         _console.print(sources_table)
 
-
-def _format_source_entry(source: str, entry: object) -> str:
-    """One-line summary of a species / custom-fasta entry from the lockfile."""
-    if source == "custom_fasta":
-        if isinstance(entry, dict):
-            sha = entry.get("sha256")
-            return f"{entry.get('path')} (sha256 {sha[:12]}…)" if sha else str(entry.get("path"))
-        return str(entry)
-    if not isinstance(entry, dict):
-        return str(entry)
-    label = entry.get("label", "?")
-    qualifiers: list[str] = []
-    strains = entry.get("strains")
-    if strains:
-        qualifiers.append(", ".join(strains))
-    loci = entry.get("loci")
-    if loci:
-        qualifiers.append(", ".join(loci))
-    version = entry.get("version")
-    if version:
-        qualifiers.append(str(version))
-    return f"{label} ({'; '.join(qualifiers)})" if qualifiers else str(label)
+    history = previous_lockfiles()
+    if history:
+        noun = "lockfile" if len(history) == 1 else "lockfiles"
+        _console.print(
+            f"[bold]History:[/bold] {len(history)} previous {noun} in {history[0].parent}",
+            soft_wrap=True,
+        )
 
 
 @db_app.command("export-lock")
@@ -207,7 +199,7 @@ def export_lock(
         out = _export_lockfile(dest=path)
     except DatabaseError as exc:
         _die(str(exc))
-    _console.print(f"Lockfile written to [bold]{out}[/bold]")
+    _console.print(f"Lockfile written to [bold]{out}[/bold]", soft_wrap=True)
 
 
 @db_app.command("init-config")
@@ -228,7 +220,8 @@ def init_config(
         _die(str(exc))
     _console.print(
         f"Build config written to [bold]{out}[/bold]. Edit it, then run "
-        f"`gracer db build --build-config {out}`."
+        f"`gracer db build --build-config {out}`.",
+        soft_wrap=True,
     )
 
 
@@ -236,8 +229,13 @@ def init_config(
 def list_species() -> None:
     """List species and loci available from OGRDB, IMGT/GENE-DB and IMGT/V-QUEST.
 
-    Useful when writing a custom build_config.yml.
+    Useful when writing a custom build_config.yml. Exits non-zero only when
+    no source could be listed.
     """
     from gracer.germline_db.sources.list_available import print_available_species
 
-    print_available_species()
+    if not print_available_species():
+        _die(
+            "none of OGRDB, IMGT/GENE-DB or V-QUEST could be listed; check your "
+            "network connection and try again."
+        )

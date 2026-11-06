@@ -5,16 +5,22 @@ collector tuning that pooled runs need.
 
 import contextlib
 import gc
+import signal
 import threading
-from collections.abc import Sized
+from collections.abc import Iterable, Sized
+from multiprocessing import TimeoutError as MPTimeoutError
 from multiprocessing import spawn
 from multiprocessing.context import SpawnContext, SpawnProcess
+from multiprocessing.pool import TERMINATE, AsyncResult
 from multiprocessing.pool import Pool as MPPool
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterator, TypeVar
 
 from ..annotation.germline import _ensure_loaded
+from ..exceptions import WorkerError
 from ..io import _FASTA_SUFFIXES
+
+_T = TypeVar("_T")
 
 # Set on a thread while it launches a gracer worker (see _WorkerProcess).
 _launching = threading.local()
@@ -72,8 +78,138 @@ class _WorkerProcess(SpawnProcess):
             _launching.worker = False
 
 
+# How often a wait on a pool checks that its workers are still alive. A wait
+# returns as soon as its result is ready; this only bounds how long a dead
+# worker goes unnoticed.
+_LIVENESS_POLL_S = 0.5
+
+
+def _describe_exit(code: int) -> str:
+    """A worker's exit code in words, with the likely cause."""
+    if code >= 0:
+        return f"exited with code {code}; its traceback, if it printed one, is above"
+    try:
+        name = signal.Signals(-code).name
+    except ValueError:
+        name = f"signal {-code}"
+    # Windows has no SIGKILL: a worker killed there reports -SIGTERM.
+    if -code == getattr(signal, "SIGKILL", None):
+        return f"was killed by {name}, usually the out-of-memory killer; a lower ncpu needs less memory"
+    return f"was killed by {name}"
+
+
+class _WatchedPool(MPPool):
+    """A Pool whose waits raise, rather than block forever, when a worker dies.
+
+    ``multiprocessing.Pool`` replaces a dead worker but never fails the task
+    it was running, so a wait on that task never returns; a worker whose
+    initializer raises is replaced by another that raises, without end.
+    gracer's workers never exit on their own (no ``maxtasksperchild``), so
+    any exit while the pool is running is a failure: :meth:`collect` and
+    :meth:`imap_collect` poll the workers while they wait and raise
+    :class:`WorkerError` on the first one found dead. That is conservative:
+    an idle worker killed between tasks fails the run too, since the pool
+    cannot say whether it held a task.
+
+    :meth:`terminate` relies on CPython's Pool internals, declared below for
+    mypy because typeshed leaves them out: ``_pool`` (the live workers),
+    ``_worker_handler`` and its ``_state``, ``_change_notifier``,
+    ``_inqueue._rlock`` and ``_outqueue._wlock``, and
+    ``multiprocessing.pool.TERMINATE``. They are unchanged from 3.8 to 3.14;
+    tests/test_worker_failure.py would catch a change.
+    """
+
+    _pool: list[Any]
+    _worker_handler: Any
+    _change_notifier: Any
+    _inqueue: Any
+    _outqueue: Any
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        # Every worker the pool has started, replacements included, so a
+        # death is seen even after the pool has replaced the worker.
+        self._started: list[Any] = []
+        self._stopping = False
+        super().__init__(*args, **kwargs)
+
+    def close(self) -> None:
+        self._stopping = True
+        super().close()
+
+    def terminate(self) -> None:
+        self._stopping = True
+        if any(p.exitcode is not None for p in self._started):
+            # A worker waiting for a task holds the task queue's read lock, and
+            # one sending a result (POSIX) the result queue's write lock;
+            # CPython's terminate() takes both with no timeout, so a worker
+            # that died holding one would hang the cleanup too. Stop the
+            # respawning and kill every worker: a lock still held is then a
+            # dead one's to release (ValueError: it was free).
+            self._worker_handler._state = TERMINATE
+            self._change_notifier.put(None)
+            self._worker_handler.join()
+            for p in self._pool:
+                p.kill()
+                p.join()
+            for lock in (self._inqueue._rlock, self._outqueue._wlock):
+                if lock is not None:  # _wlock is None on Windows
+                    with contextlib.suppress(ValueError):
+                        lock.release()
+        super().terminate()
+
+    # Pool starts every worker, replacements included, through self.Process.
+    def Process(self, ctx: Any, *args: Any, **kwds: Any) -> Any:  # type: ignore[override]
+        process = ctx.Process(*args, **kwds)
+        self._started.append(process)
+        return process
+
+    def _check_workers(self) -> None:
+        if self._stopping:  # closing or terminating: workers exit by design
+            return
+        for process in self._started:
+            code = process.exitcode
+            if code is not None:
+                raise WorkerError(
+                    f"A gracer worker process {_describe_exit(code)}. "
+                    "Its work was lost, so the run was stopped."
+                )
+
+    def collect(self, handle: "AsyncResult[Any]") -> Any:
+        """``handle.get()``, raising :class:`WorkerError` if a worker dies."""
+        while True:
+            try:
+                return handle.get(_LIVENESS_POLL_S)
+            except MPTimeoutError:
+                self._check_workers()
+
+    def imap_collect(self, fn: Callable[[Any], _T], jobs: Iterable[Any]) -> Iterator[_T]:
+        """``imap(fn, jobs, chunksize=1)``, raising :class:`WorkerError` if a
+        worker dies. The jobs are queued now, not on first iteration."""
+        results = self.imap(fn, jobs, chunksize=1)
+
+        def drain() -> Iterator[_T]:
+            while True:
+                try:
+                    yield results.next(_LIVENESS_POLL_S)
+                except StopIteration:
+                    return
+                except MPTimeoutError:
+                    self._check_workers()
+
+        return drain()
+
+
 class _WorkerContext(SpawnContext):
     Process = _WorkerProcess
+
+    def Pool(
+        self,
+        processes: int | None = None,
+        initializer: Callable[..., object] | None = None,
+        initargs: Iterable[Any] = (),
+        maxtasksperchild: int | None = None,
+    ) -> _WatchedPool:
+        return _WatchedPool(processes, initializer, initargs, maxtasksperchild, context=self)
 
 
 _POOL_CTX = _WorkerContext()
@@ -130,7 +266,7 @@ class _GrowingPool:
         self._ctx = ctx
         self._initializer = initializer
         self._initargs = initargs
-        self._segments: list[tuple[MPPool, int]] = []
+        self._segments: list[tuple[_WatchedPool, int]] = []
         # Segments added by grow_to() are still importing gracer in their
         # workers. Handing them a proportional share of the very next batch
         # would block that batch on a cold interpreter, which is most of what
@@ -186,19 +322,22 @@ class _GrowingPool:
         batch before collecting this one, so the workers never wait on the
         caller's own per-batch work."""
         if len(self._segments) == 1:
-            handle = self._segments[0][0].map_async(fn, args)
-            return lambda: list(handle.get())
+            pool = self._segments[0][0]
+            handle = pool.map_async(fn, args)
+            return lambda: list(pool.collect(handle))
         parts = self._split(list(args))
         handles = [
-            pool.map_async(fn, part) for (pool, _), part in zip(self._segments, parts) if part
+            (pool, pool.map_async(fn, part))
+            for (pool, _), part in zip(self._segments, parts)
+            if part
         ]
         # A segment that was warming has now been handed work of its own.
         self._warming.clear()
 
         def collect() -> list[Any]:
             out: list[Any] = []
-            for h in handles:
-                out.extend(h.get())
+            for pool, h in handles:
+                out.extend(pool.collect(h))
             return out
 
         return collect

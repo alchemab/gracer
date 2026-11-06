@@ -1,6 +1,7 @@
 """Planning and fetching the germline sources a validated config names,
 then building the HMMs from them (build steps 1-4)."""
 
+import json
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator, NamedTuple
@@ -8,8 +9,8 @@ from typing import Any, Iterator, NamedTuple
 import pyhmmer
 import requests
 
-from gracer.germline_db._imgt import PARTIAL_MODES
 from gracer.germline_db.builder._common import _fail, _hash_file, _report
+from gracer.germline_db.builder.config import _partial_mode
 from gracer.loci import IG_LOCI
 
 # Attribution reminders, emitted once per build for each upstream source that
@@ -30,6 +31,11 @@ def _fetch_errors(reachable_as: str, failed_as: str) -> Iterator[None]:
 
     ``reachable_as`` names the service in the network-unreachable message,
     ``failed_as`` in the generic one — V-QUEST spells those differently.
+    Only source failures are translated: HTTP errors, and the RuntimeError
+    a fetcher raises for a release it cannot use or a download that will not
+    decompress. Anything else (a bug, a full disk while writing the fetched
+    FASTAs) propagates unchanged rather than being reported as a failed
+    download.
     """
     try:
         yield
@@ -38,9 +44,19 @@ def _fetch_errors(reachable_as: str, failed_as: str) -> Iterator[None]:
             f"Could not reach {reachable_as} ({exc.__class__.__name__}). "
             "Check your network connection and try again."
         )
+    except json.JSONDecodeError:
+        # requests' JSONDecodeError subclasses this one. Caught before
+        # ValueError, which it also is, and whose bare message ("Expecting
+        # value: line 1 column 1") names neither the source nor the cause.
+        _fail(
+            f"{failed_as} download failed: the server's reply was not the JSON "
+            "listing expected. A proxy, firewall or captive portal answering in "
+            "the source's place is the usual cause; check that the machine can "
+            "reach github.com, then try again."
+        )
     except ValueError as exc:
         _fail(str(exc))
-    except Exception as exc:
+    except (requests.RequestException, RuntimeError) as exc:
         _fail(f"{failed_as} download failed: {exc}")
 
 
@@ -48,6 +64,7 @@ class _CustomFasta(NamedTuple):
     path: Path  # absolute
     sequence_type: str | None  # "nt" / "aa"; None = detect per record
     sha256: str  # of the file as read for this build
+    recorded_sha256: str | None  # what the config or lockfile pinned, if anything
 
 
 class _SourcePlan(NamedTuple):
@@ -62,32 +79,20 @@ class _SourcePlan(NamedTuple):
     exclude_partial: str  # one of _imgt.PARTIAL_MODES
 
 
-def _partial_mode(value: Any) -> str:
-    """``filters.exclude_partial`` as one of _imgt.PARTIAL_MODES. ``false``
-    and ``true`` read as ``none`` and ``all``."""
-    if value is False:
-        return "none"
-    if value is True:
-        return "all"
-    if value in PARTIAL_MODES:
-        return str(value)
-    _fail(
-        f"filters.exclude_partial must be one of {', '.join(PARTIAL_MODES)} "
-        f"(or true / false), got {value!r}."
-    )
-
-
 def _plan_custom_fasta(
     cfg: dict[str, Any],
     base_dir: Path,
     cli_custom_fasta: list[str],
+    allow_mismatch: bool = False,
 ) -> list[_CustomFasta]:
     """Config entries (a path, or a mapping with 'path' and optional
     'sequence_type' and 'sha256') then --custom-fasta paths, which always
     auto-detect. Config paths resolve against *base_dir*, CLI ones against the
     working directory. Fails on a missing file, or on one whose content no
     longer matches the sha256 a lockfile recorded for it — caught here, before
-    any download, rather than as an unexplained database hash mismatch."""
+    any download, rather than as an unexplained database hash mismatch.
+    *allow_mismatch* turns that second failure into a warning, as it does the
+    database hash check the changed file would then fail."""
     entries: list[tuple[Path, str | None, str | None]] = []
     for item in cfg.get("custom_fasta") or []:
         if isinstance(item, str):
@@ -103,14 +108,21 @@ def _plan_custom_fasta(
             _fail(f"custom_fasta path not found: {path}")
         sha = _hash_file(path)
         if expected_sha and expected_sha != sha:
-            _fail(
+            changed = (
                 f"custom FASTA {path} has changed since the lockfile was written.\n"
                 f"  expected {expected_sha}\n"
-                f"  got      {sha}\n"
-                "To build from the file as it is now, delete its sha256 line from "
-                "the lockfile."
+                f"  got      {sha}"
             )
-        planned.append(_CustomFasta(path, sequence_type, sha))
+            if not allow_mismatch:
+                _fail(
+                    f"{changed}\nTo build from the file as it is now, rerun with "
+                    "--allow-mismatch (CLI) or allow_mismatch=True (Python); the "
+                    "lockfile that build writes records the file's new hash."
+                )
+            _report(
+                f"[yellow]Warning:[/yellow] {changed}\nBuilding from it anyway (allow_mismatch)."
+            )
+        planned.append(_CustomFasta(path, sequence_type, sha, expected_sha))
     return planned
 
 
@@ -118,6 +130,7 @@ def _plan_sources(
     cfg: dict[str, Any],
     base_dir: Path,
     cli_custom_fasta: list[str],
+    allow_mismatch: bool = False,
 ) -> _SourcePlan:
     """Flatten the validated config into per-source fetch lists; fails when
     nothing is configured or a custom FASTA path is missing."""
@@ -152,7 +165,7 @@ def _plan_sources(
             item["version"] = str(item.get("version") or vquest_global)
             vquest_species.append(item)
 
-    custom_fasta = _plan_custom_fasta(cfg, base_dir, cli_custom_fasta)
+    custom_fasta = _plan_custom_fasta(cfg, base_dir, cli_custom_fasta, allow_mismatch)
 
     plan = _SourcePlan(
         genedb_entries=genedb_entries,
@@ -160,7 +173,7 @@ def _plan_sources(
         ogrdb_version=ogrdb_cfg.get("version", "latest"),
         vquest_species=vquest_species,
         custom_fasta=custom_fasta,
-        exclude_pseudogenes=bool(filters_cfg.get("exclude_pseudogenes", True)),
+        exclude_pseudogenes=filters_cfg.get("exclude_pseudogenes", True),
         exclude_partial=_partial_mode(filters_cfg.get("exclude_partial", "5prime")),
     )
     if not (plan.genedb_entries or plan.ogrdb_species or plan.vquest_species or plan.custom_fasta):
@@ -175,7 +188,7 @@ class _Fetched(NamedTuple):
     """What each source actually contributed, pinned for the lockfile."""
 
     genedb_entries: list[dict[str, Any]]
-    ogrdb_set_versions: dict[tuple[str, str | None], dict[str, int]]
+    ogrdb_set_versions: dict[tuple[str, str | None, tuple[str, ...] | None], dict[str, int]]
     vquest_entries: list[dict[str, Any]]
 
 
@@ -216,7 +229,7 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
 
     # ── Step 1b: OGRDB (skipped for species where gene_db wrote IG) ─────────
     ogrdb_written: set[str] = set()
-    ogrdb_set_versions: dict[tuple[str, str | None], dict[str, int]] = {}
+    ogrdb_set_versions: dict[tuple[str, str | None, tuple[str, ...] | None], dict[str, int]] = {}
     remaining_ogrdb: list[Any] = [
         entry
         for entry in plan.ogrdb_species
@@ -227,14 +240,17 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
     ]
     if remaining_ogrdb:
         _report("[bold cyan]\\[1b/5][/bold cyan] Downloading from OGRDB...")
-        # Extract pinned set versions keyed by (label, strain) from resolved config
-        pre_resolved: dict[tuple[str, str | None], dict[str, int]] = {}
+        # Pinned set versions from a resolved config, keyed as ogrdb.main
+        # groups its fetches: entries for one label and strain that differ
+        # in loci pin different sets.
+        pre_resolved: dict[tuple[str, str | None, tuple[str, ...] | None], dict[str, int]] = {}
         for item in fetch_ogrdb._expand_species_items(remaining_ogrdb):
             if isinstance(item, dict) and "set_versions" in item:
                 label = item.get("label", "")
-                strain = item.get("strains")
+                loci = item.get("loci")
                 if label:
-                    pre_resolved[(label, strain)] = item["set_versions"]
+                    key = (label, item.get("strains"), tuple(loci) if loci else None)
+                    pre_resolved[key] = item["set_versions"]
         with _fetch_errors("OGRDB", "OGRDB"):
             result = fetch_ogrdb.main(
                 species=remaining_ogrdb,
@@ -275,7 +291,13 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
         for custom in plan.custom_fasta:
             is_nt = None if custom.sequence_type is None else custom.sequence_type == "nt"
             try:
-                process_custom_fasta(file_path=custom.path, output_dir=tmpdir, is_nt=is_nt)
+                process_custom_fasta(
+                    file_path=custom.path,
+                    output_dir=tmpdir,
+                    is_nt=is_nt,
+                    exclude_pseudogenes=plan.exclude_pseudogenes,
+                    exclude_partial=plan.exclude_partial,
+                )
             except CustomFastaError as exc:
                 _fail(str(exc))
 

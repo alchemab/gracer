@@ -24,7 +24,7 @@ They share these parameters:
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `sequences` / `input` | iterable of `str` or `(id, str)`, or `str \| Path` | — | Amino-acid sequences (nucleotide for `backend="igblastn"`), `(id, sequence)` pairs, or a FASTA/TSV/CSV/Parquet path (optionally `.gz`) |
+| `sequences` / `input` | iterable of `str` or `(id, str)`, mapping of id to `str`, or `str \| Path` | — | Amino-acid sequences (nucleotide for `backend="igblastn"`), `(id, sequence)` pairs, a dict of id to sequence, or a FASTA/TSV/CSV/Parquet path (optionally `.gz`) |
 | `scheme` | `str` | `"imgt"` | `imgt`, `chothia`, `chothia_legacy`, `kabat`, `martin`, `aho` ([numbering-schemes.md](numbering-schemes.md)) |
 | `cdr_definition` | `str \| None` | `None` | CDR/FWR boundaries independent of `scheme`: `imgt`, `kabat`, `chothia`, `chothia_legacy`, `abm`, `contact`, `north`. Region strings, `junction_aa`, `v_region` and `j_region` follow it; numbering, D calls and position fields follow `scheme`. Antibody chains only, apart from `imgt` ([details](numbering-schemes.md#choosing-the-cdr-definition-separately---cdr-definition)) |
 | `restrict` | iterable of `str` | all chains | Chain types to accept: chain codes (`H`, `K`, `L`, `A`, `B`, `G`, `D`) or AIRR loci (`IGH` … `TRD`), any case |
@@ -42,7 +42,7 @@ They share these parameters:
 | `sequence_column` | `str` | `"sequence_aa"` | Sequence column of a TSV/CSV/Parquet input |
 | `id_column` | `str` | `"sequence_id"` | ID column of a tabular input; the row index is used when it is absent or a cell is empty |
 
-Options are checked before any input is read: a bad `scheme`, `restrict`, `species` (a bare string or a species not in the database) or `batch_size` raises at once. `annotate()` also rejects an `outfile` whose suffix is not `.tsv`, `.csv` (either optionally `.gz`) or `.parquet`, and one that is the input file.
+Options are checked before any input is read: a bad `scheme`, `restrict`, `species` (a bare string or a species not in the database), `batch_size` or `ncpu` raises at once, as do an input path that does not exist (`FileNotFoundError`) and a TCR chain in `restrict` that the `scheme` (other than IMGT or AHo) or the `cdr_definition` (other than IMGT) cannot number (`SchemeError`). `annotate()` also rejects an `outfile` whose suffix is not `.tsv`, `.csv` (either optionally `.gz`) or `.parquet`, and one that is the input file.
 
 ---
 
@@ -63,7 +63,7 @@ One per input sequence.
 | `domains` | `list[DomainResult]`, N to C; empty when nothing was numbered |
 | `unnumbered_domains` | Domains found but not numbered: a CDR too long for the scheme's insertion codes ([long CDRs](numbering-schemes.md#long-cdrs-and-insertion-codes)), or a shark VNAR hit under a non-IMGT scheme or CDR definition |
 | `top_score` | Best score any profile gave the sequence, before the threshold |
-| `hit_table` | Every hit above the threshold |
+| `hit_table` | The aligner's hits, one dict each with `id` (the profile), `description`, `evalue`, `bitscore`, `bias` and the 0-based, half-open `query_start` / `query_end`. On `hmmer`, every profile hit above the threshold in e-value order, overlapping ones included; on `nw`, one per domain found, N to C, adding `species` and `chain_type` (`evalue` is NaN, `bias` 0); empty on the igblast backends |
 | `nucleotide` | True on `igblastn` |
 
 A sequence that is missing (an empty table cell, `None`) or holds a character outside the amino-acid alphabet (letters in either case, `*`, `-`, `.`, `_`, `~`) is not aligned and has no domains; the latter also issues a [`GracerWarning`](#warnings-and-errors).
@@ -86,8 +86,8 @@ One numbered variable domain.
 | `fwr1_aa` … `fwr4_aa`, `cdr1_aa` … `cdr3_aa` | `str \| None` | Region sequences |
 | `junction_aa` | `str \| None` | Last FWR3 residue + CDR3 + first FWR4 residue; None when the domain lacks CDR3 or either anchor |
 | `productive` | `bool \| None` | `False` on a stop codon; otherwise `True` when the domain reaches FWR4, `None` when it ends in FWR3 or CDR3, and `None` on `igblastp` |
-| `stop_codon` / `contains_x` | `bool` | The domain contains `*` / `X`. `stop_codon` also counts a `*` after a domain that ends before the end of FWR4, up to the next domain |
-| `complete_vdj` | `bool \| None` | Starts at FWR1 and reaches FWR4 |
+| `stop_codon` / `contains_x` | `bool` | The domain contains `*` / `X`. `stop_codon` also counts a `*` after a domain that ends before the end of FWR4, up to the next domain (on `igblastp`, only after one that stops before FWR4); on `igblastn` it is IgBLAST's own call |
+| `complete_vdj` | `bool \| None` | Starts at FWR1 and reaches FWR4; on `igblastp`, also `False` when IgBLAST reports no CDR3, which leaves `fwr4_aa` empty |
 | `truncation_nterm` / `truncation_cterm` | `str \| None` | Where the domain starts and ends relative to FWR1/CDR1 and CDR3/FWR4 (values in the [output format](output-format.md#sequence-and-domain)) |
 | `vhh_score` | `float \| None` | 0–1 from the FR2 hallmark tetrad, 1 = VHH-like; heavy chains only |
 | `germlines` | `dict` | Raw germline-assignment data; prefer the properties below |
@@ -101,7 +101,7 @@ One numbered variable domain.
 | `v_region` / `j_region` / `d_region` | `str \| None` | The domain split into V, D and J parts ([CDR3 attribution](#cdr3-attribution)) |
 | `d_call`, `d2_call` | `str \| None` | IGH, TRB, TRD: D allele and the 3′ D of a candidate D-D fusion ([D calls](#d-calls)) |
 | `d_call_species`, `d_call_identity`, `d_aa_mismatch` (and `d2_*`) | | Species, identity and mismatches of the matched CDR3 stretch |
-| `c_call`, `c_call_species`, `c_call_identity`, `c_aa_mismatch`, `c_region` | | C gene call on the post-J tail, when the input includes the constant region |
+| `c_call`, `c_call_species`, `c_call_identity`, `c_aa_mismatch`, `c_region` | | C gene call on the post-J tail, up to the next domain, when the input includes the constant region; no call under 50% identity |
 | `fwr1_fill_aa` / `fwr1_fill_ambiguous` / `fwr1_unfilled` | | With `fill_fwr1=True`: the missing FWR1 residues, where tied alleles disagreed, and positions no allele reaches ([output format](output-format.md#v-d-j-and-c-calls)) |
 | `translation` | `str \| None` | `igblastn` only: IgBLAST's amino-acid translation from the V start; pass it to `hmmer`/`nw` to number the read |
 | `rev_comp` | `bool \| None` | `igblastn` only: True when IgBLAST reverse-complemented the read; `start`/`end` then index the reverse complement |
@@ -131,7 +131,7 @@ d.j_region  # FDY + WGQGTLVTVSS
 
 A run that completes but may not give what was asked for issues a `gracer.GracerWarning` (a `UserWarning`), at most once per call per kind: sequences with characters outside the amino-acid alphabet, domains the scheme could not number, a species × chain filter that matches no profile, C-gene assignment without C-gene references, or a database built by another major gracer version. Use the standard filters, e.g. `warnings.simplefilter("error", gracer.GracerWarning)`; the CLI prints them as `gracer: …` lines.
 
-Errors derive from `GracerError`: `SchemeError` (an unknown scheme or CDR definition, or one that cannot number the requested chains), `DatabaseError` (a missing database or a failed build) and `AlignmentError`. Misused options raise `TypeError`/`ValueError`. `gracer.__version__` is the installed version.
+Errors derive from `GracerError`: `SchemeError` (an unknown scheme or CDR definition, or one that cannot number the requested chains), `DatabaseError` (a missing database or a failed build), `AlignmentError` and `WorkerError` (a worker process of a pooled run was killed or crashed, or failed to start). Misused options raise `TypeError`/`ValueError`. `gracer.__version__` is the installed version.
 
 ---
 
@@ -173,7 +173,7 @@ result.chain_breaks  # [ChainBreak(chain, domain, before, after, distance)]
 result.structure  # the renumbered Bio.PDB Structure
 ```
 
-Renumbers the antibody and TCR chains of a PDB or mmCIF file (optionally gzipped) or a Biopython `Structure` (copied, not modified), as `gracer renumber` does; see the [CLI reference](cli-reference.md#gracer-renumber-renumber-a-structure) for how residues outside a domain, multi-domain chains, missing density and insertion codes are handled. `restrict`, `species`, `score_threshold` and `backend` (`"hmmer"` or `"nw"`) are as for `number()`. `result.residues` lists `ResidueMapping(chain, resname, old_resseq, old_icode, new_resseq, new_icode, domain, locus)`.
+Renumbers the antibody and TCR chains of a PDB or mmCIF file (optionally gzipped) or a Biopython `Structure` (copied, not modified), as `gracer renumber` does; see the [CLI reference](cli-reference.md#gracer-renumber-renumber-a-structure) for how residues outside a domain, multi-domain chains, missing density and insertion codes are handled. `restrict`, `species`, `score_threshold` and `backend` (`"hmmer"` or `"nw"`) are as for `number()`. `result.residues` lists `ResidueMapping(chain, resname, old_resseq, old_icode, new_resseq, new_icode, domain, locus)`. `result.chains` holds each chain's `SequenceResult` for its deposited sequence, missing residues included when the file lists them (a Biopython structure's `header["missing_residues"]` is read the same way); `result.chain_breaks` lists the gaps it does not account for. A domain that would need a two-letter insertion code, or that the scheme cannot number at all, raises `SchemeError` before anything is renumbered.
 
 ---
 
@@ -234,6 +234,8 @@ build_database(build_config="gracer-build.lock.yml")  # reproduce a lockfile
 build_database(custom_fasta="my_v_genes.fasta")  # own germlines only, no downloads
 build_database(preset="vhh", force=True)  # replace an existing database
 ```
+
+A build replaces the installed database rather than adding to it, so name everything it should hold. `number()` and the other entry points read the new database straight away, in the same process too.
 
 | Parameter | Default | Description |
 | --- | --- | --- |

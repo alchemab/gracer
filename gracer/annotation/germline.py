@@ -7,7 +7,7 @@ so importing this module has no RAM cost until germline data is actually needed.
 
 import json as _json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -84,7 +84,10 @@ all_species: list[str] = []
 
 # Layout: _germline_np[(gene_type, chain_type)] = {'names': [(sp, gene), ...],
 #                                                   'matrix': ndarray (n_genes, 128),
-#                                                   'nongap': ndarray (n_genes, 128) float32}
+#                                                   'nongap': ndarray (n_genes, 128) float32,
+#                                                   'cdr3_len': ndarray (n_genes,) int32,
+#                                                   'last': ndarray (n_genes,) int32, last IMGT position,
+#                                                   'junction': ndarray (n_genes, 128) bool, added by _junction}
 _germline_np: dict[tuple[str, str], Any] = {}
 
 # D/C genes use variable-length raw AA sequences rather than the 128-state
@@ -107,37 +110,62 @@ _loaded = False
 _CDR3_SLICE = {"V": slice(104, 108), "J": slice(108, 117)}
 
 
+def _forget_database() -> None:
+    """Drop the loaded germlines and everything derived from them, so the next
+    call reads database.json again. Run after a build replaces the database
+    in this process (see germline_db.builder.pipeline)."""
+    global _loaded
+    _loaded = False
+    # Cleared in place: other modules hold references to these containers.
+    all_germlines.clear()
+    all_species.clear()
+    for cache in (
+        _germline_np,
+        _dc_germlines_np,
+        _species_mask_cache,
+        _j_motif_cache,
+        _j_end_cache,
+        _encoding_cache,
+    ):
+        cache.clear()
+
+
 def _ensure_loaded() -> None:
     """Load database.json and build numpy matrices on first call; no-op thereafter."""
     global _loaded
     if _loaded:
         return
-    # Marked loaded only once the data is in: a missing file (no database
-    # built yet) is retried on the next call, and a corrupt one raises on
-    # every call rather than leaving a silently empty germline set.
+    # Marked loaded only once everything is built: a missing file (no
+    # database built yet) is retried on the next call, and a corrupt one
+    # raises on every call rather than leaving a silently empty or partial
+    # germline set; a build that fails empties the containers again, so the
+    # retry starts clean.
     try:
         with open(GERMLINE_JSON) as fh:
             data: dict[str, Any] = _json.load(fh)
     except FileNotFoundError:
         return
+    try:
+        all_germlines.update(data)
+        # Every species with V genes for any chain, heavy first: a TCR-only or
+        # TCR-only-species build has none (or not all) of its species under "H".
+        v_by_chain = all_germlines.get("V", {})
+        all_species.extend(
+            dict.fromkeys(sp for chain in ("H", *v_by_chain) for sp in v_by_chain.get(chain, {}))
+        )
+        for gene_type in ("V", "J"):
+            for chain_type, by_species in all_germlines.get(gene_type, {}).items():
+                entry = _vj_matrix(gene_type, by_species)
+                if entry is not None:
+                    _germline_np[(gene_type, chain_type)] = entry
+        for gene_type, build in (("D", _d_table), ("C", _c_length_groups)):
+            for chain_type, by_species in all_germlines.get(gene_type, {}).items():
+                for species, alleles in by_species.items():
+                    _dc_germlines_np[(gene_type, chain_type, species)] = build(alleles)
+    except BaseException:
+        _forget_database()
+        raise
     _loaded = True
-    all_germlines.update(data)
-    # Every species with V genes for any chain, heavy first: a TCR-only or
-    # TCR-only-species build has none (or not all) of its species under "H".
-    v_by_chain = all_germlines.get("V", {})
-    all_species.extend(
-        dict.fromkeys(sp for chain in ("H", *v_by_chain) for sp in v_by_chain.get(chain, {}))
-    )
-    for gene_type in ("V", "J"):
-        for chain_type, by_species in all_germlines.get(gene_type, {}).items():
-            nt = all_germlines.get(f"{gene_type}_nt", {}).get(chain_type, {})
-            entry = _vj_matrix(gene_type, chain_type, by_species, nt)
-            if entry is not None:
-                _germline_np[(gene_type, chain_type)] = entry
-    for gene_type, build in (("D", _d_table), ("C", _c_length_groups)):
-        for chain_type, by_species in all_germlines.get(gene_type, {}).items():
-            for species, alleles in by_species.items():
-                _dc_germlines_np[(gene_type, chain_type, species)] = build(alleles)
 
 
 def has_c_references(species: list[str] | None = None) -> bool:
@@ -151,26 +179,15 @@ def has_c_references(species: list[str] | None = None) -> bool:
     )
 
 
-def _vj_matrix(
-    gene_type: str,
-    chain_type: str,
-    by_species: dict[str, dict[str, str]],
-    nt: dict[str, dict[str, str]],
-) -> dict[str, Any] | None:
-    """The (n_genes, 128) matrix, its non-gap mask, per-gene CDR3 counts and
-    junction mask (see _junction_columns) for one V or J chain type."""
+def _vj_matrix(gene_type: str, by_species: dict[str, dict[str, str]]) -> dict[str, Any] | None:
+    """The (n_genes, 128) matrix, its non-gap mask and per-gene CDR3 counts for
+    one V or J chain type. Its junction mask is built on first use (_junction)."""
     names: list[tuple[str, str]] = []
     rows: list[Any] = []
-    junction: list[Any] = []
     for species, alleles in by_species.items():
         for gene, seq in alleles.items():
             names.append((species, gene))
             rows.append(np.frombuffer(seq.encode("ascii"), dtype=np.uint8))
-            mask = np.zeros(IMGT_N_STATES, dtype=bool)
-            mask[_junction_columns(gene_type, chain_type, seq, nt.get(species, {}).get(gene))] = (
-                True
-            )
-            junction.append(mask)
     if not rows:
         return None
     mat: Any = np.vstack(rows)
@@ -179,8 +196,26 @@ def _vj_matrix(
         "matrix": mat,
         "nongap": (mat != ord("-")).astype(np.float32),
         "cdr3_len": (mat[:, _CDR3_SLICE[gene_type]] != ord("-")).sum(axis=1).astype(np.int32),
-        "junction": np.vstack(junction),
+        # IMGT position of each gene's last residue (its last non-gap column).
+        "last": (mat.shape[1] - np.argmax(mat[:, ::-1] != ord("-"), axis=1)).astype(np.int32),
     }
+
+
+def _junction(gene_type: str, chain_type: str) -> Any:
+    """The (n_genes, 128) junction mask (see _junction_columns) of
+    ``_germline_np[(gene_type, chain_type)]``, built on first use. Only
+    germline calling reads it, and building it translates every nucleotide
+    germline in pure Python: ~60 ms of every process's start-up otherwise."""
+    entry = _germline_np[(gene_type, chain_type)]
+    if "junction" not in entry:
+        rows = all_germlines[gene_type][chain_type]
+        nt = all_germlines.get(f"{gene_type}_nt", {}).get(chain_type, {})
+        mask = np.zeros(entry["matrix"].shape, dtype=bool)
+        for i, (species, gene) in enumerate(entry["names"]):
+            seq_nt = nt.get(species, {}).get(gene)
+            mask[i, _junction_columns(gene_type, chain_type, rows[species][gene], seq_nt)] = True
+        entry["junction"] = mask
+    return entry["junction"]
 
 
 # ── Junction-adjacent positions ───────────────────────────────────────────────
@@ -321,11 +356,14 @@ def _build_state_matrix(domains: Sequence[_DomainSpec]) -> np.ndarray:
     data = np.concatenate([d.state_vector.data for d in domains], axis=1)
     lens = [len(d.state_vector) for d in domains]
     row = np.repeat(np.arange(len(domains)), lens)
-    seq = np.frombuffer("".join(d.sequence for d in domains).encode("latin-1"), dtype=np.uint8)
+    # bytes.upper() changes a-z only; clearing bit 5 would also turn a
+    # matched stop '*' into a newline.
+    joined = "".join(d.sequence for d in domains).encode("latin-1").upper()
+    seq = np.frombuffer(joined, dtype=np.uint8)
     seq_off = np.cumsum([0] + [len(d.sequence) for d in domains[:-1]])
     state, kind, si = data[0], data[1], data[2]
     m = (kind == MATCH) & (si >= 0) & (state >= 1) & (state <= IMGT_N_STATES)
-    row, col, res = row[m], state[m] - 1, seq[seq_off[row[m]] + si[m]] & 0xDF
+    row, col, res = row[m], state[m] - 1, seq[seq_off[row[m]] + si[m]]
     key = row * IMGT_N_STATES + col
     if len(key) and np.bincount(key).max() > 1:
         # A state matched twice: the later residue wins, as it always has.
@@ -353,6 +391,17 @@ _D2_MIN_SCORE = 5
 # V/J anchoring scores -2 per mismatch, so one somatic mutation does not end
 # the germline-explained stretch but a run of N additions does.
 _EDGE_MISMATCH = 2
+# A C call needs this identity over the tail's ungapped prefix. Against
+# OGRDB's human IGHC set plus IGKC, IGLC2, TRAC and TRBC1, tails that are
+# not that C region score at most 0.40 (p99 0.25) at 20, 40 or all
+# residues: every GENE-DB human V allele alone or behind an scFv linker or
+# tag, shuffled C alleles, another chain's C. An isotype missing from the
+# references scores up to 0.45 (IGHA/D/E/M against IGHG alone), a missing
+# IgG subclass about 0.9, and a C region with 10% of its residues
+# substituted at least 0.65 (0.45 at 20%, on a 20-residue tail). A C
+# region read one residue out of register scores up to 0.70, so the tail
+# must start right after the IMGT domain.
+_C_MIN_IDENTITY = 0.5
 
 
 def _germline_explained(cdr3: str, germline: str, from_end: bool) -> int:
@@ -412,6 +461,25 @@ def j_cdr3_end_motifs(chain_type: str, species: str) -> frozenset[str]:
     motifs = frozenset(h[-_J_MOTIF_LEN:] for h in heads.values() if len(h) >= _J_MOTIF_LEN)
     _j_motif_cache[key] = motifs
     return motifs
+
+
+_j_end_cache: dict[tuple[str, str], int | None] = {}
+
+
+def usual_j_end(chain_type: str, species: str) -> int | None:
+    """The IMGT position most of *species*' J alleles for *chain_type* end on
+    (127 or 128), the earlier on a tie; None when the database has none. A
+    domain with no J call is judged complete against it: human TRGJ1, TRGJ2
+    and TRGJP end on 127, TRGJP1 and TRGJP2 on 128."""
+    key = (chain_type, species)
+    if key in _j_end_cache:
+        return _j_end_cache[key]
+    _ensure_loaded()
+    alleles = all_germlines.get("J", {}).get(chain_type, {}).get(species, {})
+    ends = Counter(len(seq.rstrip("-")) for seq in alleles.values())
+    end = max(ends, key=lambda e: (ends[e], -e)) if ends else None
+    _j_end_cache[key] = end
+    return end
 
 
 def _d_scores(region: str, table: dict[str, Any]) -> tuple[Any, Any]:
@@ -552,7 +620,8 @@ def _score_c_gene(
 
     Returns (allele_name, identity, matched_seq, all_tied) where matched_seq is the
     overlap prefix used for scoring and all_tied is the list of (species, allele) tuples
-    sharing the best identity. Returns (None, 0.0, "", []) when unavailable.
+    sharing the best identity. Returns (None, 0.0, "", []) when unavailable
+    or below _C_MIN_IDENTITY.
     """
     if len(c_tail_aa) < 20:
         return None, 0.0, "", []
@@ -587,6 +656,8 @@ def _score_c_gene(
             for ai in np.where(identities == identity)[0]:
                 tied.setdefault(group["alleles"][int(ai)])
 
+    if best_identity < _C_MIN_IDENTITY:
+        return None, 0.0, "", []
     all_tied = sorted([(species, a) for a in tied], key=lambda x: x[1])
     return best_allele, best_identity, best_window, all_tied
 
@@ -891,7 +962,12 @@ def _assign_j_genes(
             -1.0,
         )
         best = _best_germlines(
-            q, j_data["matrix"], j_data["nongap"], j_names, junction=j_data["junction"], ident=ident
+            q,
+            j_data["matrix"],
+            j_data["nongap"],
+            j_names,
+            junction=_junction("J", chain_type),
+            ident=ident,
         )
         if top_germlines:
             tops = _top_germlines(ident, j_names, top_germlines)
@@ -904,9 +980,15 @@ def _assign_j_genes(
             results[global_idx]["j_gene"] = hit
             results[global_idx]["j_aa_mismatch"] = mismatch
             results[global_idx]["j_cdr3_residues"] = int(j_data["cdr3_len"][row])
+            results[global_idx]["j_imgt_end"] = int(j_data["last"][row])
             if mutations:
                 muts, ambiguous = _mutation_list(
-                    query_arr[local_idx], j_data["matrix"], row, j_data["junction"], hit, index
+                    query_arr[local_idx],
+                    j_data["matrix"],
+                    row,
+                    _junction("J", chain_type),
+                    hit,
+                    index,
                 )
                 results[global_idx]["j_mutations"] = muts
                 results[global_idx]["j_mutations_ambiguous"] = ambiguous
@@ -974,7 +1056,7 @@ def _batch_germline_assignment(
         v_nongap = v_data["nongap"][sp_indices]
         v_names = [v_data["names"][i] for i in sp_indices]
         v_cdr3_len = v_data["cdr3_len"][sp_indices]
-        v_junction = v_data["junction"][sp_indices]
+        v_junction = _junction("V", chain_type)[sp_indices]
 
         for chunk_start in range(0, len(indices), _chunk):
             chunk_idx = indices[chunk_start : chunk_start + _chunk]

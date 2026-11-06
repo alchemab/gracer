@@ -4,6 +4,7 @@ __all__ = [
     "DatabaseError",
     "AlignmentError",
     "CustomFastaError",
+    "WorkerError",
     "GracerWarning",
 ]
 
@@ -26,6 +27,11 @@ class AlignmentError(GracerError):
 
 class CustomFastaError(GracerError):
     """Raised when a user-supplied custom FASTA fails structural validation."""
+
+
+class WorkerError(GracerError):
+    """Raised when a worker process of a pooled run dies (killed, crashed, or
+    its initializer failed) and the work it held is lost."""
 
 
 class GracerWarning(UserWarning):

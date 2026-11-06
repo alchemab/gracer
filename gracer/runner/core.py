@@ -8,16 +8,18 @@ import contextlib
 import copy
 import logging
 import math
+import numbers
 import os
 import time
 from itertools import islice
 from pathlib import Path
-from typing import Any, Callable, Iterable, Iterator, TypeVar
+from typing import Any, Callable, Iterable, Iterator, Mapping, NamedTuple, TypeVar
 
 from ..annotation.germline import _ensure_loaded
 from ..io import _iter_id_seq_pairs, _missing_input
 from ..models import DomainResult, GracerResults, SequenceResult
 from .domains import (
+    _DEFAULT_ALLOW,
     _as_chain_set,
     _canonical_species,
     _resolve_restrict,
@@ -111,32 +113,65 @@ def _validate_top_germlines(top_germlines: int) -> None:
         )
 
 
+def _resolve_ncpu(ncpu: int | None) -> int:
+    """None or 0 both mean "use all cores", matching the CLI's ncpu=0."""
+    # A negative count used to reach the pool sizing and pyhmmer unchecked.
+    # numpy integers are accepted, as they always worked.
+    if ncpu is not None and (
+        isinstance(ncpu, bool) or not isinstance(ncpu, numbers.Integral) or ncpu < 0
+    ):
+        raise ValueError(f"ncpu must be a non-negative integer or None, not {ncpu!r}")
+    return int(ncpu or 0) or os.cpu_count() or 1
+
+
+class _Call(NamedTuple):
+    """A call's options, resolved once by :func:`_validate_call`."""
+
+    backend: str
+    ncpu: int
+    # As the database spells them.
+    species: list[str] | None
+    # The caller's chain types, None when unset: igblast filters on these.
+    restrict: frozenset[str] | None
+    # hmmer/nw only; igblast keeps what it was given and never reads them.
+    scheme: str
+    cdr_definition: str | None
+    # The chain types hmmer/nw number: restrict, or the scheme's and the
+    # definition's default when unset.
+    chains: frozenset[str]
+
+
 def _validate_call(
+    input: object,
     backend: str,
     scheme: str,
     restrict: Iterable[str] | None,
     cdr_definition: str | None,
     species: Iterable[str] | None,
     batch_size: int,
-) -> list[str] | None:
-    """Check a call's options before any input is read, so a typo fails at
-    once rather than after a large file has been scanned. Returns ``species``
-    as the database spells it."""
+    ncpu: int | None,
+) -> _Call:
+    """Check and resolve a call's options and check its input path before any
+    input is read, so a typo fails at once rather than after a large file has
+    been scanned or the germline data has loaded. Each option is read here
+    only: ``restrict`` may be a one-shot iterator."""
     _validate_backend(backend)
     _validate_batch_size(batch_size)
-    canonical = _canonical_species(species)
+    cpus = _resolve_ncpu(ncpu)
+    explicit = _as_chain_set(restrict)
+    chains = explicit or _DEFAULT_ALLOW
     if backend in ("hmmer", "nw"):
-        checked = _validate_scheme(scheme)
-        _resolve_restrict(restrict, checked)
-        _validate_cdr_definition(cdr_definition, checked)
-    else:
-        _as_chain_set(restrict)
-    return canonical
-
-
-def _resolve_ncpu(ncpu: int | None) -> int:
-    """None or 0 both mean "use all cores", matching the CLI's ncpu=0."""
-    return ncpu or os.cpu_count() or 1
+        scheme = _validate_scheme(scheme)
+        cdr_definition = _validate_cdr_definition(cdr_definition, scheme)
+        chains = _restrict_for_definition(
+            _resolve_restrict(explicit, scheme), explicit, cdr_definition
+        )
+    if isinstance(input, (str, Path)) and not Path(input).is_file():
+        raise _missing_input(input)
+    # Last: it loads the germline data, or fails when there is no database,
+    # which would hide any mistake above.
+    canonical = _canonical_species(species)
+    return _Call(backend, cpus, canonical, explicit, scheme, cdr_definition, chains)
 
 
 def _igblast_runner(backend: str) -> Callable[..., list[SequenceResult]]:
@@ -218,40 +253,34 @@ def _dedup_batch(batch: list[str]) -> tuple[list[tuple[str, str]], list[int]]:
 
 
 def _prepare_run(
-    backend: str,
-    scheme: str,
-    restrict: Iterable[str] | None,
+    call: _Call,
     assign_germline: bool,
     assign_d_gene: bool,
     assign_c_gene: bool,
-    species: list[str] | None,
     score_threshold: float | None,
     fill_fwr1: bool,
-    cdr_definition: str | None,
     mutations: bool = False,
     top_germlines: int = 0,
 ) -> tuple[_NumberOpts, float | None]:
-    """Resolve a hmmer/nw run's options, load the germline data and issue the
-    once-per-process filter warnings. Shared by :func:`number` and
-    :func:`_stream_iter`; the igblast backends never reach it."""
-    score_threshold = _resolve_score_threshold(score_threshold, backend)
-    scheme = _validate_scheme(scheme)
-    cdr_definition = _validate_cdr_definition(cdr_definition, scheme)
-    chains = _restrict_for_definition(_resolve_restrict(restrict, scheme), restrict, cdr_definition)
+    """Load the germline data for a hmmer/nw run, issue the once-per-process
+    filter warnings and gather its numbering options. Shared by
+    :func:`number` and :func:`_stream_iter`; the igblast backends never reach
+    it."""
+    score_threshold = _resolve_score_threshold(score_threshold, call.backend)
     _ensure_loaded()
     # `species` filters the HMM/NW profile set as well as germline scoring.
     _maybe_warn_db_version()
-    _maybe_warn_empty_filter(species, chains)
-    _maybe_warn_no_c_genes(assign_c_gene, species)
+    _maybe_warn_empty_filter(call.species, call.chains)
+    _maybe_warn_no_c_genes(assign_c_gene, call.species)
     opts = _NumberOpts(
-        scheme,
-        chains,
+        call.scheme,
+        call.chains,
         assign_germline,
         assign_d_gene,
         assign_c_gene,
-        species,
+        call.species,
         fill_fwr1,
-        cdr_definition,
+        call.cdr_definition,
         mutations,
         top_germlines,
     )
@@ -259,7 +288,7 @@ def _prepare_run(
 
 
 def number(
-    sequences: "Iterable[str] | Iterable[tuple[str, str]] | str | Path",
+    sequences: "Mapping[str, str] | Iterable[str] | Iterable[tuple[str, str]] | str | Path",
     ncpu: int | None = None,
     scheme: str = "imgt",
     restrict: Iterable[str] | None = None,
@@ -278,14 +307,14 @@ def number(
     id_column: str = "sequence_id",
 ) -> GracerResults:
     """
-    Accepts amino-acid sequence strings, ``(id, sequence)`` pairs, or a
-    ``str`` / ``pathlib.Path`` pointing to a FASTA (.fa/.fasta/.faa/.fna[.gz]),
+    Accepts amino-acid sequence strings, ``(id, sequence)`` pairs, a mapping
+    of id to sequence, or a ``str`` / ``pathlib.Path`` pointing to a FASTA (.fa/.fasta/.faa/.fna[.gz]),
     AIRR TSV (.tsv), CSV (.csv), or Parquet (.parquet) file. Returns
     GracerResults, one SequenceResult per input sequence in the same order.
 
     Each result's ``sequence_id`` is the first token of its FASTA description,
     the tabular ``id_column`` value (else the row index), the ID of its
-    ``(id, sequence)`` pair, or the 0-based index of a plain sequence;
+    ``(id, sequence)`` pair or mapping key, or the 0-based index of a plain sequence;
     ``result.to_pandas()`` writes it to the ``sequence_id`` column.
 
     backend selects the alignment engine:
@@ -358,39 +387,29 @@ def number(
     every result in memory, so smaller batches would bound nothing. Use
     :func:`stream` for bounded memory.
     """
-    species = _validate_call(backend, scheme, restrict, cdr_definition, species, batch_size)
     _validate_top_germlines(top_germlines)
+    call = _validate_call(
+        sequences, backend, scheme, restrict, cdr_definition, species, batch_size, ncpu
+    )
+    ncpu, species = call.ncpu, call.species
 
     pairs = list(_iter_id_seq_pairs(sequences, sequence_column, id_column))
     sequence_ids = [i for i, _ in pairs]
     seqs = [s for _, s in pairs]
     del pairs
 
-    ncpu = _resolve_ncpu(ncpu)
-
     if backend in ("igblastp", "igblastn"):
         return GracerResults(
-            _run_igblast(
-                backend,
-                sequence_ids,
-                seqs,
-                species,
-                _as_chain_set(restrict),
-                ncpu,
-            )
+            _run_igblast(backend, sequence_ids, seqs, species, call.restrict, ncpu)
         )
 
     opts, score_threshold = _prepare_run(
-        backend,
-        scheme,
-        restrict,
+        call,
         assign_germline,
         assign_d_gene,
         assign_c_gene,
-        species,
         score_threshold,
         fill_fwr1,
-        cdr_definition,
         mutations,
         top_germlines,
     )
@@ -482,7 +501,7 @@ def number(
 
 
 def stream(
-    input: "Iterable[str] | Iterable[tuple[str, str]] | str | Path",
+    input: "Mapping[str, str] | Iterable[str] | Iterable[tuple[str, str]] | str | Path",
     ncpu: int | None = None,
     scheme: str = "imgt",
     restrict: Iterable[str] | None = None,
@@ -527,26 +546,21 @@ def stream(
     """
     # Fail here, at the call, rather than on the first next(): the generator
     # below runs nothing until it is consumed, and counting a file reads it.
-    species = _validate_call(backend, scheme, restrict, cdr_definition, species, batch_size)
     _validate_top_germlines(top_germlines)
-    if isinstance(input, (str, Path)) and not Path(input).is_file():
-        raise _missing_input(input)
+    call = _validate_call(
+        input, backend, scheme, restrict, cdr_definition, species, batch_size, ncpu
+    )
     return _stream_iter(
         _iter_id_seq_pairs(input, sequence_column, id_column),
-        ncpu=ncpu,
-        scheme=scheme,
-        restrict=restrict,
+        call,
         assign_germline=assign_germline,
         assign_d_gene=assign_d_gene,
         assign_c_gene=assign_c_gene,
         fill_fwr1=fill_fwr1,
-        cdr_definition=cdr_definition,
         mutations=mutations,
         top_germlines=top_germlines,
-        species=species,
         score_threshold=score_threshold,
         batch_size=batch_size,
-        backend=backend,
         # A path can be counted before the walk starts, which lets the pool be
         # sized once rather than ramped. An iterable or generator cannot, and
         # falls back to the ramp.
@@ -556,26 +570,22 @@ def stream(
 
 def _stream_iter(
     pairs: Iterable[tuple[str, str]],
-    ncpu: int | None = None,
-    scheme: str = "imgt",
-    restrict: Iterable[str] | None = None,
+    call: _Call,
     assign_germline: bool = False,
     assign_d_gene: bool = False,
     assign_c_gene: bool = False,
     fill_fwr1: bool = False,
-    cdr_definition: str | None = None,
     mutations: bool = False,
     top_germlines: int = 0,
-    species: list[str] | None = None,
     score_threshold: float | None = None,
     batch_size: int = 2_000,
-    backend: str = "hmmer",
     _emit_rows: bool | None = None,
     _pool_holder: dict[str, Any] | None = None,
     _total_hint: int | None = None,
 ) -> Iterator[Any]:
-    """Internal streaming implementation over ``(id, sequence)`` pairs.
-    Callers should use :func:`stream`.
+    """Internal streaming implementation over ``(id, sequence)`` pairs, with
+    the options :func:`_validate_call` resolved. Callers should use
+    :func:`stream`.
 
     Two private modes serve :func:`annotate`: with ``_emit_rows`` set (to
     ``annotate_regions``) the generator yields one
@@ -586,36 +596,29 @@ def _stream_iter(
     pool from it and then terminates it (see
     ``output.parallel_writer._formatting_pool``).
     """
-    ncpu = _resolve_ncpu(ncpu)
-    _validate_batch_size(batch_size)
-    species = _canonical_species(species)
+    backend, ncpu, species = call.backend, call.ncpu, call.species
 
     # The igblast backends never see the rows mode — annotate() routes only
     # hmmer/nw there.
     if backend in ("igblastp", "igblastn"):
-        chains = _as_chain_set(restrict)
         for ig_batch in _grouper(batch_size, pairs):
             yield from _run_igblast(
                 backend,
                 [i for i, _ in ig_batch],
                 [s for _, s in ig_batch],
                 species,
-                chains,
+                call.restrict,
                 ncpu,
             )
         return
 
     opts, score_threshold = _prepare_run(
-        backend,
-        scheme,
-        restrict,
+        call,
         assign_germline,
         assign_d_gene,
         assign_c_gene,
-        species,
         score_threshold,
         fill_fwr1,
-        cdr_definition,
         mutations,
         top_germlines,
     )

@@ -15,7 +15,7 @@ import numpy as np
 from .annotation.germline import _D_CHAINS, GermlineHit
 from .annotation.vhh_score import compute_vhh_score
 from .numbering.compact import NumberingList, _CompactNumbering  # noqa: F401 (quoted type below)
-from .output.regions import _REGION_DEFS, _region_key, extract_regions
+from .output.regions import _REGION_DEFS, _region_key, extract_regions, fwr4_last_position
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -51,6 +51,7 @@ class GermlinesDict(TypedDict, total=False):
     d2_frame: int | None
     v_cdr3_residues: int  # residues of V germline that extend into CDR3
     j_cdr3_residues: int  # residues of J germline that begin in CDR3
+    j_imgt_end: int  # IMGT position of the J germline's last residue (127 or 128)
     # The domain's residues through the V germline's CDR3 share (IMGT 1-104 plus
     # v_cdr3_residues), and from the J germline's share on (j_cdr3_residues plus
     # IMGT 118-128): counted in IMGT, so they hold under any CDR definition. On
@@ -83,6 +84,7 @@ class GermlinesDict(TypedDict, total=False):
     _igblast_regions: dict[str, str]
     _igblast_junction_aa: str | None
     _igblast_contains_x: bool
+    _igblast_stop_codon: bool
     _igblast_productive: bool | None
     _igblast_complete_vdj: bool | None
     _igblast_v_germline_start: int | None
@@ -208,6 +210,9 @@ class DomainResult:
     # the domain ends before FWR4 does, where those residues are what should
     # have been the rest of the V(D)J (a frameshifted read's J, say).
     _stop_after: bool = field(default=False, repr=False)
+    # The IMGT position most of this domain's species' J alleles end on, for
+    # truncation_cterm when there is no J call (None: the locus's usual end).
+    _usual_j_end: int | None = field(default=None, repr=False)
     _cached_real_pos: Any = field(default=None, init=False, repr=False, compare=False)
 
     def _real_positions(self) -> Any:
@@ -400,7 +405,10 @@ class DomainResult:
     @property
     def stop_codon(self) -> bool:
         """True if the numbered domain contains a stop codon (*), or ends
-        before the end of FWR4 and the residues after it do."""
+        before the end of FWR4 and the residues after it do. On igblastn,
+        IgBLAST's own call over the V(D)J alignment."""
+        if "_igblast_stop_codon" in self.germlines:
+            return bool(self.germlines["_igblast_stop_codon"])
         n = self.numbering
         if isinstance(n, _CompactNumbering):
             if b"*" in n.aa:
@@ -414,12 +422,13 @@ class DomainResult:
         """False on a stop codon; else True if the domain reaches FWR4, so the
         junction is whole, and None if it does not: an amino-acid read that
         stops in FWR3 or CDR3 cannot show whether V and J are in frame. None
-        from igblastp, which has no reading frame to judge it by."""
+        from igblastp otherwise, since a protein has no reading frame to
+        judge it by."""
+        if self.stop_codon:
+            return False
         if "_igblast_productive" in self.germlines:
             v = self.germlines["_igblast_productive"]
             return None if v is None else bool(v)
-        if self.stop_codon:
-            return False
         if self.truncation_cterm not in ("none", "fwr4_short"):
             return None
         return True
@@ -487,7 +496,10 @@ class DomainResult:
         """Where the C-terminus of the numbered sequence falls relative to CDR3/FWR4.
 
         Values:
-          - ``none``: last numbered position at or past the FWR4 end position.
+          - ``none``: last numbered position at or past the J germline's last
+            residue: the called J allele's own end, or with no J call the end
+            most of the species' J alleles share (IMGT 127 for IGK, IGL, TRB
+            and human TRG, 128 for the others).
           - ``fwr4_short``: last position inside FWR4 but before its end (backfillable).
           - ``fwr4_missing``: FWR4 entirely absent, CDR3 intact.
           - ``cdr3_partial``: last position inside CDR3 (some CDR3 residues lost).
@@ -502,12 +514,13 @@ class DomainResult:
         if rd is None:
             return None
         cdr3_start, cdr3_end = rd["cdr3"]
-        fwr4_start, fwr4_end = rd["fwr4"]
+        fwr4_start = rd["fwr4"][0]
         rp = self._real_positions()
         if rp.size == 0:
             return None
         last_pos = int(rp[-1])
-        if last_pos >= fwr4_end:
+        j_end = self.germlines.get("j_imgt_end", self._usual_j_end)
+        if last_pos >= fwr4_last_position(self.scheme, self.chain_type, j_end):
             return "none"
         if last_pos >= fwr4_start:
             return "fwr4_short"
@@ -617,7 +630,10 @@ class SequenceResult:
     sequence: str
     domains: list[DomainResult]  # empty when the sequence was not numbered
     top_score: float  # best HMMER bitscore seen (even when below threshold)
-    hit_table: list[dict[str, Any]]  # one entry per HMMER hit above threshold
+    # The aligner's hits, which differ per backend: hmmer has every profile
+    # hit above the threshold, overlapping ones included; nw one per domain it
+    # found, adding species and chain_type (evalue NaN, bias 0); igblast none.
+    hit_table: list[dict[str, Any]]
     # Domains the aligner found but the scheme could not number, because a CDR
     # needed more insertion codes than the scheme has. They are not in
     # ``domains``, so a sequence whose only domain was declined is unannotated.

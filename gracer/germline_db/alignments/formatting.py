@@ -39,7 +39,7 @@ from Bio import SeqIO
 
 from ...paths import PIPELINE_DIR
 from .. import key_to_label, label_to_key
-from .._imgt import GERMLINE_AA_CHARS, IMGT_FIELDS, J_118_MOTIFS, partial_excluded
+from .._imgt import GERMLINE_AA_CHARS, IMGT_FIELDS, J_118_MOTIFS, excluded_by_filters
 from ..builder._common import _report
 from . import regap
 
@@ -86,13 +86,14 @@ def read_alignment(
     and are kept only when near-complete. *read_all* keeps every allele
     rather than only ``*01``. *exclude_partial* is one of
     :data:`._imgt.PARTIAL_MODES`. An allele seen twice with different
-    sequences keeps the later one, with a warning.
+    sequences keeps the later one, with a warning. A header without the
+    first five IMGT fields (accession to region) is skipped as malformed.
     """
     allowed = GERMLINE_AA_CHARS | {"X"} if allow_stops else GERMLINE_AA_CHARS
     records: GeneDict = {}
     conflicting: dict[tuple[str, str], None] = {}
     try:
-        with open(input_file, "r") as handle:
+        with open(input_file, "r", encoding="utf-8") as handle:
             region = ""
             for record in SeqIO.parse(handle, "fasta"):
                 fields = dict(zip(IMGT_FIELDS, record.description.split("|")))
@@ -100,14 +101,14 @@ def read_alignment(
                 try:
                     if fields["accession_number"] == "None":
                         continue
-                    # IMGT functionality convention: "F" = functional; "(F)"
-                    # and "[F]" = functional with weaker germline evidence
-                    # (cDNA-only, or potentially deleterious change) — still
-                    # functional. "P" = pseudogene, "ORF" = open reading frame.
-                    # V-QUEST ships ~93% of Chondrichthyes IGHV as "(F)".
-                    if exclude_pseudogenes and fields["functionality"].strip("()[]") != "F":
-                        continue
-                    if partial_excluded(fields["partial"], exclude_partial):
+                    # Custom FASTA headers may stop after the region (custom_fasta
+                    # accepts five fields); a missing partial field is unflagged.
+                    if excluded_by_filters(
+                        fields["functionality"],
+                        fields.get("partial", ""),
+                        exclude_pseudogenes,
+                        exclude_partial,
+                    ):
                         continue
                     if not read_all and fields["allele"].split("*")[-1].strip() != "01":
                         continue
@@ -298,23 +299,37 @@ def putative_alignments(
     return alignments
 
 
-def read_nt_alignment(input_file: str | Path) -> GeneDict:
+def read_nt_alignment(
+    input_file: str | Path,
+    exclude_pseudogenes: bool = False,
+    exclude_partial: str = "none",
+) -> GeneDict:
     """Read ungapped NT sequences from a fasta_nt/ FASTA file.
 
     Headers follow the OGRDB/GENEDB pipe-delimited format:
         >SOURCE|allele|species label|functional|region|...
 
+    *exclude_pseudogenes* and *exclude_partial* drop the records they drop
+    from the amino-acid germlines (see :func:`._imgt.excluded_by_filters`).
+
     Returns {(species_key, allele): ungapped_nt_seq}.
     """
     records: GeneDict = {}
     try:
-        with open(input_file) as fh:
+        with open(input_file, encoding="utf-8") as fh:
             for record in SeqIO.parse(fh, "fasta"):
-                parts = record.description.split("|")
-                if len(parts) < 3:
+                fields = dict(zip(IMGT_FIELDS, record.description.split("|")))
+                if "species" not in fields:
                     continue
-                allele = parts[1].strip()
-                species_key = label_to_key(parts[2].strip())
+                if excluded_by_filters(
+                    fields.get("functionality", ""),
+                    fields.get("partial", ""),
+                    exclude_pseudogenes,
+                    exclude_partial,
+                ):
+                    continue
+                allele = fields["allele"].strip()
+                species_key = label_to_key(fields["species"].strip())
                 nt_seq = str(record.seq).replace(".", "").replace("-", "")
                 if nt_seq:
                     records[(species_key, allele)] = nt_seq
@@ -417,7 +432,6 @@ def main(
     fasta_path = base / "fasta"
     curated_path = base / "alignments"
 
-    _report("\nFormatting alignments\n")
     valignments: Alignments = {}
     jalignments: Alignments = {}
     all_valignments: Alignments = {}
@@ -441,19 +455,16 @@ def main(
     # IG and TR differ only in the species list, the chain letters, and whether
     # read_alignment is told which region to expect. TR deliberately passes no
     # region_name, which leaves read_alignment's mixed-region guard armed for it.
-    for species_list, chains, banner, empty_note, use_region in (
-        (ig_species, "HKL", "IGs", "", True),
-        (tr_species, "ABGD", "\nTRs", "  No TR species specified — skipping\n", False),
+    for species_list, chains, banner, use_region in (
+        (ig_species, "HKL", "IG", True),
+        (tr_species, "ABGD", "TR", False),
     ):
-        _report(banner)
-        found = False
+        found: list[tuple[str, str]] = []
         for species in species_list:
             for chain_type in chains:
                 if not (fasta_path / f"{species}_{chain_type}V.fasta").is_file():
                     continue
-                found = True
-
-                _report(f"{species} {chain_type}")
+                found.append((species, chain_type))
                 for gene, single, every in (
                     ("V", valignments, all_valignments),
                     ("J", jalignments, all_jalignments),
@@ -469,8 +480,7 @@ def main(
                     )
                     every[(species, chain_type)] = alleles
                     single[(species, chain_type)] = hmm_alleles(alleles)
-        if empty_note and not found:
-            _report(empty_note)
+        _report_species_chains(f"{banner} V/J", found)
 
     # D genes exist on the V-D-J chains only (IGH=H, TRB=B, TRD=D); C genes on
     # all. D-REGIONs are six-frame translations, so stop codons are allowed.
@@ -478,14 +488,12 @@ def main(
         ("D", "H", "BD", "D-REGION", all_dalignments),
         ("C", "HKL", "ABGD", "C", all_calignments),
     ):
-        _report(f"\n{gene} genes")
         for species_list, chains in ((ig_species, ig_chains), (tr_species, tr_chains)):
             for species in species_list:
                 for chain_type in chains:
                     gene_fasta = fasta_path / f"{species}_{chain_type}{gene}.fasta"
                     if not gene_fasta.is_file():
                         continue
-                    _report(f"{species} {chain_type}")
                     store[(species, chain_type)] = read_alignment(
                         gene_fasta,
                         region_name=region_name,
@@ -494,6 +502,7 @@ def main(
                         exclude_partial=exclude_partial,
                         allow_stops=gene == "D",
                     )
+        _report_species_chains(f"{gene} genes", list(store))
 
     # Sets gapped outside the IMGT frame are repaired (see regap.py); the
     # subset the HMMs are built from takes the same repaired alleles.
@@ -503,7 +512,9 @@ def main(
             key: all_valignments[entry][key] for key in valignments.get(entry, {})
         }
     if regap_report:
-        _report("\nRepaired V germlines outside the IMGT frame:\n  " + "\n  ".join(regap_report))
+        _report(
+            "  Repaired V germlines outside the IMGT frame:\n    " + "\n    ".join(regap_report)
+        )
 
     valignments, _ = format_v_genes(valignments)
     jalignments = format_j_genes(jalignments)
@@ -513,9 +524,13 @@ def main(
     all_jalignments = format_j_genes(all_jalignments)
 
     if skipped:
+        shown = ", ".join(skipped[:_SKIPPED_SHOWN])
+        more = (
+            f" (and {len(skipped) - _SKIPPED_SHOWN} more)" if len(skipped) > _SKIPPED_SHOWN else ""
+        )
         _report(
-            f"\nWarning: {len(skipped)} V gene allele(s) skipped — missing conserved CYS "
-            f"at IMGT position 23 and/or 104:\n  " + "\n  ".join(skipped)
+            f"  Skipped {len(skipped)} V allele(s) without the conserved Cys at IMGT 23 "
+            f"and/or 104: {shown}{more}"
         )
 
     # Read NT sequences from fasta_nt/ if present (written by fetch modules when nt_output_dir is set)
@@ -528,7 +543,7 @@ def main(
         all_chain_species = [(sp, ct) for sp in ig_species for ct in "HKL"] + [
             (sp, ct) for sp in tr_species for ct in "ABGD"
         ]
-        nt_header_printed = False
+        nt_found: list[tuple[str, str]] = []
         for species, chain_type in all_chain_species:
             loaded = []
             for gene_type, storage in (
@@ -538,15 +553,17 @@ def main(
             ):
                 nt_file = fasta_nt_path / f"{species}_{chain_type}{gene_type}.fasta"
                 if nt_file.is_file():
-                    genes = read_nt_alignment(nt_file)
+                    genes = read_nt_alignment(
+                        nt_file,
+                        exclude_pseudogenes=exclude_pseudogenes,
+                        exclude_partial=exclude_partial,
+                    )
                     if genes:
                         storage[(species, chain_type)] = genes
                         loaded.append(gene_type)
             if loaded:
-                if not nt_header_printed:
-                    _report("\nNT sequences")
-                    nt_header_printed = True
-                _report(f"{species} {chain_type}")
+                nt_found.append((species, chain_type))
+        _report_species_chains("NT sequences", nt_found)
 
     write_germlines(
         all_valignments,
@@ -563,6 +580,24 @@ def main(
     alignments = putative_alignments(valignments, jalignments)
     _warn_without_hmm(all_valignments, valignments, jalignments, alignments)
     return alignments
+
+
+# Skipped alleles named in the build output; the rest are counted.
+_SKIPPED_SHOWN = 5
+
+
+def _report_species_chains(section: str, found: list[tuple[str, str]]) -> None:
+    """One line per section naming each species once with its chain types,
+    e.g. ``IG V/J: Homo sapiens (H, K, L)``; nothing when *found* is empty."""
+    if not found:
+        return
+    chains: dict[str, list[str]] = {}
+    for species, chain_type in found:
+        chains.setdefault(species, []).append(chain_type)
+    _report(
+        f"  {section}: "
+        + "; ".join(f"{key_to_label(sp)} ({', '.join(cs)})" for sp, cs in chains.items())
+    )
 
 
 def _warn_without_hmm(
@@ -587,8 +622,8 @@ def _warn_without_hmm(
         )
     if missing:
         _report(
-            f"\nWarning: no HMM for {len(missing)} species/chain(s), which are built "
+            f"  [yellow]Warning:[/yellow] no HMM for {len(missing)} species/chain(s), which are built "
             "from one V and one J allele per gene. Sequences are aligned against the "
             "other species' HMMs for that chain (and not numbered if there are none); "
-            "these alleles still compete in germline calls:\n  " + "\n  ".join(missing)
+            "these alleles still compete in germline calls:\n    " + "\n    ".join(missing)
         )

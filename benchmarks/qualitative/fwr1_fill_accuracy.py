@@ -234,6 +234,75 @@ def compare(
     return pd.DataFrame(rows)
 
 
+def mutated_flags(pairs: list[dict[str, str]], ncpu: int | None) -> dict[str, list[list[bool]]]:
+    """Per chain, per residue of the uncut domain: True where the residue
+    differs from the V germline the uncut domain is called to (a somatic
+    mutation, or an allele the database lacks). Positions where a tied
+    allele carries the read's residue count as germline."""
+    out = {}
+    for c in CHAINS:
+        res = number([p[c] for p in pairs], ncpu=ncpu, species=SPECIES, mutations=True)
+        flags = []
+        for r in res:
+            muts = {pos for pos, _, _ in r.v_mutations} - set(r.v_mutations_ambiguous)
+            flags.append([str(int(p)) in muts for p in r.domains[0]._real_positions()])
+        out[c] = flags
+    return out
+
+
+def by_mutation(
+    pairs: list[dict[str, str]],
+    cuts: tuple[int, ...],
+    filled: dict,
+    ncpu: int | None,
+) -> pd.DataFrame:
+    """AbLang2 vs the germline fill on the k removed residues, split by
+    whether the read's residue is somatically mutated. ``ablang2_lead`` is
+    AbLang2's correct residues minus the fill's, as a share of all k * n
+    removed residues, so the two rows of a cut sum to the overall gap."""
+    import ablang2
+    import torch
+
+    torch.set_num_threads(ncpu or torch.get_num_threads())
+    model = ablang2.pretrained("ablang2-paired", ncpu=ncpu or 1)
+    flags = mutated_flags(pairs, ncpu)
+    rows = []
+    for k in cuts:
+        for which, c in enumerate(CHAINS):
+            truths = [p[c] for p in pairs]
+            fills = [r.fwr1_fill_aa if len(r.domains) == 1 else None for r in filled[k][c]]
+            inputs = []
+            for t in truths:
+                pair = ["", ""]
+                pair[which] = "*" * k + t[k:]
+                inputs.append(pair)
+            ab = [r[:k] for r in _ablang_restore(model, inputs, which)]
+            t = {g: dict.fromkeys(("n", "ab", "gr"), 0) for g in ("mutated", "germline")}
+            for truth, f, a, fl in zip(truths, fills, ab, flags[c]):
+                f = (f or "")[-k:].rjust(k, "\0")
+                a = a[-k:].rjust(k, "\0")
+                for i in range(k):
+                    g = t["mutated" if fl[i] else "germline"]
+                    g["n"] += 1
+                    g["ab"] += a[i] == truth[i]
+                    g["gr"] += f[i] == truth[i]
+            total = k * len(truths)
+            for g, v in t.items():
+                rows.append(
+                    {
+                        "chain": c,
+                        "cut": k,
+                        "residues": g,
+                        "n": v["n"],
+                        "ablang2_acc": v["ab"] / v["n"] if v["n"] else None,
+                        "gracer_acc": v["gr"] / v["n"] if v["n"] else None,
+                        "ablang2_lead": (v["ab"] - v["gr"]) / total,
+                    }
+                )
+            print(f"  cut {k:>2} {c}: done")
+    return pd.DataFrame(rows)
+
+
 def prevalence(n: int, ncpu: int | None) -> None:
     """Truncation and fill summary over the first *n* reads of the bulk run."""
     seqs = pd.read_csv(BULK, skiprows=1, nrows=n, usecols=["sequence_alignment_aa"])[
@@ -281,6 +350,11 @@ def main() -> None:
         "--bulk-n", type=int, default=20000, help="bulk heavy reads for the prevalence section"
     )
     ap.add_argument("--ablang", action="store_true", help="also compare with AbLang2 restore")
+    ap.add_argument(
+        "--by-mutation",
+        action="store_true",
+        help="split the AbLang2 comparison by somatically mutated vs germline residues",
+    )
     ap.add_argument("--ncpu", type=int, default=None)
     args = ap.parse_args()
 
@@ -297,6 +371,9 @@ def main() -> None:
             ).reset_index(),
             "fwr1_fill_vs_ablang.csv",
         )
+    if args.by_mutation:
+        print("\nAbLang2 comparison by mutated vs germline residues")
+        _show(by_mutation(pairs, cuts, filled, args.ncpu), "fwr1_fill_vs_ablang_by_mutation.csv")
     prevalence(args.bulk_n, args.ncpu)
 
 

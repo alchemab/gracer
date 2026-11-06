@@ -29,8 +29,10 @@ from gracer.numbering.profiles import (
     _AA_IDX,
     _get_profiles,
     _stack_pssms,
+    _ungapped_scores_numpy,
     bucket_profiles,
     get_filtered_profiles,
+    scan_targets,
 )
 
 
@@ -145,6 +147,28 @@ class TestProfileNW:
         assert got[0] == ref[0]
         assert [s for s in got if s[0][1] == "i"] == [s for s in ref if s[0][1] == "i"]
 
+    @pytest.mark.offline
+    def test_prefix_inserted_before_a_late_profile_start_is_flank(self):
+        """A prefix the DP inserts off row 0 to start at column 42 is left
+        unaligned, as on hmmer; kept, it was labelled as insertions before
+        the profile's first state."""
+        from gracer.numbering import MATCH
+        from gracer.numbering.profiles import GapCosts, Profile
+
+        m = 128
+        target = "".join(np.random.default_rng(0).choice(list("ACDEFGHILMNPQRSTVWY"), m))
+        pssm = np.full((20, m), -4.0, dtype=np.float32)
+        pssm[[_AA_IDX[c] for c in target], np.arange(m)] = 6.0
+        pssm[_AA_IDX["K"]] = -10.0
+
+        def cost(v):
+            return np.full(m, v, dtype=np.float32)
+
+        gaps = GapCosts(cost(3.0), cost(1.0), cost(8.0), cost(4.0), cost(0.0), cost(0.0))
+        profile = Profile("synthetic_H", m, pssm, gaps, "synthetic", "H")
+        _, sv = _profile_nw(_encode("KKKK" + target[41:]), profile)
+        assert (sv.kind[0], sv.state[0], sv.si[0]) == (MATCH, 42, 4)
+
 
 # ── Default score threshold ────────────────────────────────────────────────────
 
@@ -205,6 +229,15 @@ class TestProcessSequence:
     def test_score_above_threshold_for_antibody(self):
         _, _, _, score = _process_sequence(VH, self._all_profiles(), score_threshold=10)
         assert score > 10
+
+    def test_top_score_is_kept_when_no_hit_clears_the_threshold(self):
+        """top_score is the best score before the threshold, as on hmmer."""
+        accepted = _process_sequence(VH, self._all_profiles(), score_threshold=10)[3]
+        hits, svs, _, below = _process_sequence(
+            VH, self._all_profiles(), score_threshold=accepted + 1
+        )
+        assert svs == [] and hits == []
+        assert below == accepted
 
     def test_details_dict_has_required_keys(self):
         _, svs, descs, _ = _process_sequence(VH, self._all_profiles(), score_threshold=10)
@@ -347,6 +380,49 @@ class TestPreClassifier:
             for j, p in enumerate(profiles):
                 assert batch[i, j] == _ungapped_score(enc, p.pssm)
 
+    def test_numpy_scores_match_kernel_exactly(self):
+        # The floor/margin rules compare scores directly, so the small-batch
+        # numpy scorer must give the kernel's scores bit for bit, across
+        # unknown residues, ragged lengths and empty sequences.
+        profiles = self._all()
+        seqs = [VH, VL, LYSOZYME, VH[:40] + "X" + VH[41:], "", "W", "XX", VH + "X" + VL]
+        encs = [_encode(s) for s in seqs]
+        offsets = np.zeros(len(encs) + 1, dtype=np.int64)
+        np.cumsum([len(e) for e in encs], out=offsets[1:])
+        pssms, lengths = _stack_pssms(profiles)
+        kernel = _ungapped_scores_batch(np.concatenate(encs), offsets, pssms, lengths)
+        assert np.array_equal(_ungapped_scores_numpy(encs, pssms, lengths), kernel)
+
+    def test_scan_targets_matches_predict_scan_targets(self, monkeypatch):
+        import gracer.numbering.profiles as profiles_mod
+
+        profiles = self._all()
+        seqs = [VH, VL, LYSOZYME, VH + "GGGGSGGGGSGGGGS" + VL, "", "VH*"]
+        expected = predict_scan_targets(seqs, profiles)
+        # profile_nw is loaded here, so force the numpy path explicitly.
+        monkeypatch.setattr(profiles_mod, "_numba_scorer_loaded", lambda: False)
+        monkeypatch.setattr(profiles_mod, "_numpy_cells_spent", 0)
+        assert scan_targets(seqs, profiles) == expected
+        assert profiles_mod._numpy_cells_spent == sum(map(len, seqs)) * len(profiles)
+
+    def test_scan_targets_moves_to_the_kernel_past_its_budget(self, monkeypatch):
+        import gracer.numbering.profile_nw as profile_nw
+        import gracer.numbering.profiles as profiles_mod
+
+        calls = []
+        real = profile_nw.predict_scan_targets
+        monkeypatch.setattr(
+            profile_nw, "predict_scan_targets", lambda *a: calls.append(1) or real(*a)
+        )
+        monkeypatch.setattr(profiles_mod, "_numba_scorer_loaded", lambda: False)
+        cells = len(VH) * len(self._all())
+        monkeypatch.setattr(profiles_mod, "_NUMPY_PRECLASS_BUDGET_CELLS", cells)
+        monkeypatch.setattr(profiles_mod, "_numpy_cells_spent", 0)
+        first = scan_targets([VH], self._all())
+        assert not calls  # within the budget: numpy
+        assert scan_targets([VH], self._all()) == first
+        assert calls == [1]  # the budget is spent: the kernel from here on
+
     def test_vectorised_bucket_decision_matches_per_row(self):
         # Random scores around the floor and margin, plus exact ties and
         # over-length sequences, must decide exactly as the per-row rule does.
@@ -399,6 +475,21 @@ class TestNumberAndStreamNW:
         for rh, rn in zip(hmmer, nw):
             if rh.domains and rn.domains:
                 assert rh.domains[0].chain_type == rn.domains[0].chain_type
+
+    def test_hit_table_entries_have_the_documented_keys(self):
+        """No scheme key: it read "imgt" whatever the run's scheme was."""
+        (r,) = number([VH], backend="nw", scheme="kabat")
+        assert set(r.hit_table[0]) == {
+            "id",
+            "description",
+            "evalue",
+            "bitscore",
+            "bias",
+            "query_start",
+            "query_end",
+            "species",
+            "chain_type",
+        }
 
     def test_empty_list_returns_empty(self):
         assert len(number([], backend="nw")) == 0
@@ -514,3 +605,74 @@ class TestPathFixUps:
         assert [p for p in nw.numbering if p[0][0] >= 105] == [
             p for p in hm.numbering if p[0][0] >= 105
         ]
+
+    @pytest.mark.parametrize("constant", ["", "ASTKGPSVFPLAP"])
+    def test_heavy_fwr4_reanchor_keeps_the_whole_fwr4(self, monkeypatch, constant):
+        """NW anchored FWR4 on the internal WG, so its path runs off 128 and
+        leaves TVSS as flank: the whole FWR4 is laid out from the true WG, and
+        a CH1 after it stays unnumbered."""
+        from gracer.numbering import StateVector
+        from gracer.numbering import profile_nw as nw
+
+        seq = VH.replace("WGQGT", "WGRSWGWGQGT", 1) + constant
+        prof = _h_profile()
+        cdr3 = _profile_nw(_encode(VH), prof)[1].data
+        cdr3 = cdr3[:, cdr3[0] < 118]
+        anchor = seq.index("WGRS")
+        shifted = np.array([np.arange(118, 129), np.zeros(11), anchor + np.arange(11)])
+        path = StateVector.from_data(np.concatenate([cdr3, shifted], axis=1).astype(np.int32))
+        monkeypatch.setattr(nw, "_best_domain", lambda *_a: (200.0, prof, path.copy()))
+
+        (d,) = number([seq], backend="nw")[0].domains
+        assert d.fwr4_aa == "WGQGTTVTVSS"
+        assert all(aa != "-" for p, aa in d.numbering if p[0] >= 118)
+        assert d.end == len(VH) + 5
+
+    @pytest.mark.offline
+    @pytest.mark.parametrize(
+        "fwr4,numbered",
+        [("WGQGTLVTVSS", "WGQGTLVTVSS"), ("WGQGTLVTVS", "WGQGTLVTVS")],
+    )
+    def test_heavy_fwr4_reanchor_recovers_only_residues_that_score(self, fwr4, numbered):
+        """The residues the misplaced anchor pushed past 128 are taken back
+        while they score, so a short FWR4 does not take CH1's A as 128."""
+        from gracer.numbering import StateVector
+        from gracer.numbering.profile_nw import _fix_heavy_fwr4_anchor
+        from gracer.numbering.profiles import Profile
+        from gracer.numbering.schemes import number_imgt
+
+        pssm = np.zeros((20, 128), dtype=np.float32)
+        pssm[:, 117:] = -3.0
+        pssm[[_AA_IDX[c] for c in "WGQGTLVTVSS"], np.arange(117, 128)] = 3.0
+        prof = Profile("Homo_sapiens_H", 128, pssm, None, "Homo sapiens", "H")
+        seq = VH[: VH.index("WGQGT")] + "WGRSWG" + fwr4 + "ASTKGP"
+        anchor = seq.index("WGRS")
+        sv = StateVector.from_pairs(
+            [((117 - anchor + 1 + i, "m"), i) for i in range(anchor)]
+            + [((118 + k, "m"), anchor + k) for k in range(11)]
+        )
+        numbering, _start, end = number_imgt(_fix_heavy_fwr4_anchor(sv, seq, prof), seq)
+        assert "".join(aa for p, aa in numbering if p[0] >= 118) == numbered
+        assert end == anchor + 5 + len(numbered)
+
+    @pytest.mark.offline
+    def test_heavy_fwr4_reanchor_does_not_extend_a_path_that_ended_early(self):
+        """A truncated FWR4 before a linker: the path stops at 126, so it is
+        laid out again but not lengthened into the linker."""
+        from gracer.numbering import StateVector
+        from gracer.numbering.profile_nw import _fix_heavy_fwr4_anchor
+        from gracer.numbering.profiles import Profile
+        from gracer.numbering.schemes import number_imgt
+
+        prof = Profile("Homo_sapiens_H", 128, np.ones((20, 128)), None, "Homo sapiens", "H")
+        seq = VH[: VH.index("WGQGT")] + "WGRSWGWGQGTTV" + "GGGGS" * 2
+        anchor, w = seq.index("WGRS"), seq.index("WGQGT")
+        sv = StateVector.from_pairs(
+            [((117 - anchor + 1 + i, "m"), i) for i in range(anchor)]
+            + [((118, "m"), anchor), ((119, "m"), anchor + 1)]
+            + [((120, "i"), anchor + 2 + k) for k in range(4)]
+            + [((120 + k, "m"), w + k) for k in range(7)]
+        )
+        numbering, _start, end = number_imgt(_fix_heavy_fwr4_anchor(sv, seq, prof), seq)
+        assert "".join(aa for p, aa in numbering if p[0] >= 118) == "WGQGTTV"
+        assert end == w + 6

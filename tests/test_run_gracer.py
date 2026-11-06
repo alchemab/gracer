@@ -2,7 +2,7 @@ from unittest.mock import patch
 
 import numpy as np
 import pytest
-from _data import SEQUENCES_DIR, VL, parse_fasta
+from _data import SEQUENCES_DIR, VH, VL, parse_fasta
 
 from gracer import DatabaseError, GracerWarning, SequenceResult, available_species, number
 from gracer.numbering import StateVector
@@ -339,6 +339,21 @@ class TestRestrictAndSpeciesValidation:
             annotate([_PEMBRO_VH], str(tmp_path / "out.tsv"), species=["Martian"])
         assert not (tmp_path / "out.tsv").exists()
 
+    @pytest.mark.offline
+    def test_species_filter_without_a_database_says_build_one(self, tmp_path, monkeypatch):
+        """With no database, the species check used to report "Unknown
+        species ... The germline database holds: ." instead."""
+        from gracer import annotate, stream
+
+        monkeypatch.setattr("gracer.runner.domains.available_species", lambda: [])
+        species = ["Homo sapiens"]
+        with pytest.raises(DatabaseError, match="gracer db build --preset"):
+            number([_PEMBRO_VH], species=species, ncpu=1)
+        with pytest.raises(DatabaseError, match="gracer db build --preset"):
+            stream([_PEMBRO_VH], species=species)
+        with pytest.raises(DatabaseError, match="gracer db build --preset"):
+            annotate([_PEMBRO_VH], str(tmp_path / "out.tsv"), species=species)
+
 
 _PEMBRO_VH = (
     "QVQLVQSGVEVKKPGASVKVSCKASGYTFTNYYMYWVRQAPGQGLEWMGGINPSNGGTNFNEKFKN"
@@ -360,6 +375,31 @@ class TestBatchSizeValidation:
             stream([_PEMBRO_VH], batch_size=batch_size)
         with pytest.raises(ValueError, match="batch_size"):
             annotate([_PEMBRO_VH], str(tmp_path / "out.tsv"), batch_size=batch_size)
+
+
+class TestNcpuValidation:
+    """A negative ncpu used to pass straight through to the pool sizing and
+    pyhmmer, and stream() accepted it without a word."""
+
+    @pytest.mark.offline
+    @pytest.mark.parametrize("ncpu", [-1, 2.5, True])
+    def test_negative_or_non_int_ncpu_raises(self, ncpu, tmp_path):
+        from gracer import annotate, stream
+
+        with pytest.raises(ValueError, match="ncpu"):
+            number([_PEMBRO_VH], ncpu=ncpu)
+        with pytest.raises(ValueError, match="ncpu"):
+            stream([_PEMBRO_VH], ncpu=ncpu)
+        with pytest.raises(ValueError, match="ncpu"):
+            annotate([_PEMBRO_VH], str(tmp_path / "out.tsv"), ncpu=ncpu)
+        assert not (tmp_path / "out.tsv").exists()
+        # An option mistake is reported before a missing input path.
+        with pytest.raises(ValueError, match="ncpu"):
+            number(tmp_path / "nope.fasta", ncpu=ncpu)
+
+    @pytest.mark.parametrize("ncpu", [0, np.int64(2)], ids=["zero", "np.int64"])
+    def test_zero_and_numpy_integers_are_accepted(self, ncpu):
+        assert number([_PEMBRO_VH], ncpu=ncpu)[0].chain_type == "H"
 
 
 def test_vnar_species_set_registered():
@@ -504,7 +544,7 @@ class TestRestrictDefaultFollowsScheme:
     """Chothia/Kabat/Martin define positions for IG only. Left unspecified,
     `restrict` narrows to IG under those schemes so an off-target TCR hit is
     skipped rather than failing the run — matching what the CLI has always
-    done. An explicit restrict is honoured either way.
+    done. An explicit TCR restrict under them raises, as the CLI does.
     """
 
     def test_imgt_and_aho_keep_every_chain(self):
@@ -522,8 +562,31 @@ class TestRestrictDefaultFollowsScheme:
     def test_explicit_restrict_is_honoured(self):
         from gracer.runner.domains import _resolve_restrict
 
-        assert _resolve_restrict({"A", "B"}, "chothia") == {"A", "B"}
-        assert _resolve_restrict({"H"}, "imgt") == {"H"}
+        assert _resolve_restrict({"H", "K"}, "chothia") == {"H", "K"}
+        assert _resolve_restrict({"A", "H"}, "aho") == {"A", "H"}
+
+    @pytest.mark.offline
+    def test_explicit_tcr_restrict_raises_before_the_input_is_read(self, tmp_path):
+        """It used to raise only when the TCR domain reached the scheme
+        dispatch: after number() had read every input, on stream()'s first
+        next(), and after annotate() had set up its writer."""
+        from gracer import annotate, stream
+        from gracer.exceptions import SchemeError
+
+        def unread():
+            raise AssertionError("input was read")
+            yield
+
+        tcr_chothia = {"restrict": ["A", "H"], "scheme": "chothia"}
+        message = "TCR chains can only be numbered with IMGT or AHo schemes, not 'chothia'"
+        with pytest.raises(SchemeError, match=message):
+            number(unread(), **tcr_chothia)
+        with pytest.raises(SchemeError, match=message):
+            stream([VL], **tcr_chothia)
+        out = tmp_path / "out.tsv"
+        with pytest.raises(SchemeError, match=message):
+            annotate(unread(), out, **tcr_chothia)
+        assert not out.exists()
 
     def test_case_insensitive_scheme(self):
         from gracer.runner.domains import _resolve_restrict
@@ -589,6 +652,18 @@ class TestRestrictAcceptsAnyIterable:
     def test_bad_option_fails_before_the_input_is_read(self, tmp_path):
         with pytest.raises(ValueError, match="restrict is empty"):
             number(str(tmp_path / "missing.fasta"), ncpu=1, restrict=[])
+
+    def test_an_iterator_is_read_once(self, tmp_path):
+        """Options were resolved once to validate and again to run, so an
+        iterator was empty by the second pass and every call raised."""
+        from gracer import annotate, stream
+
+        assert number([self._VH], ncpu=1, restrict=iter(["H"]))[0].chain_type == "H"
+        assert next(stream([self._VH], ncpu=1, restrict=iter(["H"]))).chain_type == "H"
+        out = tmp_path / "out.tsv"
+        annotate([self._VH], out, ncpu=1, restrict=iter(["H"]))
+        header, *rows = [line.split("\t") for line in out.read_text().splitlines()]
+        assert [row[header.index("locus")] for row in rows] == ["IGH"]
 
 
 class TestSpeciesArgument:
@@ -746,12 +821,31 @@ class TestNumbaIsNotImportedEagerly:
         )
         assert out == "False", "a single-bucket hmmer run imported numba"
 
-    def test_multi_bucket_hmmer_run_does_import_numba(self):
-        # The converse: spanning buckets needs the ungapped pre-classifier,
-        # which is a numba kernel. Pinned so the guard above cannot pass by
-        # accidentally disabling pre-classification.
+    def test_small_multi_bucket_hmmer_run_never_imports_numba(self):
+        # Spanning buckets needs the ungapped pre-classifier; on a small batch
+        # it scores in numpy, since importing numba and loading the kernel
+        # would be most of the run's start-up. The FASTA input pins that
+        # reading one does not import Biopython either.
+        out = self._in_subprocess(
+            "import sys, tempfile, gracer\n"
+            "VH = ('QVQLVQSGVEVKKPGASVKVSCKASGYTFTNYYMYWVRQAPGQGLEWMGGINPSNGGTNFNE'\n"
+            "      'KFKNRVTLTTDSSTTTAYMELKSLQFDDTAVYYCARRDYRFDMGFDYWGQGTTVTVSS')\n"
+            "with tempfile.NamedTemporaryFile('w', suffix='.fasta', delete=False) as fh:\n"
+            "    fh.write('>a\\n' + VH + '\\n')\n"
+            "[r] = gracer.number(fh.name, ncpu=1, backend='hmmer')\n"
+            "assert r.domains[0].chain_type == 'H'\n"
+            "print('numba' in sys.modules, 'Bio' in sys.modules)"
+        )
+        assert out == "False False"
+
+    def test_large_multi_bucket_hmmer_run_does_import_numba(self):
+        # The converse, with the numpy budget at 0 standing in for a large batch.
+        # Pinned so the guards above cannot pass by accidentally disabling
+        # pre-classification.
         out = self._in_subprocess(
             "import sys, gracer\n"
+            "import gracer.numbering.profiles as profiles\n"
+            "profiles._NUMPY_PRECLASS_BUDGET_CELLS = 0\n"
             "VH = ('QVQLVQSGVEVKKPGASVKVSCKASGYTFTNYYMYWVRQAPGQGLEWMGGINPSNGGTNFNE'\n"
             "      'KFKNRVTLTTDSSTTTAYMELKSLQFDDTAVYYCARRDYRFDMGFDYWGQGTTVTVSS')\n"
             "gracer.number([VH] * 20, ncpu=1, backend='hmmer')\n"
@@ -792,6 +886,17 @@ def test_hmmer_light_chain_stops_at_127_before_its_constant_region(species):
     positions = [p for (p, _), a in result.domains[0].numbering if a != "-"]
     assert max(positions) == 127
     assert result.domains[0].fwr4_aa.endswith("EIK")
+
+
+def test_run_hmmer_keeps_every_hit_when_names_repeat():
+    """hmmsearch (more CPUs than HMMs) reports hits by sequence name; with
+    two sequences named alike, the first's hits went to the second."""
+    from gracer.numbering import hmm
+
+    ncpu = len(hmm._get_hmms(frozenset({"H"}), None)) + 1
+    a, b = hmm.run_hmmer([("x", VH), ("x", VH)], restrict={"H"}, ncpu=ncpu)
+    assert len(a[1]) == len(b[1]) == 1
+    assert a[1][0] == b[1][0]
 
 
 def test_hmm_length_is_the_most_common_j_length(monkeypatch):

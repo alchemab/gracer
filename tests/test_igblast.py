@@ -1,32 +1,22 @@
-"""IgBLAST wrapper tests.
+"""IgBLAST wrapper tests that need neither the binaries nor a database.
 
-Covers two levels:
-  * unit test of ``_airr_row_to_domain`` — the row parser used by
-    ``run_igblastn``.  This is the specific spot where a stale
-    ``v_gene[0][0]`` indexer would blow up on a ``GermlineHit`` dataclass.
-  * end-to-end test of ``run_igblastp`` on real AA test sequences.  Skipped
-    if the ``igblastp`` binary or the IgBLAST protein DB aren't present
-    (e.g. ``makeblastdb`` wasn't available during ``gracer db build``).
+Unit tests of the parsing and build helpers, e.g. ``_airr_row_to_domain``, the
+row parser used by ``run_igblastn`` (the spot where a stale ``v_gene[0][0]``
+indexer would blow up on a ``GermlineHit`` dataclass). The tests that run real
+``igblastp`` / ``igblastn`` are in ``test_igblast_end_to_end.py``.
 """
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 
 import pytest
 
-from gracer.annotation.igblast import (
-    _airr_row_to_domain,
-    _igblast_db_dir,
-    run_igblastp,
-)
+from gracer.annotation.igblast import _airr_row_to_domain
 from gracer.models import DomainResult
 
 # Neither the network nor the test database (see conftest.build_database).
 pytestmark = pytest.mark.offline
-
-TESTS_DIR = Path(__file__).parent
 
 
 def _minimal_airr_row() -> dict[str, str]:
@@ -72,10 +62,10 @@ def test_airr_row_to_domain_returns_domain_result():
     ``TypeError: 'GermlineHit' object is not subscriptable`` because the code
     still indexed as ``v_gene[0][0]``.
     """
-    domain = _airr_row_to_domain(_minimal_airr_row(), "EVQLVESGGGLVQPGGSLRLSCAASGFTFSSYAMSWVRQ")
+    domain = _airr_row_to_domain(_minimal_airr_row())
     assert isinstance(domain, DomainResult)
     assert domain.chain_type == "H"
-    assert domain.species == "Homo_sapiens"
+    assert domain.species == "Homo sapiens"
     assert domain.start == 0  # v_sequence_start=1 → 0-based
     assert domain.end == 119  # j_sequence_end=120 → 0-based
     assert domain.germlines["v_gene"].gene == "IGHV3-23*01"
@@ -84,16 +74,17 @@ def test_airr_row_to_domain_returns_domain_result():
     assert domain.germlines["_igblast_productive"] is True
 
 
-def test_airr_row_to_domain_missing_v_call_returns_none():
+@pytest.mark.parametrize("v_call", ["", ","])
+def test_airr_row_to_domain_missing_v_call_returns_none(v_call):
     row = _minimal_airr_row()
-    row["v_call"] = ""
-    assert _airr_row_to_domain(row, "AAA") is None
+    row["v_call"] = v_call
+    assert _airr_row_to_domain(row) is None
 
 
 def test_airr_row_to_domain_unknown_locus_defaults_to_heavy():
     row = _minimal_airr_row()
     row["locus"] = ""
-    domain = _airr_row_to_domain(row, "AAA")
+    domain = _airr_row_to_domain(row)
     assert domain is not None
     assert domain.chain_type == "H"
 
@@ -109,7 +100,7 @@ def _reverse_complemented_row() -> dict[str, str]:
 
 
 def test_airr_row_to_domain_keeps_igblast_orientation_and_translation():
-    domain = _airr_row_to_domain(_reverse_complemented_row(), "AAA")
+    domain = _airr_row_to_domain(_reverse_complemented_row())
     assert domain is not None
     assert domain.rev_comp is True
     assert domain.translation == "EVQLVESGGGLVQPGGSLRLSCAAS"
@@ -125,7 +116,7 @@ def test_igblastn_rows_put_nucleotides_in_sequence_and_translation_in_sequence_a
     from gracer.output.writers import to_dataframe
 
     read = "CTGCACCTC" * 13 + "GT"
-    hit = _sequence_result(read, _airr_row_to_domain(_reverse_complemented_row(), read), True)
+    hit = _sequence_result(read, _airr_row_to_domain(_reverse_complemented_row()), True)
     miss = _sequence_result("ACGTACGT", None, nucleotide=True)
     df = to_dataframe([hit, miss], seq_ids=["hit", "miss"])
     assert list(df.columns[:4]) == ["sequence_id", "sequence", "sequence_aa", "rev_comp"]
@@ -143,48 +134,6 @@ def test_amino_acid_rows_have_no_nucleotide_columns():
     df = to_dataframe([_sequence_result("EVQLVESGG", None)], seq_ids=["aa"])
     assert "sequence" not in df.columns and "rev_comp" not in df.columns
     assert df.loc[0, "sequence_aa"] == "EVQLVESGG"
-
-
-def _has_igblastp_ready() -> bool:
-    if not shutil.which("igblastp"):
-        return False
-    db = _igblast_db_dir()
-    return (db / "V.pin").exists() or (db / "V.pdb").exists()
-
-
-@pytest.mark.skipif(not _has_igblastp_ready(), reason="igblastp binary or DB not available")
-def test_run_igblastp_end_to_end():
-    """End-to-end: real igblastp subprocess call, chunk-parallel wrapper.
-
-    Uses the AA test sequences already bundled for ``test_run_gracer``.  We
-    assert each input produces a ``SequenceResult`` in order and that at
-    least the antibody sequences (not lysozyme) get a V gene call — this
-    also exercises the ThreadPoolExecutor chunk fan-out with ncpu=2.
-    """
-    adalimumab = (TESTS_DIR / "test_sequences" / "adalimumab.fasta").read_text()
-    seq = "".join(line for line in adalimumab.splitlines() if not line.startswith(">"))
-    named = [(f"seq{i}", seq) for i in range(4)]  # 4 copies → 2 chunks of 2
-    results = run_igblastp(named, species=["Homo sapiens"], ncpu=2)
-    assert len(results) == len(named)
-    with_v = [r for r in results if r.domains and r.domains[0].germlines.get("v_gene")]
-    assert with_v, "igblastp returned no V gene calls on adalimumab VH"
-    v_call = with_v[0].domains[0].germlines["v_gene"]
-    assert v_call.gene.startswith("IGHV"), f"unexpected V gene: {v_call.gene!r}"
-
-
-@pytest.mark.skipif(not _has_igblastp_ready(), reason="igblastp binary or DB not available")
-def test_run_igblastp_splits_cdr3_at_the_alignment_ends():
-    """v_region runs to the end of IgBLAST's V alignment and j_region from the
-    start of its J alignment; d_region is what lies between."""
-    vh = (
-        "EVQLVESGGGLVQPGGSLRLSCAASGFTFSSYAMSWVRQAPGKGLEWVSAISGSGGSTYYADSVKGRFTISRDNSKNTL"
-        "YLQMNSLRAEDTAVYYCAKDRGYSSGWYFDYWGQGTLVTVSS"
-    )
-    [result] = run_igblastp([("vh", vh)], species=["Homo sapiens"])
-    d = result.domains[0]
-    assert d.v_region == vh[: vh.index("DRGY")]
-    assert d.d_region == "DRGYSSGWY"
-    assert d.j_region == "FDYWGQGTLVTVSS"
 
 
 # ── igblastn J auxiliary file ─────────────────────────────────────────────────
@@ -268,44 +217,22 @@ def test_build_nt_writes_j_rows_to_the_auxiliary_file(monkeypatch, tmp_path):
     assert aux == ["Homo_sapiens_IGHJ1*01\t0\tJH\t17\t1"]
 
 
-def _has_igblastn_ready() -> bool:
-    if not shutil.which("igblastn"):
-        return False
-    from gracer.annotation.igblast import _igblast_nt_db_dir
+def test_build_nt_says_the_germlines_have_no_nucleotides(monkeypatch, tmp_path):
+    """A database from protein-only sources (custom amino-acid FASTA) has no
+    nucleotide germlines. Advice to rebuild it with --force would give the
+    same database again."""
+    import json
 
-    db = _igblast_nt_db_dir()
-    return (db / "V.nin").exists() or (db / "V.ndb").exists()
+    from gracer.germline_db.builder import igblast as builder
 
+    db_json = tmp_path / "database.json"
+    db_json.write_text(json.dumps({"V": {"H": {"Homo sapiens": {"IGHV3-23*01": "-" * 128}}}}))
+    monkeypatch.setattr(builder.shutil, "which", lambda name: "/bin/makeblastdb")
 
-@pytest.mark.skipif(not _has_igblastn_ready(), reason="igblastn binary or NT DB not available")
-def test_run_igblastn_reports_cdr3_and_junction():
-    """End-to-end: a simulated human IGH read (AIRRship, IGHV1-18 / IGHJ5,
-    7% SHM) comes back with the true CDR3, FWR4 and junction."""
-    from gracer.annotation.igblast import run_igblastn
-
-    read = (
-        "CAGGTTCAACTGGTGCAGTCTGGAGCTGAAGTGCAGAAGCCGGGGGCCTCAGCGAAAGTCTCCTGCAAG"
-        "ACCTCTGGTGACACCTTTACCAGTTACGGTATCAGCTGGGTGCGACAGGCCCCTGGACAAGGGCTTGAG"
-        "TGGATTGGATGGGTCAGCGCTTATAAGGGTAATTCAAACTATGCACAGAGGTTCCAGGGTAGAGTCACT"
-        "ATGACCACAGACACATCCACGAACATAGCCGACATGGAGCTGACGCGCCTGACGTCTGACGACATGGCC"
-        "GTATATTACTGTGCGAGGATGGTGATTGCTCGGCAGCACCTCTGGTTCGACTCCTGGGGCCAAGGAATC"
-        "CTGGTCAGCGTCTCGTCAG"
-    )
-    [result] = run_igblastn([("read", read)], species=["Homo sapiens"])
-    domain = result.domains[0]
-    assert domain.cdr3_aa == "ARMVIARQHLWFDS"
-    assert domain.germlines["_igblast_junction_aa"] == "CARMVIARQHLWFDSW"
-    assert domain.fwr4_aa.startswith("WGQG")
-    assert domain.rev_comp is False
-    # V keeps the codons its alignment fully covers, J likewise; IgBLAST's
-    # own v/j_sequence_alignment_aa end and start there too.
-    assert domain.v_region.endswith("YYCA")
-    assert domain.d_region == "RMVIARQHL"
-    assert domain.j_region == "WFDS" + domain.fwr4_aa
-    assert domain.v_region + domain.d_region + domain.j_region == domain.translation
-    assert domain.translation == domain.fwr1_aa + "".join(
-        getattr(domain, f"{r}_aa") for r in ("cdr1", "fwr2", "cdr2", "fwr3", "cdr3", "fwr4")
-    )
+    with pytest.raises(RuntimeError, match="no nucleotide germlines") as excinfo:
+        builder.build_nt(db_json, tmp_path / "igblast_nt")
+    assert "--force" not in str(excinfo.value)
+    assert not (tmp_path / "igblast_nt").exists()
 
 
 def test_igblastp_productive_is_unknown_not_false():
@@ -321,6 +248,182 @@ def test_igblastp_productive_is_unknown_not_false():
     assert domain is not None
     assert domain.productive is None
     assert domain.stop_codon is False
+
+
+_VH_REGIONS = {
+    "fwr1": "EVQLVESGGGLVQPGGSLRLSCAAS",
+    "cdr1": "GFTFSSYA",
+    "fwr2": "MSWVRQAPGKGLEWVS",
+    "cdr2": "AISGSGGST",
+    "fwr3": "YYADSVKGRFTISRDNSKNTLYLQMNSLRAEDTAVYYC",
+}
+_VH_V = "".join(_VH_REGIONS.values()) + "AR"
+_VH_J = "YFDYWGQGTLVTVSS"
+
+
+def _igblastp_query(cdr3_mid: str = "", tail: str = "", n_trim: int = 0, j: str = _VH_J):
+    """igblastp's parsed output for a human VH (IGHV3-23 / IGHJ4): the V
+    aligned through CDR3's first two residues, *cdr3_mid*, then *j* aligned
+    to the J (no J hit when empty), then *tail*; *n_trim* residues are cut
+    from the N-terminus. Returns the query sequence and its _QueryResult."""
+    from gracer.annotation.igblast import _Hit, _QueryResult
+
+    seq = (_VH_V + cdr3_mid + j + tail)[n_trim:]
+    coords, pos = {}, 1 - n_trim
+    for name, region in _VH_REGIONS.items():
+        coords[name] = (max(pos, 1), pos + len(region) - 1)
+        pos += len(region)
+    coords["cdr3"] = (pos, pos + 1)
+
+    def hit(hit_type, sseqid, qstart, query, germline, sstart=1):
+        return _Hit(
+            hit_type=hit_type,
+            sseqid=sseqid,
+            pident=100.0,
+            qstart=qstart,
+            qend=qstart + len(query) - 1,
+            sstart=sstart,
+            send=sstart + len(germline) - 1,
+            qseq=query,
+            sseq=germline,
+            evalue=1e-10,
+            bitscore=50.0,
+        )
+
+    v_hit = hit("V", "Homo_sapiens_IGHV3-23*01", 1, _VH_V[n_trim:], _VH_V[n_trim:], 1 + n_trim)
+    j_start = len(_VH_V) + len(cdr3_mid) + 1 - n_trim
+    j_hits = [hit("N/A", "Homo_sapiens_IGHJ4*02", j_start, j, _VH_J[: len(j)])] if j else []
+    return seq, _QueryResult(region_coords=coords, v_hits=[v_hit], j_hits=j_hits)
+
+
+def _v_ends_at_cys(seq, qr):
+    """*seq* and *qr* with the V alignment stopped at Cys 104, as when the
+    residues after it are mutated or N-added: IgBLAST then reports no CDR3,
+    though the J alignment still ends the domain."""
+    from dataclasses import replace
+
+    v = qr.v_hits[0]
+    v = replace(v, qend=v.qend - 2, send=v.send - 2, qseq=v.qseq[:-2], sseq=v.sseq[:-2])
+    coords = {name: c for name, c in qr.region_coords.items() if name != "cdr3"}
+    return seq, replace(qr, region_coords=coords, v_hits=[v])
+
+
+def test_igblastp_calls_drop_the_species_prefix():
+    """The BLAST subject ids carry the species key; the calls, and the AIRR
+    columns written from them, hold the allele alone."""
+    from gracer.annotation.igblast import _query_result_to_domain, _sequence_result
+    from gracer.output.rows import _domain_meta_row
+
+    seq, qr = _igblastp_query()
+    d = _query_result_to_domain(seq, qr)
+    assert d is not None
+    assert (d.v_call, d.j_call) == ("IGHV3-23*01", "IGHJ4*02")
+    assert d.v_call_species == "Homo sapiens"
+    row = _domain_meta_row(_sequence_result(seq, d), "q", d, 0, None, annotate_regions=False)
+    assert (row["v_call"], row["j_call"]) == ("IGHV3-23*01", "IGHJ4*02")
+
+
+def test_igblastp_domain_species_is_the_label():
+    """hmm_species carries the species label on every backend, as hmmer and nw
+    write it, not the database key with underscores."""
+    from gracer.annotation.igblast import _query_result_to_domain
+
+    d = _query_result_to_domain(*_igblastp_query())
+    assert d is not None
+    assert d.species == "Homo sapiens"
+
+
+def test_igblastp_regions_end_with_the_j_alignment():
+    """FWR4 ends where the J alignment does (CDR3 where the V's does, with no
+    J hit), so a tag or a second domain after it is not taken into the
+    regions or the v/d/j_region columns built from them."""
+    from gracer.annotation.igblast import _query_result_to_domain
+
+    seq, qr = _igblastp_query(tail="GSHHHHHH")
+    d = _query_result_to_domain(seq, qr)
+    assert d is not None
+    assert d.fwr4_aa == "WGQGTLVTVSS"
+    assert d.j_region == "YFDYWGQGTLVTVSS"
+    assert d.v_region + d.d_region + d.j_region == seq[d.start : d.end + 1]
+
+    d = _query_result_to_domain(*_igblastp_query(j="", tail="YFDYGGGGSDIQMTQ"))
+    assert d is not None
+    assert d.cdr3_aa == "AR"
+
+
+def test_igblastp_junction_runs_anchor_to_anchor():
+    """junction_aa runs from Cys 104 to the J motif's Trp/Phe 118, as on the
+    numbered backends; without the motif there is no junction, not a CDR3
+    fragment."""
+    from gracer.annotation.igblast import _query_result_to_domain
+
+    d = _query_result_to_domain(*_igblastp_query())
+    assert d is not None
+    assert d.junction_aa == "CARYFDYW"
+    # The J alignment stops at the W, before the motif W-G-x-G is complete.
+    d = _query_result_to_domain(*_igblastp_query(j="YFDYW"))
+    assert d is not None
+    assert d.junction_aa is None
+
+
+def test_igblast_domains_report_stop_codons():
+    """stop_codon reads the domain's residues on igblastp and IgBLAST's own
+    stop_codon field on igblastn; a stop makes the domain unproductive."""
+    from gracer.annotation.igblast import _query_result_to_domain
+
+    d = _query_result_to_domain(*_igblastp_query(cdr3_mid="G*"))
+    assert d is not None
+    assert d.stop_codon is True and d.productive is False
+    # Past the J alignment, so outside the domain.
+    d = _query_result_to_domain(*_igblastp_query(tail="GS*"))
+    assert d is not None
+    assert d.stop_codon is False and d.productive is None
+    # Past a domain that stops before FWR4, it is in what should have been
+    # the rest of the V(D)J, as on a read frameshifted before J.
+    d = _query_result_to_domain(*_igblastp_query(j="", tail="GGDY*WGQGTLVTVSS"))
+    assert d is not None
+    assert d.stop_codon is True and d.productive is False
+    # With no CDR3 in IgBLAST's summary, the regions stop at FWR3.
+    d = _query_result_to_domain(*_v_ends_at_cys(*_igblastp_query(cdr3_mid="G*")))
+    assert d is not None
+    assert d.stop_codon is True and d.productive is False
+
+    row = _minimal_airr_row()
+    assert _airr_row_to_domain(row).stop_codon is False
+    row["stop_codon"] = "T"
+    assert _airr_row_to_domain(row).stop_codon is True
+
+
+def test_igblast_contains_x_and_complete_vdj_follow_the_domain():
+    """contains_x looks at the domain's residues only, not a tag or constant
+    region after it; igblastp's complete_vdj needs the read to start at
+    FWR1 and reach FWR4 at the J motif, as on the numbered backends."""
+    from gracer.annotation.igblast import _query_result_to_domain
+
+    def domain(**kwargs):
+        d = _query_result_to_domain(*_igblastp_query(**kwargs))
+        assert d is not None
+        return d
+
+    assert domain(tail="GGX").contains_x is False
+    assert domain(cdr3_mid="X").contains_x is True
+    d = _query_result_to_domain(*_v_ends_at_cys(*_igblastp_query(cdr3_mid="X")))
+    assert d is not None and d.contains_x is True
+    assert domain().complete_vdj is True
+    assert domain(n_trim=9).complete_vdj is False
+    assert domain(j="YFDYW").complete_vdj is False
+    # With no CDR3 in IgBLAST's summary the regions stop at FWR3, so the
+    # domain has no FWR4 region, though its J alignment passes the motif.
+    d = _query_result_to_domain(*_v_ends_at_cys(*_igblastp_query()))
+    assert d is not None
+    assert d.fwr4_aa == "" and d.complete_vdj is False
+
+    row = _minimal_airr_row()
+    regions = ("fwr1", "cdr1", "fwr2", "cdr2", "fwr3", "cdr3", "fwr4")
+    row["sequence_aa"] = "".join(row[f"{r}_aa"] for r in regions) + "ASTKGPX"
+    assert _airr_row_to_domain(row).contains_x is False
+    row["cdr3_aa"] = "ARXFDY"
+    assert _airr_row_to_domain(row).contains_x is True
 
 
 @pytest.mark.parametrize(

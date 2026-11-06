@@ -217,13 +217,15 @@ def _windowed_imap(pool: Any, fn: Any, jobs: list[Any]) -> Iterator[Any]:
     the parent — measured at ~0.25 MB per 1,000 input sequences. Submitting
     windows of one pool width, the next queued before the current one is
     drained, keeps every worker busy while capping the backlog at two
-    windows (each part ~2.4 MB of text) regardless of input size.
+    windows (each part ~2.4 MB of text) regardless of input size. A worker
+    that dies raises WorkerError rather than stalling the output (see
+    runner.pool._WatchedPool).
     """
     window = max(2, _width_of(pool))
     chunks = [jobs[i : i + window] for i in range(0, len(jobs), window)]
-    current = iter(pool.imap(fn, chunks[0], chunksize=1))
+    current = pool.imap_collect(fn, chunks[0])
     for following in chunks[1:]:
-        queued = iter(pool.imap(fn, following, chunksize=1))
+        queued = pool.imap_collect(fn, following)
         yield from current
         current = queued
     yield from current
@@ -384,6 +386,10 @@ def write_row_batches(
     """
     if fmt not in ("tsv", "csv", "parquet"):
         raise ValueError(f"Unknown output format: {fmt!r}")
+    # The spiller advances chunk_size rows at a time, so it would never finish
+    # below 1: at 0 it spins, below 0 it writes empty parts until the disk fills.
+    if isinstance(chunk_size, bool) or not isinstance(chunk_size, int) or chunk_size < 1:
+        raise ValueError(f"chunk_size must be a positive integer, not {chunk_size!r}")
     sep = "," if fmt == "csv" else "\t"
     tmpdir = Path(tempfile.mkdtemp(prefix="gracer_out_"))
     try:

@@ -39,9 +39,9 @@ from .profiles import (
     ProfileBuckets,
     _bucket_columns,
     _decide_bucket,
-    _decide_buckets,
     _decide_species,
     _encode,
+    _scan_targets_from_scores,
     _stack_pssms,
     bucket_profiles,
     get_filtered_profiles,
@@ -194,9 +194,7 @@ def predict_scan_targets(
         np.cumsum([len(e) for e in encs], out=offsets[1:])
         flat = np.concatenate(encs) if encs else np.empty(0, dtype=np.int32)
         scores = _ungapped_scores_batch(flat, offsets, pssms, lengths)
-        buckets = _decide_buckets(scores, np.diff(offsets), bucket_cols)
-        species = _decide_species(scores, buckets, profiles, bucket_cols)
-        return [None if b is None or sp is None else (b, sp) for b, sp in zip(buckets, species)]
+        return _scan_targets_from_scores(scores, np.diff(offsets), profiles, bucket_cols)
 
     return [r for part in map_chunks(_chunk_classify, seqs, ncpu) for r in part]
 
@@ -250,8 +248,15 @@ def _nw_forward(seq_enc, pssm, gaps):  # type: ignore[no-untyped-def]
     above). The best cell of any state is tracked as the rows are filled.
 
     fastmath is safe here: the -inf sentinel is a finite float32 (-1e30), no
-    NaN/inf ever enters the recurrence, and every branch is a plain >= on
-    single-op sums, so reassociation cannot change a tie-break.
+    NaN/inf ever enters the recurrence, and every choice is a plain >= or ==
+    on single-op sums, so reassociation cannot change a tie-break.
+
+    The cell has no branches: every choice is a select, so the compiled loop
+    does not mispredict on data-dependent tie-breaks (1.8x faster than the
+    branching form, same output). The best endpoint is the first maximum in
+    fill order (rows, then columns, then M before I before D): each row keeps
+    the first cell that beats its running best, merged into ``best`` at the
+    row's end.
 
     Returns (last_M, last_I, last_D, tb, best) where last_* are row L of each
     score matrix (used by the C-terminal flank policy), tb is the packed
@@ -267,54 +272,70 @@ def _nw_forward(seq_enc, pssm, gaps):  # type: ignore[no-untyped-def]
     cur_I = np.empty(M + 1, dtype=np.float32)
     cur_D = np.empty(M + 1, dtype=np.float32)
     tb = np.zeros((L + 1, M + 1), dtype=np.int8)
-
-    best = (np.float32(0.0), 0, 0, _ST_M)
     # An unknown residue (X) scores neutrally. A large penalty made the DP route
     # around it: two X's in FW1 became one CDR1 insertion run and the alignment
     # started inside CDR1. hmmer scores X near zero too (background-weighted).
-    unknown_emit = np.float32(0.0)
+    unknown_row = np.zeros(M, dtype=np.float32)
+    im_cost, dm_cost = gaps.im_cost, gaps.dm_cost
+    ins_open, ins_ext = gaps.ins_open, gaps.ins_ext
+    del_open, del_ext = gaps.del_open, gaps.del_ext
+
+    best = (np.float32(0.0), 0, 0, _ST_M)
 
     for i in range(1, L + 1):
         aa = seq_enc[i - 1]
+        emit = pssm[aa] if aa >= 0 else unknown_row
+        tb_row = tb[i]
         cur_M[0] = np.float32(0.0)  # column 0: free sequence prefix
         cur_I[0] = _NEG_INF
         cur_D[0] = _NEG_INF
+        left_M = np.float32(0.0)  # cur_M[j - 1] and cur_D[j - 1], kept in registers
+        left_D = _NEG_INF
+        row_best = best[0]
+        row_j = np.int32(-1)  # -1: nothing in this row beat best
+        row_state = np.int32(0)
         # DP column j is profile position j - 1 of the PSSM and the gap costs.
         for j in range(1, M + 1):
-            emit = pssm[aa, j - 1] if aa >= 0 else unknown_emit
             from_M = prev_M[j - 1]
-            from_I = prev_I[j - 1] - gaps.im_cost[j - 1]
-            from_D = prev_D[j - 1] - gaps.dm_cost[j - 1]
-            if from_M >= from_I and from_M >= from_D:
-                score_M, tb_cell = emit + from_M, _ST_M
-            elif from_I >= from_D:
-                score_M, tb_cell = emit + from_I, _ST_I
-            else:
-                score_M, tb_cell = emit + from_D, _ST_D
+            from_I = prev_I[j - 1] - im_cost[j - 1]
+            from_D = prev_D[j - 1] - dm_cost[j - 1]
+            i_over_d = from_I >= from_D
+            from_ID = from_I if i_over_d else from_D
+            m_first = from_M >= from_ID  # from_M >= from_I and from_M >= from_D
+            score_M = emit[j - 1] + (from_M if m_first else from_ID)
+            tb_cell = np.int32(0) if m_first else (np.int32(1) if i_over_d else np.int32(2))
             cur_M[j] = score_M
 
-            open_I = prev_M[j] - gaps.ins_open[j - 1]
-            extend_I = prev_I[j] - gaps.ins_ext[j - 1]
-            if open_I >= extend_I:
-                score_I = open_I
-            else:
-                score_I = extend_I
-                tb_cell |= _TB_I_FROM_I
+            open_I = prev_M[j] - ins_open[j - 1]
+            extend_I = prev_I[j] - ins_ext[j - 1]
+            opens_I = open_I >= extend_I
+            score_I = open_I if opens_I else extend_I
             cur_I[j] = score_I
 
-            open_D = cur_M[j - 1] - gaps.del_open[j - 1]
-            extend_D = cur_D[j - 1] - gaps.del_ext[j - 1]
-            if open_D >= extend_D:
-                score_D = open_D
-            else:
-                score_D = extend_D
-                tb_cell |= _TB_D_FROM_D
+            open_D = left_M - del_open[j - 1]
+            extend_D = left_D - del_ext[j - 1]
+            opens_D = open_D >= extend_D
+            score_D = open_D if opens_D else extend_D
             cur_D[j] = score_D
+            left_M = score_M
+            left_D = score_D
 
-            tb[i, j] = tb_cell
-            best = _keep_best(best, score_M, i, j, _ST_M)
-            best = _keep_best(best, score_I, i, j, _ST_I)
-            best = _keep_best(best, score_D, i, j, _ST_D)
+            tb_cell |= np.int32(0) if opens_I else np.int32(_TB_I_FROM_I)
+            tb_cell |= np.int32(0) if opens_D else np.int32(_TB_D_FROM_D)
+            tb_row[j] = np.int8(tb_cell)
+
+            cell_max = max(score_M, max(score_I, score_D))
+            cell_state = (
+                np.int32(_ST_M)
+                if score_M == cell_max
+                else (np.int32(_ST_I) if score_I == cell_max else np.int32(_ST_D))
+            )
+            gain = cell_max > row_best
+            row_best = cell_max if gain else row_best
+            row_j = np.int32(j) if gain else row_j
+            row_state = cell_state if gain else row_state
+        if row_j >= 0:
+            best = (row_best, i, int(row_j), np.int8(row_state))
 
         prev_M, cur_M = cur_M, prev_M
         prev_I, cur_I = cur_I, prev_I
@@ -347,10 +368,11 @@ def _apply_ctermflank_policy(last_M, last_I, last_D, L, best):  # type: ignore[n
 def _traceback(tb, best):  # type: ignore[no-untyped-def]
     """Reconstruct the alignment path from the endpoint back to the origin.
 
-    Returns (j_path, si_path, st_path) in forward (5'→3') order. Insertion
-    positions are shifted to match HMMER's convention: an insertion after the
-    match at column j is recorded at j+1, not j. tb is the packed traceback
-    from _nw_forward.
+    Returns (j_path, si_path, st_path) in forward (5'→3') order, without the
+    insertions a path may open with (N-terminal flank). Insertion positions
+    are shifted to match HMMER's convention: an insertion after the match at
+    column j is recorded at j+1, not j. tb is the packed traceback from
+    _nw_forward.
     """
     _, i, j, state = best
     max_path = tb.shape[0] + tb.shape[1]
@@ -379,19 +401,20 @@ def _traceback(tb, best):  # type: ignore[no-untyped-def]
             state = _ST_D if cell & _TB_D_FROM_D else _ST_M
             j -= 1
 
-    # Built endpoint-first; reverse to 5'→3'.
+    # Built endpoint-first. A path that starts with insertions inserted them
+    # off row 0 to reach a profile start past column 1. They are N-terminal
+    # flank, as on the hmmer backend and on the DP's other route to a late
+    # start (a free sequence prefix, then deletions), so they are dropped.
+    while n > 0 and st_path[n - 1] == _ST_I:
+        n -= 1
     j_path = j_path[:n][::-1]
     si_path = si_path[:n][::-1]
     st_path = st_path[:n][::-1]
 
-    # An insertion is opened from a match in its own column, so after the
-    # first match every insertion moves one column on. Insertions before it
-    # (a sequence prefix inserted off row 0) keep their column.
-    seen_match = False
+    # An insertion is opened from a match in its own column, so it moves one
+    # column on.
     for k in range(n):
-        if st_path[k] == _ST_M:
-            seen_match = True
-        elif st_path[k] == _ST_I and seen_match:
+        if st_path[k] == _ST_I:
             j_path[k] += 1
 
     return j_path, si_path, st_path
@@ -454,29 +477,45 @@ def _fix_lambda_cdr2_orphan(sv: StateVector) -> None:
     kind[idx], si[idx] = DELETE, -1
 
 
-def _fix_heavy_fwr4_anchor(sv: StateVector, seq: str) -> None:
+def _fix_heavy_fwr4_anchor(sv: StateVector, seq: str, prof: Profile) -> StateVector:
     # When CDR3 contains an internal WGxy motif, NW may anchor FWR4 there
-    # instead of the true WG.GT.  Search for the canonical heavy-chain FWR4
-    # pattern in the FWR4 residues; if found at offset > 0, relabel the prefix
-    # as CDR3 insertions (at IMGT 117) and correct the true W/G to match
-    # states at 118/119.  smooth_insertions (downstream, in Phase 2) then
-    # places these insertions correctly.  Mutates sv in place.
-    state, kind, si = sv.state, sv.kind, sv.si
+    # instead of the true WG.GT. Search for the canonical heavy-chain FWR4
+    # pattern in the FWR4 residues; if found at offset > 0, the residues
+    # before it become CDR3 insertions (at IMGT 117; smooth_insertions places
+    # them in Phase 2) and FWR4 is laid out again from the true W, one residue
+    # per state, so no gap opens where the misplaced anchor left a residue.
+    #
+    # A path the misplaced anchor ran off the profile's last state lost the
+    # FWR4 residues it pushed past it, so the tail goes on into them while
+    # they add to its score, as the DP's free C-terminal end would take them
+    # ungapped. ``seq`` ends where the segment does, so the tail never takes
+    # another domain's residue. An FWR4 a residue short still takes the next
+    # one as 128 (CH1's A) when it scores above zero there, as hmmer and an
+    # unshifted path do.
+    state, si = sv.state, sv.si
     fwr4 = np.flatnonzero((state >= 118) & (si >= 0))
     if not len(fwr4):
-        return
-    fwr4_aas = "".join(seq[i] for i in si[fwr4].tolist())
-    m = re.search(r"WG.GT", fwr4_aas)
+        return sv
+    m = re.search(r"WG.GT", "".join(seq[i] for i in si[fwr4].tolist()))
     if not m or m.start() == 0:
-        return
-    n_prefix = m.start()
-    if len(fwr4) < n_prefix + 2:
-        return
-    prefix = fwr4[:n_prefix]
-    state[prefix], kind[prefix] = 117, INSERT
-    w, g = fwr4[n_prefix], fwr4[n_prefix + 1]
-    state[w], kind[w] = 118, MATCH
-    state[g], kind[g] = 119, MATCH
+        return sv
+    w = fwr4[m.start()]
+    head = sv.data[:, :w].copy()
+    moved = head[0] >= 118
+    head[0, moved], head[1, moved] = 117, INSERT
+    head = head[:, ~moved | (head[2] >= 0)]  # FWR4 deletions before the true W go
+
+    first = int(si[w])
+    n = int(si[fwr4[-1]]) + 1 - first  # the residues the path aligned from the true W
+    if state[fwr4[-1]] >= prof.M:
+        cols = np.arange(117 + n, min(prof.M, 117 + len(seq) - first))  # states 118 + n on
+        enc = _encode(seq[first + n : first + n + len(cols)])
+        gain = np.cumsum(np.where(enc >= 0, prof.pssm[enc, cols], 0))
+        if len(gain) and gain.max() > 0:
+            n += int(np.argmax(gain)) + 1
+    k = np.arange(min(n, prof.M - 117), dtype=np.int32)
+    tail = np.stack([118 + k, np.full(len(k), MATCH, dtype=np.int32), first + k])
+    return StateVector.from_data(np.concatenate([head, tail], axis=1))
 
 
 def _best_domain(
@@ -562,6 +601,7 @@ def _process_sequence(
         if found and max(_ungapped_score(sub, p.pssm) for p in profiles) < _MIN_SEGMENT_UNGAPPED:
             continue
         score, prof, sv = _best_domain(sub, profiles, buckets)
+        top_score = max(top_score, score)
         if score < score_threshold or prof is None or sv is None or not len(sv):
             continue
         sv.si[sv.si >= 0] += lo
@@ -569,12 +609,11 @@ def _process_sequence(
         if ct == "L":
             _fix_lambda_cdr2_orphan(sv)
         elif ct == "H":
-            _fix_heavy_fwr4_anchor(sv, seq)
+            sv = _fix_heavy_fwr4_anchor(sv, seq[:hi], prof)
 
         residues = sv.si[sv.si >= 0]
         query_start = int(residues[0]) if len(residues) else lo
         query_end = int(residues[-1]) + 1 if len(residues) else lo
-        top_score = max(top_score, score)
         found.append(
             (
                 query_start,
@@ -593,7 +632,6 @@ def _process_sequence(
                     "query_end": query_end,
                     "species": prof.species,
                     "chain_type": ct,
-                    "scheme": "imgt",
                 },
             )
         )

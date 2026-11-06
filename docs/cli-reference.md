@@ -30,7 +30,7 @@ AIRR-schema numbering, germline assignment, and region extraction for antibody (
 
 | Argument | Description |
 | --- | --- |
-| `INPUT_FILE` | FASTA (`.fa`/`.fasta`/`.faa`/`.fna`[`.gz`]), AIRR TSV (`.tsv`[`.gz`]), CSV (`.csv`[`.gz`]), or Parquet (`.parquet`). TSV/CSV/Parquet files must contain a `sequence_aa` column. Omit (or pass `-`) to read FASTA or AIRR TSV from stdin (auto-detected: streams starting with `>` are parsed as FASTA, otherwise TSV). |
+| `INPUT_FILE` | FASTA (`.fa`/`.fasta`/`.faa`/`.fna`[`.gz`]), AIRR TSV (`.tsv`[`.gz`]), CSV (`.csv`[`.gz`]), or Parquet (`.parquet`). TSV/CSV/Parquet files must contain a `sequence_aa` column. Omit (or pass `-`) to read FASTA or AIRR TSV from stdin (auto-detected: streams starting with `>` are parsed as FASTA, otherwise TSV). Input is read as UTF-8; a byte-order mark is ignored. |
 
 ### Input / Output
 
@@ -47,7 +47,7 @@ AIRR-schema numbering, germline assignment, and region extraction for antibody (
 | `--restrict-locus` | Restrict to AIRR loci: `IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD` (repeatable, case-insensitive) |
 | `--restrict-species` | Restrict HMM profiles and germline assignment to a species, e.g. `Homo sapiens` (repeatable; case-insensitive, `_` reads as a space) |
 | `--score-threshold`, `-t` | Minimum domain score. Default is backend-specific: 80 for `hmmer` (bit-score); for `nw` (log2-odds) it scales with the query's length, 98 for a V domain, equivalent stringency to hmmer's 80 at every length. Ignored by igblast backends. See [score_threshold_calibration.md](score_threshold_calibration.md). |
-| `--backend` | Alignment backend: `hmmer` (default, pyhmmer, multi-domain capable), `nw` (profile Needleman-Wunsch, multi-domain capable, faster), `igblastp` (NCBI IgBLAST, AA input), or `igblastn` (NCBI IgBLAST, NT input). `igblastp`/`igblastn` bypass `--scheme`. |
+| `--backend` | Alignment backend: `hmmer` (default, pyhmmer, multi-domain capable), `nw` (profile Needleman-Wunsch, multi-domain capable, faster), `igblastp` (NCBI IgBLAST, AA input), or `igblastn` (NCBI IgBLAST, NT input). `igblastp`/`igblastn` bypass `--scheme` and need IgBLAST and BLAST+ installed ([setup](igblast.md#setup)). |
 | `--regions`, `-r` | Add `fwr1`/`cdr1`/`fwr2`/`cdr2`/`fwr3`/`cdr3`/`fwr4` columns to output |
 | `--cdr-definition` | CDR/FWR boundaries to use regardless of `--scheme`: `imgt`, `kabat`, `chothia`, `chothia_legacy`, `abm`, `contact`, `north` (case-insensitive; default: the scheme's own). For example `-s imgt --cdr-definition kabat` gives IMGT position columns with Kabat region columns. Implies `--regions`. Antibody chains only, apart from `imgt`. Ignored by igblast backends. See [numbering-schemes.md](numbering-schemes.md#choosing-the-cdr-definition-separately---cdr-definition) |
 
@@ -55,7 +55,7 @@ AIRR-schema numbering, germline assignment, and region extraction for antibody (
 
 | Option | Description |
 | --- | --- |
-| `--assign-germline`, `-a` | Assign the closest V/J germline genes (implied by `--assign-d-gene` / `--assign-c-gene` / `--fill-fwr1` / `--mutations` / any of the `--top-*` options below) |
+| `--assign-germline`, `-a` | Assign the closest V/J germline genes (implied by `--assign-d-gene` / `--assign-c-gene` / `--fill-fwr1` / `--mutations` / `--top-germlines`) |
 | `--assign-d-gene`, `-d` | Assign D and D2 genes (heavy/TRB/TRD only; implies `--assign-germline`). An amino-acid-level hint, not a gene-usage estimate; see the D-call note in [python-api.md](python-api.md#d-calls) |
 | `--assign-c-gene` | Assign C gene (implies `--assign-germline`; only useful when the input includes the constant region and the database has C genes, which IMGT/GENE-DB builds don't, so add an OGRDB source or a custom FASTA with C-REGION records; gracer warns once when none are available) |
 | `--fill-fwr1` | For domains that start inside FWR1 (as reads from FR1 primers do), report the missing residues from the V germline call in the `fwr1_fill_aa`, `fwr1_fill_ambiguous` and `fwr1_unfilled` columns, see [output-format.md](output-format.md#columns). Implies `--assign-germline`; ignored by the igblast backends |
@@ -96,7 +96,7 @@ curl -s https://example.org/reads.fasta.gz | gunzip | gracer - -o output.parquet
 gracer renumber [OPTIONS] STRUCTURE
 ```
 
-Rewrite the residue numbers of every antibody / TCR chain in a PDB (`.pdb`, `.ent`) or mmCIF (`.cif`, `.mmcif`) file, optionally gzipped, to their positions under `--scheme`, so structures can be compared position by position. Every protein chain is numbered in one pass; chains with no domain (antigen, MHC) are written unchanged. Only the first model is written.
+Rewrite the residue numbers of every antibody / TCR chain in a PDB (`.pdb`, `.ent`) or mmCIF (`.cif`, `.mmcif`) file, optionally gzipped, to their positions under `--scheme`, so structures can be compared position by position. Every protein chain is numbered in one pass; chains with no domain (antigen, MHC) are written unchanged. Only the first model is written, with the unit cell and space group when the input has them; other header records (SEQRES, disulfides, secondary structure, other mmCIF categories) are not carried over.
 
 | Option | Description |
 | --- | --- |
@@ -110,14 +110,14 @@ Rewrite the residue numbers of every antibody / TCR chain in a PDB (`.pdb`, `.en
 
 Residues outside a numbered domain get numbers that cannot collide with it:
 
-- **Before the first domain** (tags, a stray N-terminal residue): counting down to 0, so the residue just before the domain is 0.
+- **Before the first domain** (tags, a stray N-terminal residue): counting down to 0, so the residue just before the domain is 0 (or below, if the residues between are listed as missing).
 - **After a domain** (constant domain, linker, C-terminal tag): counting up from one past the scheme's last position (IMGT 129, Kabat light 108, Chothia heavy 114, AHo 150), or past the domain's last numbered position if that is higher.
 - **A second domain in the same chain** (scFv, bispecific, single-chain TCR) is offset by 1000: an scFv's VL keeps IMGT 1–128, its linker continues from 129, and its VH reads 1001–1128.
 - **Waters and ligands** keep their numbers unless a protein residue now holds that number; those few move past the chain's highest number (and appear in `--map`).
 
-**Missing density.** A gap in the structure is numbered from the observed residues only, so the alignment treats the missing ones as deletions. For a short gap in a framework that is right. For a disordered CDR the residues after the gap can land a few positions early (they fill the CDR from its N-terminal side). Each break inside a domain (backbone C–N over 2 Å) is reported on stderr.
+**Missing density.** Residues the file lists as missing (mmCIF `_pdbx_poly_seq_scheme`, PDB `REMARK 465`) are numbered with the rest of the deposited sequence and left out of the output, so the residues either side keep their places; numbers after them skip the missing ones. This matters because a CDR's numbering depends on its length: numbered from the observed residues alone, a gap in a Chothia or Kabat CDR almost always relabels its neighbours, and even a framework gap can shift a residue. A gap the file does not list (or a numbering that does not increase along the chain, as in IMGT-numbered files, so missing residues cannot be placed) is numbered from the observed residues only, and each such break inside a domain (backbone C–N over 2 Å) is reported on stderr.
 
-**Insertion codes.** PDB and mmCIF hold one character. A residue that would need gracer's two-letter codes (more than 26 insertions at one position, possible for very long IMGT CDR-H3s) is an error naming the residue.
+**Insertion codes.** PDB and mmCIF hold one character. A domain that would need gracer's two-letter codes (more than 26 insertions at one position: an IMGT-defined heavy CDR3 over 36 residues under Chothia, Kabat or Martin, 58 under AHo, 65 under IMGT) is an error naming the chain and residue and a scheme that covers it, and nothing is written: a structure with one chain left in its old numbering would look complete. A domain the scheme cannot number at all (a CDR3 past its two-letter limit, or a VNAR outside IMGT) is the same error.
 
 ```bash
 gracer renumber 1fvc.cif -s chothia -o 1fvc_chothia.pdb --map 1fvc_chothia.tsv
@@ -147,7 +147,7 @@ Download germlines and build the HMM database. Name what to build with `--preset
 
 ### `gracer db info`
 
-Print build metadata (timestamp, version, SHA-256 hashes of the HMMs and germline table, sequence filters) for the current database, along with the sources and species that fed the build (read from its lockfile).
+Print build metadata (timestamp, version, SHA-256 hashes of the HMMs and germline table, sequence filters) for the current database, along with the sources and species that fed the build (read from its lockfile), and how many replaced databases' lockfiles are kept in its `history/` directory (see [Rebuilding](build-config.md#rebuilding)).
 
 ### `gracer db export-lock [PATH]`
 
@@ -159,7 +159,7 @@ Write an annotated build config template to edit and pass to `--build-config`. `
 
 ### `gracer db list-species`
 
-List species and loci available from OGRDB, IMGT/GENE-DB and the IMGT/V-QUEST reference (latest releases). Useful when writing a custom `build_config.yml`.
+List species and loci available from OGRDB, IMGT/GENE-DB and the IMGT/V-QUEST reference (latest releases). Useful when writing a custom `build_config.yml`. A source that cannot be reached gets a warning in place of its table; the command exits 1 only when none of the three could be listed.
 
 ---
 

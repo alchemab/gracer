@@ -59,10 +59,17 @@ import gracer.runner.domains as _domains
 import gracer.runner.pool as _pool
 import gracer.runner.workers as _workers
 
-# gracer's pool context stops its workers from re-running the caller's main
-# script; the timers reach the workers only through that re-run, so this
-# script's pools use plain spawn.
-_pool._POOL_CTX = _runner._POOL_CTX = multiprocessing.get_context("spawn")
+
+class _PlainSpawnContext(multiprocessing.context.SpawnContext):
+    """gracer's pool context stops its workers from re-running the caller's
+    main script; the timers reach the workers only through that re-run, so
+    this script's pools use plain spawn workers. They are still gracer's
+    _WatchedPool, whose waits the collectors and the writer call."""
+
+    Pool = _pool._WorkerContext.Pool
+
+
+_pool._POOL_CTX = _runner._POOL_CTX = _PlainSpawnContext()
 
 _IS_WORKER = __name__ == "__mp_main__"
 _ROLE = "worker" if _IS_WORKER else "parent"

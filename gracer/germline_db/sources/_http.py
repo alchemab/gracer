@@ -10,6 +10,7 @@ from __future__ import annotations
 import functools
 import gzip
 import os
+import zlib
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -31,6 +32,20 @@ session.mount("https://", HTTPAdapter(max_retries=_retry))
 session.mount("http://", HTTPAdapter(max_retries=_retry))
 
 
+def _github_headers() -> dict[str, str]:
+    """Headers for a GitHub API call, with ``GITHUB_TOKEN`` when it is set.
+
+    Only API calls carry the token, not the shared session: its downloads go
+    to raw.githubusercontent.com and OGRDB, which need none.
+    """
+    headers = {"Accept": "application/vnd.github.v3+json"}
+    # A token lifts the limit to 5,000 an hour (shared CI runners hit 60).
+    token = os.environ.get("GITHUB_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
 @functools.cache
 def list_archive_dirs(api_url: str) -> tuple[str, ...]:
     """Names of the directories listed by a GitHub contents-API URL.
@@ -40,12 +55,7 @@ def list_archive_dirs(api_url: str) -> tuple[str, ...]:
     pinned one; ``GITHUB_TOKEN``, when set, is sent with it. A tuple, so a
     caller cannot mutate the cached value.
     """
-    headers = {"Accept": "application/vnd.github.v3+json"}
-    # A token lifts the limit to 5,000 an hour (shared CI runners hit 60).
-    token = os.environ.get("GITHUB_TOKEN")
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    resp = session.get(api_url, headers=headers, timeout=10)
+    resp = session.get(api_url, headers=_github_headers(), timeout=10)
     resp.raise_for_status()
     return tuple(e["name"] for e in resp.json() if e.get("type") == "dir")
 
@@ -54,7 +64,10 @@ def fetch_text(url: str, timeout: float = 10) -> str | None:
     """The text at *url*, or None on 404.
 
     A gzip body is decompressed, detected by magic bytes so a reply the server
-    already decompressed in transit is handled the same as a raw one.
+    already decompressed in transit is handled the same as a raw one. One that
+    will not decompress raises RuntimeError naming the URL: like an HTTP
+    error, it is the source's fault, and the build reports it as a failed
+    download rather than as a traceback.
     """
     resp = session.get(url, timeout=timeout)
     if resp.status_code == 404:
@@ -62,5 +75,8 @@ def fetch_text(url: str, timeout: float = 10) -> str | None:
     resp.raise_for_status()
     data = resp.content
     if data[:2] == b"\x1f\x8b":
-        data = gzip.decompress(data)
+        try:
+            data = gzip.decompress(data)
+        except (EOFError, zlib.error, gzip.BadGzipFile) as exc:
+            raise RuntimeError(f"{url} is not a valid gzip file ({exc})") from exc
     return data.decode("utf-8")

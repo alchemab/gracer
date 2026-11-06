@@ -418,14 +418,40 @@ class TestDefaultToAnnotate:
     def test_subcommands_are_left_alone(self, sub):
         assert self._rewrite(*sub) == ["gracer", *sub]
 
-    @pytest.mark.parametrize("flag", ["--help", "-h", "--version", "-V"])
+    @pytest.mark.parametrize(
+        "flag", ["--help", "-h", "--version", "-V", "--install-completion", "--show-completion"]
+    )
     def test_root_exit_flags_are_left_alone(self, flag):
         assert self._rewrite(flag) == ["gracer", flag]
 
-    @pytest.mark.parametrize("flag", ["--help", "-h", "--version", "-V"])
+    @pytest.mark.parametrize(
+        "flag", ["--help", "-h", "--version", "-V", "--install-completion", "--show-completion"]
+    )
     def test_root_exit_flags_are_left_alone_with_piped_stdin(self, flag, monkeypatch):
         monkeypatch.setattr("sys.stdin", _Stdin(tty=False))
         assert self._rewrite(flag) == ["gracer", flag]
+
+    @pytest.mark.offline
+    @pytest.mark.parametrize("tty", [True, False], ids=["tty", "piped"])
+    @pytest.mark.parametrize(
+        "args", [["--show-completion", "bash"], ["--install-completion=zsh"]], ids=str
+    )
+    def test_completion_flag_with_a_shell_is_left_alone(self, args, tty, monkeypatch):
+        """The shell after a completion flag is its value, not an input file."""
+        monkeypatch.setattr("sys.stdin", _Stdin(tty=tty))
+        assert self._rewrite(*args) == ["gracer", *args]
+
+    @pytest.mark.offline
+    def test_root_exit_flags_are_every_root_option(self):
+        """A root option missing from the set would be rewritten into an
+        annotate option whenever stdin is piped."""
+        import typer
+
+        from gracer.cli.__main__ import _ROOT_EXIT_FLAGS
+
+        root = typer.main.get_command(app)
+        options = {o for p in root.params for o in p.opts + p.secondary_opts}
+        assert options | set(root.context_settings["help_option_names"]) == _ROOT_EXIT_FLAGS
 
     def test_no_arguments_is_left_alone(self):
         assert self._rewrite() == ["gracer"]
@@ -459,7 +485,7 @@ class TestDefaultToAnnotate:
 
 
 class TestStdinInput:
-    def _run(self, tmp_path, stdin: str, *args: str):
+    def _run(self, tmp_path, stdin: str | bytes, *args: str):
         out = tmp_path / "out.tsv"
         result = runner.invoke(
             app, ["annotate", *args, "--outfile", str(out), "--ncpu", "1"], input=stdin
@@ -490,6 +516,47 @@ class TestStdinInput:
         result, out = self._run(tmp_path, stdin, "-")
         assert result.exit_code == 0, result.output
         assert self._ids(out) == ["0", "1", "2"]
+
+    def test_tsv_short_rows_are_padded(self, tmp_path):
+        """A short row raised IndexError; file input pads it with empty
+        cells, so a missing sequence is an unannotated row and a missing ID
+        the row index."""
+        vh, vl = SEQUENCES[0], SEQUENCES[1]
+        stdin = f"sequence_id\tsequence_aa\na\t{vh}\nb\n\t{vl}\n"
+        result, out = self._run(tmp_path, stdin, "-")
+        assert result.exit_code == 0, result.output
+        with out.open(newline="") as fh:
+            rows = list(csv.DictReader(fh, delimiter="\t"))
+        assert list(dict.fromkeys(r["sequence_id"] for r in rows)) == ["a", "b", "2"]
+        b = [(r["sequence_aa"], r["annotated"]) for r in rows if r["sequence_id"] == "b"]
+        assert b == [("", "F")]
+
+    @pytest.mark.parametrize("fmt", ["fasta", "tsv"])
+    def test_stdin_byte_order_mark_is_dropped(self, tmp_path, fmt):
+        """A BOM made FASTA look like TSV, and hid a leading sequence_id
+        column so the IDs fell back to the row index."""
+        if fmt == "fasta":
+            text = "".join(f">{n}\n{s}\n" for n, s in zip(NAMES, SEQUENCES))
+        else:
+            text = "sequence_id\tsequence_aa\n" + "".join(
+                f"{n}\t{s}\n" for n, s in zip(NAMES, SEQUENCES)
+            )
+        result, out = self._run(tmp_path, b"\xef\xbb\xbf" + text.encode(), "-")
+        assert result.exit_code == 0, result.output
+        assert self._ids(out) == NAMES
+
+    def test_stdin_is_read_as_utf8(self, tmp_path):
+        """Piped input is UTF-8 whatever the locale, like file input."""
+        out = tmp_path / "out.tsv"
+        result = CliRunner(charset="cp1252").invoke(
+            app,
+            ["annotate", "-", "--outfile", str(out), "--ncpu", "1"],
+            input=f">żółw\n{SEQUENCES[0]}\n".encode(),
+        )
+        assert result.exit_code == 0, result.output
+        with out.open(newline="", encoding="utf-8") as fh:
+            ids = [r["sequence_id"] for r in csv.DictReader(fh, delimiter="\t")]
+        assert ids == ["żółw"]
 
     def test_empty_stdin_errors(self, tmp_path):
         result, _ = self._run(tmp_path, "\n\n", "-")
@@ -603,6 +670,86 @@ class TestAnnotatePaths:
         assert "GracerWarning" not in result.output
 
 
+@pytest.mark.offline
+class TestErrorReporting:
+    """Bad input, options or a missing database print one line; anything
+    else is a bug and keeps its traceback."""
+
+    @staticmethod
+    def _annotate_raising(monkeypatch, fasta_file, exc):
+        def broken(*args, **kwargs):
+            raise exc
+
+        monkeypatch.setattr("gracer.runner.tables.annotate", broken)
+        return runner.invoke(app, ["annotate", str(fasta_file), "-o", "-"])
+
+    def test_user_error_is_one_line(self, monkeypatch, fasta_file):
+        result = self._annotate_raising(monkeypatch, fasta_file, ValueError("bad input"))
+        assert result.exit_code == 1
+        assert "Error: bad input" in _message(result)
+        assert isinstance(result.exception, SystemExit)
+
+    def test_internal_error_keeps_its_traceback(self, monkeypatch, fasta_file):
+        result = self._annotate_raising(monkeypatch, fasta_file, KeyError("x"))
+        assert result.exit_code == 1
+        assert isinstance(result.exception, KeyError)
+
+    def test_undecodable_stdin_is_one_line(self):
+        result = runner.invoke(app, ["annotate", "-", "-o", "-"], input=b">\xff\nEVQL\n")
+        assert result.exit_code == 1
+        assert "Error reading input" in _message(result)
+        assert isinstance(result.exception, SystemExit)
+
+    @staticmethod
+    def _annotate_reading(monkeypatch, args, input=None):
+        """Run the CLI with annotate stubbed to read its whole input, as the
+        real one does before it needs the database."""
+        from gracer.io import _iter_id_seq_pairs
+
+        def reading(labelled_input, *args, **kwargs):
+            list(_iter_id_seq_pairs(labelled_input, "sequence_aa", "sequence_id"))
+
+        monkeypatch.setattr("gracer.runner.tables.annotate", reading)
+        return runner.invoke(app, ["annotate", *args, "-o", "-"], input=input)
+
+    # For the TSV, the header peek is what meets the corrupt bytes.
+    @pytest.mark.parametrize("name", ["in.fasta.gz", "in.tsv.gz"])
+    def test_corrupt_gzip_input_is_one_line(self, monkeypatch, tmp_path, name):
+        """A corrupt deflate stream raises zlib.error, which is not an
+        OSError, unlike a bad gzip header or a truncated file."""
+        import gzip
+
+        if name.endswith(".fasta.gz"):
+            text = "".join(f">s{i}\nEVQLVESGGGLVQPGGSLRLSCAAS{i}\n" for i in range(2000))
+        else:
+            text = "sequence_aa\n" + "".join(f"EVQLVESGGGLVQ{i}\n" for i in range(2000))
+        data = bytearray(gzip.compress(text.encode()))
+        for i in range(20, 60):
+            data[i] ^= 0xFF
+        path = tmp_path / name
+        path.write_bytes(bytes(data))
+        result = self._annotate_reading(monkeypatch, [str(path)])
+        assert result.exit_code == 1
+        assert isinstance(result.exception, SystemExit)
+        assert f"Cannot read input {str(path)!r}" in _message(result)
+
+    @pytest.mark.parametrize(
+        "tsv",
+        [
+            "sequence_id\tsequence_aa\nx\t" + "E" * 200_000 + "\n",
+            "E" * 200_000 + "\tsequence_aa\n",
+        ],
+        ids=["row", "header"],
+    )
+    def test_malformed_stdin_tsv_is_one_line(self, monkeypatch, tsv):
+        """A cell over the csv module's field size limit raises csv.Error,
+        whether in the header stdin is sniffed by or in a later row."""
+        result = self._annotate_reading(monkeypatch, ["-"], input=tsv)
+        assert result.exit_code == 1
+        assert isinstance(result.exception, SystemExit)
+        assert "Cannot read input from stdin" in _message(result)
+
+
 # ── validate / db info / db export-lock ───────────────────────────────────────
 
 
@@ -648,6 +795,41 @@ class TestValidateCommand:
         assert result.exit_code == 0, result.output
         message = _message(result)
         assert "OGRDB" in message and "2026-09-14" in message and "202631-1" in message
+
+    @pytest.mark.offline
+    def test_db_list_species_fails_when_no_source_answers(self, monkeypatch):
+        """Offline, it printed three warnings and exited 0, as if it had
+        listed everything."""
+        import requests
+
+        from gracer.germline_db.sources import list_available
+
+        def offline(*_a):
+            raise requests.ConnectionError("offline")
+
+        for lister in ("list_ogrdb_available", "list_genedb_available", "list_vquest_available"):
+            monkeypatch.setattr(list_available, lister, offline)
+        result = runner.invoke(app, ["db", "list-species"])
+        assert result.exit_code == 1
+        assert "none of OGRDB, IMGT/GENE-DB or V-QUEST could be listed" in _message(result)
+
+    @pytest.mark.offline
+    def test_db_list_species_lists_what_answered(self, monkeypatch):
+        import requests
+
+        from gracer.germline_db.sources import list_available
+
+        def offline(*_a):
+            raise requests.ConnectionError("offline")
+
+        monkeypatch.setattr(list_available, "list_ogrdb_available", offline)
+        monkeypatch.setattr(list_available, "list_genedb_available", lambda *_a: ("2026-09-14", []))
+        monkeypatch.setattr(list_available, "list_vquest_available", lambda *_a: ("202631-1", []))
+        result = runner.invoke(app, ["db", "list-species"])
+        assert result.exit_code == 0, result.output
+        message = _message(result)
+        assert "Could not reach OGRDB" in message
+        assert "2026-09-14" in message and "202631-1" in message
 
 
 class TestDbCommands:
@@ -721,10 +903,27 @@ class TestDatabaseVersionNotice:
         db = self._db(tmp_path, "1.3.0")
         with pytest.warns(GracerWarning, match="built by gracer 1.3.0") as caught:
             notices._maybe_warn_db_version(db)
-        assert f"--build-config {db / 'gracer-build.lock.yml'} --force" in str(caught[0].message)
+        # --allow-mismatch: a new gracer is not expected to reproduce the old
+        # hashes, so without it the advised command fails.
+        assert f"--build-config {db / 'gracer-build.lock.yml'} --force --allow-mismatch" in str(
+            caught[0].message
+        )
 
     def test_no_database_is_quiet(self, notices, tmp_path, recwarn):
         notices._maybe_warn_db_version(tmp_path / "missing")
+        assert not recwarn
+
+    @pytest.mark.offline
+    def test_no_package_metadata_is_quiet(self, notices, tmp_path, monkeypatch, recwarn):
+        """A source tree run without an install has no version to compare,
+        and the notice used to raise PackageNotFoundError on every run."""
+        from importlib.metadata import PackageNotFoundError
+
+        def no_metadata(name):
+            raise PackageNotFoundError(name)
+
+        monkeypatch.setattr("importlib.metadata.version", no_metadata)
+        notices._maybe_warn_db_version(self._db(tmp_path, "1.0.0"))
         assert not recwarn
 
 
@@ -753,6 +952,26 @@ class TestMissingDatabaseMessage:
         assert result.exit_code == 1
         assert result.exception is None or isinstance(result.exception, SystemExit)
         assert "--preset vertebrate" in _message(result)
+
+    @pytest.mark.offline
+    def test_species_filter_without_a_database_is_a_message(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("gracer.runner.domains.available_species", lambda: [])
+        fasta = tmp_path / "in.fasta"
+        fasta.write_text(f">vh\n{SEQUENCES[0]}\n")
+        result = runner.invoke(
+            app,
+            [
+                "annotate",
+                str(fasta),
+                "--outfile",
+                str(tmp_path / "out.tsv"),
+                "--restrict-species",
+                "Homo sapiens",
+            ],
+        )
+        assert result.exit_code == 1
+        assert result.exception is None or isinstance(result.exception, SystemExit)
+        assert "--preset antibody" in _message(result)
 
     def test_validate_without_human_ig_says_why(self, monkeypatch):
         from gracer.annotation import germline

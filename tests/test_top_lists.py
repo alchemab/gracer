@@ -65,18 +65,12 @@ def test_j_list_ranks_within_the_v_call_species(monkeypatch):
     query = "-" * 117 + "WGQGTLVTVSS"
     human = "-" * 117 + "WGQGTLVTVSA"  # one mismatch
     mouse = "-" * 117 + "WGQGTLVTVSS"  # identical, but not the V call's species
-    matrix = np.vstack([row(human), row(mouse)])
-    monkeypatch.setitem(
-        germline._germline_np,
-        ("J", "H"),
-        {
-            "names": [("Homo sapiens", "IGHJ4*01"), ("Mus musculus", "IGHJ4*01")],
-            "matrix": matrix,
-            "nongap": (matrix != ord("-")).astype(np.float32),
-            "junction": np.zeros(matrix.shape, dtype=bool),
-            "cdr3_len": np.zeros(2, dtype=np.int64),
-        },
+    entry = germline._vj_matrix(
+        "J", {"Homo sapiens": {"IGHJ4*01": human}, "Mus musculus": {"IGHJ4*01": mouse}}
     )
+    # Built from the nucleotide germlines on first use; none here.
+    entry["junction"] = np.zeros(entry["matrix"].shape, dtype=bool)
+    monkeypatch.setitem(germline._germline_np, ("J", "H"), entry)
     monkeypatch.setattr(germline, "_species_mask_cache", {})
     monkeypatch.setattr(germline, "_encoding_cache", {})
     results: list = [{}]

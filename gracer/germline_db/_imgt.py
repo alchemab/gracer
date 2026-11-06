@@ -94,3 +94,20 @@ def partial_excluded(partial: str, mode: str) -> bool:
     if not partial or mode == "none":
         return False
     return mode == "all" or "5'" in partial
+
+
+def excluded_by_filters(
+    functionality: str, partial: str, exclude_pseudogenes: bool, exclude_partial: str
+) -> bool:
+    """Whether the build filters drop a record with these IMGT functionality
+    and partial fields. The one rule for amino-acid, nucleotide and custom
+    FASTA records, so every germline section of a build keeps the same alleles.
+
+    IMGT functionality: "F" = functional; "(F)" and "[F]" = functional with
+    weaker germline evidence (cDNA-only, or potentially deleterious change),
+    still functional; "P" = pseudogene, "ORF" = open reading frame. V-QUEST
+    ships ~93% of Chondrichthyes IGHV as "(F)".
+    """
+    if exclude_pseudogenes and functionality.strip().strip("()[]") != "F":
+        return True
+    return partial_excluded(partial, exclude_partial)

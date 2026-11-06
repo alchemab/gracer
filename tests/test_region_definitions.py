@@ -1,13 +1,15 @@
 """The per-scheme FWR/CDR region boundaries are a published interface.
 
-`_REGION_DEFS` decides every `*_aa` region string GRACER emits, and §S3 of the
-manuscript tabulates it. Nothing else in the suite pins it, so a boundary could
-be edited — or silently moved by the `martin`/`chothia` aliasing — without a
-single test failing while every region string in the AIRR output shifted.
+`_REGION_DEFS` decides every `*_aa` region string GRACER emits, and the
+supplement's "Numbering schemes and region boundaries" section (§S2,
+Supplementary Table S1) and docs/numbering-schemes.md tabulate it. Nothing
+else in the suite pins it, so a boundary could be edited — or silently moved
+by the `martin`/`chothia` aliasing — without a single test failing while every
+region string in the AIRR output shifted.
 
 These tests are deliberately literal. A failure here is not necessarily a bug:
-it means a documented boundary changed, and §S3, the Table 2 footnote and
-Supplementary Table S3 need changing with it.
+it means a documented boundary changed, and Supplementary Table S1 and
+docs/numbering-schemes.md need changing with it.
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ from gracer.output.regions import (
 # Neither the network nor the test database (see conftest.build_database).
 pytestmark = pytest.mark.offline
 
-# Transcribed from Supplementary Table S3. Provenance is in §S3: `chothia` is
+# Transcribed from Supplementary Table S1. Provenance is in §S2: `chothia` is
 # the bioinf.org.uk consensus published since its 2021-06-28 revision,
 # `chothia_legacy` the wider interpretation that revision superseded, and `martin`
 # the AbM definitions.
@@ -55,7 +57,7 @@ EXPECTED: dict[str, dict[str, tuple[int, int]]] = {
         "cdr2": (50, 52),
         "fwr3": (53, 90),
         "cdr3": (91, 96),
-        "fwr4": (97, 109),
+        "fwr4": (97, 108),
     },
     "chothia_legacy_H": {
         "fwr1": (1, 25),
@@ -73,7 +75,7 @@ EXPECTED: dict[str, dict[str, tuple[int, int]]] = {
         "cdr2": (50, 56),
         "fwr3": (57, 88),
         "cdr3": (89, 97),
-        "fwr4": (98, 109),
+        "fwr4": (98, 108),
     },
     "kabat_H": {
         "fwr1": (1, 30),
@@ -109,7 +111,7 @@ EXPECTED: dict[str, dict[str, tuple[int, int]]] = {
         "cdr2": (50, 56),
         "fwr3": (57, 88),
         "cdr3": (89, 97),
-        "fwr4": (98, 109),
+        "fwr4": (98, 108),
     },
     "aho": {
         "fwr1": (1, 25),
@@ -137,7 +139,7 @@ EXPECTED: dict[str, dict[str, tuple[int, int]]] = {
         "cdr2": (46, 55),
         "fwr3": (56, 88),
         "cdr3": (89, 96),
-        "fwr4": (97, 109),
+        "fwr4": (97, 108),
     },
     # A CDR definition only (cdr_definition="north"), in IMGT numbering.
     "north_H": {

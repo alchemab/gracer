@@ -40,7 +40,7 @@ _REGION_DEFS: dict[str, dict[str, tuple[int, int]]] = {
         "cdr2": (50, 52),
         "fwr3": (53, 90),
         "cdr3": (91, 96),
-        "fwr4": (97, 109),
+        "fwr4": (97, 108),
     },
     # The pre-2021-06-28 bioinf.org.uk interpretation: Al-Lazikani's structural
     # loops for CDR-H1/H2, and the Kabat-coincident spans for CDR-H3 and the
@@ -62,7 +62,7 @@ _REGION_DEFS: dict[str, dict[str, tuple[int, int]]] = {
         "cdr2": (50, 56),
         "fwr3": (57, 88),
         "cdr3": (89, 97),
-        "fwr4": (98, 109),
+        "fwr4": (98, 108),
     },
     "kabat_H": {
         "fwr1": (1, 30),
@@ -103,7 +103,7 @@ _REGION_DEFS: dict[str, dict[str, tuple[int, int]]] = {
         "cdr2": (50, 56),
         "fwr3": (57, 88),
         "cdr3": (89, 97),
-        "fwr4": (98, 109),
+        "fwr4": (98, 108),
     },
     "aho": {
         "fwr1": (1, 25),
@@ -136,7 +136,7 @@ _REGION_DEFS: dict[str, dict[str, tuple[int, int]]] = {
         "cdr2": (46, 55),
         "fwr3": (56, 88),
         "cdr3": (89, 96),
-        "fwr4": (97, 109),
+        "fwr4": (97, 108),
     },
     # North, Lehmann & Dunbrack (2011), in IMGT numbering. A definition only.
     # Every boundary is a framework anchor (Methods, "Defining CDRs"): CDR1 and
@@ -225,6 +225,27 @@ def _region_key(scheme: str, chain_type: str) -> str:
     if scheme in ("imgt", "aho"):
         return scheme
     return f"{scheme}_{'H' if chain_type == 'H' else 'L'}"
+
+
+# The position IMGT 128, the last FWR4 state, takes in each scheme. No scheme
+# has an FWR4 insertion, so IMGT 128 - k is this position - k. Kabat's light
+# FR4 region still ends at 107: L108 is where the constant region begins.
+_IMGT_128_AT = {"imgt": 128, "aho": 149, "H": 113, "L": 108}
+
+# The IMGT position of a J germline's last residue, for a domain with neither
+# a J call nor its species' usual J end (germline.usual_j_end; an IgBLAST
+# domain, say): IGK, IGL and TRB J genes end at 127, IGH, TRA and TRD at 128.
+_J_END_BY_CHAIN = {"K": 127, "L": 127, "B": 127}
+
+
+def fwr4_last_position(scheme: str, chain_type: str, j_imgt_end: int | None = None) -> int:
+    """The position, in *scheme*, of a complete domain's last FWR4 residue: its
+    J germline's last residue (*j_imgt_end*, an IMGT position, or the locus's
+    usual one when None)."""
+    if j_imgt_end is None:
+        j_imgt_end = _J_END_BY_CHAIN.get(chain_type, 128)
+    key = scheme if scheme in ("imgt", "aho") else ("H" if chain_type == "H" else "L")
+    return _IMGT_128_AT[key] - (128 - j_imgt_end)
 
 
 def extract_regions(numbering: Any, scheme: str, chain_type: str) -> dict[str, str]:

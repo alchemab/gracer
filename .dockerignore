@@ -10,6 +10,7 @@ gracer/germline_db/database
 benchmarks/data
 benchmarks/databases
 benchmarks/performance/results
+benchmarks/qualitative/results
 publication
 issues
 dev_notebooks

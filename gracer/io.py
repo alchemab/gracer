@@ -8,6 +8,8 @@ import csv
 import gzip
 import string
 import sys
+import zlib
+from collections.abc import Mapping
 from itertools import chain
 from pathlib import Path
 from typing import Any, Generator, Iterable, Iterator, Union
@@ -21,20 +23,46 @@ _TABULAR_READ_CHUNK = 10_000
 _CSV_BLOCK_BYTES = 1 << 22
 
 
+_SEQ_WHITESPACE = str.maketrans("", "", " \t\r\n")
+
+
+def parse_fasta(lines: Iterable[str]) -> Iterator[tuple[str, str]]:
+    """``(title, sequence)`` per FASTA record in *lines*: the header without
+    its ``>`` and trailing whitespace, and the sequence lines joined with all
+    whitespace removed, as Biopython's ``fasta`` parser reads them. Blank
+    lines before the first record are skipped; other text there raises
+    ValueError.
+
+    Not Biopython itself: importing ``Bio.SeqIO`` loads every format module it
+    has, ~80 ms of a one-sequence CLI run.
+    """
+    title: str | None = None
+    chunks: list[str] = []
+    for line in lines:
+        if line.startswith(">"):
+            if title is not None:
+                yield title, "".join(chunks).translate(_SEQ_WHITESPACE)
+            title = line[1:].rstrip()
+            chunks = []
+        elif title is not None:
+            chunks.append(line)
+        elif line.strip():
+            raise ValueError(
+                f"FASTA input must start with a '>' header line, found {line[:40].rstrip()!r}"
+            )
+    if title is not None:
+        yield title, "".join(chunks).translate(_SEQ_WHITESPACE)
+
+
 def read_fasta(filename: str) -> Generator[tuple[str, str], None, None]:
     """
     Read a fasta file (plain or gzipped) and yield (description, sequence) tuples.
     Streams records one at a time to avoid loading millions of sequences into memory.
+    The file is read as UTF-8, like tabular input; a byte-order mark is dropped.
     """
-    # Imported here, not at module scope: pool workers import this module
-    # (through runner.pool) and never read FASTA, and Biopython cost each
-    # ~50-90 ms of start-up.
-    from Bio import SeqIO
-
-    opener = gzip.open(filename, "rt") if filename.endswith(".gz") else open(filename, "r")
-    with opener as fh:
-        for r in SeqIO.parse(fh, "fasta"):
-            yield (r.description, str(r.seq))
+    opener = gzip.open if filename.lower().endswith(".gz") else open
+    with opener(filename, "rt", encoding="utf-8-sig") as fh:
+        yield from parse_fasta(fh)
 
 
 def _classify_suffix(path: Path) -> tuple[str, str, bool]:
@@ -132,13 +160,14 @@ def _stream_id_seq_from_file(
         return
 
     def _columns(available: Iterable[str]) -> list[str]:
-        """Columns to read, failing early if the sequence column is absent."""
+        """Columns to read, failing early if the sequence column is absent.
+        The ID column may be the sequence column, which is then read once."""
         names = set(available)
         if sequence_column not in names:
             raise ValueError(
                 f"Tabular input {str(filepath)!r} must have a {sequence_column!r} column."
             )
-        if id_column is not None and id_column in names:
+        if id_column is not None and id_column in names and id_column != sequence_column:
             return [sequence_column, id_column]
         return [sequence_column]
 
@@ -163,7 +192,7 @@ def _stream_id_seq_from_file(
         pf = pq.ParquetFile(path)
         columns = _columns(pf.schema_arrow.names)
         for batch in pf.iter_batches(batch_size=chunk_size, columns=columns):
-            ids = batch.column(id_column).to_pylist() if len(columns) > 1 else None
+            ids = batch.column(id_column).to_pylist() if id_column in columns else None
             yield from _pairs(batch.column(sequence_column).to_pylist(), ids)
         return
 
@@ -200,7 +229,7 @@ def _stream_id_seq_from_file(
                 batch = reader.read_next_batch()
             except StopIteration:
                 return
-            ids = batch.column(id_column).to_pylist() if len(columns) > 1 else None
+            ids = batch.column(id_column).to_pylist() if id_column in columns else None
             yield from _pairs(batch.column(sequence_column).to_pylist(), ids)
     except pa.ArrowInvalid:
         # A row with too few or too many fields, which pyarrow rejects and
@@ -225,7 +254,7 @@ def _stream_id_seq_from_file(
             continue
         chunk = chunk.iloc[to_skip:]
         to_skip = 0
-        ids = chunk[id_column].tolist() if len(columns) > 1 else None
+        ids = chunk[id_column].tolist() if id_column in columns else None
         yield from _pairs(chunk[sequence_column].tolist(), ids)
 
 
@@ -238,13 +267,14 @@ def _csv_header(path: Path, delimiter: str, is_gz: bool) -> list[str]:
 
 
 def _iter_id_seq_pairs(
-    input: "Iterable[str] | Iterable[tuple[str, str]] | str | Path",
+    input: "Mapping[str, str] | Iterable[str] | Iterable[tuple[str, str]] | str | Path",
     sequence_column: str,
     id_column: str,
 ) -> Iterator[tuple[str, str]]:
-    """Normalise the four accepted input shapes into a stream of ``(id, seq)``:
+    """Normalise the five accepted input shapes into a stream of ``(id, seq)``:
 
     - ``str``/``Path``: dispatch to :func:`_stream_id_seq_from_file`.
+    - ``Mapping[str, str]``: its ``(id, seq)`` items, in the mapping's order.
     - ``Iterable[tuple[str, str]]`` (or two-item lists, as
       ``df.values.tolist()`` gives): passed through, a missing ID replaced by
       the row index as for tabular input.
@@ -257,11 +287,21 @@ def _iter_id_seq_pairs(
     ``next()``; the peeked item is re-emitted so no data is lost.
     """
     if isinstance(input, (str, Path)):
-        for id_, seq in _stream_id_seq_from_file(
-            input, sequence_column=sequence_column, id_column=id_column
-        ):
-            yield id_, _upper(seq)
+        try:
+            for id_, seq in _stream_id_seq_from_file(
+                input, sequence_column=sequence_column, id_column=id_column
+            ):
+                yield id_, _upper(seq)
+        except (zlib.error, csv.Error) as e:
+            # A corrupt gzip stream or an unparseable CSV header is bad input
+            # like any other, but neither is the ValueError or OSError the
+            # rest of reading raises for it.
+            raise ValueError(f"Cannot read input {str(input)!r}: {e}") from e
         return
+    if isinstance(input, Mapping):
+        # Iterating a dict gives its keys, which would be numbered as
+        # sequences without a word; read it as id -> sequence instead.
+        input = input.items()
 
     it: Iterator[Any] = iter(input)
     try:

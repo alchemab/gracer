@@ -37,20 +37,28 @@
 #
 # ogrdb    – Open Germline Receptor Database (ogrdb.airr-community.org)
 #             AIRR-community-stewarded, evidence-based curation with monotonic
-#             per-set version numbers ideal for exact pinning.  Currently covers
-#             Homo sapiens, Mus musculus, and Macaca mulatta.  Enable this source
-#             when evidence-based inclusion criteria or per-set pinning matter.
+#             per-set version numbers ideal for exact pinning.  Covers fewer
+#             species than gene_db (`gracer db list-species` shows which).  Enable
+#             this source when evidence-based inclusion criteria or per-set
+#             pinning matter.
 #             When enabled alongside gene_db, gene_db wins on shared species —
 #             so to use OGRDB alleles for a species, either disable that
 #             species in gene_db or restrict gene_db to non-IG loci for it.
 #
-# Species can appear in both sections; sequences are merged into the same FASTA files.
+# v_quest  – IMGT/V-QUEST reference directory, archived at
+#             github.com/aretasg/vquest-releases.  Carries taxa GENE-DB lacks,
+#             notably the sharks (label: "Chondrichthyes") the vnar preset builds.
+#
+# A species may be listed under several sources, but its germlines come from
+# one: the highest-priority source that has them (see Source priority above).
 #
 # ── Invalid config examples (all detected at build time) ────────────────────
 #   Unknown OGRDB species:   label: "Felis catus"    → hard error
 #   Unknown strain:          strains: "C57BL/99"     → hard error (lists available strains)
 #   Pinned OGRDB version:    ogrdb.version: 99       → sets without v99 are skipped with warning
-#   Invalid GENE-DB date:    version: "2000-01-01"   → error from the release resolver
+#   Unknown GENE-DB label:   label: "homo sapiens"   → hard error (suggests "Homo sapiens")
+#   Invalid GENE-DB date:    version: "2000-01-01"   → hard error (lists the nearest releases)
+#   Unknown key:             locus: [IGH]            → hard error (suggests loci:)
 #   Custom FASTA not found:  path: /does/not/exist   → hard error before any downloads
 
 schema_version: 1
@@ -62,7 +70,10 @@ filters:
 
 
 # ── GENE-DB settings ────────────────────────────────────────────────────────
-# Labels below match the antibody preset (human IG). A bare species
+# The species below match the antibody preset (human IG). Unlike the preset,
+# which pins a release, `version: latest` fetches the newest one; the lockfile
+# the build writes records which. Pin a date to build the same database every
+# time. Labels are matched exactly, case included. A bare species
 # label pulls in all of its strains (IMGT labels most mouse alleles by strain,
 # e.g. Mus musculus_C57BL/6), so one entry per species gives
 # full coverage. Add or uncomment further entries below for broader species
@@ -113,6 +124,18 @@ gene_db:
 #       strains:
 #         - "C57BL/6"
 #         - "C57BL/6J"
+
+# ── V-QUEST settings (opt-in) ───────────────────────────────────────────────
+# Uncomment to add IMGT/V-QUEST reference germlines. version: "latest", an
+# IMGT release string ("202631-1"), or an archive date ("YYYY-MM-DD"). Labels
+# are V-QUEST directory names, which include taxonomic groups as well as
+# species. V-QUEST VNAR germlines number with --scheme imgt only.
+# v_quest:
+#   enabled: true
+#   version: latest
+#   species:
+#     - label: "Chondrichthyes"
+#       loci: [IGH]
 
 # ── Custom FASTA files ──────────────────────────────────────────────────────
 # Supply local FASTA files (e.g. downloaded manually from OGRDB or IMGT/GENE-DB)

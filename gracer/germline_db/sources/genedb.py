@@ -24,12 +24,15 @@ reference record, so an allele name never appears under two labels.  All
 strains of a species share one normalised species key and one output file.
 """
 
+import bisect
+import difflib
 import re
 import warnings
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Iterator, NamedTuple
+from typing import Any, Iterable, Iterator, NamedTuple
 
+from ...exceptions import GracerWarning
 from ...loci import CHAIN_TYPE_TO_LOCUS, LOCUS_TO_CHAIN, TCR_CHAINS
 from ...paths import PIPELINE_DIR
 from .. import key_to_label
@@ -211,11 +214,19 @@ def resolve_release(date: str | None = None) -> str:
     if not matches:
         available = [d for d, _ in releases]
         raise ValueError(
-            f"No release found for {date!r}.\n"
-            f"Latest: {available[-1]}\n"
-            f"All available dates: {', '.join(available)}"
+            f"No IMGT/GENE-DB release dated {date!r}; a version must be the date of "
+            f"an archived snapshot. Nearest: {', '.join(nearest_dates(available, date))}. "
+            f"Latest: {available[-1]}. All snapshots: "
+            "https://github.com/JamieHeather/genedb-releases/tree/main/releases"
         )
     return matches[0]
+
+
+def nearest_dates(dates: list[str], date: str, n: int = 2) -> list[str]:
+    """Up to *n* of the sorted *dates* either side of *date* (all ISO
+    strings, so they sort and compare as dates)."""
+    i = bisect.bisect_left(dates, date)
+    return dates[max(0, i - n) : i + n]
 
 
 def download_nt_fasta(release_dir: str) -> str:
@@ -234,9 +245,7 @@ def download_nt_fasta(release_dir: str) -> str:
             continue
         _report(f"  Downloaded {url}")
         return text
-    raise FileNotFoundError(
-        f"No FASTA (plain or .gz) found for release {release_dir!r} at {RAW_BASE}."
-    )
+    raise RuntimeError(f"No FASTA (plain or .gz) found for release {release_dir!r} at {RAW_BASE}.")
 
 
 def matching_labels(species_raw: str) -> list[str]:
@@ -290,6 +299,7 @@ class _Classified(NamedTuple):
 def _classify_record(
     header: str,
     label_chains: "dict[str, frozenset[str] | None] | None",
+    chains: frozenset[str] | None = None,
 ) -> _Classified | None:
     """Apply species/chain/gene-type filters to an IMGT FASTA header.
 
@@ -300,7 +310,8 @@ def _classify_record(
     *label_chains* maps a requested species label (bare species, or with a
     strain suffix; see :func:`_requested_chains`) → frozenset of allowed chain
     letters (or ``None`` = all chains for that label).  Pass ``None`` to include
-    all species/chains (subject to the default ``TCR_CHAINS`` heuristic).
+    all species; *chains*, when given, are then the allowed chains for every
+    species, else the default heuristic applies (TCR for human and mouse only).
     """
     parts = header.split("|")
     if len(parts) < 5:
@@ -325,7 +336,7 @@ def _classify_record(
         if not requested:
             return None
     else:
-        allowed_chains = None
+        allowed_chains = chains
 
     species_key = _label_to_key(species_raw)
 
@@ -387,12 +398,20 @@ def _accumulate_buckets(
     label_chains: "dict[str, frozenset[str] | None] | None",
     aa_buckets: Buckets,
     nt_buckets: Buckets | None,
+    carried: set[str] | None = None,
+    chains: frozenset[str] | None = None,
 ) -> None:
     """Parse *nt_fasta_text* and accumulate matching records into *aa_buckets*
     and, when given, the ungapped NT records into *nt_buckets* (D genes as one
-    forward record there, not six frames)."""
+    forward record there, not six frames). *carried*, when given, collects
+    every label the release could be asked for (see :func:`matching_labels`);
+    *chains* are passed on to :func:`_classify_record`."""
     for header, raw_nt in _iter_fasta(nt_fasta_text):
-        c = _classify_record(header, label_chains)
+        if carried is not None:
+            fields = header.split("|", 3)
+            if len(fields) > 2:
+                carried.update(matching_labels(fields[2].strip()))
+        c = _classify_record(header, label_chains, chains)
         if c is None:
             continue
         key = (c.species_key, c.chain, c.gene_type)
@@ -428,7 +447,7 @@ def _write_bucket_dir(
     outpath.mkdir(parents=True, exist_ok=True)
     written: set[str] = set()
     for (species_key, chain, gene_type), records in buckets.items():
-        with open(outpath / f"{species_key}_{chain}{gene_type}.fasta", mode) as f:
+        with open(outpath / f"{species_key}_{chain}{gene_type}.fasta", mode, encoding="utf-8") as f:
             for header, seq in records:
                 print(f">{header}", file=f)
                 print(seq, file=f)
@@ -451,11 +470,16 @@ def _write_buckets(
 def _warn_unbuildable(
     label_chains: "dict[str, frozenset[str] | None]",
     aa_buckets: Buckets,
+    carried: set[str] | None = None,
 ) -> None:
-    """Warn for each requested label and locus that ended up without both V and
-    J genes, since no HMM can be built for it.  Checked per species key, which is
-    what an HMM is built from, so strains that only complement each other pass.
+    """Fail for a requested label the release does not carry at all (when
+    *carried* is given), and warn for each requested label and locus that ended
+    up without both V and J genes, since no HMM can be built for it.  Checked per
+    species key, which is what an HMM is built from, so strains that only
+    complement each other pass.
     """
+    if carried is not None:
+        _check_labels_carried(label_chains, carried)
     for label, chains in label_chains.items():
         key = _label_to_key(label)
         present = {
@@ -468,6 +492,7 @@ def _warn_unbuildable(
                     f"GENE-DB label {label!r} matched no locus with both V and J "
                     f"genes, so it contributes no HMM. Run `gracer db list-species` "
                     f"to see the labels this release carries.",
+                    GracerWarning,
                     stacklevel=2,
                 )
             continue
@@ -480,8 +505,36 @@ def _warn_unbuildable(
                     f"{CHAIN_TYPE_TO_LOCUS[chain]} HMM is built for it. Run "
                     f"`gracer db list-species` to see the labels this release "
                     f"carries.",
+                    GracerWarning,
                     stacklevel=2,
                 )
+
+
+def _check_labels_carried(requested: "Iterable[str]", carried: set[str]) -> None:
+    """Raise ValueError naming each *requested* label no record carries, with
+    the closest labels that are (case-insensitive match first). A label that
+    matches nothing builds nothing, so in a multi-species config it would
+    otherwise drop out of the database with only a warning."""
+    unknown = [label for label in requested if label not in carried]
+    if not unknown:
+        return
+    by_casefold = {label.casefold(): label for label in carried}
+    lines = []
+    for label in unknown:
+        same_but_case = by_casefold.get(label.casefold())
+        close = (
+            [same_but_case]
+            if same_but_case
+            else difflib.get_close_matches(label, sorted(carried), n=3, cutoff=0.75)
+        )
+        hint = f" (did you mean {' or '.join(repr(c) for c in close)}?)" if close else ""
+        lines.append(f"  {label!r}{hint}")
+    raise ValueError(
+        "IMGT/GENE-DB carries no species labelled:\n"
+        + "\n".join(lines)
+        + "\nLabels match exactly, case included. Run `gracer db list-species` "
+        "to see the labels this release carries."
+    )
 
 
 def main(
@@ -504,6 +557,7 @@ def main(
     """
     aa_buckets: Buckets = {}
     nt_buckets: Buckets | None = {} if nt_output_dir is not None else None
+    carried: set[str] = set()
 
     def fetch_release(
         version: str,
@@ -512,7 +566,9 @@ def main(
         """Download one release and bucket its matching records; returns
         the release's resolved YYYY-MM-DD date."""
         release_dir = resolve_release(None if version == "latest" else version)
-        _accumulate_buckets(download_nt_fasta(release_dir), label_chains, aa_buckets, nt_buckets)
+        _accumulate_buckets(
+            download_nt_fasta(release_dir), label_chains, aa_buckets, nt_buckets, carried
+        )
         return release_dir.split("_")[0]
 
     if not species:
@@ -553,7 +609,7 @@ def main(
         for version, labels in version_labels.items()
     }
 
-    _warn_unbuildable(label_chains, aa_buckets)
+    _warn_unbuildable(label_chains, aa_buckets, carried)
     _write_buckets(aa_buckets, output_dir, nt_buckets, nt_output_dir)
     _report("Done.")
 

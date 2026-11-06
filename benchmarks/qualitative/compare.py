@@ -49,12 +49,12 @@ def _null_row(seq_id, seq, error):
     }
 
 
-def number(seqs, backend, restrict, ncpu=4, species=("Homo sapiens",)):
+def number(seqs, backend, restrict, ncpu=4, species=("Homo sapiens",), scheme=SCHEME):
     from gracer import number as _run
 
     results = _run(
         seqs,
-        scheme=SCHEME,
+        scheme=scheme,
         ncpu=ncpu,
         backend=backend,
         assign_germline=True,
@@ -93,14 +93,14 @@ def number(seqs, backend, restrict, ncpu=4, species=("Homo sapiens",)):
     return pd.DataFrame(rows)
 
 
-def run_anarci(seqs, allow, ncpu=4, allowed_species=("human",)):
+def run_anarci(seqs, allow, ncpu=4, allowed_species=("human",), scheme=SCHEME):
     from anarci import run_anarci as _run
 
     named = [(f"s{i}", s) for i, s in enumerate(seqs)]
     with silence_fd(1):
         result = _run(
             named,
-            scheme=SCHEME,
+            scheme=scheme,
             output=False,
             ncpu=ncpu,
             assign_germline=True,
@@ -115,7 +115,12 @@ def run_anarci(seqs, allow, ncpu=4, allowed_species=("human",)):
             continue
         numbering_raw, _, _ = details[0]
         pairs = numbering_raw
-        regions = region_from_pos_aa([(p[0], aa) for (p, aa) in pairs])
+        # region_from_pos_aa reads IMGT positions; other schemes get no regions.
+        regions = (
+            region_from_pos_aa([(p[0], aa) for (p, aa) in pairs])
+            if scheme == "imgt"
+            else dict.fromkeys(REGION_COLS)
+        )
         v_call = j_call = chain_type = None
         if germlines and germlines[0]:
             hit = germlines[0]

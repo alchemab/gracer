@@ -44,6 +44,40 @@ class TestStreamGracerFromFile:
         results = list(stream(p, backend="nw"))
         assert len(results) == 2
 
+    @pytest.mark.offline
+    @pytest.mark.parametrize("name", ["in.fasta", "in.fasta.gz"])
+    def test_fasta_byte_order_mark_is_dropped(self, tmp_path, name):
+        import gzip
+
+        p = tmp_path / name
+        data = f"\ufeff>vh\n{VH}\n>vl\n{VL}\n".encode()
+        p.write_bytes(gzip.compress(data) if name.endswith(".gz") else data)
+        assert [i for i, _ in _stream_id_seq_from_file(p)] == ["vh", "vl"]
+
+    @pytest.mark.offline
+    def test_fasta_gz_suffix_in_any_case(self, tmp_path):
+        import gzip
+
+        p = tmp_path / "in.fasta.GZ"
+        p.write_bytes(gzip.compress(f">vh\n{VH}\n".encode()))
+        assert list(_stream_id_seq_from_file(p)) == [("vh", VH)]
+
+    @pytest.mark.offline
+    def test_fasta_is_read_as_utf8_whatever_the_locale(self, tmp_path, monkeypatch):
+        """A Windows locale codec read a UTF-8 header as mojibake; the partial
+        stands in for one on any platform."""
+        import builtins
+        import functools
+
+        import gracer.io
+
+        monkeypatch.setattr(
+            gracer.io, "open", functools.partial(builtins.open, encoding="cp1252"), raising=False
+        )
+        p = tmp_path / "in.fasta"
+        p.write_bytes(f">żółw d\n{VH}\n".encode())
+        assert [i for i, _ in _stream_id_seq_from_file(p)] == ["żółw"]
+
     @pytest.mark.parametrize("suffix", [".fa", ".faa", ".fna"])
     def test_every_fasta_suffix_reads_as_fasta(self, tmp_path, suffix):
         """Suffixes the reader and the pool-size counter treat as FASTA must
@@ -395,6 +429,10 @@ class TestUnalignableSequences:
         "blank": "   ",
         "space": VH[:50] + " " + VH[50:],
         "nonascii": VH[:40] + "\u00e9" + VH[40:],
+        # An aligner reads a gap as a residue: it took IMGT 28-29 and shifted
+        # CDR1 two positions right, with end counting the gaps.
+        "gap": VH[:26] + "--" + VH[26:],
+        "dot": VH[:60] + "." + VH[60:],
     }
 
     @pytest.mark.parametrize("backend", ["hmmer", "nw"])
@@ -412,6 +450,15 @@ class TestUnalignableSequences:
             number([("good", VH), ("digit", self.BAD["digit"])], backend="nw", ncpu=1)
         messages = [str(w.message) for w in caught if "amino-acid code" in str(w.message)]
         assert len(messages) == 1 and "'digit' contains '1'" in messages[0]
+        assert "alignment gaps" not in messages[0]
+
+    @pytest.mark.parametrize("key", ["gap", "dot"])
+    def test_gapped_input_is_told_to_remove_the_gaps(self, key):
+        """Gapped input is usually a whole MSA, so the one notice says the fix."""
+        from gracer import GracerWarning
+
+        with pytest.warns(GracerWarning, match="Remove alignment gaps before numbering"):
+            number([(key, self.BAD[key])], backend="nw", ncpu=1)
 
     def test_stream_warns_once_per_call(self):
         """stream() checks batch by batch; once it has warned it stops looking."""
@@ -425,9 +472,10 @@ class TestUnalignableSequences:
     def test_alphabet(self):
         from gracer.numbering import is_alignable, unalignable_chars
 
-        assert is_alignable("EVQLvesgg*-._~XBZJOU")
+        assert is_alignable("EVQLvesgg*XBZJOU")
         assert is_alignable("")
         assert unalignable_chars("EV1Q L\u00e9") == "1 \u00e9"
+        assert unalignable_chars("EV-Q.L_~") == "-._~"
 
 
 class TestStreamSequenceIds:
@@ -446,6 +494,18 @@ class TestStreamSequenceIds:
     def test_two_item_lists_are_pairs(self):
         """``df[["id", "seq"]].values.tolist()`` gives lists, not tuples."""
         results = list(stream([["h1", VH], ["l1", VL]], backend="nw"))
+        assert [r.sequence_id for r in results] == ["h1", "l1"]
+        assert all(r.domains for r in results)
+
+    def test_mapping_reads_id_to_sequence(self):
+        """Iterating a dict gives its keys, which were numbered as sequences."""
+        results = list(stream({"h1": VH, "l1": VL}, backend="nw"))
+        assert [r.sequence_id for r in results] == ["h1", "l1"]
+        assert [r.sequence for r in results] == [VH, VL]
+        assert all(r.domains for r in results)
+
+    def test_number_accepts_a_mapping(self):
+        results = number({"h1": VH, "l1": VL}, backend="nw", ncpu=1)
         assert [r.sequence_id for r in results] == ["h1", "l1"]
         assert all(r.domains for r in results)
 
@@ -490,6 +550,25 @@ class TestStreamSequenceIds:
         )
         results = list(stream(p, backend="nw"))
         assert [r.sequence_id for r in results] == ["p_H", "p_L"]
+
+    @pytest.mark.offline
+    @pytest.mark.parametrize("fmt", ["csv", "tsv", "parquet", "ragged csv"])
+    def test_id_column_may_be_the_sequence_column(self, tmp_path, fmt):
+        """Selecting the sequence column twice gave pyarrow a duplicate field,
+        which its CSV reader then refused to pick from. The ragged file goes
+        through the pandas fallback."""
+        import pandas as pd
+
+        df = pd.DataFrame({"sequence_id": ["a", "b"], "sequence_aa": [VH, VL]})
+        p = tmp_path / f"in.{fmt.split()[-1]}"
+        if fmt == "parquet":
+            df.to_parquet(p, index=False)
+        elif fmt == "ragged csv":
+            p.write_text(f"sequence_id,sequence_aa,x\na,{VH},1\nb,{VL}\n")
+        else:
+            df.to_csv(p, sep="\t" if fmt == "tsv" else ",", index=False)
+        pairs = list(_stream_id_seq_from_file(p, id_column="sequence_aa"))
+        assert pairs == [(VH, VH), (VL, VL)]
 
     def test_order_preserved(self):
         seqs = [(f"s{i}", VH if i % 2 == 0 else VL) for i in range(6)]
@@ -554,12 +633,73 @@ class TestAnnotate:
         header = outp.read_text().splitlines()[0].split("\t")
         assert "cdr3_aa" in header
 
+    @pytest.mark.parametrize("suffix", [".tsv", ".csv.gz", ".parquet"])
+    def test_path_outfile(self, tmp_path, suffix):
+        import pandas as pd
+
+        outp = tmp_path / f"out{suffix}"
+        annotate(self._fasta(tmp_path), outp, backend="nw")
+        df = (
+            pd.read_parquet(outp)
+            if suffix == ".parquet"
+            else pd.read_csv(outp, sep="\t" if suffix == ".tsv" else ",")
+        )
+        assert df["sequence_id"].tolist() == ["vh", "vl"]
+
+    @pytest.mark.parametrize("fmt", ["tsv", "csv", "parquet"])
+    def test_writers_take_a_path(self, tmp_path, fmt):
+        from gracer.output import writers
+
+        outp = tmp_path / f"out.{fmt}"
+        getattr(writers, f"airr_{fmt}_output")(number([VH], backend="nw", ncpu=1), outp)
+        assert outp.stat().st_size > 0
+
+    def test_mapping_input(self, tmp_path):
+        outp = tmp_path / "out.tsv"
+        annotate({"h1": VH, "l1": VL}, outp, backend="nw")
+        rows = [ln.split("\t") for ln in outp.read_text().splitlines()]
+        assert [row[rows[0].index("sequence_id")] for row in rows[1:]] == ["h1", "l1"]
+
     def test_iterable_input(self, tmp_path):
         outp = tmp_path / "out.tsv"
         annotate([VH, VL], str(outp), backend="nw")
         assert outp.exists()
         rows = outp.read_text().splitlines()
         assert len(rows) == 3  # header + 2 rows
+
+    @pytest.mark.offline
+    def test_missing_input_path_fails_before_loading(self, tmp_path, monkeypatch):
+        """The path used to be checked only when the first batch was read,
+        after the germline data and profiles had loaded, so a missing
+        database or a load error hid the real mistake."""
+
+        def prepared(*args, **kwargs):
+            raise AssertionError("prepared before checking the input")
+
+        monkeypatch.setattr("gracer.runner.core._prepare_run", prepared)
+        outp = tmp_path / "out.tsv"
+        with pytest.raises(FileNotFoundError, match="Input file not found"):
+            annotate(tmp_path / "nope.fasta", str(outp), backend="nw")
+        assert not outp.exists()
+
+    @pytest.mark.offline
+    def test_species_is_resolved_after_the_other_checks(self, tmp_path, monkeypatch):
+        """Resolving species reads the germline database. It came first, so
+        with no database a missing file or a scheme typo was reported as the
+        database's absence, and with one the data loaded before either."""
+        from gracer.exceptions import SchemeError
+
+        monkeypatch.setattr("gracer.runner.domains.available_species", lambda: [])
+        human = {"species": ["Homo sapiens"]}
+        missing = tmp_path / "nope.fasta"
+        with pytest.raises(FileNotFoundError, match="Input file not found"):
+            number(missing, **human)
+        with pytest.raises(FileNotFoundError, match="Input file not found"):
+            stream(missing, **human)
+        with pytest.raises(FileNotFoundError, match="Input file not found"):
+            annotate(missing, str(tmp_path / "out.tsv"), **human)
+        with pytest.raises(SchemeError, match="Unrecognised scheme"):
+            number([VH], scheme="nope", **human)
 
 
 class TestRunGracerFromFile:
@@ -755,6 +895,23 @@ class TestAnnotateRowBatchWriter:
         assert [r.split("\t")[0] for r in rows[1:]] == ["alpha", "beta"]
 
 
+@pytest.mark.offline
+@pytest.mark.parametrize("chunk_size", [0, -1])
+@pytest.mark.parametrize(
+    "writer,suffix",
+    [("airr_tsv_output", ".tsv"), ("airr_csv_output", ".csv"), ("airr_parquet_output", ".parquet")],
+)
+def test_writer_rejects_non_positive_chunk_size(tmp_path, writer, suffix, chunk_size):
+    # The spiller cuts rows into chunks of chunk_size: at 0 it never advanced
+    # (a CPU spin) and at -1 it wrote empty part files until the disk filled.
+    from gracer.output import writers
+
+    out = tmp_path / f"out{suffix}"
+    with pytest.raises(ValueError, match="chunk_size must be a positive integer"):
+        getattr(writers, writer)([], out, chunk_size=chunk_size)
+    assert not out.exists()
+
+
 class TestIntegerColumnsStayIntegers:
     """Integer meta fields used to render as ``1.0`` and land in Parquet as
     double, because a chunk containing one unannotated row made pandas widen
@@ -866,7 +1023,7 @@ class TestAirrNamesMatchTheirMeaning:
         from gracer.output.rows import _domain_meta_row
 
         seq = "EVQLVESGGGLVQPGGSLRLSCAASGFTFSSYAMSWVRQ"
-        dom = _airr_row_to_domain(_minimal_airr_row(), seq)
+        dom = _airr_row_to_domain(_minimal_airr_row())
         assert dom is not None
         res = SequenceResult(sequence=seq, domains=[dom], top_score=0.0, hit_table=[])
         row = _domain_meta_row(res, "q", dom, 0, None, annotate_regions=False)

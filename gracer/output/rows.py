@@ -40,6 +40,9 @@ _META_FIELDS = [
     "v_identity",
     "v_aa_identity",
     "v_aa_mismatch",
+    "v_call_top",
+    "v_call_top_species",
+    "v_call_top_identities",
     "v_mutations_aa",
     "v_mutations_ambiguous",
     "v_germline_start",
@@ -66,6 +69,9 @@ _META_FIELDS = [
     "j_identity",
     "j_aa_identity",
     "j_aa_mismatch",
+    "j_call_top",
+    "j_call_top_species",
+    "j_call_top_identities",
     "j_mutations_aa",
     "j_mutations_ambiguous",
     "j_germline_start",
@@ -103,6 +109,19 @@ def _mutation_string(mutations: list[tuple[str, str, str]] | None) -> str | None
 
 def _join(labels: list[str] | None) -> str | None:
     return None if labels is None else ",".join(labels)
+
+
+def _top_columns(column: str, top: list[tuple[str, str, float]] | None) -> dict[str, str | None]:
+    """``column`` (``v_call_top`` or ``j_call_top``) and its species and
+    identities, as parallel comma-joined lists; identities to 3 places (one V
+    residue is ~0.01). All three null when there is no list."""
+    if not top:
+        return dict.fromkeys((column, f"{column}_species", f"{column}_identities"))
+    return {
+        column: ",".join(name for _, name, _ in top),
+        f"{column}_species": ",".join(sp for sp, _, _ in top),
+        f"{column}_identities": ",".join(f"{s:.3f}" for _, _, s in top),
+    }
 
 
 def _domain_meta_row(
@@ -156,6 +175,7 @@ def _domain_meta_row(
         "v_identity": v.identity if v and nt else None,
         "v_aa_identity": v.identity if v and not nt else None,
         "v_aa_mismatch": gl.get("v_aa_mismatch"),
+        **_top_columns("v_call_top", gl.get("v_call_top")),
         "v_mutations_aa": _mutation_string(gl.get("v_mutations")),
         "v_mutations_ambiguous": _join(gl.get("v_mutations_ambiguous")),
         "v_germline_start": domain.v_germline_start,
@@ -182,6 +202,7 @@ def _domain_meta_row(
         "j_identity": jg.identity if jg and nt else None,
         "j_aa_identity": jg.identity if jg and not nt else None,
         "j_aa_mismatch": gl.get("j_aa_mismatch"),
+        **_top_columns("j_call_top", gl.get("j_call_top")),
         "j_mutations_aa": _mutation_string(gl.get("j_mutations")),
         "j_mutations_ambiguous": _join(gl.get("j_mutations_ambiguous")),
         "j_germline_start": domain.j_germline_start,

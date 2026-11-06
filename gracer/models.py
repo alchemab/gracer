@@ -72,6 +72,11 @@ class GermlinesDict(TypedDict, total=False):
     v_mutations_ambiguous: list[str]
     j_mutations: list[tuple[str, str, str]]
     j_mutations_ambiguous: list[str]
+    # top_germlines only: the best V / J genes, each named by its best
+    # allele, (species, allele, identity), best first; J within the V call's
+    # species. None for a domain with no germline in its span.
+    v_call_top: list[tuple[str, str, float]] | None
+    j_call_top: list[tuple[str, str, float]] | None
 
     # IgBLAST pipeline — populated when routed through igblastp/igblastn.
     # Underscore-prefixed to signal "internal cache for convenience properties";
@@ -302,6 +307,16 @@ class DomainResult:
     v_mutations_ambiguous = _Germline[list[str]]("v_mutations_ambiguous")
     j_mutations = _Germline[list[tuple[str, str, str]]]("j_mutations")
     j_mutations_ambiguous = _Germline[list[str]]("j_mutations_ambiguous")
+
+    # ── Top germlines (top_germlines) ─────────────────────────────────────
+    # The best V / J genes, best first, scored as the call is, each once and
+    # named by its best allele: (species, allele, identity). Equal identities
+    # go in allele-name order, so a gene whose alleles tie is named by the
+    # first of them and each list starts with its call's first allele. J
+    # ranks within the V call's species, as j_call does. None when not
+    # requested, or when the domain has no germline in its span.
+    v_call_top = _Germline[list[tuple[str, str, float]]]("v_call_top")
+    j_call_top = _Germline[list[tuple[str, str, float]]]("j_call_top")
 
     # ── Regions ───────────────────────────────────────────────────────────
     # These, and everything built from them (v_region, j_region, junction_aa),
@@ -683,6 +698,8 @@ class SequenceResult:
     v_mutations_ambiguous = _FromDomain0[list[str]]()
     j_mutations = _FromDomain0[list[tuple[str, str, str]]]()
     j_mutations_ambiguous = _FromDomain0[list[str]]()
+    v_call_top = _FromDomain0[list[tuple[str, str, float]]]()
+    j_call_top = _FromDomain0[list[tuple[str, str, float]]]()
     v_region = _FromDomain0[str]()
     j_region = _FromDomain0[str]()
     d_region = _FromDomain0[str]()

@@ -105,6 +105,14 @@ def _validate_batch_size(batch_size: int) -> None:
         raise ValueError(f"batch_size must be a positive integer, not {batch_size!r}")
 
 
+def _validate_top_germlines(top_germlines: int) -> None:
+    # A negative count would quietly list nothing.
+    if isinstance(top_germlines, bool) or not isinstance(top_germlines, int) or top_germlines < 0:
+        raise ValueError(
+            f"top_germlines must be 0 (off) or a positive integer, not {top_germlines!r}"
+        )
+
+
 def _resolve_ncpu(ncpu: int | None) -> int:
     """None or 0 both mean "use all cores", matching the CLI's ncpu=0."""
     # A negative count used to reach the pool sizing and pyhmmer unchecked.
@@ -252,6 +260,7 @@ def _prepare_run(
     score_threshold: float | None,
     fill_fwr1: bool,
     mutations: bool = False,
+    top_germlines: int = 0,
 ) -> tuple[_NumberOpts, float | None]:
     """Load the germline data for a hmmer/nw run, issue the once-per-process
     filter warnings and gather its numbering options. Shared by
@@ -273,6 +282,7 @@ def _prepare_run(
         fill_fwr1,
         call.cdr_definition,
         mutations,
+        top_germlines,
     )
     return opts, score_threshold
 
@@ -288,6 +298,7 @@ def number(
     fill_fwr1: bool = False,
     cdr_definition: str | None = None,
     mutations: bool = False,
+    top_germlines: int = 0,
     species: list[str] | None = None,
     score_threshold: float | None = None,
     batch_size: int = 2_000,
@@ -347,6 +358,16 @@ def number(
     ``v_mutations_ambiguous`` / ``j_mutations_ambiguous``. Ignored by igblast
     backends.
 
+    ``top_germlines`` (a count; implies ``assign_germline``) lists that many
+    of each domain's best V genes and best J genes as ``v_call_top`` /
+    ``j_call_top``: ``(species, allele, identity)``, best first, scored as
+    ``v_call`` / ``j_call``. A gene (the allele name before ``*``) appears
+    once, named by its best allele, so its other alleles do not fill the
+    list; where its alleles tie, the first by name stands for it, while
+    ``v_call`` lists them all. Each list starts with its call's first
+    allele, and J ranks within the V call's species, as ``j_call`` does. 0
+    (the default) lists none. Ignored by igblast backends.
+
     ``cdr_definition`` picks the CDR/FWR boundaries independently of
     ``scheme``: ``"imgt"``, ``"kabat"``, ``"chothia"``, ``"chothia_legacy"``,
     ``"abm"``, ``"contact"`` or ``"north"``. None (the default) uses the scheme's own. Each
@@ -366,6 +387,7 @@ def number(
     every result in memory, so smaller batches would bound nothing. Use
     :func:`stream` for bounded memory.
     """
+    _validate_top_germlines(top_germlines)
     call = _validate_call(
         sequences, backend, scheme, restrict, cdr_definition, species, batch_size, ncpu
     )
@@ -389,6 +411,7 @@ def number(
         score_threshold,
         fill_fwr1,
         mutations,
+        top_germlines,
     )
     scheme, restrict = opts.scheme, opts.restrict
 
@@ -488,6 +511,7 @@ def stream(
     fill_fwr1: bool = False,
     cdr_definition: str | None = None,
     mutations: bool = False,
+    top_germlines: int = 0,
     species: list[str] | None = None,
     score_threshold: float | None = None,
     batch_size: int = 2_000,
@@ -522,6 +546,7 @@ def stream(
     """
     # Fail here, at the call, rather than on the first next(): the generator
     # below runs nothing until it is consumed, and counting a file reads it.
+    _validate_top_germlines(top_germlines)
     call = _validate_call(
         input, backend, scheme, restrict, cdr_definition, species, batch_size, ncpu
     )
@@ -533,6 +558,7 @@ def stream(
         assign_c_gene=assign_c_gene,
         fill_fwr1=fill_fwr1,
         mutations=mutations,
+        top_germlines=top_germlines,
         score_threshold=score_threshold,
         batch_size=batch_size,
         # A path can be counted before the walk starts, which lets the pool be
@@ -550,6 +576,7 @@ def _stream_iter(
     assign_c_gene: bool = False,
     fill_fwr1: bool = False,
     mutations: bool = False,
+    top_germlines: int = 0,
     score_threshold: float | None = None,
     batch_size: int = 2_000,
     _emit_rows: bool | None = None,
@@ -593,6 +620,7 @@ def _stream_iter(
         score_threshold,
         fill_fwr1,
         mutations,
+        top_germlines,
     )
     scheme, restrict = opts.scheme, opts.restrict
 

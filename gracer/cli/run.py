@@ -342,6 +342,20 @@ def annotate(
             rich_help_panel="Germline assignment",
         ),
     ] = False,
+    top_germlines: Annotated[
+        int,
+        typer.Option(
+            "--top-germlines",
+            min=0,
+            help=(
+                "List each domain's N best V genes and N best J genes, each named by its best "
+                "allele, with species and identities, as v_call_top / v_call_top_species / "
+                "v_call_top_identities and the j_call_top equivalents "
+                "(implies --assign-germline; not with igblast backends)"
+            ),
+            rich_help_panel="Germline assignment",
+        ),
+    ] = 0,
     # ── Execution ───────────────────────────────────────────────────
     ncpu: Annotated[
         int,
@@ -415,6 +429,10 @@ def annotate(
         _err.print(
             "[yellow]Warning:[/yellow] --mutations is ignored when --backend is 'igblastp' or 'igblastn'."
         )
+    if igblast_mode and top_germlines:
+        _err.print(
+            "[yellow]Warning:[/yellow] --top-germlines is ignored when --backend is 'igblastp' or 'igblastn'."
+        )
 
     # Stdin streams as a lazy (id, seq) iterator after a one-line peek for
     # format detection; file paths flow through annotate() untouched.
@@ -444,6 +462,7 @@ def annotate(
                 fill_fwr1=fill_fwr1,
                 cdr_definition=cdr_definition.value if cdr_definition else None,
                 mutations=mutations,
+                top_germlines=top_germlines,
                 species=species,
                 score_threshold=score_threshold,
                 backend=runner_backend,

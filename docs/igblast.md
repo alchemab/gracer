@@ -50,7 +50,7 @@ The translation runs from the V start, in the V frame, to the end of the read: a
 | Per-position numbering, schemes | Yes, all five | No | No |
 | Multi-domain constructs | Yes | No (one domain per sequence) | No |
 | Germline calls | V, J, D, C | V, J | V, D, J, with nucleotide identities |
-| Regions | From the numbering, any CDR definition | IgBLAST's V annotation for `-organism`; no CDR3 | IgBLAST's annotation; CDR3, FWR4 and junction from the J auxiliary file the build writes |
+| Regions | From the numbering, any CDR definition | IgBLAST's V annotation for `-organism`; CDR3, FWR4 and junction from the J hit's W/F-G-x-G motif, ending with its alignment | IgBLAST's annotation; CDR3, FWR4 and junction from the J auxiliary file the build writes |
 | Scores | Bit-score / NW score | BLAST bit-score and e-value of the V hit | `0.0` placeholders |
 | External binaries | None | `igblastp` | `igblastn` |
 

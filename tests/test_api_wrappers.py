@@ -1023,7 +1023,7 @@ class TestAirrNamesMatchTheirMeaning:
         from gracer.output.rows import _domain_meta_row
 
         seq = "EVQLVESGGGLVQPGGSLRLSCAASGFTFSSYAMSWVRQ"
-        dom = _airr_row_to_domain(_minimal_airr_row(), seq)
+        dom = _airr_row_to_domain(_minimal_airr_row())
         assert dom is not None
         res = SequenceResult(sequence=seq, domains=[dom], top_score=0.0, hit_table=[])
         row = _domain_meta_row(res, "q", dom, 0, None, annotate_regions=False)

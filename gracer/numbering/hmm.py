@@ -473,11 +473,13 @@ def run_hmmer(
 
     alphabet = pyhmmer.easel.Alphabet.amino()
     seq_block: pyhmmer.easel.DigitalSequenceBlock[pyhmmer.easel.Alphabet]
+    # Named by position: hmmsearch reports hits by sequence name, and the
+    # caller's names need not be unique.
     seq_block = pyhmmer.easel.DigitalSequenceBlock(
         alphabet,
         (
-            pyhmmer.easel.TextSequence(name=name.encode(), sequence=seq).digitize(alphabet)
-            for name, seq in sequence_list
+            pyhmmer.easel.TextSequence(name=str(i).encode(), sequence=seq).digitize(alphabet)
+            for i, (_, seq) in enumerate(sequence_list)
         ),
     )
 
@@ -496,7 +498,6 @@ def run_hmmer(
 
     effective_cpus = ncpu if ncpu else (os.cpu_count() or 1)
     if hmms and len(hmms) < effective_cpus:
-        name_to_idx = {name: i for i, (name, _) in enumerate(sequence_list)}
         per_seq_pairs: list[list[tuple[str, Any]]] = [[] for _ in sequence_list]
         for hmm, tophits in zip(
             hmms,
@@ -512,7 +513,7 @@ def run_hmmer(
         ):
             hmm_name = _as_str(hmm.name)
             for hit in tophits:
-                per_seq_pairs[name_to_idx[hit.name]].append((hmm_name, hit))
+                per_seq_pairs[int(hit.name)].append((hmm_name, hit))
     else:
         per_seq_pairs = [
             [(_as_str(hit.name), hit) for hit in tophits]

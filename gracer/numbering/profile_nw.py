@@ -368,10 +368,11 @@ def _apply_ctermflank_policy(last_M, last_I, last_D, L, best):  # type: ignore[n
 def _traceback(tb, best):  # type: ignore[no-untyped-def]
     """Reconstruct the alignment path from the endpoint back to the origin.
 
-    Returns (j_path, si_path, st_path) in forward (5'→3') order. Insertion
-    positions are shifted to match HMMER's convention: an insertion after the
-    match at column j is recorded at j+1, not j. tb is the packed traceback
-    from _nw_forward.
+    Returns (j_path, si_path, st_path) in forward (5'→3') order, without the
+    insertions a path may open with (N-terminal flank). Insertion positions
+    are shifted to match HMMER's convention: an insertion after the match at
+    column j is recorded at j+1, not j. tb is the packed traceback from
+    _nw_forward.
     """
     _, i, j, state = best
     max_path = tb.shape[0] + tb.shape[1]
@@ -400,19 +401,20 @@ def _traceback(tb, best):  # type: ignore[no-untyped-def]
             state = _ST_D if cell & _TB_D_FROM_D else _ST_M
             j -= 1
 
-    # Built endpoint-first; reverse to 5'→3'.
+    # Built endpoint-first. A path that starts with insertions inserted them
+    # off row 0 to reach a profile start past column 1. They are N-terminal
+    # flank, as on the hmmer backend and on the DP's other route to a late
+    # start (a free sequence prefix, then deletions), so they are dropped.
+    while n > 0 and st_path[n - 1] == _ST_I:
+        n -= 1
     j_path = j_path[:n][::-1]
     si_path = si_path[:n][::-1]
     st_path = st_path[:n][::-1]
 
-    # An insertion is opened from a match in its own column, so after the
-    # first match every insertion moves one column on. Insertions before it
-    # (a sequence prefix inserted off row 0) keep their column.
-    seen_match = False
+    # An insertion is opened from a match in its own column, so it moves one
+    # column on.
     for k in range(n):
-        if st_path[k] == _ST_M:
-            seen_match = True
-        elif st_path[k] == _ST_I and seen_match:
+        if st_path[k] == _ST_I:
             j_path[k] += 1
 
     return j_path, si_path, st_path
@@ -475,29 +477,45 @@ def _fix_lambda_cdr2_orphan(sv: StateVector) -> None:
     kind[idx], si[idx] = DELETE, -1
 
 
-def _fix_heavy_fwr4_anchor(sv: StateVector, seq: str) -> None:
+def _fix_heavy_fwr4_anchor(sv: StateVector, seq: str, prof: Profile) -> StateVector:
     # When CDR3 contains an internal WGxy motif, NW may anchor FWR4 there
-    # instead of the true WG.GT.  Search for the canonical heavy-chain FWR4
-    # pattern in the FWR4 residues; if found at offset > 0, relabel the prefix
-    # as CDR3 insertions (at IMGT 117) and correct the true W/G to match
-    # states at 118/119.  smooth_insertions (downstream, in Phase 2) then
-    # places these insertions correctly.  Mutates sv in place.
-    state, kind, si = sv.state, sv.kind, sv.si
+    # instead of the true WG.GT. Search for the canonical heavy-chain FWR4
+    # pattern in the FWR4 residues; if found at offset > 0, the residues
+    # before it become CDR3 insertions (at IMGT 117; smooth_insertions places
+    # them in Phase 2) and FWR4 is laid out again from the true W, one residue
+    # per state, so no gap opens where the misplaced anchor left a residue.
+    #
+    # A path the misplaced anchor ran off the profile's last state lost the
+    # FWR4 residues it pushed past it, so the tail goes on into them while
+    # they add to its score, as the DP's free C-terminal end would take them
+    # ungapped. ``seq`` ends where the segment does, so the tail never takes
+    # another domain's residue. An FWR4 a residue short still takes the next
+    # one as 128 (CH1's A) when it scores above zero there, as hmmer and an
+    # unshifted path do.
+    state, si = sv.state, sv.si
     fwr4 = np.flatnonzero((state >= 118) & (si >= 0))
     if not len(fwr4):
-        return
-    fwr4_aas = "".join(seq[i] for i in si[fwr4].tolist())
-    m = re.search(r"WG.GT", fwr4_aas)
+        return sv
+    m = re.search(r"WG.GT", "".join(seq[i] for i in si[fwr4].tolist()))
     if not m or m.start() == 0:
-        return
-    n_prefix = m.start()
-    if len(fwr4) < n_prefix + 2:
-        return
-    prefix = fwr4[:n_prefix]
-    state[prefix], kind[prefix] = 117, INSERT
-    w, g = fwr4[n_prefix], fwr4[n_prefix + 1]
-    state[w], kind[w] = 118, MATCH
-    state[g], kind[g] = 119, MATCH
+        return sv
+    w = fwr4[m.start()]
+    head = sv.data[:, :w].copy()
+    moved = head[0] >= 118
+    head[0, moved], head[1, moved] = 117, INSERT
+    head = head[:, ~moved | (head[2] >= 0)]  # FWR4 deletions before the true W go
+
+    first = int(si[w])
+    n = int(si[fwr4[-1]]) + 1 - first  # the residues the path aligned from the true W
+    if state[fwr4[-1]] >= prof.M:
+        cols = np.arange(117 + n, min(prof.M, 117 + len(seq) - first))  # states 118 + n on
+        enc = _encode(seq[first + n : first + n + len(cols)])
+        gain = np.cumsum(np.where(enc >= 0, prof.pssm[enc, cols], 0))
+        if len(gain) and gain.max() > 0:
+            n += int(np.argmax(gain)) + 1
+    k = np.arange(min(n, prof.M - 117), dtype=np.int32)
+    tail = np.stack([118 + k, np.full(len(k), MATCH, dtype=np.int32), first + k])
+    return StateVector.from_data(np.concatenate([head, tail], axis=1))
 
 
 def _best_domain(
@@ -583,6 +601,7 @@ def _process_sequence(
         if found and max(_ungapped_score(sub, p.pssm) for p in profiles) < _MIN_SEGMENT_UNGAPPED:
             continue
         score, prof, sv = _best_domain(sub, profiles, buckets)
+        top_score = max(top_score, score)
         if score < score_threshold or prof is None or sv is None or not len(sv):
             continue
         sv.si[sv.si >= 0] += lo
@@ -590,12 +609,11 @@ def _process_sequence(
         if ct == "L":
             _fix_lambda_cdr2_orphan(sv)
         elif ct == "H":
-            _fix_heavy_fwr4_anchor(sv, seq)
+            sv = _fix_heavy_fwr4_anchor(sv, seq[:hi], prof)
 
         residues = sv.si[sv.si >= 0]
         query_start = int(residues[0]) if len(residues) else lo
         query_end = int(residues[-1]) + 1 if len(residues) else lo
-        top_score = max(top_score, score)
         found.append(
             (
                 query_start,
@@ -614,7 +632,6 @@ def _process_sequence(
                     "query_end": query_end,
                     "species": prof.species,
                     "chain_type": ct,
-                    "scheme": "imgt",
                 },
             )
         )

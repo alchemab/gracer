@@ -615,7 +615,10 @@ class SequenceResult:
     sequence: str
     domains: list[DomainResult]  # empty when the sequence was not numbered
     top_score: float  # best HMMER bitscore seen (even when below threshold)
-    hit_table: list[dict[str, Any]]  # one entry per HMMER hit above threshold
+    # The aligner's hits, which differ per backend: hmmer has every profile
+    # hit above the threshold, overlapping ones included; nw one per domain it
+    # found, adding species and chain_type (evalue NaN, bias 0); igblast none.
+    hit_table: list[dict[str, Any]]
     # Domains the aligner found but the scheme could not number, because a CDR
     # needed more insertion codes than the scheme has. They are not in
     # ``domains``, so a sequence whose only domain was declined is unannotated.

@@ -3,16 +3,13 @@
 GRACER is organised as four verbs:
 
 ```text
-gracer annotate [OPTIONS] [INPUT_FILE]   # number sequences (default action)
+gracer annotate [OPTIONS] [INPUT_FILE]   # number sequences
 gracer renumber [OPTIONS] STRUCTURE      # renumber a PDB / mmCIF structure
 gracer db       {build|info|export-lock|init-config|list-species}
 gracer validate                          # run bundled example, verify install
 ```
 
-Two shortcuts:
-
-- `gracer <INPUT_FILE>` is equivalent to `gracer annotate <INPUT_FILE>`: the quick-start form.
-- `gracer --version` (or `-V`) prints the version and exits.
+`gracer --version` (or `-V`) prints the version and exits. There is no shortcut for `annotate`: `gracer <INPUT_FILE>` fails and suggests the `gracer annotate <INPUT_FILE>` command to run instead.
 
 `gracer --help` shows the top-level verbs. Each verb has its own `--help` with only the flags that shape *that* action.
 
@@ -73,19 +70,19 @@ AIRR-schema numbering, germline assignment, and region extraction for antibody (
 GRACER reads FASTA from stdin when no input file is given and writes to stdout when `-o -` is passed:
 
 ```bash
-cat sequences.fasta | gracer -o - | downstream_tool
+cat sequences.fasta | gracer annotate -o - | downstream_tool
 ```
 
 Pass `-` explicitly to read from stdin with an output file:
 
 ```bash
-gracer - -o output.tsv < sequences.fasta
+gracer annotate - -o output.tsv < sequences.fasta
 ```
 
 Stdin is streamed rather than read up front, so an input never has to be stored locally, for example a remote file decompressed on the fly:
 
 ```bash
-curl -s https://example.org/reads.fasta.gz | gunzip | gracer - -o output.parquet
+curl -s https://example.org/reads.fasta.gz | gunzip | gracer annotate - -o output.parquet
 ```
 
 ---

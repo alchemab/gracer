@@ -44,7 +44,7 @@ export GRACER_DB_DIR=~/.local/share/gracer/db
 
 ```bash
 docker compose build
-docker compose run --rm gracer sequences.fasta --scheme chothia --assign-germline
+docker compose run --rm gracer annotate sequences.fasta --scheme chothia --assign-germline
 ```
 
 ---
@@ -54,11 +54,11 @@ docker compose run --rm gracer sequences.fasta --scheme chothia --assign-germlin
 **Number sequences from a file:**
 
 ```bash
-gracer sequences.fasta                                  # FASTA (.fa/.fasta/.faa/.fna, optionally .gz)
-gracer repertoire.tsv                                   # AIRR TSV, CSV or Parquet with a sequence_aa column
-gracer table.csv --sequence-column heavy                # any other column name
-gracer sequences.fasta -s kabat -a -r -o numbered.csv   # Kabat, germline calls, regions, CSV output
-cat sequences.fasta | gracer -o - > out.tsv             # stdin to stdout
+gracer annotate sequences.fasta                                  # FASTA (.fa/.fasta/.faa/.fna, optionally .gz)
+gracer annotate repertoire.tsv                                   # AIRR TSV, CSV or Parquet with a sequence_aa column
+gracer annotate table.csv --sequence-column heavy                # any other column name
+gracer annotate sequences.fasta -s kabat -a -r -o numbered.csv   # Kabat, germline calls, regions, CSV output
+cat sequences.fasta | gracer annotate -o - > out.tsv             # stdin to stdout
 ```
 
 Output goes next to the input as `<input>_gracer_output.tsv` unless `--outfile` says otherwise; its extension picks the format (`.tsv`, `.csv`, either optionally `.gz`, or `.parquet`). See [Output format](docs/output-format.md) for the columns.

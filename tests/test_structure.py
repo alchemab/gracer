@@ -386,12 +386,6 @@ class TestCli:
         assert result.exit_code == 1
         assert isinstance(result.exception, AttributeError)
 
-    def test_implicit_annotate_does_not_swallow_renumber(self):
-        from gracer.cli.__main__ import _default_to_annotate
-
-        argv = ["gracer", "renumber", "x.pdb"]
-        assert _default_to_annotate(argv) == argv
-
 
 def test_fixture_is_gzipped_pdb():
     # 1MEL stays in PDB format so PDBParser is exercised, not only MMCIFParser.

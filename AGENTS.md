@@ -38,7 +38,7 @@ gracer db export-lock                     # write the installed database's lockf
 GRACER_DB_DIR=/some/dir gracer ...        # keep the database outside the package (read at import)
 ```
 
-`gracer <fasta>` is a shortcut for `gracer annotate <fasta>`; see [docs/cli-reference.md](docs/cli-reference.md) for the full CLI. High-level architecture and backend semantics live in [docs/how_it_works.md](docs/how_it_works.md).
+`gracer <fasta>` is not a shortcut for `gracer annotate <fasta>` (removed because it confused users; the root group's `resolve_command` turns it into an error suggesting the explicit command). See [docs/cli-reference.md](docs/cli-reference.md) for the full CLI. High-level architecture and backend semantics live in [docs/how_it_works.md](docs/how_it_works.md).
 
 ## Architecture
 
@@ -63,7 +63,7 @@ Key modules (the four packages with their own `AGENTS.md` keep their module-leve
 - [gracer/germline_db/](gracer/germline_db/): the `gracer db build` pipeline (fetch, translate + IMGT-gap, build HMMs with pyhmmer, optional IgBLAST databases, lockfiles). Orchestration lives in `builder/`, not `build/`, which `.gitignore` excludes. Details: [gracer/germline_db/AGENTS.md](gracer/germline_db/AGENTS.md).
 - [gracer/structure.py](gracer/structure.py): `renumber` numbers a PDB/mmCIF structure's protein chains in one `number()` call and rewrites residue ids via Bio.PDB (Biopython is already a runtime dep). Relies on a domain's non-gap residues being exactly `sequence[start:end+1]`; the sequence is the deposited one, with the residues the file lists as missing (mmCIF `_pdbx_poly_seq_scheme`, PDB `REMARK 465`) numbered in place and then dropped, since a CDR's numbering depends on its length. Out-of-domain residues count down to 0 before the first domain and up from past the scheme's last position after one; a chain's k-th domain is offset by `DOMAIN_OFFSET` (1000). Fixtures are unmodified RCSB entries in `tests/test_structures/`.
 - [gracer/models.py](gracer/models.py): `DomainResult`, `SequenceResult`, `GracerResults`. `SequenceResult` has convenience properties that transparently delegate to `domains[0]` and warn if multiple domains are present.
-- [gracer/cli/](gracer/cli/): typer-based CLI, and nothing but a layer over the Python API: it parses and validates arguments, then calls `runner.tables.annotate` / `structure.renumber` / `germline_db.builder.pipeline`. `gracer/cli/__main__.py` does argv-rewriting so `gracer file.fasta` implicitly becomes `gracer annotate file.fasta`. Nothing under `gracer/` outside this directory may import from it.
+- [gracer/cli/](gracer/cli/): typer-based CLI, and nothing but a layer over the Python API: it parses and validates arguments, then calls `runner.tables.annotate` / `structure.renumber` / `germline_db.builder.pipeline`. Nothing under `gracer/` outside this directory may import from it.
 - [gracer/loci.py](gracer/loci.py), [gracer/paths.py](gracer/paths.py): leaf modules (no gracer imports) holding the locus↔chain mapping and the package data paths, so every layer shares one declaration.
 
 Top-level [gracer/\_\_init\_\_.py](gracer/__init__.py) exports everything via a lazy `__getattr__` so that `import gracer` doesn't pay for pyhmmer / numba / germline JSON load until a public function is actually touched. When adding a new public API entry, register it in both `__all__` and the `__getattr__` dispatch.

@@ -439,6 +439,19 @@ def _apply_germline_layouts(
             numbered[k] = r
 
 
+def _following_residues(result: SequenceResult, i: int, end: int | None = None) -> str:
+    """The residues after domain *i* of *result* (after *end* when given), up
+    to the next domain or the end of the read: where stop_codon looks for a
+    stop and the C call for a constant region. An scFv's VH is followed by
+    its linker, not VL."""
+    domain = result.domains[i]
+    end = domain.end if end is None else end
+    if end is None:
+        return ""
+    stop = result.domains[i + 1].start if i + 1 < len(result.domains) else None
+    return result.sequence[end + 1 : stop]
+
+
 def number_sequences_from_alignment(
     sequences: list[tuple[str, str]],
     alignments: list[Any],
@@ -550,8 +563,10 @@ def number_sequences_from_alignment(
             sequences, alignments, skipped
         )
     ]
-    # (result index, domain index, germline input) for each domain to assign.
+    # (result index, domain index, germline input) for each domain to assign,
+    # and in imgt_ends the last residue its IMGT numbering reaches.
     pending_germline: list[tuple[int, int, _DomainSpec]] = []
+    imgt_ends: list[int | None] = []
     for k, (
         (r_idx, state_vector, seq, ct, details, top_score),
         (numbering, start, end),
@@ -587,11 +602,13 @@ def number_sequences_from_alignment(
                         seq,
                         ct,
                         cdr3_aa=result.domains[-1].cdr3_aa or "",
-                        c_tail_aa=seq[end + 1 :] if end is not None else "",
+                        # Set below, once the next domain is known.
+                        c_tail_aa="",
                         sp_hint=details["species"],
                     ),
                 )
             )
+            imgt_ends.append(imgt_numbered[k][2])
         # Set after the germline input above, which reads the scheme's CDR3:
         # D calls do not depend on the CDR definition.
         if cdr_definition is not None:
@@ -606,14 +623,18 @@ def number_sequences_from_alignment(
     # the read, for stop_codon; and where its species' J genes usually end,
     # for truncation_cterm when there is no J call.
     for result in results:
-        for domain, following in zip(result.domains, result.domains[1:] + [None]):
+        for i, domain in enumerate(result.domains):
             domain._usual_j_end = usual_j_end(domain.chain_type, domain.species)
-            if domain.end is not None:
-                stop = following.start if following is not None else None
-                domain._stop_after = "*" in result.sequence[domain.end + 1 : stop]
+            domain._stop_after = "*" in _following_residues(result, i)
 
     # Phase 2: batch germline assignment across all collected domains at once
     if pending_germline:
+        # The C region follows the IMGT domain, which AHo's extend_to
+        # position can overrun by a residue.
+        pending_germline = [
+            (r, d, spec._replace(c_tail_aa=_following_residues(results[r], d, imgt_end)))
+            for (r, d, spec), imgt_end in zip(pending_germline, imgt_ends)
+        ]
         _t_germ = time.perf_counter()
         germline_results = _batch_germline_assignment(
             [spec for _, _, spec in pending_germline],

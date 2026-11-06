@@ -135,31 +135,37 @@ def _ensure_loaded() -> None:
     global _loaded
     if _loaded:
         return
-    # Marked loaded only once the data is in: a missing file (no database
-    # built yet) is retried on the next call, and a corrupt one raises on
-    # every call rather than leaving a silently empty germline set.
+    # Marked loaded only once everything is built: a missing file (no
+    # database built yet) is retried on the next call, and a corrupt one
+    # raises on every call rather than leaving a silently empty or partial
+    # germline set; a build that fails empties the containers again, so the
+    # retry starts clean.
     try:
         with open(GERMLINE_JSON) as fh:
             data: dict[str, Any] = _json.load(fh)
     except FileNotFoundError:
         return
+    try:
+        all_germlines.update(data)
+        # Every species with V genes for any chain, heavy first: a TCR-only or
+        # TCR-only-species build has none (or not all) of its species under "H".
+        v_by_chain = all_germlines.get("V", {})
+        all_species.extend(
+            dict.fromkeys(sp for chain in ("H", *v_by_chain) for sp in v_by_chain.get(chain, {}))
+        )
+        for gene_type in ("V", "J"):
+            for chain_type, by_species in all_germlines.get(gene_type, {}).items():
+                entry = _vj_matrix(gene_type, by_species)
+                if entry is not None:
+                    _germline_np[(gene_type, chain_type)] = entry
+        for gene_type, build in (("D", _d_table), ("C", _c_length_groups)):
+            for chain_type, by_species in all_germlines.get(gene_type, {}).items():
+                for species, alleles in by_species.items():
+                    _dc_germlines_np[(gene_type, chain_type, species)] = build(alleles)
+    except BaseException:
+        _forget_database()
+        raise
     _loaded = True
-    all_germlines.update(data)
-    # Every species with V genes for any chain, heavy first: a TCR-only or
-    # TCR-only-species build has none (or not all) of its species under "H".
-    v_by_chain = all_germlines.get("V", {})
-    all_species.extend(
-        dict.fromkeys(sp for chain in ("H", *v_by_chain) for sp in v_by_chain.get(chain, {}))
-    )
-    for gene_type in ("V", "J"):
-        for chain_type, by_species in all_germlines.get(gene_type, {}).items():
-            entry = _vj_matrix(gene_type, by_species)
-            if entry is not None:
-                _germline_np[(gene_type, chain_type)] = entry
-    for gene_type, build in (("D", _d_table), ("C", _c_length_groups)):
-        for chain_type, by_species in all_germlines.get(gene_type, {}).items():
-            for species, alleles in by_species.items():
-                _dc_germlines_np[(gene_type, chain_type, species)] = build(alleles)
 
 
 def has_c_references(species: list[str] | None = None) -> bool:
@@ -350,11 +356,14 @@ def _build_state_matrix(domains: Sequence[_DomainSpec]) -> np.ndarray:
     data = np.concatenate([d.state_vector.data for d in domains], axis=1)
     lens = [len(d.state_vector) for d in domains]
     row = np.repeat(np.arange(len(domains)), lens)
-    seq = np.frombuffer("".join(d.sequence for d in domains).encode("latin-1"), dtype=np.uint8)
+    # bytes.upper() changes a-z only; clearing bit 5 would also turn a
+    # matched stop '*' into a newline.
+    joined = "".join(d.sequence for d in domains).encode("latin-1").upper()
+    seq = np.frombuffer(joined, dtype=np.uint8)
     seq_off = np.cumsum([0] + [len(d.sequence) for d in domains[:-1]])
     state, kind, si = data[0], data[1], data[2]
     m = (kind == MATCH) & (si >= 0) & (state >= 1) & (state <= IMGT_N_STATES)
-    row, col, res = row[m], state[m] - 1, seq[seq_off[row[m]] + si[m]] & 0xDF
+    row, col, res = row[m], state[m] - 1, seq[seq_off[row[m]] + si[m]]
     key = row * IMGT_N_STATES + col
     if len(key) and np.bincount(key).max() > 1:
         # A state matched twice: the later residue wins, as it always has.
@@ -382,6 +391,17 @@ _D2_MIN_SCORE = 5
 # V/J anchoring scores -2 per mismatch, so one somatic mutation does not end
 # the germline-explained stretch but a run of N additions does.
 _EDGE_MISMATCH = 2
+# A C call needs this identity over the tail's ungapped prefix. Against
+# OGRDB's human IGHC set plus IGKC, IGLC2, TRAC and TRBC1, tails that are
+# not that C region score at most 0.40 (p99 0.25) at 20, 40 or all
+# residues: every GENE-DB human V allele alone or behind an scFv linker or
+# tag, shuffled C alleles, another chain's C. An isotype missing from the
+# references scores up to 0.45 (IGHA/D/E/M against IGHG alone), a missing
+# IgG subclass about 0.9, and a C region with 10% of its residues
+# substituted at least 0.65 (0.45 at 20%, on a 20-residue tail). A C
+# region read one residue out of register scores up to 0.70, so the tail
+# must start right after the IMGT domain.
+_C_MIN_IDENTITY = 0.5
 
 
 def _germline_explained(cdr3: str, germline: str, from_end: bool) -> int:
@@ -600,7 +620,8 @@ def _score_c_gene(
 
     Returns (allele_name, identity, matched_seq, all_tied) where matched_seq is the
     overlap prefix used for scoring and all_tied is the list of (species, allele) tuples
-    sharing the best identity. Returns (None, 0.0, "", []) when unavailable.
+    sharing the best identity. Returns (None, 0.0, "", []) when unavailable
+    or below _C_MIN_IDENTITY.
     """
     if len(c_tail_aa) < 20:
         return None, 0.0, "", []
@@ -635,6 +656,8 @@ def _score_c_gene(
             for ai in np.where(identities == identity)[0]:
                 tied.setdefault(group["alleles"][int(ai)])
 
+    if best_identity < _C_MIN_IDENTITY:
+        return None, 0.0, "", []
     all_tied = sorted([(species, a) for a in tied], key=lambda x: x[1])
     return best_allele, best_identity, best_window, all_tied
 

@@ -491,8 +491,7 @@ def fetch_species(
     expected_ig = {l for l in IG_LOCI if any(loci is None or l in loci for _, loci in entries)}
     missing_ig = expected_ig - seen_loci
     if missing_ig:
-        every_strain = any(s is None for s, _ in entries)
-        strain_desc = "" if every_strain else f" (strains={', '.join(strains)})"
+        strain_desc = f" (strains={', '.join(strains)})" if strains else ""
         _report(
             f"  [yellow]Warning:[/yellow] {species_label!r}{strain_desc} is missing "
             f"IG loci in OGRDB: {', '.join(sorted(missing_ig))}"
@@ -646,11 +645,9 @@ def main(
         # with the same loci.
         entries = [(s, loci) for s, loci in requested if s is None or (None, loci) not in requested]
         named = list(dict.fromkeys(s for s, _ in entries if s is not None))
-        every_strain = any(s is None for s, _ in entries)
-        _report(
-            f"  Fetching OGRDB: {label}"
-            + ("" if every_strain else f" (strains={', '.join(named)})")
-        )
+        # Named strains a bare entry does not cover are fetched too, so name
+        # them even beside one.
+        _report(f"  Fetching OGRDB: {label}" + (f" (strains={', '.join(named)})" if named else ""))
         # From every requested entry, the ones a bare entry covers included:
         # the merged fetch takes their sets, so it must take their pins too.
         pinned: dict[str, int] = {}

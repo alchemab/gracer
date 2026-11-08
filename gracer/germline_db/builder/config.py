@@ -110,7 +110,9 @@ def interrupted_install_message(db_dir: Path) -> str:
         "interrupted while replacing it, so its files may come from two different "
         "builds. If a `gracer db build` is running, wait for it and retry; "
         "otherwise rebuild it (for example gracer db build --build-config "
-        f"{db_dir / 'gracer-build.lock.yml'} --force)."
+        f"{db_dir / 'gracer-build.lock.yml'} --force, which puts the previous "
+        "database back first, or gracer db build --preset NAME --force if this "
+        "was its first install)."
     )
 
 

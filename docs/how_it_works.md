@@ -197,6 +197,15 @@ heavy and light tables and no TCR entries). Every scheme is the same two steps:
 
    A CDR3 rule only applies when the alignment saw the CDR whole; a domain
    that needs more than the 52 insertion codes at one anchor is declined.
+   Any other `Anchored` region the alignment starts or stops inside is
+   counted as if its unseen states were filled, except those most germline V
+   genes of the chain leave empty (`USUAL_GAPS` in `tables.py`), and its
+   residues take their share of those labels. Counting the part as the whole
+   gapped or shifted the residues the read had: on full-length reads cut
+   N-terminally at IMGT 20–60 and C-terminally at 40–104, 21–60% got a wrong
+   label under Chothia, Kabat, Martin or AHo, against 0–12% now, and no read
+   that was right went wrong. What remains is the CDRs
+   whose unseen part differs from the usual layout, which a read cannot show.
 
 ### Germline-guided V layout
 

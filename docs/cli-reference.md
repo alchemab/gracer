@@ -13,6 +13,8 @@ gracer validate                          # run bundled example, verify install
 
 `gracer --help` shows the top-level verbs. Each verb has its own `--help` with only the flags that shape *that* action.
 
+Tab completion of verbs, flags and choices (e.g. `--scheme <Tab>`) is opt-in: run `gracer --install-completion` once, then open a new shell. It detects bash, zsh, fish or PowerShell. `gracer --show-completion` prints the script instead of installing it.
+
 ---
 
 ## `gracer annotate`: number sequences

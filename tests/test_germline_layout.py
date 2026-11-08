@@ -231,7 +231,7 @@ def _imgt_spec(seq: str, chain: str):
     (d,) = number([seq], species=["Homo sapiens"], restrict={chain}, ncpu=1)[0].domains
     sv = _imgt_state_vector(d.numbering, d.start, d.end)
     assert sv is not None
-    return _DomainSpec(sv, seq, chain, "", "")
+    return _DomainSpec(sv, seq, chain, "")
 
 
 def test_alleles_are_returned_only_where_the_layout_may_differ():

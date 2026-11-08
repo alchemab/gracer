@@ -222,6 +222,17 @@ class TestDGeneCall:
         assert dom.germlines["d_region_seq"] == self.D_B
         assert dom.d2_call is None
 
+    @pytest.mark.parametrize("backend", ["hmmer", "nw"])
+    @pytest.mark.parametrize("scheme", ["chothia", "kabat", "martin", "aho"])
+    def test_d_call_does_not_depend_on_the_scheme(self, scheme, backend):
+        seq = _vh_with_cdr3_body("R" + self.D_B + self.J)
+        imgt, other = (
+            number([seq], ncpu=1, backend=backend, scheme=s, assign_d_gene=True)[0].domains[0]
+            for s in ("imgt", scheme)
+        )
+        assert other.d_call == imgt.d_call == "IGHD3-22*01,IGHD3-22*02"
+        assert other.germlines["d_region_seq"] == imgt.germlines["d_region_seq"] == self.D_B
+
     def test_trimmed_d_is_reported_over_the_matching_stretch_only(self):
         # IGHD3-22 frame 2 with three residues trimmed from each end.
         dom = self._number("RGP" + self.D_B[3:-3] + "P" + self.J)
@@ -234,11 +245,17 @@ class TestDGeneCall:
         dom = self._number("R" + "SSSYHHYNI" + self.J)
         assert dom.d_call is None
 
-    def test_j_encoded_residues_are_not_called_d(self):
+    @pytest.mark.parametrize("backend", ["hmmer", "nw"])
+    @pytest.mark.parametrize("scheme", ["imgt", "chothia", "kabat", "martin", "aho"])
+    def test_j_encoded_residues_are_not_called_d(self, scheme, backend):
         # IGHJ6 contributes YYYYYGMDV to the CDR3; IGHD3 frames are Y-rich too.
+        # Chothia's CDR3 stops before IMGT 117, dropping the final V: scored
+        # on it, J trimming failed and GSYY was called IGHD3-10.
         dom = number(
             [_vh_with_cdr3_body("RGGS" + "YYYYYGMDV")],
             ncpu=1,
+            backend=backend,
+            scheme=scheme,
             assign_d_gene=True,
         )[0].domains[0]
         assert dom.j_call.startswith("IGHJ6")

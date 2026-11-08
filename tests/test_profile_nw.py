@@ -656,6 +656,32 @@ class TestPathFixUps:
         assert end == anchor + 5 + len(numbered)
 
     @pytest.mark.offline
+    def test_heavy_fwr4_reanchor_keeps_an_fwr4_longer_than_its_states(self):
+        """A 12-residue FWR4 (an indel in J) behind a CDR3-internal WG.GT:
+        the re-anchor lays 11 residues on 118-128 and keeps the twelfth as an
+        insertion after 128 rather than dropping it from the domain."""
+        from gracer.numbering import StateVector
+        from gracer.numbering.profile_nw import _fix_heavy_fwr4_anchor
+        from gracer.numbering.profiles import Profile
+        from gracer.numbering.schemes import number_imgt
+
+        prof = Profile("Homo_sapiens_H", 128, np.zeros((20, 128)), None, "Homo sapiens", "H")
+        fwr4 = "WGQGTTLVTVSS"
+        seq = VH[: VH.index("WGQGT")] + "WGKGT" + fwr4
+        anchor = seq.index("WGKGT")
+        sv = StateVector.from_pairs(
+            [((117 - anchor + 1 + i, "m"), i) for i in range(anchor)]
+            + [((118 + k, "m"), anchor + k) for k in range(5)]
+            + [((123, "i"), anchor + 5 + k) for k in range(6)]
+            + [((123 + k, "m"), anchor + 11 + k) for k in range(6)]
+        )
+        numbering, _start, end = number_imgt(_fix_heavy_fwr4_anchor(sv, seq, prof), seq)
+        numbered = [(p, aa) for p, aa in numbering if p[0] >= 118 and aa != "-"]
+        assert "".join(aa for _, aa in numbered) == fwr4
+        assert numbered[-1][0] == (128, "A")
+        assert end == len(seq) - 1
+
+    @pytest.mark.offline
     def test_heavy_fwr4_reanchor_takes_the_last_overlapping_motif(self):
         """A CDR3 ending in WG before a J reading WGTGT gives WGWGTGT: its
         first W-G-x-G-T hit starts at the CDR3's WG, which the re-anchor took

@@ -517,8 +517,17 @@ def _fix_heavy_fwr4_anchor(sv: StateVector, seq: str, prof: Profile) -> StateVec
         gain = np.cumsum(np.where(enc >= 0, prof.pssm[enc, cols], 0))
         if len(gain) and gain.max() > 0:
             n += int(np.argmax(gain)) + 1
-    k = np.arange(min(n, prof.M - 117), dtype=np.int32)
-    tail = np.stack([118 + k, np.full(len(k), MATCH, dtype=np.int32), first + k])
+    # One residue per state up to the last; an FWR4 longer than that (an indel
+    # in J) keeps its surplus as insertions after it rather than losing it.
+    k = np.arange(n, dtype=np.int32)
+    on_state = k < prof.M - 117
+    tail = np.stack(
+        [
+            np.where(on_state, 118 + k, prof.M + 1),
+            np.where(on_state, MATCH, INSERT),
+            first + k,
+        ]
+    ).astype(np.int32)
     return StateVector.from_data(np.concatenate([head, tail], axis=1))
 
 

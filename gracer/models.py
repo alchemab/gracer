@@ -614,7 +614,7 @@ class SequenceResult:
 
     sequence: str
     domains: list[DomainResult]  # empty when the sequence was not numbered
-    top_score: float  # best HMMER bitscore seen (even when below threshold)
+    top_score: float  # best aligner score seen, even below the threshold (hmmer bits, nw log2-odds)
     # The aligner's hits, which differ per backend: hmmer has every profile
     # hit above the threshold, overlapping ones included; nw one per domain it
     # found, adding species and chain_type (evalue NaN, bias 0); igblast none.

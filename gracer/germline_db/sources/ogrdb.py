@@ -85,6 +85,14 @@ _Entry = tuple[str | None, tuple[str, ...] | None]
 # ── Species config helpers ───────────────────────────────────────────────────
 
 
+def describe_entry(label: str, strain: str | None, loci: tuple[str, ...] | None) -> str:
+    """A species entry as a config author would recognise it in an error."""
+    parts = [f"strains: [{strain}]"] if strain else []
+    if loci:
+        parts.append(f"loci: [{', '.join(loci)}]")
+    return f"the {label!r} entry" + (f" ({'; '.join(parts)})" if parts else "")
+
+
 def _parse_species_item(item: str | dict[str, Any]) -> tuple[str | None, str | None]:
     """Return (label, strain_or_None) from a config item (str or dict)."""
     if isinstance(item, str):
@@ -643,9 +651,20 @@ def main(
             f"  Fetching OGRDB: {label}"
             + ("" if every_strain else f" (strains={', '.join(named)})")
         )
+        # From every requested entry, the ones a bare entry covers included:
+        # the merged fetch takes their sets, so it must take their pins too.
         pinned: dict[str, int] = {}
-        for strain, loci_key in entries:
-            pinned.update((pre_resolved or {}).get((label, strain, loci_key), {}))
+        pinned_by: dict[str, _Entry] = {}
+        for entry in requested:
+            for name, ver in (pre_resolved or {}).get((label, *entry), {}).items():
+                if name in pinned and pinned[name] != ver:
+                    raise ValueError(
+                        f"OGRDB set {name!r} is pinned to version {pinned[name]} by "
+                        f"{describe_entry(label, *pinned_by[name])} and to {ver} by "
+                        f"{describe_entry(label, *entry)}; pin it once, or to one version."
+                    )
+                pinned[name] = ver
+                pinned_by.setdefault(name, entry)
         set_origins: dict[str, tuple[str, str]] = {}
         buckets, set_vers = fetch_species(
             label,

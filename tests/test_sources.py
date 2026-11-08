@@ -248,6 +248,54 @@ class TestFetchSpeciesStrains:
             "all strains IGK KJ",
         ]
 
+    @staticmethod
+    def _main(ogrdb, monkeypatch, tmp_path, species, pre_resolved):
+        monkeypatch.setattr(
+            ogrdb, "list_ogrdb_species", lambda: [{"label": "Mus musculus", "id": "2"}]
+        )
+        fetched = []
+        get_set = ogrdb.get_germline_set
+        monkeypatch.setattr(
+            ogrdb,
+            "get_germline_set",
+            lambda sid, ver: fetched.append((sid, ver)) or get_set(sid, ver),
+        )
+        _, per_entry = ogrdb.main(species=species, output_dir=tmp_path, pre_resolved=pre_resolved)
+        return fetched, per_entry
+
+    def test_main_keeps_the_pins_of_a_strain_entry_a_bare_one_covers(
+        self, ogrdb, tmp_path, monkeypatch
+    ):
+        """A bare entry fetches the strain's sets for it, so it fetches them
+        at the strain entry's pins, and the lockfile records them there."""
+        fetched, per_entry = self._main(
+            ogrdb,
+            monkeypatch,
+            tmp_path,
+            [{"label": "Mus musculus"}, {"label": "Mus musculus", "strains": ["C57BL/6"]}],
+            {("Mus musculus", "C57BL/6", None): {"C57BL/6 IGH H6": 2}},
+        )
+        assert ("H6", "2") in fetched
+        assert per_entry[("Mus musculus", None, None)]["C57BL/6 IGH H6"] == 2
+
+    @pytest.mark.parametrize("bare_pin, ok", [(1, True), (2, False)])
+    def test_main_pins_a_set_two_entries_pin_once(self, ogrdb, tmp_path, monkeypatch, bare_pin, ok):
+        """Entries pinning one set to the same version (as gracer's own
+        lockfiles do) pass; different versions fail naming both entries."""
+        species = [{"label": "Mus musculus"}, {"label": "Mus musculus", "loci": ["IGK"]}]
+        pre_resolved = {
+            ("Mus musculus", None, None): {"all strains IGK KJ": bare_pin},
+            ("Mus musculus", None, ("IGK",)): {"all strains IGK KJ": 1},
+        }
+        if ok:
+            self._main(ogrdb, monkeypatch, tmp_path, species, pre_resolved)
+            return
+        with pytest.raises(
+            ValueError,
+            match=r"version 2 by the 'Mus musculus' entry and to 1 by the 'Mus musculus' entry \(loci: \[IGK\]\)",
+        ):
+            self._main(ogrdb, monkeypatch, tmp_path, species, pre_resolved)
+
     _ALL_SETS = ["C57BL/6 IGH H6", "C57BL/6J IGK K6J", "NZB/BlNJ IGK KNZB", "all strains IGK KJ"]
 
     @pytest.mark.parametrize(

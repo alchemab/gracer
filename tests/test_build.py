@@ -935,6 +935,85 @@ class TestInstallIsCrashSafe:
 
         assert [p.read_text() for p in pipeline.previous_lockfiles()] == [old_lock]
 
+    @staticmethod
+    def _stub_build(monkeypatch, tmp_path, db):
+        """Point the pipeline at *db* and replace every build step after the
+        guard, staging a minimal database."""
+        from gracer.germline_db.builder import lockfile, pipeline
+        from gracer.germline_db.builder.lockfile import _LOCKFILE_NAME
+
+        new_info = {"built_at": "2026-11-08T00:00:00Z", "hmm_sha256": "c" * 64}
+
+        def stage(tmpdir, *_args):
+            (tmpdir / "hmms").mkdir()
+            (tmpdir / "alignments").mkdir()
+            (tmpdir / "alignments" / "database.json").write_text("new")
+            (tmpdir / "build_info.yml").write_text(yaml.dump(new_info))
+            (tmpdir / _LOCKFILE_NAME).write_text(yaml.dump({"build_info": new_info}))
+
+        for module in (pipeline, lockfile):
+            monkeypatch.setattr(module, "_DB_DIR", db)
+            monkeypatch.setattr(module, "_INSTALL_MARKER", db / ".install-incomplete")
+        monkeypatch.setattr(pipeline, "_HMM_DIR", db / "hmms")
+        monkeypatch.setattr(pipeline, "_HISTORY_DIR", db / "history")
+        monkeypatch.setattr(pipeline, "_resolve_config", lambda *_args: ({}, tmp_path))
+        monkeypatch.setattr(pipeline, "_plan_sources", lambda *_args: None)
+        monkeypatch.setattr(pipeline, "_fetch_sources", lambda *_args: None)
+        monkeypatch.setattr(pipeline, "_build_hmms", lambda *_args: None)
+        monkeypatch.setattr(pipeline, "_hash_build", lambda _tmpdir: new_info)
+        monkeypatch.setattr(pipeline, "_check_reproduces", lambda *_args: None)
+        monkeypatch.setattr(pipeline, "_write_lockfile", stage)
+        monkeypatch.setattr(pipeline, "_forget_loaded_database", lambda: None)
+        monkeypatch.setattr(pipeline, "_build_igblast_dbs", lambda _tmpdir: None)
+
+    @pytest.mark.offline
+    def test_force_guard_sees_the_database_a_killed_swap_moved_aside(self, tmp_path, monkeypatch):
+        """Killed right after moving hmms aside, an install leaves no live
+        hmms. The next build without --force must still refuse, naming the
+        database it would replace, and leave that database put back."""
+        from gracer.germline_db.builder import pipeline
+        from gracer.germline_db.builder.lockfile import _LOCKFILE_NAME
+
+        db = tmp_path / "db"
+        (db / ".hmms.backup").mkdir(parents=True)
+        (db / ".hmms.backup" / "germline.hmm").write_text("old hmm")
+        (db / "database.json").write_text("old db")
+        (db / "build_info.yml").write_text(yaml.dump({"built_at": "2026-09-14T00:00:00Z"}))
+        species = [{"label": "Homo sapiens", "loci": ["IGH", "IGK", "IGL"]}]
+        (db / _LOCKFILE_NAME).write_text(
+            yaml.dump({"gene_db": {"enabled": True, "species": species}})
+        )
+        (db / ".install-incomplete").touch()  # the previous database had every entry
+        self._stub_build(monkeypatch, tmp_path, db)
+
+        with pytest.raises(DatabaseError, match="already installed") as exc:
+            pipeline._build_database(presets=["tcr"])
+        assert "Homo sapiens (IGH, IGK, IGL)" in str(exc.value)
+        assert (db / "hmms" / "germline.hmm").read_text() == "old hmm"
+        assert (db / "database.json").read_text() == "old db"
+        assert not [p.name for p in db.iterdir() if p.name.startswith(".install")]
+        assert not (db / ".hmms.backup").exists()
+
+    @pytest.mark.offline
+    def test_killed_first_install_needs_no_force(self, tmp_path, monkeypatch):
+        """A first install killed mid-swap had no database to replace: recovery
+        clears what it placed, and the next build goes ahead without --force."""
+        from gracer.germline_db.builder import pipeline
+        from gracer.germline_db.builder.lockfile import _LOCKFILE_NAME
+
+        db = tmp_path / "db"
+        (db / "hmms").mkdir(parents=True)  # the dead build's, placed first
+        (db / ".install-incomplete").write_text(
+            "".join(f"{n}\n" for n in ("hmms", "database.json", "build_info.yml", _LOCKFILE_NAME))
+        )
+        self._stub_build(monkeypatch, tmp_path, db)
+
+        pipeline._build_database(presets=["tcr"])
+
+        assert (db / "database.json").read_text() == "new"
+        assert not (db / ".install-incomplete").exists()
+        assert pipeline.previous_lockfiles() == []
+
 
 @pytest.mark.network
 class TestLockfileReproduction:

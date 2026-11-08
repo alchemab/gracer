@@ -79,15 +79,6 @@ def _build_database(
     it against the lockfile supplied (if any), then install it and write the
     lockfile describing it."""
     with _reporting(reporter):
-        installed = _installed_contents() if _HMM_DIR.exists() else None
-        if installed is not None and not force:
-            holding = f", holding {installed}" if installed else ""
-            _fail(
-                f"a germline database is already installed at {_DB_DIR}{holding}.\n"
-                "A build replaces it rather than adding to it, so name everything the "
-                "new database should hold (e.g. --preset antibody --preset tcr), then "
-                "rebuild with --force (CLI) or force=True (Python)."
-            )
         if presets and build_config:
             _fail("preset and build_config are mutually exclusive.")
         if latest and not presets:
@@ -95,36 +86,55 @@ def _build_database(
                 "latest only applies to --preset builds. A build config or lockfile "
                 "carries its own germline versions; edit them there instead."
             )
-
-        cfg, base_dir = _resolve_config(build_config, presets, bool(cli_custom_fasta), latest)
-        plan = _plan_sources(cfg, base_dir, cli_custom_fasta or [], allow_mismatch)
-        with _exclusive_build(), tempfile.TemporaryDirectory() as tmp:
-            if installed:
-                _report(f"Replacing the installed database, which holds {installed}.")
-            tmpdir = Path(tmp)
-            fetched = _fetch_sources(plan, tmpdir)
-            _build_hmms(tmpdir, plan)
-            build_info = _hash_build(tmpdir)
-            # Before _install, so a lockfile that does not reproduce leaves the
-            # live database untouched instead of replacing it.
-            _check_reproduces(cfg, build_info, allow_mismatch, plan)
-            _write_lockfile(tmpdir, plan, fetched, build_info)
-            _build_igblast_dbs(tmpdir)
+        with _exclusive_build():
+            # Before the guard: an install killed mid-swap can leave no live
+            # hmms, and the guard would then miss the database recovery puts
+            # back. Under the lock, since another build's swap carries the
+            # same marker as a dead one.
             try:
-                # Recovery first: after a killed install the live lockfile can
-                # be the dead build's, while the database this build replaces
-                # is the one recovery puts back, and history must keep its
-                # lockfile.
-                _recover_interrupted_install()
-                replaced_lockfile = _read_installed_lockfile()
-                _install(tmpdir)
+                if _recover_interrupted_install():
+                    _report("Put back the database an interrupted install had replaced.")
             except OSError as exc:
                 _fail(
-                    f"could not install the new database into {_DB_DIR}: {exc}. "
-                    "The previous database was kept."
+                    f"could not put back the database an interrupted install left in "
+                    f"{_DB_DIR}: {exc}."
                 )
-            _keep_replaced_lockfile(replaced_lockfile, build_info)
-            _forget_loaded_database()
+            installed = _installed_contents() if _HMM_DIR.exists() else None
+            if installed is not None and not force:
+                holding = f", holding {installed}" if installed else ""
+                _fail(
+                    f"a germline database is already installed at {_DB_DIR}{holding}.\n"
+                    "A build replaces it rather than adding to it, so name everything the "
+                    "new database should hold (e.g. --preset antibody --preset tcr), then "
+                    "rebuild with --force (CLI) or force=True (Python)."
+                )
+
+            cfg, base_dir = _resolve_config(build_config, presets, bool(cli_custom_fasta), latest)
+            plan = _plan_sources(cfg, base_dir, cli_custom_fasta or [], allow_mismatch)
+            with tempfile.TemporaryDirectory() as tmp:
+                if installed:
+                    _report(f"Replacing the installed database, which holds {installed}.")
+                tmpdir = Path(tmp)
+                fetched = _fetch_sources(plan, tmpdir)
+                _build_hmms(tmpdir, plan)
+                build_info = _hash_build(tmpdir)
+                # Before _install, so a lockfile that does not reproduce leaves the
+                # live database untouched instead of replacing it.
+                _check_reproduces(cfg, build_info, allow_mismatch, plan)
+                _write_lockfile(tmpdir, plan, fetched, build_info)
+                _build_igblast_dbs(tmpdir)
+                try:
+                    # Recovery ran above, so the live lockfile is the database's
+                    # this build replaces, and history keeps it.
+                    replaced_lockfile = _read_installed_lockfile()
+                    _install(tmpdir)
+                except OSError as exc:
+                    _fail(
+                        f"could not install the new database into {_DB_DIR}: {exc}. "
+                        "The previous database was kept."
+                    )
+                _keep_replaced_lockfile(replaced_lockfile, build_info)
+                _forget_loaded_database()
         _report("[bold green]gracer database built successfully.[/bold green]")
 
 
@@ -290,9 +300,9 @@ def _remove(path: Path) -> None:
         path.unlink(missing_ok=True)
 
 
-def _recover_interrupted_install() -> None:
+def _recover_interrupted_install() -> bool:
     """Put the previous database back if an earlier install died mid-swap, or
-    its rollback failed partway.
+    its rollback failed partway; return whether there was one to recover.
 
     The backups are then the previous database and every other live entry is
     from the dead build. A backup is whatever the live entry was before the
@@ -300,7 +310,7 @@ def _recover_interrupted_install() -> None:
     marker goes only after the loop, so dying here just repeats it next time.
     """
     if not _INSTALL_MARKER.exists():
-        return
+        return False
     added = _INSTALL_MARKER.read_text().split()
     for name in _INSTALLED:
         if _backup(name).exists():
@@ -309,6 +319,7 @@ def _recover_interrupted_install() -> None:
         elif name in added:
             _remove(_DB_DIR / name)
     _INSTALL_MARKER.unlink()
+    return True
 
 
 def _install(tmpdir: Path) -> None:

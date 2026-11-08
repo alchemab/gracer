@@ -7,7 +7,9 @@ Every scheme is the same two steps over a backend's IMGT state vector:
    for (``insertion_states``) turns its residue into an insertion on the
    previous position instead.
 2. Relabel some regions from their length alone, by one of the rules below.
-   A region with no rule keeps the labels from step 1.
+   A region with no rule keeps the labels from step 1. A region the alignment
+   starts or stops inside is counted as if its unseen states were filled
+   (``Scheme.usual_gaps``), and its residues take their share of those labels.
 
 The interpreter is :mod:`gracer.numbering.schemes.engine`. The rules and
 positions follow ANARCI's scheme implementations (see LICENSE.ANARCI); the
@@ -16,7 +18,7 @@ references for each are cited beside its table.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -97,6 +99,13 @@ class Scheme:
     #: after a complete light chain's last J residue is the translated
     #: constant region or a tag, not part of the domain.
     extend_to: int | None = None
+    #: The chain's IMGT states that most germline V genes leave empty (see
+    #: :data:`USUAL_GAPS`). An :class:`Anchored` region the alignment starts or
+    #: stops inside is relabelled at the length it would have with the states
+    #: it did not reach filled except these, and its residues keep their share
+    #: of those labels: a rule counting a part as the whole gaps or shifts the
+    #: residues it saw. None leaves a partly seen region counted as it is.
+    usual_gaps: frozenset[int] | None = None
 
     # Per-state lookups, indexed by IMGT state 1–128 (index 0 unused), as
     # arrays for the batched interpreter. Excluded from comparison and hashing.
@@ -110,6 +119,9 @@ class Scheme:
     #: Per region: whether a rule relabels it. Insertion codes from the state
     #: map are discarded there, so running past ZZ is not an error.
     relabelled: np.ndarray = field(init=False, repr=False, compare=False)
+    #: Usually filled states before each state, indexed 0–129 (see
+    #: ``usual_gaps``); None when ``usual_gaps`` is.
+    filled_before: np.ndarray | None = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         starts = [r.first_state for r in self.regions]
@@ -139,6 +151,13 @@ class Scheme:
         set_(self, "insertions_before", before)
         set_(self, "offsets", offsets)
         set_(self, "relabelled", np.array([r.rule is not None for r in self.regions]))
+        filled_before = None
+        if self.usual_gaps is not None:
+            filled = np.ones(_N_STATES + 2, dtype=np.int32)
+            filled[0] = 0
+            filled[[s for s in self.usual_gaps if s <= _N_STATES]] = 0
+            filled_before = np.concatenate([[0], np.cumsum(filled[:-1])]).astype(np.int32)
+        set_(self, "filled_before", filled_before)
 
 
 _N_STATES = 128
@@ -152,6 +171,25 @@ def _states(*spans: tuple[int, int]) -> frozenset[int]:
 def _without(first: int, last: int, gap_first: int) -> tuple[int, ...]:
     """``first..last`` with ``gap_first`` moved to the front of the gap order."""
     return (gap_first,) + tuple(p for p in range(first, last + 1) if p != gap_first)
+
+
+# ── Usually empty states ──────────────────────────────────────────────────────
+# Per chain type, the IMGT V-region states (1–104) that fewer than half of the
+# IMGT/GENE-DB germline V alleles fill (release 2026-09-14, functional genes,
+# 5'-partial references dropped): IG from human, TCR from human and mouse
+# pooled. Human and mouse agree wherever both were checked; TRG and TRD rest on
+# 32 and 17 alleles. tests/test_partial_regions.py recomputes the sets for the
+# chains in the test database. Only states inside a length-ruled region are
+# ever read (Scheme.usual_gaps).
+USUAL_GAPS: dict[str, frozenset[int]] = {
+    "H": frozenset({10, 31, 32, 33, 34, 60, 61, 73}),
+    "K": _states((30, 35), (58, 64)) | {73, 81, 82},
+    "L": _states((31, 34), (58, 64)) | {10, 73, 81, 82},
+    "A": _states((30, 35), (60, 62), (69, 73)),
+    "B": _states((30, 36), (59, 62)) | {73, 82},
+    "G": _states((31, 34), (60, 62)),
+    "D": _states((31, 35), (58, 64)) | {73},
+}
 
 
 # ── IMGT ──────────────────────────────────────────────────────────────────────
@@ -365,6 +403,7 @@ def _aho(chain: str) -> Scheme:
             Region(118, offset=21),
         ),
         extend_to=149,
+        usual_gaps=USUAL_GAPS[chain],
     )
 
 
@@ -385,5 +424,11 @@ _HEAVY_LIGHT = {
 SCHEMES: dict[str, dict[str, Scheme]] = {
     "imgt": dict.fromkeys(_ALL_CHAINS, IMGT),
     "aho": {c: _aho(c) for c in _ALL_CHAINS},
-    **{name: {"H": heavy, "K": light, "L": light} for name, (heavy, light) in _HEAVY_LIGHT.items()},
+    **{
+        name: {
+            c: replace(heavy if c == "H" else light, usual_gaps=USUAL_GAPS[c])
+            for c in ("H", "K", "L")
+        }
+        for name, (heavy, light) in _HEAVY_LIGHT.items()
+    },
 }

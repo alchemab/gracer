@@ -21,7 +21,7 @@ from .. import DELETE, INSERT, MATCH, StateVector
 from ..compact import _CompactNumbering
 from . import _base
 from ._base import _MAX_INS_LETTERS, _SMOOTH_BUF_REGION, CDR3_LAST_STATE, alphabet, gap_missing
-from .tables import IMGT, Anchored, FromStart, Rule, Scheme, Symmetric
+from .tables import _N_STATES, IMGT, Anchored, FromStart, Rule, Scheme, Symmetric
 
 _Label = tuple[int, str]
 _Pair = tuple[_Label, str]
@@ -342,12 +342,14 @@ def _relabel(
     has117: np.ndarray,
     pos: np.ndarray,
     code: np.ndarray,
+    span: np.ndarray,
 ) -> np.ndarray:
     """Step 2 of :mod:`.tables`: relabel each ruled region from its length.
 
     ``counts`` is residues per (domain, region); ``pos`` and ``code`` are the
-    residue rows grouped that way, and are relabelled in place. Returns which
-    domains a rule declined.
+    residue rows grouped that way, and are relabelled in place. ``span`` is
+    each domain's first and last aligned state (see :func:`_unseen`). Returns
+    which domains a rule declined.
     """
     n_dom = len(counts)
     group_start = (np.cumsum(counts.ravel(), dtype=np.int32) - counts.ravel()).reshape(counts.shape)
@@ -365,23 +367,57 @@ def _relabel(
             continue
         gs = group_start[ds, r]
         starts = pos[gs] if isinstance(rule, FromStart) else np.zeros(len(ds), dtype=np.int32)
-        # Domains with the same (length, first label) get the same labels;
-        # the pair is packed into one int (labels stay below 1024).
-        for combo in np.unique(length[ds] * 1024 + starts).tolist():
-            l_, s_ = divmod(combo, 1024)
-            outcome = _rule_arrays(rule, l_, s_)
+        before, after = _unseen(scheme, r, rule, span[ds])
+        # Domains with the same (length, first label, unseen states) get the
+        # same labels; the four are packed into one int (labels stay below
+        # 1024, a region has fewer than 64 states).
+        keys = ((length[ds].astype(np.int64) * 1024 + starts) * 64 + before) * 64 + after
+        for combo in np.unique(keys).tolist():
+            rest, a_ = divmod(combo, 64)
+            rest, b_ = divmod(rest, 64)
+            l_, s_ = divmod(rest, 1024)
+            outcome = _rule_arrays(rule, b_ + l_ + a_, s_)
+            if outcome == _DECLINE and (b_ or a_):
+                # A length only the unseen states make too long to number:
+                # count the region as seen, as before they were added.
+                b_ = a_ = 0
+                outcome = _rule_arrays(rule, l_, s_)
             if outcome == _KEEP:
                 continue
-            sel = (length[ds] == l_) & (starts == s_)
+            sel = keys == combo
             if outcome == _DECLINE:
                 declined[ds[sel]] = True
                 continue
             assert not isinstance(outcome, str)
-            lab_pos, lab_code = outcome
+            lab_pos, lab_code = outcome[0][b_ : b_ + l_], outcome[1][b_ : b_ + l_]
             idx = (gs[sel][:, None] + np.arange(l_)).ravel()
             pos[idx] = np.tile(lab_pos, int(sel.sum()))
             code[idx] = np.tile(lab_code, int(sel.sum()))
     return declined
+
+
+def _unseen(scheme: Scheme, r: int, rule: Rule, span: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Per domain, the usually filled states of region ``r`` before and after
+    its aligned span (``span``: first and last aligned state per domain).
+
+    Nonzero only for an :class:`Anchored` rule that is not bounded, in a
+    region the alignment starts or stops inside: its length rule would read the
+    part it saw as the whole (``Scheme.usual_gaps``). A bounded rule skips such
+    a region, and ``FromStart`` already numbers from wherever the alignment
+    starts.
+    """
+    zeros = np.zeros(len(span), dtype=np.int64)
+    fb = scheme.filled_before
+    if fb is None or not isinstance(rule, Anchored) or rule.bounded:
+        return zeros, zeros
+    starts = [g.first_state for g in scheme.regions] + [_N_STATES + 1]
+    first, stop = starts[r], starts[r + 1]  # the region's states: first..stop-1
+    s0, s1 = span[:, 0], span[:, 1]
+    before = np.where((s0 > first) & (s0 < stop), fb[np.clip(s0, 0, _N_STATES + 1)] - fb[first], 0)
+    after = np.where(
+        (s1 >= first) & (s1 < stop - 1), fb[stop] - fb[np.clip(s1 + 1, 0, _N_STATES + 1)], 0
+    )
+    return before.astype(np.int64), after.astype(np.int64)
 
 
 def _label_batch(
@@ -412,7 +448,17 @@ def _label_batch(
     start[has] = res_si[bounds[:-1][has]]
     end[has] = res_si[bounds[1:][has] - 1]
 
-    declined = _relabel(scheme, counts, has117, r_pos, r_code)
+    # Each domain's first and last aligned state: matches and deletions,
+    # since an insertion carries the state after it.
+    on_state = (cols.kind == MATCH) | (cols.kind == DELETE)
+    span = np.zeros((n_dom, 2), dtype=np.int64)
+    if on_state.any():
+        d_on, st_on = cols.dom[on_state], cols.state[on_state]
+        firsts = np.flatnonzero(np.r_[True, d_on[1:] != d_on[:-1]])
+        lasts = np.r_[firsts[1:] - 1, len(d_on) - 1]
+        span[d_on[firsts], 0] = st_on[firsts]
+        span[d_on[firsts], 1] = st_on[lasts]
+    declined = _relabel(scheme, counts, has117, r_pos, r_code, span)
     declined[overflow] = True
 
     seq_bytes = np.frombuffer("".join(sequences).encode("latin-1"), dtype=np.uint8)

@@ -308,6 +308,26 @@ def _v_ends_at_cys(seq, qr):
     return seq, replace(qr, region_coords=coords, v_hits=[v])
 
 
+def _with_tag(seq, qr, tag="MGSSHHHHHH"):
+    """*seq* and *qr* with *tag* in front of the query and every query
+    coordinate shifted past it."""
+    from dataclasses import replace
+
+    n = len(tag)
+
+    def shift(h):
+        return replace(h, qstart=h.qstart + n, qend=h.qend + n)
+
+    coords = {name: (f + n, t + n) for name, (f, t) in qr.region_coords.items()}
+    return tag + seq, replace(
+        qr,
+        region_coords=coords,
+        v_hits=[shift(h) for h in qr.v_hits],
+        j_hits=[shift(h) for h in qr.j_hits],
+        d_hits=[shift(h) for h in qr.d_hits],
+    )
+
+
 def test_igblastp_calls_drop_the_species_prefix():
     """The BLAST subject ids carry the species key; the calls, and the AIRR
     columns written from them, hold the allele alone."""
@@ -411,6 +431,22 @@ def test_igblast_contains_x_and_complete_vdj_follow_the_domain():
     assert d is not None and d.contains_x is True
     assert domain().complete_vdj is True
     assert domain(n_trim=9).complete_vdj is False
+    # A tag in front is not FWR1: it can't stand in for missing residues,
+    # nor stop a whole FWR1 behind it counting as complete.
+    d = _query_result_to_domain(*_with_tag(*_igblastp_query(n_trim=9)))
+    assert d is not None and d.complete_vdj is False
+    d = _query_result_to_domain(*_with_tag(*_igblastp_query()))
+    assert d is not None and d.complete_vdj is True
+    # BLAST may trim a mismatched first residue or two from the V alignment;
+    # the read still has them, so FWR1 is whole.
+    from dataclasses import replace
+
+    seq, qr = _igblastp_query()
+    for trim, complete in ((2, True), (3, False)):
+        v = qr.v_hits[0]
+        v = replace(v, qstart=1 + trim, sstart=1 + trim, qseq=v.qseq[trim:], sseq=v.sseq[trim:])
+        d = _query_result_to_domain(seq, replace(qr, v_hits=[v]))
+        assert d is not None and d.complete_vdj is complete
     assert domain(j="YFDYW").complete_vdj is False
     # With no CDR3 in IgBLAST's summary the regions stop at FWR3, so the
     # domain has no FWR4 region, though its J alignment passes the motif.

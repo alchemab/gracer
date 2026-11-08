@@ -638,10 +638,8 @@ class SequenceResult:
     # needed more insertion codes than the scheme has. They are not in
     # ``domains``, so a sequence whose only domain was declined is unannotated.
     unnumbered_domains: int = 0
-    # The input record's ID: the first token of a FASTA description, the
-    # tabular ``id_column`` value (else the row index), the ID of an
-    # ``(id, sequence)`` pair, or the 0-based index of a plain sequence.
-    sequence_id: str | None = None
+    # The input record's 0-based position in the input.
+    sequence_id: int | None = None
     # True when ``sequence`` is nucleotide (the igblastn backend), so the
     # writers put it in AIRR ``sequence`` rather than ``sequence_aa``.
     nucleotide: bool = False
@@ -755,7 +753,7 @@ class GracerResults:
 
     def to_pandas(
         self,
-        seq_ids: "list[str] | None" = None,
+        seq_ids: "list[str] | list[int] | None" = None,
         annotate_regions: bool = False,
     ) -> "pd.DataFrame":
         """Convert results to a pandas DataFrame. See :func:`gracer.to_dataframe` for column docs.

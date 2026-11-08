@@ -206,7 +206,7 @@ def _maybe_warn_empty_filter(
 _GAP_MARKS = frozenset("-._~")
 
 
-def _maybe_notify_unalignable(ids: Iterable[str], sequences: Iterable[str]) -> bool:
+def _maybe_notify_unalignable(ids: Iterable[int], sequences: Iterable[str]) -> bool:
     """Warn about the first sequence in ``sequences`` that has characters no
     backend can align, and say whether there was one, so a streaming run can
     stop looking once it has warned."""
@@ -220,7 +220,7 @@ def _maybe_notify_unalignable(ids: Iterable[str], sequences: Iterable[str]) -> b
                 else ""
             )
             _warn(
-                f"sequence {sid!r} contains {shown!r}, which is not an "
+                f"sequence {sid} contains {shown!r}, which is not an "
                 "amino-acid code; sequences with characters outside the amino-acid "
                 f"alphabet are left unannotated (annotated=F).{hint}"
             )
@@ -248,7 +248,7 @@ _NUCLEOTIDE_MIN_FRACTION = 0.9
 _NUCLEOTIDE_HEAD = 20
 
 
-def _maybe_notify_nucleotide(ids: Iterable[str], sequences: Iterable[str]) -> bool:
+def _maybe_notify_nucleotide(ids: Iterable[int], sequences: Iterable[str]) -> bool:
     """Warn about the first sequence in ``sequences`` that looks like a
     nucleotide read, and say whether there was one, so a streaming run can
     stop looking once it has warned."""
@@ -258,7 +258,7 @@ def _maybe_notify_nucleotide(ids: Iterable[str], sequences: Iterable[str]) -> bo
             continue
         if n - len(seq.translate(_NUCLEOTIDES)) >= _NUCLEOTIDE_MIN_FRACTION * n:
             _warn(
-                f"sequence {sid!r} looks like nucleotides (almost all A/C/G/T/N). "
+                f"sequence {sid} looks like nucleotides (almost all A/C/G/T/N). "
                 "The hmmer and nw backends number amino-acid sequences, so a "
                 "nucleotide read comes out unannotated (annotated=F). Translate it "
                 "first, or use the igblastn backend, which takes nucleotide input "

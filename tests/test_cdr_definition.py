@@ -225,7 +225,7 @@ def test_annotate_writes_the_definitions_regions(tmp_path):
     from gracer import annotate
 
     out = tmp_path / "out.tsv"
-    annotate([("vl", VL)], str(out), cdr_definition="contact", annotate_regions=True)
+    annotate([VL], str(out), cdr_definition="contact", annotate_regions=True)
     with out.open(newline="") as fh:
         (row,) = csv.DictReader(fh, delimiter="\t")
     assert row["cdr1_aa"] == "STSGYSYLHWY"

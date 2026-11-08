@@ -76,12 +76,9 @@ def _progress_reporter(
         yield lambda n: progress.update(task_id, advance=n)
 
 
-def _stdin_id_seq_pairs(
-    sequence_column: str,
-    id_column: str,
-) -> "Iterator[tuple[str, str]]":
-    """Stream ``(id, seq)`` pairs from stdin, auto-detecting FASTA vs AIRR TSV
-    from the first non-blank line.
+def _stdin_sequences(sequence_column: str) -> "Iterator[str]":
+    """Stream the sequence of every record on stdin, auto-detecting FASTA vs
+    AIRR TSV from the first non-blank line.
 
     Only that line is read before returning, so an empty stream or a TSV
     without the sequence column still fails before numbering starts. The rest
@@ -108,9 +105,9 @@ def _stdin_id_seq_pairs(
     if first.startswith(">"):
         from gracer.io import parse_fasta
 
-        def _fasta() -> "Iterator[tuple[str, str]]":
-            for title, seq in parse_fasta(itertools.chain([first], lines)):
-                yield (title.split(None, 1)[0] if title.strip() else ""), seq
+        def _fasta() -> "Iterator[str]":
+            for _title, seq in parse_fasta(itertools.chain([first], lines)):
+                yield seq
 
         return _fasta()
 
@@ -131,17 +128,15 @@ def _stdin_id_seq_pairs(
             "(FASTA must start with '>', otherwise stdin is parsed as AIRR TSV)."
         )
     seq_at = header.index(sequence_column)
-    id_at = header.index(id_column) if id_column in header else None
 
-    def _tsv() -> "Iterator[tuple[str, str]]":
+    def _tsv() -> "Iterator[str]":
         # A short row is padded with empty cells, as file input pads it: a
-        # missing sequence is an unannotated row, a missing ID the row index.
+        # missing sequence is an unannotated row.
         width = len(header)
         rows = (r + [""] * (width - len(r)) for r in csv.reader(lines, delimiter="\t") if r)
         try:
-            for idx, row in enumerate(rows):
-                ident = row[id_at] if id_at is not None and row[id_at] else str(idx)
-                yield ident, row[seq_at]
+            for row in rows:
+                yield row[seq_at]
         except csv.Error as e:
             raise _unreadable(e) from e
 
@@ -434,24 +429,21 @@ def annotate(
             "[yellow]Warning:[/yellow] --top-germlines is ignored when --backend is 'igblastp' or 'igblastn'."
         )
 
-    # Stdin streams as a lazy (id, seq) iterator after a one-line peek for
+    # Stdin streams as a lazy iterator of sequences after a one-line peek for
     # format detection; file paths flow through annotate() untouched.
     if input_file == "-":
         try:
-            labelled_input: str | Iterator[tuple[str, str]] = _stdin_id_seq_pairs(
-                sequence_column,
-                id_column="sequence_id",
-            )
+            source: str | Iterator[str] = _stdin_sequences(sequence_column)
         except _USER_ERRORS as e:
             _err.print(f"[bold red]Error reading input:[/bold red] {e}")
             raise typer.Exit(1)
     else:
-        labelled_input = input_file
+        source = input_file
 
     try:
         with _progress_reporter(enabled=sys.stderr.isatty()) as tick:
             _annotate(
-                labelled_input,
+                source,
                 outfile,
                 scheme=scheme_value,
                 restrict=resolved_restrict,

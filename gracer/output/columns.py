@@ -51,6 +51,9 @@ META_SCHEMA: dict[str, str] = {
     )
     for name in _META_FIELDS + _REGION_META_FIELDS
 }
+# The input position. AIRR types it as a string; an integer joins back to the
+# input without a cast.
+META_SCHEMA["sequence_id"] = _INT
 
 
 class Columns(NamedTuple):
@@ -85,8 +88,8 @@ def from_results(
 ) -> tuple[Columns, list[int]]:
     """Columns for ``results`` (one row per domain, one for a result without
     domains) and the number of rows each result contributed. ``sequence_id``
-    passes through as given: annotate() labels rows with strings,
-    to_dataframe() may use integer row numbers."""
+    passes through as given: input positions, or to_dataframe()'s
+    ``seq_ids``, which may be strings."""
     rows: list[dict[str, Any]] = []
     pos: list[bytes | None] = []
     ins: list[bytes | None] = []
@@ -369,8 +372,10 @@ def dataframe(cols: Columns, meta_cols: list[str], pos_cols: list[str]) -> Any:
     data: dict[str, Any] = {}
     for c in meta_cols:
         values = cols.meta[c]
-        if c == "sequence_id" and values and all(isinstance(v, int) for v in values):
-            data[c] = pd.array(values, dtype="Int64")
+        if c == "sequence_id":
+            # Input positions, or to_dataframe()'s seq_ids, which may be strings.
+            ints = all(isinstance(v, int) for v in values)
+            data[c] = pd.array(values, dtype="Int64" if ints else "string")
         else:
             data[c] = pd.array(values, dtype=_PANDAS_DTYPE[META_SCHEMA.get(c, _STR)])
     matrix = _residue_matrix(cols, pos_cols)

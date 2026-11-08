@@ -36,9 +36,10 @@ results = number(nt_sequences, backend="igblastn", species=["Homo sapiens"])
 
 ```python
 nt = number(nt_sequences, backend="igblastn", species=["Homo sapiens"])
-aa = [(r.sequence_id, r.translation) for r in nt if r.translation]
-results = number(aa, assign_germline=True)
+results = number([r.translation or "" for r in nt], assign_germline=True)
 ```
+
+A read with no translation comes out as an unannotated row, so `results[i]` is still read `i`.
 
 The translation runs from the V start, in the V frame, to the end of the read: a 5′ leader is dropped and a 3′ constant region kept. A read with a frameshift translates out of frame past the indel and will usually not number.
 

@@ -169,6 +169,13 @@ def _validate_call(
         )
     if isinstance(input, (str, Path)) and not Path(input).is_file():
         raise _missing_input(input)
+    if isinstance(input, Mapping):
+        # Iterating a dict gives its keys, which would be numbered as
+        # sequences without a word.
+        raise TypeError(
+            "input is a mapping; pass its sequences, e.g. list(d.values()). Each "
+            "result's sequence_id is its 0-based position in that list."
+        )
     # Last: it loads the germline data, or fails when there is no database,
     # which would hide any mistake above.
     canonical = _canonical_species(species)
@@ -193,7 +200,7 @@ def _own_domain(domain: DomainResult) -> DomainResult:
 
 
 def _for_input(
-    result: SequenceResult, sequence: str, sequence_id: str, repeat: bool = False
+    result: SequenceResult, sequence: str, sequence_id: int, repeat: bool = False
 ) -> SequenceResult:
     """*result* as its own object for one input occurrence. Duplicates in the
     input were aligned once: the first occurrence takes the unique result
@@ -217,7 +224,7 @@ def _for_input(
 
 def _run_igblast(
     backend: str,
-    ids: list[str],
+    ids: list[int],
     seqs: list[str],
     species: list[str] | None,
     restrict: frozenset[str] | set[str] | None,
@@ -289,7 +296,7 @@ def _prepare_run(
 
 
 def number(
-    sequences: "Mapping[str, str] | Iterable[str] | Iterable[tuple[str, str]] | str | Path",
+    sequences: "Iterable[str] | str | Path",
     ncpu: int | None = None,
     scheme: str = "imgt",
     restrict: Iterable[str] | None = None,
@@ -305,18 +312,17 @@ def number(
     batch_size: int = 2_000,
     backend: str = "hmmer",
     sequence_column: str = "sequence_aa",
-    id_column: str = "sequence_id",
 ) -> GracerResults:
     """
-    Accepts amino-acid sequence strings, ``(id, sequence)`` pairs, a mapping
-    of id to sequence, or a ``str`` / ``pathlib.Path`` pointing to a FASTA (.fa/.fasta/.faa/.fna[.gz]),
-    AIRR TSV (.tsv), CSV (.csv), or Parquet (.parquet) file. Returns
-    GracerResults, one SequenceResult per input sequence in the same order.
+    Accepts amino-acid sequence strings, or a ``str`` / ``pathlib.Path`` pointing
+    to a FASTA (.fa/.fasta/.faa/.fna[.gz]), AIRR TSV (.tsv), CSV (.csv), or
+    Parquet (.parquet) file. Returns GracerResults, one SequenceResult per input
+    sequence in the same order.
 
-    Each result's ``sequence_id`` is the first token of its FASTA description,
-    the tabular ``id_column`` value (else the row index), the ID of its
-    ``(id, sequence)`` pair or mapping key, or the 0-based index of a plain sequence;
-    ``result.to_pandas()`` writes it to the ``sequence_id`` column.
+    Each result's ``sequence_id`` is its record's 0-based position in the input,
+    whatever the input shape: unique, so output joins back to
+    input row *i* on ``sequence_id == i``. ``result.to_pandas()`` writes it to
+    the ``sequence_id`` column.
 
     backend selects the alignment engine:
       "hmmer"    – pyhmmer HMMER3 scan (default, supports multi-domain).
@@ -394,7 +400,7 @@ def number(
     )
     ncpu, species = call.ncpu, call.species
 
-    pairs = list(_iter_id_seq_pairs(sequences, sequence_column, id_column))
+    pairs = list(_iter_id_seq_pairs(sequences, sequence_column))
     sequence_ids = [i for i, _ in pairs]
     seqs = [s for _, s in pairs]
     del pairs
@@ -504,7 +510,7 @@ def number(
 
 
 def stream(
-    input: "Mapping[str, str] | Iterable[str] | Iterable[tuple[str, str]] | str | Path",
+    input: "Iterable[str] | str | Path",
     ncpu: int | None = None,
     scheme: str = "imgt",
     restrict: Iterable[str] | None = None,
@@ -520,7 +526,6 @@ def stream(
     batch_size: int = 2_000,
     backend: str = "hmmer",
     sequence_column: str = "sequence_aa",
-    id_column: str = "sequence_id",
 ) -> Iterator[SequenceResult]:
     """
     Generator variant of :func:`number`. Yields one SequenceResult per input
@@ -528,17 +533,15 @@ def stream(
 
     ``input`` may be:
       - an iterable of amino-acid sequence strings (list, generator,
-        pandas Series, etc.),
-      - an iterable of ``(id, sequence)`` pairs, or
+        pandas Series, etc.), or
       - a ``str`` / ``pathlib.Path`` pointing to a FASTA (.fa/.fasta/.faa/.fna,
         optionally .gz), AIRR TSV (.tsv), CSV (.csv), or Parquet (.parquet)
         file. Tabular inputs must contain a ``sequence_column`` column
         (default ``sequence_aa``). Files are read record by record (FASTA)
         or in chunks (tabular).
 
-    Each result's ``sequence_id`` is set as :func:`number` sets it: the first
-    token of the FASTA description, the tabular ``id_column`` value (else the
-    row index), the pair's ID, or the 0-based index of a plain sequence.
+    Each result's ``sequence_id`` is set as :func:`number` sets it: the
+    record's 0-based position in the input.
 
     Peak memory is O(``batch_size``).
 
@@ -554,7 +557,7 @@ def stream(
         input, backend, scheme, restrict, cdr_definition, species, batch_size, ncpu
     )
     return _stream_iter(
-        _iter_id_seq_pairs(input, sequence_column, id_column),
+        _iter_id_seq_pairs(input, sequence_column),
         call,
         assign_germline=assign_germline,
         assign_d_gene=assign_d_gene,
@@ -572,7 +575,7 @@ def stream(
 
 
 def _stream_iter(
-    pairs: Iterable[tuple[str, str]],
+    pairs: Iterable[tuple[int, str]],
     call: _Call,
     assign_germline: bool = False,
     assign_d_gene: bool = False,
@@ -634,7 +637,7 @@ def _stream_iter(
         unique_out: Any,
         batch: list[str],
         batch_to_unique: list[int],
-        ids: list[str],
+        ids: list[int],
     ) -> Iterator[Any]:
         """Expand one batch's unique results back to input order."""
         nonlocal unnumbered_warned
@@ -697,7 +700,7 @@ def _stream_iter(
     # whatever the consumer does with this one (the writer's spill), overlap
     # the workers' compute instead of idling them. Batches still come out in
     # input order.
-    pending: tuple[Callable[[], Any], list[str], list[int], list[str]] | None = None
+    pending: tuple[Callable[[], Any], list[str], list[int], list[int]] | None = None
     unalignable_warned = nucleotide_warned = False
     try:
         for items in _grouper(batch_size, pairs):

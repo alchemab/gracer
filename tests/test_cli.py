@@ -99,11 +99,11 @@ def test_cli_fasta_input(fasta_file, tmp_path):
     assert _row_count(outfile) == len(SEQUENCES)
 
 
-def test_cli_fasta_preserves_sequence_ids(fasta_file, tmp_path):
+def test_cli_fasta_ids_are_record_positions(fasta_file, tmp_path):
     outfile = _run_cli(fasta_file, tmp_path)
     with outfile.open(newline="") as fh:
         got_ids = [r["sequence_id"] for r in csv.DictReader(fh, delimiter="\t")]
-    assert got_ids == NAMES
+    assert got_ids == [str(i) for i in range(len(SEQUENCES))]
 
 
 def test_cli_tsv_input(tsv_file, tmp_path):
@@ -432,17 +432,17 @@ class TestStdinInput:
         stdin = "".join(f">{n}\n{s}\n" for n, s in zip(NAMES, SEQUENCES))
         result, out = self._run(tmp_path, stdin, *args)
         assert result.exit_code == 0, result.output
-        assert self._ids(out) == NAMES
+        assert self._ids(out) == [str(i) for i in range(len(SEQUENCES))]
 
-    def test_tsv_with_ids(self, tmp_path):
+    def test_tsv_sequence_id_column_is_not_read(self, tmp_path):
         stdin = "sequence_id\tsequence_aa\n" + "".join(
             f"{n}\t{s}\n" for n, s in zip(NAMES, SEQUENCES)
         )
         result, out = self._run(tmp_path, stdin, "-")
         assert result.exit_code == 0, result.output
-        assert self._ids(out) == NAMES
+        assert self._ids(out) == [str(i) for i in range(len(SEQUENCES))]
 
-    def test_tsv_without_ids_uses_row_index(self, tmp_path):
+    def test_tsv_ids_are_row_positions(self, tmp_path):
         stdin = "sequence_aa\n" + "".join(f"{s}\n" for s in SEQUENCES[:3])
         result, out = self._run(tmp_path, stdin, "-")
         assert result.exit_code == 0, result.output
@@ -450,44 +450,44 @@ class TestStdinInput:
 
     def test_tsv_short_rows_are_padded(self, tmp_path):
         """A short row raised IndexError; file input pads it with empty
-        cells, so a missing sequence is an unannotated row and a missing ID
-        the row index."""
+        cells, so a missing sequence is an unannotated row."""
         vh, vl = SEQUENCES[0], SEQUENCES[1]
         stdin = f"sequence_id\tsequence_aa\na\t{vh}\nb\n\t{vl}\n"
         result, out = self._run(tmp_path, stdin, "-")
         assert result.exit_code == 0, result.output
         with out.open(newline="") as fh:
             rows = list(csv.DictReader(fh, delimiter="\t"))
-        assert list(dict.fromkeys(r["sequence_id"] for r in rows)) == ["a", "b", "2"]
-        b = [(r["sequence_aa"], r["annotated"]) for r in rows if r["sequence_id"] == "b"]
+        assert list(dict.fromkeys(r["sequence_id"] for r in rows)) == ["0", "1", "2"]
+        b = [(r["sequence_aa"], r["annotated"]) for r in rows if r["sequence_id"] == "1"]
         assert b == [("", "F")]
 
     @pytest.mark.parametrize("fmt", ["fasta", "tsv"])
     def test_stdin_byte_order_mark_is_dropped(self, tmp_path, fmt):
-        """A BOM made FASTA look like TSV, and hid a leading sequence_id
-        column so the IDs fell back to the row index."""
+        """A BOM made FASTA look like TSV, and hid a leading sequence_aa
+        column; either way the input was refused."""
         if fmt == "fasta":
             text = "".join(f">{n}\n{s}\n" for n, s in zip(NAMES, SEQUENCES))
         else:
-            text = "sequence_id\tsequence_aa\n" + "".join(
-                f"{n}\t{s}\n" for n, s in zip(NAMES, SEQUENCES)
+            text = "sequence_aa\tsequence_id\n" + "".join(
+                f"{s}\t{n}\n" for n, s in zip(NAMES, SEQUENCES)
             )
         result, out = self._run(tmp_path, b"\xef\xbb\xbf" + text.encode(), "-")
         assert result.exit_code == 0, result.output
-        assert self._ids(out) == NAMES
+        assert self._ids(out) == [str(i) for i in range(len(SEQUENCES))]
 
     def test_stdin_is_read_as_utf8(self, tmp_path):
-        """Piped input is UTF-8 whatever the locale, like file input."""
+        """Piped input is UTF-8 whatever the locale, like file input: cp1252
+        has no byte 0x81, the second byte of "ā"."""
         out = tmp_path / "out.tsv"
         result = CliRunner(charset="cp1252").invoke(
             app,
             ["annotate", "-", "--outfile", str(out), "--ncpu", "1"],
-            input=f">żółw\n{SEQUENCES[0]}\n".encode(),
+            input=f">ā\n{SEQUENCES[0]}\n".encode(),
         )
         assert result.exit_code == 0, result.output
         with out.open(newline="", encoding="utf-8") as fh:
             ids = [r["sequence_id"] for r in csv.DictReader(fh, delimiter="\t")]
-        assert ids == ["żółw"]
+        assert ids == ["0"]
 
     def test_empty_stdin_errors(self, tmp_path):
         result, _ = self._run(tmp_path, "\n\n", "-")
@@ -597,7 +597,7 @@ class TestAnnotatePaths:
         fasta.write_text(f">good\n{SEQUENCES[0]}\n>bad\nEVQL1VES\n")
         result = runner.invoke(app, ["annotate", str(fasta), "-o", "-", "--ncpu", "1"])
         assert result.exit_code == 0, result.output
-        assert "gracer: sequence 'bad' contains '1'" in result.output
+        assert "gracer: sequence 1 contains '1'" in result.output
         assert "GracerWarning" not in result.output
 
 
@@ -638,7 +638,7 @@ class TestErrorReporting:
         from gracer.io import _iter_id_seq_pairs
 
         def reading(labelled_input, *args, **kwargs):
-            list(_iter_id_seq_pairs(labelled_input, "sequence_aa", "sequence_id"))
+            list(_iter_id_seq_pairs(labelled_input, "sequence_aa"))
 
         monkeypatch.setattr("gracer.runner.tables.annotate", reading)
         return runner.invoke(app, ["annotate", *args, "-o", "-"], input=input)

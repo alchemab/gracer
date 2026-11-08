@@ -240,6 +240,32 @@ def test_leading_insertion_at_any_state_is_numbered_in_order(scheme):
             assert 1 <= labels[0] <= labels[1], (chain, s, numbering)
 
 
+@pytest.mark.offline
+@pytest.mark.parametrize(
+    "scheme,chain,deleted",
+    [("chothia", "H", (73,)), ("kabat", "H", (73,)), ("kabat", "K", (81, 82))],
+)
+def test_insertion_after_leading_deletions_is_labelled_as_on_the_full_path(scheme, chain, deleted):
+    """A path that opens by deleting insertion-only states (in a region with
+    no length rule) labels the insertion after them from the scheme state
+    before them, as the same path with its earlier states matched does."""
+    from gracer.numbering.schemes import SCHEMES, number
+
+    def labels(prefix):
+        sv, seq = [((s, "m"), k) for k, s in enumerate(prefix)], "A" * len(prefix)
+        sv += [((s, "d"), None) for s in deleted]
+        ins = deleted[-1] + 1
+        sv += [((ins, "i"), len(seq))] + [
+            ((s, "m"), len(seq) + 1 + k) for k, s in enumerate(range(ins, 129))
+        ]
+        numbering, _s, _e = number(
+            StateVector.from_pairs(sv), seq + "Y" * (130 - ins), SCHEMES[scheme][chain]
+        )
+        return [p for p, aa in numbering if aa != "-"][len(prefix) :]
+
+    assert labels(()) == labels(range(1, deleted[0]))
+
+
 # ── Chothia light FW3 ─────────────────────────────────────────────────────────
 
 

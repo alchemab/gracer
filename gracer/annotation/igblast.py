@@ -63,6 +63,10 @@ _R = TypeVar("_R")
 # outfmt 7 also prepends a chain-type column (V/D/J/N/A) which we read explicitly.
 _TABULAR_COLS = "qseqid sseqid pident qstart qend sstart send qseq sseq evalue bitscore"
 
+# Germline residues BLAST may trim from the V alignment's start on a
+# negative-scoring mismatch, for igblastp's complete_vdj.
+_MAX_V_TRIM = 2
+
 
 # ── Per-query parsed structures ───────────────────────────────────────────────
 
@@ -348,11 +352,17 @@ def _query_result_to_domain(seq: str, qr: _QueryResult) -> DomainResult | None:
     )
     # Complete from FWR1's first residue (the query has a residue for each
     # germline one before the V alignment's start, which BLAST may trim on a
-    # mismatch) to FWR4, placed at the J motif. The FWR4 region must be there
-    # too: with no CDR3 in IgBLAST's summary the regions stop at FWR3, and a
-    # domain reported complete would have no CDR3, FWR4 or junction.
+    # mismatch) to FWR4, placed at the J motif. The V alignment must also
+    # start within _MAX_V_TRIM residues of the germline's first: the residues
+    # before it are not checked, so a tag in front of a truncated FWR1 would
+    # otherwise stand in for the missing residues. The FWR4 region must be
+    # there too: with no CDR3 in IgBLAST's summary the regions stop at FWR3,
+    # and a domain reported complete would have no CDR3, FWR4 or junction.
     germlines["_igblast_complete_vdj"] = (
-        v_hit.qstart >= v_hit.sstart and fwr4_start is not None and bool(regions["fwr4"])
+        v_hit.qstart >= v_hit.sstart
+        and v_hit.sstart <= _MAX_V_TRIM + 1
+        and fwr4_start is not None
+        and bool(regions["fwr4"])
     )
     germlines["_igblast_v_germline_start"] = v_hit.sstart
     germlines["_igblast_v_germline_end"] = v_hit.send

@@ -406,7 +406,8 @@ class DomainResult:
     def stop_codon(self) -> bool:
         """True if the numbered domain contains a stop codon (*), or ends
         before the end of FWR4 and the residues after it do. On igblastn,
-        IgBLAST's own call over the V(D)J alignment."""
+        IgBLAST's own call over the V(D)J alignment; on igblastp, a * in the
+        domain, or after it when the domain stops before FWR4."""
         if "_igblast_stop_codon" in self.germlines:
             return bool(self.germlines["_igblast_stop_codon"])
         n = self.numbering

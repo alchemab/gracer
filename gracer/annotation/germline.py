@@ -63,9 +63,19 @@ class _DomainSpec(NamedTuple):
     state_vector: StateVector
     sequence: str
     chain_type: str
-    cdr3_aa: str
     c_tail_aa: str
     sp_hint: str | None = None
+
+
+def _imgt_cdr3(entry: _DomainSpec) -> str:
+    """The domain's IMGT CDR3 (states 105-117), whatever scheme it is reported in.
+
+    D scoring sets aside the CDR3 ends the V and J germlines explain, and those
+    ends are cut from IMGT-gapped germlines. A scheme's shorter CDR3 (Chothia's
+    stops before IMGT 117) leaves J residues unexplained, to be called D."""
+    sv = entry.state_vector
+    keep = (sv.state >= 105) & (sv.state <= 117) & (sv.si >= 0)
+    return "".join(entry.sequence[i] for i in sv.si[keep])
 
 
 # ── IMGT state-space constants ────────────────────────────────────────────────
@@ -1091,13 +1101,13 @@ def _batch_germline_assignment(
     # D/C gene scoring — per-domain, after V assignment has resolved species
     for idx, entry in enumerate(domain_data):
         chain_type = entry.chain_type
-        cdr3_aa = entry.cdr3_aa
         c_tail_aa = entry.c_tail_aa
         v_hit: GermlineHit | None = results[idx]["v_gene"]
         if v_hit is None:
             continue
         v_species = v_hit.species
-        if assign_d_gene and chain_type in _D_CHAINS and cdr3_aa:
+        cdr3_aa = _imgt_cdr3(entry) if assign_d_gene and chain_type in _D_CHAINS else ""
+        if cdr3_aa:
             v_tail, j_head = _cdr3_germline_ends(chain_type, v_hit, results[idx]["j_gene"])
             d1, d2 = _score_d_genes(cdr3_aa, chain_type, v_species, v_tail, j_head)
             if d1 is not None:

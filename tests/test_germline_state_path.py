@@ -50,7 +50,7 @@ def test_calls_do_not_depend_on_the_cdr3_state_path():
     hits, (sv,), details, top = aln
     moved = _repacked(sv)
     # The two paths really do put different residues on the V's CDR3 states.
-    raw = _build_state_matrix([_DomainSpec(s, SEQ, "H", "", "") for s in (sv, moved)])
+    raw = _build_state_matrix([_DomainSpec(s, SEQ, "H", "") for s in (sv, moved)])
     assert (raw[0, 104:117] != raw[1, 104:117]).any()
 
     (a,) = number_sequences_from_alignment(seqs, [aln], assign_germline=True)

@@ -412,7 +412,7 @@ def _apply_germline_layouts(
     has_v_ins = (v_ins[edges[1:]] > v_ins[edges[:-1]]).tolist()
     force = [bool(numbered[k][1]) or h for (k, _), h in zip(called, has_v_ins)]
     alleles = v_layout_alleles(
-        [_DomainSpec(sv, todo[k][2], todo[k][3], "", "") for k, sv in called], force, species
+        [_DomainSpec(sv, todo[k][2], todo[k][3], "") for k, sv in called], force, species
     )
 
     changed = []
@@ -609,7 +609,6 @@ def number_sequences_from_alignment(
                         imgt_svs[k] or state_vector,
                         seq,
                         ct,
-                        cdr3_aa=result.domains[-1].cdr3_aa or "",
                         # Set below, once the next domain is known.
                         c_tail_aa="",
                         sp_hint=details["species"],
@@ -617,8 +616,6 @@ def number_sequences_from_alignment(
                 )
             )
             imgt_ends.append(imgt_numbered[k][2])
-        # Set after the germline input above, which reads the scheme's CDR3:
-        # D calls do not depend on the CDR definition.
         if cdr_definition is not None:
             domain = result.domains[-1]
             domain.cdr_definition = cdr_definition

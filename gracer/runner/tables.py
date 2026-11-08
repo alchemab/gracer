@@ -16,7 +16,7 @@ from ..output.writers import (
     airr_tsv_output,
     to_dataframe,
 )
-from .core import _stream_iter, _validate_call, stream
+from .core import _stream_iter, _validate_call, _validate_top_germlines, stream
 from .pool import _count_input_sequences
 
 
@@ -33,6 +33,7 @@ def number_dataframe(
     fill_fwr1: bool = False,
     cdr_definition: str | None = None,
     mutations: bool = False,
+    top_germlines: int = 0,
     species: list[str] | None = None,
     score_threshold: float | None = None,
     batch_size: int = 2_000,
@@ -72,6 +73,7 @@ def number_dataframe(
             fill_fwr1=fill_fwr1,
             cdr_definition=cdr_definition,
             mutations=mutations,
+            top_germlines=top_germlines,
             species=species,
             score_threshold=score_threshold,
             batch_size=batch_size,
@@ -141,6 +143,7 @@ def annotate(
     fill_fwr1: bool = False,
     cdr_definition: str | None = None,
     mutations: bool = False,
+    top_germlines: int = 0,
     species: list[str] | None = None,
     score_threshold: float | None = None,
     batch_size: int = 2_000,
@@ -173,6 +176,7 @@ def annotate(
     outfile = os.fspath(outfile)
     fmt = _infer_output_format(outfile)
     _check_not_input(input, outfile)
+    _validate_top_germlines(top_germlines)
     call = _validate_call(
         input, backend, scheme, restrict, cdr_definition, species, batch_size, ncpu
     )
@@ -191,6 +195,7 @@ def annotate(
             assign_c_gene=assign_c_gene,
             fill_fwr1=fill_fwr1,
             mutations=mutations,
+            top_germlines=top_germlines,
             score_threshold=score_threshold,
             batch_size=batch_size,
             _emit_rows=annotate_regions,

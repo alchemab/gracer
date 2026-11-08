@@ -380,100 +380,31 @@ def test_build_pipeline_is_free_of_cli_dependencies():
         assert "_console." not in src, module.__name__
 
 
-# ── `gracer file.fasta` shortcut ──────────────────────────────────────────────
+# ── `gracer file.fasta` points at `gracer annotate` ───────────────────────────
 
 
-class _Stdin:
-    def __init__(self, tty: bool):
-        self._tty = tty
+class TestBareInputIsRejected:
+    """`gracer <file>` is not a shortcut; the error names the explicit command."""
 
-    def isatty(self) -> bool:
-        return self._tty
+    def test_bare_file_suggests_annotate(self):
+        # Wide terminal: rich wraps the command inside its error box.
+        result = runner.invoke(app, ["seqs.fasta", "-o", "out.tsv"], env={"COLUMNS": "200"})
+        assert result.exit_code == 2
+        assert "gracer annotate seqs.fasta -o out.tsv" in result.output
 
+    def test_command_typo_keeps_typer_suggestion(self):
+        result = runner.invoke(app, ["anotate", "x.fa"])
+        assert result.exit_code == 2
+        assert "'annotate'" in result.output
+        assert "gracer annotate anotate" not in result.output
 
-class TestDefaultToAnnotate:
-    """`gracer <file>` is documented as a shortcut for `gracer annotate <file>`."""
-
-    @pytest.fixture(autouse=True)
-    def _tty_stdin(self, monkeypatch):
-        monkeypatch.setattr("sys.stdin", _Stdin(tty=True))
-
-    def _rewrite(self, *args: str) -> list[str]:
-        from gracer.cli.__main__ import _default_to_annotate
-
-        return _default_to_annotate(["gracer", *args])
-
-    def test_bare_file_becomes_annotate(self):
-        assert self._rewrite("in.fasta") == ["gracer", "annotate", "in.fasta"]
-
-    def test_options_before_the_file(self):
-        assert self._rewrite("--regions", "in.fasta") == [
-            "gracer",
-            "annotate",
-            "--regions",
-            "in.fasta",
-        ]
-
-    @pytest.mark.parametrize("sub", [["annotate", "x.fa"], ["db", "info"], ["validate"]])
-    def test_subcommands_are_left_alone(self, sub):
-        assert self._rewrite(*sub) == ["gracer", *sub]
-
-    @pytest.mark.parametrize(
-        "flag", ["--help", "-h", "--version", "-V", "--install-completion", "--show-completion"]
-    )
-    def test_root_exit_flags_are_left_alone(self, flag):
-        assert self._rewrite(flag) == ["gracer", flag]
-
-    @pytest.mark.parametrize(
-        "flag", ["--help", "-h", "--version", "-V", "--install-completion", "--show-completion"]
-    )
-    def test_root_exit_flags_are_left_alone_with_piped_stdin(self, flag, monkeypatch):
-        monkeypatch.setattr("sys.stdin", _Stdin(tty=False))
-        assert self._rewrite(flag) == ["gracer", flag]
-
-    @pytest.mark.offline
-    @pytest.mark.parametrize("tty", [True, False], ids=["tty", "piped"])
-    @pytest.mark.parametrize(
-        "args", [["--show-completion", "bash"], ["--install-completion=zsh"]], ids=str
-    )
-    def test_completion_flag_with_a_shell_is_left_alone(self, args, tty, monkeypatch):
-        """The shell after a completion flag is its value, not an input file."""
-        monkeypatch.setattr("sys.stdin", _Stdin(tty=tty))
-        assert self._rewrite(*args) == ["gracer", *args]
-
-    @pytest.mark.offline
-    def test_root_exit_flags_are_every_root_option(self):
-        """A root option missing from the set would be rewritten into an
-        annotate option whenever stdin is piped."""
-        import typer
-
-        from gracer.cli.__main__ import _ROOT_EXIT_FLAGS
-
-        root = typer.main.get_command(app)
-        options = {o for p in root.params for o in p.opts + p.secondary_opts}
-        assert options | set(root.context_settings["help_option_names"]) == _ROOT_EXIT_FLAGS
-
-    def test_no_arguments_is_left_alone(self):
-        assert self._rewrite() == ["gracer"]
-
-    def test_options_only_with_a_tty_is_left_alone(self):
-        assert self._rewrite("--regions") == ["gracer", "--regions"]
-
-    def test_no_arguments_with_piped_stdin_becomes_annotate(self, monkeypatch):
-        """`cat x.fa | gracer` reads stdin, as docs/cli-reference.md says."""
-        monkeypatch.setattr("sys.stdin", _Stdin(tty=False))
-        assert self._rewrite() == ["gracer", "annotate"]
-
-    def test_options_only_with_piped_stdin_becomes_annotate(self, monkeypatch):
-        monkeypatch.setattr("sys.stdin", _Stdin(tty=False))
-        assert self._rewrite("--regions") == ["gracer", "annotate", "--regions"]
-
-    def test_main_runs_annotate(self, fasta_file, tmp_path, monkeypatch):
+    def test_main_runs_explicit_annotate(self, fasta_file, tmp_path, monkeypatch):
         from gracer.cli.__main__ import main
 
         out = tmp_path / "out.tsv"
         monkeypatch.setattr(
-            "sys.argv", ["gracer", str(fasta_file), "--outfile", str(out), "--ncpu", "1"]
+            "sys.argv",
+            ["gracer", "annotate", str(fasta_file), "--outfile", str(out), "--ncpu", "1"],
         )
         with pytest.raises(SystemExit) as exc:
             main()

@@ -3,16 +3,13 @@
 GRACER is organised as four verbs:
 
 ```text
-gracer annotate [OPTIONS] [INPUT_FILE]   # number sequences (default action)
+gracer annotate [OPTIONS] [INPUT_FILE]   # number sequences
 gracer renumber [OPTIONS] STRUCTURE      # renumber a PDB / mmCIF structure
 gracer db       {build|info|export-lock|init-config|list-species}
 gracer validate                          # run bundled example, verify install
 ```
 
-Two shortcuts:
-
-- `gracer <INPUT_FILE>` is equivalent to `gracer annotate <INPUT_FILE>`: the quick-start form.
-- `gracer --version` (or `-V`) prints the version and exits.
+`gracer --version` (or `-V`) prints the version and exits. There is no shortcut for `annotate`: `gracer <INPUT_FILE>` fails and suggests the `gracer annotate <INPUT_FILE>` command to run instead.
 
 `gracer --help` shows the top-level verbs. Each verb has its own `--help` with only the flags that shape *that* action.
 
@@ -55,11 +52,12 @@ AIRR-schema numbering, germline assignment, and region extraction for antibody (
 
 | Option | Description |
 | --- | --- |
-| `--assign-germline`, `-a` | Assign the closest V/J germline genes (implied by `--assign-d-gene` / `--assign-c-gene` / `--fill-fwr1` / `--mutations`) |
+| `--assign-germline`, `-a` | Assign the closest V/J germline genes (implied by `--assign-d-gene` / `--assign-c-gene` / `--fill-fwr1` / `--mutations` / `--top-germlines`) |
 | `--assign-d-gene`, `-d` | Assign D and D2 genes (heavy/TRB/TRD only; implies `--assign-germline`). An amino-acid-level hint, not a gene-usage estimate; see the D-call note in [python-api.md](python-api.md#d-calls) |
 | `--assign-c-gene` | Assign C gene (implies `--assign-germline`; only useful when the input includes the constant region and the database has C genes, which IMGT/GENE-DB builds don't, so add an OGRDB source or a custom FASTA with C-REGION records; gracer warns once when none are available) |
 | `--fill-fwr1` | For domains that start inside FWR1 (as reads from FR1 primers do), report the missing residues from the V germline call in the `fwr1_fill_aa`, `fwr1_fill_ambiguous` and `fwr1_unfilled` columns, see [output-format.md](output-format.md#columns). Implies `--assign-germline`; ignored by the igblast backends |
 | `--mutations` | List where each domain differs from its V and J calls, as `S35T,G58D` in the `v_mutations_aa` / `j_mutations_aa` columns, positions labelled in `--scheme`; tied alleles that carry the query's residue are noted in `v_mutations_ambiguous` / `j_mutations_ambiguous`. The codons next to the recombination junction are left out, see [how_it_works.md](how_it_works.md#germline-mutations). Implies `--assign-germline`; ignored by the igblast backends |
+| `--top-germlines N` | List each domain's N best V genes and N best J genes, best first, in `v_call_top` / `j_call_top`, with their species and identities in `*_call_top_species` / `*_call_top_identities` (parallel comma-separated lists). Each gene appears once, named by its best allele; J ranks within the V call's species, so each list starts with its call ([details](output-format.md#v-d-j-and-c-calls)). Implies `--assign-germline`; ignored by the igblast backends |
 
 ### Execution
 
@@ -72,19 +70,19 @@ AIRR-schema numbering, germline assignment, and region extraction for antibody (
 GRACER reads FASTA from stdin when no input file is given and writes to stdout when `-o -` is passed:
 
 ```bash
-cat sequences.fasta | gracer -o - | downstream_tool
+cat sequences.fasta | gracer annotate -o - | downstream_tool
 ```
 
 Pass `-` explicitly to read from stdin with an output file:
 
 ```bash
-gracer - -o output.tsv < sequences.fasta
+gracer annotate - -o output.tsv < sequences.fasta
 ```
 
 Stdin is streamed rather than read up front, so an input never has to be stored locally, for example a remote file decompressed on the fly:
 
 ```bash
-curl -s https://example.org/reads.fasta.gz | gunzip | gracer - -o output.parquet
+curl -s https://example.org/reads.fasta.gz | gunzip | gracer annotate - -o output.parquet
 ```
 
 ---
@@ -95,7 +93,9 @@ curl -s https://example.org/reads.fasta.gz | gunzip | gracer - -o output.parquet
 gracer renumber [OPTIONS] STRUCTURE
 ```
 
-Rewrite the residue numbers of every antibody / TCR chain in a PDB (`.pdb`, `.ent`) or mmCIF (`.cif`, `.mmcif`) file, optionally gzipped, to their positions under `--scheme`, so structures can be compared position by position. Every protein chain is numbered in one pass; chains with no domain (antigen, MHC) are written unchanged. Only the first model is written, with the unit cell and space group when the input has them; other header records (SEQRES, disulfides, secondary structure, other mmCIF categories) are not carried over.
+Rewrite the residue numbers of every antibody / TCR chain in a PDB (`.pdb`, `.ent`) or mmCIF (`.cif`, `.mmcif`) file, optionally gzipped, to their positions under `--scheme`, so structures can be compared position by position. Every protein chain is numbered in one pass; chains with no domain (antigen, MHC) are written unchanged. Only the first model is written, with the unit cell and space group when the input has them.
+
+A PDB input written as PDB keeps its other records. Those that name residues (SSBOND, LINK, HELIX, SHEET, CISPEP, SITE, HET, MODRES, SEQADV, DBREF, REMARK 465/470/610) are rewritten with the residues' new numbers; CONECT is copied as it was, since atoms keep their serial numbers; the rest (HEADER, TITLE, COMPND, SOURCE, SEQRES, REMARK 350, ...) are copied unchanged. A REMARK that cites residues in free text (REMARK 500 geometry outliers, REMARK 3 TLS ranges, REMARK 800 sites, ...) cannot be rewritten, so it is left out and a `gracer:` notice names it; so is MASTER, whose counts no longer hold. ANISOU records are not written. mmCIF output, and PDB output of an mmCIF input, carry only the coordinates and the unit cell: disulfides (`_struct_conn`) and the other mmCIF categories are not carried over.
 
 | Option | Description |
 | --- | --- |

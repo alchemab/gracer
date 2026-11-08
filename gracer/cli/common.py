@@ -1,4 +1,6 @@
+import shlex
 import warnings
+from difflib import get_close_matches
 from importlib.metadata import version as _pkg_version
 from typing import Annotated, Any, NoReturn, TextIO
 
@@ -29,6 +31,19 @@ class _OrderedGroup(TyperGroup):
         known = set(self.commands)
         ordered = [c for c in self._COMMAND_ORDER if c in known]
         return ordered + [c for c in self.commands if c not in self._COMMAND_ORDER]
+
+    # ``gracer <file>`` used to be a shortcut for ``gracer annotate <file>``.
+    # It was removed because it confused users; this points them at the
+    # explicit form. A near-miss of a command name (``anotate``) is left to
+    # typer's own "Did you mean 'annotate'?" suggestion.
+    def resolve_command(self, ctx: Any, args: list[str]) -> Any:
+        if args and args[0] not in self.commands:
+            if not get_close_matches(args[0], list(self.commands)):
+                ctx.fail(
+                    f"No such command {args[0]!r}. To number sequences, run:\n"
+                    f"  gracer annotate {shlex.join(args)}"
+                )
+        return super().resolve_command(ctx, args)
 
 
 app = typer.Typer(

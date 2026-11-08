@@ -19,8 +19,8 @@ GRACER can hand alignment to [NCBI IgBLAST](https://ncbi.github.io/igblast/) ins
 ## Usage
 
 ```bash
-gracer sequences.faa --backend igblastp --restrict-species "Homo sapiens"
-gracer sequences.fna --backend igblastn --restrict-species "Homo sapiens"
+gracer annotate sequences.faa --backend igblastp --restrict-species "Homo sapiens"
+gracer annotate sequences.fna --backend igblastn --restrict-species "Homo sapiens"
 ```
 
 ```python

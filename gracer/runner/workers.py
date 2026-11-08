@@ -189,6 +189,7 @@ class _NumberOpts(NamedTuple):
     fill_fwr1: bool
     cdr_definition: str | None
     mutations: bool = False
+    top_germlines: int = 0
 
 
 def _run_hmmer_grouped(

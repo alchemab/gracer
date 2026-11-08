@@ -226,3 +226,43 @@ def _maybe_notify_unalignable(ids: Iterable[str], sequences: Iterable[str]) -> b
             )
             return True
     return False
+
+
+# ── Nucleotide input ─────────────────────────────────────────────────────────
+# hmmer and nw number amino-acid sequences. A, C, G and T are amino-acid codes
+# too, so a nucleotide read passes the alphabet check above and comes out
+# unannotated with nothing to say why. Flag a sequence that is almost all
+# nucleotide letters: no real V domain is. The length floor keeps short
+# low-complexity peptides out; a 60+ residue run of only A/C/G/T/N (poly-Gly-Ala)
+# would still be flagged, wrongly but harmlessly. On 163k OAS heavy-chain
+# reads, every nucleotide read scored 1.0 and no amino-acid one above 0.44.
+# The check runs on the main process for every protein, so only a sequence
+# that opens with 20 nucleotide letters gets the full count; a V domain fails
+# that within a residue or two. A read with an ambiguity code (R, Y, ...) in
+# its first 20 is passed over, which costs nothing: one read warns for a run.
+
+_NUCLEOTIDE_LETTERS = "ACGTUNacgtun"
+_NUCLEOTIDES = str.maketrans("", "", _NUCLEOTIDE_LETTERS)
+_NUCLEOTIDE_MIN_LENGTH = 60
+_NUCLEOTIDE_MIN_FRACTION = 0.9
+_NUCLEOTIDE_HEAD = 20
+
+
+def _maybe_notify_nucleotide(ids: Iterable[str], sequences: Iterable[str]) -> bool:
+    """Warn about the first sequence in ``sequences`` that looks like a
+    nucleotide read, and say whether there was one, so a streaming run can
+    stop looking once it has warned."""
+    for sid, seq in zip(ids, sequences):
+        n = len(seq)
+        if n < _NUCLEOTIDE_MIN_LENGTH or seq[:_NUCLEOTIDE_HEAD].lstrip(_NUCLEOTIDE_LETTERS):
+            continue
+        if n - len(seq.translate(_NUCLEOTIDES)) >= _NUCLEOTIDE_MIN_FRACTION * n:
+            _warn(
+                f"sequence {sid!r} looks like nucleotides (almost all A/C/G/T/N). "
+                "The hmmer and nw backends number amino-acid sequences, so a "
+                "nucleotide read comes out unannotated (annotated=F). Translate it "
+                "first, or use the igblastn backend, which takes nucleotide input "
+                "and calls germlines and regions but does not number (docs/igblast.md)."
+            )
+            return True
+    return False

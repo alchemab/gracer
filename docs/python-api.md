@@ -29,11 +29,12 @@ They share these parameters:
 | `cdr_definition` | `str \| None` | `None` | CDR/FWR boundaries independent of `scheme`: `imgt`, `kabat`, `chothia`, `chothia_legacy`, `abm`, `contact`, `north`. Region strings, `junction_aa`, `v_region` and `j_region` follow it; numbering, D calls and position fields follow `scheme`. Antibody chains only, apart from `imgt` ([details](numbering-schemes.md#choosing-the-cdr-definition-separately---cdr-definition)) |
 | `restrict` | iterable of `str` | all chains | Chain types to accept: chain codes (`H`, `K`, `L`, `A`, `B`, `G`, `D`) or AIRR loci (`IGH` … `TRD`), any case |
 | `species` | `list[str] \| None` | `None` | Restrict the profile scan and germline calls to these species (case-insensitive, `_` read as a space); `None` uses every species in the database. Also the fastest way to run when the species is known |
-| `assign_germline` | `bool` | `False` | V/J germline calls (implied by the four options below) |
+| `assign_germline` | `bool` | `False` | V/J germline calls (implied by the five options below) |
 | `assign_d_gene` | `bool` | `False` | D calls (IGH, TRB, TRD) |
 | `assign_c_gene` | `bool` | `False` | C gene / isotype; needs the constant region in the input and C genes in the database, which IMGT/GENE-DB builds don't have |
 | `fill_fwr1` | `bool` | `False` | For a domain starting inside IMGT FWR1 (positions 2–26), the missing residues from its V call, as `fwr1_fill_aa` ([details](how_it_works.md#fwr1-fill)) |
 | `mutations` | `bool` | `False` | List differences from the V and J calls as `v_mutations` / `j_mutations` ([details](how_it_works.md#germline-mutations)) |
+| `top_germlines` | `int` | `0` | List each domain's that many best V genes and best J genes, each named by its best allele, as `v_call_top` / `j_call_top` ([details](output-format.md#v-d-j-and-c-calls)) |
 | `backend` | `str` | `"hmmer"` | `"hmmer"`, `"nw"` (faster), `"igblastp"` (amino acid) or `"igblastn"` (nucleotide); the igblast backends ignore `scheme` and the numbering options ([igblast.md](igblast.md)) |
 | `score_threshold` | `float \| None` | `None` | Minimum domain score; `None` uses the backend default, 80 for `hmmer` and a length-scaled ~98 for `nw` ([score thresholds](score_threshold_calibration.md)) |
 | `ncpu` | `int \| None` | `None` | Worker processes; `None` or `0` uses every core |
@@ -96,6 +97,7 @@ One numbered variable domain.
 | `v_aa_mismatch` / `j_aa_mismatch` | `int \| None` | Mismatches against the call; on `hmmer`/`nw`, the positions in `v_mutations` / `j_mutations` |
 | `v_mutations` / `j_mutations` | `list[tuple[str, str, str]] \| None` | With `mutations=True`: `(position, germline residue, query residue)` per difference, positions in the domain's scheme; `[]` for a domain identical to its germline |
 | `v_mutations_ambiguous` / `j_mutations_ambiguous` | `list[str] \| None` | Positions where another tied allele carries the query's residue |
+| `v_call_top` / `j_call_top` | `list[tuple[str, str, float]] \| None` | With `top_germlines`: the best genes as `(species, best allele, identity)`, best first, identities unrounded; `None` when the domain has no germline in its span |
 | `v_region` / `j_region` / `d_region` | `str \| None` | The domain split into V, D and J parts ([CDR3 attribution](#cdr3-attribution)) |
 | `d_call`, `d2_call` | `str \| None` | IGH, TRB, TRD: D allele and the 3′ D of a candidate D-D fusion ([D calls](#d-calls)) |
 | `d_call_species`, `d_call_identity`, `d_aa_mismatch` (and `d2_*`) | | Species, identity and mismatches of the matched CDR3 stretch |
@@ -127,7 +129,7 @@ d.j_region  # FDY + WGQGTLVTVSS
 
 ## Warnings and errors
 
-A run that completes but may not give what was asked for issues a `gracer.GracerWarning` (a `UserWarning`), at most once per call per kind: sequences with characters outside the amino-acid alphabet, domains the scheme could not number, a species × chain filter that matches no profile, C-gene assignment without C-gene references, or a database built by another major gracer version. Use the standard filters, e.g. `warnings.simplefilter("error", gracer.GracerWarning)`; the CLI prints them as `gracer: …` lines.
+A run that completes but may not give what was asked for issues a `gracer.GracerWarning` (a `UserWarning`), at most once per call per kind: sequences with characters outside the amino-acid alphabet, input that looks like nucleotides (almost all A/C/G/T/N; use `igblastn`), domains the scheme could not number, a species × chain filter that matches no profile, C-gene assignment without C-gene references, or a database built by another major gracer version. Use the standard filters, e.g. `warnings.simplefilter("error", gracer.GracerWarning)`; the CLI prints them as `gracer: …` lines.
 
 Errors derive from `GracerError`: `SchemeError` (an unknown scheme or CDR definition, or one that cannot number the requested chains), `DatabaseError` (a missing database or a failed build), `AlignmentError` and `WorkerError` (a worker process of a pooled run was killed or crashed, or failed to start). Misused options raise `TypeError`/`ValueError`. `gracer.__version__` is the installed version.
 
@@ -171,7 +173,7 @@ result.chain_breaks  # [ChainBreak(chain, domain, before, after, distance)]
 result.structure  # the renumbered Bio.PDB Structure
 ```
 
-Renumbers the antibody and TCR chains of a PDB or mmCIF file (optionally gzipped) or a Biopython `Structure` (copied, not modified), as `gracer renumber` does; see the [CLI reference](cli-reference.md#gracer-renumber-renumber-a-structure) for how residues outside a domain, multi-domain chains, missing density and insertion codes are handled. `restrict`, `species`, `score_threshold` and `backend` (`"hmmer"` or `"nw"`) are as for `number()`. `result.residues` lists `ResidueMapping(chain, resname, old_resseq, old_icode, new_resseq, new_icode, domain, locus)`. `result.chains` holds each chain's `SequenceResult` for its deposited sequence, missing residues included when the file lists them (a Biopython structure's `header["missing_residues"]` is read the same way); `result.chain_breaks` lists the gaps it does not account for. A domain that would need a two-letter insertion code, or that the scheme cannot number at all, raises `SchemeError` before anything is renumbered.
+Renumbers the antibody and TCR chains of a PDB or mmCIF file (optionally gzipped) or a Biopython `Structure` (copied, not modified), as `gracer renumber` does; see the [CLI reference](cli-reference.md#gracer-renumber-renumber-a-structure) for how residues outside a domain, multi-domain chains, missing density and insertion codes are handled. `restrict`, `species`, `score_threshold` and `backend` (`"hmmer"` or `"nw"`) are as for `number()`. `result.residues` lists `ResidueMapping(chain, resname, old_resseq, old_icode, new_resseq, new_icode, domain, locus)`. `result.chains` holds each chain's `SequenceResult` for its deposited sequence, missing residues included when the file lists them (a Biopython structure's `header["missing_residues"]` is read the same way); `result.chain_breaks` lists the gaps it does not account for. `result.save(path)` writes PDB or mmCIF by extension; a PDB input saved as PDB keeps its SSBOND, LINK, CONECT and other records, renumbered (see the [CLI reference](cli-reference.md#gracer-renumber-renumber-a-structure) for which), and warns with a `GracerWarning` naming any it leaves out. A domain that would need a two-letter insertion code, or that the scheme cannot number at all, raises `SchemeError` before anything is renumbered.
 
 ---
 

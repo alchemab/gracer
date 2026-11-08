@@ -1,3 +1,5 @@
+# Usage: docker compose run --rm gracer annotate <file>
+# The image's entrypoint is `gracer`, so name the subcommand (annotate, renumber, db, validate).
 services:
   gracer:
     build: .

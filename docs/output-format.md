@@ -12,7 +12,7 @@ An AIRR name is used only where the value means what AIRR defines. AIRR's `v_ide
 
 ## Columns
 
-V/J columns need `--assign-germline`; D columns also `--assign-d-gene`, C columns `--assign-c-gene`; the FWR1-fill columns need `--fill-fwr1` and the mutation columns `--mutations` (both `hmmer`/`nw` only). Region columns need `--regions` or `--cdr-definition`.
+V/J columns need `--assign-germline`; D columns also `--assign-d-gene`, C columns `--assign-c-gene`; the FWR1-fill columns need `--fill-fwr1`, the mutation columns `--mutations` and the top-germline columns `--top-germlines` (all `hmmer`/`nw` only). Region columns need `--regions` or `--cdr-definition`.
 
 ### Sequence and domain
 
@@ -54,6 +54,9 @@ See [Scores](#scores) below.
 | `v_aa_identity`, `j_aa_identity` | Amino-acid identity to the call (`hmmer`, `nw`, `igblastp`). On `hmmer`/`nw`, over the germline positions between the domain's first and last residue, so a truncated read is not penalised for what it never covered |
 | `v_identity`, `j_identity` | `igblastn` only: nucleotide identity of IgBLAST's alignment |
 | `v_aa_mismatch`, `j_aa_mismatch` | Mismatch count. On `hmmer`/`nw`, the positions listed in `*_mutations_aa`: the codons next to the recombination junction and `X` are not counted ([details](how_it_works.md#germline-mutations)) |
+| `v_call_top`, `j_call_top` | With `--top-germlines N`: the N best V genes and N best J genes, best first, scored as `v_call` / `j_call` are. Each gene (the allele name before `*`) appears once, named by its best allele, so the winning gene's other alleles don't fill the list. Equal identities list in allele-name order: where a gene's alleles tie, the first by name stands for it (`v_call` lists them all), and each list starts with the first allele of its call. J ranks within the V call's species, as `j_call` does |
+| `v_call_top_species`, `j_call_top_species` | Species of each entry in `*_call_top`, in the same order |
+| `v_call_top_identities`, `j_call_top_identities` | Identity of each entry in `*_call_top`, in the same order, scored as `*_aa_identity` and rounded to 3 places. The order uses the unrounded values, so equal rounded identities are not necessarily an exact tie |
 | `v_mutations_aa`, `j_mutations_aa` | Differences from the call as germline residue, position in `--scheme`, query residue (`S35T,G58D`; `A82AT` at an insertion code), against the first allele of a tied call |
 | `v_mutations_ambiguous`, `j_mutations_ambiguous` | Positions in `*_mutations_aa` where another tied allele carries the query's residue |
 | `v_numbering_start`, `v_numbering_end` | `hmmer`/`nw`: first and last position of the V region (to the end of FWR3) in `--scheme` |

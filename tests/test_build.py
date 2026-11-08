@@ -367,6 +367,31 @@ def test_ogrdb_lockfile_pins_reach_their_own_loci_entry(tmp_path, monkeypatch):
     }
 
 
+@pytest.mark.offline
+def test_ogrdb_entry_listed_twice_with_different_pins_fails(tmp_path, monkeypatch):
+    """Two items for one label, strain and loci would share one pin slot; a
+    second, different set_versions must not silently replace the first."""
+    from gracer.germline_db.builder.steps import _fetch_sources, _SourcePlan
+    from gracer.germline_db.sources import ogrdb
+
+    monkeypatch.setattr(ogrdb, "main", lambda **_kwargs: (set(), {}))
+    entry = {"label": "Mus musculus", "strains": ["C57BL/6"], "loci": ["IGH"]}
+    plan = _SourcePlan(
+        genedb_entries=[],
+        ogrdb_species=[
+            {**entry, "set_versions": {"Mouse IGH": 3}},
+            {**entry, "set_versions": {"Mouse IGH": 2}},
+        ],
+        ogrdb_version="latest",
+        vquest_species=[],
+        custom_fasta=[],
+        exclude_pseudogenes=True,
+        exclude_partial="5prime",
+    )
+    with pytest.raises(DatabaseError, match=r"strains: \[C57BL/6\]; loci: \[IGH\]\) twice"):
+        _fetch_sources(plan, tmp_path)
+
+
 def test_test_database_uses_the_preset_genedb_release():
     """The suite numbers against the GENE-DB release users get from a preset."""
     cfg = yaml.safe_load((Path(__file__).parent / "test_build_config.yml").read_text())

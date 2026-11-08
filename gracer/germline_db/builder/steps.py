@@ -250,6 +250,12 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
                 loci = item.get("loci")
                 if label:
                     key = (label, item.get("strains"), tuple(loci) if loci else None)
+                    if key in pre_resolved and pre_resolved[key] != item["set_versions"]:
+                        _fail(
+                            f"ogrdb lists {fetch_ogrdb.describe_entry(*key)} twice, with "
+                            f"different set_versions ({pre_resolved[key]} and "
+                            f"{item['set_versions']}); keep one."
+                        )
                     pre_resolved[key] = item["set_versions"]
         with _fetch_errors("OGRDB", "OGRDB"):
             result = fetch_ogrdb.main(

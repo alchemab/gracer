@@ -656,6 +656,31 @@ class TestPathFixUps:
         assert end == anchor + 5 + len(numbered)
 
     @pytest.mark.offline
+    def test_heavy_fwr4_reanchor_takes_the_last_overlapping_motif(self):
+        """A CDR3 ending in WG before a J reading WGTGT gives WGWGTGT: its
+        first W-G-x-G-T hit starts at the CDR3's WG, which the re-anchor took
+        for FWR4 and so left the path alone."""
+        from gracer.numbering import StateVector
+        from gracer.numbering.profile_nw import _fix_heavy_fwr4_anchor
+        from gracer.numbering.profiles import Profile
+        from gracer.numbering.schemes import number_imgt
+
+        prof = Profile("Homo_sapiens_H", 128, np.zeros((20, 128)), None, "Homo sapiens", "H")
+        fwr4 = VH.index("WGQGT")
+        seq = VH[:fwr4] + "WGWGTGT" + VH[fwr4 + 5 :]
+        anchor = seq.index("WGWGTGT")
+        sv = StateVector.from_pairs(
+            [((117 - anchor + 1 + i, "m"), i) for i in range(anchor)]
+            + [((118, "m"), anchor), ((119, "m"), anchor + 1)]
+            + [((120, "i"), anchor + 2), ((120, "i"), anchor + 3)]
+            + [((120 + k, "m"), anchor + 4 + k) for k in range(9)]
+        )
+        numbering, _start, _end = number_imgt(_fix_heavy_fwr4_anchor(sv, seq, prof), seq)
+        numbered = [(p, aa) for p, aa in numbering if p[0] >= 118]
+        assert "".join(aa for _, aa in numbered) == seq[anchor + 2 :][:11]
+        assert all(ins == " " for (_, ins), _ in numbered)
+
+    @pytest.mark.offline
     def test_heavy_fwr4_reanchor_does_not_extend_a_path_that_ended_early(self):
         """A truncated FWR4 before a linker: the path stops at 126, so it is
         laid out again but not lengthened into the linker."""

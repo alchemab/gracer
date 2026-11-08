@@ -2,6 +2,7 @@
 itself, install, lockfiles and progress reporting."""
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -1467,7 +1468,17 @@ def test_metadata_commands_refuse_a_database_mid_install(tmp_path, monkeypatch):
     marker.touch()
     for module in (pipeline, lockfile):
         monkeypatch.setattr(module, "_INSTALL_MARKER", marker)
-    monkeypatch.setattr(gracer.paths, "INSTALL_MARKER", marker)
+    # Modules bind the marker path at import. Imported here, before the patch,
+    # validate's lazy imports would bind the temporary marker for good: only
+    # gracer.paths would be restored, and every later run in the process would
+    # read as an interrupted install. So import them first and patch each copy.
+    import gracer.annotation.igblast
+    import gracer.runner.core  # noqa: F401  (pulls in runner.domains, numbering.hmm)
+
+    real = gracer.paths.INSTALL_MARKER
+    for name, module in list(sys.modules.items()):
+        if name.startswith("gracer") and getattr(module, "INSTALL_MARKER", None) is real:
+            monkeypatch.setattr(module, "INSTALL_MARKER", marker)
 
     with pytest.raises(DatabaseError, match="interrupted while replacing it"):
         pipeline.get_database_info()

@@ -230,6 +230,38 @@ class TestFetchSpeciesStrains:
         kj = (tmp_path / "fasta" / "Mus_musculus_KJ.fasta").read_text()
         assert kj.count(">") == 1  # the strain-free set, written once
 
+    @pytest.mark.parametrize(
+        "species,message",
+        [
+            # The bare IGH entry covers no strain's other loci, so C57BL/6 is
+            # still fetched for them and named.
+            (
+                [
+                    {"label": "Mus musculus", "loci": ["IGH"]},
+                    {"label": "Mus musculus", "strains": ["C57BL/6"]},
+                ],
+                "Fetching OGRDB: Mus musculus (strains=C57BL/6)",
+            ),
+            # A bare entry for every locus covers the strain entry outright.
+            (
+                ["Mus musculus", {"label": "Mus musculus", "strains": ["C57BL/6"]}],
+                "Fetching OGRDB: Mus musculus",
+            ),
+        ],
+    )
+    def test_main_names_the_strains_it_fetches(
+        self, ogrdb, tmp_path, monkeypatch, species, message
+    ):
+        from gracer.germline_db.builder._common import _reporting
+
+        monkeypatch.setattr(
+            ogrdb, "list_ogrdb_species", lambda: [{"label": "Mus musculus", "id": "2"}]
+        )
+        lines: list[str] = []
+        with _reporting(lines.append):
+            ogrdb.main(species=species, output_dir=tmp_path)
+        assert [line.strip() for line in lines if "Fetching OGRDB" in line] == [message]
+
     def test_main_pins_entries_that_differ_only_in_loci_apart(self, ogrdb, tmp_path, monkeypatch):
         monkeypatch.setattr(
             ogrdb, "list_ogrdb_species", lambda: [{"label": "Mus musculus", "id": "2"}]

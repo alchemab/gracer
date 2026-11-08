@@ -37,6 +37,7 @@ from gracer.structure import (
     _check_numberable,
     _deposited,
     _Missing,
+    _one_letter,
     _read,
     renumber,
 )
@@ -419,6 +420,68 @@ class TestPdbRecords:
         records = ["REMARK 500 GEOMETRY\n", "SSBOND   1 CYS H   22    CYS H   92\n"]
         head, _, dropped = _carry_records(records, {})
         assert head == records and not dropped
+
+
+class TestForcefieldNames:
+    """Modelling and MD tools write protonation and bonding states as residue
+    names (AMBER HIE, CYX; CHARMM HSE). Biopython dropped most from the chain,
+    which shifted every number after them, and read HSE as serine."""
+
+    @staticmethod
+    def _rename(tmp_path, mapping):
+        text = gzip.open(IGG, "rt").read()
+        lines = [
+            ln[:17] + mapping[ln[17:20]] + ln[20:]
+            if ln.startswith(("ATOM", "HETATM", "TER")) and ln[17:20] in mapping
+            else ln
+            for ln in text.splitlines(keepends=True)
+        ]
+        path = tmp_path / "renamed.pdb"
+        path.write_text("".join(lines))
+        return renumber(path)
+
+    @staticmethod
+    def _numbers(result):
+        return {
+            (m.chain, m.old_resseq, m.old_icode): (m.new_resseq, m.new_icode)
+            for m in result.residues
+        }
+
+    @pytest.mark.filterwarnings("ignore::gracer.exceptions.GracerWarning")
+    @pytest.mark.parametrize(
+        "mapping",
+        [
+            {"HIS": "HIE", "CYS": "CYX", "ASP": "ASH", "LYS": "LYN"},  # AMBER
+            {"HIS": "HSE", "GLU": "GLH"},  # names the PDB gives other residues
+            {"HIS": "HZZ"},  # a name no table knows: X, but in place
+        ],
+        ids=["amber", "pdb-collisions", "unknown"],
+    )
+    def test_numbers_as_the_standard_names(self, igg, tmp_path, mapping):
+        reference = igg[0]
+        result = self._rename(tmp_path, mapping)
+        assert self._numbers(result) == self._numbers(reference)
+        for chain, ref in reference.chains.items():
+            expected, got = ref.sequence, result.chains[chain].sequence
+            if "HZZ" in mapping.values():
+                # Observed HIS read as X; a missing one (REMARK 465) stays H.
+                assert len(got) == len(expected), chain
+                assert all(g == e or (e, g) == ("H", "X") for g, e in zip(got, expected)), chain
+                assert "X" in got
+            else:
+                assert got == expected, chain
+
+    def test_letters(self):
+        assert [_one_letter(n) for n in ("HIE", "HSE", "HISD", "CYX", "GLH", "ASH")] == list(
+            "HHHCED"
+        )
+        assert _one_letter("MSE") == "M"  # Biopython's table still applies
+        assert _one_letter("XYZ") == "X"
+
+    def test_ligands_stay_out_of_the_chain(self, igg):
+        """The backbone test does not pull in HETATM ligands (1HZH's glycans)."""
+        result = igg[0]
+        assert {"A", "B"}.isdisjoint(result.chains)
 
 
 class TestErrors:

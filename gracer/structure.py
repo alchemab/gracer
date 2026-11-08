@@ -260,9 +260,6 @@ def renumber(
     """
     if backend in ("igblastp", "igblastn"):
         raise GracerError(f"renumber needs a numbering backend (hmmer or nw), not {backend!r}.")
-    from Bio.Data.PDBData import protein_letters_3to1_extended
-    from Bio.PDB.Polypeptide import is_aa
-
     from .runner.core import number
     from .runner.domains import _validate_scheme
 
@@ -283,13 +280,12 @@ def renumber(
     protein: dict[str, list[Any]] = {}
     deposited: dict[str, list[Any]] = {}
     for chain in model:
-        residues = [r for r in chain if is_aa(r)]
+        residues = [r for r in chain if _is_amino_acid(r)]
         if residues:
             protein[chain.id] = residues
             deposited[chain.id] = _deposited(chain.id, residues, missing)
     sequences = [
-        (cid, "".join(protein_letters_3to1_extended.get(r.get_resname().upper(), "X") for r in rs))
-        for cid, rs in deposited.items()
+        (cid, "".join(_one_letter(r.get_resname()) for r in rs)) for cid, rs in deposited.items()
     ]
     # number()'s notices wait until every chain is known to be renumberable:
     # its "domains left out" notice would contradict the error below.
@@ -485,6 +481,47 @@ def _breaks(cid: str, residues: list[Any], domain_of: list[int | None]) -> list[
     return found
 
 
+# Forcefield names for protonation and bonding states (AMBER, CHARMM,
+# GROMACS, MOE), which molecular dynamics and modelling tools write in place
+# of the standard ones. Biopython's table does not know most of them (HIE,
+# CYX), and maps two to other residues: HSE is homoserine and GLH glutamine
+# in the PDB's chemical component dictionary. These take precedence, so a
+# real homoserine (HSE) reads as H: rare in an antibody, unlike CHARMM output.
+_FORCEFIELD_LETTERS = {
+    **dict.fromkeys(
+        ("HID", "HIE", "HIP", "HSD", "HSE", "HSP", "HISD", "HISE", "HISH", "HISA", "HISB"), "H"
+    ),
+    **dict.fromkeys(("CYX", "CYM", "CYS2"), "C"),
+    **dict.fromkeys(("ASH", "ASPH"), "D"),
+    **dict.fromkeys(("GLH", "GLUH"), "E"),
+    **dict.fromkeys(("LYN", "LYSN"), "K"),
+    "ARN": "R",
+    "TYM": "Y",
+}
+_BACKBONE = ("N", "CA", "C")
+
+
+def _one_letter(name: str) -> str:
+    """One-letter code of a residue name; X for one neither table knows."""
+    from Bio.Data.PDBData import protein_letters_3to1_extended
+
+    name = name.strip().upper()
+    return _FORCEFIELD_LETTERS.get(name) or protein_letters_3to1_extended.get(name, "X")
+
+
+def _is_amino_acid(residue: Any) -> bool:
+    """A residue of the protein chain: one Biopython knows as an amino acid
+    (modified ones written as HETATM included), or an ATOM record with a
+    backbone, whatever its name. Without the second test a residue named by
+    a forcefield (HIE, CYX) left the sequence and shifted every number after
+    it."""
+    from Bio.PDB.Polypeptide import is_aa
+
+    if is_aa(residue):
+        return True
+    return residue.id[0] == " " and all(atom in residue for atom in _BACKBONE)
+
+
 def _apply(
     chain: Any,
     residues: list[Any],
@@ -494,10 +531,8 @@ def _apply(
 ) -> list[ResidueMapping]:
     """Rewrite the chain's residue ids; returns a mapping row per protein
     residue and per hetero residue that moved."""
-    from Bio.PDB.Polypeptide import is_aa
-
     taken = set(new_ids)
-    others = [r for r in chain if not is_aa(r)]
+    others = [r for r in chain if not _is_amino_acid(r)]
     other_ids = [r.id[1:] for r in others]
     # A hetero residue whose number a protein residue now holds moves past
     # every number in the chain; the rest keep theirs.

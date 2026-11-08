@@ -185,11 +185,7 @@ class RenumberedStructure:
             cell = header.get("cell")
             if cell is not None:
                 text = _cryst1(cell) + text if fmt == "pdb" else text + _cif_cell(cell)
-        if isinstance(path, (str, Path)):
-            with _open(path, "wt") as fh:
-                fh.write(text)
-        else:
-            path.write(text)
+        _write(path, text)
 
     def save_mapping(self, path: str | Path | IO[str]) -> None:
         """Write ``residues`` as TSV, one row per residue."""
@@ -208,11 +204,7 @@ class RenumberedStructure:
                 )
             )
         text = "\n".join(lines) + "\n"
-        if isinstance(path, (str, Path)):
-            with _open(path, "wt") as fh:
-                fh.write(text)
-        else:
-            path.write(text)
+        _write(path, text)
 
     def _check_pdb_limits(self) -> None:
         for chain in self.structure[0]:
@@ -600,18 +592,7 @@ def _long_insertion_code(domain: Any) -> tuple[int, tuple[int, str]] | None:
 
 # Written by PDBIO, or meaningless once the coordinates are rewritten (MASTER
 # counts records; ANISOU and friends sit between atoms, which PDBIO reorders).
-_COORDINATE_RECORDS = (
-    "ATOM",
-    "HETATM",
-    "ANISOU",
-    "SIGATM",
-    "SIGUIJ",
-    "TER",
-    "MODEL",
-    "ENDMDL",
-    "END",
-    "MASTER",
-)
+_COORDINATE_RECORDS = tuple("ATOM HETATM ANISOU SIGATM SIGUIJ TER MODEL ENDMDL END MASTER".split())
 
 # Each residue a record names: (chain column, resseq slice, icode column).
 _ResidueField = tuple[int, tuple[int, int], int]
@@ -811,6 +792,15 @@ def _format_of(path: str | Path) -> tuple[str, bool]:
             "expected .pdb, .ent, .cif or .mmcif (optionally .gz)."
         )
     return fmt, gz
+
+
+def _write(path: str | Path | IO[str], text: str) -> None:
+    """Write ``text`` to a path (``.gz`` compresses) or an open stream."""
+    if isinstance(path, (str, Path)):
+        with _open(path, "wt") as fh:
+            fh.write(text)
+    else:
+        path.write(text)
 
 
 def _open(path: str | Path, mode: str) -> IO[str]:

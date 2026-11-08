@@ -24,7 +24,7 @@ They share these parameters:
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `sequences` / `input` | iterable of `str` or `(id, str)`, mapping of id to `str`, or `str \| Path` | — | Amino-acid sequences (nucleotide for `backend="igblastn"`), `(id, sequence)` pairs, a dict of id to sequence, or a FASTA/TSV/CSV/Parquet path (optionally `.gz`) |
+| `sequences` / `input` | iterable of `str`, or `str \| Path` | — | Amino-acid sequences (nucleotide for `backend="igblastn"`), or a FASTA/TSV/CSV/Parquet path (optionally `.gz`) |
 | `scheme` | `str` | `"imgt"` | `imgt`, `chothia`, `chothia_legacy`, `kabat`, `martin`, `aho` ([numbering-schemes.md](numbering-schemes.md)) |
 | `cdr_definition` | `str \| None` | `None` | CDR/FWR boundaries independent of `scheme`: `imgt`, `kabat`, `chothia`, `chothia_legacy`, `abm`, `contact`, `north`. Region strings, `junction_aa`, `v_region` and `j_region` follow it; numbering, D calls and position fields follow `scheme`. Antibody chains only, apart from `imgt` ([details](numbering-schemes.md#choosing-the-cdr-definition-separately---cdr-definition)) |
 | `restrict` | iterable of `str` | all chains | Chain types to accept: chain codes (`H`, `K`, `L`, `A`, `B`, `G`, `D`) or AIRR loci (`IGH` … `TRD`), any case |
@@ -40,7 +40,6 @@ They share these parameters:
 | `ncpu` | `int \| None` | `None` | Worker processes; `None` or `0` uses every core |
 | `batch_size` | `int` | `2000` | Sequences per batch; bounds the memory of `stream()` and `annotate()` |
 | `sequence_column` | `str` | `"sequence_aa"` | Sequence column of a TSV/CSV/Parquet input |
-| `id_column` | `str` | `"sequence_id"` | ID column of a tabular input; the row index is used when it is absent or a cell is empty |
 
 Options are checked before any input is read: a bad `scheme`, `restrict`, `species` (a bare string or a species not in the database), `batch_size` or `ncpu` raises at once, as do an input path that does not exist (`FileNotFoundError`) and a TCR chain in `restrict` that the `scheme` (other than IMGT or AHo) or the `cdr_definition` (other than IMGT) cannot number (`SchemeError`). `annotate()` also rejects an `outfile` whose suffix is not `.tsv`, `.csv` (either optionally `.gz`) or `.parquet`, and one that is the input file.
 
@@ -58,7 +57,7 @@ One per input sequence.
 
 | Attribute | Description |
 | --- | --- |
-| `sequence_id` | The FASTA description's first token, the tabular `id_column` value (else the row index), the ID of an `(id, sequence)` pair, or the index of a plain sequence; always a string, so `007` keeps its zeros |
+| `sequence_id` | The record's 0-based position in the input (an `int`), whatever the input shape. Unique per input record: join output back to input row *i* on `sequence_id == i` ([output-format.md](output-format.md#joining-output-to-input)) |
 | `sequence` | The input sequence (the nucleotide read on `igblastn`) |
 | `domains` | `list[DomainResult]`, N to C; empty when nothing was numbered |
 | `unnumbered_domains` | Domains found but not numbered: a CDR too long for the scheme's insertion codes ([long CDRs](numbering-schemes.md#long-cdrs-and-insertion-codes)), or a shark VNAR hit under a non-IMGT scheme or CDR definition |

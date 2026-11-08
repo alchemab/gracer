@@ -18,11 +18,11 @@ from .rows import _final_columns
 _BATCH = 2_000
 
 
-def _labelled(results: Iterable["SequenceResult"]) -> Iterator[tuple[str, "SequenceResult"]]:
+def _labelled(results: Iterable["SequenceResult"]) -> Iterator[tuple[int, "SequenceResult"]]:
     """``(sequence_id, result)`` pairs for the writer; a result without an ID
     is labelled with its 0-based index, as :func:`to_dataframe` does."""
     for i, res in enumerate(results):
-        yield (res.sequence_id if res.sequence_id is not None else str(i)), res
+        yield (res.sequence_id if res.sequence_id is not None else i), res
 
 
 def _row_batches(

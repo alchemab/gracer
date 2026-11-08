@@ -127,7 +127,7 @@ def test_bad_count_is_rejected(bad):
 
 def test_annotate_writes_parallel_columns(tmp_path):
     out = tmp_path / "out.tsv"
-    annotate([("h", _VH)], str(out), ncpu=1, species=_HUMAN, top_germlines=3)
+    annotate([_VH], str(out), ncpu=1, species=_HUMAN, top_germlines=3)
     (row,) = csv.DictReader(out.read_text().splitlines(), delimiter="\t")
     for column in ("v_call_top", "j_call_top"):
         names = row[column].split(",")
@@ -139,7 +139,7 @@ def test_annotate_writes_parallel_columns(tmp_path):
     assert row["j_call_top"].split(",")[0] == row["j_call"].split(",")[0]
 
     plain = tmp_path / "plain.tsv"
-    annotate([("h", _VH)], str(plain), ncpu=1, species=_HUMAN, assign_germline=True)
+    annotate([_VH], str(plain), ncpu=1, species=_HUMAN, assign_germline=True)
     header = plain.read_text().splitlines()[0].split("\t")
     assert not any("_top" in c and c != "top_score" for c in header)
 

@@ -299,15 +299,14 @@ class TestPooledStreamMatchesSerial:
             assert out.read_bytes() == ref.read_bytes(), f"pooled call {i} diverged"
 
     @pytest.mark.parametrize("backend", ["hmmer", "nw"])
-    def test_stream_pairs_generator(self, small_stream_pool, backend):
+    def test_stream_generator(self, small_stream_pool, backend):
         from gracer import stream
 
-        pairs = [(f"s{i}", s) for i, s in enumerate(_STREAM_SEQS)]
-        serial = list(stream(pairs, ncpu=1, backend=backend, batch_size=10))
-        pooled = list(stream(iter(pairs), ncpu=4, backend=backend, batch_size=10))
+        serial = list(stream(_STREAM_SEQS, ncpu=1, backend=backend, batch_size=10))
+        pooled = list(stream(iter(_STREAM_SEQS), ncpu=4, backend=backend, batch_size=10))
 
         assert ("grow", 4) in small_stream_pool
-        assert [r.sequence_id for r in pooled] == [i for i, _ in pairs]
+        assert [r.sequence_id for r in pooled] == list(range(len(_STREAM_SEQS)))
         for a, b in zip(serial, pooled):
             assert [(d.chain_type, d.start, d.end, list(d.numbering)) for d in a.domains] == [
                 (d.chain_type, d.start, d.end, list(d.numbering)) for d in b.domains

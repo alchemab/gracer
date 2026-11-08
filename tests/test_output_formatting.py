@@ -63,10 +63,10 @@ def test_position_cells_dash_gaps_and_blank_the_unobserved():
 
     num = _CompactNumbering.from_pairs([((1, " "), "E"), ((2, " "), "-"), ((3, "A"), "Q")])
     cols = Columns(
-        {"sequence_id": ["a", "b"]}, [num.pos.tobytes(), None], [num.ins, None], [num.aa, None]
+        {"sequence_id": [0, 1]}, [num.pos.tobytes(), None], [num.ins, None], [num.aa, None]
     )
     text = delimited_text(cols, ["sequence_id"], ["1", "2", "3A", "4"], "\t")
-    assert text.splitlines() == ["a\tE\t-\tQ\t", "b\t\t\t\t"]
+    assert text.splitlines() == ["0\tE\t-\tQ\t", "1\t\t\t\t"]
     table = parquet_table(cols, ["sequence_id"], ["1", "2", "3A", "4"])
     assert table.column("2").to_pylist() == ["-", None]  # a gap, then not observed
     assert table.column("4").to_pylist() == [None, None]
@@ -76,8 +76,8 @@ def test_an_insertion_code_inside_the_stretch_is_a_gap():
     from gracer.numbering.compact import _CompactNumbering
 
     num = _CompactNumbering.from_pairs([((1, " "), "E"), ((2, " "), "V")])
-    cols = Columns({"sequence_id": ["a"]}, [num.pos.tobytes()], [num.ins], [num.aa])
-    assert delimited_text(cols, ["sequence_id"], ["1", "1A", "2", "3"], "\t") == "a\tE\t-\tV\t\n"
+    cols = Columns({"sequence_id": [0]}, [num.pos.tobytes()], [num.ins], [num.aa])
+    assert delimited_text(cols, ["sequence_id"], ["1", "1A", "2", "3"], "\t") == "0\tE\t-\tV\t\n"
     assert parquet_table(cols, ["sequence_id"], ["1", "1A", "2", "3"]).column("1A").to_pylist() == [
         "-"
     ]

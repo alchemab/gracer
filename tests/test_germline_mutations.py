@@ -76,7 +76,7 @@ def test_a_stop_in_v_is_a_mutation_to_star(tmp_path):
     seq = _VH.replace("FSSYAMS", "F*SYAMS")
     assert ("35", "S", "*") in _domain(seq).v_mutations
     out = tmp_path / "out.tsv"
-    annotate([("s", seq)], str(out), ncpu=1, species=_HUMAN, mutations=True)
+    annotate([seq], str(out), ncpu=1, species=_HUMAN, mutations=True)
     assert len(out.read_text().splitlines()) == 2
     (row,) = csv.DictReader(open(out), delimiter="\t")
     assert "S35*" in row["v_mutations_aa"].split(",")
@@ -180,14 +180,14 @@ def test_ambiguous_lists_positions_a_tied_allele_carries():
 def test_annotate_writes_the_columns(tmp_path):
     seq = _VH.replace("FSSYAMS", "FSTYAMS").replace("YFDYW", "YFDNW")
     out = tmp_path / "out.tsv"
-    annotate([("m", seq), ("g", _VH)], str(out), ncpu=1, species=_HUMAN, mutations=True)
-    rows = {r["sequence_id"]: r for r in csv.DictReader(open(out), delimiter="\t")}
-    assert rows["m"]["v_mutations_aa"] == "S36T"
-    assert rows["m"]["j_mutations_aa"] == "Y117N"
-    assert rows["g"]["v_mutations_aa"] == ""
-    assert "v_mutations_ambiguous" in rows["m"]
+    annotate([seq, _VH], str(out), ncpu=1, species=_HUMAN, mutations=True)
+    mutated, germline = csv.DictReader(open(out), delimiter="\t")
+    assert mutated["v_mutations_aa"] == "S36T"
+    assert mutated["j_mutations_aa"] == "Y117N"
+    assert germline["v_mutations_aa"] == ""
+    assert "v_mutations_ambiguous" in mutated
 
     plain = tmp_path / "plain.tsv"
-    annotate([("g", _VH)], str(plain), ncpu=1, species=_HUMAN, assign_germline=True)
+    annotate([_VH], str(plain), ncpu=1, species=_HUMAN, assign_germline=True)
     header = open(plain).readline().split("\t")
     assert "v_mutations_aa" not in header

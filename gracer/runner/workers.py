@@ -157,7 +157,7 @@ def _combine_row_outputs(outputs: list[_RowOutput]) -> _RowOutput:
 
 def _row_batch(
     out: _RowOutput,
-    ids: list[str],
+    ids: list[int],
     batch_to_unique: list[int],
 ) -> _RowBatch:
     """Map each input sequence, in input order, to its ID and its unique

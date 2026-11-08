@@ -5,7 +5,7 @@ streaming path.
 
 import os
 from pathlib import Path
-from typing import Any, Callable, Iterable, Iterator, Mapping
+from typing import Any, Callable, Iterable, Iterator
 
 from ..io import _check_not_input, _infer_output_format, _iter_id_seq_pairs
 from ..models import SequenceResult
@@ -132,7 +132,7 @@ def _tick_results(
 
 
 def annotate(
-    input: "Mapping[str, str] | Iterable[str] | Iterable[tuple[str, str]] | str | Path",
+    input: "Iterable[str] | str | Path",
     outfile: "str | os.PathLike[str]",
     ncpu: int | None = None,
     scheme: str = "imgt",
@@ -149,14 +149,13 @@ def annotate(
     batch_size: int = 2_000,
     backend: str = "hmmer",
     sequence_column: str = "sequence_aa",
-    id_column: str = "sequence_id",
     annotate_regions: bool = False,
     progress: "Callable[[int], None] | None" = None,
 ) -> None:
     """End-to-end file-in-file-out: reads ``input`` (FASTA/CSV/TSV/Parquet
-    path, iterable of sequences, iterable of ``(id, seq)`` tuples, or a mapping
-    of id to sequence), streams
-    through gracer, and writes AIRR-format ``outfile``.
+    path, or an iterable of sequences), streams through gracer, and writes
+    AIRR-format ``outfile``. Each row's ``sequence_id`` is its input record's
+    0-based position.
 
     Output format is inferred from ``outfile``'s suffix:
     ``.tsv[.gz]`` → TSV, ``.csv[.gz]`` → CSV, ``.parquet`` → Parquet.
@@ -188,7 +187,7 @@ def annotate(
         # the SequenceResult path below, which igblast still uses.
         pool_holder: dict[str, Any] = {}
         batches = _stream_iter(
-            _iter_id_seq_pairs(input, sequence_column, id_column),
+            _iter_id_seq_pairs(input, sequence_column),
             call,
             assign_germline=assign_germline,
             assign_d_gene=assign_d_gene,
@@ -226,9 +225,7 @@ def annotate(
     }[fmt]
 
     # igblast reads none of the numbering options.
-    results = _stream_iter(
-        _iter_id_seq_pairs(input, sequence_column, id_column), call, batch_size=batch_size
-    )
+    results = _stream_iter(_iter_id_seq_pairs(input, sequence_column), call, batch_size=batch_size)
     if progress is not None:
         results = _tick_results(results, progress)
     writer(results, outfile, annotate_regions=annotate_regions)

@@ -65,7 +65,7 @@ class _RowBatch:
 
     blobs: list[bytes]
     offsets: list[int]
-    order: list[tuple[str, int]]
+    order: list[tuple[int, int]]
     row_counts: list[int]
     layouts: set[Layout]
     present: set[str]
@@ -77,7 +77,7 @@ class _RowBatch:
 # (blobs it needs, keyed by blob index; that batch's blob offsets; the
 # (sequence_id, unique_index) of the inputs the range touches; and the range
 # start/end within those inputs' rows).
-_Segment = tuple[dict[int, bytes], list[int], list[tuple[str, int]], int, int]
+_Segment = tuple[dict[int, bytes], list[int], list[tuple[int, int]], int, int]
 
 
 def _segment_columns(segment: _Segment) -> Columns:
@@ -101,7 +101,7 @@ def _segment_columns(segment: _Segment) -> Columns:
         base += len(cols)
     batch = concat(decoded)
     rows: list[int] = []
-    ids: list[str] = []
+    ids: list[int] = []
     for seq_id, u in order:
         j = bisect.bisect_right(offsets, u) - 1
         starts = first_row[j]

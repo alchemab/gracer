@@ -284,7 +284,7 @@ def renumber(
     with warnings.catch_warnings(record=True) as notices:
         warnings.simplefilter("always")
         results = number(
-            sequences,
+            [seq for _, seq in sequences],
             ncpu=1,
             scheme=scheme,
             restrict=restrict,

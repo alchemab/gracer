@@ -385,7 +385,7 @@ for result in stream(sequences, scheme="imgt", ncpu=4):
 
 | | `number` | `stream` |
 |---|---|---|
-| Input | List, FASTA/CSV/TSV/Parquet path, `(id, sequence)` pairs | The same, or any iterable (generator) |
+| Input | List, FASTA/CSV/TSV/Parquet path | The same, or any iterable (generator) |
 | Deduplication | Global across the input | Per batch |
 | Peak memory | O(N): every result held | O(`batch_size`): one batch at a time |
 | Returns | `GracerResults` | Iterator of `SequenceResult` |

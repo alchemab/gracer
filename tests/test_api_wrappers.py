@@ -15,7 +15,7 @@ from gracer import (
     number_dataframe,
     stream,
 )
-from gracer.io import _stream_id_seq_from_file
+from gracer.io import _stream_seqs_from_file
 
 
 class TestStreamGracerFromFile:
@@ -52,7 +52,7 @@ class TestStreamGracerFromFile:
         p = tmp_path / name
         data = f"\ufeff>vh\n{VH}\n>vl\n{VL}\n".encode()
         p.write_bytes(gzip.compress(data) if name.endswith(".gz") else data)
-        assert [i for i, _ in _stream_id_seq_from_file(p)] == ["vh", "vl"]
+        assert list(_stream_seqs_from_file(p)) == [VH, VL]
 
     @pytest.mark.offline
     def test_fasta_gz_suffix_in_any_case(self, tmp_path):
@@ -60,12 +60,13 @@ class TestStreamGracerFromFile:
 
         p = tmp_path / "in.fasta.GZ"
         p.write_bytes(gzip.compress(f">vh\n{VH}\n".encode()))
-        assert list(_stream_id_seq_from_file(p)) == [("vh", VH)]
+        assert list(_stream_seqs_from_file(p)) == [VH]
 
     @pytest.mark.offline
     def test_fasta_is_read_as_utf8_whatever_the_locale(self, tmp_path, monkeypatch):
-        """A Windows locale codec read a UTF-8 header as mojibake; the partial
-        stands in for one on any platform."""
+        """A Windows locale codec cannot decode every UTF-8 header (cp1252 has
+        no byte 0x81, the second byte of "ā"); the partial stands in for one
+        on any platform."""
         import builtins
         import functools
 
@@ -75,8 +76,8 @@ class TestStreamGracerFromFile:
             gracer.io, "open", functools.partial(builtins.open, encoding="cp1252"), raising=False
         )
         p = tmp_path / "in.fasta"
-        p.write_bytes(f">żółw d\n{VH}\n".encode())
-        assert [i for i, _ in _stream_id_seq_from_file(p)] == ["żółw"]
+        p.write_bytes(f">ā d\n{VH}\n".encode())
+        assert list(_stream_seqs_from_file(p)) == [VH]
 
     @pytest.mark.parametrize("suffix", [".fa", ".faa", ".fna"])
     def test_every_fasta_suffix_reads_as_fasta(self, tmp_path, suffix):
@@ -206,22 +207,23 @@ class TestAnnotateDataframe:
         assert list(out["sequence_aa"]) == [VH, VL]
 
 
-def _pandas_reference(path: Path, sep: str) -> list[tuple[str, str]]:
+def _pandas_reference(path: Path, sep: str) -> list[str]:
     """The pandas reader gracer used before pyarrow, as the parity oracle."""
     import pandas as pd
 
     from gracer.io import _cell_text
 
-    header = pd.read_csv(path, sep=sep, nrows=0)
-    has_id = "sequence_id" in header.columns
-    cols = ["sequence_aa", "sequence_id"] if has_id else ["sequence_aa"]
-    out: list[tuple[str, str]] = []
+    out: list[str] = []
     for chunk in pd.read_csv(
-        path, sep=sep, usecols=cols, chunksize=3, dtype=str, keep_default_na=False
+        path,
+        sep=sep,
+        usecols=["sequence_aa"],
+        chunksize=3,
+        dtype=str,
+        keep_default_na=False,
+        index_col=False,
     ):
-        ids = chunk["sequence_id"].tolist() if has_id else [None] * len(chunk)
-        for sid, seq in zip(ids, chunk["sequence_aa"].tolist()):
-            out.append((_cell_text(sid) or str(len(out)), _cell_text(seq)))
+        out.extend(_cell_text(seq) for seq in chunk["sequence_aa"].tolist())
     return out
 
 
@@ -237,6 +239,8 @@ _CSV_CASES = {
     "no id column": "sequence_aa,other\nEVQL,1\nQVQL,2\n",
     "duplicate header": "sequence_id,sequence_aa,sequence_aa\na,EVQL,QVQL\n",
     "short row": "sequence_id,sequence_aa,x\na,EVQL\nb,QVQL,1\n",
+    "short row without id": "sequence_aa,sequence_id\nEVQL\nQVQL,b\n",
+    "short row without sequence": "sequence_id,sequence_aa\na\nb,QVQL\n",
     "long row": "sequence_id,sequence_aa\na,EVQL,extra\nb,QVQL\n",
     "ragged after many rows": "sequence_id,sequence_aa\n" + _GOOD + "bad,EVQL,extra\n" + _GOOD,
 }
@@ -244,7 +248,8 @@ _CSV_CASES = {
 
 class TestCsvParity:
     """CSV/TSV are read with pyarrow, falling back to pandas for ragged rows;
-    the pairs must match what the pandas reader gave."""
+    the sequences must match what the pandas reader gave, record for record,
+    and stdin TSV must give the same sequences as a file."""
 
     @pytest.mark.parametrize("gz", [False, True])
     @pytest.mark.parametrize("case", list(_CSV_CASES))
@@ -261,18 +266,42 @@ class TestCsvParity:
         p.write_bytes(gzip.compress(data) if gz else data)
         plain = tmp_path / "plain.csv"
         plain.write_bytes(data)
-        assert list(_stream_id_seq_from_file(p)) == _pandas_reference(plain, ",")
+        assert list(_stream_seqs_from_file(p)) == _pandas_reference(plain, ",")
 
     def test_tsv_matches_pandas(self, tmp_path):
         p = tmp_path / "in.tsv"
         p.write_text("sequence_id\tsequence_aa\n007\tEVQL\n\tQVQL\nc\tEV,QL\n")
-        assert list(_stream_id_seq_from_file(p)) == _pandas_reference(p, "\t")
+        assert list(_stream_seqs_from_file(p)) == _pandas_reference(p, "\t")
+
+    @pytest.mark.parametrize("case", list(_CSV_CASES) + ["blank lines"])
+    def test_stdin_matches_file(self, tmp_path, monkeypatch, case):
+        # Stdin TSV has its own reader (the csv module); it must give the
+        # sequences file input gives. PR #9 fixed a short row that only it broke.
+        import io
+        import sys
+
+        import gracer.io as gio
+        from gracer.cli.run import _stdin_sequences
+
+        monkeypatch.setattr(gio, "_CSV_BLOCK_BYTES", 128)
+        text = (
+            "sequence_id,sequence_aa\na,EVQL\n\n\nb,QVQL\n"
+            if case == "blank lines"
+            else _CSV_CASES[case]
+        )
+        # The CSV cases as TSV: a quoted comma becomes a quoted tab.
+        data = text.replace(",", "\t").encode("utf-8")
+        p = tmp_path / "in.tsv"
+        p.write_bytes(data)
+        monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(data)))
+        from_stdin = list(_stdin_sequences("sequence_aa"))
+        assert from_stdin == list(_stream_seqs_from_file(p))
 
     def test_empty_file_names_the_missing_column(self, tmp_path):
         p = tmp_path / "empty.csv"
         p.write_text("")
         with pytest.raises(ValueError, match="sequence_aa"):
-            list(_stream_id_seq_from_file(p))
+            list(_stream_seqs_from_file(p))
 
     def test_reading_csv_does_not_import_pandas(self, tmp_path):
         import subprocess
@@ -282,8 +311,8 @@ class TestCsvParity:
         p.write_text("sequence_id,sequence_aa\na,EVQL\n")
         code = (
             "import sys\n"
-            "from gracer.io import _stream_id_seq_from_file\n"
-            f"assert list(_stream_id_seq_from_file({str(p)!r})) == [('a', 'EVQL')]\n"
+            "from gracer.io import _stream_seqs_from_file\n"
+            f"assert list(_stream_seqs_from_file({str(p)!r})) == ['EVQL']\n"
             "print('pandas' in sys.modules)"
         )
         done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
@@ -321,7 +350,7 @@ class TestChunkedTabularReads:
 
         monkeypatch.setattr(pacsv, "open_csv", spy)
         monkeypatch.setattr(gio, "_CSV_BLOCK_BYTES", 1_024)
-        out = list(_stream_id_seq_from_file(p, id_column=None))
+        out = list(_stream_seqs_from_file(p))
         assert len(out) == 2_000
         assert len(batches) > 1 and sum(batches) == 2_000
 
@@ -340,7 +369,7 @@ class TestChunkedTabularReads:
             return real_iter_batches(self, *args, **kwargs)
 
         monkeypatch.setattr(pq.ParquetFile, "iter_batches", spy)
-        out = list(_stream_id_seq_from_file(p, id_column=None, chunk_size=8))
+        out = list(_stream_seqs_from_file(p, chunk_size=8))
         assert len(out) == 25
         assert seen and seen[0].get("batch_size") == 8
         assert seen[0].get("columns") == ["sequence_aa"]
@@ -356,7 +385,7 @@ class TestChunkedTabularReads:
         monkeypatch.setattr(pacsv, "open_csv", lambda *a, **k: body_reads.append(a))
         monkeypatch.setattr(pd, "read_csv", lambda *a, **k: body_reads.append(a))
         with pytest.raises(ValueError, match="sequence_aa"):
-            list(_stream_id_seq_from_file(p, id_column=None))
+            list(_stream_seqs_from_file(p))
         assert not body_reads, "the body read started before column validation failed"
 
     def test_row_count_across_many_chunks(self, tmp_path):
@@ -366,7 +395,7 @@ class TestChunkedTabularReads:
         n = 3_005
         p = tmp_path / "big.csv"
         pd.DataFrame({"sequence_aa": ["ACDEF"] * n}).to_csv(p, index=False)
-        assert sum(1 for _ in _stream_id_seq_from_file(p, id_column=None, chunk_size=1_000)) == n
+        assert sum(1 for _ in _stream_seqs_from_file(p, chunk_size=1_000)) == n
 
 
 class TestMissingSequences:
@@ -389,8 +418,8 @@ class TestMissingSequences:
         else:
             df.to_csv(p, index=False, sep="\t" if suffix == ".tsv" else ",")
         results = list(stream(p, backend=backend, ncpu=1))
-        # A missing ID falls back to the row index; "007" stays text.
-        assert [r.sequence_id for r in results] == ["a", "b", "2", "007"]
+        # The sequence_id column is not read: IDs are row positions.
+        assert [r.sequence_id for r in results] == [0, 1, 2, 3]
         assert [r.sequence for r in results] == [VH, "", VL, ""]
         assert [bool(r.domains) for r in results] == [True, False, True, False]
 
@@ -414,7 +443,7 @@ class TestMissingSequences:
         out = tmp_path / "out.tsv"
         annotate(str(src), str(out), ncpu=1, backend="nw")
         rows = pd.read_csv(out, sep="\t", dtype=str, keep_default_na=False)
-        assert rows.sequence_id.tolist() == ["a", "b"]
+        assert rows.sequence_id.tolist() == ["0", "1"]
         assert rows.annotated.tolist() == ["T", "F"]
         assert rows.sequence_aa.tolist() == [VH, ""]
 
@@ -437,19 +466,19 @@ class TestUnalignableSequences:
 
     @pytest.mark.parametrize("backend", ["hmmer", "nw"])
     def test_left_unannotated_and_the_rest_numbered(self, backend):
-        pairs = [("good", VH), *self.BAD.items(), ("light", VL)]
-        results = number(pairs, backend=backend, ncpu=1)
-        assert [r.sequence_id for r in results] == [i for i, _ in pairs]
-        assert [r.sequence for r in results] == [s for _, s in pairs]
+        seqs = [VH, *self.BAD.values(), VL]
+        results = number(seqs, backend=backend, ncpu=1)
+        assert [r.sequence_id for r in results] == list(range(len(seqs)))
+        assert [r.sequence for r in results] == seqs
         assert [bool(r.domains) for r in results] == [True] + [False] * len(self.BAD) + [True]
 
     def test_warns_naming_the_first_bad_sequence(self):
         from gracer import GracerWarning
 
         with pytest.warns(GracerWarning, match="not an amino-acid code") as caught:
-            number([("good", VH), ("digit", self.BAD["digit"])], backend="nw", ncpu=1)
+            number([VH, self.BAD["digit"]], backend="nw", ncpu=1)
         messages = [str(w.message) for w in caught if "amino-acid code" in str(w.message)]
-        assert len(messages) == 1 and "'digit' contains '1'" in messages[0]
+        assert len(messages) == 1 and "sequence 1 contains '1'" in messages[0]
         assert "alignment gaps" not in messages[0]
 
     @pytest.mark.parametrize("key", ["gap", "dot"])
@@ -458,15 +487,15 @@ class TestUnalignableSequences:
         from gracer import GracerWarning
 
         with pytest.warns(GracerWarning, match="Remove alignment gaps before numbering"):
-            number([(key, self.BAD[key])], backend="nw", ncpu=1)
+            number([self.BAD[key]], backend="nw", ncpu=1)
 
     def test_stream_warns_once_per_call(self):
         """stream() checks batch by batch; once it has warned it stops looking."""
         from gracer import GracerWarning, stream
 
-        pairs = [("digit", self.BAD["digit"]), ("blank", self.BAD["blank"])]
+        seqs = [self.BAD["digit"], self.BAD["blank"]]
         with pytest.warns(GracerWarning) as caught:
-            list(stream(pairs, backend="nw", ncpu=1, batch_size=1))
+            list(stream(seqs, backend="nw", ncpu=1, batch_size=1))
         assert sum("amino-acid code" in str(w.message) for w in caught) == 1
 
     def test_alphabet(self):
@@ -494,9 +523,9 @@ class TestNucleotideInput:
         from gracer import GracerWarning
 
         with pytest.warns(GracerWarning, match="looks like nucleotides") as caught:
-            results = number([("good", VH), ("read", self.NT)], backend=backend, ncpu=1)
+            results = number([VH, self.NT], backend=backend, ncpu=1)
         messages = [str(w.message) for w in caught if "nucleotides" in str(w.message)]
-        assert len(messages) == 1 and "'read'" in messages[0] and "igblastn" in messages[0]
+        assert len(messages) == 1 and "sequence 1 " in messages[0] and "igblastn" in messages[0]
         assert [bool(r.domains) for r in results] == [True, False]
 
     def test_lowercase_and_n_count(self):
@@ -531,106 +560,66 @@ class TestNucleotideInput:
 
 
 class TestStreamSequenceIds:
-    """stream() labels each result with its input ID, in order, across all
-    input shapes."""
+    """stream() labels each result with its 0-based input position, in order."""
 
     def test_iterable_of_str_uses_index_ids(self):
         results = list(stream([VH, VL], backend="nw"))
-        assert [r.sequence_id for r in results] == ["0", "1"]
+        assert [r.sequence_id for r in results] == [0, 1]
         assert all(isinstance(r, SequenceResult) for r in results)
-
-    def test_iterable_of_pairs_passes_ids_through(self):
-        results = list(stream([("h1", VH), ("l1", VL)], backend="nw"))
-        assert [r.sequence_id for r in results] == ["h1", "l1"]
-
-    def test_two_item_lists_are_pairs(self):
-        """``df[["id", "seq"]].values.tolist()`` gives lists, not tuples."""
-        results = list(stream([["h1", VH], ["l1", VL]], backend="nw"))
-        assert [r.sequence_id for r in results] == ["h1", "l1"]
-        assert all(r.domains for r in results)
-
-    def test_mapping_reads_id_to_sequence(self):
-        """Iterating a dict gives its keys, which were numbered as sequences."""
-        results = list(stream({"h1": VH, "l1": VL}, backend="nw"))
-        assert [r.sequence_id for r in results] == ["h1", "l1"]
-        assert [r.sequence for r in results] == [VH, VL]
-        assert all(r.domains for r in results)
-
-    def test_number_accepts_a_mapping(self):
-        results = number({"h1": VH, "l1": VL}, backend="nw", ncpu=1)
-        assert [r.sequence_id for r in results] == ["h1", "l1"]
-        assert all(r.domains for r in results)
-
-    def test_missing_pair_id_falls_back_to_the_index(self):
-        results = list(stream([("h1", VH), (None, VL)], backend="nw"))
-        assert [r.sequence_id for r in results] == ["h1", "1"]
 
     def test_single_sequence_string_names_the_mistake(self):
         with pytest.raises(FileNotFoundError, match="looks like a single sequence"):
             list(stream(VH, backend="nw"))
 
-    def test_fasta_path_uses_description_token(self, tmp_path):
+    def test_fasta_path_ids_are_record_positions(self, tmp_path):
         p = tmp_path / "in.fasta"
         p.write_text(f">heavy_chain some description\n{VH}\n>light_chain\n{VL}\n")
         results = list(stream(p, backend="nw"))
-        assert [r.sequence_id for r in results] == ["heavy_chain", "light_chain"]
+        assert [r.sequence_id for r in results] == [0, 1]
 
-    def test_csv_path_uses_sequence_id_column_when_present(self, tmp_path):
+    @pytest.mark.parametrize("suffix", [".csv", ".parquet"])
+    def test_tabular_sequence_id_column_is_not_read(self, tmp_path, suffix):
         import pandas as pd
 
-        p = tmp_path / "in.csv"
-        pd.DataFrame({"sequence_id": ["s_H", "s_L"], "sequence_aa": [VH, VL]}).to_csv(
-            p, index=False
-        )
+        p = tmp_path / f"in{suffix}"
+        df = pd.DataFrame({"sequence_id": ["s_H", "s_L"], "sequence_aa": [VH, VL]})
+        df.to_csv(p, index=False) if suffix == ".csv" else df.to_parquet(p, index=False)
         results = list(stream(p, backend="nw"))
-        assert [r.sequence_id for r in results] == ["s_H", "s_L"]
-
-    def test_csv_path_falls_back_to_row_index(self, tmp_path):
-        import pandas as pd
-
-        p = tmp_path / "in.csv"
-        pd.DataFrame({"sequence_aa": [VH, VL]}).to_csv(p, index=False)
-        results = list(stream(p, backend="nw"))
-        assert [r.sequence_id for r in results] == ["0", "1"]
-
-    def test_parquet_path_uses_sequence_id_column_when_present(self, tmp_path):
-        import pandas as pd
-
-        p = tmp_path / "in.parquet"
-        pd.DataFrame({"sequence_id": ["p_H", "p_L"], "sequence_aa": [VH, VL]}).to_parquet(
-            p, index=False
-        )
-        results = list(stream(p, backend="nw"))
-        assert [r.sequence_id for r in results] == ["p_H", "p_L"]
+        assert [r.sequence_id for r in results] == [0, 1]
 
     @pytest.mark.offline
-    @pytest.mark.parametrize("fmt", ["csv", "tsv", "parquet", "ragged csv"])
-    def test_id_column_may_be_the_sequence_column(self, tmp_path, fmt):
-        """Selecting the sequence column twice gave pyarrow a duplicate field,
-        which its CSV reader then refused to pick from. The ragged file goes
-        through the pandas fallback."""
-        import pandas as pd
+    def test_ids_are_exact_across_the_ragged_row_fallback(self, tmp_path, monkeypatch):
+        """pandas takes over mid-file at the first ragged row; it must resume
+        at the next record, with blank lines and a quoted multi-line cell
+        before it counted once or not at all, as pyarrow counts them."""
+        import gracer.io as gio
 
-        df = pd.DataFrame({"sequence_id": ["a", "b"], "sequence_aa": [VH, VL]})
-        p = tmp_path / f"in.{fmt.split()[-1]}"
-        if fmt == "parquet":
-            df.to_parquet(p, index=False)
-        elif fmt == "ragged csv":
-            p.write_text(f"sequence_id,sequence_aa,x\na,{VH},1\nb,{VL}\n")
-        else:
-            df.to_csv(p, sep="\t" if fmt == "tsv" else ",", index=False)
-        pairs = list(_stream_id_seq_from_file(p, id_column="sequence_aa"))
-        assert pairs == [(VH, VH), (VL, VL)]
+        monkeypatch.setattr(gio, "_CSV_BLOCK_BYTES", 128)
+        head = "".join(f"s{i},A{i}\n" for i in range(40))
+        tail = "".join(f"t{i},C{i}\n" for i in range(40))
+        p = tmp_path / "in.csv"
+        p.write_text(f'x,sequence_aa\n{head}\n\n"a\nb",B\nbad,D,extra\n{tail}')
+        want = [f"A{i}" for i in range(40)] + ["B", "D"] + [f"C{i}" for i in range(40)]
+        assert list(_stream_seqs_from_file(p)) == want
 
     def test_order_preserved(self):
-        seqs = [(f"s{i}", VH if i % 2 == 0 else VL) for i in range(6)]
+        seqs = [VH if i % 2 == 0 else VL for i in range(6)]
         results = list(stream(seqs, backend="nw"))
-        assert [r.sequence_id for r in results] == [i for i, _ in seqs]
+        assert [r.sequence_id for r in results] == list(range(6))
+        assert [r.sequence for r in results] == seqs
 
     def test_duplicates_in_a_batch_keep_their_own_ids(self):
-        results = list(stream([("a", VH), ("b", VH)], backend="nw"))
-        assert [r.sequence_id for r in results] == ["a", "b"]
+        results = list(stream([VH, VH], backend="nw"))
+        assert [r.sequence_id for r in results] == [0, 1]
         assert results[0] is not results[1]
+
+    def test_mapping_input_is_refused_at_the_call(self):
+        with pytest.raises(TypeError, match="mapping"):
+            stream({"a": VH}, backend="nw")
+
+    def test_pair_input_is_refused(self):
+        with pytest.raises(TypeError, match="pass sequences as str"):
+            list(stream([("a", VH)], backend="nw"))
 
 
 class TestAnnotate:
@@ -664,9 +653,23 @@ class TestAnnotate:
         annotate(self._fasta(tmp_path), str(outp), backend="nw")
         assert outp.exists()
         df = pd.read_parquet(outp)
-        assert set(df["sequence_id"]) == {"vh", "vl"}
+        assert df["sequence_id"].tolist() == [0, 1]
 
-    def test_csv_input_uses_sequence_id_column(self, tmp_path):
+    def test_parquet_sequence_id_is_an_integer(self, tmp_path):
+        """AIRR types sequence_id as a string; gracer's is the input position,
+        an integer, so it joins back to the input without a cast. Both
+        writers: annotate()'s, and the SequenceResult one igblast uses."""
+        import pyarrow.parquet as pq
+
+        from gracer.output.writers import airr_parquet_output
+
+        a, b = tmp_path / "a.parquet", tmp_path / "b.parquet"
+        annotate(self._fasta(tmp_path), str(a), backend="nw", ncpu=1)
+        airr_parquet_output(number([VH, VL], backend="nw", ncpu=1), str(b))
+        for path in (a, b):
+            assert str(pq.read_schema(path).field("sequence_id").type) == "int64"
+
+    def test_csv_input_ids_are_row_positions(self, tmp_path):
         import pandas as pd
 
         inp = tmp_path / "in.csv"
@@ -677,7 +680,7 @@ class TestAnnotate:
         annotate(str(inp), str(outp), backend="nw")
         rows = [ln.split("\t") for ln in outp.read_text().splitlines()]
         id_idx = rows[0].index("sequence_id")
-        assert {row[id_idx] for row in rows[1:]} == {"alpha", "beta"}
+        assert [row[id_idx] for row in rows[1:]] == ["0", "1"]
 
     def test_regions_flag_adds_columns(self, tmp_path):
         outp = tmp_path / "out.tsv"
@@ -696,7 +699,7 @@ class TestAnnotate:
             if suffix == ".parquet"
             else pd.read_csv(outp, sep="\t" if suffix == ".tsv" else ",")
         )
-        assert df["sequence_id"].tolist() == ["vh", "vl"]
+        assert df["sequence_id"].tolist() == [0, 1]
 
     @pytest.mark.parametrize("fmt", ["tsv", "csv", "parquet"])
     def test_writers_take_a_path(self, tmp_path, fmt):
@@ -706,11 +709,11 @@ class TestAnnotate:
         getattr(writers, f"airr_{fmt}_output")(number([VH], backend="nw", ncpu=1), outp)
         assert outp.stat().st_size > 0
 
-    def test_mapping_input(self, tmp_path):
+    def test_mapping_input_is_refused(self, tmp_path):
         outp = tmp_path / "out.tsv"
-        annotate({"h1": VH, "l1": VL}, outp, backend="nw")
-        rows = [ln.split("\t") for ln in outp.read_text().splitlines()]
-        assert [row[rows[0].index("sequence_id")] for row in rows[1:]] == ["h1", "l1"]
+        with pytest.raises(TypeError, match="mapping"):
+            annotate({"h1": VH, "l1": VL}, outp, backend="nw")
+        assert not outp.exists()
 
     def test_iterable_input(self, tmp_path):
         outp = tmp_path / "out.tsv"
@@ -761,22 +764,17 @@ class TestRunGracerFromFile:
         # Stringified, as stream(), annotate() and the tabular fallback give them.
         results = number([VH, VL], backend="nw")
         assert len(results) == 2
-        assert [r.sequence_id for r in results] == ["0", "1"]
-        assert list(results.to_pandas()["sequence_id"]) == ["0", "1"]
+        assert [r.sequence_id for r in results] == [0, 1]
+        assert list(results.to_pandas()["sequence_id"]) == [0, 1]
 
-    def test_pairs_input_passes_ids_through(self):
-        results = number([("h1", VH), ("l1", VL)], backend="nw")
-        assert [r.sequence_id for r in results] == ["h1", "l1"]
-        assert [r.sequence for r in results] == [VH, VL]
-
-    def test_fasta_path_carries_descriptions_into_to_pandas(self, tmp_path):
+    def test_fasta_path_ids_reach_to_pandas(self, tmp_path):
         p = tmp_path / "in.fasta"
         p.write_text(f">alpha\n{VH}\n>beta\n{VL}\n")
         results = number(p, backend="nw")
         assert len(results) == 2
-        assert list(results.to_pandas()["sequence_id"]) == ["alpha", "beta"]
+        assert list(results.to_pandas()["sequence_id"]) == [0, 1]
 
-    def test_csv_path_carries_sequence_id_column(self, tmp_path):
+    def test_csv_sequence_id_column_is_not_read(self, tmp_path):
         import pandas as pd
 
         p = tmp_path / "in.csv"
@@ -784,16 +782,7 @@ class TestRunGracerFromFile:
             p, index=False
         )
         results = number(p, backend="nw")
-        assert list(results.to_pandas()["sequence_id"]) == ["s_H", "s_L"]
-
-    def test_csv_without_sequence_id_uses_row_index(self, tmp_path):
-        import pandas as pd
-
-        p = tmp_path / "in.csv"
-        pd.DataFrame({"sequence_aa": [VH, VL]}).to_csv(p, index=False)
-        results = number(p, backend="nw")
-        # ids fall back to stringified row index
-        assert list(results.to_pandas()["sequence_id"]) == ["0", "1"]
+        assert list(results.to_pandas()["sequence_id"]) == [0, 1]
 
     def test_explicit_seq_ids_override_stored(self, tmp_path):
         p = tmp_path / "in.fasta"
@@ -803,16 +792,16 @@ class TestRunGracerFromFile:
         assert list(df["sequence_id"]) == ["overridden_1", "overridden_2"]
 
     def test_global_dedup_still_applied(self, tmp_path):
-        # Same sequence twice with different IDs: dedup on seq, results in
-        # 2 output rows (order-preserved), each with the correct id.
+        # Same sequence twice: dedup on seq, results in 2 output rows
+        # (order-preserved), each with its own position as ID.
         p = tmp_path / "in.fasta"
         p.write_text(f">first\n{VH}\n>second\n{VH}\n")
         results = number(p, backend="nw")
         assert len(results) == 2
         ids = list(results.to_pandas()["sequence_id"])
-        assert ids == ["first", "second"]
+        assert ids == [0, 1]
         # Aligned once, but each occurrence is its own result carrying its own ID.
-        assert [r.sequence_id for r in results] == ["first", "second"]
+        assert [r.sequence_id for r in results] == [0, 1]
         assert results[0] is not results[1]
 
 
@@ -938,13 +927,13 @@ class TestAnnotateRowBatchWriter:
         assert out.startswith("sequence_id\tsequence_aa\tannotated")
         assert len(out.splitlines()) == 2
 
-    def test_ids_preserved_from_fasta(self, tmp_path):
+    def test_fasta_ids_are_record_positions(self, tmp_path):
         p = tmp_path / "in.fasta"
         p.write_text(f">alpha\n{VH}\n>beta\n{VL}\n")
         out = tmp_path / "out.tsv"
         annotate(str(p), str(out), ncpu=1, backend="nw")
         rows = out.read_text().splitlines()
-        assert [r.split("\t")[0] for r in rows[1:]] == ["alpha", "beta"]
+        assert [r.split("\t")[0] for r in rows[1:]] == ["0", "1"]
 
 
 @pytest.mark.offline
@@ -1334,7 +1323,7 @@ class TestInputEdgeCases:
         p = tmp_path / "in.parquet.gz"
         p.write_bytes(b"\x1f\x8b")
         with pytest.raises(ValueError, match="gzipped Parquet"):
-            list(_stream_id_seq_from_file(p))
+            list(_stream_seqs_from_file(p))
 
     def test_lowercase_input_is_read_as_uppercase(self):
         upper, lower = number([VH, VH.lower().replace("w", "x", 1)], ncpu=1)

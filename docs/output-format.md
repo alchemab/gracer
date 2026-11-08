@@ -8,7 +8,27 @@ GRACER is an amino-acid-first tool. Its output conforms to the amino-acid-deriva
 
 This is not full AIRR compliance. The schema's mandatory nucleotide fields (`sequence_alignment`, `germline_alignment`, nucleotide `junction`, the CIGAR strings) cannot come from amino-acid input, and `productive` has a nucleotide-level definition that an amino-acid tool can only approximate. `--backend igblastn` writes `sequence` and `rev_comp` from IgBLAST's AIRR output, but not its nucleotide alignments or CIGAR strings.
 
-An AIRR name is used only where the value means what AIRR defines. AIRR's `v_identity` is the identity of a nucleotide alignment, so the amino-acid backends (`hmmer`, `nw`, `igblastp`) report `v_aa_identity` instead, and `hmmer`/`nw` report where the V and J regions sit in the chosen scheme as `v_numbering_start`/`_end` rather than germline coordinates. Each output carries only the columns its backend fills. Columns beyond the schema (`hmm_species`, `v_call_species`, `vhh_score`, the position columns, …) are GRACER extensions.
+An AIRR name is used only where the value means what AIRR defines. AIRR's `v_identity` is the identity of a nucleotide alignment, so the amino-acid backends (`hmmer`, `nw`, `igblastp`) report `v_aa_identity` instead, and `hmmer`/`nw` report where the V and J regions sit in the chosen scheme as `v_numbering_start`/`_end` rather than germline coordinates. Each output carries only the columns its backend fills. Columns beyond the schema (`hmm_species`, `v_call_species`, `vhh_score`, the position columns, …) are GRACER extensions. One type departs from the schema on purpose: `sequence_id` is the input position, an integer in Parquet and pandas where AIRR has a string, so output joins back to its input without a cast.
+
+## Joining output to input
+
+`sequence_id` is the input record's 0-based position, whatever the input: a FASTA record, a table row or a list item. A table's own `sequence_id` column and FASTA header text are not read, so the key is unique even when the input's own IDs are not. Output has one row per numbered domain, and one `annotated=F` row for a record with none. So a multi-domain sequence (an scFv, a tandem) gives several rows sharing its `sequence_id`, told apart by `domain_idx`, and `(sequence_id, domain_idx)` is unique per row.
+
+A table joins back on its row position. For FASTA, read the records with any parser that keeps records with an empty sequence, as Biopython does:
+
+```python
+import pandas as pd
+from Bio import SeqIO
+
+fa = pd.DataFrame(
+    [(r.id, str(r.seq)) for r in SeqIO.parse("in.fasta", "fasta")],
+    columns=["name", "input_seq"],
+)
+out = pd.read_csv("out.tsv", sep="\t")
+joined = out.merge(fa, left_on="sequence_id", right_index=True, how="left")
+```
+
+For gzipped FASTA, pass `gzip.open("in.fasta.gz", "rt")` to `SeqIO.parse`.
 
 ## Columns
 
@@ -18,7 +38,7 @@ V/J columns need `--assign-germline`; D columns also `--assign-d-gene`, C column
 
 | Column | Description |
 | --- | --- |
-| `sequence_id` | Input identifier: the first token of a FASTA description, the `sequence_id` column of a table (else the row index), or the index of a plain sequence |
+| `sequence_id` | The input record's 0-based position: FASTA record, table row or list item. Shared by the rows of a multi-domain sequence; see [joining output to input](#joining-output-to-input) |
 | `sequence` | `igblastn` only: the nucleotide read as IgBLAST oriented it |
 | `sequence_aa` | The input sequence. On `igblastn`, IgBLAST's translation from the V start, in the V frame, to the end of the read |
 | `rev_comp` | `igblastn` only: `T` when IgBLAST reverse-complemented the read |

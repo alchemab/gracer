@@ -237,6 +237,8 @@ _CSV_CASES = {
     "no id column": "sequence_aa,other\nEVQL,1\nQVQL,2\n",
     "duplicate header": "sequence_id,sequence_aa,sequence_aa\na,EVQL,QVQL\n",
     "short row": "sequence_id,sequence_aa,x\na,EVQL\nb,QVQL,1\n",
+    "short row without id": "sequence_aa,sequence_id\nEVQL\nQVQL,b\n",
+    "short row without sequence": "sequence_id,sequence_aa\na\nb,QVQL\n",
     "long row": "sequence_id,sequence_aa\na,EVQL,extra\nb,QVQL\n",
     "ragged after many rows": "sequence_id,sequence_aa\n" + _GOOD + "bad,EVQL,extra\n" + _GOOD,
 }
@@ -244,7 +246,8 @@ _CSV_CASES = {
 
 class TestCsvParity:
     """CSV/TSV are read with pyarrow, falling back to pandas for ragged rows;
-    the pairs must match what the pandas reader gave."""
+    the pairs must match what the pandas reader gave, and stdin TSV must give
+    the same pairs as a file."""
 
     @pytest.mark.parametrize("gz", [False, True])
     @pytest.mark.parametrize("case", list(_CSV_CASES))
@@ -267,6 +270,30 @@ class TestCsvParity:
         p = tmp_path / "in.tsv"
         p.write_text("sequence_id\tsequence_aa\n007\tEVQL\n\tQVQL\nc\tEV,QL\n")
         assert list(_stream_id_seq_from_file(p)) == _pandas_reference(p, "\t")
+
+    @pytest.mark.parametrize("case", list(_CSV_CASES) + ["blank lines"])
+    def test_stdin_matches_file(self, tmp_path, monkeypatch, case):
+        # Stdin TSV has its own reader (the csv module); it must give the
+        # pairs file input gives. PR #9 fixed a short row that only it broke.
+        import io
+        import sys
+
+        import gracer.io as gio
+        from gracer.cli.run import _stdin_id_seq_pairs
+
+        monkeypatch.setattr(gio, "_CSV_BLOCK_BYTES", 128)
+        text = (
+            "sequence_id,sequence_aa\na,EVQL\n\n\nb,QVQL\n"
+            if case == "blank lines"
+            else _CSV_CASES[case]
+        )
+        # The CSV cases as TSV: a quoted comma becomes a quoted tab.
+        data = text.replace(",", "\t").encode("utf-8")
+        p = tmp_path / "in.tsv"
+        p.write_bytes(data)
+        monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(data)))
+        from_stdin = list(_stdin_id_seq_pairs("sequence_aa", "sequence_id"))
+        assert from_stdin == list(_stream_id_seq_from_file(p))
 
     def test_empty_file_names_the_missing_column(self, tmp_path):
         p = tmp_path / "empty.csv"

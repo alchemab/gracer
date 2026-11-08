@@ -28,6 +28,7 @@ no strain is specified.
 
 import re
 import warnings
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +37,14 @@ from ...loci import IG_LOCI, LOCUS_TO_CHAIN
 from .. import label_to_key
 from .._imgt import make_header
 from ..builder._common import _report
-from ..translate import _d_six_frame, _j_frame, _translate, _translate_gapped_nt
+from ..translate import (
+    _c_translation,
+    _d_six_frame,
+    _j_frame,
+    _j_leftover,
+    _translate,
+    _translate_gapped_nt,
+)
 from ._http import session
 from .genedb import _write_bucket_dir
 
@@ -170,7 +178,7 @@ def get_germline_set(set_id: str, version: str = "latest") -> dict[str, Any]:
 
 
 def _infer_frame(seq_type: str, j_codon_frame: str | None = None) -> int:
-    # Only J carries a frame offset; V/D/C are already in frame.
+    # Only J carries a frame offset; V and D are in frame (C: _c_translation).
     if seq_type == "J":
         return int(j_codon_frame) - 1 if j_codon_frame is not None else 0
     return 0
@@ -363,6 +371,10 @@ def fetch_species(
     # Pass 1: every allele of every selected set, as
     # (set strain, chain, gene type, label, functional, aa or None for D, nt).
     records: list[tuple[str, str, str, str, bool, str | None, str]] = []
+    # C genes are translated once every set is read: the codon the J-C
+    # splice splits is completed from the chain's J genes (see _c_translation).
+    c_alleles: list[tuple[str, str, str, bool, str]] = []
+    j_leftovers: dict[str, Counter[str]] = {}
 
     for gset_meta in all_sets:
         locus = gset_meta.get("locus", "")
@@ -423,11 +435,14 @@ def fetch_species(
                 set_record_count += 1
                 continue
 
-            # J and C: translate in frame (only J carries an offset).
-            frame = _infer_frame(gene_type, allele.get("j_codon_frame"))
-            if gene_type == "J":
-                frame = _j_frame(nt_seq, frame)
+            if gene_type == "C":
+                c_alleles.append((subgroup, chain, label, functional, nt_seq))
+                set_record_count += 1
+                continue
+
+            frame = _j_frame(nt_seq, _infer_frame(gene_type, allele.get("j_codon_frame")))
             aa_seq = _translate(nt_seq, frame)
+            j_leftovers.setdefault(chain, Counter())[_j_leftover(nt_seq, frame)] += 1
             if not aa_seq:
                 omitted.append(label)
                 continue
@@ -455,6 +470,23 @@ def fetch_species(
         if set_origins is not None:
             set_origins[set_name] = (subgroup, locus[:3])
         seen_loci.add(locus)
+
+    untranslated: list[str] = []
+    for sub, chain, label, functional, nt_seq in c_alleles:
+        leftovers = j_leftovers.get(chain)
+        leftover = leftovers.most_common(1)[0][0] if leftovers else None
+        aa_seq = _c_translation(nt_seq, leftover)
+        if aa_seq:
+            records.append((sub, chain, "C", label, functional, aa_seq, nt_seq))
+        else:
+            untranslated.append(label)
+    if untranslated:
+        warnings.warn(
+            f"{species_label}: left out {len(untranslated)} C allele(s) with no "
+            "stop-free translation: " + ", ".join(untranslated[:_OMITTED_SHOWN]),
+            GracerWarning,
+            stacklevel=2,
+        )
 
     # Labels that name different sequences in different sets get the strain.
     variants: dict[tuple[str, str, str], set[tuple[str | None, str]]] = {}

@@ -55,6 +55,35 @@ def _j_frame(nt: str, declared: int = 0) -> int:
     return others[0] if len(others) == 1 else declared
 
 
+def _j_leftover(nt: str, frame: int) -> str:
+    """The nucleotides a J gene leaves after its last whole codon in *frame*:
+    the start of the codon the J-C splice completes."""
+    rest = _ungapped(nt, frame)
+    return rest[len(rest) - len(rest) % 3 :]
+
+
+def _c_translation(nt: str, j_leftover: str | None) -> str:
+    """Translate a C gene whose sequence starts at the CH1 (or CL) exon.
+
+    The J-C splice usually splits the first codon: OGRDB's human IGHC
+    exons start ``CC|TCC ACC AAG`` (the codon's first nucleotide is the
+    J's last), so frame 0 reads PPPRAH… for IgG1's ASTKGP…. The frame is
+    the one with the longest stop-free translation, ties going to the one
+    the J's splice phase implies, and the split codon is rebuilt from
+    *j_leftover* (see _j_leftover) so the peptide starts with the residue
+    right after the J, where a read's C tail does. Without a leftover that
+    completes it, the split residue is left out.
+    """
+    phase = (3 - len(j_leftover)) % 3 if j_leftover is not None else 0
+    frame = max(range(3), key=lambda f: (len(_translate(nt, f)), f == phase))
+    peptide = _translate(nt, frame)
+    if frame and j_leftover is not None and len(j_leftover) + frame == 3:
+        split = _CODON_TABLE.get((j_leftover + nt[:frame]).upper(), "X")
+        if split != "*":
+            peptide = split + peptide
+    return peptide
+
+
 def _translate_with_stops(nt: str, frame: int = 0) -> str:
     """Translate without truncating at stop codons; stop codons become 'X'."""
     peptide = "".join(_CODON_TABLE.get(c, "X") for c in _codons(_ungapped(nt, frame)))

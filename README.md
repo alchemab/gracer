@@ -19,6 +19,8 @@ Input is amino-acid sequences. For nucleotide reads, the optional [IgBLAST backe
 pip install gracer   # Python 3.12+
 ```
 
+Runs on Linux and macOS; on Windows, use [WSL2](https://learn.microsoft.com/windows/wsl/install).
+
 Then build a germline database, needed once per environment before numbering:
 
 ```bash

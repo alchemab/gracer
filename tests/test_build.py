@@ -1230,9 +1230,6 @@ class TestRebuildFriction:
 
         from gracer.germline_db.builder import _common, pipeline
 
-        if not hasattr(pipeline, "fcntl"):
-            pytest.skip("no locking on Windows")
-
         def no_locks(*_args):
             raise OSError(errno.ENOLCK, "No locks available")
 

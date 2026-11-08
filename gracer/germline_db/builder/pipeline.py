@@ -7,6 +7,7 @@ The steps live beside it: config.py (presets, validation), steps.py
 """
 
 import errno
+import fcntl
 import os
 import shutil
 import sys
@@ -38,9 +39,6 @@ from gracer.paths import IGBLAST_NT_DB_DIR as _IGBLAST_NT_DB_DIR
 from gracer.paths import INSTALL_MARKER as _INSTALL_MARKER
 from gracer.paths import LOCKFILE_HISTORY_DIR as _HISTORY_DIR
 from gracer.paths import PIPELINE_DIR as _PIPELINE_DIR
-
-if sys.platform != "win32":
-    import fcntl
 
 # Held for the length of a build, so two builds into one directory cannot
 # delete each other's staged files (see _exclusive_build).
@@ -146,8 +144,7 @@ def _exclusive_build() -> Iterator[None]:
     Two builds into one directory (a job array where every job builds on
     start-up) would otherwise clear each other's staged files mid-install. The
     lock is advisory and per open file, so the operating system drops it when
-    the build exits, however it exits. No locking on Windows, where fcntl does
-    not exist.
+    the build exits, however it exits.
     """
     try:
         _DB_DIR.mkdir(parents=True, exist_ok=True)
@@ -162,25 +159,24 @@ def _exclusive_build() -> Iterator[None]:
             "every gracer run that should use that database."
         )
     with handle:
-        if sys.platform != "win32":
-            try:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                _fail(
-                    f"another `gracer db build` is writing to {_DB_DIR}. Wait for it "
-                    "to finish; it installs a complete database. Rerun with --force "
-                    "afterwards only if you want this build instead."
-                )
-            except OSError as exc:
-                # Some network filesystems (Lustre, NFS) are mounted without
-                # lock support and refuse the call outright. The build is as
-                # safe there as it was before builds were locked: only two at
-                # once into one directory can clash.
-                _report(
-                    f"[yellow]Warning:[/yellow] the filesystem holding {_DB_DIR} "
-                    f"does not support file locking ({exc.strerror or exc}), so "
-                    "concurrent builds into it are not prevented; run one at a time."
-                )
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            _fail(
+                f"another `gracer db build` is writing to {_DB_DIR}. Wait for it "
+                "to finish; it installs a complete database. Rerun with --force "
+                "afterwards only if you want this build instead."
+            )
+        except OSError as exc:
+            # Some network filesystems (Lustre, NFS) are mounted without
+            # lock support and refuse the call outright. The build is as
+            # safe there as it was before builds were locked: only two at
+            # once into one directory can clash.
+            _report(
+                f"[yellow]Warning:[/yellow] the filesystem holding {_DB_DIR} "
+                f"does not support file locking ({exc.strerror or exc}), so "
+                "concurrent builds into it are not prevented; run one at a time."
+            )
         yield
 
 

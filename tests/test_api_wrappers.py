@@ -1348,13 +1348,22 @@ class TestInputEdgeCases:
 
 @pytest.mark.parametrize("entry", ["number", "stream"])
 def test_duplicate_inputs_do_not_share_mutable_domains(entry):
-    """Duplicates are aligned once; changing one result's germline calls must
-    not change another occurrence's."""
+    """Duplicates are aligned once; changing one result's germline calls, or
+    the lists inside them, must not change another occurrence's. Each result is
+    changed as soon as it arrives, before stream() has made the next."""
     import gracer
 
-    results = list(getattr(gracer, entry)([VH, VH], ncpu=1, assign_germline=True))
-    first, second = results[0].domains[0], results[1].domains[0]
-    assert first is not second
-    first.germlines["v_gene"] = None
-    assert second.germlines["v_gene"] is not None
-    assert list(first.numbering) == list(second.numbering)
+    results = []
+    for r in getattr(gracer, entry)([VH, VH, VH], ncpu=1, mutations=True, top_germlines=2):
+        if results:
+            assert r.domains[0] is not results[-1].domains[0]
+        g = r.domains[0].germlines
+        assert g["v_gene"] is not None and g["v_mutations"] and g["v_call_top"]
+        g["v_mutations"].append(("1", "Q", "Z"))
+        g["v_call_top"].clear()
+        g["j_gene"].tied.clear()
+        g["v_gene"] = None
+        results.append(r)
+    assert all(
+        list(r.domains[0].numbering) == list(results[0].domains[0].numbering) for r in results
+    )

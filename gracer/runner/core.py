@@ -13,11 +13,11 @@ import os
 import time
 from itertools import islice
 from pathlib import Path
-from typing import Any, Callable, Iterable, Iterator, Mapping, NamedTuple, TypeVar
+from typing import Any, Callable, Iterable, Iterator, Mapping, NamedTuple, TypeVar, cast
 
-from ..annotation.germline import _ensure_loaded
+from ..annotation.germline import GermlineHit, _ensure_loaded
 from ..io import _iter_id_seq_pairs, _missing_input
-from ..models import DomainResult, GracerResults, SequenceResult
+from ..models import DomainResult, GermlinesDict, GracerResults, SequenceResult
 from .domains import (
     _DEFAULT_ALLOW,
     _as_chain_set,
@@ -190,24 +190,47 @@ def _igblast_runner(backend: str) -> Callable[..., list[SequenceResult]]:
     return run_igblastp if backend == "igblastp" else run_igblastn
 
 
+def _own_value(value: Any) -> Any:
+    """*value* from a ``germlines`` dict, copied if a caller could change it in
+    place (mutation and top-call lists, a hit's tie list, igblast regions)."""
+    if isinstance(value, (list, dict)):
+        return value.copy()
+    if isinstance(value, GermlineHit):
+        return GermlineHit(value.species, value.gene, value.identity, value.tied.copy())
+    return value
+
+
 def _own_domain(domain: DomainResult) -> DomainResult:
     """A copy of *domain* whose ``germlines`` can be changed without touching
-    the original; the numbering and cached regions are never changed in
-    place, so they stay shared."""
+    the original, down to the lists inside them; the numbering and cached
+    regions are never changed in place, so they stay shared."""
     own = copy.copy(domain)
-    own.germlines = domain.germlines.copy()
+    own.germlines = cast(GermlinesDict, {k: _own_value(v) for k, v in domain.germlines.items()})
     return own
 
 
+def _last_occurrences(to_unique: list[int], n_unique: int) -> bytearray:
+    """Per input, 1 where it is the last occurrence of its unique sequence."""
+    last = bytearray(len(to_unique))
+    seen = bytearray(n_unique)
+    for i in range(len(to_unique) - 1, -1, -1):
+        u = to_unique[i]
+        if not seen[u]:
+            seen[u] = last[i] = 1
+    return last
+
+
 def _for_input(
-    result: SequenceResult, sequence: str, sequence_id: int, repeat: bool = False
+    result: SequenceResult, sequence: str, sequence_id: int, last: bool = True
 ) -> SequenceResult:
     """*result* as its own object for one input occurrence. Duplicates in the
-    input were aligned once: the first occurrence takes the unique result
-    itself, and each *repeat* gets a copy with copied domains, so changing one
-    result never changes another. Built directly rather than with
-    dataclasses.replace, which costs ~3x as much per sequence."""
-    if not repeat:
+    input were aligned once: the *last* occurrence takes the unique result
+    itself and every earlier one a copy with copied domains, so changing one
+    result never changes another. Last, not first, because stream() yields as
+    it goes: every copy is taken before the caller can change the original.
+    Built directly rather than with dataclasses.replace, which costs ~3x as
+    much per sequence."""
+    if last:
         result.sequence = sequence
         result.sequence_id = sequence_id
         return result
@@ -501,11 +524,11 @@ def number(
     # Pooled results were all unpickled in this process; expanding them to
     # input order allocates as much again, so it gets the same GC guard.
     with _gc_paused() if pool_width > 1 else contextlib.nullcontext():
-        seen = bytearray(len(unique_results))
-        out = []
-        for s, sid, unique_idx in zip(seqs, sequence_ids, original_to_unique):
-            out.append(_for_input(unique_results[unique_idx], s, sid, bool(seen[unique_idx])))
-            seen[unique_idx] = 1
+        last = _last_occurrences(original_to_unique, len(unique_results))
+        out = [
+            _for_input(unique_results[u], s, sid, bool(is_last))
+            for s, sid, u, is_last in zip(seqs, sequence_ids, original_to_unique, last)
+        ]
         return GracerResults(out)
 
 
@@ -644,10 +667,9 @@ def _stream_iter(
         if _emit_rows is None:
             if not unnumbered_warned:
                 unnumbered_warned = _maybe_notify_unnumbered(unique_out, scheme)
-            seen = bytearray(len(unique_out))
-            for s, sid, unique_idx in zip(batch, ids, batch_to_unique):
-                yield _for_input(unique_out[unique_idx], s, sid, bool(seen[unique_idx]))
-                seen[unique_idx] = 1
+            last = _last_occurrences(batch_to_unique, len(unique_out))
+            for s, sid, u, is_last in zip(batch, ids, batch_to_unique, last):
+                yield _for_input(unique_out[u], s, sid, bool(is_last))
         else:
             rb = _row_batch(unique_out, ids, batch_to_unique)
             if not unnumbered_warned:

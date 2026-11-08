@@ -92,8 +92,7 @@ def _describe_exit(code: int) -> str:
         name = signal.Signals(-code).name
     except ValueError:
         name = f"signal {-code}"
-    # Windows has no SIGKILL: a worker killed there reports -SIGTERM.
-    if -code == getattr(signal, "SIGKILL", None):
+    if -code == signal.SIGKILL:
         return f"was killed by {name}, usually the out-of-memory killer; a lower ncpu needs less memory"
     return f"was killed by {name}"
 
@@ -140,7 +139,7 @@ class _WatchedPool(MPPool):
         self._stopping = True
         if any(p.exitcode is not None for p in self._started):
             # A worker waiting for a task holds the task queue's read lock, and
-            # one sending a result (POSIX) the result queue's write lock;
+            # one sending a result the result queue's write lock;
             # CPython's terminate() takes both with no timeout, so a worker
             # that died holding one would hang the cleanup too. Stop the
             # respawning and kill every worker: a lock still held is then a
@@ -152,9 +151,8 @@ class _WatchedPool(MPPool):
                 p.kill()
                 p.join()
             for lock in (self._inqueue._rlock, self._outqueue._wlock):
-                if lock is not None:  # _wlock is None on Windows
-                    with contextlib.suppress(ValueError):
-                        lock.release()
+                with contextlib.suppress(ValueError):
+                    lock.release()
         super().terminate()
 
     # Pool starts every worker, replacements included, through self.Process.

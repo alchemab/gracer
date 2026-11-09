@@ -119,6 +119,13 @@ def ensure_dataset(dataset: str) -> None:
     paths = DATASETS.get(dataset)
     if paths is None:
         raise ValueError(f"Unknown dataset: {dataset!r}. Choose from: {list(DATASETS)}")
+    if not paths:
+        # A glob-defined dataset (rubelt_*) matched nothing: its files come
+        # from the dd_fusion manifest, not DOWNLOAD_URLS.
+        raise FileNotFoundError(
+            f"No files for dataset {dataset!r} under {DATA_DIR}.\n"
+            f"  Fetch them with: python benchmarks/qualitative/dd_fusion/download.py"
+        )
     for p in [paths] if isinstance(paths, Path) else paths:
         if p.exists() and p.stat().st_size > 0:
             continue
@@ -218,14 +225,18 @@ def load_sequences(dataset: str, n: int | None = None) -> list[str]:
         # ~4.5k rows but only ~2k unique sequences.
         df = pd.read_csv(path, usecols=["sequence"]).dropna()
         seqs = df["sequence"].drop_duplicates().tolist()
-    elif dataset in ("oas_camelid_heavy", "hiv_bulk_heavy"):
+    elif dataset in ("oas_camelid_heavy", "hiv_bulk_heavy", "rubelt_naive", "rubelt_memory"):
         # Raw sequence_alignment_aa only: OAS's own ANARCI-derived annotations
-        # are what each tool recomputes.
-        df = pd.concat(
-            [pd.read_csv(p, skiprows=1, usecols=["sequence_alignment_aa"]) for p in path],
-            ignore_index=True,
-        )
-        seqs = df["sequence_alignment_aa"].dropna().drop_duplicates().tolist()
+        # are what each tool recomputes. Files are read in order until n unique
+        # sequences are in hand, which returns the same first n as reading
+        # them all (rubelt is ~1 GB over its files).
+        unique: dict[str, None] = {}
+        for p in path:
+            df = pd.read_csv(p, skiprows=1, usecols=["sequence_alignment_aa"])
+            unique.update(dict.fromkeys(df["sequence_alignment_aa"].dropna()))
+            if n is not None and len(unique) >= n:
+                break
+        seqs = list(unique)
     elif dataset == "therasabdab":
         df = pd.read_csv(path)
         # Single-chain entries carry a literal "na" in the missing chain's column.
@@ -262,28 +273,25 @@ def sample_sequences(
     return plain, named
 
 
+# Chain types each dataset holds; any other dataset is mixed heavy/light.
+_DATASET_CHAINS = {
+    "oas_heavy": "H",
+    "oas_kappa": "K",
+    "oas_lambda": "L",
+    "ots_paired": "AB",
+    "plabdab_nano_vhh": "H",
+    "oas_camelid_heavy": "H",
+    "hiv_bulk_heavy": "H",
+    "rubelt_naive": "H",
+    "rubelt_memory": "H",
+}
+
+
 def chain_restrict(dataset: str) -> dict:
-    """Return per-tool chain type restrictions based on dataset."""
-    if dataset == "oas_heavy":
-        return {"gracer": {"H"}, "anarci": {"H"}, "antpack_immunum": ["H"]}
-    if dataset == "oas_kappa":
-        return {"gracer": {"K"}, "anarci": {"K"}, "antpack_immunum": ["K"]}
-    if dataset == "oas_lambda":
-        return {"gracer": {"L"}, "anarci": {"L"}, "antpack_immunum": ["L"]}
-    if dataset == "ots_paired":
-        return {"gracer": {"A", "B"}, "anarci": {"A", "B"}, "antpack_immunum": ["A", "B"]}
-    if dataset == "plabdab_nano_vhh":
-        return {"gracer": {"H"}, "anarci": {"H"}, "antpack_immunum": ["H"]}
-    if dataset == "oas_camelid_heavy":
-        return {"gracer": {"H"}, "anarci": {"H"}, "antpack_immunum": ["H"]}
-    if dataset == "hiv_bulk_heavy":
-        return {"gracer": {"H"}, "anarci": {"H"}, "antpack_immunum": ["H"]}
-    # For mixed-chain datasets, explicitly allow all chain types (never pass None/empty)
-    return {
-        "gracer": {"H", "K", "L"},
-        "anarci": {"H", "K", "L"},
-        "antpack_immunum": ["H", "K", "L"],
-    }
+    """Return per-tool chain type restrictions based on dataset (never
+    None/empty: a mixed dataset lists H, K and L explicitly)."""
+    chains = list(_DATASET_CHAINS.get(dataset, "HKL"))
+    return {"gracer": set(chains), "anarci": set(chains), "antpack_immunum": chains}
 
 
 def region_from_pos_aa(pairs: list[tuple]) -> dict[str, str | None]:

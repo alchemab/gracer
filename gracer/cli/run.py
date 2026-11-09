@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from rich.markup import escape
 
 from gracer.cli.common import _USER_ERRORS, _die, _err, app
 
@@ -441,8 +442,7 @@ def annotate(
         try:
             source: str | Iterator[str] = _stdin_sequences(sequence_column)
         except _USER_ERRORS as e:
-            _err.print(f"[bold red]Error reading input:[/bold red] {e}")
-            raise typer.Exit(1)
+            _die(f"Cannot read input from stdin: {e}")
     else:
         source = input_file
 
@@ -473,4 +473,4 @@ def annotate(
         _die(str(e))
 
     if outfile != "-":
-        _err.print(f"[bold green]Wrote[/bold green] {outfile}")
+        _err.print(f"[bold green]Wrote[/bold green] {escape(outfile)}")

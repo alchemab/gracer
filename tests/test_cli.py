@@ -657,8 +657,18 @@ class TestErrorReporting:
     def test_undecodable_stdin_is_one_line(self):
         result = runner.invoke(app, ["annotate", "-", "-o", "-"], input=b">\xff\nEVQL\n")
         assert result.exit_code == 1
-        assert "Error reading input" in _message(result)
+        assert "Error: Cannot read input from stdin" in _message(result)
         assert isinstance(result.exception, SystemExit)
+
+    @pytest.mark.parametrize("segment", ["[run1]", "[/foo]"])
+    def test_paths_are_printed_literally(self, tmp_path, segment):
+        """Rich read a bracketed path segment as markup: '[run1]' vanished
+        from the message and '[/foo]' raised MarkupError."""
+        missing = str(tmp_path / segment / "x.fa")
+        result = runner.invoke(app, ["annotate", missing])
+        assert result.exit_code == 1
+        assert isinstance(result.exception, SystemExit)
+        assert segment in _message(result)
 
     @staticmethod
     def _annotate_reading(monkeypatch, args, input=None):

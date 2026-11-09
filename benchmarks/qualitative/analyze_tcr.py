@@ -2,9 +2,13 @@
 Compute §3.8 TCR concordance table numbers from compare.py output.
 
 Mirrors the §3.1 methodology (§3.1 numbers come from visualize.py):
-  - Coverage: fraction of sequences with chain_type != null
-  - Numbering concordance: per-position AA agreement vs GRACER-HMMER,
-    on the intersection of positions numbered by both
+  - Coverage: fraction of sequences numbered as their true locus
+  - Wrong locus: fraction numbered as another chain type; these are not
+    coverage, though a scheme shared by both loci numbers them alike
+  - Numbering concordance: per-residue agreement vs GRACER-HMMER over the
+    union of the positions either numbers a residue at, so a residue only
+    one of them places counts against it (gaps are dropped first: tools
+    write them inconsistently, some as '-', some not at all)
   - V-gene concordance: gene-family match vs GRACER-HMMER (drop *allele)
   - CDR/FWR annotation: fraction of numbered sequences where the tool
     populates at least one FWR/CDR region column (N/A if tool never does)
@@ -39,6 +43,11 @@ def load_tool(tool: str, dataset: str) -> pd.DataFrame:
     return pd.read_csv(p)
 
 
+def _residues(numbering) -> dict[str, str]:
+    """Position → residue, gaps dropped."""
+    return {p: aa for p, aa in parse_numbering(numbering).items() if aa not in ("-", ".")}
+
+
 def region_populated(row) -> bool:
     return any(pd.notna(row.get(c)) and row.get(c) for c in REGION_COLS)
 
@@ -58,17 +67,20 @@ def analyze(dataset: str = "ots_paired"):
         n_chain = len(ref_chain)
         print(f"\n### TR{chain_code} (n={n_chain})")
         print(
-            "| Tool | Coverage | Numbering concordance | V gene concordance | CDR/FWR annotation |"
+            "| Tool | Coverage | Wrong locus | Numbering concordance | V gene concordance "
+            "| CDR/FWR annotation |"
         )
-        print("| --- | --- | --- | --- | --- |")
+        print("| --- | --- | --- | --- | --- | --- |")
 
         for tool in TOOLS:
             df = frames[tool].copy()
             df["true_chain"] = df["seq_id"].map(chain_of_seq)
             df_chain = df[df["true_chain"] == chain_code]
 
-            # Coverage
-            cov = df_chain["chain_type"].notna().mean() * 100
+            # Coverage: numbered as the true locus; another locus is an error
+            cov = (df_chain["chain_type"] == chain_code).mean() * 100
+            wrong = (df_chain["chain_type"].notna() & (df_chain["chain_type"] != chain_code)).mean()
+            wrong *= 100
 
             # Numbering concordance vs GRACER-HMMER (per-position AA agreement)
             if tool == REFERENCE:
@@ -86,12 +98,12 @@ def analyze(dataset: str = "ots_paired"):
                 if len(merged):
                     agree_sum, n_seq = 0.0, 0
                     for _, r in merged.iterrows():
-                        rd = parse_numbering(r["numbering"])
-                        td = parse_numbering(r["num_t"])
-                        common = set(rd) & set(td)
-                        if common:
+                        rd = _residues(r["numbering"])
+                        td = _residues(r["num_t"])
+                        union = set(rd) | set(td)
+                        if union:
                             n_seq += 1
-                            agree_sum += sum(rd[p] == td[p] for p in common) / len(common)
+                            agree_sum += sum(rd.get(p) == td.get(p) for p in union) / len(union)
                     num_conc = 100.0 * agree_sum / n_seq if n_seq else float("nan")
                 else:
                     num_conc = float("nan")
@@ -142,7 +154,8 @@ def analyze(dataset: str = "ots_paired"):
 
             per_pos_note = "\\*" if tool in ("anarcii", "antpack", "immunum") else ""
             print(
-                f"| {tool} | {fmt(cov)} | {fmt(num_conc)}{per_pos_note} | {fmt(v_conc)} | {fmt(region_ann)} |"
+                f"| {tool} | {fmt(cov)} | {fmt(wrong)} | {fmt(num_conc)}{per_pos_note} "
+                f"| {fmt(v_conc)} | {fmt(region_ann)} |"
             )
 
 

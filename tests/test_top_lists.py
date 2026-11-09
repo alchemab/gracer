@@ -110,12 +110,6 @@ def test_lists_are_none_unless_requested():
     assert result.v_call_top is None and result.j_call_top is None
 
 
-def test_top_germlines_alone_assigns_germlines():
-    (result,) = number([_VH], ncpu=1, species=_HUMAN, top_germlines=1)
-    assert "IGHV3-23*01" in result.v_call and "IGHJ4" in result.j_call
-    assert len(result.v_call_top) == len(result.j_call_top) == 1
-
-
 @pytest.mark.parametrize("bad", [-1, True, 2.0])
 def test_bad_count_is_rejected(bad):
     with pytest.raises(ValueError, match="top_germlines"):

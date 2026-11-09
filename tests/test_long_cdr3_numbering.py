@@ -1,12 +1,14 @@
 """Tests that the HMM handles long-CDR3 sequences natively (no post-hoc rescue).
 
-The germline HMMs' `I→I` transition at the V-J boundary (position 108) is
-tuned in `_get_hmms` to let hmmscan align through CDR3s up to ~40 AA without
-falling back to a V-only local alignment. This replaces earlier post-hoc
-rescue heuristics. See `gracer/numbering/hmm.py::_tune_junction_transitions`.
+The IG germline HMMs' `I→I` transition at the V-J boundary (state 108) is
+raised as `_get_hmms` loads them (`gracer/numbering/hmm.py::
+_tune_junction_transitions`), so hmmscan aligns through CDR3s up to ~40 AA
+without falling back to a V-only local alignment. This replaces earlier
+post-hoc rescue heuristics.
 
 These integration tests pin native HMM output on the sequences that used to
-require the deleted rescue paths.
+require the deleted rescue paths. Alextatug's 31-AA HCDR3, the first of them,
+is pinned to ANARCI's numbering in test_anarci_output.py.
 """
 
 from __future__ import annotations
@@ -20,15 +22,6 @@ from gracer import GracerWarning, annotate, number
 from gracer.numbering.schemes import SCHEMES
 from gracer.numbering.schemes._base import alphabet
 from gracer.runner.notices import _notify_unnumbered
-
-# Alextatug heavy variable region — therapeutic mAb (TheraSAbDab) with a
-# 31-AA HCDR3. Pre-tuning the alignment stopped at IMGT 108 and required a
-# post-hoc rescue pass to reach a full FW4. With junction tuning, hmmscan
-# reaches state 128 in a single domain.
-_ALEXTATUG_VH = (
-    "EVQLVESGGALVKPGGSLRLSCAASGFTFSKAWMSWVRQAPGKGLEWVGRIKSVTDGETTDYAAPVKGRFTISRDDSK"
-    "STLYLQMNSLKTEDTAVYYCTSSFCCRGGSCPSHDTSYCGGQYKSYYYMDVWGKGTTVTVSS"
-)
 
 # OAS heavy from ERR220445 (Bashford-Rogers et al., Genome Research 2013)
 # that used to require an FWR3/CDR3 boundary correction — the HMM mis-anchored
@@ -50,17 +43,6 @@ _OAS_HEAVY_CYS_MISANCHOR = (
 _OAS_HEAVY_INTERNAL_WG = (
     "VRQAPGKGLECVSLTYTGGNTDYADSVKGRFTVSRDTSTNTLFLQMNSLRAEDTAVYYCAREGQKWGMDVWAKGHGHRLL"
 )
-
-
-def test_alextatug_long_hcdr3_natively_numbered():
-    """31-AA HCDR3 antibody is numbered end-to-end with a single-domain hit."""
-    results = number([_ALEXTATUG_VH], scheme="imgt", ncpu=1, backend="hmmer")
-    assert len(results[0].domains) == 1
-    dom = results[0].domains[0]
-    assert dom.chain_type == "H"
-    assert dom.cdr3_aa == "TSSFCCRGGSCPSHDTSYCGGQYKSYYYMDV"
-    assert dom.fwr4_aa == "WGKGTTVTVSS"
-    assert dom.end == len(_ALEXTATUG_VH) - 1  # full coverage
 
 
 def test_oas_heavy_cys_not_misanchored():

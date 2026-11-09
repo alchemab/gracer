@@ -12,7 +12,6 @@ from gracer.germline_db.sources.genedb import (
 from gracer.germline_db.sources.ogrdb import (
     _expand_species_items,
     _make_header,
-    _parse_species_item,
     validate_species,
     write_fastas,
 )
@@ -473,44 +472,26 @@ class TestMakeHeader:
         assert "|C|" in h
 
 
-class TestParseSpeciesItem:
-    def test_string_item(self):
-        label, strain = _parse_species_item("Homo sapiens")
-        assert label == "Homo sapiens"
-        assert strain is None
-
-    def test_dict_without_strain(self):
-        label, strain = _parse_species_item({"label": "Mus musculus"})
-        assert label == "Mus musculus"
-        assert strain is None
-
-    def test_dict_with_strain(self):
-        label, strain = _parse_species_item({"label": "Mus musculus", "strains": "C57BL/6"})
-        assert label == "Mus musculus"
-        assert strain == "C57BL/6"
-
-
-class TestExpandSpeciesItems:
-    def test_string_item_becomes_label_dict(self):
-        result = _expand_species_items(["Homo sapiens"])
-        assert result == [{"label": "Homo sapiens"}]
-
-    def test_list_strains_expanded(self):
-        result = _expand_species_items(
-            [{"label": "Mus musculus", "strains": ["C57BL/6", "BALB/c"]}]
-        )
-        assert result == [
+@pytest.mark.parametrize(
+    "item, expanded",
+    [
+        ("Homo sapiens", [{"label": "Homo sapiens"}]),
+        ({"label": "Homo sapiens"}, [{"label": "Homo sapiens"}]),
+        (
             {"label": "Mus musculus", "strains": "C57BL/6"},
-            {"label": "Mus musculus", "strains": "BALB/c"},
-        ]
-
-    def test_scalar_strains_coerced_to_list(self):
-        result = _expand_species_items([{"label": "Mus musculus", "strains": "C57BL/6"}])
-        assert result == [{"label": "Mus musculus", "strains": "C57BL/6"}]
-
-    def test_no_strains_passthrough(self):
-        result = _expand_species_items([{"label": "Homo sapiens"}])
-        assert result == [{"label": "Homo sapiens"}]
+            [{"label": "Mus musculus", "strains": "C57BL/6"}],
+        ),
+        (
+            {"label": "Mus musculus", "strains": ["C57BL/6", "BALB/c"]},
+            [
+                {"label": "Mus musculus", "strains": "C57BL/6"},
+                {"label": "Mus musculus", "strains": "BALB/c"},
+            ],
+        ),
+    ],
+)
+def test_expand_species_items(item, expanded):
+    assert _expand_species_items([item]) == expanded
 
 
 class TestValidateSpecies:
@@ -541,7 +522,7 @@ class TestValidateSpecies:
 
 
 class TestWriteFastas:
-    def test_creates_fasta_files(self, tmp_path):
+    def test_writes_one_file_per_chain_and_gene_and_returns_the_species(self, tmp_path):
         buckets = {
             ("Homo_sapiens", "H", "V"): [
                 (_make_header("IGHV1-2*01", "Homo sapiens", "V", True), "MKVS")
@@ -550,15 +531,10 @@ class TestWriteFastas:
                 (_make_header("IGHJ1*01", "Homo sapiens", "J", True), "WGQGT")
             ],
         }
-        written = write_fastas(buckets, output_dir=tmp_path)
+        assert write_fastas(buckets, output_dir=tmp_path) == {"Homo_sapiens"}
         fasta_dir = tmp_path / "fasta"
-        assert "Homo_sapiens" in written
         assert (fasta_dir / "Homo_sapiens_HV.fasta").exists()
         assert (fasta_dir / "Homo_sapiens_HJ.fasta").exists()
-
-    def test_returns_written_species_set(self, tmp_path):
-        buckets = {("Mus_musculus", "H", "V"): [("hdr", "SEQ")]}
-        assert write_fastas(buckets, output_dir=tmp_path) == {"Mus_musculus"}
 
     def test_appends_to_existing_file(self, tmp_path):
         buckets1 = {("Homo_sapiens", "H", "V"): [("h1", "SEQ1")]}
@@ -638,26 +614,15 @@ class TestSplitAndWrite:
         "TGGGGTCAGGGCACCCTGGTCACC\n"
     )
 
-    def test_writes_fasta_files(self, tmp_path):
-        _split_and_write(self._FASTA, output_dir=tmp_path)
-        outdir = tmp_path / "fasta"
-        assert len(list(outdir.glob("*.fasta"))) > 0
-
-    def test_correct_species_in_filename(self, tmp_path):
-        _split_and_write(self._FASTA, output_dir=tmp_path)
-        outdir = tmp_path / "fasta"
-        names = {f.name for f in outdir.glob("*.fasta")}
-        assert any("Rattus_norvegicus" in n for n in names)
-
-    def test_species_filter_includes(self, tmp_path):
-        _split_and_write(self._FASTA, label_chains={"Rattus norvegicus": None}, output_dir=tmp_path)
-        outdir = tmp_path / "fasta"
-        assert any("Rattus_norvegicus" in f.name for f in outdir.glob("*.fasta"))
-
-    def test_species_filter_excludes(self, tmp_path):
-        _split_and_write(self._FASTA, label_chains={"Homo sapiens": None}, output_dir=tmp_path)
-        outdir = tmp_path / "fasta"
-        assert not any("Rattus_norvegicus" in f.name for f in outdir.glob("*.fasta"))
+    @pytest.mark.parametrize(
+        "label_chains, written",
+        [(None, True), ({"Rattus norvegicus": None}, True), ({"Homo sapiens": None}, False)],
+        ids=["no_filter", "filter_includes", "filter_excludes"],
+    )
+    def test_species_filter(self, tmp_path, label_chains, written):
+        _split_and_write(self._FASTA, label_chains=label_chains, output_dir=tmp_path)
+        names = [f.name for f in (tmp_path / "fasta").glob("*.fasta")]
+        assert any("Rattus_norvegicus" in n for n in names) is written
 
 
 class TestStrainLabels:
@@ -910,33 +875,19 @@ class TestResolveRelease:
 
         monkeypatch.setattr(fetch_vquest, "list_releases", lambda: sorted(self._SAMPLE))
 
-    def test_latest_picks_newest(self):
+    @pytest.mark.parametrize(
+        "pin, expected",
+        [
+            (None, ("2026-08-17_VQUEST_202631-1", "202631-1")),
+            ("latest", ("2026-08-17_VQUEST_202631-1", "202631-1")),
+            ("202630-2", ("2026-08-10_VQUEST_202630-2", "202630-2")),  # IMGT release
+            ("2026-08-10", ("2026-08-10_VQUEST_202630-2", "202630-2")),  # archive date
+        ],
+    )
+    def test_pin_forms_resolve(self, pin, expected):
         from gracer.germline_db.sources import vquest as fetch_vquest
 
-        assert fetch_vquest.resolve_release(None) == (
-            "2026-08-17_VQUEST_202631-1",
-            "202631-1",
-        )
-        assert fetch_vquest.resolve_release("latest") == (
-            "2026-08-17_VQUEST_202631-1",
-            "202631-1",
-        )
-
-    def test_pin_by_imgt_release(self):
-        from gracer.germline_db.sources import vquest as fetch_vquest
-
-        assert fetch_vquest.resolve_release("202630-2") == (
-            "2026-08-10_VQUEST_202630-2",
-            "202630-2",
-        )
-
-    def test_pin_by_archive_date(self):
-        from gracer.germline_db.sources import vquest as fetch_vquest
-
-        assert fetch_vquest.resolve_release("2026-08-10") == (
-            "2026-08-10_VQUEST_202630-2",
-            "202630-2",
-        )
+        assert fetch_vquest.resolve_release(pin) == expected
 
     def test_unknown_pin_raises(self):
         from gracer.germline_db.sources import vquest as fetch_vquest

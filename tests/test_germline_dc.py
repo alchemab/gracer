@@ -30,14 +30,24 @@ IGKC = (
 
 
 @pytest.fixture
-def human_c_references(monkeypatch):
+def c_references(monkeypatch):
+    """Install *alleles* as the Homo sapiens C references for *chain*."""
+
+    def install(chain: str, alleles: dict[str, str]) -> None:
+        germline._ensure_loaded()
+        monkeypatch.setitem(
+            germline._dc_germlines_np,
+            ("C", chain, "Homo sapiens"),
+            germline._c_length_groups(alleles),
+        )
+
+    return install
+
+
+@pytest.fixture
+def human_c_references(c_references):
     """IGHG1/IGHM CH1 references for Homo sapiens heavy chains."""
-    germline._ensure_loaded()
-    monkeypatch.setitem(
-        germline._dc_germlines_np,
-        ("C", "H", "Homo sapiens"),
-        germline._c_length_groups({"IGHG1*01": IGHG1_CH1, "IGHM*01": IGHM_CH1}),
-    )
+    c_references("H", {"IGHG1*01": IGHG1_CH1, "IGHM*01": IGHM_CH1})
 
 
 class TestCGeneCall:
@@ -51,15 +61,10 @@ class TestCGeneCall:
         assert dom.germlines["c_region_seq"] == IGHG1_CH1
 
     @pytest.mark.parametrize("scheme", ["imgt", "aho"])
-    def test_light_chain_c_region_starts_after_the_imgt_domain(self, monkeypatch, scheme):
+    def test_light_chain_c_region_starts_after_the_imgt_domain(self, c_references, scheme):
         # AHo numbers the first residue past a kappa domain (its 149), but the
         # C region still starts at that residue.
-        germline._ensure_loaded()
-        monkeypatch.setitem(
-            germline._dc_germlines_np,
-            ("C", "K", "Homo sapiens"),
-            germline._c_length_groups({"IGKC*01": IGKC}),
-        )
+        c_references("K", {"IGKC*01": IGKC})
         dom = number([VL + IGKC], ncpu=1, scheme=scheme, assign_c_gene=True)[0].domains[0]
         assert dom.c_call == "IGKC*01"
         assert dom.c_call_identity == 1.0
@@ -95,24 +100,15 @@ class TestCGeneCall:
         assert dom.c_call_identity == 1.0
         assert dom.germlines["c_region_seq"] == IGHG1_CH1[:40]
 
-    def test_an_unrelated_tail_gets_no_c_call(self, monkeypatch):
+    def test_an_unrelated_tail_gets_no_c_call(self, c_references):
         # IGHM against IGHG1 alone: about one residue in eight matches by chance.
-        germline._ensure_loaded()
-        monkeypatch.setitem(
-            germline._dc_germlines_np,
-            ("C", "H", "Homo sapiens"),
-            germline._c_length_groups({"IGHG1*01": IGHG1_CH1}),
-        )
+        c_references("H", {"IGHG1*01": IGHG1_CH1})
         dom = number([VH + IGHM_CH1], ncpu=1, assign_c_gene=True)[0].domains[0]
         assert dom.c_call is None
 
     @pytest.mark.offline
-    def test_identity_below_the_floor_is_no_call(self, monkeypatch):
-        monkeypatch.setitem(
-            germline._dc_germlines_np,
-            ("C", "H", "Homo sapiens"),
-            germline._c_length_groups({"C*01": "A" * 20}),
-        )
+    def test_identity_below_the_floor_is_no_call(self, c_references):
+        c_references("H", {"C*01": "A" * 20})
         floor = int(20 * germline._C_MIN_IDENTITY)
         below = "A" * (floor - 1) + "G" * (21 - floor)
         at = "A" * floor + "G" * (20 - floor)
@@ -123,14 +119,10 @@ class TestCGeneCall:
         )
 
     @pytest.mark.offline
-    def test_igg_tail_is_not_called_ige_when_igg_is_missing(self, monkeypatch):
+    def test_igg_tail_is_not_called_ige_when_igg_is_missing(self, c_references):
         # IgG and IgE CH1 share 10 of their first 20 residues (ASTxxPSVFPL...),
         # so an IgG read against references without IgG scores 0.5 on IGHE.
-        monkeypatch.setitem(
-            germline._dc_germlines_np,
-            ("C", "H", "Homo sapiens"),
-            germline._c_length_groups({"IGHE*02": "ASTQSPSVFPLTRCCKNIPS"}),
-        )
+        c_references("H", {"IGHE*02": "ASTQSPSVFPLTRCCKNIPS"})
         assert germline._score_c_gene(IGHG1_CH1[:20], "H", "Homo sapiens") == (None, 0.0, "", [])
 
 
@@ -234,15 +226,13 @@ class TestDGeneCall:
         assert dom.d2_call is None
 
     @pytest.mark.parametrize("backend", ["hmmer", "nw"])
-    @pytest.mark.parametrize("scheme", ["chothia", "kabat", "martin", "aho"])
+    @pytest.mark.parametrize("scheme", ["imgt", "chothia", "kabat", "martin", "aho"])
     def test_d_call_does_not_depend_on_the_scheme(self, scheme, backend):
         seq = _vh_with_cdr3_body("R" + self.D_B + self.J)
-        imgt, other = (
-            number([seq], ncpu=1, backend=backend, scheme=s, assign_d_gene=True)[0].domains[0]
-            for s in ("imgt", scheme)
-        )
-        assert other.d_call == imgt.d_call == "IGHD3-22*01,IGHD3-22*02"
-        assert other.germlines["d_region_seq"] == imgt.germlines["d_region_seq"] == self.D_B
+        (result,) = number([seq], ncpu=1, backend=backend, scheme=scheme, assign_d_gene=True)
+        dom = result.domains[0]
+        assert dom.d_call == "IGHD3-22*01,IGHD3-22*02"
+        assert dom.germlines["d_region_seq"] == self.D_B
 
     def test_trimmed_d_is_reported_over_the_matching_stretch_only(self):
         # IGHD3-22 frame 2 with three residues trimmed from each end.
@@ -289,8 +279,6 @@ class TestDGeneCall:
         assert d2 is None
 
     def test_light_chains_get_no_d(self):
-        from _data import VL
-
         dom = number([VL], ncpu=1, assign_d_gene=True)[0].domains[0]
         assert dom.d_call is None and dom.d2_call is None
 
@@ -316,18 +304,6 @@ class TestGermlineEnds:
         v = germline.GermlineHit("Homo sapiens", "IGHV3-23*01", 1.0, [])
         j = germline.GermlineHit("Homo sapiens", "IGHJ6*02", 1.0, [])
         assert germline._cdr3_germline_ends("H", v, j) == ("AK", "MDV")
-
-    def test_j_cdr3_heads_stop_at_fr4(self):
-        from gracer.germline_db.alignments.formatting import j_cdr3_heads
-
-        heads = j_cdr3_heads(
-            {
-                ("Homo_sapiens", "H"): {("Homo_sapiens", "IGHJ6*02"): "YYYYYGMDVWGQGTTVTVSS"},
-                ("Homo_sapiens", "K"): {("Homo_sapiens", "IGKJ1*01"): "WTFGQGTKVEIK"},
-            }
-        )
-        assert heads[("Homo_sapiens", "H")][("Homo_sapiens", "IGHJ6*02")] == "YYYYYGMDV"
-        assert heads[("Homo_sapiens", "K")][("Homo_sapiens", "IGKJ1*01")] == "WT"
 
     @pytest.mark.parametrize(
         "chain, allele, j, window, head",

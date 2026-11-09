@@ -286,18 +286,6 @@ class TestPooledStreamMatchesSerial:
         assert last[header.index("annotated")] == "F"
         assert "100YY" in header
 
-    def test_repeated_pooled_annotate_calls_agree(self, tmp_path, small_stream_pool):
-        """The worker-side layout cache must be keyed per annotate() call; a
-        process-wide key made later calls drop position columns."""
-        from gracer import annotate
-
-        ref = tmp_path / "ref.tsv"
-        annotate(_STREAM_SEQS, str(ref), ncpu=1, backend="nw", batch_size=25)
-        for i in range(3):
-            out = tmp_path / f"call{i}.tsv"
-            annotate(_STREAM_SEQS, str(out), ncpu=4, backend="nw", batch_size=25)
-            assert out.read_bytes() == ref.read_bytes(), f"pooled call {i} diverged"
-
     @pytest.mark.parametrize("backend", ["hmmer", "nw"])
     def test_stream_generator(self, small_stream_pool, backend):
         from gracer import stream

@@ -688,8 +688,3 @@ def number_imgt(
 ) -> tuple[list[_Pair], int | None, int | None]:
     """:func:`number` under IMGT."""
     return number(state_vector, sequence, IMGT)
-
-
-def number_imgt_compact(state_vector: StateVector, sequence: str) -> _Result:
-    """:func:`number_compact` under IMGT."""
-    return number_compact(state_vector, sequence, IMGT)

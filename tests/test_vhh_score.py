@@ -1,4 +1,4 @@
-"""Unit tests for the calibrated BLOSUM62 FR2-tetrad VHH probability score."""
+"""The BLOSUM62 FR2-tetrad VHH ranking score (not a calibrated probability)."""
 
 from __future__ import annotations
 
@@ -8,100 +8,59 @@ from _data import corpus_sequence
 from gracer import number
 from gracer.annotation.vhh_score import compute_vhh_score
 
-
-def _numbering_with_tetrad(
-    pos1: int, pos2: int, pos3: int, pos4: int, aa1: str, aa2: str, aa3: str, aa4: str
-) -> list:
-    """Build a minimal numbering list containing only the four tetrad positions."""
-    return [
-        ((pos1, " "), aa1),
-        ((pos2, " "), aa2),
-        ((pos3, " "), aa3),
-        ((pos4, " "), aa4),
-    ]
+_IMGT_TETRAD = (42, 49, 50, 52)
+_KABAT_TETRAD = (37, 44, 45, 47)
 
 
-def test_perfect_vhh_tetrad_scores_one():
-    numbering = _numbering_with_tetrad(42, 49, 50, 52, "F", "E", "R", "G")
-    p = compute_vhh_score(numbering, scheme="imgt", chain_type="H")
-    assert p == pytest.approx(1.0)
+def _tetrad(residues: str, positions: tuple[int, ...] = _IMGT_TETRAD) -> list:
+    """A minimal numbering holding only the four tetrad positions."""
+    return [((pos, " "), aa) for pos, aa in zip(positions, residues)]
 
 
-def test_perfect_vh_tetrad_scores_zero():
-    numbering = _numbering_with_tetrad(42, 49, 50, 52, "V", "G", "L", "W")
-    p = compute_vhh_score(numbering, scheme="imgt", chain_type="H")
-    assert p == pytest.approx(0.0)
+def _score(residues: str, scheme: str = "imgt", chain: str = "H", positions=_IMGT_TETRAD):
+    return compute_vhh_score(_tetrad(residues, positions), scheme=scheme, chain_type=chain)
 
 
-def test_position_52_L_scores_strongly_vhh():
-    """Trp52 → Leu is a canonical VHH substitution (Muyldermans literature)."""
-    numbering = _numbering_with_tetrad(42, 49, 50, 52, "F", "E", "R", "L")
-    p = compute_vhh_score(numbering, scheme="imgt", chain_type="H")
-    assert p is not None and p > 0.9
-
-
-def test_position_52_F_scores_strongly_vhh():
-    """Trp52 → Phe is a canonical VHH substitution (Kabat 47F phrasing)."""
-    numbering = _numbering_with_tetrad(42, 49, 50, 52, "F", "E", "R", "F")
-    p = compute_vhh_score(numbering, scheme="imgt", chain_type="H")
-    assert p is not None and p > 0.9
+@pytest.mark.parametrize(
+    "residues, lo, hi",
+    [
+        ("FERG", 1.0, 1.0),  # perfect VHH tetrad
+        ("VGLW", 0.0, 0.0),  # perfect VH tetrad
+        ("FERL", 0.9, 1.0),  # Trp52 -> Leu, a canonical VHH substitution
+        ("FERF", 0.9, 1.0),  # Trp52 -> Phe (the Kabat 47F phrasing)
+        ("FERW", 0.5, 1.0),  # one strong VH residue does not dominate
+        ("YERG", 0.75, 1.0),  # Y at 42 is conservative for F
+        ("AAAA", 0.3, 0.7),  # neutral at all four positions
+    ],
+)
+def test_tetrad_scores(residues, lo, hi):
+    p = _score(residues)
+    assert p is not None
+    if lo == hi:
+        assert p == pytest.approx(lo)
+    else:
+        assert lo < p <= hi
 
 
 def test_kabat_scheme_uses_37_44_45_47():
-    """Kabat/Chothia/Martin FR2 tetrad lives at 37/44/45/47, not 42/49/50/52."""
-    numbering = _numbering_with_tetrad(37, 44, 45, 47, "F", "E", "R", "G")
-    p = compute_vhh_score(numbering, scheme="kabat", chain_type="H")
-    assert p == pytest.approx(1.0)
-    # The same residues at IMGT positions should not score under kabat scheme
-    numbering_imgt = _numbering_with_tetrad(42, 49, 50, 52, "F", "E", "R", "G")
-    assert compute_vhh_score(numbering_imgt, scheme="kabat", chain_type="H") is None
+    assert _score("FERG", scheme="kabat", positions=_KABAT_TETRAD) == pytest.approx(1.0)
+    # The same residues at IMGT positions do not score under the Kabat scheme.
+    assert _score("FERG", scheme="kabat") is None
 
 
-def test_returns_none_for_light_chain():
-    numbering = _numbering_with_tetrad(42, 49, 50, 52, "F", "E", "R", "G")
-    assert compute_vhh_score(numbering, scheme="imgt", chain_type="K") is None
-    assert compute_vhh_score(numbering, scheme="imgt", chain_type="L") is None
-
-
-def test_returns_none_for_unsupported_scheme():
-    numbering = _numbering_with_tetrad(42, 49, 50, 52, "F", "E", "R", "G")
-    assert compute_vhh_score(numbering, scheme="aho", chain_type="H") is None
-
-
-def test_returns_none_when_a_position_is_missing():
-    numbering = [
-        ((42, " "), "F"),
-        ((49, " "), "E"),
-        ((50, " "), "R"),
-        # 52 absent
-    ]
-    assert compute_vhh_score(numbering, scheme="imgt", chain_type="H") is None
-
-
-def test_returns_none_when_a_position_is_a_gap():
-    numbering = _numbering_with_tetrad(42, 49, 50, 52, "F", "E", "R", "-")
-    assert compute_vhh_score(numbering, scheme="imgt", chain_type="H") is None
-
-
-def test_single_weak_position_does_not_dominate():
-    """Three strong VHH residues + one strong VH residue should still call VHH."""
-    numbering = _numbering_with_tetrad(42, 49, 50, 52, "F", "E", "R", "W")
-    p = compute_vhh_score(numbering, scheme="imgt", chain_type="H")
-    assert p is not None and p > 0.5
-
-
-def test_conservative_substitutions_partial_credit():
-    """Y at 42 is conservative for F, still strong VHH."""
-    numbering = _numbering_with_tetrad(42, 49, 50, 52, "Y", "E", "R", "G")
-    p = compute_vhh_score(numbering, scheme="imgt", chain_type="H")
-    assert p is not None and p > 0.75
-
-
-def test_symmetric_intermediate():
-    """A residue neutral at all four positions should score near 0.5."""
-    numbering = _numbering_with_tetrad(42, 49, 50, 52, "A", "A", "A", "A")
-    p = compute_vhh_score(numbering, scheme="imgt", chain_type="H")
-    assert p is not None and 0.3 < p < 0.7
+@pytest.mark.parametrize(
+    "numbering, scheme, chain",
+    [
+        (_tetrad("FERG"), "imgt", "K"),
+        (_tetrad("FERG"), "imgt", "L"),
+        (_tetrad("FERG"), "aho", "H"),  # unsupported scheme
+        (_tetrad("FER", (42, 49, 50)), "imgt", "H"),  # 52 missing
+        (_tetrad("FER-"), "imgt", "H"),  # 52 a gap
+    ],
+    ids=["kappa", "lambda", "aho", "missing_position", "gap"],
+)
+def test_unscorable_is_none(numbering, scheme, chain):
+    assert compute_vhh_score(numbering, scheme=scheme, chain_type=chain) is None
 
 
 def test_end_to_end_conventional_vh_scores_low():

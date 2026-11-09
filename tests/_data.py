@@ -53,6 +53,14 @@ def load_reference_numbering(json_path: Path) -> list[list[tuple[tuple[int, str]
     return out
 
 
+def load_snapshot(name: str, scheme: str = "imgt") -> list[list[tuple[tuple[int, str], str]]]:
+    """The ANARCI snapshot ``anarci_output/<name>[_<scheme>]_anarci_output.json``,
+    loaded as :func:`load_reference_numbering` does. IMGT snapshots predate the
+    per-scheme ones and carry no scheme suffix."""
+    suffix = "" if scheme == "imgt" else f"_{scheme}"
+    return load_reference_numbering(ANARCI_OUTPUT_DIR / f"{name}{suffix}_anarci_output.json")
+
+
 # Pembrolizumab VH/VL: the default antibody pair for tests that just need a
 # heavy and a light chain.
 VH = corpus_sequence("pembrolizumab", "vh")

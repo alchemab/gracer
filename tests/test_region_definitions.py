@@ -185,20 +185,11 @@ BIOINF_PRE2021 = {
 }
 
 
-class TestBoundariesArePinned:
-    def test_every_documented_scheme_key_is_present(self):
-        assert set(_REGION_DEFS) == set(EXPECTED)
-
-    @pytest.mark.parametrize("key", sorted(EXPECTED))
-    def test_boundaries_match_supplementary_table_s3(self, key):
-        assert _REGION_DEFS[key] == EXPECTED[key]
+def test_boundaries_match_supplementary_table_s1():
+    assert _REGION_DEFS == EXPECTED
 
 
 class TestTableIsStructurallySound:
-    @pytest.mark.parametrize("key", sorted(EXPECTED))
-    def test_exactly_the_seven_airr_regions(self, key):
-        assert set(_REGION_DEFS[key]) == set(REGION_LABELS)
-
     @pytest.mark.parametrize("key", sorted(EXPECTED))
     def test_regions_are_contiguous_and_ordered(self, key):
         """No gap and no overlap: region n ends where region n+1 begins, minus one.

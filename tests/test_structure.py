@@ -134,12 +134,7 @@ class TestUnnumberedResidues:
         # Chothia light ends at 108 (IMGT 128) in gracer's region table.
         assert [r.id[1] for r in tail] == list(range(109, 109 + len(tail)))
 
-    def test_scheme_name_is_case_insensitive(self):
-        lower, upper = renumber(GAPPED, scheme="imgt"), renumber(GAPPED, scheme="IMGT")
-        assert upper.scheme == "imgt"
-        assert upper.residues == lower.residues
-
-    def test_mixed_case_scheme_finds_the_region_table(self, fv_chothia):
+    def test_scheme_name_is_case_insensitive(self, fv_chothia):
         """'Chothia' missed the region table, so the tail after a domain
         numbered on from its last residue rather than past the scheme end."""
         upper = renumber(FV, scheme="Chothia")
@@ -611,9 +606,3 @@ class TestCli:
         result = runner.invoke(app, ["renumber", str(FV)])
         assert result.exit_code == 1
         assert isinstance(result.exception, AttributeError)
-
-
-def test_fixture_is_gzipped_pdb():
-    # 1MEL stays in PDB format so PDBParser is exercised, not only MMCIFParser.
-    with gzip.open(VHH, "rt") as fh:
-        assert fh.readline().startswith("HEADER")

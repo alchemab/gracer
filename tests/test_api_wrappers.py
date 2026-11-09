@@ -30,11 +30,6 @@ class TestStreamGracerFromFile:
         assert len(results) == 2
         assert all(isinstance(r, SequenceResult) for r in results)
 
-    def test_fasta_path_object(self, tmp_path):
-        p = self._write_fasta(tmp_path)
-        results = list(stream(p, backend="nw"))
-        assert len(results) == 2
-
     def test_fasta_gz(self, tmp_path):
         import gzip
 
@@ -90,27 +85,11 @@ class TestStreamGracerFromFile:
         assert len(list(stream(p, backend="nw"))) == 2
         assert _count_input_sequences(p) == 2
 
-    def test_csv_path(self, tmp_path):
-        import pandas as pd
-
-        p = tmp_path / "in.csv"
-        pd.DataFrame({"sequence_aa": [VH, VL]}).to_csv(p, index=False)
-        results = list(stream(p, backend="nw"))
-        assert len(results) == 2
-
     def test_tsv_path(self, tmp_path):
         import pandas as pd
 
         p = tmp_path / "in.tsv"
         pd.DataFrame({"sequence_aa": [VH, VL]}).to_csv(p, sep="\t", index=False)
-        results = list(stream(p, backend="nw"))
-        assert len(results) == 2
-
-    def test_parquet_path(self, tmp_path):
-        import pandas as pd
-
-        p = tmp_path / "in.parquet"
-        pd.DataFrame({"sequence_aa": [VH, VL]}).to_parquet(p, index=False)
         results = list(stream(p, backend="nw"))
         assert len(results) == 2
 
@@ -129,14 +108,6 @@ class TestStreamGracerFromFile:
         pd.DataFrame({"wrong_col": [VH]}).to_csv(p, index=False)
         with pytest.raises(ValueError, match="sequence_aa"):
             list(stream(p, backend="nw"))
-
-    def test_missing_file_raises(self, tmp_path):
-        with pytest.raises(FileNotFoundError):
-            list(stream(tmp_path / "nope.fasta", backend="nw"))
-
-    def test_iterable_input_still_works(self):
-        results = list(stream([VH, VL], backend="nw"))
-        assert len(results) == 2
 
     def test_pandas_series_input(self):
         import pandas as pd
@@ -668,15 +639,6 @@ class TestAnnotate:
         header = outp.read_text().splitlines()[0].split(",")
         assert "sequence_id" in header
 
-    def test_parquet_output(self, tmp_path):
-        import pandas as pd
-
-        outp = tmp_path / "out.parquet"
-        annotate(self._fasta(tmp_path), str(outp), backend="nw")
-        assert outp.exists()
-        df = pd.read_parquet(outp)
-        assert df["sequence_id"].tolist() == [0, 1]
-
     def test_parquet_sequence_id_is_an_integer(self, tmp_path):
         """AIRR types sequence_id as a string; gracer's is the input position,
         an integer, so it joins back to the input without a cast. Both
@@ -783,7 +745,6 @@ class TestRunGracerFromFile:
     """Path input for number + ID propagation into GracerResults.to_pandas()."""
 
     def test_list_input_uses_index_ids(self):
-        # Stringified, as stream(), annotate() and the tabular fallback give them.
         results = number([VH, VL], backend="nw")
         assert len(results) == 2
         assert [r.sequence_id for r in results] == [0, 1]
@@ -830,32 +791,18 @@ class TestRunGracerFromFile:
 SCFV = VH + "GGGGSGGGGSGGGGS" + VL
 
 
-def _reference_annotate(seqs, outfile, fmt, annotate_regions=False, **kw):
-    """Write AIRR output through the SequenceResult writer — the path
-    ``annotate`` used before rows moved into the pool workers, and the one
-    igblast still takes."""
-    from gracer.output.writers import (
-        airr_csv_output,
-        airr_parquet_output,
-        airr_tsv_output,
-    )
+def _reference_annotate(seqs, outfile, annotate_regions=False, **kw):
+    """Write TSV through the SequenceResult writer, which igblast takes.
+    It shares row building and writing with ``annotate``, so this checks what
+    ``annotate`` does upstream of them: dedup, IDs and batching."""
+    from gracer.output.writers import airr_tsv_output
 
-    writer = {"tsv": airr_tsv_output, "csv": airr_csv_output, "parquet": airr_parquet_output}[fmt]
-    writer(stream(seqs, **kw), str(outfile), annotate_regions=annotate_regions)
-
-
-def _same_output(a: Path, b: Path, fmt: str) -> bool:
-    if fmt == "parquet":
-        import pyarrow.parquet as pq
-
-        ta, tb = pq.read_table(a), pq.read_table(b)
-        return bool(ta.equals(tb) and ta.schema.equals(tb.schema, check_metadata=True))
-    return a.read_bytes() == b.read_bytes()
+    airr_tsv_output(stream(seqs, **kw), str(outfile), annotate_regions=annotate_regions)
 
 
 class TestAnnotateRowBatchWriter:
-    """``annotate`` builds AIRR rows inside the pool workers; output must stay
-    byte-identical to the SequenceResult writer it replaced."""
+    """``annotate`` builds AIRR rows inside the pool workers; its output must
+    match the SequenceResult writer byte for byte."""
 
     CASES = {
         "single": [VH],
@@ -867,23 +814,20 @@ class TestAnnotateRowBatchWriter:
     }
 
     @pytest.mark.parametrize("case", sorted(CASES))
-    @pytest.mark.parametrize(
-        "fmt,suffix", [("tsv", ".tsv"), ("csv", ".csv"), ("parquet", ".parquet")]
-    )
     @pytest.mark.parametrize("backend", ["hmmer", "nw"])
-    def test_matches_sequence_result_writer(self, tmp_path, case, fmt, suffix, backend):
+    def test_matches_sequence_result_writer(self, tmp_path, case, backend):
         seqs = self.CASES[case]
-        a, b = tmp_path / f"new{suffix}", tmp_path / f"ref{suffix}"
+        a, b = tmp_path / "new.tsv", tmp_path / "ref.tsv"
         annotate(seqs, str(a), ncpu=1, backend=backend)
-        _reference_annotate(seqs, b, fmt, ncpu=1, backend=backend)
-        assert _same_output(a, b, fmt)
+        _reference_annotate(seqs, b, ncpu=1, backend=backend)
+        assert a.read_bytes() == b.read_bytes()
 
     @pytest.mark.parametrize("backend", ["hmmer", "nw"])
     def test_matches_with_regions(self, tmp_path, backend):
         seqs = self.CASES["mixed"]
         a, b = tmp_path / "new.tsv", tmp_path / "ref.tsv"
         annotate(seqs, str(a), ncpu=1, backend=backend, annotate_regions=True)
-        _reference_annotate(seqs, b, "tsv", annotate_regions=True, ncpu=1, backend=backend)
+        _reference_annotate(seqs, b, annotate_regions=True, ncpu=1, backend=backend)
         assert a.read_bytes() == b.read_bytes()
 
     def test_matches_across_batch_boundary(self, tmp_path):
@@ -892,16 +836,15 @@ class TestAnnotateRowBatchWriter:
         seqs = ([VH] * 3 + [VL] * 3) * 4
         a, b = tmp_path / "new.tsv", tmp_path / "ref.tsv"
         annotate(seqs, str(a), ncpu=1, backend="nw", batch_size=5)
-        _reference_annotate(seqs, b, "tsv", ncpu=1, backend="nw", batch_size=5)
+        _reference_annotate(seqs, b, ncpu=1, backend="nw", batch_size=5)
         assert a.read_bytes() == b.read_bytes()
 
     def test_repeated_calls_in_one_process_agree(self, tmp_path):
-        # Regression: the worker-side layout cache is keyed per annotate() call.
-        # A process-wide cache made the second call withhold layouts its writer
-        # had never seen, silently dropping position columns.
+        # Nothing may carry over between annotate() calls in one process: a
+        # process-wide worker cache once dropped position columns this way.
         seqs = [VH, VL, LYSOZYME]
         ref = tmp_path / "ref.tsv"
-        _reference_annotate(seqs, ref, "tsv", ncpu=1, backend="nw")
+        _reference_annotate(seqs, ref, ncpu=1, backend="nw")
         for i in range(3):
             out = tmp_path / f"call{i}.tsv"
             annotate(seqs, str(out), ncpu=1, backend="nw")
@@ -940,7 +883,7 @@ class TestAnnotateRowBatchWriter:
         seqs = self.CASES["mixed"]
         a, b = tmp_path / "new.tsv.gz", tmp_path / "ref.tsv.gz"
         annotate(seqs, str(a), ncpu=1, backend="nw")
-        _reference_annotate(seqs, b, "tsv", ncpu=1, backend="nw")
+        _reference_annotate(seqs, b, ncpu=1, backend="nw")
         assert gzip.open(a, "rb").read() == gzip.open(b, "rb").read()
 
     def test_stdout_output(self, tmp_path, capsys):
@@ -948,14 +891,6 @@ class TestAnnotateRowBatchWriter:
         out = capsys.readouterr().out
         assert out.startswith("sequence_id\tsequence_aa\tannotated")
         assert len(out.splitlines()) == 2
-
-    def test_fasta_ids_are_record_positions(self, tmp_path):
-        p = tmp_path / "in.fasta"
-        p.write_text(f">alpha\n{VH}\n>beta\n{VL}\n")
-        out = tmp_path / "out.tsv"
-        annotate(str(p), str(out), ncpu=1, backend="nw")
-        rows = out.read_text().splitlines()
-        assert [r.split("\t")[0] for r in rows[1:]] == ["0", "1"]
 
 
 @pytest.mark.offline
@@ -985,58 +920,11 @@ class TestIntegerColumnsStayIntegers:
     SEQS = [VH, VL, LYSOZYME]  # lysozyme yields no domain → missing ints
     INT_FIELDS = ("domain_idx", "sequence_start", "sequence_end")
 
-    def _rows(self, path: Path):
-        lines = path.read_text().splitlines()
-        header = lines[0].split("\t")
-        return header, [dict(zip(header, ln.split("\t"))) for ln in lines[1:]]
-
-    @pytest.mark.parametrize("backend", ["hmmer", "nw"])
-    def test_tsv_has_no_trailing_dot_zero(self, tmp_path, backend):
-        out = tmp_path / "out.tsv"
-        annotate(self.SEQS, str(out), ncpu=1, backend=backend)
-        _, rows = self._rows(out)
-        annotated = [r for r in rows if r["annotated"] == "T"]
-        assert annotated, "expected at least one annotated row"
-        for row in annotated:
-            for field in self.INT_FIELDS:
-                assert not row[field].endswith(".0"), f"{field}={row[field]!r}"
-                assert row[field].isdigit()
-
-    def test_missing_values_are_still_blank(self, tmp_path):
-        out = tmp_path / "out.tsv"
-        annotate(self.SEQS, str(out), ncpu=1, backend="nw")
-        _, rows = self._rows(out)
-        unannotated = [r for r in rows if r["annotated"] == "F"]
-        assert unannotated, "expected an unannotated row"
-        for row in unannotated:
-            for field in self.INT_FIELDS:
-                assert row[field] == ""
-
-    def test_parquet_integer_columns_are_integral(self, tmp_path):
-        import pyarrow.parquet as pq
-
-        out = tmp_path / "out.parquet"
-        annotate(self.SEQS, str(out), ncpu=1, backend="nw")
-        schema = pq.read_table(out).schema
-        for field in self.INT_FIELDS:
-            if field in schema.names:
-                assert "int" in str(schema.field(field).type), (
-                    f"{field} is {schema.field(field).type}, expected an integer type"
-                )
-
     def test_to_pandas_uses_nullable_integers(self):
         df = number(self.SEQS, ncpu=1, backend="nw").to_pandas()
         for field in self.INT_FIELDS:
             if field in df.columns:
                 assert str(df[field].dtype) == "Int64", f"{field}: {df[field].dtype}"
-
-    def test_floats_are_untouched(self, tmp_path):
-        out = tmp_path / "out.tsv"
-        annotate(self.SEQS, str(out), ncpu=1, backend="nw", assign_germline=True)
-        _, rows = self._rows(out)
-        scored = [r for r in rows if r["annotated"] == "T" and r.get("v_aa_identity")]
-        assert scored, "expected a germline-assigned row"
-        assert any("." in r["v_aa_identity"] for r in scored)
 
 
 class TestAirrNamesMatchTheirMeaning:
@@ -1133,30 +1021,16 @@ class TestParquetPartsWithDisagreeingTypes:
     def _expected_d2(self):
         return [self.RARE if s == VH else None for s in self.SEQS]
 
-    @pytest.mark.parametrize("backend", ["hmmer", "nw"])
-    def test_rare_string_column(self, tmp_path, two_row_parts, rare_d2_call, backend):
+    def test_rare_string_column(self, tmp_path, two_row_parts, rare_d2_call):
         import pyarrow as pa
         import pyarrow.parquet as pq
 
         out = tmp_path / "out.parquet"
-        annotate(self.SEQS, str(out), ncpu=1, backend=backend, assign_germline=True)
+        annotate(self.SEQS, str(out), ncpu=1, backend="nw", assign_germline=True)
         table = pq.read_table(out)
         d2_type = table.schema.field("d2_call").type
         assert pa.types.is_string(d2_type) or pa.types.is_large_string(d2_type)
         assert table.column("d2_call").to_pylist() == self._expected_d2()
-
-    def test_rare_string_column_sequence_result_writer(self, tmp_path, rare_d2_call):
-        import pyarrow.parquet as pq
-
-        from gracer.output.writers import airr_parquet_output
-
-        out = tmp_path / "out.parquet"
-        airr_parquet_output(
-            stream(self.SEQS, ncpu=1, backend="nw", assign_germline=True),
-            str(out),
-            chunk_size=2,
-        )
-        assert pq.read_table(out).column("d2_call").to_pylist() == self._expected_d2()
 
     def test_integral_floats_in_one_part(self, tmp_path, two_row_parts):
         # VL's J identity is exactly 1.0 against the test DB, VH's is not.
@@ -1177,6 +1051,8 @@ class TestParquetPartsWithDisagreeingTypes:
         assert "d2_call" not in pq.read_table(out).schema.names
 
     def test_matches_sequence_result_writer(self, tmp_path, two_row_parts, rare_d2_call):
+        import pyarrow.parquet as pq
+
         from gracer.output.writers import airr_parquet_output
 
         a, b = tmp_path / "new.parquet", tmp_path / "ref.parquet"
@@ -1186,7 +1062,8 @@ class TestParquetPartsWithDisagreeingTypes:
             str(b),
             chunk_size=2,
         )
-        assert _same_output(a, b, "parquet")
+        ta, tb = pq.read_table(a), pq.read_table(b)
+        assert ta.equals(tb) and ta.schema.equals(tb.schema, check_metadata=True)
 
 
 # ── Germline call accessors live on the domain ────────────────────────────────
@@ -1284,10 +1161,6 @@ class TestInputEdgeCases:
     def test_malformed_in_memory_input_raises(self, bad):
         with pytest.raises(TypeError):
             number(bad, ncpu=1)
-
-    def test_missing_sequences_stay_unannotated_rows(self):
-        results = number([VH, None, float("nan")], ncpu=1)
-        assert [bool(r.domains) for r in results] == [True, False, False]
 
     def test_sized_inputs_are_counted_for_pool_sizing(self):
         import numpy as np

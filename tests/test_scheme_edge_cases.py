@@ -10,7 +10,7 @@ function on the same input.
 """
 
 import pytest
-from _data import ANARCI_OUTPUT_DIR, load_reference_numbering
+from _data import load_snapshot
 
 from gracer import number
 from gracer.numbering import StateVector
@@ -63,11 +63,6 @@ EDGE_CASES = {
 }
 
 
-def _snapshot(name: str, scheme: str):
-    suffix = "" if scheme == "imgt" else f"_{scheme}"
-    return load_reference_numbering(ANARCI_OUTPUT_DIR / f"{name}{suffix}_anarci_output.json")
-
-
 @pytest.mark.parametrize("backend", ["hmmer", "nw"])
 @pytest.mark.parametrize(
     "name,scheme",
@@ -75,7 +70,7 @@ def _snapshot(name: str, scheme: str):
 )
 def test_edge_case_matches_anarci(name, scheme, backend):
     seq, _schemes, n_unaligned = EDGE_CASES[name]
-    (reference,) = _snapshot(name, scheme)
+    (reference,) = load_snapshot(name, scheme)
     domains = number([seq], scheme=scheme, backend=backend, ncpu=1)[0].domains
     assert len(domains) == 1
     got = list(domains[0].numbering)
@@ -320,14 +315,16 @@ def test_four_residue_light_cdr2_takes_51_to_54(scheme, chain):
 # ── Too many insertions: the scheme declines the domain ───────────────────────
 
 
-def _cdr3_insertions(n: int):
+def _insertions(n: int, at: int = 111):
+    """Every state matched, with ``n`` insertions after state ``at`` (111: in
+    the CDR3)."""
     sv, idx = [], 0
     for i in range(1, 129):
         sv.append(((i, "m"), idx))
         idx += 1
-        if i == 111:
+        if i == at:
             for _ in range(n):
-                sv.append(((111, "i"), idx))
+                sv.append(((at, "i"), idx))
                 idx += 1
     return StateVector.from_pairs(sv), "".join("ACDEFGHIKLMNPQRSTVWY"[k % 20] for k in range(idx))
 
@@ -352,23 +349,11 @@ def _cdr3_insertions(n: int):
 def test_overlong_cdr3_is_declined_by_the_scheme(scheme, longest, chain):
     if isinstance(longest, dict):
         longest = longest[chain]
-    sv, seq = _cdr3_insertions(longest - 13)
+    sv, seq = _insertions(longest - 13)
     assert _number(sv, seq, scheme, chain)[0]
 
-    sv, seq = _cdr3_insertions(longest - 13 + 1)
+    sv, seq = _insertions(longest - 13 + 1)
     assert _number(sv, seq, scheme, chain)[0] == []
-
-
-def _fwr3_insertions(n: int):
-    sv, idx = [], 0
-    for i in range(1, 129):
-        sv.append(((i, "m"), idx))
-        idx += 1
-        if i == 80:
-            for _ in range(n):
-                sv.append(((80, "i"), idx))
-                idx += 1
-    return StateVector.from_pairs(sv), "".join("ACDEFGHIKLMNPQRSTVWY"[k % 20] for k in range(idx))
 
 
 @pytest.mark.parametrize("scheme", ["imgt", "chothia", "kabat", "martin", "aho"])
@@ -378,8 +363,8 @@ def test_overlong_framework_insertion_declines_only_that_domain(scheme):
     from gracer.numbering.schemes import SCHEMES, number_batch
 
     table = SCHEMES[scheme]["H"]
-    bad, bad_seq = _fwr3_insertions(60)
-    good, good_seq = _cdr3_insertions(0)
+    bad, bad_seq = _insertions(60, at=80)
+    good, good_seq = _insertions(0)
     got_bad, got_good = number_batch([bad, good], [bad_seq, good_seq], [table, table])
     assert list(got_bad[0]) == []
     assert list(got_good[0])
@@ -390,7 +375,7 @@ def test_overlong_framework_insertion_declines_only_that_domain(scheme):
 def test_cdr3_insertion_codes_continue_past_z_in_order(scheme, chain, anchor, base):
     """Past Z the anchor's codes run AA, BB, ... in sequence order. A string
     sort of the labels would put AA straight after A."""
-    sv, seq = _cdr3_insertions(40)  # a 53-residue CDR3
+    sv, seq = _insertions(40)  # a 53-residue CDR3
     numbering = _number(sv, seq, scheme, chain)[0]
     codes = [c for (p, c), a in numbering if p == anchor and c != " " and a != "-"]
     assert codes == _base.alphabet[: 53 - base]

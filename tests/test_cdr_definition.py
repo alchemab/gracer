@@ -115,13 +115,6 @@ class TestNorth:
             assert d.fwr1_aa.endswith("C") and d.fwr3_aa.endswith("C")
             assert d.fwr2_aa.startswith("W") and d.fwr4_aa[0] in "WF"
 
-    def test_tcr_chains_are_skipped_although_numbering_is_imgt(self):
-        tcr, vh = number([TCR_ALPHA, VH], cdr_definition="north")
-        assert tcr.domains == []
-        assert vh.domains[0].cdr_definition == "north"
-        with pytest.raises(SchemeError, match="TCR chains have only IMGT CDRs"):
-            number([TCR_ALPHA], restrict=["A"], cdr_definition="north")
-
 
 def test_regions_cover_the_same_residues():
     for definition in ("kabat", "abm", "contact", "north"):
@@ -160,7 +153,8 @@ def test_unknown_definition_raises():
 
 
 class TestTCR:
-    """Only IMGT defines TCR CDRs."""
+    """Only IMGT defines TCR CDRs. North, though stated in IMGT numbering, is
+    an antibody definition and takes the same branch as Kabat and Contact."""
 
     def test_unspecified_restrict_skips_tcr_chains(self):
         tcr, vh = number([TCR_ALPHA, VH], cdr_definition="kabat")

@@ -53,7 +53,7 @@ dependencies = [
 [project.optional-dependencies]
 # ruff is pinned exactly: its formatter style changes between releases, and CI
 # and every editor must produce the same output.
-dev = ["pytest>=8", "mypy>=1.14", "ruff==0.17.0"]
+dev = ["pytest>=8", "pytest-cov>=7", "mypy>=1.14", "ruff==0.17.0"]
 # Benchmark dependencies (anarcii, immunum, antpack, matplotlib, psutil) are pinned
 # in benchmarks/requirements.txt and intentionally excluded from published metadata
 # — PyPI users never run the comparison benchmarks; devs clone the repo and install
@@ -70,6 +70,12 @@ markers = [
     "offline: needs neither the network nor the test database; `pytest -m offline` runs without either",
     "network: fetches from an upstream germline source itself, beyond the session's test database build",
 ]
+
+# gracer numbers in spawned Pool workers; "subprocess" makes coverage follow
+# them. numba-compiled functions run as machine code and are not traced.
+[tool.coverage.run]
+source = ["gracer"]
+patch = ["subprocess"]
 
 [tool.mypy]
 strict = true

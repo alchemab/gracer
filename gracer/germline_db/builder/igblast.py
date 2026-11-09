@@ -150,11 +150,19 @@ def _run_makeblastdb(
     output_dir: Path,
     dbtype: str,
 ) -> None:
-    """Write each non-empty group to a FASTA and makeblastdb it into *output_dir*."""
+    """Write each non-empty group to a FASTA and makeblastdb it into *output_dir*.
+
+    An entry whose header is already in its group is left out: a TRAVx/DVy
+    allele is both a TRA and a TRD V gene (``_imgt.allele_loci``), with one
+    sequence, and makeblastdb rejects a repeated id."""
     label = "" if dbtype == "prot" else f" ({dbtype})"
     with tempfile.TemporaryDirectory() as _tmp:
         tmp = Path(_tmp)
         for entries, name in groups:
+            first: dict[str, str] = {}
+            for entry in entries:
+                first.setdefault(entry.split("\n", 1)[0], entry)
+            entries = list(first.values())
             if not entries:
                 continue
             fasta = tmp / f"{name}.fasta"

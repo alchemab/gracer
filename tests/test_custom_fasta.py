@@ -174,6 +174,16 @@ class TestProcessCustomFasta:
         assert _make_aa_v_seq() in content
         assert (tmp_path / "fasta" / "Felis_catus_HJ.fasta").exists()
 
+    def test_trav_dv_gene_goes_to_both_tra_and_trd(self, tmp_path):
+        fasta = tmp_path / "genes.fasta"
+        header = _imgt_header("X00001", "TRAV14/DV4*01", "Felis catus", "V-REGION")
+        fasta.write_text(f">{header}\n{_make_aa_v_seq()}\n")
+        process_custom_fasta(fasta, tmp_path)
+        for chain in ("A", "D"):
+            assert (
+                "TRAV14/DV4*01" in (tmp_path / "fasta" / f"Felis_catus_{chain}V.fasta").read_text()
+            )
+
     @pytest.mark.offline
     def test_five_field_header_reaches_the_database(self, tmp_path):
         """The reader accepts a header cut after the region (its own hint

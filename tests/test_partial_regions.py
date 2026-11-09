@@ -72,6 +72,11 @@ def test_usual_gaps_are_the_states_most_germline_v_genes_leave_empty():
 
     germline._ensure_loaded()
     for chain, by_species in germline.all_germlines["V"].items():
+        if chain == "D":
+            # TRD's set pools human and mouse TRDV genes (the TRAVx/DVy genes
+            # it shares with TRA have TRA's layout); the test database's few
+            # human TRDV alleles cannot recompute it.
+            continue
         alleles = [s for genes in by_species.values() for s in genes.values()]
         filled = np.zeros(105)
         for s in alleles:

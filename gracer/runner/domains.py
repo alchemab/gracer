@@ -14,6 +14,7 @@ from ..annotation.germline import (
     _ensure_loaded,
     all_species,
     j_cdr3_end_motifs,
+    j_locus,
     usual_j_end,
     v_layout_alleles,
 )
@@ -391,6 +392,58 @@ def _bounded_sequences(
     return out
 
 
+def _resolve_alpha_delta(
+    todo: list[tuple[int, StateVector, str, str, dict[str, Any], float]],
+    numbered: list[Any],
+    tables: list[Scheme],
+    scheme: str,
+    restrict: frozenset[str] | set[str],
+    species: list[str] | None,
+) -> None:
+    """Re-label, in place, each TRA or TRD domain whose J fits the other
+    locus better (germline.j_locus), and renumber it under that locus's table
+    where the tables differ. TRAVx/DVy V genes rearrange in both loci, so the
+    V-J HMMs cannot tell a shared-V read's locus; its J can. Only when both
+    loci are allowed: a caller restricting to one gets that one."""
+    if not {"A", "D"} <= restrict:
+        return
+    check = [k for k, t in enumerate(todo) if t[3] in ("A", "D") and numbered[k][0]]
+    if not check:
+        return
+    imgt_tables = [_scheme_table("imgt", todo[k][3]) for k in check]
+    imgt = [numbered[k] for k in check]
+    renumber = [i for i, k in enumerate(check) if tables[k] is not imgt_tables[i]]
+    if renumber:
+        again = number_batch(
+            [todo[check[i]][1] for i in renumber],
+            _bounded_sequences(todo, [check[i] for i in renumber]),
+            [imgt_tables[i] for i in renumber],
+        )
+        for i, r in zip(renumber, again):
+            imgt[i] = r
+    called = [(k, sv) for k, sv in zip(check, _imgt_state_vectors(imgt)) if sv is not None]
+    loci = j_locus([_DomainSpec(sv, todo[k][2], todo[k][3], "") for k, sv in called], species)
+    changed = []
+    for (k, _), locus in zip(called, loci):
+        if locus is not None and locus != todo[k][3]:
+            r_idx, sv, seq, _ct, details, top_score = todo[k]
+            todo[k] = (r_idx, sv, seq, locus, details, top_score)
+            table = _scheme_table(scheme, locus)
+            if table is not tables[k]:
+                tables[k] = table
+                changed.append(k)
+    if changed:
+        for k, r in zip(
+            changed,
+            number_batch(
+                [todo[k][1] for k in changed],
+                _bounded_sequences(todo, changed),
+                [tables[k] for k in changed],
+            ),
+        ):
+            numbered[k] = r
+
+
 def _apply_germline_layouts(
     todo: list[tuple[int, StateVector, str, str, dict[str, Any], float]],
     numbered: list[tuple[Any, int | None, int | None]],
@@ -553,6 +606,7 @@ def number_sequences_from_alignment(
     numbered = number_batch(
         [t[1] for t in todo], _bounded_sequences(todo, range(len(todo))), tables
     )
+    _resolve_alpha_delta(todo, numbered, tables, scheme, restrict, species)
     _apply_germline_layouts(todo, numbered, tables, species)
 
     def numbered_under(other: str) -> list[tuple[Any, int | None, int | None]]:

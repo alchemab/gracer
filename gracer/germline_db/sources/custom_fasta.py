@@ -20,7 +20,14 @@ from Bio import SeqIO
 from gracer.exceptions import CustomFastaError
 
 from .. import is_safe_species_key, label_to_key
-from .._imgt import GENE_PREFIXES, GERMLINE_AA_CHARS, IMGT_FIELDS, REGION_GENE, excluded_by_filters
+from .._imgt import (
+    GENE_PREFIXES,
+    GERMLINE_AA_CHARS,
+    IMGT_FIELDS,
+    REGION_GENE,
+    allele_loci,
+    excluded_by_filters,
+)
 from ..builder._common import _report
 from ..translate import _j_frame, _translate, _translate_gapped_nt
 
@@ -266,10 +273,15 @@ def process_custom_fasta(
                 continue
             custom_species.add(species_key)
 
-            target = fasta_dir / f"{species_key}_{chain_type}{gene_type}.fasta"
-            with open(target, "a", encoding="utf-8") as out:
-                print(f">{record.description}", file=out)
-                print(sequence, file=out)
+            # A TRAVx/DVy V gene goes into TRD's references as well as TRA's.
+            chains = [chain_type] + [
+                c for c, g in allele_loci(allele) if g == gene_type and c != chain_type
+            ]
+            for chain in chains:
+                target = fasta_dir / f"{species_key}_{chain}{gene_type}.fasta"
+                with open(target, "a", encoding="utf-8") as out:
+                    print(f">{record.description}", file=out)
+                    print(sequence, file=out)
 
             written += 1
 

@@ -60,6 +60,20 @@ GENE_PREFIXES: dict[str, tuple[str, str]] = {
     "TRDD": ("D", "D"),
 }
 
+
+def allele_loci(allele: str) -> list[tuple[str, str]]:
+    """The (chain_type, gene_type) of each locus an IMGT allele rearranges
+    in, from its prefix; [] for an unknown prefix. A TRAV gene IMGT names
+    TRAVx/DVy (human TRAV14/DV4, mouse TRAV15-1/DV6-1, ...) rearranges with
+    TRDJ as well as TRAJ, so it is a TRD V gene too."""
+    locus = GENE_PREFIXES.get(allele[:4].upper())
+    if locus is None:
+        return []
+    if locus == ("A", "V") and "/DV" in allele.split("*")[0].upper():
+        return [locus, ("D", "V")]
+    return [locus]
+
+
 # IMGT region field → gene type, for the regions the remote sources supply.
 REGION_GENE: dict[str, str] = {"V-REGION": "V", "J-REGION": "J", "D-REGION": "D"}
 

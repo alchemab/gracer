@@ -36,7 +36,7 @@ from ...exceptions import GracerWarning
 from ...loci import CHAIN_TYPE_TO_LOCUS, LOCUS_TO_CHAIN, TCR_CHAINS
 from ...paths import PIPELINE_DIR
 from .. import key_to_label
-from .._imgt import GENE_PREFIXES, REGION_GENE, make_header
+from .._imgt import REGION_GENE, allele_loci, make_header
 from ..builder._common import _report
 from ..translate import _d_six_frame, _j_frame, _translate, _translate_gapped_nt
 from ._http import fetch_text, list_archive_dirs
@@ -94,23 +94,23 @@ def get_genedb_dataframe(
 
     rows: list[dict[str, Any]] = []
     for header, raw_nt in _iter_fasta(nt_fasta_text):
-        c = _classify_record(header, lc)
-        if c is None or c.gene_type == "D":
-            continue
-        hparts = header.split("|")
-        partial = bool(hparts[13].strip()) if len(hparts) > 13 else False
-        for _, aa_seq in _aa_records(c, raw_nt):
-            rows.append(
-                {
-                    "gene_type": c.gene_type,
-                    "chain_type": c.chain,
-                    "species": c.species_key,
-                    "gene_name": c.allele,
-                    "sequence": aa_seq,
-                    "functional": c.functional,
-                    "partial": partial,
-                }
-            )
+        for c in _classify_record(header, lc):
+            if c.gene_type == "D":
+                continue
+            hparts = header.split("|")
+            partial = bool(hparts[13].strip()) if len(hparts) > 13 else False
+            for _, aa_seq in _aa_records(c, raw_nt):
+                rows.append(
+                    {
+                        "gene_type": c.gene_type,
+                        "chain_type": c.chain,
+                        "species": c.species_key,
+                        "gene_name": c.allele,
+                        "sequence": aa_seq,
+                        "functional": c.functional,
+                        "partial": partial,
+                    }
+                )
 
     return pd.DataFrame(rows)
 
@@ -300,12 +300,14 @@ def _classify_record(
     header: str,
     label_chains: "dict[str, frozenset[str] | None] | None",
     chains: frozenset[str] | None = None,
-) -> _Classified | None:
+) -> list[_Classified]:
     """Apply species/chain/gene-type filters to an IMGT FASTA header.
 
-    Returns the resolved record metadata, or ``None`` if the record should be
-    dropped (unparseable header, unknown region or allele prefix, species not in
-    *label_chains*, chain disallowed for the species, etc).
+    Returns the resolved record metadata, one entry per chain the record
+    goes into (two for a TRAVx/DVy gene, see ``_imgt.allele_loci``), or []
+    if it should be dropped (unparseable header, unknown region or allele
+    prefix, species not in *label_chains*, chain disallowed for the species,
+    etc).
 
     *label_chains* maps a requested species label (bare species, or with a
     strain suffix; see :func:`_requested_chains`) → frozenset of allowed chain
@@ -315,7 +317,7 @@ def _classify_record(
     """
     parts = header.split("|")
     if len(parts) < 5:
-        return None
+        return []
 
     allele = parts[1].strip()
     species_raw = parts[2].strip()
@@ -324,30 +326,32 @@ def _classify_record(
 
     gene_type = REGION_GENE.get(region)
     if gene_type is None:
-        return None
+        return []
 
-    chain_gene = GENE_PREFIXES.get(allele[:4])
-    if chain_gene is None:
-        return None
-    chain, _ = chain_gene
+    loci = allele_loci(allele)
+    if not loci:
+        return []
 
     if label_chains is not None:
         requested, allowed_chains = _requested_chains(species_raw, label_chains)
         if not requested:
-            return None
+            return []
     else:
         allowed_chains = chains
 
     species_key = _label_to_key(species_raw)
 
-    if allowed_chains is not None:
-        if chain not in allowed_chains:
-            return None
-    else:
-        if chain in TCR_CHAINS and species_key not in _TCR_SPECIES:
-            return None
-    if chain in ("K", "L") and species_key in _NO_LIGHT_CHAIN:
-        return None
+    def kept(chain: str) -> bool:
+        if allowed_chains is not None:
+            if chain not in allowed_chains:
+                return False
+        elif chain in TCR_CHAINS and species_key not in _TCR_SPECIES:
+            return False
+        return not (chain in ("K", "L") and species_key in _NO_LIGHT_CHAIN)
+
+    kept_chains = [chain for chain, _ in loci if kept(chain)]
+    if not kept_chains:
+        return []
 
     j_frame = 0
     if gene_type == "J":
@@ -355,16 +359,19 @@ def _classify_record(
         if codon_start.isdigit():
             j_frame = int(codon_start) - 1
 
-    return _Classified(
-        allele=allele,
-        species_key=species_key,
-        species_label=key_to_label(species_key),
-        chain=chain,
-        gene_type=gene_type,
-        functional=functional,
-        j_frame=j_frame,
-        partial=parts[13].strip() if len(parts) > 13 else "",
-    )
+    return [
+        _Classified(
+            allele=allele,
+            species_key=species_key,
+            species_label=key_to_label(species_key),
+            chain=chain,
+            gene_type=gene_type,
+            functional=functional,
+            j_frame=j_frame,
+            partial=parts[13].strip() if len(parts) > 13 else "",
+        )
+        for chain in kept_chains
+    ]
 
 
 def _aa_records(c: _Classified, nt_seq: str) -> list[tuple[str, str]]:
@@ -411,24 +418,22 @@ def _accumulate_buckets(
             fields = header.split("|", 3)
             if len(fields) > 2:
                 carried.update(matching_labels(fields[2].strip()))
-        c = _classify_record(header, label_chains, chains)
-        if c is None:
-            continue
-        key = (c.species_key, c.chain, c.gene_type)
-        for record in _aa_records(c, raw_nt):
-            aa_buckets.setdefault(key, []).append(record)
-        if nt_buckets is not None:
-            ungapped = raw_nt.replace(".", "").replace("-", "")
-            if ungapped:
-                nt_header = make_header(
-                    "GENEDB",
-                    c.allele,
-                    c.species_label,
-                    c.functional,
-                    f"{c.gene_type}-REGION",
-                    c.partial,
-                )
-                nt_buckets.setdefault(key, []).append((nt_header, ungapped))
+        for c in _classify_record(header, label_chains, chains):
+            key = (c.species_key, c.chain, c.gene_type)
+            for record in _aa_records(c, raw_nt):
+                aa_buckets.setdefault(key, []).append(record)
+            if nt_buckets is not None:
+                ungapped = raw_nt.replace(".", "").replace("-", "")
+                if ungapped:
+                    nt_header = make_header(
+                        "GENEDB",
+                        c.allele,
+                        c.species_label,
+                        c.functional,
+                        f"{c.gene_type}-REGION",
+                        c.partial,
+                    )
+                    nt_buckets.setdefault(key, []).append((nt_header, ungapped))
 
 
 def _write_bucket_dir(

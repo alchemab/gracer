@@ -1114,8 +1114,8 @@ class TestJFrame:
         from gracer.germline_db.sources.genedb import _aa_records, _classify_record
 
         header = "IMGT000293|IGLJ2A*01|Homo sapiens|F|J-REGION|901540..901577|38 nt|1| | | | |38+0=38| | |"
-        c = _classify_record(header, None)
-        assert c is not None and c.j_frame == 0
+        (c,) = _classify_record(header, None)
+        assert c.j_frame == 0
         assert [aa for _, aa in _aa_records(c, self.IGLJ2A)] == ["VVFGGGTKLTVL"]
 
 

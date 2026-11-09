@@ -274,14 +274,13 @@ def test_empty_filter_warns_and_returns_zero_domains(recwarn):
         "RFTISRDNSKNTLYLQMNSLRAEDTAVYYCAKGPYNWNDGFDVWGQGTLVTVSS"
     )
 
-    # Use TRG/TRD chains: the test build config includes IGH/IGK/IGL/TRA/TRB,
-    # so G and D are guaranteed absent regardless of fixture state.
+    # Use TRG: the test build config includes IGH/IGK/IGL/TRA/TRB/TRD, so G
+    # is guaranteed absent regardless of fixture state.
     for _ in range(2):
         with pytest.warns(GracerWarning, match="profile filter eliminated every HMM") as caught:
-            results = number([igh], restrict=frozenset({"G", "D"}), backend="nw")
+            results = number([igh], restrict=frozenset({"G"}), backend="nw")
         assert len(results[0].domains) == 0
-        message = str(caught[0].message)
-        assert "'D'" in message and "'G'" in message
+        assert "'G'" in str(caught[0].message)
 
     # Valid restrict must not warn.
     recwarn.clear()

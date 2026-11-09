@@ -207,6 +207,25 @@ heavy and light tables and no TCR entries). Every scheme is the same two steps:
    that was right went wrong. What remains is the CDRs
    whose unseen part differs from the usual layout, which a read cannot show.
 
+### TRA or TRD: decided by the J
+
+IMGT names some TRAV genes TRAVx/DVy (human TRAV14/DV4, TRAV23/DV6, TRAV29/DV5,
+TRAV36/DV7, TRAV38-2/DV8; many mouse TRAV genes): they rearrange with TRDJ as
+well as TRAJ. The build files them under both loci (`_imgt.allele_loci`), so a
+δ chain using one gets a TRD V call. The V-J HMMs cannot tell the two loci apart
+on such a read, since its V half fits both, and adding the shared genes to TRD's
+HMM pulls ordinary α reads towards it too. So after the first numbering pass,
+every TRA or TRD domain that reaches the J motif (IMGT 118) takes the locus whose
+J alleles fit its J region best (`germline.j_locus`; the J gene sets are
+disjoint), whatever the HMM chose; a tie, or a read that stops before the J,
+keeps the HMM's call. A `restrict` naming only one of the two loci is kept as
+asked. On reads built from the human and mouse references (every shared and
+unshared V with TRAJ or TRDJ, two J residues trimmed) this calls all 1,429
+right on both backends. The HMM alone called 39 of the 40 shared-V δ reads TRA
+without the shared genes in TRD's references, and 116 of the 1,367 α reads TRD
+with them. Those reads come from the references the database is built from, so
+this checks the rule, not accuracy on real repertoires.
+
 ### Germline-guided V layout
 
 The HMMs are one consensus profile per species and chain, so they cannot place

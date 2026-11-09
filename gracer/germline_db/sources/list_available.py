@@ -12,9 +12,9 @@ Labels returned here are the exact strings that must appear under
 from collections import defaultdict
 from typing import Any
 
-from ...loci import ALL_LOCI
+from ...loci import ALL_LOCI, CHAIN_TYPE_TO_LOCUS
 from .. import key_to_label
-from .._imgt import GENE_PREFIXES, REGION_GENE
+from .._imgt import REGION_GENE, allele_loci
 from . import genedb as fetch_genedb
 from . import ogrdb as fetch_ogrdb
 from . import vquest as fetch_vquest
@@ -147,10 +147,13 @@ def list_genedb_available(
         gene_type = REGION_GENE.get(region)
         # The allele prefix (IGHV, TRBJ, ...) carries the locus; field 4 of the
         # header is only the region.
-        if gene_type is None or allele[:4] not in GENE_PREFIXES:
+        loci = allele_loci(allele)
+        if gene_type is None or not loci:
             continue
         for label in fetch_genedb.matching_labels(species):
-            counts[(label, allele[:3], gene_type)] += 1
+            # A TRAVx/DVy gene counts under TRA and TRD alike.
+            for chain, _ in loci:
+                counts[(label, CHAIN_TYPE_TO_LOCUS[chain], gene_type)] += 1
             if label != species:
                 strains[label].add(species)
 

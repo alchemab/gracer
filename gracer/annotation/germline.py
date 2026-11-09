@@ -1141,6 +1141,8 @@ _LAYOUT_MIN_V_IDENTITY = 0.75
 _V_LAST = 104
 # The conserved Cys 23, Trp 41 and Cys 104 (0-based columns).
 _ANCHOR_COLS = np.array([22, 40, 103])
+# The J motif's Trp/Phe, IMGT 118 (0-based column).
+_IMGT_118_COL = 117
 _ANCHOR_RESIDUES = np.array([ord("C"), ord("W")], dtype=np.uint8)
 
 
@@ -1201,4 +1203,47 @@ def v_layout_alleles(
             for k in np.flatnonzero(check):
                 tied = np.flatnonzero(ident[k] == top[k])
                 out[int(chunk[k])] = [matrix[t] for t in tied]
+    return out
+
+
+def j_locus(
+    domains: Sequence[_DomainSpec],
+    allowed_species: list[str] | None = None,
+) -> list[str | None]:
+    """Per TRA or TRD domain, the locus ("A" or "D") whose J alleles fit its
+    J region best; None for any other chain, a domain that does not reach the
+    J motif (IMGT 118), or a tie.
+
+    The two loci share V genes (TRAVx/DVy, see germline_db._imgt.allele_loci)
+    but not J genes, so the J tells them apart where the V-J HMMs cannot: the
+    V half of a shared-V read fits both loci's HMMs alike. J alleles of every
+    allowed species compete, as V alleles do for the V call.
+    """
+    _ensure_loaded()
+    if allowed_species is None:
+        allowed_species = all_species
+    out: list[str | None] = [None] * len(domains)
+    if ("J", "A") not in _germline_np or ("J", "D") not in _germline_np:
+        return out
+    indices = [i for i, d in enumerate(domains) if d.chain_type in ("A", "D")]
+    if not indices:
+        return out
+    query = _build_state_matrix([domains[i] for i in indices])
+    best: dict[str, Any] = {}
+    for chain in ("A", "D"):
+        key = ("J", chain)
+        rows = _species_rows(key, allowed_species)
+        if not len(rows):
+            return out
+        j = _germline_np[key]
+        matrix = j["matrix"][rows]
+        ident = _identities(
+            query, matrix, j["nongap"][rows], _encoding(matrix, (key, frozenset(allowed_species)))
+        )
+        best[chain] = ident.max(axis=1)
+    reaches_j = query[:, _IMGT_118_COL] != ord("-")
+    for k, i in enumerate(indices):
+        a, d = float(best["A"][k]), float(best["D"][k])
+        if reaches_j[k] and a != d and max(a, d) > 0.0:
+            out[i] = "A" if a > d else "D"
     return out

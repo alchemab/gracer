@@ -287,7 +287,9 @@ class TestPreClassifier:
         assert self._buckets(seqs, self._all(), ncpu=3) == self._buckets(seqs, self._all())
 
     def test_bucket_profiles_none_for_single_bucket(self):
-        assert bucket_profiles(get_filtered_profiles(None, {"H"})) is None
+        # One species: the test database's alpaca IGH would make two in H.
+        assert bucket_profiles(get_filtered_profiles(["Homo sapiens"], {"H"})) is None
+        assert bucket_profiles(get_filtered_profiles(None, {"H"})) is not None
         buckets = bucket_profiles(self._all())
         assert buckets is not None and set(buckets.groups) >= {"H", "KL"}
 

@@ -3,8 +3,9 @@
 With several species in the database, each sequence is scanned only against
 the species whose profile in its predicted chain bucket scores near the top.
 A dropped species whose HMM would have won changes the numbering, so the rule
-and the e-value bookkeeping are pinned here. The test database holds one
-species, so the HMMER test relabels its light-chain HMMs as a second one.
+and the e-value bookkeeping are pinned here. The test database's only second
+IG species is alpaca, for IGH alone, so the HMMER test relabels its
+light-chain HMMs as another species.
 """
 
 from __future__ import annotations
@@ -84,15 +85,19 @@ class TestDecideSpecies:
 
 
 def test_predict_scan_targets_on_the_test_database():
-    profiles = get_filtered_profiles(None, None)
+    # Human only: the test database's alpaca IGH scores within the species
+    # margin of a human VH, so it would be kept beside human in H.
+    profiles = get_filtered_profiles(["Homo sapiens"], None)
     hs = frozenset({"Homo sapiens"})
     assert predict_scan_targets([VH, VL], profiles) == [("H", hs), ("KL", hs)]
 
 
 def test_one_species_in_one_bucket_does_not_narrow():
-    profiles = get_filtered_profiles(None, None)
+    profiles = get_filtered_profiles(["Homo sapiens"], None)
     assert not _narrows_scan(profiles, {"H"})
     assert _narrows_scan(profiles, {"H", "K", "L"})
+    # The test database's alpaca IGH makes two species in H.
+    assert _narrows_scan(get_filtered_profiles(None, None), {"H"})
     two_species = [_profile("Homo sapiens", "H"), _profile("Mus musculus", "H")]
     assert _narrows_scan(two_species, {"H"})
 

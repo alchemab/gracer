@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from _data import SEQUENCES_DIR, VH, VL, parse_fasta
 
-from gracer import DatabaseError, GracerWarning, SequenceResult, available_species, number
+from gracer import DatabaseError, GracerWarning, SequenceResult, number
 from gracer.numbering import StateVector
 
 _all_entries: list[tuple[str, str, str]] = []
@@ -58,10 +58,9 @@ def test_vl_numbered_with_alpaca_in_species(backend):
         vl_sequences,
         scheme="imgt",
         assign_germline=True,
-        # Unknown species raise, so list those of the three the database holds.
-        species=[
-            s for s in ("Homo sapiens", "Mus musculus", "Vicugna pacos") if s in available_species()
-        ],
+        # The test database holds all three (alpaca for IGH only), so an
+        # unknown-species error would fail here rather than drop alpaca.
+        species=["Homo sapiens", "Mus musculus", "Vicugna pacos"],
         backend=backend,
     )
 

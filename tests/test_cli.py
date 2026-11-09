@@ -1,4 +1,5 @@
 import csv
+import os
 import re
 from pathlib import Path
 
@@ -554,11 +555,23 @@ class TestAnnotatePaths:
         assert "Cannot infer the output format" in _message(result)
         assert not out.exists()
 
-    def test_output_that_is_the_input_errors(self, tmp_path):
+    @pytest.mark.parametrize("alias", ["same", "symlink", "hardlink", "case"])
+    def test_output_that_is_the_input_errors(self, tmp_path, alias):
         tsv = tmp_path / "in.tsv"
         tsv.write_text(f"sequence_id\tsequence_aa\na\t{SEQUENCES[0]}\n")
         before = tsv.read_bytes()
-        result = runner.invoke(app, ["annotate", str(tsv), "-o", str(tsv), "--ncpu", "1"])
+        out = tsv
+        if alias == "symlink":
+            out = tmp_path / "link.tsv"
+            out.symlink_to(tsv)
+        elif alias == "hardlink":
+            out = tmp_path / "link.tsv"
+            os.link(tsv, out)
+        elif alias == "case":
+            out = tmp_path / "IN.TSV"
+            if not out.exists():
+                pytest.skip("case-sensitive filesystem: IN.TSV is another file")
+        result = runner.invoke(app, ["annotate", str(tsv), "-o", str(out), "--ncpu", "1"])
         assert result.exit_code == 1
         assert "is the input file" in _message(result)
         assert tsv.read_bytes() == before

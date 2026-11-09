@@ -158,11 +158,12 @@ def gap_missing(
     consumer (the AIRR writer among them) would silently drop one residue. A
     duplicate gets the first free insertion code at that position instead.
 
-    This is a guard, not the fix: the collisions came from the ``rels_list``
-    offset correction in the state map (engine._label_batch), and it no longer fires on OAS
+    This is a guard, not the fix: the collisions came from the per-region
+    offset correction the table-driven state map replaced (engine._label_batch,
+    with ``Scheme.insertions_before``), and the guard stopped firing on OAS
     heavy data. It stays because it is cheap and the failure it prevents is
-    silent residue loss; the compact IMGT path routes here only when a label
-    repeats.
+    silent residue loss. The batched numbering (engine._number_group) routes a
+    domain here only when a label repeats or needs a two-letter insertion code.
     """
     labelled = list(itertools.chain.from_iterable(numbering))
     if not labelled:

@@ -15,6 +15,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+from _data import corpus_sequence
 
 from gracer.annotation.igblast import (
     _igblast_db_dir,
@@ -57,15 +58,15 @@ def igblastn_ready() -> None:
 @pytest.mark.usefixtures("igblastp_ready")
 def test_run_igblastp_end_to_end():
     """End-to-end: real igblastp subprocess calls through the chunk-parallel
-    wrapper (ncpu=2, so 4 inputs make 2 chunks of 2). Every input comes back
-    in order with a human IGHV call."""
-    named = [(f"seq{i}", _VH) for i in range(4)]
+    wrapper (ncpu=2, so 4 inputs make 2 chunks of 2). Each input comes back in
+    its own place: heavy and kappa alternate, so a result attached to the
+    wrong input, within a chunk or across the two, gets the wrong locus. Four
+    copies of one VH could not show that."""
+    vh, vl = corpus_sequence("pembrolizumab", "vh"), corpus_sequence("pembrolizumab", "vl")
+    named = [("h0", vh), ("l0", vl), ("h1", vh), ("l1", vl)]
     results = run_igblastp(named, species=["Homo sapiens"], ncpu=2)
-    assert len(results) == len(named)
-    for r in results:
-        assert r.sequence == _VH
-        v_call = r.domains[0].germlines["v_gene"]
-        assert v_call.gene.startswith("IGHV"), f"unexpected V gene: {v_call.gene!r}"
+    loci = [r.domains[0].germlines["v_gene"].gene[:4] if r.domains else None for r in results]
+    assert loci == ["IGHV", "IGKV", "IGHV", "IGKV"]
 
 
 @pytest.mark.usefixtures("igblastp_ready")

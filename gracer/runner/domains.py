@@ -90,17 +90,20 @@ def available_species() -> list[str]:
     return list(all_species)
 
 
-def scheme_supports_species(scheme: str, species: str) -> bool:
-    """Whether ``scheme`` can number domains from ``species``.
+def scheme_supports_species(scheme: str, species: str, cdr_definition: str | None = None) -> bool:
+    """Whether ``scheme`` (and ``cdr_definition``, when given) can number
+    domains from ``species``.
 
-    Only shark VNAR is restricted, to IMGT: it has a deleted CDR2 and a
-    non-canonical framework, so Chothia/Kabat/Martin/AHo positions are
-    undefined for it and :func:`number` leaves such a hit out (counted in
-    ``unnumbered_domains``). Callers that
-    know the species up front (the CLI does, from --restrict-species) can
-    check first and give a better error than a mid-run exception.
+    Only shark VNAR is restricted, to IMGT positions and IMGT CDRs: it has a
+    deleted CDR2 and a non-canonical framework, so Chothia/Kabat/Martin/AHo
+    positions and CDRs are undefined for it, and :func:`number` leaves such a
+    hit out (counted in ``unnumbered_domains``). Callers that know the species
+    up front (the CLI does, from --restrict-species) can check first rather
+    than get an empty result.
     """
-    return species not in _VNAR_SPECIES_LABELS or scheme.lower() == "imgt"
+    return species not in _VNAR_SPECIES_LABELS or (
+        scheme.lower() == "imgt" and (cdr_definition or "imgt").lower() == "imgt"
+    )
 
 
 def _chain_code(item: object) -> str:
@@ -574,10 +577,7 @@ def number_sequences_from_alignment(
         for d_idx, (state_vector, details) in enumerate(zip(state_vectors, details_list)):
             if not len(state_vector) or details["chain_type"] not in restrict:
                 continue
-            vnar_elsewhere = not scheme_supports_species(scheme, details.get("species")) or (
-                cdr_definition not in (None, "imgt") and details["species"] in _VNAR_SPECIES_LABELS
-            )
-            if vnar_elsewhere:
+            if not scheme_supports_species(scheme, details.get("species"), cdr_definition):
                 # Shark VNAR has a deleted CDR2 and a non-canonical framework,
                 # so only IMGT defines its positions and CDRs. Skipped like a
                 # domain the scheme declines rather than failing the run: a

@@ -10,7 +10,7 @@ CDR3s up to ~40 AA without post-hoc rescue heuristics. See
 _tune_junction_transitions.
 
 Attribution: the N- and C-terminal extension rules in ``_hmm_alignment_to_states``
-and the greedy non-overlapping-domain selection in ``_parse_hmmer_query`` derived
+and the greedy non-overlapping-domain selection in ``_select_domains`` derived
 from ANARCI. See LICENSE.ANARCI.
 """
 
@@ -307,28 +307,6 @@ class _DomainRecord(NamedTuple):
     target_to: int
 
 
-def _parse_hmmer_query(
-    hit_pairs: list[tuple[str, Any]],
-    seq_len: int,
-    score_threshold: float = 80,
-    hmmer_species: list[str] | None = None,
-) -> AlignmentResult:
-    """
-    Extract numbered domains from a list of (hmm_name, hit) pairs for one query sequence.
-
-    hit_pairs comes from either:
-      - hmmscan output (per-sequence TopHits, hit.name == HMM name)
-      - hmmsearch output (pivoted per-sequence, hmm_name from tophits.query.name)
-
-    Returns (hit_table, state_vectors, top_descriptions, top_score) where:
-      hit_table        – list[dict] of all HMMER hits above threshold
-      state_vectors    – list of state vectors, one per unique domain found
-      top_descriptions – list[dict] of metadata for each domain (parallel to state_vectors)
-      top_score        – best bitscore seen regardless of threshold
-    """
-    return _finish_queries([_select_domains(hit_pairs, seq_len, score_threshold, hmmer_species)])[0]
-
-
 # One query's domain selection: (hit_table, accepted (record, description)
 # pairs in N-to-C order, top_score, sequence length).
 _Selection = tuple[
@@ -342,8 +320,9 @@ def _select_domains(
     score_threshold: float,
     hmmer_species: list[str] | None,
 ) -> _Selection:
-    """The hits and domains :func:`_parse_hmmer_query` reports for one query,
-    before the domains' alignments are turned into state vectors."""
+    """One query's hits and domains from its (hmm_name, hit) pairs (hmmscan's
+    per-sequence hits, or hmmsearch's pivoted per sequence), before
+    :func:`_finish_queries` turns the domains' alignments into state vectors."""
     all_triples = [(name, hit, domain) for name, hit in hit_pairs for domain in hit.domains]
     top_score = max((d.score for _, _, d in all_triples), default=0.0)
     if not all_triples:
@@ -494,16 +473,13 @@ def run_hmmer(
     # normalisation), pinned explicitly so neither target-parallel hmmsearch
     # nor a scan_species subset changes an e-value.
     z_hmms = float(len(hmms))
-    if scan_species is not None or scan_chains is not None:
-
-        def in_scan(h: Any) -> bool:
-            sp, chain = _split_hmm_name(_as_str(h.name))
-            return (scan_species is None or sp in scan_species) and (
-                scan_chains is None or chain in scan_chains
-            )
-
-        # An empty subset would lose the domain; scan the whole set instead.
-        hmms = [h for h in hmms if in_scan(h)] or hmms
+    # Narrow by chain first, then by species. Only the species step falls
+    # back: a bucket with no HMM of a kept species scans that bucket's whole
+    # set, not every chain the user selected.
+    if scan_chains is not None:
+        hmms = [h for h in hmms if _split_hmm_name(_as_str(h.name))[1] in scan_chains]
+    if scan_species is not None:
+        hmms = [h for h in hmms if _split_hmm_name(_as_str(h.name))[0] in scan_species] or hmms
 
     effective_cpus = ncpu if ncpu else (os.cpu_count() or 1)
     if hmms and len(hmms) < effective_cpus:

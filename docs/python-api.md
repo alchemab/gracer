@@ -41,7 +41,7 @@ They share these parameters:
 | `batch_size` | `int` | `2000` | Sequences per batch; bounds the memory of `stream()` and `annotate()` |
 | `sequence_column` | `str` | `"sequence_aa"` | Sequence column of a TSV/CSV/Parquet input |
 
-Options are checked before any input is read: a bad `scheme`, `restrict`, `species` (a bare string or a species not in the database), `batch_size` or `ncpu` raises at once, as do an input path that does not exist (`FileNotFoundError`) and a TCR chain in `restrict` that the `scheme` (other than IMGT or AHo) or the `cdr_definition` (other than IMGT) cannot number (`SchemeError`). `annotate()` also rejects an `outfile` whose suffix is not `.tsv`, `.csv` (either optionally `.gz`) or `.parquet`, and one that is the input file under any name (a symlink, a hard link, or a differently cased name on a case-insensitive filesystem).
+Options are checked before any input is read: a bad `backend`, `scheme`, `cdr_definition`, `restrict`, `species` (a bare string or a species not in the database), `score_threshold` (not a number), `batch_size`, `ncpu` or `top_germlines` raises at once, as do an input path that does not exist (`FileNotFoundError`) and a TCR chain in `restrict` that the `scheme` (other than IMGT or AHo) or the `cdr_definition` (other than IMGT) cannot number (`SchemeError`). `annotate()` also rejects an `outfile` whose suffix is not `.tsv`, `.csv` (either optionally `.gz`) or `.parquet`, and one that is the input file under any name (a symlink, a hard link, or a differently cased name on a case-insensitive filesystem).
 
 ---
 
@@ -254,7 +254,7 @@ Returns a dict with `database_dir`, `built_at`, `gracer_version`, `hmm_sha256` a
 | `init_build_config(dest=None)` | Write the annotated build config template (default `./build_config.yml`); refuses to overwrite |
 | `get_database_info()` | Build metadata: `built_at`, `gracer_version`, the two hashes, and the lockfile's `filters` and `sources` |
 | `available_species()` | Species the installed database has V genes for; the values `species=` accepts |
-| `scheme_supports_species(scheme, species)` | False only for a shark VNAR species under a non-IMGT scheme |
+| `scheme_supports_species(scheme, species, cdr_definition=None)` | False only for a shark VNAR species under a non-IMGT scheme or CDR definition |
 | `list_ogrdb_available()`, `list_genedb_available(date=None)`, `list_vquest_available(version=None)` | What the upstream sources offer, for writing a build config; `gracer db list-species` prints all three |
 | `get_genedb_dataframe(species=None, date=None)`, `get_ogrdb_dataframe(species=None, version="latest")` | An upstream release's germlines as a DataFrame (`gene_type`, `chain_type`, `species`, `gene_name`, `sequence`, `functional`, `partial`) |
 

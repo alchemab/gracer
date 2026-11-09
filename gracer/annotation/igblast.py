@@ -40,7 +40,7 @@ from ..exceptions import DatabaseError, GracerError
 from ..germline_db._imgt import J_118_MOTIFS
 from ..loci import IG_CHAINS, LOCUS_TO_CHAIN, TCR_CHAINS
 from ..models import DomainResult, GermlinesDict, SequenceResult
-from ..paths import IGBLAST_DB_DIR, IGBLAST_NT_DB_DIR, INSTALL_MARKER
+from ..paths import DB_DIR, IGBLAST_DB_DIR, IGBLAST_NT_DB_DIR, INSTALL_MARKER
 from .germline import GermlineHit
 
 _SPECIES_TO_IGBLAST_ORG: dict[str, str] = {
@@ -54,8 +54,6 @@ _SPECIES_TO_IGBLAST_ORG: dict[str, str] = {
     "Oryctolagus cuniculus": "rabbit",
     "Macaca_mulatta": "rhesus_monkey",
     "Macaca mulatta": "rhesus_monkey",
-    "Sus_scrofa": "pig",
-    "Sus scrofa": "pig",
 }
 
 _R = TypeVar("_R")
@@ -388,6 +386,12 @@ def _query_result_to_domain(seq: str, qr: _QueryResult) -> DomainResult | None:
 # ── Shared runner plumbing ────────────────────────────────────────────────────
 
 
+# Rebuilds the installed database from the lockfile every build installs
+# beside it. `gracer db export-lock` first would overwrite any
+# ./gracer-build.lock.yml without asking.
+_REBUILD = f"gracer db build --build-config {DB_DIR / 'gracer-build.lock.yml'} --force"
+
+
 def _check_available(tool: str) -> None:
     """Raise GracerError if *tool* (igblastp / igblastn) is not found in PATH."""
     if not shutil.which(tool):
@@ -395,8 +399,7 @@ def _check_available(tool: str) -> None:
             f"{tool} not found in PATH. --backend {tool} needs NCBI IgBLAST and "
             "BLAST+ ('conda install bioconda::igblast==1.22.0 "
             "bioconda::blast==2.16.0'), then a database rebuild so it includes "
-            "the IgBLAST databases: 'gracer db export-lock && gracer db build "
-            "--build-config gracer-build.lock.yml --force'."
+            f"the IgBLAST databases: '{_REBUILD}'."
         )
 
 
@@ -420,7 +423,11 @@ def _igblast_nt_db_dir() -> Path:
 
 
 def _organism(species: list[str] | None) -> str:
-    """IgBLAST ``-organism`` for the first species it knows; human otherwise."""
+    """IgBLAST ``-organism`` for the first species it knows; human otherwise.
+
+    Only species IgBLAST ships ``internal_data`` for belong in the map: any
+    other ``-organism`` value (pig, say) makes igblastp/igblastn exit with
+    "Germline annotation database ... could not be found"."""
     for sp in species or []:
         if sp in _SPECIES_TO_IGBLAST_ORG:
             return _SPECIES_TO_IGBLAST_ORG[sp]
@@ -657,8 +664,7 @@ def run_igblastp(
         raise GracerError(
             f"IgBLAST databases not found in {db_dir}. "
             "Put makeblastdb (NCBI BLAST+) on PATH and rebuild the same database: "
-            "'gracer db export-lock && gracer db build --build-config "
-            "gracer-build.lock.yml --force'."
+            f"'{_REBUILD}'."
         )
 
     organism = _organism(species)
@@ -939,8 +945,7 @@ def run_igblastn(
         raise GracerError(
             f"IgBLAST nucleotide databases not found in {db_dir}. "
             "Put makeblastdb (NCBI BLAST+) on PATH and rebuild the same database: "
-            "'gracer db export-lock && gracer db build --build-config "
-            "gracer-build.lock.yml --force'."
+            f"'{_REBUILD}'."
         )
 
     organism = _organism(species)

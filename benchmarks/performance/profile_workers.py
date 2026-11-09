@@ -111,7 +111,13 @@ def _wrap(module: Any, attr: str, key: str, *, task: bool = False) -> None:
     are terminated and atexit never runs.
     """
     orig = getattr(module, attr, None)
-    if orig is None:  # not present in this revision
+    if orig is None:
+        # Renamed or removed: say so rather than leave a row silently missing.
+        if not _IS_WORKER:
+            print(
+                f"{getattr(module, '__name__', module)}.{attr} not found; not timed",
+                file=sys.stderr,
+            )
         return
 
     def timed(*args: Any, **kwargs: Any) -> Any:
@@ -172,8 +178,8 @@ def _install() -> None:
     _wrap(_workers, "_nw_pool_init", "task: pool init", task=True)
     # Alignment.
     _wrap(_workers, "run_hmmer", "run_hmmer (hmmscan + parse)")
-    _wrap(_hmm, "_parse_hmmer_query", "· _parse_hmmer_query")
-    _wrap(_hmm, "_hmm_alignment_to_states", "·· _hmm_alignment_to_states")
+    _wrap(_hmm, "_select_domains", "· _select_domains")
+    _wrap(_hmm, "_finish_queries", "· _finish_queries (state vectors)")
     _wrap(_nw, "_process_sequence", "_process_sequence (nw)")
     _wrap(_nw, "_nw_jit", "· _nw_jit kernel")
     _wrap(_nw, "_narrow_encoded", "· _narrow_encoded")
@@ -185,7 +191,7 @@ def _install() -> None:
     _wrap(_workers, "_rows_from_results", "_rows_from_results")
     _wrap(_runner, "_rows_from_results", "_rows_from_results")
     # Parent-side.
-    _wrap(_nw, "predict_chain_types", "predict_chain_types")
+    _wrap(_workers, "scan_targets", "scan_targets (pre-classifier)")
     _wrap(_runner, "_dedup_batch", "_dedup_batch")
     _wrap(_runner, "_row_batch", "_row_batch")
     _wrap(_runner, "_for_input", "_for_input")

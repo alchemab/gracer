@@ -32,18 +32,19 @@ from gracer.numbering.hmm import run_hmmer
 
 SCHEME = "imgt"
 
-# Functions we care about most
-_TARGETS = {
+# Pipeline functions listed after the top 40, matched by exact name.
+_TARGETS = (
+    "number",
     "run_hmmer",
     "run_profile_nw",
-    "_parse_hmmer_query",
-    "predict_chain_types",
-    "_batch_germline_assignment",
+    "scan_targets",
+    "_select_domains",
+    "_finish_queries",
     "number_sequences_from_alignment",
-    "_number_sequence_from_alignment",
+    "number_batch",
+    "_batch_germline_assignment",
     "_score_d_genes",
-    "number",
-}
+)
 
 
 def _profile_run(seqs, restrict, ncpu, label, backend="hmmer"):
@@ -57,22 +58,18 @@ def _profile_run(seqs, restrict, ncpu, label, backend="hmmer"):
     buf = io.StringIO()
     ps = pstats.Stats(pr, stream=buf).sort_stats("cumulative")
     ps.print_stats(40)
-    raw = buf.getvalue()
-
     print(f"\n{'─' * 70}")
     print(f"  cProfile — {label}")
     print(f"{'─' * 70}")
+    print(buf.getvalue())
 
-    # Print full top-40 first
-    print(raw)
-
-    # Then highlight targets
+    # A pstats row ends in "(<function name>)"; a substring match on the whole
+    # line also caught every gracer/numbering/ path for "number".
+    buf = io.StringIO()
+    ps.stream = buf
+    ps.print_stats(r"\((" + "|".join(_TARGETS) + r")\)$")
     print("\n  ── Target functions ──")
-    for line in raw.splitlines():
-        for fn in _TARGETS:
-            if fn in line:
-                print(f"  {line.strip()}")
-                break
+    print(buf.getvalue())
 
     return pr
 

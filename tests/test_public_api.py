@@ -22,6 +22,31 @@ def test_every_name_in_all_resolves_lazily():
     subprocess.run([sys.executable, "-c", code], check=True)
 
 
+def test_lazy_names_are_exported_and_typed():
+    """Every lazy name is in ``__all__`` and in the TYPE_CHECKING imports. mypy
+    doesn't flag a name missing from those imports while a module
+    ``__getattr__`` exists; it just types it as ``object``."""
+    import ast
+    from pathlib import Path
+
+    exceptions = {"GracerError", "SchemeError", "DatabaseError", "AlignmentError"}
+    exceptions |= {"WorkerError", "GracerWarning"}
+    assert set(gracer.__all__) == set(gracer._LAZY) | exceptions
+
+    tree = ast.parse(Path(gracer.__file__).read_text())
+    (block,) = [
+        n for n in tree.body if isinstance(n, ast.If) and ast.unparse(n.test) == "TYPE_CHECKING"
+    ]
+    typed = {
+        (node.module or "", alias.name)
+        for node in block.body
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+    }
+    assert {name for _, name in typed} == set(gracer._LAZY)
+    assert all("." + module == gracer._LAZY[name] for module, name in typed)
+
+
 def test_unknown_name_raises_attribute_error():
     with pytest.raises(AttributeError, match="no attribute 'nonexistent'"):
         gracer.nonexistent  # noqa: B018

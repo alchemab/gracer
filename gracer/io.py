@@ -248,10 +248,11 @@ def _stream_seqs_from_file(
 
 def _csv_header(path: Path, delimiter: str, is_gz: bool) -> list[str]:
     """A CSV/TSV file's column names (none for an empty file), read without
-    pandas; a UTF-8 byte-order mark is dropped, as pandas drops it."""
+    pandas; a UTF-8 byte-order mark is dropped, as pandas drops it. Leading
+    blank lines are skipped, as pandas and the stdin reader skip them."""
     opener = gzip.open if is_gz else open
     with opener(path, "rt", encoding="utf-8-sig", newline="") as fh:
-        return next(csv.reader(fh, delimiter=delimiter), [])
+        return next((row for row in csv.reader(fh, delimiter=delimiter) if row), [])
 
 
 def _iter_id_seq_pairs(

@@ -92,6 +92,14 @@ def make_header(
     return f"{source}|{allele}|{species_label}|{functional}|{region}|||||||||{partial}|| | |"
 
 
+def d_stops_excluded(sequence: str) -> bool:
+    """Whether alignment formatting drops a D gene's amino-acid *sequence* for
+    its stops ('X'): two or more, or one in a D with fewer than 4 other
+    residues."""
+    n_stops = sequence.count("X")
+    return n_stops >= 2 or (n_stops == 1 and len(sequence) - 1 < 4)
+
+
 # How exclude_partial treats IMGT's partial flag: keep every record, drop the
 # ones partial at the 5' end (they lack the start of FWR1, which skews V
 # identity and leaves nothing to fill FWR1 from), or drop every partial one.

@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from rich.markup import escape
 
 from gracer.cli.common import _USER_ERRORS, _die, _err, app
 
@@ -133,7 +134,13 @@ def _stdin_sequences(sequence_column: str) -> "Iterator[str]":
         # A short row is padded with empty cells, as file input pads it: a
         # missing sequence is an unannotated row.
         width = len(header)
-        rows = (r + [""] * (width - len(r)) for r in csv.reader(lines, delimiter="\t") if r)
+        # A whitespace-only line is a blank line to pandas when the table has
+        # several columns, but a (blank) record in a one-column one.
+        rows = (
+            r + [""] * (width - len(r))
+            for r in csv.reader(lines, delimiter="\t")
+            if r and (width == 1 or len(r) > 1 or r[0].strip())
+        )
         try:
             for row in rows:
                 yield row[seq_at]
@@ -156,9 +163,11 @@ def _resolve_restrict(restrict: "list[Locus] | None", scheme: str) -> set[str] |
     return chains
 
 
-def _resolve_species(restrict_species: list[str] | None, scheme: str) -> list[str] | None:
+def _resolve_species(
+    restrict_species: list[str] | None, scheme: str, cdr_definition: str | None = None
+) -> list[str] | None:
     """``--restrict-species`` as the database spells it (matched as the API
-    matches ``species``), checked against ``scheme``."""
+    matches ``species``), checked against ``scheme`` and ``cdr_definition``."""
     if not restrict_species:
         return None
     from gracer.exceptions import GracerError
@@ -171,12 +180,13 @@ def _resolve_species(restrict_species: list[str] | None, scheme: str) -> list[st
     for match in species or []:
         # Catch an unsupported scheme/species pair here rather than crashing
         # deep inside the numbering pass.
-        if not scheme_supports_species(scheme, match):
+        if not scheme_supports_species(scheme, match, cdr_definition):
+            used = scheme if scheme != "imgt" else f"--cdr-definition {cdr_definition}"
             _die(
-                f"Shark VNAR species {match!r} can only be "
-                f"numbered with IMGT, not {scheme!r}. VNAR has a deleted "
-                "CDR2 and non-canonical framework, so Chothia/Kabat/Martin/AHo "
-                "positions are undefined."
+                f"Shark VNAR species {match!r} can only be numbered with IMGT "
+                f"positions and IMGT CDRs, not {used!r}. VNAR has a deleted CDR2 "
+                "and non-canonical framework, so Chothia/Kabat/Martin/AHo "
+                "positions and CDRs are undefined."
             )
     return species
 
@@ -394,16 +404,14 @@ def annotate(
 
     scheme_value = scheme.value
 
-    if outfile != "-":
-        out_dir = Path(outfile).parent
-        if str(out_dir) != "." and not out_dir.exists():
-            _die("Output directory does not exist.")
-
-    resolved_restrict = _resolve_restrict(restrict, scheme_value)
-    effective_ncpu = ncpu if ncpu > 0 else None  # None → annotate() uses os.cpu_count()
-    species = _resolve_species(restrict_species, scheme_value)
-
     igblast_mode = backend in (Backend.igblastp, Backend.igblastn)
+    # IgBLAST ignores --scheme and --cdr-definition, so they can't rule out a
+    # locus or species there.
+    check_scheme = "imgt" if igblast_mode else scheme_value
+    check_cdr = None if igblast_mode or cdr_definition is None else cdr_definition.value
+    resolved_restrict = _resolve_restrict(restrict, check_scheme)
+    effective_ncpu = ncpu if ncpu > 0 else None  # None → annotate() uses os.cpu_count()
+    species = _resolve_species(restrict_species, check_scheme, check_cdr)
     runner_backend = backend.value
 
     if igblast_mode and scheme_value != "imgt":
@@ -435,8 +443,7 @@ def annotate(
         try:
             source: str | Iterator[str] = _stdin_sequences(sequence_column)
         except _USER_ERRORS as e:
-            _err.print(f"[bold red]Error reading input:[/bold red] {e}")
-            raise typer.Exit(1)
+            _die(f"Cannot read input from stdin: {e}")
     else:
         source = input_file
 
@@ -467,4 +474,4 @@ def annotate(
         _die(str(e))
 
     if outfile != "-":
-        _err.print(f"[bold green]Wrote[/bold green] {outfile}")
+        _err.print(f"[bold green]Wrote[/bold green] {escape(outfile)}")

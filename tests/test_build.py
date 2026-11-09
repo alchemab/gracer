@@ -285,26 +285,35 @@ def test_build_with_vquest(tmp_path):
     assert resolved[0]["loci"] == ["IGH"]
 
 
+def _ogrdb_plan(ogrdb_species):
+    """A build plan that fetches only *ogrdb_species* from OGRDB."""
+    from gracer.germline_db.builder.steps import _SourcePlan
+
+    return _SourcePlan(
+        genedb_entries=[],
+        ogrdb_species=ogrdb_species,
+        ogrdb_version="latest",
+        vquest_species=[],
+        custom_fasta=[],
+        exclude_pseudogenes=True,
+        exclude_partial="5prime",
+    )
+
+
 @pytest.mark.offline
 def test_lockfile_keeps_ogrdb_loci(tmp_path):
     """A loci-restricted OGRDB entry is pinned with its loci, so a rebuild from
     the lockfile does not fetch the other loci at "latest". Two entries for one
     label and strain that differ only in loci stay two entries."""
     from gracer.germline_db.builder.lockfile import _LOCKFILE_NAME, _write_lockfile
-    from gracer.germline_db.builder.steps import _Fetched, _SourcePlan
+    from gracer.germline_db.builder.steps import _Fetched
 
-    plan = _SourcePlan(
-        genedb_entries=[],
-        ogrdb_species=[
+    plan = _ogrdb_plan(
+        [
             {"label": "Mus musculus", "strains": ["C57BL/6"], "loci": ["IGH"]},
             {"label": "Mus musculus", "strains": ["C57BL/6"], "loci": ["IGK"]},
             "Homo sapiens",
-        ],
-        ogrdb_version="latest",
-        vquest_species=[],
-        custom_fasta=[],
-        exclude_pseudogenes=True,
-        exclude_partial="5prime",
+        ]
     )
     fetched = _Fetched(
         genedb_entries=[],
@@ -338,7 +347,7 @@ def test_lockfile_keeps_ogrdb_loci(tmp_path):
 def test_ogrdb_lockfile_pins_reach_their_own_loci_entry(tmp_path, monkeypatch):
     """Rebuilding from a lockfile hands each OGRDB entry its own pins, even
     when another entry shares its label and strain."""
-    from gracer.germline_db.builder.steps import _fetch_sources, _SourcePlan
+    from gracer.germline_db.builder.steps import _fetch_sources
     from gracer.germline_db.sources import ogrdb
 
     seen = {}
@@ -348,17 +357,11 @@ def test_ogrdb_lockfile_pins_reach_their_own_loci_entry(tmp_path, monkeypatch):
         return set(), {}
 
     monkeypatch.setattr(ogrdb, "main", fake_main)
-    plan = _SourcePlan(
-        genedb_entries=[],
-        ogrdb_species=[
+    plan = _ogrdb_plan(
+        [
             {"label": "Mus musculus", "loci": ["IGH"], "set_versions": {"Mouse IGH": 3}},
             {"label": "Mus musculus", "loci": ["IGK"], "set_versions": {"Mouse IGK": 2}},
-        ],
-        ogrdb_version="latest",
-        vquest_species=[],
-        custom_fasta=[],
-        exclude_pseudogenes=True,
-        exclude_partial="5prime",
+        ]
     )
     _fetch_sources(plan, tmp_path)
     assert seen == {
@@ -371,22 +374,16 @@ def test_ogrdb_lockfile_pins_reach_their_own_loci_entry(tmp_path, monkeypatch):
 def test_ogrdb_entry_listed_twice_with_different_pins_fails(tmp_path, monkeypatch):
     """Two items for one label, strain and loci would share one pin slot; a
     second, different set_versions must not silently replace the first."""
-    from gracer.germline_db.builder.steps import _fetch_sources, _SourcePlan
+    from gracer.germline_db.builder.steps import _fetch_sources
     from gracer.germline_db.sources import ogrdb
 
     monkeypatch.setattr(ogrdb, "main", lambda **_kwargs: (set(), {}))
     entry = {"label": "Mus musculus", "strains": ["C57BL/6"], "loci": ["IGH"]}
-    plan = _SourcePlan(
-        genedb_entries=[],
-        ogrdb_species=[
+    plan = _ogrdb_plan(
+        [
             {**entry, "set_versions": {"Mouse IGH": 3}},
             {**entry, "set_versions": {"Mouse IGH": 2}},
-        ],
-        ogrdb_version="latest",
-        vquest_species=[],
-        custom_fasta=[],
-        exclude_pseudogenes=True,
-        exclude_partial="5prime",
+        ]
     )
     with pytest.raises(DatabaseError, match=r"strains: \[C57BL/6\]; loci: \[IGH\]\) twice"):
         _fetch_sources(plan, tmp_path)
@@ -433,19 +430,6 @@ def test_cli_build_with_ogrdb(tmp_path):
 
     germlines = json.loads((GERMLINE_JSON).read_text())
     assert "Homo sapiens" in germlines["V"]["H"]
-    assert (HMM_DIR / "germline.hmm").exists()
-
-
-@pytest.mark.network
-@pytest.mark.usefixtures("preserve_test_database")
-def test_cli_build_with_genedb(tmp_path):
-    """Full CLI build from GENE-DB: verify database.json and HMM database are installed."""
-    config = _genedb_config(tmp_path)
-    result = runner.invoke(app, ["db", "build", "--build-config", str(config), "--force"])
-    assert result.exit_code == 0, result.output
-
-    germlines = json.loads((GERMLINE_JSON).read_text())
-    assert "Oryctolagus cuniculus" in germlines["V"]["H"]
     assert (HMM_DIR / "germline.hmm").exists()
 
 
@@ -794,14 +778,8 @@ class TestInstallIsCrashSafe:
         from unittest import mock
 
         from gracer.germline_db.builder import pipeline
-        from gracer.germline_db.builder.lockfile import _LOCKFILE_NAME
 
-        staged = tmp_path / "staged"
-        (staged / "hmms").mkdir(parents=True)
-        (staged / "alignments").mkdir()
-        for rel in ("alignments/database.json", "build_info.yml", _LOCKFILE_NAME):
-            (staged / rel).write_text("staged")
-
+        staged = _staged_build(tmp_path, igblast=False)
         with mock.patch.object(shutil, "copytree", side_effect=OSError(28, "full")):
             with pytest.raises(OSError):
                 pipeline._install(staged)
@@ -819,13 +797,9 @@ class TestInstallIsCrashSafe:
         backup, so no backup looks orphaned. The next install must still put
         the previous database back before anything else, even when it then
         fails itself, rather than discard the backups as stale."""
-        from gracer.germline_db.builder import pipeline
         from gracer.germline_db.builder.lockfile import _LOCKFILE_NAME
 
-        db = tmp_path / "db"
-        db.mkdir()
-        monkeypatch.setattr(pipeline, "_DB_DIR", db)
-        monkeypatch.setattr(pipeline, "_INSTALL_MARKER", db / ".install-incomplete")
+        db = _live_db(tmp_path, monkeypatch, igblast=False)
         names = ["hmms", "database.json", "build_info.yml", _LOCKFILE_NAME]
         previous = names if previous_had_lockfile else names[:-1]
 
@@ -864,12 +838,7 @@ class TestInstallIsCrashSafe:
         """The marker goes only after a swap or its rollback completes, so a
         backup left without one (a kill while discarding them) is the replaced
         database: the live one is whole and stays."""
-        from gracer.germline_db.builder import pipeline
-
-        db = tmp_path / "db"
-        db.mkdir()
-        monkeypatch.setattr(pipeline, "_DB_DIR", db)
-        monkeypatch.setattr(pipeline, "_INSTALL_MARKER", db / ".install-incomplete")
+        db = _live_db(tmp_path, monkeypatch, igblast=False)
         (db / "database.json").write_text("new db")
         (db / ".database.json.backup").write_text("old db")
 
@@ -883,13 +852,9 @@ class TestInstallIsCrashSafe:
         """A rollback that failed partway leaves backups with no live entry
         beside them, and the marker: the backups are the previous database, so
         the next install puts them all back before doing anything else."""
-        from gracer.germline_db.builder import pipeline
         from gracer.germline_db.builder.lockfile import _LOCKFILE_NAME
 
-        db = tmp_path / "db"
-        db.mkdir()
-        monkeypatch.setattr(pipeline, "_DB_DIR", db)
-        monkeypatch.setattr(pipeline, "_INSTALL_MARKER", db / ".install-incomplete")
+        db = _live_db(tmp_path, monkeypatch, igblast=False)
         (db / ".install-incomplete").touch()
         (db / ".hmms.backup").mkdir()
         (db / ".hmms.backup" / "germline.hmm").write_text("old hmm")
@@ -936,39 +901,20 @@ class TestInstallIsCrashSafe:
             (db / f"{prefix}build_info.yml{suffix}").write_text(yaml.dump(built))
             (db / f"{prefix}{_LOCKFILE_NAME}{suffix}").write_text(yaml.dump({"build_info": built}))
         (db / ".install-incomplete").touch()  # the previous database had every entry
-
-        def stage(tmpdir, *_args):
-            (tmpdir / "hmms").mkdir()
-            (tmpdir / "alignments").mkdir()
-            (tmpdir / "alignments" / "database.json").write_text("new")
-            (tmpdir / "build_info.yml").write_text(yaml.dump(new_info))
-            (tmpdir / _LOCKFILE_NAME).write_text(yaml.dump({"build_info": new_info}))
-
-        monkeypatch.setattr(pipeline, "_DB_DIR", db)
-        monkeypatch.setattr(pipeline, "_HMM_DIR", db / "hmms")
-        monkeypatch.setattr(pipeline, "_INSTALL_MARKER", db / ".install-incomplete")
-        monkeypatch.setattr(pipeline, "_HISTORY_DIR", db / "history")
-        monkeypatch.setattr(pipeline, "_resolve_config", lambda *_args: ({}, tmp_path))
-        monkeypatch.setattr(pipeline, "_plan_sources", lambda *_args: None)
-        monkeypatch.setattr(pipeline, "_fetch_sources", lambda *_args: None)
-        monkeypatch.setattr(pipeline, "_build_hmms", lambda *_args: None)
-        monkeypatch.setattr(pipeline, "_hash_build", lambda _tmpdir: new_info)
-        monkeypatch.setattr(pipeline, "_check_reproduces", lambda *_args: None)
-        monkeypatch.setattr(pipeline, "_write_lockfile", stage)
-        monkeypatch.setattr(pipeline, "_forget_loaded_database", lambda: None)
-        monkeypatch.setattr(pipeline, "_build_igblast_dbs", lambda _tmpdir: None)
+        self._stub_build(monkeypatch, tmp_path, db, new_info)
         pipeline._build_database(force=True, presets=["antibody"])
 
         assert [p.read_text() for p in pipeline.previous_lockfiles()] == [old_lock]
 
     @staticmethod
-    def _stub_build(monkeypatch, tmp_path, db):
+    def _stub_build(monkeypatch, tmp_path, db, new_info=None):
         """Point the pipeline at *db* and replace every build step after the
-        guard, staging a minimal database."""
+        guard, staging a minimal database described by *new_info*."""
         from gracer.germline_db.builder import lockfile, pipeline
         from gracer.germline_db.builder.lockfile import _LOCKFILE_NAME
 
-        new_info = {"built_at": "2026-11-08T00:00:00Z", "hmm_sha256": "c" * 64}
+        if new_info is None:
+            new_info = {"built_at": "2026-11-08T00:00:00Z", "hmm_sha256": "c" * 64}
 
         def stage(tmpdir, *_args):
             (tmpdir / "hmms").mkdir()

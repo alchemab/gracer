@@ -23,7 +23,11 @@ from gracer.annotation.igblast import (
     run_igblastp,
 )
 
-TESTS_DIR = Path(__file__).parent
+# Human IGHV3-23 / IGHJ4 VH.
+_VH = (
+    "EVQLVESGGGLVQPGGSLRLSCAASGFTFSSYAMSWVRQAPGKGLEWVSAISGSGGSTYYADSVKGRFTISRDNSKNTL"
+    "YLQMNSLRAEDTAVYYCAKDRGYSSGWYFDYWGQGTLVTVSS"
+)
 
 
 def _require(binary: str, db: Path, *index_files: str) -> None:
@@ -52,35 +56,25 @@ def igblastn_ready() -> None:
 
 @pytest.mark.usefixtures("igblastp_ready")
 def test_run_igblastp_end_to_end():
-    """End-to-end: real igblastp subprocess call, chunk-parallel wrapper.
-
-    Uses the AA test sequences already bundled for ``test_run_gracer``.  We
-    assert each input produces a ``SequenceResult`` in order and that at
-    least the antibody sequences (not lysozyme) get a V gene call — this
-    also exercises the ThreadPoolExecutor chunk fan-out with ncpu=2.
-    """
-    adalimumab = (TESTS_DIR / "test_sequences" / "adalimumab.fasta").read_text()
-    seq = "".join(line for line in adalimumab.splitlines() if not line.startswith(">"))
-    named = [(f"seq{i}", seq) for i in range(4)]  # 4 copies → 2 chunks of 2
+    """End-to-end: real igblastp subprocess calls through the chunk-parallel
+    wrapper (ncpu=2, so 4 inputs make 2 chunks of 2). Every input comes back
+    in order with a human IGHV call."""
+    named = [(f"seq{i}", _VH) for i in range(4)]
     results = run_igblastp(named, species=["Homo sapiens"], ncpu=2)
     assert len(results) == len(named)
-    with_v = [r for r in results if r.domains and r.domains[0].germlines.get("v_gene")]
-    assert with_v, "igblastp returned no V gene calls on adalimumab VH"
-    v_call = with_v[0].domains[0].germlines["v_gene"]
-    assert v_call.gene.startswith("IGHV"), f"unexpected V gene: {v_call.gene!r}"
+    for r in results:
+        assert r.sequence == _VH
+        v_call = r.domains[0].germlines["v_gene"]
+        assert v_call.gene.startswith("IGHV"), f"unexpected V gene: {v_call.gene!r}"
 
 
 @pytest.mark.usefixtures("igblastp_ready")
 def test_run_igblastp_splits_cdr3_at_the_alignment_ends():
     """v_region runs to the end of IgBLAST's V alignment and j_region from the
     start of its J alignment; d_region is what lies between."""
-    vh = (
-        "EVQLVESGGGLVQPGGSLRLSCAASGFTFSSYAMSWVRQAPGKGLEWVSAISGSGGSTYYADSVKGRFTISRDNSKNTL"
-        "YLQMNSLRAEDTAVYYCAKDRGYSSGWYFDYWGQGTLVTVSS"
-    )
-    [result] = run_igblastp([("vh", vh)], species=["Homo sapiens"])
+    [result] = run_igblastp([("vh", _VH)], species=["Homo sapiens"])
     d = result.domains[0]
-    assert d.v_region == vh[: vh.index("DRGY")]
+    assert d.v_region == _VH[: _VH.index("DRGY")]
     assert d.d_region == "DRGYSSGWY"
     assert d.j_region == "FDYWGQGTLVTVSS"
 

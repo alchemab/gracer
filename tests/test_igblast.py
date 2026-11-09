@@ -22,9 +22,8 @@ pytestmark = pytest.mark.offline
 def _minimal_airr_row() -> dict[str, str]:
     """Smallest AIRR TSV row that exercises ``_airr_row_to_domain`` end-to-end.
 
-    Only the fields the parser actually reads are populated; everything else
-    is left blank so the ``_str_field``/``_int_field`` fallbacks are also
-    exercised.
+    Only the fields the parser actually reads are populated; the rest are
+    absent, so the ``_str_field``/``_int_field`` fallbacks are also exercised.
     """
     return {
         "v_call": "Homo_sapiens_IGHV3-23*01",
@@ -339,18 +338,11 @@ def test_igblastp_calls_drop_the_species_prefix():
     assert d is not None
     assert (d.v_call, d.j_call) == ("IGHV3-23*01", "IGHJ4*02")
     assert d.v_call_species == "Homo sapiens"
+    # hmm_species carries the label on every backend, as hmmer and nw write
+    # it, not the database key with underscores.
+    assert d.species == "Homo sapiens"
     row = _domain_meta_row(_sequence_result(seq, d), "q", d, 0, None, annotate_regions=False)
     assert (row["v_call"], row["j_call"]) == ("IGHV3-23*01", "IGHJ4*02")
-
-
-def test_igblastp_domain_species_is_the_label():
-    """hmm_species carries the species label on every backend, as hmmer and nw
-    write it, not the database key with underscores."""
-    from gracer.annotation.igblast import _query_result_to_domain
-
-    d = _query_result_to_domain(*_igblastp_query())
-    assert d is not None
-    assert d.species == "Homo sapiens"
 
 
 def test_igblastp_regions_end_with_the_j_alignment():

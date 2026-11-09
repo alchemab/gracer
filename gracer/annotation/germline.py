@@ -74,8 +74,9 @@ def _imgt_cdr3(entry: _DomainSpec) -> str:
     ends are cut from IMGT-gapped germlines. A scheme's shorter CDR3 (Chothia's
     stops before IMGT 117) leaves J residues unexplained, to be called D."""
     sv = entry.state_vector
-    keep = (sv.state >= 105) & (sv.state <= 117) & (sv.si >= 0)
-    return "".join(entry.sequence[i] for i in sv.si[keep])
+    si = sv.si[(sv.state >= 105) & (sv.state <= 117) & (sv.si >= 0)]
+    # The path runs along the read, so CDR3's residues are one stretch of it.
+    return entry.sequence[si[0] : si[-1] + 1] if len(si) else ""
 
 
 # ── IMGT state-space constants ────────────────────────────────────────────────
@@ -431,7 +432,9 @@ _C_MIN_IDENTITY = 0.6
 
 def _cdr3_shares(
     result: "GermlinesDict",
-    entry: _DomainSpec,
+    cdr3: str,
+    v_tail: str,
+    j_head: str,
     v_hit: GermlineHit | None,
     j_hit: GermlineHit | None,
 ) -> None:
@@ -440,9 +443,8 @@ def _cdr3_shares(
     start, then J from its end of what V leaves, so a residue both explain
     is V's. Each starts as its germline's own CDR3 length, which a read
     trimmed by exonuclease (or with a short CDR3) does not carry: an IGHJ4
-    read ending CDR3 in AKY has one J residue (Y), not FDY's three."""
-    cdr3 = _imgt_cdr3(entry).upper()
-    v_tail, j_head = _cdr3_germline_ends(entry.chain_type, v_hit, j_hit)
+    read ending CDR3 in AKY has one J residue (Y), not FDY's three. *cdr3*
+    is upper-case; *v_tail* / *j_head* come from _cdr3_germline_ends."""
     n_v = _germline_explained(cdr3, v_tail, from_end=False) if v_hit is not None else 0
     if v_hit is not None:
         result["v_cdr3_residues"] = n_v
@@ -1143,14 +1145,16 @@ def _batch_germline_assignment(
         c_tail_aa = entry.c_tail_aa
         v_hit: GermlineHit | None = results[idx]["v_gene"]
         j_hit: GermlineHit | None = results[idx]["j_gene"]
-        if v_hit is not None or j_hit is not None:
-            _cdr3_shares(results[idx], entry, v_hit, j_hit)
+        if v_hit is None and j_hit is None:
+            continue
+        # One CDR3 and germline-end lookup serves the V/J shares and the D call.
+        cdr3_aa = _imgt_cdr3(entry).upper()
+        v_tail, j_head = _cdr3_germline_ends(chain_type, v_hit, j_hit)
+        _cdr3_shares(results[idx], cdr3_aa, v_tail, j_head, v_hit, j_hit)
         if v_hit is None:
             continue
         v_species = v_hit.species
-        cdr3_aa = _imgt_cdr3(entry) if assign_d_gene and chain_type in _D_CHAINS else ""
-        if cdr3_aa:
-            v_tail, j_head = _cdr3_germline_ends(chain_type, v_hit, results[idx]["j_gene"])
+        if cdr3_aa and assign_d_gene and chain_type in _D_CHAINS:
             d1, d2 = _score_d_genes(cdr3_aa, chain_type, v_species, v_tail, j_head)
             if d1 is not None:
                 results[idx]["d_gene"] = GermlineHit(v_species, d1.allele, d1.identity, d1.tied)

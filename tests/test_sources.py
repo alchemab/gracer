@@ -124,6 +124,85 @@ class TestFetchSpeciesOmittedAlleles:
         assert not recwarn.list
 
 
+# The starts of OGRDB human IGHG1*03 (IGHC v1), IGHJ4*02 (IGH_VDJ) and IGKJ1*01,
+# and IGKC's whole exon. Each C exon starts mid-codon: the J-C splice
+# completes its first codon with the J's last nucleotide.
+_IGHG1_NT = (
+    "CCTCCACCAAGGGCCCATCGGTCTTCCCCCTGGCACCCTCCTCCAAGAGCACCTCTGGGGGCACAGCGGCCC"
+    "TGGGCTGCCTGGTCAAGGACTACTTCCCCGAACCGGTGACGGTGTCGTGG"
+)
+_IGHJ4_NT = "ACTACTTTGACTACTGGGGCCAGGGAACCCTGGTCACCGTCTCCTCAG"
+_IGKC_NT = (
+    "GAACTGTGGCTGCACCATCTGTCTTCATCTTCCCGCCATCTGATGAGCAGTTGAAATCTGGAACTGCCTCTG"
+    "TTGTGTGCCTGCTGAATAACTTCTATCCCAGAGAGGCCAAAGTACAGTGGAAGGTGGATAACGCCCTCCAAT"
+    "CGGGTAACTCCCAGGAGAGTGTCACAGAGCAGGACAGCAAGGACAGCACCTACAGCCTCAGCAGCACCCTGA"
+    "CGCTGAGCAAAGCAGACTACGAGAAACACAAAGTCTACGCCTGCGAAGTCACCCATCAGGGCCTGAGCTCGC"
+    "CCGTCACAAAGAGCTTCAACAGGGGAGAGTGTTAG"
+)
+_IGKJ1_NT = "GTGGACGTTCGGCCAAGGGACCAAGGTGGAAATCAAAC"
+
+
+class TestCTranslation:
+    """C references must start with the residue right after the J, as a
+    read's C tail does: frame 0 of an exon that starts mid-codon reads
+    PPPRAH… for IgG1's ASTKGP…, and a C call could then never be made."""
+
+    @pytest.mark.parametrize(
+        ("c_nt", "j_nt", "j_frame", "start"),
+        [(_IGHG1_NT, _IGHJ4_NT, 2, "ASTKGPSVFPLAPSS"), (_IGKC_NT, _IGKJ1_NT, 1, "RTVAAPSVFIFPPS")],
+    )
+    def test_split_codon_is_rebuilt_from_the_j(self, c_nt, j_nt, j_frame, start):
+        from gracer.germline_db.translate import _c_translation, _j_leftover
+
+        assert _c_translation(c_nt, _j_leftover(j_nt, j_frame)).startswith(start)
+
+    def test_without_a_j_the_split_residue_is_left_out(self):
+        from gracer.germline_db.translate import _c_translation
+
+        assert _c_translation(_IGKC_NT, None).startswith("TVAAPSVF")
+
+    def test_an_exon_in_frame_is_read_as_is(self):
+        from gracer.germline_db.translate import _c_translation
+
+        assert _c_translation("GCC" + _IGHG1_NT[2:], "").startswith("ASTKGPSVFP")
+
+    def test_ogrdb_c_set_read_before_its_j_set(self, monkeypatch):
+        from gracer.germline_db.sources import ogrdb
+
+        sets = {
+            "C": (
+                "IGHC",
+                [{"sequence_type": "C", "label": "IGHG1*03", "coding_sequence": _IGHG1_NT}],
+            ),
+            "J": (
+                "IGH_VDJ",
+                [
+                    {
+                        "sequence_type": "J",
+                        "label": "IGHJ4*02",
+                        "coding_sequence": _IGHJ4_NT,
+                        "j_codon_frame": "1",
+                    }
+                ],
+            ),
+        }
+        meta = [
+            {"germline_set_id": sid, "germline_set_name": name, "locus": "IGH"}
+            for sid, (name, _) in sets.items()
+        ]
+        monkeypatch.setattr(ogrdb, "list_germline_sets", lambda _id: meta)
+        monkeypatch.setattr(ogrdb, "get_germline_set_versions", lambda _id: [1])
+        monkeypatch.setattr(
+            ogrdb,
+            "get_germline_set",
+            lambda sid, _v: {"GermlineSet": [{"allele_descriptions": sets[sid][1]}]},
+        )
+        buckets, _ = ogrdb.fetch_species("Homo sapiens", species_id="1")
+        [(header, aa)] = buckets[("Homo_sapiens", "H", "C")]
+        assert header.split("|")[1] == "IGHG1*03"
+        assert aa.startswith("ASTKGPSVFPLAPSS")
+
+
 class TestFetchSpeciesStrains:
     """Mouse in OGRDB: heavy and light chains are filed under different strain
     names, the light-chain J genes sit in sets filed under no strain, and a

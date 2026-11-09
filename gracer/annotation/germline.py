@@ -401,17 +401,19 @@ _D2_MIN_SCORE = 5
 # V/J anchoring scores -2 per mismatch, so one somatic mutation does not end
 # the germline-explained stretch but a run of N additions does.
 _EDGE_MISMATCH = 2
-# A C call needs this identity over the tail's ungapped prefix. Against
-# OGRDB's human IGHC set plus IGKC, IGLC2, TRAC and TRBC1, tails that are
-# not that C region score at most 0.40 (p99 0.25) at 20, 40 or all
-# residues: every GENE-DB human V allele alone or behind an scFv linker or
-# tag, shuffled C alleles, another chain's C. An isotype missing from the
-# references scores up to 0.45 (IGHA/D/E/M against IGHG alone), a missing
-# IgG subclass about 0.9, and a C region with 10% of its residues
-# substituted at least 0.65 (0.45 at 20%, on a 20-residue tail). A C
-# region read one residue out of register scores up to 0.70, so the tail
-# must start right after the IMGT domain.
-_C_MIN_IDENTITY = 0.5
+# A C call needs this identity over the tail's ungapped prefix
+# (benchmarks/qualitative/c_tail_length.py, against OGRDB's human IGHC set
+# on 20-residue tails). Tails that are not a C region score at most 0.40:
+# V alleles alone or behind an scFv linker or tag, shuffled C alleles,
+# another chain's C; one or two residues out of register, at most 0.30. An
+# isotype missing from the references is the closest case, as IgG and IgE
+# CH1 share half their first 20 residues: 0.50 on the references, and up
+# to 0.55 on 47,286 real 10x heavy reads (Jaffe 2022) scored with their own
+# isotype removed, which a floor of 0.5 called IgE. With every isotype in
+# the references those reads score at least 0.95 (p1) and get the right
+# isotype; a missing IgG subclass scores about 1 against its siblings, a
+# right isotype but wrong subclass that no floor can catch.
+_C_MIN_IDENTITY = 0.6
 
 
 def _germline_explained(cdr3: str, germline: str, from_end: bool) -> int:

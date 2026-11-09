@@ -122,6 +122,17 @@ class TestCGeneCall:
             germline._C_MIN_IDENTITY,
         )
 
+    @pytest.mark.offline
+    def test_igg_tail_is_not_called_ige_when_igg_is_missing(self, monkeypatch):
+        # IgG and IgE CH1 share 10 of their first 20 residues (ASTxxPSVFPL...),
+        # so an IgG read against references without IgG scores 0.5 on IGHE.
+        monkeypatch.setitem(
+            germline._dc_germlines_np,
+            ("C", "H", "Homo sapiens"),
+            germline._c_length_groups({"IGHE*02": "ASTQSPSVFPLTRCCKNIPS"}),
+        )
+        assert germline._score_c_gene(IGHG1_CH1[:20], "H", "Homo sapiens") == (None, 0.0, "", [])
+
 
 def _c_warnings(caught) -> list[str]:
     return [str(w.message) for w in caught if "no C-gene references" in str(w.message)]

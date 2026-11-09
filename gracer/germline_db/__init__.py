@@ -1,4 +1,13 @@
+from __future__ import annotations
+
 import re
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from ..paths import INSTALL_MARKER
+
+if TYPE_CHECKING:
+    from ..exceptions import DatabaseError
 
 # A species key becomes a path component (``{key}_{chain}{gene}.fasta``), so it
 # has to stay a single, ordinary filename. Real species labels are binomial
@@ -28,3 +37,29 @@ def is_safe_species_key(key: str) -> bool:
     if not key or len(key) > 128:
         return False
     return bool(_SAFE_SPECIES_KEY.fullmatch(key))
+
+
+def database_error(db_dir: Path) -> DatabaseError:
+    """Why the database at *db_dir* cannot be read: a build is swapping a
+    new one in, or died doing so, while its install marker is there; else
+    none has been built."""
+    from ..exceptions import DatabaseError
+    from .builder.config import interrupted_install_message, missing_database_message
+
+    if (db_dir / INSTALL_MARKER.name).exists():
+        return DatabaseError(interrupted_install_message(db_dir))
+    return DatabaseError(missing_database_message(db_dir))
+
+
+def require_database(db_dir: Path, artifact: Path | None = None) -> None:
+    """Raise ``database_error(db_dir)`` unless the database there can be read:
+    no build is installing one or was interrupted doing so (its files may come
+    from two builds), and *artifact*, the file the caller reads, exists. The
+    marker comes first: an interrupted install can also leave the artifact
+    missing, and its message is then the accurate one.
+
+    *db_dir* is the caller's own, not read from ``gracer.paths`` here, so a
+    test that points a module at another database checks that one.
+    """
+    if (db_dir / INSTALL_MARKER.name).exists() or (artifact is not None and not artifact.exists()):
+        raise database_error(db_dir)

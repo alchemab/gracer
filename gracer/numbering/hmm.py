@@ -27,10 +27,10 @@ from ..annotation.germline import (
     IMGT_N_STATES,
     usual_j_end,
 )
-from ..exceptions import AlignmentError, DatabaseError
-from ..germline_db import key_to_label
+from ..exceptions import AlignmentError
+from ..germline_db import key_to_label, require_database
 from ..loci import IG_CHAINS
-from ..paths import HMM_DIR, INSTALL_MARKER
+from ..paths import HMM_DIR
 from . import DELETE, INSERT, MATCH, AlignmentResult, StateVector, is_alignable
 
 
@@ -120,14 +120,7 @@ def _get_hmms(
     cache_key = (restrict, species)
     if cache_key not in _hmm_cache:
         hmm_file_path = HMM_DIR / "germline.hmm"
-        if INSTALL_MARKER.exists():
-            from ..germline_db.builder.config import interrupted_install_message
-
-            raise DatabaseError(interrupted_install_message(HMM_DIR.parent))
-        if not hmm_file_path.exists():
-            from ..germline_db.builder.config import missing_database_message
-
-            raise DatabaseError(missing_database_message(HMM_DIR.parent))
+        require_database(HMM_DIR.parent, hmm_file_path)
         with pyhmmer.plan7.HMMFile(hmm_file_path) as hmm_file:
             hmms: list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]] = []
             for hmm in hmm_file:

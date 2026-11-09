@@ -35,19 +35,16 @@ def validate() -> None:
 
     from gracer.annotation.germline import _ensure_loaded, all_germlines
     from gracer.exceptions import GracerError
-    from gracer.germline_db.builder.config import (
-        interrupted_install_message,
-        missing_database_message,
-    )
+    from gracer.germline_db import require_database
     from gracer.loci import CHAIN_TYPE_TO_LOCUS
-    from gracer.paths import DB_DIR, HMM_DIR, INSTALL_MARKER
+    from gracer.paths import DB_DIR, HMM_DIR
     from gracer.runner.core import number
 
     # The germline check below would otherwise read a half-swapped database.
-    if INSTALL_MARKER.exists():
-        _die(interrupted_install_message(DB_DIR))
-    if not (HMM_DIR / "germline.hmm").exists():
-        _die(missing_database_message(DB_DIR))
+    try:
+        require_database(DB_DIR, HMM_DIR / "germline.hmm")
+    except GracerError as e:
+        _die(str(e))
     # The example set is human heavy, kappa and lambda chains: a database
     # without human IG fails every check, so say why instead.
     _ensure_loaded()

@@ -18,7 +18,7 @@ from ..annotation.germline import (
     usual_j_end,
     v_layout_alleles,
 )
-from ..exceptions import DatabaseError, SchemeError
+from ..exceptions import SchemeError
 from ..loci import (
     ALL_CHAINS,
     CHAIN_TYPE_TO_LOCUS,
@@ -34,7 +34,7 @@ from ..numbering.compact import _CompactNumbering
 from ..numbering.germline_layout import transfer_layout
 from ..numbering.schemes import SCHEMES, Scheme, number_batch
 from ..output.regions import CDR_DEFINITIONS, SCHEME_CDR_DEFINITION, extract_regions
-from ..paths import DB_DIR, INSTALL_MARKER
+from ..paths import DB_DIR
 
 logger = logging.getLogger(__name__)
 
@@ -175,16 +175,9 @@ def _canonical_species(species: Iterable[str] | None) -> list[str] | None:
         # error (build one, or an install was interrupted) rather than
         # "Unknown species ... The germline database holds: ." over an
         # empty list.
-        from ..germline_db.builder.config import (
-            interrupted_install_message,
-            missing_database_message,
-        )
+        from ..germline_db import database_error
 
-        raise DatabaseError(
-            interrupted_install_message(DB_DIR)
-            if INSTALL_MARKER.exists()
-            else missing_database_message(DB_DIR)
-        )
+        raise database_error(DB_DIR)
     lookup = {_species_key(s): s for s in known}
     resolved: list[str] = []
     for name in names:

@@ -8,11 +8,10 @@ from typing import Any
 
 import yaml
 
+from gracer.germline_db import require_database
 from gracer.germline_db.builder._common import _fail, _hash_file, _report
-from gracer.germline_db.builder.config import interrupted_install_message, missing_database_message
 from gracer.germline_db.builder.steps import _Fetched, _SourcePlan
 from gracer.paths import DB_DIR as _DB_DIR
-from gracer.paths import INSTALL_MARKER as _INSTALL_MARKER
 
 _FLOW_SEQUENCE_KEYS = {"loci"}
 
@@ -219,11 +218,8 @@ def export_lockfile(dest: str | Path | None = None) -> Path:
     Fails when no database has been built, or while a build is installing one
     or was interrupted doing so (the live lockfile may not describe it).
     """
-    if _INSTALL_MARKER.exists():
-        _fail(interrupted_install_message(_DB_DIR))
     installed = _DB_DIR / _LOCKFILE_NAME
-    if not installed.exists():
-        _fail(missing_database_message(_DB_DIR))
+    require_database(_DB_DIR, installed)
     out = Path(dest) if dest else Path(_LOCKFILE_NAME)
     lockfile = yaml.safe_load(installed.read_text(encoding="utf-8"))
     out_dir = out.resolve().parent

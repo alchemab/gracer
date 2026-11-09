@@ -19,12 +19,9 @@ from typing import Any, Iterator, Sequence
 import yaml
 
 from gracer.exceptions import DatabaseError
+from gracer.germline_db import require_database
 from gracer.germline_db.builder._common import _fail, _report, _Reporter, _reporting
-from gracer.germline_db.builder.config import (
-    _resolve_config,
-    interrupted_install_message,
-    missing_database_message,
-)
+from gracer.germline_db.builder.config import _resolve_config
 from gracer.germline_db.builder.lockfile import (
     _LOCKFILE_NAME,
     _check_reproduces,
@@ -575,13 +572,8 @@ def get_database_info() -> dict[str, Any]:
         while a build is installing one or was interrupted doing so: the
         metadata may then describe a build that is not on disk.
     """
-    # Before the existence check: an interrupted install can also leave
-    # build_info.yml missing, and this message is then the accurate one.
-    if _INSTALL_MARKER.exists():
-        raise DatabaseError(interrupted_install_message(_DB_DIR))
     info_path = _DB_DIR / "build_info.yml"
-    if not info_path.exists():
-        raise DatabaseError(missing_database_message(_DB_DIR))
+    require_database(_DB_DIR, info_path)
     info: dict[str, Any] = yaml.safe_load(info_path.read_text(encoding="utf-8")) or {}
 
     lock_file = _DB_DIR / _LOCKFILE_NAME

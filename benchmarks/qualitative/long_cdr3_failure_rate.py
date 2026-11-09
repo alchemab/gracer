@@ -4,7 +4,7 @@ For each requested `_JUNCTION_II` value, counts how many sequences exhibit the
 truncation-with-Cys-anchor pattern the tuning is designed to eliminate.
 
 Failure criterion, per sequence (post score/species/non-overlap selection in
-`_parse_hmmer_query`):
+`hmm._select_domains`):
   1. Exactly one accepted domain.
   2. That domain's alignment terminates before IMGT state 123 (J-partial).
   3. The conserved Cys is aligned at IMGT state 104 (correct anchor).

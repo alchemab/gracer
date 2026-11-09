@@ -38,8 +38,6 @@ from .notices import (
 )
 from .pool import (
     _POOL_CTX,
-    _POOL_THRESHOLD_HMMER_STREAM,
-    _POOL_THRESHOLD_PROFILE_STREAM,
     _count_input_sequences,
     _gc_paused,
     _grow_stream_pool,
@@ -705,17 +703,16 @@ def _stream_iter(
             _emit_rows,
         )
 
-    gate = _POOL_THRESHOLD_HMMER_STREAM if backend == "hmmer" else _POOL_THRESHOLD_PROFILE_STREAM
-    # A counted input that justifies a pool gets it before the first batch.
-    # Waiting for the cumulative gate ran the first one or two batches on a
-    # single core (2,000 sequences on hmmer, 4,000 on nw) with the total
-    # already known. The count includes duplicates, as the width always has.
-    spawn_now = _total_hint is not None and _pool_width(_total_hint, ncpu, backend) > 1
+    # The pool is sized from max(_total_hint, unique sequences seen so far).
+    # A counted input that justifies a pool gets it before the first batch;
+    # the count includes duplicates, as the width always has. An uncounted
+    # input, or one the count undercounts (CR-only line endings), spawns once
+    # the running count justifies two workers and grows from there.
+    hint = _total_hint or 0
     # pyhmmer threads its own scan on the main process; the nw kernel call is
     # single-threaded, so the serial nw path always runs at ncpu=1.
     serial_ncpu = ncpu if backend == "hmmer" else 1
     pool: _GrowingPool | None = None
-    keep = False
     seen_unique = 0
     # One pooled batch stays queued while the previous one is collected and
     # yielded, so reading, pre-classifying and dedup of the next batch, and
@@ -734,21 +731,13 @@ def _stream_iter(
                 nucleotide_warned = _maybe_notify_nucleotide(ids, batch)
             unique_seqs, batch_to_unique = _dedup_batch(batch)
             seen_unique += len(unique_seqs)
-            if pool is None and ncpu > 1 and (spawn_now or seen_unique >= gate):
-                # Spawned lazily once the cumulative unique count crosses the
-                # backend's gate (or up front for a counted input), sized from
-                # _total_hint when known and grown with the stream when not;
-                # see _POOL_THRESHOLD_*.
-                pool = _GrowingPool(
-                    _POOL_CTX,
-                    _pool_width(_total_hint or seen_unique, ncpu, backend),
-                    *_pool_init_for(backend, species, restrict),
-                )
+            width = _pool_width(max(hint, seen_unique), ncpu, backend)
+            if pool is None and width > 1:
+                pool = _GrowingPool(_POOL_CTX, width, *_pool_init_for(backend, species, restrict))
                 if _pool_holder is not None:
                     # Hand the pool to the caller instead of terminating it on exit.
                     _pool_holder["pool"] = pool
-                    keep = True
-            elif pool is not None and _total_hint is None:
+            elif pool is not None and seen_unique > hint:
                 _grow_stream_pool(pool, seen_unique, ncpu, backend)
             if pool is not None:
                 queued = (_pool_dispatch(unique_seqs, pool), batch, batch_to_unique, ids)
@@ -776,6 +765,6 @@ def _stream_iter(
         # Generators can be abandoned mid-iteration; terminate() matches what
         # `with Pool(...)` would have done on exit. When the pool was handed
         # to a holder, its owner terminates it instead.
-        if pool is not None and not keep:
+        if pool is not None and _pool_holder is None:
             pool.terminate()
             pool.join()

@@ -100,7 +100,7 @@ One numbered variable domain.
 | `v_region` / `j_region` / `d_region` | `str \| None` | The domain split into V, D and J parts ([CDR3 attribution](#cdr3-attribution)) |
 | `d_call`, `d2_call` | `str \| None` | IGH, TRB, TRD: D allele and the 3′ D of a candidate D-D fusion ([D calls](#d-calls)) |
 | `d_call_species`, `d_call_identity`, `d_aa_mismatch` (and `d2_*`) | | Species, identity and mismatches of the matched CDR3 stretch |
-| `c_call`, `c_call_species`, `c_call_identity`, `c_aa_mismatch`, `c_region` | | C gene call on the post-J tail, up to the next domain, when the input includes the constant region; no call under 50% identity |
+| `c_call`, `c_call_species`, `c_call_identity`, `c_aa_mismatch`, `c_region` | | C gene call on the post-J tail, up to the next domain, when the input includes the constant region; no call under 60% identity |
 | `fwr1_fill_aa` / `fwr1_fill_ambiguous` / `fwr1_unfilled` | | With `fill_fwr1=True`: the missing FWR1 residues, where tied alleles disagreed, and positions no allele reaches ([output format](output-format.md#v-d-j-and-c-calls)) |
 | `translation` | `str \| None` | `igblastn` only: IgBLAST's amino-acid translation from the V start; pass it to `hmmer`/`nw` to number the read |
 | `rev_comp` | `bool \| None` | `igblastn` only: True when IgBLAST reverse-complemented the read; `start`/`end` then index the reverse complement |

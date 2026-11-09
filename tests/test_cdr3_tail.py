@@ -50,15 +50,8 @@ def test_long_tail_inserts_after_the_last_kept_state():
     assert [si for _, si in out] == list(range(len(seq)))
     assert out[-1] == ((117, "m"), len(seq) - 1)
     assert sum(1 for (s, kind), _ in out if kind == "i") == 15 - 11
-
-
-def test_surplus_takes_the_state_after_the_anchor():
     # Insertions are labelled with the state that follows them, as both
     # aligners do: after a head ending on 106, the surplus sits on 107.
-    seq = "CAR" + "G" * 12 + "FDY"
-    sv = [((104, "m"), 0), ((105, "m"), 1), ((106, "m"), 2)]
-    out = extend_cdr3_to_j_motif(sv, seq, _MOTIFS)
-    assert out is not None
     assert {s for (s, kind), _ in out if kind == "i"} == {107}
 
 
@@ -79,8 +72,8 @@ def test_long_tail_after_105_numbers_without_duplicate_labels():
     # Alignment stops on 105, the first CDR3 state, inside smooth_insertions'
     # 103-105 buffer. Surplus labelled 105 was turned into extra 105 matches,
     # and the writer kept one residue of each run of duplicates. Checked on
-    # scheme_regions: number_imgt's gap_missing re-codes duplicates, but the
-    # runner's number_imgt_compact does not.
+    # scheme_regions, the labels before gap_missing's duplicate guard re-codes
+    # a repeat, so the guard cannot hide the bug.
     from gracer.numbering.schemes.engine import scheme_regions
     from gracer.numbering.schemes.tables import IMGT
 

@@ -86,11 +86,11 @@ def test_martin_heavy_cdr2_renumbering_survives_the_fw3_branch():
 
 # ── Numbering keys must be unique ─────────────────────────────────────────────
 
-# OAS heavy (ERR220445) whose FW3 is truncated and runs to IMGT 93, where the
-# Chothia/Kabat CDR3 annotation also starts. Before the seam guard in
-# gap_missing, both the conserved Cys and the first CDR3 residue were emitted
-# as (93, " "), and the AIRR writer — which keys rows on the position — kept
-# only the second, silently dropping a residue.
+# OAS heavy (ERR220445) that starts inside FW3. Its FW3 was once numbered one
+# position high, so the conserved Cys and the first CDR3 residue were both
+# emitted as (93, " "), where the Chothia/Kabat CDR3 annotation starts, and the
+# AIRR writer — which keys rows on the position — kept only the second,
+# silently dropping a residue.
 _FW3_CDR3_SEAM_COLLISION = "GRFTISRDNSKNTLSLQMNSLTTEDTATYYCAREDYSEYTIDYWGQGTLVTVSS"
 
 
@@ -98,12 +98,12 @@ _FW3_CDR3_SEAM_COLLISION = "GRFTISRDNSKNTLSLQMNSLTTEDTATYYCAREDYSEYTIDYWGQGTLVTV
 def test_fw3_cdr3_seam_does_not_collide(scheme):
     """The FW3/CDR3 seam no longer collides, because FW3 is numbered correctly.
 
-    This sequence is truncated into FW3. Before the `_number_regions` offset fix
-    its FW3 ran one position high, so the conserved Cys landed on 93 where the
-    Chothia/Kabat CDR3 annotation also starts, and `gap_missing` had to give the
-    second residue an insertion code to keep the keys unique. With FW3 numbered
-    correctly the Cys sits at 92 and no repair is needed. immunum and anarcii
-    both number this sequence the same way.
+    This sequence is truncated into FW3. When its FW3 ran one position high
+    (see the truncation test below), the conserved Cys landed on 93 where the
+    Chothia/Kabat CDR3 annotation also starts, and only `gap_missing`'s
+    duplicate guard, which re-codes a repeated label, kept the keys unique.
+    With FW3 numbered correctly the Cys sits at 92 and the guard is not
+    needed. immunum and anarcii both number this sequence the same way.
     """
     res = number([_FW3_CDR3_SEAM_COLLISION], scheme=scheme, ncpu=1, backend="hmmer", restrict={"H"})
     pairs = list(res[0].domains[0].numbering)
@@ -125,12 +125,13 @@ _TRUNCATION_VH = (
 def test_fw3_numbering_is_invariant_to_n_terminal_truncation(scheme):
     """Removing N-terminal residues must not shift FW3 positions.
 
-    `_number_regions` applies a `rels_list[region] -= 1` correction for each "I"
-    state of a region, as that state arrives as a match or a deletion. HMMER emits
-    states only from the alignment's first onward, so an alignment starting after
-    one of those states used to lose its correction and number the whole region
-    one position high — for this sequence the conserved Cys moved 92 -> 93 at
-    exactly the truncation that skips Chothia FW3's first "I" state (73).
+    A region's scheme positions are its offset less one per insertion-only
+    state passed in the region (`engine._state_map`). HMMER emits states only
+    from the alignment's first onward, so the insertion-only states before an
+    alignment's first state must be counted too (`Scheme.insertions_before`);
+    when they were not, the whole region numbered one position high — for this
+    sequence the conserved Cys moved 92 -> 93 at exactly the truncation that
+    skips Chothia FW3's first insertion-only state (73).
     """
 
     def cys_position(seq):

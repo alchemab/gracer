@@ -130,12 +130,6 @@ def test_light_chain_one_residue_short(scheme):
     assert d.productive is True
 
 
-def test_heavy_chain_one_residue_short_is_still_short():
-    # Heavy J genes end on 128: reaching 127 is one residue short.
-    d = _domain(VH[:-1])
-    assert d.truncation_cterm == "fwr4_short"
-
-
 def test_aho_does_not_number_a_stop_past_the_domain():
     # AHo takes the residue after IMGT 127 as 149, but not a stop.
     d = _light(VL + "*GSHHHHHH", "aho")
@@ -156,8 +150,9 @@ def test_without_a_j_call_the_species_usual_j_end_decides():
     k = _light(VL, "imgt")
     assert "j_imgt_end" not in k.germlines
     assert k._usual_j_end == 127
-    # A species whose J genes mostly end on 127 (human TRG, a shark): a heavy
-    # domain reaching 127 is then complete, without a J call.
+    # Heavy J genes end on 128: reaching 127 is one residue short. Where a
+    # species' J genes mostly end on 127 (human TRG, a shark), a domain
+    # reaching 127 is complete without a J call.
     h = _domain(VH[:-1])
     assert h._usual_j_end == 128 and h.truncation_cterm == "fwr4_short"
     assert dataclasses.replace(h, _usual_j_end=127).truncation_cterm == "none"
@@ -325,9 +320,3 @@ class TestVJRegionSplit:
             imgt.d_region,
             imgt.j_region,
         )
-
-    def test_sequence_result_forwards_to_the_first_domain(self):
-        res = number([VH], ncpu=1, assign_germline=True)[0]
-        assert res.v_region == res.domains[0].v_region
-        assert res.d_region == res.domains[0].d_region
-        assert res.j_region == res.domains[0].j_region

@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from gracer.annotation.igblast import _airr_row_to_domain
+from gracer.annotation.igblast import _airr_row_to_domain, _organism
 from gracer.models import DomainResult
 
 # Neither the network nor the test database (see conftest.build_database).
@@ -53,6 +53,20 @@ def _minimal_airr_row() -> dict[str, str]:
         "v_sequence_alignment_aa": "EVQLVESGGGLVQPGGSLRLSCAASGFTFSSYAMS",
         "v_germline_alignment_aa": "EVQLVESGGGLVQPGGSLRLSCAASGFTFSSYWMS",
     }
+
+
+@pytest.mark.parametrize(
+    ("species", "organism"),
+    [
+        (None, "human"),
+        (["Mus musculus"], "mouse"),
+        # IgBLAST 1.22 ships no internal_data/pig and rejects -organism pig.
+        (["Sus scrofa"], "human"),
+        (["Sus scrofa", "Macaca mulatta"], "rhesus_monkey"),
+    ],
+)
+def test_organism_is_one_igblast_ships_data_for(species, organism):
+    assert _organism(species) == organism
 
 
 def test_airr_row_to_domain_returns_domain_result():

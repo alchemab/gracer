@@ -54,8 +54,6 @@ _SPECIES_TO_IGBLAST_ORG: dict[str, str] = {
     "Oryctolagus cuniculus": "rabbit",
     "Macaca_mulatta": "rhesus_monkey",
     "Macaca mulatta": "rhesus_monkey",
-    "Sus_scrofa": "pig",
-    "Sus scrofa": "pig",
 }
 
 _R = TypeVar("_R")
@@ -420,7 +418,11 @@ def _igblast_nt_db_dir() -> Path:
 
 
 def _organism(species: list[str] | None) -> str:
-    """IgBLAST ``-organism`` for the first species it knows; human otherwise."""
+    """IgBLAST ``-organism`` for the first species it knows; human otherwise.
+
+    Only species IgBLAST ships ``internal_data`` for belong in the map: any
+    other ``-organism`` value (pig, say) makes igblastp/igblastn exit with
+    "Germline annotation database ... could not be found"."""
     for sp in species or []:
         if sp in _SPECIES_TO_IGBLAST_ORG:
             return _SPECIES_TO_IGBLAST_ORG[sp]

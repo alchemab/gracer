@@ -6,6 +6,7 @@ I/O in its module.
 
 import csv
 import gzip
+import os
 import string
 import sys
 import zlib
@@ -310,11 +311,15 @@ def _infer_output_format(outfile: str) -> str:
 
 def _check_not_input(input: Any, outfile: str) -> None:
     """ValueError when ``outfile`` is the input file itself, which writing
-    would destroy before (or while) it is read."""
+    would destroy before (or while) it is read.
+
+    Compared by file identity, not path, so a hard link, a symlink or (on a
+    case-insensitive filesystem) a differently cased name is caught too. An
+    output that does not exist yet cannot be the input."""
     if outfile == "-" or not isinstance(input, (str, Path)):
         return
     try:
-        same = Path(input).resolve() == Path(outfile).resolve()
+        same = os.path.exists(outfile) and os.path.samefile(input, outfile)
     except OSError:
         return
     if same:

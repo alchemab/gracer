@@ -206,6 +206,28 @@ class TestAnnotateDataframe:
         assert list(out.columns).count("sequence_aa") == 1
         assert list(out["sequence_aa"]) == [VH, VL]
 
+    def test_any_input_column_name_is_kept(self):
+        # Rows are joined back by position, so no column name is reserved.
+        import pandas as pd
+
+        df = pd.DataFrame(
+            {"sequence_aa": [VH, VL], "__gracer_row_idx__": ["a", "b"], "sequence_id": ["x", "y"]}
+        )
+        out = number_dataframe(df, backend="nw")
+        assert list(out["__gracer_row_idx__"]) == ["a", "b"]
+        assert list(out["sequence_id"]) == ["x", "y"]
+        assert list(out["locus"]) == ["IGH", "IGK"]
+
+    def test_multi_domain_rows_expand_in_input_order(self):
+        import pandas as pd
+
+        scfv = VH + "GGGGSGGGGSGGGGS" + VL
+        df = pd.DataFrame({"sequence_aa": [VL, scfv, VH], "tag": [1, 2, 3]}, index=[7, 3, 5])
+        out = number_dataframe(df, backend="hmmer")
+        assert list(out.index) == [0, 1, 2, 3]
+        assert list(out["tag"]) == [1, 2, 2, 3]
+        assert list(out["locus"]) == ["IGK", "IGH", "IGK", "IGH"]
+
 
 def _pandas_reference(path: Path, sep: str) -> list[str]:
     """The pandas reader gracer used before pyarrow, as the parity oracle."""
@@ -1348,13 +1370,22 @@ class TestInputEdgeCases:
 
 @pytest.mark.parametrize("entry", ["number", "stream"])
 def test_duplicate_inputs_do_not_share_mutable_domains(entry):
-    """Duplicates are aligned once; changing one result's germline calls must
-    not change another occurrence's."""
+    """Duplicates are aligned once; changing one result's germline calls, or
+    the lists inside them, must not change another occurrence's. Each result is
+    changed as soon as it arrives, before stream() has made the next."""
     import gracer
 
-    results = list(getattr(gracer, entry)([VH, VH], ncpu=1, assign_germline=True))
-    first, second = results[0].domains[0], results[1].domains[0]
-    assert first is not second
-    first.germlines["v_gene"] = None
-    assert second.germlines["v_gene"] is not None
-    assert list(first.numbering) == list(second.numbering)
+    results = []
+    for r in getattr(gracer, entry)([VH, VH, VH], ncpu=1, mutations=True, top_germlines=2):
+        if results:
+            assert r.domains[0] is not results[-1].domains[0]
+        g = r.domains[0].germlines
+        assert g["v_gene"] is not None and g["v_mutations"] and g["v_call_top"]
+        g["v_mutations"].append(("1", "Q", "Z"))
+        g["v_call_top"].clear()
+        g["j_gene"].tied.clear()
+        g["v_gene"] = None
+        results.append(r)
+    assert all(
+        list(r.domains[0].numbering) == list(results[0].domains[0].numbering) for r in results
+    )

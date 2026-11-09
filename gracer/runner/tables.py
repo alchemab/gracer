@@ -57,9 +57,9 @@ def number_dataframe(
     if sequence_column not in df.columns:
         raise ValueError(f"DataFrame must have a {sequence_column!r} column.")
 
-    input_df = df.reset_index(drop=True).copy()
-    _row_key = "__gracer_row_idx__"
-    input_df[_row_key] = range(len(input_df))
+    # Joined back on position: gracer's sequence_id is the row's position
+    # here, so no key column is added that could collide with the caller's.
+    input_df = df.reset_index(drop=True)
 
     results = list(
         stream(
@@ -83,21 +83,16 @@ def number_dataframe(
     if input_df.empty:
         # No rows, so no column carries a value to be kept, and nothing to
         # join on: the input comes back as it was (arguments still validated).
-        return input_df.drop(columns=[_row_key])
+        return input_df.copy()
     annotated = to_dataframe(
         results,
         seq_ids=list(range(len(input_df))),
         annotate_regions=annotate_regions,
     )
-    annotated = annotated.rename(columns={"sequence_id": _row_key})
-
-    input_cols = set(input_df.columns)
-    dupes = [c for c in annotated.columns if c in input_cols and c != _row_key]
-    if dupes:
-        annotated = annotated.drop(columns=dupes)
-
-    merged = input_df.merge(annotated, on=_row_key, how="left")
-    return merged.drop(columns=[_row_key])
+    annotated = annotated.set_index("sequence_id")
+    annotated = annotated.drop(columns=[c for c in annotated.columns if c in input_df.columns])
+    merged = input_df.merge(annotated, left_index=True, right_index=True, how="left")
+    return merged.reset_index(drop=True)
 
 
 # Ticks per batch: the hmmer/nw path hands the writer whole _RowBatch objects,

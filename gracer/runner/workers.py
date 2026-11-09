@@ -222,8 +222,10 @@ def _run_hmmer_grouped(
             ncpu=ncpu,
             score_threshold=score_threshold,
             hmmer_species=species,
-            restrict=eff_restrict,
+            # Z counts the user's chains; the narrowed ones are only scanned.
+            restrict=user_restrict,
             scan_species=scan_species,
+            scan_chains=eff_restrict if eff_restrict != user_restrict else None,
         )
         for (orig_idx, _), aln in zip(members, group_alns):
             alignments[orig_idx] = aln

@@ -123,6 +123,20 @@ def test_narrowed_scan_keeps_the_full_scans_evalue(light_chains_as_another_speci
     assert narrow[1][0].data.tolist() == full[1][0].data.tolist()
 
 
+def test_chain_narrowed_grouped_scan_keeps_the_full_scans_evalue():
+    """The grouped scan narrows a VH to the heavy bucket; Z must still count
+    every chain the user asked for."""
+    from gracer.runner.workers import _run_hmmer_grouped
+
+    ig = frozenset({"H", "K", "L"})
+    (full,) = run_hmmer([("vh", VH)], restrict=ig)
+    (narrow,) = _run_hmmer_grouped(
+        [("vh", VH)], [("H", frozenset({"Homo sapiens"}))], ig, 1, 80, None
+    )
+    assert narrow[2][0]["evalue"] == full[2][0]["evalue"]
+    assert narrow[1][0].data.tolist() == full[1][0].data.tolist()
+
+
 def test_a_narrowing_that_leaves_nothing_scans_everything(light_chains_as_another_species):
     (full,) = run_hmmer([("vh", VH)], restrict={"H"})
     (narrow,) = run_hmmer([("vh", VH)], restrict={"H"}, scan_species=frozenset({"Fakeus fakeus"}))

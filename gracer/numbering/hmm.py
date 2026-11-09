@@ -431,15 +431,16 @@ def run_hmmer(
     hmmer_species: list[str] | None = None,
     restrict: frozenset[str] | set[str] | None = None,
     scan_species: frozenset[str] | None = None,
+    scan_chains: frozenset[str] | None = None,
 ) -> list[AlignmentResult]:
     """
     Run sequences against the HMM database using pyhmmer (no external binaries required).
 
-    ``scan_species`` scans only those species' HMMs out of the set
-    ``hmmer_species`` and ``restrict`` select, for sequences the
-    pre-classifier has placed (see ``profiles._decide_species``). Z stays the
-    size of the selected set, so a domain's e-value is what the full scan
-    would give it.
+    ``scan_species`` and ``scan_chains`` scan only those species' and chain
+    types' HMMs out of the set ``hmmer_species`` and ``restrict`` select, for
+    sequences the pre-classifier has placed (see ``profiles.scan_targets``).
+    Z stays the size of the selected set, so a domain's e-value is what the
+    full scan would give it.
 
     Returns a list of (hit_table, state_vectors, top_descriptions, top_score) tuples,
     one per input sequence.  pyhmmer objects are consumed directly — no adapter layer.
@@ -463,6 +464,7 @@ def run_hmmer(
                 hmmer_species,
                 restrict,
                 scan_species,
+                scan_chains,
             )
             if alignable
             else []
@@ -492,9 +494,16 @@ def run_hmmer(
     # normalisation), pinned explicitly so neither target-parallel hmmsearch
     # nor a scan_species subset changes an e-value.
     z_hmms = float(len(hmms))
-    if scan_species is not None:
+    if scan_species is not None or scan_chains is not None:
+
+        def in_scan(h: Any) -> bool:
+            sp, chain = _split_hmm_name(_as_str(h.name))
+            return (scan_species is None or sp in scan_species) and (
+                scan_chains is None or chain in scan_chains
+            )
+
         # An empty subset would lose the domain; scan the whole set instead.
-        hmms = [h for h in hmms if _split_hmm_name(_as_str(h.name))[0] in scan_species] or hmms
+        hmms = [h for h in hmms if in_scan(h)] or hmms
 
     effective_cpus = ncpu if ncpu else (os.cpu_count() or 1)
     if hmms and len(hmms) < effective_cpus:

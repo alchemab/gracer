@@ -384,7 +384,6 @@ def _finish_queries(selections: list[_Selection]) -> list[AlignmentResult]:
             sv = next(converted)
             desc["species"] = rec.species
             desc["chain_type"] = rec.chain
-            desc["query_start"] = int(sv.si[0]) if len(sv) and sv.si[0] >= 0 else None
             state_vectors.append(sv)
             top_descriptions.append(desc)
         results.append((hit_table, state_vectors, top_descriptions, top_score))

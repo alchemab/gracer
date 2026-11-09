@@ -64,7 +64,7 @@ def test_unscorable_is_none(numbering, scheme, chain):
 
 
 def test_end_to_end_conventional_vh_scores_low():
-    """adalimumab VH (humanized IgG1, conventional VH) should score p_vhh <= 0.25."""
+    """adalimumab VH (humanized IgG1, conventional VH) should get a VHH score of 0.25 or less."""
     results = number([corpus_sequence("adalimumab", "vh")], scheme="imgt", assign_germline=False)
     dom = results[0].domains[0]
     assert dom.chain_type == "H"

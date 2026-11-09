@@ -650,11 +650,6 @@ def number_batch(
     return results  # type: ignore[return-value]
 
 
-def number_compact(state_vector: StateVector, sequence: str, scheme: Scheme) -> _Result:
-    """:func:`number_batch` for one domain."""
-    return _number_group([state_vector], [sequence], scheme)[0]
-
-
 def number(
     state_vector: StateVector,
     sequence: str,
@@ -663,7 +658,7 @@ def number(
     """Number one aligned domain: the gapped ``((position, insertion), aa)``
     pairs (empty when the scheme declines it) and the 0-based inclusive start
     and end of the numbered stretch in ``sequence``."""
-    numbering, start, end = number_compact(state_vector, sequence, scheme)
+    numbering, start, end = _number_group([state_vector], [sequence], scheme)[0]
     return list(numbering), start, end
 
 

@@ -42,8 +42,9 @@ def time_gracer(
     is discarded, so the measurement includes output formatting and IO.
 
     ``scheme`` defaults to IMGT. Every scheme runs the same interpreter, but
-    the tables differ (AHo also goes through ``gap_missing`` for its extra
-    C-terminal position), so measure the others when the engine changes."""
+    the tables exercise different rules (FromStart, Anchored, and AHo's
+    ``extend_to`` for its extra C-terminal position), so measure the others
+    when the engine changes."""
     kw = dict(
         scheme=scheme, ncpu=ncpu, backend=backend, restrict=restrict, species=["Homo sapiens"]
     )

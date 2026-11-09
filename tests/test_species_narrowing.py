@@ -65,6 +65,20 @@ class TestDecideSpecies:
         (got,) = _decide_species(scores, ["H"], profiles, _bucket_columns(profiles))
         assert got == frozenset({"Homo sapiens", "Mus musculus"})
 
+    def test_buckets_with_equal_masks_keep_their_own_species(self):
+        # Two buckets of two profiles each, different species, same keep mask
+        # (first kept, second dropped): each must get its own bucket's species,
+        # whichever bucket a batch happens to decide first.
+        profiles = [
+            _profile("Homo sapiens", "H"),
+            _profile("Vicugna pacos", "H"),
+            _profile("Mus musculus", "K"),
+            _profile("Homo sapiens", "K"),
+        ]
+        scores = np.array([[100, 0, 0, 0], [0, 0, 100, 0]], dtype=np.float32)
+        got = _decide_species(scores, ["H", "KL"], profiles, _bucket_columns(profiles))
+        assert got == [frozenset({"Homo sapiens"}), frozenset({"Mus musculus"})]
+
     def test_no_bucket_no_narrowing(self):
         assert self._decide([100, 100, 100, 100, 100], None) is None
 

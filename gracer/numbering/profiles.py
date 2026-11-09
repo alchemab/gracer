@@ -276,9 +276,10 @@ def _decide_species(
     top. None where the bucket is None."""
     out: list[frozenset[str] | None] = [None] * len(buckets)
     cols_of = dict(bucket_cols)
-    seen: dict[bytes, frozenset[str]] = {}
     for bucket in {b for b in buckets if b is not None}:
         cols = cols_of[bucket]
+        # Per bucket: a mask means different species in another bucket.
+        seen: dict[bytes, frozenset[str]] = {}
         rows = np.array([i for i, b in enumerate(buckets) if b == bucket], dtype=np.intp)
         sub = scores[np.ix_(rows, cols)]
         names = [profiles[c].species for c in cols]

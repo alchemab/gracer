@@ -5,12 +5,13 @@ IMGT defines FR4 as position 118 (J-PHE/J-TRP of the F/W-G-x-G motif) to at
 most 129, 10–12 residues depending on the J gene. Human TRGJ1, TRGJ2 and TRGJP
 carry 10 (FR4 ends at 127): the next residue, D, starts TRGC1/TRGC2 (UniProt
 P0CF51, P03986 begin DKQLDAD), its codon split across the J/C splice. TRGJP1
-and TRGJP2 carry 12 (FAEG…TSP, 118–129), which no tool can number past 128.
+and TRGJP2 carry 12 (FAEG…TSP, 118–129); GRACER numbers the last as 129, the
+other tools stop at 128.
 
 Inputs are the gamma chains of three PDB entries, which carry their constant
 region, plus a TRGV9 + TRGJP1 chain built from germline because no deposited
 structure uses TRGJP1. Each tool numbers them under IMGT, restricted to the
-gamma chain; the table shows the residue each puts at IMGT 115–128.
+gamma chain; the table shows the residue each puts at IMGT 115–129.
 
 Usage (from the repository root; ANARCI, ANARCII, AntPack and immunum live in
 the comparison environment, see benchmarks/README.md):
@@ -41,7 +42,7 @@ CHAINS = {
         "AGHLEQPQISSTKTLSKTARLECVVSGITISATSVYWYRERPGEVIQFLVSISYDGTVRKESGIPSGKFEVDRIPETSTSTLTIHNVEKQDIATYYCALWEVRQKIFAEGTKLIVTSPDKQLDADVSPKPTIFLPSIAETKLQKAGTYLCLLEKFFPDVIKIHWEEKKSNTILGSQEG",
     ),
 }
-POSITIONS = [str(p) for p in range(115, 129)]
+POSITIONS = [str(p) for p in range(115, 130)]
 
 
 def _labels(pairs) -> dict[str, str]:

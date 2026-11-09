@@ -1227,7 +1227,7 @@ def v_layout_alleles(
         filled = matrix[:, :_V_LAST] != ord("-")
         for start in range(0, len(indices), _chunk):
             chunk = np.asarray(indices[start : start + _chunk])
-            query = _build_state_matrix([domains[i] for i in chunk])
+            query = _build_state_matrix([domains[i] for i in chunk.tolist()])
             ident = _identities(query, matrix, v["nongap"][rows], encoding)
             best = ident.argmax(axis=1)
             top = ident[np.arange(len(chunk)), best]

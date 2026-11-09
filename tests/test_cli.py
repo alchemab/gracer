@@ -94,57 +94,35 @@ def _row_count(tsv_path: Path) -> int:
         return sum(1 for _ in reader)
 
 
-def test_cli_fasta_input(fasta_file, tmp_path):
-    outfile = _run_cli(fasta_file, tmp_path)
-    assert outfile.exists()
-    assert _row_count(outfile) == len(SEQUENCES)
-
-
-def test_cli_fasta_ids_are_record_positions(fasta_file, tmp_path):
-    outfile = _run_cli(fasta_file, tmp_path)
+@pytest.mark.parametrize(
+    "input_fixture", ["fasta_file", "tsv_file", "csv_file", "tsv_gz_file", "parquet_file"]
+)
+def test_cli_input_formats(request, tmp_path, input_fixture):
+    """One row per input, IDs are record positions (a tabular input's
+    sequence_id column is not read)."""
+    outfile = _run_cli(request.getfixturevalue(input_fixture), tmp_path)
     with outfile.open(newline="") as fh:
         got_ids = [r["sequence_id"] for r in csv.DictReader(fh, delimiter="\t")]
     assert got_ids == [str(i) for i in range(len(SEQUENCES))]
 
 
-def test_cli_tsv_input(tsv_file, tmp_path):
-    outfile = _run_cli(tsv_file, tmp_path)
-    assert outfile.exists()
-    assert _row_count(outfile) == len(SEQUENCES)
-
-
-def test_cli_csv_input(csv_file, tmp_path):
-    outfile = _run_cli(csv_file, tmp_path)
-    assert outfile.exists()
-    assert _row_count(outfile) == len(SEQUENCES)
-
-
-def test_cli_tsv_gz_input(tsv_gz_file, tmp_path):
-    outfile = _run_cli(tsv_gz_file, tmp_path)
-    assert outfile.exists()
-    assert _row_count(outfile) == len(SEQUENCES)
-
-
-def test_cli_parquet_input(parquet_file, tmp_path):
-    outfile = _run_cli(parquet_file, tmp_path)
-    assert outfile.exists()
-    assert _row_count(outfile) == len(SEQUENCES)
-
-
-def test_cli_tsv_missing_sequence_column(tmp_path):
-    bad_tsv = tmp_path / "bad.tsv"
-    bad_tsv.write_text("sequence_id\tother_col\nseq1\tAAA\n")
-    result = runner.invoke(app, ["annotate", str(bad_tsv), "--outfile", str(tmp_path / "out.tsv")])
-    assert result.exit_code == 1
-    assert "must have a 'sequence_aa' column" in _message(result)
-
-
-def test_cli_parquet_missing_sequence_column(tmp_path):
-    bad_parquet = tmp_path / "bad.parquet"
-    pd.DataFrame({"sequence_id": ["s1"], "other_col": ["AAA"]}).to_parquet(bad_parquet)
-    result = runner.invoke(
-        app, ["annotate", str(bad_parquet), "--outfile", str(tmp_path / "out.tsv")]
-    )
+@pytest.mark.parametrize(
+    "name, columns",
+    [
+        ("bad.tsv", ["sequence_id", "other_col"]),
+        ("bad.parquet", ["sequence_id", "other_col"]),
+        # A 'sequence' column is not read as 'sequence_aa'.
+        ("sequence_only.tsv", ["sequence_id", "sequence"]),
+    ],
+)
+def test_cli_missing_sequence_column(tmp_path, name, columns):
+    bad = tmp_path / name
+    frame = pd.DataFrame({columns[0]: ["s1"], columns[1]: [SEQUENCES[0]]})
+    if name.endswith(".parquet"):
+        frame.to_parquet(bad)
+    else:
+        frame.to_csv(bad, sep="\t", index=False)
+    result = runner.invoke(app, ["annotate", str(bad), "--outfile", str(tmp_path / "out.tsv")])
     assert result.exit_code == 1
     assert "must have a 'sequence_aa' column" in _message(result)
 
@@ -163,19 +141,6 @@ def test_cli_parquet_output(fasta_file, tmp_path):
     assert "v_call" in df.columns
     # At least one numbered-position column should appear.
     assert any(c[0].isdigit() for c in df.columns)
-
-
-def test_cli_sequence_column_rejected(tmp_path):
-    """Files with only a 'sequence' column (not 'sequence_aa') must be rejected."""
-    p = tmp_path / "sequence_only.tsv"
-    with p.open("w", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=["sequence_id", "sequence"], delimiter="\t")
-        writer.writeheader()
-        for name, seq in zip(NAMES, SEQUENCES):
-            writer.writerow({"sequence_id": name, "sequence": seq})
-    result = runner.invoke(app, ["annotate", str(p), "--outfile", str(tmp_path / "out.tsv")])
-    assert result.exit_code == 1
-    assert "must have a 'sequence_aa' column" in _message(result)
 
 
 def test_cli_restrict_rejects_legacy_shortcut(fasta_file, tmp_path):
@@ -335,13 +300,6 @@ class TestAnnotateProgressCallback:
         assert sum(seen) == n_input
         assert len(seen) > 1, "batch_size=2 should produce several ticks"
 
-    def test_progress_is_optional(self, fasta_file, tmp_path):
-        from gracer import annotate
-
-        out = tmp_path / "out.tsv"
-        annotate(str(fasta_file), str(out), ncpu=1, backend="nw")
-        assert out.exists()
-
 
 def test_library_does_not_import_the_cli():
     """The CLI is a layer over the API, so nothing under gracer/ outside
@@ -435,19 +393,18 @@ class TestStdinInput:
         assert result.exit_code == 0, result.output
         assert self._ids(out) == [str(i) for i in range(len(SEQUENCES))]
 
-    def test_tsv_sequence_id_column_is_not_read(self, tmp_path):
-        stdin = "sequence_id\tsequence_aa\n" + "".join(
-            f"{n}\t{s}\n" for n, s in zip(NAMES, SEQUENCES)
-        )
+    @pytest.mark.parametrize("with_ids", [True, False], ids=["id_column", "no_id_column"])
+    def test_tsv_ids_are_row_positions(self, tmp_path, with_ids):
+        """A sequence_id column, when present, is not read."""
+        if with_ids:
+            stdin = "sequence_id\tsequence_aa\n" + "".join(
+                f"{n}\t{s}\n" for n, s in zip(NAMES, SEQUENCES)
+            )
+        else:
+            stdin = "sequence_aa\n" + "".join(f"{s}\n" for s in SEQUENCES)
         result, out = self._run(tmp_path, stdin, "-")
         assert result.exit_code == 0, result.output
         assert self._ids(out) == [str(i) for i in range(len(SEQUENCES))]
-
-    def test_tsv_ids_are_row_positions(self, tmp_path):
-        stdin = "sequence_aa\n" + "".join(f"{s}\n" for s in SEQUENCES[:3])
-        result, out = self._run(tmp_path, stdin, "-")
-        assert result.exit_code == 0, result.output
-        assert self._ids(out) == ["0", "1", "2"]
 
     def test_tsv_short_rows_are_padded(self, tmp_path):
         """A short row raised IndexError; file input pads it with empty

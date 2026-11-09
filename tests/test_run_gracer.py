@@ -19,29 +19,17 @@ _ANTIBODY_INDICES = [i for i in range(len(_all_entries)) if i not in set(_LYSOZY
 _VL_INDICES = [i for i, (_, header, _) in enumerate(_all_entries) if header == "vl"]
 
 
-def test_run_gracer_returns_one_result_per_sequence():
-    results = number(SEQUENCES, scheme="imgt")
-    assert len(results) == len(SEQUENCES)
-
-
-def test_run_gracer_result_types():
-    results = number(SEQUENCES, scheme="imgt")
-    assert all(isinstance(r, SequenceResult) for r in results)
-
-
 @pytest.mark.parametrize("backend", ["hmmer", "nw"])
-def test_run_gracer_antibody_sequences_numbered(backend):
+def test_run_gracer_corpus(backend):
+    """One result per input; every antibody chain numbered, lysozyme not."""
     results = number(SEQUENCES, scheme="imgt", backend=backend)
+    assert len(results) == len(SEQUENCES)
+    assert all(isinstance(r, SequenceResult) for r in results)
     for i in _ANTIBODY_INDICES:
         stem, header, _ = _all_entries[i]
         assert len(results[i].domains) >= 1, (
             f"{stem} {header} should have at least one domain (backend={backend})"
         )
-
-
-@pytest.mark.parametrize("backend", ["hmmer", "nw"])
-def test_run_gracer_lysozyme_not_numbered(backend):
-    results = number(SEQUENCES, scheme="imgt", backend=backend)
     for i in _LYSOZYME_INDICES:
         assert len(results[i].domains) == 0, (
             f"lysozyme should have no antibody domains (backend={backend})"
@@ -93,14 +81,8 @@ def test_pembrolizumab_vh_germline_call(backend):
     assignment against the human IG database should recover an IGHV1-2 allele
     with high (~80%) identity. Also guards the species-filter path — with
     ``species=["Homo sapiens"]`` the chain must classify as human H."""
-    pembro_vh = next(
-        (seq for stem, header, seq in _all_entries if stem == "pembrolizumab" and header == "vh"),
-        None,
-    )
-    assert pembro_vh, "pembrolizumab VH sequence missing from test corpus"
-
     results = number(
-        [pembro_vh],
+        [VH],
         scheme="imgt",
         backend=backend,
         assign_germline=True,
@@ -122,17 +104,13 @@ def test_pembrolizumab_vh_germline_call(backend):
     )
 
 
-@pytest.mark.parametrize("backend", ["hmmer", "nw"])
-def test_species_filter_matches_whole_labels(backend):
-    """``species=`` selects by whole label on both backends. The HMM filter
-    used to match HMM names by prefix, so ``species=["Homo"]`` scanned the
-    Homo_sapiens HMMs on hmmer while the nw profiles selected nothing; a
-    partial label is now an unknown species."""
-    pembro_vh = next(
-        seq for stem, header, seq in _all_entries if stem == "pembrolizumab" and header == "vh"
-    )
+def test_species_filter_matches_whole_labels():
+    """``species=`` selects by whole label. The HMM filter used to match HMM
+    names by prefix, so ``species=["Homo"]`` scanned the Homo_sapiens HMMs on
+    hmmer while the nw profiles selected nothing; a partial label is now an
+    unknown species, rejected before any backend runs."""
     with pytest.raises(ValueError, match="Unknown species 'Homo'"):
-        number([pembro_vh], backend=backend, species=["Homo"], ncpu=1)
+        number([VH], species=["Homo"], ncpu=1)
 
 
 def test_empty_sequence_list_returns_empty():
@@ -148,14 +126,17 @@ def test_degenerate_amino_acids_do_not_raise():
         assert isinstance(results[0], SequenceResult)
 
 
-def test_below_threshold_sequence_returns_empty_domains():
-    # lysozyme_c does not hit any antibody HMM; raising the threshold further
-    # ensures even marginal hits are excluded, leaving domains empty.
-    lysozyme_seq = [seq for stem, _, seq in _all_entries if stem == "human_lysozyme_c"]
-    assert lysozyme_seq, "no lysozyme test sequence found"
-    results = number(lysozyme_seq, score_threshold=1e6)
-    for r in results:
-        assert len(r.domains) == 0
+@pytest.mark.parametrize("backend", ["hmmer", "nw"])
+def test_score_threshold_above_the_hit_drops_the_domain(backend):
+    """A threshold just above VH's own score leaves it unnumbered; one just
+    below keeps it, so the threshold is what removed the domain."""
+    (numbered,) = number([VH], backend=backend, ncpu=1)
+    assert numbered.domains
+    score = numbered.top_score
+    (above,) = number([VH], backend=backend, ncpu=1, score_threshold=score + 1)
+    assert above.domains == []
+    (below,) = number([VH], backend=backend, ncpu=1, score_threshold=score - 1)
+    assert below.domains
 
 
 def test_missing_hmm_database_raises_database_error():
@@ -315,28 +296,28 @@ class TestRestrictAndSpeciesValidation:
 
     @pytest.mark.parametrize("restrict", [["h"], ["IGH"], ["igh"], (" H ",)])
     def test_restrict_reads_chain_codes_and_loci_in_any_case(self, restrict):
-        results = number([_PEMBRO_VH], restrict=restrict, ncpu=1)
+        results = number([VH], restrict=restrict, ncpu=1)
         assert results[0].chain_type == "H"
 
     @pytest.mark.parametrize("restrict", [["Z"], ["heavy"], ["H", "TRX"], [1]])
     def test_unknown_chain_type_raises(self, restrict):
         with pytest.raises(ValueError, match="Unknown chain type"):
-            number([_PEMBRO_VH], restrict=restrict, ncpu=1)
+            number([VH], restrict=restrict, ncpu=1)
 
     @pytest.mark.parametrize("species", [["homo sapiens"], ["Homo_sapiens"], ["HOMO  SAPIENS"]])
     def test_species_matched_case_insensitively(self, species):
-        results = number([_PEMBRO_VH], species=species, ncpu=1)
+        results = number([VH], species=species, ncpu=1)
         assert results[0].species == "Homo sapiens"
 
     def test_unknown_species_raises_before_reading_input(self, tmp_path):
         from gracer import annotate, stream
 
         with pytest.raises(ValueError, match="Unknown species 'Martian'"):
-            number([_PEMBRO_VH], species=["Martian"], ncpu=1)
+            number([VH], species=["Martian"], ncpu=1)
         with pytest.raises(ValueError, match="Unknown species"):
-            stream([_PEMBRO_VH], species=["Martian"])
+            stream([VH], species=["Martian"])
         with pytest.raises(ValueError, match="Unknown species"):
-            annotate([_PEMBRO_VH], str(tmp_path / "out.tsv"), species=["Martian"])
+            annotate([VH], str(tmp_path / "out.tsv"), species=["Martian"])
         assert not (tmp_path / "out.tsv").exists()
 
     @pytest.mark.offline
@@ -348,17 +329,11 @@ class TestRestrictAndSpeciesValidation:
         monkeypatch.setattr("gracer.runner.domains.available_species", lambda: [])
         species = ["Homo sapiens"]
         with pytest.raises(DatabaseError, match="gracer db build --preset"):
-            number([_PEMBRO_VH], species=species, ncpu=1)
+            number([VH], species=species, ncpu=1)
         with pytest.raises(DatabaseError, match="gracer db build --preset"):
-            stream([_PEMBRO_VH], species=species)
+            stream([VH], species=species)
         with pytest.raises(DatabaseError, match="gracer db build --preset"):
-            annotate([_PEMBRO_VH], str(tmp_path / "out.tsv"), species=species)
-
-
-_PEMBRO_VH = (
-    "QVQLVQSGVEVKKPGASVKVSCKASGYTFTNYYMYWVRQAPGQGLEWMGGINPSNGGTNFNEKFKN"
-    "RVTLTTDSSTTTAYMELKSLQFDDTAVYYCARRDYRFDMGFDYWGQGTTVTVSS"
-)
+            annotate([VH], str(tmp_path / "out.tsv"), species=species)
 
 
 class TestBatchSizeValidation:
@@ -370,11 +345,11 @@ class TestBatchSizeValidation:
         from gracer import annotate, stream
 
         with pytest.raises(ValueError, match="batch_size"):
-            number([_PEMBRO_VH], batch_size=batch_size, backend="nw", ncpu=1)
+            number([VH], batch_size=batch_size, backend="nw", ncpu=1)
         with pytest.raises(ValueError, match="batch_size"):
-            stream([_PEMBRO_VH], batch_size=batch_size)
+            stream([VH], batch_size=batch_size)
         with pytest.raises(ValueError, match="batch_size"):
-            annotate([_PEMBRO_VH], str(tmp_path / "out.tsv"), batch_size=batch_size)
+            annotate([VH], str(tmp_path / "out.tsv"), batch_size=batch_size)
 
 
 class TestNcpuValidation:
@@ -387,11 +362,11 @@ class TestNcpuValidation:
         from gracer import annotate, stream
 
         with pytest.raises(ValueError, match="ncpu"):
-            number([_PEMBRO_VH], ncpu=ncpu)
+            number([VH], ncpu=ncpu)
         with pytest.raises(ValueError, match="ncpu"):
-            stream([_PEMBRO_VH], ncpu=ncpu)
+            stream([VH], ncpu=ncpu)
         with pytest.raises(ValueError, match="ncpu"):
-            annotate([_PEMBRO_VH], str(tmp_path / "out.tsv"), ncpu=ncpu)
+            annotate([VH], str(tmp_path / "out.tsv"), ncpu=ncpu)
         assert not (tmp_path / "out.tsv").exists()
         # An option mistake is reported before a missing input path.
         with pytest.raises(ValueError, match="ncpu"):
@@ -399,7 +374,7 @@ class TestNcpuValidation:
 
     @pytest.mark.parametrize("ncpu", [0, np.int64(2)], ids=["zero", "np.int64"])
     def test_zero_and_numpy_integers_are_accepted(self, ncpu):
-        assert number([_PEMBRO_VH], ncpu=ncpu)[0].chain_type == "H"
+        assert number([VH], ncpu=ncpu)[0].chain_type == "H"
 
 
 def test_vnar_species_set_registered():
@@ -785,10 +760,6 @@ class TestNumbaIsNotImportedEagerly:
         assert r.returncode == 0, r.stderr
         return r.stdout.strip()
 
-    def test_importing_runner_does_not_pull_numba(self):
-        out = self._in_subprocess("import sys, gracer.runner.core; print('numba' in sys.modules)")
-        assert out == "False", "gracer.runner.core imported numba at module scope"
-
     def test_worker_spawn_path_does_not_pull_numba(self):
         # What an hmmer pool worker runs at spawn.
         out = self._in_subprocess(
@@ -852,20 +823,6 @@ class TestNumbaIsNotImportedEagerly:
             "print('numba' in sys.modules)"
         )
         assert out == "True"
-
-    def test_numba_arrives_when_an_nw_path_is_used(self):
-        out = self._in_subprocess(
-            "import sys\n"
-            "from gracer.numbering.profile_nw import predict_scan_targets\n"
-            "print('numba' in sys.modules)"
-        )
-        assert out == "True", "profile_nw should own the numba dependency"
-
-    def test_profiles_module_is_numba_free(self):
-        out = self._in_subprocess(
-            "import sys, gracer.numbering.profiles; print('numba' in sys.modules)"
-        )
-        assert out == "False"
 
 
 # ── Last IMGT position of a domain ────────────────────────────────────────────

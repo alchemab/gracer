@@ -93,6 +93,22 @@ def test_the_j_decides_the_locus_of_a_shared_v_read(reads, backend):
     assert d.v_call.startswith("TRAV14/DV4") and d.j_call.startswith("TRDJ1")
 
 
+def test_the_trd_hmm_leaves_out_the_shared_v_genes():
+    from gracer.germline_db.alignments.formatting import _without_tra_v
+
+    alleles = {("Homo sapiens", "TRAV14/DV4*01"): "A", ("Homo sapiens", "TRDV2*01"): "D"}
+    assert list(_without_tra_v(alleles)) == [("Homo sapiens", "TRDV2*01")]
+
+
+@pytest.mark.parametrize("backend", ["hmmer", "nw"])
+def test_a_shared_v_read_without_its_j_is_alpha(backend):
+    # Without a J the locus cannot be read off it; the shared genes mostly
+    # rearrange as α, and a TRD HMM holding them called such reads δ.
+    v = _germlines()("V", "A", "TRAV14/DV4*01", slice(0, 106))
+    (r,) = number([v + "GDS"], backend=backend, ncpu=1)
+    assert r.domains[0].chain_type == "A"
+
+
 def test_a_restriction_to_one_locus_is_kept(reads):
     (delta,) = number([reads["delta"]], ncpu=1, restrict={"A"})
     assert delta.domains[0].chain_type == "A"

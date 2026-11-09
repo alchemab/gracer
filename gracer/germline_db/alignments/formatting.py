@@ -39,7 +39,7 @@ from Bio import SeqIO
 
 from ...paths import PIPELINE_DIR
 from .. import key_to_label, label_to_key
-from .._imgt import GERMLINE_AA_CHARS, IMGT_FIELDS, J_118_MOTIFS, excluded_by_filters
+from .._imgt import GERMLINE_AA_CHARS, IMGT_FIELDS, J_118_MOTIFS, allele_loci, excluded_by_filters
 from ..builder._common import _report
 from . import regap
 
@@ -280,6 +280,15 @@ def hmm_alleles(alleles: GeneDict) -> GeneDict:
     return {key: seq for key, seq in alleles.items() if key in keep}
 
 
+def _without_tra_v(alleles: GeneDict) -> GeneDict:
+    """TRD V alleles less the TRAVx/DVy genes it shares with TRA, for the TRD
+    HMM. In a TRD HMM those genes outscore TRA's on a read that stops before
+    its J, where the J cannot decide the locus (germline.j_locus), and draw
+    plain TRAV reads with them; mostly they rearrange as α, so the TRA HMM
+    alone should claim them. The germline references keep them under TRD."""
+    return {key: seq for key, seq in alleles.items() if ("A", "V") not in allele_loci(key[1])}
+
+
 def putative_alignments(
     vsequences: Alignments,
     jsequences: Alignments,
@@ -479,7 +488,9 @@ def main(
                         exclude_partial=exclude_partial,
                     )
                     every[(species, chain_type)] = alleles
-                    single[(species, chain_type)] = hmm_alleles(alleles)
+                    single[(species, chain_type)] = hmm_alleles(
+                        _without_tra_v(alleles) if (chain_type, gene) == ("D", "V") else alleles
+                    )
         _report_species_chains(f"{banner} V/J", found)
 
     # D genes exist on the V-D-J chains only (IGH=H, TRB=B, TRD=D); C genes on

@@ -213,20 +213,26 @@ heavy and light tables and no TCR entries). Every scheme is the same two steps:
 
 IMGT names some TRAV genes TRAVx/DVy (human TRAV14/DV4, TRAV23/DV6, TRAV29/DV5,
 TRAV36/DV7, TRAV38-2/DV8; many mouse TRAV genes): they rearrange with TRDJ as
-well as TRAJ. The build files them under both loci (`_imgt.allele_loci`), so a
-δ chain using one gets a TRD V call. The V-J HMMs cannot tell the two loci apart
-on such a read, since its V half fits both, and adding the shared genes to TRD's
-HMM pulls ordinary α reads towards it too. So after the first numbering pass,
-every TRA or TRD domain that reaches the J motif (IMGT 118) takes the locus whose
-J alleles fit its J region best (`germline.j_locus`; the J gene sets are
-disjoint), whatever the HMM chose; a tie, or a read that stops before the J,
-keeps the HMM's call. A `restrict` naming only one of the two loci is kept as
-asked. On reads built from the human and mouse references (every shared and
-unshared V with TRAJ or TRDJ, two J residues trimmed) this calls all 1,429
-right on both backends. The HMM alone called 39 of the 40 shared-V δ reads TRA
-without the shared genes in TRD's references, and 116 of the 1,367 α reads TRD
-with them. Those reads come from the references the database is built from, so
-this checks the rule, not accuracy on real repertoires.
+well as TRAJ. The build files them under both loci's germline references
+(`_imgt.allele_loci`), so a δ chain using one gets a TRD V call, but builds them
+into the TRA HMM only (`formatting._without_tra_v`). The V-J HMMs cannot tell
+the two loci apart on such a read, since its V half fits both. So after the
+first numbering pass, every TRA or TRD domain that reaches the J motif (IMGT
+118) takes the locus whose J alleles fit its J region best (`germline.j_locus`;
+the J gene sets are disjoint), whatever the HMM chose; a tie, or a read that
+stops before the J, keeps the HMM's call. A `restrict` naming only one of the
+two loci is kept as asked.
+
+On reads built from the human and mouse references (every shared and unshared
+V with TRAJ or TRDJ, two J residues trimmed), hmmer calls all 1,429 right; nw
+finds no domain in 3 mouse reads and calls the rest right. The HMM alone called
+39 of the 40 shared-V δ reads TRA. Those reads come from the references the
+database is built from, so they check the rule, not accuracy on real
+repertoires. A read that stops before its J has no J to decide by, and the HMM
+calls a shared-V read α, how these genes mostly rearrange. With the shared
+genes in TRD's HMM too, 770 of 773 real human α chains on them (OTS paired
+data, cut before IMGT 117) were called δ, and so were 121 of about 4,160 on
+other TRAV genes; with them in TRA's alone, none are.
 
 ### Germline-guided V layout
 

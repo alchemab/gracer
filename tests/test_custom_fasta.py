@@ -107,6 +107,10 @@ class TestTranslateGappedNt:
     def test_mixed_gap_and_real(self):
         assert _translate_gapped_nt("ATG...TTT") == "M.F"
 
+    def test_dash_gap_codon_becomes_dot(self):
+        # build-config.md documents '-' as an alternative to '.' in gapped V.
+        assert _translate_gapped_nt("CAG---GTGCAG") == "Q.VQ"
+
     def test_stop_codon_truncates(self):
         assert _translate_gapped_nt("ATGTAATTT") == "M"
 

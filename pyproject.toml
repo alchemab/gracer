@@ -72,10 +72,13 @@ markers = [
 ]
 
 # gracer numbers in spawned Pool workers; "subprocess" makes coverage follow
-# them. numba-compiled functions run as machine code and are not traced.
+# them, and "sigterm" saves a worker's data when pool.terminate() ends it
+# (without it the nw worker functions read as never run). numba-compiled
+# functions run as machine code and are not traced.
 [tool.coverage.run]
 source = ["gracer"]
 patch = ["subprocess"]
+sigterm = true
 
 [tool.mypy]
 strict = true

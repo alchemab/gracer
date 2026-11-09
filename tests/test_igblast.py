@@ -69,6 +69,31 @@ def test_organism_is_one_igblast_ships_data_for(species, organism):
     assert _organism(species) == organism
 
 
+@pytest.mark.parametrize("call", ["missing_tool", "igblastp_db", "igblastn_db"])
+def test_igblast_errors_rebuild_from_the_installed_lockfile(call, monkeypatch, tmp_path):
+    """The hint used to start with `gracer db export-lock`, which overwrites
+    ./gracer-build.lock.yml without asking; every build installs the
+    lockfile beside the database, so the hint builds from that."""
+    from gracer.annotation import igblast
+    from gracer.exceptions import GracerError
+    from gracer.paths import DB_DIR
+
+    # The tool check runs first, so only the missing-tool case may fail it.
+    found = None if call == "missing_tool" else "/usr/bin/true"
+    monkeypatch.setattr(igblast.shutil, "which", lambda tool: found)
+    calls = {
+        "missing_tool": lambda: igblast._check_available("igblastp"),
+        "igblastp_db": lambda: igblast.run_igblastp([("s", "EVQL")], db_dir=tmp_path),
+        "igblastn_db": lambda: igblast.run_igblastn([("s", "GAGGTG")], db_dir=tmp_path),
+    }
+    with pytest.raises(GracerError) as exc:
+        calls[call]()
+    message = str(exc.value)
+    assert ("not found in PATH" in message) == (call == "missing_tool")
+    assert "export-lock" not in message
+    assert f"--build-config {DB_DIR / 'gracer-build.lock.yml'} --force" in message
+
+
 def test_airr_row_to_domain_returns_domain_result():
     """Regression: v_gene.species access on a GermlineHit dataclass.
 

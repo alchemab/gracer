@@ -206,6 +206,28 @@ class TestAnnotateDataframe:
         assert list(out.columns).count("sequence_aa") == 1
         assert list(out["sequence_aa"]) == [VH, VL]
 
+    def test_any_input_column_name_is_kept(self):
+        # Rows are joined back by position, so no column name is reserved.
+        import pandas as pd
+
+        df = pd.DataFrame(
+            {"sequence_aa": [VH, VL], "__gracer_row_idx__": ["a", "b"], "sequence_id": ["x", "y"]}
+        )
+        out = number_dataframe(df, backend="nw")
+        assert list(out["__gracer_row_idx__"]) == ["a", "b"]
+        assert list(out["sequence_id"]) == ["x", "y"]
+        assert list(out["locus"]) == ["IGH", "IGK"]
+
+    def test_multi_domain_rows_expand_in_input_order(self):
+        import pandas as pd
+
+        scfv = VH + "GGGGSGGGGSGGGGS" + VL
+        df = pd.DataFrame({"sequence_aa": [VL, scfv, VH], "tag": [1, 2, 3]}, index=[7, 3, 5])
+        out = number_dataframe(df, backend="hmmer")
+        assert list(out.index) == [0, 1, 2, 3]
+        assert list(out["tag"]) == [1, 2, 2, 3]
+        assert list(out["locus"]) == ["IGK", "IGH", "IGK", "IGH"]
+
 
 def _pandas_reference(path: Path, sep: str) -> list[str]:
     """The pandas reader gracer used before pyarrow, as the parity oracle."""

@@ -26,7 +26,7 @@ They share these parameters:
 | --- | --- | --- | --- |
 | `sequences` / `input` | iterable of `str`, or `str \| Path` | — | Amino-acid sequences (nucleotide for `backend="igblastn"`), or a FASTA/TSV/CSV/Parquet path (optionally `.gz`) |
 | `scheme` | `str` | `"imgt"` | `imgt`, `chothia`, `chothia_legacy`, `kabat`, `martin`, `aho` ([numbering-schemes.md](numbering-schemes.md)) |
-| `cdr_definition` | `str \| None` | `None` | CDR/FWR boundaries independent of `scheme`: `imgt`, `kabat`, `chothia`, `chothia_legacy`, `abm`, `contact`, `north`. Region strings, `junction_aa`, `v_region` and `j_region` follow it; numbering and position fields follow `scheme`; D calls read the IMGT CDR3 under every scheme and definition. Antibody chains only, apart from `imgt` ([details](numbering-schemes.md#choosing-the-cdr-definition-separately---cdr-definition)) |
+| `cdr_definition` | `str \| None` | `None` | CDR/FWR boundaries independent of `scheme`: `imgt`, `kabat`, `chothia`, `chothia_legacy`, `abm`, `contact`, `north`. Region strings, `v_region` and `j_region` follow it (`junction_aa` stays Cys 104 to Trp/Phe 118); numbering and position fields follow `scheme`; D calls read the IMGT CDR3 under every scheme and definition. Antibody chains only, apart from `imgt` ([details](numbering-schemes.md#choosing-the-cdr-definition-separately---cdr-definition)) |
 | `restrict` | iterable of `str` | all chains | Chain types to accept: chain codes (`H`, `K`, `L`, `A`, `B`, `G`, `D`) or AIRR loci (`IGH` … `TRD`), any case |
 | `species` | `list[str] \| None` | `None` | Restrict the profile scan and germline calls to these species (case-insensitive, `_` read as a space); `None` uses every species in the database. Also the fastest way to run when the species is known |
 | `assign_germline` | `bool` | `False` | V/J germline calls (implied by the five options below) |
@@ -83,10 +83,10 @@ One numbered variable domain.
 | `cdr_definition` | `str \| None` | The CDR definition, when one other than the scheme's own was requested |
 | `evalue` / `bitscore` | `float` | Domain e-value and score ([scores](output-format.md#scores)) |
 | `fwr1_aa` … `fwr4_aa`, `cdr1_aa` … `cdr3_aa` | `str \| None` | Region sequences |
-| `junction_aa` | `str \| None` | Last FWR3 residue + CDR3 + first FWR4 residue; None when the domain lacks CDR3 or either anchor |
+| `junction_aa` | `str \| None` | Conserved Cys (IMGT 104) through the J motif's Trp/Phe (IMGT 118), the AIRR junction: the same residues under every scheme and CDR definition, whatever CDR3 they draw; None when the domain lacks CDR3 or either anchor |
 | `productive` | `bool \| None` | `False` on a stop codon; otherwise `True` when the domain reaches FWR4, `None` when it ends in FWR3 or CDR3. On `igblastp`, `None` unless there is a stop codon |
 | `stop_codon` / `contains_x` | `bool` | The domain contains `*` / `X`. `stop_codon` also counts a `*` after a domain that ends before the end of FWR4, up to the next domain (on `igblastp`, only after one that stops before FWR4); on `igblastn` it is IgBLAST's own call |
-| `complete_vdj` | `bool \| None` | Starts at FWR1 and reaches FWR4; on `igblastp`, also `False` when IgBLAST reports no CDR3, which leaves `fwr4_aa` empty |
+| `complete_vdj` | `bool \| None` | Runs from FWR1's first position to the J germline's last residue (both `truncation_*` are `none`); on `igblastp`, starts at FWR1 and reaches FWR4, and `False` when IgBLAST reports no CDR3, which leaves `fwr4_aa` empty |
 | `truncation_nterm` / `truncation_cterm` | `str \| None` | Where the domain starts and ends relative to FWR1/CDR1 and CDR3/FWR4 (values in the [output format](output-format.md#sequence-and-domain)) |
 | `vhh_score` | `float \| None` | 0–1 from the FR2 hallmark tetrad, 1 = VHH-like; heavy chains only |
 | `germlines` | `dict` | Raw germline-assignment data; prefer the properties below |

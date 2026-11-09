@@ -24,23 +24,26 @@ def _domain(seq: str):
 
 
 @pytest.mark.parametrize(
-    "seq,cterm,complete",
+    "seq,cterm,complete,anchored",
     [
-        pytest.param(VH, "none", True, id="full"),
-        pytest.param(VH[: _FWR4 + 6], "fwr4_short", True, id="fwr4_cut"),
-        pytest.param(VH[: _FWR4 - 6], "cdr3_partial", False, id="ends_mid_cdr3"),
-        pytest.param(VH[: VH.index("YYCAR")], "cdr3_missing", False, id="ends_in_fwr3"),
+        pytest.param(VH, "none", True, True, id="full"),
+        # complete_vdj needs the whole J (AIRR: through its last codon); the
+        # junction only needs the Trp/Phe anchor.
+        pytest.param(VH[: _FWR4 + 1], "fwr4_short", False, True, id="fwr4_one_residue"),
+        pytest.param(VH[: _FWR4 + 6], "fwr4_short", False, True, id="fwr4_cut"),
+        pytest.param(VH[: _FWR4 - 6], "cdr3_partial", False, False, id="ends_mid_cdr3"),
+        pytest.param(VH[: VH.index("YYCAR")], "cdr3_missing", False, False, id="ends_in_fwr3"),
     ],
 )
-def test_truncation_cterm(seq, cterm, complete):
+def test_truncation_cterm(seq, cterm, complete, anchored):
     d = _domain(seq)
     assert d.truncation_cterm == cterm
     assert d.truncation_nterm == "none"
     assert d.complete_vdj is complete
     # Without both anchors there is no junction, not a fragment of one, and
     # no telling whether V and J are in frame.
-    assert (d.junction_aa is not None) is complete
-    assert d.productive is (True if complete else None)
+    assert (d.junction_aa is not None) is anchored
+    assert d.productive is (True if anchored else None)
     assert d.stop_codon is False
 
 

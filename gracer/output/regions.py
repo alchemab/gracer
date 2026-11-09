@@ -238,6 +238,21 @@ _IMGT_128_AT = {"imgt": 128, "aho": 149, "H": 113, "L": 108}
 _J_END_BY_CHAIN = {"K": 127, "L": 127, "B": 127}
 
 
+# The junction's anchors in each scheme: the second conserved Cys (IMGT 104)
+# and the J motif's Trp/Phe (IMGT 118). No scheme inserts at either, so they
+# are fixed positions, and the junction they bound is the same residues under
+# every scheme and CDR definition, as AIRR defines it.
+_JUNCTION_ANCHORS = {"imgt": (104, 118), "aho": (106, 139), "H": (92, 103), "L": (88, 98)}
+_SCHEMES_WITH_ANCHORS = frozenset({"imgt", "aho", "kabat", "chothia", "chothia_legacy", "martin"})
+
+
+def junction_anchors(scheme: str, chain_type: str) -> tuple[int, int] | None:
+    """The positions, in *scheme*, of the junction's Cys and Trp/Phe anchors;
+    None for a scheme without them."""
+    key = scheme if scheme in ("imgt", "aho") else ("H" if chain_type == "H" else "L")
+    return _JUNCTION_ANCHORS.get(key) if scheme in _SCHEMES_WITH_ANCHORS else None
+
+
 def fwr4_last_position(scheme: str, chain_type: str, j_imgt_end: int | None = None) -> int:
     """The position, in *scheme*, of a complete domain's last FWR4 residue: its
     J germline's last residue (*j_imgt_end*, an IMGT position, or the locus's

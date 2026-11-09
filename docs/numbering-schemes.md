@@ -109,9 +109,10 @@ a long CDR-L1 at 27A–F, outside the published L30–L36, while Chothia places
 them at 30A–F, inside it. On 9,234 therapeutic, OAS and VHH domains, Contact read
 off Kabat numbering gave a different CDR-L1 for 36% of light chains.
 
-What follows the definition: the `*_aa` region columns, `junction_aa` (last
-FWR3 residue + CDR3 + first FWR4 residue, as under any scheme), and
-`v_region` / `j_region` in the Python API. What stays with `--scheme`: the
+What follows the definition: the `*_aa` region columns, and `v_region` /
+`j_region` in the Python API. `junction_aa` does not: it is always the AIRR
+junction, from the conserved Cys (IMGT 104) to the J motif's Trp/Phe (IMGT
+118), read at those anchors' positions in each scheme. What stays with `--scheme`: the
 position columns, D calls (scored against the scheme's CDR3), and the
 position-valued fields (`complete_vdj`, `truncation_*`, `v_/j_numbering_*`).
 TSV/CSV output does not record which definition was used.

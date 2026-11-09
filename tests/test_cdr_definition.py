@@ -126,6 +126,19 @@ def test_regions_cover_the_same_residues():
             )
 
 
+@pytest.mark.parametrize("backend", ["hmmer", "nw"])
+def test_junction_is_cys_to_trp_under_every_scheme_and_definition(backend):
+    """AIRR's junction runs from the conserved Cys (IMGT 104) to the J
+    motif's Trp/Phe (IMGT 118), whatever CDR3 a scheme or definition draws."""
+    want = [d.domains[0].junction_aa for d in number([VH, VL], backend=backend)]
+    assert want[0] == "CARRDYRFDMGFDYW"
+    assert want[1].startswith("C") and want[1][-1] == "F"
+    for scheme in ("imgt", "kabat", "chothia", "martin", "aho"):
+        for definition in (None, *sorted(_SCHEME_OF)):
+            got = number([VH, VL], scheme=scheme, cdr_definition=definition, backend=backend)
+            assert [d.domains[0].junction_aa for d in got] == want, (scheme, definition)
+
+
 @pytest.mark.parametrize(
     "scheme,definition", [("imgt", "imgt"), ("martin", "abm"), ("kabat", "KABAT")]
 )

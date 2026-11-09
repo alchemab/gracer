@@ -15,7 +15,13 @@ import numpy as np
 from .annotation.germline import _D_CHAINS, GermlineHit
 from .annotation.vhh_score import compute_vhh_score
 from .numbering.compact import NumberingList, _CompactNumbering  # noqa: F401 (quoted type below)
-from .output.regions import _REGION_DEFS, _region_key, extract_regions, fwr4_last_position
+from .output.regions import (
+    _REGION_DEFS,
+    _region_key,
+    extract_regions,
+    fwr4_last_position,
+    junction_anchors,
+)
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -319,8 +325,9 @@ class DomainResult:
     j_call_top = _Germline[list[tuple[str, str, float]]]("j_call_top")
 
     # ── Regions ───────────────────────────────────────────────────────────
-    # These, and everything built from them (v_region, j_region, junction_aa),
-    # follow ``cdr_definition`` when one is set. The position-based properties
+    # These, and v_region / j_region built from them, follow
+    # ``cdr_definition`` when one is set; junction_aa is the AIRR junction
+    # under every definition and scheme. The position-based properties
     # further down (complete_vdj, truncation_*, v/j_numbering_*) report
     # positions in this domain's numbering, so they follow the scheme.
     fwr1_aa = _RegionAA()
@@ -382,15 +389,25 @@ class DomainResult:
     def junction_aa(self) -> str | None:
         if "_igblast_junction_aa" in self.germlines:
             return self.germlines["_igblast_junction_aa"] or None
-        r = self._regions()
-        if not r:
+        anchors = junction_anchors(self.scheme, self.chain_type)
+        if anchors is None:
             return None
-        fwr3, cdr3, fwr4 = r["fwr3"], r["cdr3"], r["fwr4"]
-        # A junction runs anchor to anchor: a read that stops in FWR3 or CDR3
-        # has none, rather than a fragment of one.
-        if not (fwr3 and cdr3 and fwr4):
+        cys, trp = anchors
+        rp = self._real_positions()
+        # The last residue at or before the Cys, through the first at or
+        # after the Trp/Phe, read off the domain's own numbering: the IMGT
+        # 104-118 junction under every scheme and CDR definition. A read that
+        # stops before the Trp/Phe, or a junction with no CDR3 between its
+        # anchors, has none, rather than a fragment of one.
+        # Positions run in numbering order, so never decrease.
+        i = int(rp.searchsorted(cys, "right")) - 1
+        j = int(rp.searchsorted(trp, "left"))
+        if i < 0 or j >= len(rp) or j - i < 2:
             return None
-        return fwr3[-1] + cdr3 + fwr4[0]
+        n = self.numbering
+        if isinstance(n, _CompactNumbering):
+            return n.aa.replace(b"-", b"")[i : j + 1].decode("latin-1")
+        return "".join(a for _, a in n if a != "-")[i : j + 1]
 
     @property
     def contains_x(self) -> bool:
@@ -439,21 +456,16 @@ class DomainResult:
 
     @property
     def complete_vdj(self) -> bool | None:
-        """True if the sequence starts at FWR1 and has at least one FWR4 residue."""
+        """True if the domain runs from FWR1's first position to its J
+        germline's last residue (AIRR: the V gene's first codon through the
+        J's last), i.e. both truncation labels are ``none``."""
         if "_igblast_complete_vdj" in self.germlines:
             v = self.germlines["_igblast_complete_vdj"]
             return None if v is None else bool(v)
-        rd = self._region_def()
-        if rd is None:
+        nterm, cterm = self.truncation_nterm, self.truncation_cterm
+        if nterm is None or cterm is None:
             return None
-        fwr1_start = rd["fwr1"][0]
-        fwr4_start, fwr4_end = rd["fwr4"]
-        rp = self._real_positions()
-        if rp.size == 0:
-            return None
-        if int(rp[0]) > fwr1_start:
-            return False
-        return bool(((rp >= fwr4_start) & (rp <= fwr4_end)).any())
+        return nterm == "none" and cterm == "none"
 
     @property
     def truncation_nterm(self) -> str | None:

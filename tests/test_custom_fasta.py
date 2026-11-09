@@ -647,6 +647,70 @@ class TestCustomFastaValidation:
         process_custom_fasta(fasta, tmp_path)
         assert "GYXSS" in (tmp_path / "fasta" / "Felis_catus_HD.fasta").read_text()
 
+    @pytest.mark.parametrize("seq", ["GXYXSGYY", "GYXS"])
+    def test_d_gene_the_build_would_drop_is_refused(self, seq):
+        """Two stops, or one in a D under 5 residues: alignment formatting
+        drops it, so custom_fasta reported it written and the D vanished."""
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fasta = Path(tmp) / "genes.fasta"
+            header = _imgt_header("X1", "IGHD1-1*01", "Felis catus", "D-REGION")
+            fasta.write_text(f">{header}\n{seq}\n")
+            with pytest.raises(CustomFastaError, match="D-REGION sequence"):
+                process_custom_fasta(fasta, Path(tmp))
+
+
+class TestCustomFastaWritesWhatTheBuildKeeps:
+    """Every record custom_fasta counts as written survives read_alignment,
+    under the key its stripped fields name."""
+
+    @staticmethod
+    def _read(path: Path, region: str) -> dict:
+        from gracer.germline_db.alignments.formatting import read_alignment
+
+        return read_alignment(
+            path,
+            read_all=True,
+            region_name=region,
+            exclude_pseudogenes=True,
+            exclude_partial="5prime",
+        )
+
+    def test_padded_fields_are_written_stripped(self, tmp_path):
+        """A padded region after a clean record raised RuntimeError in the
+        formatter, and a padded species became its own database key."""
+        clean = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
+        padded = " X2 | IGHV1-2*01 | Felis catus | F | V-REGION "
+        fasta = tmp_path / "genes.fasta"
+        fasta.write_text(f">{clean}\n{_make_aa_v_seq()}\n>{padded}\n{_make_aa_v_seq()}\n")
+        process_custom_fasta(fasta, tmp_path)
+
+        records = self._read(tmp_path / "fasta" / "Felis_catus_HV.fasta", "V-REGION")
+        assert set(records) == {("Felis catus", "IGHV1-1*01"), ("Felis catus", "IGHV1-2*01")}
+
+    def test_padded_tr_region_is_written_stripped(self, tmp_path):
+        """TR files accept any one region, so a padded one failed in either order."""
+        padded = " X1 | TRBV1-1*01 | Felis catus | F | V-REGION "
+        clean = _imgt_header("X2", "TRBV1-2*01", "Felis catus", "V-REGION")
+        fasta = tmp_path / "genes.fasta"
+        fasta.write_text(f">{padded}\n{_make_aa_v_seq()}\n>{clean}\n{_make_aa_v_seq()}\n")
+        process_custom_fasta(fasta, tmp_path)
+
+        records = self._read(tmp_path / "fasta" / "Felis_catus_BV.fasta", "")
+        assert set(records) == {("Felis catus", "TRBV1-1*01"), ("Felis catus", "TRBV1-2*01")}
+
+    def test_accession_none_is_kept(self, tmp_path):
+        """The formatter skipped accession 'None', a value only a custom
+        header carries, after custom_fasta had counted it written."""
+        header = _imgt_header("None", "IGHV1-1*01", "Felis catus", "V-REGION")
+        fasta = tmp_path / "genes.fasta"
+        fasta.write_text(f">{header}\n{_make_aa_v_seq()}\n")
+        process_custom_fasta(fasta, tmp_path)
+
+        records = self._read(tmp_path / "fasta" / "Felis_catus_HV.fasta", "V-REGION")
+        assert set(records) == {("Felis catus", "IGHV1-1*01")}
+
 
 # ── CLI --custom-fasta flag ──────────────────────────────────────────────────
 

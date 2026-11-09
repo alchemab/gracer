@@ -39,7 +39,14 @@ from Bio import SeqIO
 
 from ...paths import PIPELINE_DIR
 from .. import key_to_label, label_to_key
-from .._imgt import GERMLINE_AA_CHARS, IMGT_FIELDS, J_118_MOTIFS, allele_loci, excluded_by_filters
+from .._imgt import (
+    GERMLINE_AA_CHARS,
+    IMGT_FIELDS,
+    J_118_MOTIFS,
+    allele_loci,
+    d_stops_excluded,
+    excluded_by_filters,
+)
 from ..builder._common import _report
 from . import regap
 
@@ -99,8 +106,6 @@ def read_alignment(
                 fields = dict(zip(IMGT_FIELDS, record.description.split("|")))
                 sequence = str(record.seq)
                 try:
-                    if fields["accession_number"] == "None":
-                        continue
                     # Custom FASTA headers may stop after the region (custom_fasta
                     # accepts five fields); a missing partial field is unflagged.
                     if excluded_by_filters(
@@ -114,10 +119,8 @@ def read_alignment(
                         continue
                     if set(sequence) - allowed:
                         continue
-                    if allow_stops:
-                        n_stops = sequence.count("X")
-                        if n_stops >= 2 or (n_stops == 1 and len(sequence) - 1 < 4):
-                            continue
+                    if allow_stops and d_stops_excluded(sequence):
+                        continue
 
                     record_region = fields["region"]
                     if record_region != region_name:

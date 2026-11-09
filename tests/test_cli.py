@@ -719,6 +719,38 @@ class TestErrorReporting:
         assert isinstance(result.exception, SystemExit)
         assert "Cannot read input from stdin" in _message(result)
 
+    @pytest.mark.parametrize(
+        "tsv",
+        [
+            "sequence_id\tsequence_aa\na\tEVQL\n \nb\tQVQL\n",
+            "sequence_id\tsequence_aa\na\tEVQL\n \t \nb\tQVQL\n",
+            "sequence_aa\nEVQL\n  \nQVQL\n",
+            "sequence_id\tsequence_aa\na\nb\tQVQL\n",
+            "\nsequence_id\tsequence_aa\na\tEVQL\n",
+        ],
+        ids=["blank_line", "blank_cells", "one_column_blank", "short_row", "leading_blank"],
+    )
+    def test_stdin_tsv_reads_as_the_file_does(self, monkeypatch, tmp_path, tsv):
+        """A whitespace-only line in a multi-column TSV was an extra record on
+        stdin only, and a leading blank line was read from stdin but rejected
+        from a file."""
+        from gracer.io import _iter_id_seq_pairs
+
+        seen: list[list[str]] = []
+
+        def reading(labelled_input, *args, **kwargs):
+            seen.append([s for _, s in _iter_id_seq_pairs(labelled_input, "sequence_aa")])
+
+        monkeypatch.setattr("gracer.runner.tables.annotate", reading)
+        path = tmp_path / "in.tsv"
+        path.write_text(tsv)
+        from_file = runner.invoke(app, ["annotate", str(path), "-o", "-"])
+        from_stdin = runner.invoke(app, ["annotate", "-", "-o", "-"], input=tsv)
+        assert from_file.exit_code == from_stdin.exit_code == 0, (
+            from_file.output + from_stdin.output
+        )
+        assert len(seen) == 2 and seen[0] == seen[1]
+
 
 # ── validate / db info / db export-lock ───────────────────────────────────────
 

@@ -134,7 +134,13 @@ def _stdin_sequences(sequence_column: str) -> "Iterator[str]":
         # A short row is padded with empty cells, as file input pads it: a
         # missing sequence is an unannotated row.
         width = len(header)
-        rows = (r + [""] * (width - len(r)) for r in csv.reader(lines, delimiter="\t") if r)
+        # A whitespace-only line is a blank line to pandas when the table has
+        # several columns, but a (blank) record in a one-column one.
+        rows = (
+            r + [""] * (width - len(r))
+            for r in csv.reader(lines, delimiter="\t")
+            if r and (width == 1 or len(r) > 1 or r[0].strip())
+        )
         try:
             for row in rows:
                 yield row[seq_at]

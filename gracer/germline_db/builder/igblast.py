@@ -1,4 +1,4 @@
-"""Build IgBLAST BLAST databases and auxiliary files from the germline database.json.
+"""Build IgBLAST BLAST databases and the igblastn auxiliary file from the germline database.json.
 
 Called from the build pipeline (pipeline._build_database) when makeblastdb is
 on PATH. Produces:
@@ -7,7 +7,6 @@ on PATH. Produces:
         V         – makeblastdb prot BLAST database for all V genes (all species combined)
         J         – makeblastdb prot BLAST database for all J genes
         D         – makeblastdb prot BLAST database for all D genes (heavy/beta/delta)
-        auxiliary.txt – V-region CDR positions (not passed to igblastp)
 
     database/igblast_nt/
         V, J, D   – the same as nucleotide BLAST databases
@@ -29,61 +28,6 @@ from ...paths import GERMLINE_JSON, IGBLAST_DB_DIR, IGBLAST_NT_DB_DIR
 from .. import label_to_key
 from .._imgt import J_118_MOTIFS
 from ..translate import _translate_with_stops
-
-# IMGT positions for CDR boundaries (1-based, inclusive)
-_IMGT_CDR1_START = 27
-_IMGT_CDR1_END = 38
-_IMGT_CDR2_START = 56
-_IMGT_CDR2_END = 65
-_IMGT_CDR3_START = 105
-
-
-def _cdr_positions_from_gapped(gapped_128: str) -> tuple[int, int, int, int, int] | None:
-    """Compute CDR positions in 1-based ungapped coordinates from a 128-char stored V sequence.
-
-    The first 108 characters are the IMGT-gapped V region; the remaining 20 are J-region
-    gaps and are ignored here.
-
-    Returns (cdr1_start, cdr1_end, cdr2_start, cdr2_end, cdr3_start) or None if the
-    sequence lacks conserved CDR residues.
-    """
-    v_region = gapped_128[:108]
-
-    # Map 1-based IMGT position → 1-based ungapped position
-    imgt_to_ungap: dict[int, int] = {}
-    ungap_pos = 0
-    for i, c in enumerate(v_region, 1):
-        if c != "-":
-            ungap_pos += 1
-            imgt_to_ungap[i] = ungap_pos
-
-    if not imgt_to_ungap:
-        return None
-
-    def _first_in(start: int, end: int) -> int | None:
-        for p in range(start, end + 1):
-            if p in imgt_to_ungap:
-                return imgt_to_ungap[p]
-        return None
-
-    def _last_in(start: int, end: int) -> int | None:
-        for p in range(end, start - 1, -1):
-            if p in imgt_to_ungap:
-                return imgt_to_ungap[p]
-        return None
-
-    cdr1_start = _first_in(_IMGT_CDR1_START, _IMGT_CDR1_END)
-    cdr1_end = _last_in(_IMGT_CDR1_START, _IMGT_CDR1_END)
-    cdr2_start = _first_in(_IMGT_CDR2_START, _IMGT_CDR2_END)
-    cdr2_end = _last_in(_IMGT_CDR2_START, _IMGT_CDR2_END)
-
-    # CDR3 starts at IMGT 105; if that position is a gap, use end-of-V + 1
-    cdr3_start = imgt_to_ungap.get(_IMGT_CDR3_START, ungap_pos + 1)
-
-    if cdr1_start is None or cdr1_end is None or cdr2_start is None or cdr2_end is None:
-        return None
-    return cdr1_start, cdr1_end, cdr2_start, cdr2_end, cdr3_start
-
 
 # IgBLAST's chain-type column in the J auxiliary file, by GRACER chain type.
 _J_AUX_CHAIN = {"H": "JH", "K": "JK", "L": "JL", "A": "JA", "B": "JB", "G": "JG", "D": "JD"}
@@ -208,7 +152,7 @@ def build(
     db_json_path: Path | None = None,
     output_dir: Path | None = None,
 ) -> None:
-    """Build IgBLAST BLAST databases and auxiliary file.
+    """Build IgBLAST protein BLAST databases.
 
     Args:
         db_json_path: path to database.json (defaults to installed package database)
@@ -225,7 +169,6 @@ def build(
     v_entries: list[str] = []
     j_entries: list[str] = []
     d_entries: list[str] = []
-    aux_lines: list[str] = []
 
     for gene_type, chain_data in db.items():
         if gene_type not in ("V", "J", "D"):
@@ -240,10 +183,6 @@ def build(
                         if not ungapped:
                             continue
                         v_entries.append(f">{header}\n{ungapped}")
-                        positions = _cdr_positions_from_gapped(seq)
-                        if positions:
-                            c1s, c1e, c2s, c2e, c3s = positions
-                            aux_lines.append(f"{header}\t{c1s}\t{c1e}\t{c2s}\t{c2e}\t{c3s}")
                     elif gene_type == "J":
                         # Stored as 128-char with first 108 as gaps; J region is chars 108–127
                         ungapped = seq[108:].replace("-", "")
@@ -257,8 +196,6 @@ def build(
     _run_makeblastdb(
         makeblastdb, [(v_entries, "V"), (j_entries, "J"), (d_entries, "D")], output_dir, "prot"
     )
-
-    (output_dir / "auxiliary.txt").write_text("\n".join(aux_lines) + "\n")
 
 
 def build_nt(

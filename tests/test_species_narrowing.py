@@ -137,6 +137,23 @@ def test_chain_narrowed_grouped_scan_keeps_the_full_scans_evalue():
     assert narrow[1][0].data.tolist() == full[1][0].data.tolist()
 
 
+def test_an_empty_species_narrowing_falls_back_to_the_bucket_only(
+    light_chains_as_another_species,
+):
+    """A light-bucket read whose kept species has no light HMM scans the light
+    set, not every chain the user asked for."""
+    ig = frozenset({"H", "K", "L"})
+    (narrow,) = run_hmmer(
+        [("vh", VH)],
+        restrict=ig,
+        score_threshold=0,
+        scan_species=frozenset({"Homo sapiens"}),
+        scan_chains=frozenset({"K", "L"}),
+    )
+    assert narrow[0]
+    assert {hmm._split_hmm_name(str(h["id"]))[1] for h in narrow[0]} <= {"K", "L"}
+
+
 def test_a_narrowing_that_leaves_nothing_scans_everything(light_chains_as_another_species):
     (full,) = run_hmmer([("vh", VH)], restrict={"H"})
     (narrow,) = run_hmmer([("vh", VH)], restrict={"H"}, scan_species=frozenset({"Fakeus fakeus"}))

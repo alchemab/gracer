@@ -494,16 +494,13 @@ def run_hmmer(
     # normalisation), pinned explicitly so neither target-parallel hmmsearch
     # nor a scan_species subset changes an e-value.
     z_hmms = float(len(hmms))
-    if scan_species is not None or scan_chains is not None:
-
-        def in_scan(h: Any) -> bool:
-            sp, chain = _split_hmm_name(_as_str(h.name))
-            return (scan_species is None or sp in scan_species) and (
-                scan_chains is None or chain in scan_chains
-            )
-
-        # An empty subset would lose the domain; scan the whole set instead.
-        hmms = [h for h in hmms if in_scan(h)] or hmms
+    # Narrow by chain first, then by species. Only the species step falls
+    # back: a bucket with no HMM of a kept species scans that bucket's whole
+    # set, not every chain the user selected.
+    if scan_chains is not None:
+        hmms = [h for h in hmms if _split_hmm_name(_as_str(h.name))[1] in scan_chains]
+    if scan_species is not None:
+        hmms = [h for h in hmms if _split_hmm_name(_as_str(h.name))[0] in scan_species] or hmms
 
     effective_cpus = ncpu if ncpu else (os.cpu_count() or 1)
     if hmms and len(hmms) < effective_cpus:

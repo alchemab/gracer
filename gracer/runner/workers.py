@@ -48,15 +48,11 @@ def _hmm_pool_init(
     user_restrict: frozenset[str],
     species: frozenset[str] | None,
 ) -> None:
-    """Pre-warm the worker-local HMM cache for every restrict a worker can
-    see: the user's full restrict plus each bucket-narrowed intersection. Any
-    run_hmmer call inside the worker then hits the module-level cache instead
-    of disk."""
-    warmed: set[frozenset[str]] = set()
-    for r in (user_restrict, *(user_restrict & b for b in CHAIN_BUCKETS.values())):
-        if r and r not in warmed:
-            warmed.add(r)
-            _get_hmms(r, species)
+    """Pre-warm the worker-local HMM cache with the user's restrict, the only
+    set run_hmmer loads (chain-bucket narrowing filters it, see
+    ``_run_hmmer_grouped``), so no scan inside the worker reads from disk."""
+    if user_restrict:
+        _get_hmms(user_restrict, species)
     _freeze_worker_heap()
 
 

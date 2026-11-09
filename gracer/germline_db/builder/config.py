@@ -257,6 +257,8 @@ def _check_species_item(item: Any, what: str) -> None:
             f"{what} entries must be a species name or a mapping with a "
             f"'label' key, got {_describe_type(item)} ({item!r})."
         )
+    if isinstance(item, str) and not item.strip():
+        _fail(f"{what} entry {item!r} is blank; every species entry names one.")
 
 
 def _check_loci(item: dict[str, Any], what: str) -> None:
@@ -428,6 +430,14 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
             if not isinstance(item, dict):
                 continue
             _check_keys(item, _SPECIES_KEYS[_src_name], f"{_src_name}.species entries")
+            # After _check_keys, so a `lable:` typo still gets its hint. Each
+            # source otherwise failed differently and only after network work.
+            label = item.get("label")
+            if not isinstance(label, str) or not label.strip():
+                _fail(
+                    f"{_src_name}.species entry {item!r} has no 'label'; "
+                    "every species entry names one."
+                )
             _check_loci(item, f"{_src_name}.species")
             per_ver = item.get("version")
             if _src_name not in _VERSION_FORMATS or per_ver is None:

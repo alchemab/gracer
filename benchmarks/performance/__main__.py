@@ -33,7 +33,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from utils import DATASETS, PERFORMANCE_RESULTS_DIR
+from utils import BENCH_NCPU, DATASETS, PERFORMANCE_RESULTS_DIR
 
 HERE = Path(__file__).parent
 TOOLS = HERE / "tools"
@@ -140,7 +140,7 @@ def _add_bench_args(sp: argparse.ArgumentParser) -> None:
     sp.add_argument("--dataset", default="oas_heavy", choices=list(DATASETS))
     sp.add_argument("--counts", nargs="+", type=int, default=[50_000], metavar="N")
     sp.add_argument("--repeats", type=int, default=3)
-    sp.add_argument("--ncpu", type=int, default=10)
+    sp.add_argument("--ncpu", type=int, default=BENCH_NCPU)
     sp.add_argument("--outdir", type=Path, default=PERFORMANCE_RESULTS_DIR)
 
 

@@ -518,6 +518,12 @@ def save_bench_results(
     return out
 
 
+# The --ncpu default of every bench parser. Results merge into one JSON per
+# tool and dataset, keyed only by count, so a direct tool-script run (which
+# defaulted to os.cpu_count()) mixed its timings with the suite's 10-CPU ones.
+BENCH_NCPU = 10
+
+
 def make_bench_parser(description: str) -> argparse.ArgumentParser:
     """Return an argparse parser preloaded with the common bench-CLI knobs."""
     parser = argparse.ArgumentParser(
@@ -527,6 +533,6 @@ def make_bench_parser(description: str) -> argparse.ArgumentParser:
     parser.add_argument("--dataset", default="oas_heavy", choices=list(DATASETS))
     parser.add_argument("--counts", nargs="+", type=int, default=[50_000], metavar="N")
     parser.add_argument("--repeats", type=int, default=3)
-    parser.add_argument("--ncpu", type=int, default=os.cpu_count())
+    parser.add_argument("--ncpu", type=int, default=BENCH_NCPU)
     parser.add_argument("--outdir", type=Path, default=PERFORMANCE_RESULTS_DIR)
     return parser

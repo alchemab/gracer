@@ -293,7 +293,10 @@ def annotate(
         typer.Option(
             "--assign-germline",
             "-a",
-            help="Assign the closest V/J germline genes (implied by --assign-d-gene / --assign-c-gene / --fill-fwr1)",
+            help=(
+                "Assign the closest V/J germline genes (implied by --assign-d-gene / "
+                "--assign-c-gene / --fill-fwr1 / --mutations / --top-germlines)"
+            ),
             rich_help_panel="Germline assignment",
         ),
     ] = False,

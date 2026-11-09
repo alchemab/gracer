@@ -23,7 +23,6 @@ import numpy as np
 import pyhmmer
 
 from ..annotation.germline import (
-    IMGT_J_COMPLETE_STATE,
     IMGT_N_STATES,
     usual_j_end,
 )
@@ -164,6 +163,10 @@ def _hmm_alignment_to_states(
 # posterior bytes, first HMM state, last HMM state, first residue), 0-based.
 _Columns = tuple[bytes, bytes, int, int, int]
 
+# A single-domain hit that aligned past IMGT 123 but stopped before its J end
+# is padded out to it (ANARCI's rule).
+_J_EXTEND_AFTER = 123
+
 
 def _alignment_columns(
     domain: Any,
@@ -201,7 +204,7 @@ def _alignment_columns(
         hmm_start -= n_pad
 
     # C-terminal extension to J-element end when a single-domain hit has partial FW4.
-    if n == 1 and seq_end < seq_length and IMGT_J_COMPLETE_STATE < hmm_end < hmm_length:
+    if n == 1 and seq_end < seq_length and _J_EXTEND_AFTER < hmm_end < hmm_length:
         n_pad = min(hmm_length - hmm_end, seq_length - seq_end)
         state_bytes += b"8" * n_pad
         ref_bytes += b"x" * n_pad

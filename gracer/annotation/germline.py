@@ -83,8 +83,6 @@ def _imgt_cdr3(entry: _DomainSpec) -> str:
 
 # IMGT defines 128 match states; germline sequences are padded/trimmed to this length.
 IMGT_N_STATES = 128
-# IMGT state >=123 signals the J-region end is fully covered.
-IMGT_J_COMPLETE_STATE = 123
 
 # ── Germline data ─────────────────────────────────────────────────────────────
 

@@ -207,7 +207,7 @@ class RenumberedStructure:
         _write(path, text)
 
     def _check_pdb_limits(self) -> None:
-        for chain in self.structure[0]:
+        for chain in self.structure.child_list[0]:
             if len(chain.id) > 1:
                 raise GracerError(
                     f"Chain id {chain.id!r} does not fit the PDB format's one character; "
@@ -266,7 +266,9 @@ def renumber(
         struct.detach_child(extra.id)
     if not len(struct):
         raise GracerError("The structure has no models.")
-    model = struct[0]
+    # By position: struct[0] looks up model id 0, and a Structure built or
+    # edited in Biopython can start at any id.
+    model = struct.child_list[0]
 
     missing = getattr(struct, "header", {}).get("missing_residues") or []
     protein: dict[str, list[Any]] = {}

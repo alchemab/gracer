@@ -102,6 +102,19 @@ class TestSchemeAnchors:
             assert (_at(model[cid], 23), _at(model[cid], 104)) == ("CYS", "CYS")
         assert {r.locus for r in result.residues if r.domain is not None} == {"TRA", "TRB"}
 
+    def test_first_model_need_not_have_id_zero(self, tmp_path):
+        # A Structure built in Biopython can number its models from anywhere.
+        structure = _read(FV)
+        model = structure.child_list[0]
+        structure.detach_child(model.id)
+        model.id = model.serial_num = 7
+        structure.add(model)
+        result = renumber(structure)
+        assert [(r.new_resseq, r.new_icode) for r in result.residues] == [
+            (r.new_resseq, r.new_icode) for r in renumber(FV).residues
+        ]
+        result.save(tmp_path / "out.pdb")  # checks the PDB format's limits
+
 
 class TestUnnumberedResidues:
     def test_chains_without_a_domain_are_untouched(self):

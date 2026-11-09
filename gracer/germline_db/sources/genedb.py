@@ -30,7 +30,10 @@ import re
 import warnings
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Iterable, Iterator, NamedTuple
+from typing import TYPE_CHECKING, Any, Iterable, Iterator, NamedTuple
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 from ...exceptions import GracerWarning
 from ...loci import CHAIN_TYPE_TO_LOCUS, LOCUS_TO_CHAIN, TCR_CHAINS
@@ -60,7 +63,7 @@ def _iter_fasta(text: str) -> "Iterator[tuple[str, str]]":
 def get_genedb_dataframe(
     species: list[str] | None = None,
     date: str | None = None,
-) -> object:
+) -> "pd.DataFrame":
     """
     Download an IMGT/GENE-DB release and return the sequences as a pandas DataFrame.
 

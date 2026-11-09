@@ -89,7 +89,7 @@ See [Scores](#scores) below.
 | `d_call_species`, `d2_call_species` | Species of the D call |
 | `d_aa_identity`, `d2_aa_identity` | Identity of the matched CDR3 stretch to the D germline (`d_identity`, `d2_identity` on `igblastn`, nucleotide) |
 | `d_aa_mismatch`, `d2_aa_mismatch` | Mismatches in the matched stretch |
-| `d_frame`, `d2_frame` | Reading frame of the D (1–3; only forward frames are called) |
+| `d_frame`, `d2_frame` | Reading frame of the D (1–3; only forward frames are called). Empty for a D given as amino acids in a custom FASTA |
 | `c_call`, `c_call_species` | C gene (isotype), when the input includes the constant region and the database has C genes. Scored on the residues between the domain and the next one (or the read's end), at least 20 of them; a best identity under 60% is no call |
 | `c_aa_identity`, `c_identity` | Identity of the post-J tail to the C germline (`c_identity` on `igblastn`) |
 | `c_aa_mismatch` | Mismatches in the scored C region |

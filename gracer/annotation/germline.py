@@ -308,19 +308,31 @@ def _d_table(alleles: dict[str, str]) -> list[dict[str, Any]]:
     The database also holds the reverse-complement frames (``_rf1`` … ``_rf3``),
     which are skipped: inverted D cannot be told from chance on amino acids
     (benchmarks/qualitative/d_call_agreement.py), and leaving them in the build
-    keeps existing lockfiles valid. ``miss`` is what a non-matching position
+    keeps existing lockfiles valid. A D given as amino acids (custom FASTA)
+    has no frame suffix, nor a reading frame: it is scored as given, with
+    frame None. ``miss`` is what a non-matching position
     scores: -1, or -d_max at a stop codon so that no stretch runs through one.
     Padding is 0 and stops are 1, so neither ever matches a residue.
     """
-    by_seq: dict[str, list[tuple[str, int]]] = defaultdict(list)
+    by_seq: dict[str, list[tuple[str, int | None]]] = defaultdict(list)
     for allele, d_seq in alleles.items():
+        if _D_REVERSE_FRAME_RE.search(allele):
+            continue
         m = _D_ALLELE_FRAME_RE.search(allele)
         if m is None:
-            continue
-        by_seq[d_seq].append((_D_ALLELE_FRAME_RE.sub("", allele), int(m.group(1))))
+            by_seq[d_seq].append((allele, None))
+        else:
+            by_seq[d_seq].append((_D_ALLELE_FRAME_RE.sub("", allele), int(m.group(1))))
     if not by_seq:
         return []
-    rows = sorted((sorted(hits), d_seq) for d_seq, hits in by_seq.items())
+
+    def order(hit: tuple[str, int | None]) -> tuple[str, int]:
+        return hit[0], hit[1] or 0
+
+    rows = sorted(
+        ((sorted(hits, key=order), d_seq) for d_seq, hits in by_seq.items()),
+        key=lambda row: ([order(h) for h in row[0]], row[1]),
+    )
     d_max = max(len(d_seq) for _, d_seq in rows)
     matrix = np.zeros((len(rows), d_max), dtype=np.uint8)
     for i, (_, d_seq) in enumerate(rows):
@@ -388,6 +400,7 @@ def _build_state_matrix(domains: Sequence[_DomainSpec]) -> np.ndarray:
 
 _D_CHAINS = frozenset(("H", "B", "D"))
 _D_ALLELE_FRAME_RE = re.compile(r"_f([123])$")
+_D_REVERSE_FRAME_RE = re.compile(r"_rf[123]$")
 
 # A D segment scores +1 per residue matching the germline and -1 per mismatch,
 # over the best-scoring stretch of the allele, so trimmed ends cost nothing.

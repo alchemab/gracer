@@ -379,6 +379,34 @@ class TestFormatAlignmentsCustomSpecies:
         assert "Felis catus H (no usable J allele)" in out
         assert "IGHV1-1*01" in _formatted_db(tmp_path)["V"]["H"]["Felis catus"]
 
+    @pytest.mark.parametrize("use_nt", [True, False])
+    def test_custom_d_genes_reach_the_d_call_table(self, tmp_path, use_nt):
+        """D calls score D alleles named with their frame (_f1.._f3); custom
+        D used to go in unnamed, so the build kept them and D calling never
+        saw them. Nucleotide D now goes in six-frame as GENE-DB's do; an
+        amino-acid D is scored as given, with no frame."""
+        from gracer.annotation.germline import _d_table
+        from gracer.germline_db.alignments.formatting import main as fmt_main
+
+        d_nt = "GGTATAGCAGCAGCTGGTAC"  # IGHD6-13*01; forward frame 3 is YSSSWY
+        fasta = tmp_path / "genes.fasta"
+        _write_fasta(fasta, "Felis catus", "H")
+        d_hdr = _imgt_header("X3", "IGHD6-13*01", "Felis catus", "D-REGION")
+        with open(fasta, "a") as fh:
+            fh.write(f">{d_hdr}\n{d_nt if use_nt else 'GYSSSWY'}\n")
+        (tmp_path / "alignments").mkdir()
+        process_custom_fasta(fasta, tmp_path)
+        fmt_main(work_dir=tmp_path)
+
+        d = _formatted_db(tmp_path)["D"]["H"]["Felis catus"]
+        (table,) = _d_table(d)
+        called = {hit for row in table["alleles"] for hit in row}
+        if use_nt:
+            assert called == {("IGHD6-13*01", 1), ("IGHD6-13*01", 2), ("IGHD6-13*01", 3)}
+            assert d["IGHD6-13*01_f3"] == "YSSSWY"
+        else:
+            assert called == {("IGHD6-13*01", None)}
+
     def test_conflicting_duplicate_allele_warns(self, tmp_path):
         from gracer.germline_db.alignments.formatting import read_alignment
         from gracer.germline_db.builder._common import _reporting

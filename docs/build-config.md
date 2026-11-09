@@ -176,6 +176,8 @@ custom_fasta:
 
 - Records the build's `filters` remove (pseudogenes, partial references) are skipped before anything else is checked, so a file downloaded from IMGT can be used as it is.
 - Sequences must be IMGT-gapped (`.` for gaps; `-` is read as `.`). After translation every residue must be one of the 20 amino acids (D genes may also carry `X`); the build fails on an `X`, `*` or ambiguity code, including an NT codon containing `N`, and names the alleles.
+- A nucleotide D gene goes in as GENE-DB's do: translated in all six frames, of which D calls score the three forward ones and report the frame in `d_frame`. An amino-acid D gene is scored as given, and its calls have no `d_frame`.
+- A TRAVx/DVy V gene (IMGT's name for a TRAV gene that also rearranges in TRD) goes into both the TRA and the TRD references.
 - Custom entries are processed after the other sources and not de-duplicated against them.
 - Relative paths resolve against the directory holding the config file; paths passed with `--custom-fasta` resolve against the working directory.
 - The lockfile records every custom FASTA the build used, `--custom-fasta` ones included, with its SHA-256. A rebuild checks each file against its hash before downloading anything and fails if one changed; rerun with `--allow-mismatch` to build from the edited file, and the lockfile that build writes records its new hash.

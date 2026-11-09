@@ -29,7 +29,7 @@ from .._imgt import (
     excluded_by_filters,
 )
 from ..builder._common import _report
-from ..translate import _j_frame, _translate, _translate_gapped_nt
+from ..translate import _d_six_frame, _j_frame, _translate, _translate_gapped_nt
 
 # Custom FASTA may also carry heavy-chain C genes, which no remote source
 # supplies through this path.
@@ -237,7 +237,14 @@ def process_custom_fasta(
 
             sequence = str(record.seq)
             seq_is_nt = _is_nt(sequence) if is_nt is None else is_nt
-            if seq_is_nt:
+            # (allele, sequence) to write: one, except a nucleotide D, which
+            # goes in as GENE-DB's do, six frames each named with its frame
+            # (_f1.._rf3), since D calls score the forward frames by name.
+            frames: list[tuple[str, str]] = []
+            if seq_is_nt and gene_type == "D":
+                frames = _d_six_frame(allele, sequence.upper().replace("-", "").replace(".", ""))
+                sequence = "".join(aa for _, aa in frames)
+            elif seq_is_nt:
                 sequence = (
                     _translate_gapped_nt(sequence)
                     if gene_type == "V"
@@ -248,7 +255,8 @@ def process_custom_fasta(
             sequence = sequence.replace("-", ".")
 
             allowed = GERMLINE_AA_CHARS | {"X"} if gene_type == "D" else GERMLINE_AA_CHARS
-            unexpected = set(sequence) - allowed
+            # A frame read through a stop codon is kept, as GENE-DB's are.
+            unexpected = set(sequence) - allowed - ({"*"} if frames else set())
             if unexpected:
                 bad_chars.append(f"{allele} ({''.join(sorted(unexpected))})")
                 continue
@@ -277,11 +285,15 @@ def process_custom_fasta(
             chains = [chain_type] + [
                 c for c, g in allele_loci(allele) if g == gene_type and c != chain_type
             ]
+            entries = [("|".join([parts[0], name, *parts[2:]]), aa) for name, aa in frames] or [
+                (record.description, sequence)
+            ]
             for chain in chains:
                 target = fasta_dir / f"{species_key}_{chain}{gene_type}.fasta"
                 with open(target, "a", encoding="utf-8") as out:
-                    print(f">{record.description}", file=out)
-                    print(sequence, file=out)
+                    for header, aa in entries:
+                        print(f">{header}", file=out)
+                        print(aa, file=out)
 
             written += 1
 

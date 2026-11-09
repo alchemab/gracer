@@ -111,7 +111,7 @@ See [Scores](#scores) below.
 | `hmmer` (default) | HMMER per-domain bit-score (log2 likelihood ratio against its null model) | Per-domain independent e-value |
 | `nw` | Profile Needleman–Wunsch log2-odds; 15–24 bits above HMMER for the same hit, so `--score-threshold` defaults differ ([score thresholds](score_threshold_calibration.md)) | Empty (no null model) |
 | `igblastp` | BLAST bit-score of the V hit | E-value of the V hit |
-| `igblastn` | `0.0` placeholder (IgBLAST's AIRR output does not carry the V-hit score) | `0.0` placeholder |
+| `igblastn` | IgBLAST's `v_score`: nucleotide bit-score of the V alignment | IgBLAST's `v_support`: e-value of the V alignment |
 
 - `bitscore` is per domain; `top_score` is per sequence and repeats on every domain row of a multi-domain sequence, so `bitscore <= top_score`.
 - `--score-threshold` decides whether a candidate becomes a domain. `top_score` is computed before it, so an `annotated=F` row shows how close the best hit came.

@@ -25,6 +25,7 @@ Gene names in the BLAST databases are prefixed with species:
 
 from __future__ import annotations
 
+import math
 import re
 import shutil
 import subprocess
@@ -798,6 +799,13 @@ def _int_field(val: str) -> int | None:
         return None
 
 
+def _float_field(val: str) -> float:
+    try:
+        return float(val)
+    except (ValueError, TypeError):
+        return math.nan
+
+
 def _bool_field(val: str) -> bool:
     return str(val).strip().upper() in ("T", "TRUE", "1")
 
@@ -889,6 +897,8 @@ def _airr_row_to_domain(row: dict[str, str]) -> DomainResult | None:
     germlines["_igblast_sequence"] = _str_field(row.get("sequence", ""))
     germlines["_igblast_sequence_aa"] = _str_field(row.get("sequence_aa", ""))
     germlines["_igblast_rev_comp"] = _bool_field(row.get("rev_comp", "F"))
+    # IgBLAST's AIRR v_score / v_support: the V alignment's bit score and e-value.
+    bitscore = _float_field(row.get("v_score", ""))
 
     return DomainResult(
         numbering=[],
@@ -897,9 +907,9 @@ def _airr_row_to_domain(row: dict[str, str]) -> DomainResult | None:
         chain_type=chain_type,
         species=v_gene.species,
         scheme="imgt",
-        evalue=0.0,
-        bitscore=0.0,
-        top_score=0.0,
+        evalue=_float_field(row.get("v_support", "")),
+        bitscore=bitscore,
+        top_score=bitscore,
         germlines=germlines,
     )
 

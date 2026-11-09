@@ -8,6 +8,7 @@ indexer would blow up on a ``GermlineHit`` dataclass). The tests that run real
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import pytest
@@ -86,6 +87,20 @@ def test_airr_row_to_domain_unknown_locus_defaults_to_heavy():
     domain = _airr_row_to_domain(row)
     assert domain is not None
     assert domain.chain_type == "H"
+
+
+def test_igblastn_scores_come_from_the_v_alignment():
+    row = _minimal_airr_row()
+    row["v_score"] = "463.037"
+    row["v_support"] = "3.809e-132"
+    domain = _airr_row_to_domain(row)
+    assert domain is not None
+    assert domain.bitscore == domain.top_score == 463.037
+    assert domain.evalue == 3.809e-132
+    del row["v_score"], row["v_support"]
+    domain = _airr_row_to_domain(row)
+    assert domain is not None
+    assert math.isnan(domain.bitscore) and math.isnan(domain.evalue)
 
 
 def _reverse_complemented_row() -> dict[str, str]:

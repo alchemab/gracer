@@ -189,9 +189,8 @@ class DomainResult:
       different default per backend (80 for hmmer; for nw 98 on a V domain,
       scaled with the query's length). There is no null model, so ``evalue``
       is NaN.
-    - ``--backend igblastp`` / ``--backend igblastn``: BLAST bitscore / e-value from the
-      V-gene tabular hit are surfaced upstream; the aggregate values on this
-      record are placeholders (0.0), not filter-safe.
+    - ``--backend igblastp`` / ``--backend igblastn``: BLAST bitscore / e-value of
+      the V-gene hit (igblastn: IgBLAST's AIRR ``v_score`` / ``v_support``).
     """
 
     numbering: Any  # list[tuple[tuple[int, str], str]] or _CompactNumbering

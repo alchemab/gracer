@@ -71,6 +71,24 @@ def test_missing_column_is_a_gap_only_inside_the_covered_stretch():
     assert _decode(codes) == ["A--W.", "...WY"]
 
 
+def test_covered_stretch_does_not_depend_on_the_positions_listed():
+    """The stretch was read off the listed positions alone, so a subset that
+    left out a row's residues turned its internal gaps into not observed."""
+    df = _frame([{"1": "A", "3": "C"}, {"3": "C"}], ["1", "3"])
+    subset = ["2", "111A"]
+    codes, _ = gracer.encode_positions(df, positions=subset, encoding="index")
+    assert _decode(codes) == ["-.", ".."]
+    whole, _ = gracer.encode_positions(df, positions=["1", "2", "3"], encoding="index")
+    assert _decode(whole)[0][1] == _decode(codes)[0][0]
+
+
+def test_insertion_on_a_stretch_end_is_not_assumed_reached():
+    # IMGT 112A comes before 112: a row starting on 112 may not reach it.
+    df = _frame([{"112": "W", "113": "Y"}, {"111": "G", "113": "Y"}], ["111", "112", "113"])
+    codes, _ = gracer.encode_positions(df, positions=["112A"], encoding="index")
+    assert _decode(codes) == [".", "-"]
+
+
 def test_unlisted_residue_column_warns_and_is_dropped():
     df = _frame([{"1": "A", "111A": "G", "112": "W"}, {"1": "A", "112": "W"}], ["1", "111A", "112"])
     with pytest.warns(UserWarning, match="111A"):

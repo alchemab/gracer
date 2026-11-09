@@ -62,8 +62,10 @@ def encode_positions(
         scheme's order for a frame gracer wrote. To encode a second dataset
         (a test set) on the same axis as a first, pass the ``positions``
         returned for the first. A listed position that ``df`` has no column
-        for is encoded as a gap inside a row's covered stretch and as not
-        observed outside it. A column of ``df`` not listed is dropped, with a
+        for is encoded as a gap inside a row's covered stretch (its first to
+        last numbered position in ``df``, whichever positions are listed) and
+        as not observed outside it; an insertion position on either end's
+        number counts as outside, since the row may not reach it. A column of ``df`` not listed is dropped, with a
         warning when it holds a residue.
     encoding :
         ``"onehot"`` (the default) returns a ``bool`` array of shape
@@ -146,25 +148,50 @@ def _read_letters(df: Any, present: list[str]) -> np.ndarray:
     return letters
 
 
+def _base_number(name: str) -> int:
+    """A position name's number without its insertion code: 111 for "111A";
+    -1 for a name that does not start with one."""
+    digits = len(name) - len(name.lstrip("0123456789"))
+    return int(name[:digits]) if digits else -1
+
+
 def _project(full: np.ndarray, present: list[str], target: list[str]) -> np.ndarray:
     """Index codes on the ``target`` axis from codes on the frame's own
-    columns, with a column the frame lacks filled in as a gap inside a row's
-    covered stretch."""
+    columns, with a cell the frame leaves empty filled in as a gap inside a
+    row's covered stretch.
+
+    The stretch is read off every column of the frame, by position number,
+    before the projection: one read off ``target`` alone loses its ends
+    whenever ``target`` leaves out the columns a row was observed at, and a
+    column the frame lacks (a position only ever gapped) then counted as not
+    observed. A plain position is inside when its number lies within the
+    stretch's; an insertion position only when strictly within, since
+    insertion codes run either way round their number (IMGT 112A comes
+    before 112), so a row starting or ending on that number may not reach it.
+    """
     index = {name: j for j, name in enumerate(present)}
     codes = np.full((len(full), len(target)), UNOBSERVED, dtype=np.uint8)
     for j, name in enumerate(target):
         if name in index:
             codes[:, j] = full[:, index[name]]
-    # A row's covered stretch runs from its first observed position to its
-    # last; inside it, a cell still unobserved is a column df lacks, so a
-    # gap (columns df has are already '-' there).
-    observed = codes != UNOBSERVED
+    if not present:
+        return codes
+    observed = full != UNOBSERVED
     has_any = observed.any(axis=1)
-    first = observed.argmax(axis=1)
-    last = len(target) - 1 - observed[:, ::-1].argmax(axis=1)
-    column_idx = np.arange(len(target))
-    inside = has_any[:, None] & (column_idx >= first[:, None]) & (column_idx <= last[:, None])
-    codes[inside & ~observed] = GAP
+    numbers = np.array([_base_number(name) for name in present])
+    # By number, not column order: a pd.concat appends the columns one frame
+    # lacks at the end.
+    first = np.where(observed, numbers, np.iinfo(np.int64).max).min(axis=1)
+    last = np.where(observed, numbers, -1).max(axis=1)
+    for j, name in enumerate(target):
+        n = _base_number(name)
+        if n < 0:
+            continue
+        if name.isdigit():
+            inside = has_any & (first <= n) & (n <= last)
+        else:
+            inside = has_any & (first < n) & (n < last)
+        codes[inside & (codes[:, j] == UNOBSERVED), j] = GAP
     return codes
 
 

@@ -24,7 +24,6 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from ...paths import GERMLINE_JSON, IGBLAST_DB_DIR, IGBLAST_NT_DB_DIR
 from .. import label_to_key
 from .._imgt import J_118_MOTIFS
 from ..translate import _translate_with_stops
@@ -148,22 +147,15 @@ def _load_db(db_json_path: Path) -> tuple[str, dict[str, Any]]:
     return makeblastdb, db
 
 
-def build(
-    db_json_path: Path | None = None,
-    output_dir: Path | None = None,
-) -> None:
-    """Build IgBLAST protein BLAST databases.
-
-    Args:
-        db_json_path: path to database.json (defaults to installed package database)
-        output_dir:   destination for igblast/ databases (defaults to database/igblast/)
+def build(db_json_path: Path, output_dir: Path) -> None:
+    """Build IgBLAST protein BLAST databases from *db_json_path* into
+    *output_dir*: the build's staging directory, never the live one.
 
     Raises:
         FileNotFoundError: if database.json is missing
         RuntimeError:      if makeblastdb fails
     """
-    output_dir = output_dir or IGBLAST_DB_DIR
-    makeblastdb, db = _load_db(db_json_path or GERMLINE_JSON)
+    makeblastdb, db = _load_db(db_json_path)
     output_dir.mkdir(parents=True, exist_ok=True)
 
     v_entries: list[str] = []
@@ -198,28 +190,21 @@ def build(
     )
 
 
-def build_nt(
-    db_json_path: Path | None = None,
-    output_dir: Path | None = None,
-) -> None:
-    """Build IgBLAST nucleotide BLAST databases and auxiliary file for igblastn.
+def build_nt(db_json_path: Path, output_dir: Path) -> None:
+    """Build IgBLAST nucleotide BLAST databases and auxiliary file for
+    igblastn from *db_json_path* into *output_dir*, as :func:`build` does.
 
     Reads NT sequences from the V_nt / J_nt / D_nt sections of database.json
     (populated by alignments.formatting when fasta_nt/ is present at build time).
     The auxiliary file is IgBLAST's J-gene file (see ``_j_aux_line``), derived
     from J_nt and the IMGT-gapped J sequences in the J section.
 
-    Args:
-        db_json_path: path to database.json (defaults to installed package database).
-        output_dir:   destination for igblast_nt/ databases.
-
     Raises:
         FileNotFoundError: if database.json is missing
         RuntimeError:      if database.json has no nucleotide germlines (protein-only
                            sources) or makeblastdb fails
     """
-    output_dir = output_dir or IGBLAST_NT_DB_DIR
-    makeblastdb, db = _load_db(db_json_path or GERMLINE_JSON)
+    makeblastdb, db = _load_db(db_json_path)
 
     if "V_nt" not in db:
         raise RuntimeError(

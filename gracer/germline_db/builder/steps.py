@@ -6,9 +6,6 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator, NamedTuple
 
-import pyhmmer
-import requests
-
 from gracer.germline_db.builder._common import _fail, _hash_file, _report
 from gracer.germline_db.builder.config import _partial_mode
 from gracer.loci import IG_LOCI
@@ -37,6 +34,8 @@ def _fetch_errors(reachable_as: str, failed_as: str) -> Iterator[None]:
     FASTAs) propagates unchanged rather than being reported as a failed
     download.
     """
+    import requests
+
     try:
         yield
     except (requests.ConnectionError, requests.Timeout) as exc:
@@ -322,6 +321,8 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
 def _build_hmms(tmpdir: Path, plan: _SourcePlan) -> None:
     """Steps 2-4: align the fetched germlines, build one HMM per alignment
     with pyhmmer (no external binaries) and press them, all under *tmpdir*."""
+    import pyhmmer
+
     from gracer.germline_db.alignments import formatting as format_alignments
 
     _report("[bold cyan]\\[2/5][/bold cyan] Formatting alignments...")

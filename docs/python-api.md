@@ -41,7 +41,7 @@ They share these parameters:
 | `batch_size` | `int` | `2000` | Sequences per batch; bounds the memory of `stream()` and `annotate()` |
 | `sequence_column` | `str` | `"sequence_aa"` | Sequence column of a TSV/CSV/Parquet input |
 
-Options are checked before any input is read: a bad `scheme`, `restrict`, `species` (a bare string or a species not in the database), `batch_size` or `ncpu` raises at once, as do an input path that does not exist (`FileNotFoundError`) and a TCR chain in `restrict` that the `scheme` (other than IMGT or AHo) or the `cdr_definition` (other than IMGT) cannot number (`SchemeError`). `annotate()` also rejects an `outfile` whose suffix is not `.tsv`, `.csv` (either optionally `.gz`) or `.parquet`, and one that is the input file.
+Options are checked before any input is read: a bad `scheme`, `restrict`, `species` (a bare string or a species not in the database), `batch_size` or `ncpu` raises at once, as do an input path that does not exist (`FileNotFoundError`) and a TCR chain in `restrict` that the `scheme` (other than IMGT or AHo) or the `cdr_definition` (other than IMGT) cannot number (`SchemeError`). `annotate()` also rejects an `outfile` whose suffix is not `.tsv`, `.csv` (either optionally `.gz`) or `.parquet`, and one that is the input file under any name (a symlink, a hard link, or a differently cased name on a case-insensitive filesystem).
 
 ---
 

@@ -291,8 +291,8 @@ def _prepare_run(
     mutations: bool = False,
     top_germlines: int = 0,
 ) -> tuple[_NumberOpts, float | None]:
-    """Load the germline data for a hmmer/nw run, issue the once-per-process
-    filter warnings and gather its numbering options. Shared by
+    """Load the germline data for a hmmer/nw run, issue the
+    filter notices and gather its numbering options. Shared by
     :func:`number` and :func:`_stream_iter`; the igblast backends never reach
     it."""
     score_threshold = _resolve_score_threshold(score_threshold, call.backend)

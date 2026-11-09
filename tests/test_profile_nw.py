@@ -638,3 +638,60 @@ def test_residues_past_a_complete_fr4_are_not_fr4_insertions(tail, light):
     )
     assert nw.end == hmmer.end == len(seq) - len(tail) - 1
     assert nw.numbering[-1] == hmmer.numbering[-1]
+
+
+class TestJitCompileNotice:
+    """Any cached index of any kernel counted as a warm cache, so the hmmer
+    pre-classifier's index hid the first nw run's compile, as did a stale
+    index or one for another Python."""
+
+    @pytest.fixture
+    def cache(self, tmp_path, monkeypatch):
+        import gracer.numbering.profile_nw as nw
+
+        monkeypatch.setattr(nw, "_JIT_CACHE_DIR", tmp_path)
+        monkeypatch.setattr(nw, "_jit_checked", set())
+        return tmp_path
+
+    @staticmethod
+    def _index(cache, kernel, *, stale=False, tag=None):
+        import os
+        import sys
+        from pathlib import Path
+
+        import gracer.numbering.profile_nw as nw
+
+        tag = tag or f"py{sys.version_info.major}{sys.version_info.minor}"
+        path = cache / f"profile_nw.{kernel}-400.{tag}.nbi"
+        path.write_bytes(b"")
+        source = Path(nw.__file__).stat().st_mtime
+        when = source - 60 if stale else source + 60
+        os.utime(path, (when, when))
+
+    @pytest.mark.parametrize(
+        "present",
+        [
+            [],
+            [("_ungapped_scores_batch", {})],
+            [("_nw_jit", {"stale": True})],
+            [("_nw_jit", {"tag": "py200"})],
+        ],
+        ids=["empty", "other_kernel_only", "stale", "other_python"],
+    )
+    def test_cold_kernel_is_announced(self, cache, capsys, present):
+        from gracer.numbering.profile_nw import _maybe_notify_jit_compile
+
+        for kernel, kw in present:
+            self._index(cache, kernel, **kw)
+        _maybe_notify_jit_compile("_nw_jit")
+        assert "compiling numba kernels" in capsys.readouterr().err
+
+    def test_warm_kernel_is_silent_and_each_kernel_is_checked_once(self, cache, capsys):
+        from gracer.numbering.profile_nw import _maybe_notify_jit_compile
+
+        self._index(cache, "_nw_jit")
+        _maybe_notify_jit_compile("_nw_jit")
+        assert capsys.readouterr().err == ""
+        _maybe_notify_jit_compile("_ungapped_scores_batch")
+        _maybe_notify_jit_compile("_ungapped_scores_batch")
+        assert capsys.readouterr().err.count("compiling numba kernels") == 1

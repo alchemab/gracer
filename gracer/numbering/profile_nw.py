@@ -53,38 +53,36 @@ from .profiles import (
 # a few seconds and looks like a hang to unaware users; warm-cache load is
 # effectively instant. We notify only when the cache is cold.
 
-_jit_notified = False
 _JIT_CACHE_DIR = Path(__file__).parent / "__pycache__"
-_JIT_CACHE_MARKERS = (
-    "profile_nw._nw_jit-",
-    "profile_nw._nw_forward-",
-    "profile_nw._traceback-",
-    "profile_nw._ungapped_score-",
-    "profile_nw._ungapped_scores_batch-",
-)
+# The kernels already checked in this process.
+_jit_checked: set[str] = set()
 
 
-def _maybe_notify_jit_compile() -> None:
-    """Emit a one-time stderr note if the Numba disk cache is cold.
+def _maybe_notify_jit_compile(kernel: str) -> None:
+    """Print a note to stderr, once per process and *kernel*, when the numba
+    disk cache holds no usable compiled *kernel*: its index must be for this
+    Python and no older than this source file, which numba otherwise
+    rejects and recompiles.
 
-    Called from every NW entry point; the module-level flag guarantees at
-    most one message per process. Sniffing the cache avoids a false alarm
-    on warm-cache runs, which are effectively instant.
+    Keyed on the kernel about to run: any cached kernel used to count, so the
+    hmmer pre-classifier's index hid the first nw run's compile (and the
+    reverse), as did a stale index.
     """
-    global _jit_notified
-    if _jit_notified:
+    if kernel in _jit_checked:
         return
-    _jit_notified = True
+    _jit_checked.add(kernel)
+    tag = f"py{sys.version_info.major}{sys.version_info.minor}"
     try:
-        cached = _JIT_CACHE_DIR.exists() and any(
-            f.name.startswith(_JIT_CACHE_MARKERS) and f.suffix == ".nbi"
-            for f in _JIT_CACHE_DIR.iterdir()
+        source_mtime = Path(__file__).stat().st_mtime
+        cached = any(
+            f.stat().st_mtime >= source_mtime
+            for f in _JIT_CACHE_DIR.glob(f"profile_nw.{kernel}-*.{tag}.nbi")
         )
     except OSError:
         cached = False
     if not cached:
         print(
-            "gracer: compiling NW numba kernel on first run "
+            "gracer: compiling numba kernels on first run "
             "(usually a few seconds; cached to disk for future runs)...",
             file=sys.stderr,
             flush=True,
@@ -184,7 +182,7 @@ def predict_scan_targets(
     test can see the runner-up bucket."""
     if not profiles:
         return [None] * len(seqs)
-    _maybe_notify_jit_compile()
+    _maybe_notify_jit_compile("_ungapped_scores_batch")
     pssms, lengths = _stack_pssms(profiles)
     bucket_cols = _bucket_columns(profiles)
 
@@ -599,7 +597,7 @@ def _process_sequence(
     run the full NW DP (see :func:`_narrow_encoded`). None (or an
     unclassifiable segment) scans every profile.
     """
-    _maybe_notify_jit_compile()
+    _maybe_notify_jit_compile("_nw_jit")
     if not is_alignable(seq):
         # Characters no backend can align (see numbering.is_alignable): no
         # domain, as on the hmmer backend, rather than aligning them as X.

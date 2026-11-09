@@ -18,7 +18,7 @@ A germline database must be built first (`gracer db build --preset antibody`, or
 | `number(sequences, ...)` | Number everything and return `GracerResults`, one `SequenceResult` per input in input order. Identical sequences are aligned once across the whole input |
 | `stream(sequences, ...)` | Generator of `SequenceResult`, one batch at a time, for bounded memory; duplicates are removed per batch |
 | `annotate(input, outfile, ...)` | File (or iterable) in, AIRR TSV/CSV/Parquet out; what the `gracer` CLI runs. `progress=fn` is called with the number of sequences finished since the last call |
-| `number_dataframe(df, sequence_column="sequence_aa", annotate_regions=False, ...)` | Number a DataFrame column and return it joined with the results |
+| `number_dataframe(df, sequence_column="sequence_aa", annotate_regions=False, ...)` | Number a DataFrame column and return it joined with the results. Where an input column shares a name with an output one, the input's is kept, with a warning naming them: drop gracer's columns before numbering its output again |
 
 They share these parameters:
 

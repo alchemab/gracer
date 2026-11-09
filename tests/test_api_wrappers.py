@@ -177,6 +177,20 @@ class TestAnnotateDataframe:
         assert list(out.columns).count("sequence_aa") == 1
         assert list(out["sequence_aa"]) == [VH, VL]
 
+    def test_renumbering_its_own_output_warns_of_the_kept_columns(self, recwarn):
+        import pandas as pd
+
+        from gracer.exceptions import GracerWarning
+
+        df = pd.DataFrame({"sequence_aa": [VH, VL]})
+        first = number_dataframe(df, backend="nw", scheme="imgt")
+        assert not [w for w in recwarn if issubclass(w.category, GracerWarning)]
+        with pytest.warns(GracerWarning, match="kept the input's values") as caught:
+            again = number_dataframe(first, backend="nw", scheme="kabat")
+        message = str(caught[0].message)
+        assert "locus" in message and "sequence_aa" not in message.split(":", 1)[1]
+        assert list(again.columns).count("locus") == 1
+
     def test_any_input_column_name_is_kept(self):
         # Rows are joined back by position, so no column name is reserved.
         import pandas as pd

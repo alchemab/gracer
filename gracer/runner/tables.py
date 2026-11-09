@@ -4,9 +4,11 @@ streaming path.
 """
 
 import os
+import warnings
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
+from ..exceptions import GracerWarning
 from ..io import _check_not_input, _infer_output_format, _iter_id_seq_pairs
 from ..models import SequenceResult
 from ..output.parallel_writer import _RowBatch, write_row_batches
@@ -49,7 +51,10 @@ def number_dataframe(
     ``annotated=False``.
 
     Column name collisions between the input DataFrame and gracer's output
-    are resolved by keeping the input value and dropping the duplicate.
+    are resolved by keeping the input value and dropping the duplicate, with
+    a warning naming them (the sequence column aside): numbering gracer's own
+    output again would otherwise keep its old calls and positions beside the
+    new run's columns. Drop them first to replace them.
 
     See :func:`number` for shared parameter semantics (``backend``, ``species``,
     ``score_threshold``, ``ncpu``, ``batch_size``, etc.).
@@ -90,7 +95,18 @@ def number_dataframe(
         annotate_regions=annotate_regions,
     )
     annotated = annotated.set_index("sequence_id")
-    annotated = annotated.drop(columns=[c for c in annotated.columns if c in input_df.columns])
+    collided = [c for c in annotated.columns if c in input_df.columns]
+    kept = [c for c in collided if c != sequence_column]
+    if kept:
+        shown = ", ".join(kept[:10]) + (f" and {len(kept) - 10} more" if len(kept) > 10 else "")
+        warnings.warn(
+            f"number_dataframe kept the input's values for {len(kept)} column(s) "
+            f"its output also has, not this run's: {shown}. Drop them from the "
+            "input to get this run's values.",
+            GracerWarning,
+            stacklevel=2,
+        )
+    annotated = annotated.drop(columns=collided)
     merged = input_df.merge(annotated, left_index=True, right_index=True, how="left")
     return merged.reset_index(drop=True)
 

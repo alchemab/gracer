@@ -398,11 +398,6 @@ def annotate(
 
     scheme_value = scheme.value
 
-    if outfile != "-":
-        out_dir = Path(outfile).parent
-        if str(out_dir) != "." and not out_dir.exists():
-            _die("Output directory does not exist.")
-
     igblast_mode = backend in (Backend.igblastp, Backend.igblastn)
     # IgBLAST ignores --scheme and --cdr-definition, so they can't rule out a
     # locus or species there.

@@ -411,6 +411,40 @@ class TestScoreThresholdValidation:
         assert number([VH], score_threshold=threshold, ncpu=1)[0].chain_type == "H"
 
 
+class TestMissingOutputDirectory:
+    """Only the CLI checked the output directory, so an API caller learnt of a
+    missing one when the file was opened, after the whole input had been
+    numbered."""
+
+    @pytest.mark.parametrize("suffix", [".tsv", ".parquet"])
+    def test_annotate_fails_before_reading_input(self, tmp_path, suffix):
+        from gracer import annotate
+
+        read: list[str] = []
+
+        def sequences():
+            read.append(VH)
+            yield VH
+
+        outfile = tmp_path / "missing" / f"out{suffix}"
+        with pytest.raises(FileNotFoundError, match="Output directory does not exist"):
+            annotate(sequences(), str(outfile), ncpu=1)
+        assert read == []
+
+    def test_results_writer_fails_before_reading_results(self, tmp_path):
+        from gracer.output.writers import airr_tsv_output
+
+        read: list[object] = []
+
+        def results():
+            read.append(None)
+            yield from number([VH], ncpu=1)
+
+        with pytest.raises(FileNotFoundError, match="Output directory does not exist"):
+            airr_tsv_output(results(), str(tmp_path / "missing" / "out.tsv"))
+        assert read == []
+
+
 def test_vnar_species_set_registered():
     """Sanity check: the guard's shark species set covers all 8 taxa carried by
     IMGT V-QUEST reference under Chondrichthyes/IG/. Guards against a preset

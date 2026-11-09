@@ -177,14 +177,20 @@ def _j_anchor(aa: str, chain_type: str) -> int | None:
     (the last 11 or 10 residues are FR4), which is right for nearly every J
     but one residue off where FR4 is a residue shorter or longer: human TRGJ1,
     TRGJ2 and TRGJP end at IMGT 127, TRGJP1/P2 at 129, alpaca IGHJ5*01 at 127.
-    None when no motif qualifies (a few shark J genes with no G-x-G, or one
-    too short at the 3' end), so the caller keeps that length rule.
+    Failing that, a full F/W-G-x-G motif with a shorter FR4 after it: a J
+    IMGT records without its 3' end (mouse TRAJ45*02, FGKGTQLII), which the
+    length rule would shift right by the residues it lacks. None when neither
+    qualifies (a few shark J genes with no G-x-G), so the caller keeps that
+    length rule.
     """
     usual = _fr4_length(chain_type)
     for motif in J_118_MOTIFS:
         for hit in motif.finditer(aa):
             if abs(len(aa) - hit.start() - usual) <= 1:
                 return hit.start()
+    for hit in J_118_MOTIFS[0].finditer(aa):
+        if len(aa) - hit.start() < usual - 1:
+            return hit.start()
     return None
 
 

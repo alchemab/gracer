@@ -324,6 +324,10 @@ class TestGermlineEnds:
             # E at 118), and Ginglymostoma's C118 is unchanged.
             ("H", "IGHJ5*01", "YEKGAGTVLTVK", ".......YEKGAGTVLTVK.", "YE"),
             ("H", "IGHJ41*01", "ACGDGTAVTVNP", "........ACGDGTAVTVNP", "A"),
+            # A J IMGT records without its 3' end (mouse TRAJ45*02 lacks the QP
+            # of *01): F stays at 118 and the window ends short, where the
+            # length rule shifted the allele right by the two missing residues.
+            ("A", "TRAJ45*02", "NTGGADRLTFGKGTQLII", "......RLTFGKGTQLII..", "NTGGADRLT"),
             # No motif at all (Orectolobus IGHJ4): the length rule.
             ("H", "IGHJ4*01", "ERPGTALTVK", "..........ERPGTALTVK", ""),
         ],

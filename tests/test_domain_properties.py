@@ -139,6 +139,15 @@ def test_aho_does_not_number_a_stop_past_the_domain():
     assert _light(VL + "RTVAAP", "aho").numbering[-1] == ((149, " "), "R")
 
 
+@pytest.mark.parametrize("backend", ["hmmer", "nw"])
+def test_aho_149_does_not_take_the_next_domains_first_residue(backend):
+    # Two VLs with no linker: the residue after the first is the second's
+    # first, which it owns, so the first domain stops at 148.
+    first, second = number([VL + VL], scheme="aho", ncpu=1, backend=backend)[0].domains
+    assert first.end == len(VL) - 1 < second.start
+    assert first.numbering[-1] == ((148, " "), "K")
+
+
 def test_j_call_records_its_germline_end():
     k = _light(VL, "imgt", assign_germline=True)
     h = number([VH], ncpu=1, restrict={"H"}, assign_germline=True)[0].domains[0]

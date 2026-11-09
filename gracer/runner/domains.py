@@ -371,6 +371,26 @@ def _relabel_mutations(germlines: Any, spec: _DomainSpec, domain: DomainResult) 
             ]
 
 
+def _bounded_sequences(
+    todo: list[tuple[int, StateVector, str, str, dict[str, Any], float]], ks: Iterable[int]
+) -> list[str]:
+    """The sequence of each domain *ks* names in *todo*, cut at the first
+    residue of the next domain on the same read, for number_batch: AHo's
+    extra C-terminal position (Scheme.extend_to) takes the residue after a
+    domain, which on a tandem with no linker is the next domain's first."""
+    out = []
+    for k in ks:
+        r_idx, sv, seq = todo[k][:3]
+        if k + 1 < len(todo) and todo[k + 1][0] == r_idx:
+            nxt, own = todo[k + 1][1].si, sv.si
+            nxt, own = nxt[nxt >= 0], own[own >= 0]
+            if nxt.size:
+                # Never short of this domain's own residues.
+                seq = seq[: max(int(nxt.min()), int(own.max()) + 1 if own.size else 0)]
+        out.append(seq)
+    return out
+
+
 def _apply_germline_layouts(
     todo: list[tuple[int, StateVector, str, str, dict[str, Any], float]],
     numbered: list[tuple[Any, int | None, int | None]],
@@ -396,7 +416,7 @@ def _apply_germline_layouts(
     if renumber:
         again = number_batch(
             [todo[check[i]][1] for i in renumber],
-            [todo[check[i]][2] for i in renumber],
+            _bounded_sequences(todo, [check[i] for i in renumber]),
             [imgt_tables[i] for i in renumber],
         )
         for i, r in zip(renumber, again):
@@ -432,7 +452,7 @@ def _apply_germline_layouts(
             changed,
             number_batch(
                 [todo[k][1] for k in changed],
-                [todo[k][2] for k in changed],
+                _bounded_sequences(todo, changed),
                 [tables[k] for k in changed],
             ),
         ):
@@ -530,7 +550,9 @@ def number_sequences_from_alignment(
             todo.append((r_idx, state_vector, seq, ct, details, top_score))
 
     tables = [_scheme_table(scheme, t[3]) for t in todo]
-    numbered = number_batch([t[1] for t in todo], [t[2] for t in todo], tables)
+    numbered = number_batch(
+        [t[1] for t in todo], _bounded_sequences(todo, range(len(todo))), tables
+    )
     _apply_germline_layouts(todo, numbered, tables, species)
 
     def numbered_under(other: str) -> list[tuple[Any, int | None, int | None]]:
@@ -542,7 +564,7 @@ def number_sequences_from_alignment(
         if renumber:
             renumbered = number_batch(
                 [todo[i][1] for i in renumber],
-                [todo[i][2] for i in renumber],
+                _bounded_sequences(todo, renumber),
                 [other_tables[i] for i in renumber],
             )
             for i, r in zip(renumber, renumbered):

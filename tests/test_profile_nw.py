@@ -623,3 +623,18 @@ class TestPathFixUps:
         numbering, _start, end = self._reanchor(seq, anchor, path, np.ones((20, 128)))
         assert "".join(aa for p, aa in numbering if p[0] >= 118) == "WGQGTTV"
         assert end == w + 6
+
+
+@pytest.mark.parametrize("tail", ["A", "AS", "AST"])
+@pytest.mark.parametrize("light", [False, True])
+def test_residues_past_a_complete_fr4_are_not_fr4_insertions(tail, light):
+    # A read ending 1-3 residues into the constant region: the C-terminal
+    # flank policy used to stretch the alignment over them as insertions
+    # after the last state (128A), where hmmer leaves them out of the domain.
+    seq = (VL if light else VH) + tail
+    nw, hmmer = (
+        number([seq], backend=b, ncpu=1, species=["Homo sapiens"])[0].domains[0]
+        for b in ("nw", "hmmer")
+    )
+    assert nw.end == hmmer.end == len(seq) - len(tail) - 1
+    assert nw.numbering[-1] == hmmer.numbering[-1]

@@ -353,8 +353,11 @@ def _apply_ctermflank_policy(last_M, last_I, last_D, L, best):  # type: ignore[n
     This treats a trailing 0-3 residues as genuine FWR4 rather than free C-term
     flank, avoiding artefact tails being absorbed into FWR4 while still letting
     real FWR4 residues score. last_* are row L of the three score matrices.
+    An endpoint already on the last profile column is kept: no state is left
+    for the trailing residues, which would become insertions after IMGT 128
+    (128A) where hmmer leaves them out of the domain.
     """
-    if L - best[1] > 3:
+    if L - best[1] > 3 or best[2] == len(last_M) - 1:
         return best
     best = (_NEG_INF, L, best[2], best[3])
     for j in range(len(last_M)):

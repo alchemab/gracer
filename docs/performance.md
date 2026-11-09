@@ -39,7 +39,7 @@ Measured with the suite in `benchmarks/performance/` on an Apple M1 Pro (10 core
 
 GRACER-IgBLAST was timed against a human IG database: IgBLAST slows as its germline database grows, while the HMM backends, restricted to human heavy chains, load only the human IGH HMM.
 
-**Peak memory**, HIV-donor bulk heavy chains, physical footprint of the whole process tree (MB). GRACER numbers with `stream()` from a FASTA file; AntPack and immunum hold the input in memory (immunum also through Polars' streaming engine):
+**Peak memory added by the run**, HIV-donor bulk heavy chains, physical footprint of the whole process tree (MB), above a baseline taken once each tool is imported and warmed up on 100 sequences. The interpreter, the imports and the models the warm-up loaded are not counted; GRACER's pool workers start inside the run, so they are. GRACER numbers with `stream()` from a FASTA file; AntPack and immunum hold the input in memory (immunum also through Polars' streaming engine):
 
 | N | GRACER-NW | GRACER-HMMER | AntPack | immunum | immunum, streaming |
 | ---: | ---: | ---: | ---: | ---: | ---: |

@@ -48,7 +48,8 @@ Memory-specific notes:
   busy machine reads low.
 - `peak_mb` is the peak physical footprint (macOS `phys_footprint`, else
   USS + swap) summed over the process tree, measured by a sampler running in
-  its own process. Footprint counts pages the OS has compressed or swapped,
+  its own process, minus the same at a baseline taken after the tool is
+  imported and warmed up: what the run adds, not the process's absolute size. Footprint counts pages the OS has compressed or swapped,
   which RSS drops, and counts a shared page once rather than once per process.
   The summed RSS is kept in `peak_rss_mb`; rows recorded before the switch are
   RSS and tagged `metric=rss`.

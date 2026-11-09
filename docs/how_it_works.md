@@ -72,8 +72,10 @@ linear in the number of HMMs, so `restrict={"H"}` on a seven-chain database
 makes the scan roughly seven times cheaper, and it is the most useful
 performance flag when the chain type is known. `species` also prevents
 classification against a related species that was not asked for, since its
-HMMs are never loaded. An empty species × chain intersection raises before
-any sequence is read. With `assign_germline=True`, `species` also limits the
+HMMs are never loaded. A species or chain type the database does not hold
+raises before any sequence is read. Known ones that share no HMM (a species
+built without that chain) issue a `GracerWarning`, and every sequence gets no
+domains. With `assign_germline=True`, `species` also limits the
 germlines that compete for V/J/D/C calls.
 
 ### Deduplication

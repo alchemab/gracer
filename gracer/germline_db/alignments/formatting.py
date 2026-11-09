@@ -395,7 +395,7 @@ def write_germlines(
                 )
             j_seq = "-" * 108 + seq.replace(".", "-")
             if chain_type in _SHORT_J_CHAINS:
-                j_seq += "-"  # pad to 128 so get_hmm_length strips to 127
+                j_seq += "-"  # pad to 128 so germline.usual_j_end strips to 127
             j_genes[gene] = j_seq
 
     # D and C keep every allele, gaps as '-'; the NT and CDR3 sections are

@@ -1271,7 +1271,7 @@ class TestBuildForgetsTheReplacedDatabase:
 
         germline._ensure_loaded()
         hmm._get_hmms()
-        hmm.get_hmm_length(germline.all_species[0], "H")
+        germline.usual_j_end("H", germline.all_species[0])
         species_before = list(germline.all_species)
         assert germline._loaded and hmm._hmm_cache
 
@@ -1280,7 +1280,7 @@ class TestBuildForgetsTheReplacedDatabase:
         assert not germline.all_germlines and not germline.all_species
         assert not germline._germline_np
         assert not hmm._hmm_cache
-        assert hmm.get_hmm_length.cache_info().currsize == 0
+        assert not germline._j_end_cache
 
         germline._ensure_loaded()
         assert germline.all_species == species_before

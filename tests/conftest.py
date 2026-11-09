@@ -84,7 +84,6 @@ def _restore_db(src: Path) -> None:
     from gracer.numbering import profiles as _profiles_mod
 
     _hmm_mod._hmm_cache.clear()
-    _hmm_mod.get_hmm_length.cache_clear()
     _profiles_mod._profile_cache.clear()
 
 

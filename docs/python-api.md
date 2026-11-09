@@ -254,7 +254,7 @@ Returns a dict with `database_dir`, `built_at`, `gracer_version`, `hmm_sha256` a
 | `init_build_config(dest=None)` | Write the annotated build config template (default `./build_config.yml`); refuses to overwrite |
 | `get_database_info()` | Build metadata: `built_at`, `gracer_version`, the two hashes, and the lockfile's `filters` and `sources` |
 | `available_species()` | Species the installed database has V genes for; the values `species=` accepts |
-| `scheme_supports_species(scheme, species)` | False only for a shark VNAR species under a non-IMGT scheme |
+| `scheme_supports_species(scheme, species, cdr_definition=None)` | False only for a shark VNAR species under a non-IMGT scheme or CDR definition |
 | `list_ogrdb_available()`, `list_genedb_available(date=None)`, `list_vquest_available(version=None)` | What the upstream sources offer, for writing a build config; `gracer db list-species` prints all three |
 | `get_genedb_dataframe(species=None, date=None)`, `get_ogrdb_dataframe(species=None, version="latest")` | An upstream release's germlines as a DataFrame (`gene_type`, `chain_type`, `species`, `gene_name`, `sequence`, `functional`, `partial`) |
 

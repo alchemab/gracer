@@ -225,7 +225,66 @@ def test_cli_vnar_species_with_non_imgt_scheme_errors(fasta_file, tmp_path, monk
     )
     assert result.exit_code == 1
     message = " ".join(result.output.split())  # Rich wraps long lines
-    assert f"can only be numbered with IMGT, not {scheme!r}" in message
+    assert f"IMGT positions and IMGT CDRs, not {scheme!r}" in message
+
+
+class _Reached(Exception):
+    """Raised by a stubbed annotate(): the CLI's up-front checks passed."""
+
+
+def _stub_annotate(monkeypatch, species=("Ginglymostoma cirratum",)):
+    import gracer.runner.domains
+    import gracer.runner.tables
+
+    monkeypatch.setattr(gracer.runner.domains, "available_species", lambda: list(species))
+
+    def _reached(*args, **kwargs):
+        raise _Reached
+
+    monkeypatch.setattr(gracer.runner.tables, "annotate", _reached)
+
+
+def test_cli_vnar_species_with_non_imgt_cdr_definition_errors(fasta_file, tmp_path, monkeypatch):
+    """Phase 2 skips VNAR under a non-IMGT CDR definition too, so the CLI
+    rejects it up front instead of numbering nothing."""
+    _stub_annotate(monkeypatch)
+    result = runner.invoke(
+        app,
+        [
+            "annotate",
+            str(fasta_file),
+            "--outfile",
+            str(tmp_path / "out.tsv"),
+            "--restrict-species",
+            "Ginglymostoma cirratum",
+            "--cdr-definition",
+            "kabat",
+        ],
+    )
+    assert result.exit_code == 1
+    message = " ".join(result.output.split())
+    assert "not '--cdr-definition kabat'" in message
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--restrict-species", "Ginglymostoma cirratum"],
+        ["--restrict-locus", "TRB"],
+    ],
+)
+def test_cli_igblast_ignores_scheme_in_the_up_front_checks(
+    fasta_file, tmp_path, monkeypatch, extra
+):
+    """IgBLAST ignores --scheme, so a non-IMGT scheme must not reject a VNAR
+    species or a TCR locus before an igblast run."""
+    _stub_annotate(monkeypatch)
+    result = runner.invoke(
+        app,
+        ["annotate", str(fasta_file), "--outfile", str(tmp_path / "out.tsv")]
+        + ["--backend", "igblastn", "--scheme", "kabat", *extra],
+    )
+    assert isinstance(result.exception, _Reached), result.output
 
 
 def test_cli_strict_airr_flag_removed(fasta_file, tmp_path):

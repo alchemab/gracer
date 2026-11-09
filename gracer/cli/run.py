@@ -156,9 +156,11 @@ def _resolve_restrict(restrict: "list[Locus] | None", scheme: str) -> set[str] |
     return chains
 
 
-def _resolve_species(restrict_species: list[str] | None, scheme: str) -> list[str] | None:
+def _resolve_species(
+    restrict_species: list[str] | None, scheme: str, cdr_definition: str | None = None
+) -> list[str] | None:
     """``--restrict-species`` as the database spells it (matched as the API
-    matches ``species``), checked against ``scheme``."""
+    matches ``species``), checked against ``scheme`` and ``cdr_definition``."""
     if not restrict_species:
         return None
     from gracer.exceptions import GracerError
@@ -171,12 +173,13 @@ def _resolve_species(restrict_species: list[str] | None, scheme: str) -> list[st
     for match in species or []:
         # Catch an unsupported scheme/species pair here rather than crashing
         # deep inside the numbering pass.
-        if not scheme_supports_species(scheme, match):
+        if not scheme_supports_species(scheme, match, cdr_definition):
+            used = scheme if scheme != "imgt" else f"--cdr-definition {cdr_definition}"
             _die(
-                f"Shark VNAR species {match!r} can only be "
-                f"numbered with IMGT, not {scheme!r}. VNAR has a deleted "
-                "CDR2 and non-canonical framework, so Chothia/Kabat/Martin/AHo "
-                "positions are undefined."
+                f"Shark VNAR species {match!r} can only be numbered with IMGT "
+                f"positions and IMGT CDRs, not {used!r}. VNAR has a deleted CDR2 "
+                "and non-canonical framework, so Chothia/Kabat/Martin/AHo "
+                "positions and CDRs are undefined."
             )
     return species
 
@@ -399,11 +402,14 @@ def annotate(
         if str(out_dir) != "." and not out_dir.exists():
             _die("Output directory does not exist.")
 
-    resolved_restrict = _resolve_restrict(restrict, scheme_value)
-    effective_ncpu = ncpu if ncpu > 0 else None  # None → annotate() uses os.cpu_count()
-    species = _resolve_species(restrict_species, scheme_value)
-
     igblast_mode = backend in (Backend.igblastp, Backend.igblastn)
+    # IgBLAST ignores --scheme and --cdr-definition, so they can't rule out a
+    # locus or species there.
+    check_scheme = "imgt" if igblast_mode else scheme_value
+    check_cdr = None if igblast_mode or cdr_definition is None else cdr_definition.value
+    resolved_restrict = _resolve_restrict(restrict, check_scheme)
+    effective_ncpu = ncpu if ncpu > 0 else None  # None → annotate() uses os.cpu_count()
+    species = _resolve_species(restrict_species, check_scheme, check_cdr)
     runner_backend = backend.value
 
     if igblast_mode and scheme_value != "imgt":

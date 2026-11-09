@@ -62,18 +62,31 @@ def _progress_reporter(
         yield None
         return
 
-    from rich.progress import Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
+    from rich.progress import Progress, SpinnerColumn, TaskID, TextColumn, TimeElapsedColumn
 
-    with Progress(
+    progress = Progress(
         SpinnerColumn(),
         TextColumn("[progress.description]{task.description}"),
         TextColumn("[bold]{task.completed:,}[/bold] sequences"),
         TimeElapsedColumn(),
         console=_err,
         transient=False,
-    ) as progress:
-        task_id = progress.add_task(description, total=None)
-        yield lambda n: progress.update(task_id, advance=n)
+    )
+    task_id: TaskID | None = None
+
+    def tick(n: int) -> None:
+        # Started on the first tick, so an option the API rejects before
+        # reading any input prints its error without a progress line above it.
+        nonlocal task_id
+        if task_id is None:
+            progress.start()
+            task_id = progress.add_task(description, total=None)
+        progress.update(task_id, advance=n)
+
+    try:
+        yield tick
+    finally:
+        progress.stop()
 
 
 def _stdin_sequences(sequence_column: str) -> "Iterator[str]":
@@ -141,19 +154,6 @@ def _stdin_sequences(sequence_column: str) -> "Iterator[str]":
             raise _unreadable(e) from e
 
     return _tsv()
-
-
-def _resolve_restrict(restrict: "list[Locus] | None", scheme: str) -> set[str] | None:
-    """The chain types of ``--restrict-locus``, or None when unset (the API
-    then narrows to IG under schemes whose positions cover IG only)."""
-    if not restrict:
-        return None
-    from gracer.loci import IG_CHAINS, LOCUS_TO_CHAIN
-
-    chains = {LOCUS_TO_CHAIN[locus.value] for locus in restrict}
-    if scheme not in ("imgt", "aho") and chains - IG_CHAINS:
-        _die(f"TCR chains can only be numbered with IMGT or AHo schemes, not {scheme!r}.")
-    return chains
 
 
 def _resolve_species(restrict_species: list[str] | None, scheme: str) -> list[str] | None:
@@ -399,7 +399,6 @@ def annotate(
         if str(out_dir) != "." and not out_dir.exists():
             _die("Output directory does not exist.")
 
-    resolved_restrict = _resolve_restrict(restrict, scheme_value)
     effective_ncpu = ncpu if ncpu > 0 else None  # None → annotate() uses os.cpu_count()
     species = _resolve_species(restrict_species, scheme_value)
 
@@ -446,7 +445,7 @@ def annotate(
                 source,
                 outfile,
                 scheme=scheme_value,
-                restrict=resolved_restrict,
+                restrict=[locus.value for locus in restrict] if restrict else None,
                 ncpu=effective_ncpu,
                 assign_germline=assign_germline,
                 assign_d_gene=assign_d_gene,

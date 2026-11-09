@@ -937,8 +937,7 @@ class TestIntegerColumnsStayIntegers:
     def test_to_pandas_uses_nullable_integers(self):
         df = number(self.SEQS, ncpu=1, backend="nw").to_pandas()
         for field in self.INT_FIELDS:
-            if field in df.columns:
-                assert str(df[field].dtype) == "Int64", f"{field}: {df[field].dtype}"
+            assert str(df[field].dtype) == "Int64", f"{field}: {df[field].dtype}"
 
 
 class TestAirrNamesMatchTheirMeaning:

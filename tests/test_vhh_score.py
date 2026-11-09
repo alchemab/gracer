@@ -14,7 +14,7 @@ _KABAT_TETRAD = (37, 44, 45, 47)
 
 def _tetrad(residues: str, positions: tuple[int, ...] = _IMGT_TETRAD) -> list:
     """A minimal numbering holding only the four tetrad positions."""
-    return [((pos, " "), aa) for pos, aa in zip(positions, residues)]
+    return [((pos, " "), aa) for pos, aa in zip(positions, residues, strict=True)]
 
 
 def _score(residues: str, scheme: str = "imgt", chain: str = "H", positions=_IMGT_TETRAD):

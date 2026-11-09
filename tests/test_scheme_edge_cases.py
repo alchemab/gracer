@@ -15,6 +15,7 @@ from _data import load_snapshot
 from gracer import number
 from gracer.numbering import StateVector
 from gracer.numbering.schemes import _base
+from gracer.runner.notices import _cdr3_limit
 
 
 def _number(sv, seq, scheme="imgt", chain=None):
@@ -340,6 +341,7 @@ def _insertions(n: int, at: int = 111):
     "scheme,longest",
     [
         ("chothia", {"H": 62, "K": 61}),
+        ("chothia_legacy", {"H": 62, "K": 61}),
         ("kabat", {"H": 62, "K": 61}),
         ("martin", {"H": 62, "K": 61}),
         ("aho", 84),
@@ -354,6 +356,9 @@ def test_overlong_cdr3_is_declined_by_the_scheme(scheme, longest, chain):
 
     sv, seq = _insertions(longest - 13 + 1)
     assert _number(sv, seq, scheme, chain)[0] == []
+    if chain == "H":
+        # The limit the run notices and renumber quote.
+        assert _cdr3_limit(scheme) == longest
 
 
 @pytest.mark.parametrize("scheme", ["imgt", "chothia", "kabat", "martin", "aho"])

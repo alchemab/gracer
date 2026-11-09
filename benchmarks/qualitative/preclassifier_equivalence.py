@@ -2,7 +2,7 @@
 
 Before aligning, both backends narrow each sequence's HMM or profile set to
 one chain class (heavy, light or TCR) by an ungapped local score
-(``predict_chain_types``; rules in ``gracer/numbering/profiles.py``). A
+(``predict_scan_targets``; rules in ``gracer/numbering/profiles.py``). A
 sequence that fails the score floor, the margin or the length cap is aligned
 against the full set. This numbers the same sequences with the pre-filter on
 and off (off: ``_PRECLASS_MAX_LEN = -1``, so every sequence fails the length
@@ -83,10 +83,10 @@ def _run(seqs: list[str], backend: str, prefilter: bool):
 
 
 def _narrowed(seqs: list[str]) -> float:
-    from gracer.numbering.profile_nw import predict_chain_types
+    from gracer.numbering.profile_nw import predict_scan_targets
     from gracer.numbering.profiles import get_filtered_profiles
 
-    preds = predict_chain_types(seqs, get_filtered_profiles(None, restrict=None), 1)
+    preds = predict_scan_targets(seqs, get_filtered_profiles(None, restrict=None), 1)
     return sum(p is not None for p in preds) / len(seqs)
 
 

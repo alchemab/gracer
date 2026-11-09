@@ -65,7 +65,10 @@ def _notify_unnumbered(found: bool, scheme: str) -> bool:
     hint = (
         ""
         if scheme == "imgt"
-        else f" Re-run with -s imgt, which numbers CDR3s up to {_cdr3_limit('imgt')} residues."
+        else (
+            " Re-run with scheme='imgt' (-s imgt on the CLI), which numbers CDR3s "
+            f"up to {_cdr3_limit('imgt')} residues."
+        )
     )
     _warn(
         f"the {scheme} scheme could not number some domains, so they were "

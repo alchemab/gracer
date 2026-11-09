@@ -113,9 +113,9 @@ How they are called: residues the V and J calls explain are set aside, and each 
 
 ### CDR3 attribution
 
-`v_region` and `j_region` include the CDR3 residues their germlines carry: an IMGT V gene runs a few residues past the conserved Cys (from IMGT 105), and a J gene starts a few residues before FWR4 (up to IMGT 117). The split is counted in IMGT, so it is the same under every scheme and CDR definition. On IGH, TRB and TRD, `d_region` is the rest of CDR3 (D gene plus N/P additions), so `v_region + d_region + j_region` is the whole domain; on light chains `d_region` is `None`. All three are `None` without germline calls.
+`v_region` and `j_region` include the CDR3 residues their germlines explain: an IMGT V gene runs a few residues past the conserved Cys (from IMGT 105), and a J gene starts a few residues before FWR4 (up to IMGT 117), but trimming removes some of them and N additions take their place. So, as for the D call, V takes the CDR3 residues its germline explains from CDR3's start, and J those its germline explains from the end of what V leaves; a residue both explain is V's. The split is counted in IMGT, so it is the same under every scheme and CDR definition. On IGH, TRB and TRD, `d_region` is the rest of CDR3 (D gene plus N/P additions), so `v_region + d_region + j_region` is the whole domain; on light chains `d_region` is `None`. All three are `None` without germline calls.
 
-The share is the germline's length, not what survived trimming, so where a V end was trimmed, `v_region` can take N additions. On the igblast backends the split is IgBLAST's own (where its V and J alignments end), which can be a residue or two shorter.
+A CDR3 ending `AKY` on IGHV3-23 (`…CAK`) and IGHJ4 (`FDY…`) splits as `AK` / `""` / `Y`: one J residue, not the germline's three. On the igblast backends the split is IgBLAST's own (where its V and J alignments end).
 
 ```python
 d = gracer.number([vh], assign_germline=True)[0].domains[0]

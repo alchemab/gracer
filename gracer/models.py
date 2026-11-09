@@ -55,8 +55,10 @@ class GermlinesDict(TypedDict, total=False):
     c_aa_mismatch: int
     d_frame: int | None
     d2_frame: int | None
-    v_cdr3_residues: int  # residues of V germline that extend into CDR3
-    j_cdr3_residues: int  # residues of J germline that begin in CDR3
+    # CDR3 residues the V germline explains from CDR3's start, and the J
+    # germline from its end of what V leaves (germline._cdr3_shares).
+    v_cdr3_residues: int
+    j_cdr3_residues: int
     j_imgt_end: int  # IMGT position of the J germline's last residue (127 or 128)
     # The domain's residues through the V germline's CDR3 share (IMGT 1-104 plus
     # v_cdr3_residues), and from the J germline's share on (j_cdr3_residues plus
@@ -354,7 +356,7 @@ class DomainResult:
     @property
     def v_region(self) -> str | None:
         """Sequence of the V-gene region, gaps excluded: FWR1 to FWR3 plus
-        the CDR3 residues the assigned V germline carries (IMGT 105 on).
+        the CDR3 residues the assigned V germline explains (IMGT 105 on).
         None without a V call, since the V share of CDR3 is unknown then."""
         aa, n_v, _ = self._vj_split()
         return None if n_v is None else aa[:n_v]
@@ -362,8 +364,8 @@ class DomainResult:
     @property
     def j_region(self) -> str | None:
         """Sequence of the J-gene region, gaps excluded: the CDR3 residues the
-        assigned J germline carries (up to IMGT 117) plus FWR4. None without a
-        J call."""
+        assigned J germline explains (up to IMGT 117), after V's, plus FWR4.
+        None without a J call."""
         aa, _, n_j = self._vj_split()
         return None if n_j is None else aa[len(aa) - n_j :]
 

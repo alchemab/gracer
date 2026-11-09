@@ -429,6 +429,27 @@ _EDGE_MISMATCH = 2
 _C_MIN_IDENTITY = 0.6
 
 
+def _cdr3_shares(
+    result: "GermlinesDict",
+    entry: _DomainSpec,
+    v_hit: GermlineHit | None,
+    j_hit: GermlineHit | None,
+) -> None:
+    """Set ``v_cdr3_residues`` / ``j_cdr3_residues`` to the CDR3 residues the
+    called V and J germlines explain, as the D call splits CDR3: V from its
+    start, then J from its end of what V leaves, so a residue both explain
+    is V's. Each starts as its germline's own CDR3 length, which a read
+    trimmed by exonuclease (or with a short CDR3) does not carry: an IGHJ4
+    read ending CDR3 in AKY has one J residue (Y), not FDY's three."""
+    cdr3 = _imgt_cdr3(entry).upper()
+    v_tail, j_head = _cdr3_germline_ends(entry.chain_type, v_hit, j_hit)
+    n_v = _germline_explained(cdr3, v_tail, from_end=False) if v_hit is not None else 0
+    if v_hit is not None:
+        result["v_cdr3_residues"] = n_v
+    if j_hit is not None:
+        result["j_cdr3_residues"] = _germline_explained(cdr3[n_v:], j_head, from_end=True)
+
+
 def _germline_explained(cdr3: str, germline: str, from_end: bool) -> int:
     """How many CDR3 residues, from its start (V) or end (J), *germline* explains:
     the best-scoring stretch anchored at that end."""
@@ -443,16 +464,19 @@ def _germline_explained(cdr3: str, germline: str, from_end: bool) -> int:
 
 
 def _cdr3_germline_ends(
-    chain_type: str, v_hit: GermlineHit, j_hit: GermlineHit | None
+    chain_type: str, v_hit: GermlineHit | None, j_hit: GermlineHit | None
 ) -> tuple[str, str]:
-    """The assigned V germline's CDR3 tail and J germline's CDR3 head.
+    """The assigned V germline's CDR3 tail and J germline's CDR3 head ("" for
+    a gene not called).
 
     The 128-state J rows keep only the last 14 J residues (IMGT 115-128), so the
     full head comes from the ``J_cdr3`` section; databases built before it
     existed fall back to the truncated one.
     """
-    v_seq = all_germlines["V"][chain_type][v_hit.species].get(v_hit.gene, "")
-    v_tail = v_seq[_CDR3_SLICE["V"]].replace("-", "")
+    v_tail = ""
+    if v_hit is not None:
+        v_seq = all_germlines["V"][chain_type][v_hit.species].get(v_hit.gene, "")
+        v_tail = v_seq[_CDR3_SLICE["V"]].replace("-", "")
     if j_hit is None:
         return v_tail, ""
     j_head = (
@@ -1118,6 +1142,9 @@ def _batch_germline_assignment(
         chain_type = entry.chain_type
         c_tail_aa = entry.c_tail_aa
         v_hit: GermlineHit | None = results[idx]["v_gene"]
+        j_hit: GermlineHit | None = results[idx]["j_gene"]
+        if v_hit is not None or j_hit is not None:
+            _cdr3_shares(results[idx], entry, v_hit, j_hit)
         if v_hit is None:
             continue
         v_species = v_hit.species

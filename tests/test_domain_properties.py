@@ -308,6 +308,31 @@ class TestVJRegionSplit:
         domain = self._fwr1_to_fwr3(d) + d.cdr3_aa + d.fwr4_aa
         assert d.v_region + d.d_region + d.j_region == domain
 
+    @pytest.mark.parametrize(
+        "cdr3_mid, split",
+        [("", ("AK", "", "Y")), ("G", ("AK", "G", "Y")), ("GSG", ("AK", "GSG", "Y"))],
+    )
+    def test_shares_are_what_the_germlines_explain(self, cdr3_mid, split):
+        """IGHV3-23 (...CAK) and IGHJ4 (FDY...), the J's first two residues
+        trimmed: J explains one CDR3 residue, not FDY's three. The shares were
+        the germlines' lengths, so J claimed AKY and the parts overlapped."""
+        import json
+
+        from gracer.paths import GERMLINE_JSON
+
+        with open(GERMLINE_JSON) as fh:
+            db = json.load(fh)
+        v = db["V"]["H"]["Homo sapiens"]["IGHV3-23*01"].replace("-", "")
+        j = db["J"]["H"]["Homo sapiens"]["IGHJ4*02"][108:].replace("-", "")
+        assert v.endswith("CAK") and j.startswith("FDYW")
+        seq = v + cdr3_mid + j[2:]
+        d = number([seq], ncpu=1, restrict={"H"}, assign_germline=True)[0].domains[0]
+        assert d.v_call.startswith("IGHV3-23") and d.j_call.startswith("IGHJ4")
+        assert d.cdr3_aa == "AK" + cdr3_mid + "Y"
+        n_v, n_j = d.germlines["v_cdr3_residues"], d.germlines["j_cdr3_residues"]
+        assert (d.cdr3_aa[:n_v], d.d_region, d.cdr3_aa[len(d.cdr3_aa) - n_j :]) == split
+        assert d.v_region + d.d_region + d.j_region == seq[d.start : d.end + 1]
+
     @pytest.mark.parametrize("seq", [VL, _VL_LAMBDA], ids=["kappa", "lambda"])
     def test_light_has_no_d_region(self, seq):
         d = number([seq], ncpu=1, assign_germline=True)[0].domains[0]

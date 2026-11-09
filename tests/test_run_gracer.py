@@ -377,6 +377,40 @@ class TestNcpuValidation:
         assert number([VH], ncpu=ncpu)[0].chain_type == "H"
 
 
+class TestScoreThresholdValidation:
+    """score_threshold was converted only once the input had been read:
+    number() consumed a whole generator before failing with "could not
+    convert string to float", which did not name the option, and stream()
+    failed on the first next() rather than at the call."""
+
+    @pytest.mark.offline
+    @pytest.mark.parametrize("backend", ["hmmer", "nw"])
+    @pytest.mark.parametrize("threshold", ["eighty", [80], True])
+    def test_raises_before_any_input_is_read(self, backend, threshold, tmp_path):
+        from gracer import annotate, stream
+
+        read: list[str] = []
+
+        def sequences():
+            read.append(VH)
+            yield VH
+
+        with pytest.raises(ValueError, match="score_threshold must be a number"):
+            number(sequences(), score_threshold=threshold, backend=backend, ncpu=1)
+        with pytest.raises(ValueError, match="score_threshold must be a number"):
+            stream(sequences(), score_threshold=threshold, backend=backend)
+        with pytest.raises(ValueError, match="score_threshold must be a number"):
+            annotate(
+                sequences(), str(tmp_path / "out.tsv"), score_threshold=threshold, backend=backend
+            )
+        assert read == []
+        assert not (tmp_path / "out.tsv").exists()
+
+    @pytest.mark.parametrize("threshold", [80, np.float32(80.0), "80"])
+    def test_numbers_and_numeric_strings_are_accepted(self, threshold):
+        assert number([VH], score_threshold=threshold, ncpu=1)[0].chain_type == "H"
+
+
 def test_vnar_species_set_registered():
     """Sanity check: the guard's shark species set covers all 8 taxa carried by
     IMGT V-QUEST reference under Chondrichthyes/IG/. Guards against a preset

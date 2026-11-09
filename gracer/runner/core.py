@@ -79,7 +79,16 @@ def _resolve_score_threshold(threshold: float | None, backend: str) -> float | N
     sequence. igblast backends ignore the threshold; callers on those paths
     should not invoke this."""
     if threshold is not None:
-        return float(threshold)
+        # float() alone accepted True and failed on 'eighty' without naming
+        # the option, after the whole input had been read.
+        try:
+            if isinstance(threshold, bool):
+                raise TypeError
+            return float(threshold)
+        except (TypeError, ValueError):
+            raise ValueError(
+                f"score_threshold must be a number or None, not {threshold!r}"
+            ) from None
     if backend == "hmmer":
         return _DEFAULT_SCORE_THRESHOLD_HMMER
     return None
@@ -138,6 +147,8 @@ class _Call(NamedTuple):
     # The chain types hmmer/nw number: restrict, or the scheme's and the
     # definition's default when unset.
     chains: frozenset[str]
+    # Resolved to the backend's default (None on nw and igblast).
+    score_threshold: float | None
 
 
 def _validate_call(
@@ -149,6 +160,7 @@ def _validate_call(
     species: Iterable[str] | None,
     batch_size: int,
     ncpu: int | None,
+    score_threshold: float | None = None,
 ) -> _Call:
     """Check and resolve a call's options and check its input path before any
     input is read, so a typo fails at once rather than after a large file has
@@ -159,7 +171,9 @@ def _validate_call(
     cpus = _resolve_ncpu(ncpu)
     explicit = _as_chain_set(restrict)
     chains = explicit or _DEFAULT_ALLOW
+    threshold = None
     if backend in ("hmmer", "nw"):
+        threshold = _resolve_score_threshold(score_threshold, backend)
         scheme = _validate_scheme(scheme)
         cdr_definition = _validate_cdr_definition(cdr_definition, scheme)
         chains = _restrict_for_definition(
@@ -177,7 +191,7 @@ def _validate_call(
     # Last: it loads the germline data, or fails when there is no database,
     # which would hide any mistake above.
     canonical = _canonical_species(species)
-    return _Call(backend, cpus, canonical, explicit, scheme, cdr_definition, chains)
+    return _Call(backend, cpus, canonical, explicit, scheme, cdr_definition, chains, threshold)
 
 
 def _igblast_runner(backend: str) -> Callable[..., list[SequenceResult]]:
@@ -286,16 +300,14 @@ def _prepare_run(
     assign_germline: bool,
     assign_d_gene: bool,
     assign_c_gene: bool,
-    score_threshold: float | None,
     fill_fwr1: bool,
     mutations: bool = False,
     top_germlines: int = 0,
-) -> tuple[_NumberOpts, float | None]:
+) -> _NumberOpts:
     """Load the germline data for a hmmer/nw run, issue the
     filter notices and gather its numbering options. Shared by
     :func:`number` and :func:`_stream_iter`; the igblast backends never reach
     it."""
-    score_threshold = _resolve_score_threshold(score_threshold, call.backend)
     _ensure_loaded()
     # `species` filters the HMM/NW profile set as well as germline scoring.
     _maybe_warn_db_version()
@@ -313,7 +325,7 @@ def _prepare_run(
         mutations,
         top_germlines,
     )
-    return opts, score_threshold
+    return opts
 
 
 def number(
@@ -417,7 +429,15 @@ def number(
     """
     _validate_top_germlines(top_germlines)
     call = _validate_call(
-        sequences, backend, scheme, restrict, cdr_definition, species, batch_size, ncpu
+        sequences,
+        backend,
+        scheme,
+        restrict,
+        cdr_definition,
+        species,
+        batch_size,
+        ncpu,
+        score_threshold,
     )
     ncpu, species = call.ncpu, call.species
 
@@ -431,16 +451,10 @@ def number(
             _run_igblast(backend, sequence_ids, seqs, species, call.restrict, ncpu)
         )
 
-    opts, score_threshold = _prepare_run(
-        call,
-        assign_germline,
-        assign_d_gene,
-        assign_c_gene,
-        score_threshold,
-        fill_fwr1,
-        mutations,
-        top_germlines,
+    opts = _prepare_run(
+        call, assign_germline, assign_d_gene, assign_c_gene, fill_fwr1, mutations, top_germlines
     )
+    score_threshold = call.score_threshold
     scheme, restrict = opts.scheme, opts.restrict
 
     # Global dedup distinguishes number() from stream() (which dedups
@@ -575,7 +589,7 @@ def stream(
     # below runs nothing until it is consumed, and counting a file reads it.
     _validate_top_germlines(top_germlines)
     call = _validate_call(
-        input, backend, scheme, restrict, cdr_definition, species, batch_size, ncpu
+        input, backend, scheme, restrict, cdr_definition, species, batch_size, ncpu, score_threshold
     )
     return _stream_iter(
         _iter_id_seq_pairs(input, sequence_column),
@@ -586,7 +600,6 @@ def stream(
         fill_fwr1=fill_fwr1,
         mutations=mutations,
         top_germlines=top_germlines,
-        score_threshold=score_threshold,
         batch_size=batch_size,
         # A path can be counted before the walk starts, which lets the pool be
         # sized once rather than ramped. An iterable or generator cannot, and
@@ -604,7 +617,6 @@ def _stream_iter(
     fill_fwr1: bool = False,
     mutations: bool = False,
     top_germlines: int = 0,
-    score_threshold: float | None = None,
     batch_size: int = 2_000,
     _emit_rows: bool | None = None,
     _pool_holder: dict[str, Any] | None = None,
@@ -639,16 +651,10 @@ def _stream_iter(
             )
         return
 
-    opts, score_threshold = _prepare_run(
-        call,
-        assign_germline,
-        assign_d_gene,
-        assign_c_gene,
-        score_threshold,
-        fill_fwr1,
-        mutations,
-        top_germlines,
+    opts = _prepare_run(
+        call, assign_germline, assign_d_gene, assign_c_gene, fill_fwr1, mutations, top_germlines
     )
+    score_threshold = call.score_threshold
     scheme, restrict = opts.scheme, opts.restrict
 
     # Each warning is issued once per call, not once per batch.

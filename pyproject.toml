@@ -8,7 +8,9 @@ version = "1.0.0"
 description = "Numbering of antibody, TCR, VHH, and VNAR sequences with AIRR-style output"
 readme = "README.md"
 license = "BSD-3-Clause"
-authors = [{ name = "foo", email = "foo@bar.com" }]
+authors = [
+    { name = "Aretas Gaspariunas", email = "aretas.gaspariunas@alchemab.com" },
+]
 requires-python = ">=3.12"
 classifiers = [
     "Programming Language :: Python :: 3",
@@ -58,7 +60,7 @@ dev = ["pytest>=8", "mypy>=1.14", "ruff==0.17.0"]
 # from that file directly.
 
 [project.urls]
-Homepage = "https://www.foo.com"
+Homepage = "https://github.com/alchemab/gracer"
 
 [project.scripts]
 gracer = "gracer.cli.__main__:main"

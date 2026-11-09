@@ -112,3 +112,21 @@ def test_a_shared_v_read_without_its_j_is_alpha(backend):
 def test_a_restriction_to_one_locus_is_kept(reads):
     (delta,) = number([reads["delta"]], ncpu=1, restrict={"A"})
     assert delta.domains[0].chain_type == "A"
+
+
+# The δ chain of PDB 1YPZ (mouse G8 γδ TCR), on the shared TRAV4-4/DV10.
+G8_DELTA = (
+    "GDQVEQSPSALSLHEGTDSALRCNFTTTMRSVQWFRQNSRGSLISLFYLASGTKENGRLKSAFDSKERR"
+    "YSTLHIRDAQLEDSGTYFCAADTWHISEGYELGTDKLVFGQGTQVTVEPKSQPPAKPSVFIMKNGTNV"
+    "ACLVKDFYPKEVTISLRSSKKIVEFDPAIVISPSGKYSAVKLGQYGDSNSVTCSVQHNSETVHSTDFEAA"
+)
+
+
+@pytest.mark.parametrize("backend", ["hmmer", "nw"])
+def test_a_real_shared_v_delta_chain_is_delta(backend):
+    (r,) = number(
+        [G8_DELTA], backend=backend, ncpu=1, species=["Mus musculus"], assign_germline=True
+    )
+    d = r.domains[0]
+    assert d.chain_type == "D"
+    assert d.v_call.startswith("TRAV4-4/DV10") and d.j_call.startswith("TRDJ")

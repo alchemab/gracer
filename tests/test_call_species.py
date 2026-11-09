@@ -75,7 +75,8 @@ def test_species_are_read_from_every_chain_not_only_heavy(monkeypatch, tmp_path)
                 by_chain.pop(chain, None)
 
     germline = _load_database(monkeypatch, tmp_path, drop_ig)
-    assert germline.all_species == [HS]
+    # The test database's mouse has TCR loci only.
+    assert germline.all_species == [HS, "Mus musculus"]
     assert ("V", "B") in germline._germline_np
 
 

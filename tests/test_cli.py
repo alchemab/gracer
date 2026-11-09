@@ -762,7 +762,7 @@ class TestDbCommands:
         _validate_build_config(cfg)
         pinned = yaml.safe_load((Path(__file__).parent / "test_build_config.yml").read_text())
         assert [(s["label"], s["version"]) for s in cfg["gene_db"]["species"]] == [
-            ("Homo sapiens", pinned["gene_db"]["version"]),
+            (s["label"], pinned["gene_db"]["version"]) for s in pinned["gene_db"]["species"]
         ]
         assert cfg["build_info"]["hmm_sha256"]
 

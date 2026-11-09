@@ -2,8 +2,9 @@
 # builds are reproducible. The release is the production presets' GENE-DB pin
 # (_PRESET_GENEDB_VERSION in gracer/germline_db/builder/config.py), so the tests
 # see the germlines users get; test_build checks the two stay equal. A single
-# static GitHub-hosted file, no per-set REST round-trips. Only Homo sapiens is
-# included to keep build time short.
+# static GitHub-hosted file, no per-set REST round-trips. Homo sapiens for every
+# locus, and Mus musculus for the TCR loci: mouse TRG J genes reach IMGT 129, and
+# mouse uses many TRAV/DV genes in both TRA and TRD.
 schema_version: 1
 
 gene_db:
@@ -11,7 +12,9 @@ gene_db:
   version: "2026-09-14"
   species:
     - label: Homo sapiens
-      loci: [IGH, IGK, IGL, TRA, TRB, TRD]
+      loci: [IGH, IGK, IGL, TRA, TRB, TRG, TRD]
+    - label: Mus musculus
+      loci: [TRA, TRB, TRG, TRD]
 
 filters:
   exclude_pseudogenes: true  # Exclude pseudogenes (non-functional genes)

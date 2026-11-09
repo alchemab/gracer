@@ -429,3 +429,27 @@ def test_imgt_trg_fwr4_holds_129_and_other_chains_end_at_128():
     assert extract_regions(numbering, "imgt", "G")["fwr4"] == "FSP"
     # Elsewhere FWR4 ends at 128, which structure renumbering continues past.
     assert _REGION_DEFS[_region_key("imgt", "K")]["fwr4"] == (118, 128)
+
+
+# A human TRGV9 + TRGJP1 chain from germline, with the start of TRGC, and a
+# TRGJ1 chain (PDB 4LFH) whose FR4 ends at 127.
+_TRGJP1 = (
+    "AGHLEQPQISSTKTLSKTARLECVVSGITISATSVYWYRERPGEVIQFLVSISYDGTVRKESGIPSGKFEVDRIPETST"
+    "STLTIHNVEKQDIATYYCALWEVRQKIFAEGTKLIVTSPDKQLDADVSPKPTIFLPSIAETKLQKAG"
+)
+_TRGJ1 = (
+    "ETGSSNLEGGTKSVTRPTRSSAEITCDLTVINAFYIHWYLHQEGKAPQRLLYYDVSNSKDVLESGLSPGKYYTHTPRRWS"
+    "WILILRNLIENDSGVYYCATWDRGNPKTHYYKKLFGSGTTLVVTDKQLDADVSPKPTIFLPSIAETKLQKAG"
+)
+
+
+@pytest.mark.parametrize("backend", ["hmmer", "nw"])
+def test_trg_fr4_ends_where_its_j_does(backend):
+    jp1, j1 = (
+        r.domains[0]
+        for r in number(
+            [_TRGJP1, _TRGJ1], backend=backend, ncpu=1, species=["Homo sapiens"], restrict={"G"}
+        )
+    )
+    assert (jp1.fwr4_aa, jp1.numbering[-1]) == ("FAEGTKLIVTSP", ((129, " "), "P"))
+    assert (j1.fwr4_aa, j1.numbering[-1]) == ("FGSGTTLVVT", ((127, " "), "T"))

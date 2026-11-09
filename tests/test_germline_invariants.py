@@ -35,6 +35,21 @@ _J_118_EXCEPTIONS = {("A", "TRAJ35*01")}
 # from a translation of the ungapped one after the deletion.
 _NT_FRAMESHIFT_EXCEPTIONS = {("H", "IGHV5-10-1*02")}
 
+# Mouse alleles with a framework insertion (after IMGT 8 in TRAV13-3, after 85
+# in TRAV4-4/DV10, which TRD shares): the 128-column row has no position for
+# it, so the stored protein is one residue short of the gene. A read keeps the
+# residue, aligned as an insertion.
+_FRAMEWORK_INSERTION_EXCEPTIONS = {
+    ("A", "TRAV13D-3*02"),
+    ("A", "TRAV13N-3*01"),
+    ("A", "TRAV4-4/DV10*01"),
+    ("D", "TRAV4-4/DV10*01"),
+}
+
+# J alleles IMGT records without their 3' end: anchored on their motif, they
+# stop short of the chain's last J position (TRAJ45*02 ends FGKGTQLII).
+_J_3PRIME_PARTIAL = {("A", "TRAJ45*02")}
+
 
 @pytest.fixture(scope="module")
 def database():
@@ -98,7 +113,7 @@ def test_v_protein_matches_its_nucleotide_sequence(database):
     """The gapped protein is the stored nucleotide germline, translated."""
     bad = []
     for c, sp, a, s in _alleles(database, "V"):
-        if (c, a) in _NT_FRAMESHIFT_EXCEPTIONS:
+        if (c, a) in _NT_FRAMESHIFT_EXCEPTIONS | _FRAMEWORK_INSERTION_EXCEPTIONS:
             continue
         nt = database["V_nt"].get(c, {}).get(sp, {}).get(a)
         if nt is None:
@@ -123,7 +138,11 @@ def test_j_alleles_are_one_block_ending_where_the_chain_ends(database):
     for c, sp, a, s in _alleles(database, "J"):
         if len(s) != 128 or not re.fullmatch(r"-*[A-Z*]+-*", s):
             bad.append((c, sp, a, s))
-        elif c in _J_LAST_POSITION and len(s.rstrip("-")) != _J_LAST_POSITION[c]:
+        elif (
+            c in _J_LAST_POSITION
+            and (c, a) not in _J_3PRIME_PARTIAL
+            and len(s.rstrip("-")) != _J_LAST_POSITION[c]
+        ):
             bad.append((c, sp, a, s[108:]))
     assert not bad
 

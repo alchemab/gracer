@@ -274,13 +274,14 @@ def test_empty_filter_warns_and_returns_zero_domains(recwarn):
         "RFTISRDNSKNTLYLQMNSLRAEDTAVYYCAKGPYNWNDGFDVWGQGTLVTVSS"
     )
 
-    # Use TRG: the test build config includes IGH/IGK/IGL/TRA/TRB/TRD, so G
-    # is guaranteed absent regardless of fixture state.
+    # The test database's mouse has TCR loci only: mouse x IGH is empty.
     for _ in range(2):
         with pytest.warns(GracerWarning, match="profile filter eliminated every HMM") as caught:
-            results = number([igh], restrict=frozenset({"G"}), backend="nw")
+            results = number(
+                [igh], species=["Mus musculus"], restrict=frozenset({"H"}), backend="nw"
+            )
         assert len(results[0].domains) == 0
-        assert "'G'" in str(caught[0].message)
+        assert "intersection is empty" in str(caught[0].message)
 
     # Valid restrict must not warn.
     recwarn.clear()

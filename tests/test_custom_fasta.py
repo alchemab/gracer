@@ -407,6 +407,29 @@ class TestFormatAlignmentsCustomSpecies:
         else:
             assert called == {("IGHD6-13*01", None)}
 
+    @pytest.mark.parametrize("use_nt", [True, False])
+    def test_nucleotide_references_reach_the_igblastn_sections(self, tmp_path, use_nt):
+        """igblastn's database is built from database.json's *_nt sections,
+        which custom FASTA never filled: its nucleotide germlines were lost."""
+        from gracer.germline_db.alignments.formatting import main as fmt_main
+
+        fasta = tmp_path / "genes.fasta"
+        _write_fasta(fasta, "Felis catus", "H", use_nt=use_nt)
+        d_hdr = _imgt_header("X3", "IGHD6-13*01", "Felis catus", "D-REGION")
+        with open(fasta, "a") as fh:
+            fh.write(f">{d_hdr}\n{'GGTATAGCAGCAGCTGGTAC' if use_nt else 'GYSSSWY'}\n")
+        (tmp_path / "alignments").mkdir()
+        process_custom_fasta(fasta, tmp_path)
+        fmt_main(work_dir=tmp_path)
+
+        db = _formatted_db(tmp_path)
+        if use_nt:
+            assert db["V_nt"]["H"]["Felis catus"] == {"IGHV1-1*01": _make_nt_v_seq()}
+            assert db["J_nt"]["H"]["Felis catus"] == {"IGHJ1*01": _make_nt_j_seq()}
+            assert db["D_nt"]["H"]["Felis catus"] == {"IGHD6-13*01": "GGTATAGCAGCAGCTGGTAC"}
+        else:
+            assert "V_nt" not in db
+
     def test_conflicting_duplicate_allele_warns(self, tmp_path):
         from gracer.germline_db.alignments.formatting import read_alignment
         from gracer.germline_db.builder._common import _reporting

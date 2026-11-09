@@ -56,6 +56,14 @@ def test_csv_quotes_cells_holding_the_delimiter():
     assert text == 'a,"3,5"\n'
 
 
+@pytest.mark.parametrize("pos_cols", [[], ["1"]])
+def test_a_cell_holding_a_line_break_is_quoted(pos_cols):
+    # Python 3.12.0-3.12.2 quoted it only when the line terminator holds it.
+    cols = _cols(sequence_id=["a\nb"], v_call=["c\rd"])
+    text = delimited_text(cols, ["sequence_id", "v_call"], pos_cols, ",")
+    assert text == '"a\nb","c\rd"' + ("," if pos_cols else "") + "\n"
+
+
 def test_position_cells_dash_gaps_and_blank_the_unobserved():
     # '-' only inside the stretch the alignment covers; outside it (after the
     # last residue, or a row with no numbering at all) the cell is empty.

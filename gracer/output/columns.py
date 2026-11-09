@@ -285,8 +285,11 @@ def delimited_text(cols: Columns, meta_cols: list[str], pos_cols: list[str], sep
     stretch the row's alignment covers) or empty (outside it), and never need
     quoting, so each row's run of them is cut from one byte matrix."""
     sink = _Lines()
-    writer = csv.writer(sink, delimiter=sep, lineterminator="")
+    # Python 3.12.0-3.12.2 quote a field holding \r or \n only when the line
+    # terminator contains it, so give it both and cut it off each record.
+    writer = csv.writer(sink, delimiter=sep, lineterminator="\r\n")
     writer.writerows(zip(*(_meta_cells(cols.meta[c], c) for c in meta_cols)))
+    sink[:] = [line[:-2] for line in sink]
     if not pos_cols:
         return "".join(line + "\n" for line in sink)
     if len(meta_cols) == 1:

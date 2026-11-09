@@ -1,6 +1,6 @@
 build_info:
-  built_at: '2026-10-11T16:36:11Z'
-  database_sha256: 481a62c0418e2e23cf6f97682088c61d588baccaaa1823909c254c301c0831fe
+  built_at: '2026-11-09T00:32:15Z'
+  database_sha256: 4fb4192206efb340026fbc62e0e8359f4784b32fb27ff1aab708d91894e40698
   gracer_version: 1.0.0
   hmm_sha256: ccd401ef7a8ea13ab050801e5a581a2838b4334c3b562308121f915212bc41e1
 custom_fasta: []

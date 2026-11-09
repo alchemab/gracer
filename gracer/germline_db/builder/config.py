@@ -129,8 +129,10 @@ def _expand_presets(presets: list[str], latest: bool = False) -> dict[str, Any]:
     """Merge one or more presets into an in-memory build config dict.
 
     Presets are opaque: each contributes fixed OGRDB, GENE-DB, and/or V-QUEST
-    species lists. Duplicates across presets are silently allowed (no preset
-    overlaps today; merging preserves order).
+    species lists, merged in order. vertebrate repeats antibody's, vhh's and
+    vnar's entries, so an entry identical to one already merged is dropped:
+    otherwise ``--preset vnar --preset vertebrate`` fetched the same files
+    twice and listed them twice in the lockfile.
 
     *latest* resolves germlines against the newest upstream release instead of the
     versions pinned above.
@@ -149,7 +151,9 @@ def _expand_presets(presets: list[str], latest: bool = False) -> dict[str, Any]:
             ("gene_db", genedb_species),
             ("v_quest", vquest_species),
         ):
-            _dest.extend(p.get(_key, {}).get("species", []))
+            for entry in p.get(_key, {}).get("species", []):
+                if entry not in _dest:
+                    _dest.append(entry)
 
     genedb_version = "latest" if latest else _PRESET_GENEDB_VERSION
     vquest_version = "latest" if latest else _PRESET_VQUEST_VERSION

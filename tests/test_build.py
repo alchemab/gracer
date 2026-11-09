@@ -204,6 +204,17 @@ class TestExpandPresets:
         assert len(cfg["gene_db"]["species"]) == 4
         assert len(cfg["v_quest"]["species"]) == 1
 
+    def test_overlapping_presets_list_each_entry_once(self):
+        """vertebrate repeats vnar's and antibody's entries verbatim; merged
+        twice, the V-QUEST IGH files were fetched twice and the lockfile
+        listed both copies."""
+        alone = _expand_presets(["vertebrate"])
+        cfg = _expand_presets(["vnar", "antibody", "vertebrate"])
+        for source in ("gene_db", "v_quest"):
+            entries = cfg[source]["species"]
+            assert [e for i, e in enumerate(entries) if e in entries[:i]] == []
+            assert sorted(map(repr, entries)) == sorted(map(repr, alone[source]["species"]))
+
     def test_unknown_preset_errors(self):
         from gracer import DatabaseError
 

@@ -69,28 +69,3 @@ def test_read_cut_before_the_j_has_no_j_call(extra):
     assert d.germlines["v_gene"] is not None
     assert d.germlines["j_gene"] is None
     assert d.j_region is None
-
-
-class TestLoaderRetries:
-    """_ensure_loaded must not mark itself loaded before the data is in."""
-
-    @pytest.fixture
-    def fresh(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(germline, "_loaded", False)
-        for name in ("all_germlines", "_germline_np", "_dc_germlines_np"):
-            monkeypatch.setattr(germline, name, {})
-        monkeypatch.setattr(germline, "all_species", [])
-        return tmp_path / "database.json"
-
-    def test_missing_file_is_retried(self, fresh, monkeypatch):
-        monkeypatch.setattr(germline, "GERMLINE_JSON", fresh)
-        germline._ensure_loaded()
-        assert germline._loaded is False
-
-    def test_corrupt_file_raises_every_time(self, fresh, monkeypatch):
-        fresh.write_text("{not json")
-        monkeypatch.setattr(germline, "GERMLINE_JSON", fresh)
-        for _ in range(2):
-            with pytest.raises(ValueError):
-                germline._ensure_loaded()
-        assert germline._loaded is False

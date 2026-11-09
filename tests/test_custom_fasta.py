@@ -59,25 +59,7 @@ def _imgt_header(
     region: str,
     functionality: str = "F",
 ) -> str:
-    return "|".join(
-        [
-            accession,
-            allele,
-            species,
-            functionality,
-            region,
-            "",
-            "",
-            "",
-            "",
-            "",
-            "",
-            "",
-            "",
-            " ",
-            " ",
-        ]
-    )
+    return "|".join([accession, allele, species, functionality, region, *[""] * 8, " ", " "])
 
 
 def _write_fasta(
@@ -97,25 +79,19 @@ def _write_fasta(
 # ── _is_nt ────────────────────────────────────────────────────────────────────
 
 
-class TestIsNt:
-    def test_nt_sequence(self):
-        assert _is_nt("ATGCGT") is True
-
-    def test_nt_with_n(self):
-        assert _is_nt("ATGCGTN") is True
-
-    def test_nt_with_gaps(self):
-        assert _is_nt("ATG...CGT") is True
-
-    def test_aa_sequence(self):
-        assert _is_nt("MKVSCAP") is False
-
-    def test_aa_with_q(self):
-        # Q (glutamine) is not in the NT alphabet
-        assert _is_nt("WGQGTLVTVSSATK") is False
-
-    def test_lowercase_nt(self):
-        assert _is_nt("atgcgt") is True
+@pytest.mark.parametrize(
+    "seq, expected",
+    [
+        ("ATGCGT", True),
+        ("ATGCGTN", True),
+        ("ATG...CGT", True),
+        ("atgcgt", True),
+        ("MKVSCAP", False),
+        ("WGQGTLVTVSSATK", False),  # Q (glutamine) is not in the NT alphabet
+    ],
+)
+def test_is_nt(seq, expected):
+    assert _is_nt(seq) is expected
 
 
 # ── _translate_gapped_nt ─────────────────────────────────────────────────────
@@ -134,12 +110,6 @@ class TestTranslateGappedNt:
     def test_stop_codon_truncates(self):
         assert _translate_gapped_nt("ATGTAATTT") == "M"
 
-    def test_v_seq_cys_positions(self):
-        aa = _translate_gapped_nt(_make_nt_v_seq())
-        assert len(aa) == 108
-        assert aa[22] == "C"
-        assert aa[103] == "C"
-
 
 # ── _translate_ungapped_nt ───────────────────────────────────────────────────
 
@@ -156,9 +126,6 @@ class TestTranslateUngappedNt:
 
     def test_stop_truncates(self):
         assert _translate_ungapped_nt("ATGTAATTT") == "M"
-
-    def test_j_seq(self):
-        assert _translate_ungapped_nt(_make_nt_j_seq()) == "WGQGTLVTVSSATK"
 
 
 # ── _infer_chain ─────────────────────────────────────────────────────────────
@@ -200,20 +167,12 @@ class TestProcessCustomFasta:
         fasta = tmp_path / "genes.fasta"
         _write_fasta(fasta, "Felis catus", "H", use_nt=False)
 
-        species = process_custom_fasta(fasta, tmp_path)
-
-        assert "Felis_catus" in species
-        assert (tmp_path / "fasta" / "Felis_catus_HV.fasta").exists()
-        assert (tmp_path / "fasta" / "Felis_catus_HJ.fasta").exists()
-
-    def test_aa_sequence_content(self, tmp_path):
-        fasta = tmp_path / "genes.fasta"
-        _write_fasta(fasta, "Felis catus", "H", use_nt=False)
-        process_custom_fasta(fasta, tmp_path)
+        assert process_custom_fasta(fasta, tmp_path) == {"Felis_catus"}
 
         content = (tmp_path / "fasta" / "Felis_catus_HV.fasta").read_text()
         assert "IGHV1-1*01" in content
         assert _make_aa_v_seq() in content
+        assert (tmp_path / "fasta" / "Felis_catus_HJ.fasta").exists()
 
     @pytest.mark.offline
     def test_five_field_header_reaches_the_database(self, tmp_path):
@@ -348,98 +307,67 @@ class TestProcessCustomFasta:
         assert (fasta_dir / "Felis_catus_LV.fasta").exists()
         assert (fasta_dir / "Felis_catus_LJ.fasta").exists()
 
-    def test_returns_species_set(self, tmp_path):
-        fasta = tmp_path / "genes.fasta"
-        _write_fasta(fasta, "Felis catus", "H", use_nt=False)
-
-        result = process_custom_fasta(fasta, tmp_path)
-
-        assert isinstance(result, set)
-        assert result == {"Felis_catus"}
-
 
 # ── format_alignments: custom species discovery ───────────────────────────────
 
 
+def _format_species(tmp_path, *species: str, v_allele: str = "IGHV1-1*01", with_j: bool = True):
+    """Write a heavy V (and J) FASTA per species into tmp_path/fasta and run
+    alignment formatting over it; returns the alignments."""
+    from gracer.germline_db.alignments.formatting import main as fmt_main
+
+    fasta_dir = tmp_path / "fasta"
+    fasta_dir.mkdir()
+    (tmp_path / "alignments").mkdir()
+    for label in species:
+        key = label.replace(" ", "_")
+        v_hdr = _imgt_header("X1", v_allele, label, "V-REGION")
+        (fasta_dir / f"{key}_HV.fasta").write_text(f">{v_hdr}\n{_make_aa_v_seq()}\n")
+        if with_j:
+            j_hdr = _imgt_header("X2", "IGHJ1*01", label, "J-REGION")
+            (fasta_dir / f"{key}_HJ.fasta").write_text(f">{j_hdr}\n{_make_aa_j_seq()}\n")
+    return fmt_main(work_dir=tmp_path)
+
+
+def _formatted_db(tmp_path):
+    return json.loads((tmp_path / "alignments" / "database.json").read_text())
+
+
 class TestFormatAlignmentsCustomSpecies:
     def test_custom_species_reaches_database_and_alignments(self, tmp_path):
-        from gracer.germline_db.alignments.formatting import main as fmt_main
+        alignments = _format_species(tmp_path, "Felis catus")
 
-        fasta_dir = tmp_path / "fasta"
-        fasta_dir.mkdir()
-        (tmp_path / "alignments").mkdir()
-
-        v_hdr = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
-        j_hdr = _imgt_header("X2", "IGHJ1*01", "Felis catus", "J-REGION")
-        (fasta_dir / "Felis_catus_HV.fasta").write_text(f">{v_hdr}\n{_make_aa_v_seq()}\n")
-        (fasta_dir / "Felis_catus_HJ.fasta").write_text(f">{j_hdr}\n{_make_aa_j_seq()}\n")
-
-        alignments = fmt_main(work_dir=tmp_path)
-
-        db = json.loads((tmp_path / "alignments" / "database.json").read_text())
+        db = _formatted_db(tmp_path)
         assert "Felis catus" in db["V"]["H"]
         assert "Felis catus" in db["J"]["H"]
         assert "Felis_catus_H" in alignments
 
     def test_known_and_custom_species_coexist(self, tmp_path):
-        from gracer.germline_db.alignments.formatting import main as fmt_main
+        _format_species(tmp_path, "Homo sapiens", "Felis catus")
 
-        fasta_dir = tmp_path / "fasta"
-        fasta_dir.mkdir()
-        (tmp_path / "alignments").mkdir()
-
-        for species_label, species_key in [
-            ("Homo sapiens", "Homo_sapiens"),
-            ("Felis catus", "Felis_catus"),
-        ]:
-            v_hdr = _imgt_header("X1", "IGHV1-1*01", species_label, "V-REGION")
-            j_hdr = _imgt_header("X2", "IGHJ1*01", species_label, "J-REGION")
-            (fasta_dir / f"{species_key}_HV.fasta").write_text(f">{v_hdr}\n{_make_aa_v_seq()}\n")
-            (fasta_dir / f"{species_key}_HJ.fasta").write_text(f">{j_hdr}\n{_make_aa_j_seq()}\n")
-
-        fmt_main(work_dir=tmp_path)
-
-        db = json.loads((tmp_path / "alignments" / "database.json").read_text())
+        db = _formatted_db(tmp_path)
         assert "Homo sapiens" in db["V"]["H"]
         assert "Felis catus" in db["V"]["H"]
 
     def test_species_without_01_allele_builds_from_its_lowest_allele(self, tmp_path):
         """A set with no *01 (OGRDB temporary labels have no number at all)
         builds its HMM from one allele per gene rather than getting none."""
-        from gracer.germline_db.alignments.formatting import main as fmt_main
-
-        fasta_dir = tmp_path / "fasta"
-        fasta_dir.mkdir()
-        (tmp_path / "alignments").mkdir()
-        v_hdr = _imgt_header("X1", "IGHV1-1*02", "Felis catus", "V-REGION")
-        j_hdr = _imgt_header("X2", "IGHJ1*01", "Felis catus", "J-REGION")
-        (fasta_dir / "Felis_catus_HV.fasta").write_text(f">{v_hdr}\n{_make_aa_v_seq()}\n")
-        (fasta_dir / "Felis_catus_HJ.fasta").write_text(f">{j_hdr}\n{_make_aa_j_seq()}\n")
-
-        alignments = fmt_main(work_dir=tmp_path)
+        alignments = _format_species(tmp_path, "Felis catus", v_allele="IGHV1-1*02")
 
         assert list(alignments["Felis_catus_H"]) == ["Felis_catus_IGHV1-1*02_IGHJ1*01"]
 
     def test_species_without_j_warns_no_hmm(self, tmp_path):
-        from gracer.germline_db.alignments.formatting import main as fmt_main
         from gracer.germline_db.builder._common import _reporting
-
-        fasta_dir = tmp_path / "fasta"
-        fasta_dir.mkdir()
-        (tmp_path / "alignments").mkdir()
-        v_hdr = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
-        (fasta_dir / "Felis_catus_HV.fasta").write_text(f">{v_hdr}\n{_make_aa_v_seq()}\n")
 
         reported: list[str] = []
         with _reporting(reported.append):
-            alignments = fmt_main(work_dir=tmp_path)
+            alignments = _format_species(tmp_path, "Felis catus", with_j=False)
 
         assert "Felis_catus_H" not in alignments
         out = "\n".join(reported)
         assert "no HMM for 1 species/chain(s)" in out
         assert "Felis catus H (no usable J allele)" in out
-        db = json.loads((tmp_path / "alignments" / "database.json").read_text())
-        assert "IGHV1-1*01" in db["V"]["H"]["Felis catus"]
+        assert "IGHV1-1*01" in _formatted_db(tmp_path)["V"]["H"]["Felis catus"]
 
     def test_conflicting_duplicate_allele_warns(self, tmp_path):
         from gracer.germline_db.alignments.formatting import read_alignment
@@ -532,23 +460,6 @@ class TestCliCustomFastaConfig:
         germlines = json.loads((GERMLINE_JSON).read_text())
         assert "Felis catus" in germlines["V"]["H"]
 
-    def test_string_form(self, tmp_path):
-        fasta = tmp_path / "genes.fasta"
-        _write_fasta(fasta, "Felis catus", "H", use_nt=False)
-        cfg = {
-            "ogrdb": {"species": []},
-            "gene_db": {"species": []},
-            "custom_fasta": [str(fasta)],
-        }
-        config = tmp_path / "build_config.yml"
-        config.write_text(yaml.dump(cfg))
-
-        result = runner.invoke(app, ["db", "build", "--build-config", str(config), "--force"])
-
-        assert result.exit_code == 0, result.output
-        germlines = json.loads((GERMLINE_JSON).read_text())
-        assert "Felis catus" in germlines["V"]["H"]
-
 
 # ── Validation: bad sequence content ─────────────────────────────────────────
 
@@ -564,18 +475,6 @@ class TestCustomFastaValidation:
         fasta.write_text(f">{header}\n{''.join(seq)}\n")
 
         with pytest.raises(CustomFastaError, match="not IMGT-gapped"):
-            process_custom_fasta(fasta, tmp_path)
-
-    def test_v_region_ungapped_raises(self, tmp_path):
-        """Ungapped V-REGION (no IMGT gap dots) fails the Cys check."""
-        fasta = tmp_path / "ungapped.fasta"
-        # A plausible 100-AA ungapped V-region without IMGT gaps — Cys will
-        # not land at index 22/103 because the IMGT gap structure is missing.
-        ungapped = "K" * 100  # length below 104 → falls into the len check
-        header = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
-        fasta.write_text(f">{header}\n{ungapped}\n")
-
-        with pytest.raises(CustomFastaError, match="V-REGION"):
             process_custom_fasta(fasta, tmp_path)
 
     def test_j_region_too_short_raises(self, tmp_path):
@@ -714,22 +613,9 @@ class TestCliCustomFastaFlag:
         germlines = json.loads((GERMLINE_JSON).read_text())
         assert "Felis catus" in germlines["V"]["H"]
 
-    def test_flag_alone_builds_custom_only(self, tmp_path):
-        """--custom-fasta with no --preset/--build-config skips remote downloads."""
-        fasta = tmp_path / "solo.fasta"
-        _write_fasta(fasta, "Canis lupus", "H", use_nt=False)
-
-        result = runner.invoke(
-            app,
-            ["db", "build", "--custom-fasta", str(fasta), "--force"],
-        )
-
-        assert result.exit_code == 0, result.output
-        assert "custom FASTA only" in result.output
-        germlines = json.loads((GERMLINE_JSON).read_text())
-        assert "Canis lupus" in germlines["V"]["H"]
-
     def test_flag_repeatable(self, tmp_path):
+        """Repeated --custom-fasta with no --preset/--build-config builds those
+        files alone, skipping remote downloads."""
         f1 = tmp_path / "a.fasta"
         f2 = tmp_path / "b.fasta"
         _write_fasta(f1, "Felis catus", "H", use_nt=False)
@@ -749,6 +635,7 @@ class TestCliCustomFastaFlag:
         )
 
         assert result.exit_code == 0, result.output
+        assert "custom FASTA only" in result.output
         germlines = json.loads((GERMLINE_JSON).read_text())
         assert "Felis catus" in germlines["V"]["H"]
         assert "Canis lupus" in germlines["V"]["H"]

@@ -196,17 +196,18 @@ def _germline(allele: str) -> tuple[str, str]:
 
 
 @pytest.mark.parametrize("backend", ["hmmer", "nw"])
-@pytest.mark.parametrize("assign_germline", [False, True])
-def test_trav12_1_keeps_its_cdr2(backend, assign_germline):
+def test_trav12_1_keeps_its_cdr2_with_germline_assignment(backend):
     # IMGT gaps 66 on TRAV12-1 and nearly every other TRAV fills it; the
-    # consensus HMM moved CDR2's last residue into FWR3.
+    # consensus HMM moved CDR2's last residue into FWR3. Without
+    # assign_germline, test_outlier_germline_numbers_in_its_imgt_gapping
+    # pins the whole numbering.
     _, seq = _germline("TRAV12-1*01")
     (d,) = number(
         [seq],
         backend=backend,
         species=["Homo sapiens"],
         restrict={"A"},
-        assign_germline=assign_germline,
+        assign_germline=True,
         ncpu=1,
     )[0].domains
     assert d.cdr2_aa == "VYSSGN"
@@ -259,18 +260,14 @@ def test_one_hot_match_counts_equal_the_elementwise_ones():
     assert np.array_equal(_match_counts(query, _encoding(matrix)), want)
 
 
-def test_heavy_chain_in_its_layout_is_unchanged():
+def test_heavy_chain_in_its_layout_is_unchanged(monkeypatch):
     from _data import VH
 
     import gracer.runner.domains as domains
 
     with_step = number([VH], ncpu=1)[0].domains[0].numbering
-    original = domains._apply_germline_layouts
-    domains._apply_germline_layouts = lambda *a: None
-    try:
-        without = number([VH], ncpu=1)[0].domains[0].numbering
-    finally:
-        domains._apply_germline_layouts = original
+    monkeypatch.setattr(domains, "_apply_germline_layouts", lambda *a: None)
+    without = number([VH], ncpu=1)[0].domains[0].numbering
     assert list(with_step) == list(without)
 
 

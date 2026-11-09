@@ -45,6 +45,7 @@ def _point_loader_at(monkeypatch, path):
         ("_dc_germlines_np", {}),
         ("_species_mask_cache", {}),
         ("_j_motif_cache", {}),
+        ("_j_end_cache", {}),
         ("_encoding_cache", {}),
     ):
         monkeypatch.setattr(germline, name, empty)
@@ -95,6 +96,26 @@ def test_a_failed_load_is_retried_from_scratch(monkeypatch, tmp_path):
     germline._ensure_loaded()
     assert germline.all_species == [HS]
     assert ("V", "H") in germline._germline_np
+
+
+@pytest.mark.offline
+def test_a_missing_database_is_retried(monkeypatch, tmp_path):
+    germline = _point_loader_at(monkeypatch, tmp_path / "database.json")
+    germline._ensure_loaded()
+    assert not germline._loaded
+
+
+@pytest.mark.offline
+def test_a_corrupt_database_raises_every_time(monkeypatch, tmp_path):
+    """Invalid JSON fails before the matrix build, so it never reaches the
+    partial-load cleanup the test above covers."""
+    path = tmp_path / "database.json"
+    path.write_text("{not json")
+    germline = _point_loader_at(monkeypatch, path)
+    for _ in range(2):
+        with pytest.raises(ValueError):
+            germline._ensure_loaded()
+    assert not germline._loaded
 
 
 def test_no_j_call_when_the_v_species_has_no_j_genes(monkeypatch, tmp_path):

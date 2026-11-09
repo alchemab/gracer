@@ -396,3 +396,36 @@ def test_batch_recodes_a_repeated_label():
     labels = [pos for pos, aa in got[0] if aa != "-"]
     assert len(labels) == len(set(labels)) == 12
     assert list(other[0]) == number_imgt(plain, seq)[0]
+
+
+def _fr4(states, seq, chain):
+    sv = StateVector.from_pairs(
+        [((s, "m"), i) for i, s in enumerate(states)] + [((128, "d"), None)] * (128 not in states)
+    )
+    numbering, _s, end = _number(sv, seq, "imgt", chain)
+    return [(p[0], aa) for p, aa in numbering if aa != "-"][-2:], end
+
+
+def test_imgt_trg_numbers_a_twelfth_fr4_residue_129():
+    # Human TRGJP1 FR4 is FAEGTKLIVTSP (IMGT 118-129); the aligners stop at
+    # 128, so the P after a filled 128 is 129. Only on TRG: a TRA J filling
+    # 128 ends there, and the next residue starts TRAC.
+    fr4 = "FAEGTKLIVTSP"
+    states = list(range(118, 129))
+    assert _fr4(states, fr4, "G") == ([(128, "S"), (129, "P")], 11)
+    assert _fr4(states, fr4, "A") == ([(127, "T"), (128, "S")], 10)
+
+
+def test_imgt_trg_with_128_empty_ends_at_127():
+    # TRGJ1 FR4 is FGSGTTLVVT (118-127); the D after it starts TRGC.
+    numbering, end = _fr4(list(range(118, 128)), "FGSGTTLVVTD", "G")
+    assert numbering == [(126, "V"), (127, "T")] and end == 9
+
+
+def test_imgt_trg_fwr4_holds_129_and_other_chains_end_at_128():
+    from gracer.output.regions import _REGION_DEFS, _region_key, extract_regions
+
+    numbering = [((118, " "), "F"), ((128, " "), "S"), ((129, " "), "P")]
+    assert extract_regions(numbering, "imgt", "G")["fwr4"] == "FSP"
+    # Elsewhere FWR4 ends at 128, which structure renumbering continues past.
+    assert _REGION_DEFS[_region_key("imgt", "K")]["fwr4"] == (118, 128)

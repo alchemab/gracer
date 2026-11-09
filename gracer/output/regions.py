@@ -20,6 +20,16 @@ _REGION_DEFS: dict[str, dict[str, tuple[int, int]]] = {
         "cdr3": (105, 117),
         "fwr4": (118, 128),
     },
+    # TRG J genes with a 12-residue FR4 reach IMGT 129 (tables.IMGT_TRG).
+    "imgt_G": {
+        "fwr1": (1, 26),
+        "cdr1": (27, 38),
+        "fwr2": (39, 55),
+        "cdr2": (56, 65),
+        "fwr3": (66, 104),
+        "cdr3": (105, 117),
+        "fwr4": (118, 129),
+    },
     # Chothia CDRs as bioinf.org.uk/abs/info.html publishes them since its
     # 2021-06-28 revision, which replaced a wider interpretation with a
     # consensus across the Chothia papers. The superseded set is kept below as
@@ -219,9 +229,12 @@ for _key, _pos_to_region in _POS_TO_REGION.items():
 
 
 def _region_key(scheme: str, chain_type: str) -> str:
-    """The _REGION_DEFS key: IMGT and AHo are chain-agnostic, the other
-    schemes (and the Contact and North definitions) split heavy from light (any non-H
-    chain uses the light set)."""
+    """The _REGION_DEFS key: IMGT and AHo are chain-agnostic but for IMGT's
+    TRG, whose FWR4 can reach 129; the other schemes (and the Contact and
+    North definitions) split heavy from light (any non-H chain uses the light
+    set)."""
+    if scheme == "imgt" and chain_type == "G":
+        return "imgt_G"
     if scheme in ("imgt", "aho"):
         return scheme
     return f"{scheme}_{'H' if chain_type == 'H' else 'L'}"

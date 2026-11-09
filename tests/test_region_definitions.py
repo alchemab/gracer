@@ -41,6 +41,16 @@ EXPECTED: dict[str, dict[str, tuple[int, int]]] = {
         "cdr3": (105, 117),
         "fwr4": (118, 128),
     },
+    # FR4-IMGT runs to at most 129; on TRG, 12-residue J genes reach it.
+    "imgt_G": {
+        "fwr1": (1, 26),
+        "cdr1": (27, 38),
+        "fwr2": (39, 55),
+        "cdr2": (56, 65),
+        "fwr3": (66, 104),
+        "cdr3": (105, 117),
+        "fwr4": (118, 129),
+    },
     "chothia_H": {
         "fwr1": (1, 25),
         "cdr1": (26, 32),

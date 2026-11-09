@@ -2,7 +2,7 @@
 
 | Scheme | Chains | Notes |
 | --- | --- | --- |
-| IMGT | All (IG + TR) | 128 positions; structurally equivalent across all receptor types |
+| IMGT | All (IG + TR) | 128 positions (129 on TRG J genes with a 12-residue FR4); structurally equivalent across all receptor types |
 | Chothia | IG only | Insertions placed at CDRH1 per Chothia definition |
 | Kabat | IG only | Classic Kabat insertion placement |
 | Martin | IG only | Enhanced Chothia; framework insertion positions differ from Chothia |
@@ -18,6 +18,7 @@ can be paired with any numbering. By default gracer pairs them as below
 | Scheme | Chain | FWR1 | CDR1 | FWR2 | CDR2 | FWR3 | CDR3 | FWR4 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | IMGT | H / L | 1–26 | 27–38 | 39–55 | 56–65 | 66–104 | 105–117 | 118–128 |
+| IMGT | TRG | 1–26 | 27–38 | 39–55 | 56–65 | 66–104 | 105–117 | 118–129 |
 | Chothia | H | 1–25 | 26–32 | 33–51 | 52–56 | 57–95 | 96–101 | 102–113 |
 | Chothia | L | 1–25 | 26–32 | 33–49 | 50–52 | 53–90 | 91–96 | 97–108 |
 | Chothia-legacy | H | 1–25 | 26–32 | 33–51 | 52–56 | 57–94 | 95–102 | 103–113 |
@@ -31,6 +32,14 @@ can be paired with any numbering. By default gracer pairs them as below
 Insertion positions (`31A`, `31B`, …) take the region of their base position,
 so a Kabat CDRH1 with insertions at 35A–35C is wholly CDRH1, and a Chothia
 CDRH3 with a 100A–100Z cluster is wholly CDRH3.
+
+**IMGT 129.** FR4-IMGT runs from 118 to at most 129. The alignment stops at
+128, so on TRG a filled 128 is followed by 129: the twelfth FR4 residue of
+human TRGJP1/TRGJP2 (`FAEGTKLIVTSP`) and mouse TRGJ1–4. Human TRGJ1, TRGJ2
+and TRGJP end at 127 and leave 128 empty. Other loci end at 128: their
+11-residue J genes fill 128 too, so a filled 128 does not tell them apart from
+the one 12-residue J (mouse TRAJ35), whose last residue goes unnumbered. AHo
+stops at 149, IMGT 128's place, so it has no position for the residue.
 
 **Chothia.** The Chothia CDR definition has drifted across the literature:
 Chothia & Lesk (1987), Al-Lazikani et al. (1997), the Martin/AbNum

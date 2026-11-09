@@ -93,11 +93,11 @@ class Scheme:
     name: str
     regions: tuple[Region, ...]
     insertion_states: frozenset[int] = frozenset()
-    #: AHo numbers one residue past the end of the IMGT domain: when this
-    #: position's predecessor is the last numbered residue and the sequence
-    #: carries on, the next residue takes it, unless it is a stop (*): a stop
-    #: after a complete light chain's last J residue is the translated
-    #: constant region or a tag, not part of the domain.
+    #: One residue past the aligners' last state (AHo's 149, IMGT's 129 on
+    #: TRG): when this position's predecessor is the last numbered residue and
+    #: the sequence carries on, the next residue takes it, unless it is a stop
+    #: (*): a stop after a complete light chain's last J residue is the
+    #: translated constant region or a tag, not part of the domain.
     extend_to: int | None = None
     #: The chain's IMGT states that most germline V genes leave empty (see
     #: :data:`USUAL_GAPS`). An :class:`Anchored` region the alignment starts or
@@ -208,6 +208,13 @@ IMGT = Scheme(
         Region(118),
     ),
 )
+
+# FR4-IMGT runs from 118 to at most 129 (12 residues), which the aligners'
+# 128 states stop short of. TRG J genes either leave 128 empty (human TRGJ1,
+# TRGJ2, TRGJP: FR4 ends at 127, then TRGC) or fill it and carry one residue
+# more (human TRGJP1/P2, mouse TRGJ1-4), so on TRG a filled 128 means the
+# next residue is 129. Not on TRA: its 11-residue J genes fill 128 too.
+IMGT_TRG = replace(IMGT, extend_to=129)
 
 
 # ── Chothia, Kabat, Martin ────────────────────────────────────────────────────
@@ -422,7 +429,7 @@ _HEAVY_LIGHT = {
 #: scheme name → chain type → table. A missing chain means the scheme does
 #: not define positions for it (Chothia, Kabat and Martin cover IG only).
 SCHEMES: dict[str, dict[str, Scheme]] = {
-    "imgt": dict.fromkeys(_ALL_CHAINS, IMGT),
+    "imgt": {c: IMGT_TRG if c == "G" else IMGT for c in _ALL_CHAINS},
     "aho": {c: _aho(c) for c in _ALL_CHAINS},
     **{
         name: {

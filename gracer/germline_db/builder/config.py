@@ -1,6 +1,8 @@
 """Build configs: the presets, validation of a config or lockfile, and
 resolving which one a build uses."""
 
+import difflib
+import re
 from importlib.metadata import version as _pkg_version
 from pathlib import Path
 from typing import Any
@@ -141,46 +143,36 @@ def _expand_presets(presets: list[str], latest: bool = False) -> dict[str, Any]:
     if unknown:
         _fail(f"Unknown preset(s) {unknown}. Choose from: {list(VALID_PRESETS)}.")
 
-    ogrdb_species: list[dict[str, Any]] = []
-    genedb_species: list[dict[str, Any]] = []
-    vquest_species: list[dict[str, Any]] = []
+    pinned = {
+        "ogrdb": "latest",
+        "gene_db": _PRESET_GENEDB_VERSION,
+        "v_quest": _PRESET_VQUEST_VERSION,
+    }
+    species: dict[str, list[dict[str, Any]]] = {source: [] for source in pinned}
     for name in presets:
-        p = _PRESETS[name]
-        for _key, _dest in (
-            ("ogrdb", ogrdb_species),
-            ("gene_db", genedb_species),
-            ("v_quest", vquest_species),
-        ):
-            for entry in p.get(_key, {}).get("species", []):
-                if entry not in _dest:
-                    _dest.append(entry)
+        for source, merged in species.items():
+            for entry in _PRESETS[name].get(source, {}).get("species", []):
+                if entry not in merged:
+                    merged.append(entry)
 
-    genedb_version = "latest" if latest else _PRESET_GENEDB_VERSION
-    vquest_version = "latest" if latest else _PRESET_VQUEST_VERSION
-
-    v_quest_cfg: dict[str, Any]
-    if vquest_species:
-        v_quest_cfg = {"enabled": True, "version": vquest_version, "species": vquest_species}
-    else:
-        v_quest_cfg = {"enabled": False}
-
-    cfg: dict[str, Any] = {
+    sources = {
+        source: (
+            {
+                "enabled": True,
+                "version": "latest" if latest else version,
+                "species": species[source],
+            }
+            if species[source]
+            else {"enabled": False}
+        )
+        for source, version in pinned.items()
+    }
+    return {
         "schema_version": 1,
         "filters": {"exclude_pseudogenes": True, "exclude_partial": "5prime"},
-        "ogrdb": (
-            {"enabled": True, "version": "latest", "species": ogrdb_species}
-            if ogrdb_species
-            else {"enabled": False}
-        ),
-        "gene_db": (
-            {"enabled": True, "version": genedb_version, "species": genedb_species}
-            if genedb_species
-            else {"enabled": False}
-        ),
-        "v_quest": v_quest_cfg,
+        **sources,
         "custom_fasta": [],
     }
-    return cfg
 
 
 def _describe_type(value: Any) -> str:
@@ -308,6 +300,13 @@ _TOP_LEVEL_KEYS = frozenset(
     {"schema_version", "filters", "ogrdb", "gene_db", "v_quest", "custom_fasta", "build_info"}
 )
 _FILTER_KEYS = frozenset({"exclude_pseudogenes", "exclude_partial"})
+# The remote sources, in the order they are checked and fetched, with the name
+# their error messages give them.
+_REMOTE_SOURCES = (
+    ("ogrdb", "OGRDB"),
+    ("gene_db", "IMGT/GENE-DB"),
+    ("v_quest", "V-QUEST reference"),
+)
 _SOURCE_KEYS = frozenset({"enabled", "version", "species"})
 _SPECIES_KEYS = {
     "gene_db": frozenset({"label", "loci", "version"}),
@@ -320,7 +319,6 @@ _CUSTOM_FASTA_KEYS = frozenset({"path", "sequence_type", "sha256"})
 def _check_keys(mapping: dict[str, Any], allowed: frozenset[str], what: str) -> None:
     """Fail on a key *mapping* has that *allowed* does not, naming the
     closest allowed key when it looks like a typo."""
-    import difflib
 
     for key in mapping:
         if key in allowed:
@@ -332,8 +330,6 @@ def _check_keys(mapping: dict[str, Any], allowed: frozenset[str], what: str) -> 
 
 def _validate_build_config(cfg: dict[str, Any]) -> None:
     """Validate build config; raises DatabaseError on hard errors."""
-    import re
-
     if cfg is None:
         _fail(
             "build config is empty. It must be a mapping with at least one "
@@ -361,13 +357,6 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
     _check_keys(filters_cfg, _FILTER_KEYS, "filters")
     _check_bool(filters_cfg, "exclude_pseudogenes", "filters.exclude_pseudogenes")
     _partial_mode(filters_cfg.get("exclude_partial", "5prime"))
-    for _src_name, _src_cfg in (
-        ("ogrdb", ogrdb_cfg),
-        ("gene_db", gene_db_cfg),
-        ("v_quest", v_quest_cfg),
-    ):
-        _check_keys(_src_cfg, _SOURCE_KEYS, _src_name)
-        _check_bool(_src_cfg, "enabled", f"{_src_name}.enabled")
 
     custom_fasta = cfg.get("custom_fasta")
     if custom_fasta is not None and not isinstance(custom_fasta, list):
@@ -388,71 +377,59 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
                     f'"nt" or "aa", got {item["sequence_type"]!r}.'
                 )
 
-    for _src_name, _src_cfg in (
-        ("ogrdb", ogrdb_cfg),
-        ("gene_db", gene_db_cfg),
-        ("v_quest", v_quest_cfg),
-    ):
-        _require_species_list(_src_cfg.get("species"), f"{_src_name}.species")
-        if _src_cfg.get("enabled", False) and not _src_cfg.get("species"):
-            _fail(f"{_src_name}.enabled is true but {_src_name}.species is empty or missing.")
-
-    # Reverse trap: species listed but not enabled. A disabled source is
-    # skipped, so this is almost always a config mistake.
-    for _src_name, _src_cfg, _src_label in (
-        ("ogrdb", ogrdb_cfg, "OGRDB"),
-        ("gene_db", gene_db_cfg, "IMGT/GENE-DB"),
-        ("v_quest", v_quest_cfg, "V-QUEST reference"),
-    ):
-        if _src_cfg.get("species") and not _src_cfg.get("enabled", False):
+    sources = {"ogrdb": ogrdb_cfg, "gene_db": gene_db_cfg, "v_quest": v_quest_cfg}
+    for name, title in _REMOTE_SOURCES:
+        src = sources[name]
+        _check_keys(src, _SOURCE_KEYS, name)
+        _check_bool(src, "enabled", f"{name}.enabled")
+        species = src.get("species")
+        _require_species_list(species, f"{name}.species")
+        enabled = src.get("enabled", False)
+        if enabled and not species:
+            _fail(f"{name}.enabled is true but {name}.species is empty or missing.")
+        # The reverse: a disabled source is skipped, so species listed under
+        # one is almost always a config mistake.
+        if species and not enabled:
             _fail(
-                f"{_src_name}.species is populated but {_src_name}.enabled is not true; "
-                f"{_src_label} would be silently skipped. Add `enabled: true` under "
-                f"{_src_name}, or remove the species list if this section is "
+                f"{name}.species is populated but {name}.enabled is not true; "
+                f"{title} would be silently skipped. Add `enabled: true` under "
+                f"{name}, or remove the species list if this section is "
                 "intentionally disabled."
             )
-
-    ogrdb_version = ogrdb_cfg.get("version", "latest")
-    if ogrdb_version != "latest" and not (isinstance(ogrdb_version, int) and ogrdb_version > 0):
-        _fail(f'ogrdb.version must be a positive integer or "latest", got {ogrdb_version!r}.')
-
-    for _src_name, _src_cfg in (("gene_db", gene_db_cfg), ("v_quest", v_quest_cfg)):
-        _ver_re, _ver_hint = _VERSION_FORMATS[_src_name]
-        _version = str(_src_cfg.get("version", "latest"))
-        if _version != "latest" and not re.match(_ver_re, _version):
-            _fail(f"{_src_name}.version must be {_ver_hint}, got {_version!r}.")
-
-    # Per-item checks, in source order. ogrdb has no per-species version syntax
-    # to police.
-    for _src_name, _src_cfg in (
-        ("ogrdb", ogrdb_cfg),
-        ("gene_db", gene_db_cfg),
-        ("v_quest", v_quest_cfg),
-    ):
-        for item in _src_cfg.get("species") or []:
-            _check_species_item(item, f"{_src_name}.species")
+        _check_version(name, src.get("version", "latest"), f"{name}.version")
+        for item in species or []:
+            _check_species_item(item, f"{name}.species")
             if not isinstance(item, dict):
                 continue
-            _check_keys(item, _SPECIES_KEYS[_src_name], f"{_src_name}.species entries")
+            _check_keys(item, _SPECIES_KEYS[name], f"{name}.species entries")
             # After _check_keys, so a `lable:` typo still gets its hint. Each
             # source otherwise failed differently and only after network work.
             label = item.get("label")
             if not isinstance(label, str) or not label.strip():
                 _fail(
-                    f"{_src_name}.species entry {item!r} has no 'label'; "
-                    "every species entry names one."
+                    f"{name}.species entry {item!r} has no 'label'; every species entry names one."
                 )
-            _check_loci(item, f"{_src_name}.species")
-            per_ver = item.get("version")
-            if _src_name not in _VERSION_FORMATS or per_ver is None:
-                continue
-            _ver_re, _ver_hint = _VERSION_FORMATS[_src_name]
-            per_ver_str = str(per_ver)
-            if per_ver_str != "latest" and not re.match(_ver_re, per_ver_str):
-                _fail(
-                    f"{_src_name} species version for {item.get('label')!r} "
-                    f"must be {_ver_hint}, got {per_ver_str!r}."
-                )
+            _check_loci(item, f"{name}.species")
+            # A per-species version of None inherits the source's (steps.py).
+            # OGRDB pins sets, not species, so has no per-species version.
+            if name != "ogrdb" and item.get("version") is not None:
+                _check_version(name, item["version"], f"{name} species version for {label!r}")
+
+
+def _check_version(source: str, value: Any, what: str) -> None:
+    """Fail unless *value* is a version *source* takes: "latest", an OGRDB set
+    number, or a GENE-DB / V-QUEST release in its format. *what* names it.
+    str() first, so an unquoted YAML date passes."""
+    if source == "ogrdb":
+        if value != "latest" and (
+            isinstance(value, bool) or not isinstance(value, int) or value <= 0
+        ):
+            _fail(f'{what} must be a positive integer or "latest", got {value!r}.')
+        return
+    pattern, hint = _VERSION_FORMATS[source]
+    text = str(value)
+    if text != "latest" and not re.match(pattern, text):
+        _fail(f"{what} must be {hint}, got {text!r}.")
 
 
 def _resolve_config(

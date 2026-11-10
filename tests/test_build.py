@@ -574,6 +574,13 @@ class TestMalformedBuildConfig:
         with pytest.raises(DatabaseError, match="every species entry names one"):
             _validate_build_config({source: {"enabled": True, "species": [entry]}})
 
+    @pytest.mark.parametrize("version", [True, 0, -1, "3"])
+    def test_ogrdb_version_must_be_a_positive_integer(self, version):
+        """`version: true` used to pass (a bool is an int) and be read as set 1."""
+        cfg = {"ogrdb": {"enabled": True, "version": version, "species": ["Homo sapiens"]}}
+        with pytest.raises(DatabaseError, match="ogrdb.version must be a positive integer"):
+            _validate_build_config(cfg)
+
     def test_empty_config_file_via_cli(self, tmp_path):
         """An empty/comment-only build config fails cleanly through the CLI."""
         cfg = tmp_path / "empty.yml"

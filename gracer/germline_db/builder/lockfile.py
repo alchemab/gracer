@@ -9,7 +9,7 @@ from typing import Any
 import yaml
 
 from gracer.germline_db import require_database
-from gracer.germline_db.builder._common import _fail, _hash_file, _report
+from gracer.germline_db.builder._common import _fail, _hash_file, _report, _warn
 from gracer.germline_db.builder.steps import _Fetched, _SourcePlan
 from gracer.paths import DB_DIR as _DB_DIR
 
@@ -90,8 +90,8 @@ def _check_reproduces(
             _report("[green]Reproduced the lockfile:[/green] database hashes match.")
         # An identical database says nothing about the code that reads it.
         if other_gracer:
-            _report(
-                f"[yellow]Warning:[/yellow] this lockfile was written by gracer "
+            _warn(
+                f"this lockfile was written by gracer "
                 f"{expected_ver} and you are running {this_version}. The database "
                 f"is identical, but numbering and annotation may still differ "
                 f"because the code that reads it has changed."
@@ -111,7 +111,7 @@ def _check_reproduces(
         + f"\n{cause}"
     )
     if allow_mismatch:
-        _report(f"[yellow]Warning:[/yellow] {message}\nInstalling it anyway (allow_mismatch).")
+        _warn(f"{message}\nInstalling it anyway (allow_mismatch).")
         return
     _fail(
         f"{message}\nThe installed database was left unchanged. To install this "

@@ -20,7 +20,7 @@ import yaml
 
 from gracer.exceptions import DatabaseError
 from gracer.germline_db import require_database
-from gracer.germline_db.builder._common import _fail, _report, _Reporter, _reporting
+from gracer.germline_db.builder._common import _fail, _report, _Reporter, _reporting, _warn
 from gracer.germline_db.builder.config import _resolve_config
 from gracer.germline_db.builder.lockfile import (
     _LOCKFILE_NAME,
@@ -172,8 +172,8 @@ def _exclusive_build() -> Iterator[None]:
             # lock support and refuse the call outright. The build is as
             # safe there as it was before builds were locked: only two at
             # once into one directory can clash.
-            _report(
-                f"[yellow]Warning:[/yellow] the filesystem holding {_DB_DIR} "
+            _warn(
+                f"the filesystem holding {_DB_DIR} "
                 f"does not support file locking ({exc.strerror or exc}), so "
                 "concurrent builds into it are not prevented; run one at a time."
             )
@@ -229,10 +229,7 @@ def _keep_replaced_lockfile(text: str | None, new_build_info: dict[str, str]) ->
         if not dest.exists():
             dest.write_text(text, encoding="utf-8")
     except OSError as exc:
-        _report(
-            f"[yellow]Warning:[/yellow] could not keep the replaced database's "
-            f"lockfile in {_HISTORY_DIR}: {exc}"
-        )
+        _warn(f"could not keep the replaced database's lockfile in {_HISTORY_DIR}: {exc}")
         return
     _report(
         f"Previous database's lockfile kept at {dest}\n"
@@ -407,8 +404,8 @@ def _build_igblast_dbs(tmpdir: Path) -> None:
     had_igblast = _IGBLAST_DB_DIR.exists() or _IGBLAST_NT_DB_DIR.exists()
     if not shutil.which("makeblastdb"):
         if had_igblast:
-            _report(
-                "[yellow]Warning:[/yellow] removing the previous IgBLAST databases, "
+            _warn(
+                "removing the previous IgBLAST databases, "
                 "which were built from the replaced germlines, and cannot rebuild "
                 "them: makeblastdb is not on PATH. They are needed only for the "
                 "igblastp/igblastn backends; put NCBI BLAST+ on PATH and rebuild to "
@@ -436,7 +433,7 @@ def _build_igblast_dbs(tmpdir: Path) -> None:
             # protein database and igblastn only the nucleotide one, so a
             # failure drops just its own.
             shutil.rmtree(out_dir, ignore_errors=True)
-            _report(f"[yellow]Warning:[/yellow] IgBLAST {kind} database build failed: {exc}")
+            _warn(f"IgBLAST {kind} database build failed: {exc}")
 
 
 def build_database(

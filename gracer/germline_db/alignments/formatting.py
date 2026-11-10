@@ -45,7 +45,7 @@ from .._imgt import (
     d_stops_excluded,
     excluded_by_filters,
 )
-from ..builder._common import _examples, _report
+from ..builder._common import _examples, _report, _warn
 from . import regap
 from .regap import Alignments, GeneDict
 
@@ -127,15 +127,12 @@ def read_alignment(
                     conflicting[key] = None
                 records[key] = sequence
             except KeyError:
-                _report(
-                    f"  [yellow]Warning:[/yellow] skipped a record with a malformed "
-                    f"header in {Path(input_file).name}"
-                )
+                _warn(f"skipped a record with a malformed header in {Path(input_file).name}")
                 continue
     if conflicting:
         names = ", ".join(f"{allele} ({species})" for species, allele in conflicting)
-        _report(
-            f"  [yellow]Warning:[/yellow] {Path(input_file).name} — {len(conflicting)} allele(s) appear "
+        _warn(
+            f"{Path(input_file).name} — {len(conflicting)} allele(s) appear "
             f"more than once with different sequences; the last one is kept: {names}"
         )
     return records
@@ -613,8 +610,8 @@ def _warn_without_hmm(
             f"{key_to_label(species)} {chain_type} (no usable {' or '.join(lacking)} allele)"
         )
     if missing:
-        _report(
-            f"  [yellow]Warning:[/yellow] no HMM for {len(missing)} species/chain(s), which are built "
+        _warn(
+            f"no HMM for {len(missing)} species/chain(s), which are built "
             "from one V and one J allele per gene. Sequences are aligned against the "
             "other species' HMMs for that chain (and not numbered if there are none); "
             "these alleles still compete in germline calls:\n    " + "\n    ".join(missing)

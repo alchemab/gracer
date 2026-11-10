@@ -8,7 +8,7 @@ import yaml
 from typer.testing import CliRunner
 
 from gracer.cli import app
-from gracer.exceptions import CustomFastaError
+from gracer.exceptions import CustomFastaError, GracerWarning
 from gracer.germline_db.sources.custom_fasta import (
     _infer_chain,
     _is_nt,
@@ -345,16 +345,11 @@ class TestFormatAlignmentsCustomSpecies:
         assert list(alignments["Felis_catus_H"]) == ["Felis_catus_IGHV1-1*02_IGHJ1*01"]
 
     def test_species_without_j_warns_no_hmm(self, tmp_path):
-        from gracer.germline_db.builder._common import _reporting
-
-        reported: list[str] = []
-        with _reporting(reported.append):
+        with pytest.warns(GracerWarning, match=r"no HMM for 1 species/chain\(s\)") as caught:
             alignments = _format_species(tmp_path, "Felis catus", with_j=False)
 
         assert "Felis_catus_H" not in alignments
-        out = "\n".join(reported)
-        assert "no HMM for 1 species/chain(s)" in out
-        assert "Felis catus H (no usable J allele)" in out
+        assert any("Felis catus H (no usable J allele)" in str(w.message) for w in caught)
         assert "IGHV1-1*01" in _formatted_db(tmp_path)["V"]["H"]["Felis catus"]
 
     @pytest.mark.parametrize("use_nt", [True, False])
@@ -410,7 +405,6 @@ class TestFormatAlignmentsCustomSpecies:
 
     def test_conflicting_duplicate_allele_warns(self, tmp_path):
         from gracer.germline_db.alignments.formatting import read_alignment
-        from gracer.germline_db.builder._common import _reporting
 
         hdr = _imgt_header("X1", "IGHJ1*01", "Felis catus", "J-REGION")
         dup = _imgt_header("X2", "IGHJ2*01", "Felis catus", "J-REGION")
@@ -418,12 +412,11 @@ class TestFormatAlignmentsCustomSpecies:
         fasta = tmp_path / "Felis_catus_HJ.fasta"
         fasta.write_text(f">{hdr}\n{_AA_J}\n>{hdr}\n{other}\n>{dup}\n{_AA_J}\n>{dup}\n{_AA_J}\n")
 
-        reported: list[str] = []
-        with _reporting(reported.append):
+        with pytest.warns(GracerWarning, match="appear more than once") as caught:
             records = read_alignment(fasta, region_name="J-REGION")
 
         assert records[("Felis catus", "IGHJ1*01")] == other
-        out = "\n".join(reported)
+        out = "\n".join(str(w.message) for w in caught)
         assert "1 allele(s) appear more than once" in out
         assert "IGHJ1*01 (Felis catus)" in out
         assert "IGHJ2*01" not in out  # identical duplicates are harmless

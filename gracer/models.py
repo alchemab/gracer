@@ -17,12 +17,11 @@ from .annotation.germline import _D_CHAINS, GermlineHit
 from .annotation.vhh_score import compute_vhh_score
 from .numbering.compact import NumberingList, _CompactNumbering
 from .output.regions import (
-    _REGION_DEFS,
     REGION_LABELS,
-    _region_key,
     extract_regions,
     fwr4_last_position,
     junction_anchors,
+    region_bounds,
 )
 
 if TYPE_CHECKING:
@@ -457,7 +456,7 @@ class DomainResult:
         return True
 
     def _region_def(self) -> dict[str, tuple[int, int]] | None:
-        return _REGION_DEFS.get(_region_key(self.scheme, self.chain_type))
+        return region_bounds(self.scheme, self.chain_type)
 
     @property
     def complete_vdj(self) -> bool | None:

@@ -240,6 +240,12 @@ def _region_key(scheme: str, chain_type: str) -> str:
     return f"{scheme}_{'H' if chain_type == 'H' else 'L'}"
 
 
+def region_bounds(scheme: str, chain_type: str) -> dict[str, tuple[int, int]] | None:
+    """Each region's (first, last) position in *scheme* for *chain_type*, or
+    None when gracer has no boundaries for that pair."""
+    return _REGION_DEFS.get(_region_key(scheme, chain_type))
+
+
 # The position IMGT 128, the last FWR4 state, takes in each scheme. No scheme
 # has an FWR4 insertion, so IMGT 128 - k is this position - k. Kabat's light
 # FR4 region still ends at 107: L108 is where the constant region begins.

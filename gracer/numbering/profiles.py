@@ -428,11 +428,7 @@ def bucket_profiles(profiles: list[Profile]) -> ProfileBuckets | None:
     Returns None when there is nothing to narrow, a single bucket of a single
     species, so callers skip the classifier entirely.
     """
-    groups: dict[str, list[Profile]] = defaultdict(list)
-    for p in profiles:
-        bucket = _CHAIN_TO_BUCKET.get(p.chain_type)
-        if bucket is not None:
-            groups[bucket].append(p)
-    if len(groups) < 2 and len({p.species for p in profiles}) < 2:
+    cols = _bucket_columns(profiles)
+    if len(cols) < 2 and len({p.species for p in profiles}) < 2:
         return None
-    return ProfileBuckets(dict(groups), _bucket_columns(profiles))
+    return ProfileBuckets({b: [profiles[i] for i in ix] for b, ix in cols}, cols)

@@ -159,9 +159,9 @@ def _narrow_encoded(
     if bucket is None:
         return profiles
     group = buckets.groups.get(bucket, profiles)
+    # A decided bucket always gets a species set; only a None bucket gets None.
     (species,) = _decide_species(scores[None], [bucket], profiles, buckets.cols)
-    if species is None:
-        return group
+    assert species is not None
     return [p for p in group if p.species in species] or group
 
 

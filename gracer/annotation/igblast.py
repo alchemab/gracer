@@ -524,18 +524,39 @@ def _species_alias_db(db: Path, seqidlist: Path | None) -> Path | None:
     return alias if done.returncode == 0 and alias.with_suffix(".pal").is_file() else None
 
 
+# Each IgBLAST process runs one thread (see _fan_out). Said explicitly: left to
+# its default, igblastp 1.22.0 now and then aborted (SIGABRT/SIGTRAP) when
+# several ran at once, in 2 of 40 three-chunk runs against 0 of 40 with it.
+_ONE_THREAD = ("-num_threads", "1")
+
+
 def _fan_out(
     sequences: list[tuple[str, str]],
     ncpu: int,
-    run_chunk: Callable[[list[tuple[str, str]]], tuple[dict[str, _R], dict[str, _R]]],
+    suffix: str,
+    restrict: frozenset[str] | set[str] | None,
+    run_once: Callable[[Path, str], dict[str, _R]],
 ) -> tuple[dict[str, _R], dict[str, _R]]:
-    """Run *run_chunk* over ncpu chunks and merge its (Ig, TCR) results.
+    """The (Ig, TCR) results of *run_once* (a FASTA path and an IgBLAST
+    seqtype) over ncpu chunks of *sequences*, each chunk written once as a
+    temporary *suffix* FASTA. A seqtype whose chains *restrict* excludes is
+    not run, since its results would only be filtered out.
 
-    Each chunk runs single-threaded IgBLAST subprocesses; ``-num_threads``
-    scales poorly (igblastp 1.22.0: 2.2× on 10 threads), while ncpu
-    concurrent single-threaded processes scale near-linearly. The threads
-    here only wait on subprocesses, so the GIL is not a bottleneck.
+    Each chunk runs single-threaded IgBLAST subprocesses (``_ONE_THREAD``);
+    ``-num_threads`` scales poorly (igblastp 1.22.0: 2.2× on 10 threads),
+    while ncpu concurrent single-threaded processes scale near-linearly. The
+    threads here only wait on subprocesses, so the GIL is not a bottleneck.
     """
+    run_ig = not restrict or bool(restrict & IG_CHAINS)
+    run_tcr = not restrict or bool(restrict & TCR_CHAINS)
+
+    def run_chunk(chunk: list[tuple[str, str]]) -> tuple[dict[str, _R], dict[str, _R]]:
+        with _temp_fasta(chunk, suffix) as fasta:
+            return (
+                run_once(fasta, "Ig") if run_ig else {},
+                run_once(fasta, "TCR") if run_tcr else {},
+            )
+
     ig: dict[str, _R] = {}
     tcr: dict[str, _R] = {}
     if sequences:
@@ -583,17 +604,11 @@ def _run_igblastp_once(
     db_dir: Path,
     seqtype: str,
     organism: str,
-    ncpu: int = 1,
     seqidlists: dict[str, Path] | None = None,
     species_j_db: Path | None = None,
 ) -> dict[str, _QueryResult]:
-    """Run igblastp for one seqtype. Returns {sequence_id → _QueryResult}.
-
-    ncpu is passed to igblastp via -num_threads; leave at 1 when the caller is
-    already parallelising by fanning out multiple igblastp processes (see
-    _fan_out).  igblastp 1.22.0's internal threading scales poorly
-    (~2.2× on 10 threads); external chunk-parallelism recovers near-linear.
-    """
+    """Run igblastp for one seqtype, single-threaded (see :func:`_fan_out`).
+    Returns {sequence_id → _QueryResult}."""
     v_db = db_dir / "V"
     j_db = db_dir / "J"
 
@@ -613,8 +628,7 @@ def _run_igblastp_once(
         f"7 {_TABULAR_COLS}",
         "-num_alignments_V",
         "5",
-        "-num_threads",
-        str(ncpu),
+        *_ONE_THREAD,
     ]
     if seqidlists and "V" in seqidlists:
         cmd += ["-germline_db_V_seqidlist", str(seqidlists["V"])]
@@ -664,34 +678,17 @@ def run_igblastp(
         )
 
     organism = _organism(species)
-    # Skip Ig or TCR run when restrict unambiguously excludes that lineage
-    run_ig = not restrict or bool(restrict & IG_CHAINS)
-    run_tcr = not restrict or bool(restrict & TCR_CHAINS)
-
     with _species_seqidlists(db_dir, ("V", "J"), species) as seqidlists:
         species_j_db = _species_alias_db(db_dir / "J", seqidlists.get("J"))
-
-        def _run_chunk(
-            chunk: list[tuple[str, str]],
-        ) -> tuple[dict[str, _QueryResult], dict[str, _QueryResult]]:
-            with _temp_fasta(chunk, ".faa") as fasta_path:
-                ig_qrs = (
-                    _run_igblastp_once(
-                        fasta_path, db_dir, "Ig", organism, 1, seqidlists, species_j_db
-                    )
-                    if run_ig
-                    else {}
-                )
-                tcr_qrs = (
-                    _run_igblastp_once(
-                        fasta_path, db_dir, "TCR", organism, 1, seqidlists, species_j_db
-                    )
-                    if run_tcr
-                    else {}
-                )
-            return ig_qrs, tcr_qrs
-
-        ig_qrs, tcr_qrs = _fan_out(sequences, ncpu, _run_chunk)
+        ig_qrs, tcr_qrs = _fan_out(
+            sequences,
+            ncpu,
+            ".faa",
+            restrict,
+            lambda fasta, seqtype: _run_igblastp_once(
+                fasta, db_dir, seqtype, organism, seqidlists, species_j_db
+            ),
+        )
     merged = _merge_ig_tcr(
         ig_qrs,
         tcr_qrs,
@@ -731,10 +728,10 @@ def _run_igblastn_once(
     db_dir: Path,
     seqtype: str,
     organism: str,
-    ncpu: int,
     seqidlists: dict[str, Path] | None = None,
 ) -> dict[str, dict[str, str]]:
-    """Run igblastn for one seqtype. Returns {sequence_id → AIRR row dict}."""
+    """Run igblastn for one seqtype, single-threaded (see :func:`_fan_out`).
+    Returns {sequence_id → AIRR row dict}."""
     v_db = db_dir / "V"
     j_db = db_dir / "J"
     d_db = db_dir / "D"
@@ -758,8 +755,7 @@ def _run_igblastn_once(
         "5",
         "-num_alignments_J",
         "3",
-        "-num_threads",
-        str(ncpu),
+        *_ONE_THREAD,
     ]
     searched = ["V", "J"]
     if d_db.with_suffix(".ndb").exists() or d_db.with_suffix(".nin").exists():
@@ -945,9 +941,6 @@ def run_igblastn(
         )
 
     organism = _organism(species)
-    # A pass whose chains restrict excludes would only be filtered out below.
-    run_ig = not restrict or bool(restrict & IG_CHAINS)
-    run_tcr = not restrict or bool(restrict & TCR_CHAINS)
 
     def _identity(row: dict[str, str]) -> float:
         try:
@@ -956,24 +949,13 @@ def run_igblastn(
             return 0.0
 
     with _species_seqidlists(db_dir, ("V", "D", "J"), species) as seqidlists:
-
-        def _run_chunk(
-            chunk: list[tuple[str, str]],
-        ) -> tuple[dict[str, dict[str, str]], dict[str, dict[str, str]]]:
-            with _temp_fasta(chunk, ".fna") as fasta_path:
-                ig_rows = (
-                    _run_igblastn_once(fasta_path, db_dir, "Ig", organism, 1, seqidlists)
-                    if run_ig
-                    else {}
-                )
-                tcr_rows = (
-                    _run_igblastn_once(fasta_path, db_dir, "TCR", organism, 1, seqidlists)
-                    if run_tcr
-                    else {}
-                )
-            return ig_rows, tcr_rows
-
-        ig_rows, tcr_rows = _fan_out(sequences, ncpu, _run_chunk)
+        ig_rows, tcr_rows = _fan_out(
+            sequences,
+            ncpu,
+            ".fna",
+            restrict,
+            lambda fasta, seqtype: _run_igblastn_once(fasta, db_dir, seqtype, organism, seqidlists),
+        )
     merged = _merge_ig_tcr(
         ig_rows,
         tcr_rows,

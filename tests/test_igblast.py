@@ -612,9 +612,9 @@ class TestSpeciesSeqidLists:
             (tmp_path / name).write_text("")
         lists = {seg: tmp_path / f"{seg}.bsl" for seg in ("V", "D", "J")}
         igblast._run_igblastp_once(
-            tmp_path / "q.faa", tmp_path, "Ig", "human", 1, lists, tmp_path / "J_species"
+            tmp_path / "q.faa", tmp_path, "Ig", "human", lists, tmp_path / "J_species"
         )
-        igblast._run_igblastn_once(tmp_path / "q.fna", tmp_path, "Ig", "human", 1, lists)
+        igblast._run_igblastn_once(tmp_path / "q.fna", tmp_path, "Ig", "human", lists)
         protein, nucleotide = commands
         assert protein[protein.index("-germline_db_V_seqidlist") + 1] == str(lists["V"])
         assert protein[protein.index("-db") + 1] == str(tmp_path / "J_species")

@@ -32,7 +32,7 @@ def _row_batches(
     annotate_regions: bool,
 ) -> Iterator[Any]:
     """The writer's batches for ``results``, built on the main process."""
-    from ..runner.workers import _row_batch, _rows_from_results
+    from .parallel_writer import _row_batch, _rows_from_results
 
     for chunk in batched(_labelled(results), _BATCH):
         out = _rows_from_results([r for _, r in chunk], annotate_regions)

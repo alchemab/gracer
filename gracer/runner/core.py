@@ -18,6 +18,7 @@ from typing import Any, Callable, Iterable, Iterator, Mapping, NamedTuple, cast
 from ..annotation.germline import GermlineHit, _ensure_loaded
 from ..io import _iter_id_seq_pairs, _missing_input
 from ..models import DomainResult, GermlinesDict, GracerResults, SequenceResult
+from ..output.parallel_writer import _row_batch, _rows_from_results
 from .domains import (
     _DEFAULT_ALLOW,
     _as_chain_set,
@@ -51,8 +52,6 @@ from .workers import (
     _nw_pool_batch,
     _pool_init_for,
     _preclass_profiles,
-    _row_batch,
-    _rows_from_results,
 )
 
 logger = logging.getLogger(__name__)

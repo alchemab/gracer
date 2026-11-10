@@ -8,13 +8,15 @@ import bisect
 import contextlib
 import gzip
 import os
+import pickle
 import shutil
 import sys
 import tempfile
+import zlib
 from dataclasses import dataclass
 from itertools import accumulate
 from pathlib import Path
-from typing import Any, Iterable, Iterator
+from typing import TYPE_CHECKING, Any, Iterable, Iterator, NamedTuple
 
 from .columns import (
     Columns,
@@ -23,15 +25,21 @@ from .columns import (
     delimited_text,
     parquet_schema,
     parquet_table,
+    present_meta,
     record_layouts,
     take,
 )
+from .columns import from_results as columns_from_results
+from .columns import layouts as column_layouts
 from .rows import _final_columns
+
+if TYPE_CHECKING:
+    from ..models import SequenceResult
 
 # ── Row-batch writer ──────────────────────────────────────────────────────────
 #
 # On the hmmer/nw backends annotate()'s pool workers build the column batches
-# themselves (workers._rows_from_results, _row_batch) and the main process
+# themselves (_rows_from_results, _row_batch) and the main process
 # only merges bookkeeping, spills the batches as they came, and — once the
 # column set is known — formats the spilled parts back in the pool. Every other writer
 # (igblast, airr_*_output, to_dataframe) builds the same batches from
@@ -65,6 +73,80 @@ class _RowBatch:
     row_counts: list[int]
     layouts: set[Layout]
     present: set[str]
+
+
+# ── AIRR columns for a batch of results ──────────────────────────────────────
+# Built in annotate()'s pool workers on the hmmer/nw path, and on the main
+# process for every other writer (see write_row_batches).
+
+
+class _RowOutput(NamedTuple):
+    """One producer's AIRR columns for its unique sequences, plus the writer's
+    column bookkeeping; the per-unique-sequence half of _RowBatch.
+
+    Each blob is one producer's ``(Columns, rows per unique sequence)``,
+    pickled and zlib-compressed in the producer, so the main process never
+    unpickles or re-pickles a row: it only records where each input's rows
+    live.
+    """
+
+    blobs: list[bytes]
+    offsets: list[int]  # first unique index held by each blob
+    row_counts: list[int]  # rows per unique sequence
+    layouts: set[Layout]  # the numbering layouts in these rows
+    present: set[str]  # meta columns that carried a value
+    unnumbered: bool  # whether the scheme left any domain unnumbered
+
+
+def _rows_from_results(
+    results: list[SequenceResult],
+    annotate_regions: bool,
+) -> _RowOutput:
+    """Build AIRR columns for ``results`` (sequence_id left empty; the main
+    process fills it in input order) plus the column bookkeeping the writer
+    needs: the numbering layouts and which meta columns carry a value.
+    ``unnumbered`` says whether the scheme left any domain unnumbered, for the
+    main process to report once."""
+    cols, counts = columns_from_results(results, [""] * len(results), annotate_regions)
+    unnumbered = any(r.unnumbered_domains for r in results)
+    blob = zlib.compress(pickle.dumps((cols, counts), protocol=pickle.HIGHEST_PROTOCOL), 1)
+    return _RowOutput([blob], [0], counts, column_layouts(cols), present_meta(cols), unnumbered)
+
+
+def _combine_row_outputs(outputs: list[_RowOutput]) -> _RowOutput:
+    combined = _RowOutput(
+        [],
+        [],
+        [],
+        set(),
+        set(),
+        any(o.unnumbered for o in outputs),
+    )
+    for out in outputs:
+        combined.blobs.extend(out.blobs)
+        combined.offsets.extend(len(combined.row_counts) + x for x in out.offsets)
+        combined.row_counts.extend(out.row_counts)
+        combined.layouts.update(out.layouts)
+        combined.present.update(out.present)
+    return combined
+
+
+def _row_batch(
+    out: _RowOutput,
+    ids: list[int],
+    batch_to_unique: list[int],
+) -> _RowBatch:
+    """Map each input sequence, in input order, to its ID and its unique
+    sequence's rows. The rows stay in their blobs; the part reader assigns
+    IDs and copies duplicates (see _read_part)."""
+    return _RowBatch(
+        out.blobs,
+        out.offsets,
+        list(zip(ids, batch_to_unique)),
+        [out.row_counts[u] for u in batch_to_unique],
+        out.layouts,
+        out.present,
+    )
 
 
 # One spilled part is a list of segments, each a row range of one batch:

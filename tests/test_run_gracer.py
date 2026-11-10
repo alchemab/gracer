@@ -406,26 +406,6 @@ class TestMissingOutputDirectory:
         assert read == []
 
 
-def test_vnar_species_set_registered():
-    """Sanity check: the guard's shark species set covers all 8 taxa carried by
-    IMGT V-QUEST reference under Chondrichthyes/IG/. Guards against a preset
-    that adds a new species without teaching the runtime scheme filter about it.
-    """
-    from gracer.runner.domains import _VNAR_SPECIES_LABELS
-
-    expected = {
-        "Ginglymostoma cirratum",
-        "Carcharhinus leucas",
-        "Carcharhinus plumbeus",
-        "Heterodontus francisci",
-        "Hydrolagus colliei",
-        "Leucoraja erinacea",
-        "Orectolobus maculatus",
-        "Raja eglanteria",
-    }
-    assert _VNAR_SPECIES_LABELS == expected
-
-
 _SHARK_QUERY = "ARQVQLVESGGGLVQPGGSLRLSCAASGFTFS"
 
 

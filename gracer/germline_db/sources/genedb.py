@@ -36,9 +36,9 @@ if TYPE_CHECKING:
     import pandas as pd
 
 from ...exceptions import GracerWarning
-from ...loci import CHAIN_TYPE_TO_LOCUS, LOCUS_TO_CHAIN, TCR_CHAINS
+from ...loci import CHAIN_TYPE_TO_LOCUS, LOCUS_TO_CHAIN, TCR_CHAINS, VNAR_SPECIES_LABELS
 from ...paths import PIPELINE_DIR
-from .. import key_to_label
+from .. import key_to_label, label_to_key
 from .._imgt import REGION_GENE, allele_loci, make_header
 from ..builder._common import _report
 from ..translate import _d_six_frame, _j_frame, _translate, _translate_gapped_nt
@@ -156,19 +156,7 @@ _TCR_SPECIES = frozenset({"Homo_sapiens", "Mus_musculus"})
 # Species/taxa whose curated germlines are heavy-chain only. Camelid VHH and
 # shark VNAR/IgNAR loci carry no light-chain counterpart, so any stray K/L
 # records (from mislabelling upstream) are dropped rather than trusted.
-_NO_LIGHT_CHAIN = frozenset(
-    {
-        "Vicugna_pacos",
-        "Ginglymostoma_cirratum",
-        "Carcharhinus_leucas",
-        "Carcharhinus_plumbeus",
-        "Heterodontus_francisci",
-        "Hydrolagus_colliei",
-        "Leucoraja_erinacea",
-        "Orectolobus_maculatus",
-        "Raja_eglanteria",
-    }
-)
+_NO_LIGHT_CHAIN = frozenset({"Vicugna_pacos", *map(label_to_key, VNAR_SPECIES_LABELS)})
 
 # (species_key, chain, gene_type) → [(header, seq), ...]
 Buckets = dict[tuple[str, str, str], list[tuple[str, str]]]

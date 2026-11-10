@@ -11,7 +11,7 @@ writing the output.
 
 Usage:
     python tools/bench_immunum_streaming_memory.py --n 50000
-Outputs a single JSON line: {"tool": "immunum_polars_streaming", "peak_mb": ..., "elapsed_s": ...}
+Outputs a single JSON line (utils.emit_memory_result) for "immunum_polars_streaming".
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 from utils import (
     SCHEME,
     chain_restrict,
+    emit_memory_result,
     load_all_sequences,
     peak_memory_mb,
     sample_sequences,
@@ -84,17 +85,7 @@ def main():
 
         peak = peak_memory_mb(run)
 
-    print(
-        json.dumps(
-            {
-                "tool": "immunum_polars_streaming",
-                "peak_mb": peak.footprint_mb,
-                "peak_rss_mb": peak.rss_mb,
-                "elapsed_s": peak.elapsed_s,
-                "samples": peak.samples,
-            }
-        )
-    )
+    emit_memory_result("immunum_polars_streaming", peak)
 
 
 if __name__ == "__main__":

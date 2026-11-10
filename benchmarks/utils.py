@@ -401,6 +401,22 @@ class MemoryPeak(NamedTuple):
     samples: int
 
 
+def emit_memory_result(tool: str, peak: MemoryPeak) -> None:
+    """Print a memory tool script's result: the one JSON line memory.py reads,
+    ``{"tool", "peak_mb", "peak_rss_mb", "elapsed_s", "samples"}``."""
+    print(
+        json.dumps(
+            {
+                "tool": tool,
+                "peak_mb": peak.footprint_mb,
+                "peak_rss_mb": peak.rss_mb,
+                "elapsed_s": peak.elapsed_s,
+                "samples": peak.samples,
+            }
+        )
+    )
+
+
 def peak_memory_mb(fn: Callable[[], None], interval: float = 0.05) -> MemoryPeak:
     """Run ``fn()`` while an out-of-process sampler watches this process tree.
 

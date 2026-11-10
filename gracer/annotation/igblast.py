@@ -17,9 +17,8 @@ Database path layout (built by germline_db.builder.igblast.build()):
     germline_db/database/igblast/
         V.*   – BLAST prot DB for V genes
         J.*   – BLAST prot DB for J genes
-        D.*   – BLAST prot DB for D genes (heavy/beta/delta only); built but
-                not searched: igblastp calls no D genes, so use igblastn or
-                hmmer for D calls
+
+igblastp calls no D genes; use igblastn or hmmer for D calls.
 
 Gene names in the BLAST databases are prefixed with species:
     Homo_sapiens_IGHV1-1*01
@@ -61,8 +60,8 @@ _SPECIES_TO_IGBLAST_ORG: dict[str, str] = {
 
 _R = TypeVar("_R")
 
-# Tabular fields requested from igblastp / igblastn.
-# outfmt 7 also prepends a chain-type column (V/D/J/N/A) which we read explicitly.
+# Tabular fields requested from igblastp. outfmt 7 also prepends a hit-type
+# column (V/J/N/A) which we read explicitly.
 _TABULAR_COLS = "qseqid sseqid pident qstart qend sstart send qseq sseq evalue bitscore"
 
 # Germline residues BLAST may trim from the V alignment's start on a
@@ -75,7 +74,7 @@ _MAX_V_TRIM = 2
 
 @dataclass
 class _Hit:
-    hit_type: str  # "V", "D", "J", or "N/A"
+    hit_type: str  # "V", "J", or "N/A"
     sseqid: str
     pident: float
     qstart: int  # 1-based ungapped query
@@ -96,7 +95,6 @@ class _QueryResult:
     region_coords: dict[str, tuple[int, int]] = field(default_factory=dict)
     v_hits: list[_Hit] = field(default_factory=list)
     j_hits: list[_Hit] = field(default_factory=list)
-    d_hits: list[_Hit] = field(default_factory=list)
 
 
 # ── Output parser ─────────────────────────────────────────────────────────────
@@ -162,21 +160,12 @@ def _parse_tabular(output: str) -> dict[str, _QueryResult]:
             except (ValueError, IndexError):
                 continue
 
-            # Classify by hit_type; fall back to gene name for J hits from -db
+            # Classify by hit_type. N/A hits come from the J genes searched as
+            # a plain BLAST -db; the gene name's 4th letter (IGHJ) says so.
             if hit_type == "V":
                 current_qr.v_hits.append(hit)
-            elif hit_type == "D":
-                current_qr.d_hits.append(hit)
-            elif hit_type == "J":
+            elif hit_type == "J" or _parse_species_gene(hit.sseqid)[1][3:4] == "J":
                 current_qr.j_hits.append(hit)
-            else:
-                # N/A — came from the auxiliary -db (J or D genes searched as plain BLAST)
-                gene_name = _parse_species_gene(hit.sseqid)[1]
-                segment = gene_name[3:4]  # 4th char of e.g. IGHJ = J
-                if segment == "J":
-                    current_qr.j_hits.append(hit)
-                elif segment == "D":
-                    current_qr.d_hits.append(hit)
 
     return results
 
@@ -313,8 +302,6 @@ def _query_result_to_domain(seq: str, qr: _QueryResult) -> DomainResult | None:
     if j_hit:
         germlines["j_gene"] = _make_germline_hit(j_hit)
         germlines["j_aa_mismatch"] = _count_mismatches(j_hit.qseq, j_hit.sseq)
-    if qr.d_hits:
-        germlines["d_gene"] = _make_germline_hit(qr.d_hits[0])
 
     fwr4_start = _fwr4_start_in_query(j_hit) if j_hit else None
     regions = _extract_regions(seq, qr, fwr4_start)

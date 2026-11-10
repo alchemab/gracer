@@ -402,7 +402,6 @@ def _with_tag(seq, qr, tag="MGSSHHHHHH"):
         region_coords=coords,
         v_hits=[shift(h) for h in qr.v_hits],
         j_hits=[shift(h) for h in qr.j_hits],
-        d_hits=[shift(h) for h in qr.d_hits],
     )
 
 

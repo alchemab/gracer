@@ -6,7 +6,7 @@ on PATH. Produces:
     database/igblast/
         V         – makeblastdb prot BLAST database for all V genes (all species combined)
         J         – makeblastdb prot BLAST database for all J genes
-        D         – makeblastdb prot BLAST database for all D genes (heavy/beta/delta)
+                    (no D: igblastp calls no D genes)
 
     database/igblast_nt/
         V, J, D   – the same as nucleotide BLAST databases
@@ -176,7 +176,6 @@ def build(db_json_path: Path, output_dir: Path) -> None:
     groups = [
         (_fasta_entries(db, "V", slice(None, 108)), "V"),
         (_fasta_entries(db, "J", slice(108, None)), "J"),
-        (_fasta_entries(db, "D"), "D"),
     ]
     _run_makeblastdb(makeblastdb, groups, output_dir, "prot")
 

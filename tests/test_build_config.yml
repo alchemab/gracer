@@ -1,6 +1,6 @@
 # Minimal build config for testing — uses IMGT/GENE-DB with a pinned release so
 # builds are reproducible. The release is the production presets' GENE-DB pin
-# (_PRESET_GENEDB_VERSION in gracer/germline_db/builder/config.py), so the tests
+# (_PINNED_GENEDB_VERSION in gracer/germline_db/builder/config.py), so the tests
 # see the germlines users get; test_build checks the two stay equal. A single
 # static GitHub-hosted file, no per-set REST round-trips. Homo sapiens for every
 # locus, Mus musculus for the TCR loci (mouse TRG J genes reach IMGT 129, and

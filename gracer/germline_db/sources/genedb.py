@@ -26,6 +26,7 @@ strains of a species share one normalised species key and one output file.
 
 import bisect
 import difflib
+import functools
 import re
 import warnings
 from collections import defaultdict
@@ -200,8 +201,12 @@ def nearest_dates(dates: list[str], date: str, n: int = 2) -> list[str]:
     return dates[max(0, i - n) : i + n]
 
 
+@functools.lru_cache(maxsize=1)
 def download_nt_fasta(release_dir: str) -> str:
     """Download the combined NT-with-gaps FASTA for *release_dir*.
+
+    Cached for one release: resolving `species:` requests reads the release
+    the fetch then reads again (``cache_clear()`` frees it after a build).
 
     Newer releases may ship the FASTA gzipped; try ``.gz`` first and fall
     back to the plain file for older releases. Gzip is detected by magic

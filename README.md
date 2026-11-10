@@ -36,9 +36,11 @@ gracer db build --preset vhh                            # alpaca IGH
 gracer db build --preset vnar                           # shark VNAR (IMGT scheme only)
 gracer db build --preset vertebrate                     # an IG panel across vertebrate clades, for mixed-origin data
 gracer db build --preset antibody --preset tcr --force  # combine presets; --force replaces an existing database
+gracer db build --preset antibody --species "Rattus norvegicus"  # any species, from whichever source has it
+gracer db add --species "Macaca mulatta"                # add to the installed database
 ```
 
-Presets download a pinned [IMGT/GENE-DB](https://www.imgt.org/genedb/) release (or the IMGT/V-QUEST reference for sharks). For other species, strains, [OGRDB](https://ogrdb.airr-community.org) or your own germlines, write a build config: see [Customising the build](docs/build-config.md).
+Presets and species requests download a pinned [IMGT/GENE-DB](https://www.imgt.org/genedb/) or IMGT/V-QUEST release, or [OGRDB](https://ogrdb.airr-community.org)'s newest germline sets (the lockfile records which); `gracer db list-species` lists the species. For strains, pinned releases, filters or your own germlines, write a build config: see [Customising the build](docs/build-config.md).
 
 The database lives inside the installed package and survives upgrades. To keep it elsewhere (a read-only install, or one database shared by several environments), set `GRACER_DB_DIR` wherever you build and wherever you run gracer:
 

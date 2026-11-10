@@ -182,6 +182,20 @@ class _Fetched(NamedTuple):
     genedb_entries: list[dict[str, Any]]
     ogrdb_set_versions: dict[tuple[str, str | None, tuple[str, ...] | None], dict[str, int]]
     vquest_entries: list[dict[str, Any]]
+    # (species key, chain) → the sources its germlines came from, for the
+    # build summary: one remote source, plus "custom FASTA" when a file added to it.
+    chain_sources: dict[tuple[str, str], list[str]] = {}
+
+
+def _file_sizes(tmpdir: Path) -> dict[tuple[str, str], int]:
+    """Bytes written so far per (species key, chain), amino-acid files only."""
+    sizes: dict[tuple[str, str], int] = {}
+    for path in (tmpdir / "fasta").glob("*.fasta"):
+        species_key, _, suffix = path.stem.rpartition("_")
+        if species_key and len(suffix) == 2:
+            pair = (species_key, suffix[0])
+            sizes[pair] = sizes.get(pair, 0) + path.stat().st_size
+    return sizes
 
 
 def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
@@ -251,8 +265,10 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
                 nt_output_dir=tmpdir,
                 supplied=supplied,
             )
+        claim("V-QUEST")
 
     # ── Step 1d: custom FASTA files ─────────────────────────────────────────
+    before_custom = _file_sizes(tmpdir)
     if plan.custom_fasta:
         from gracer.exceptions import CustomFastaError
         from gracer.germline_db.sources.custom_fasta import process_custom_fasta
@@ -285,7 +301,14 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
     if resolved_genedb_entries or resolved_vquest_entries:
         _report(_IMGT_ATTRIBUTION)
 
-    return _Fetched(resolved_genedb_entries, ogrdb_set_versions, resolved_vquest_entries)
+    chain_sources = {pair: [source] for pair, source in supplied.items()}
+    if plan.custom_fasta:
+        for pair, size in _file_sizes(tmpdir).items():
+            if size != before_custom.get(pair, 0):
+                chain_sources.setdefault(pair, []).append("custom FASTA")
+    return _Fetched(
+        resolved_genedb_entries, ogrdb_set_versions, resolved_vquest_entries, chain_sources
+    )
 
 
 def _build_hmms(tmpdir: Path, plan: _SourcePlan) -> None:
@@ -346,3 +369,59 @@ def _build_hmms(tmpdir: Path, plan: _SourcePlan) -> None:
 
     _report("[bold cyan]\\[4/5][/bold cyan] Pressing HMM database...")
     pyhmmer.hmmer.hmmpress(hmms, str(hmm_file_path))
+
+
+def _summarise(tmpdir: Path, fetched: _Fetched) -> list[dict[str, Any]]:
+    """What the staged database holds, per species and locus: where its
+    germlines came from and how many V, J and D alleles survived the filters
+    (a D gene once, not once per translated frame). Reported, and kept in
+    build_info.yml for `gracer db info`."""
+    import re
+
+    from gracer.germline_db import label_to_key
+    from gracer.loci import ALL_LOCI, CHAIN_TYPE_TO_LOCUS
+
+    db = json.loads((tmpdir / "alignments" / "database.json").read_text(encoding="utf-8"))
+    rows: list[dict[str, Any]] = []
+    for chain, by_species in (db.get("V") or {}).items():
+        for species, alleles in by_species.items():
+            d_genes = (db.get("D") or {}).get(chain, {}).get(species, {})
+            sources = fetched.chain_sources.get((label_to_key(species), chain), [])
+            rows.append(
+                {
+                    "species": species,
+                    "locus": CHAIN_TYPE_TO_LOCUS[chain],
+                    "source": " + ".join(sources) or "unknown",
+                    "V": len(alleles),
+                    "J": len((db.get("J") or {}).get(chain, {}).get(species, {})),
+                    "D": len({re.sub(r"_r?f\d$", "", name) for name in d_genes}),
+                }
+            )
+    rows.sort(key=lambda r: (r["species"], ALL_LOCI.index(r["locus"])))
+    _report_summary(rows)
+    return rows
+
+
+def _report_summary(rows: list[dict[str, Any]]) -> None:
+    """The summary as an aligned table; a locus without J genes builds no HMM."""
+    if not rows:
+        return
+    header = {
+        "species": "Species",
+        "locus": "Locus",
+        "source": "Source",
+        "V": "V",
+        "J": "J",
+        "D": "D",
+    }
+    widths = {k: max(len(str(r[k])) for r in [header, *rows]) for k in header}
+
+    def line(row: dict[str, Any]) -> str:
+        cells = [f"{row[k]!s:<{widths[k]}}" for k in ("species", "locus", "source")]
+        cells += [f"{row[k]!s:>{widths[k]}}" for k in ("V", "J", "D")]
+        return "  " + "  ".join(cells)
+
+    _report("[bold]Database contents:[/bold]")
+    _report(f"[bold]{line(header)}[/bold]")
+    for row in rows:
+        _report(line(row) + ("  [yellow]no J genes: no HMM[/yellow]" if not row["J"] else ""))

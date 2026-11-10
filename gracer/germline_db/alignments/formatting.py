@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from ...io import parse_fasta
+from ...loci import CHAIN_TYPE_TO_LOCUS
 from .. import key_to_label, label_to_key
 from .._imgt import (
     GERMLINE_AA_CHARS,
@@ -576,13 +577,14 @@ def main(
 
 
 def _report_species_chains(section: str, found: list[tuple[str, str]]) -> None:
-    """One line per section naming each species once with its chain types,
-    e.g. ``IG V/J: Homo sapiens (H, K, L)``; nothing when *found* is empty."""
+    """One line per section naming each species once with its loci, e.g.
+    ``IG V/J: Homo sapiens (IGH, IGK, IGL)``, as a config names them; nothing
+    when *found* is empty."""
     if not found:
         return
     chains: dict[str, list[str]] = {}
     for species, chain_type in found:
-        chains.setdefault(species, []).append(chain_type)
+        chains.setdefault(species, []).append(CHAIN_TYPE_TO_LOCUS[chain_type])
     _report(
         f"  {section}: "
         + "; ".join(f"{key_to_label(sp)} ({', '.join(cs)})" for sp, cs in chains.items())

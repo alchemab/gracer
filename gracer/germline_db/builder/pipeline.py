@@ -8,6 +8,7 @@ The steps live beside it: config.py (presets, validation), steps.py
 
 import errno
 import fcntl
+import json
 import os
 import shutil
 import sys
@@ -21,14 +22,22 @@ import yaml
 from gracer.exceptions import DatabaseError
 from gracer.germline_db import require_database
 from gracer.germline_db.builder._common import _fail, _report, _Reporter, _reporting, _warn
-from gracer.germline_db.builder.config import _resolve_config
+from gracer.germline_db.builder.config import (
+    SOURCE_TITLES,
+    _canonical,
+    _partial_mode,
+    _resolve_config,
+    _validate_build_config,
+)
+from gracer.germline_db.builder.expand import expand_species
 from gracer.germline_db.builder.lockfile import (
+    _HASHED_FILES,
     _LOCKFILE_NAME,
     _check_reproduces,
     _hash_build,
     _write_lockfile,
 )
-from gracer.germline_db.builder.steps import _build_hmms, _fetch_sources, _plan_sources
+from gracer.germline_db.builder.steps import _build_hmms, _fetch_sources, _plan_sources, _summarise
 from gracer.paths import DB_DIR as _DB_DIR
 from gracer.paths import HMM_DIR as _HMM_DIR
 from gracer.paths import IGBLAST_DB_DIR as _IGBLAST_DB_DIR
@@ -72,18 +81,14 @@ def _build_database(
     reporter: "_Reporter | None" = None,
     latest: bool = False,
     allow_mismatch: bool = False,
+    species: list[str | dict[str, Any]] | None = None,
+    add: bool = False,
 ) -> None:
     """Resolve the config, fetch every source and build the database, check
     it against the lockfile supplied (if any), then install it and write the
-    lockfile describing it."""
+    lockfile describing it. With *add*, the request is layered over the
+    installed database's lockfile, so the new database holds both."""
     with _reporting(reporter):
-        if presets and build_config:
-            _fail("preset and build_config are mutually exclusive.")
-        if latest and not presets:
-            _fail(
-                "latest only applies to --preset builds. A build config or lockfile "
-                "carries its own germline versions; edit them there instead."
-            )
         with _exclusive_build():
             # Before the guard: an install killed mid-swap can leave no live
             # hmms, and the guard would then miss the database recovery puts
@@ -98,42 +103,146 @@ def _build_database(
                     f"{_DB_DIR}: {exc}."
                 )
             installed = _installed_contents() if _HMM_DIR.exists() else None
-            if installed is not None and not force:
+            installed_lock = _installed_lockfile() if installed is not None else None
+            if add and installed is not None and installed_lock is None:
+                _fail(
+                    f"the database at {_DB_DIR} has no readable lockfile, so there is "
+                    "nothing to add to; rebuild it with everything it should hold and --force."
+                )
+
+            cfg, base_dir = _resolve_config(
+                build_config,
+                presets,
+                bool(cli_custom_fasta),
+                latest,
+                species=species,
+                base=installed_lock if add else None,
+            )
+            if installed is not None and not force and not add:
+                if _matches_installed(cfg, installed_lock, cli_custom_fasta):
+                    _report(
+                        f"[bold green]Already installed:[/bold green] the database at "
+                        f"{_DB_DIR} was built from this request; nothing to do."
+                    )
+                    return
                 holding = f", holding {installed}" if installed else ""
                 _fail(
                     f"a germline database is already installed at {_DB_DIR}{holding}.\n"
-                    "A build replaces it rather than adding to it, so name everything the "
-                    "new database should hold (e.g. --preset antibody --preset tcr), then "
-                    "rebuild with --force (CLI) or force=True (Python)."
+                    "A build replaces it rather than adding to it. To add to it, run "
+                    "`gracer db add` with the same options (add=True in Python). To replace "
+                    "it, name everything the new database should hold (e.g. --preset "
+                    "antibody --preset tcr) and rebuild with --force (force=True)."
                 )
 
-            cfg, base_dir = _resolve_config(build_config, presets, bool(cli_custom_fasta), latest)
-            plan = _plan_sources(cfg, base_dir, cli_custom_fasta or [], allow_mismatch)
-            with tempfile.TemporaryDirectory() as tmp:
-                if installed:
-                    _report(f"Replacing the installed database, which holds {installed}.")
-                tmpdir = Path(tmp)
-                fetched = _fetch_sources(plan, tmpdir)
-                _build_hmms(tmpdir, plan)
-                build_info = _hash_build(tmpdir)
-                # Before _install, so a lockfile that does not reproduce leaves the
-                # live database untouched instead of replacing it.
-                _check_reproduces(cfg, build_info, allow_mismatch, plan)
-                _write_lockfile(tmpdir, plan, fetched, build_info)
-                _build_igblast_dbs(tmpdir)
-                try:
-                    # Recovery ran above, so the live lockfile is the database's
-                    # this build replaces, and history keeps it.
-                    replaced_lockfile = _read_installed_lockfile()
-                    _install(tmpdir)
-                except OSError as exc:
-                    _fail(
-                        f"could not install the new database into {_DB_DIR}: {exc}. "
-                        "The previous database was kept."
-                    )
-                _keep_replaced_lockfile(replaced_lockfile, build_info)
-                _forget_loaded_database()
+            try:
+                expand_species(cfg, latest)
+                plan = _plan_sources(cfg, base_dir, cli_custom_fasta or [], allow_mismatch)
+                with tempfile.TemporaryDirectory() as tmp:
+                    tmpdir = Path(tmp)
+                    fetched = _fetch_sources(plan, tmpdir)
+                    _build_hmms(tmpdir, plan)
+                    contents = _summarise(tmpdir, fetched)
+                    build_info = _hash_build(tmpdir)
+                    # Before _install, so a lockfile that does not reproduce leaves the
+                    # live database untouched instead of replacing it.
+                    _check_reproduces(cfg, build_info, allow_mismatch, plan)
+                    # Without --force only: forcing reinstalls, which is how a
+                    # database gets the IgBLAST files makeblastdb now on PATH adds.
+                    if (
+                        installed is not None
+                        and not force
+                        and _same_hashes(build_info, installed_lock)
+                    ):
+                        _report(
+                            "[bold green]Already installed:[/bold green] the database at "
+                            f"{_DB_DIR} is this build (its hashes match); left it as it was."
+                        )
+                        return
+                    if installed:
+                        verb = "Adding to" if add else "Replacing"
+                        _report(f"{verb} the installed database, which holds {installed}.")
+                    _write_lockfile(tmpdir, plan, fetched, build_info, contents)
+                    _build_igblast_dbs(tmpdir)
+                    try:
+                        # Recovery ran above, so the live lockfile is the database's
+                        # this build replaces, and history keeps it.
+                        replaced_lockfile = _read_installed_lockfile()
+                        _install(tmpdir)
+                    except OSError as exc:
+                        _fail(
+                            f"could not install the new database into {_DB_DIR}: {exc}. "
+                            "The previous database was kept."
+                        )
+                    _keep_replaced_lockfile(replaced_lockfile, build_info)
+                    _forget_loaded_database()
+            finally:
+                _clear_download_caches()
         _report("[bold green]gracer database built successfully.[/bold green]")
+
+
+def _installed_lockfile() -> dict[str, Any] | None:
+    """The installed database's lockfile as a mapping, None when it cannot be
+    read (a database built before lockfiles, or a damaged one)."""
+    text = _read_installed_lockfile()
+    try:
+        lock = yaml.safe_load(text) if text else None
+    except yaml.YAMLError:
+        return None
+    return lock if isinstance(lock, dict) else None
+
+
+def _same_hashes(build_info: dict[str, str], lock: dict[str, Any] | None) -> bool:
+    """Whether *build_info* has the hashes of the database *lock* describes."""
+    built = (lock or {}).get("build_info") or {}
+    return all(
+        build_info.get(key) and build_info.get(key) == built.get(key) for key, _ in _HASHED_FILES
+    )
+
+
+def _matches_installed(
+    cfg: dict[str, Any], lock: dict[str, Any] | None, cli_custom_fasta: list[str] | None
+) -> bool:
+    """Whether the canonical request *cfg* is the one the installed database
+    was built from, judged before anything is downloaded: the installed
+    lockfile itself (its hashes), or the same pinned entries and filters, as a
+    preset rerun asks for. Requests that need resolving (species, OGRDB sets
+    not yet pinned, "latest", custom FASTA) never match here."""
+    if not lock:
+        return False
+    if cfg.get("build_info"):
+        return _same_hashes(cfg["build_info"], lock)
+    if cfg.get("species") or cfg.get("custom_fasta") or cli_custom_fasta:
+        return False
+    installed = {k: v for k, v in lock.items() if k != "build_info"}
+    try:
+        _validate_build_config(installed)
+    except DatabaseError:
+        return False
+    return _comparable(cfg) == _comparable(_canonical(installed, latest=False))
+
+
+def _comparable(cfg: dict[str, Any]) -> tuple[Any, ...]:
+    filters = cfg.get("filters") or {}
+    return (
+        filters.get("exclude_pseudogenes", True),
+        _partial_mode(filters.get("exclude_partial", "5prime")),
+        (cfg.get("ogrdb") or {}).get("version", "latest"),
+        *(
+            sorted(
+                json.dumps(e, sort_keys=True, default=str)
+                for e in (cfg.get(s) or {}).get("species") or []
+            )
+            for s in SOURCE_TITLES
+        ),
+    )
+
+
+def _clear_download_caches() -> None:
+    """Free the GENE-DB release a build cached (tens of MB), so a notebook
+    that builds and then numbers does not keep it."""
+    genedb = sys.modules.get("gracer.germline_db.sources.genedb")
+    if genedb is not None:
+        genedb.download_nt_fasta.cache_clear()
 
 
 @contextmanager
@@ -444,34 +553,50 @@ def build_database(
     reporter: "_Reporter | None" = None,
     latest: bool = False,
     allow_mismatch: bool = False,
+    species: "str | dict[str, Any] | Sequence[str | dict[str, Any]] | None" = None,
+    add: bool = False,
 ) -> dict[str, Any]:
     """Build the HMM germline database from Python.
 
-    Programmatic equivalent of ``gracer db build``. Takes a preset, a
-    build_config.yml or a previously-exported ``gracer-build.lock.yml``, and/or
-    custom FASTA files; at least one is required. To export the lockfile of the
+    Programmatic equivalent of ``gracer db build`` (and, with ``add=True``,
+    ``gracer db add``). Takes presets, species, a build_config.yml or a
+    previously-exported ``gracer-build.lock.yml``, and/or custom FASTA files, in
+    any combination; at least one is required. To export the lockfile of the
     resulting database (or any already-built one), call :func:`export_lockfile`.
 
     Parameters
     ----------
     preset:
         Named preset(s): ``"antibody"``, ``"tcr"``, ``"vhh"``, ``"vnar"``,
-        ``"vertebrate"``, or a
-        list combining several. Mutually exclusive with ``build_config``.
+        ``"vertebrate"``, or a list combining several.
+    species:
+        Species to build from whichever source has them: a label
+        (``"Rattus norvegicus"``), a mapping with ``label`` and optional
+        ``loci`` and ``source`` (``{"label": "Macaca mulatta", "source":
+        "ogrdb"}``), or a list of either. Each locus comes from the first
+        source, GENE-DB, OGRDB then V-QUEST (or ``source`` first), with both V
+        and J genes for it.
     build_config:
         Path to a build_config.yml or gracer-build.lock.yml (same file format).
         Relative ``custom_fasta`` paths in it resolve against its directory.
-        Mutually exclusive with ``preset``.
+        Presets, the config and species requests combine, each layered over
+        the one before.
     custom_fasta:
         One or more IMGT-formatted FASTA paths to include in the build. When
         passed alone (no ``preset`` / ``build_config``), the build is
         custom-only with no remote downloads.
     force:
-        Rebuild even if a database already exists.
+        Replace the installed database, even with an identical build (how it
+        gets IgBLAST databases once ``makeblastdb`` is on PATH). A rerun of the
+        request it was built from needs no ``force``: it does nothing.
+    add:
+        Add to the installed database: the request is layered over its
+        lockfile, so the new database holds both. A species requested again
+        is resolved afresh. Without an installed database, a plain build.
     latest:
-        Resolve preset germlines against the newest upstream release instead of
-        the versions the presets pin. ``preset`` only — a build config or lockfile
-        carries its own versions.
+        Resolve entries that name no version against the newest upstream
+        release instead of the releases gracer pins. Explicit versions, and a
+        lockfile's, are kept.
     allow_mismatch:
         Install the build even when it does not reproduce the hashes recorded in
         the supplied lockfile. Without it, such a build fails and the installed
@@ -489,10 +614,11 @@ def build_database(
     Raises
     ------
     DatabaseError
-        On any build failure — nothing to build, invalid config, unreachable
-        source, missing or changed custom FASTA, existing database without
-        ``force=True``, or a lockfile this build does not reproduce (unless
-        ``allow_mismatch=True``).
+        On any build failure — nothing to build, invalid config, a species no
+        source carries, unreachable source, missing or changed custom FASTA, an
+        installed database built from a different request without
+        ``force=True`` or ``add=True``, or a lockfile this build does not
+        reproduce (unless ``allow_mismatch=True``).
     """
     if isinstance(preset, str):
         presets: list[str] | None = [preset]
@@ -508,6 +634,13 @@ def build_database(
     else:
         custom_paths = [str(p) for p in custom_fasta]
 
+    if species is None:
+        requests: list[str | dict[str, Any]] | None = None
+    elif isinstance(species, (str, dict)):
+        requests = [species]
+    else:
+        requests = list(species)
+
     _build_database(
         force=force,
         build_config=str(build_config) if build_config else "",
@@ -516,6 +649,8 @@ def build_database(
         reporter=reporter,
         latest=latest,
         allow_mismatch=allow_mismatch,
+        species=requests,
+        add=add,
     )
 
     info = yaml.safe_load((_DB_DIR / "build_info.yml").read_text(encoding="utf-8"))

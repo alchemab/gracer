@@ -943,8 +943,10 @@ def test_release_file_listing_sends_the_github_token(monkeypatch):
 
     monkeypatch.setenv("GITHUB_TOKEN", "tok")
     resp = mock.Mock(json=lambda: {"tree": []})
+    vquest.list_release_files.cache_clear()
     with mock.patch.object(_http.session, "get", return_value=resp) as get:
-        assert vquest.list_release_files("x") == []
+        assert vquest.list_release_files("x") == ()
+    vquest.list_release_files.cache_clear()
     assert get.call_args.kwargs["headers"]["Authorization"] == "Bearer tok"
 
 

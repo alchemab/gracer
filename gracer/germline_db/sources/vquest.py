@@ -25,6 +25,7 @@ the label become underscores in the URL path. ``version`` accepts ``"latest"``
 
 from __future__ import annotations
 
+import functools
 import re
 from collections import defaultdict
 from pathlib import Path
@@ -101,12 +102,14 @@ def resolve_release(pinned: str | None = None) -> tuple[str, str]:
     )
 
 
-def list_release_files(release_dir: str) -> list[str]:
+@functools.lru_cache(maxsize=4)
+def list_release_files(release_dir: str) -> tuple[str, ...]:
     """Paths of every ``.fasta.gz`` in *release_dir*, relative to it.
 
     One recursive git-trees call for the whole release (e.g.
     ``"Chondrichthyes/IG/IGHV.fasta.gz"``), rather than a contents-API call
     per directory: unauthenticated GitHub API calls are limited to 60 an hour.
+    Cached, as a tuple, for the process.
     ``GITHUB_TOKEN``, when set, is sent with it.
     """
     url = (
@@ -123,11 +126,11 @@ def list_release_files(release_dir: str) -> list[str]:
     tree = resp.json()
     if tree.get("truncated"):
         raise RuntimeError(f"GitHub truncated the file listing of {release_dir}.")
-    return [
+    return tuple(
         e["path"]
         for e in tree["tree"]
         if e.get("type") == "blob" and e["path"].endswith(".fasta.gz")
-    ]
+    )
 
 
 def _fasta_url(release_dir: str, dir_name: str, ig_or_tr: str, gene_prefix: str) -> str:

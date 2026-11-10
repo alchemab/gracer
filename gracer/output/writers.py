@@ -52,7 +52,6 @@ def _stream_write(
         _row_batches(results, annotate_regions),
         os.fspath(outfile),
         fmt,
-        annotate_regions=annotate_regions,
         chunk_size=chunk_size,
     )
 
@@ -218,6 +217,5 @@ def to_dataframe(
     pos_ranks: dict[tuple[int, str], int] = {}
     all_pos: set[tuple[int, str]] = set()
     record_layouts(layouts(cols), set(), pos_ranks, all_pos)
-    keep, pos_set = _final_columns(pos_ranks, all_pos, present_meta(cols), annotate_regions)
-    meta_cols = [c for c in keep if c not in pos_set]
-    return dataframe(cols, meta_cols, keep[len(meta_cols) :])
+    meta_cols, pos_cols = _final_columns(pos_ranks, all_pos, present_meta(cols))
+    return dataframe(cols, meta_cols, pos_cols)

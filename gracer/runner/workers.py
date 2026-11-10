@@ -51,14 +51,6 @@ def _hmm_pool_init(
     _freeze_worker_heap()
 
 
-def _spans_buckets(restrict: frozenset[str] | set[str]) -> bool:
-    """Whether *restrict* reaches more than one chain-class bucket, the only
-    case where pre-classification can narrow the HMMER search. Inside a
-    single bucket (e.g. restrict={'H'} or {'A','B'}) it would add NW
-    overhead without removing a single HMM."""
-    return sum(1 for b in CHAIN_BUCKETS.values() if restrict & b) > 1
-
-
 # A pre-classifier prediction: the chain-class bucket and the species within it
 # worth scanning (profiles.scan_targets), or None for the full set.
 _ScanTarget = tuple[str, frozenset[str]] | None
@@ -82,12 +74,12 @@ def _scan_group(
 def _narrows_scan(profiles: list[Profile], restrict: frozenset[str] | set[str]) -> bool:
     """Whether pre-classification can drop any HMM from a scan over
     ``profiles`` (the user's species, every chain) limited to ``restrict``:
-    when ``restrict`` spans several chain-class buckets, or the profiles of
-    some bucket span several species."""
-    if _spans_buckets(restrict):
-        return True
-    species = {p.species for p in profiles if p.chain_type in restrict}
-    return len(species) > 1
+    when those profiles span several chain-class buckets or several species.
+    The rule nw applies (bucket_profiles) to what is loaded, not to what was
+    asked for: the default restrict spans every bucket, but on a one-bucket,
+    one-species database (the vhh preset, or the tcr preset under one
+    species) nothing can be dropped."""
+    return bucket_profiles([p for p in profiles if p.chain_type in restrict]) is not None
 
 
 class _NumberOpts(NamedTuple):

@@ -100,6 +100,9 @@ def test_one_species_in_one_bucket_does_not_narrow():
     assert _narrows_scan(get_filtered_profiles(None, None), {"H"})
     two_species = [_profile("Homo sapiens", "H"), _profile("Mus musculus", "H")]
     assert _narrows_scan(two_species, {"H"})
+    # One bucket and one species loaded (an alpaca-only build): the default
+    # restrict spans every bucket, but there is no HMM to drop.
+    assert not _narrows_scan([_profile("Vicugna pacos", "H")], set("HKLABGD"))
 
 
 @pytest.fixture

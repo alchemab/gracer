@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator, NamedTuple
 
-from gracer.germline_db.builder._common import _fail, _hash_file, _report
+from gracer.germline_db.builder._common import _fail, _hash_file, _report, _warn
 from gracer.germline_db.builder.config import _partial_mode
 from gracer.loci import IG_LOCI
 
@@ -118,9 +118,7 @@ def _plan_custom_fasta(
                     "--allow-mismatch (CLI) or allow_mismatch=True (Python); the "
                     "lockfile that build writes records the file's new hash."
                 )
-            _report(
-                f"[yellow]Warning:[/yellow] {changed}\nBuilding from it anyway (allow_mismatch)."
-            )
+            _warn(f"{changed}\nBuilding from it anyway (allow_mismatch).")
         planned.append(_CustomFasta(path, sequence_type, sha, expected_sha))
     return planned
 

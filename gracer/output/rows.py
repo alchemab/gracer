@@ -271,10 +271,13 @@ def _final_columns(
     pos_ranks: dict[tuple[int, str], int],
     all_pos: set[tuple[int, str]],
     used_meta_cols: set[str],
-    annotate_regions: bool,
-) -> tuple[list[str], frozenset[str]]:
-    """Output column order (meta columns that carried a value, then numbered
-    positions by (position, insertion rank)) and the set of position columns.
+) -> tuple[list[str], list[str]]:
+    """The output's meta columns (those that carried a value, in schema
+    order) and its position columns (by position, then insertion rank).
+
+    With no input rows there are no used columns; the output then has the
+    ones an unannotated row carries, so a file still gets a header (a
+    Parquet file a schema) and a DataFrame the same columns.
 
     Ranks tie when domains disagree on the order of codes within a position;
     the code itself (``AA`` after ``Z``) breaks the tie, since ``all_pos`` is a
@@ -283,9 +286,10 @@ def _final_columns(
         all_pos,
         key=lambda p: (p[0], pos_ranks[p], len(p[1].strip()), p[1]),
     )
-    pos_col_names = [f"{p[0]}{p[1]}".strip() for p in sorted_positions]
-    keep_cols = [c for c in _meta_candidates(annotate_regions) if c in used_meta_cols]
-    return keep_cols + pos_col_names, frozenset(pos_col_names)
+    pos_cols = [f"{p[0]}{p[1]}".strip() for p in sorted_positions]
+    used = used_meta_cols or {"sequence_id", "sequence_aa", "annotated"}
+    meta_cols = [c for c in _meta_candidates(True) if c in used]
+    return meta_cols, pos_cols
 
 
 def _meta_candidates(annotate_regions: bool) -> list[str]:

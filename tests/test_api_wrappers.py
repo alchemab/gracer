@@ -794,6 +794,15 @@ class TestAnnotateRowBatchWriter:
         _reference_annotate(seqs, b, ncpu=1, backend=backend)
         assert a.read_bytes() == b.read_bytes()
 
+    @pytest.mark.parametrize("seqs", [[], [LYSOZYME, VH, VL]], ids=["empty", "mixed"])
+    def test_to_dataframe_has_the_file_writers_columns(self, tmp_path, seqs):
+        """to_dataframe promises the TSV's column set; on no results it had
+        no columns while the file writers wrote three."""
+        results = number(seqs, ncpu=1)
+        path = tmp_path / "out.tsv"
+        annotate(seqs, str(path), ncpu=1)
+        assert list(results.to_pandas().columns) == path.read_text().splitlines()[0].split("\t")
+
     @pytest.mark.parametrize("backend", ["hmmer", "nw"])
     def test_matches_with_regions(self, tmp_path, backend):
         seqs = self.CASES["mixed"]

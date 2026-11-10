@@ -470,7 +470,8 @@ def annotate(
                 score_threshold=score_threshold,
                 backend=runner_backend,
                 sequence_column=sequence_column,
-                annotate_regions=annotate_regions or igblast_mode or cdr_definition is not None,
+                # A CDR definition implies regions in the API itself.
+                annotate_regions=annotate_regions or igblast_mode,
                 progress=tick,
             )
 

@@ -1,11 +1,12 @@
 """Progress reporting, failure and file hashing shared by the build steps."""
 
 import hashlib
+import warnings
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable, Iterator, NoReturn
 
-from gracer.exceptions import DatabaseError
+from gracer.exceptions import DatabaseError, GracerWarning
 
 # Progress reporting. The pipeline runs long enough that silence is unhelpful,
 # but a library must not decide where its output goes, so steps are announced
@@ -39,6 +40,13 @@ def _reporting(reporter: "_Reporter | None") -> Iterator[None]:
         yield
     finally:
         _reporter = previous
+
+
+def _warn(msg: str) -> None:
+    """A build warning, as a GracerWarning: progress goes to the reporter,
+    which build_database() callers do not see by default, but a degraded or
+    unverified build must reach them, and be filterable like any warning."""
+    warnings.warn(msg, GracerWarning, stacklevel=2)
 
 
 def _fail(msg: str) -> NoReturn:

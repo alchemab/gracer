@@ -249,3 +249,19 @@ def test_cli_option_implies_regions(tmp_path):
     with out.open(newline="") as fh:
         (row,) = csv.DictReader(fh, delimiter="\t")
     assert row["cdr1_aa"] == "STSGYSYLHWY"
+
+
+def test_a_cdr_definition_implies_region_columns(tmp_path):
+    """The CLI added the region columns for --cdr-definition, but annotate()
+    and number_dataframe() renumbered every domain under the definition and
+    wrote no column that used it."""
+    import pandas as pd
+
+    from gracer import annotate, number_dataframe
+
+    out = tmp_path / "out.tsv"
+    annotate([VH], str(out), cdr_definition="kabat")
+    header = out.read_text().splitlines()[0].split("\t")
+    df = number_dataframe(pd.DataFrame({"sequence_aa": [VH]}), cdr_definition="kabat")
+    for columns in (header, list(df.columns)):
+        assert "cdr1_aa" in columns and "fwr4_aa" in columns

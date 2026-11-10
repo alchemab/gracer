@@ -10,7 +10,7 @@ from _data import run_python
 from typer.testing import CliRunner
 
 from gracer.cli import app
-from gracer.exceptions import DatabaseError
+from gracer.exceptions import DatabaseError, GracerWarning
 from gracer.germline_db.builder.config import (
     _PRESET_GENEDB_VERSION,
     _PRESET_VQUEST_VERSION,
@@ -65,7 +65,8 @@ def test_skipped_igblast_build_removes_stale_databases(monkeypatch, tmp_path):
     db = _live_db(tmp_path, monkeypatch, igblast=True)
     staged = _staged_build(tmp_path, igblast=False)
     monkeypatch.setattr(pipeline.shutil, "which", lambda name: None)
-    pipeline._build_igblast_dbs(staged)
+    with pytest.warns(GracerWarning, match="removing the previous IgBLAST databases"):
+        pipeline._build_igblast_dbs(staged)
     pipeline._install(staged)
     assert not (db / "igblast").exists() and not (db / "igblast_nt").exists()
     assert (db / "database.json").read_text() == "new"
@@ -1122,7 +1123,7 @@ def test_failed_igblast_build_stages_only_the_other_database(tmp_path, monkeypat
     is: igblastp reads only the protein database and igblastn only the
     nucleotide one, and a database.json from protein-only sources cannot
     give a nucleotide one at all."""
-    from gracer.germline_db.builder import _common, igblast, pipeline
+    from gracer.germline_db.builder import igblast, pipeline
 
     _live_db(tmp_path, monkeypatch, igblast=False)
     staged = _staged_build(tmp_path, igblast=False)
@@ -1140,14 +1141,12 @@ def test_failed_igblast_build_stages_only_the_other_database(tmp_path, monkeypat
 
     monkeypatch.setattr(igblast, "build", builder("protein"))
     monkeypatch.setattr(igblast, "build_nt", builder("nucleotide"))
-    messages: list[str] = []
-    with _common._reporting(messages.append):
+    with pytest.warns(GracerWarning, match=f"IgBLAST {failing} database build failed"):
         pipeline._build_igblast_dbs(staged)
 
     (kept,) = set(dirs) - {failing}
     assert not dirs[failing].exists()
     assert (dirs[kept] / "V.pin").exists()
-    assert f"IgBLAST {failing} database build failed" in messages[-1]
 
 
 def test_downloads_retry_transient_failures():
@@ -1188,20 +1187,18 @@ class TestRebuildFriction:
     def test_filesystem_without_locks_builds_with_a_warning(self, tmp_path, monkeypatch):
         import errno
 
-        from gracer.germline_db.builder import _common, pipeline
+        from gracer.germline_db.builder import pipeline
 
         def no_locks(*_args):
             raise OSError(errno.ENOLCK, "No locks available")
 
         monkeypatch.setattr(pipeline, "_DB_DIR", tmp_path)
         monkeypatch.setattr(pipeline.fcntl, "flock", no_locks)
-        messages: list[str] = []
         entered = False
-        with _common._reporting(messages.append):
+        with pytest.warns(GracerWarning, match=r"does not support file locking \(No locks"):
             with pipeline._exclusive_build():
                 entered = True
         assert entered
-        assert "does not support file locking (No locks available)" in messages[-1]
 
     def test_unwritable_directory_fails_before_any_download(self, tmp_path, monkeypatch):
         import os
@@ -1222,14 +1219,12 @@ class TestRebuildFriction:
             db.chmod(0o700)
 
     def test_removing_igblast_without_makeblastdb_says_so(self, tmp_path, monkeypatch):
-        from gracer.germline_db.builder import _common, pipeline
+        from gracer.germline_db.builder import pipeline
 
         _live_db(tmp_path, monkeypatch, igblast=True)
         monkeypatch.setattr(pipeline.shutil, "which", lambda _name: None)
-        messages: list[str] = []
-        with _common._reporting(messages.append):
+        with pytest.warns(GracerWarning, match="removing the previous IgBLAST databases"):
             pipeline._build_igblast_dbs(_staged_build(tmp_path, igblast=False))
-        assert "removing the previous IgBLAST databases" in messages[-1]
 
 
 class TestReplacedLockfileHistory:
@@ -1270,8 +1265,8 @@ class TestReplacedLockfileHistory:
     def test_a_write_failure_only_warns(self, monkeypatch, tmp_path):
         (tmp_path / "history").write_text("a file where the directory should be")
         text = yaml.dump({"build_info": self.OLD})
-        _, messages = self._keep(monkeypatch, tmp_path, text, self.NEW)
-        assert "could not keep the replaced database's lockfile" in messages[-1]
+        with pytest.warns(GracerWarning, match="could not keep the replaced database's lockfile"):
+            self._keep(monkeypatch, tmp_path, text, self.NEW)
 
 
 class TestBuildForgetsTheReplacedDatabase:
@@ -1359,7 +1354,8 @@ class TestLockfileMismatchAdvice:
         cfg = {"custom_fasta": [{"path": "mine.fa", "sha256": "0" * 64}]}
         with pytest.raises(DatabaseError, match="rerun with --allow-mismatch"):
             _plan_custom_fasta(cfg, tmp_path, [])
-        (planned,) = _plan_custom_fasta(cfg, tmp_path, [], allow_mismatch=True)
+        with pytest.warns(GracerWarning, match="Building from it anyway"):
+            (planned,) = _plan_custom_fasta(cfg, tmp_path, [], allow_mismatch=True)
         assert planned.recorded_sha256 == "0" * 64 != planned.sha256
 
     def test_cause_names_the_changed_custom_fasta_not_upstream(self, tmp_path):
@@ -1371,7 +1367,8 @@ class TestLockfileMismatchAdvice:
             "gene_db": {"enabled": False},
             "custom_fasta": [{"path": "mine.fa", "sha256": "0" * 64}],
         }
-        planned = _plan_custom_fasta(cfg, tmp_path, [], allow_mismatch=True)
+        with pytest.warns(GracerWarning, match="Building from it anyway"):
+            planned = _plan_custom_fasta(cfg, tmp_path, [], allow_mismatch=True)
 
         class Plan:
             custom_fasta = planned

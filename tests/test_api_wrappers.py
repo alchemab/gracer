@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-from _data import LYSOZYME, VH, VL
+from _data import LYSOZYME, VH, VL, run_python
 
 from gracer import (
     SequenceResult,
@@ -283,9 +283,6 @@ class TestCsvParity:
             list(_stream_seqs_from_file(p))
 
     def test_reading_csv_does_not_import_pandas(self, tmp_path):
-        import subprocess
-        import sys
-
         p = tmp_path / "in.csv"
         p.write_text("sequence_id,sequence_aa\na,EVQL\n")
         code = (
@@ -294,9 +291,7 @@ class TestCsvParity:
             f"assert list(_stream_seqs_from_file({str(p)!r})) == ['EVQL']\n"
             "print('pandas' in sys.modules)"
         )
-        done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
-        assert done.returncode == 0, done.stderr
-        assert done.stdout.strip() == "False"
+        assert run_python(code) == "False"
 
 
 class TestChunkedTabularReads:
@@ -1157,8 +1152,6 @@ class TestInputEdgeCases:
     def test_numbering_leaves_the_root_logger_alone(self):
         """Module-level logging.info() used to install a stderr handler on the
         root logger, which made a later logging.basicConfig() a no-op."""
-        import subprocess
-        import sys
 
         code = (
             "import logging, gracer\n"
@@ -1166,10 +1159,7 @@ class TestInputEdgeCases:
             f"    gracer.number([{VH!r}], ncpu=1)\n"
             "    print(logging.getLogger().handlers)\n"
         )
-        out = subprocess.run(
-            [sys.executable, "-c", code], capture_output=True, text=True, check=True
-        ).stdout
-        assert out.strip() == "[]"
+        assert run_python(code) == "[]"
 
     def test_number_dataframe_on_no_rows_returns_the_input(self):
         df = pd.DataFrame({"sequence_aa": [VH, VL], "tag": ["a", "b"]}).iloc[0:0]

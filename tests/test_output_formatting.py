@@ -8,6 +8,7 @@ from its own values, and a chunk whose identities were all 1.0 printed "1".
 from __future__ import annotations
 
 import pytest
+from _data import run_python
 
 from gracer.output.columns import Columns, delimited_text, parquet_table
 
@@ -104,10 +105,6 @@ def test_position_columns_do_not_depend_on_the_hash_seed():
     # Two layouts that disagree on the order within 33 tie on rank: 33 and 33D
     # both reach rank 4, 33A and 33C rank 3. The column order used to fall
     # back to set iteration order, which varies with PYTHONHASHSEED.
-    import os
-    import subprocess
-    import sys
-    from pathlib import Path
 
     code = (
         "from gracer.output.rows import _final_columns, _record_layout\n"
@@ -116,16 +113,5 @@ def test_position_columns_do_not_depend_on_the_hash_seed():
         "    _record_layout([(33, c, True) for c in codes], ranks, pos)\n"
         "print(_final_columns(ranks, pos, set(), False)[0])\n"
     )
-    root = Path(__file__).resolve().parent.parent
-    outs = set()
-    for seed in ("0", "1", "2", "3"):
-        r = subprocess.run(
-            [sys.executable, "-c", code],
-            capture_output=True,
-            text=True,
-            cwd=root,
-            env={**os.environ, "PYTHONHASHSEED": seed},
-        )
-        assert r.returncode == 0, r.stderr
-        outs.add(r.stdout.strip())
+    outs = {run_python(code, PYTHONHASHSEED=seed) for seed in "0123"}
     assert len(outs) == 1, outs

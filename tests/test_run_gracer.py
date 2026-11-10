@@ -2,7 +2,7 @@ from unittest.mock import patch
 
 import numpy as np
 import pytest
-from _data import SEQUENCES_DIR, VH, VL, parse_fasta, rejected_before_input
+from _data import SEQUENCES_DIR, VH, VL, parse_fasta, rejected_before_input, run_python
 
 from gracer import DatabaseError, GracerWarning, SequenceResult, number
 from gracer.numbering import StateVector
@@ -775,19 +775,9 @@ class TestNumbaIsNotImportedEagerly:
     ncpu=10, so an accidental module-scope import is a real regression.
     """
 
-    def _in_subprocess(self, code: str) -> str:
-        import subprocess
-        import sys
-        from pathlib import Path
-
-        root = Path(__file__).resolve().parent.parent
-        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=root)
-        assert r.returncode == 0, r.stderr
-        return r.stdout.strip()
-
     def test_worker_spawn_path_does_not_pull_numba(self):
         # What an hmmer pool worker runs at spawn.
-        out = self._in_subprocess(
+        out = run_python(
             "import sys\n"
             "from gracer.runner.workers import _hmm_pool_init\n"
             "_hmm_pool_init(frozenset({'H'}), None)\n"
@@ -797,7 +787,7 @@ class TestNumbaIsNotImportedEagerly:
 
     def test_worker_spawn_path_does_not_pull_biopython(self):
         # Workers never parse FASTA; Biopython cost each ~50-90 ms of start-up.
-        out = self._in_subprocess(
+        out = run_python(
             "import sys\n"
             "import gracer.runner.workers, gracer.numbering.profile_nw\n"
             "print('Bio' in sys.modules)"
@@ -807,7 +797,7 @@ class TestNumbaIsNotImportedEagerly:
     def test_single_bucket_hmmer_run_never_imports_numba(self):
         # End to end: restrict inside one chain bucket means no
         # pre-classification, so nothing on the path needs a numba kernel.
-        out = self._in_subprocess(
+        out = run_python(
             "import sys, gracer\n"
             "VH = ('QVQLVQSGVEVKKPGASVKVSCKASGYTFTNYYMYWVRQAPGQGLEWMGGINPSNGGTNFNE'\n"
             "      'KFKNRVTLTTDSSTTTAYMELKSLQFDDTAVYYCARRDYRFDMGFDYWGQGTTVTVSS')\n"
@@ -817,18 +807,19 @@ class TestNumbaIsNotImportedEagerly:
         )
         assert out == "False", "a single-bucket hmmer run imported numba"
 
-    def test_small_multi_bucket_hmmer_run_never_imports_numba(self):
+    def test_small_multi_bucket_hmmer_run_never_imports_numba(self, tmp_path):
         # Spanning buckets needs the ungapped pre-classifier; on a small batch
         # it scores in numpy, since importing numba and loading the kernel
         # would be most of the run's start-up. The FASTA input pins that
         # reading one does not import Biopython either.
-        out = self._in_subprocess(
-            "import sys, tempfile, gracer\n"
-            "VH = ('QVQLVQSGVEVKKPGASVKVSCKASGYTFTNYYMYWVRQAPGQGLEWMGGINPSNGGTNFNE'\n"
-            "      'KFKNRVTLTTDSSTTTAYMELKSLQFDDTAVYYCARRDYRFDMGFDYWGQGTTVTVSS')\n"
-            "with tempfile.NamedTemporaryFile('w', suffix='.fasta', delete=False) as fh:\n"
-            "    fh.write('>a\\n' + VH + '\\n')\n"
-            "[r] = gracer.number(fh.name, ncpu=1, backend='hmmer')\n"
+        fasta = tmp_path / "vh.fasta"
+        fasta.write_text(
+            ">a\nQVQLVQSGVEVKKPGASVKVSCKASGYTFTNYYMYWVRQAPGQGLEWMGGINPSNGGTNFNE"
+            "KFKNRVTLTTDSSTTTAYMELKSLQFDDTAVYYCARRDYRFDMGFDYWGQGTTVTVSS\n"
+        )
+        out = run_python(
+            "import sys, gracer\n"
+            f"[r] = gracer.number({str(fasta)!r}, ncpu=1, backend='hmmer')\n"
             "assert r.domains[0].chain_type == 'H'\n"
             "print('numba' in sys.modules, 'Bio' in sys.modules)"
         )
@@ -838,7 +829,7 @@ class TestNumbaIsNotImportedEagerly:
         # The converse, with the numpy budget at 0 standing in for a large batch.
         # Pinned so the guards above cannot pass by accidentally disabling
         # pre-classification.
-        out = self._in_subprocess(
+        out = run_python(
             "import sys, gracer\n"
             "import gracer.numbering.profiles as profiles\n"
             "profiles._NUMPY_PRECLASS_BUDGET_CELLS = 0\n"
@@ -884,18 +875,11 @@ def test_run_hmmer_keeps_every_hit_when_names_repeat():
 def test_usual_j_end_loads_the_database_before_caching(tmp_path):
     """A lookup before the germlines were loaded used to cache the 128
     fallback for the process; run in a fresh one to see the first call."""
-    import os
-    import subprocess
-    import sys
-
     code = (
         "from gracer.annotation.germline import usual_j_end; "
         "print(usual_j_end('K', 'Homo sapiens'))"
     )
-    out = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, env=os.environ, check=True
-    )
-    assert out.stdout.strip() == "127"
+    assert run_python(code) == "127"
 
 
 @pytest.mark.parametrize("leader", ["MGSSHHHHHHSSGLVPRGSH", "MKYLLPTAAAGLLLLAAQPAMA"])

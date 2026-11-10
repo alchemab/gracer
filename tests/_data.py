@@ -15,6 +15,7 @@ from typing import Any
 TESTS_DIR = Path(__file__).parent
 SEQUENCES_DIR = TESTS_DIR / "test_sequences"
 ANARCI_OUTPUT_DIR = TESTS_DIR / "anarci_output"
+REPO_ROOT = TESTS_DIR.parent
 
 
 def parse_fasta(path: Path) -> list[tuple[str, str]]:
@@ -108,3 +109,22 @@ def rejected_before_input(tmp_path: Path, exc: type[Exception], match: str, **op
     with pytest.raises(exc, match=match):
         annotate(unread(), out, **options)
     assert not out.exists()
+
+
+def run_python(code: str, **env: str) -> str:
+    """Run *code* in a fresh interpreter from the repository root, with this
+    process's environment plus *env*, and return its stripped stdout. A
+    failing child fails the test with its stderr."""
+    import os
+    import subprocess
+    import sys
+
+    r = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        cwd=REPO_ROOT,
+        env={**os.environ, **env},
+    )
+    assert r.returncode == 0, r.stderr
+    return r.stdout.strip()

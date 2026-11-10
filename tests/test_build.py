@@ -2,11 +2,11 @@
 itself, install, lockfiles and progress reporting."""
 
 import json
-import sys
 from pathlib import Path
 
 import pytest
 import yaml
+from _data import run_python
 from typer.testing import CliRunner
 
 from gracer.cli import app
@@ -638,7 +638,6 @@ def test_build_database_stays_the_function():
     list_genedb_available, or number() through numbering/hmm.py — then left
     `gracer.build_database` as the package, and calling it raised TypeError.
     """
-    import subprocess
 
     code = (
         "import gracer\n"
@@ -649,24 +648,16 @@ def test_build_database_stays_the_function():
         "assert callable(gracer.build_database), gracer.build_database\n"
         "assert callable(build_database), build_database\n"
     )
-    subprocess.run([sys.executable, "-c", code], check=True)
+    run_python(code)
 
 
 def test_db_dir_follows_the_environment(tmp_path):
     """GRACER_DB_DIR moves the database out of the package directory."""
-    import subprocess
 
-    out = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "from gracer.paths import DB_DIR, HMM_DIR; print(DB_DIR); print(HMM_DIR)",
-        ],
-        env={**__import__("os").environ, "GRACER_DB_DIR": str(tmp_path / "db")},
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.split()
+    out = run_python(
+        "from gracer.paths import DB_DIR, HMM_DIR; print(DB_DIR); print(HMM_DIR)",
+        GRACER_DB_DIR=str(tmp_path / "db"),
+    ).split()
     assert out == [str(tmp_path / "db"), str(tmp_path / "db" / "hmms")]
 
 

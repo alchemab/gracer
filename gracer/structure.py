@@ -806,9 +806,12 @@ def _write(path: str | Path | IO[str], text: str) -> None:
 
 
 def _open(path: str | Path, mode: str) -> IO[str]:
+    """``path`` as text, plain or gzipped, in UTF-8 whatever the locale, as
+    FASTA input is read; a byte-order mark is dropped on reading."""
+    encoding = "utf-8-sig" if "r" in mode else "utf-8"
     if Path(path).suffix.lower() == ".gz":
-        return gzip.open(path, mode)  # type: ignore[return-value]
-    return open(path, mode)
+        return gzip.open(path, mode, encoding=encoding)  # type: ignore[return-value]
+    return open(path, mode, encoding=encoding)
 
 
 def _read(path: str | Path) -> Structure:

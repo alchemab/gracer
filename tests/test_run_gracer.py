@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from _data import SEQUENCES_DIR, VH, VL, parse_fasta
 
-from gracer import DatabaseError, GracerWarning, SequenceResult, available_species, number
+from gracer import DatabaseError, GracerWarning, SequenceResult, number
 from gracer.numbering import StateVector
 
 _all_entries: list[tuple[str, str, str]] = []
@@ -58,10 +58,9 @@ def test_vl_numbered_with_alpaca_in_species(backend):
         vl_sequences,
         scheme="imgt",
         assign_germline=True,
-        # Unknown species raise, so list those of the three the database holds.
-        species=[
-            s for s in ("Homo sapiens", "Mus musculus", "Vicugna pacos") if s in available_species()
-        ],
+        # The test database holds all three (alpaca for IGH only), so an
+        # unknown-species error would fail here rather than drop alpaca.
+        species=["Homo sapiens", "Mus musculus", "Vicugna pacos"],
         backend=backend,
     )
 
@@ -375,6 +374,74 @@ class TestNcpuValidation:
     @pytest.mark.parametrize("ncpu", [0, np.int64(2)], ids=["zero", "np.int64"])
     def test_zero_and_numpy_integers_are_accepted(self, ncpu):
         assert number([VH], ncpu=ncpu)[0].chain_type == "H"
+
+
+class TestScoreThresholdValidation:
+    """score_threshold was converted only once the input had been read:
+    number() consumed a whole generator before failing with "could not
+    convert string to float", which did not name the option, and stream()
+    failed on the first next() rather than at the call."""
+
+    @pytest.mark.offline
+    @pytest.mark.parametrize("backend", ["hmmer", "nw"])
+    @pytest.mark.parametrize("threshold", ["eighty", [80], True])
+    def test_raises_before_any_input_is_read(self, backend, threshold, tmp_path):
+        from gracer import annotate, stream
+
+        read: list[str] = []
+
+        def sequences():
+            read.append(VH)
+            yield VH
+
+        with pytest.raises(ValueError, match="score_threshold must be a number"):
+            number(sequences(), score_threshold=threshold, backend=backend, ncpu=1)
+        with pytest.raises(ValueError, match="score_threshold must be a number"):
+            stream(sequences(), score_threshold=threshold, backend=backend)
+        with pytest.raises(ValueError, match="score_threshold must be a number"):
+            annotate(
+                sequences(), str(tmp_path / "out.tsv"), score_threshold=threshold, backend=backend
+            )
+        assert read == []
+        assert not (tmp_path / "out.tsv").exists()
+
+    @pytest.mark.parametrize("threshold", [80, np.float32(80.0), "80"])
+    def test_numbers_and_numeric_strings_are_accepted(self, threshold):
+        assert number([VH], score_threshold=threshold, ncpu=1)[0].chain_type == "H"
+
+
+class TestMissingOutputDirectory:
+    """Only the CLI checked the output directory, so an API caller learnt of a
+    missing one when the file was opened, after the whole input had been
+    numbered."""
+
+    @pytest.mark.parametrize("suffix", [".tsv", ".parquet"])
+    def test_annotate_fails_before_reading_input(self, tmp_path, suffix):
+        from gracer import annotate
+
+        read: list[str] = []
+
+        def sequences():
+            read.append(VH)
+            yield VH
+
+        outfile = tmp_path / "missing" / f"out{suffix}"
+        with pytest.raises(FileNotFoundError, match="Output directory does not exist"):
+            annotate(sequences(), str(outfile), ncpu=1)
+        assert read == []
+
+    def test_results_writer_fails_before_reading_results(self, tmp_path):
+        from gracer.output.writers import airr_tsv_output
+
+        read: list[object] = []
+
+        def results():
+            read.append(None)
+            yield from number([VH], ncpu=1)
+
+        with pytest.raises(FileNotFoundError, match="Output directory does not exist"):
+            airr_tsv_output(results(), str(tmp_path / "missing" / "out.tsv"))
+        assert read == []
 
 
 def test_vnar_species_set_registered():
@@ -704,6 +771,10 @@ class TestPublicHelpersReplacePrivateReaches:
         # VNAR is IMGT-only: AHo handles TCR chains but not VNAR's deleted CDR2.
         for scheme in ("chothia", "chothia_legacy", "kabat", "martin", "aho"):
             assert not gracer.scheme_supports_species(scheme, "Ginglymostoma cirratum"), scheme
+        # ...and IMGT CDRs: Phase 2 skips VNAR under another CDR definition.
+        assert gracer.scheme_supports_species("imgt", "Ginglymostoma cirratum", "imgt")
+        assert not gracer.scheme_supports_species("imgt", "Ginglymostoma cirratum", "kabat")
+        assert gracer.scheme_supports_species("imgt", "Homo sapiens", "kabat")
 
     def test_locus_maps_are_public(self):
         import gracer

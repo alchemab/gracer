@@ -194,12 +194,8 @@ class _RecordingPool(_GrowingPool):
 @pytest.fixture
 def small_stream_pool(monkeypatch):
     """Let a few dozen sequences drive stream()/annotate() into a real pool:
-    the spawn gates and per-worker sizes drop from thousands to 10, and every
-    pool the stream builds is recorded."""
-    # The gates are read by runner's stream loop, the per-worker sizes by
-    # pool._pool_width.
-    for name in ("_POOL_THRESHOLD_HMMER_STREAM", "_POOL_THRESHOLD_PROFILE_STREAM"):
-        monkeypatch.setattr(runner, name, 10)
+    the per-worker sizes drop from thousands to 10, and every pool the stream
+    builds is recorded."""
     for name in ("_POOL_SEQS_PER_WORKER_HMMER", "_POOL_SEQS_PER_WORKER_NW"):
         monkeypatch.setattr(gracer_pool, name, 10)
     monkeypatch.setattr(runner, "_GrowingPool", _RecordingPool)
@@ -251,12 +247,25 @@ class TestPooledStreamMatchesSerial:
         annotate(_STREAM_SEQS, str(serial), ncpu=1, backend=backend, batch_size=10)
         annotate(iter(_STREAM_SEQS), str(pooled), ncpu=4, backend=backend, batch_size=10)
 
-        # Uncountable input: spawn at the gate sized to what has been seen,
-        # then grow at doublings up to ncpu.
-        assert small_stream_pool[0] == ("spawn", 1)
-        assert [w for e, w in small_stream_pool if e == "grow"] == [2, 4]
+        # Uncountable input: spawn once what has been seen justifies two
+        # workers, then grow at doublings up to ncpu.
+        assert small_stream_pool[0] == ("spawn", 2)
+        assert [w for e, w in small_stream_pool if e == "grow"] == [4]
         assert small_stream_pool[-1] == ("terminate", 4)
         assert pooled.read_bytes() == serial.read_bytes()
+
+    def test_undercounted_input_still_grows_the_pool(
+        self, tmp_path, small_stream_pool, monkeypatch
+    ):
+        """A count that falls short (CR-only line endings count as one record)
+        must not pin the run to the width that count implies."""
+        from gracer import annotate
+
+        monkeypatch.setattr("gracer.runner.tables._count_input_sequences", lambda _input: 1)
+        annotate(_STREAM_SEQS, str(tmp_path / "out.tsv"), ncpu=4, backend="hmmer", batch_size=10)
+
+        assert small_stream_pool[0] == ("spawn", 2)
+        assert ("grow", 4) in small_stream_pool
 
     @pytest.mark.parametrize("backend", ["hmmer", "nw"])
     def test_annotate_long_cdr3_under_chothia(
@@ -303,7 +312,7 @@ class TestPooledStreamMatchesSerial:
     def test_abandoned_stream_terminates_its_pool(self, small_stream_pool):
         from gracer import stream
 
-        gen = stream(iter(_STREAM_SEQS), ncpu=4, backend="nw", batch_size=10)
+        gen = stream(iter(_STREAM_SEQS), ncpu=4, backend="nw", batch_size=20)
         next(gen)
         assert small_stream_pool and small_stream_pool[0][0] == "spawn"
         gen.close()

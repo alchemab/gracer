@@ -211,6 +211,17 @@ class TestExpandPresets:
         assert len(cfg["gene_db"]["species"]) == 4
         assert len(cfg["v_quest"]["species"]) == 1
 
+    def test_overlapping_presets_list_each_entry_once(self):
+        """vertebrate repeats vnar's and antibody's entries verbatim; merged
+        twice, the V-QUEST IGH files were fetched twice and the lockfile
+        listed both copies."""
+        alone = _expand_presets(["vertebrate"])
+        cfg = _expand_presets(["vnar", "antibody", "vertebrate"])
+        for source in ("gene_db", "v_quest"):
+            entries = cfg[source]["species"]
+            assert [e for i, e in enumerate(entries) if e in entries[:i]] == []
+            assert sorted(map(repr, entries)) == sorted(map(repr, alone[source]["species"]))
+
     def test_unknown_preset_errors(self):
         from gracer import DatabaseError
 
@@ -551,6 +562,23 @@ class TestMalformedBuildConfig:
 
         with pytest.raises(DatabaseError, match=match):
             _validate_build_config(cfg)
+
+    @pytest.mark.offline
+    @pytest.mark.parametrize("source", ["ogrdb", "gene_db", "v_quest"])
+    @pytest.mark.parametrize(
+        "entry",
+        [{"loci": ["IGH"]}, {"label": None}, {"label": 5}, {"label": " "}, "", "  "],
+        ids=["no_label", "null", "int", "blank", "empty_string", "blank_string"],
+    )
+    def test_species_entry_without_a_label_is_refused(self, source, entry):
+        """Each source failed differently, and only after network work:
+        V-QUEST as "download failed: 'label'", GENE-DB after downloading the
+        whole release, OGRDB by dropping the entry or with an AttributeError."""
+        from gracer.exceptions import DatabaseError
+        from gracer.germline_db.builder.config import _validate_build_config
+
+        with pytest.raises(DatabaseError, match="every species entry names one"):
+            _validate_build_config({source: {"enabled": True, "species": [entry]}})
 
     def test_empty_config_file_via_cli(self, tmp_path):
         """An empty/comment-only build config fails cleanly through the CLI."""

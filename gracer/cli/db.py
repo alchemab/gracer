@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from rich.markup import escape
 
 # The build pipeline is imported inside the commands that use it: it pulls in
 # yaml and the build steps, which every `gracer annotate` run paid for at CLI
@@ -200,7 +201,7 @@ def export_lock(
         out = _export_lockfile(dest=path)
     except DatabaseError as exc:
         _die(str(exc))
-    _console.print(f"Lockfile written to [bold]{out}[/bold]", soft_wrap=True)
+    _console.print(f"Lockfile written to [bold]{escape(str(out))}[/bold]", soft_wrap=True)
 
 
 @db_app.command("init-config")
@@ -220,8 +221,8 @@ def init_config(
     except DatabaseError as exc:
         _die(str(exc))
     _console.print(
-        f"Build config written to [bold]{out}[/bold]. Edit it, then run "
-        f"`gracer db build --build-config {out}`.",
+        f"Build config written to [bold]{escape(str(out))}[/bold]. Edit it, then run "
+        f"`gracer db build --build-config {escape(str(out))}`.",
         soft_wrap=True,
     )
 

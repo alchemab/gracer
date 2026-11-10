@@ -18,6 +18,9 @@ The fixtures in tests/test_structures/ are unmodified RCSB entries:
 
 import gzip
 import io
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -606,3 +609,21 @@ class TestCli:
         result = runner.invoke(app, ["renumber", str(FV)])
         assert result.exit_code == 1
         assert isinstance(result.exception, AttributeError)
+
+
+@pytest.mark.parametrize("suffix", [".cif", ".cif.gz"])
+def test_structure_text_is_read_as_utf8_whatever_the_locale(tmp_path, suffix):
+    """Read with the locale's codec, a UTF-8 'Á' became mojibake under an
+    ISO-8859-1 locale (and raised UnicodeDecodeError on cp1250)."""
+    path = tmp_path / f"x{suffix}"
+    data = "data_x\n_struct.title 'Ángstrom'\n".encode()
+    path.write_bytes(gzip.compress(data) if suffix.endswith(".gz") else data)
+    code = (
+        "import sys; from gracer.structure import _open\n"
+        "with _open(sys.argv[1], 'rt') as fh: print(fh.read().encode('unicode_escape').decode())"
+    )
+    env = dict(os.environ, LC_ALL="en_US.ISO8859-1", PYTHONUTF8="0")
+    out = subprocess.run(
+        [sys.executable, "-c", code, str(path)], env=env, capture_output=True, text=True, check=True
+    ).stdout
+    assert "\\xc1ngstrom" in out

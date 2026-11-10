@@ -30,7 +30,10 @@ import re
 import warnings
 from collections import Counter
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 from ...exceptions import GracerWarning
 from ...loci import IG_LOCI, LOCUS_TO_CHAIN
@@ -543,7 +546,7 @@ def write_fastas(buckets: Buckets, output_dir: str | Path | None = None) -> set[
 def get_ogrdb_dataframe(
     species: list[Any] | None = None,
     version: str | int = "latest",
-) -> object:
+) -> "pd.DataFrame":
     """
     Fetch OGRDB germline sequences and return them as a pandas DataFrame.
 

@@ -3,8 +3,10 @@
 # (_PRESET_GENEDB_VERSION in gracer/germline_db/builder/config.py), so the tests
 # see the germlines users get; test_build checks the two stay equal. A single
 # static GitHub-hosted file, no per-set REST round-trips. Homo sapiens for every
-# locus, and Mus musculus for the TCR loci: mouse TRG J genes reach IMGT 129, and
-# mouse uses many TRAV/DV genes in both TRA and TRD.
+# locus, Mus musculus for the TCR loci (mouse TRG J genes reach IMGT 129, and
+# mouse uses many TRAV/DV genes in both TRA and TRD), and Vicugna pacos IGH, as
+# the vhh preset builds it: a species with no light chains, which ANARCI's
+# species filter mishandled for VL.
 schema_version: 1
 
 gene_db:
@@ -15,6 +17,8 @@ gene_db:
       loci: [IGH, IGK, IGL, TRA, TRB, TRG, TRD]
     - label: Mus musculus
       loci: [TRA, TRB, TRG, TRD]
+    - label: Vicugna pacos
+      loci: [IGH]
 
 filters:
   exclude_pseudogenes: true  # Exclude pseudogenes (non-functional genes)

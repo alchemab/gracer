@@ -228,8 +228,8 @@ _POOL_SEQS_PER_WORKER_NW = 2_500
 def _pool_width(n_unique: int, ncpu: int, backend: str) -> int:
     """Workers to use for ``n_unique`` sequences; 1 means run serially.
 
-    Only callers that know the whole input can use this — see the streaming
-    gates below for the case where the total is unknowable.
+    Streaming callers apply it to the larger of the counted total and the
+    sequences seen so far, and widen with ``_grow_stream_pool``.
     """
     if ncpu <= 1:
         return 1
@@ -349,16 +349,6 @@ class _GrowingPool:
             pool.join()
 
 
-# stream()/annotate() spawn lazily, once the cumulative unique count crosses a
-# gate where a pool first beats serial: ~2.5k for `hmmer`, ~5k for `nw`. Width is
-# _pool_width() of the counted total when _count_input_sequences has one. For a
-# generator or .gz file it is the count seen so far, and a _GrowingPool adds
-# workers at doublings rather than spawning full width at the gate, which put a
-# ~1 GB cliff in the memory curve. See docs/performance.md.
-_POOL_THRESHOLD_HMMER_STREAM = 2_500
-_POOL_THRESHOLD_PROFILE_STREAM = 5_000
-
-
 def _count_input_sequences(input: Any) -> int | None:
     """Cheap upper bound on how many sequences ``input`` holds, or None.
 
@@ -431,6 +421,11 @@ def _grow_stream_pool(
     backend: str,
 ) -> None:
     """Widen a streaming pool if the work seen so far now justifies it.
+
+    Used when the input's total is unknown or undercounted, so the pool is
+    spawned at two workers (2,500 sequences on `hmmer`, 5,000 on `nw`) and
+    grows with the stream. Spawning at full width there instead put a ~1 GB
+    cliff in the memory curve; see docs/how_it_works.md#pool-sizing.
 
     Growth is staged at doublings, plus a final step to full width. Following
     _pool_width() exactly would add one worker at a time — eight spawn events

@@ -380,6 +380,11 @@ def write_row_batches(
     # below 1: at 0 it spins, below 0 it writes empty parts until the disk fills.
     if isinstance(chunk_size, bool) or not isinstance(chunk_size, int) or chunk_size < 1:
         raise ValueError(f"chunk_size must be a positive integer, not {chunk_size!r}")
+    # Before the first batch: the producers are lazy, so a missing directory
+    # otherwise surfaced only when the file was opened, after every sequence
+    # had been numbered.
+    if outfile != "-" and not Path(outfile).parent.is_dir():
+        raise FileNotFoundError(f"Output directory does not exist: {str(Path(outfile).parent)!r}")
     sep = "," if fmt == "csv" else "\t"
     tmpdir = Path(tempfile.mkdtemp(prefix="gracer_out_"))
     try:

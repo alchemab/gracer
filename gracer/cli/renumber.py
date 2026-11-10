@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from rich.markup import escape
 
 from gracer.cli.common import _USER_ERRORS, _die, _err, app
 from gracer.cli.run import Locus, Scheme, _resolve_species
@@ -143,6 +144,6 @@ def renumber(
         )
     if outfile is not None:
         _err.print(
-            f"[bold green]Wrote[/bold green] {outfile} "
+            f"[bold green]Wrote[/bold green] {escape(str(outfile))} "
             f"({len(numbered)} chain(s) renumbered: {', '.join(numbered) or 'none'})"
         )

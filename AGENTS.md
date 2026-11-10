@@ -66,7 +66,7 @@ Key modules (the four packages with their own `AGENTS.md` keep their module-leve
 - [gracer/cli/](gracer/cli/): typer-based CLI, and nothing but a layer over the Python API: it parses and validates arguments, then calls `runner.tables.annotate` / `structure.renumber` / `germline_db.builder.pipeline`. Nothing under `gracer/` outside this directory may import from it.
 - [gracer/loci.py](gracer/loci.py), [gracer/paths.py](gracer/paths.py): leaf modules (no gracer imports) holding the locus↔chain mapping and the package data paths, so every layer shares one declaration.
 
-Top-level [gracer/\_\_init\_\_.py](gracer/__init__.py) exports everything via a lazy `__getattr__` so that `import gracer` doesn't pay for pyhmmer / numba / germline JSON load until a public function is actually touched. When adding a new public API entry, register it in both `__all__` and the `__getattr__` dispatch.
+Top-level [gracer/\_\_init\_\_.py](gracer/__init__.py) exports everything via a lazy `__getattr__` so that `import gracer` doesn't pay for pyhmmer / numba / germline JSON load until a public function is actually touched. When adding a new public API entry, register it in `__all__`, in `_LAZY_MODULES` and in the `TYPE_CHECKING` import block (which gives mypy its type); `tests/test_public_api.py` checks the three agree.
 
 ## Benchmarking
 

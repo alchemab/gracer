@@ -6,6 +6,7 @@ from typing import Annotated, Any, NoReturn, TextIO
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from typer.core import TyperGroup
 
 from gracer.exceptions import GracerError, GracerWarning
@@ -73,7 +74,9 @@ def _die(message: str) -> NoReturn:
     """Print ``Error: <message>`` to stderr and exit with status 1."""
     # soft_wrap: the terminal wraps, so a path or command copies whole and a
     # multi-line message keeps its own layout.
-    _err.print(f"[bold red]Error:[/bold red] {message}", soft_wrap=True)
+    # Escaped: paths and exception text are not markup ("data/[run1]/x.fa"
+    # lost its "[run1]", and a "[/foo]" segment raised MarkupError).
+    _err.print(f"[bold red]Error:[/bold red] {escape(message)}", soft_wrap=True)
     raise typer.Exit(1)
 
 

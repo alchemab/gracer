@@ -488,6 +488,20 @@ class TestUnalignableSequences:
         assert len(messages) == 1 and "sequence 1 contains '1'" in messages[0]
         assert "alignment gaps" not in messages[0]
 
+    def test_notice_is_attributed_to_each_callers_line(self):
+        """Under the default filter a notice shows once per caller line, at
+        that line: a fixed stacklevel pinned it to one gracer line, so a
+        second call from anywhere was silent."""
+        import warnings
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("default")
+            number([self.BAD["digit"]], backend="nw", ncpu=1)
+            number([self.BAD["digit"]], backend="nw", ncpu=1)
+        hits = [w for w in caught if "amino-acid code" in str(w.message)]
+        assert [w.filename for w in hits] == [__file__, __file__]
+        assert hits[1].lineno == hits[0].lineno + 1
+
     @pytest.mark.parametrize("key", ["gap", "dot"])
     def test_gapped_input_is_told_to_remove_the_gaps(self, key):
         """Gapped input is usually a whole MSA, so the one notice says the fix."""

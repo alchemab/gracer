@@ -189,7 +189,7 @@ def annotate(
     _check_not_input(input, outfile)
     _validate_top_germlines(top_germlines)
     call = _validate_call(
-        input, backend, scheme, restrict, cdr_definition, species, batch_size, ncpu
+        input, backend, scheme, restrict, cdr_definition, species, batch_size, ncpu, score_threshold
     )
 
     if backend in ("hmmer", "nw"):
@@ -207,7 +207,6 @@ def annotate(
             fill_fwr1=fill_fwr1,
             mutations=mutations,
             top_germlines=top_germlines,
-            score_threshold=score_threshold,
             batch_size=batch_size,
             _emit_rows=annotate_regions,
             _total_hint=_count_input_sequences(input),

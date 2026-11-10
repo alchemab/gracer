@@ -113,8 +113,9 @@ def _d_six_frame(allele: str, nt_seq: str) -> list[tuple[str, str]]:
 
 
 def _translate_gapped_nt(nt: str, frame: int = 0) -> str:
-    """Translate IMGT-gapped NT to gapped AA, mapping '...' codons to '.'."""
+    """Translate IMGT-gapped NT to gapped AA, mapping '...' (or '---') codons to '.'."""
     peptide = "".join(
-        "." if "." in c else _CODON_TABLE.get(c, "X") for c in _codons(nt[frame:].upper())
+        "." if "." in c or "-" in c else _CODON_TABLE.get(c, "X")
+        for c in _codons(nt[frame:].upper())
     )
     return peptide.split("*", 1)[0]

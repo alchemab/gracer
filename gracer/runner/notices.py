@@ -8,6 +8,7 @@ hand back a flag instead (see workers._RowOutput).
 """
 
 import functools
+import os
 import warnings
 from collections.abc import Iterable
 from pathlib import Path
@@ -24,9 +25,15 @@ from ..numbering.profiles import (
 )
 from ..paths import DB_DIR
 
+# The gracer package directory. Frames inside it are skipped, so a notice is
+# attributed to the caller's line however deep in gracer it is issued; a
+# fixed stacklevel always landed on a gracer frame, so the default filter
+# showed each notice once per process at an internal line.
+_GRACER_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + os.sep
+
 
 def _warn(message: str) -> None:
-    warnings.warn(message, GracerWarning, stacklevel=3)
+    warnings.warn(message, GracerWarning, skip_file_prefixes=(_GRACER_DIR,))
 
 
 # ── Domains the scheme could not number ──────────────────────────────────────

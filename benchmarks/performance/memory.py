@@ -133,6 +133,25 @@ def run_tool_subprocess(
         print(f"FAILED (subprocess error: {exc})", flush=True)
         return None
 
+    stdout = result.stdout.strip()
+    # The last line that looks like JSON (the script may print warnings first).
+    json_line = next(
+        (line.strip() for line in reversed(stdout.splitlines()) if line.strip().startswith("{")),
+        None,
+    )
+    data, parse_error = None, None
+    if json_line is not None:
+        try:
+            data = json.loads(json_line)
+        except json.JSONDecodeError as exc:
+            parse_error = exc
+
+    # Checked before the exit code: a script whose package is missing reports
+    # {"error": ...} and exits 1, which used to read "FAILED (no stderr)".
+    if isinstance(data, dict) and "error" in data:
+        print(f"SKIPPED ({data['error']})", flush=True)
+        return None
+
     if result.returncode != 0:
         stderr_snippet = (
             result.stderr.strip().splitlines()[-1] if result.stderr.strip() else "(no stderr)"
@@ -140,31 +159,14 @@ def run_tool_subprocess(
         print(f"FAILED (exit {result.returncode}: {stderr_snippet})", flush=True)
         return None
 
-    stdout = result.stdout.strip()
     if not stdout:
         print("FAILED (empty stdout)", flush=True)
         return None
-
-    # Find the last line that looks like JSON (subprocess may print warnings earlier)
-    json_line = None
-    for line in reversed(stdout.splitlines()):
-        line = line.strip()
-        if line.startswith("{"):
-            json_line = line
-            break
-
     if json_line is None:
         print(f"FAILED (no JSON in output: {stdout!r})", flush=True)
         return None
-
-    try:
-        data = json.loads(json_line)
-    except json.JSONDecodeError as exc:
-        print(f"FAILED (JSON parse error: {exc})", flush=True)
-        return None
-
-    if "error" in data:
-        print(f"SKIPPED ({data['error']})", flush=True)
+    if data is None:
+        print(f"FAILED (JSON parse error: {parse_error})", flush=True)
         return None
 
     return data

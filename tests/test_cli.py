@@ -193,31 +193,6 @@ def test_cli_tcr_restrict_with_non_imgt_scheme_errors(fasta_file, tmp_path):
     )
 
 
-def test_cli_igblast_ignores_scheme_for_tcr_restrict(fasta_file, tmp_path, monkeypatch):
-    """igblast ignores --scheme, so a TCR restrict under kabat must not be refused."""
-    import gracer.runner.tables as tables
-
-    calls = []
-    monkeypatch.setattr(tables, "annotate", lambda *a, **kw: calls.append(kw))
-    result = runner.invoke(
-        app,
-        [
-            "annotate",
-            str(fasta_file),
-            "--outfile",
-            str(tmp_path / "out.tsv"),
-            "--backend",
-            "igblastp",
-            "--scheme",
-            "kabat",
-            "--restrict-locus",
-            "TRB",
-        ],
-    )
-    assert result.exit_code == 0, _message(result)
-    assert calls[0]["restrict"] == ["TRB"]
-
-
 @pytest.mark.parametrize("scheme", ["aho", "chothia", "kabat", "martin"])
 def test_cli_vnar_species_with_non_imgt_scheme_errors(fasta_file, tmp_path, monkeypatch, scheme):
     """--restrict-species naming a shark (VNAR) species must be rejected up
@@ -250,7 +225,66 @@ def test_cli_vnar_species_with_non_imgt_scheme_errors(fasta_file, tmp_path, monk
     )
     assert result.exit_code == 1
     message = " ".join(result.output.split())  # Rich wraps long lines
-    assert f"can only be numbered with IMGT, not {scheme!r}" in message
+    assert f"IMGT positions and IMGT CDRs, not {scheme!r}" in message
+
+
+class _Reached(Exception):
+    """Raised by a stubbed annotate(): the CLI's up-front checks passed."""
+
+
+def _stub_annotate(monkeypatch, species=("Ginglymostoma cirratum",)):
+    import gracer.runner.domains
+    import gracer.runner.tables
+
+    monkeypatch.setattr(gracer.runner.domains, "available_species", lambda: list(species))
+
+    def _reached(*args, **kwargs):
+        raise _Reached
+
+    monkeypatch.setattr(gracer.runner.tables, "annotate", _reached)
+
+
+def test_cli_vnar_species_with_non_imgt_cdr_definition_errors(fasta_file, tmp_path, monkeypatch):
+    """Phase 2 skips VNAR under a non-IMGT CDR definition too, so the CLI
+    rejects it up front instead of numbering nothing."""
+    _stub_annotate(monkeypatch)
+    result = runner.invoke(
+        app,
+        [
+            "annotate",
+            str(fasta_file),
+            "--outfile",
+            str(tmp_path / "out.tsv"),
+            "--restrict-species",
+            "Ginglymostoma cirratum",
+            "--cdr-definition",
+            "kabat",
+        ],
+    )
+    assert result.exit_code == 1
+    message = " ".join(result.output.split())
+    assert "not '--cdr-definition kabat'" in message
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--restrict-species", "Ginglymostoma cirratum"],
+        ["--restrict-locus", "TRB"],
+    ],
+)
+def test_cli_igblast_ignores_scheme_in_the_up_front_checks(
+    fasta_file, tmp_path, monkeypatch, extra
+):
+    """IgBLAST ignores --scheme, so a non-IMGT scheme must not reject a VNAR
+    species or a TCR locus before an igblast run."""
+    _stub_annotate(monkeypatch)
+    result = runner.invoke(
+        app,
+        ["annotate", str(fasta_file), "--outfile", str(tmp_path / "out.tsv")]
+        + ["--backend", "igblastn", "--scheme", "kabat", *extra],
+    )
+    assert isinstance(result.exception, _Reached), result.output
 
 
 def test_cli_strict_airr_flag_removed(fasta_file, tmp_path):
@@ -623,8 +657,18 @@ class TestErrorReporting:
     def test_undecodable_stdin_is_one_line(self):
         result = runner.invoke(app, ["annotate", "-", "-o", "-"], input=b">\xff\nEVQL\n")
         assert result.exit_code == 1
-        assert "Error reading input" in _message(result)
+        assert "Error: Cannot read input from stdin" in _message(result)
         assert isinstance(result.exception, SystemExit)
+
+    @pytest.mark.parametrize("segment", ["[run1]", "[/foo]"])
+    def test_paths_are_printed_literally(self, tmp_path, segment):
+        """Rich read a bracketed path segment as markup: '[run1]' vanished
+        from the message and '[/foo]' raised MarkupError."""
+        missing = str(tmp_path / segment / "x.fa")
+        result = runner.invoke(app, ["annotate", missing])
+        assert result.exit_code == 1
+        assert isinstance(result.exception, SystemExit)
+        assert segment in _message(result)
 
     @staticmethod
     def _annotate_reading(monkeypatch, args, input=None):
@@ -674,6 +718,38 @@ class TestErrorReporting:
         assert result.exit_code == 1
         assert isinstance(result.exception, SystemExit)
         assert "Cannot read input from stdin" in _message(result)
+
+    @pytest.mark.parametrize(
+        "tsv",
+        [
+            "sequence_id\tsequence_aa\na\tEVQL\n \nb\tQVQL\n",
+            "sequence_id\tsequence_aa\na\tEVQL\n \t \nb\tQVQL\n",
+            "sequence_aa\nEVQL\n  \nQVQL\n",
+            "sequence_id\tsequence_aa\na\nb\tQVQL\n",
+            "\nsequence_id\tsequence_aa\na\tEVQL\n",
+        ],
+        ids=["blank_line", "blank_cells", "one_column_blank", "short_row", "leading_blank"],
+    )
+    def test_stdin_tsv_reads_as_the_file_does(self, monkeypatch, tmp_path, tsv):
+        """A whitespace-only line in a multi-column TSV was an extra record on
+        stdin only, and a leading blank line was read from stdin but rejected
+        from a file."""
+        from gracer.io import _iter_id_seq_pairs
+
+        seen: list[list[str]] = []
+
+        def reading(labelled_input, *args, **kwargs):
+            seen.append([s for _, s in _iter_id_seq_pairs(labelled_input, "sequence_aa")])
+
+        monkeypatch.setattr("gracer.runner.tables.annotate", reading)
+        path = tmp_path / "in.tsv"
+        path.write_text(tsv)
+        from_file = runner.invoke(app, ["annotate", str(path), "-o", "-"])
+        from_stdin = runner.invoke(app, ["annotate", "-", "-o", "-"], input=tsv)
+        assert from_file.exit_code == from_stdin.exit_code == 0, (
+            from_file.output + from_stdin.output
+        )
+        assert len(seen) == 2 and seen[0] == seen[1]
 
 
 # ── validate / db info / db export-lock ───────────────────────────────────────

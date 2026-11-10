@@ -360,8 +360,9 @@ reached at 12,500 sequences (`hmmer`) and 25,000 (`nw`).
   they can (`_count_input_sequences`: `len()` of a sized input, one scan of an
   uncompressed FASTA/CSV/TSV/Parquet file) and size the pool once, before the
   first batch.
-- When the total cannot be known (a generator, a gzipped file), they spawn
-  once the running count of unique sequences passes 2,500 (`hmmer`) or 5,000
+- When the total cannot be known (a generator, a gzipped file), or the count
+  falls short of what the stream delivers, they size from the running count of
+  unique sequences instead: they spawn once it passes 2,500 (`hmmer`) or 5,000
   (`nw`), then grow the pool at doublings with `_GrowingPool`, which adds
   workers alongside the warm ones rather than replacing them.
 

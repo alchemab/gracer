@@ -83,12 +83,14 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    tmpdir = tempfile.mkdtemp()
     fasta = args.fasta
     if fasta is None:
-        fasta = Path(tmpdir) / "sample.fasta"
-        _write_sample(args.dataset, 1_001, fasta)
-    seqs = _read_fasta(fasta)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fasta = Path(tmpdir) / "sample.fasta"
+            _write_sample(args.dataset, 1_001, fasta)
+            seqs = _read_fasta(fasta)
+    else:
+        seqs = _read_fasta(fasta)
     if len(seqs) < 2:
         sys.exit(f"{fasta} has {len(seqs)} sequences; need at least 2")
 
@@ -129,12 +131,15 @@ def main() -> None:
     step("+ numpy", _numpy)
     step("+ pyhmmer", _pyhmmer)
     step("+ gracer.runner.core", _runner)
+    # Before the backend step: the hmmer initializer loads the germline
+    # tables too (pool._freeze_worker_heap), so loading them after it put
+    # them in the "+ HMMs" row and left this one reading ~0.
+    step("+ germline database", _germline)
     if args.backend == "nw":
         step("+ numba", _numba)
         step("+ NW profiles", _profiles)
     else:
         step("+ HMMs", _hmms)
-    step("+ germline database", _germline)
 
     import gracer
 

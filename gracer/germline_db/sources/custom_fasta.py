@@ -28,6 +28,7 @@ from .._imgt import (
     IMGT_FIELDS,
     REGION_GENE,
     allele_loci,
+    d_stops_excluded,
     excluded_by_filters,
 )
 from ..builder._common import _report
@@ -200,6 +201,7 @@ def process_custom_fasta(
     bad_j: list[str] = []
     bad_species: list[str] = []
     bad_chars: list[str] = []
+    bad_d: list[str] = []
     filtered = 0
 
     _preflight(Path(file_path))
@@ -208,7 +210,11 @@ def process_custom_fasta(
     # which would otherwise hide the leading '>' from the parser.
     with open(file_path, "r", encoding="utf-8-sig") as handle:
         for record in _iter_records(handle, file_name):
-            parts = record.description.split("|")
+            # Stripped once and written back stripped: read_alignment matches
+            # the fields exactly, so a padded ' V-REGION ' or species written
+            # as given failed the build or became a different database key.
+            parts = [p.strip() for p in record.description.split("|")]
+            clean_header = "|".join(parts)
             fields = dict(zip(IMGT_FIELDS, parts))
 
             allele = fields.get("allele", "").strip()
@@ -268,6 +274,10 @@ def process_custom_fasta(
                 bad_chars.append(f"{allele} ({''.join(sorted(unexpected))})")
                 continue
 
+            if gene_type == "D" and not frames and d_stops_excluded(sequence):
+                bad_d.append(f"{allele} ({sequence.count('X')} X in {len(sequence)} aa)")
+                continue
+
             if gene_type == "V":
                 pos23 = sequence[22] if len(sequence) > 22 else "-"
                 pos104 = sequence[103] if len(sequence) > 103 else "-"
@@ -293,7 +303,7 @@ def process_custom_fasta(
                 c for c, g in allele_loci(allele) if g == gene_type and c != chain_type
             ]
             entries = [("|".join([parts[0], name, *parts[2:]]), aa) for name, aa in frames] or [
-                (record.description, sequence)
+                (clean_header, sequence)
             ]
             for chain in chains:
                 target = fasta_dir / f"{species_key}_{chain}{gene_type}.fasta"
@@ -306,18 +316,24 @@ def process_custom_fasta(
                     nt_dir.mkdir(exist_ok=True)
                     nt_target = nt_dir / f"{species_key}_{chain}{gene_type}.fasta"
                     with open(nt_target, "a", encoding="utf-8") as out:
-                        print(f">{record.description}", file=out)
+                        print(f">{clean_header}", file=out)
                         print(ungapped_nt, file=out)
 
             written += 1
 
     total_seen = (
-        written + len(header_skips) + len(bad_chars) + len(bad_v) + len(bad_j) + len(bad_species)
+        written
+        + len(header_skips)
+        + len(bad_chars)
+        + len(bad_d)
+        + len(bad_v)
+        + len(bad_j)
+        + len(bad_species)
     )
     errors: list[str] = []
 
     if written == 0:
-        if filtered and not (header_skips or bad_chars or bad_v or bad_j or bad_species):
+        if filtered and not (header_skips or bad_chars or bad_d or bad_v or bad_j or bad_species):
             raise CustomFastaError(
                 f"\n  - Every record in {file_name} ({filtered}) was removed by the "
                 "build filters: exclude_pseudogenes keeps functional ('F') genes "
@@ -345,6 +361,13 @@ def process_custom_fasta(
             "the 20 amino acids and the gap '.' (in NT input, a codon with an "
             "ambiguous base such as N translates to X). Examples, with the offending "
             f"characters: {_fmt_examples(bad_chars)}"
+        )
+
+    if bad_d:
+        errors.append(
+            f"{len(bad_d)} D-REGION sequence(s) in {file_name} carry two or more stops "
+            "('X'), or one in a D shorter than 5 residues; the build drops such a D. "
+            f"Examples: {_fmt_examples(bad_d)}"
         )
 
     if bad_v:

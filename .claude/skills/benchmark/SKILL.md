@@ -40,9 +40,10 @@ last resort, and then in a file under `if __name__ == "__main__":`.
 - **Right code.** `python -c "import gracer; print(gracer.__file__)"` must
   point into the working tree, not `site-packages`.
 - **Right interpreter.** The comparison tools (AntPack, immunum, ANARCI,
-  ANARCII, polars) are not in the repo `.venv`; they live in the `gracer`
-  conda environment. Call that environment's `python` directly, and put its
-  `bin/` on `PATH` so ANARCI finds `hmmscan`.
+  ANARCII, polars) are not in the repo `.venv`. Create their environment with
+  `conda env create -f benchmarks/environment.yml` (versions pinned in
+  `benchmarks/requirements.txt`). Call that environment's `python` directly,
+  and put its `bin/` on `PATH` so ANARCI finds `hmmscan`.
 - **Never run pool-spawning code from stdin** (`python - <<EOF`). Workers use
   the `spawn` context, and a stdin run can loop re-spawning for hours.
 - **Don't run `pytest` during a measurement.** It builds a germline database

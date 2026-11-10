@@ -59,32 +59,19 @@ class _CompactNumbering:
 
     @classmethod
     def from_pairs(cls, numbering: NumberingList) -> "_CompactNumbering":
-        """Build a compact view from the historical list-of-tuples form."""
+        """Build a compact view from the historical list-of-tuples form.
+
+        Raises TypeError for a numbering the layout cannot hold: an empty or
+        3+-letter insertion code, or a residue that is not one character."""
         n = len(numbering)
-        pos_buf = bytearray(n)
-        aa_buf = bytearray(n)
-        has_multi = any(len(c) > 1 for (_p, c), _a in numbering)
-        # Writing into a bytearray is ~10× faster than numpy uint8 scalar
-        # assignment; np.frombuffer wraps the bytes without copying.
-        if not has_multi:
-            ins_buf = bytearray(n)
-            for i, ((p, c), a) in enumerate(numbering):
-                pos_buf[i] = p
-                ins_buf[i] = ord(c)
-                aa_buf[i] = ord(a)
-        else:
-            ins_buf = bytearray(2 * n)
-            for i, ((p, c), a) in enumerate(numbering):
-                pos_buf[i] = p
-                ins_buf[2 * i] = ord(c[0])
-                if len(c) > 1:
-                    ins_buf[2 * i + 1] = ord(c[1])
-                aa_buf[i] = ord(a)
-        return cls(
-            np.frombuffer(bytes(pos_buf), dtype=np.uint8),
-            bytes(ins_buf),
-            bytes(aa_buf),
-        )
+        codes = [c for (_p, c), _a in numbering]
+        two_byte = any(len(c) > 1 for c in codes)
+        pos = bytes(p for (p, _c), _a in numbering)
+        ins = "".join(c.ljust(2, "\0") if two_byte else c for c in codes).encode("latin-1")
+        aa = "".join(a for _pc, a in numbering).encode("latin-1")
+        if not all(codes) or len(ins) != (2 * n if two_byte else n) or len(aa) != n:
+            raise TypeError("malformed numbering")
+        return cls(np.frombuffer(pos, dtype=np.uint8), ins, aa)
 
     def _reify(self) -> NumberingList:
         if self._reified is None:

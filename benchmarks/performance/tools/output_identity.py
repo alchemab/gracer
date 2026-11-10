@@ -34,6 +34,9 @@ _DATASETS = ("oas_heavy", "paired", "plabdab_nano_vhh", "tcr_germline")
 _SCHEMES = ("imgt", "kabat", "aho")
 # (label, number() keyword arguments) for the filters each slice runs under.
 _FILTERS = (("default", {}), ("human", {"species": ["Homo sapiens"]}))
+# CDR definitions read under IMGT: each numbers the domains a second time
+# under the definition's native scheme (Kabat on Chothia, North on IMGT).
+_DEFINITIONS = ("kabat", "north")
 
 
 def _tcr_germline(n: int) -> list[str]:
@@ -121,6 +124,14 @@ def main() -> None:
                         )
                         out[f"{key}/annotate_tsv"] = hashlib.sha256(path.read_bytes()).hexdigest()
                     print(key, flush=True)
+            for definition in _DEFINITIONS:
+                kw = dict(scheme="imgt", backend=backend, ncpu=args.ncpu, cdr_definition=definition)
+                results = gracer.number(seqs, assign_germline=True, **kw)
+                rows = [
+                    (i, [(_domain_row(d), d.fwr1_aa, d.cdr1_aa, d.cdr2_aa) for d in r.domains])
+                    for i, r in enumerate(results)
+                ]
+                out[f"{dataset}/{backend}/imgt/cdr_{definition}/number"] = _hash(rows)
     args.out.write_text(json.dumps(out, indent=1, sort_keys=True) + "\n")
     print(f"{len(out)} hashes → {args.out}")
 

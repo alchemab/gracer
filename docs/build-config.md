@@ -40,7 +40,7 @@ For a species no preset covers, request it (see [Requesting species](#requesting
 
 ## Discovering available species
 
-`gracer db list-species` prints the species and loci in OGRDB, IMGT/GENE-DB and the IMGT/V-QUEST reference (latest releases), with per-locus V/J/D allele counts. Labels match exactly, case included: a label a source does not carry fails the build before any germline is downloaded, naming the closest labels it does. They are shown exactly as they go under `ogrdb.species[*].label`, `gene_db.species[*].label` and `v_quest.species[*].label`.
+`gracer db list-species` prints the species and loci in OGRDB, IMGT/GENE-DB and the IMGT/V-QUEST reference (latest releases), with per-locus V/J/D allele counts. `gracer db list-species macaca` shows only labels containing "macaca", case ignored, and is quicker for it. Labels match exactly, case included: a label a source does not carry fails the build before any germline is downloaded, naming the closest labels it does. They are shown exactly as they go under `ogrdb.species[*].label`, `gene_db.species[*].label` and `v_quest.species[*].label`.
 
 - V-QUEST labels are its directory names, so some are groups (`Chondrichthyes`, `Teleostei`, `Nonhuman primates`) rather than species.
 - GENE-DB lists a strain row (`Bos taurus_Hereford`, that strain's alleles only) and a bare species row (`Mus musculus (+64 strains)`, its own records plus every strain's). Write the label without the `(+N strains)` note.
@@ -62,6 +62,7 @@ Resolving species:
 - `--source ogrdb` (or `source: ogrdb` in a config) tries that source first; loci it lacks still come from the others. OGRDB curates differently from IMGT and can have the larger set: for rhesus IGH it holds about four times as many V alleles as GENE-DB. When GENE-DB supplies a species OGRDB also has, the build says so.
 - `--loci IGH,IGK` narrows every `--species` to those loci. Without it, a request takes every locus the sources have for the species, TCR included. A requested locus no source has is warned about.
 - Labels match exactly, case included; `gracer db list-species` lists them. A label no source carries fails before any download, naming the closest labels any source has.
+- A source counts as having a locus only if the build's filters (`exclude_pseudogenes`, `exclude_partial`) leave it V and J genes, so a locus whose GENE-DB alleles they would all drop goes to the next source.
 - A request records its result, not itself: the lockfile lists each locus under the source it came from, at the release it resolved to, so a rebuild needs no resolving.
 
 In a build config, requests go in a top-level `species:` list, beside `presets:`:

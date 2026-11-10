@@ -856,6 +856,43 @@ def test_list_genedb_available_folds_strains_into_bare_species(monkeypatch):
     assert by_label["Mus musculus castaneus"]["counts"]["IGH"] == {"V": 1}
 
 
+def test_list_genedb_available_counts_what_the_filters_keep(monkeypatch):
+    """Species requests judge GENE-DB on what the build keeps: a locus the
+    filters empty must not be assigned to it. A label with nothing left is
+    still listed, so it reads as carried rather than unknown."""
+    from gracer.germline_db.sources import genedb as fetch_genedb
+    from gracer.germline_db.sources.list_available import list_genedb_available
+
+    fasta = (
+        ">A|IGHV1-1*01|Ovis aries|P|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+        ">B|IGHJ1*01|Ovis aries|F|J-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+        ">C|IGKV1*01|Lama glama|P|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+    )
+    monkeypatch.setattr(fetch_genedb, "resolve_release", lambda d: "2026-09-14_stub")
+    monkeypatch.setattr(fetch_genedb, "download_nt_fasta", lambda d: fasta)
+    _, raw = list_genedb_available()
+    _, kept = list_genedb_available(None, exclude_pseudogenes=True)
+    assert {e["label"]: e["counts"] for e in raw}["Ovis aries"]["IGH"] == {"V": 1, "J": 1}
+    by_label = {e["label"]: e["counts"] for e in kept}
+    assert by_label["Ovis aries"]["IGH"] == {"J": 1}
+    assert by_label["Lama glama"] == {}
+
+
+def test_list_species_query_skips_other_species_sets(monkeypatch):
+    from gracer.germline_db.sources import list_available
+    from gracer.germline_db.sources import ogrdb as fetch_ogrdb
+
+    listed = []
+    monkeypatch.setattr(
+        fetch_ogrdb,
+        "list_ogrdb_species",
+        lambda: [{"label": "Homo sapiens", "id": 1}, {"label": "Macaca mulatta", "id": 2}],
+    )
+    monkeypatch.setattr(fetch_ogrdb, "list_germline_sets", lambda sp_id: listed.append(sp_id) or [])
+    list_available.list_ogrdb_available("MACACA")
+    assert listed == [2]
+
+
 def test_list_vquest_available_counts_per_directory(monkeypatch):
     from gracer.germline_db.sources import vquest as fetch_vquest
     from gracer.germline_db.sources.list_available import list_vquest_available

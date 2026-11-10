@@ -33,7 +33,7 @@ from typing import Any
 
 from ...loci import ALL_LOCI, LOCUS_TO_CHAIN
 from .. import key_to_label, label_to_key
-from ..builder._common import _report
+from ..builder._common import _report, _report_once
 from ._http import _github_headers, cached_text, fetch_text, list_archive_dirs, session
 from .genedb import (
     Buckets,
@@ -90,18 +90,18 @@ def resolve_release(pinned: str | None = None) -> tuple[str, str]:
     """
     full = _RELEASE_DIR.fullmatch(pinned or "")
     if full:
-        _report(f"  V-QUEST release: {pinned}")
+        _report_once(f"  V-QUEST release: {pinned}")
         return full.group(0), full.group(1)
     releases = list_releases()
     if not releases:
         raise RuntimeError("No releases found in aretasg/vquest-releases.")
     if pinned is None or pinned == "latest":
         _, imgt, name = releases[-1]
-        _report(f"  Latest V-QUEST release: {name}")
+        _report_once(f"  Latest V-QUEST release: {name}")
         return name, imgt
     for date, imgt, name in releases:
         if pinned == date or pinned == imgt:
-            _report(f"  V-QUEST release: {name}")
+            _report_once(f"  V-QUEST release: {name}")
             return name, imgt
     available_dates = [d for d, _, _ in releases]
     available_imgt = [i for _, i, _ in releases]

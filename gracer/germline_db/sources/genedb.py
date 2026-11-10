@@ -41,7 +41,7 @@ from ...io import parse_fasta
 from ...loci import CHAIN_TYPE_TO_LOCUS, LOCUS_TO_CHAIN, VNAR_SPECIES_LABELS
 from .. import key_to_label, label_to_key
 from .._imgt import REGION_GENE, allele_loci, make_header
-from ..builder._common import _report
+from ..builder._common import _report, _report_once
 from ..translate import _d_six_frame, _j_frame, _translate, _translate_gapped_nt
 from ._http import cached_text, fetch_text, list_archive_dirs
 
@@ -182,14 +182,14 @@ def resolve_release(date: str | None = None) -> str:
     (returned as it is, with no API call), a YYYY-MM-DD snapshot date, or the
     latest if None or "latest"."""
     if date and _RELEASE_DIR.fullmatch(date):
-        _report(f"  Release: {date}")
+        _report_once(f"  Release: {date}")
         return date
     releases = list_releases()
     if not releases:
         raise RuntimeError("No releases found in JamieHeather/genedb-releases.")
     if date is None or date == "latest":
         _, name = releases[-1]
-        _report(f"  Latest release: {name}")
+        _report_once(f"  Latest release: {name}")
         return name
     matches = [name for d, name in releases if d == date]
     if not matches:

@@ -1584,7 +1584,8 @@ def test_lockfile_with_a_non_ascii_path_round_trips_as_utf8(tmp_path, monkeypatc
     assert kept.read_bytes() == (db / lockfile._LOCKFILE_NAME).read_bytes()
 
 
-@pytest.mark.offline
+# Not offline: mid_install marks the session's test database, which the
+# session build creates.
 @pytest.mark.usefixtures("mid_install")
 def test_metadata_commands_refuse_a_database_mid_install(tmp_path):
     """db info, export-lock and validate read the same half-swapped files as

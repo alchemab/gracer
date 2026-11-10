@@ -20,6 +20,7 @@ from gracer.germline_db.builder.config import (
     _PINNED_GENEDB_VERSION,
     _PINNED_VQUEST_VERSION,
     SOURCE_TITLES,
+    _partial_mode,
 )
 from gracer.loci import ALL_LOCI, IG_LOCI
 
@@ -28,7 +29,12 @@ class _Availability:
     """Per source, which loci a label has both V and J genes for (None when
     the source does not carry the label), from listings fetched on first use."""
 
-    def __init__(self, latest: bool) -> None:
+    def __init__(self, latest: bool, filters: dict[str, Any] | None = None) -> None:
+        # GENE-DB is judged on what the build's filters keep: a locus they
+        # empty is not assigned to it, so a lower source can supply it.
+        filters = filters or {}
+        self.exclude_pseudogenes = bool(filters.get("exclude_pseudogenes", True))
+        self.exclude_partial = _partial_mode(filters.get("exclude_partial", "5prime"))
         self.genedb_version = "latest" if latest else _PINNED_GENEDB_VERSION
         self.vquest_version = "latest" if latest else _PINNED_VQUEST_VERSION
         self._genedb: dict[str, set[str]] | None = None
@@ -60,7 +66,9 @@ class _Availability:
 
             date = None if self.genedb_version == "latest" else self.genedb_version
             with _fetch_errors("IMGT/GENE-DB", "IMGT/GENE-DB"):
-                _, entries = list_genedb_available(date)
+                _, entries = list_genedb_available(
+                    date, self.exclude_pseudogenes, self.exclude_partial
+                )
             self._genedb = {e["label"]: _buildable(e["counts"]) for e in entries}
         return self._genedb
 
@@ -128,7 +136,7 @@ def expand_species(cfg: dict[str, Any], latest: bool) -> None:
     if not requests:
         return
     _report("Resolving species:")
-    available = _Availability(latest)
+    available = _Availability(latest, cfg.get("filters"))
     unknown: list[str] = []
     for request in requests:
         label = request["label"]

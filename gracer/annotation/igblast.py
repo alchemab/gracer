@@ -17,7 +17,9 @@ Database path layout (built by germline_db.builder.igblast.build()):
     germline_db/database/igblast/
         V.*   – BLAST prot DB for V genes
         J.*   – BLAST prot DB for J genes
-        D.*   – BLAST prot DB for D genes (heavy/beta/delta only)
+        D.*   – BLAST prot DB for D genes (heavy/beta/delta only); built but
+                not searched: igblastp calls no D genes, so use igblastn or
+                hmmer for D calls
 
 Gene names in the BLAST databases are prefixed with species:
     Homo_sapiens_IGHV1-1*01
@@ -104,7 +106,7 @@ _GENE_PREFIX = re.compile(r"^(IGH|IGK|IGL|TRA|TRB|TRG|TRD)[VDJ]")
 
 
 def _parse_tabular(output: str) -> dict[str, _QueryResult]:
-    """Parse igblastp/igblastn -outfmt 7 output into per-query _QueryResult objects."""
+    """Parse igblastp -outfmt 7 output into per-query _QueryResult objects."""
     results: dict[str, _QueryResult] = {}
     current_qid: str | None = None
     current_qr: _QueryResult | None = None
@@ -620,9 +622,8 @@ def _run_igblastp_once(
     # by architectural design — J-gene assignment in IgBLAST relies on
     # nucleotide-level junction analysis (via the .aux file) that a protein
     # query has already lost.  Verified against igblastp 1.3.0–1.22.0: none
-    # of those versions exposes -germline_db_J.  D genes are NOT searched
-    # here — wiring would need a second -db pass.  Use --backend igblastn or
-    # the default HMM pipeline for D-gene assignment.
+    # of those versions exposes -germline_db_J.  D genes are not searched
+    # (see the module docstring).
     j_exists = j_db.with_suffix(".pdb").exists() or j_db.with_suffix(".pin").exists()
     if j_exists:
         # The requested species' J genes only, when an alias could be made.

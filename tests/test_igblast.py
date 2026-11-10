@@ -9,6 +9,7 @@ indexer would blow up on a ``GermlineHit`` dataclass). The tests that run real
 from __future__ import annotations
 
 import math
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -268,6 +269,30 @@ def test_build_nt_writes_j_rows_to_the_auxiliary_file(monkeypatch, tmp_path):
 
     aux = (tmp_path / "igblast_nt" / "auxiliary.txt").read_text().splitlines()
     assert aux == ["Homo_sapiens_IGHJ1*01\t0\tJH\t17\t1"]
+
+
+def test_makeblastdb_input_fasta_is_installed_beside_its_database(monkeypatch, tmp_path):
+    """_species_seqidlists reads V.fasta and J.fasta from the installed
+    database directory to restrict a search to the requested species; it
+    skips a missing one without a word, so a lost FASTA would quietly search
+    every species."""
+    from gracer.germline_db.builder import igblast as builder
+
+    def makeblastdb(cmd, **_kw):
+        out = Path(cmd[cmd.index("-out") + 1])
+        out.with_suffix(".pin").write_text("")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(builder.subprocess, "run", makeblastdb)
+    out = tmp_path / "igblast"
+    out.mkdir()
+    builder._run_makeblastdb(
+        "makeblastdb",
+        [([">Homo_sapiens_V1\nQV"], "V"), ([">Homo_sapiens_J1\nWG"], "J")],
+        out,
+        "prot",
+    )
+    assert sorted(p.name for p in out.iterdir()) == ["J.fasta", "J.pin", "V.fasta", "V.pin"]
 
 
 def test_build_nt_says_the_germlines_have_no_nucleotides(monkeypatch, tmp_path):

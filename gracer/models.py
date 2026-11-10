@@ -635,7 +635,8 @@ class DomainResult:
 class SequenceResult:
     """All numbering results for a single input sequence.
 
-    Every public attribute of :class:`DomainResult` is also readable here and
+    Every public attribute of :class:`DomainResult` but ``germlines`` and
+    ``top_score`` (which this class holds itself) is also readable here and
     reports ``domains[0]`` (None when there are no domains), warning once when
     a multi-domain result makes that ambiguous. Iterate ``domains`` for the
     rest of a multi-domain construct.
@@ -643,7 +644,9 @@ class SequenceResult:
 
     sequence: str
     domains: list[DomainResult]  # empty when the sequence was not numbered
-    top_score: float  # best aligner score seen, even below the threshold (hmmer bits, nw log2-odds)
+    # Best aligner score seen, even below the threshold (hmmer bits, nw
+    # log2-odds); 0.0 on igblast, which then writes no top_score column.
+    top_score: float
     # The aligner's hits, which differ per backend: hmmer has every profile
     # hit above the threshold, overlapping ones included; nw one per domain it
     # found, adding species and chain_type (evalue NaN, bias 0); igblast none.

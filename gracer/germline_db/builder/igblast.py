@@ -13,7 +13,9 @@ on PATH. Produces:
         auxiliary.txt – J-gene coding frames and CDR3 ends for igblastn -auxiliary_data
 
 Database headers use the form {Genus_species}_{ALLELE} so species can be recovered
-from the v_call field in igblastp AIRR output.
+from IgBLAST's gene calls. Each database's input FASTA (V.fasta, J.fasta, ...)
+is installed beside it: annotation.igblast._species_seqidlists reads it to
+restrict a search to the requested species.
 """
 
 import json
@@ -128,6 +130,7 @@ def _run_makeblastdb(
                 raise RuntimeError(
                     f"makeblastdb{label} failed for {name} genes:\n{result.stderr.strip()}"
                 )
+            # The glob takes {name}.fasta too, which _species_seqidlists reads.
             for db_file in tmp.glob(f"{name}.*"):
                 shutil.copy(db_file, output_dir / db_file.name)
 

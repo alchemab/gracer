@@ -2,20 +2,24 @@
 itself, install, lockfiles and progress reporting."""
 
 import json
-import sys
 from pathlib import Path
 
 import pytest
 import yaml
+from _data import run_python
 from typer.testing import CliRunner
 
 from gracer.cli import app
 from gracer.exceptions import DatabaseError
 from gracer.germline_db.builder.config import (
     _PRESET_GENEDB_VERSION,
+    _PRESET_VQUEST_VERSION,
     VALID_PRESETS,
     _expand_presets,
+    _resolve_config,
+    _validate_build_config,
 )
+from gracer.germline_db.builder.lockfile import _LOCKFILE_NAME
 from gracer.paths import DB_DIR, GERMLINE_JSON, HMM_DIR
 
 runner = CliRunner()
@@ -23,7 +27,6 @@ runner = CliRunner()
 
 def _staged_build(tmp_path, *, igblast: bool):
     """A build directory as _install receives it, optionally with BLAST databases."""
-    from gracer.germline_db.builder.lockfile import _LOCKFILE_NAME
 
     staged = tmp_path / "staged"
     (staged / "hmms").mkdir(parents=True)
@@ -260,7 +263,6 @@ def _ogrdb_config(tmp_path: Path) -> Path:
             "version": "latest",
             "species": ["Homo sapiens"],
         },
-        "gene_db": {"enabled": False, "version": "latest", "species": []},
     }
     p = tmp_path / "build_config.yml"
     p.write_text(yaml.dump(cfg))
@@ -269,7 +271,6 @@ def _ogrdb_config(tmp_path: Path) -> Path:
 
 def _genedb_config(tmp_path: Path) -> Path:
     cfg = {
-        "ogrdb": {"species": []},
         "gene_db": {
             "enabled": True,
             "version": _PRESET_GENEDB_VERSION,
@@ -520,9 +521,6 @@ class TestMalformedBuildConfig:
         ],
     )
     def test_raises_database_error_not_traceback(self, cfg):
-        from gracer.exceptions import DatabaseError
-        from gracer.germline_db.builder.config import _validate_build_config
-
         with pytest.raises(DatabaseError):
             _validate_build_config(cfg)
 
@@ -557,8 +555,6 @@ class TestMalformedBuildConfig:
         so the string 'false' enabled a source or kept the pseudogene filter
         on, and a blank one turned the filter off; an unknown exclude_partial
         passed validation and failed only at planning."""
-        from gracer.exceptions import DatabaseError
-        from gracer.germline_db.builder.config import _validate_build_config
 
         with pytest.raises(DatabaseError, match=match):
             _validate_build_config(cfg)
@@ -574,11 +570,16 @@ class TestMalformedBuildConfig:
         """Each source failed differently, and only after network work:
         V-QUEST as "download failed: 'label'", GENE-DB after downloading the
         whole release, OGRDB by dropping the entry or with an AttributeError."""
-        from gracer.exceptions import DatabaseError
-        from gracer.germline_db.builder.config import _validate_build_config
 
         with pytest.raises(DatabaseError, match="every species entry names one"):
             _validate_build_config({source: {"enabled": True, "species": [entry]}})
+
+    @pytest.mark.parametrize("version", [True, 0, -1, "3"])
+    def test_ogrdb_version_must_be_a_positive_integer(self, version):
+        """`version: true` used to pass (a bool is an int) and be read as set 1."""
+        cfg = {"ogrdb": {"enabled": True, "version": version, "species": ["Homo sapiens"]}}
+        with pytest.raises(DatabaseError, match="ogrdb.version must be a positive integer"):
+            _validate_build_config(cfg)
 
     def test_empty_config_file_via_cli(self, tmp_path):
         """An empty/comment-only build config fails cleanly through the CLI."""
@@ -594,7 +595,6 @@ class TestBuildConfigTemplate:
     """`gracer db init-config` writes the shipped template, which must build."""
 
     def test_template_is_valid(self):
-        from gracer.germline_db.builder.config import _validate_build_config
         from gracer.paths import PIPELINE_DIR
 
         cfg = yaml.safe_load((PIPELINE_DIR / "build_config_template.yml").read_text())
@@ -645,7 +645,6 @@ def test_build_database_stays_the_function():
     list_genedb_available, or number() through numbering/hmm.py — then left
     `gracer.build_database` as the package, and calling it raised TypeError.
     """
-    import subprocess
 
     code = (
         "import gracer\n"
@@ -656,24 +655,16 @@ def test_build_database_stays_the_function():
         "assert callable(gracer.build_database), gracer.build_database\n"
         "assert callable(build_database), build_database\n"
     )
-    subprocess.run([sys.executable, "-c", code], check=True)
+    run_python(code)
 
 
 def test_db_dir_follows_the_environment(tmp_path):
     """GRACER_DB_DIR moves the database out of the package directory."""
-    import subprocess
 
-    out = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "from gracer.paths import DB_DIR, HMM_DIR; print(DB_DIR); print(HMM_DIR)",
-        ],
-        env={**__import__("os").environ, "GRACER_DB_DIR": str(tmp_path / "db")},
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.split()
+    out = run_python(
+        "from gracer.paths import DB_DIR, HMM_DIR; print(DB_DIR); print(HMM_DIR)",
+        GRACER_DB_DIR=str(tmp_path / "db"),
+    ).split()
     assert out == [str(tmp_path / "db"), str(tmp_path / "db" / "hmms")]
 
 
@@ -702,7 +693,6 @@ class TestFetchNetworkFailure:
 
         import requests
 
-        from gracer.exceptions import DatabaseError
         from gracer.germline_db.builder.pipeline import _build_database
 
         cfg = tmp_path / "cfg.yml"
@@ -746,7 +736,7 @@ class TestInstallIsCrashSafe:
     def _fingerprint(self):
         import hashlib
 
-        files = ("hmms/germline.hmm", "database.json", "build_info.yml", "gracer-build.lock.yml")
+        files = ("hmms/germline.hmm", "database.json", "build_info.yml", _LOCKFILE_NAME)
         return tuple(
             hashlib.sha256((DB_DIR / f).read_bytes()).hexdigest() if (DB_DIR / f).exists() else None
             for f in files
@@ -786,7 +776,7 @@ class TestInstallIsCrashSafe:
             # The new lockfile is placed last, so everything else has been
             # swapped by then and the whole rollback runs. Fails once, like a
             # transient I/O error, so the rollback's own renames go through.
-            if not failed and Path(dst) == DB_DIR / "gracer-build.lock.yml":
+            if not failed and Path(dst) == DB_DIR / _LOCKFILE_NAME:
                 failed.append(dst)
                 raise OSError(5, "I/O error")
             return real_replace(src, dst)
@@ -830,7 +820,6 @@ class TestInstallIsCrashSafe:
         backup, so no backup looks orphaned. The next install must still put
         the previous database back before anything else, even when it then
         fails itself, rather than discard the backups as stale."""
-        from gracer.germline_db.builder.lockfile import _LOCKFILE_NAME
 
         db = _live_db(tmp_path, monkeypatch, igblast=False)
         names = ["hmms", "database.json", "build_info.yml", _LOCKFILE_NAME]
@@ -885,7 +874,6 @@ class TestInstallIsCrashSafe:
         """A rollback that failed partway leaves backups with no live entry
         beside them, and the marker: the backups are the previous database, so
         the next install puts them all back before doing anything else."""
-        from gracer.germline_db.builder.lockfile import _LOCKFILE_NAME
 
         db = _live_db(tmp_path, monkeypatch, igblast=False)
         (db / ".install-incomplete").touch()
@@ -916,7 +904,6 @@ class TestInstallIsCrashSafe:
         first, so that is the lockfile history must keep: not the dead
         build's, and not nothing when the new build repeats the dead one."""
         from gracer.germline_db.builder import pipeline
-        from gracer.germline_db.builder.lockfile import _LOCKFILE_NAME
 
         def info(stamp, sha):
             return {"built_at": stamp, "hmm_sha256": sha * 64, "database_sha256": sha * 64}
@@ -944,7 +931,6 @@ class TestInstallIsCrashSafe:
         """Point the pipeline at *db* and replace every build step after the
         guard, staging a minimal database described by *new_info*."""
         from gracer.germline_db.builder import lockfile, pipeline
-        from gracer.germline_db.builder.lockfile import _LOCKFILE_NAME
 
         if new_info is None:
             new_info = {"built_at": "2026-11-08T00:00:00Z", "hmm_sha256": "c" * 64}
@@ -977,7 +963,6 @@ class TestInstallIsCrashSafe:
         hmms. The next build without --force must still refuse, naming the
         database it would replace, and leave that database put back."""
         from gracer.germline_db.builder import pipeline
-        from gracer.germline_db.builder.lockfile import _LOCKFILE_NAME
 
         db = tmp_path / "db"
         (db / ".hmms.backup").mkdir(parents=True)
@@ -1004,7 +989,6 @@ class TestInstallIsCrashSafe:
         """A first install killed mid-swap had no database to replace: recovery
         clears what it placed, and the next build goes ahead without --force."""
         from gracer.germline_db.builder import pipeline
-        from gracer.germline_db.builder.lockfile import _LOCKFILE_NAME
 
         db = tmp_path / "db"
         (db / "hmms").mkdir(parents=True)  # the dead build's, placed first
@@ -1072,7 +1056,7 @@ class TestLockfileReproduction:
         assert "Installing it anyway" in result.output
         assert "Oryctolagus cuniculus" in json.loads(GERMLINE_JSON.read_text())["V"]["H"]
 
-        exported = yaml.safe_load((DB_DIR / "gracer-build.lock.yml").read_text())
+        exported = yaml.safe_load((DB_DIR / _LOCKFILE_NAME).read_text())
         actual = yaml.safe_load((DB_DIR / "build_info.yml").read_text())
         assert exported["build_info"] == actual
         assert actual["hmm_sha256"] != bogus
@@ -1088,11 +1072,6 @@ class TestPresetsArePinned:
     """
 
     def test_preset_versions_are_pinned_not_latest(self):
-        from gracer.germline_db.builder.config import (
-            _PRESET_GENEDB_VERSION,
-            _PRESET_VQUEST_VERSION,
-        )
-
         assert _expand_presets(["antibody"])["gene_db"]["version"] == _PRESET_GENEDB_VERSION
         assert _expand_presets(["vnar"])["v_quest"]["version"] == _PRESET_VQUEST_VERSION
         assert _PRESET_GENEDB_VERSION != "latest"
@@ -1101,7 +1080,6 @@ class TestPresetsArePinned:
     def test_vquest_pin_reaches_the_fetch(self, tmp_path):
         # The pin used to stop at the config: _plan_sources passed the species
         # list on without the global version, so a vnar build fetched "latest".
-        from gracer.germline_db.builder.config import _PRESET_VQUEST_VERSION
         from gracer.germline_db.builder.steps import _plan_sources
 
         plan = _plan_sources(_expand_presets(["vnar"]), tmp_path, [])
@@ -1354,17 +1332,13 @@ class TestUnknownConfigKeys:
         ],
     )
     def test_refused_with_suggestion(self, cfg, match):
-        from gracer.germline_db.builder.config import _validate_build_config
-
         with pytest.raises(DatabaseError, match=match):
             _validate_build_config(cfg)
 
     def test_every_preset_and_the_written_lockfile_pass(self):
-        from gracer.germline_db.builder.config import VALID_PRESETS, _validate_build_config
-
         for preset in VALID_PRESETS:
             _validate_build_config(_expand_presets([preset]))
-        _validate_build_config(yaml.safe_load((DB_DIR / "gracer-build.lock.yml").read_text()))
+        _validate_build_config(yaml.safe_load((DB_DIR / _LOCKFILE_NAME).read_text()))
 
 
 class TestLockfileMismatchAdvice:
@@ -1426,7 +1400,6 @@ def test_lockfile_with_a_non_ascii_path_round_trips_as_utf8(tmp_path, monkeypatc
     failed the build at its very end, and one it had was written in a form a
     UTF-8 platform could not read back."""
     from gracer.germline_db.builder import lockfile, pipeline
-    from gracer.germline_db.builder.config import _expand_presets, _resolve_config
 
     fasta = "/data/αβ-Ðanio/germlines.fasta"
     built = {

@@ -9,6 +9,7 @@ from _data import VH
 
 from gracer import number
 from gracer.annotation.germline import GermlineHit
+from gracer.germline_db.builder.pipeline import _forget_loaded_database
 
 HS, VP = "Homo sapiens", "Vicugna pacos"
 
@@ -31,24 +32,23 @@ def test_reaches_the_result_and_the_table():
     assert results.to_pandas()["v_call_species"].tolist() == [HS]
 
 
+@pytest.fixture(autouse=True)
+def _forget_after(monkeypatch):
+    """Forget what a test loaded once its patches are undone, so the next test
+    reads the real database. Forgetting, rather than restoring each cache by
+    hand, cannot miss one."""
+    yield
+    monkeypatch.undo()
+    _forget_loaded_database()
+
+
 def _point_loader_at(monkeypatch, path):
-    """Point the germline module at the database.json *path*, with its loaded
-    state reset to empty containers (monkeypatch restores both)."""
+    """Point the germline module at the database.json *path*, with everything
+    loaded from the real one forgotten."""
     from gracer.annotation import germline
 
     monkeypatch.setattr(germline, "GERMLINE_JSON", path)
-    monkeypatch.setattr(germline, "_loaded", False)
-    for name, empty in (
-        ("all_germlines", {}),
-        ("all_species", []),
-        ("_germline_np", {}),
-        ("_dc_germlines_np", {}),
-        ("_species_mask_cache", {}),
-        ("_j_motif_cache", {}),
-        ("_j_end_cache", {}),
-        ("_encoding_cache", {}),
-    ):
-        monkeypatch.setattr(germline, name, empty)
+    _forget_loaded_database()
     return germline
 
 
@@ -151,4 +151,4 @@ def _spec_for(domain, seq, imgt_state_vector):
     from gracer.annotation.germline import _DomainSpec
 
     sv = imgt_state_vector(domain.numbering, domain.start, domain.end)
-    return _DomainSpec(sv, seq, domain.chain_type, "", sp_hint=HS)
+    return _DomainSpec(sv, seq, domain.chain_type, "")

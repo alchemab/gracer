@@ -30,7 +30,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-from ...loci import LOCUS_TO_CHAIN
+from ...loci import ALL_LOCI, LOCUS_TO_CHAIN
 from .. import label_to_key
 from ..builder._common import _report
 from ._http import _github_headers, fetch_text, list_archive_dirs, session
@@ -54,9 +54,6 @@ _LOCUS_GENES: dict[str, tuple[str, ...]] = {
     "TRG": ("TRGV", "TRGJ"),
     "TRD": ("TRDV", "TRDJ", "TRDD"),
 }
-
-_ALL_LOCI: tuple[str, ...] = tuple(_LOCUS_GENES)
-
 
 # Archive release directory name, e.g. "2026-08-17_VQUEST_202631-1".
 _RELEASE_DIR_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})_VQUEST_(\d{6}-\d+)$")
@@ -142,7 +139,8 @@ def _download_fasta(release_dir: str, dir_name: str, ig_or_tr: str, gene_prefix:
 
 def main(
     species: list[Any] | None = None,
-    output_dir: str | Path | None = None,
+    *,
+    output_dir: str | Path,
     nt_output_dir: str | Path | None = None,
     skip_species_keys: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], set[str]]:
@@ -157,18 +155,19 @@ def main(
             - optional ``version``: ``"latest"``, IMGT release string
               (``"202631-1"``), or archive date (``"YYYY-MM-DD"``)
     output_dir, nt_output_dir :
-        Working dirs where per-species FASTAs are appended, mirroring the
-        contract used by ``fetch_genedb.main`` / ``fetch_ogrdb.main``.
+        Working dirs for the per-species FASTAs, as for ``genedb.main`` /
+        ``ogrdb.main``: amino-acid files are rewritten, nucleotide ones
+        appended to.
     skip_species_keys :
-        Species keys (as produced by ``fetch_genedb._label_to_key``) already
+        Species keys (as produced by ``genedb._label_to_key``) already
         written by a higher-priority source; records for these species are
         dropped before writing so V-QUEST does not shadow OGRDB / GENE-DB
         entries for the same species.
 
     Returns
     -------
-    (resolved_entries, species_keys_written) — same shape as
-    ``fetch_ogrdb.main``'s return so the CLI can dedupe subsequent sources.
+    (resolved_entries, species_keys_written): the keys let the build skip
+    species a later source would shadow.
     ``resolved_entries[*].version`` is always rewritten to the canonical IMGT
     release string.
     """
@@ -177,7 +176,7 @@ def main(
         return [], set()
 
     # Group items by pinned version so each unique version is resolved once
-    # (mirrors fetch_genedb.main). Historical releases mix cleanly in one build.
+    # (mirrors genedb.main). Historical releases mix cleanly in one build.
     version_items: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for item in species:
         if isinstance(item, dict):
@@ -199,7 +198,7 @@ def main(
         for item in items:
             label = item["label"]
             loci = item.get("loci")
-            loci_tuple: tuple[str, ...] = tuple(loci) if loci else _ALL_LOCI
+            loci_tuple: tuple[str, ...] = tuple(loci) if loci else ALL_LOCI
             # V-QUEST labels are directories (often taxa), not the species in
             # the FASTA headers, so requested loci pass as chains for every
             # species: naming a TCR locus overrides the human/mouse default.

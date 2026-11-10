@@ -14,6 +14,7 @@ from gracer.output.regions import fwr4_last_position
 #   cdr2 INPSNGGT  fwr3 NFNEKFKNRVTLTTDSSTTTAYMELKSLQFDDTAVYYC
 #   cdr3 ARRDYRFDMGFDY  fwr4 WGQGTTVTVSS
 _FWR4 = VH.index("WGQG")
+_FWR3_END = VH.index("YYCAR")
 _CDR1 = VH.index("GYTFTNYY")
 
 
@@ -32,7 +33,7 @@ def _domain(seq: str):
         pytest.param(VH[: _FWR4 + 1], "fwr4_short", False, True, id="fwr4_one_residue"),
         pytest.param(VH[: _FWR4 + 6], "fwr4_short", False, True, id="fwr4_cut"),
         pytest.param(VH[: _FWR4 - 6], "cdr3_partial", False, False, id="ends_mid_cdr3"),
-        pytest.param(VH[: VH.index("YYCAR")], "cdr3_missing", False, False, id="ends_in_fwr3"),
+        pytest.param(VH[:_FWR3_END], "cdr3_missing", False, False, id="ends_in_fwr3"),
     ],
 )
 def test_truncation_cterm(seq, cterm, complete, anchored):
@@ -45,9 +46,6 @@ def test_truncation_cterm(seq, cterm, complete, anchored):
     assert (d.junction_aa is not None) is anchored
     assert d.productive is (True if anchored else None)
     assert d.stop_codon is False
-
-
-_FWR3_END = VH.index("YYCAR")
 
 
 @pytest.mark.parametrize(
@@ -253,7 +251,7 @@ class TestReadsCutBeforeFwr4:
     @pytest.mark.parametrize("backend", ["hmmer", "nw"])
     def test_complete_cdr3_without_fwr4(self, backend):
         full = number([VH], ncpu=1, backend=backend, restrict={"H"})[0].domains[0]
-        cut = VH[: VH.index("WGQG")]
+        cut = VH[:_FWR4]
         d = number([cut], ncpu=1, backend=backend, restrict={"H"})[0].domains[0]
         assert d.end == len(cut) - 1
         assert d.cdr3_aa == full.cdr3_aa
@@ -263,7 +261,7 @@ class TestReadsCutBeforeFwr4:
         # No J motif in the read, so nothing says where its CDR3 ends. hmmer
         # only: nw aligns this read to its end and puts the last residue on
         # 117, so it already reports fwr4_missing without any extension.
-        cut = VH[: VH.index("WGQG") - 4]
+        cut = VH[: _FWR4 - 4]
         d = number([cut], ncpu=1, backend="hmmer", restrict={"H"})[0].domains[0]
         assert d.truncation_cterm == "cdr3_partial"
 

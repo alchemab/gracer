@@ -8,11 +8,14 @@ test module imports this as ``from _data import ...``.
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 TESTS_DIR = Path(__file__).parent
 SEQUENCES_DIR = TESTS_DIR / "test_sequences"
 ANARCI_OUTPUT_DIR = TESTS_DIR / "anarci_output"
+REPO_ROOT = TESTS_DIR.parent
 
 
 def parse_fasta(path: Path) -> list[tuple[str, str]]:
@@ -67,6 +70,10 @@ VH = corpus_sequence("pembrolizumab", "vh")
 VL = corpus_sequence("pembrolizumab", "vl")
 # Human lysozyme C: the non-antibody negative control.
 LYSOZYME = parse_fasta(SEQUENCES_DIR / "human_lysozyme_c.fasta")[0][1]
+SCFV = VH + "GGGGS" * 3 + VL
+# Every record of the test corpus as (file stem, header, sequence), files in
+# name order.
+CORPUS = [(f.stem, h, s) for f in sorted(SEQUENCES_DIR.glob("*.fasta")) for h, s in parse_fasta(f)]
 # Bovine ultralong VH domains (PDB SEQRES, trimmed to the VH), with IMGT CDR3s
 # of 61 and 63 residues: either side of the 62 that Chothia/Kabat/Martin can
 # number on H100 with the A-Z and AA-ZZ insertion codes.
@@ -85,3 +92,43 @@ def point_mutants(seq: str, motif: str, n: int, offset: int = 2) -> list[str]:
     ``offset`` places into ``motif`` (at most 20, one per amino acid)."""
     i = seq.index(motif) + offset
     return [seq[:i] + aa + seq[i + 1 :] for aa in "ACDEFGHIKLMNPQRSTVWY"[:n]]
+
+
+def rejected_before_input(tmp_path: Path, exc: type[Exception], match: str, **options: Any) -> None:
+    """Assert that number, stream and annotate each raise *exc* for *options*
+    at the call, before reading any input, and that annotate writes nothing."""
+    import pytest
+
+    from gracer import annotate, number, stream
+
+    def unread() -> Iterator[str]:
+        raise AssertionError("input was read")
+        yield
+
+    with pytest.raises(exc, match=match):
+        number(unread(), **options)
+    with pytest.raises(exc, match=match):
+        stream(unread(), **options)
+    out = tmp_path / "out.tsv"
+    with pytest.raises(exc, match=match):
+        annotate(unread(), out, **options)
+    assert not out.exists()
+
+
+def run_python(code: str, **env: str) -> str:
+    """Run *code* in a fresh interpreter from the repository root, with this
+    process's environment plus *env*, and return its stripped stdout. A
+    failing child fails the test with its stderr."""
+    import os
+    import subprocess
+    import sys
+
+    r = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        cwd=REPO_ROOT,
+        env={**os.environ, **env},
+    )
+    assert r.returncode == 0, r.stderr
+    return r.stdout.strip()

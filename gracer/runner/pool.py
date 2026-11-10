@@ -396,7 +396,7 @@ def _count_input_sequences(input: Any) -> int | None:
                     total += (prev + chunk).count(b"\n>")
                     prev = chunk[-1:]
             return total
-        if suffix in (".csv", ".tsv", ".txt"):
+        if suffix in (".csv", ".tsv"):  # what the reader takes
             total = 0
             with open(path, "rb") as fh:
                 last = b""

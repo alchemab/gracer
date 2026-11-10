@@ -34,7 +34,6 @@ db_app = typer.Typer(
     help="Manage the germline HMM database.",
     no_args_is_help=True,
     rich_markup_mode="rich",
-    context_settings={"help_option_names": ["-h", "--help"]},
 )
 
 

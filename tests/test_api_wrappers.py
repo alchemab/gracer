@@ -5,8 +5,9 @@ column-preservation and multi-domain row expansion semantics.
 
 from pathlib import Path
 
+import pandas as pd
 import pytest
-from _data import LYSOZYME, VH, VL
+from _data import LYSOZYME, SCFV, VH, VL, run_python
 
 from gracer import (
     SequenceResult,
@@ -15,6 +16,7 @@ from gracer import (
     number_dataframe,
     stream,
 )
+from gracer.exceptions import SchemeError
 from gracer.io import _stream_seqs_from_file
 
 
@@ -86,32 +88,24 @@ class TestStreamGracerFromFile:
         assert _count_input_sequences(p) == 2
 
     def test_tsv_path(self, tmp_path):
-        import pandas as pd
-
         p = tmp_path / "in.tsv"
         pd.DataFrame({"sequence_aa": [VH, VL]}).to_csv(p, sep="\t", index=False)
         results = list(stream(p, backend="nw"))
         assert len(results) == 2
 
     def test_custom_sequence_column(self, tmp_path):
-        import pandas as pd
-
         p = tmp_path / "in.csv"
         pd.DataFrame({"my_seq": [VH, VL]}).to_csv(p, index=False)
         results = list(stream(p, backend="nw", sequence_column="my_seq"))
         assert len(results) == 2
 
     def test_missing_column_raises(self, tmp_path):
-        import pandas as pd
-
         p = tmp_path / "in.csv"
         pd.DataFrame({"wrong_col": [VH]}).to_csv(p, index=False)
         with pytest.raises(ValueError, match="sequence_aa"):
             list(stream(p, backend="nw"))
 
     def test_pandas_series_input(self):
-        import pandas as pd
-
         s = pd.Series([VH, VL])
         results = list(stream(s, backend="nw"))
         assert len(results) == 2
@@ -119,16 +113,12 @@ class TestStreamGracerFromFile:
 
 class TestAnnotateDataframe:
     def test_preserves_input_columns(self):
-        import pandas as pd
-
         df = pd.DataFrame({"sequence_aa": [VH, VL], "sample_id": ["s1", "s2"]})
         out = number_dataframe(df, backend="nw")
         assert "sample_id" in out.columns
         assert list(out["sample_id"]) == ["s1", "s2"]
 
     def test_adds_gracer_columns(self):
-        import pandas as pd
-
         df = pd.DataFrame({"sequence_aa": [VH, VL]})
         out = number_dataframe(df, backend="nw", assign_germline=True)
         assert "locus" in out.columns
@@ -136,32 +126,24 @@ class TestAnnotateDataframe:
         assert out.loc[out.sequence_aa == VH, "locus"].iloc[0] == "IGH"
 
     def test_regions_flag_adds_region_columns(self):
-        import pandas as pd
-
         df = pd.DataFrame({"sequence_aa": [VH]})
         out = number_dataframe(df, backend="nw", annotate_regions=True)
         assert "cdr3_aa" in out.columns
         assert out["cdr3_aa"].iloc[0]  # non-empty
 
     def test_custom_sequence_column(self):
-        import pandas as pd
-
         df = pd.DataFrame({"my_seq": [VH, VL]})
         out = number_dataframe(df, sequence_column="my_seq", backend="nw")
         assert "my_seq" in out.columns
         assert len(out) == 2
 
     def test_missing_column_raises(self):
-        import pandas as pd
-
         df = pd.DataFrame({"other": [VH]})
         with pytest.raises(ValueError, match="sequence_aa"):
             number_dataframe(df, backend="nw")
 
     def test_row_count_matches_domains(self):
         # One domain per input sequence here, so one output row per input row.
-        import pandas as pd
-
         df = pd.DataFrame({"sequence_aa": [VH, VL]})
         out = number_dataframe(df, backend="nw")
         assert len(out) == 2
@@ -169,8 +151,6 @@ class TestAnnotateDataframe:
     def test_input_column_collision_keeps_input_value(self):
         # gracer emits its own ``sequence_aa`` column. When the user's input
         # column has the same name, the input value must win.
-        import pandas as pd
-
         df = pd.DataFrame({"sequence_aa": [VH, VL]})
         out = number_dataframe(df, backend="nw")
         # exactly one sequence_aa column, equal to input
@@ -178,8 +158,6 @@ class TestAnnotateDataframe:
         assert list(out["sequence_aa"]) == [VH, VL]
 
     def test_renumbering_its_own_output_warns_of_the_kept_columns(self, recwarn):
-        import pandas as pd
-
         from gracer.exceptions import GracerWarning
 
         df = pd.DataFrame({"sequence_aa": [VH, VL]})
@@ -193,8 +171,6 @@ class TestAnnotateDataframe:
 
     def test_any_input_column_name_is_kept(self):
         # Rows are joined back by position, so no column name is reserved.
-        import pandas as pd
-
         df = pd.DataFrame(
             {"sequence_aa": [VH, VL], "__gracer_row_idx__": ["a", "b"], "sequence_id": ["x", "y"]}
         )
@@ -204,9 +180,7 @@ class TestAnnotateDataframe:
         assert list(out["locus"]) == ["IGH", "IGK"]
 
     def test_multi_domain_rows_expand_in_input_order(self):
-        import pandas as pd
-
-        scfv = VH + "GGGGSGGGGSGGGGS" + VL
+        scfv = SCFV
         df = pd.DataFrame({"sequence_aa": [VL, scfv, VH], "tag": [1, 2, 3]}, index=[7, 3, 5])
         out = number_dataframe(df, backend="hmmer")
         assert list(out.index) == [0, 1, 2, 3]
@@ -216,8 +190,6 @@ class TestAnnotateDataframe:
 
 def _pandas_reference(path: Path, sep: str) -> list[str]:
     """The pandas reader gracer used before pyarrow, as the parity oracle."""
-    import pandas as pd
-
     from gracer.io import _cell_text
 
     out: list[str] = []
@@ -311,9 +283,6 @@ class TestCsvParity:
             list(_stream_seqs_from_file(p))
 
     def test_reading_csv_does_not_import_pandas(self, tmp_path):
-        import subprocess
-        import sys
-
         p = tmp_path / "in.csv"
         p.write_text("sequence_id,sequence_aa\na,EVQL\n")
         code = (
@@ -322,9 +291,7 @@ class TestCsvParity:
             f"assert list(_stream_seqs_from_file({str(p)!r})) == ['EVQL']\n"
             "print('pandas' in sys.modules)"
         )
-        done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
-        assert done.returncode == 0, done.stderr
-        assert done.stdout.strip() == "False"
+        assert run_python(code) == "False"
 
 
 class TestChunkedTabularReads:
@@ -333,7 +300,6 @@ class TestChunkedTabularReads:
 
     @pytest.mark.parametrize("suffix, sep", [(".csv", ","), (".tsv", "\t")])
     def test_csv_tsv_stream_in_pyarrow_blocks(self, tmp_path, monkeypatch, suffix, sep):
-        import pandas as pd
         import pyarrow.csv as pacsv
 
         import gracer.io as gio
@@ -362,7 +328,6 @@ class TestChunkedTabularReads:
         assert len(batches) > 1 and sum(batches) == 2_000
 
     def test_parquet_uses_pyarrow_iter_batches(self, tmp_path, monkeypatch):
-        import pandas as pd
         import pyarrow.parquet as pq
 
         p = tmp_path / "big.parquet"
@@ -382,7 +347,6 @@ class TestChunkedTabularReads:
         assert seen[0].get("columns") == ["sequence_aa"]
 
     def test_missing_column_error_before_body_read(self, tmp_path, monkeypatch):
-        import pandas as pd
         import pyarrow.csv as pacsv
 
         p = tmp_path / "bad.csv"
@@ -397,8 +361,6 @@ class TestChunkedTabularReads:
 
     def test_row_count_across_many_chunks(self, tmp_path):
         # 3× the read chunk to exercise multi-chunk stitching.
-        import pandas as pd
-
         n = 3_005
         p = tmp_path / "big.csv"
         pd.DataFrame({"sequence_aa": ["ACDEF"] * n}).to_csv(p, index=False)
@@ -414,8 +376,6 @@ class TestMissingSequences:
     @pytest.mark.parametrize("backend", ["hmmer", "nw"])
     @pytest.mark.parametrize("suffix", [".tsv", ".csv", ".parquet"])
     def test_file_with_missing_cells(self, tmp_path, suffix, backend):
-        import pandas as pd
-
         p = tmp_path / f"in{suffix}"
         df = pd.DataFrame(
             {"sequence_id": ["a", "b", None, "007"], "sequence_aa": [VH, None, VL, ""]}
@@ -432,8 +392,6 @@ class TestMissingSequences:
 
     @pytest.mark.parametrize("backend", ["hmmer", "nw"])
     def test_in_memory_missing_values(self, backend):
-        import pandas as pd
-
         results = number(
             pd.Series([VH, float("nan"), None, pd.NA], dtype=object), backend=backend, ncpu=1
         )
@@ -441,8 +399,6 @@ class TestMissingSequences:
         assert [bool(r.domains) for r in results] == [True, False, False, False]
 
     def test_annotate_writes_an_unannotated_row(self, tmp_path):
-        import pandas as pd
-
         src = tmp_path / "in.tsv"
         pd.DataFrame({"sequence_id": ["a", "b"], "sequence_aa": [VH, None]}).to_csv(
             src, index=False, sep="\t"
@@ -600,8 +556,6 @@ class TestStreamSequenceIds:
 
     @pytest.mark.parametrize("suffix", [".csv", ".parquet"])
     def test_tabular_sequence_id_column_is_not_read(self, tmp_path, suffix):
-        import pandas as pd
-
         p = tmp_path / f"in{suffix}"
         df = pd.DataFrame({"sequence_id": ["s_H", "s_L"], "sequence_aa": [VH, VL]})
         df.to_csv(p, index=False) if suffix == ".csv" else df.to_parquet(p, index=False)
@@ -682,8 +636,6 @@ class TestAnnotate:
             assert str(pq.read_schema(path).field("sequence_id").type) == "int64"
 
     def test_csv_input_ids_are_row_positions(self, tmp_path):
-        import pandas as pd
-
         inp = tmp_path / "in.csv"
         pd.DataFrame({"sequence_id": ["alpha", "beta"], "sequence_aa": [VH, VL]}).to_csv(
             inp, index=False
@@ -702,8 +654,6 @@ class TestAnnotate:
 
     @pytest.mark.parametrize("suffix", [".tsv", ".csv.gz", ".parquet"])
     def test_path_outfile(self, tmp_path, suffix):
-        import pandas as pd
-
         outp = tmp_path / f"out{suffix}"
         annotate(self._fasta(tmp_path), outp, backend="nw")
         df = (
@@ -754,7 +704,6 @@ class TestAnnotate:
         """Resolving species reads the germline database. It came first, so
         with no database a missing file or a scheme typo was reported as the
         database's absence, and with one the data loaded before either."""
-        from gracer.exceptions import SchemeError
 
         monkeypatch.setattr("gracer.runner.domains.available_species", lambda: [])
         human = {"species": ["Homo sapiens"]}
@@ -786,8 +735,6 @@ class TestRunGracerFromFile:
         assert list(results.to_pandas()["sequence_id"]) == [0, 1]
 
     def test_csv_sequence_id_column_is_not_read(self, tmp_path):
-        import pandas as pd
-
         p = tmp_path / "in.csv"
         pd.DataFrame({"sequence_id": ["s_H", "s_L"], "sequence_aa": [VH, VL]}).to_csv(
             p, index=False
@@ -814,9 +761,6 @@ class TestRunGracerFromFile:
         # Aligned once, but each occurrence is its own result carrying its own ID.
         assert [r.sequence_id for r in results] == [0, 1]
         assert results[0] is not results[1]
-
-
-SCFV = VH + "GGGGSGGGGSGGGGS" + VL
 
 
 def _reference_annotate(seqs, outfile, annotate_regions=False, **kw):
@@ -1191,7 +1135,6 @@ class TestInputEdgeCases:
 
     def test_sized_inputs_are_counted_for_pool_sizing(self):
         import numpy as np
-        import pandas as pd
 
         from gracer.runner.pool import _count_input_sequences
 
@@ -1206,8 +1149,6 @@ class TestInputEdgeCases:
     def test_numbering_leaves_the_root_logger_alone(self):
         """Module-level logging.info() used to install a stderr handler on the
         root logger, which made a later logging.basicConfig() a no-op."""
-        import subprocess
-        import sys
 
         code = (
             "import logging, gracer\n"
@@ -1215,22 +1156,15 @@ class TestInputEdgeCases:
             f"    gracer.number([{VH!r}], ncpu=1)\n"
             "    print(logging.getLogger().handlers)\n"
         )
-        out = subprocess.run(
-            [sys.executable, "-c", code], capture_output=True, text=True, check=True
-        ).stdout
-        assert out.strip() == "[]"
+        assert run_python(code) == "[]"
 
     def test_number_dataframe_on_no_rows_returns_the_input(self):
-        import pandas as pd
-
         df = pd.DataFrame({"sequence_aa": [VH, VL], "tag": ["a", "b"]}).iloc[0:0]
         out = number_dataframe(df, ncpu=1)
         assert out.empty and list(out.columns) == ["sequence_aa", "tag"]
 
     def test_number_dataframe_on_no_rows_still_validates(self):
-        import pandas as pd
-
-        with pytest.raises(Exception, match="kabatt"):
+        with pytest.raises(SchemeError, match="kabatt"):
             number_dataframe(pd.DataFrame({"sequence_aa": []}), scheme="kabatt", ncpu=1)
 
     @pytest.mark.parametrize("backend", ["hmmer", "nw"])
@@ -1260,7 +1194,7 @@ class TestInputEdgeCases:
         assert a.domains[0].numbering is b.domains[0].numbering
 
     def test_stream_rejects_a_bad_scheme_at_the_call(self):
-        with pytest.raises(Exception, match="kabatt"):
+        with pytest.raises(SchemeError, match="kabatt"):
             stream([VH], scheme="kabatt")
 
     def test_stream_rejects_a_missing_file_at_the_call(self, tmp_path):

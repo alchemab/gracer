@@ -24,32 +24,15 @@ runner = CliRunner()
 # ── Sequence helpers ──────────────────────────────────────────────────────────
 
 
-def _make_aa_v_seq() -> str:
-    """108 AA V-gene with Cys at IMGT positions 23 (idx 22) and 104 (idx 103).
-    Uses Lys (K) as the background residue — K is outside the NT alphabet so
-    the sequence is unambiguously detected as amino acid."""
-    seq = ["K"] * 108
-    seq[22] = "C"
-    seq[103] = "C"
-    return "".join(seq)
-
-
-def _make_nt_v_seq() -> str:
-    """324 nt translating to _make_aa_v_seq(). AAG (Lys) background, TGT (Cys) at
-    codons 23 and 104."""
-    codons = ["AAG"] * 108  # AAG = Lys (K)
-    codons[22] = "TGT"  # Cys at IMGT position 23
-    codons[103] = "TGT"  # Cys at IMGT position 104
-    return "".join(codons)
-
-
-def _make_aa_j_seq() -> str:
-    return "WGQGTLVTVSSATK"
-
-
-def _make_nt_j_seq() -> str:
-    """42 nt translating to WGQGTLVTVSSATK."""
-    return "TGGGGTCAGGGTACCCTGGTGACCGTGAGCAGCGCCACCAAG"
+# A 108-residue V with Cys at IMGT 23 and 104 (indices 22 and 103) on a Lys
+# background: K is outside the NT alphabet, so it reads unambiguously as amino
+# acid.
+_AA_V = "K" * 22 + "C" + "K" * 80 + "C" + "K" * 4
+# _AA_V in nucleotides: AAG (Lys) background, TGT (Cys) at codons 23 and 104.
+_NT_V = "AAG" * 22 + "TGT" + "AAG" * 80 + "TGT" + "AAG" * 4
+_AA_J = "WGQGTLVTVSSATK"
+# _AA_J in nucleotides.
+_NT_J = "TGGGGTCAGGGTACCCTGGTGACCGTGAGCAGCGCCACCAAG"
 
 
 def _imgt_header(
@@ -71,8 +54,8 @@ def _write_fasta(
     """Write a minimal two-record (V + J) FASTA file for one species/chain."""
     v_header = _imgt_header("X00001", f"IG{chain}V1-1*01", species, "V-REGION")
     j_header = _imgt_header("X00002", f"IG{chain}J1*01", species, "J-REGION")
-    v_seq = _make_nt_v_seq() if use_nt else _make_aa_v_seq()
-    j_seq = _make_nt_j_seq() if use_nt else _make_aa_j_seq()
+    v_seq = _NT_V if use_nt else _AA_V
+    j_seq = _NT_J if use_nt else _AA_J
     path.write_text(f">{v_header}\n{v_seq}\n>{j_header}\n{j_seq}\n")
 
 
@@ -175,13 +158,13 @@ class TestProcessCustomFasta:
 
         content = (tmp_path / "fasta" / "Felis_catus_HV.fasta").read_text()
         assert "IGHV1-1*01" in content
-        assert _make_aa_v_seq() in content
+        assert _AA_V in content
         assert (tmp_path / "fasta" / "Felis_catus_HJ.fasta").exists()
 
     def test_trav_dv_gene_goes_to_both_tra_and_trd(self, tmp_path):
         fasta = tmp_path / "genes.fasta"
         header = _imgt_header("X00001", "TRAV14/DV4*01", "Felis catus", "V-REGION")
-        fasta.write_text(f">{header}\n{_make_aa_v_seq()}\n")
+        fasta.write_text(f">{header}\n{_AA_V}\n")
         process_custom_fasta(fasta, tmp_path)
         for chain in ("A", "D"):
             assert (
@@ -196,17 +179,16 @@ class TestProcessCustomFasta:
         from gracer.germline_db.alignments.formatting import read_alignment
 
         fasta = tmp_path / "genes.fasta"
-        fasta.write_text(f">X1|IGHV1-1*01|Felis catus|F|V-REGION\n{_make_aa_v_seq()}\n")
+        fasta.write_text(f">X1|IGHV1-1*01|Felis catus|F|V-REGION\n{_AA_V}\n")
         process_custom_fasta(fasta, tmp_path)
 
         records = read_alignment(
             tmp_path / "fasta" / "Felis_catus_HV.fasta",
-            read_all=True,
             region_name="V-REGION",
             exclude_pseudogenes=True,
             exclude_partial="5prime",
         )
-        assert records == {("Felis catus", "IGHV1-1*01"): _make_aa_v_seq()}
+        assert records == {("Felis catus", "IGHV1-1*01"): _AA_V}
 
     def test_nt_auto_detected_and_translated(self, tmp_path):
         fasta = tmp_path / "genes.fasta"
@@ -216,15 +198,15 @@ class TestProcessCustomFasta:
 
         v_content = (tmp_path / "fasta" / "Felis_catus_HV.fasta").read_text()
         j_content = (tmp_path / "fasta" / "Felis_catus_HJ.fasta").read_text()
-        assert _make_aa_v_seq() in v_content
-        assert _make_aa_j_seq() in j_content
-        assert _make_nt_v_seq() not in v_content
+        assert _AA_V in v_content
+        assert _AA_J in j_content
+        assert _NT_V not in v_content
 
     def test_is_nt_true_forces_translation(self, tmp_path):
         """A trailing ambiguity code (R, in a partial codon translation drops)
         puts this NT sequence outside the auto-detect alphabet, so only the
         override gets it translated."""
-        nt = _make_nt_v_seq() + "R"
+        nt = _NT_V + "R"
         header = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
         fasta = tmp_path / "genes.fasta"
         fasta.write_text(f">{header}\n{nt}\n")
@@ -234,12 +216,12 @@ class TestProcessCustomFasta:
 
         process_custom_fasta(fasta, tmp_path, is_nt=True)
         content = (tmp_path / "fasta" / "Felis_catus_HV.fasta").read_text()
-        assert _make_aa_v_seq() in content
+        assert _AA_V in content
 
     def test_is_nt_false_skips_translation(self, tmp_path):
         """An AA V gene written only in A/C looks like NT to auto-detection, so
         only the override keeps it untranslated."""
-        aa = _make_aa_v_seq().replace("K", "A")
+        aa = _AA_V.replace("K", "A")
         header = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
         fasta = tmp_path / "genes.fasta"
         fasta.write_text(f">{header}\n{aa}\n")
@@ -257,12 +239,7 @@ class TestProcessCustomFasta:
         j1 = _imgt_header("X2", "IGHJ1*01", "Felis catus", "J-REGION")
         v2 = _imgt_header("X3", "IGHV1-1*01", "Canis lupus", "V-REGION")
         j2 = _imgt_header("X4", "IGHJ1*01", "Canis lupus", "J-REGION")
-        fasta.write_text(
-            f">{v1}\n{_make_aa_v_seq()}\n"
-            f">{j1}\n{_make_aa_j_seq()}\n"
-            f">{v2}\n{_make_aa_v_seq()}\n"
-            f">{j2}\n{_make_aa_j_seq()}\n"
-        )
+        fasta.write_text(f">{v1}\n{_AA_V}\n>{j1}\n{_AA_J}\n>{v2}\n{_AA_V}\n>{j2}\n{_AA_J}\n")
 
         species = process_custom_fasta(fasta, tmp_path)
 
@@ -275,8 +252,8 @@ class TestProcessCustomFasta:
         fasta2 = tmp_path / "file2.fasta"
         h1 = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
         h2 = _imgt_header("X2", "IGHV1-2*01", "Felis catus", "V-REGION")
-        fasta1.write_text(f">{h1}\n{_make_aa_v_seq()}\n")
-        fasta2.write_text(f">{h2}\n{_make_aa_v_seq()}\n")
+        fasta1.write_text(f">{h1}\n{_AA_V}\n")
+        fasta2.write_text(f">{h2}\n{_AA_V}\n")
 
         process_custom_fasta(fasta1, tmp_path)
         process_custom_fasta(fasta2, tmp_path)
@@ -295,7 +272,7 @@ class TestProcessCustomFasta:
     def test_unrecognised_allele_prefix_raises(self, tmp_path):
         fasta = tmp_path / "bad.fasta"
         header = _imgt_header("X1", "UNKNOWNV1*01", "Felis catus", "V-REGION")
-        fasta.write_text(f">{header}\n{_make_aa_v_seq()}\n")
+        fasta.write_text(f">{header}\n{_AA_V}\n")
 
         with pytest.raises(CustomFastaError, match="No usable sequences"):
             process_custom_fasta(fasta, tmp_path)
@@ -307,10 +284,7 @@ class TestProcessCustomFasta:
         hl_v = _imgt_header("X3", "IGLV1-1*01", "Felis catus", "V-REGION")
         hl_j = _imgt_header("X4", "IGLJ1*01", "Felis catus", "J-REGION")
         fasta.write_text(
-            f">{hk_v}\n{_make_aa_v_seq()}\n"
-            f">{hk_j}\n{_make_aa_j_seq()}\n"
-            f">{hl_v}\n{_make_aa_v_seq()}\n"
-            f">{hl_j}\n{_make_aa_j_seq()}\n"
+            f">{hk_v}\n{_AA_V}\n>{hk_j}\n{_AA_J}\n>{hl_v}\n{_AA_V}\n>{hl_j}\n{_AA_J}\n"
         )
 
         process_custom_fasta(fasta, tmp_path)
@@ -336,10 +310,10 @@ def _format_species(tmp_path, *species: str, v_allele: str = "IGHV1-1*01", with_
     for label in species:
         key = label.replace(" ", "_")
         v_hdr = _imgt_header("X1", v_allele, label, "V-REGION")
-        (fasta_dir / f"{key}_HV.fasta").write_text(f">{v_hdr}\n{_make_aa_v_seq()}\n")
+        (fasta_dir / f"{key}_HV.fasta").write_text(f">{v_hdr}\n{_AA_V}\n")
         if with_j:
             j_hdr = _imgt_header("X2", "IGHJ1*01", label, "J-REGION")
-            (fasta_dir / f"{key}_HJ.fasta").write_text(f">{j_hdr}\n{_make_aa_j_seq()}\n")
+            (fasta_dir / f"{key}_HJ.fasta").write_text(f">{j_hdr}\n{_AA_J}\n")
     return fmt_main(work_dir=tmp_path)
 
 
@@ -428,8 +402,8 @@ class TestFormatAlignmentsCustomSpecies:
 
         db = _formatted_db(tmp_path)
         if use_nt:
-            assert db["V_nt"]["H"]["Felis catus"] == {"IGHV1-1*01": _make_nt_v_seq()}
-            assert db["J_nt"]["H"]["Felis catus"] == {"IGHJ1*01": _make_nt_j_seq()}
+            assert db["V_nt"]["H"]["Felis catus"] == {"IGHV1-1*01": _NT_V}
+            assert db["J_nt"]["H"]["Felis catus"] == {"IGHJ1*01": _NT_J}
             assert db["D_nt"]["H"]["Felis catus"] == {"IGHD6-13*01": "GGTATAGCAGCAGCTGGTAC"}
         else:
             assert "V_nt" not in db
@@ -440,16 +414,13 @@ class TestFormatAlignmentsCustomSpecies:
 
         hdr = _imgt_header("X1", "IGHJ1*01", "Felis catus", "J-REGION")
         dup = _imgt_header("X2", "IGHJ2*01", "Felis catus", "J-REGION")
-        other = _make_aa_j_seq().replace("Q", "R")
+        other = _AA_J.replace("Q", "R")
         fasta = tmp_path / "Felis_catus_HJ.fasta"
-        fasta.write_text(
-            f">{hdr}\n{_make_aa_j_seq()}\n>{hdr}\n{other}\n"
-            f">{dup}\n{_make_aa_j_seq()}\n>{dup}\n{_make_aa_j_seq()}\n"
-        )
+        fasta.write_text(f">{hdr}\n{_AA_J}\n>{hdr}\n{other}\n>{dup}\n{_AA_J}\n>{dup}\n{_AA_J}\n")
 
         reported: list[str] = []
         with _reporting(reported.append):
-            records = read_alignment(fasta, region_name="J-REGION", read_all=True)
+            records = read_alignment(fasta, region_name="J-REGION")
 
         assert records[("Felis catus", "IGHJ1*01")] == other
         out = "\n".join(reported)
@@ -483,8 +454,6 @@ class TestHmmAlleles:
 class TestCliCustomFastaConfig:
     def test_missing_path_exits_with_error(self, tmp_path):
         cfg = {
-            "ogrdb": {"species": []},
-            "gene_db": {"species": []},
             "custom_fasta": ["/nonexistent/path.fasta"],
         }
         config = tmp_path / "build_config.yml"
@@ -493,13 +462,10 @@ class TestCliCustomFastaConfig:
         result = runner.invoke(app, ["db", "build", "--build-config", str(config), "--force"])
 
         assert result.exit_code != 0
-        assert "custom_fasta" in result.output or "not found" in result.output
+        assert "custom_fasta path not found" in result.output
 
     def test_no_sources_exits_with_error(self, tmp_path):
-        cfg = {
-            "ogrdb": {"species": []},
-            "gene_db": {"species": []},
-        }
+        cfg = {}
         config = tmp_path / "build_config.yml"
         config.write_text(yaml.dump(cfg))
 
@@ -512,8 +478,6 @@ class TestCliCustomFastaConfig:
         fasta = tmp_path / "genes.fasta"
         _write_fasta(fasta, "Felis catus", "H", use_nt=True)
         cfg = {
-            "ogrdb": {"species": []},
-            "gene_db": {"species": []},
             "custom_fasta": [{"path": str(fasta), "sequence_type": "nt"}],
         }
         config = tmp_path / "build_config.yml"
@@ -534,7 +498,7 @@ class TestCustomFastaValidation:
         """V-REGION without conserved Cys at IMGT position 23 is rejected."""
         fasta = tmp_path / "bad_v.fasta"
         # Take a valid V and remove the Cys at position 23 (index 22)
-        seq = list(_make_aa_v_seq())
+        seq = list(_AA_V)
         seq[22] = "K"
         header = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
         fasta.write_text(f">{header}\n{''.join(seq)}\n")
@@ -550,7 +514,7 @@ class TestCustomFastaValidation:
         v_hdr = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
         j_hdr = _imgt_header("X2", "IGHJ1*01", "Felis catus", "J-REGION")
         fasta.write_text(
-            f">{v_hdr}\n{_make_aa_v_seq()}\n>{j_hdr}\nWGQ\n"  # 3 AA — below the floor
+            f">{v_hdr}\n{_AA_V}\n>{j_hdr}\nWGQ\n"  # 3 AA — below the floor
         )
 
         with pytest.raises(CustomFastaError, match="J-REGION"):
@@ -562,7 +526,7 @@ class TestCustomFastaValidation:
         j_hdr = _imgt_header("X2", "IGHJ1*01", "Felis catus", "J-REGION")
         # Use W (not in NT alphabet) so auto-detect keeps it AA.
         long_j = "WGQGTLVTVSS" * 4  # 44 AA — above the ceiling
-        fasta.write_text(f">{v_hdr}\n{_make_aa_v_seq()}\n>{j_hdr}\n{long_j}\n")
+        fasta.write_text(f">{v_hdr}\n{_AA_V}\n>{j_hdr}\n{long_j}\n")
 
         with pytest.raises(CustomFastaError, match="J-REGION"):
             process_custom_fasta(fasta, tmp_path)
@@ -577,11 +541,11 @@ class TestCustomFastaValidation:
         bad_a = _imgt_header("X4", "UNKNOWNV1*01", "Felis catus", "V-REGION")
         bad_b = _imgt_header("X5", "UNKNOWNV2*01", "Felis catus", "V-REGION")
         fasta.write_text(
-            f">{good_v}\n{_make_aa_v_seq()}\n"
-            f">{good_j}\n{_make_aa_j_seq()}\n"
-            f">{good_v2}\n{_make_aa_v_seq()}\n"
-            f">{bad_a}\n{_make_aa_v_seq()}\n"
-            f">{bad_b}\n{_make_aa_v_seq()}\n"
+            f">{good_v}\n{_AA_V}\n"
+            f">{good_j}\n{_AA_J}\n"
+            f">{good_v2}\n{_AA_V}\n"
+            f">{bad_a}\n{_AA_V}\n"
+            f">{bad_b}\n{_AA_V}\n"
         )
 
         with pytest.raises(CustomFastaError, match="unrecognisable"):
@@ -596,9 +560,9 @@ class TestCustomFastaValidation:
         j_hdr = _imgt_header("XJ", "IGHJ1*01", "Felis catus", "J-REGION")
         bad = _imgt_header("XB", "UNKNOWNV1*01", "Felis catus", "V-REGION")
         # 10 good + 1 bad = 9% skip → below threshold
-        body = "".join(f">{h}\n{_make_aa_v_seq()}\n" for h in headers_good)
-        body += f">{j_hdr}\n{_make_aa_j_seq()}\n"
-        body += f">{bad}\n{_make_aa_v_seq()}\n"
+        body = "".join(f">{h}\n{_AA_V}\n" for h in headers_good)
+        body += f">{j_hdr}\n{_AA_J}\n"
+        body += f">{bad}\n{_AA_V}\n"
         fasta.write_text(body)
 
         species = process_custom_fasta(fasta, tmp_path)
@@ -607,7 +571,7 @@ class TestCustomFastaValidation:
     def test_ambiguous_nt_codon_raises(self, tmp_path):
         """An N translates to X, which alignment formatting would drop later
         without a word; it is reported here instead."""
-        nt = _make_nt_v_seq()
+        nt = _NT_V
         nt = nt[:30] + "N" + nt[31:]
         header = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
         fasta = tmp_path / "genes.fasta"
@@ -618,7 +582,7 @@ class TestCustomFastaValidation:
 
     @pytest.mark.parametrize("bad", ["B", "*", "Z"])
     def test_non_amino_acid_residue_raises(self, tmp_path, bad):
-        aa = _make_aa_j_seq()[:-1] + bad
+        aa = _AA_J[:-1] + bad
         header = _imgt_header("X1", "IGHJ1*01", "Felis catus", "J-REGION")
         fasta = tmp_path / "genes.fasta"
         fasta.write_text(f">{header}\n{aa}\n")
@@ -629,7 +593,7 @@ class TestCustomFastaValidation:
     def test_dash_gaps_and_lowercase_aa_are_normalised(self, tmp_path):
         """'-' gaps and lower case pass the Cys check but were dropped by
         alignment formatting; they are written as '.' and upper case."""
-        aa = _make_aa_v_seq()
+        aa = _AA_V
         aa = (aa[:5] + "--" + aa[7:]).lower()
         header = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
         fasta = tmp_path / "genes.fasta"
@@ -671,7 +635,6 @@ class TestCustomFastaWritesWhatTheBuildKeeps:
 
         return read_alignment(
             path,
-            read_all=True,
             region_name=region,
             exclude_pseudogenes=True,
             exclude_partial="5prime",
@@ -683,7 +646,7 @@ class TestCustomFastaWritesWhatTheBuildKeeps:
         clean = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
         padded = " X2 | IGHV1-2*01 | Felis catus | F | V-REGION "
         fasta = tmp_path / "genes.fasta"
-        fasta.write_text(f">{clean}\n{_make_aa_v_seq()}\n>{padded}\n{_make_aa_v_seq()}\n")
+        fasta.write_text(f">{clean}\n{_AA_V}\n>{padded}\n{_AA_V}\n")
         process_custom_fasta(fasta, tmp_path)
 
         records = self._read(tmp_path / "fasta" / "Felis_catus_HV.fasta", "V-REGION")
@@ -694,7 +657,7 @@ class TestCustomFastaWritesWhatTheBuildKeeps:
         padded = " X1 | TRBV1-1*01 | Felis catus | F | V-REGION "
         clean = _imgt_header("X2", "TRBV1-2*01", "Felis catus", "V-REGION")
         fasta = tmp_path / "genes.fasta"
-        fasta.write_text(f">{padded}\n{_make_aa_v_seq()}\n>{clean}\n{_make_aa_v_seq()}\n")
+        fasta.write_text(f">{padded}\n{_AA_V}\n>{clean}\n{_AA_V}\n")
         process_custom_fasta(fasta, tmp_path)
 
         records = self._read(tmp_path / "fasta" / "Felis_catus_BV.fasta", "")
@@ -705,7 +668,7 @@ class TestCustomFastaWritesWhatTheBuildKeeps:
         header carries, after custom_fasta had counted it written."""
         header = _imgt_header("None", "IGHV1-1*01", "Felis catus", "V-REGION")
         fasta = tmp_path / "genes.fasta"
-        fasta.write_text(f">{header}\n{_make_aa_v_seq()}\n")
+        fasta.write_text(f">{header}\n{_AA_V}\n")
         process_custom_fasta(fasta, tmp_path)
 
         records = self._read(tmp_path / "fasta" / "Felis_catus_HV.fasta", "V-REGION")
@@ -779,7 +742,7 @@ class TestCliCustomFastaFlag:
         result = runner.invoke(app, ["db", "build", "--custom-fasta", str(fasta), "--force"])
 
         assert result.exit_code != 0
-        assert "V-REGION" in result.output or "not IMGT-gapped" in result.output
+        assert "not IMGT-gapped" in result.output
 
 
 # ── Custom FASTA in lockfiles ─────────────────────────────────────────────────
@@ -867,7 +830,7 @@ class TestSpeciesKeyPathSafety:
         out_dir = tmp_path / "out"
         (out_dir / "fasta").mkdir(parents=True)
         fasta = tmp_path / "in.fasta"
-        fasta.write_text(f">X|IGHV1-1*01|{species}|F|V-REGION|x|x\n{_make_aa_v_seq()}\n")
+        fasta.write_text(f">X|IGHV1-1*01|{species}|F|V-REGION|x|x\n{_AA_V}\n")
 
         with pytest.raises(CustomFastaError) as excinfo:
             process_custom_fasta(file_path=str(fasta), output_dir=str(out_dir))
@@ -888,7 +851,7 @@ class TestSpeciesKeyPathSafety:
         """The guard must not reject real binomial names."""
         out_dir = tmp_path / "out"
         fasta = tmp_path / "in.fasta"
-        fasta.write_text(f">X|IGHV1-1*01|{species}|F|V-REGION|x|x\n{_make_aa_v_seq()}\n")
+        fasta.write_text(f">X|IGHV1-1*01|{species}|F|V-REGION|x|x\n{_AA_V}\n")
 
         written = process_custom_fasta(file_path=str(fasta), output_dir=str(out_dir))
         assert written == {species.replace(" ", "_")}
@@ -944,7 +907,7 @@ class TestUnreadableInput:
         return f
 
     def _valid_record(self) -> bytes:
-        return (f">X|IGHV1-1*01|Homo sapiens|F|V-REGION|x|x\n{_make_aa_v_seq()}\n").encode()
+        return (f">X|IGHV1-1*01|Homo sapiens|F|V-REGION|x|x\n{_AA_V}\n").encode()
 
     @pytest.mark.parametrize(
         "payload, expected",
@@ -1024,14 +987,12 @@ class TestUnreadableInput:
         from gracer.germline_db.alignments.formatting import read_alignment
 
         header = "XαÐ1|IGHV1-1*01|Homo sapiens|F|V-REGION|x|x"
-        f = self._write(tmp_path, f">{header}\n{_make_aa_v_seq()}\n".encode())
+        f = self._write(tmp_path, f">{header}\n{_AA_V}\n".encode())
         process_custom_fasta(file_path=str(f), output_dir=str(tmp_path / "out"))
 
         out = tmp_path / "out" / "fasta" / "Homo_sapiens_HV.fasta"
         assert f">{header}" in out.read_bytes().decode("utf-8")
-        assert list(read_alignment(out, read_all=True, region_name="V-REGION")) == [
-            ("Homo sapiens", "IGHV1-1*01")
-        ]
+        assert list(read_alignment(out, region_name="V-REGION")) == [("Homo sapiens", "IGHV1-1*01")]
 
 
 class TestBuildFiltersApplyFirst:
@@ -1044,9 +1005,7 @@ class TestBuildFiltersApplyFirst:
             "X2", "IGHV1-2*01", "Homo sapiens", "V-REGION", functionality=pseudo_functionality
         )
         j = _imgt_header("X3", "IGHJ1*01", "Homo sapiens", "J-REGION")
-        path.write_text(
-            f">{ok_v}\n{_make_aa_v_seq()}\n>{pseudo_v}\nKKKK\n>{j}\n{_make_aa_j_seq()}\n"
-        )
+        path.write_text(f">{ok_v}\n{_AA_V}\n>{pseudo_v}\nKKKK\n>{j}\n{_AA_J}\n")
 
     def test_filtered_pseudogene_is_skipped_not_rejected(self, tmp_path):
         fasta = tmp_path / "in.fa"
@@ -1060,6 +1019,6 @@ class TestBuildFiltersApplyFirst:
     def test_everything_filtered_says_which_filter(self, tmp_path):
         fasta = tmp_path / "in.fa"
         header = _imgt_header("X1", "IGHV1-1*01", "Homo sapiens", "V-REGION", functionality="P")
-        fasta.write_text(f">{header}\n{_make_aa_v_seq()}\n")
+        fasta.write_text(f">{header}\n{_AA_V}\n")
         with pytest.raises(CustomFastaError, match="removed by the build filters"):
             process_custom_fasta(fasta, tmp_path / "out", exclude_pseudogenes=True)

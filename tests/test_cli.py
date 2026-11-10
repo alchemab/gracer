@@ -5,17 +5,15 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-from _data import SEQUENCES_DIR, parse_fasta
+from _data import CORPUS, parse_fasta
 from typer.testing import CliRunner
 
 from gracer.cli import app
 
 runner = CliRunner()
 
-_all_entries: list[tuple[str, str]] = []
-for _fasta in sorted(SEQUENCES_DIR.glob("*.fasta")):
-    for _header, _seq in parse_fasta(_fasta):
-        _all_entries.append((f"{_fasta.stem}_{_header.split()[0]}", _seq))
+# The lysozyme header has spaces; its first word names it.
+_all_entries = [(f"{stem}_{header.split()[0]}", seq) for stem, header, seq in CORPUS]
 
 NAMES = [name for name, _ in _all_entries]
 SEQUENCES = [seq for _, seq in _all_entries]
@@ -366,8 +364,6 @@ def test_library_does_not_import_the_cli():
     gracer/cli/build.py while gracer/__init__.py re-exported it as public API,
     which inverted the dependency.
     """
-    import re
-    from pathlib import Path
 
     import gracer
 
@@ -387,7 +383,6 @@ def test_library_does_not_import_the_cli():
 def test_build_pipeline_is_free_of_cli_dependencies():
     """The build pipeline reports progress through an injected callback so it
     carries no typer/Rich dependency of its own."""
-    from pathlib import Path
 
     from gracer.germline_db.builder import _common, config, lockfile, pipeline, steps
 
@@ -931,8 +926,6 @@ class TestDatabaseVersionNotice:
 
 class TestMissingDatabaseMessage:
     def test_names_every_preset(self):
-        from pathlib import Path
-
         from gracer.germline_db.builder.config import (
             PRESET_SUMMARIES,
             VALID_PRESETS,
@@ -983,3 +976,20 @@ class TestMissingDatabaseMessage:
         result = runner.invoke(app, ["validate"])
         assert result.exit_code == 1
         assert "no human IGH, IGK, IGL germlines" in _message(result)
+
+
+def test_cli_enums_match_the_api():
+    """The CLI declares its choices statically, for typer and mypy; each must
+    stay the set the API accepts (Preset has its own check in test_build)."""
+    from gracer.cli.renumber import NumberingBackend
+    from gracer.cli.run import Backend, CdrDefinition, Locus, Scheme
+    from gracer.loci import ALL_LOCI
+    from gracer.numbering.schemes import SCHEMES
+    from gracer.output.regions import CDR_DEFINITIONS
+    from gracer.runner.core import valid_backends
+
+    assert {s.value for s in Scheme} == set(SCHEMES)
+    assert {d.value for d in CdrDefinition} == set(CDR_DEFINITIONS)
+    assert {b.value for b in Backend} == valid_backends
+    assert {loc.value for loc in Locus} == set(ALL_LOCI)
+    assert {b.value for b in NumberingBackend} == valid_backends - {"igblastp", "igblastn"}

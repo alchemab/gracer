@@ -21,13 +21,13 @@ V genes
     repaired first (see regap.py).
 
 J genes
-    The last 14 residues of the ungapped sequence are right-justified into a
-    20-character window.  This works because IMGT J-REGION sequences are already
-    anchored at the conserved C-terminal end.
+    Fourteen residues in the IMGT 109-128 window, anchored on IMGT 118 (the
+    F/W of the F/W-G-x-G motif; see ``_format_j``). Kappa, lambda and TRB end
+    at 127, one column short.
 
 Combined sequences
-    The 108-character V and 20-character J windows are concatenated, giving a
-    fixed 128-column alignment that matches the IMGT state-space used by the HMMs.
+    The 108-character V and J windows are concatenated into the 128-column
+    (127 for K/L/B) alignment that matches the IMGT state space of the HMMs.
 """
 
 import itertools
@@ -37,7 +37,6 @@ from typing import Any
 
 from Bio import SeqIO
 
-from ...paths import PIPELINE_DIR
 from .. import key_to_label, label_to_key
 from .._imgt import (
     GERMLINE_AA_CHARS,
@@ -47,10 +46,8 @@ from .._imgt import (
     d_stops_excluded,
     excluded_by_filters,
 )
-from ..builder._common import _report
+from ..builder._common import _examples, _report
 from . import regap
-
-_DEFAULT_BASE = PIPELINE_DIR
 
 # Known species in a fixed order, ahead of any other species found in fasta/
 # (see main). The order is load-bearing: it sets the order of database.json and
@@ -78,7 +75,6 @@ Alignments = dict[tuple[str, str], GeneDict]
 
 def read_alignment(
     input_file: str | Path,
-    read_all: bool = False,
     region_name: str = "",
     exclude_pseudogenes: bool = False,
     exclude_partial: str = "none",
@@ -90,8 +86,8 @@ def read_alignment(
     with a different region is an error, unless all records so far shared
     that region (TR files pass ``""`` and so accept any one region), or the
     file holds C genes, whose records span several regions (CH1, CH2, ...)
-    and are kept only when near-complete. *read_all* keeps every allele
-    rather than only ``*01``. *exclude_partial* is one of
+    and are kept only when near-complete. Every allele is kept, not only
+    ``*01``. *exclude_partial* is one of
     :data:`._imgt.PARTIAL_MODES`. An allele seen twice with different
     sequences keeps the later one, with a warning. A header without the
     first five IMGT fields (accession to region) is skipped as malformed.
@@ -99,66 +95,50 @@ def read_alignment(
     allowed = GERMLINE_AA_CHARS | {"X"} if allow_stops else GERMLINE_AA_CHARS
     records: GeneDict = {}
     conflicting: dict[tuple[str, str], None] = {}
-    try:
-        with open(input_file, "r", encoding="utf-8") as handle:
-            region = ""
-            for record in SeqIO.parse(handle, "fasta"):
-                fields = dict(zip(IMGT_FIELDS, record.description.split("|")))
-                sequence = str(record.seq)
-                try:
-                    # Custom FASTA headers may stop after the region (custom_fasta
-                    # accepts five fields); a missing partial field is unflagged.
-                    if excluded_by_filters(
-                        fields["functionality"],
-                        fields.get("partial", ""),
-                        exclude_pseudogenes,
-                        exclude_partial,
-                    ):
-                        continue
-                    if not read_all and fields["allele"].split("*")[-1].strip() != "01":
-                        continue
-                    if set(sequence) - allowed:
-                        continue
-                    if allow_stops and d_stops_excluded(sequence):
-                        continue
-
-                    record_region = fields["region"]
-                    if record_region != region_name:
-                        if region_name.startswith("C"):
-                            if len(sequence) < 100:
-                                continue
-                        elif region and record_region != region:
-                            raise RuntimeError(
-                                f"The region for some entries is different: expected {region!r}, got {record_region!r}"
-                            )
-                    region = record_region
-                    key = (fields["species"], fields["allele"])
-                    if records.get(key, sequence) != sequence:
-                        conflicting[key] = None
-                    records[key] = sequence
-                except KeyError:
-                    _report(
-                        f"  [yellow]Warning:[/yellow] skipped a record with a malformed "
-                        f"header in {Path(input_file).name}"
-                    )
+    with open(input_file, "r", encoding="utf-8") as handle:
+        region = ""
+        for record in SeqIO.parse(handle, "fasta"):
+            fields = dict(zip(IMGT_FIELDS, record.description.split("|")))
+            sequence = str(record.seq)
+            try:
+                # Custom FASTA headers may stop after the region (custom_fasta
+                # accepts five fields); a missing partial field is unflagged.
+                if excluded_by_filters(
+                    fields["functionality"],
+                    fields.get("partial", ""),
+                    exclude_pseudogenes,
+                    exclude_partial,
+                ):
                     continue
-    except IOError:
-        stem = Path(input_file).stem  # e.g. "Mus_musculus_KJ"
-        if len(stem) >= 2 and stem[-1] in "VJD" and stem[-2] in "HKLABGD":
-            species_str = key_to_label(stem[:-2])
-            chain, gene_type = stem[-2], stem[-1]
-            if gene_type == "J":
+                if set(sequence) - allowed:
+                    continue
+                if allow_stops and d_stops_excluded(sequence):
+                    continue
+
+                record_region = fields["region"]
+                if record_region != region_name:
+                    if region_name.startswith("C"):
+                        if len(sequence) < 100:
+                            continue
+                    elif region and record_region != region:
+                        raise RuntimeError(
+                            f"The region for some entries is different: expected {region!r}, got {record_region!r}"
+                        )
+                region = record_region
+                key = (fields["species"], fields["allele"])
+                if records.get(key, sequence) != sequence:
+                    conflicting[key] = None
+                records[key] = sequence
+            except KeyError:
                 _report(
-                    f"  Warning: {species_str} {chain} — no J genes found, chain will be V-only"
+                    f"  [yellow]Warning:[/yellow] skipped a record with a malformed "
+                    f"header in {Path(input_file).name}"
                 )
-            else:
-                _report(f"  Warning: {species_str} {chain} {gene_type} genes not found")
-        else:
-            _report(f"  Warning: file {Path(input_file).name} could not be found")
+                continue
     if conflicting:
         names = ", ".join(f"{allele} ({species})" for species, allele in conflicting)
         _report(
-            f"  Warning: {Path(input_file).name} — {len(conflicting)} allele(s) appear "
+            f"  [yellow]Warning:[/yellow] {Path(input_file).name} — {len(conflicting)} allele(s) appear "
             f"more than once with different sequences; the last one is kept: {names}"
         )
     return records
@@ -333,26 +313,23 @@ def read_nt_alignment(
     Returns {(species_key, allele): ungapped_nt_seq}.
     """
     records: GeneDict = {}
-    try:
-        with open(input_file, encoding="utf-8") as fh:
-            for record in SeqIO.parse(fh, "fasta"):
-                fields = dict(zip(IMGT_FIELDS, record.description.split("|")))
-                if "species" not in fields:
-                    continue
-                if excluded_by_filters(
-                    fields.get("functionality", ""),
-                    fields.get("partial", ""),
-                    exclude_pseudogenes,
-                    exclude_partial,
-                ):
-                    continue
-                allele = fields["allele"].strip()
-                species_key = label_to_key(fields["species"].strip())
-                nt_seq = str(record.seq).replace(".", "").replace("-", "")
-                if nt_seq:
-                    records[(species_key, allele)] = nt_seq
-    except IOError:
-        pass
+    with open(input_file, encoding="utf-8") as fh:
+        for record in SeqIO.parse(fh, "fasta"):
+            fields = dict(zip(IMGT_FIELDS, record.description.split("|")))
+            if "species" not in fields:
+                continue
+            if excluded_by_filters(
+                fields.get("functionality", ""),
+                fields.get("partial", ""),
+                exclude_pseudogenes,
+                exclude_partial,
+            ):
+                continue
+            allele = fields["allele"].strip()
+            species_key = label_to_key(fields["species"].strip())
+            nt_seq = str(record.seq).replace(".", "").replace("-", "")
+            if nt_seq:
+                records[(species_key, allele)] = nt_seq
     return records
 
 
@@ -365,7 +342,8 @@ def write_germlines(
     j_nt: Alignments | None = None,
     d_nt: Alignments | None = None,
     j_cdr3: Alignments | None = None,
-    curated_path: str | Path | None = None,
+    *,
+    curated_path: str | Path,
 ) -> None:
     # J before V: the key order is part of database.json, and so of every
     # lockfile's reproducibility.
@@ -426,27 +404,25 @@ def write_germlines(
 
 def output_json_lookup(
     all_gene_alignments: dict[str, Any],
-    path: str | Path | None = None,
+    path: str | Path,
 ) -> None:
-    path = Path(path) if path else _DEFAULT_BASE / "alignments"
-    filename = path / "database.json"
+    filename = Path(path) / "database.json"
     with open(filename, "w") as outfile:
         json.dump(all_gene_alignments, outfile, indent=2)
 
 
 def main(
-    work_dir: str | Path | None = None,
+    work_dir: str | Path,
     exclude_pseudogenes: bool = False,
     exclude_partial: str = "none",
 ) -> dict[str, dict[str, str]]:
     """
     *work_dir* – working directory containing fasta/ and alignments/ subdirectories.
-                 Defaults to the directory containing this file (useful when run standalone).
 
     Writes database.json and returns the putative V-J alignments the HMMs
     are built from (see putative_alignments).
     """
-    base = Path(work_dir) if work_dir else _DEFAULT_BASE
+    base = Path(work_dir)
     fasta_path = base / "fasta"
     curated_path = base / "alignments"
 
@@ -489,12 +465,17 @@ def main(
                 ):
                     # Every allele goes to database.json; the HMMs are built
                     # from one allele per gene (hmm_alleles).
-                    alleles = read_alignment(
-                        fasta_path / f"{species}_{chain_type}{gene}.fasta",
-                        region_name=f"{gene}-REGION" if use_region else "",
-                        read_all=True,
-                        exclude_pseudogenes=exclude_pseudogenes,
-                        exclude_partial=exclude_partial,
+                    # A chain may have no J file; _warn_without_hmm reports it.
+                    path = fasta_path / f"{species}_{chain_type}{gene}.fasta"
+                    alleles = (
+                        read_alignment(
+                            path,
+                            region_name=f"{gene}-REGION" if use_region else "",
+                            exclude_pseudogenes=exclude_pseudogenes,
+                            exclude_partial=exclude_partial,
+                        )
+                        if path.is_file()
+                        else {}
                     )
                     every[(species, chain_type)] = alleles
                     single[(species, chain_type)] = hmm_alleles(
@@ -517,7 +498,6 @@ def main(
                     store[(species, chain_type)] = read_alignment(
                         gene_fasta,
                         region_name=region_name,
-                        read_all=True,
                         exclude_pseudogenes=exclude_pseudogenes,
                         exclude_partial=exclude_partial,
                         allow_stops=gene == "D",
@@ -544,13 +524,9 @@ def main(
     all_jalignments = format_j_genes(all_jalignments)
 
     if skipped:
-        shown = ", ".join(skipped[:_SKIPPED_SHOWN])
-        more = (
-            f" (and {len(skipped) - _SKIPPED_SHOWN} more)" if len(skipped) > _SKIPPED_SHOWN else ""
-        )
         _report(
             f"  Skipped {len(skipped)} V allele(s) without the conserved Cys at IMGT 23 "
-            f"and/or 104: {shown}{more}"
+            f"and/or 104: {_examples(skipped)}"
         )
 
     # Read NT sequences from fasta_nt/ if present (written by fetch modules when nt_output_dir is set)
@@ -603,7 +579,6 @@ def main(
 
 
 # Skipped alleles named in the build output; the rest are counted.
-_SKIPPED_SHOWN = 5
 
 
 def _report_species_chains(section: str, found: list[tuple[str, str]]) -> None:

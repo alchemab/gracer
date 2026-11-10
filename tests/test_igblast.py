@@ -9,6 +9,7 @@ indexer would blow up on a ``GermlineHit`` dataclass). The tests that run real
 from __future__ import annotations
 
 import math
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -270,6 +271,30 @@ def test_build_nt_writes_j_rows_to_the_auxiliary_file(monkeypatch, tmp_path):
     assert aux == ["Homo_sapiens_IGHJ1*01\t0\tJH\t17\t1"]
 
 
+def test_makeblastdb_input_fasta_is_installed_beside_its_database(monkeypatch, tmp_path):
+    """_species_seqidlists reads V.fasta and J.fasta from the installed
+    database directory to restrict a search to the requested species; it
+    skips a missing one without a word, so a lost FASTA would quietly search
+    every species."""
+    from gracer.germline_db.builder import igblast as builder
+
+    def makeblastdb(cmd, **_kw):
+        out = Path(cmd[cmd.index("-out") + 1])
+        out.with_suffix(".pin").write_text("")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(builder.subprocess, "run", makeblastdb)
+    out = tmp_path / "igblast"
+    out.mkdir()
+    builder._run_makeblastdb(
+        "makeblastdb",
+        [([">Homo_sapiens_V1\nQV"], "V"), ([">Homo_sapiens_J1\nWG"], "J")],
+        out,
+        "prot",
+    )
+    assert sorted(p.name for p in out.iterdir()) == ["J.fasta", "J.pin", "V.fasta", "V.pin"]
+
+
 def test_build_nt_says_the_germlines_have_no_nucleotides(monkeypatch, tmp_path):
     """A database from protein-only sources (custom amino-acid FASTA) has no
     nucleotide germlines. Advice to rebuild it with --force would give the
@@ -377,7 +402,6 @@ def _with_tag(seq, qr, tag="MGSSHHHHHH"):
         region_coords=coords,
         v_hits=[shift(h) for h in qr.v_hits],
         j_hits=[shift(h) for h in qr.j_hits],
-        d_hits=[shift(h) for h in qr.d_hits],
     )
 
 
@@ -587,9 +611,9 @@ class TestSpeciesSeqidLists:
             (tmp_path / name).write_text("")
         lists = {seg: tmp_path / f"{seg}.bsl" for seg in ("V", "D", "J")}
         igblast._run_igblastp_once(
-            tmp_path / "q.faa", tmp_path, "Ig", "human", 1, lists, tmp_path / "J_species"
+            tmp_path / "q.faa", tmp_path, "Ig", "human", lists, tmp_path / "J_species"
         )
-        igblast._run_igblastn_once(tmp_path / "q.fna", tmp_path, "Ig", "human", 1, lists)
+        igblast._run_igblastn_once(tmp_path / "q.fna", tmp_path, "Ig", "human", lists)
         protein, nucleotide = commands
         assert protein[protein.index("-germline_db_V_seqidlist") + 1] == str(lists["V"])
         assert protein[protein.index("-db") + 1] == str(tmp_path / "J_species")

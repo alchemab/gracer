@@ -1,4 +1,5 @@
-"""antpack numbering timing benchmark."""
+"""antpack numbering timing benchmark; with --germline, numbering plus V/J
+assignment."""
 
 from __future__ import annotations
 
@@ -25,15 +26,24 @@ except ImportError:
     print("WARNING: antpack not installed; skipping", file=sys.stderr)
 
 
-def time_antpack(seqs: list[str], chains: list[str]) -> float:
+def time_antpack(seqs: list[str], chains: list[str], germline: bool = False) -> float:
     sc = _SCA(chains, scheme=SCHEME)
+    if germline:
+        from antpack import VJGeneTool
+
+        vj = VJGeneTool(scheme=SCHEME)
     t0 = time.perf_counter()
-    sc.analyze_seqs(seqs)
+    alns = sc.analyze_seqs(seqs)
+    if germline:
+        for aln, seq in zip(alns, seqs):
+            vj.assign_vj_genes(aln, seq, "human")
     return time.perf_counter() - t0
 
 
 def main() -> None:
-    args = make_bench_parser(__doc__ or "").parse_args()
+    parser = make_bench_parser(__doc__ or "")
+    parser.add_argument("--germline", action="store_true", help="also assign V/J genes")
+    args = parser.parse_args()
     if not HAS_ANTPACK:
         return
 
@@ -41,15 +51,16 @@ def main() -> None:
 
     def per_count(plain: list[str], _named) -> dict[str, list[float]]:
         return {
-            "antpack_batch": repeat_time(
-                "antpack batch",
-                lambda: time_antpack(plain, chains),
+            ("antpack_germline" if args.germline else "antpack_batch"): repeat_time(
+                "antpack+germline" if args.germline else "antpack batch",
+                lambda: time_antpack(plain, chains, args.germline),
                 args.repeats,
             )
         }
 
     results = sweep_counts(args.dataset, args.counts, per_count)
-    save_bench_results(results, args.outdir, f"speed_antpack_{args.dataset}.json")
+    kind = "germline" if args.germline else "speed"
+    save_bench_results(results, args.outdir, f"{kind}_antpack_{args.dataset}.json")
 
 
 if __name__ == "__main__":

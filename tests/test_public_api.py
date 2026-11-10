@@ -1,11 +1,10 @@
 """The public ``gracer`` namespace and the database helpers it exports."""
 
-import subprocess
-import sys
 from importlib.metadata import version
 
 import pytest
 import yaml
+from _data import run_python
 
 import gracer
 
@@ -19,7 +18,7 @@ def test_every_name_in_all_resolves_lazily():
         "missing = [n for n in gracer.__all__ if getattr(gracer, n, None) is None]\n"
         "assert not missing, missing\n"
     )
-    subprocess.run([sys.executable, "-c", code], check=True)
+    run_python(code)
 
 
 def test_lazy_names_are_exported_and_typed():

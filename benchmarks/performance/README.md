@@ -88,7 +88,8 @@ python benchmarks/performance/plot.py --kind speed    # redraw without re-runnin
   script, so the timers run inside every worker too. Use it with a pool;
   timers are inclusive and cost ~1 µs per call.
 - [tools/](tools/): one script per tool and measurement.
-  `bench_<tool>.py` is speed, `bench_<tool>_germline.py` germline,
+  `bench_<tool>.py` is speed (`--germline` adds germline assignment for
+  anarci and antpack; gracer's is `bench_gracer_germline.py`),
   `bench_<tool>_memory.py` memory, and `bench_regions.py` covers every tool's
   region extraction. `bench_worker_footprint.py` breaks one worker's RSS down
   by what it loads.

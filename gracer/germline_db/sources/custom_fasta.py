@@ -31,7 +31,7 @@ from .._imgt import (
     d_stops_excluded,
     excluded_by_filters,
 )
-from ..builder._common import _report
+from ..builder._common import _examples, _report
 from ..translate import _d_six_frame, _j_frame, _translate, _translate_gapped_nt
 
 # Custom FASTA may also carry heavy-chain C genes, which no remote source
@@ -46,7 +46,6 @@ _REGION_GENE: dict[str, str] = {**REGION_GENE, "C-REGION": "C"}
 _HEADER_SKIP_MAX_RATIO = 0.25  # fail if >25% of records have unusable headers
 _J_MIN_AA_LEN = 8
 _J_MAX_AA_LEN = 30
-_EXAMPLE_LIMIT = 5  # examples per failure category in error message
 
 
 def _infer_chain(allele: str) -> str | None:
@@ -146,14 +145,6 @@ def _iter_records(handle: TextIO, file_name: str) -> Iterator[Any]:
         ) from None
     except ValueError as exc:
         raise CustomFastaError(f"Could not parse {file_name} as FASTA: {exc}") from None
-
-
-def _fmt_examples(items: list[str]) -> str:
-    if not items:
-        return ""
-    head = ", ".join(items[:_EXAMPLE_LIMIT])
-    extra = f" (and {len(items) - _EXAMPLE_LIMIT} more)" if len(items) > _EXAMPLE_LIMIT else ""
-    return f"{head}{extra}"
 
 
 def process_custom_fasta(
@@ -281,11 +272,11 @@ def process_custom_fasta(
             if gene_type == "V":
                 pos23 = sequence[22] if len(sequence) > 22 else "-"
                 pos104 = sequence[103] if len(sequence) > 103 else "-"
-                if len(sequence) < 104 or pos23 != "C" or pos104 != "C":
+                if pos23 != "C" or pos104 != "C":
                     bad_v.append(f"{allele} (len={len(sequence)}, pos23={pos23}, pos104={pos104})")
                     continue
             elif gene_type == "J":
-                ungapped = sequence.replace(".", "").replace("-", "")
+                ungapped = sequence.replace(".", "")
                 if not (_J_MIN_AA_LEN <= len(ungapped) <= _J_MAX_AA_LEN):
                     bad_j.append(f"{allele} (aa_len={len(ungapped)})")
                     continue
@@ -352,7 +343,7 @@ def process_custom_fasta(
             f"{len(header_skips)}/{total_seen} records in {file_name} had unrecognisable "
             "headers or unknown allele/region fields. Expected IMGT pipe-delimited format "
             "(>ACC|ALLELE|SPECIES|F|V-REGION|...). "
-            f"Examples: {_fmt_examples(header_skips)}"
+            f"Examples: {_examples(header_skips)}"
         )
 
     if bad_chars:
@@ -360,14 +351,14 @@ def process_custom_fasta(
             f"{len(bad_chars)} sequence(s) in {file_name} contain characters other than "
             "the 20 amino acids and the gap '.' (in NT input, a codon with an "
             "ambiguous base such as N translates to X). Examples, with the offending "
-            f"characters: {_fmt_examples(bad_chars)}"
+            f"characters: {_examples(bad_chars)}"
         )
 
     if bad_d:
         errors.append(
             f"{len(bad_d)} D-REGION sequence(s) in {file_name} carry two or more stops "
             "('X'), or one in a D shorter than 5 residues; the build drops such a D. "
-            f"Examples: {_fmt_examples(bad_d)}"
+            f"Examples: {_examples(bad_d)}"
         )
 
     if bad_v:
@@ -375,13 +366,13 @@ def process_custom_fasta(
             f"{len(bad_v)} V-REGION sequence(s) in {file_name} are not IMGT-gapped: "
             "missing the conserved Cys at IMGT position 23 and/or 104. V-REGIONs must be "
             "aligned to the 108-column IMGT scheme (use gap dots '.' for insertion positions). "
-            f"Examples: {_fmt_examples(bad_v)}"
+            f"Examples: {_examples(bad_v)}"
         )
 
     if bad_j:
         errors.append(
             f"{len(bad_j)} J-REGION sequence(s) in {file_name} have implausible length "
-            f"(expected {_J_MIN_AA_LEN}-{_J_MAX_AA_LEN} AA). Examples: {_fmt_examples(bad_j)}"
+            f"(expected {_J_MIN_AA_LEN}-{_J_MAX_AA_LEN} AA). Examples: {_examples(bad_j)}"
         )
 
     if bad_species:
@@ -389,7 +380,7 @@ def process_custom_fasta(
             f"{len(bad_species)} record(s) in {file_name} have a species field that "
             "cannot be used as a filename. Species names must contain only letters, "
             "digits, spaces, '.', '-' and '_' — path separators, '..' and leading "
-            f"dots are rejected. Examples: {_fmt_examples(bad_species)}"
+            f"dots are rejected. Examples: {_examples(bad_species)}"
         )
 
     if errors:

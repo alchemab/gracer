@@ -7,7 +7,7 @@ import typer
 from rich.markup import escape
 
 from gracer.cli.common import _USER_ERRORS, _die, _err, app
-from gracer.cli.run import Locus, Scheme, _resolve_species
+from gracer.cli.run import LocusOption, Scheme, SchemeOption, _resolve_species
 
 
 class NumberingBackend(str, Enum):
@@ -15,10 +15,7 @@ class NumberingBackend(str, Enum):
     nw = "nw"
 
 
-@app.command(
-    "renumber",
-    context_settings={"help_option_names": ["-h", "--help"]},
-)
+@app.command("renumber")
 def renumber(
     input_file: Annotated[
         str,
@@ -42,25 +39,8 @@ def renumber(
             rich_help_panel="Input / Output",
         ),
     ] = None,
-    scheme: Annotated[
-        Scheme,
-        typer.Option(
-            "--scheme",
-            "-s",
-            help="Numbering scheme (TCR chains support only imgt and aho; VNAR supports only imgt).",
-            rich_help_panel="Numbering",
-            case_sensitive=False,
-        ),
-    ] = Scheme.imgt,
-    restrict: Annotated[
-        list[Locus] | None,
-        typer.Option(
-            "--restrict-locus",
-            help="Restrict to AIRR locus (repeatable).",
-            rich_help_panel="Numbering",
-            case_sensitive=False,
-        ),
-    ] = None,
+    scheme: SchemeOption = Scheme.imgt,
+    restrict: LocusOption = None,
     restrict_species: Annotated[
         list[str] | None,
         typer.Option(

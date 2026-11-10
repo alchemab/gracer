@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import pytest
-from _data import VH, VL
+from _data import SCFV, VH, VL
 
 import gracer
 from gracer import number
@@ -239,8 +239,7 @@ def test_missing_listed_column_is_a_zero_gap():
 
 
 def test_numbered_results_scfv_and_truncated_read():
-    linker = "GGGGSGGGGSGGGGS"
-    seqs = [VH, VL, VH + linker + VL, VH[18:-6], "NOTANANTIBODY"]
+    seqs = [VH, VL, SCFV, VH[18:-6], "NOTANANTIBODY"]
     df = number(seqs, scheme="imgt").to_pandas()
     assert (df["sequence_aa"] == seqs[2]).sum() == 2  # scFv: one row per domain
     shared = {s: _index_embedding(s, 1) for s in seqs}  # the scFv rows share one array

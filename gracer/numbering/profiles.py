@@ -22,7 +22,7 @@ from typing import NamedTuple
 import numpy as np
 import pyhmmer.plan7
 
-from ..loci import VNAR_SPECIES_LABELS
+from ..loci import IG_CHAINS, TCR_CHAINS, VNAR_SPECIES_LABELS
 from . import is_alignable
 from .hmm import _get_hmms, _split_hmm_name
 
@@ -160,8 +160,8 @@ def get_filtered_profiles(
 
 CHAIN_BUCKETS: dict[str, frozenset[str]] = {
     "H": frozenset({"H"}),
-    "KL": frozenset({"K", "L"}),
-    "TR": frozenset({"A", "B", "G", "D"}),
+    "KL": IG_CHAINS - {"H"},
+    "TR": TCR_CHAINS,
 }
 _CHAIN_TO_BUCKET: dict[str, str] = {
     c: bucket for bucket, chains in CHAIN_BUCKETS.items() for c in chains

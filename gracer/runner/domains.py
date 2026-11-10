@@ -536,7 +536,7 @@ def number_sequences_from_alignment(
     top_germlines: int = 0,
 ) -> list[SequenceResult]:
     """
-    Apply a numbering scheme to sequences already aligned by run_hmmer.
+    Apply a numbering scheme to sequences already aligned by hmmer or nw.
     Returns list[SequenceResult].
 
     ``assign_d_gene``, ``assign_c_gene``, ``fill_fwr1``, ``mutations`` and
@@ -680,7 +680,6 @@ def number_sequences_from_alignment(
                         ct,
                         # Set below, once the next domain is known.
                         c_tail_aa="",
-                        sp_hint=details["species"],
                     ),
                 )
             )

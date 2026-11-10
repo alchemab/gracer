@@ -41,15 +41,18 @@ from gracer.paths import PIPELINE_DIR as _PIPELINE_DIR
 # delete each other's staged files (see _exclusive_build).
 _BUILD_LOCK = ".build.lock"
 
-# The entries an install swaps into the database directory, in swap order.
-_INSTALLED = (
-    "hmms",
-    "database.json",
-    "build_info.yml",
-    _LOCKFILE_NAME,
-    _IGBLAST_DB_DIR.name,
-    _IGBLAST_NT_DB_DIR.name,
-)
+# The entries an install swaps into the database directory, in swap order:
+# live name → where the build staged it, under its temporary directory.
+_INSTALLED = {
+    "hmms": "hmms",
+    "database.json": "alignments/database.json",
+    "build_info.yml": "build_info.yml",
+    _LOCKFILE_NAME: _LOCKFILE_NAME,
+    # Optional: absent when makeblastdb is not on PATH or the BLAST build
+    # failed, and then the previous build's are removed, not kept.
+    _IGBLAST_DB_DIR.name: "igblast",
+    _IGBLAST_NT_DB_DIR.name: "igblast_nt",
+}
 
 # Modules that cache what they read from the database, each with a
 # _forget_database() (see _forget_loaded_database).
@@ -329,22 +332,7 @@ def _install(tmpdir: Path) -> None:
     in the swap block, and a failure there is rolled back.
     """
     # (name in the live directory, where the build left it)
-    entries = list(
-        zip(
-            _INSTALLED,
-            (
-                tmpdir / "hmms",
-                tmpdir / "alignments" / "database.json",
-                tmpdir / "build_info.yml",
-                tmpdir / _LOCKFILE_NAME,
-                # Optional: absent when makeblastdb is not on PATH or the BLAST
-                # build failed, and then the previous build's are removed, not
-                # kept.
-                tmpdir / "igblast",
-                tmpdir / "igblast_nt",
-            ),
-        )
-    )
+    entries = [(name, tmpdir / staged) for name, staged in _INSTALLED.items()]
     _DB_DIR.mkdir(parents=True, exist_ok=True)
 
     def incoming(name: str) -> Path:

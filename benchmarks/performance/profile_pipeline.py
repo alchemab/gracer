@@ -20,17 +20,16 @@ import argparse
 import cProfile
 import io
 import pstats
+import statistics
 import sys
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from utils import DATASETS, chain_restrict, load_all_sequences, sample_sequences
+from utils import DATASETS, SCHEME, chain_restrict, load_all_sequences, sample_sequences
 
 from gracer import number
 from gracer.numbering.hmm import run_hmmer
-
-SCHEME = "imgt"
 
 # Pipeline functions listed after the top 40, matched by exact name.
 _TARGETS = (
@@ -47,12 +46,10 @@ _TARGETS = (
 )
 
 
-def _profile_run(seqs, restrict, ncpu, label, backend="hmmer"):
+def _profile_run(seqs, kw, label):
     pr = cProfile.Profile()
     pr.enable()
-    number(
-        seqs, scheme=SCHEME, ncpu=ncpu, restrict=restrict, species=["Homo sapiens"], backend=backend
-    )
+    number(seqs, **kw)
     pr.disable()
 
     buf = io.StringIO()
@@ -74,22 +71,15 @@ def _profile_run(seqs, restrict, ncpu, label, backend="hmmer"):
     return pr
 
 
-def _time_run(seqs, restrict, ncpu, label, repeats=3, backend="hmmer"):
+def _time_run(seqs, kw, label, repeats=3):
     times = []
     for _ in range(repeats):
         t0 = time.perf_counter()
-        number(
-            seqs,
-            scheme=SCHEME,
-            ncpu=ncpu,
-            restrict=restrict,
-            species=["Homo sapiens"],
-            backend=backend,
-        )
+        number(seqs, **kw)
         times.append(time.perf_counter() - t0)
-    median = sorted(times)[len(times) // 2]
-    print(f"  {label:<50}  median={median:.3f}s  runs={times}")
-    return median
+    # statistics.median, as the suite's np.median: the upper median read an
+    # even number of repeats differently.
+    print(f"  {label:<50}  median={statistics.median(times):.3f}s  runs={times}")
 
 
 def _hmmer_only_sweep(seqs, repeats, ncpu_spec):
@@ -115,7 +105,7 @@ def _hmmer_only_sweep(seqs, repeats, ncpu_spec):
             t0 = time.perf_counter()
             run_hmmer(named, ncpu=ncpu, hmmer_species=["Homo sapiens"], restrict={"H"})
             times.append(time.perf_counter() - t0)
-        median = sorted(times)[len(times) // 2]
+        median = statistics.median(times)
         seqs_per_sec = len(seqs) / median if median > 0 else float("inf")
         print(
             f"  ncpu={ncpu:<3d}  median={median:.3f}s  "
@@ -167,24 +157,24 @@ def main():
         return
 
     restrict = chain_restrict(args.dataset)["gracer"]
+    kw = dict(
+        scheme=SCHEME,
+        ncpu=args.ncpu,
+        restrict=restrict,
+        species=["Homo sapiens"],
+        backend=args.backend,
+    )
 
     # Warmup nw's Numba JIT so first timed run reflects steady-state.
     if args.backend == "nw":
         print("Warming up Numba JIT ...", flush=True)
-        number(
-            seqs[: min(100, len(seqs))],
-            scheme=SCHEME,
-            ncpu=args.ncpu,
-            restrict=restrict,
-            species=["Homo sapiens"],
-            backend=args.backend,
-        )
+        number(seqs[: min(100, len(seqs))], **kw)
 
     # ── 1. Timing ─────────────────────────────────────────────────────────────
     print(f"\n{'=' * 70}")
     print(f"  Timing  (backend={args.backend}, ncpu={args.ncpu}, repeats={args.repeats})")
     print(f"{'=' * 70}")
-    _time_run(seqs, restrict, args.ncpu, f"restrict={restrict}", args.repeats, backend=args.backend)
+    _time_run(seqs, kw, f"restrict={restrict}", args.repeats)
 
     # ── 2. cProfile ───────────────────────────────────────────────────────────
     if not args.no_profile:
@@ -193,13 +183,7 @@ def main():
             f"  cProfile run  (backend={args.backend}, ncpu={args.ncpu}, {len(seqs)} seqs, restrict={restrict})"
         )
         print(f"{'=' * 70}")
-        _profile_run(
-            seqs,
-            restrict,
-            args.ncpu,
-            f"{args.dataset} n={len(seqs)} restrict={restrict}",
-            backend=args.backend,
-        )
+        _profile_run(seqs, kw, f"{args.dataset} n={len(seqs)} restrict={restrict}")
 
 
 if __name__ == "__main__":

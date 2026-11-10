@@ -18,8 +18,6 @@ import json
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent.parent))
-
 import matplotlib
 
 matplotlib.use("Agg")
@@ -36,23 +34,27 @@ RESULTS_DIR = Path(__file__).parent / "results"
 # palette (blue, orange) and every comparator in neutral grey, so GRACER reads
 # first in every figure; comparators stay identifiable by marker and legend
 # (STYLE below), never by colour alone.
-PALETTE = {
-    "gracer_hmmer": "#2a78d6",
-    "gracer_hmmer_germline": "#2a78d6",
-    "gracer_nw": "#eb6834",
-    "gracer_nw_germline": "#eb6834",
-    "gracer_igblastp": "#86b6ef",
-    "anarci": "#3d3d3a",
-    "anarci_germline": "#3d3d3a",
-    "anarci_1cpu": "#a3a29c",
-    "anarcii": "#5c5b57",
-    "antpack_batch": "#7a7974",
-    "antpack_germline": "#7a7974",
-    "antpack": "#7a7974",
-    "immunum_polars": "#a3a29c",
-    "immunum_polars_streaming": "#a3a29c",
-    "immunum": "#a3a29c",
+# Key: (colour, label), in plot order.
+_TOOLS: dict[str, tuple[str, str]] = {
+    "anarci": ("#3d3d3a", "ANARCI"),
+    "anarci_germline": ("#3d3d3a", "ANARCI"),
+    "anarci_1cpu": ("#a3a29c", "ANARCI\n(ncpu=1)"),
+    "anarcii": ("#5c5b57", "ANARCII"),
+    "gracer_hmmer": ("#2a78d6", "GRACER\nHMMER"),
+    "gracer_hmmer_germline": ("#2a78d6", "GRACER\nHMMER"),
+    "gracer_nw": ("#eb6834", "GRACER\nNW"),
+    "gracer_nw_germline": ("#eb6834", "GRACER\nNW"),
+    "gracer_igblastp": ("#86b6ef", "GRACER\nigblastp"),
+    "antpack_batch": ("#7a7974", "AntPack"),
+    "antpack_germline": ("#7a7974", "AntPack"),
+    "antpack": ("#7a7974", "AntPack"),
+    "immunum_polars": ("#a3a29c", "immunum"),
+    "immunum_polars_streaming": ("#a3a29c", "immunum\n(streaming)"),
+    "immunum": ("#a3a29c", "immunum"),
 }
+PALETTE = {key: colour for key, (colour, _) in _TOOLS.items()}
+LABELS = {key: label for key, (_, label) in _TOOLS.items()}
+KEY_ORDER = list(_TOOLS)
 
 # Line-plot styling per tool family: GRACER solid, thick and on top;
 # comparators dashed and thinner, each with its own marker.
@@ -95,42 +97,6 @@ def style_for(key: str) -> dict:
         style.update(linestyle=":", markerfacecolor="white")
     return style
 
-
-LABELS = {
-    "gracer_hmmer": "GRACER\nHMMER",
-    "gracer_hmmer_germline": "GRACER\nHMMER",
-    "gracer_nw": "GRACER\nNW",
-    "gracer_nw_germline": "GRACER\nNW",
-    "gracer_igblastp": "GRACER\nigblastp",
-    "anarci": "ANARCI",
-    "anarci_germline": "ANARCI",
-    "anarci_1cpu": "ANARCI\n(ncpu=1)",
-    "anarcii": "ANARCII",
-    "antpack_batch": "AntPack",
-    "antpack_germline": "AntPack",
-    "antpack": "AntPack",
-    "immunum_polars": "immunum",
-    "immunum_polars_streaming": "immunum\n(streaming)",
-    "immunum": "immunum",
-}
-
-KEY_ORDER = [
-    "anarci",
-    "anarci_germline",
-    "anarci_1cpu",
-    "anarcii",
-    "gracer_hmmer",
-    "gracer_hmmer_germline",
-    "gracer_nw",
-    "gracer_nw_germline",
-    "gracer_igblastp",
-    "antpack_batch",
-    "antpack_germline",
-    "antpack",
-    "immunum_polars",
-    "immunum_polars_streaming",
-    "immunum",
-]
 
 # Colours for keys outside PALETTE — the opt-in variants such as
 # gracer_hmmer_stream or gracer_nw_chothia, which are recorded and must
@@ -181,7 +147,7 @@ def label_for(key: str) -> str:
     gracer_nw_annotate_chothia) its base tool's label plus the suffix."""
     if key in LABELS:
         return LABELS[key]
-    base = max((k for k in LABELS if key.startswith(k + "_")), key=len, default=None)
+    base = _base_key(key)
     if base is None:
         return key
     return f"{LABELS[base]}\n{key[len(base) + 1 :].replace('_', ' ')}"

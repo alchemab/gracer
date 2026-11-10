@@ -13,7 +13,7 @@ from ..annotation.germline import GermlineHit
 from ..loci import CHAIN_TYPE_TO_LOCUS
 from .regions import REGION_LABELS
 
-# Meta fields output in non-strict mode (preserves all GRACER extensions).
+# Meta fields, GRACER's extensions included.
 _META_FIELDS = [
     "sequence_id",
     "sequence",

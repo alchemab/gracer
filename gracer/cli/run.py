@@ -47,6 +47,28 @@ class Locus(str, Enum):
     TRD = "TRD"
 
 
+# The --scheme and --restrict-locus options, as annotate and renumber share them.
+SchemeOption = Annotated[
+    Scheme,
+    typer.Option(
+        "--scheme",
+        "-s",
+        help="Numbering scheme (TCR chains support only imgt and aho; VNAR supports only imgt).",
+        rich_help_panel="Numbering",
+        case_sensitive=False,
+    ),
+]
+LocusOption = Annotated[
+    list[Locus] | None,
+    typer.Option(
+        "--restrict-locus",
+        help="Restrict to AIRR locus (repeatable).",
+        rich_help_panel="Numbering",
+        case_sensitive=False,
+    ),
+]
+
+
 @contextmanager
 def _progress_reporter(
     enabled: bool,
@@ -191,10 +213,7 @@ def _resolve_species(
     return species
 
 
-@app.command(
-    "annotate",
-    context_settings={"help_option_names": ["-h", "--help"]},
-)
+@app.command("annotate")
 def annotate(
     input_file: Annotated[
         str | None,
@@ -222,25 +241,8 @@ def annotate(
         ),
     ] = None,
     # ── Numbering ───────────────────────────────────────────────────
-    scheme: Annotated[
-        Scheme,
-        typer.Option(
-            "--scheme",
-            "-s",
-            help="Numbering scheme (TCR chains support only imgt and aho; VNAR supports only imgt).",
-            rich_help_panel="Numbering",
-            case_sensitive=False,
-        ),
-    ] = Scheme.imgt,
-    restrict: Annotated[
-        list[Locus] | None,
-        typer.Option(
-            "--restrict-locus",
-            help="Restrict to AIRR locus (repeatable).",
-            rich_help_panel="Numbering",
-            case_sensitive=False,
-        ),
-    ] = None,
+    scheme: SchemeOption = Scheme.imgt,
+    restrict: LocusOption = None,
     restrict_species: Annotated[
         list[str] | None,
         typer.Option(

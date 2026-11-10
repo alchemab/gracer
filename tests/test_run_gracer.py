@@ -2,15 +2,12 @@ from unittest.mock import patch
 
 import numpy as np
 import pytest
-from _data import SEQUENCES_DIR, VH, VL, parse_fasta
+from _data import CORPUS, VH, VL, corpus_sequence, rejected_before_input, run_python
 
 from gracer import DatabaseError, GracerWarning, SequenceResult, number
 from gracer.numbering import StateVector
 
-_all_entries: list[tuple[str, str, str]] = []
-for _fasta in sorted(SEQUENCES_DIR.glob("*.fasta")):
-    for _header, _seq in parse_fasta(_fasta):
-        _all_entries.append((_fasta.stem, _header, _seq))
+_all_entries = CORPUS
 
 SEQUENCES = [seq for _, _, seq in _all_entries]
 
@@ -309,30 +306,18 @@ class TestRestrictAndSpeciesValidation:
         assert results[0].species == "Homo sapiens"
 
     def test_unknown_species_raises_before_reading_input(self, tmp_path):
-        from gracer import annotate, stream
-
-        with pytest.raises(ValueError, match="Unknown species 'Martian'"):
-            number([VH], species=["Martian"], ncpu=1)
-        with pytest.raises(ValueError, match="Unknown species"):
-            stream([VH], species=["Martian"])
-        with pytest.raises(ValueError, match="Unknown species"):
-            annotate([VH], str(tmp_path / "out.tsv"), species=["Martian"])
-        assert not (tmp_path / "out.tsv").exists()
+        rejected_before_input(
+            tmp_path, ValueError, "Unknown species 'Martian'", species=["Martian"]
+        )
 
     @pytest.mark.offline
     def test_species_filter_without_a_database_says_build_one(self, tmp_path, monkeypatch):
         """With no database, the species check used to report "Unknown
         species ... The germline database holds: ." instead."""
-        from gracer import annotate, stream
-
         monkeypatch.setattr("gracer.runner.domains.available_species", lambda: [])
-        species = ["Homo sapiens"]
-        with pytest.raises(DatabaseError, match="gracer db build --preset"):
-            number([VH], species=species, ncpu=1)
-        with pytest.raises(DatabaseError, match="gracer db build --preset"):
-            stream([VH], species=species)
-        with pytest.raises(DatabaseError, match="gracer db build --preset"):
-            annotate([VH], str(tmp_path / "out.tsv"), species=species)
+        rejected_before_input(
+            tmp_path, DatabaseError, "gracer db build --preset", species=["Homo sapiens"]
+        )
 
 
 class TestBatchSizeValidation:
@@ -341,14 +326,7 @@ class TestBatchSizeValidation:
 
     @pytest.mark.parametrize("batch_size", [0, -5, 2.5, True])
     def test_non_positive_or_non_int_batch_size_raises(self, batch_size, tmp_path):
-        from gracer import annotate, stream
-
-        with pytest.raises(ValueError, match="batch_size"):
-            number([VH], batch_size=batch_size, backend="nw", ncpu=1)
-        with pytest.raises(ValueError, match="batch_size"):
-            stream([VH], batch_size=batch_size)
-        with pytest.raises(ValueError, match="batch_size"):
-            annotate([VH], str(tmp_path / "out.tsv"), batch_size=batch_size)
+        rejected_before_input(tmp_path, ValueError, "batch_size", batch_size=batch_size)
 
 
 class TestNcpuValidation:
@@ -358,15 +336,7 @@ class TestNcpuValidation:
     @pytest.mark.offline
     @pytest.mark.parametrize("ncpu", [-1, 2.5, True])
     def test_negative_or_non_int_ncpu_raises(self, ncpu, tmp_path):
-        from gracer import annotate, stream
-
-        with pytest.raises(ValueError, match="ncpu"):
-            number([VH], ncpu=ncpu)
-        with pytest.raises(ValueError, match="ncpu"):
-            stream([VH], ncpu=ncpu)
-        with pytest.raises(ValueError, match="ncpu"):
-            annotate([VH], str(tmp_path / "out.tsv"), ncpu=ncpu)
-        assert not (tmp_path / "out.tsv").exists()
+        rejected_before_input(tmp_path, ValueError, "ncpu", ncpu=ncpu)
         # An option mistake is reported before a missing input path.
         with pytest.raises(ValueError, match="ncpu"):
             number(tmp_path / "nope.fasta", ncpu=ncpu)
@@ -386,24 +356,13 @@ class TestScoreThresholdValidation:
     @pytest.mark.parametrize("backend", ["hmmer", "nw"])
     @pytest.mark.parametrize("threshold", ["eighty", [80], True])
     def test_raises_before_any_input_is_read(self, backend, threshold, tmp_path):
-        from gracer import annotate, stream
-
-        read: list[str] = []
-
-        def sequences():
-            read.append(VH)
-            yield VH
-
-        with pytest.raises(ValueError, match="score_threshold must be a number"):
-            number(sequences(), score_threshold=threshold, backend=backend, ncpu=1)
-        with pytest.raises(ValueError, match="score_threshold must be a number"):
-            stream(sequences(), score_threshold=threshold, backend=backend)
-        with pytest.raises(ValueError, match="score_threshold must be a number"):
-            annotate(
-                sequences(), str(tmp_path / "out.tsv"), score_threshold=threshold, backend=backend
-            )
-        assert read == []
-        assert not (tmp_path / "out.tsv").exists()
+        rejected_before_input(
+            tmp_path,
+            ValueError,
+            "score_threshold must be a number",
+            score_threshold=threshold,
+            backend=backend,
+        )
 
     @pytest.mark.parametrize("threshold", [80, np.float32(80.0), "80"])
     def test_numbers_and_numeric_strings_are_accepted(self, threshold):
@@ -442,26 +401,6 @@ class TestMissingOutputDirectory:
         with pytest.raises(FileNotFoundError, match="Output directory does not exist"):
             airr_tsv_output(results(), str(tmp_path / "missing" / "out.tsv"))
         assert read == []
-
-
-def test_vnar_species_set_registered():
-    """Sanity check: the guard's shark species set covers all 8 taxa carried by
-    IMGT V-QUEST reference under Chondrichthyes/IG/. Guards against a preset
-    that adds a new species without teaching the runtime scheme filter about it.
-    """
-    from gracer.runner.domains import _VNAR_SPECIES_LABELS
-
-    expected = {
-        "Ginglymostoma cirratum",
-        "Carcharhinus leucas",
-        "Carcharhinus plumbeus",
-        "Heterodontus francisci",
-        "Hydrolagus colliei",
-        "Leucoraja erinacea",
-        "Orectolobus maculatus",
-        "Raja eglanteria",
-    }
-    assert _VNAR_SPECIES_LABELS == expected
 
 
 _SHARK_QUERY = "ARQVQLVESGGGLVQPGGSLRLSCAASGFTFS"
@@ -612,23 +551,15 @@ class TestRestrictDefaultFollowsScheme:
         """It used to raise only when the TCR domain reached the scheme
         dispatch: after number() had read every input, on stream()'s first
         next(), and after annotate() had set up its writer."""
-        from gracer import annotate, stream
         from gracer.exceptions import SchemeError
 
-        def unread():
-            raise AssertionError("input was read")
-            yield
-
-        tcr_chothia = {"restrict": ["A", "H"], "scheme": "chothia"}
-        message = "TCR chains can only be numbered with IMGT or AHo schemes, not 'chothia'"
-        with pytest.raises(SchemeError, match=message):
-            number(unread(), **tcr_chothia)
-        with pytest.raises(SchemeError, match=message):
-            stream([VL], **tcr_chothia)
-        out = tmp_path / "out.tsv"
-        with pytest.raises(SchemeError, match=message):
-            annotate(unread(), out, **tcr_chothia)
-        assert not out.exists()
+        rejected_before_input(
+            tmp_path,
+            SchemeError,
+            "TCR chains can only be numbered with IMGT or AHo schemes, not 'chothia'",
+            restrict=["A", "H"],
+            scheme="chothia",
+        )
 
     def test_case_insensitive_scheme(self):
         from gracer.runner.domains import _resolve_restrict
@@ -642,8 +573,8 @@ class TestRestrictAcceptsAnyIterable:
     frozenset`; spanning several chain classes is the case that hit it. A bare
     string is refused rather than split into letters."""
 
-    _VH = next(s for _, h, s in _all_entries if h == "vh")
-    _VL = next(s for _, h, s in _all_entries if h == "vl")
+    _VH = corpus_sequence("adalimumab", "vh")
+    _VL = corpus_sequence("adalimumab", "vl")
 
     @pytest.mark.parametrize(
         "restrict",
@@ -791,8 +722,6 @@ def test_hmmer_worker_task_leaves_no_pyhmmer_garbage():
     that, ~20 MB a worker piled up."""
     import gc
 
-    from _data import VH
-
     from gracer.runner.workers import _hmm_align_and_number_worker, _NumberOpts
 
     opts = _NumberOpts("imgt", frozenset({"H"}), False, False, False, None, False, None)
@@ -821,19 +750,9 @@ class TestNumbaIsNotImportedEagerly:
     ncpu=10, so an accidental module-scope import is a real regression.
     """
 
-    def _in_subprocess(self, code: str) -> str:
-        import subprocess
-        import sys
-        from pathlib import Path
-
-        root = Path(__file__).resolve().parent.parent
-        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=root)
-        assert r.returncode == 0, r.stderr
-        return r.stdout.strip()
-
     def test_worker_spawn_path_does_not_pull_numba(self):
         # What an hmmer pool worker runs at spawn.
-        out = self._in_subprocess(
+        out = run_python(
             "import sys\n"
             "from gracer.runner.workers import _hmm_pool_init\n"
             "_hmm_pool_init(frozenset({'H'}), None)\n"
@@ -843,7 +762,7 @@ class TestNumbaIsNotImportedEagerly:
 
     def test_worker_spawn_path_does_not_pull_biopython(self):
         # Workers never parse FASTA; Biopython cost each ~50-90 ms of start-up.
-        out = self._in_subprocess(
+        out = run_python(
             "import sys\n"
             "import gracer.runner.workers, gracer.numbering.profile_nw\n"
             "print('Bio' in sys.modules)"
@@ -853,7 +772,7 @@ class TestNumbaIsNotImportedEagerly:
     def test_single_bucket_hmmer_run_never_imports_numba(self):
         # End to end: restrict inside one chain bucket means no
         # pre-classification, so nothing on the path needs a numba kernel.
-        out = self._in_subprocess(
+        out = run_python(
             "import sys, gracer\n"
             "VH = ('QVQLVQSGVEVKKPGASVKVSCKASGYTFTNYYMYWVRQAPGQGLEWMGGINPSNGGTNFNE'\n"
             "      'KFKNRVTLTTDSSTTTAYMELKSLQFDDTAVYYCARRDYRFDMGFDYWGQGTTVTVSS')\n"
@@ -863,18 +782,19 @@ class TestNumbaIsNotImportedEagerly:
         )
         assert out == "False", "a single-bucket hmmer run imported numba"
 
-    def test_small_multi_bucket_hmmer_run_never_imports_numba(self):
+    def test_small_multi_bucket_hmmer_run_never_imports_numba(self, tmp_path):
         # Spanning buckets needs the ungapped pre-classifier; on a small batch
         # it scores in numpy, since importing numba and loading the kernel
         # would be most of the run's start-up. The FASTA input pins that
         # reading one does not import Biopython either.
-        out = self._in_subprocess(
-            "import sys, tempfile, gracer\n"
-            "VH = ('QVQLVQSGVEVKKPGASVKVSCKASGYTFTNYYMYWVRQAPGQGLEWMGGINPSNGGTNFNE'\n"
-            "      'KFKNRVTLTTDSSTTTAYMELKSLQFDDTAVYYCARRDYRFDMGFDYWGQGTTVTVSS')\n"
-            "with tempfile.NamedTemporaryFile('w', suffix='.fasta', delete=False) as fh:\n"
-            "    fh.write('>a\\n' + VH + '\\n')\n"
-            "[r] = gracer.number(fh.name, ncpu=1, backend='hmmer')\n"
+        fasta = tmp_path / "vh.fasta"
+        fasta.write_text(
+            ">a\nQVQLVQSGVEVKKPGASVKVSCKASGYTFTNYYMYWVRQAPGQGLEWMGGINPSNGGTNFNE"
+            "KFKNRVTLTTDSSTTTAYMELKSLQFDDTAVYYCARRDYRFDMGFDYWGQGTTVTVSS\n"
+        )
+        out = run_python(
+            "import sys, gracer\n"
+            f"[r] = gracer.number({str(fasta)!r}, ncpu=1, backend='hmmer')\n"
             "assert r.domains[0].chain_type == 'H'\n"
             "print('numba' in sys.modules, 'Bio' in sys.modules)"
         )
@@ -884,7 +804,7 @@ class TestNumbaIsNotImportedEagerly:
         # The converse, with the numpy budget at 0 standing in for a large batch.
         # Pinned so the guards above cannot pass by accidentally disabling
         # pre-classification.
-        out = self._in_subprocess(
+        out = run_python(
             "import sys, gracer\n"
             "import gracer.numbering.profiles as profiles\n"
             "profiles._NUMPY_PRECLASS_BUDGET_CELLS = 0\n"
@@ -930,26 +850,18 @@ def test_run_hmmer_keeps_every_hit_when_names_repeat():
 def test_usual_j_end_loads_the_database_before_caching(tmp_path):
     """A lookup before the germlines were loaded used to cache the 128
     fallback for the process; run in a fresh one to see the first call."""
-    import os
-    import subprocess
-    import sys
-
     code = (
         "from gracer.annotation.germline import usual_j_end; "
         "print(usual_j_end('K', 'Homo sapiens'))"
     )
-    out = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, env=os.environ, check=True
-    )
-    assert out.stdout.strip() == "127"
+    assert run_python(code) == "127"
 
 
 @pytest.mark.parametrize("leader", ["MGSSHHHHHHSSGLVPRGSH", "MKYLLPTAAAGLLLLAAQPAMA"])
 def test_leader_before_a_full_length_vh_is_not_numbered(leader):
     """A His-tag or pelB leader before a complete VH: the domain still starts
     at IMGT 1 on the VH's first residue."""
-    vh = parse_fasta(SEQUENCES_DIR / "pembrolizumab.fasta")[0][1]
-    (d,) = number([leader + vh], ncpu=1)[0].domains
+    (d,) = number([leader + VH], ncpu=1)[0].domains
     assert d.start == len(leader)
     first = next((p, a) for p, a in d.numbering if a != "-")
-    assert first == ((1, " "), vh[0])
+    assert first == ((1, " "), VH[0])

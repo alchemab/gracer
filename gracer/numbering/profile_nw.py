@@ -146,7 +146,7 @@ def _narrow_encoded(
     buckets: ProfileBuckets,
 ) -> list[Profile]:
     """The profiles one encoded sequence runs the full DP against: its
-    chain-class bucket's (see the calibration notes above), limited to the
+    chain-class bucket's (see the calibration notes in profiles.py), limited to the
     species scoring near that bucket's top (``profiles._decide_species``, the
     rule the hmmer scan uses). All of ``profiles`` when the sequence is
     unclassifiable. ``buckets`` must come from :func:`bucket_profiles` on this

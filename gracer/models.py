@@ -11,12 +11,14 @@ from typing import (
 )
 
 import numpy as np
+import numpy.typing as npt
 
 from .annotation.germline import _D_CHAINS, GermlineHit
 from .annotation.vhh_score import compute_vhh_score
-from .numbering.compact import NumberingList, _CompactNumbering  # noqa: F401 (quoted type below)
+from .numbering.compact import NumberingList, _CompactNumbering
 from .output.regions import (
     _REGION_DEFS,
+    REGION_LABELS,
     _region_key,
     extract_regions,
     fwr4_last_position,
@@ -193,7 +195,7 @@ class DomainResult:
       the V-gene hit (igblastn: IgBLAST's AIRR ``v_score`` / ``v_support``).
     """
 
-    numbering: Any  # list[tuple[tuple[int, str], str]] or _CompactNumbering
+    numbering: NumberingList | _CompactNumbering
     start: int | None  # 0-based start index in query sequence (inclusive)
     end: int | None  # 0-based end index in query sequence (inclusive)
     chain_type: str  # H, K, L, A, B, G, D
@@ -202,7 +204,7 @@ class DomainResult:
     evalue: float
     bitscore: float
     top_score: float
-    germlines: GermlinesDict = field(default_factory=dict)  # type: ignore[assignment]
+    germlines: GermlinesDict = field(default_factory=GermlinesDict)
     # The CDR definition the regions follow when it is not the scheme's own
     # (``cdr_definition`` on the entry points); None means the scheme's own.
     cdr_definition: str | None = None
@@ -220,9 +222,11 @@ class DomainResult:
     # The IMGT position most of this domain's species' J alleles end on, for
     # truncation_cterm when there is no J call (None: the locus's usual end).
     _usual_j_end: int | None = field(default=None, repr=False)
-    _cached_real_pos: Any = field(default=None, init=False, repr=False, compare=False)
+    _cached_real_pos: npt.NDArray[np.int64] | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
-    def _real_positions(self) -> Any:
+    def _real_positions(self) -> npt.NDArray[np.int64]:
         """Positions that carry a residue (gaps excluded), in numbering order,
         as an int64 numpy array (empty when nothing is numbered).
 
@@ -347,7 +351,7 @@ class DomainResult:
         r = self._regions()
         if not r:
             return "", None, None
-        aa = "".join(r[k] for k in ("fwr1", "cdr1", "fwr2", "cdr2", "fwr3", "cdr3", "fwr4"))
+        aa = "".join(r[k] for k in REGION_LABELS)
         n_v = self.germlines.get("v_region_len")
         n_j = self.germlines.get("j_region_len")
         return aa, n_v if isinstance(n_v, int) else None, n_j if isinstance(n_j, int) else None
@@ -452,7 +456,7 @@ class DomainResult:
             return None
         return True
 
-    def _region_def(self) -> dict[str, Any] | None:
+    def _region_def(self) -> dict[str, tuple[int, int]] | None:
         return _REGION_DEFS.get(_region_key(self.scheme, self.chain_type))
 
     @property
@@ -560,7 +564,7 @@ class DomainResult:
         """
         return compute_vhh_score(self.numbering, self.scheme, self.chain_type)
 
-    def _covered(self, gene: str) -> Any:
+    def _covered(self, gene: str) -> npt.NDArray[np.int64] | None:
         """Real positions in the V region (up to the end of FWR3) or the J
         region (from the start of FWR4); None without a region definition."""
         rd = self._region_def()
@@ -574,37 +578,18 @@ class DomainResult:
     # V and J regions sit in the numbering scheme instead, and report that as
     # v/j_numbering_start/end so neither is passed off as the other.
 
-    @property
-    def v_germline_start(self) -> int | None:
-        """1-based start of the V alignment in the germline reference (IgBLAST only)."""
-        return self.germlines.get("_igblast_v_germline_start")
-
-    @property
-    def v_germline_end(self) -> int | None:
-        """1-based end of the V alignment in the germline reference (IgBLAST only)."""
-        return self.germlines.get("_igblast_v_germline_end")
-
-    @property
-    def j_germline_start(self) -> int | None:
-        """1-based start of the J alignment in the germline reference (IgBLAST only)."""
-        return self.germlines.get("_igblast_j_germline_start")
-
-    @property
-    def j_germline_end(self) -> int | None:
-        """1-based end of the J alignment in the germline reference (IgBLAST only)."""
-        return self.germlines.get("_igblast_j_germline_end")
-
-    @property
-    def translation(self) -> str | None:
-        """IgBLAST's amino-acid translation of the read, from the V start in the
-        V frame to the end of the read (igblastn only). Feed it to the
-        hmmer/nw backends to number a nucleotide read."""
-        return self.germlines.get("_igblast_sequence_aa")
-
-    @property
-    def rev_comp(self) -> bool | None:
-        """True when IgBLAST reverse-complemented the read (igblastn only)."""
-        return self.germlines.get("_igblast_rev_comp")
+    # IgBLAST only: 1-based start and end of the V and J alignments in the
+    # germline reference.
+    v_germline_start = _Germline[int]("_igblast_v_germline_start")
+    v_germline_end = _Germline[int]("_igblast_v_germline_end")
+    j_germline_start = _Germline[int]("_igblast_j_germline_start")
+    j_germline_end = _Germline[int]("_igblast_j_germline_end")
+    # igblastn only: IgBLAST's amino-acid translation of the read, from the V
+    # start in the V frame to the end of the read (feed it to the hmmer/nw
+    # backends to number a nucleotide read), and whether IgBLAST
+    # reverse-complemented the read.
+    translation = _Germline[str]("_igblast_sequence_aa")
+    rev_comp = _Germline[bool]("_igblast_rev_comp")
 
     @property
     def v_numbering_start(self) -> int | None:
@@ -635,7 +620,8 @@ class DomainResult:
 class SequenceResult:
     """All numbering results for a single input sequence.
 
-    Every public attribute of :class:`DomainResult` is also readable here and
+    Every public attribute of :class:`DomainResult` but ``germlines`` and
+    ``top_score`` (which this class holds itself) is also readable here and
     reports ``domains[0]`` (None when there are no domains), warning once when
     a multi-domain result makes that ambiguous. Iterate ``domains`` for the
     rest of a multi-domain construct.
@@ -643,7 +629,9 @@ class SequenceResult:
 
     sequence: str
     domains: list[DomainResult]  # empty when the sequence was not numbered
-    top_score: float  # best aligner score seen, even below the threshold (hmmer bits, nw log2-odds)
+    # Best aligner score seen, even below the threshold (hmmer bits, nw
+    # log2-odds); 0.0 on igblast, which then writes no top_score column.
+    top_score: float
     # The aligner's hits, which differ per backend: hmmer has every profile
     # hit above the threshold, overlapping ones included; nw one per domain it
     # found, adding species and chain_type (evalue NaN, bias 0); igblast none.
@@ -775,8 +763,8 @@ class GracerResults:
         When ``seq_ids`` is omitted, ``sequence_id`` holds each result's
         :attr:`SequenceResult.sequence_id`.
 
-        ``annotate_regions=True`` appends per-region ``fwr1_aa`` … ``fwr4_aa``
-        columns to the output.
+        ``annotate_regions=True`` appends ``junction_aa``, ``junction_aa_length``
+        and the per-region ``fwr1_aa`` … ``fwr4_aa`` columns to the output.
         """
         from .output.writers import to_dataframe
 

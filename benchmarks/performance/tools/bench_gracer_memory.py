@@ -7,7 +7,7 @@ gracer's real advantage: it can process inputs larger than RAM.
 
 Usage:
     python tools/bench_gracer_memory.py --n 50000 --backend nw
-Outputs a single JSON line: {"tool": "gracer_nw", "peak_mb": ..., "elapsed_s": ...}
+Outputs a single JSON line (utils.emit_memory_result) for "gracer_nw".
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 from utils import (
     SCHEME,
     chain_restrict,
+    emit_memory_result,
     load_all_sequences,
     peak_memory_mb,
     sample_sequences,
@@ -106,17 +107,7 @@ def main():
     tool_name = "gracer_hmmer" if args.backend == "hmmer" else "gracer_nw"
     if args.api != "stream":
         tool_name = f"{tool_name}_{args.api}"
-    print(
-        json.dumps(
-            {
-                "tool": tool_name,
-                "peak_mb": peak.footprint_mb,
-                "peak_rss_mb": peak.rss_mb,
-                "elapsed_s": peak.elapsed_s,
-                "samples": peak.samples,
-            }
-        )
-    )
+    emit_memory_result(tool_name, peak)
 
 
 if __name__ == "__main__":

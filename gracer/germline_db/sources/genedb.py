@@ -36,9 +36,8 @@ if TYPE_CHECKING:
     import pandas as pd
 
 from ...exceptions import GracerWarning
-from ...loci import CHAIN_TYPE_TO_LOCUS, LOCUS_TO_CHAIN, TCR_CHAINS
-from ...paths import PIPELINE_DIR
-from .. import key_to_label
+from ...loci import CHAIN_TYPE_TO_LOCUS, LOCUS_TO_CHAIN, TCR_CHAINS, VNAR_SPECIES_LABELS
+from .. import key_to_label, label_to_key
 from .._imgt import REGION_GENE, allele_loci, make_header
 from ..builder._common import _report
 from ..translate import _d_six_frame, _j_frame, _translate, _translate_gapped_nt
@@ -82,10 +81,7 @@ def get_genedb_dataframe(
     pandas.DataFrame with columns:
         gene_type, chain_type, species, gene_name, sequence, functional, partial
     """
-    try:
-        import pandas as pd
-    except ImportError:
-        raise ImportError("pandas is required: pip install pandas")
+    import pandas as pd
 
     # Plain strings have no chain restriction; build label_chains with None values.
     lc: "dict[str, frozenset[str] | None] | None" = (
@@ -100,8 +96,6 @@ def get_genedb_dataframe(
         for c in _classify_record(header, lc):
             if c.gene_type == "D":
                 continue
-            hparts = header.split("|")
-            partial = bool(hparts[13].strip()) if len(hparts) > 13 else False
             for _, aa_seq in _aa_records(c, raw_nt):
                 rows.append(
                     {
@@ -111,7 +105,7 @@ def get_genedb_dataframe(
                         "gene_name": c.allele,
                         "sequence": aa_seq,
                         "functional": c.functional,
-                        "partial": partial,
+                        "partial": bool(c.partial),
                     }
                 )
 
@@ -156,19 +150,7 @@ _TCR_SPECIES = frozenset({"Homo_sapiens", "Mus_musculus"})
 # Species/taxa whose curated germlines are heavy-chain only. Camelid VHH and
 # shark VNAR/IgNAR loci carry no light-chain counterpart, so any stray K/L
 # records (from mislabelling upstream) are dropped rather than trusted.
-_NO_LIGHT_CHAIN = frozenset(
-    {
-        "Vicugna_pacos",
-        "Ginglymostoma_cirratum",
-        "Carcharhinus_leucas",
-        "Carcharhinus_plumbeus",
-        "Heterodontus_francisci",
-        "Hydrolagus_colliei",
-        "Leucoraja_erinacea",
-        "Orectolobus_maculatus",
-        "Raja_eglanteria",
-    }
-)
+_NO_LIGHT_CHAIN = frozenset({"Vicugna_pacos", *map(label_to_key, VNAR_SPECIES_LABELS)})
 
 # (species_key, chain, gene_type) → [(header, seq), ...]
 Buckets = dict[tuple[str, str, str], list[tuple[str, str]]]
@@ -439,23 +421,17 @@ def _accumulate_buckets(
                     nt_buckets.setdefault(key, []).append((nt_header, ungapped))
 
 
-def _write_bucket_dir(
-    buckets: Buckets,
-    output_dir: str | Path | None,
-    subdir: str,
-    mode: str = "a",
-) -> set[str]:
-    """Write per-species per-chain FASTA records into ``<output_dir>/<subdir>/``.
+def _write_bucket_dir(buckets: Buckets, output_dir: str | Path, subdir: str) -> set[str]:
+    """Append per-species per-chain FASTA records to ``<output_dir>/<subdir>/``.
 
-    ``mode`` is the file open mode: ``"a"`` merges with records an earlier
-    source wrote, ``"w"`` replaces them. Returns the species keys written.
+    Appending merges with what an earlier source wrote into the build's
+    fresh directory. Returns the species keys written.
     """
-    base = Path(output_dir) if output_dir else PIPELINE_DIR
-    outpath = base / subdir
+    outpath = Path(output_dir) / subdir
     outpath.mkdir(parents=True, exist_ok=True)
     written: set[str] = set()
     for (species_key, chain, gene_type), records in buckets.items():
-        with open(outpath / f"{species_key}_{chain}{gene_type}.fasta", mode, encoding="utf-8") as f:
+        with open(outpath / f"{species_key}_{chain}{gene_type}.fasta", "a", encoding="utf-8") as f:
             for header, seq in records:
                 print(f">{header}", file=f)
                 print(seq, file=f)
@@ -465,14 +441,17 @@ def _write_bucket_dir(
 
 def _write_buckets(
     aa_buckets: Buckets,
-    output_dir: str | Path | None,
+    output_dir: str | Path,
     nt_buckets: Buckets | None,
     nt_output_dir: str | Path | None,
-) -> None:
-    _write_bucket_dir(aa_buckets, output_dir, "fasta", mode="w")
+) -> set[str]:
+    """Write a source's amino-acid and (when asked) nucleotide buckets;
+    returns the species keys with amino-acid records."""
+    written = _write_bucket_dir(aa_buckets, output_dir, "fasta")
     if nt_buckets and nt_output_dir:
         _write_bucket_dir(nt_buckets, nt_output_dir, "fasta_nt")
     _report(f"  Wrote {len(aa_buckets)} per-species/chain FASTA files.")
+    return written
 
 
 def _warn_unbuildable(
@@ -547,7 +526,8 @@ def _check_labels_carried(requested: "Iterable[str]", carried: set[str]) -> None
 
 def main(
     species: list[dict[str, Any]] | None = None,
-    output_dir: str | Path | None = None,
+    *,
+    output_dir: str | Path,
     nt_output_dir: str | Path | None = None,
 ) -> list[dict[str, Any]]:
     """Download GENE-DB and write per-species/chain FASTA files.

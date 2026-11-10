@@ -11,11 +11,11 @@ hashes the ``annotate()`` TSV bytes, the final gate. Run it on both revisions
     python benchmarks/performance/tools/output_identity.py --out b.json
     diff a.json b.json
 
-Datasets cover heavy (oas_heavy), kappa and lambda (paired), VHH
-(plabdab_nano_vhh) and TCR input. No TCR repertoire downloads at present, so
-``tcr_germline`` is built from the database's own TCR germlines: each V, a
-short junction, and each J of the same species and chain. A key that differs
-names the slice to investigate.
+Datasets cover heavy, kappa, lambda, VHH and TCR (OTS paired) input.
+``--datasets tcr_germline`` adds TCR input built from the database's own
+germlines (each V, a short junction, a J of its species and chain), for a
+database whose species OTS does not cover. A key that differs names the
+slice to investigate.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 from utils import load_sequences
 
-_DATASETS = ("oas_heavy", "paired", "plabdab_nano_vhh", "tcr_germline")
+_DATASETS = ("oas_heavy", "oas_kappa", "oas_lambda", "plabdab_nano_vhh", "ots_paired")
 _SCHEMES = ("imgt", "kabat", "aho")
 # (label, number() keyword arguments) for the filters each slice runs under.
 _FILTERS = (("default", {}), ("human", {"species": ["Homo sapiens"]}))

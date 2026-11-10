@@ -69,18 +69,22 @@ SCHEME = "imgt"
 # Missing dataset files are auto-downloaded into ``DATA_DIR`` on first
 # ``load_all_sequences(name)`` call. Files persist until deleted.
 #
-# OAS bulk/paired URLs follow ``{OAS_BASE}/{kind}/{Study}/csv/{file}``. Study
-# slug conventions vary; if a download 404s, look up the actual slug at
-# https://opig.stats.ox.ac.uk/webapps/oas/ and update the entry.
+# OAS bulk/paired URLs follow ``{OAS_BASE}/{kind}/{Study}/csv/{file}``, OTS
+# ones ``{OTS_BASE}/{Study}/csv_paired/{file}``. OAS renames studies and files
+# now and then (Bashford-Rogers_2013 became Bashford_2013, donor tags in file
+# names became ``_1``). If a download 404s, look the run up in
+# ``{OAS_BASE}/oas_metadata_map.json``, then check the study's directory
+# listing, which is the current one; update the URL and keep the local name.
 
 _OAS_BASE = "https://opig.stats.ox.ac.uk/webapps/ngsdb"
+_OTS_BASE = "https://opig.stats.ox.ac.uk/webapps/ots-ngsdb"
 
 DOWNLOAD_URLS: dict[str, str] = {
     # Bashford-Rogers 2013 — human heavy bulk
-    "ERR220445_Heavy_Bulk.csv.gz": f"{_OAS_BASE}/unpaired/Bashford-Rogers_2013/csv/ERR220445_Heavy_Bulk.csv.gz",
-    # Corcoran 2016 — human light bulk (kappa / lambda)
-    "ERR3004231_1_Light_Bulk.csv.gz": f"{_OAS_BASE}/unpaired/Corcoran_2016/csv/ERR3004231_1_Light_Bulk.csv.gz",
-    "ERR3004232_1_Light_Bulk.csv.gz": f"{_OAS_BASE}/unpaired/Corcoran_2016/csv/ERR3004232_1_Light_Bulk.csv.gz",
+    "ERR220445_Heavy_Bulk.csv.gz": f"{_OAS_BASE}/unpaired/Bashford_2013/csv/ERR220445_Heavy_Bulk.csv.gz",
+    # Bernat 2019 — human light bulk (kappa / lambda)
+    "ERR3004231_1_Light_Bulk.csv.gz": f"{_OAS_BASE}/unpaired/Bernat_2019_1/csv/ERR3004231_1_Light_Bulk.csv.gz",
+    "ERR3004232_1_Light_Bulk.csv.gz": f"{_OAS_BASE}/unpaired/Bernat_2019_1/csv/ERR3004232_1_Light_Bulk.csv.gz",
     # Jaffe 2022 — human paired B-cell (single donor sample used by `paired`)
     "1287171_1_Paired_All.csv.gz": f"{_OAS_BASE}/paired/Jaffe_2022/csv/1287171_1_Paired_All.csv.gz",
     # Li 2017 — bactrian camel heavy bulk (VHH long-CDR3 rescue benchmark)
@@ -91,16 +95,16 @@ DOWNLOAD_URLS: dict[str, str] = {
     "SRR3544222_1_Heavy_Bulk.csv.gz": f"{_OAS_BASE}/unpaired/Li_2017/csv/SRR3544222_1_Heavy_Bulk.csv.gz",
     # HIV donor heavy bulk (used by analyze_hiv_rescue.py long-CDR3 benchmark).
     # Study slugs are best-guess; if a download 404s, verify at OAS.
-    "SRR4417619_Z258_Heavy_Bulk.csv.gz": f"{_OAS_BASE}/unpaired/Huang_2016/csv/SRR4417619_Z258_Heavy_Bulk.csv.gz",
-    "SRR6206386_CAP351_Heavy_Bulk.csv.gz": f"{_OAS_BASE}/unpaired/Setliff_2018/csv/SRR6206386_CAP351_Heavy_Bulk.csv.gz",
-    "SRR6266461_CAP256_Heavy_Bulk.csv.gz": f"{_OAS_BASE}/unpaired/Johnson_2018/csv/SRR6266461_CAP256_Heavy_Bulk.csv.gz",
+    "SRR4417619_Z258_Heavy_Bulk.csv.gz": f"{_OAS_BASE}/unpaired/Huang_2016/csv/SRR4417619_1_Heavy_Bulk.csv.gz",
+    "SRR6206386_CAP351_Heavy_Bulk.csv.gz": f"{_OAS_BASE}/unpaired/Setliff_2018/csv/SRR6206386_1_Heavy_Bulk.csv.gz",
+    "SRR6266461_CAP256_Heavy_Bulk.csv.gz": f"{_OAS_BASE}/unpaired/Johnson_2018/csv/SRR6266461_Heavy_Bulk.csv.gz",
     # OTS paired TCR — Wang 2024 HIV cohort (5 subjects). OTS lives under a
     # different webapp than OAS; slug best-guess, verify if download 404s.
-    "SRR26157716_1_Paired_All.csv.gz": "https://opig.stats.ox.ac.uk/webapps/ots/paired/Wang_2024/csv/SRR26157716_1_Paired_All.csv.gz",
-    "SRR26157719_1_Paired_All.csv.gz": "https://opig.stats.ox.ac.uk/webapps/ots/paired/Wang_2024/csv/SRR26157719_1_Paired_All.csv.gz",
-    "SRR26157723_1_Paired_All.csv.gz": "https://opig.stats.ox.ac.uk/webapps/ots/paired/Wang_2024/csv/SRR26157723_1_Paired_All.csv.gz",
-    "SRR26157747_1_Paired_All.csv.gz": "https://opig.stats.ox.ac.uk/webapps/ots/paired/Wang_2024/csv/SRR26157747_1_Paired_All.csv.gz",
-    "SRR26157783_1_Paired_All.csv.gz": "https://opig.stats.ox.ac.uk/webapps/ots/paired/Wang_2024/csv/SRR26157783_1_Paired_All.csv.gz",
+    "SRR26157716_1_Paired_All.csv.gz": f"{_OTS_BASE}/Wang_2024/csv_paired/SRR26157716_1_Paired_All.csv.gz",
+    "SRR26157719_1_Paired_All.csv.gz": f"{_OTS_BASE}/Wang_2024/csv_paired/SRR26157719_1_Paired_All.csv.gz",
+    "SRR26157723_1_Paired_All.csv.gz": f"{_OTS_BASE}/Wang_2024/csv_paired/SRR26157723_1_Paired_All.csv.gz",
+    "SRR26157747_1_Paired_All.csv.gz": f"{_OTS_BASE}/Wang_2024/csv_paired/SRR26157747_1_Paired_All.csv.gz",
+    "SRR26157783_1_Paired_All.csv.gz": f"{_OTS_BASE}/Wang_2024/csv_paired/SRR26157783_1_Paired_All.csv.gz",
     # TheraSAbDab — therapeutic mAb sequences (heavy/light).
     "therasabdab.csv": "https://opig.stats.ox.ac.uk/webapps/sabdab-sabpred/static/downloads/"
     "TheraSAbDab_SeqStruc_OnlineDownload.csv",

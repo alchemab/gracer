@@ -5,9 +5,9 @@ from gracer.paths import GRACER_DIR
 
 _EXAMPLE_FASTA = GRACER_DIR / "example_data" / "OAS_Jaffe2022_subset.fasta"
 
-# Per-sequence expected values: (sequence_id, expected_locus, expected_v_gene_prefix)
-# v_gene_prefix matches the first two dash-separated components of the v_call
-# (e.g. "IGHV1-2" matches "IGHV1-2*06"). This level is stable across allele updates.
+# Per-sequence expected values: (sequence_id, expected_locus, expected_v_gene).
+# The V gene is the v_call without its allele ("IGHV1-2" for "IGHV1-2*06"), and
+# must match exactly: that level is stable across allele updates.
 _VALIDATE_EXPECTED: list[tuple[str, str, str]] = [
     ("Jaffe2022_1_VH", "IGH", "IGHV1-2"),
     ("Jaffe2022_1_VL", "IGL", "IGLV3-25"),

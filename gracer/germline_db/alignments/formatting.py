@@ -21,13 +21,13 @@ V genes
     repaired first (see regap.py).
 
 J genes
-    The last 14 residues of the ungapped sequence are right-justified into a
-    20-character window.  This works because IMGT J-REGION sequences are already
-    anchored at the conserved C-terminal end.
+    Fourteen residues in the IMGT 109-128 window, anchored on IMGT 118 (the
+    F/W of the F/W-G-x-G motif; see ``_format_j``). Kappa, lambda and TRB end
+    at 127, one column short.
 
 Combined sequences
-    The 108-character V and 20-character J windows are concatenated, giving a
-    fixed 128-column alignment that matches the IMGT state-space used by the HMMs.
+    The 108-character V and J windows are concatenated into the 128-column
+    (127 for K/L/B) alignment that matches the IMGT state space of the HMMs.
 """
 
 import itertools

@@ -49,7 +49,7 @@ def _split_hmm_name(name: str) -> tuple[str, str]:
 
 
 # Module-level HMM cache: (database, restrict, species) -> list of pyhmmer HMM objects.
-# Populated lazily on first use so the file is only read once per (database, filter) combination.
+# Populated lazily on first use, keyed by (restrict, species), so the file is read once per filter.
 _hmm_cache: dict[tuple[Any, ...], list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]]] = {}
 
 # ── Junction transition tuning ───────────────────────────────────────────────

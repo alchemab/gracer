@@ -157,18 +157,19 @@ def main(
             - optional ``version``: ``"latest"``, IMGT release string
               (``"202631-1"``), or archive date (``"YYYY-MM-DD"``)
     output_dir, nt_output_dir :
-        Working dirs where per-species FASTAs are appended, mirroring the
-        contract used by ``fetch_genedb.main`` / ``fetch_ogrdb.main``.
+        Working dirs for the per-species FASTAs, as for ``genedb.main`` /
+        ``ogrdb.main``: amino-acid files are rewritten, nucleotide ones
+        appended to.
     skip_species_keys :
-        Species keys (as produced by ``fetch_genedb._label_to_key``) already
+        Species keys (as produced by ``genedb._label_to_key``) already
         written by a higher-priority source; records for these species are
         dropped before writing so V-QUEST does not shadow OGRDB / GENE-DB
         entries for the same species.
 
     Returns
     -------
-    (resolved_entries, species_keys_written) — same shape as
-    ``fetch_ogrdb.main``'s return so the CLI can dedupe subsequent sources.
+    (resolved_entries, species_keys_written): the keys let the build skip
+    species a later source would shadow.
     ``resolved_entries[*].version`` is always rewritten to the canonical IMGT
     release string.
     """
@@ -177,7 +178,7 @@ def main(
         return [], set()
 
     # Group items by pinned version so each unique version is resolved once
-    # (mirrors fetch_genedb.main). Historical releases mix cleanly in one build.
+    # (mirrors genedb.main). Historical releases mix cleanly in one build.
     version_items: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for item in species:
         if isinstance(item, dict):

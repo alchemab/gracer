@@ -360,12 +360,12 @@ def _build_hmms(tmpdir: Path, plan: _SourcePlan) -> None:
                 for key, seq in sequences.items()
             ],
         )
-        # Every column is a match state: the 128 IMGT positions.
+        # Every column is a match state: the IMGT positions (128, or 127 for K/L/B).
         msa.reference = "x" * len(next(iter(sequences.values())))
         hmm, _, _ = builder.build_msa(msa.digitize(alphabet), background)
         # Strip build-time metadata so the resulting HMM database is
-        # byte-deterministic given identical inputs, preserving the
-        # reproducibility claim of --save-build-config (§2.2).
+        # byte-deterministic given identical inputs, so a rebuild from a
+        # lockfile reproduces its hashes.
         hmm.creation_time = None
         hmm.command_line = None
         hmms.append(hmm)

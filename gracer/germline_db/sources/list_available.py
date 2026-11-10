@@ -1,8 +1,7 @@
 """
 Enumerate species/loci available in OGRDB, IMGT/GENE-DB and IMGT/V-QUEST.
 
-Powers ``gracer db list-species`` and is exposed as :func:`gracer.list_species`
-for programmatic use when preparing a custom ``build_config.yml``.
+Powers ``gracer db list-species``, for preparing a custom ``build_config.yml``.
 
 Labels returned here are the exact strings that must appear under
 ``ogrdb.species[*].label``, ``gene_db.species[*].label`` or

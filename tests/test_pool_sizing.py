@@ -71,10 +71,10 @@ class TestCountInputSequences:
 
 
 class TestPoolWidth:
-    """A worker costs ~96-127 MB resident and speed saturates early, so the
-    pool is sized to the input rather than jumping to ncpu. At the old gate
-    (1,000 for hmmer) a full pool was measurably *slower* than running serially
-    and cost ~1 GB extra.
+    """A worker costs ~41 MB (hmmer) to ~89 MB (nw) of physical footprint and
+    speed saturates early, so the pool is sized to the input rather than
+    jumping to ncpu. At the old gate (1,000 for hmmer) a full pool was
+    measurably *slower* than running serially.
     """
 
     @pytest.mark.parametrize("backend", ["hmmer", "nw"])

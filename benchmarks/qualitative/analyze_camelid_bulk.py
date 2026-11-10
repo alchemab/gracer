@@ -4,11 +4,11 @@ Compute §3.7.1 (OAS bulk camelid heavy) benchmark numbers.
 Produces the numbers for:
   - Per-tool coverage and numbering concordance vs GRACER-NW
   - CDR/FWR annotation availability
-  - VHH/VH separation via the FR2-tetrad vhh_score score (§2.8)
-  - AntPack rejection rate on the strong-VHH subset (p_vhh >= 0.75)
+  - VHH/VH separation via the FR2-tetrad vhh_score (§2.8)
+  - AntPack rejection rate on the strong-VHH subset (vhh_score >= 0.75)
   - CDR3 length distribution on the strong-VHH subset: GRACER-HMMER vs ANARCI
 
-The vhh_score score is derived from GRACER-NW's numbering (its numbering is
+The vhh_score is derived from GRACER-NW's numbering (its numbering is
 the reference throughout §3.7). Because vhh_score is a per-sequence property
 of the tetrad residues, other tools' coverage/annotation is evaluated on
 the same VHH subset regardless of whether they emit a score themselves.
@@ -107,10 +107,12 @@ def main():
     print("| --- | ---: | ---: |")
     for label, n in thresholds:
         print(f"| {label} | {n:,} | {100 * n / n_scored:.1f}% |")
-    print(f"\nmean p_vhh = {scored.mean():.3f}   median = {scored.median():.3f}")
+    print(f"\nmean vhh_score = {scored.mean():.3f}   median = {scored.median():.3f}")
 
     strong_vhh_ids = set(ref.loc[ref["vhh_score"] >= STRONG_VHH_THRESHOLD, "seq_id"])
-    print(f"\nStrong-VHH subset size (p_vhh >= {STRONG_VHH_THRESHOLD}): {len(strong_vhh_ids):,}")
+    print(
+        f"\nStrong-VHH subset size (vhh_score >= {STRONG_VHH_THRESHOLD}): {len(strong_vhh_ids):,}"
+    )
 
     # ── Per-tool table ───────────────────────────────────────────────────────
     print(
@@ -206,7 +208,9 @@ def main():
             )
 
     # ── CDR3 length distribution on strong-VHH subset ────────────────────────
-    print(f"\n### CDR3 length distribution on strong-VHH subset (p_vhh ≥ {STRONG_VHH_THRESHOLD})\n")
+    print(
+        f"\n### CDR3 length distribution on strong-VHH subset (vhh_score ≥ {STRONG_VHH_THRESHOLD})\n"
+    )
     ref_hmmer = frames["gracer_hmmer"].copy()
     ref_hmmer["vhh_score"] = ref["vhh_score"]  # transfer scores (same seq_id order)
     ref_hmmer = ref_hmmer[ref_hmmer["seq_id"].isin(strong_vhh_ids)]

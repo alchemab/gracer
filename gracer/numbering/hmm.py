@@ -16,29 +16,21 @@ from ANARCI. See LICENSE.ANARCI.
 
 from __future__ import annotations
 
-import functools
 import os
-from collections import Counter
 from typing import Any, NamedTuple
 
 import numpy as np
 import pyhmmer
 
 from ..annotation.germline import (
-    IMGT_J_COMPLETE_STATE,
     IMGT_N_STATES,
-    _ensure_loaded,
-    all_germlines,
+    usual_j_end,
 )
-from ..exceptions import AlignmentError, DatabaseError
-from ..germline_db import key_to_label
+from ..exceptions import AlignmentError
+from ..germline_db import key_to_label, require_database
 from ..loci import IG_CHAINS
-from ..paths import HMM_DIR, INSTALL_MARKER
+from ..paths import HMM_DIR
 from . import DELETE, INSERT, MATCH, AlignmentResult, StateVector, is_alignable
-
-
-def _as_str(val: bytes | str) -> str:
-    return val.decode() if isinstance(val, bytes) else val
 
 
 def species_filter(species: list[str] | None) -> frozenset[str] | None:
@@ -104,7 +96,7 @@ def _tune_junction_transitions(hmm: pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]) -
     """
     if hmm.M < _JUNCTION_STATE + 1:
         return
-    if _split_hmm_name(_as_str(hmm.name))[1] not in _IG_CHAINS:
+    if _split_hmm_name(hmm.name)[1] not in _IG_CHAINS:
         return
     t = hmm.transition_probabilities  # type: ignore[attr-defined]
     t[_JUNCTION_STATE][3] = _JUNCTION_IM  # I → M
@@ -123,18 +115,11 @@ def _get_hmms(
     cache_key = (restrict, species)
     if cache_key not in _hmm_cache:
         hmm_file_path = HMM_DIR / "germline.hmm"
-        if INSTALL_MARKER.exists():
-            from ..germline_db.builder.config import interrupted_install_message
-
-            raise DatabaseError(interrupted_install_message(HMM_DIR.parent))
-        if not hmm_file_path.exists():
-            from ..germline_db.builder.config import missing_database_message
-
-            raise DatabaseError(missing_database_message(HMM_DIR.parent))
+        require_database(HMM_DIR.parent, hmm_file_path)
         with pyhmmer.plan7.HMMFile(hmm_file_path) as hmm_file:
             hmms: list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]] = []
             for hmm in hmm_file:
-                name = _as_str(hmm.name)
+                name = hmm.name
                 hmm_species, chain = _split_hmm_name(name)
                 if restrict and chain not in restrict:
                     continue
@@ -147,32 +132,9 @@ def _get_hmms(
 
 
 def _forget_database() -> None:
-    """Drop the HMMs read from the database and the lengths read from its
-    germlines; see germline_db.builder.pipeline._forget_loaded_database."""
+    """Drop the HMMs read from the database; see
+    germline_db.builder.pipeline._forget_loaded_database."""
     _hmm_cache.clear()
-    get_hmm_length.cache_clear()
-
-
-@functools.cache
-def get_hmm_length(species: str, ctype: str) -> int:
-    """The last IMGT position a domain of this species and chain type reaches.
-
-    127 where FR4 is 10 residues (kappa, lambda, TRB, and most TRG J genes),
-    128 where it is 11. It is the most common J length rather than the
-    longest: the C-terminal extension pads a partial FR4 up to it, and human
-    TRGJP1/P2 reach 128 while TRGJ1, TRGJ2 and TRGJP stop at 127, so the
-    longest would number the first constant-region residue of most TRG chains
-    as 128. A J that does reach 128 still gets it from the alignment itself.
-    """
-    # Cached, so the database must be loaded first: a lookup before it would
-    # pin the 128 fallback for the rest of the process.
-    _ensure_loaded()
-    try:
-        alleles = all_germlines["J"][ctype][species]
-    except KeyError:
-        return IMGT_N_STATES
-    lengths = Counter(len(seq.rstrip("-")) for seq in alleles.values())
-    return max(lengths, key=lambda n: (lengths[n], n))
 
 
 def _hmm_alignment_to_states(
@@ -188,7 +150,7 @@ def _hmm_alignment_to_states(
     order      – 0-based index of this domain among all domains for this query
     n          – total number of domains found for this query
     seq_length – full length of the query sequence
-    hmm_length – IMGT positions covered by this domain's HMM (from get_hmm_length)
+    hmm_length – the last IMGT position this domain's HMM reaches (germline.usual_j_end)
     """
     return _columns_to_states([_alignment_columns(domain, order, n, seq_length, hmm_length)])[0]
 
@@ -196,6 +158,10 @@ def _hmm_alignment_to_states(
 # A domain's alignment columns, extensions applied: (reference bytes,
 # posterior bytes, first HMM state, last HMM state, first residue), 0-based.
 _Columns = tuple[bytes, bytes, int, int, int]
+
+# A single-domain hit that aligned past IMGT 123 but stopped before its J end
+# is padded out to it (ANARCI's rule).
+_J_EXTEND_AFTER = 123
 
 
 def _alignment_columns(
@@ -234,7 +200,7 @@ def _alignment_columns(
         hmm_start -= n_pad
 
     # C-terminal extension to J-element end when a single-domain hit has partial FW4.
-    if n == 1 and seq_end < seq_length and IMGT_J_COMPLETE_STATE < hmm_end < hmm_length:
+    if n == 1 and seq_end < seq_length and _J_EXTEND_AFTER < hmm_end < hmm_length:
         n_pad = min(hmm_length - hmm_end, seq_length - seq_end)
         state_bytes += b"8" * n_pad
         ref_bytes += b"x" * n_pad
@@ -366,7 +332,7 @@ def _select_domains(
                 name,
                 hmm_species,
                 chain,
-                get_hmm_length(hmm_species, chain),
+                usual_j_end(chain, hmm_species) or IMGT_N_STATES,
                 domain.i_evalue,
                 aln.target_from,
                 aln.target_to,
@@ -383,7 +349,7 @@ def _select_domains(
         d_end = rec.target_to
         entry: dict[str, object] = {
             "id": rec.name,
-            "description": _as_str(rec.hit.description) if rec.hit.description else "",
+            "description": rec.hit.description or "",
             "evalue": rec.i_evalue,
             "bitscore": rec.domain.score,
             "bias": rec.domain.bias,
@@ -417,7 +383,6 @@ def _finish_queries(selections: list[_Selection]) -> list[AlignmentResult]:
             sv = next(converted)
             desc["species"] = rec.species
             desc["chain_type"] = rec.chain
-            desc["query_start"] = int(sv.si[0]) if len(sv) and sv.si[0] >= 0 else None
             state_vectors.append(sv)
             top_descriptions.append(desc)
         results.append((hit_table, state_vectors, top_descriptions, top_score))
@@ -497,7 +462,7 @@ def run_hmmer(
     if scan_species is not None or scan_chains is not None:
 
         def in_scan(h: Any) -> bool:
-            sp, chain = _split_hmm_name(_as_str(h.name))
+            sp, chain = _split_hmm_name(h.name)
             return (scan_species is None or sp in scan_species) and (
                 scan_chains is None or chain in scan_chains
             )
@@ -520,12 +485,12 @@ def run_hmmer(
                 domZ=z_hmms,
             ),
         ):
-            hmm_name = _as_str(hmm.name)
+            hmm_name = hmm.name
             for hit in tophits:
                 per_seq_pairs[int(hit.name)].append((hmm_name, hit))
     else:
         per_seq_pairs = [
-            [(_as_str(hit.name), hit) for hit in tophits]
+            [(hit.name, hit) for hit in tophits]
             for tophits in pyhmmer.hmmer.hmmscan(
                 seq_block,
                 hmms,

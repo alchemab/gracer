@@ -83,8 +83,6 @@ def _imgt_cdr3(entry: _DomainSpec) -> str:
 
 # IMGT defines 128 match states; germline sequences are padded/trimmed to this length.
 IMGT_N_STATES = 128
-# IMGT state >=123 signals the J-region end is fully covered.
-IMGT_J_COMPLETE_STATE = 123
 
 # ── Germline data ─────────────────────────────────────────────────────────────
 
@@ -519,9 +517,18 @@ _j_end_cache: dict[tuple[str, str], int | None] = {}
 
 def usual_j_end(chain_type: str, species: str) -> int | None:
     """The IMGT position most of *species*' J alleles for *chain_type* end on
-    (127 or 128), the earlier on a tie; None when the database has none. A
-    domain with no J call is judged complete against it: human TRGJ1, TRGJ2
-    and TRGJP end on 127, TRGJP1 and TRGJP2 on 128."""
+    (127 or 128); None when the database has none.
+
+    127 where FR4 is 10 residues (kappa, lambda, TRB, and most TRG J genes),
+    128 where it is 11. Two things read it: the hmmer C-terminal extension
+    pads a partial FR4 up to it, and a domain with no J call is judged
+    complete against it. It is the most common end rather than the longest:
+    human TRGJP1/P2 reach 128 while TRGJ1, TRGJ2 and TRGJP stop at 127, so
+    the longest would number the first constant-region residue of most TRG
+    chains as 128. A J that does reach 128 still gets it from the alignment.
+    A tie takes the earlier end for the same reason; no shipped preset has
+    one.
+    """
     key = (chain_type, species)
     if key in _j_end_cache:
         return _j_end_cache[key]

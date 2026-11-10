@@ -11,9 +11,9 @@ import math
 import numbers
 import os
 import time
-from itertools import islice
+from itertools import batched
 from pathlib import Path
-from typing import Any, Callable, Iterable, Iterator, Mapping, NamedTuple, TypeVar, cast
+from typing import Any, Callable, Iterable, Iterator, Mapping, NamedTuple, cast
 
 from ..annotation.germline import GermlineHit, _ensure_loaded
 from ..io import _iter_id_seq_pairs, _missing_input
@@ -61,8 +61,6 @@ logger = logging.getLogger(__name__)
 
 valid_backends = frozenset(["nw", "hmmer", "igblastp", "igblastn"])
 
-_T = TypeVar("_T")
-
 
 # Backend-specific score-threshold defaults. HMMER bit-scores and NW log2-odds
 # are 15-24 bits apart on the same hit, more on longer queries (see
@@ -85,12 +83,6 @@ def _resolve_score_threshold(threshold: float | None, backend: str) -> float | N
     if backend == "hmmer":
         return _DEFAULT_SCORE_THRESHOLD_HMMER
     return None
-
-
-def _grouper(n: int, iterable: Iterable[_T]) -> Iterator[list[_T]]:
-    it = iter(iterable)
-    while chunk := list(islice(it, n)):
-        yield chunk
 
 
 def _validate_backend(backend: str) -> None:
@@ -468,7 +460,7 @@ def number(
         # pyhmmer threads its own scan, so hmmer takes the whole input in one
         # call; the nw kernel is single-threaded and runs batch by batch.
         serial_batch = max(1, n_unique) if backend == "hmmer" else batch_size
-        for batch_seqs in _grouper(serial_batch, all_named):
+        for batch_seqs in map(list, batched(all_named, serial_batch)):
             unique_results.extend(
                 _align_and_number_serial(
                     batch_seqs,
@@ -630,7 +622,7 @@ def _stream_iter(
     # The igblast backends never see the rows mode — annotate() routes only
     # hmmer/nw there.
     if backend in ("igblastp", "igblastn"):
-        for ig_batch in _grouper(batch_size, pairs):
+        for ig_batch in batched(pairs, batch_size):
             yield from _run_igblast(
                 backend,
                 [i for i, _ in ig_batch],
@@ -671,10 +663,9 @@ def _stream_iter(
             for s, sid, u, is_last in zip(batch, ids, batch_to_unique, last):
                 yield _for_input(unique_out[u], s, sid, bool(is_last))
         else:
-            rb = _row_batch(unique_out, ids, batch_to_unique)
             if not unnumbered_warned:
-                unnumbered_warned = _notify_unnumbered(rb.unnumbered, scheme)
-            yield rb
+                unnumbered_warned = _notify_unnumbered(unique_out.unnumbered, scheme)
+            yield _row_batch(unique_out, ids, batch_to_unique)
 
     pre_profiles = _preclass_profiles(backend, species, restrict)
 
@@ -725,7 +716,7 @@ def _stream_iter(
     pending: tuple[Callable[[], Any], list[str], list[int], list[int]] | None = None
     unalignable_warned = nucleotide_warned = False
     try:
-        for items in _grouper(batch_size, pairs):
+        for items in batched(pairs, batch_size):
             ids = [i for i, _ in items]
             batch = [s for _, s in items]
             if not unalignable_warned:

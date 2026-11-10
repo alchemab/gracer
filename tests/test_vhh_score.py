@@ -14,7 +14,7 @@ _KABAT_TETRAD = (37, 44, 45, 47)
 
 def _tetrad(residues: str, positions: tuple[int, ...] = _IMGT_TETRAD) -> list:
     """A minimal numbering holding only the four tetrad positions."""
-    return [((pos, " "), aa) for pos, aa in zip(positions, residues)]
+    return [((pos, " "), aa) for pos, aa in zip(positions, residues, strict=True)]
 
 
 def _score(residues: str, scheme: str = "imgt", chain: str = "H", positions=_IMGT_TETRAD):
@@ -64,7 +64,7 @@ def test_unscorable_is_none(numbering, scheme, chain):
 
 
 def test_end_to_end_conventional_vh_scores_low():
-    """adalimumab VH (humanized IgG1, conventional VH) should score p_vhh <= 0.25."""
+    """adalimumab VH (humanized IgG1, conventional VH) should get a VHH score of 0.25 or less."""
     results = number([corpus_sequence("adalimumab", "vh")], scheme="imgt", assign_germline=False)
     dom = results[0].domains[0]
     assert dom.chain_type == "H"

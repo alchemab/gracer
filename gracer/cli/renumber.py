@@ -6,7 +6,7 @@ from typing import Annotated
 import typer
 
 from gracer.cli.common import _USER_ERRORS, _die, _err, app
-from gracer.cli.run import Locus, Scheme, _resolve_restrict, _resolve_species
+from gracer.cli.run import Locus, Scheme, _resolve_species
 
 
 class NumberingBackend(str, Enum):
@@ -116,7 +116,7 @@ def renumber(
         result = _renumber(
             input_file,
             scheme=scheme_value,
-            restrict=_resolve_restrict(restrict, scheme_value),
+            restrict=[locus.value for locus in restrict] if restrict else None,
             species=_resolve_species(restrict_species, scheme_value),
             score_threshold=score_threshold,
             backend=backend.value,

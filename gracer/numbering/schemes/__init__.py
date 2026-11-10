@@ -1,4 +1,4 @@
-from .engine import number, number_batch, number_compact, number_imgt
+from .engine import number, number_batch, number_imgt
 from .tables import SCHEMES, Scheme
 
 __all__ = [
@@ -6,6 +6,5 @@ __all__ = [
     "Scheme",
     "number",
     "number_batch",
-    "number_compact",
     "number_imgt",
 ]

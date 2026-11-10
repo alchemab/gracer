@@ -5,8 +5,9 @@ from typing import Annotated
 import typer
 
 # The build pipeline is imported inside the commands that use it: it pulls in
-# requests and yaml (~90 ms), which every `gracer annotate` run paid for at
-# CLI start-up without ever building anything.
+# yaml and the build steps, which every `gracer annotate` run paid for at CLI
+# start-up without ever building anything. pyhmmer and requests are imported
+# only by the steps that build or download.
 from gracer.cli.common import _console, _die
 from gracer.exceptions import DatabaseError
 

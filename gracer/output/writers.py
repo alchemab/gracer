@@ -7,6 +7,7 @@ the one writer (parallel_writer.write_row_batches).
 from __future__ import annotations
 
 import os
+from itertools import batched
 from typing import TYPE_CHECKING, Any, Iterable, Iterator, Sequence
 
 if TYPE_CHECKING:
@@ -32,11 +33,7 @@ def _row_batches(
     """The writer's batches for ``results``, built on the main process."""
     from ..runner.workers import _row_batch, _rows_from_results
 
-    labelled = _labelled(results)
-    while True:
-        chunk = [pair for _, pair in zip(range(_BATCH), labelled)]
-        if not chunk:
-            return
+    for chunk in batched(_labelled(results), _BATCH):
         out = _rows_from_results([r for _, r in chunk], annotate_regions)
         yield _row_batch(out, [sid for sid, _ in chunk], list(range(len(chunk))))
 
@@ -132,9 +129,7 @@ def airr_parquet_output(
     """
     outfile = os.fspath(outfile)
     if outfile == "-":
-        raise ValueError(
-            "Parquet output does not support stdout ('-'); use --outfile with a file path."
-        )
+        raise ValueError("Parquet output needs a file path; it cannot be written to stdout ('-').")
     if outfile.lower().endswith(".gz"):
         raise ValueError(
             "Parquet files have built-in columnar compression; do not add a '.gz' suffix."

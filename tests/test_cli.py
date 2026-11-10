@@ -193,6 +193,31 @@ def test_cli_tcr_restrict_with_non_imgt_scheme_errors(fasta_file, tmp_path):
     )
 
 
+def test_cli_igblast_ignores_scheme_for_tcr_restrict(fasta_file, tmp_path, monkeypatch):
+    """igblast ignores --scheme, so a TCR restrict under kabat must not be refused."""
+    import gracer.runner.tables as tables
+
+    calls = []
+    monkeypatch.setattr(tables, "annotate", lambda *a, **kw: calls.append(kw))
+    result = runner.invoke(
+        app,
+        [
+            "annotate",
+            str(fasta_file),
+            "--outfile",
+            str(tmp_path / "out.tsv"),
+            "--backend",
+            "igblastp",
+            "--scheme",
+            "kabat",
+            "--restrict-locus",
+            "TRB",
+        ],
+    )
+    assert result.exit_code == 0, _message(result)
+    assert calls[0]["restrict"] == ["TRB"]
+
+
 @pytest.mark.parametrize("scheme", ["aho", "chothia", "kabat", "martin"])
 def test_cli_vnar_species_with_non_imgt_scheme_errors(fasta_file, tmp_path, monkeypatch, scheme):
     """--restrict-species naming a shark (VNAR) species must be rejected up

@@ -856,24 +856,7 @@ def test_run_hmmer_keeps_every_hit_when_names_repeat():
     assert a[1][0] == b[1][0]
 
 
-def test_hmm_length_is_the_most_common_j_length(monkeypatch):
-    """Human TRG mixes J genes ending at 127 (TRGJ1, TRGJ2, TRGJP) and 128
-    (TRGJP1/P2); padding to 128 would number the first constant-region
-    residue of most TRG chains."""
-    from gracer.numbering import hmm
-
-    j_127 = "-" * 117 + "FGSGTTLVVT" + "-"
-    j_128 = "-" * 117 + "FAEGTKLIVTS"
-    monkeypatch.setitem(
-        hmm.all_germlines,
-        "J",
-        {"G": {"Homo sapiens": {"TRGJ1*01": j_127, "TRGJ2*01": j_127, "TRGJP1*01": j_128}}},
-    )
-    assert hmm.get_hmm_length.__wrapped__("Homo sapiens", "G") == 127
-    assert hmm.get_hmm_length.__wrapped__("Mus musculus", "G") == 128  # unknown: IMGT_N_STATES
-
-
-def test_hmm_length_loads_the_database_before_caching(tmp_path):
+def test_usual_j_end_loads_the_database_before_caching(tmp_path):
     """A lookup before the germlines were loaded used to cache the 128
     fallback for the process; run in a fresh one to see the first call."""
     import os
@@ -881,8 +864,8 @@ def test_hmm_length_loads_the_database_before_caching(tmp_path):
     import sys
 
     code = (
-        "from gracer.numbering.hmm import get_hmm_length; "
-        "print(get_hmm_length('Homo sapiens', 'K'))"
+        "from gracer.annotation.germline import usual_j_end; "
+        "print(usual_j_end('K', 'Homo sapiens'))"
     )
     out = subprocess.run(
         [sys.executable, "-c", code], capture_output=True, text=True, env=os.environ, check=True

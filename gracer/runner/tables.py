@@ -119,7 +119,8 @@ def _tick_batches(
 ) -> "Iterator[_RowBatch]":
     for batch in batches:
         yield batch
-        progress(batch.n_sequences)
+        # Input sequences, not rows: a sequence's rows are its domains.
+        progress(len(batch.order))
 
 
 # Ticks in fixed chunks so the callback overhead stays negligible on the

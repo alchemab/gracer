@@ -103,12 +103,19 @@ def test_interrupted_igblast_build_leaves_the_live_database(monkeypatch, tmp_pat
     assert not (db / ".install-incomplete").exists()
 
 
-def test_igblast_backends_refuse_a_database_mid_install(tmp_path, monkeypatch):
+@pytest.fixture
+def mid_install():
+    """The test database as a build leaves it while swapping a new one in."""
+    marker = DB_DIR / ".install-incomplete"
+    marker.touch()
+    yield
+    marker.unlink(missing_ok=True)
+
+
+@pytest.mark.usefixtures("mid_install")
+def test_igblast_backends_refuse_a_database_mid_install():
     from gracer.annotation import igblast
 
-    marker = tmp_path / ".install-incomplete"
-    marker.touch()
-    monkeypatch.setattr(igblast, "INSTALL_MARKER", marker)
     for db_dir in (igblast._igblast_db_dir, igblast._igblast_nt_db_dir):
         with pytest.raises(DatabaseError, match="interrupted while replacing it"):
             db_dir()
@@ -611,7 +618,6 @@ def test_build_database_stays_the_function():
     `gracer.build_database` as the package, and calling it raised TypeError.
     """
     import subprocess
-    import sys
 
     code = (
         "import gracer\n"
@@ -628,7 +634,6 @@ def test_build_database_stays_the_function():
 def test_db_dir_follows_the_environment(tmp_path):
     """GRACER_DB_DIR moves the database out of the package directory."""
     import subprocess
-    import sys
 
     out = subprocess.run(
         [
@@ -925,7 +930,7 @@ class TestInstallIsCrashSafe:
 
         for module in (pipeline, lockfile):
             monkeypatch.setattr(module, "_DB_DIR", db)
-            monkeypatch.setattr(module, "_INSTALL_MARKER", db / ".install-incomplete")
+        monkeypatch.setattr(pipeline, "_INSTALL_MARKER", db / ".install-incomplete")
         monkeypatch.setattr(pipeline, "_HMM_DIR", db / "hmms")
         monkeypatch.setattr(pipeline, "_HISTORY_DIR", db / "history")
         monkeypatch.setattr(pipeline, "_resolve_config", lambda *_args: ({}, tmp_path))
@@ -1271,7 +1276,7 @@ class TestBuildForgetsTheReplacedDatabase:
 
         germline._ensure_loaded()
         hmm._get_hmms()
-        hmm.get_hmm_length(germline.all_species[0], "H")
+        germline.usual_j_end("H", germline.all_species[0])
         species_before = list(germline.all_species)
         assert germline._loaded and hmm._hmm_cache
 
@@ -1280,7 +1285,7 @@ class TestBuildForgetsTheReplacedDatabase:
         assert not germline.all_germlines and not germline.all_species
         assert not germline._germline_np
         assert not hmm._hmm_cache
-        assert hmm.get_hmm_length.cache_info().currsize == 0
+        assert not germline._j_end_cache
 
         germline._ensure_loaded()
         assert germline.all_species == species_before
@@ -1372,14 +1377,12 @@ class TestLockfileMismatchAdvice:
         assert "upstream" in _mismatch_cause({"gene_db": {"enabled": True}}, None)
 
 
-def test_numbering_refuses_a_database_mid_install(tmp_path, monkeypatch):
+@pytest.mark.usefixtures("mid_install")
+def test_numbering_refuses_a_database_mid_install():
     """A build killed between the install renames leaves new HMMs beside the
     previous database.json; numbering must refuse that, not mix the two."""
     from gracer.numbering import hmm
 
-    marker = tmp_path / ".install-incomplete"
-    marker.touch()
-    monkeypatch.setattr(hmm, "INSTALL_MARKER", marker)
     hmm._forget_database()
     try:
         with pytest.raises(DatabaseError, match="interrupted while replacing it"):
@@ -1409,7 +1412,7 @@ def test_lockfile_with_a_non_ascii_path_round_trips_as_utf8(tmp_path, monkeypatc
     db.mkdir()
     for module in (pipeline, lockfile):
         monkeypatch.setattr(module, "_DB_DIR", db)
-        monkeypatch.setattr(module, "_INSTALL_MARKER", db / ".install-incomplete")
+    monkeypatch.setattr(pipeline, "_INSTALL_MARKER", db / ".install-incomplete")
     monkeypatch.setattr(pipeline, "_HISTORY_DIR", db / "history")
     (db / "build_info.yml").write_bytes(yaml.dump(built).encode())
     lockfile._dump_lockfile(lock, db / lockfile._LOCKFILE_NAME)
@@ -1426,27 +1429,11 @@ def test_lockfile_with_a_non_ascii_path_round_trips_as_utf8(tmp_path, monkeypatc
 
 
 @pytest.mark.offline
-def test_metadata_commands_refuse_a_database_mid_install(tmp_path, monkeypatch):
+@pytest.mark.usefixtures("mid_install")
+def test_metadata_commands_refuse_a_database_mid_install(tmp_path):
     """db info, export-lock and validate read the same half-swapped files as
     numbering: metadata from one build next to germlines from another."""
-    import gracer.paths
     from gracer.germline_db.builder import lockfile, pipeline
-
-    marker = tmp_path / ".install-incomplete"
-    marker.touch()
-    for module in (pipeline, lockfile):
-        monkeypatch.setattr(module, "_INSTALL_MARKER", marker)
-    # Modules bind the marker path at import. Imported here, before the patch,
-    # validate's lazy imports would bind the temporary marker for good: only
-    # gracer.paths would be restored, and every later run in the process would
-    # read as an interrupted install. So import them first and patch each copy.
-    import gracer.annotation.igblast
-    import gracer.runner.core  # noqa: F401  (pulls in runner.domains, numbering.hmm)
-
-    real = gracer.paths.INSTALL_MARKER
-    for name, module in list(sys.modules.items()):
-        if name.startswith("gracer") and getattr(module, "INSTALL_MARKER", None) is real:
-            monkeypatch.setattr(module, "INSTALL_MARKER", marker)
 
     with pytest.raises(DatabaseError, match="interrupted while replacing it"):
         pipeline.get_database_info()

@@ -877,9 +877,9 @@ class TestAnnotateRowBatchWriter:
         calls: list[int] = []
         real = parallel_writer._windowed_imap
 
-        def spy(pool, fn, jobs):
+        def spy(pool, fn, jobs, window):
             calls.append(len(jobs))
-            return real(pool, fn, jobs)
+            return real(pool, fn, jobs, window)
 
         seqs = [VH, VL, LYSOZYME] * 1000
         pooled, serial = tmp_path / f"pooled{suffix}", tmp_path / "serial.tsv"
@@ -937,8 +937,7 @@ class TestIntegerColumnsStayIntegers:
     def test_to_pandas_uses_nullable_integers(self):
         df = number(self.SEQS, ncpu=1, backend="nw").to_pandas()
         for field in self.INT_FIELDS:
-            if field in df.columns:
-                assert str(df[field].dtype) == "Int64", f"{field}: {df[field].dtype}"
+            assert str(df[field].dtype) == "Int64", f"{field}: {df[field].dtype}"
 
 
 class TestAirrNamesMatchTheirMeaning:

@@ -242,7 +242,7 @@ class _GrowingPool:
 
     ``multiprocessing.Pool`` has a fixed width, which left ``stream()`` with
     only bad options: spawn at full width the moment a pool is justified (ten
-    hmmer workers cost ~1.1 GB, and a 2,500-sequence stream is served by two),
+    hmmer workers cost ~0.4 GB, and a 2,500-sequence stream is served by two),
     or size once from the first few batches and stay there for the rest of a
     long stream. Growing by *adding* a pool keeps the already-warm workers and
     pays only for the new ones.

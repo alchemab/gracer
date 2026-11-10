@@ -925,6 +925,8 @@ class TestUnreadableInput:
     def test_unreadable_file(self, tmp_path):
         import os
 
+        if os.geteuid() == 0:
+            pytest.skip("root reads through permission bits")
         f = self._write(tmp_path, self._valid_record())
         os.chmod(f, 0o000)
         try:

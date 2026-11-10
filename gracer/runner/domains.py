@@ -18,7 +18,7 @@ from ..annotation.germline import (
     usual_j_end,
     v_layout_alleles,
 )
-from ..exceptions import DatabaseError, SchemeError
+from ..exceptions import SchemeError
 from ..loci import (
     ALL_CHAINS,
     CHAIN_TYPE_TO_LOCUS,
@@ -34,7 +34,7 @@ from ..numbering.compact import _CompactNumbering
 from ..numbering.germline_layout import transfer_layout
 from ..numbering.schemes import SCHEMES, Scheme, number_batch
 from ..output.regions import CDR_DEFINITIONS, SCHEME_CDR_DEFINITION, extract_regions
-from ..paths import DB_DIR, INSTALL_MARKER
+from ..paths import DB_DIR
 
 logger = logging.getLogger(__name__)
 
@@ -175,16 +175,9 @@ def _canonical_species(species: Iterable[str] | None) -> list[str] | None:
         # error (build one, or an install was interrupted) rather than
         # "Unknown species ... The germline database holds: ." over an
         # empty list.
-        from ..germline_db.builder.config import (
-            interrupted_install_message,
-            missing_database_message,
-        )
+        from ..germline_db import database_error
 
-        raise DatabaseError(
-            interrupted_install_message(DB_DIR)
-            if INSTALL_MARKER.exists()
-            else missing_database_message(DB_DIR)
-        )
+        raise database_error(DB_DIR)
     lookup = {_species_key(s): s for s in known}
     resolved: list[str] = []
     for name in names:
@@ -210,8 +203,8 @@ def _resolve_restrict(restrict: Iterable[str] | None, scheme: str) -> frozenset[
     because of one off-target hit. Skipping those chains matches what the CLI
     has always done and treats the scheme choice as the statement of intent it
     is. An explicit ``restrict`` is honoured, but asking for a TCR chain under
-    Chothia raises SchemeError here, as the CLI does, rather than once a TCR
-    domain reaches the scheme dispatch after the input has been read.
+    Chothia raises SchemeError here, before any input is read, rather than once
+    a TCR domain reaches the scheme dispatch.
     """
     chains = _as_chain_set(restrict)
     tcr_capable = scheme.lower() in _TCR_CAPABLE_SCHEMES

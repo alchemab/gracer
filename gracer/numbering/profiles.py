@@ -24,7 +24,7 @@ import pyhmmer.plan7
 
 from ..loci import VNAR_SPECIES_LABELS
 from . import is_alignable
-from .hmm import _as_str, _get_hmms, _split_hmm_name
+from .hmm import _get_hmms, _split_hmm_name
 
 _AA_ORDER = "ACDEFGHIKLMNPQRSTVWY"
 _AA_IDX: dict[str, int] = {c: i for i, c in enumerate(_AA_ORDER)}
@@ -93,7 +93,7 @@ def _build_profiles() -> list[Profile]:
     bg = np.array(pyhmmer.plan7.Background(hmms[0].alphabet).residue_frequencies, dtype=np.float64)
     profiles: list[Profile] = []
     for hmm in hmms:
-        name = _as_str(hmm.name)
+        name = hmm.name
         species, chain_type = _split_hmm_name(name)
         mat = np.array(hmm.match_emissions, dtype=np.float64)[1:]  # type: ignore[attr-defined]
         trans = np.array(hmm.transition_probabilities, dtype=np.float64)[1:]  # type: ignore[attr-defined]

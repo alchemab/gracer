@@ -142,12 +142,7 @@ def _gapped_from_numbering(numbering: list[Any], start: int, sequence: str) -> s
 def _load_seeds() -> dict[str, pyhmmer.plan7.HMM[Alphabet]]:
     with HMMFile(SEED_HMM) as fh:
         hmms = list(fh)
-    return {hmm_name(h).rsplit("_", 1)[1]: h for h in hmms}
-
-
-def hmm_name(hmm: Any) -> str:
-    name = hmm.name
-    return name.decode() if isinstance(name, bytes) else str(name)
+    return {h.name.rsplit("_", 1)[1]: h for h in hmms}
 
 
 def regap_sequences(sequences: list[str], seed: pyhmmer.plan7.HMM[Alphabet]) -> list[str | None]:
@@ -168,7 +163,7 @@ def regap_sequences(sequences: list[str], seed: pyhmmer.plan7.HMM[Alphabet]) -> 
     out: list[str | None] = [None] * len(sequences)
     for hits in pyhmmer.hmmer.hmmsearch([seed], block, E=1e5, domE=1e5, Z=1, domZ=1, cpus=1):
         for hit in hits:
-            i = int(hit.name.decode() if isinstance(hit.name, bytes) else hit.name)
+            i = int(hit.name)
             domain = max(hit.domains, key=lambda d: d.score)
             states = _hmm_alignment_to_states(domain, 0, 1, len(sequences[i]), seed.M)
             numbering, start, _end = number_imgt(states, sequences[i])

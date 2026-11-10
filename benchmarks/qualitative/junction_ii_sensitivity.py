@@ -139,7 +139,7 @@ def _build(msa: TextMSA) -> pyhmmer.plan7.HMM:
 
 def _load_hmms(db_dir: Path, chains: str) -> list[pyhmmer.plan7.HMM]:
     with HMMFile(db_dir / "hmms" / "germline.hmm") as f:
-        return [h for h in f if hmm_mod._as_str(h.name).rsplit("_", 1)[1] in chains]
+        return [h for h in f if h.name.rsplit("_", 1)[1] in chains]
 
 
 def _ogrdb_db() -> Path:

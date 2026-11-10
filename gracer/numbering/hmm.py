@@ -33,10 +33,6 @@ from ..paths import HMM_DIR
 from . import DELETE, INSERT, MATCH, AlignmentResult, StateVector, is_alignable
 
 
-def _as_str(val: bytes | str) -> str:
-    return val.decode() if isinstance(val, bytes) else val
-
-
 def species_filter(species: list[str] | None) -> frozenset[str] | None:
     """The species labels an HMM must carry to be scanned; None means no
     filter. Matched exactly against the HMM's species, as the NW profiles
@@ -100,7 +96,7 @@ def _tune_junction_transitions(hmm: pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]) -
     """
     if hmm.M < _JUNCTION_STATE + 1:
         return
-    if _split_hmm_name(_as_str(hmm.name))[1] not in _IG_CHAINS:
+    if _split_hmm_name(hmm.name)[1] not in _IG_CHAINS:
         return
     t = hmm.transition_probabilities  # type: ignore[attr-defined]
     t[_JUNCTION_STATE][3] = _JUNCTION_IM  # I → M
@@ -123,7 +119,7 @@ def _get_hmms(
         with pyhmmer.plan7.HMMFile(hmm_file_path) as hmm_file:
             hmms: list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]] = []
             for hmm in hmm_file:
-                name = _as_str(hmm.name)
+                name = hmm.name
                 hmm_species, chain = _split_hmm_name(name)
                 if restrict and chain not in restrict:
                     continue
@@ -353,7 +349,7 @@ def _select_domains(
         d_end = rec.target_to
         entry: dict[str, object] = {
             "id": rec.name,
-            "description": _as_str(rec.hit.description) if rec.hit.description else "",
+            "description": rec.hit.description or "",
             "evalue": rec.i_evalue,
             "bitscore": rec.domain.score,
             "bias": rec.domain.bias,
@@ -466,7 +462,7 @@ def run_hmmer(
     if scan_species is not None or scan_chains is not None:
 
         def in_scan(h: Any) -> bool:
-            sp, chain = _split_hmm_name(_as_str(h.name))
+            sp, chain = _split_hmm_name(h.name)
             return (scan_species is None or sp in scan_species) and (
                 scan_chains is None or chain in scan_chains
             )
@@ -489,12 +485,12 @@ def run_hmmer(
                 domZ=z_hmms,
             ),
         ):
-            hmm_name = _as_str(hmm.name)
+            hmm_name = hmm.name
             for hit in tophits:
                 per_seq_pairs[int(hit.name)].append((hmm_name, hit))
     else:
         per_seq_pairs = [
-            [(_as_str(hit.name), hit) for hit in tophits]
+            [(hit.name, hit) for hit in tophits]
             for tophits in pyhmmer.hmmer.hmmscan(
                 seq_block,
                 hmms,

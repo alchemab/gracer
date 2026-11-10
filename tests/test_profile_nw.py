@@ -279,7 +279,7 @@ class TestPreClassifier:
         # Two V domains: narrowing to one bucket would lose the other domain
         # on the hmmer backend, so multi-domain constructs must fall back to
         # the full set (guaranteed by the length gate).
-        scfv = VH + "GGGGSGGGGSGGGGS" + VL
+        scfv = VH + _LINKER + VL
         assert self._buckets([scfv], self._all()) == [None]
 
     def test_threads_match_serial(self):
@@ -350,7 +350,7 @@ class TestPreClassifier:
         import gracer.numbering.profiles as profiles_mod
 
         profiles = self._all()
-        seqs = [VH, VL, LYSOZYME, VH + "GGGGSGGGGSGGGGS" + VL, "", "VH*"]
+        seqs = [VH, VL, LYSOZYME, VH + _LINKER + VL, "", "VH*"]
         expected = predict_scan_targets(seqs, profiles)
         # profile_nw is loaded here, so force the numpy path explicitly.
         monkeypatch.setattr(profiles_mod, "_numba_scorer_loaded", lambda: False)

@@ -56,9 +56,13 @@ def number_dataframe(
     output again would otherwise keep its old calls and positions beside the
     new run's columns. Drop them first to replace them.
 
+    A ``cdr_definition`` implies ``annotate_regions``: the definition only
+    changes the region columns.
+
     See :func:`number` for shared parameter semantics (``backend``, ``species``,
     ``score_threshold``, ``ncpu``, ``batch_size``, etc.).
     """
+    annotate_regions = annotate_regions or cdr_definition is not None
     if sequence_column not in df.columns:
         raise ValueError(f"DataFrame must have a {sequence_column!r} column.")
 
@@ -181,9 +185,13 @@ def annotate(
     fixed ticks on the igblast path. This is what lets the CLI show a progress
     display without rebuilding the pipeline.
 
+    A ``cdr_definition`` implies ``annotate_regions``: the definition only
+    changes the region columns.
+
     See :func:`number` for shared parameter semantics (``backend``, ``species``,
     ``score_threshold``, ``ncpu``, ``batch_size``, etc.).
     """
+    annotate_regions = annotate_regions or cdr_definition is not None
     outfile = os.fspath(outfile)
     fmt = _infer_output_format(outfile)
     _check_not_input(input, outfile)

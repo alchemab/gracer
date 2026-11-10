@@ -19,6 +19,19 @@ from gracer.germline_db.sources.ogrdb import (
 # Neither the network nor the test database (see conftest.build_database).
 pytestmark = pytest.mark.offline
 
+
+def vquest_listing(*dirs):
+    """A stub for vquest.list_release_files: every gene file, for *dirs*."""
+    from gracer.germline_db.sources import vquest
+
+    return lambda _release: tuple(
+        f"{d}/{'IG' if g.startswith('IG') else 'TR'}/{g}.fasta.gz"
+        for d in dirs
+        for genes in vquest._LOCUS_GENES.values()
+        for g in genes
+    )
+
+
 # ── sources.ogrdb pure-function unit tests ─────────────────────────────────────
 
 
@@ -533,8 +546,14 @@ class TestValidateSpecies:
         validate_species(["Homo sapiens", "Mus musculus", "Macaca mulatta"])
 
     def test_unknown_species_raises(self):
-        with pytest.raises(ValueError, match="Unknown species"):
+        with pytest.raises(ValueError, match="OGRDB carries no species labelled"):
             validate_species(["Canis lupus"])
+
+    def test_unknown_species_suggests_the_close_label(self):
+        with pytest.raises(
+            ValueError, match=r"'Macaca mulata' \(did you mean 'Macaca mulatta'\?\)"
+        ):
+            validate_species(["Macaca mulata"])
 
     def test_unreachable_ogrdb_is_an_error_not_a_guess(self, monkeypatch):
         """A hard-coded fallback list passed species OGRDB had dropped and
@@ -1011,6 +1030,7 @@ class TestFetchVquestMainReturnShape:
             "_download_fasta",
             lambda *a, **k: ">stub|IGHV1*01|Chondrichthyes|F|V-REGION\nACGT\n",
         )
+        monkeypatch.setattr(fetch_vquest, "list_release_files", vquest_listing("Chondrichthyes"))
         monkeypatch.setattr(fetch_vquest, "_accumulate_buckets", lambda *a, **k: None)
         monkeypatch.setattr(fetch_vquest, "_write_buckets", lambda *a, **k: None)
 
@@ -1050,6 +1070,7 @@ class TestVquestTcrLoci:
             lambda v: ("2026-08-17_VQUEST_202631-1", "202631-1"),
         )
         monkeypatch.setattr(fetch_vquest, "_download_fasta", lambda *a: self._TRAV)
+        monkeypatch.setattr(fetch_vquest, "list_release_files", vquest_listing("Macaca_mulatta"))
 
     def test_explicit_tcr_loci_override_the_human_mouse_default(self, tmp_path):
         from gracer.germline_db.sources import vquest as fetch_vquest
@@ -1059,6 +1080,19 @@ class TestVquestTcrLoci:
         )
         assert written == {"Macaca_mulatta"}
         assert (tmp_path / "fasta" / "Macaca_mulatta_AV.fasta").exists()
+
+    def test_unknown_label_fails_before_any_download(self, tmp_path, monkeypatch):
+        """A typo used to make ~20 requests that 404ed before a generic error."""
+        from gracer.germline_db.sources import vquest as fetch_vquest
+
+        def no_download(*_args):
+            raise AssertionError("nothing should be downloaded")
+
+        monkeypatch.setattr(fetch_vquest, "_download_fasta", no_download)
+        with pytest.raises(
+            ValueError, match=r"'Macaca mulata' \(did you mean 'Macaca mulatta'\?\)"
+        ):
+            fetch_vquest.main(species=[{"label": "Macaca mulata"}], output_dir=tmp_path)
 
     def test_bare_label_keeps_the_default(self, tmp_path):
         from gracer.germline_db.sources import vquest as fetch_vquest

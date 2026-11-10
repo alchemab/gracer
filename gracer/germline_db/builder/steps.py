@@ -425,3 +425,25 @@ def _report_summary(rows: list[dict[str, Any]]) -> None:
     _report(f"[bold]{line(header)}[/bold]")
     for row in rows:
         _report(line(row) + ("  [yellow]no J genes: no HMM[/yellow]" if not row["J"] else ""))
+    _report_congeners(rows)
+
+
+def _report_congeners(rows: list[dict[str, Any]]) -> None:
+    """Note each locus that two species of one genus supply. Their germlines
+    are close enough to compete for the same hits, which splits the `species`
+    column between them and slows the scan (docs/build-config.md#presets);
+    `gracer db add` makes such a build easy to reach by accident. Genus is
+    the cheap test: species of different genera can be as close (human and
+    gorilla), and are not caught."""
+    by_genus: dict[tuple[str, str], list[str]] = {}
+    for row in rows:
+        genus = row["species"].split()[0]
+        by_genus.setdefault((genus, row["locus"]), []).append(row["species"])
+    for (genus, locus), species in sorted(by_genus.items()):
+        if len(species) > 1:
+            _report(
+                f"  [yellow]Note:[/yellow] {' and '.join(species)} both supply {locus}. "
+                "Species this close compete for the same hits, so the species column "
+                "splits between them; read v_call_species, which compares every "
+                "species' alleles."
+            )

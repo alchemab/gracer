@@ -551,6 +551,27 @@ def _warn_unbuildable(
                 )
 
 
+def unknown_labels(unknown: "Iterable[str]", carried: "Iterable[str]") -> str:
+    """One line per *unknown* label, each with the *carried* labels it most
+    likely meant: the same label in another case, the label without the
+    ``(+N strains)`` note `list-species` prints, or the closest spellings.
+    Shared by every source's label check, so a typo reads the same anywhere."""
+    carried = sorted(set(carried))
+    by_casefold = {label.casefold(): label for label in carried}
+    lines = []
+    for label in unknown:
+        without_note = re.sub(r"\s*\(\+\d+ strains?\)$", "", label)
+        if label.casefold() in by_casefold:
+            close = [by_casefold[label.casefold()]]
+        elif without_note in carried:
+            close = [without_note]
+        else:
+            close = difflib.get_close_matches(label, carried, n=3, cutoff=0.75)
+        hint = f" (did you mean {' or '.join(repr(c) for c in close)}?)" if close else ""
+        lines.append(f"  {label!r}{hint}")
+    return "\n".join(lines)
+
+
 def _check_labels_carried(requested: "Iterable[str]", carried: set[str]) -> None:
     """Raise ValueError naming each *requested* label no record carries, with
     the closest labels that are (case-insensitive match first). A label that
@@ -559,23 +580,9 @@ def _check_labels_carried(requested: "Iterable[str]", carried: set[str]) -> None
     unknown = [label for label in requested if label not in carried]
     if not unknown:
         return
-    by_casefold = {label.casefold(): label for label in carried}
-    lines = []
-    for label in unknown:
-        same_but_case = by_casefold.get(label.casefold())
-        # `list-species` shows bare labels as "Mus musculus (+64 strains)".
-        without_note = re.sub(r"\s*\(\+\d+ strains?\)$", "", label)
-        if same_but_case:
-            close = [same_but_case]
-        elif without_note in carried:
-            close = [without_note]
-        else:
-            close = difflib.get_close_matches(label, sorted(carried), n=3, cutoff=0.75)
-        hint = f" (did you mean {' or '.join(repr(c) for c in close)}?)" if close else ""
-        lines.append(f"  {label!r}{hint}")
     raise ValueError(
         "IMGT/GENE-DB carries no species labelled:\n"
-        + "\n".join(lines)
+        + unknown_labels(unknown, carried)
         + "\nLabels match exactly, case included. Run `gracer db list-species` "
         "to see the labels this release carries."
     )

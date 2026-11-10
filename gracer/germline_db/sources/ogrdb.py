@@ -50,7 +50,7 @@ from ..translate import (
     _translate_gapped_nt,
 )
 from ._http import session
-from .genedb import Buckets, Supplied, _report_supplied, _write_buckets
+from .genedb import Buckets, Supplied, _report_supplied, _write_buckets, unknown_labels
 
 OGRDB_BASE = "https://ogrdb.airr-community.org/api_v2/germline"
 
@@ -228,7 +228,9 @@ def validate_species(labels: list[str], available: set[str] | None = None) -> No
     unknown = [s for s in labels if s not in known]
     if unknown:
         raise ValueError(
-            f"Unknown species in ogrdb config: {unknown}.\nAvailable in OGRDB: {sorted(known)}"
+            "OGRDB carries no species labelled:\n"
+            + unknown_labels(unknown, known)
+            + f"\nAvailable in OGRDB: {', '.join(sorted(known))}."
         )
 
 

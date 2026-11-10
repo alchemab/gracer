@@ -490,6 +490,11 @@ def test_vquest_fills_a_chain_genedb_lacks(tmp_path, monkeypatch):
     monkeypatch.setattr(genedb, "main", fake_genedb)
     monkeypatch.setattr(vquest, "resolve_release", lambda v: ("2026-08-17_VQUEST_1", "1"))
     monkeypatch.setattr(vquest, "_download_fasta", fake_download)
+    monkeypatch.setattr(
+        vquest,
+        "list_release_files",
+        lambda _r: tuple(f"Ovis_aries/IG/{prefix}.fasta.gz" for prefix in records),
+    )
     plan = _SourcePlan(
         genedb_entries=[{"label": "Ovis aries", "loci": ["IGH", "IGK"]}],
         ogrdb_species=[],

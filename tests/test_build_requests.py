@@ -331,6 +331,29 @@ def test_summary_counts_alleles_per_species_and_locus(tmp_path):
     ]
 
 
+def test_summary_notes_congeners_sharing_a_locus():
+    """`db add` makes it easy to pile up close species, which split the
+    species column between them; the summary says so."""
+    from gracer.germline_db.builder._common import _reporting
+    from gracer.germline_db.builder.steps import _report_summary
+
+    rows = [
+        {"species": s, "locus": locus, "source": "GENE-DB", "V": 1, "J": 1, "D": 0}
+        for s, locus in (
+            ("Macaca mulatta", "IGH"),
+            ("Macaca fascicularis", "IGH"),
+            ("Macaca mulatta", "IGK"),
+            ("Homo sapiens", "IGH"),
+        )
+    ]
+    lines: list[str] = []
+    with _reporting(lines.append):
+        _report_summary(rows)
+    notes = [line for line in lines if "Note:" in line]
+    assert len(notes) == 1
+    assert "Macaca mulatta and Macaca fascicularis both supply IGH" in notes[0]
+
+
 class TestCli:
     def test_loci_without_species_fails(self):
         result = runner.invoke(app, ["db", "build", "--preset", "antibody", "--loci", "IGH"])
@@ -365,3 +388,28 @@ class TestCli:
             {"label": label, "loci": ["IGH", "IGK", "IGL"], "source": "ogrdb"}
             for label in ("Macaca mulatta", "Ovis aries")
         ]
+
+
+@pytest.mark.network
+@pytest.mark.parametrize(
+    ("species", "expected"),
+    [
+        # GENE-DB has sheep IGK and IGL but no IGH V or J; V-QUEST has IGH.
+        ("Ovis aries", {"gene_db": ["IGK", "IGL"], "v_quest": ["IGH"]}),
+        ("Rattus norvegicus", {"gene_db": ["IGH", "IGK", "IGL"]}),
+        ("Chondrichthyes", {"v_quest": ["IGH"]}),
+    ],
+)
+def test_species_resolve_against_the_live_pinned_releases(species, expected):
+    """The listings expand_species reads, live, at the releases gracer pins
+    (stable unless the pins move or an archive rewrites a release)."""
+    from gracer.germline_db.builder.expand import expand_species
+
+    cfg, _ = _resolve_config("", None, False, False, species=[species])
+    expand_species(cfg, latest=False)
+    got = {
+        source: [locus for e in cfg[source]["species"] for locus in e["loci"]]
+        for source in ("gene_db", "ogrdb", "v_quest")
+        if cfg[source]["species"]
+    }
+    assert got == expected

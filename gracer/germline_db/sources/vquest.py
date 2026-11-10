@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from ...loci import ALL_LOCI, LOCUS_TO_CHAIN
-from .. import label_to_key
+from .. import key_to_label, label_to_key
 from ..builder._common import _report
 from ._http import _github_headers, fetch_text, list_archive_dirs, session
 from .genedb import (
@@ -41,6 +41,7 @@ from .genedb import (
     _accumulate_buckets,
     _report_supplied,
     _write_buckets,
+    unknown_labels,
 )
 
 GITHUB_API = "https://api.github.com/repos/aretasg/vquest-releases/contents/releases"
@@ -200,6 +201,29 @@ def main(
     aa_buckets: Buckets = {}
     nt_buckets: Buckets | None = {} if nt_output_dir is not None else None
 
+    # Every label is checked against its release's file listing (one cached
+    # GitHub call) before anything is downloaded, and only listed files are
+    # fetched: probing each locus's files used to make ~20 requests that 404ed
+    # before a typo was reported.
+    listed: dict[str, set[str]] = {
+        v: set(list_release_files(release_dir))
+        for v, (release_dir, _) in resolved_by_version.items()
+    }
+    unknown = [
+        (item["label"], v)
+        for v, items in version_items.items()
+        for item in items
+        if not any(f.startswith(f"{label_to_key(item['label'].strip())}/") for f in listed[v])
+    ]
+    if unknown:
+        carried = {key_to_label(f.split("/", 1)[0]) for files in listed.values() for f in files}
+        raise ValueError(
+            "the V-QUEST reference carries no directory labelled:\n"
+            + unknown_labels([label for label, _ in unknown], carried)
+            + "\nV-QUEST labels are its directory names, some of them groups "
+            "('Chondrichthyes'); `gracer db list-species` lists them."
+        )
+
     resolved: list[dict[str, Any]] = []
     for version, items in version_items.items():
         release_dir, imgt_release = resolved_by_version[version]
@@ -220,6 +244,8 @@ def main(
             for locus in loci_tuple:
                 ig_or_tr = "IG" if locus.startswith("IG") else "TR"
                 for gene_prefix in _LOCUS_GENES.get(locus, ()):
+                    if f"{dir_name}/{ig_or_tr}/{gene_prefix}.fasta.gz" not in listed[version]:
+                        continue
                     _report(
                         f"  Downloading {_fasta_url(release_dir, dir_name, ig_or_tr, gene_prefix)} ..."
                     )
@@ -231,10 +257,9 @@ def main(
 
             if not any_hit:
                 raise ValueError(
-                    f"V-QUEST: no FASTA files found for label={label!r} under "
-                    f"{RAW_BASE}/{release_dir}/{dir_name}/. Check the label spelling; "
-                    "V-QUEST directory names include taxonomic groups (e.g. "
-                    "'Chondrichthyes') as well as species."
+                    f"V-QUEST: {label!r} has no germline files for "
+                    f"{', '.join(loci_tuple)} in release {imgt_release}; "
+                    "`gracer db list-species` lists the loci each label has."
                 )
 
             entry: dict[str, Any] = {"label": label, "version": imgt_release}

@@ -13,8 +13,6 @@ downloads anyway (cached), OGRDB's species and set lists, and one GitHub call
 listing the V-QUEST release.
 """
 
-import difflib
-import re
 from typing import Any
 
 from gracer.germline_db.builder._common import _fail, _report, _warn
@@ -199,22 +197,11 @@ def expand_species(cfg: dict[str, Any], latest: bool) -> None:
 
 
 def _unknown_message(unknown: list[str], carried: set[str]) -> str:
-    by_casefold = {label.casefold(): label for label in carried}
-    lines = []
-    for label in unknown:
-        # `list-species` shows bare GENE-DB labels as "Mus musculus (+64 strains)".
-        without_note = re.sub(r"\s*\(\+\d+ strains?\)$", "", label)
-        if by_casefold.get(label.casefold()):
-            close = [by_casefold[label.casefold()]]
-        elif without_note in carried:
-            close = [without_note]
-        else:
-            close = difflib.get_close_matches(label, sorted(carried), n=3, cutoff=0.75)
-        hint = f" (did you mean {' or '.join(repr(c) for c in close)}?)" if close else ""
-        lines.append(f"  {label!r}{hint}")
+    from gracer.germline_db.sources.genedb import unknown_labels
+
     return (
         "no source (IMGT/GENE-DB, OGRDB, V-QUEST) carries a species labelled:\n"
-        + "\n".join(lines)
+        + unknown_labels(unknown, carried)
         + "\nLabels match exactly, case included. Run `gracer db list-species` to "
         "see every label."
     )

@@ -11,7 +11,7 @@ gracer db build --custom-fasta my_germlines.fasta  # your own germlines only, no
 
 They combine into one database: `gracer db build --preset antibody --species "Rattus norvegicus"` builds human and rat. Running it with none of these is an error: there is no implicit default, and a `build_config.yml` in the working directory is not picked up, so the same command builds the same database from any directory. `--custom-fasta` on its own builds a database from your files alone.
 
-At the end, the build prints what the database holds: per species and locus, the source its germlines came from and how many V, J and D alleles survived the filters. `gracer db info` shows the same table later.
+At the end, the build prints what the database holds: per species and locus, the source its germlines came from and how many V, J and D alleles survived the filters. `gracer db info` shows the same table later. When two species of one genus supply the same locus (rhesus and cynomolgus IGH, say), it adds a note: species that close compete for the same hits (see `vertebrate` below), so read their calls from `v_call_species`.
 
 ## Presets
 
@@ -40,7 +40,7 @@ For a species no preset covers, request it (see [Requesting species](#requesting
 
 ## Discovering available species
 
-`gracer db list-species` prints the species and loci in OGRDB, IMGT/GENE-DB and the IMGT/V-QUEST reference (latest releases), with per-locus V/J/D allele counts. Labels match exactly, case included (a GENE-DB label the release does not carry fails the build, naming the closest labels it does). They are shown exactly as they go under `ogrdb.species[*].label`, `gene_db.species[*].label` and `v_quest.species[*].label`.
+`gracer db list-species` prints the species and loci in OGRDB, IMGT/GENE-DB and the IMGT/V-QUEST reference (latest releases), with per-locus V/J/D allele counts. Labels match exactly, case included: a label a source does not carry fails the build before any germline is downloaded, naming the closest labels it does. They are shown exactly as they go under `ogrdb.species[*].label`, `gene_db.species[*].label` and `v_quest.species[*].label`.
 
 - V-QUEST labels are its directory names, so some are groups (`Chondrichthyes`, `Teleostei`, `Nonhuman primates`) rather than species.
 - GENE-DB lists a strain row (`Bos taurus_Hereford`, that strain's alleles only) and a bare species row (`Mus musculus (+64 strains)`, its own records plus every strain's). Write the label without the `(+N strains)` note.

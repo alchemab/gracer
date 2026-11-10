@@ -139,7 +139,8 @@ def _download_fasta(release_dir: str, dir_name: str, ig_or_tr: str, gene_prefix:
 
 def main(
     species: list[Any] | None = None,
-    output_dir: str | Path | None = None,
+    *,
+    output_dir: str | Path,
     nt_output_dir: str | Path | None = None,
     skip_species_keys: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], set[str]]:

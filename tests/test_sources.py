@@ -6,6 +6,7 @@ import requests
 
 from gracer.germline_db.sources.genedb import (
     _accumulate_buckets,
+    _write_bucket_dir,
     _write_buckets,
     normalise_species,
 )
@@ -13,7 +14,6 @@ from gracer.germline_db.sources.ogrdb import (
     _expand_species_items,
     _make_header,
     validate_species,
-    write_fastas,
 )
 
 # Neither the network nor the test database (see conftest.build_database).
@@ -531,7 +531,7 @@ class TestWriteFastas:
                 (_make_header("IGHJ1*01", "Homo sapiens", "J", True), "WGQGT")
             ],
         }
-        assert write_fastas(buckets, output_dir=tmp_path) == {"Homo_sapiens"}
+        assert _write_bucket_dir(buckets, tmp_path, "fasta") == {"Homo_sapiens"}
         fasta_dir = tmp_path / "fasta"
         assert (fasta_dir / "Homo_sapiens_HV.fasta").exists()
         assert (fasta_dir / "Homo_sapiens_HJ.fasta").exists()
@@ -539,8 +539,8 @@ class TestWriteFastas:
     def test_appends_to_existing_file(self, tmp_path):
         buckets1 = {("Homo_sapiens", "H", "V"): [("h1", "SEQ1")]}
         buckets2 = {("Homo_sapiens", "H", "V"): [("h2", "SEQ2")]}
-        write_fastas(buckets1, output_dir=tmp_path)
-        write_fastas(buckets2, output_dir=tmp_path)
+        _write_bucket_dir(buckets1, tmp_path, "fasta")
+        _write_bucket_dir(buckets2, tmp_path, "fasta")
         content = (tmp_path / "fasta" / "Homo_sapiens_HV.fasta").read_text()
         assert "SEQ1" in content
         assert "SEQ2" in content
@@ -550,7 +550,6 @@ class TestWriteFastas:
         so on Windows a header character the code page lacks failed the build."""
         from gracer.germline_db._imgt import make_header
         from gracer.germline_db.alignments.formatting import read_alignment, read_nt_alignment
-        from gracer.germline_db.sources.genedb import _write_bucket_dir
 
         header = make_header("XαÐ", "IGHV1-2*01", "Homo sapiens", "F", "V-REGION")
         _write_bucket_dir({("Homo_sapiens", "H", "V"): [(header, "MKVS")]}, tmp_path, "fasta")

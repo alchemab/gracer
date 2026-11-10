@@ -37,7 +37,6 @@ if TYPE_CHECKING:
 
 from ...exceptions import GracerWarning
 from ...loci import CHAIN_TYPE_TO_LOCUS, LOCUS_TO_CHAIN, TCR_CHAINS, VNAR_SPECIES_LABELS
-from ...paths import PIPELINE_DIR
 from .. import key_to_label, label_to_key
 from .._imgt import REGION_GENE, allele_loci, make_header
 from ..builder._common import _report
@@ -422,23 +421,17 @@ def _accumulate_buckets(
                     nt_buckets.setdefault(key, []).append((nt_header, ungapped))
 
 
-def _write_bucket_dir(
-    buckets: Buckets,
-    output_dir: str | Path | None,
-    subdir: str,
-    mode: str = "a",
-) -> set[str]:
-    """Write per-species per-chain FASTA records into ``<output_dir>/<subdir>/``.
+def _write_bucket_dir(buckets: Buckets, output_dir: str | Path, subdir: str) -> set[str]:
+    """Append per-species per-chain FASTA records to ``<output_dir>/<subdir>/``.
 
-    ``mode`` is the file open mode: ``"a"`` merges with records an earlier
-    source wrote, ``"w"`` replaces them. Returns the species keys written.
+    Appending merges with what an earlier source wrote into the build's
+    fresh directory. Returns the species keys written.
     """
-    base = Path(output_dir) if output_dir else PIPELINE_DIR
-    outpath = base / subdir
+    outpath = Path(output_dir) / subdir
     outpath.mkdir(parents=True, exist_ok=True)
     written: set[str] = set()
     for (species_key, chain, gene_type), records in buckets.items():
-        with open(outpath / f"{species_key}_{chain}{gene_type}.fasta", mode, encoding="utf-8") as f:
+        with open(outpath / f"{species_key}_{chain}{gene_type}.fasta", "a", encoding="utf-8") as f:
             for header, seq in records:
                 print(f">{header}", file=f)
                 print(seq, file=f)
@@ -448,14 +441,17 @@ def _write_bucket_dir(
 
 def _write_buckets(
     aa_buckets: Buckets,
-    output_dir: str | Path | None,
+    output_dir: str | Path,
     nt_buckets: Buckets | None,
     nt_output_dir: str | Path | None,
-) -> None:
-    _write_bucket_dir(aa_buckets, output_dir, "fasta", mode="w")
+) -> set[str]:
+    """Write a source's amino-acid and (when asked) nucleotide buckets;
+    returns the species keys with amino-acid records."""
+    written = _write_bucket_dir(aa_buckets, output_dir, "fasta")
     if nt_buckets and nt_output_dir:
         _write_bucket_dir(nt_buckets, nt_output_dir, "fasta_nt")
     _report(f"  Wrote {len(aa_buckets)} per-species/chain FASTA files.")
+    return written
 
 
 def _warn_unbuildable(
@@ -530,7 +526,8 @@ def _check_labels_carried(requested: "Iterable[str]", carried: set[str]) -> None
 
 def main(
     species: list[dict[str, Any]] | None = None,
-    output_dir: str | Path | None = None,
+    *,
+    output_dir: str | Path,
     nt_output_dir: str | Path | None = None,
 ) -> list[dict[str, Any]]:
     """Download GENE-DB and write per-species/chain FASTA files.

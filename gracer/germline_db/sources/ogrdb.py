@@ -49,7 +49,7 @@ from ..translate import (
     _translate_gapped_nt,
 )
 from ._http import session
-from .genedb import _write_bucket_dir
+from .genedb import Buckets, _write_buckets
 
 OGRDB_BASE = "https://ogrdb.airr-community.org/api_v2/germline"
 
@@ -81,9 +81,6 @@ def _supported_ogrdb_labels() -> frozenset[str]:
 
 
 _GENE_TYPES = ("V", "J", "D", "C")
-
-# (species_key, chain, gene_type) → [(header, aa_seq), ...]
-Buckets = dict[tuple[str, str, str], list[tuple[str, str]]]
 
 # One requested entry for a species: (strain, or None for every strain;
 # loci, or None for all of them).
@@ -529,14 +526,6 @@ def fetch_species(
     return buckets, resolved_set_versions
 
 
-def write_fastas(buckets: Buckets, output_dir: str | Path | None = None) -> set[str]:
-    """Write per-species per-chain FASTA files from *buckets* to ``fasta/``.
-
-    Returns the set of species keys that had at least one record written.
-    """
-    return _write_bucket_dir(buckets, output_dir, "fasta")
-
-
 def get_ogrdb_dataframe(
     species: list[Any] | None = None,
     version: str | int = "latest",
@@ -610,7 +599,8 @@ def get_ogrdb_dataframe(
 def main(
     species: list[Any] | None = None,
     version: str | int = "latest",
-    output_dir: str | Path | None = None,
+    *,
+    output_dir: str | Path,
     nt_output_dir: str | Path | None = None,
     pre_resolved: dict[tuple[str, str | None, tuple[str, ...] | None], dict[str, int]]
     | None = None,
@@ -714,7 +704,5 @@ def main(
             if vers:
                 per_entry_set_versions[(label, strain, loci_key)] = vers
 
-    written_species = write_fastas(all_buckets, output_dir=output_dir)
-    if nt_output_dir is not None and all_nt_buckets:
-        _write_bucket_dir(all_nt_buckets, nt_output_dir, "fasta_nt")
+    written_species = _write_buckets(all_buckets, output_dir, all_nt_buckets, nt_output_dir)
     return written_species, per_entry_set_versions

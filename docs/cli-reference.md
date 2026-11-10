@@ -142,7 +142,7 @@ Download germlines and build the HMM database. Name what to build with any mix o
 | `--build-config PATH` | Build config or exported lockfile to build from. Relative `custom_fasta` paths in it resolve against its directory. |
 | `--preset` | Build preset (repeatable): `antibody` (GENE-DB human IG), `tcr` (GENE-DB human+mouse TCR), `vhh` (GENE-DB alpaca IGH), `vnar` (V-QUEST Chondrichthyes IGH; IMGT scheme only), `vertebrate` (an IG panel of one or two species per clade, for mining mixed-origin data). |
 | `--species LABEL` | A species to build from whichever source has it (repeatable), e.g. `"Rattus norvegicus"`; see [Requesting species](build-config.md#requesting-species). |
-| `--loci LOCI` | Loci for every `--species` (repeatable or comma-separated), e.g. `IGH,IGK`. Default: the IG loci, plus TCR for human and mouse. |
+| `--loci LOCI` | Loci for every `--species` (repeatable or comma-separated), e.g. `IGH,IGK`. Default: every locus the sources have for the species. |
 | `--source SOURCE` | `gene_db`, `ogrdb` or `v_quest`: the source to try first for every `--species`; loci it lacks still come from the others. |
 | `--custom-fasta PATH` | Path to a custom IMGT-formatted FASTA to include in the build (repeatable). Sequence type (nt/aa) is auto-detected. When used alone, builds a custom-only database with no remote downloads. |
 | `--force`, `-f` | Replace the installed database, even with an identical build. Not needed to rerun the request it was built from, which does nothing |

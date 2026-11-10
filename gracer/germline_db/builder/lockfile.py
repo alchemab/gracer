@@ -37,9 +37,9 @@ _LOCKFILE_NAME = "gracer-build.lock.yml"
 
 
 def _source_block(species: list[Any]) -> dict[str, Any]:
-    """A lockfile source block: the pinned species, or disabled when the source
+    """A lockfile source block: the pinned species, or empty when the source
     contributed nothing, so an unpinned "version: latest" never appears."""
-    return {"enabled": True, "species": species} if species else {"enabled": False}
+    return {"species": species} if species else {}
 
 
 # The two files numbering reads: the HMMs drive alignment, database.json holds
@@ -142,7 +142,7 @@ def _mismatch_cause(cfg: dict[str, Any], plan: "_SourcePlan | None") -> str:
                 f"the custom FASTA {', '.join(unpinned)}, whose hash the lockfile "
                 "does not record, has changed"
             )
-    if any((cfg.get(src) or {}).get("enabled") for src in ("gene_db", "ogrdb", "v_quest")):
+    if any((cfg.get(src) or {}).get("species") for src in ("gene_db", "ogrdb", "v_quest")):
         causes.append("an upstream germline release was changed after it was pinned")
     if not causes:
         return "the inputs changed since the lockfile was written."

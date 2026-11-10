@@ -20,14 +20,8 @@ from gracer.germline_db.builder.config import (
     _PINNED_GENEDB_VERSION,
     _PINNED_VQUEST_VERSION,
     SOURCE_TITLES,
-    _species_key,
 )
 from gracer.loci import ALL_LOCI, IG_LOCI
-
-# Without `loci`, a request asks for every IG locus, plus the TCR loci for the
-# two species whose TCR germlines the sources carry in full (as a bare GENE-DB
-# label does).
-_TCR_DEFAULT_SPECIES = frozenset({"Homo_sapiens", "Mus_musculus"})
 
 
 class _Availability:
@@ -142,17 +136,19 @@ def expand_species(cfg: dict[str, Any], latest: bool) -> None:
         order = [override] if override else []
         order += [s for s in SOURCE_TITLES if s != override]
         explicit = request.get("loci")
-        loci = explicit or [
-            locus
-            for locus in ALL_LOCI
-            if locus in IG_LOCI or _species_key(label) in _TCR_DEFAULT_SPECIES
-        ]
+        # Without loci, every locus: whatever the sources have for the species.
+        loci = explicit or list(ALL_LOCI)
 
         assigned: dict[str, list[str]] = {}
         missing: list[str] = []
         carried = False
         for locus in loci:
             for source in order:
+                if source == "ogrdb" and locus not in IG_LOCI:
+                    # OGRDB carries IG only: its species list says whether it
+                    # has the label, with no set listing.
+                    carried = carried or available.ogrdb_carries(label)
+                    continue
                 has = available.loci(source, label)
                 carried = carried or has is not None
                 if has and locus in has:
@@ -171,7 +167,6 @@ def expand_species(cfg: dict[str, Any], latest: bool) -> None:
             elif source == "v_quest":
                 entry["version"] = available.vquest_version
             cfg[source]["species"].append(entry)
-            cfg[source]["enabled"] = True
 
         parts = [
             f"{', '.join(source_loci)} from {SOURCE_TITLES[source]}"

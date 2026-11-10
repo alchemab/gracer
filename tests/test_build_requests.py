@@ -101,8 +101,9 @@ class TestExpandSpecies:
         assert out["gene_db"] == [
             ("Rattus norvegicus", ["IGH", "IGK", "IGL"], _PINNED_GENEDB_VERSION)
         ]
-        # GENE-DB had every locus: V-QUEST was never listed.
-        assert sources["vquest"] == 0
+        # GENE-DB has no rat TCR, so the others were asked; OGRDB, IG-only,
+        # needed no set listing for that.
+        assert sources["ogrdb_sets"] == 0
 
     def test_source_override_goes_first_and_falls_back(self, sources):
         """OGRDB has rhesus IG only; asked for TRB too, GENE-DB supplies it."""
@@ -110,11 +111,14 @@ class TestExpandSpecies:
         assert out["ogrdb"] == [("Homo sapiens", ["IGH"], None)]
         assert out["gene_db"] == [("Homo sapiens", ["TRB"], _PINNED_GENEDB_VERSION)]
 
-    def test_default_loci_add_tcr_for_human_only(self, sources):
-        human = _expand(["Homo sapiens"])["gene_db"][0][1]
-        rhesus = _expand(["Macaca mulatta"])["gene_db"][0][1]
-        assert human == ["IGH", "IGK", "IGL", "TRA", "TRB"]
-        assert rhesus == ["IGH", "IGK", "IGL"]
+    def test_no_loci_means_every_locus_for_every_species(self, sources):
+        """No loci used to mean IG, plus TCR for human and mouse only."""
+        _GENEDB["Macaca mulatta"]["TRB"] = (5, 2)
+        try:
+            rhesus = _expand(["Macaca mulatta"])["gene_db"][0][1]
+        finally:
+            del _GENEDB["Macaca mulatta"]["TRB"]
+        assert rhesus == ["IGH", "IGK", "IGL", "TRB"]
 
     def test_latest(self, sources):
         out = _expand(["Ovis aries"], latest=True)
@@ -190,6 +194,31 @@ class TestCombineAndAdd:
                 False,
                 False,
                 base={"ogrdb": {"version": 2, "species": ["Mus musculus"]}},
+            )
+
+
+class TestStrains:
+    def test_genedb_strains_become_imgt_strain_labels(self, tmp_path):
+        """GENE-DB takes `strains:` as OGRDB does; IMGT files a strain's
+        records under "Species_Strain"."""
+        cfg = tmp_path / "c.yml"
+        cfg.write_text(
+            "gene_db:\n  species:\n    - label: Bos taurus\n      strains: [Holstein, Hereford]\n"
+            "      loci: [IGH]\n"
+        )
+        merged, _ = _resolve_config(str(cfg), None, False, False)
+        assert [(e["label"], e["loci"]) for e in merged["gene_db"]["species"]] == [
+            ("Bos taurus_Holstein", ["IGH"]),
+            ("Bos taurus_Hereford", ["IGH"]),
+        ]
+
+    @pytest.mark.parametrize("strains", [[], [""], 5, [3]])
+    def test_bad_strains_fail(self, strains):
+        from gracer.germline_db.builder.config import _validate_build_config
+
+        with pytest.raises(DatabaseError, match="must be a strain name or a list"):
+            _validate_build_config(
+                {"gene_db": {"species": [{"label": "Bos taurus", "strains": strains}]}}
             )
 
 
@@ -407,9 +436,11 @@ def test_species_resolve_against_the_live_pinned_releases(species, expected):
 
     cfg, _ = _resolve_config("", None, False, False, species=[species])
     expand_species(cfg, latest=False)
+    # IG only: a bare label takes TCR too, wherever a source has it.
     got = {
-        source: [locus for e in cfg[source]["species"] for locus in e["loci"]]
+        source: [
+            locus for e in cfg[source]["species"] for locus in e["loci"] if locus.startswith("IG")
+        ]
         for source in ("gene_db", "ogrdb", "v_quest")
-        if cfg[source]["species"]
     }
-    assert got == expected
+    assert {source: loci for source, loci in got.items() if loci} == expected

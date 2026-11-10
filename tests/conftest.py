@@ -78,13 +78,11 @@ def _restore_db(src: Path) -> None:
         shutil.rmtree(_DB_DIR)
     shutil.copytree(src, _DB_DIR)
 
-    # In-memory HMM/profile caches hold objects parsed from the prior HMM file;
-    # they must be cleared so the next call re-reads the restored file.
-    from gracer.numbering import hmm as _hmm_mod
-    from gracer.numbering import profiles as _profiles_mod
+    # What the process read from the prior files (HMMs, profiles, germlines,
+    # notices) must go, so the next call re-reads the restored ones.
+    from gracer.germline_db.builder.pipeline import _forget_loaded_database
 
-    _hmm_mod._hmm_cache.clear()
-    _profiles_mod._profile_cache.clear()
+    _forget_loaded_database()
 
 
 @pytest.fixture(scope="session", autouse=True)

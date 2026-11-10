@@ -47,7 +47,7 @@ from .._imgt import (
     d_stops_excluded,
     excluded_by_filters,
 )
-from ..builder._common import _report
+from ..builder._common import _examples, _report
 from . import regap
 
 _DEFAULT_BASE = PIPELINE_DIR
@@ -544,13 +544,9 @@ def main(
     all_jalignments = format_j_genes(all_jalignments)
 
     if skipped:
-        shown = ", ".join(skipped[:_SKIPPED_SHOWN])
-        more = (
-            f" (and {len(skipped) - _SKIPPED_SHOWN} more)" if len(skipped) > _SKIPPED_SHOWN else ""
-        )
         _report(
             f"  Skipped {len(skipped)} V allele(s) without the conserved Cys at IMGT 23 "
-            f"and/or 104: {shown}{more}"
+            f"and/or 104: {_examples(skipped)}"
         )
 
     # Read NT sequences from fasta_nt/ if present (written by fetch modules when nt_output_dir is set)
@@ -603,7 +599,6 @@ def main(
 
 
 # Skipped alleles named in the build output; the rest are counted.
-_SKIPPED_SHOWN = 5
 
 
 def _report_species_chains(section: str, found: list[tuple[str, str]]) -> None:

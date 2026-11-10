@@ -51,6 +51,12 @@ def _fail(msg: str) -> NoReturn:
     raise DatabaseError(msg)
 
 
+def _examples(items: list[str], limit: int = 5) -> str:
+    """The first *limit* of *items*, comma-separated, saying how many more."""
+    more = f" (and {len(items) - limit} more)" if len(items) > limit else ""
+    return ", ".join(items[:limit]) + more
+
+
 def _hash_file(path: Path) -> str:
     with open(path, "rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()

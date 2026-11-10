@@ -82,10 +82,7 @@ def get_genedb_dataframe(
     pandas.DataFrame with columns:
         gene_type, chain_type, species, gene_name, sequence, functional, partial
     """
-    try:
-        import pandas as pd
-    except ImportError:
-        raise ImportError("pandas is required: pip install pandas")
+    import pandas as pd
 
     # Plain strings have no chain restriction; build label_chains with None values.
     lc: "dict[str, frozenset[str] | None] | None" = (
@@ -100,8 +97,6 @@ def get_genedb_dataframe(
         for c in _classify_record(header, lc):
             if c.gene_type == "D":
                 continue
-            hparts = header.split("|")
-            partial = bool(hparts[13].strip()) if len(hparts) > 13 else False
             for _, aa_seq in _aa_records(c, raw_nt):
                 rows.append(
                     {
@@ -111,7 +106,7 @@ def get_genedb_dataframe(
                         "gene_name": c.allele,
                         "sequence": aa_seq,
                         "functional": c.functional,
-                        "partial": partial,
+                        "partial": bool(c.partial),
                     }
                 )
 

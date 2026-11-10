@@ -39,7 +39,7 @@ from ...exceptions import GracerWarning
 from ...loci import IG_LOCI, LOCUS_TO_CHAIN
 from .. import label_to_key
 from .._imgt import make_header
-from ..builder._common import _report
+from ..builder._common import _examples, _report
 from ..translate import (
     _c_translation,
     _d_six_frame,
@@ -81,9 +81,6 @@ def _supported_ogrdb_labels() -> frozenset[str]:
 
 
 _GENE_TYPES = ("V", "J", "D", "C")
-
-# Left-out alleles named in a set's warning; the rest are counted.
-_OMITTED_SHOWN = 5
 
 # (species_key, chain, gene_type) → [(header, aa_seq), ...]
 Buckets = dict[tuple[str, str, str], list[tuple[str, str]]]
@@ -459,12 +456,9 @@ def fetch_species(
             continue
         # A first build has no lockfile hash to catch a gene upstream lost.
         if omitted:
-            more = len(omitted) - _OMITTED_SHOWN
             warnings.warn(
                 f"{set_name} v{set_ver}: left out {len(omitted)} allele(s) OGRDB lists "
-                "with no usable sequence (a V needs an IMGT-gapped record): "
-                + ", ".join(omitted[:_OMITTED_SHOWN])
-                + (f" and {more} more" if more > 0 else ""),
+                "with no usable sequence (a V needs an IMGT-gapped record): " + _examples(omitted),
                 GracerWarning,
                 stacklevel=2,
             )
@@ -486,7 +480,7 @@ def fetch_species(
     if untranslated:
         warnings.warn(
             f"{species_label}: left out {len(untranslated)} C allele(s) with no "
-            "stop-free translation: " + ", ".join(untranslated[:_OMITTED_SHOWN]),
+            "stop-free translation: " + _examples(untranslated),
             GracerWarning,
             stacklevel=2,
         )

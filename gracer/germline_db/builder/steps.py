@@ -235,30 +235,14 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
     ]
     if remaining_ogrdb:
         _report("[bold cyan]\\[1b/5][/bold cyan] Downloading from OGRDB...")
-        # Pinned set versions from a resolved config, keyed as ogrdb.main
-        # groups its fetches: entries for one label and strain that differ
-        # in loci pin different sets.
-        pre_resolved: dict[tuple[str, str | None, tuple[str, ...] | None], dict[str, int]] = {}
-        for item in fetch_ogrdb._expand_species_items(remaining_ogrdb):
-            if isinstance(item, dict) and "set_versions" in item:
-                label = item.get("label", "")
-                loci = item.get("loci")
-                if label:
-                    key = (label, item.get("strains"), tuple(loci) if loci else None)
-                    if key in pre_resolved and pre_resolved[key] != item["set_versions"]:
-                        _fail(
-                            f"ogrdb lists {fetch_ogrdb.describe_entry(*key)} twice, with "
-                            f"different set_versions ({pre_resolved[key]} and "
-                            f"{item['set_versions']}); keep one."
-                        )
-                    pre_resolved[key] = item["set_versions"]
+        # A resolved config's set_versions ride on the entries; ogrdb.main
+        # reads them as it groups its fetches.
         with _fetch_errors("OGRDB", "OGRDB"):
             result = fetch_ogrdb.main(
                 species=remaining_ogrdb,
                 version=plan.ogrdb_version,
                 output_dir=tmpdir,
                 nt_output_dir=tmpdir,
-                pre_resolved=pre_resolved or None,
             )
         ogrdb_written, ogrdb_set_versions = result
 

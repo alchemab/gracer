@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 import numpy as np
 
 from ..numbering import MATCH, StateVector
+from ..numbering.germline_layout import _INNER, _RIGHT, _V_LAST
 from ..paths import GERMLINE_JSON
 
 if TYPE_CHECKING:
@@ -1187,9 +1188,9 @@ def _batch_germline_assignment(
 
 # A V call this weak may be the wrong gene, whose layout would mislabel the read.
 _LAYOUT_MIN_V_IDENTITY = 0.75
-_V_LAST = 104
-# The conserved Cys 23, Trp 41 and Cys 104 (0-based columns).
-_ANCHOR_COLS = np.array([22, 40, 103])
+# The layout transfer's conserved anchors, Cys 23, Trp 41 and Cys 104, as
+# 0-based columns.
+_ANCHOR_COLS = np.array([col - 1 for col, _, _ in (*_INNER, _RIGHT)])
 # The J motif's Trp/Phe, IMGT 118 (0-based column).
 _IMGT_118_COL = 117
 _ANCHOR_RESIDUES = np.array([ord("C"), ord("W")], dtype=np.uint8)

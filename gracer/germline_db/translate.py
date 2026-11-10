@@ -1,6 +1,6 @@
-import re
-
 from Bio.Data import CodonTable
+
+from ._imgt import J_118_MOTIFS
 
 _bt = CodonTable.unambiguous_dna_by_id[1]
 _CODON_TABLE = {**_bt.forward_table, **{c: "*" for c in _bt.stop_codons}}
@@ -26,7 +26,7 @@ def _translate(nt: str, frame: int = 0) -> str:
 # J-PHE/J-TRP, G, x, G: the FR4 motif starting at IMGT 118. FR4 runs 10 to 12
 # residues, so a hit counts only that far from the end of the translated J
 # (one either side, as in alignments.formatting._j_anchor).
-_J_FR4_MOTIF = re.compile(r"[FW]G.G")
+_J_FR4_MOTIF = J_118_MOTIFS[0]
 
 
 def _has_fr4_motif(peptide: str) -> bool:

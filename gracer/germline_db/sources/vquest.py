@@ -30,7 +30,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-from ...loci import LOCUS_TO_CHAIN
+from ...loci import ALL_LOCI, LOCUS_TO_CHAIN
 from .. import label_to_key
 from ..builder._common import _report
 from ._http import _github_headers, fetch_text, list_archive_dirs, session
@@ -54,9 +54,6 @@ _LOCUS_GENES: dict[str, tuple[str, ...]] = {
     "TRG": ("TRGV", "TRGJ"),
     "TRD": ("TRDV", "TRDJ", "TRDD"),
 }
-
-_ALL_LOCI: tuple[str, ...] = tuple(_LOCUS_GENES)
-
 
 # Archive release directory name, e.g. "2026-08-17_VQUEST_202631-1".
 _RELEASE_DIR_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})_VQUEST_(\d{6}-\d+)$")
@@ -200,7 +197,7 @@ def main(
         for item in items:
             label = item["label"]
             loci = item.get("loci")
-            loci_tuple: tuple[str, ...] = tuple(loci) if loci else _ALL_LOCI
+            loci_tuple: tuple[str, ...] = tuple(loci) if loci else ALL_LOCI
             # V-QUEST labels are directories (often taxa), not the species in
             # the FASTA headers, so requested loci pass as chains for every
             # species: naming a TCR locus overrides the human/mouse default.

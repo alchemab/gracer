@@ -150,6 +150,18 @@ def _load_db(db_json_path: Path) -> tuple[str, dict[str, Any]]:
     return makeblastdb, db
 
 
+def _fasta_entries(db: dict[str, Any], section: str, window: slice = slice(None)) -> list[str]:
+    """``>{species key}_{allele}`` FASTA records of one database.json section,
+    each sequence cut to *window* with its gaps removed; empty ones left out."""
+    return [
+        f">{label_to_key(species)}_{allele}\n{seq}"
+        for by_species in db.get(section, {}).values()
+        for species, alleles in by_species.items()
+        for allele, gapped in alleles.items()
+        if (seq := gapped[window].replace("-", ""))
+    ]
+
+
 def build(db_json_path: Path, output_dir: Path) -> None:
     """Build IgBLAST protein BLAST databases from *db_json_path* into
     *output_dir*: the build's staging directory, never the live one.
@@ -160,37 +172,13 @@ def build(db_json_path: Path, output_dir: Path) -> None:
     """
     makeblastdb, db = _load_db(db_json_path)
     output_dir.mkdir(parents=True, exist_ok=True)
-
-    v_entries: list[str] = []
-    j_entries: list[str] = []
-    d_entries: list[str] = []
-
-    for gene_type, chain_data in db.items():
-        if gene_type not in ("V", "J", "D"):
-            continue
-        for _chain_type, species_data in chain_data.items():
-            for species_label, alleles in species_data.items():
-                sp = label_to_key(species_label)
-                for allele, seq in alleles.items():
-                    header = f"{sp}_{allele}"
-                    if gene_type == "V":
-                        ungapped = seq[:108].replace("-", "")
-                        if not ungapped:
-                            continue
-                        v_entries.append(f">{header}\n{ungapped}")
-                    elif gene_type == "J":
-                        # Stored as 128-char with first 108 as gaps; J region is chars 108–127
-                        ungapped = seq[108:].replace("-", "")
-                        if ungapped:
-                            j_entries.append(f">{header}\n{ungapped}")
-                    elif gene_type == "D":
-                        ungapped = seq.replace("-", "")
-                        if ungapped:
-                            d_entries.append(f">{header}\n{ungapped}")
-
-    _run_makeblastdb(
-        makeblastdb, [(v_entries, "V"), (j_entries, "J"), (d_entries, "D")], output_dir, "prot"
-    )
+    # V and J are stored in one 128-column frame: V in the first 108, J after.
+    groups = [
+        (_fasta_entries(db, "V", slice(None, 108)), "V"),
+        (_fasta_entries(db, "J", slice(108, None)), "J"),
+        (_fasta_entries(db, "D"), "D"),
+    ]
+    _run_makeblastdb(makeblastdb, groups, output_dir, "prot")
 
 
 def build_nt(db_json_path: Path, output_dir: Path) -> None:
@@ -217,18 +205,6 @@ def build_nt(db_json_path: Path, output_dir: Path) -> None:
 
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    v_entries: list[str] = []
-    j_entries: list[str] = []
-    d_entries: list[str] = []
-
-    for nt_section, entries in (("V_nt", v_entries), ("J_nt", j_entries), ("D_nt", d_entries)):
-        for _chain_type, species_data in db.get(nt_section, {}).items():
-            for species_label, alleles in species_data.items():
-                sp = label_to_key(species_label)
-                for allele, nt_seq in alleles.items():
-                    if nt_seq:
-                        entries.append(f">{sp}_{allele}\n{nt_seq}")
-
     aux_lines: list[str] = []
     for chain, species_data in db.get("J_nt", {}).items():
         for species_label, alleles in species_data.items():
@@ -239,8 +215,7 @@ def build_nt(db_json_path: Path, output_dir: Path) -> None:
                 if line:
                     aux_lines.append(line)
 
-    _run_makeblastdb(
-        makeblastdb, [(v_entries, "V"), (j_entries, "J"), (d_entries, "D")], output_dir, "nucl"
-    )
+    groups = [(_fasta_entries(db, f"{gene}_nt"), gene) for gene in "VJD"]
+    _run_makeblastdb(makeblastdb, groups, output_dir, "nucl")
 
     (output_dir / "auxiliary.txt").write_text("\n".join(aux_lines) + "\n")

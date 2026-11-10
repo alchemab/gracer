@@ -65,7 +65,8 @@ def test_skipped_igblast_build_removes_stale_databases(monkeypatch, tmp_path):
     db = _live_db(tmp_path, monkeypatch, igblast=True)
     staged = _staged_build(tmp_path, igblast=False)
     monkeypatch.setattr(pipeline.shutil, "which", lambda name: None)
-    pipeline._build_igblast_dbs(staged)
+    with pytest.warns(GracerWarning, match="removing the previous IgBLAST databases"):
+        pipeline._build_igblast_dbs(staged)
     pipeline._install(staged)
     assert not (db / "igblast").exists() and not (db / "igblast_nt").exists()
     assert (db / "database.json").read_text() == "new"
@@ -1353,7 +1354,8 @@ class TestLockfileMismatchAdvice:
         cfg = {"custom_fasta": [{"path": "mine.fa", "sha256": "0" * 64}]}
         with pytest.raises(DatabaseError, match="rerun with --allow-mismatch"):
             _plan_custom_fasta(cfg, tmp_path, [])
-        (planned,) = _plan_custom_fasta(cfg, tmp_path, [], allow_mismatch=True)
+        with pytest.warns(GracerWarning, match="Building from it anyway"):
+            (planned,) = _plan_custom_fasta(cfg, tmp_path, [], allow_mismatch=True)
         assert planned.recorded_sha256 == "0" * 64 != planned.sha256
 
     def test_cause_names_the_changed_custom_fasta_not_upstream(self, tmp_path):
@@ -1365,7 +1367,8 @@ class TestLockfileMismatchAdvice:
             "gene_db": {"enabled": False},
             "custom_fasta": [{"path": "mine.fa", "sha256": "0" * 64}],
         }
-        planned = _plan_custom_fasta(cfg, tmp_path, [], allow_mismatch=True)
+        with pytest.warns(GracerWarning, match="Building from it anyway"):
+            planned = _plan_custom_fasta(cfg, tmp_path, [], allow_mismatch=True)
 
         class Plan:
             custom_fasta = planned

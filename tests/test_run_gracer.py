@@ -569,7 +569,7 @@ class TestRestrictDefaultFollowsScheme:
 
 class TestRestrictAcceptsAnyIterable:
     """`restrict` takes any array-like of chain letters. A list used to reach
-    `_spans_buckets` and the igblast path unconverted and fail on `list &
+    the pre-classifier rule and the igblast path unconverted and fail on `list &
     frozenset`; spanning several chain classes is the case that hit it. A bare
     string is refused rather than split into letters."""
 

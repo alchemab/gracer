@@ -26,6 +26,8 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Any
 
+from ..numbering.compact import _CompactNumbering
+
 _TETRAD_BY_SCHEME: dict[str, tuple[int, int, int, int]] = {
     "imgt": (42, 49, 50, 52),
     "kabat": (37, 44, 45, 47),
@@ -56,46 +58,28 @@ def _blosum62() -> Any:
     return substitution_matrices.load("BLOSUM62")
 
 
-def _vhh_score(m: Any, aa: str, refs: tuple[str, ...]) -> float:
-    """Best BLOSUM62 similarity of aa against any canonical VHH residue at this position."""
-    return max(float(m[aa, r]) for r in refs)
-
-
-@lru_cache(maxsize=1)
-def _margin_ranges() -> tuple[tuple[float, float], ...]:
-    """Per-position (min_margin, max_margin) over the 20 std amino acids."""
-    m = _blosum62()
-    ranges: list[tuple[float, float]] = []
-    for vhh_refs, vh_ref in zip(_REF_VHH, _REF_VH):
-        margins = [_vhh_score(m, a, vhh_refs) - float(m[a, vh_ref]) for a in _STD_AAS]
-        ranges.append((min(margins), max(margins)))
-    return tuple(ranges)
-
-
 @lru_cache(maxsize=1)
 def _position_tables() -> tuple[dict[str, float], ...]:
     """Per tetrad position: residue → its normalised [-1, +1] contribution,
     precomputed for every residue in the BLOSUM62 alphabet.
 
-    Scoring a domain then costs four dict lookups instead of Biopython
-    matrix indexing per reference residue — that indexing was ~70 µs per
-    output row, a quarter of the whole AIRR row build. The arithmetic is the
-    same expression evaluated once per residue, so results are bit-identical.
+    A residue's raw margin is its best BLOSUM62 similarity to a canonical VHH
+    residue minus its similarity to the VH one; it is clamped to, and scaled
+    over, the margins of the 20 standard amino acids. Scoring a domain then
+    costs four dict lookups instead of Biopython matrix indexing per
+    reference residue, which was ~70 µs per output row.
     """
     m = _blosum62()
-    ranges = _margin_ranges()
     tables: list[dict[str, float]] = []
-    for i, (vhh_refs, vh_ref) in enumerate(zip(_REF_VHH, _REF_VH)):
-        lo, hi = ranges[i]
-        table: dict[str, float] = {}
-        for aa in m.alphabet:
-            raw = _vhh_score(m, aa, vhh_refs) - float(m[aa, vh_ref])
-            if raw < lo:
-                raw = lo
-            elif raw > hi:
-                raw = hi
-            table[aa] = 2.0 * (raw - lo) / (hi - lo) - 1.0
-        tables.append(table)
+    for vhh_refs, vh_ref in zip(_REF_VHH, _REF_VH):
+        raw = {
+            aa: max(float(m[aa, r]) for r in vhh_refs) - float(m[aa, vh_ref]) for aa in m.alphabet
+        }
+        lo = min(raw[aa] for aa in _STD_AAS)
+        hi = max(raw[aa] for aa in _STD_AAS)
+        tables.append(
+            {aa: 2.0 * (min(max(v, lo), hi) - lo) / (hi - lo) - 1.0 for aa, v in raw.items()}
+        )
     return tuple(tables)
 
 
@@ -115,9 +99,6 @@ def compute_vhh_score(numbering: Any, scheme: str, chain_type: str) -> float | N
     if positions is None:
         return None
 
-    from ..numbering.compact import _CompactNumbering
-
-    targets = set(positions)
     residues: dict[int, str] = {}
     if isinstance(numbering, _CompactNumbering):
         # Last non-gap occurrence of each hallmark position (dict-overwrite
@@ -132,6 +113,7 @@ def compute_vhh_score(numbering: Any, scheme: str, chain_type: str) -> float | N
             if i >= 0:
                 residues[p] = chr(aa_bytes[i])
     else:
+        targets = set(positions)
         for (pos, _ins), aa in numbering:
             if pos in targets and aa != "-":
                 residues[pos] = aa

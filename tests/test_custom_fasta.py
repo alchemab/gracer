@@ -184,7 +184,6 @@ class TestProcessCustomFasta:
 
         records = read_alignment(
             tmp_path / "fasta" / "Felis_catus_HV.fasta",
-            read_all=True,
             region_name="V-REGION",
             exclude_pseudogenes=True,
             exclude_partial="5prime",
@@ -421,7 +420,7 @@ class TestFormatAlignmentsCustomSpecies:
 
         reported: list[str] = []
         with _reporting(reported.append):
-            records = read_alignment(fasta, region_name="J-REGION", read_all=True)
+            records = read_alignment(fasta, region_name="J-REGION")
 
         assert records[("Felis catus", "IGHJ1*01")] == other
         out = "\n".join(reported)
@@ -636,7 +635,6 @@ class TestCustomFastaWritesWhatTheBuildKeeps:
 
         return read_alignment(
             path,
-            read_all=True,
             region_name=region,
             exclude_pseudogenes=True,
             exclude_partial="5prime",
@@ -994,9 +992,7 @@ class TestUnreadableInput:
 
         out = tmp_path / "out" / "fasta" / "Homo_sapiens_HV.fasta"
         assert f">{header}" in out.read_bytes().decode("utf-8")
-        assert list(read_alignment(out, read_all=True, region_name="V-REGION")) == [
-            ("Homo sapiens", "IGHV1-1*01")
-        ]
+        assert list(read_alignment(out, region_name="V-REGION")) == [("Homo sapiens", "IGHV1-1*01")]
 
 
 class TestBuildFiltersApplyFirst:

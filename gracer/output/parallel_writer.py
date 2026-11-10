@@ -139,8 +139,7 @@ def _format_part_job(args: tuple[Any, ...]) -> Any:
     which is a valid gzip file, so compression runs in the pool rather than
     in the parent.
     """
-    part_path, out_path, fmt, sep, meta_cols, pos_cols, *rest = args
-    compress = rest[0] if rest else None
+    part_path, out_path, fmt, sep, meta_cols, pos_cols, compress = args
     cols = _read_part(str(part_path))
     if fmt == "parquet":
         import pyarrow.parquet as pq
@@ -159,14 +158,14 @@ def _encode_part(text: str, compress: str | None) -> bytes:
     return data
 
 
-def _open_output(outfile: str, binary: bool) -> Any:
-    """Context manager for a delimited output: stdout for ``"-"``, gzip for a
-    ``.gz`` path (level 6, gzip(1)'s default), else a buffered file."""
+def _open_output(outfile: str) -> Any:
+    """Binary context manager for a delimited output: stdout for ``"-"``, gzip
+    for a ``.gz`` path (level 6, gzip(1)'s default), else a buffered file."""
     if outfile == "-":
-        return contextlib.nullcontext(sys.stdout.buffer if binary else sys.stdout)
+        return contextlib.nullcontext(sys.stdout.buffer)
     if outfile.lower().endswith(".gz"):
-        return gzip.open(outfile, "wb" if binary else "wt", compresslevel=6)
-    return open(outfile, "wb" if binary else "w", buffering=1 << 20)
+        return gzip.open(outfile, "wb", compresslevel=6)
+    return open(outfile, "wb", buffering=1 << 20)
 
 
 def _merge_parquet_parts(
@@ -342,9 +341,7 @@ def _write_formatted(
         return
     # Parts compressed in the pool are gzip members already, so the file
     # takes them as they are.
-    sink = (
-        open(outfile, "wb", buffering=1 << 20) if compress else _open_output(outfile, binary=True)
-    )
+    sink = open(outfile, "wb", buffering=1 << 20) if compress else _open_output(outfile)
     with sink as out:
         out.write(_encode_part(header + "\n", compress))
         for blob in formatted:

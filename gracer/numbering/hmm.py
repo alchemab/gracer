@@ -284,7 +284,6 @@ def _select_domains(
     hit_pairs: list[tuple[str, Any]],
     seq_len: int,
     score_threshold: float,
-    hmmer_species: list[str] | None,
 ) -> _Selection:
     """One query's hits and domains from its (hmm_name, hit) pairs (hmmscan's
     per-sequence hits, or hmmsearch's pivoted per sequence), before
@@ -294,15 +293,12 @@ def _select_domains(
     if not all_triples:
         return [], [], top_score, seq_len
 
-    species = species_filter(hmmer_species)
-
+    # No species check here: _get_hmms loaded only the requested species' HMMs.
     candidates: list[_DomainRecord] = []
     for name, hit, domain in all_triples:
         if domain.score < score_threshold:
             continue
         hmm_species, chain = _split_hmm_name(name)
-        if species and hmm_species not in species:
-            continue
         aln = domain.alignment
         candidates.append(
             _DomainRecord(
@@ -480,7 +476,7 @@ def run_hmmer(
 
     return _finish_queries(
         [
-            _select_domains(pairs, len(seq), score_threshold, hmmer_species)
+            _select_domains(pairs, len(seq), score_threshold)
             for pairs, (_, seq) in zip(per_seq_pairs, sequence_list)
         ]
     )

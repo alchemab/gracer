@@ -558,7 +558,7 @@ class TestWriteFastas:
 
         fasta = tmp_path / "fasta" / "Homo_sapiens_HV.fasta"
         assert header in fasta.read_bytes().decode("utf-8")
-        assert read_alignment(fasta, read_all=True, region_name="V-REGION") == {
+        assert read_alignment(fasta, region_name="V-REGION") == {
             ("Homo sapiens", "IGHV1-2*01"): "MKVS"
         }
         assert read_nt_alignment(tmp_path / "fasta_nt" / "Homo_sapiens_HV.fasta") == {
@@ -1007,7 +1007,7 @@ class TestPartialFlag:
 
         _split_and_write(self._FASTA, output_dir=tmp_path)
         (fasta,) = (tmp_path / "fasta").glob("*KV.fasta")
-        alleles = read_alignment(fasta, read_all=True, region_name="V-REGION", exclude_partial=mode)
+        alleles = read_alignment(fasta, region_name="V-REGION", exclude_partial=mode)
         assert {allele[-3:] for _, allele in alleles} == kept
 
     def test_nt_germlines_follow_the_build_filters(self, tmp_path):

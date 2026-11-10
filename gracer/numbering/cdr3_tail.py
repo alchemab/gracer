@@ -86,7 +86,6 @@ def extend_cdr3_to_j_motif(
     # Keep everything up to the insertion anchor; the J share is re-laid.
     past = np.flatnonzero(state <= _CDR3_INSERT_AT)
     keep = int(past[-1]) + 1 if len(past) else 0
-    keep = len(state) - int(np.argmax(state[::-1] <= _CDR3_INSERT_AT)) if len(past) else 0
     head = state_vector.data[:, :keep]
     head_res = head[2][head[2] >= 0]
     resume = int(head_res[-1]) + 1 if len(head_res) else cdr3_si

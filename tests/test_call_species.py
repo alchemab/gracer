@@ -151,4 +151,4 @@ def _spec_for(domain, seq, imgt_state_vector):
     from gracer.annotation.germline import _DomainSpec
 
     sv = imgt_state_vector(domain.numbering, domain.start, domain.end)
-    return _DomainSpec(sv, seq, domain.chain_type, "", sp_hint=HS)
+    return _DomainSpec(sv, seq, domain.chain_type, "")

@@ -56,15 +56,14 @@ class _DHit:
 
 
 class _DomainSpec(NamedTuple):
-    """Input row for _batch_germline_assignment. ``sp_hint`` (the species of
-    the winning HMM) is not read: V alleles of every allowed species compete,
-    and J, D and C follow the V call's species."""
+    """Input row for _batch_germline_assignment. It carries no species: V
+    alleles of every allowed species compete, whatever the aligner's best
+    profile was, and J, D and C follow the V call's species."""
 
     state_vector: StateVector
     sequence: str
     chain_type: str
     c_tail_aa: str
-    sp_hint: str | None = None
 
 
 def _imgt_cdr3(entry: _DomainSpec) -> str:
@@ -1076,9 +1075,8 @@ def _batch_germline_assignment(
     """
     Vectorised germline assignment for a list of _DomainSpec inputs.
 
-    V scoring competes across all allowed_species regardless of sp_hint, so the
-    best-identity V-gene determines the species label independently of what the HMM
-    alignment picked.  J/D/C scoring then follows the winning V species as before.
+    V scoring competes across all allowed_species, so the best-identity V-gene
+    determines the species label independently of what the HMM alignment picked.  J/D/C scoring then follows the winning V species as before.
     With ``fill_fwr1``, a domain that starts inside FWR1 also gets the missing
     residues from its V call (see _fwr1_fill). With ``mutations``, each V and
     J call also lists the positions where the domain differs from it, by IMGT

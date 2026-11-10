@@ -706,9 +706,6 @@ def _stream_iter(
     # input, or one the count undercounts (CR-only line endings), spawns once
     # the running count justifies two workers and grows from there.
     hint = _total_hint or 0
-    # pyhmmer threads its own scan on the main process; the nw kernel call is
-    # single-threaded, so the serial nw path always runs at ncpu=1.
-    serial_ncpu = ncpu if backend == "hmmer" else 1
     pool: _GrowingPool | None = None
     seen_unique = 0
     # One pooled batch stays queued while the previous one is collected and
@@ -749,7 +746,7 @@ def _stream_iter(
                 unique_seqs,
                 backend,
                 pre_profiles,
-                serial_ncpu,
+                ncpu,
                 score_threshold,
                 opts,
             )

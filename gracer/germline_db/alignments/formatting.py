@@ -37,7 +37,6 @@ from typing import Any
 
 from Bio import SeqIO
 
-from ...paths import PIPELINE_DIR
 from .. import key_to_label, label_to_key
 from .._imgt import (
     GERMLINE_AA_CHARS,
@@ -49,8 +48,6 @@ from .._imgt import (
 )
 from ..builder._common import _examples, _report
 from . import regap
-
-_DEFAULT_BASE = PIPELINE_DIR
 
 # Known species in a fixed order, ahead of any other species found in fasta/
 # (see main). The order is load-bearing: it sets the order of database.json and
@@ -78,7 +75,6 @@ Alignments = dict[tuple[str, str], GeneDict]
 
 def read_alignment(
     input_file: str | Path,
-    read_all: bool = False,
     region_name: str = "",
     exclude_pseudogenes: bool = False,
     exclude_partial: str = "none",
@@ -90,8 +86,8 @@ def read_alignment(
     with a different region is an error, unless all records so far shared
     that region (TR files pass ``""`` and so accept any one region), or the
     file holds C genes, whose records span several regions (CH1, CH2, ...)
-    and are kept only when near-complete. *read_all* keeps every allele
-    rather than only ``*01``. *exclude_partial* is one of
+    and are kept only when near-complete. Every allele is kept, not only
+    ``*01``. *exclude_partial* is one of
     :data:`._imgt.PARTIAL_MODES`. An allele seen twice with different
     sequences keeps the later one, with a warning. A header without the
     first five IMGT fields (accession to region) is skipped as malformed.
@@ -114,8 +110,6 @@ def read_alignment(
                         exclude_pseudogenes,
                         exclude_partial,
                     ):
-                        continue
-                    if not read_all and fields["allele"].split("*")[-1].strip() != "01":
                         continue
                     if set(sequence) - allowed:
                         continue
@@ -365,7 +359,8 @@ def write_germlines(
     j_nt: Alignments | None = None,
     d_nt: Alignments | None = None,
     j_cdr3: Alignments | None = None,
-    curated_path: str | Path | None = None,
+    *,
+    curated_path: str | Path,
 ) -> None:
     # J before V: the key order is part of database.json, and so of every
     # lockfile's reproducibility.
@@ -426,27 +421,25 @@ def write_germlines(
 
 def output_json_lookup(
     all_gene_alignments: dict[str, Any],
-    path: str | Path | None = None,
+    path: str | Path,
 ) -> None:
-    path = Path(path) if path else _DEFAULT_BASE / "alignments"
-    filename = path / "database.json"
+    filename = Path(path) / "database.json"
     with open(filename, "w") as outfile:
         json.dump(all_gene_alignments, outfile, indent=2)
 
 
 def main(
-    work_dir: str | Path | None = None,
+    work_dir: str | Path,
     exclude_pseudogenes: bool = False,
     exclude_partial: str = "none",
 ) -> dict[str, dict[str, str]]:
     """
     *work_dir* – working directory containing fasta/ and alignments/ subdirectories.
-                 Defaults to the directory containing this file (useful when run standalone).
 
     Writes database.json and returns the putative V-J alignments the HMMs
     are built from (see putative_alignments).
     """
-    base = Path(work_dir) if work_dir else _DEFAULT_BASE
+    base = Path(work_dir)
     fasta_path = base / "fasta"
     curated_path = base / "alignments"
 
@@ -492,7 +485,6 @@ def main(
                     alleles = read_alignment(
                         fasta_path / f"{species}_{chain_type}{gene}.fasta",
                         region_name=f"{gene}-REGION" if use_region else "",
-                        read_all=True,
                         exclude_pseudogenes=exclude_pseudogenes,
                         exclude_partial=exclude_partial,
                     )
@@ -517,7 +509,6 @@ def main(
                     store[(species, chain_type)] = read_alignment(
                         gene_fasta,
                         region_name=region_name,
-                        read_all=True,
                         exclude_pseudogenes=exclude_pseudogenes,
                         exclude_partial=exclude_partial,
                         allow_stops=gene == "D",

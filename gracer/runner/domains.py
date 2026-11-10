@@ -680,7 +680,6 @@ def number_sequences_from_alignment(
                         ct,
                         # Set below, once the next domain is known.
                         c_tail_aa="",
-                        sp_hint=details["species"],
                     ),
                 )
             )

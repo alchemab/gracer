@@ -264,7 +264,7 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
                 nt_output_dir=tmpdir,
                 pre_resolved=pre_resolved or None,
             )
-        ogrdb_written, ogrdb_set_versions = result if result else (set(), {})
+        ogrdb_written, ogrdb_set_versions = result
 
     # ── Step 1c: V-QUEST reference directory ────────────────────────────────
     # Runs after gene_db so higher-priority sources win on species overlap.

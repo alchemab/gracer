@@ -111,6 +111,7 @@ def test_interrupted_igblast_build_leaves_the_live_database(monkeypatch, tmp_pat
 @pytest.fixture
 def mid_install():
     """The test database as a build leaves it while swapping a new one in."""
+    DB_DIR.mkdir(parents=True, exist_ok=True)
     marker = DB_DIR / ".install-incomplete"
     marker.touch()
     yield

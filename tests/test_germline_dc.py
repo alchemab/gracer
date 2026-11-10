@@ -7,7 +7,7 @@ spawned pool workers load their own tables and would not see the injection.
 """
 
 import pytest
-from _data import VH, VL
+from _data import SCFV, VH, VL
 
 import gracer.runner.notices as notices
 from gracer import GracerWarning, number
@@ -87,7 +87,7 @@ class TestCGeneCall:
         assert dom.c_call is None
 
     def test_scfv_linker_and_second_domain_are_not_a_c_region(self, human_c_references):
-        (result,) = number([VH + "GGGGS" * 3 + VL], ncpu=1, assign_c_gene=True)
+        (result,) = number([SCFV], ncpu=1, assign_c_gene=True)
         assert [d.chain_type for d in result.domains] == ["H", "K"]
         assert result.domains[0].c_call is None
         assert "c_region_seq" not in result.domains[0].germlines

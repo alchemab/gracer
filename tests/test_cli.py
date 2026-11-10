@@ -5,17 +5,15 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-from _data import SEQUENCES_DIR, parse_fasta
+from _data import CORPUS, parse_fasta
 from typer.testing import CliRunner
 
 from gracer.cli import app
 
 runner = CliRunner()
 
-_all_entries: list[tuple[str, str]] = []
-for _fasta in sorted(SEQUENCES_DIR.glob("*.fasta")):
-    for _header, _seq in parse_fasta(_fasta):
-        _all_entries.append((f"{_fasta.stem}_{_header.split()[0]}", _seq))
+# The lysozyme header has spaces; its first word names it.
+_all_entries = [(f"{stem}_{header.split()[0]}", seq) for stem, header, seq in CORPUS]
 
 NAMES = [name for name, _ in _all_entries]
 SEQUENCES = [seq for _, seq in _all_entries]

@@ -10,7 +10,7 @@ it is not.
 from __future__ import annotations
 
 import pytest
-from _data import BLV1H12_VH, BOV2_VH, LYSOZYME, VH, VL, point_mutants
+from _data import BLV1H12_VH, BOV2_VH, LYSOZYME, SCFV, VH, VL, point_mutants
 
 import gracer.runner.core as runner
 import gracer.runner.pool as gracer_pool
@@ -210,7 +210,7 @@ _STREAM_SEQS = (
     point_mutants(VH, "RRDYRFDMGFDY", 20)
     + point_mutants(VH, "RRDYRFDMGFDY", 20, offset=5)
     + point_mutants(VL, "QHSRDLPLT", 20)
-    + [VH, LYSOZYME, VH + "GGGGSGGGGSGGGGS" + VL]
+    + [VH, LYSOZYME, SCFV]
 )
 
 

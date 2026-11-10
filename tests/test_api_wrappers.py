@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-from _data import LYSOZYME, VH, VL, run_python
+from _data import LYSOZYME, SCFV, VH, VL, run_python
 
 from gracer import (
     SequenceResult,
@@ -180,7 +180,7 @@ class TestAnnotateDataframe:
         assert list(out["locus"]) == ["IGH", "IGK"]
 
     def test_multi_domain_rows_expand_in_input_order(self):
-        scfv = VH + "GGGGSGGGGSGGGGS" + VL
+        scfv = SCFV
         df = pd.DataFrame({"sequence_aa": [VL, scfv, VH], "tag": [1, 2, 3]}, index=[7, 3, 5])
         out = number_dataframe(df, backend="hmmer")
         assert list(out.index) == [0, 1, 2, 3]
@@ -761,9 +761,6 @@ class TestRunGracerFromFile:
         # Aligned once, but each occurrence is its own result carrying its own ID.
         assert [r.sequence_id for r in results] == [0, 1]
         assert results[0] is not results[1]
-
-
-SCFV = VH + "GGGGSGGGGSGGGGS" + VL
 
 
 def _reference_annotate(seqs, outfile, annotate_regions=False, **kw):

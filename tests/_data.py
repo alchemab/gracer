@@ -70,6 +70,10 @@ VH = corpus_sequence("pembrolizumab", "vh")
 VL = corpus_sequence("pembrolizumab", "vl")
 # Human lysozyme C: the non-antibody negative control.
 LYSOZYME = parse_fasta(SEQUENCES_DIR / "human_lysozyme_c.fasta")[0][1]
+SCFV = VH + "GGGGS" * 3 + VL
+# Every record of the test corpus as (file stem, header, sequence), files in
+# name order.
+CORPUS = [(f.stem, h, s) for f in sorted(SEQUENCES_DIR.glob("*.fasta")) for h, s in parse_fasta(f)]
 # Bovine ultralong VH domains (PDB SEQRES, trimmed to the VH), with IMGT CDR3s
 # of 61 and 63 residues: either side of the 62 that Chothia/Kabat/Martin can
 # number on H100 with the A-Z and AA-ZZ insertion codes.

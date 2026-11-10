@@ -2,15 +2,12 @@ from unittest.mock import patch
 
 import numpy as np
 import pytest
-from _data import SEQUENCES_DIR, VH, VL, parse_fasta, rejected_before_input, run_python
+from _data import CORPUS, VH, VL, corpus_sequence, rejected_before_input, run_python
 
 from gracer import DatabaseError, GracerWarning, SequenceResult, number
 from gracer.numbering import StateVector
 
-_all_entries: list[tuple[str, str, str]] = []
-for _fasta in sorted(SEQUENCES_DIR.glob("*.fasta")):
-    for _header, _seq in parse_fasta(_fasta):
-        _all_entries.append((_fasta.stem, _header, _seq))
+_all_entries = CORPUS
 
 SEQUENCES = [seq for _, _, seq in _all_entries]
 
@@ -576,8 +573,8 @@ class TestRestrictAcceptsAnyIterable:
     frozenset`; spanning several chain classes is the case that hit it. A bare
     string is refused rather than split into letters."""
 
-    _VH = next(s for _, h, s in _all_entries if h == "vh")
-    _VL = next(s for _, h, s in _all_entries if h == "vl")
+    _VH = corpus_sequence("adalimumab", "vh")
+    _VL = corpus_sequence("adalimumab", "vl")
 
     @pytest.mark.parametrize(
         "restrict",
@@ -725,8 +722,6 @@ def test_hmmer_worker_task_leaves_no_pyhmmer_garbage():
     that, ~20 MB a worker piled up."""
     import gc
 
-    from _data import VH
-
     from gracer.runner.workers import _hmm_align_and_number_worker, _NumberOpts
 
     opts = _NumberOpts("imgt", frozenset({"H"}), False, False, False, None, False, None)
@@ -866,8 +861,7 @@ def test_usual_j_end_loads_the_database_before_caching(tmp_path):
 def test_leader_before_a_full_length_vh_is_not_numbered(leader):
     """A His-tag or pelB leader before a complete VH: the domain still starts
     at IMGT 1 on the VH's first residue."""
-    vh = parse_fasta(SEQUENCES_DIR / "pembrolizumab.fasta")[0][1]
-    (d,) = number([leader + vh], ncpu=1)[0].domains
+    (d,) = number([leader + VH], ncpu=1)[0].domains
     assert d.start == len(leader)
     first = next((p, a) for p, a in d.numbering if a != "-")
-    assert first == ((1, " "), vh[0])
+    assert first == ((1, " "), VH[0])

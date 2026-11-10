@@ -18,7 +18,6 @@ import pytest
 
 from gracer.output.regions import (
     _POS_TO_LABEL_ID,
-    _POS_TO_REGION,
     _REGION_DEFS,
     REGION_LABELS,
     extract_regions,
@@ -206,7 +205,7 @@ class TestTableIsStructurallySound:
 
         A gap would silently drop residues from every region string; an overlap
         would assign one residue to two regions, and which one won would depend
-        on dict order in the _POS_TO_REGION precompute.
+        on the order _POS_TO_LABEL_ID was filled in.
         """
         spans = [_REGION_DEFS[key][label] for label in REGION_LABELS]
         for start, end in spans:
@@ -215,34 +214,24 @@ class TestTableIsStructurallySound:
             assert next_start == end + 1, f"{key}: {end} -> {next_start} is not contiguous"
 
 
-class TestDerivedLookupsAgreeWithTheTable:
-    """The two precomputed lookups are caches of _REGION_DEFS, built at import.
+def _defined_positions(key: str) -> list[int]:
+    return [p for start, end in _REGION_DEFS[key].values() for p in range(start, end + 1)]
 
-    They are what `extract_regions` actually reads, so a table edit that failed
-    to propagate would leave the tests above green and the output wrong.
-    """
 
-    @pytest.mark.parametrize("key", sorted(EXPECTED))
-    def test_pos_to_region_covers_exactly_the_defined_positions(self, key):
-        expected = {
-            pos: label
-            for label, (start, end) in _REGION_DEFS[key].items()
-            for pos in range(start, end + 1)
-        }
-        assert _POS_TO_REGION[key] == expected
+class TestDerivedLookupAgreesWithTheTable:
+    """The byte table is a cache of _REGION_DEFS, built at import, and what
+    `extract_regions` actually reads, so a table edit that failed to propagate
+    would leave the tests above green and the output wrong."""
 
     @pytest.mark.parametrize("key", sorted(EXPECTED))
-    def test_label_id_byte_table_agrees(self, key):
-        table = _POS_TO_LABEL_ID[key]
-        assert len(table) == 256
-        for pos, label in _POS_TO_REGION[key].items():
-            if pos < 256:
-                assert table[pos] == REGION_LABELS.index(label)
-        # Positions past the scheme's last region must be "no region" (0xff),
-        # otherwise a stray high position would be folded into fwr1 (id 0).
-        last = max(_POS_TO_REGION[key])
-        for pos in range(last + 1, 256):
-            assert table[pos] == 0xFF, f"{key}: position {pos} maps to {table[pos]}"
+    def test_label_id_byte_table_covers_exactly_the_defined_positions(self, key):
+        expected = [0xFF] * 256
+        for label, (start, end) in _REGION_DEFS[key].items():
+            for pos in range(start, end + 1):
+                expected[pos] = REGION_LABELS.index(label)
+        # Positions past the last region stay "no region" (0xff): a stray high
+        # position would otherwise be folded into fwr1 (id 0).
+        assert list(_POS_TO_LABEL_ID[key]) == expected
 
 
 class TestPairingsMatchTheirPublishedSource:
@@ -303,14 +292,14 @@ class TestExtractRegionsHonoursTheBoundaries:
     def test_each_residue_lands_in_the_region_its_position_defines(self, scheme, chain_type, key):
         # One residue at every defined position, so each region must come back
         # with exactly as many residues as its span is wide.
-        numbering = [((pos, " "), "A") for pos in sorted(_POS_TO_REGION[key])]
+        numbering = [((pos, " "), "A") for pos in _defined_positions(key)]
         regions = extract_regions(numbering, scheme, chain_type)
         for label, (start, end) in _REGION_DEFS[key].items():
             assert len(regions[label]) == end - start + 1, label
 
     def test_gaps_are_excluded_but_do_not_shift_the_split(self):
         key = "imgt"
-        numbering = [((pos, " "), "-" if pos % 2 else "A") for pos in sorted(_POS_TO_REGION[key])]
+        numbering = [((pos, " "), "-" if pos % 2 else "A") for pos in _defined_positions(key)]
         regions = extract_regions(numbering, "imgt", "H")
         for label, (start, end) in _REGION_DEFS[key].items():
             expected = sum(1 for pos in range(start, end + 1) if pos % 2 == 0)

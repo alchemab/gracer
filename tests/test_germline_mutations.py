@@ -65,10 +65,11 @@ def test_x_is_not_a_mutation():
 
 
 @pytest.mark.offline
-def test_state_matrix_upper_cases_letters_only():
-    # Clearing bit 5 upper-cases a letter but turns '*' into a newline.
+def test_state_matrix_keeps_residues_as_given():
+    # io upper-cases input; a stop must reach the matrix as '*', not changed
+    # by any further case folding (clearing bit 5 turned it into a newline).
     sv = StateVector.from_pairs([((i + 1, "m"), i) for i in range(4)])
-    rows = germline._build_state_matrix([germline._DomainSpec(sv, "qv*X", "H", "")])
+    rows = germline._build_state_matrix([germline._DomainSpec(sv, "QV*X", "H", "")])
     assert rows[0][:4].tobytes() == b"QV*X"
 
 

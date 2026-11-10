@@ -377,9 +377,8 @@ def _build_state_matrix(domains: Sequence[_DomainSpec]) -> np.ndarray:
     data = np.concatenate([d.state_vector.data for d in domains], axis=1)
     lens = [len(d.state_vector) for d in domains]
     row = np.repeat(np.arange(len(domains)), lens)
-    # bytes.upper() changes a-z only; clearing bit 5 would also turn a
-    # matched stop '*' into a newline.
-    joined = "".join(d.sequence for d in domains).encode("latin-1").upper()
+    # Residues as given: io upper-cases every input on the way in.
+    joined = "".join(d.sequence for d in domains).encode("latin-1")
     seq = np.frombuffer(joined, dtype=np.uint8)
     seq_off = np.cumsum([0] + [len(d.sequence) for d in domains[:-1]])
     state, kind, si = data[0], data[1], data[2]
@@ -636,13 +635,12 @@ def _score_d_genes(
         return None, None
     table = tables[0]
 
-    cdr3 = cdr3_aa.upper()
-    lo = _germline_explained(cdr3, v_tail, from_end=False)
-    hi = len(cdr3) - _germline_explained(cdr3[lo:], j_head, from_end=True)
+    lo = _germline_explained(cdr3_aa, v_tail, from_end=False)
+    hi = len(cdr3_aa) - _germline_explained(cdr3_aa[lo:], j_head, from_end=True)
     min_score = _D_MIN_SCORE[chain_type]
     if hi - lo < min_score:
         return None, None
-    region = cdr3[lo:hi]
+    region = cdr3_aa[lo:hi]
     score_matrix, cumulative = _d_scores(region, table)
     rows, cols = np.nonzero(score_matrix >= min_score)
     if not len(rows):
@@ -688,9 +686,8 @@ def _score_c_gene(
     if not length_groups:
         return None, 0.0, "", []
 
-    tail_upper = c_tail_aa.upper()
-    tail_len = len(tail_upper)
-    tail_arr = np.frombuffer(tail_upper.encode("ascii"), dtype=np.uint8)
+    tail_len = len(c_tail_aa)
+    tail_arr = np.frombuffer(c_tail_aa.encode("ascii"), dtype=np.uint8)
 
     best_allele: str | None = None
     best_identity = 0.0
@@ -708,7 +705,7 @@ def _score_c_gene(
         if identity > best_identity:
             best_identity = identity
             best_allele = group["alleles"][best_idx]
-            best_window = tail_upper[:n]
+            best_window = c_tail_aa[:n]
             tied = {}
         if identity == best_identity and best_identity > 0.0:
             for ai in np.where(identities == identity)[0]:
@@ -1154,7 +1151,7 @@ def _batch_germline_assignment(
         if v_hit is None and j_hit is None:
             continue
         # One CDR3 and germline-end lookup serves the V/J shares and the D call.
-        cdr3_aa = _imgt_cdr3(entry).upper()
+        cdr3_aa = _imgt_cdr3(entry)
         v_tail, j_head = _cdr3_germline_ends(chain_type, v_hit, j_hit)
         _cdr3_shares(results[idx], cdr3_aa, v_tail, j_head, v_hit, j_hit)
         if v_hit is None:

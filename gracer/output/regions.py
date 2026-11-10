@@ -206,25 +206,16 @@ SCHEME_CDR_DEFINITION: dict[str, str] = {
 }
 
 
-# Pre-built pos→label lookup per scheme key — avoids an O(7) scan per position at call time.
-_POS_TO_REGION: dict[str, dict[int, str]] = {}
-for _key, _rdef in _REGION_DEFS.items():
-    _lookup: dict[int, str] = {}
-    for _label, (_start, _end) in _rdef.items():
-        for _p in range(_start, _end + 1):
-            _lookup[_p] = _label
-    _POS_TO_REGION[_key] = _lookup
-
-# 256-byte translation table per scheme: index = IMGT position (uint8),
-# value = region id 0-6 (index into REGION_LABELS) or 0xff for "no region".
-# Used by extract_regions to convert a pos-byte array into a label-id byte
-# array via bytes.translate — one C call replaces per-position dict lookups.
-_LABEL_ID_BY_LABEL: dict[str, int] = {label: i for i, label in enumerate(REGION_LABELS)}
+# 256-byte translation table per scheme key: index = position (uint8), value =
+# region id 0-6 (index into REGION_LABELS) or 0xff for "no region".
+# extract_regions turns a compact numbering's position bytes into region ids
+# with one bytes.translate, and indexes it per position for a list numbering.
 _POS_TO_LABEL_ID: dict[str, bytes] = {}
-for _key, _pos_to_region in _POS_TO_REGION.items():
+for _key, _rdef in _REGION_DEFS.items():
     _tbl = bytearray(b"\xff" * 256)
-    for _pos, _label in _pos_to_region.items():
-        _tbl[_pos] = _LABEL_ID_BY_LABEL[_label]
+    for _label, (_start, _end) in _rdef.items():
+        # A slice of the region's length: a bare bytes([i]) would shrink it.
+        _tbl[_start : _end + 1] = bytes([REGION_LABELS.index(_label)]) * (_end - _start + 1)
     _POS_TO_LABEL_ID[_key] = bytes(_tbl)
 
 
@@ -293,12 +284,10 @@ def extract_regions(numbering: Any, scheme: str, chain_type: str) -> dict[str, s
     Accepts either the historical list-of-tuples numbering or a
     `_CompactNumbering` view; the compact fast-path skips reification.
     """
-    key = _region_key(scheme, chain_type)
-
+    label_tbl = _POS_TO_LABEL_ID.get(_region_key(scheme, chain_type))
+    if label_tbl is None:
+        return {}
     if isinstance(numbering, _CompactNumbering):
-        label_tbl = _POS_TO_LABEL_ID.get(key)
-        if label_tbl is None:
-            return {}
         # One C-level bytes.translate replaces per-position dict lookups.
         label_ids = numbering.pos.tobytes().translate(label_tbl)
         aa_bytes = numbering.aa
@@ -310,14 +299,9 @@ def extract_regions(numbering: Any, scheme: str, chain_type: str) -> dict[str, s
             buckets[lid].append(aa)
         return {label: buckets[i].decode("ascii") for i, label in enumerate(REGION_LABELS)}
 
-    pos_to_region = _POS_TO_REGION.get(key)
-    if pos_to_region is None:
-        return {}
-    buckets_l: dict[str, list[str]] = {label: [] for label in REGION_LABELS}
+    buckets_l: list[list[str]] = [[] for _ in REGION_LABELS]
     for (pos, _ins), aa in numbering:
-        if aa == "-":
-            continue
-        label = pos_to_region.get(pos)
-        if label is not None:
-            buckets_l[label].append(aa)
-    return {label: "".join(aas) for label, aas in buckets_l.items()}
+        lid = label_tbl[pos] if 0 <= pos < 256 else 0xFF
+        if aa != "-" and lid != 0xFF:
+            buckets_l[lid].append(aa)
+    return {label: "".join(buckets_l[i]) for i, label in enumerate(REGION_LABELS)}

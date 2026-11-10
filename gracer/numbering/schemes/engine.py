@@ -18,13 +18,12 @@ import numpy as np
 
 from ...exceptions import AlignmentError
 from .. import DELETE, INSERT, MATCH, StateVector
-from ..compact import GAP_BYTE, _CompactNumbering
+from ..compact import GAP_BYTE, NumberingList, _CompactNumbering
 from . import _base
 from ._base import _MAX_INS_LETTERS, _SMOOTH_BUF_REGION, CDR3_LAST_STATE, alphabet, gap_missing
 from .tables import _N_STATES, IMGT, Anchored, FromStart, Rule, Scheme, Symmetric
 
 _Label = tuple[int, str]
-_Pair = tuple[_Label, str]
 
 # What a rule makes of a region: new labels, or keep the aligned ones, or
 # decline the whole domain (more insertions than A–Z, AA–ZZ can code).
@@ -461,9 +460,9 @@ def _label_batch(
     return _Labelled(r_dom, r_reg, r_pos, r_code, aa, start, end, declined, bounds)
 
 
-def _regions(lab: _Labelled, d: int, n_regions: int) -> list[list[_Pair]]:
+def _regions(lab: _Labelled, d: int, n_regions: int) -> list[NumberingList]:
     """Domain ``d``'s numbered regions as pair lists."""
-    regions: list[list[_Pair]] = [[] for _ in range(n_regions)]
+    regions: list[NumberingList] = [[] for _ in range(n_regions)]
     a, b = lab.bounds[d], lab.bounds[d + 1]
     for reg, p, c, x in zip(
         lab.region[a:b].tolist(),
@@ -473,28 +472,6 @@ def _regions(lab: _Labelled, d: int, n_regions: int) -> list[list[_Pair]]:
     ):
         regions[reg].append(((p, alphabet[c]), chr(x)))
     return regions
-
-
-def _extend(
-    numbering: list[_Pair],
-    end: int | None,
-    sequence: str,
-    scheme: Scheme,
-) -> int | None:
-    """AHo's extra C-terminal position; see ``Scheme.extend_to``."""
-    ext = scheme.extend_to
-    if (
-        ext is not None
-        and numbering
-        and end is not None
-        and numbering[-1][0] == (ext - 1, " ")
-        and numbering[-1][1] != "-"
-        and end + 1 < len(sequence)
-        and sequence[end + 1] != "*"
-    ):
-        numbering.append(((ext, " "), sequence[end + 1]))
-        end += 1
-    return end
 
 
 def _repeats_a_label(
@@ -526,7 +503,7 @@ def _repeats_a_label(
     return np.array(out, dtype=np.int32)
 
 
-_Result = tuple[_CompactNumbering | list[_Pair], int | None, int | None]
+_Result = tuple[_CompactNumbering | NumberingList, int | None, int | None]
 
 
 def _number_group(
@@ -562,7 +539,10 @@ def _number_group(
     out_aa = np.where(is_gap, GAP_BYTE, lab.aa[row]).astype(np.uint8).tobytes()
     out_bounds = np.concatenate(([0], np.cumsum(width)))[lab.bounds]
 
+    # Scheme.extend_to: a domain ending on the position before it extends to
+    # the next residue, unless that is a stop (not part of the domain).
     ext = scheme.extend_to
+    tail = ext - 1 if ext is not None else -1
     results: list[_Result] = []
     ob = out_bounds.tolist()
     for d, (start, end, declined, is_slow) in enumerate(
@@ -576,6 +556,10 @@ def _number_group(
         start = None if start < 0 else start
         end = None if end < 0 else end
         a, b = ob[d], ob[d + 1]
+        seq = sequences[d]
+        at = end + 1 if tail >= 0 and end is not None and end + 1 < len(seq) else -1
+        if at > 0 and seq[at] == "*":
+            at = -1
         if declined or a == b:
             results.append(([], start, end))
         elif is_slow:
@@ -585,27 +569,22 @@ def _number_group(
                 # No insertion code left to re-code a repeated label with.
                 results.append(([], start, end))
                 continue
-            end = _extend(numbering, end, sequences[d], scheme)
+            if at > 0 and numbering and numbering[-1][0] == (tail, " ") and numbering[-1][1] != "-":
+                numbering.append(((tail + 1, " "), seq[at]))
+                end = at
             results.append((_CompactNumbering.from_pairs(numbering), start, end))
         elif (
-            ext is not None
-            and end is not None
-            and end + 1 < len(sequences[d])
-            and sequences[d][end + 1] != "*"
-            and out_pos[b - 1] == ext - 1
-            and out_ins[b - 1] == 32
-            and out_aa[b - 1] != GAP_BYTE
+            at > 0 and out_pos[b - 1] == tail and out_ins[b - 1] == 32 and out_aa[b - 1] != GAP_BYTE
         ):
-            # Scheme.extend_to: the residue after the domain takes `ext`.
             results.append(
                 (
                     _CompactNumbering(
-                        np.append(out_pos[a:b], np.uint8(ext)),
+                        np.append(out_pos[a:b], np.uint8(tail + 1)),
                         out_ins[a:b] + b" ",
-                        out_aa[a:b] + sequences[d][end + 1].encode("latin-1"),
+                        out_aa[a:b] + seq[at].encode("latin-1"),
                     ),
                     start,
-                    end + 1,
+                    at,
                 )
             )
         else:
@@ -630,7 +609,7 @@ def number_batch(
     declines the domain) and the 0-based inclusive start and end of the
     numbered stretch in its sequence.
     """
-    results: list[_Result | None] = [None] * len(svs)
+    results: dict[int, _Result] = {}
     by_scheme: dict[int, list[int]] = {}
     for i, s in enumerate(schemes):
         by_scheme.setdefault(id(s), []).append(i)
@@ -641,14 +620,14 @@ def number_batch(
             numbered = _number_group([svs[i] for i in part], [sequences[i] for i in part], scheme)
             for i, res in zip(part, numbered):
                 results[i] = res
-    return results  # type: ignore[return-value]
+    return [results[i] for i in range(len(svs))]
 
 
 def number(
     state_vector: StateVector,
     sequence: str,
     scheme: Scheme,
-) -> tuple[list[_Pair], int | None, int | None]:
+) -> tuple[NumberingList, int | None, int | None]:
     """Number one aligned domain: the gapped ``((position, insertion), aa)``
     pairs (empty when the scheme declines it) and the 0-based inclusive start
     and end of the numbered stretch in ``sequence``."""
@@ -660,7 +639,7 @@ def scheme_regions(
     state_vector: StateVector,
     sequence: str,
     scheme: Scheme,
-) -> tuple[list[list[_Pair]] | None, int | None, int | None]:
+) -> tuple[list[NumberingList] | None, int | None, int | None]:
     """The numbered regions, ungapped and before repeated labels are re-coded
     (None when the scheme declines the domain). For tests and probes."""
     lab = _label_batch([state_vector], [sequence], scheme)
@@ -674,6 +653,6 @@ def scheme_regions(
 def number_imgt(
     state_vector: StateVector,
     sequence: str,
-) -> tuple[list[_Pair], int | None, int | None]:
+) -> tuple[NumberingList, int | None, int | None]:
     """:func:`number` under IMGT."""
     return number(state_vector, sequence, IMGT)

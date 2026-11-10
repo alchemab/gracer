@@ -38,7 +38,11 @@ from ..paths import DB_DIR
 
 logger = logging.getLogger(__name__)
 
-_Numbering = list[tuple[tuple[int, str], str]]
+# One aligned domain awaiting numbering: (result index, state vector,
+# sequence, chain type, hit details, top score).
+_Todo = list[tuple[int, StateVector, str, str, dict[str, Any], float]]
+# Per domain: (numbering, start, end), as number_batch returns them.
+_Numbered = list[tuple[Any, int | None, int | None]]
 
 valid_schemes = frozenset(SCHEMES)
 
@@ -274,42 +278,30 @@ def _imgt_state_vector(numbering: Any, start: int | None, _end: int | None) -> S
     species' HMM won the alignment. The numbered residues run contiguously
     from ``start``, so their sequence indices follow from it.
     """
-    if not numbering or start is None or not isinstance(numbering, _CompactNumbering):
-        return None
-    aa = np.frombuffer(numbering.aa, dtype=np.uint8)
-    real = aa != GAP_BYTE
-    ins = np.frombuffer(numbering.ins, dtype=np.uint8)
-    if len(ins) != len(aa):  # two-byte insertion codes: the first byte decides
-        ins = ins[::2]
-    pos = numbering.pos[real]
-    data = np.empty((3, pos.size), dtype=np.int32)
-    data[0] = pos
-    data[1] = np.where(ins[real] == 32, MATCH, INSERT)  # 32 == ord(" ")
-    data[2] = np.arange(start, start + pos.size)
-    return StateVector.from_data(data)
+    return _imgt_state_vectors([(numbering, start, _end)])[0]
 
 
 def _imgt_state_vectors(
-    items: list[tuple[Any, int | None, int | None]],
+    items: _Numbered,
 ) -> list[StateVector | None]:
     """:func:`_imgt_state_vector` for each ``(numbering, start, end)``, in one
     numpy pass over the concatenated numberings: per domain, the calls cost
-    more than the arithmetic. Two-byte insertion codes (never seen in real
-    repertoires) take the per-domain path."""
+    more than the arithmetic."""
     out: list[StateVector | None] = [None] * len(items)
-    batch: list[int] = []
-    for k, (numbering, start, _end) in enumerate(items):
-        if not numbering or start is None or not isinstance(numbering, _CompactNumbering):
-            continue
-        if len(numbering.ins) == len(numbering.aa):
-            batch.append(k)
-        else:
-            out[k] = _imgt_state_vector(*items[k])
+    batch = [
+        k
+        for k, (numbering, start, _end) in enumerate(items)
+        if numbering and start is not None and isinstance(numbering, _CompactNumbering)
+    ]
     if not batch:
         return out
     nums = [items[k][0] for k in batch]
     aa = np.frombuffer(b"".join(n.aa for n in nums), dtype=np.uint8)
-    ins = np.frombuffer(b"".join(n.ins for n in nums), dtype=np.uint8)
+    # With two-byte insertion codes (never seen in real repertoires) the
+    # first byte decides.
+    ins = np.frombuffer(
+        b"".join(n.ins if len(n.ins) == len(n.aa) else n.ins[::2] for n in nums), dtype=np.uint8
+    )
     real = aa != GAP_BYTE
     # Each domain's slice of the real residues.
     real_before = np.concatenate([[0], np.cumsum(real)])
@@ -368,9 +360,7 @@ def _relabel_mutations(germlines: Any, spec: _DomainSpec, domain: DomainResult) 
             ]
 
 
-def _bounded_sequences(
-    todo: list[tuple[int, StateVector, str, str, dict[str, Any], float]], ks: Iterable[int]
-) -> list[str]:
+def _bounded_sequences(todo: _Todo, ks: Iterable[int]) -> list[str]:
     """The sequence of each domain *ks* names in *todo*, cut at the first
     residue of the next domain on the same read, for number_batch: AHo's
     extra C-terminal position (Scheme.extend_to) takes the residue after a
@@ -388,9 +378,28 @@ def _bounded_sequences(
     return out
 
 
+def _renumber(todo: _Todo, ks: list[int], tables: list[Scheme]) -> _Numbered:
+    """The domains *ks* of *todo* numbered under *tables* (one per k)."""
+    return number_batch([todo[k][1] for k in ks], _bounded_sequences(todo, ks), tables)
+
+
+def _numbered_under(
+    other: str, ks: list[int], todo: _Todo, tables: list[Scheme], numbered: _Numbered
+) -> _Numbered:
+    """The domains *ks* numbered under scheme *other*: ``numbered`` itself
+    where their table already is other's, else one more batch pass."""
+    other_tables = [_scheme_table(other, todo[k][3]) for k in ks]
+    out = [numbered[k] for k in ks]
+    renumber = [i for i, k in enumerate(ks) if tables[k] is not other_tables[i]]
+    again = _renumber(todo, [ks[i] for i in renumber], [other_tables[i] for i in renumber])
+    for i, r in zip(renumber, again):
+        out[i] = r
+    return out
+
+
 def _resolve_alpha_delta(
-    todo: list[tuple[int, StateVector, str, str, dict[str, Any], float]],
-    numbered: list[Any],
+    todo: _Todo,
+    numbered: _Numbered,
     tables: list[Scheme],
     scheme: str,
     restrict: frozenset[str] | set[str],
@@ -406,17 +415,7 @@ def _resolve_alpha_delta(
     check = [k for k, t in enumerate(todo) if t[3] in ("A", "D") and numbered[k][0]]
     if not check:
         return
-    imgt_tables = [_scheme_table("imgt", todo[k][3]) for k in check]
-    imgt = [numbered[k] for k in check]
-    renumber = [i for i, k in enumerate(check) if tables[k] is not imgt_tables[i]]
-    if renumber:
-        again = number_batch(
-            [todo[check[i]][1] for i in renumber],
-            _bounded_sequences(todo, [check[i] for i in renumber]),
-            [imgt_tables[i] for i in renumber],
-        )
-        for i, r in zip(renumber, again):
-            imgt[i] = r
+    imgt = _numbered_under("imgt", check, todo, tables, numbered)
     called = [(k, sv) for k, sv in zip(check, _imgt_state_vectors(imgt)) if sv is not None]
     loci = j_locus([_DomainSpec(sv, todo[k][2], todo[k][3], "") for k, sv in called], species)
     changed = []
@@ -428,21 +427,13 @@ def _resolve_alpha_delta(
             if table is not tables[k]:
                 tables[k] = table
                 changed.append(k)
-    if changed:
-        for k, r in zip(
-            changed,
-            number_batch(
-                [todo[k][1] for k in changed],
-                _bounded_sequences(todo, changed),
-                [tables[k] for k in changed],
-            ),
-        ):
-            numbered[k] = r
+    for k, r in zip(changed, _renumber(todo, changed, [tables[k] for k in changed])):
+        numbered[k] = r
 
 
 def _apply_germline_layouts(
-    todo: list[tuple[int, StateVector, str, str, dict[str, Any], float]],
-    numbered: list[tuple[Any, int | None, int | None]],
+    todo: _Todo,
+    numbered: _Numbered,
     tables: list[Scheme],
     species: list[str] | None,
 ) -> None:
@@ -459,17 +450,7 @@ def _apply_germline_layouts(
         return
 
     # The V call scores the IMGT numbering, as germline assignment does.
-    imgt_tables = [_scheme_table("imgt", todo[k][3]) for k in check]
-    renumber = [i for i, k in enumerate(check) if tables[k] is not imgt_tables[i]]
-    imgt = [numbered[k] for k in check]
-    if renumber:
-        again = number_batch(
-            [todo[check[i]][1] for i in renumber],
-            _bounded_sequences(todo, [check[i] for i in renumber]),
-            [imgt_tables[i] for i in renumber],
-        )
-        for i, r in zip(renumber, again):
-            imgt[i] = r
+    imgt = _numbered_under("imgt", check, todo, tables, numbered)
     called = [(k, sv) for k, sv in zip(check, _imgt_state_vectors(imgt)) if sv is not None]
     if not called:
         return
@@ -496,16 +477,8 @@ def _apply_germline_layouts(
         if relaid is not None:
             todo[k] = (r_idx, relaid, seq, ct, details, top_score)
             changed.append(k)
-    if changed:
-        for k, r in zip(
-            changed,
-            number_batch(
-                [todo[k][1] for k in changed],
-                _bounded_sequences(todo, changed),
-                [tables[k] for k in changed],
-            ),
-        ):
-            numbered[k] = r
+    for k, r in zip(changed, _renumber(todo, changed, [tables[k] for k in changed])):
+        numbered[k] = r
 
 
 def _following_residues(result: SequenceResult, i: int, end: int | None = None) -> str:
@@ -562,7 +535,7 @@ def number_sequences_from_alignment(
     )
     # Every domain to number, in input order, numbered as one batch below:
     # (result index, state vector, sequence, chain type, details, top score).
-    todo: list[tuple[int, StateVector, str, str, dict[str, Any], float]] = []
+    todo: _Todo = []
     skipped = [0] * len(sequences)  # VNAR domains outside IMGT, per result
     for r_idx, ((name, seq), (_hits, state_vectors, details_list, top_score)) in enumerate(
         zip(sequences, alignments)
@@ -596,27 +569,13 @@ def number_sequences_from_alignment(
             todo.append((r_idx, state_vector, seq, ct, details, top_score))
 
     tables = [_scheme_table(scheme, t[3]) for t in todo]
-    numbered = number_batch(
-        [t[1] for t in todo], _bounded_sequences(todo, range(len(todo))), tables
-    )
+    numbered = _renumber(todo, list(range(len(todo))), tables)
     _resolve_alpha_delta(todo, numbered, tables, scheme, restrict, species)
     _apply_germline_layouts(todo, numbered, tables, species)
 
-    def numbered_under(other: str) -> list[tuple[Any, int | None, int | None]]:
-        """Each domain numbered under ``other``: the output numbering itself
-        where the tables coincide, else one more batch pass."""
-        other_tables = [_scheme_table(other, t[3]) for t in todo]
-        out = list(numbered)
-        renumber = [i for i, (a, b) in enumerate(zip(tables, other_tables)) if a is not b]
-        if renumber:
-            renumbered = number_batch(
-                [todo[i][1] for i in renumber],
-                _bounded_sequences(todo, renumber),
-                [other_tables[i] for i in renumber],
-            )
-            for i, r in zip(renumber, renumbered):
-                out[i] = r
-        return out
+    def numbered_under(other: str) -> _Numbered:
+        """Each domain numbered under ``other`` (see _numbered_under)."""
+        return _numbered_under(other, list(range(len(todo))), todo, tables, numbered)
 
     # Under a CDR definition, each domain's numbering in the definition's
     # native scheme (Contact on Chothia, North on IMGT, ...).

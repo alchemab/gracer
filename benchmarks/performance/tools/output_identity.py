@@ -95,6 +95,13 @@ def main() -> None:
     parser.add_argument("--n", type=int, default=2000, help="sequences per dataset")
     parser.add_argument("--ncpu", type=int, default=4)
     parser.add_argument("--datasets", nargs="+", default=list(_DATASETS))
+    parser.add_argument(
+        "--filters",
+        nargs="+",
+        default=[label for label, _ in _FILTERS],
+        choices=[label for label, _ in _FILTERS],
+        help="species filters to run (leave out 'human' on a database without it)",
+    )
     args = parser.parse_args()
 
     import gracer
@@ -106,7 +113,7 @@ def main() -> None:
         )
         for backend in ("hmmer", "nw"):
             for scheme in _SCHEMES:
-                for label, filt in _FILTERS:
+                for label, filt in (f for f in _FILTERS if f[0] in args.filters):
                     kw = dict(scheme=scheme, backend=backend, ncpu=args.ncpu, **filt)
                     results = gracer.number(
                         seqs, assign_germline=True, assign_d_gene=True, assign_c_gene=True, **kw

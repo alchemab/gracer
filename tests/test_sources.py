@@ -1245,3 +1245,16 @@ def test_a_damaged_gzip_download_is_a_source_failure(damage):
         with pytest.raises(DatabaseError, match=match):
             with _fetch_errors("IMGT/GENE-DB", "IMGT/GENE-DB"):
                 _http.fetch_text(url)
+
+
+def test_ogrdb_gapped_fasta_skips_a_header_with_no_allele():
+    """A bare '>' in OGRDB's gapped FASTA raised IndexError and failed the build."""
+    from unittest import mock
+
+    from gracer.germline_db.sources import ogrdb
+
+    text = ">IGHV1-2*02|x\nCAG\nGTG\n>\nAAA\n> IGHV1-3*01\nTTT\n"
+    resp = mock.Mock(text=text, raise_for_status=lambda: None)
+    with mock.patch.object(ogrdb.session, "get", return_value=resp):
+        seqs = ogrdb._fetch_gapped_fasta("set", "1")
+    assert seqs == {"IGHV1-2*02": "CAGGTG", "IGHV1-3*01": "TTT"}

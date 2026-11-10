@@ -35,8 +35,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from Bio import SeqIO
-
+from ...io import parse_fasta
 from .. import key_to_label, label_to_key
 from .._imgt import (
     GERMLINE_AA_CHARS,
@@ -97,9 +96,8 @@ def read_alignment(
     conflicting: dict[tuple[str, str], None] = {}
     with open(input_file, "r", encoding="utf-8") as handle:
         region = ""
-        for record in SeqIO.parse(handle, "fasta"):
-            fields = dict(zip(IMGT_FIELDS, record.description.split("|")))
-            sequence = str(record.seq)
+        for title, sequence in parse_fasta(handle):
+            fields = dict(zip(IMGT_FIELDS, title.split("|")))
             try:
                 # Custom FASTA headers may stop after the region (custom_fasta
                 # accepts five fields); a missing partial field is unflagged.
@@ -314,8 +312,8 @@ def read_nt_alignment(
     """
     records: GeneDict = {}
     with open(input_file, encoding="utf-8") as fh:
-        for record in SeqIO.parse(fh, "fasta"):
-            fields = dict(zip(IMGT_FIELDS, record.description.split("|")))
+        for title, nt in parse_fasta(fh):
+            fields = dict(zip(IMGT_FIELDS, title.split("|")))
             if "species" not in fields:
                 continue
             if excluded_by_filters(
@@ -327,7 +325,7 @@ def read_nt_alignment(
                 continue
             allele = fields["allele"].strip()
             species_key = label_to_key(fields["species"].strip())
-            nt_seq = str(record.seq).replace(".", "").replace("-", "")
+            nt_seq = nt.replace(".", "").replace("-", "")
             if nt_seq:
                 records[(species_key, allele)] = nt_seq
     return records

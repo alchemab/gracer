@@ -15,12 +15,11 @@ igblastn database.
 
 import codecs
 from pathlib import Path
-from typing import Any, Iterator, TextIO
-
-from Bio import SeqIO
+from typing import Iterator, TextIO
 
 from gracer.exceptions import CustomFastaError
 
+from ...io import parse_fasta
 from .. import is_safe_species_key, label_to_key
 from .._imgt import (
     GENE_PREFIXES,
@@ -75,9 +74,9 @@ def _preflight(path: Path) -> None:
     """Fail with an actionable message if *path* is not readable UTF-8 text.
 
     Without this, a compressed or binary file surfaces as a bare
-    UnicodeDecodeError from the codec, and a non-FASTA text file as Biopython's
-    "contains comments at the beginning of the file" — neither of which tells
-    the user what to do.
+    UnicodeDecodeError from the codec, and a non-FASTA text file as the
+    parser's "must start with a '>' header line" — neither of which tells the
+    user what to do. Blank lines before the first header are fine.
     """
     file_name = path.name
     try:
@@ -130,14 +129,15 @@ def _preflight(path: Path) -> None:
         )
 
 
-def _iter_records(handle: TextIO, file_name: str) -> Iterator[Any]:
-    """Yield FASTA records, converting parser blow-ups into CustomFastaError.
+def _iter_records(handle: TextIO, file_name: str) -> Iterator[tuple[str, str]]:
+    """Yield ``(title, sequence)`` FASTA records (io.parse_fasta), converting
+    parser blow-ups into CustomFastaError.
 
     _preflight only inspects the first few KB, so corruption or a bad encoding
     further into a large file still has to be caught here.
     """
     try:
-        yield from SeqIO.parse(handle, "fasta")
+        yield from parse_fasta(handle)
     except UnicodeDecodeError:
         raise CustomFastaError(
             f"{file_name} is not valid UTF-8 text beyond its first few "
@@ -200,11 +200,11 @@ def process_custom_fasta(
     # utf-8-sig transparently strips a UTF-8 BOM, which tools on Windows add and
     # which would otherwise hide the leading '>' from the parser.
     with open(file_path, "r", encoding="utf-8-sig") as handle:
-        for record in _iter_records(handle, file_name):
+        for title, sequence in _iter_records(handle, file_name):
             # Stripped once and written back stripped: read_alignment matches
             # the fields exactly, so a padded ' V-REGION ' or species written
             # as given failed the build or became a different database key.
-            parts = [p.strip() for p in record.description.split("|")]
+            parts = [p.strip() for p in title.split("|")]
             clean_header = "|".join(parts)
             fields = dict(zip(IMGT_FIELDS, parts))
 
@@ -212,7 +212,7 @@ def process_custom_fasta(
             species_label = fields.get("species", "").strip()
             region = fields.get("region", "").strip()
 
-            record_id = record.id or "<unnamed>"
+            record_id = (title.split() or ["<unnamed>"])[0]
 
             if not allele or not species_label or len(parts) < 5:
                 header_skips.append(record_id)
@@ -234,7 +234,6 @@ def process_custom_fasta(
                 filtered += 1
                 continue
 
-            sequence = str(record.seq)
             seq_is_nt = _is_nt(sequence) if is_nt is None else is_nt
             ungapped_nt = (
                 sequence.upper().replace(".", "").replace("-", "")

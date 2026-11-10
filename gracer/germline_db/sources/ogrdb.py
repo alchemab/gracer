@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     import pandas as pd
 
 from ...exceptions import GracerWarning
+from ...io import parse_fasta
 from ...loci import IG_LOCI, LOCUS_TO_CHAIN
 from .. import label_to_key
 from .._imgt import make_header
@@ -190,14 +191,11 @@ def _fetch_gapped_fasta(gset_id: str, version: str) -> dict[str, str]:
     r = session.get(url, timeout=10)
     r.raise_for_status()
     seqs: dict[str, str] = {}
-    label: str | None = None
-    for line in r.text.splitlines():
-        line = line.strip()
-        if line.startswith(">"):
-            label = line[1:].split("|")[0].split()[0]
-            seqs[label] = ""
-        elif label is not None:
-            seqs[label] += line
+    for title, seq in parse_fasta(r.text.splitlines()):
+        # The allele is the first word before any '|'; a bare '>' names none.
+        label = title.split("|")[0].split()
+        if label:
+            seqs[label[0]] = seq
     return seqs
 
 

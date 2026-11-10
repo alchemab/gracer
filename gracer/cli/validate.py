@@ -28,11 +28,11 @@ def validate() -> None:
 
     Useful for checking that the install and the built database work end-to-end.
     """
-    from Bio import SeqIO
 
     from gracer.annotation.germline import _ensure_loaded, all_germlines
     from gracer.exceptions import GracerError
     from gracer.germline_db import require_database
+    from gracer.io import parse_fasta
     from gracer.loci import CHAIN_TYPE_TO_LOCUS
     from gracer.paths import DB_DIR, HMM_DIR
     from gracer.runner.core import number
@@ -60,9 +60,10 @@ def validate() -> None:
 
     seqs: list[str] = []
     seq_ids: list[str] = []
-    for rec in SeqIO.parse(str(_EXAMPLE_FASTA), "fasta"):
-        seq_ids.append(rec.id)
-        seqs.append(str(rec.seq))
+    with open(_EXAMPLE_FASTA, encoding="utf-8") as fh:
+        for title, seq in parse_fasta(fh):
+            seq_ids.append(title.split()[0])
+            seqs.append(seq)
 
     try:
         results = number(seqs, scheme="imgt", assign_germline=True)

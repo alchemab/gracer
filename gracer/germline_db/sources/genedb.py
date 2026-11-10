@@ -30,33 +30,19 @@ import re
 import warnings
 from collections import defaultdict
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Iterable, Iterator, NamedTuple
+from typing import TYPE_CHECKING, Any, Iterable, NamedTuple
 
 if TYPE_CHECKING:
     import pandas as pd
 
 from ...exceptions import GracerWarning
+from ...io import parse_fasta
 from ...loci import CHAIN_TYPE_TO_LOCUS, LOCUS_TO_CHAIN, TCR_CHAINS, VNAR_SPECIES_LABELS
 from .. import key_to_label, label_to_key
 from .._imgt import REGION_GENE, allele_loci, make_header
 from ..builder._common import _report
 from ..translate import _d_six_frame, _j_frame, _translate, _translate_gapped_nt
 from ._http import fetch_text, list_archive_dirs
-
-
-def _iter_fasta(text: str) -> "Iterator[tuple[str, str]]":
-    """Yield ``(header_without_'>', joined_sequence)`` for each record in *text*."""
-    header: str | None = None
-    parts: list[str] = []
-    for line in text.splitlines():
-        if line.startswith(">"):
-            if header is not None:
-                yield header, "".join(parts)
-            header, parts = line[1:], []
-        else:
-            parts.append(line.strip())
-    if header is not None:
-        yield header, "".join(parts)
 
 
 def get_genedb_dataframe(
@@ -92,7 +78,7 @@ def get_genedb_dataframe(
     nt_fasta_text = download_nt_fasta(release_dir)
 
     rows: list[dict[str, Any]] = []
-    for header, raw_nt in _iter_fasta(nt_fasta_text):
+    for header, raw_nt in parse_fasta(nt_fasta_text.splitlines()):
         for c in _classify_record(header, lc):
             if c.gene_type == "D":
                 continue
@@ -398,7 +384,7 @@ def _accumulate_buckets(
     forward record there, not six frames). *carried*, when given, collects
     every label the release could be asked for (see :func:`matching_labels`);
     *chains* are passed on to :func:`_classify_record`."""
-    for header, raw_nt in _iter_fasta(nt_fasta_text):
+    for header, raw_nt in parse_fasta(nt_fasta_text.splitlines()):
         if carried is not None:
             fields = header.split("|", 3)
             if len(fields) > 2:

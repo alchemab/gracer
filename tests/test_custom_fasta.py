@@ -972,6 +972,13 @@ class TestUnreadableInput:
         with pytest.raises(CustomFastaError, match="beyond its first few"):
             process_custom_fasta(file_path=str(f), output_dir=str(tmp_path / "out"))
 
+    def test_leading_blank_lines_are_accepted(self, tmp_path):
+        """Preflight allowed blank lines before the first header, but Biopython
+        then refused the file, advising its 'fasta-pearson' format."""
+        f = self._write(tmp_path, b"\n\n" + self._valid_record())
+        written = process_custom_fasta(file_path=str(f), output_dir=str(tmp_path / "out"))
+        assert written == {"Homo_sapiens"}
+
     def test_utf8_bom_is_accepted(self, tmp_path):
         """A UTF-8 BOM (common from Windows tools) must not hide the '>' header."""
         f = self._write(tmp_path, b"\xef\xbb\xbf" + self._valid_record())

@@ -17,6 +17,7 @@ from .annotation.vhh_score import compute_vhh_score
 from .numbering.compact import NumberingList, _CompactNumbering  # noqa: F401 (quoted type below)
 from .output.regions import (
     _REGION_DEFS,
+    REGION_LABELS,
     _region_key,
     extract_regions,
     fwr4_last_position,
@@ -347,7 +348,7 @@ class DomainResult:
         r = self._regions()
         if not r:
             return "", None, None
-        aa = "".join(r[k] for k in ("fwr1", "cdr1", "fwr2", "cdr2", "fwr3", "cdr3", "fwr4"))
+        aa = "".join(r[k] for k in REGION_LABELS)
         n_v = self.germlines.get("v_region_len")
         n_j = self.germlines.get("j_region_len")
         return aa, n_v if isinstance(n_v, int) else None, n_j if isinstance(n_j, int) else None
@@ -574,37 +575,18 @@ class DomainResult:
     # V and J regions sit in the numbering scheme instead, and report that as
     # v/j_numbering_start/end so neither is passed off as the other.
 
-    @property
-    def v_germline_start(self) -> int | None:
-        """1-based start of the V alignment in the germline reference (IgBLAST only)."""
-        return self.germlines.get("_igblast_v_germline_start")
-
-    @property
-    def v_germline_end(self) -> int | None:
-        """1-based end of the V alignment in the germline reference (IgBLAST only)."""
-        return self.germlines.get("_igblast_v_germline_end")
-
-    @property
-    def j_germline_start(self) -> int | None:
-        """1-based start of the J alignment in the germline reference (IgBLAST only)."""
-        return self.germlines.get("_igblast_j_germline_start")
-
-    @property
-    def j_germline_end(self) -> int | None:
-        """1-based end of the J alignment in the germline reference (IgBLAST only)."""
-        return self.germlines.get("_igblast_j_germline_end")
-
-    @property
-    def translation(self) -> str | None:
-        """IgBLAST's amino-acid translation of the read, from the V start in the
-        V frame to the end of the read (igblastn only). Feed it to the
-        hmmer/nw backends to number a nucleotide read."""
-        return self.germlines.get("_igblast_sequence_aa")
-
-    @property
-    def rev_comp(self) -> bool | None:
-        """True when IgBLAST reverse-complemented the read (igblastn only)."""
-        return self.germlines.get("_igblast_rev_comp")
+    # IgBLAST only: 1-based start and end of the V and J alignments in the
+    # germline reference.
+    v_germline_start = _Germline[int]("_igblast_v_germline_start")
+    v_germline_end = _Germline[int]("_igblast_v_germline_end")
+    j_germline_start = _Germline[int]("_igblast_j_germline_start")
+    j_germline_end = _Germline[int]("_igblast_j_germline_end")
+    # igblastn only: IgBLAST's amino-acid translation of the read, from the V
+    # start in the V frame to the end of the read (feed it to the hmmer/nw
+    # backends to number a nucleotide read), and whether IgBLAST
+    # reverse-complemented the read.
+    translation = _Germline[str]("_igblast_sequence_aa")
+    rev_comp = _Germline[bool]("_igblast_rev_comp")
 
     @property
     def v_numbering_start(self) -> int | None:

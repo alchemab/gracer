@@ -38,23 +38,19 @@ from typing import Callable, Iterator, TypeVar
 
 from .._parallel import map_chunks
 from ..exceptions import GracerError
-from ..germline_db import require_database
+from ..germline_db import key_to_label, require_database
 from ..germline_db._imgt import J_118_MOTIFS
 from ..loci import IG_CHAINS, LOCUS_TO_CHAIN, TCR_CHAINS
 from ..models import DomainResult, GermlinesDict, SequenceResult
+from ..output.regions import REGION_LABELS
 from ..paths import DB_DIR, IGBLAST_DB_DIR, IGBLAST_NT_DB_DIR
 from .germline import GermlineHit
 
 _SPECIES_TO_IGBLAST_ORG: dict[str, str] = {
-    "Homo_sapiens": "human",
     "Homo sapiens": "human",
-    "Mus_musculus": "mouse",
     "Mus musculus": "mouse",
-    "Rattus_norvegicus": "rat",
     "Rattus norvegicus": "rat",
-    "Oryctolagus_cuniculus": "rabbit",
     "Oryctolagus cuniculus": "rabbit",
-    "Macaca_mulatta": "rhesus_monkey",
     "Macaca mulatta": "rhesus_monkey",
 }
 
@@ -252,7 +248,7 @@ def _parse_species_gene(prefixed: str) -> tuple[str, str]:
     """'Homo_sapiens_IGHV1-1*01' → ('Homo sapiens', 'IGHV1-1*01')."""
     m = _SPECIES_GENE.match(prefixed)
     if m:
-        return m.group(1).replace("_", " "), m.group(2)
+        return key_to_label(m.group(1)), m.group(2)
     parts = prefixed.split("_", 2)
     if len(parts) == 3:
         return f"{parts[0]} {parts[1]}", parts[2]
@@ -835,7 +831,7 @@ def _airr_row_to_domain(row: dict[str, str]) -> DomainResult | None:
     def _region(key: str) -> str:
         return _str_field(row.get(f"{key}_aa", row.get(key, ""))) or ""
 
-    regions = {r: _region(r) for r in ("fwr1", "cdr1", "fwr2", "cdr2", "fwr3", "cdr3", "fwr4")}
+    regions = {r: _region(r) for r in REGION_LABELS}
     aa = "".join(regions.values())
 
     def _mismatches(q_key: str, g_key: str) -> int:

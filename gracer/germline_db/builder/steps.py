@@ -70,9 +70,9 @@ class _SourcePlan(NamedTuple):
     """What a validated config asks the fetch step for."""
 
     genedb_entries: list[dict[str, Any]]  # each with a resolved version
-    ogrdb_species: list[Any]
-    ogrdb_version: Any
-    vquest_species: list[Any]
+    ogrdb_species: list[str | dict[str, Any]]  # a label, or an entry mapping
+    ogrdb_version: str | int  # "latest" or a set number
+    vquest_species: list[dict[str, Any]]  # each with a resolved version
     custom_fasta: list[_CustomFasta]
     exclude_pseudogenes: bool
     exclude_partial: str  # one of _imgt.PARTIAL_MODES

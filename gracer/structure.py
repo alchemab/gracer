@@ -57,7 +57,7 @@ from .output.regions import _REGION_DEFS, _region_key
 if TYPE_CHECKING:
     from Bio.PDB.Structure import Structure
 
-    from .models import SequenceResult
+    from .models import DomainResult, SequenceResult
 
 __all__ = ["ChainBreak", "RenumberedStructure", "ResidueMapping", "renumber"]
 
@@ -574,9 +574,11 @@ def _label(rid: tuple[str, int, str]) -> str:
     return f"{rid[1]}{rid[2].strip()}"
 
 
-def _long_insertion_code(domain: Any) -> tuple[int, tuple[int, str]] | None:
+def _long_insertion_code(domain: "DomainResult") -> tuple[int, tuple[int, str]] | None:
     """(sequence index, position) of a domain's first residue whose
     insertion code is longer than one character, if any."""
+    if domain.start is None:
+        return None
     i = domain.start
     for (pos, ins), aa in domain.numbering:
         if aa == "-":

@@ -11,10 +11,11 @@ from typing import (
 )
 
 import numpy as np
+import numpy.typing as npt
 
 from .annotation.germline import _D_CHAINS, GermlineHit
 from .annotation.vhh_score import compute_vhh_score
-from .numbering.compact import NumberingList, _CompactNumbering  # noqa: F401 (quoted type below)
+from .numbering.compact import NumberingList, _CompactNumbering
 from .output.regions import (
     _REGION_DEFS,
     REGION_LABELS,
@@ -194,7 +195,7 @@ class DomainResult:
       the V-gene hit (igblastn: IgBLAST's AIRR ``v_score`` / ``v_support``).
     """
 
-    numbering: Any  # list[tuple[tuple[int, str], str]] or _CompactNumbering
+    numbering: NumberingList | _CompactNumbering
     start: int | None  # 0-based start index in query sequence (inclusive)
     end: int | None  # 0-based end index in query sequence (inclusive)
     chain_type: str  # H, K, L, A, B, G, D
@@ -203,7 +204,7 @@ class DomainResult:
     evalue: float
     bitscore: float
     top_score: float
-    germlines: GermlinesDict = field(default_factory=dict)  # type: ignore[assignment]
+    germlines: GermlinesDict = field(default_factory=GermlinesDict)
     # The CDR definition the regions follow when it is not the scheme's own
     # (``cdr_definition`` on the entry points); None means the scheme's own.
     cdr_definition: str | None = None
@@ -221,9 +222,11 @@ class DomainResult:
     # The IMGT position most of this domain's species' J alleles end on, for
     # truncation_cterm when there is no J call (None: the locus's usual end).
     _usual_j_end: int | None = field(default=None, repr=False)
-    _cached_real_pos: Any = field(default=None, init=False, repr=False, compare=False)
+    _cached_real_pos: npt.NDArray[np.int64] | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
-    def _real_positions(self) -> Any:
+    def _real_positions(self) -> npt.NDArray[np.int64]:
         """Positions that carry a residue (gaps excluded), in numbering order,
         as an int64 numpy array (empty when nothing is numbered).
 
@@ -453,7 +456,7 @@ class DomainResult:
             return None
         return True
 
-    def _region_def(self) -> dict[str, Any] | None:
+    def _region_def(self) -> dict[str, tuple[int, int]] | None:
         return _REGION_DEFS.get(_region_key(self.scheme, self.chain_type))
 
     @property
@@ -561,7 +564,7 @@ class DomainResult:
         """
         return compute_vhh_score(self.numbering, self.scheme, self.chain_type)
 
-    def _covered(self, gene: str) -> Any:
+    def _covered(self, gene: str) -> npt.NDArray[np.int64] | None:
         """Real positions in the V region (up to the end of FWR3) or the J
         region (from the start of FWR4); None without a region definition."""
         rd = self._region_def()

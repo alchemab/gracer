@@ -976,3 +976,20 @@ class TestMissingDatabaseMessage:
         result = runner.invoke(app, ["validate"])
         assert result.exit_code == 1
         assert "no human IGH, IGK, IGL germlines" in _message(result)
+
+
+def test_cli_enums_match_the_api():
+    """The CLI declares its choices statically, for typer and mypy; each must
+    stay the set the API accepts (Preset has its own check in test_build)."""
+    from gracer.cli.renumber import NumberingBackend
+    from gracer.cli.run import Backend, CdrDefinition, Locus, Scheme
+    from gracer.loci import ALL_LOCI
+    from gracer.numbering.schemes import SCHEMES
+    from gracer.output.regions import CDR_DEFINITIONS
+    from gracer.runner.core import valid_backends
+
+    assert {s.value for s in Scheme} == set(SCHEMES)
+    assert {d.value for d in CdrDefinition} == set(CDR_DEFINITIONS)
+    assert {b.value for b in Backend} == valid_backends
+    assert {loc.value for loc in Locus} == set(ALL_LOCI)
+    assert {b.value for b in NumberingBackend} == valid_backends - {"igblastp", "igblastn"}

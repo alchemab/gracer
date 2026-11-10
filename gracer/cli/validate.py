@@ -22,10 +22,7 @@ _VALIDATE_EXPECTED: list[tuple[str, str, str]] = [
 ]
 
 
-@app.command(
-    "validate",
-    context_settings={"help_option_names": ["-h", "--help"]},
-)
+@app.command("validate")
 def validate() -> None:
     """Run bundled example sequences and verify expected output.
 

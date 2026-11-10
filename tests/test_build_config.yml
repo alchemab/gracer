@@ -10,8 +10,7 @@
 schema_version: 1
 
 gene_db:
-  enabled: true
-  version: "2026-09-14"
+  version: "2026-09-14_GENEDB_202637-7"
   species:
     - label: Homo sapiens
       loci: [IGH, IGK, IGL, TRA, TRB, TRG, TRD]

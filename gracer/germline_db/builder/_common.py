@@ -31,11 +31,24 @@ def _report(message: str) -> None:
     _reporter(message)
 
 
+# Messages _report_once has given in the build in progress.
+_reported: set[str] = set()
+
+
+def _report_once(message: str) -> None:
+    """:func:`_report`, once per build: resolving species and fetching both
+    resolve a source's release, and it need only be named once."""
+    if message not in _reported:
+        _reported.add(message)
+        _report(message)
+
+
 @contextmanager
 def _reporting(reporter: "_Reporter | None") -> Iterator[None]:
     global _reporter
     previous = _reporter
     _reporter = reporter or _no_report
+    _reported.clear()
     try:
         yield
     finally:

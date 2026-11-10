@@ -39,7 +39,7 @@ def sources(monkeypatch):
 
     calls = {"genedb": 0, "ogrdb_species": 0, "ogrdb_sets": 0, "vquest": 0}
 
-    def genedb_listing(date):
+    def genedb_listing(date, *_filters):
         calls["genedb"] += 1
         entries = [
             {
@@ -381,6 +381,20 @@ def test_summary_notes_congeners_sharing_a_locus():
     notes = [line for line in lines if "Note:" in line]
     assert len(notes) == 1
     assert "Macaca mulatta and Macaca fascicularis both supply IGH" in notes[0]
+
+
+def test_a_release_is_named_once_per_build():
+    """Resolving species and fetching both resolve a release; the build
+    named it twice."""
+    from gracer.germline_db.builder._common import _report_once, _reporting
+
+    lines: list[str] = []
+    with _reporting(lines.append):
+        _report_once("  V-QUEST release: x")
+        _report_once("  V-QUEST release: x")
+    with _reporting(lines.append):
+        _report_once("  V-QUEST release: x")
+    assert lines == ["  V-QUEST release: x"] * 2
 
 
 class TestCli:

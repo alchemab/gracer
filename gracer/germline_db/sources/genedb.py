@@ -41,9 +41,9 @@ from ...io import parse_fasta
 from ...loci import CHAIN_TYPE_TO_LOCUS, LOCUS_TO_CHAIN, VNAR_SPECIES_LABELS
 from .. import key_to_label, label_to_key
 from .._imgt import REGION_GENE, allele_loci, make_header
-from ..builder._common import _report
+from ..builder._common import _report, _report_once
 from ..translate import _d_six_frame, _j_frame, _translate, _translate_gapped_nt
-from ._http import fetch_text, list_archive_dirs
+from ._http import cached_text, fetch_text, list_archive_dirs
 
 
 def get_genedb_dataframe(
@@ -172,14 +172,24 @@ def list_releases() -> list[tuple[str, str]]:
     return sorted((name.split("_")[0], name) for name in list_archive_dirs(GITHUB_API))
 
 
+# A release directory's full name, which a lockfile records: a build pinned
+# by it needs no GitHub API call to find its release.
+_RELEASE_DIR = re.compile(r"\d{4}-\d{2}-\d{2}_GENEDB_[\w.-]+")
+
+
 def resolve_release(date: str | None = None) -> str:
-    """Return the release dir name for *date* (YYYY-MM-DD), or the latest if None or "latest"."""
+    """Return the release dir name for *date*: a full release directory name
+    (returned as it is, with no API call), a YYYY-MM-DD snapshot date, or the
+    latest if None or "latest"."""
+    if date and _RELEASE_DIR.fullmatch(date):
+        _report_once(f"  Release: {date}")
+        return date
     releases = list_releases()
     if not releases:
         raise RuntimeError("No releases found in JamieHeather/genedb-releases.")
     if date is None or date == "latest":
         _, name = releases[-1]
-        _report(f"  Latest release: {name}")
+        _report_once(f"  Latest release: {name}")
         return name
     matches = [name for d, name in releases if d == date]
     if not matches:
@@ -213,14 +223,23 @@ def download_nt_fasta(release_dir: str) -> str:
     as a raw one.
     """
     base_url = f"{RAW_BASE}/{release_dir}/{NT_FASTA_FILE}"
-    for suffix in (".gz", ""):
-        url = f"{base_url}{suffix}"
-        text = fetch_text(url)
-        if text is None:
-            continue
-        _report(f"  Downloaded {url}")
-        return text
-    raise RuntimeError(f"No FASTA (plain or .gz) found for release {release_dir!r} at {RAW_BASE}.")
+
+    def fetch() -> str | None:
+        for suffix in (".gz", ""):
+            url = f"{base_url}{suffix}"
+            text = fetch_text(url)
+            if text is not None:
+                _report(f"  Downloaded {url}")
+                return text
+        return None
+
+    # A release never changes, so the cached copy is the release.
+    text = cached_text(f"genedb/{release_dir}/{NT_FASTA_FILE}", fetch)
+    if text is None:
+        raise RuntimeError(
+            f"No FASTA (plain or .gz) found for release {release_dir!r} at {RAW_BASE}."
+        )
+    return text
 
 
 def matching_labels(species_raw: str) -> list[str]:
@@ -635,12 +654,12 @@ def main(
         label_chains: "dict[str, frozenset[str] | None] | None",
     ) -> str:
         """Download one release and bucket its matching records; returns
-        the release's resolved YYYY-MM-DD date."""
+        the release's directory name, which pins it with no API call."""
         release_dir = resolve_release(None if version == "latest" else version)
         _accumulate_buckets(
             download_nt_fasta(release_dir), label_chains, aa_buckets, nt_buckets, carried
         )
-        return release_dir.split("_")[0]
+        return release_dir
 
     if not species:
         resolved_date = fetch_release("latest", None)

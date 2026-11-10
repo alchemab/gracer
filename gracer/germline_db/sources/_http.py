@@ -10,7 +10,10 @@ from __future__ import annotations
 import functools
 import gzip
 import os
+import tempfile
 import zlib
+from pathlib import Path
+from typing import Callable
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -80,3 +83,88 @@ def fetch_text(url: str, timeout: float = 10) -> str | None:
         except (EOFError, zlib.error, gzip.BadGzipFile) as exc:
             raise RuntimeError(f"{url} is not a valid gzip file ({exc})") from exc
     return data.decode("utf-8")
+
+
+def cache_dir() -> Path | None:
+    """Where downloads are kept between builds: ``GRACER_CACHE_DIR``, else
+    ``$XDG_CACHE_HOME/gracer`` or ``~/.cache/gracer``. ``GRACER_CACHE_DIR=""``
+    turns the cache off. Read on each call, so tests can redirect it."""
+    configured = os.environ.get("GRACER_CACHE_DIR")
+    if configured is not None:
+        return Path(configured).expanduser() if configured else None
+    base = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
+    return Path(base) / "gracer"
+
+
+def _cache_path(key: str) -> Path | None:
+    root = cache_dir()
+    return root / f"{key}.gz" if root else None
+
+
+def _read_cache(path: Path | None) -> str | None:
+    """The text cached at *path*; None when absent or unreadable."""
+    if path is None or not path.is_file():
+        return None
+    try:
+        return gzip.decompress(path.read_bytes()).decode("utf-8")
+    except (OSError, EOFError, zlib.error, UnicodeDecodeError):
+        return None
+
+
+def _write_cache(path: Path | None, text: str) -> None:
+    """Keep *text* at *path*, gzipped and atomically, so a killed build leaves
+    no half-written entry. Failing to write never fails the build."""
+    if path is None:
+        return
+    tmp = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(gzip.compress(text.encode("utf-8"), compresslevel=6))
+        os.replace(tmp, path)
+    except OSError:
+        if tmp is not None:
+            Path(tmp).unlink(missing_ok=True)
+
+
+def cached_text(key: str, fetch: Callable[[], str | None]) -> str | None:
+    """*fetch*'s text, kept under *key* in :func:`cache_dir` for the next build.
+
+    Only for content that cannot change once published: a germline release
+    file, a release's file listing, an OGRDB set at a fixed version. A cached
+    copy makes a rebuild work offline and costs no GitHub API call. Nothing is
+    kept for a None (a 404); an entry that will not read is fetched again.
+    """
+    path = _cache_path(key)
+    text = _read_cache(path)
+    if text is None:
+        text = fetch()
+        if text is not None:
+            _write_cache(path, text)
+    return text
+
+
+def last_good_text(key: str, fetch: Callable[[], str], what: str) -> str:
+    """*fetch*'s text, keeping a copy under *key*; when the source cannot be
+    reached, the copy kept last time, and the build says it used one.
+
+    For listings that change upstream (OGRDB's species and set lists), which
+    :func:`cached_text` must not serve as current. A lockfile rebuild needs
+    them only to find the sets its pinned versions name, so an old copy lets
+    it run offline. Any other failure, and an unreachable source with no copy,
+    raises as before.
+    """
+    path = _cache_path(key)
+    try:
+        text = fetch()
+    except (requests.ConnectionError, requests.Timeout):
+        kept = _read_cache(path)
+        if kept is None:
+            raise
+        from ..builder._common import _report
+
+        _report(f"  [yellow]Offline:[/yellow] using the {what} kept from an earlier build.")
+        return kept
+    _write_cache(path, text)
+    return text

@@ -40,7 +40,7 @@ For a species no preset covers, request it (see [Requesting species](#requesting
 
 ## Discovering available species
 
-`gracer db list-species` prints the species and loci in OGRDB, IMGT/GENE-DB and the IMGT/V-QUEST reference (latest releases), with per-locus V/J/D allele counts. Labels match exactly, case included: a label a source does not carry fails the build before any germline is downloaded, naming the closest labels it does. They are shown exactly as they go under `ogrdb.species[*].label`, `gene_db.species[*].label` and `v_quest.species[*].label`.
+`gracer db list-species` prints the species and loci in OGRDB, IMGT/GENE-DB and the IMGT/V-QUEST reference (latest releases), with per-locus V/J/D allele counts. `gracer db list-species macaca` shows only labels containing "macaca", case ignored, and is quicker for it. Labels match exactly, case included: a label a source does not carry fails the build before any germline is downloaded, naming the closest labels it does. They are shown exactly as they go under `ogrdb.species[*].label`, `gene_db.species[*].label` and `v_quest.species[*].label`.
 
 - V-QUEST labels are its directory names, so some are groups (`Chondrichthyes`, `Teleostei`, `Nonhuman primates`) rather than species.
 - GENE-DB lists a strain row (`Bos taurus_Hereford`, that strain's alleles only) and a bare species row (`Mus musculus (+64 strains)`, its own records plus every strain's). Write the label without the `(+N strains)` note.
@@ -62,6 +62,7 @@ Resolving species:
 - `--source ogrdb` (or `source: ogrdb` in a config) tries that source first; loci it lacks still come from the others. OGRDB curates differently from IMGT and can have the larger set: for rhesus IGH it holds about four times as many V alleles as GENE-DB. When GENE-DB supplies a species OGRDB also has, the build says so.
 - `--loci IGH,IGK` narrows every `--species` to those loci. Without it, a request takes every locus the sources have for the species, TCR included. A requested locus no source has is warned about.
 - Labels match exactly, case included; `gracer db list-species` lists them. A label no source carries fails before any download, naming the closest labels any source has.
+- A source counts as having a locus only if the build's filters (`exclude_pseudogenes`, `exclude_partial`) leave it V and J genes, so a locus whose GENE-DB alleles they would all drop goes to the next source.
 - A request records its result, not itself: the lockfile lists each locus under the source it came from, at the release it resolved to, so a rebuild needs no resolving.
 
 In a build config, requests go in a top-level `species:` list, beside `presets:`:
@@ -194,7 +195,8 @@ An entry that names no version gets the release this gracer version pins, as pre
 
 - **OGRDB:** `version: N` pins every germline set to that integer version.
 - **GENE-DB:** a global `version: "YYYY-MM-DD"` snapshot, or a `version:` key on one species entry, which overrides the global one.
-- **V-QUEST:** `"latest"`, an IMGT release string (`"202631-1"`) or an archive date (`"YYYY-MM-DD"`); the lockfile records the release string. Pins go back to the archive's first harvest.
+- **V-QUEST:** `"latest"`, an IMGT release string (`"202631-1"`) or an archive date (`"YYYY-MM-DD"`). Pins go back to the archive's first harvest.
+- Both also take the release's full directory name in its archive (`"2026-09-14_GENEDB_202637-7"`, `"2026-08-17_VQUEST_202631-1"`), which is what lockfiles record and what gracer pins. A build pinned that way finds its release without asking GitHub; a date, an IMGT release string or `latest` takes one GitHub API call per source to look the directory up (GitHub allows 60 an hour without `GITHUB_TOKEN`).
 
 ```yaml
 ogrdb:
@@ -246,6 +248,14 @@ v_quest: {}
 - `export-lock` writes custom FASTA paths relative to the lockfile when the files sit in its directory or below, so a lockfile committed beside its FASTA files works from any checkout; other paths stay absolute.
 - A rebuild from a lockfile is hashed before it is installed. If a hash differs, the build fails, leaves the installed database as it was, and names the cause: a different gracer version, or (with matching versions) a custom FASTA or an upstream release that changed. A build that does reproduce says so. `--allow-mismatch` (`allow_mismatch=True` in Python) installs the new build anyway; the lockfile it writes describes the new build. A lockfile without `database_sha256` is checked on `hmm_sha256` alone; one written before sources were switched on by listing species carries `enabled:` keys, which are still read; and one with a newer `schema_version` than this gracer reads is refused.
 - In Python, `gracer.export_lockfile()` / `gracer.export_lockfile("custom/path.yml")` does the same as `gracer db export-lock`.
+
+## Download cache
+
+Downloads that cannot change once published (a GENE-DB release, V-QUEST release files and their listing, an OGRDB germline set at a numbered version) are kept in `~/.cache/gracer` (`$XDG_CACHE_HOME/gracer` when that is set), so a rebuild reads them from disk. OGRDB's species and set lists do change, so they are fetched every build; the copy kept from the last build is used only when OGRDB cannot be reached, and the build says so.
+
+- A rebuild from a lockfile, and a preset build, works offline once its releases are cached: build once on a machine with internet, then rebuild on compute nodes that have none, pointing them at the same cache with `GRACER_CACHE_DIR`.
+- `GRACER_CACHE_DIR=/some/dir` keeps the cache elsewhere; `GRACER_CACHE_DIR=""` turns it off.
+- The cache is safe to delete at any time; the next build downloads again. A GENE-DB release is about 1 MB there.
 
 ## Database location
 

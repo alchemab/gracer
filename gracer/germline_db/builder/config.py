@@ -126,8 +126,10 @@ def interrupted_install_message(db_dir: Path) -> str:
 #: entries to the newest upstream release instead; an explicit version wins
 #: either way. OGRDB versions each germline set on its own, so it has no
 #: release to pin; the lockfile records the set versions a build used.
-_PINNED_GENEDB_VERSION = "2026-09-14"
-_PINNED_VQUEST_VERSION = "202631-1"
+# Full release directory names, so a pinned build makes no GitHub API call to
+# find its release (60 an hour without GITHUB_TOKEN).
+_PINNED_GENEDB_VERSION = "2026-09-14_GENEDB_202637-7"
+_PINNED_VQUEST_VERSION = "2026-08-17_VQUEST_202631-1"
 
 
 def _expand_presets(presets: list[str], latest: bool = False) -> dict[str, Any]:
@@ -283,10 +285,14 @@ def _check_loci(item: dict[str, Any], what: str) -> None:
 # archive date; v_quest also takes the IMGT release string ("202631-1") that
 # names the vquest-releases archive directory.
 _VERSION_FORMATS: dict[str, tuple[str, str]] = {
-    "gene_db": (r"^\d{4}-\d{2}-\d{2}$", '"latest" or "YYYY-MM-DD"'),
+    "gene_db": (
+        r"^\d{4}-\d{2}-\d{2}(_GENEDB_[\w.-]+)?$",
+        '"latest", a date "YYYY-MM-DD", or a release directory like "2026-09-14_GENEDB_202637-7"',
+    ),
     "v_quest": (
-        r"^(\d{6}-\d+|\d{4}-\d{2}-\d{2})$",
-        '"latest", an IMGT release string like "202631-1", or a date "YYYY-MM-DD"',
+        r"^(\d{6}-\d+|\d{4}-\d{2}-\d{2}(_VQUEST_\d{6}-\d+)?)$",
+        '"latest", an IMGT release string like "202631-1", a date "YYYY-MM-DD", '
+        'or a release directory like "2026-08-17_VQUEST_202631-1"',
     ),
 }
 

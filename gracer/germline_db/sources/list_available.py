@@ -13,7 +13,7 @@ from typing import Any
 
 from ...loci import ALL_LOCI, CHAIN_TYPE_TO_LOCUS
 from .. import key_to_label
-from .._imgt import REGION_GENE, allele_loci
+from .._imgt import IMGT_FIELDS, REGION_GENE, allele_loci, excluded_by_filters
 from . import genedb as fetch_genedb
 from . import ogrdb as fetch_ogrdb
 from . import vquest as fetch_vquest
@@ -23,12 +23,17 @@ def _sorted_loci(loci: set[str]) -> list[str]:
     return [x for x in ALL_LOCI if x in loci]
 
 
+def _matches(label: str, query: str | None) -> bool:
+    """Whether *label* contains *query*, case ignored; every label without one."""
+    return not query or query.casefold() in label.casefold()
+
+
 def _is_buildable(counts: dict[str, int]) -> bool:
     """A locus is buildable if it has at least one V and one J allele."""
     return counts.get("V", 0) >= 1 and counts.get("J", 0) >= 1
 
 
-def list_ogrdb_available() -> list[dict[str, Any]]:
+def list_ogrdb_available(query: str | None = None) -> list[dict[str, Any]]:
     """List every OGRDB species, and each strain, with per-locus allele counts.
 
     Each species gets a row with ``strain: None``, counting what its bare label
@@ -56,7 +61,8 @@ def list_ogrdb_available() -> list[dict[str, Any]]:
     for sp in all_species:
         label = sp.get("label")
         sp_id = sp.get("id")
-        if not label or sp_id is None:
+        # A query skips the other species' sets, the slow part of the listing.
+        if not label or sp_id is None or not _matches(label, query):
             continue
         for gset in fetch_ogrdb.list_germline_sets(sp_id):
             locus = (gset.get("locus") or "")[:3]
@@ -120,6 +126,8 @@ def list_ogrdb_available() -> list[dict[str, Any]]:
 
 def list_genedb_available(
     date: str | None = None,
+    exclude_pseudogenes: bool = False,
+    exclude_partial: str = "none",
 ) -> tuple[str, list[dict[str, Any]]]:
     """List species/loci in an IMGT/GENE-DB release with per-locus allele counts.
 
@@ -141,6 +149,9 @@ def list_genedb_available(
                 dict, not zero-filled. Use :func:`_is_buildable` on each inner
                 dict to check whether a locus has both V and J alleles.
     """
+    # *exclude_pseudogenes* / *exclude_partial* count only what a build with
+    # those filters keeps; a label whose records they all drop is listed with
+    # no loci, so it still reads as carried.
     release_dir = fetch_genedb.resolve_release(date)
     resolved_date = release_dir.split("_")[0]
     fasta_text = fetch_genedb.download_nt_fasta(release_dir)
@@ -148,6 +159,7 @@ def list_genedb_available(
     # (species, locus, gene_type) → count
     counts: dict[tuple[str, str, str], int] = defaultdict(int)
     strains: dict[str, set[str]] = defaultdict(set)
+    filtered_out: set[str] = set()
     for line in fasta_text.splitlines():
         if not line.startswith(">"):
             continue
@@ -163,6 +175,15 @@ def list_genedb_available(
         loci = allele_loci(allele)
         if gene_type is None or not loci:
             continue
+        fields = dict(zip(IMGT_FIELDS, parts))
+        if excluded_by_filters(
+            fields.get("functionality", ""),
+            fields.get("partial", ""),
+            exclude_pseudogenes,
+            exclude_partial,
+        ):
+            filtered_out.update(fetch_genedb.matching_labels(species))
+            continue
         for label in fetch_genedb.matching_labels(species):
             # A TRAVx/DVy gene counts under TRA and TRD alike.
             for chain, _ in loci:
@@ -175,6 +196,8 @@ def list_genedb_available(
     for (species, locus, gene_type), n in counts.items():
         per_species[species][locus][gene_type] = n
 
+    for label in filtered_out:
+        per_species.setdefault(label, defaultdict(dict))  # carried, with nothing kept
     entries: list[dict[str, Any]] = []
     for species in sorted(per_species):
         locus_counts = dict(per_species[species])
@@ -191,6 +214,7 @@ def list_genedb_available(
 
 def list_vquest_available(
     version: str | None = None,
+    query: str | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
     """List species/groups in a V-QUEST reference release with per-locus allele counts.
 
@@ -216,7 +240,7 @@ def list_vquest_available(
     for path in fetch_vquest.list_release_files(release_dir):
         parts = path.split("/")
         gene = parts[-1].removesuffix(".fasta.gz")
-        if len(parts) == 3 and gene in buildable_genes:
+        if len(parts) == 3 and gene in buildable_genes and _matches(key_to_label(parts[0]), query):
             files.append((parts[0], gene))
 
     def _count_file(item: tuple[str, str]) -> int:
@@ -266,6 +290,7 @@ def _format_locus_counts(locus: str, counts: dict[str, int]) -> str:
 def print_available_species(
     genedb_date: str | None = None,
     vquest_version: str | None = None,
+    query: str | None = None,
 ) -> bool:
     """Print OGRDB, GENE-DB and V-QUEST availability as rich tables to stdout.
 
@@ -281,13 +306,15 @@ def print_available_species(
 
     console.print("[bold cyan]OGRDB[/bold cyan]  https://ogrdb.airr-community.org")
     try:
-        ogrdb = list_ogrdb_available()
+        ogrdb = list_ogrdb_available(query)
     except Exception as exc:
         console.print(f"  [yellow]Could not reach OGRDB: {exc}[/yellow]")
         ogrdb = []
     else:
         answered += 1
 
+    if query and answered and not ogrdb:
+        console.print(f"  [dim]no label contains {query!r}[/dim]")
     if ogrdb:
         shown_ogrdb: list[tuple[str, str, list[str], dict[str, dict[str, int]]]] = []
         for e in ogrdb:
@@ -318,6 +345,7 @@ def print_available_species(
     )
     try:
         resolved_date, genedb = list_genedb_available(genedb_date)
+        genedb = [e for e in genedb if _matches(e["label"], query)]
     except Exception as exc:
         console.print(f"  [yellow]Could not fetch GENE-DB release: {exc}[/yellow]")
 
@@ -325,6 +353,8 @@ def print_available_species(
     else:
         answered += 1
         console.print(f"  release: [bold]{resolved_date}[/bold]")
+    if query and not genedb:
+        console.print(f"  [dim]no label contains {query!r}[/dim]")
     if genedb:
         # Filter: keep only labels with ≥1 buildable locus, and within those,
         # only the loci that are buildable (V ≥ 1 and J ≥ 1). Fragmentary rows
@@ -357,13 +387,15 @@ def print_available_species(
         "[bold cyan]IMGT/V-QUEST reference[/bold cyan]  https://github.com/aretasg/vquest-releases"
     )
     try:
-        imgt_release, vquest = list_vquest_available(vquest_version)
+        imgt_release, vquest = list_vquest_available(vquest_version, query)
     except Exception as exc:
         console.print(f"  [yellow]Could not fetch V-QUEST release: {exc}[/yellow]")
         vquest = []
     else:
         answered += 1
         console.print(f"  release: [bold]{imgt_release}[/bold]")
+    if query and not vquest:
+        console.print(f"  [dim]no label contains {query!r}[/dim]")
     if vquest:
         shown_vq: list[tuple[str, list[str], dict[str, dict[str, int]]]] = []
         for e in vquest:

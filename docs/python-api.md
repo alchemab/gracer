@@ -229,24 +229,29 @@ from gracer import build_database
 
 build_database(preset="antibody")  # human IG from IMGT/GENE-DB
 build_database(preset=["antibody", "tcr"])  # combined
+build_database(preset="antibody", species="Rattus norvegicus")  # plus rat
+build_database(species={"label": "Macaca mulatta", "source": "ogrdb"})  # OGRDB first
 build_database(build_config="gracer-build.lock.yml")  # reproduce a lockfile
 build_database(custom_fasta="my_v_genes.fasta")  # own germlines only, no downloads
+build_database(species="Ovis aries", add=True)  # add to the installed database
 build_database(preset="vhh", force=True)  # replace an existing database
 ```
 
-A build replaces the installed database rather than adding to it, so name everything it should hold. `number()` and the other entry points read the new database straight away, in the same process too.
+A build replaces the installed database rather than adding to it: name everything it should hold, or pass `add=True`. Rerunning the request the installed database was built from does nothing. `number()` and the other entry points read the new database straight away, in the same process too.
 
 | Parameter | Default | Description |
 | --- | --- | --- |
-| `preset` | `None` | `"antibody"`, `"tcr"`, `"vhh"`, `"vnar"`, `"vertebrate"`, or a list ([presets](build-config.md#presets)). Not with `build_config` |
+| `preset` | `None` | `"antibody"`, `"tcr"`, `"vhh"`, `"vnar"`, `"vertebrate"`, or a list ([presets](build-config.md#presets)) |
+| `species` | `None` | A label, a mapping with `label` and optional `loci` and `source`, or a list of either ([requesting species](build-config.md#requesting-species)) |
 | `build_config` | `None` | A build config or exported lockfile; relative `custom_fasta` paths resolve against its directory |
 | `custom_fasta` | `None` | One or more IMGT-gapped FASTA paths; alone, builds from them with no downloads |
-| `force` | `False` | Replace an existing database |
-| `latest` | `False` | With `preset`, use the newest upstream release instead of the pinned one |
+| `force` | `False` | Replace the installed database, even with an identical build |
+| `add` | `False` | Add to the installed database: rebuild it from its lockfile plus this request |
+| `latest` | `False` | Resolve entries that name no version against the newest upstream release instead of gracer's pinned one |
 | `allow_mismatch` | `False` | Install even when the build does not reproduce the lockfile's hashes |
 | `reporter` | `None` | Called with a progress message as each build step starts |
 
-Returns a dict with `database_dir`, `built_at`, `gracer_version`, `hmm_sha256` and `database_sha256`. Raises `DatabaseError` when there is nothing to build, the config is invalid, a source is unreachable, a custom FASTA is missing or changed, a database exists and `force=False`, or a lockfile is not reproduced (the installed database is then left as it was).
+Returns a dict with `database_dir`, `built_at`, `gracer_version`, `hmm_sha256` and `database_sha256`. Presets, species, the build config and custom FASTA combine, each layered over the one before. Raises `DatabaseError` when there is nothing to build, the config is invalid, no source carries a requested species, a source is unreachable, a custom FASTA is missing or changed, a database built from a different request is installed and neither `force` nor `add` is set, or a lockfile is not reproduced (the installed database is then left as it was).
 
 | Function | Description |
 | --- | --- |

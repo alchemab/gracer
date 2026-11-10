@@ -1,0 +1,367 @@
+"""Tests for building from species requests, combining inputs, adding to an
+installed database, and the contents summary (offline: every source listing
+is stubbed)."""
+
+import json
+
+import pytest
+import yaml
+from typer.testing import CliRunner
+
+from gracer.cli import app
+from gracer.exceptions import DatabaseError, GracerWarning
+from gracer.germline_db.builder.config import (
+    _PINNED_GENEDB_VERSION,
+    _PINNED_VQUEST_VERSION,
+    _canonical,
+    _resolve_config,
+)
+from gracer.germline_db.builder.lockfile import _LOCKFILE_NAME
+
+pytestmark = pytest.mark.offline
+runner = CliRunner()
+
+# What each stubbed source carries: label → {locus: (V, J)}.
+_GENEDB = {
+    "Homo sapiens": {"IGH": (5, 2), "IGK": (5, 2), "IGL": (5, 2), "TRA": (5, 2), "TRB": (5, 2)},
+    "Ovis aries": {"IGK": (5, 1), "IGL": (5, 1), "IGH": (0, 0)},
+    "Macaca mulatta": {"IGH": (5, 2), "IGK": (5, 2), "IGL": (5, 2)},
+    "Rattus norvegicus": {"IGH": (5, 2), "IGK": (5, 2), "IGL": (5, 2)},
+}
+_OGRDB = {"Macaca mulatta": ["IGH", "IGK", "IGL"], "Homo sapiens": ["IGH", "IGK", "IGL"]}
+_VQUEST = {"Ovis_aries": ["IGH", "IGK", "IGL"], "Chondrichthyes": ["IGH"]}
+
+
+@pytest.fixture
+def sources(monkeypatch):
+    """Stub every listing expand_species reads, counting the calls."""
+    from gracer.germline_db.sources import list_available, ogrdb, vquest
+
+    calls = {"genedb": 0, "ogrdb_species": 0, "ogrdb_sets": 0, "vquest": 0}
+
+    def genedb_listing(date):
+        calls["genedb"] += 1
+        entries = [
+            {
+                "label": label,
+                "strains": 0,
+                "loci": sorted(loci),
+                "counts": {locus: {"V": v, "J": j} for locus, (v, j) in loci.items()},
+            }
+            for label, loci in _GENEDB.items()
+        ]
+        return date or "2026-11-09", entries
+
+    def ogrdb_species():
+        calls["ogrdb_species"] += 1
+        return [{"label": label, "id": label} for label in _OGRDB]
+
+    def ogrdb_sets(species_id):
+        calls["ogrdb_sets"] += 1
+        return [{"locus": locus} for locus in _OGRDB[species_id]]
+
+    def vquest_files(release_dir):
+        calls["vquest"] += 1
+        return tuple(
+            f"{d}/IG/{locus}{g}.fasta.gz"
+            for d, loci in _VQUEST.items()
+            for locus in loci
+            for g in "VJ"
+        )
+
+    monkeypatch.setattr(list_available, "list_genedb_available", genedb_listing)
+    monkeypatch.setattr(ogrdb, "list_ogrdb_species", ogrdb_species)
+    monkeypatch.setattr(ogrdb, "list_germline_sets", ogrdb_sets)
+    monkeypatch.setattr(vquest, "resolve_release", lambda v: (f"{v}_VQUEST", v or "latest"))
+    monkeypatch.setattr(vquest, "list_release_files", vquest_files)
+    return calls
+
+
+def _expand(species, latest=False):
+    from gracer.germline_db.builder.expand import expand_species
+
+    cfg, _ = _resolve_config("", None, False, latest, species=species)
+    expand_species(cfg, latest)
+    return {
+        source: [(e["label"], e["loci"], e.get("version")) for e in cfg[source]["species"]]
+        for source in ("gene_db", "ogrdb", "v_quest")
+    }
+
+
+class TestExpandSpecies:
+    def test_each_locus_from_the_first_source_with_v_and_j(self, sources):
+        """GENE-DB has sheep IGK and IGL but no IGH V or J; V-QUEST has IGH."""
+        out = _expand(["Ovis aries"])
+        assert out["gene_db"] == [("Ovis aries", ["IGK", "IGL"], _PINNED_GENEDB_VERSION)]
+        assert out["v_quest"] == [("Ovis aries", ["IGH"], _PINNED_VQUEST_VERSION)]
+        assert out["ogrdb"] == []
+
+    def test_genedb_first_by_default_and_no_lower_listing_needed(self, sources):
+        out = _expand(["Rattus norvegicus"])
+        assert out["gene_db"] == [
+            ("Rattus norvegicus", ["IGH", "IGK", "IGL"], _PINNED_GENEDB_VERSION)
+        ]
+        # GENE-DB had every locus: V-QUEST was never listed.
+        assert sources["vquest"] == 0
+
+    def test_source_override_goes_first_and_falls_back(self, sources):
+        """OGRDB has rhesus IG only; asked for TRB too, GENE-DB supplies it."""
+        out = _expand([{"label": "Homo sapiens", "loci": ["IGH", "TRB"], "source": "ogrdb"}])
+        assert out["ogrdb"] == [("Homo sapiens", ["IGH"], None)]
+        assert out["gene_db"] == [("Homo sapiens", ["TRB"], _PINNED_GENEDB_VERSION)]
+
+    def test_default_loci_add_tcr_for_human_only(self, sources):
+        human = _expand(["Homo sapiens"])["gene_db"][0][1]
+        rhesus = _expand(["Macaca mulatta"])["gene_db"][0][1]
+        assert human == ["IGH", "IGK", "IGL", "TRA", "TRB"]
+        assert rhesus == ["IGH", "IGK", "IGL"]
+
+    def test_latest(self, sources):
+        out = _expand(["Ovis aries"], latest=True)
+        assert out["gene_db"][0][2] == "latest" and out["v_quest"][0][2] == "latest"
+
+    def test_hint_names_ogrdb_when_genedb_supplies_a_species_it_has(self, sources):
+        from gracer.germline_db.builder._common import _reporting
+
+        lines: list[str] = []
+        with _reporting(lines.append):
+            _expand(["Macaca mulatta"])
+        assert any("OGRDB also has Macaca mulatta" in line for line in lines)
+        # One species-list call, not a set listing per species.
+        assert sources["ogrdb_sets"] == 0
+
+    def test_explicit_locus_no_source_has_warns(self, sources):
+        with pytest.warns(GracerWarning, match="no source has both V and J genes for Rattus"):
+            _expand([{"label": "Rattus norvegicus", "loci": ["IGH", "TRG"]}])
+
+    def test_unknown_label_fails_with_suggestions_from_every_source(self, sources):
+        with pytest.raises(DatabaseError) as exc:
+            _expand(["Ovis aris", "rattus norvegicus", "Chondrichthye", "Lama glama"])
+        message = str(exc.value)
+        assert "'Ovis aris' (did you mean 'Ovis aries'?)" in message
+        assert "(did you mean 'Rattus norvegicus'?)" in message
+        assert "(did you mean 'Chondrichthyes'?)" in message
+        assert "'Lama glama'\n" in message
+
+
+class TestCombineAndAdd:
+    def test_add_layers_the_request_over_the_installed_lockfile(self):
+        installed = {
+            "filters": {"exclude_partial": "none"},
+            "gene_db": {
+                "enabled": True,
+                "species": [{"label": "Homo sapiens", "loci": ["IGH"], "version": "2026-01-01"}],
+            },
+            "build_info": {"hmm_sha256": "a" * 64},
+        }
+        cfg, _ = _resolve_config(
+            "", ["vhh"], False, False, species=["Rattus norvegicus"], base=installed
+        )
+        assert [e["label"] for e in cfg["gene_db"]["species"]] == ["Homo sapiens", "Vicugna pacos"]
+        # The installed entry keeps its own release, and its filters stay.
+        assert cfg["gene_db"]["species"][0]["version"] == "2026-01-01"
+        assert cfg["filters"] == {"exclude_partial": "none"}
+        assert "build_info" not in cfg
+        assert cfg["species"] == [{"label": "Rattus norvegicus"}]
+
+    def test_a_lockfile_alone_keeps_its_hashes_to_check(self, tmp_path):
+        lock = tmp_path / "lock.yml"
+        lock.write_text(
+            yaml.dump({**_canonical({}, False), "build_info": {"hmm_sha256": "a" * 64}})
+        )
+        alone, _ = _resolve_config(str(lock), None, True, False)
+        combined, _ = _resolve_config(str(lock), ["vhh"], False, False)
+        assert alone["build_info"] == {"hmm_sha256": "a" * 64}
+        assert "build_info" not in combined
+
+    def test_presets_do_not_override_a_configs_filters(self, tmp_path):
+        cfg = tmp_path / "c.yml"
+        cfg.write_text("filters:\n  exclude_pseudogenes: false\ncustom_fasta: [a.fa]\n")
+        merged, _ = _resolve_config(str(cfg), ["antibody"], False, False)
+        assert merged["filters"] == {"exclude_pseudogenes": False}
+
+    def test_two_ogrdb_versions_fail(self, tmp_path):
+        a = tmp_path / "a.yml"
+        a.write_text("ogrdb:\n  version: 3\n  species: [Homo sapiens]\n")
+        with pytest.raises(DatabaseError, match="OGRDB takes one version per build"):
+            _resolve_config(
+                str(a),
+                None,
+                False,
+                False,
+                base={"ogrdb": {"version": 2, "species": ["Mus musculus"]}},
+            )
+
+
+class TestRerunsAndAdds:
+    """A rerun of the installed database's request needs no --force, and an
+    identical result is not reinstalled."""
+
+    @pytest.fixture
+    def db(self, tmp_path, monkeypatch):
+        from gracer.germline_db.builder import lockfile, pipeline
+
+        db = tmp_path / "db"
+        (db / "hmms").mkdir(parents=True)
+        (db / "hmms" / "germline.hmm").write_text("old hmm")
+        (db / "build_info.yml").write_text(yaml.dump({"hmm_sha256": "a" * 64}))
+        for module in (pipeline, lockfile):
+            monkeypatch.setattr(module, "_DB_DIR", db)
+        monkeypatch.setattr(pipeline, "_INSTALL_MARKER", db / ".install-incomplete")
+        monkeypatch.setattr(pipeline, "_HMM_DIR", db / "hmms")
+        monkeypatch.setattr(pipeline, "_HISTORY_DIR", db / "history")
+        return db
+
+    def _install_lock(self, db, presets):
+        from gracer.germline_db.builder.config import _expand_presets
+
+        lock = _canonical(_expand_presets(presets), False)
+        lock["build_info"] = {"hmm_sha256": "a" * 64, "database_sha256": "b" * 64}
+        (db / _LOCKFILE_NAME).write_text(yaml.dump(lock))
+
+    def test_preset_rerun_is_a_no_op_without_downloading(self, db, monkeypatch):
+        from gracer.germline_db.builder import pipeline
+
+        self._install_lock(db, ["antibody"])
+
+        def no_fetch(*_args):
+            raise AssertionError("nothing should be fetched")
+
+        monkeypatch.setattr(pipeline, "_fetch_sources", no_fetch)
+        lines: list[str] = []
+        pipeline._build_database(presets=["antibody"], reporter=lines.append)
+        assert any("Already installed" in line for line in lines)
+        assert (db / "hmms" / "germline.hmm").read_text() == "old hmm"
+
+    def test_a_different_request_still_needs_force_or_add(self, db):
+        from gracer.germline_db.builder import pipeline
+
+        self._install_lock(db, ["antibody"])
+        with pytest.raises(DatabaseError, match="gracer db add"):
+            pipeline._build_database(presets=["tcr"])
+
+    def _stub_identical_build(self, monkeypatch):
+        from gracer.germline_db.builder import pipeline
+
+        for name in ("_plan_sources", "_fetch_sources", "_build_hmms", "_check_reproduces"):
+            monkeypatch.setattr(pipeline, name, lambda *_args: None)
+        monkeypatch.setattr(pipeline, "expand_species", lambda *_args: None)
+        monkeypatch.setattr(pipeline, "_summarise", lambda *_args: [])
+        monkeypatch.setattr(
+            pipeline,
+            "_hash_build",
+            lambda _tmp: {"hmm_sha256": "a" * 64, "database_sha256": "b" * 64},
+        )
+
+    def test_force_reinstalls_an_identical_build(self, db, monkeypatch):
+        """docs/igblast.md: rebuilding with --force once makeblastdb is on PATH
+        is how a database gets its BLAST databases; skipping the identical
+        install would leave them out."""
+        from gracer.germline_db.builder import pipeline
+
+        self._install_lock(db, ["antibody"])
+        self._stub_identical_build(monkeypatch)
+        installed = []
+        monkeypatch.setattr(pipeline, "_write_lockfile", lambda *_args: None)
+        monkeypatch.setattr(pipeline, "_build_igblast_dbs", lambda _tmp: None)
+        monkeypatch.setattr(pipeline, "_install", lambda tmp: installed.append(tmp))
+        monkeypatch.setattr(pipeline, "_keep_replaced_lockfile", lambda *_args: None)
+        monkeypatch.setattr(pipeline, "_forget_loaded_database", lambda: None)
+        pipeline._build_database(presets=["antibody"], force=True)
+        assert installed
+
+    def test_identical_build_is_not_reinstalled(self, db, monkeypatch):
+        from gracer.germline_db.builder import pipeline
+
+        self._install_lock(db, ["antibody"])
+        for name in ("_plan_sources", "_fetch_sources", "_build_hmms", "_check_reproduces"):
+            monkeypatch.setattr(pipeline, name, lambda *_args: None)
+        monkeypatch.setattr(pipeline, "expand_species", lambda *_args: None)
+        monkeypatch.setattr(pipeline, "_summarise", lambda *_args: [])
+        monkeypatch.setattr(
+            pipeline,
+            "_hash_build",
+            lambda _tmp: {"hmm_sha256": "a" * 64, "database_sha256": "b" * 64},
+        )
+
+        def no_install(*_args):
+            raise AssertionError("an identical build must not be installed")
+
+        monkeypatch.setattr(pipeline, "_install", no_install)
+        lines: list[str] = []
+        pipeline._build_database(presets=["tcr"], add=True, reporter=lines.append)
+        assert any("is this build" in line for line in lines)
+
+
+def test_summary_counts_alleles_per_species_and_locus(tmp_path):
+    from gracer.germline_db.builder.steps import _Fetched, _summarise
+
+    (tmp_path / "alignments").mkdir()
+    (tmp_path / "alignments" / "database.json").write_text(
+        json.dumps(
+            {
+                "V": {
+                    "H": {"Ovis aries": {"IGHV1*01": "", "IGHV2*01": ""}},
+                    "K": {"Ovis aries": {"IGKV1*01": ""}},
+                },
+                "J": {"H": {"Ovis aries": {"IGHJ1*01": ""}}},
+                "D": {
+                    "H": {"Ovis aries": {"IGHD1*01_f1": "", "IGHD1*01_rf2": "", "IGHD2*01_f1": ""}}
+                },
+            }
+        )
+    )
+    fetched = _Fetched(
+        [],
+        {},
+        [],
+        {("Ovis_aries", "H"): ["V-QUEST", "custom FASTA"], ("Ovis_aries", "K"): ["GENE-DB"]},
+    )
+    rows = _summarise(tmp_path, fetched)
+    assert rows == [
+        {
+            "species": "Ovis aries",
+            "locus": "IGH",
+            "source": "V-QUEST + custom FASTA",
+            "V": 2,
+            "J": 1,
+            "D": 2,
+        },
+        {"species": "Ovis aries", "locus": "IGK", "source": "GENE-DB", "V": 1, "J": 0, "D": 0},
+    ]
+
+
+class TestCli:
+    def test_loci_without_species_fails(self):
+        result = runner.invoke(app, ["db", "build", "--preset", "antibody", "--loci", "IGH"])
+        assert result.exit_code != 0
+        assert "--loci and --source apply to --species" in result.output
+
+    def test_species_options_reach_the_api(self, monkeypatch):
+        from gracer.germline_db.builder import pipeline
+
+        seen = {}
+        monkeypatch.setattr(pipeline, "build_database", lambda **kw: seen.update(kw))
+        result = runner.invoke(
+            app,
+            [
+                "db",
+                "add",
+                "--species",
+                "Macaca mulatta",
+                "--species",
+                "Ovis aries",
+                "--loci",
+                "igh,igk",
+                "--loci",
+                "IGL",
+                "--source",
+                "ogrdb",
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        assert seen["add"] is True
+        assert seen["species"] == [
+            {"label": label, "loci": ["IGH", "IGK", "IGL"], "source": "ogrdb"}
+            for label in ("Macaca mulatta", "Ovis aries")
+        ]

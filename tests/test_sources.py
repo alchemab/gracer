@@ -268,6 +268,21 @@ class TestFetchSpeciesStrains:
         assert self._names(buckets, "K", "J") == ["IGKJ1*01"]
         assert len(vers) == 4
 
+    def test_a_chain_a_higher_source_supplies_is_not_fetched(self, ogrdb, monkeypatch):
+        """Priority is per species and chain: GENE-DB supplying mouse IGK
+        keeps OGRDB's IGK sets out without costing it IGH."""
+        fetched = []
+        get_set = ogrdb.get_germline_set
+        monkeypatch.setattr(
+            ogrdb, "get_germline_set", lambda sid, ver: fetched.append(sid) or get_set(sid, ver)
+        )
+        buckets, vers = ogrdb.fetch_species(
+            "Mus musculus", species_id="2", supplied={("Mus_musculus", "K"): "GENE-DB"}
+        )
+        assert fetched == ["H6"]
+        assert {chain for _, chain, _ in buckets} == {"H"}
+        assert len(vers) == 1
+
     def test_a_strain_still_gets_the_strain_free_sets(self, ogrdb):
         buckets, _ = ogrdb.fetch_species(
             "Mus musculus", entries=[("C57BL/6J", None)], species_id="2"
@@ -551,6 +566,27 @@ class TestWriteFastas:
         assert (fasta_dir / "Homo_sapiens_HV.fasta").exists()
         assert (fasta_dir / "Homo_sapiens_HJ.fasta").exists()
 
+    def test_buildable_chains_need_both_v_and_j(self, tmp_path):
+        """A chain counts as supplied once its V and J files are written; a
+        species key may itself hold underscores."""
+        from gracer.germline_db.sources.genedb import buildable_chains
+
+        buckets = {
+            (species, chain, gene): [("h", "SEQ")]
+            for species, chain, genes in (
+                ("Homo_sapiens", "H", "VJD"),
+                ("Homo_sapiens", "K", "V"),
+                ("Ovis_aries", "H", "D"),
+                ("Gorilla_gorilla_gorilla", "L", "VJ"),
+            )
+            for gene in genes
+        }
+        _write_bucket_dir(buckets, tmp_path, "fasta")
+        assert buildable_chains(tmp_path) == {
+            ("Homo_sapiens", "H"),
+            ("Gorilla_gorilla_gorilla", "L"),
+        }
+
     def test_appends_to_existing_file(self, tmp_path):
         buckets1 = {("Homo_sapiens", "H", "V"): [("h1", "SEQ1")]}
         buckets2 = {("Homo_sapiens", "H", "V"): [("h2", "SEQ2")]}
@@ -637,6 +673,49 @@ class TestSplitAndWrite:
         _split_and_write(self._FASTA, label_chains=label_chains, output_dir=tmp_path)
         names = [f.name for f in (tmp_path / "fasta").glob("*.fasta")]
         assert any("Rattus_norvegicus" in n for n in names) is written
+
+
+def test_ogrdb_listing_counts_what_each_label_builds(monkeypatch):
+    """OGRDB files mouse IGKV under a strain and IGKJ under none. Counted set
+    by set, neither row had both V and J, so `list-species` hid mouse light
+    chains that a bare label, or ``strains: [C57BL/6J]``, does build."""
+    from gracer.germline_db.sources import list_available
+    from gracer.germline_db.sources import ogrdb as fetch_ogrdb
+
+    sets = {
+        "H6": ("C57BL/6", "IGH", [("V", "IGHV1"), ("J", "IGHJ1")]),
+        "HB": ("BALB/c", "IGH", [("V", "IGHV1"), ("V", "IGHV2"), ("J", "IGHJ1")]),
+        "K6J": ("C57BL/6J", "IGK", [("V", "IGKV1")]),
+        "KJ": ("", "IGK", [("J", "IGKJ1"), ("J", "IGKJ2")]),
+    }
+    monkeypatch.setattr(fetch_ogrdb, "list_ogrdb_species", lambda: [{"label": "Mus", "id": 1}])
+    monkeypatch.setattr(
+        fetch_ogrdb,
+        "list_germline_sets",
+        lambda _id: [
+            {"germline_set_id": sid, "locus": locus, "species_subgroup": sub}
+            for sid, (sub, locus, _) in sets.items()
+        ],
+    )
+    monkeypatch.setattr(
+        fetch_ogrdb,
+        "get_germline_set",
+        lambda sid, _v: {
+            "GermlineSet": [
+                {
+                    "allele_descriptions": [
+                        {"sequence_type": t, "label": lab} for t, lab in sets[sid][2]
+                    ]
+                }
+            ]
+        },
+    )
+    rows = {e["strain"]: e for e in list_available.list_ogrdb_available()}
+    assert rows[None]["strains"] == 3
+    # IGHV1 in two strains counts once.
+    assert rows[None]["counts"] == {"IGH": {"V": 2, "J": 1}, "IGK": {"V": 1, "J": 2}}
+    assert rows["C57BL/6J"]["counts"] == {"IGK": {"V": 1, "J": 2}}
+    assert rows["BALB/c"]["counts"] == {"IGH": {"V": 2, "J": 1}, "IGK": {"J": 2}}
 
 
 class TestStrainLabels:
@@ -806,7 +885,7 @@ class TestFetchGenedbMainReturnShape:
         monkeypatch.setattr(fetch_genedb, "download_nt_fasta", lambda d: "")
         monkeypatch.setattr(fetch_genedb, "_accumulate_buckets", lambda *a, **k: None)
         monkeypatch.setattr(fetch_genedb, "_write_buckets", lambda *a, **k: None)
-        monkeypatch.setattr(fetch_genedb, "_warn_unbuildable", lambda *a, **k: None)
+        monkeypatch.setattr(fetch_genedb, "_check_labels_carried", lambda *a, **k: None)
 
     def test_preserves_loci_field(self, tmp_path):
         from gracer.germline_db.sources import genedb as fetch_genedb
@@ -864,8 +943,10 @@ def test_release_file_listing_sends_the_github_token(monkeypatch):
 
     monkeypatch.setenv("GITHUB_TOKEN", "tok")
     resp = mock.Mock(json=lambda: {"tree": []})
+    vquest.list_release_files.cache_clear()
     with mock.patch.object(_http.session, "get", return_value=resp) as get:
-        assert vquest.list_release_files("x") == []
+        assert vquest.list_release_files("x") == ()
+    vquest.list_release_files.cache_clear()
     assert get.call_args.kwargs["headers"]["Authorization"] == "Bearer tok"
 
 
@@ -1154,6 +1235,12 @@ class TestGenedbRequestedLabels:
     def test_typo_suggests_close_labels(self):
         with pytest.raises(ValueError, match=r"'Homo sapien' \(did you mean 'Homo sapiens'\?\)"):
             self._check("Homo sapien", "Mus musculus")
+
+    def test_pasted_strain_note_suggests_the_bare_label(self):
+        """`list-species` prints bare labels with a "(+N strains)" note, which
+        got copied into configs along with the label."""
+        with pytest.raises(ValueError, match=r"\(did you mean 'Mus musculus'\?\)"):
+            self._check("Mus musculus (+64 strains)")
 
     def test_main_fails_on_a_label_the_release_lacks(self, monkeypatch, tmp_path):
         from gracer.germline_db.sources import genedb as fetch_genedb

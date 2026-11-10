@@ -25,6 +25,7 @@ the label become underscores in the URL path. ``version`` accepts ``"latest"``
 
 from __future__ import annotations
 
+import functools
 import re
 from collections import defaultdict
 from pathlib import Path
@@ -36,7 +37,9 @@ from ..builder._common import _report
 from ._http import _github_headers, fetch_text, list_archive_dirs, session
 from .genedb import (
     Buckets,
+    Supplied,
     _accumulate_buckets,
+    _report_supplied,
     _write_buckets,
 )
 
@@ -99,12 +102,14 @@ def resolve_release(pinned: str | None = None) -> tuple[str, str]:
     )
 
 
-def list_release_files(release_dir: str) -> list[str]:
+@functools.lru_cache(maxsize=4)
+def list_release_files(release_dir: str) -> tuple[str, ...]:
     """Paths of every ``.fasta.gz`` in *release_dir*, relative to it.
 
     One recursive git-trees call for the whole release (e.g.
     ``"Chondrichthyes/IG/IGHV.fasta.gz"``), rather than a contents-API call
     per directory: unauthenticated GitHub API calls are limited to 60 an hour.
+    Cached, as a tuple, for the process.
     ``GITHUB_TOKEN``, when set, is sent with it.
     """
     url = (
@@ -121,11 +126,11 @@ def list_release_files(release_dir: str) -> list[str]:
     tree = resp.json()
     if tree.get("truncated"):
         raise RuntimeError(f"GitHub truncated the file listing of {release_dir}.")
-    return [
+    return tuple(
         e["path"]
         for e in tree["tree"]
         if e.get("type") == "blob" and e["path"].endswith(".fasta.gz")
-    ]
+    )
 
 
 def _fasta_url(release_dir: str, dir_name: str, ig_or_tr: str, gene_prefix: str) -> str:
@@ -145,7 +150,7 @@ def main(
     *,
     output_dir: str | Path,
     nt_output_dir: str | Path | None = None,
-    skip_species_keys: set[str] | None = None,
+    supplied: Supplied | None = None,
 ) -> tuple[list[dict[str, Any]], set[str]]:
     """Download V-QUEST reference sequences and write per-species FASTA files.
 
@@ -161,11 +166,11 @@ def main(
         Working dirs for the per-species FASTAs, as for ``genedb.main`` /
         ``ogrdb.main``: amino-acid files are rewritten, nucleotide ones
         appended to.
-    skip_species_keys :
-        Species keys (as produced by ``genedb._label_to_key``) already
-        written by a higher-priority source; records for these species are
-        dropped before writing so V-QUEST does not shadow OGRDB / GENE-DB
-        entries for the same species.
+    supplied :
+        (species key, chain) → name of the higher-priority source (GENE-DB,
+        OGRDB) that already supplies it with V and J genes. Those records are
+        dropped before writing, and reported; V-QUEST still supplies the
+        species' other chains.
 
     Returns
     -------
@@ -237,18 +242,15 @@ def main(
                 entry["loci"] = list(loci)
             resolved.append(entry)
 
-    # Drop records for species already covered by ogrdb/gene_db so higher-
-    # priority sources win. Comparison uses the same species-key normalisation
-    # that ogrdb and gene_db use, so 'Homo sapiens' in ogrdb correctly masks
-    # 'Homo sapiens' records that would otherwise arrive via V-QUEST.
-    if skip_species_keys:
-        for key in list(aa_buckets):
-            if key[0] in skip_species_keys:
-                del aa_buckets[key]
-        if nt_buckets is not None:
-            for key in list(nt_buckets):
-                if key[0] in skip_species_keys:
-                    del nt_buckets[key]
+    # Drop the chains a higher-priority source already supplies, per species
+    # and chain, so V-QUEST can still fill a chain GENE-DB lacks (sheep IGH).
+    # Keys come from _classify_record, normalised as gene_db's and ogrdb's are.
+    if supplied:
+        skipped = [key[:2] for key in aa_buckets if key[:2] in supplied]
+        for buckets in (aa_buckets, nt_buckets or {}):
+            for key in [k for k in buckets if k[:2] in supplied]:
+                del buckets[key]
+        _report_supplied("V-QUEST", skipped, supplied)
 
     species_keys_written = {k[0] for k in aa_buckets}
 

@@ -29,6 +29,14 @@ class Preset(str, Enum):
     vertebrate = "vertebrate"
 
 
+class Source(str, Enum):
+    """The remote germline sources, for ``--source``."""
+
+    gene_db = "gene_db"
+    ogrdb = "ogrdb"
+    v_quest = "v_quest"
+
+
 db_app = typer.Typer(
     name="db",
     help="Manage the germline HMM database.",
@@ -43,68 +51,133 @@ def _report(message: str) -> None:
     _console.print(message, soft_wrap=True)
 
 
+_BuildConfigOpt = Annotated[
+    str,
+    typer.Option(
+        "--build-config",
+        metavar="PATH",
+        help=(
+            "Build config or exported lockfile to build from (see `gracer db "
+            "init-config` for an annotated template). Relative custom_fasta "
+            "paths in it resolve against its directory."
+        ),
+    ),
+]
+_PresetOpt = Annotated[
+    list[Preset] | None,
+    typer.Option(
+        "--preset",
+        help=(
+            "Build preset (repeatable): 'antibody' (GENE-DB human IG), "
+            "'tcr' (GENE-DB human+mouse TCR), 'vhh' (GENE-DB alpaca IGH), "
+            "'vnar' (V-QUEST Chondrichthyes IGH; experimental — shark VNAR "
+            "hits can only be numbered with --scheme imgt), 'vertebrate' "
+            "(one IG panel per clade: human, mouse, rabbit, alpaca, chicken, "
+            "trout, shark; for mining mixed-origin data)."
+        ),
+        case_sensitive=False,
+    ),
+]
+_SpeciesOpt = Annotated[
+    list[str] | None,
+    typer.Option(
+        "--species",
+        metavar="LABEL",
+        help=(
+            "A species to build from whichever source has it (repeatable), e.g. "
+            "'Rattus norvegicus'. Each locus comes from the first of GENE-DB, "
+            "OGRDB and V-QUEST with both V and J genes for it. `gracer db "
+            "list-species` lists the labels."
+        ),
+    ),
+]
+_LociOpt = Annotated[
+    list[str] | None,
+    typer.Option(
+        "--loci",
+        metavar="LOCI",
+        help=(
+            "Loci for every --species (repeatable or comma-separated), e.g. "
+            "IGH,IGK,IGL. Default: the IG loci, plus TCR for human and mouse."
+        ),
+    ),
+]
+_SourceOpt = Annotated[
+    Source | None,
+    typer.Option(
+        "--source",
+        help=(
+            "Source to try first for every --species, e.g. ogrdb; loci it lacks "
+            "still come from the others."
+        ),
+        case_sensitive=False,
+    ),
+]
+_CustomFastaOpt = Annotated[
+    list[str] | None,
+    typer.Option(
+        "--custom-fasta",
+        metavar="PATH",
+        help=(
+            "Path to a custom IMGT-formatted FASTA to include in the build "
+            "(repeatable). Sequence type (nt/aa) is auto-detected. When used "
+            "alone, builds a custom-only database with no remote downloads."
+        ),
+    ),
+]
+_LatestOpt = Annotated[
+    bool,
+    typer.Option(
+        "--latest",
+        help=(
+            "Fetch the newest upstream germline release for every entry that "
+            "names no version, instead of the releases this gracer version pins "
+            "(so that it always builds the same database)."
+        ),
+    ),
+]
+
+
+def _species_requests(
+    species: list[str] | None, loci: list[str] | None, source: Source | None
+) -> list[dict[str, object]] | None:
+    """--species, with --loci and --source applied to each, as requests for
+    the Python API."""
+    if not species:
+        if loci or source:
+            _die("--loci and --source apply to --species; name a species with --species.")
+        return None
+    loci_list = [l.strip().upper() for item in loci or [] for l in item.split(",") if l.strip()]
+    return [
+        {
+            "label": label,
+            **({"loci": loci_list} if loci_list else {}),
+            **({"source": source.value} if source else {}),
+        }
+        for label in species
+    ]
+
+
 @db_app.command("build")
 def build(
-    build_config: Annotated[
-        str,
-        typer.Option(
-            "--build-config",
-            metavar="PATH",
-            help=(
-                "Build config or exported lockfile to build from (see `gracer db "
-                "init-config` for an annotated template). Relative custom_fasta "
-                "paths in it resolve against its directory."
-            ),
-        ),
-    ] = "",
-    preset: Annotated[
-        list[Preset] | None,
-        typer.Option(
-            "--preset",
-            help=(
-                "Build preset (repeatable): 'antibody' (GENE-DB human IG), "
-                "'tcr' (GENE-DB human+mouse TCR), 'vhh' (GENE-DB alpaca IGH), "
-                "'vnar' (V-QUEST Chondrichthyes IGH; experimental — shark VNAR "
-                "hits can only be numbered with --scheme imgt), 'vertebrate' "
-                "(one IG panel per clade: human, mouse, rabbit, alpaca, chicken, "
-                "trout, shark; for mining mixed-origin data). "
-                "Mutually exclusive with --build-config."
-            ),
-            case_sensitive=False,
-        ),
-    ] = None,
-    custom_fasta: Annotated[
-        list[str] | None,
-        typer.Option(
-            "--custom-fasta",
-            metavar="PATH",
-            help=(
-                "Path to a custom IMGT-formatted FASTA to include in the build "
-                "(repeatable). Sequence type (nt/aa) is auto-detected. Appends to "
-                "any custom_fasta entries in --build-config; when used alone, "
-                "builds a custom-only database with no remote downloads."
-            ),
-        ),
-    ] = None,
+    build_config: _BuildConfigOpt = "",
+    preset: _PresetOpt = None,
+    species: _SpeciesOpt = None,
+    loci: _LociOpt = None,
+    source: _SourceOpt = None,
+    custom_fasta: _CustomFastaOpt = None,
     force: Annotated[
         bool,
         typer.Option(
             "--force",
             "-f",
-            help="Force rebuild even if database already exists",
-        ),
-    ] = False,
-    latest: Annotated[
-        bool,
-        typer.Option(
-            "--latest",
             help=(
-                "With --preset, fetch the newest upstream germline release instead "
-                "of the versions the presets pin. Presets are pinned so that the "
-                "same gracer version always builds the same database."
+                "Replace the installed database, even with an identical build. Not "
+                "needed to rerun the request it was built from, which does nothing."
             ),
         ),
     ] = False,
+    latest: _LatestOpt = False,
     allow_mismatch: Annotated[
         bool,
         typer.Option(
@@ -119,16 +192,18 @@ def build(
 ) -> None:
     """Download germlines and build the HMM database.
 
-    Name what to build with --preset, --build-config, or --custom-fasta alone.
-    Also builds IgBLAST BLAST databases alongside the HMM database when
-    ``makeblastdb`` is found in PATH.
+    Name what to build with any mix of --preset, --species, --build-config and
+    --custom-fasta; they combine into one database. Also builds IgBLAST BLAST
+    databases alongside the HMM database when ``makeblastdb`` is found in PATH.
     """
+    requests = _species_requests(species, loci, source)
     try:
         from gracer.germline_db.builder.pipeline import build_database as _build_database_api
 
         _build_database_api(
             reporter=_report,
             preset=[p.value for p in preset] if preset else None,
+            species=requests,
             build_config=build_config or None,
             custom_fasta=custom_fasta,
             force=force,
@@ -139,9 +214,42 @@ def build(
         _die(str(exc))
 
 
+@db_app.command("add")
+def add(
+    species: _SpeciesOpt = None,
+    loci: _LociOpt = None,
+    source: _SourceOpt = None,
+    preset: _PresetOpt = None,
+    build_config: _BuildConfigOpt = "",
+    custom_fasta: _CustomFastaOpt = None,
+    latest: _LatestOpt = False,
+) -> None:
+    """Add germlines to the installed database.
+
+    Rebuilds it from its own lockfile plus what you name, so it keeps
+    everything it held. A species it already holds is resolved afresh. With no
+    database installed, builds one.
+    """
+    requests = _species_requests(species, loci, source)
+    try:
+        from gracer.germline_db.builder.pipeline import build_database as _build_database_api
+
+        _build_database_api(
+            reporter=_report,
+            preset=[p.value for p in preset] if preset else None,
+            species=requests,
+            build_config=build_config or None,
+            custom_fasta=custom_fasta,
+            latest=latest,
+            add=True,
+        )
+    except DatabaseError as exc:
+        _die(str(exc))
+
+
 @db_app.command("info")
 def info() -> None:
-    """Print build metadata (timestamp, version, SHA-256 hashes, filters, source species) for the current database."""
+    """Print build metadata (timestamp, version, SHA-256 hashes, filters, source species) and contents (species, locus, source, allele counts) for the current database."""
     from rich.table import Table
 
     try:
@@ -174,6 +282,19 @@ def info() -> None:
             for entry in entries:
                 sources_table.add_row(src, describe_source_entry(src, entry))
         _console.print(sources_table)
+
+    contents = metadata.get("contents") or []
+    if contents:
+        contents_table = Table(title="contents", title_style="bold", title_justify="left")
+        for column in ("species", "locus", "source"):
+            contents_table.add_column(column, no_wrap=column != "source")
+        for column in ("V", "J", "D"):
+            contents_table.add_column(column, justify="right")
+        for row in contents:
+            contents_table.add_row(
+                *(str(row.get(k, "")) for k in ("species", "locus", "source", "V", "J", "D"))
+            )
+        _console.print(contents_table)
 
     history = previous_lockfiles()
     if history:

@@ -32,7 +32,14 @@ Building the database manually (needed once before any `gracer` invocation):
 ```bash
 gracer db build --preset antibody         # human IG from IMGT/GENE-DB; a bare `db build` errors
 gracer db build --preset tcr              # or vhh, vnar (repeatable)
+gracer db build --species "Ovis aries"    # any species; each locus from the first of GENE-DB, OGRDB, V-QUEST with V and J
 gracer db build --build-config foo.yml    # from a config or lockfile; mismatched hashes fail before install
+gracer db add --species "Rattus norvegicus"   # rebuild the installed database from its lockfile plus this
+```
+
+Presets, `--species`, `--build-config` and `--custom-fasta` combine into one build. Rerunning the installed database's own request is a no-op; any other request needs `--force` or `db add`. See [docs/build-config.md](docs/build-config.md).
+
+```bash
 gracer db info                            # show build metadata
 gracer db export-lock                     # write the installed database's lockfile
 GRACER_DB_DIR=/some/dir gracer ...        # keep the database outside the package (read at import)

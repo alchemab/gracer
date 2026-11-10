@@ -8,7 +8,6 @@ from typing import Any, Iterator, NamedTuple
 
 from gracer.germline_db.builder._common import _fail, _hash_file, _report, _warn
 from gracer.germline_db.builder.config import _partial_mode
-from gracer.loci import IG_LOCI
 
 # Attribution reminders, emitted once per build for each upstream source that
 # contributed records. OGRDB and IMGT (GENE-DB + V-QUEST; CC BY 4.0 since
@@ -183,6 +182,20 @@ class _Fetched(NamedTuple):
     genedb_entries: list[dict[str, Any]]
     ogrdb_set_versions: dict[tuple[str, str | None, tuple[str, ...] | None], dict[str, int]]
     vquest_entries: list[dict[str, Any]]
+    # (species key, chain) → the sources its germlines came from, for the
+    # build summary: one remote source, plus "custom FASTA" when a file added to it.
+    chain_sources: dict[tuple[str, str], list[str]] = {}
+
+
+def _file_sizes(tmpdir: Path) -> dict[tuple[str, str], int]:
+    """Bytes written so far per (species key, chain), amino-acid files only."""
+    sizes: dict[tuple[str, str], int] = {}
+    for path in (tmpdir / "fasta").glob("*.fasta"):
+        species_key, _, suffix = path.stem.rpartition("_")
+        if species_key and len(suffix) == 2:
+            pair = (species_key, suffix[0])
+            sizes[pair] = sizes.get(pair, 0) + path.stat().st_size
+    return sizes
 
 
 def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
@@ -197,9 +210,20 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
     for sub in ("fasta", "fasta_nt", "alignments", "hmms"):
         (tmpdir / sub).mkdir(parents=True, exist_ok=True)
 
-    # ── Step 1a: GENE-DB (runs first; takes priority over ogrdb) ────────────
+    # Each species' chain comes from the highest-priority source that has
+    # both V and J genes for it, GENE-DB → OGRDB → V-QUEST: a lower source
+    # skips a (species, chain) a higher one wrote, and still fills the
+    # chains it lacks (V-QUEST sheep IGH beside GENE-DB sheep IGK/IGL).
+    # *supplied* is read back from the files written so far, so it holds
+    # what the sources delivered, not what the config asked them for.
+    supplied: dict[tuple[str, str], str] = {}
+
+    def claim(source: str) -> None:
+        for pair in fetch_genedb.buildable_chains(tmpdir):
+            supplied.setdefault(pair, source)
+
+    # ── Step 1a: GENE-DB (highest priority) ─────────────────────────────────
     resolved_genedb_entries: list[dict[str, Any]] = []
-    genedb_wrote_ig: set[str] = set()
     if plan.genedb_entries:
         _report("[bold cyan]\\[1a/5][/bold cyan] Downloading from IMGT/GENE-DB...")
         with _fetch_errors("IMGT/GENE-DB", "IMGT/GENE-DB"):
@@ -208,64 +232,43 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
                 output_dir=tmpdir,
                 nt_output_dir=tmpdir,
             )
-        # OGRDB (step 1b) only carries IG loci, so it collides with gene_db
-        # only where gene_db wrote IG for the same species.  An entry with
-        # no explicit `loci` field means "all loci gene_db has for that
-        # species", which normally includes IG.
-        for entry in resolved_genedb_entries:
-            norm = fetch_genedb.normalise_species(entry["label"])
-            if not norm:
-                continue
-            loci = entry.get("loci")
-            if not loci or set(loci) & IG_LOCI:
-                genedb_wrote_ig.add(norm)
+        claim("GENE-DB")
 
-    # ── Step 1b: OGRDB (skipped for species where gene_db wrote IG) ─────────
+    # ── Step 1b: OGRDB ──────────────────────────────────────────────────────
     ogrdb_written: set[str] = set()
     ogrdb_set_versions: dict[tuple[str, str | None, tuple[str, ...] | None], dict[str, int]] = {}
-    remaining_ogrdb: list[Any] = [
-        entry
-        for entry in plan.ogrdb_species
-        if fetch_genedb.normalise_species(
-            entry.get("label", "") if isinstance(entry, dict) else entry
-        )
-        not in genedb_wrote_ig
-    ]
-    if remaining_ogrdb:
+    if plan.ogrdb_species:
         _report("[bold cyan]\\[1b/5][/bold cyan] Downloading from OGRDB...")
         # A resolved config's set_versions ride on the entries; ogrdb.main
         # reads them as it groups its fetches.
         with _fetch_errors("OGRDB", "OGRDB"):
             result = fetch_ogrdb.main(
-                species=remaining_ogrdb,
+                species=plan.ogrdb_species,
                 version=plan.ogrdb_version,
                 output_dir=tmpdir,
                 nt_output_dir=tmpdir,
+                supplied=supplied,
             )
         ogrdb_written, ogrdb_set_versions = result
+        claim("OGRDB")
 
     # ── Step 1c: V-QUEST reference directory ────────────────────────────────
-    # Runs after gene_db so higher-priority sources win on species overlap.
-    # Entry-level dedupe (as gene_db does against ogrdb) isn't sufficient
-    # here because V-QUEST entries can be taxonomic groups covering many
-    # species; instead fetch_vquest.main drops records for species already
-    # written by ogrdb/gene_db before writing.
+    # V-QUEST entries can be taxonomic groups covering many species, so the
+    # chains already supplied are dropped from its records, not its entries.
     resolved_vquest_entries: list[dict[str, Any]] = []
     if plan.vquest_species:
         _report("[bold cyan]\\[1c/5][/bold cyan] Downloading from IMGT/V-QUEST reference...")
-        genedb_written = {
-            fetch_genedb.normalise_species(e["label"]) or "" for e in resolved_genedb_entries
-        }
-        genedb_written.discard("")
         with _fetch_errors("IMGT V-QUEST", "V-QUEST"):
             resolved_vquest_entries, _ = fetch_vquest.main(
                 species=plan.vquest_species,
                 output_dir=tmpdir,
                 nt_output_dir=tmpdir,
-                skip_species_keys=ogrdb_written | genedb_written,
+                supplied=supplied,
             )
+        claim("V-QUEST")
 
     # ── Step 1d: custom FASTA files ─────────────────────────────────────────
+    before_custom = _file_sizes(tmpdir)
     if plan.custom_fasta:
         from gracer.exceptions import CustomFastaError
         from gracer.germline_db.sources.custom_fasta import process_custom_fasta
@@ -284,6 +287,11 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
             except CustomFastaError as exc:
                 _fail(str(exc))
 
+    # Only now, with every source written: a GENE-DB locus without V or J may
+    # have been supplied by a lower-priority source or a custom FASTA.
+    if plan.genedb_entries:
+        fetch_genedb.warn_unbuildable(plan.genedb_entries, tmpdir)
+
     # ── Attribution reminders: one line per upstream source used ────────────
     # Deduped across gene_db + v_quest so a combined preset (e.g. antibody
     # + vnar) does not emit the IMGT line twice. Custom FASTA carries the
@@ -293,7 +301,14 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
     if resolved_genedb_entries or resolved_vquest_entries:
         _report(_IMGT_ATTRIBUTION)
 
-    return _Fetched(resolved_genedb_entries, ogrdb_set_versions, resolved_vquest_entries)
+    chain_sources = {pair: [source] for pair, source in supplied.items()}
+    if plan.custom_fasta:
+        for pair, size in _file_sizes(tmpdir).items():
+            if size != before_custom.get(pair, 0):
+                chain_sources.setdefault(pair, []).append("custom FASTA")
+    return _Fetched(
+        resolved_genedb_entries, ogrdb_set_versions, resolved_vquest_entries, chain_sources
+    )
 
 
 def _build_hmms(tmpdir: Path, plan: _SourcePlan) -> None:
@@ -354,3 +369,59 @@ def _build_hmms(tmpdir: Path, plan: _SourcePlan) -> None:
 
     _report("[bold cyan]\\[4/5][/bold cyan] Pressing HMM database...")
     pyhmmer.hmmer.hmmpress(hmms, str(hmm_file_path))
+
+
+def _summarise(tmpdir: Path, fetched: _Fetched) -> list[dict[str, Any]]:
+    """What the staged database holds, per species and locus: where its
+    germlines came from and how many V, J and D alleles survived the filters
+    (a D gene once, not once per translated frame). Reported, and kept in
+    build_info.yml for `gracer db info`."""
+    import re
+
+    from gracer.germline_db import label_to_key
+    from gracer.loci import ALL_LOCI, CHAIN_TYPE_TO_LOCUS
+
+    db = json.loads((tmpdir / "alignments" / "database.json").read_text(encoding="utf-8"))
+    rows: list[dict[str, Any]] = []
+    for chain, by_species in (db.get("V") or {}).items():
+        for species, alleles in by_species.items():
+            d_genes = (db.get("D") or {}).get(chain, {}).get(species, {})
+            sources = fetched.chain_sources.get((label_to_key(species), chain), [])
+            rows.append(
+                {
+                    "species": species,
+                    "locus": CHAIN_TYPE_TO_LOCUS[chain],
+                    "source": " + ".join(sources) or "unknown",
+                    "V": len(alleles),
+                    "J": len((db.get("J") or {}).get(chain, {}).get(species, {})),
+                    "D": len({re.sub(r"_r?f\d$", "", name) for name in d_genes}),
+                }
+            )
+    rows.sort(key=lambda r: (r["species"], ALL_LOCI.index(r["locus"])))
+    _report_summary(rows)
+    return rows
+
+
+def _report_summary(rows: list[dict[str, Any]]) -> None:
+    """The summary as an aligned table; a locus without J genes builds no HMM."""
+    if not rows:
+        return
+    header = {
+        "species": "Species",
+        "locus": "Locus",
+        "source": "Source",
+        "V": "V",
+        "J": "J",
+        "D": "D",
+    }
+    widths = {k: max(len(str(r[k])) for r in [header, *rows]) for k in header}
+
+    def line(row: dict[str, Any]) -> str:
+        cells = [f"{row[k]!s:<{widths[k]}}" for k in ("species", "locus", "source")]
+        cells += [f"{row[k]!s:>{widths[k]}}" for k in ("V", "J", "D")]
+        return "  " + "  ".join(cells)
+
+    _report("[bold]Database contents:[/bold]")
+    _report(f"[bold]{line(header)}[/bold]")
+    for row in rows:
+        _report(line(row) + ("  [yellow]no J genes: no HMM[/yellow]" if not row["J"] else ""))

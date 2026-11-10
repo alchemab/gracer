@@ -154,6 +154,7 @@ def _write_lockfile(
     plan: _SourcePlan,
     fetched: _Fetched,
     build_info: dict[str, str],
+    contents: list[dict[str, Any]] | None = None,
 ) -> None:
     """Write build_info.yml and the lockfile for the build staged under
     *tmpdir*, for _install to move into place with it.
@@ -194,8 +195,11 @@ def _write_lockfile(
         "custom_fasta": custom_fasta,
         "build_info": build_info,
     }
+    # The contents summary goes to build_info.yml only: the lockfile says how
+    # to build the database, and the summary is what came of it.
+    info: dict[str, Any] = {**build_info, **({"contents": contents} if contents else {})}
     (tmpdir / "build_info.yml").write_text(
-        yaml.dump(build_info, default_flow_style=False), encoding="utf-8"
+        yaml.dump(info, default_flow_style=False), encoding="utf-8"
     )
     _dump_lockfile(lockfile, tmpdir / _LOCKFILE_NAME)
 

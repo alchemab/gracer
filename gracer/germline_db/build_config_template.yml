@@ -2,155 +2,90 @@
 #
 # Written by `gracer db init-config`. Edit it, then build with
 #   gracer db build --build-config build_config.yml
-# The build writes a lockfile (export it with `gracer db export-lock`) that
-# pins every "latest" below to the release actually fetched.
+# The build prints which source each species and locus came from, and writes a
+# lockfile (export it with `gracer db export-lock`) that rebuilds exactly this
+# database anywhere.
 #
-# schema_version: Configuration schema version (currently 1). A config with a
-#   newer schema_version is refused rather than half-read.
+# Presets and species cover most builds. The source sections further down are
+# for what they cannot say: strains, a pinned release, one particular source.
+# Everything combines: presets, species, source sections and custom FASTA.
 #
-# Source priority: when the same species is declared under several sources,
-#   gene_db wins, then ogrdb, then v_quest, then custom_fasta.  Because ogrdb
-#   is always IG-only, a gene_db entry that only requested TCR loci for a
-#   species leaves that species open for ogrdb IG.
-#
-# Every species entry is a mapping with a required label: key plus optional keys:
-#   label:   (required) Species name as it appears in the source database.
-#   loci:    Restrict which chain types to download.  Accepts a list of AIRR
-#            locus names: IGH, IGK, IGL, TRA, TRB, TRG, TRD.  Omitting loci:
-#            includes all chains.  Specifying loci: overrides the default
-#            heuristic that restricts TCR chains to human/mouse only.
-#   strains: (ogrdb only) List of strain labels matched against
-#            species_subgroup in the OGRDB API.  Omit to include every strain,
-#            as a bare gene_db label does.  Sets OGRDB files under no strain
-#            (mouse IGKJ/IGLJ "all strains") are always included.
-#   version: (gene_db, v_quest) Per-entry release, overriding the source's
-#            global version: a snapshot date ("YYYY-MM-DD") or "latest", or
-#            for v_quest also an IMGT release string ("202631-1").
-#
-# gene_db  – IMGT/GENE-DB snapshots archived at github.com/JamieHeather/genedb-releases
-#             Broad species coverage, weekly snapshots dating back to 2013.
-#             Canonical IMGT allele nomenclature, familiar to
-#             users of ANARCI, IgBLAST, and downstream repertoire tools.
-#             Species labels are matched against the IMGT FASTA header (field 3).
-#             A bare species (Mus musculus) selects all of its strains; a strain
-#             label (Bos taurus_Hereford) selects that strain only.
-#
-# ogrdb    – Open Germline Receptor Database (ogrdb.airr-community.org)
-#             AIRR-community-stewarded, evidence-based curation with monotonic
-#             per-set version numbers ideal for exact pinning.  Covers fewer
-#             species than gene_db (`gracer db list-species` shows which).  Enable
-#             this source when evidence-based inclusion criteria or per-set
-#             pinning matter.
-#             When enabled alongside gene_db, gene_db wins on shared species —
-#             so to use OGRDB alleles for a species, either disable that
-#             species in gene_db or restrict gene_db to non-IG loci for it.
-#
-# v_quest  – IMGT/V-QUEST reference directory, archived at
-#             github.com/aretasg/vquest-releases.  Carries taxa GENE-DB lacks,
-#             notably the sharks (label: "Chondrichthyes") the vnar preset builds.
-#
-# A species may be listed under several sources, but its germlines come from
-# one: the highest-priority source that has them (see Source priority above).
-#
-# ── Invalid config examples (all detected at build time) ────────────────────
-#   Unknown OGRDB species:   label: "Felis catus"    → hard error
-#   Unknown strain:          strains: "C57BL/99"     → hard error (lists available strains)
-#   Pinned OGRDB version:    ogrdb.version: 99       → sets without v99 are skipped with warning
-#   Unknown GENE-DB label:   label: "homo sapiens"   → hard error (suggests "Homo sapiens")
-#   Invalid GENE-DB date:    version: "2000-01-01"   → hard error (lists the nearest releases)
-#   Unknown key:             locus: [IGH]            → hard error (suggests loci:)
-#   Custom FASTA not found:  path: /does/not/exist   → hard error before any downloads
+# Versions: an entry that names none gets the release this gracer version pins,
+# so the same config builds the same database; `gracer db build --latest`, or
+# `version: latest` on a source, fetches the newest instead.
 
 schema_version: 1
+
+# ── Presets ─────────────────────────────────────────────────────────────────
+# antibody (human IG), tcr (human + mouse TCR), vhh (alpaca IGH),
+# vnar (shark IGH; IMGT numbering only), vertebrate (one IG panel per clade).
+presets: [antibody]
+
+# ── Species ─────────────────────────────────────────────────────────────────
+# Each species is built from whichever source has it: per locus, the first of
+# GENE-DB, OGRDB and V-QUEST with both V and J genes for it. `gracer db
+# list-species` lists the labels; they match exactly, case included.
+#   label:  (required) the species, e.g. "Rattus norvegicus"
+#   loci:   which loci (default: every IG locus, plus TCR for human and mouse)
+#   source: gene_db | ogrdb | v_quest, to try that source first; loci it lacks
+#           still come from the others
+species: []
+#  - "Rattus norvegicus"
+#  - label: "Macaca mulatta"
+#    source: ogrdb          # OGRDB's rhesus set is larger than GENE-DB's
+#  - label: "Ovis aries"
+#    loci: [IGH, IGK, IGL]  # IGH comes from V-QUEST, which GENE-DB lacks
 
 # ── Sequence filters ────────────────────────────────────────────────────────
 filters:
   exclude_pseudogenes: true  # Exclude pseudogenes (non-functional genes)
   exclude_partial: 5prime    # Drop references IMGT flags partial in 5' (none | 5prime | all)
 
-
-# ── GENE-DB settings ────────────────────────────────────────────────────────
-# The species below match the antibody preset (human IG). Unlike the preset,
-# which pins a release, `version: latest` fetches the newest one; the lockfile
-# the build writes records which. Pin a date to build the same database every
-# time. Labels are matched exactly, case included. A bare species
-# label pulls in all of its strains (IMGT labels most mouse alleles by strain,
-# e.g. Mus musculus_C57BL/6), so one entry per species gives
-# full coverage. Add or uncomment further entries below for broader species
-# coverage; all of these build IGH, IGK and IGL from the 2026-09-14 GENE-DB
-# release. `gracer db list-species` shows per-locus counts for any release.
-gene_db:
-  enabled: true
-  version: latest
-  species:
-    - label: "Homo sapiens"
-      loci: [IGH, IGK, IGL]
-  # Additional species (uncomment and add to species: above to include):
-  #   - label: "Mus musculus"
-  #     loci: [IGH, IGK, IGL]
-  #   - label: "Rattus norvegicus"
-  #     loci: [IGH, IGK, IGL]
-  #   - label: "Oryctolagus cuniculus"
-  #     loci: [IGH, IGK, IGL]
-  #   - label: "Sus scrofa"
-  #     loci: [IGH, IGK, IGL]
-  #   - label: "Bos taurus"
-  #     loci: [IGH, IGK, IGL]
-  #
-  #   # Vicugna pacos — camelid; IGH only by design (no light chains).
-  #   - label: "Vicugna pacos"
-  #     loci: [IGH]
-  #
-  #   # A strain label selects that strain only:
-  #   - label: "Bos taurus_Holstein"
-  #     loci: [IGH]
-
-# ── OGRDB settings (opt-in) ─────────────────────────────────────────────────
-# Uncomment and set enabled: true to add OGRDB alleles. When enabled alongside
-# gene_db above, gene_db wins on species overlap — to get OGRDB alleles for a
-# species, either remove it from gene_db.species, or restrict gene_db to
-# non-IG loci for that species (OGRDB is IG-only, so a TCR-only gene_db entry
-# does not block OGRDB IG for the same species). version: "latest" resolves to
-# the highest available version for each germline set independently; an integer
-# (e.g. 5) pins every set to that exact version and skips sets without it. The
-# resolved lockfile always uses per-set integer versions (set_versions) for
-# exact reproducibility.
-# ogrdb:
-#   enabled: true
-#   version: latest
+# ── Source sections (advanced) ──────────────────────────────────────────────
+# List species under one source to take them from it. Listing species turns
+# the source on. Where a species and locus is listed under several sources,
+# it comes from the first with V and J genes for it: gene_db, ogrdb, v_quest.
+#
+# Every entry is a label or a mapping with a label: key plus optional keys:
+#   label:   (required) Species name as the source writes it.
+#   loci:    Which loci: IGH, IGK, IGL, TRA, TRB, TRG, TRD.  Omitting loci:
+#            includes every IG locus, and TCR for human and mouse only.
+#   strains: (ogrdb only) Strains to take, e.g. ["C57BL/6"]; default all.
+#            Sets OGRDB files under no strain are always included.
+#   version: (gene_db, v_quest) This entry's release, overriding the block's.
+#
+# gene_db – IMGT/GENE-DB weekly snapshots (github.com/JamieHeather/genedb-releases),
+#           canonical IMGT allele names. A bare label takes every strain; a
+#           strain label (Bos taurus_Hereford) takes that strain only.
+#           version: a snapshot date ("YYYY-MM-DD") or "latest".
+# gene_db:
+#   version: "2024-06-01"
 #   species:
-#     - label: "Homo sapiens"
+#     - label: "Bos taurus_Holstein"
+#       loci: [IGH]
+#
+# ogrdb   – AIRR Community OGRDB (ogrdb.airr-community.org), IG loci only,
+#           evidence-based sets with per-set versions. version: an integer
+#           pins every set; the lockfile records each set's version.
+# ogrdb:
+#   species:
 #     - label: "Mus musculus"
-#       strains:
-#         - "C57BL/6"
-#         - "C57BL/6J"
-
-# ── V-QUEST settings (opt-in) ───────────────────────────────────────────────
-# Uncomment to add IMGT/V-QUEST reference germlines. version: "latest", an
-# IMGT release string ("202631-1"), or an archive date ("YYYY-MM-DD"). Labels
-# are V-QUEST directory names, which include taxonomic groups as well as
-# species. V-QUEST VNAR germlines number with --scheme imgt only.
+#       strains: ["C57BL/6", "C57BL/6J"]
+#
+# v_quest – IMGT/V-QUEST reference directory (github.com/aretasg/vquest-releases).
+#           Labels are directory names, some of them groups ("Chondrichthyes").
+#           version: "latest", an IMGT release ("202631-1") or a date.
 # v_quest:
-#   enabled: true
-#   version: latest
 #   species:
 #     - label: "Chondrichthyes"
 #       loci: [IGH]
 
 # ── Custom FASTA files ──────────────────────────────────────────────────────
-# Supply local FASTA files (e.g. downloaded manually from OGRDB or IMGT/GENE-DB)
-# to include in the build without fetching from a remote source.
-#
-# Headers must follow IMGT pipe-delimited format:
+# Your own germlines, IMGT-gapped, with IMGT pipe-delimited headers:
 #   >ACCESSION|ALLELE|SPECIES|FUNCTIONALITY|REGION|...|partial|...
-# e.g. >X12345|IGHV1-1*01|Homo sapiens|F|V-REGION||||||||||| | |
-#
-# sequence_type: "nt" – nucleotide (IMGT-gapped or ungapped); translated automatically
-# sequence_type: "aa" – amino acid; used as-is
-# Omit sequence_type to auto-detect from sequence content.
-# Relative paths are resolved against the directory holding this file.
-#
+#   e.g. >X12345|IGHV1-1*01|Homo sapiens|F|V-REGION||||||||||| | |
+# sequence_type: nt (translated) or aa; omit to detect it. Relative paths
+# resolve against the directory holding this file.
 custom_fasta: []
-#   - /path/to/my_genes.fasta
-#   - path: /path/to/nt_genes.fasta
-#     sequence_type: nt
+#  - path: my_germlines.fasta
+#    sequence_type: nt

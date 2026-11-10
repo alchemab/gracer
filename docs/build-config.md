@@ -1,14 +1,17 @@
 # Customising the Build
 
-`gracer db build` needs to be told which germlines to build, in one of three ways:
+`gracer db build` needs to be told which germlines to build, with any mix of:
 
 ```bash
 gracer db build --preset antibody                  # a built-in preset (see below)
+gracer db build --species "Rattus norvegicus"      # any species, from whichever source has it
 gracer db build --build-config build_config.yml    # your own config, or an exported lockfile
 gracer db build --custom-fasta my_germlines.fasta  # your own germlines only, no downloads
 ```
 
-Running it with none of these is an error: there is no implicit default, and a `build_config.yml` in the working directory is not picked up, so the same command builds the same database from any directory. `--preset` and `--build-config` cannot be combined. `--custom-fasta` adds to either, and on its own builds a database from your files alone.
+They combine into one database: `gracer db build --preset antibody --species "Rattus norvegicus"` builds human and rat. Running it with none of these is an error: there is no implicit default, and a `build_config.yml` in the working directory is not picked up, so the same command builds the same database from any directory. `--custom-fasta` on its own builds a database from your files alone.
+
+At the end, the build prints what the database holds: per species and locus, the source its germlines came from and how many V, J and D alleles survived the filters. `gracer db info` shows the same table later.
 
 ## Presets
 
@@ -27,13 +30,13 @@ gracer db build --preset tcr
 gracer db build --preset antibody --preset tcr    # combine
 ```
 
-Presets pin their germline releases, and the pins are bumped with each gracer release, so the same preset on the same gracer version builds the same database. `gracer db info` shows the release each source resolved to. `--latest` fetches the newest upstream releases instead.
+Presets use the germline releases gracer pins (see [Pinning versions](#pinning-versions)), so the same preset on the same gracer version builds the same database. `gracer db info` shows the release each source resolved to. `--latest` fetches the newest upstream releases instead.
 
 - `vhh` covers *Vicugna pacos* only, the one camelid with IGH V and J alleles in IMGT/GENE-DB; `tcr` covers human and mouse for the same reason (see [numbering-schemes.md](numbering-schemes.md) for TCR scheme constraints).
 - `vnar` covers the eight elasmobranch species in the IMGT/V-QUEST reference (~108 IGHV alleles). VNAR domains can only be numbered under IMGT: Chothia, Kabat, Martin and AHo positions are undefined for VNAR's deleted-CDR2 fold.
 - `vertebrate` is for IG domains of mixed or unknown origin, such as PDB structures. It carries one or two species per clade (primate, rodent, lagomorph, camelid, bird, teleost, shark), and a species outside the panel numbers by homology to its nearest member. Adding every species IMGT has would make closely related species compete for the same hits: in a build of every GENE-DB species only 37% of human heavy chains kept a human label (66% with this panel), and the unrestricted scan ran 8× slower than human-only (2.6× for this panel). Read a domain's species from its V call (`v_call` and `call_species`), which compares the alleles of every species in the database; the `species` column is the best-scoring HMM, and alpaca IGHV3 often outscores human IGHV3 on human chains. Add `--preset tcr` for T-cell receptors.
 
-For anything a preset doesn't cover (other species, strains, custom germlines), write a build config.
+For a species no preset covers, request it (see [Requesting species](#requesting-species)). For strains, a particular source or release, or your own germlines, write a build config.
 
 ## Discovering available species
 
@@ -41,52 +44,55 @@ For anything a preset doesn't cover (other species, strains, custom germlines), 
 
 - V-QUEST labels are its directory names, so some are groups (`Chondrichthyes`, `Teleostei`, `Nonhuman primates`) rather than species.
 - GENE-DB lists a strain row (`Bos taurus_Hereford`, that strain's alleles only) and a bare species row (`Mus musculus (+64 strains)`, its own records plus every strain's). Write the label without the `(+N strains)` note.
-- OGRDB lists one row per species and strain, showing which strains have a complete germline set.
+- OGRDB lists one row per species, counting what the bare label builds (`all 20` strains for *Mus musculus*), and one per strain, counting what `strains: [<strain>]` builds: that strain's sets plus the sets OGRDB files under no strain.
 - Only buildable loci (at least one V and one J) are shown; a summary line counts the hidden entries. `gracer.list_ogrdb_available()`, `gracer.list_genedb_available()` and `gracer.list_vquest_available()` return everything, fragmentary entries included.
+
+## Requesting species
+
+Name a species and gracer finds its germlines: for each locus, the first source, in the order IMGT/GENE-DB, OGRDB, V-QUEST reference, with both V and J genes for it. The build says where each locus came from before downloading anything:
+
+```text
+$ gracer db build --species "Ovis aries" --species "Macaca mulatta"
+Resolving species:
+  Ovis aries: IGH from V-QUEST; IGK, IGL from GENE-DB
+  Macaca mulatta: IGH, IGK, IGL from GENE-DB (OGRDB also has Macaca mulatta: add source: ogrdb to use it)
+```
+
+- GENE-DB comes first, for every species, because its IMGT allele names are the ones ANARCI, IgBLAST and the presets use. A locus comes from one source, never a mix, since the sources name the same alleles differently.
+- `--source ogrdb` (or `source: ogrdb` in a config) tries that source first; loci it lacks still come from the others. OGRDB curates differently from IMGT and can have the larger set: for rhesus IGH it holds about four times as many V alleles as GENE-DB. When GENE-DB supplies a species OGRDB also has, the build says so.
+- `--loci IGH,IGK` narrows every `--species` to those loci. Without it, a request takes every IG locus, plus the TCR loci for human and mouse. A requested locus no source has is warned about.
+- Labels match exactly, case included; `gracer db list-species` lists them. A label no source carries fails before any download, naming the closest labels any source has.
+- A request records its result, not itself: the lockfile lists each locus under the source it came from, at the release it resolved to, so a rebuild needs no resolving.
+
+In a build config, requests go in a top-level `species:` list, beside `presets:`:
+
+```yaml
+presets: [antibody]
+species:
+  - "Rattus norvegicus"
+  - label: "Macaca mulatta"
+    source: ogrdb
+  - label: "Ovis aries"
+    loci: [IGH, IGK, IGL]
+```
+
+A request replaces whatever else the build names for that species (a preset's entry, a source section's): it says where its loci come from.
 
 ## Writing a build config
 
 `gracer db init-config` writes an annotated template to `./build_config.yml` (or the path you give it); `gracer.init_build_config()` does the same in Python. Edit it, then build with `gracer db build --build-config build_config.yml`. Without its comments, the template is:
 
 ```yaml
+schema_version: 1
+presets: [antibody]
+species: []
 filters:
   exclude_pseudogenes: true
   exclude_partial: 5prime
-
-gene_db:
-  enabled: true
-  version: latest
-  species:
-    - label: "Homo sapiens"
-      loci: [IGH, IGK, IGL]
-  # Additional species available in GENE-DB (add to species: above to include).
-  # A bare species label pulls in all of its strains:
-  #   - label: "Mus musculus"
-  #     loci: [IGH, IGK, IGL]
-  #   - label: "Rattus norvegicus"
-  #     loci: [IGH, IGK, IGL]
-  #   - label: "Oryctolagus cuniculus"
-  #     loci: [IGH, IGK, IGL]
-  #   - label: "Sus scrofa"
-  #     loci: [IGH, IGK, IGL]
-  #   - label: "Bos taurus"
-  #     loci: [IGH, IGK, IGL]
-  #   - label: "Vicugna pacos"
-  #     loci: [IGH]
-
-# Uncomment to add OGRDB alleles alongside (or instead of) GENE-DB.
-# ogrdb:
-#   enabled: true
-#   version: latest
-#   species:
-#     - label: "Homo sapiens"
-#     - label: "Mus musculus"
-#       strains:
-#         - "C57BL/6"
-#         - "C57BL/6J"
-
 custom_fasta: []
 ```
+
+Its comments show the source sections (`gene_db:`, `ogrdb:`, `v_quest:`), for what presets and species requests cannot say: a strain, a particular source or release. A source section that lists species is on; `enabled: false` with species listed is an error rather than a silently skipped source. Presets, requests, source sections and custom FASTA all combine, and a config combines with `--preset`, `--species` and `--custom-fasta` on the command line.
 
 The filters govern every germline the build keeps: the amino-acid germlines that numbering and V/D/J calls use, and the nucleotide germlines the `igblastn` database is built from.
 
@@ -112,21 +118,19 @@ The optional `loci:` key on a species entry limits which chain types are downloa
 ## Germline sources
 
 - **GENE-DB** (default): weekly snapshots of IMGT/GENE-DB archived at [JamieHeather/genedb-releases](https://github.com/JamieHeather/genedb-releases), one static file per release. Broad species coverage and the canonical IMGT allele names used by ANARCI, IgBLAST and other tools.
-- **OGRDB** (optional, `enabled: true`): the AIRR Community's [Open Germline Receptor Database](https://ogrdb.airr-community.org), evidence-based germline sets with monotonic per-set versions for exact pinning. Covers *Homo sapiens*, *Mus musculus* and *Macaca mulatta*, IG loci only. Agreement with GENE-DB on human V calls is ≥98%.
-- **V-QUEST reference** (optional, `enabled: true`): weekly snapshots of the [IMGT/V-QUEST reference directory](https://www.imgt.org/download/V-QUEST/IMGT_V-QUEST_reference_directory/) archived at [aretasg/vquest-releases](https://github.com/aretasg/vquest-releases). Per-species or per-group FASTAs covering taxa GENE-DB does not (Chondrichthyes, Teleostei, Nonhuman primates). IMGT publishes only the current release; the archive holds earlier ones from its first harvest on.
+- **OGRDB**: the AIRR Community's [Open Germline Receptor Database](https://ogrdb.airr-community.org), evidence-based germline sets with monotonic per-set versions for exact pinning. Covers fewer species than GENE-DB, IG loci only: *Homo sapiens*, *Mus musculus*, *Macaca mulatta*, *Oncorhynchus mykiss* (IGH) and *Peromyscus leucopus* as of November 2026; `gracer db list-species` shows the current list. Agreement with GENE-DB on human V calls is ≥98%.
+- **V-QUEST reference**: weekly snapshots of the [IMGT/V-QUEST reference directory](https://www.imgt.org/download/V-QUEST/IMGT_V-QUEST_reference_directory/) archived at [aretasg/vquest-releases](https://github.com/aretasg/vquest-releases). Per-species or per-group FASTAs covering taxa GENE-DB does not (Chondrichthyes, Teleostei, Nonhuman primates). IMGT publishes only the current release; the archive holds earlier ones from its first harvest on.
 
-When several sources provide the same species, priority is **GENE-DB → OGRDB → V-QUEST → custom_fasta**: a species written by a higher-priority source is skipped by the lower ones. Since OGRDB carries only IG loci, a GENE-DB entry that requests only TCR loci for a species does not block OGRDB IG for it, so `gene_db: [{label: "Homo sapiens", loci: [TRA, TRB, TRG, TRD]}]` with `ogrdb: [{label: "Homo sapiens"}]` builds OGRDB human IG plus GENE-DB human TCR.
+When several sources provide the same species, priority is **GENE-DB → OGRDB → V-QUEST → custom_fasta**, decided per species and locus: each locus comes from the highest-priority source that wrote both V and J genes for it, and the lower sources skip it, saying so in the build output. A lower source still supplies the loci a higher one lacks or was not asked for. GENE-DB has no sheep IGH V or J genes, so `gene_db: [{label: "Ovis aries"}]` with `v_quest: [{label: "Ovis aries"}]` builds GENE-DB sheep IGK and IGL plus V-QUEST sheep IGH (GENE-DB's lone sheep IGHD alleles are replaced by V-QUEST's, so each locus comes from one source); and `gene_db: [{label: "Homo sapiens", loci: [TRA, TRB, TRG, TRD]}]` with `ogrdb: [{label: "Homo sapiens"}]` builds OGRDB human IG plus GENE-DB human TCR. To take a locus from a lower source when a higher one has it, leave it out of the higher source's `loci:`. Custom FASTA is not de-duplicated against the others (see below).
 
 ```yaml
 ogrdb:
-  enabled: true
   version: latest
   species:
     - label: "Homo sapiens"
     - label: "Macaca mulatta"
 
 gene_db:
-  enabled: true
   version: latest
   species:
     - label: "Oryctolagus cuniculus"
@@ -185,19 +189,19 @@ custom_fasta:
 
 ## Pinning versions
 
+An entry that names no version gets the release this gracer version pins, as presets do: GENE-DB and V-QUEST releases bumped with each gracer release, so the same config on the same gracer builds the same database. `--latest` (`latest=True`) resolves those entries to the newest release instead; an explicit version wins either way. OGRDB versions each germline set on its own, so an unversioned OGRDB entry takes each set's newest version; the lockfile records the set versions used.
+
 - **OGRDB:** `version: N` pins every germline set to that integer version.
 - **GENE-DB:** a global `version: "YYYY-MM-DD"` snapshot, or a `version:` key on one species entry, which overrides the global one.
 - **V-QUEST:** `"latest"`, an IMGT release string (`"202631-1"`) or an archive date (`"YYYY-MM-DD"`); the lockfile records the release string. Pins go back to the archive's first harvest.
 
 ```yaml
 ogrdb:
-  enabled: true
   version: 9           # all sets at version 9
   species:
     - label: "Homo sapiens"
 
 gene_db:
-  enabled: true
   version: "latest"
   species:
     - label: "Oryctolagus cuniculus"
@@ -258,7 +262,10 @@ A build fails before downloading anything when it cannot write to the directory 
 
 ## Rebuilding
 
-- A build replaces the installed database; it never adds to it. To add TCR germlines to an antibody database, name both: `gracer db build --preset antibody --preset tcr --force`. Without `--force`, the error names what the installed database holds.
+- Rerunning the request the installed database was built from (the same presets, or its own lockfile) does nothing and succeeds, without downloading, so a script or job array can run the same `gracer db build` every time.
+- `gracer db add` adds to the installed database: `gracer db add --species "Rattus norvegicus"` rebuilds it from its own lockfile plus rat, so it keeps everything it held. A species it already holds is resolved afresh. In Python, `build_database(..., add=True)`.
+- Otherwise a build replaces the installed database. A request other than the one it was built from needs `--force` (`force=True`); without it, the error names what the installed database holds. To replace an antibody database with one holding TCR too, name both: `gracer db build --preset antibody --preset tcr --force`.
+- Without `--force`, a build whose result is identical to the installed database (same hashes), such as `db add` of a species it already holds, leaves it as it is. With `--force` it is reinstalled, which is how a database gets the IgBLAST databases once `makeblastdb` is on PATH (see [igblast.md](igblast.md)).
 - One build at a time writes a database directory: a second build into the same directory, for example from a job array where every job builds on start-up, fails at once saying another build is running. The first installs a complete database. The lock is a file lock, so it has limits: on a network filesystem mounted without lock support (some Lustre and NFS setups) the build warns and runs unlocked, and a few such filesystems accept the lock without enforcing it. On shared cluster storage, run one build at a time.
 - Do not rebuild a database while jobs are numbering with it: a running job keeps what it has loaded, but pool workers it starts later read the new files, so one run could mix two databases. To change a shared database, build into a new directory (`GRACER_DB_DIR`) and point new jobs at it.
 - In Python, numbering after `build_database()` in the same process (a notebook) uses the new database.

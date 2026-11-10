@@ -2,6 +2,7 @@
 itself, install, lockfiles and progress reporting."""
 
 import json
+import warnings
 from pathlib import Path
 
 import pytest
@@ -12,8 +13,8 @@ from typer.testing import CliRunner
 from gracer.cli import app
 from gracer.exceptions import DatabaseError, GracerWarning
 from gracer.germline_db.builder.config import (
-    _PRESET_GENEDB_VERSION,
-    _PRESET_VQUEST_VERSION,
+    _PINNED_GENEDB_VERSION,
+    _PINNED_VQUEST_VERSION,
     VALID_PRESETS,
     _expand_presets,
     _resolve_config,
@@ -234,15 +235,51 @@ class TestExpandPresets:
 
 
 class TestBuildPresetCli:
-    def test_preset_with_build_config_errors(self, tmp_path):
+    @pytest.mark.offline
+    def test_preset_and_build_config_combine(self, tmp_path):
+        """Presets, a config and species requests layer into one config; they
+        used to be mutually exclusive, so "human plus rat" meant writing human
+        into the config by hand."""
         cfg = tmp_path / "build_config.yml"
-        cfg.write_text("ogrdb:\n  species: []\n")
-        result = runner.invoke(
-            app,
-            ["db", "build", "--preset", "tcr", "--build-config", str(cfg), "--force"],
+        cfg.write_text(
+            "gene_db:\n  species:\n    - label: Rattus norvegicus\n      loci: [IGH]\n"
+            "filters:\n  exclude_partial: none\n"
         )
-        assert result.exit_code != 0
-        assert "mutually exclusive" in result.output
+        merged, _ = _resolve_config(str(cfg), ["antibody"], False, False, species=["Ovis aries"])
+        labels = [e["label"] for e in merged["gene_db"]["species"]]
+        assert labels == ["Homo sapiens", "Rattus norvegicus"]
+        # Entries naming no version get gracer's pin, like the preset's.
+        assert {e["version"] for e in merged["gene_db"]["species"]} == {_PINNED_GENEDB_VERSION}
+        assert merged["species"] == [{"label": "Ovis aries"}]
+        assert merged["filters"] == {"exclude_partial": "none"}
+
+    @pytest.mark.offline
+    def test_species_request_replaces_entries_for_that_species(self):
+        """A request says where its loci come from, so it replaces what an
+        earlier input listed for the same species, in any source."""
+        merged, _ = _resolve_config(
+            "", ["antibody"], False, False, species=[{"label": "Homo sapiens", "loci": ["IGH"]}]
+        )
+        assert merged["gene_db"]["species"] == []
+        assert merged["species"] == [{"label": "Homo sapiens", "loci": ["IGH"]}]
+
+    @pytest.mark.offline
+    def test_yaml_presets_key(self, tmp_path):
+        cfg = tmp_path / "build_config.yml"
+        cfg.write_text("presets: [vhh]\nspecies: [Rattus norvegicus]\n")
+        merged, _ = _resolve_config(str(cfg), None, False, False)
+        assert [e["label"] for e in merged["gene_db"]["species"]] == ["Vicugna pacos"]
+        assert merged["species"] == [{"label": "Rattus norvegicus"}]
+
+    @pytest.mark.offline
+    def test_latest_resolves_unversioned_entries_only(self, tmp_path):
+        cfg = tmp_path / "build_config.yml"
+        cfg.write_text(
+            "gene_db:\n  species:\n    - Rattus norvegicus\n"
+            "    - label: Felis catus\n      version: '2024-06-01'\n"
+        )
+        merged, _ = _resolve_config(str(cfg), None, False, True)
+        assert [e["version"] for e in merged["gene_db"]["species"]] == ["latest", "2024-06-01"]
 
     def test_unknown_preset_errors(self):
         result = runner.invoke(app, ["db", "build", "--preset", "bogus", "--force"])
@@ -274,7 +311,7 @@ def _genedb_config(tmp_path: Path) -> Path:
     cfg = {
         "gene_db": {
             "enabled": True,
-            "version": _PRESET_GENEDB_VERSION,
+            "version": _PINNED_GENEDB_VERSION,
             "species": ["Oryctolagus cuniculus"],
         },
     }
@@ -412,10 +449,98 @@ def test_ogrdb_entry_listed_twice_with_different_pins_fails(tmp_path, monkeypatc
         _fetch_sources(plan, tmp_path)
 
 
+@pytest.mark.offline
+def test_vquest_fills_a_chain_genedb_lacks(tmp_path, monkeypatch):
+    """Source priority is per species and chain, decided by what each source
+    wrote. GENE-DB has sheep IGK but no IGH V or J (only an IGHD), so V-QUEST
+    supplies sheep IGH and is kept out of IGK. V-QUEST used to drop every
+    chain of a species GENE-DB was asked for, leaving sheep without IGH.
+
+    IGH then comes from V-QUEST alone: GENE-DB's stray IGHD is replaced, and
+    GENE-DB's "no V or J for IGH" warning, which used to fire before V-QUEST
+    ran, is not given."""
+    from gracer.germline_db.builder.steps import _fetch_sources, _SourcePlan
+    from gracer.germline_db.sources import genedb, vquest
+
+    def fake_genedb(species, output_dir, nt_output_dir):
+        genedb._write_bucket_dir(
+            {
+                ("Ovis_aries", "K", "V"): [("GENEDB|IGKV1*01", "DIQM")],
+                ("Ovis_aries", "K", "J"): [("GENEDB|IGKJ1*01", "FGQG")],
+                ("Ovis_aries", "H", "D"): [("GENEDB|IGHD1*01", "GY")],
+            },
+            output_dir,
+            "fasta",
+        )
+        return species
+
+    records = {
+        "IGHV": ("V-REGION", "ATG" * 10),
+        "IGHJ": ("J-REGION", "TGGACGTTCGGTGGAGGCACCAAGCTGGAAATCAAA"),
+        "IGHD": ("D-REGION", "GGTTACTATGGT"),
+        "IGKV": ("V-REGION", "ATG" * 10),
+    }
+
+    def fake_download(_release, _dir, _ig_or_tr, prefix):
+        if prefix not in records:
+            return None
+        region, nt = records[prefix]
+        return f">A|{prefix}1-1*01|Ovis aries|F|{region}|||||||||| | \n{nt}\n"
+
+    monkeypatch.setattr(genedb, "main", fake_genedb)
+    monkeypatch.setattr(vquest, "resolve_release", lambda v: ("2026-08-17_VQUEST_1", "1"))
+    monkeypatch.setattr(vquest, "_download_fasta", fake_download)
+    plan = _SourcePlan(
+        genedb_entries=[{"label": "Ovis aries", "loci": ["IGH", "IGK"]}],
+        ogrdb_species=[],
+        ogrdb_version="latest",
+        vquest_species=[{"label": "Ovis aries"}],
+        custom_fasta=[],
+        exclude_pseudogenes=True,
+        exclude_partial="5prime",
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", GracerWarning)
+        _fetch_sources(plan, tmp_path)
+    fasta = tmp_path / "fasta"
+    assert "IGHV1-1*01" in (fasta / "Ovis_aries_HV.fasta").read_text()
+    assert "IGHJ1-1*01" in (fasta / "Ovis_aries_HJ.fasta").read_text()
+    d_genes = (fasta / "Ovis_aries_HD.fasta").read_text()
+    assert "IGHD1-1*01" in d_genes and "IGHD1*01" not in d_genes
+    assert "IGKV1-1*01" not in (fasta / "Ovis_aries_KV.fasta").read_text()
+
+
+@pytest.mark.offline
+def test_genedb_locus_no_source_supplies_still_warns(tmp_path, monkeypatch):
+    """The warning moved to after every source wrote; with nothing filling
+    the locus it must still be given."""
+    from gracer.germline_db.builder.steps import _fetch_sources, _SourcePlan
+    from gracer.germline_db.sources import genedb
+
+    def fake_genedb(species, output_dir, nt_output_dir):
+        genedb._write_bucket_dir(
+            {("Ovis_aries", "K", "V"): [("GENEDB|IGKV1*01", "DIQM")]}, output_dir, "fasta"
+        )
+        return species
+
+    monkeypatch.setattr(genedb, "main", fake_genedb)
+    plan = _SourcePlan(
+        genedb_entries=[{"label": "Ovis aries", "loci": ["IGK"]}],
+        ogrdb_species=[],
+        ogrdb_version="latest",
+        vquest_species=[],
+        custom_fasta=[],
+        exclude_pseudogenes=True,
+        exclude_partial="5prime",
+    )
+    with pytest.warns(GracerWarning, match="'Ovis aries' produced no J genes for IGK"):
+        _fetch_sources(plan, tmp_path)
+
+
 def test_test_database_uses_the_preset_genedb_release():
     """The suite numbers against the GENE-DB release users get from a preset."""
     cfg = yaml.safe_load((Path(__file__).parent / "test_build_config.yml").read_text())
-    assert cfg["gene_db"]["version"] == _PRESET_GENEDB_VERSION
+    assert cfg["gene_db"]["version"] == _PINNED_GENEDB_VERSION
 
 
 @pytest.mark.network
@@ -429,7 +554,7 @@ def test_genedb_mouse_ig_is_complete(tmp_path):
             {
                 "label": "Mus musculus",
                 "loci": ["IGH", "IGK", "IGL"],
-                "version": _PRESET_GENEDB_VERSION,
+                "version": _PINNED_GENEDB_VERSION,
             }
         ],
         output_dir=tmp_path,
@@ -505,8 +630,8 @@ class TestMalformedBuildConfig:
                 id="ogrdb_species_but_disabled",
             ),
             pytest.param(
-                {"ogrdb": {"species": ["Homo sapiens"]}},
-                id="ogrdb_species_without_enabled",
+                {"ogrdb": {"enabled": False, "species": ["Homo sapiens"]}},
+                id="ogrdb_species_under_enabled_false",
             ),
             pytest.param({"gene_db": {"version": "May 2026"}}, id="gene_db_version_malformed"),
             pytest.param({"v_quest": {"version": "2026/05"}}, id="v_quest_version_malformed"),
@@ -577,6 +702,21 @@ class TestMalformedBuildConfig:
 
         with pytest.raises(DatabaseError, match="every species entry names one"):
             _validate_build_config({source: {"enabled": True, "species": [entry]}})
+
+    @pytest.mark.offline
+    @pytest.mark.parametrize("source", ["ogrdb", "gene_db", "v_quest"])
+    def test_listing_species_enables_the_source(self, source):
+        """A section with species and no `enabled` key used to fail asking for
+        `enabled: true`; listing species is asking for the source."""
+        cfg = {source: {"species": ["Rattus norvegicus"]}}
+        _validate_build_config(cfg)
+        assert cfg[source]["enabled"] is True
+
+    @pytest.mark.offline
+    def test_species_under_a_disabled_source_still_fail(self):
+        cfg = {"gene_db": {"enabled": False, "species": ["Rattus norvegicus"]}}
+        with pytest.raises(DatabaseError, match="gene_db.enabled is false"):
+            _validate_build_config(cfg)
 
     @pytest.mark.parametrize("version", [True, 0, -1, "3"])
     def test_ogrdb_version_must_be_a_positive_integer(self, version):
@@ -951,7 +1091,9 @@ class TestInstallIsCrashSafe:
         monkeypatch.setattr(pipeline, "_INSTALL_MARKER", db / ".install-incomplete")
         monkeypatch.setattr(pipeline, "_HMM_DIR", db / "hmms")
         monkeypatch.setattr(pipeline, "_HISTORY_DIR", db / "history")
-        monkeypatch.setattr(pipeline, "_resolve_config", lambda *_args: ({}, tmp_path))
+        monkeypatch.setattr(pipeline, "_resolve_config", lambda *_args, **_kw: ({}, tmp_path))
+        monkeypatch.setattr(pipeline, "expand_species", lambda *_args: None)
+        monkeypatch.setattr(pipeline, "_summarise", lambda *_args: [])
         monkeypatch.setattr(pipeline, "_plan_sources", lambda *_args: None)
         monkeypatch.setattr(pipeline, "_fetch_sources", lambda *_args: None)
         monkeypatch.setattr(pipeline, "_build_hmms", lambda *_args: None)
@@ -1062,6 +1204,9 @@ class TestLockfileReproduction:
 
         exported = yaml.safe_load((DB_DIR / _LOCKFILE_NAME).read_text())
         actual = yaml.safe_load((DB_DIR / "build_info.yml").read_text())
+        # build_info.yml also keeps the contents summary, which the lockfile,
+        # a recipe for the build, leaves out.
+        assert actual.pop("contents")
         assert exported["build_info"] == actual
         assert actual["hmm_sha256"] != bogus
         assert len(actual["database_sha256"]) == 64
@@ -1076,10 +1221,10 @@ class TestPresetsArePinned:
     """
 
     def test_preset_versions_are_pinned_not_latest(self):
-        assert _expand_presets(["antibody"])["gene_db"]["version"] == _PRESET_GENEDB_VERSION
-        assert _expand_presets(["vnar"])["v_quest"]["version"] == _PRESET_VQUEST_VERSION
-        assert _PRESET_GENEDB_VERSION != "latest"
-        assert _PRESET_VQUEST_VERSION != "latest"
+        assert _expand_presets(["antibody"])["gene_db"]["version"] == _PINNED_GENEDB_VERSION
+        assert _expand_presets(["vnar"])["v_quest"]["version"] == _PINNED_VQUEST_VERSION
+        assert _PINNED_GENEDB_VERSION != "latest"
+        assert _PINNED_VQUEST_VERSION != "latest"
 
     def test_vquest_pin_reaches_the_fetch(self, tmp_path):
         # The pin used to stop at the config: _plan_sources passed the species
@@ -1087,7 +1232,7 @@ class TestPresetsArePinned:
         from gracer.germline_db.builder.steps import _plan_sources
 
         plan = _plan_sources(_expand_presets(["vnar"]), tmp_path, [])
-        assert [s["version"] for s in plan.vquest_species] == [_PRESET_VQUEST_VERSION]
+        assert [s["version"] for s in plan.vquest_species] == [_PINNED_VQUEST_VERSION]
 
     def test_vquest_per_species_version_wins(self, tmp_path):
         from gracer.germline_db.builder.steps import _plan_sources
@@ -1169,6 +1314,7 @@ class TestRebuildFriction:
         message = str(exc.value)
         assert "already installed" in message
         assert "Homo sapiens" in message  # what the test database holds
+        assert "gracer db add" in message
         assert "--preset antibody --preset tcr" in message
         assert "--force" in message
 

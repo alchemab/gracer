@@ -135,20 +135,36 @@ gracer renumber model.pdb.gz > model_imgt.pdb
 gracer db build [OPTIONS]
 ```
 
-Download germlines and build the HMM database. Name what to build with `--preset`, `--build-config`, or `--custom-fasta` on its own; with none of them the command errors. Also builds IgBLAST BLAST databases alongside the HMM database when `makeblastdb` is found in PATH. The database goes to `$GRACER_DB_DIR` when that is set (see [Database location](build-config.md#database-location)).
+Download germlines and build the HMM database. Name what to build with any mix of `--preset`, `--species`, `--build-config` and `--custom-fasta`; they combine into one database, and with none of them the command errors. Rerunning the request the installed database was built from does nothing; a different one needs `--force` to replace it, or `gracer db add` to add to it. Also builds IgBLAST BLAST databases alongside the HMM database when `makeblastdb` is found in PATH. The database goes to `$GRACER_DB_DIR` when that is set (see [Database location](build-config.md#database-location)).
 
 | Option | Description |
 | --- | --- |
 | `--build-config PATH` | Build config or exported lockfile to build from. Relative `custom_fasta` paths in it resolve against its directory. |
-| `--preset` | Build preset (repeatable): `antibody` (GENE-DB human IG), `tcr` (GENE-DB human+mouse TCR), `vhh` (GENE-DB alpaca IGH), `vnar` (V-QUEST Chondrichthyes IGH; IMGT scheme only), `vertebrate` (an IG panel of one or two species per clade, for mining mixed-origin data). Mutually exclusive with `--build-config`. |
-| `--custom-fasta PATH` | Path to a custom IMGT-formatted FASTA to include in the build (repeatable). Sequence type (nt/aa) is auto-detected. Appends to any `custom_fasta` entries in `--build-config`; when used alone, builds a custom-only database with no remote downloads. |
-| `--force`, `-f` | Force rebuild even if database already exists |
-| `--latest` | With `--preset`, fetch the newest upstream germline release instead of the versions the presets pin |
+| `--preset` | Build preset (repeatable): `antibody` (GENE-DB human IG), `tcr` (GENE-DB human+mouse TCR), `vhh` (GENE-DB alpaca IGH), `vnar` (V-QUEST Chondrichthyes IGH; IMGT scheme only), `vertebrate` (an IG panel of one or two species per clade, for mining mixed-origin data). |
+| `--species LABEL` | A species to build from whichever source has it (repeatable), e.g. `"Rattus norvegicus"`; see [Requesting species](build-config.md#requesting-species). |
+| `--loci LOCI` | Loci for every `--species` (repeatable or comma-separated), e.g. `IGH,IGK`. Default: the IG loci, plus TCR for human and mouse. |
+| `--source SOURCE` | `gene_db`, `ogrdb` or `v_quest`: the source to try first for every `--species`; loci it lacks still come from the others. |
+| `--custom-fasta PATH` | Path to a custom IMGT-formatted FASTA to include in the build (repeatable). Sequence type (nt/aa) is auto-detected. When used alone, builds a custom-only database with no remote downloads. |
+| `--force`, `-f` | Replace the installed database, even with an identical build. Not needed to rerun the request it was built from, which does nothing |
+| `--latest` | Fetch the newest upstream germline release for every entry that names no version, instead of the releases this gracer version pins |
 | `--allow-mismatch` | Install the build even if it does not reproduce the hashes in the `--build-config` lockfile. Without it, a mismatch fails and leaves the installed database unchanged. |
+
+### `gracer db add`
+
+```text
+gracer db add [OPTIONS]
+```
+
+Add germlines to the installed database: it is rebuilt from its own lockfile plus what you name, so it keeps everything it held. Takes `--species`, `--loci`, `--source`, `--preset`, `--build-config`, `--custom-fasta` and `--latest`, as `db build` does. A species the database already holds is resolved afresh; with no database installed, `db add` builds one. An unchanged result is not reinstalled.
+
+```bash
+gracer db add --species "Rattus norvegicus"
+gracer db add --species "Macaca mulatta" --source ogrdb
+```
 
 ### `gracer db info`
 
-Print build metadata (timestamp, version, SHA-256 hashes of the HMMs and germline table, sequence filters) for the current database, along with the sources and species that fed the build (read from its lockfile), and how many replaced databases' lockfiles are kept in its `history/` directory (see [Rebuilding](build-config.md#rebuilding)).
+Print build metadata (timestamp, version, SHA-256 hashes of the HMMs and germline table, sequence filters) for the current database, along with the sources and species that fed the build (read from its lockfile), a contents table (species, locus, source, and how many V, J and D alleles it holds), and how many replaced databases' lockfiles are kept in its `history/` directory (see [Rebuilding](build-config.md#rebuilding)).
 
 ### `gracer db export-lock [PATH]`
 

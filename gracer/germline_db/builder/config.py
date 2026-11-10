@@ -118,13 +118,16 @@ def interrupted_install_message(db_dir: Path) -> str:
     )
 
 
-#: Germline releases the presets pin to, bumped with each gracer release. Pinning
-#: rather than tracking "latest" means two people on the same gracer get the same
-#: database from the same preset, without having to exchange a lockfile first —
-#: otherwise a preset build is silently a different database every release cycle.
-#: ``latest=True`` (``--latest``) opts out when currency matters more.
-_PRESET_GENEDB_VERSION = "2026-09-14"
-_PRESET_VQUEST_VERSION = "202631-1"
+#: Germline releases gracer pins, bumped with each gracer release: every entry
+#: that names no version (a preset's, a `species:` request's, a config's)
+#: resolves to these. Pinning rather than tracking "latest" means two people on
+#: the same gracer get the same database from the same request, without having
+#: to exchange a lockfile first. ``latest=True`` (``--latest``) resolves those
+#: entries to the newest upstream release instead; an explicit version wins
+#: either way. OGRDB versions each germline set on its own, so it has no
+#: release to pin; the lockfile records the set versions a build used.
+_PINNED_GENEDB_VERSION = "2026-09-14"
+_PINNED_VQUEST_VERSION = "202631-1"
 
 
 def _expand_presets(presets: list[str], latest: bool = False) -> dict[str, Any]:
@@ -145,8 +148,8 @@ def _expand_presets(presets: list[str], latest: bool = False) -> dict[str, Any]:
 
     pinned = {
         "ogrdb": "latest",
-        "gene_db": _PRESET_GENEDB_VERSION,
-        "v_quest": _PRESET_VQUEST_VERSION,
+        "gene_db": _PINNED_GENEDB_VERSION,
+        "v_quest": _PINNED_VQUEST_VERSION,
     }
     species: dict[str, list[dict[str, Any]]] = {source: [] for source in pinned}
     for name in presets:
@@ -169,7 +172,9 @@ def _expand_presets(presets: list[str], latest: bool = False) -> dict[str, Any]:
     }
     return {
         "schema_version": 1,
-        "filters": {"exclude_pseudogenes": True, "exclude_partial": "5prime"},
+        # No filters: a preset takes the defaults the build applies, and so
+        # does not override filters set by a config it is combined with.
+        "filters": {},
         **sources,
         "custom_fasta": [],
     }
@@ -297,8 +302,24 @@ _VERSION_FORMATS: dict[str, tuple[str, str]] = {
 # refused: an unread key is a silent change of meaning (`locus:` for `loci:`
 # builds every locus), which is the drift a build config exists to rule out.
 _TOP_LEVEL_KEYS = frozenset(
-    {"schema_version", "filters", "ogrdb", "gene_db", "v_quest", "custom_fasta", "build_info"}
+    {
+        "schema_version",
+        "presets",
+        "species",
+        "filters",
+        "ogrdb",
+        "gene_db",
+        "v_quest",
+        "custom_fasta",
+        "build_info",
+    }
 )
+#: The remote sources by config key, in their default priority order, with the
+#: name the build output gives each.
+SOURCE_TITLES = {"gene_db": "GENE-DB", "ogrdb": "OGRDB", "v_quest": "V-QUEST"}
+# A top-level `species:` request: a label, optionally narrowed to loci, and the
+# source to try first.
+_REQUEST_KEYS = frozenset({"label", "loci", "source"})
 _FILTER_KEYS = frozenset({"exclude_pseudogenes", "exclude_partial"})
 # The remote sources, in the order they are checked and fetched, with the name
 # their error messages give them.
@@ -350,6 +371,8 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
         )
 
     _check_keys(cfg, _TOP_LEVEL_KEYS, "the build config")
+    _check_presets(cfg.get("presets"))
+    _check_requests(cfg.get("species"))
     ogrdb_cfg = _require_mapping(cfg.get("ogrdb"), "ogrdb")
     gene_db_cfg = _require_mapping(cfg.get("gene_db"), "gene_db")
     v_quest_cfg = _require_mapping(cfg.get("v_quest"), "v_quest")
@@ -384,6 +407,10 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
         _check_bool(src, "enabled", f"{name}.enabled")
         species = src.get("species")
         _require_species_list(species, f"{name}.species")
+        # Listing species is asking for the source: `enabled` defaults to
+        # true then, and is filled in here for everything that reads it later.
+        if species and "enabled" not in src:
+            src["enabled"] = True
         enabled = src.get("enabled", False)
         if enabled and not species:
             _fail(f"{name}.enabled is true but {name}.species is empty or missing.")
@@ -391,9 +418,9 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
         # one is almost always a config mistake.
         if species and not enabled:
             _fail(
-                f"{name}.species is populated but {name}.enabled is not true; "
-                f"{title} would be silently skipped. Add `enabled: true` under "
-                f"{name}, or remove the species list if this section is "
+                f"{name}.species is populated but {name}.enabled is false; "
+                f"{title} would be silently skipped. Remove `enabled: false` "
+                f"under {name}, or remove the species list if this section is "
                 "intentionally disabled."
             )
         _check_version(name, src.get("version", "latest"), f"{name}.version")
@@ -416,6 +443,39 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
                 _check_version(name, item["version"], f"{name} species version for {label!r}")
 
 
+def _check_presets(value: Any) -> None:
+    """Validate a config's `presets:` list."""
+    if value is None:
+        return
+    if isinstance(value, str):
+        _fail(f"presets must be a list, got a string. Did you mean `presets: [{value}]`?")
+    if not isinstance(value, list):
+        _fail(f"presets must be a list of preset names, got {_describe_type(value)}.")
+    unknown = [p for p in value if p not in _PRESETS]
+    if unknown:
+        _fail(f"Unknown preset(s) {unknown}. Choose from: {list(VALID_PRESETS)}.")
+
+
+def _check_requests(value: Any) -> None:
+    """Validate a config's top-level `species:` requests: a label, or a
+    mapping with a label and optional loci and source."""
+    species = _require_species_list(value, "species")
+    for item in species:
+        _check_species_item(item, "species")
+        if not isinstance(item, dict):
+            continue
+        _check_keys(item, _REQUEST_KEYS, "species entries")
+        label = item.get("label")
+        if not isinstance(label, str) or not label.strip():
+            _fail(f"species entry {item!r} has no 'label'; every species entry names one.")
+        _check_loci(item, "species")
+        source = item.get("source")
+        if source is not None and source not in SOURCE_TITLES:
+            _fail(
+                f"source for {label!r} must be one of {', '.join(SOURCE_TITLES)}, got {source!r}."
+            )
+
+
 def _check_version(source: str, value: Any, what: str) -> None:
     """Fail unless *value* is a version *source* takes: "latest", an OGRDB set
     number, or a GENE-DB / V-QUEST release in its format. *what* names it.
@@ -432,43 +492,166 @@ def _check_version(source: str, value: Any, what: str) -> None:
         _fail(f"{what} must be {hint}, got {text!r}.")
 
 
+def _request(item: str | dict[str, Any]) -> dict[str, Any]:
+    """A `species:` request as a mapping."""
+    return {"label": item} if isinstance(item, str) else dict(item)
+
+
+def _canonical(cfg: dict[str, Any], latest: bool) -> dict[str, Any]:
+    """A validated config in the one shape the build reads: its presets merged
+    in, every enabled source a block of species mappings, and every GENE-DB and
+    V-QUEST entry carrying its own version (its block's, else gracer's pin, or
+    "latest" with *latest*). A disabled source is an empty block. The top-level
+    `species:` requests are kept as mappings, for :mod:`.expand` to resolve."""
+    defaults = {
+        "gene_db": "latest" if latest else _PINNED_GENEDB_VERSION,
+        "v_quest": "latest" if latest else _PINNED_VQUEST_VERSION,
+    }
+    out: dict[str, Any] = {
+        "schema_version": 1,
+        "filters": dict(cfg.get("filters") or {}),
+        "species": [_request(item) for item in cfg.get("species") or []],
+        "custom_fasta": list(cfg.get("custom_fasta") or []),
+    }
+    for source in SOURCE_TITLES:
+        block = cfg.get(source) or {}
+        entries = []
+        if block.get("enabled", bool(block.get("species"))):
+            for item in block.get("species") or []:
+                entry = _request(item)
+                if source != "ogrdb":
+                    entry["version"] = str(
+                        entry.get("version") or block.get("version") or defaults[source]
+                    )
+                entries.append(entry)
+        out[source] = {"enabled": bool(entries), "species": entries}
+        if source == "ogrdb" and "version" in block:
+            out[source]["version"] = block["version"]
+    if cfg.get("build_info"):
+        out["build_info"] = cfg["build_info"]
+    if cfg.get("presets"):
+        return _merge(_canonical(_expand_presets(cfg["presets"], latest), latest), out)
+    return out
+
+
+def _species_key(label: str) -> str:
+    """The key a label's germlines are filed under, strain dropped, as the
+    sources write them (``Bos taurus_Hereford`` → ``Bos_taurus``)."""
+    return re.sub(r"[^A-Za-z0-9]+", "_", label.split("_", 1)[0]).strip("_")
+
+
+def _entry_identity(source: str, entry: dict[str, Any]) -> tuple[Any, ...]:
+    """What makes two entries of one source ask for the same thing, versions aside."""
+    loci = tuple(entry.get("loci") or ())
+    if source == "ogrdb":
+        strains = entry.get("strains")
+        strains = tuple([strains] if isinstance(strains, str) else strains or ())
+        return (entry["label"], strains, loci)
+    return (entry["label"], loci)
+
+
+def _merge(base: dict[str, Any], extra: dict[str, Any]) -> dict[str, Any]:
+    """*extra* layered over *base*, both canonical.
+
+    An *extra* entry replaces a *base* entry asking for the same thing (so a
+    config's version overrides a preset's), and an *extra* `species:` request
+    replaces every *base* entry for that species, in any source: the request
+    says where its loci come from. Filters set in *extra* win. A lockfile's
+    build_info describes one build, so a merge drops it."""
+    requested = {_species_key(r["label"]) for r in extra["species"]}
+    out: dict[str, Any] = {
+        "schema_version": 1,
+        "filters": {**base["filters"], **extra["filters"]},
+        "species": [r for r in base["species"] if _species_key(r["label"]) not in requested]
+        + extra["species"],
+        "custom_fasta": base["custom_fasta"]
+        + [c for c in extra["custom_fasta"] if c not in base["custom_fasta"]],
+    }
+    for source in SOURCE_TITLES:
+        b, e = base[source], extra[source]
+        replaced = {_entry_identity(source, entry) for entry in e["species"]}
+        entries = [
+            entry
+            for entry in b["species"]
+            if _entry_identity(source, entry) not in replaced
+            and _species_key(entry["label"]) not in requested
+        ] + e["species"]
+        out[source] = {"enabled": bool(entries), "species": entries}
+        if source == "ogrdb":
+            versions = {block["version"] for block in (b, e) if "version" in block}
+            if len(versions) > 1:
+                _fail(
+                    f"ogrdb.version is set to {' and '.join(map(repr, sorted(versions, key=str)))} "
+                    "by two of the inputs combined; OGRDB takes one version per build."
+                )
+            if versions:
+                out[source]["version"] = versions.pop()
+    return out
+
+
+def _load_config(path: Path) -> dict[str, Any]:
+    """A build config or lockfile from *path*, validated."""
+    if not path.is_file():
+        _fail(f"build config not found at {str(path)!r}.")
+    _report(f"Using build config: {path}")
+    cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
+    _validate_build_config(cfg)
+    return cfg  # type: ignore[no-any-return]
+
+
 def _resolve_config(
     build_config: str,
     presets: list[str] | None,
     has_cli_custom_fasta: bool,
     latest: bool,
+    species: list[str | dict[str, Any]] | None = None,
+    base: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], Path]:
-    """The build config to use, validated, and the directory its relative
+    """The canonical config a build uses, and the directory its relative
     custom_fasta paths resolve against.
 
-    The caller has to name what to build: --preset, --build-config, or
-    --custom-fasta on its own (a custom-only build with no remote fetches).
-    There is no implicit default, so a build never depends on which directory
-    it ran in or on which germline release was newest that week.
+    The inputs combine, each layered over the ones before it (see
+    :func:`_merge`): *base* (the installed database's lockfile, when adding to
+    it), *presets*, the *build_config* file, then *species* requests. A
+    lockfile's build_info, against which the build is checked, is kept only
+    when the lockfile is the sole input.
+
+    The caller has to name what to build: there is no implicit default, so a
+    build never depends on which directory it ran in.
     """
+    parts: list[dict[str, Any]] = []
+    base_dir = Path.cwd()
+    if base is not None:
+        base = {k: v for k, v in base.items() if k != "build_info"}
+        _validate_build_config(base)
+        parts.append(_canonical(base, latest=False))
     if presets:
         _report(f"Using preset(s): {', '.join(presets)}")
-        cfg: Any = _expand_presets(presets, latest)
-        base_dir = Path.cwd()
-    elif build_config:
+        parts.append(_canonical(_expand_presets(presets, latest), latest))
+    if build_config:
         config_path = Path(build_config)
-        if not config_path.is_file():
-            _fail(f"build config not found at {str(config_path)!r}.")
-        _report(f"Using build config: {config_path}")
-        cfg = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+        parts.append(_canonical(_load_config(config_path), latest))
         base_dir = config_path.resolve().parent
-    elif has_cli_custom_fasta:
-        # No presets means every source disabled — exactly this config.
+    if species:
+        requests = {"species": list(species)}
+        _validate_build_config(requests)
+        parts.append(_canonical(requests, latest))
+    if not parts:
+        if not has_cli_custom_fasta:
+            _fail(
+                "nothing to build. Name the germlines with one or more of:\n"
+                "  --preset antibody         human IG (also tcr, vhh, vnar, vertebrate)\n"
+                "  --species LABEL           a species, from whichever source has it\n"
+                "  --build-config PATH       a build config or an exported lockfile\n"
+                "  --custom-fasta PATH       your own germlines, no downloads\n"
+                "`gracer db list-species` lists the species; `gracer db init-config` "
+                "writes an annotated build config."
+            )
+        # Custom FASTA alone: every source disabled.
         _report("Using custom FASTA only (no IMGT/GENE-DB or OGRDB downloads).")
-        cfg = _expand_presets([])
-        base_dir = Path.cwd()
-    else:
-        _fail(
-            "nothing to build. Name the germlines with one of:\n"
-            "  --preset antibody         human IG (also tcr, vhh, vnar, vertebrate)\n"
-            "  --build-config PATH       a build config or an exported lockfile\n"
-            "  --custom-fasta PATH       your own germlines, no downloads\n"
-            "`gracer db init-config` writes an annotated build config to start from."
-        )
+        parts.append(_canonical(_expand_presets([]), latest))
+    cfg = parts[0]
+    for part in parts[1:]:
+        cfg = _merge(cfg, part)
     _validate_build_config(cfg)
     return cfg, base_dir

@@ -50,7 +50,7 @@ from ..translate import (
     _translate_gapped_nt,
 )
 from ._http import session
-from .genedb import Buckets, _write_buckets
+from .genedb import Buckets, Supplied, _report_supplied, _write_buckets
 
 OGRDB_BASE = "https://ogrdb.airr-community.org/api_v2/germline"
 
@@ -286,6 +286,7 @@ def fetch_species(
     nt_buckets: "Buckets | None" = None,
     species_id: str | None = None,
     set_origins: dict[str, tuple[str, str]] | None = None,
+    supplied: Supplied | None = None,
 ) -> tuple[Buckets, dict[str, int]]:
     """
     Fetch the germline sets for *species_label*.
@@ -305,6 +306,9 @@ def fetch_species(
                           has the species list; looked up otherwise.
     *set_origins*       – if given, filled with germline_set_name → (its
                           strain, "" for a set filed under none; its locus).
+    *supplied*          – (species key, chain) → the higher-priority source
+                          that already supplies it; sets of those chains are
+                          not fetched, and each is reported.
 
     The entries are fetched together and merged under one species, so a set
     two entries ask for is fetched once. An allele listed by more than
@@ -342,6 +346,7 @@ def fetch_species(
 
     resolved_set_versions: dict[str, int] = {}
     seen_loci: set[str] = set()
+    skipped: list[tuple[str, str]] = []
     # Pass 1: every allele of every selected set, as
     # (set strain, chain, gene type, label, functional, aa or None for D, nt).
     records: list[tuple[str, str, str, str, bool, str | None, str]] = []
@@ -358,6 +363,10 @@ def fetch_species(
 
         subgroup = (gset_meta.get("species_subgroup") or "").strip()
         if not any(_asks_for(entry, subgroup, locus[:3]) for entry in entries):
+            continue
+        if supplied and (species_key, chain) in supplied:
+            skipped.append((species_key, chain))
+            seen_loci.add(locus)  # OGRDB has it, so no missing-locus warning
             continue
 
         gset_id = gset_meta["germline_set_id"]
@@ -491,6 +500,9 @@ def fetch_species(
         if nt_buckets is not None and r_type in ("V", "J") and r_nt:
             nt_buckets.setdefault(key, []).append((header, r_nt))
 
+    if supplied:
+        _report_supplied("OGRDB", skipped, supplied)
+
     expected_ig = {l for l in IG_LOCI if any(loci is None or l in loci for _, loci in entries)}
     missing_ig = expected_ig - seen_loci
     if missing_ig:
@@ -579,6 +591,7 @@ def main(
     *,
     output_dir: str | Path,
     nt_output_dir: str | Path | None = None,
+    supplied: Supplied | None = None,
 ) -> tuple[set[str], dict[tuple[str, str | None, tuple[str, ...] | None], dict[str, int]]]:
     """
     *species*       – list of species items; each item may be:
@@ -594,6 +607,8 @@ def main(
     *output_dir*    – root directory for fasta/ output.
     *nt_output_dir* – if provided, also write ungapped NT FASTA files to
                       fasta_nt/ relative to this directory.
+    *supplied*      – (species key, chain) a higher-priority source already
+                      supplies; see :func:`fetch_species`.
 
     Returns ``(written_species, per_entry_set_versions)`` where
     ``per_entry_set_versions`` maps ``(label, strain_or_None, loci_or_None)``
@@ -675,6 +690,7 @@ def main(
             nt_buckets=all_nt_buckets if nt_output_dir is not None else None,
             species_id=species_ids.get(label),
             set_origins=set_origins,
+            supplied=supplied,
         )
         for k, v in buckets.items():
             all_buckets.setdefault(k, []).extend(v)

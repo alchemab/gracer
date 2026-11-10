@@ -77,9 +77,9 @@ class TestDatabaseHelpers:
 @pytest.mark.network
 class TestUpstreamListings:
     def test_get_genedb_dataframe(self):
-        from gracer.germline_db.builder.config import _PRESET_GENEDB_VERSION
+        from gracer.germline_db.builder.config import _PINNED_GENEDB_VERSION
 
-        df = gracer.get_genedb_dataframe(["Homo sapiens"], date=_PRESET_GENEDB_VERSION)
+        df = gracer.get_genedb_dataframe(["Homo sapiens"], date=_PINNED_GENEDB_VERSION)
         assert {"gene_type", "chain_type", "species", "gene_name", "sequence"} <= set(df.columns)
         assert (df["gene_name"].str.startswith("IGHV")).any()
 

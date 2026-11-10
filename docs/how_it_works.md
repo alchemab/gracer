@@ -442,8 +442,8 @@ formatting on the heap numbering had churned cost ~0.85 GB of peak on a
 2M-sequence `nw` run.
 
 Every other output (igblast, `airr_*_output`, `to_dataframe`) builds the same
-batches on the main process and goes through the same writer, so there is one
-output path. Columns have one type for the whole run (`columns.META_SCHEMA`),
+batches on the main process; the file outputs go through the same writer, and
+`to_dataframe` converts the batches directly, so there is one output path. Columns have one type for the whole run (`columns.META_SCHEMA`),
 so a value prints the same whichever rows share its file chunk. Numbering
 workers never import pyarrow (~11 MB footprint each); Arrow is used only for
 Parquet and DataFrame output.

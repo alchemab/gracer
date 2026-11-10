@@ -1,7 +1,8 @@
 """
 The public AIRR writers for SequenceResults and the pandas DataFrame
-converter. All of them serialise the same column batches (columns.py) through
-the one writer (parallel_writer.write_row_batches).
+converter. All of them build the same column batches (columns.py); the file
+writers serialise them through the one writer
+(parallel_writer.write_row_batches), and to_dataframe converts them directly.
 """
 
 from __future__ import annotations
@@ -73,7 +74,8 @@ def airr_tsv_output(
                        :func:`gracer.stream`. Each row's ``sequence_id`` is the
                        result's own, or its 0-based index when it has none.
     outfile          : destination path, or ``"-"`` for stdout.
-    annotate_regions : when True, append fwr1_aa … fwr4_aa columns.
+    annotate_regions : when True, append junction_aa, junction_aa_length and
+                       fwr1_aa … fwr4_aa columns.
     chunk_size       : rows buffered per intermediate spill (a positive integer;
                        memory/IO tradeoff).
 
@@ -167,7 +169,8 @@ def to_dataframe(
         Defaults to each result's ``sequence_id``, or its 0-based index for a
         result that has none.
     annotate_regions :
-        When True, include fwr1_aa/cdr1_aa/fwr2_aa/cdr2_aa/fwr3_aa/cdr3_aa/fwr4_aa columns.
+        When True, include junction_aa/junction_aa_length and
+        fwr1_aa/cdr1_aa/fwr2_aa/cdr2_aa/fwr3_aa/cdr3_aa/fwr4_aa columns.
 
     Returns
     -------
@@ -195,8 +198,8 @@ def to_dataframe(
         c_call, c_call_species, c_identity | c_aa_identity, c_aa_mismatch,
         (``a | b``: igblastn writes the AIRR name ``a``, the other backends
         ``b``; the germline_* pair comes from either IgBLAST backend)
-        junction_aa, junction_aa_length,
-        [fwr1_aa, cdr1_aa, fwr2_aa, cdr2_aa, fwr3_aa, cdr3_aa, fwr4_aa,]  (if annotate_regions)
+        [junction_aa, junction_aa_length,
+         fwr1_aa, cdr1_aa, fwr2_aa, cdr2_aa, fwr3_aa, cdr3_aa, fwr4_aa,]  (if annotate_regions)
         <position columns …>
 
     Sequences that did not reach the bitscore threshold produce one row with

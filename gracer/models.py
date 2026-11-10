@@ -775,8 +775,8 @@ class GracerResults:
         When ``seq_ids`` is omitted, ``sequence_id`` holds each result's
         :attr:`SequenceResult.sequence_id`.
 
-        ``annotate_regions=True`` appends per-region ``fwr1_aa`` … ``fwr4_aa``
-        columns to the output.
+        ``annotate_regions=True`` appends ``junction_aa``, ``junction_aa_length``
+        and the per-region ``fwr1_aa`` … ``fwr4_aa`` columns to the output.
         """
         from .output.writers import to_dataframe
 

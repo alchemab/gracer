@@ -3,7 +3,7 @@ them, for the hmmer and nw backends; plus the serial path that does the same
 work on the main process.
 
 Everything a worker runs lives here, so a spawned worker imports this module
-and what it needs, never the entry points in runner.py.
+and what it needs, never the entry points in runner.core and runner.tables.
 """
 
 import gc

@@ -9,9 +9,11 @@
 #   newer schema_version is refused rather than half-read.
 #
 # Source priority: when the same species is declared under several sources,
-#   gene_db wins, then ogrdb, then v_quest, then custom_fasta.  Because ogrdb
-#   is always IG-only, a gene_db entry that only requested TCR loci for a
-#   species leaves that species open for ogrdb IG.
+#   each locus (IGH, IGK, ...) comes from the highest-priority source that has
+#   both V and J genes for it: gene_db, then ogrdb, then v_quest.  A lower
+#   source still fills the loci a higher one lacks or was not asked for, and
+#   the build names each locus a lower source skipped.  custom_fasta is added
+#   on top, without de-duplication.
 #
 # Every species entry is a mapping with a required label: key plus optional keys:
 #   label:   (required) Species name as it appears in the source database.
@@ -41,16 +43,16 @@
 #             species than gene_db (`gracer db list-species` shows which).  Enable
 #             this source when evidence-based inclusion criteria or per-set
 #             pinning matter.
-#             When enabled alongside gene_db, gene_db wins on shared species —
-#             so to use OGRDB alleles for a species, either disable that
-#             species in gene_db or restrict gene_db to non-IG loci for it.
+#             When enabled alongside gene_db, gene_db wins on each locus both
+#             have — so to use OGRDB alleles for a locus, leave it out of that
+#             species' gene_db loci: (or drop the species from gene_db).
 #
 # v_quest  – IMGT/V-QUEST reference directory, archived at
 #             github.com/aretasg/vquest-releases.  Carries taxa GENE-DB lacks,
 #             notably the sharks (label: "Chondrichthyes") the vnar preset builds.
 #
-# A species may be listed under several sources, but its germlines come from
-# one: the highest-priority source that has them (see Source priority above).
+# A species may be listed under several sources, but each of its loci comes
+# from one: the highest-priority source that has it (see Source priority above).
 #
 # ── Invalid config examples (all detected at build time) ────────────────────
 #   Unknown OGRDB species:   label: "Felis catus"    → hard error
@@ -107,10 +109,10 @@ gene_db:
 
 # ── OGRDB settings (opt-in) ─────────────────────────────────────────────────
 # Uncomment and set enabled: true to add OGRDB alleles. When enabled alongside
-# gene_db above, gene_db wins on species overlap — to get OGRDB alleles for a
-# species, either remove it from gene_db.species, or restrict gene_db to
-# non-IG loci for that species (OGRDB is IG-only, so a TCR-only gene_db entry
-# does not block OGRDB IG for the same species). version: "latest" resolves to
+# gene_db above, gene_db wins on each locus both have — to get OGRDB alleles for
+# a locus, leave it out of that species' gene_db loci: (a TCR-only gene_db
+# entry leaves its IG loci to OGRDB), or remove the species from
+# gene_db.species. version: "latest" resolves to
 # the highest available version for each germline set independently; an integer
 # (e.g. 5) pins every set to that exact version and skips sets without it. The
 # resolved lockfile always uses per-set integer versions (set_versions) for

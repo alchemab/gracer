@@ -8,7 +8,6 @@ from typing import Any, Iterator, NamedTuple
 
 from gracer.germline_db.builder._common import _fail, _hash_file, _report, _warn
 from gracer.germline_db.builder.config import _partial_mode
-from gracer.loci import IG_LOCI
 
 # Attribution reminders, emitted once per build for each upstream source that
 # contributed records. OGRDB and IMGT (GENE-DB + V-QUEST; CC BY 4.0 since
@@ -197,9 +196,20 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
     for sub in ("fasta", "fasta_nt", "alignments", "hmms"):
         (tmpdir / sub).mkdir(parents=True, exist_ok=True)
 
-    # ── Step 1a: GENE-DB (runs first; takes priority over ogrdb) ────────────
+    # Each species' chain comes from the highest-priority source that has
+    # both V and J genes for it, GENE-DB → OGRDB → V-QUEST: a lower source
+    # skips a (species, chain) a higher one wrote, and still fills the
+    # chains it lacks (V-QUEST sheep IGH beside GENE-DB sheep IGK/IGL).
+    # *supplied* is read back from the files written so far, so it holds
+    # what the sources delivered, not what the config asked them for.
+    supplied: dict[tuple[str, str], str] = {}
+
+    def claim(source: str) -> None:
+        for pair in fetch_genedb.buildable_chains(tmpdir):
+            supplied.setdefault(pair, source)
+
+    # ── Step 1a: GENE-DB (highest priority) ─────────────────────────────────
     resolved_genedb_entries: list[dict[str, Any]] = []
-    genedb_wrote_ig: set[str] = set()
     if plan.genedb_entries:
         _report("[bold cyan]\\[1a/5][/bold cyan] Downloading from IMGT/GENE-DB...")
         with _fetch_errors("IMGT/GENE-DB", "IMGT/GENE-DB"):
@@ -208,61 +218,38 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
                 output_dir=tmpdir,
                 nt_output_dir=tmpdir,
             )
-        # OGRDB (step 1b) only carries IG loci, so it collides with gene_db
-        # only where gene_db wrote IG for the same species.  An entry with
-        # no explicit `loci` field means "all loci gene_db has for that
-        # species", which normally includes IG.
-        for entry in resolved_genedb_entries:
-            norm = fetch_genedb.normalise_species(entry["label"])
-            if not norm:
-                continue
-            loci = entry.get("loci")
-            if not loci or set(loci) & IG_LOCI:
-                genedb_wrote_ig.add(norm)
+        claim("GENE-DB")
 
-    # ── Step 1b: OGRDB (skipped for species where gene_db wrote IG) ─────────
+    # ── Step 1b: OGRDB ──────────────────────────────────────────────────────
     ogrdb_written: set[str] = set()
     ogrdb_set_versions: dict[tuple[str, str | None, tuple[str, ...] | None], dict[str, int]] = {}
-    remaining_ogrdb: list[Any] = [
-        entry
-        for entry in plan.ogrdb_species
-        if fetch_genedb.normalise_species(
-            entry.get("label", "") if isinstance(entry, dict) else entry
-        )
-        not in genedb_wrote_ig
-    ]
-    if remaining_ogrdb:
+    if plan.ogrdb_species:
         _report("[bold cyan]\\[1b/5][/bold cyan] Downloading from OGRDB...")
         # A resolved config's set_versions ride on the entries; ogrdb.main
         # reads them as it groups its fetches.
         with _fetch_errors("OGRDB", "OGRDB"):
             result = fetch_ogrdb.main(
-                species=remaining_ogrdb,
+                species=plan.ogrdb_species,
                 version=plan.ogrdb_version,
                 output_dir=tmpdir,
                 nt_output_dir=tmpdir,
+                supplied=supplied,
             )
         ogrdb_written, ogrdb_set_versions = result
+        claim("OGRDB")
 
     # ── Step 1c: V-QUEST reference directory ────────────────────────────────
-    # Runs after gene_db so higher-priority sources win on species overlap.
-    # Entry-level dedupe (as gene_db does against ogrdb) isn't sufficient
-    # here because V-QUEST entries can be taxonomic groups covering many
-    # species; instead fetch_vquest.main drops records for species already
-    # written by ogrdb/gene_db before writing.
+    # V-QUEST entries can be taxonomic groups covering many species, so the
+    # chains already supplied are dropped from its records, not its entries.
     resolved_vquest_entries: list[dict[str, Any]] = []
     if plan.vquest_species:
         _report("[bold cyan]\\[1c/5][/bold cyan] Downloading from IMGT/V-QUEST reference...")
-        genedb_written = {
-            fetch_genedb.normalise_species(e["label"]) or "" for e in resolved_genedb_entries
-        }
-        genedb_written.discard("")
         with _fetch_errors("IMGT V-QUEST", "V-QUEST"):
             resolved_vquest_entries, _ = fetch_vquest.main(
                 species=plan.vquest_species,
                 output_dir=tmpdir,
                 nt_output_dir=tmpdir,
-                skip_species_keys=ogrdb_written | genedb_written,
+                supplied=supplied,
             )
 
     # ── Step 1d: custom FASTA files ─────────────────────────────────────────

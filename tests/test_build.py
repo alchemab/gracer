@@ -412,6 +412,50 @@ def test_ogrdb_entry_listed_twice_with_different_pins_fails(tmp_path, monkeypatc
         _fetch_sources(plan, tmp_path)
 
 
+@pytest.mark.offline
+def test_vquest_fills_a_chain_genedb_lacks(tmp_path, monkeypatch):
+    """Source priority is per species and chain, decided by what each source
+    wrote. GENE-DB has sheep IGK but no IGH V or J (only an IGHD), so V-QUEST
+    supplies sheep IGH and is kept out of IGK. V-QUEST used to drop every
+    chain of a species GENE-DB was asked for, leaving sheep without IGH."""
+    from gracer.germline_db.builder.steps import _fetch_sources, _SourcePlan
+    from gracer.germline_db.sources import genedb, vquest
+
+    def fake_genedb(species, output_dir, nt_output_dir):
+        genedb._write_bucket_dir(
+            {
+                ("Ovis_aries", "K", "V"): [("GENEDB|IGKV1*01", "DIQM")],
+                ("Ovis_aries", "K", "J"): [("GENEDB|IGKJ1*01", "FGQG")],
+                ("Ovis_aries", "H", "D"): [("GENEDB|IGHD1*01", "GY")],
+            },
+            output_dir,
+            "fasta",
+        )
+        return species
+
+    def fake_download(_release, _dir, _ig_or_tr, prefix):
+        if prefix not in ("IGHV", "IGKV"):
+            return None
+        return f">A|{prefix}1-1*01|Ovis aries|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+
+    monkeypatch.setattr(genedb, "main", fake_genedb)
+    monkeypatch.setattr(vquest, "resolve_release", lambda v: ("2026-08-17_VQUEST_1", "1"))
+    monkeypatch.setattr(vquest, "_download_fasta", fake_download)
+    plan = _SourcePlan(
+        genedb_entries=[{"label": "Ovis aries", "loci": ["IGH", "IGK"]}],
+        ogrdb_species=[],
+        ogrdb_version="latest",
+        vquest_species=[{"label": "Ovis aries"}],
+        custom_fasta=[],
+        exclude_pseudogenes=True,
+        exclude_partial="5prime",
+    )
+    _fetch_sources(plan, tmp_path)
+    fasta = tmp_path / "fasta"
+    assert "IGHV1-1*01" in (fasta / "Ovis_aries_HV.fasta").read_text()
+    assert "IGKV1-1*01" not in (fasta / "Ovis_aries_KV.fasta").read_text()
+
+
 def test_test_database_uses_the_preset_genedb_release():
     """The suite numbers against the GENE-DB release users get from a preset."""
     cfg = yaml.safe_load((Path(__file__).parent / "test_build_config.yml").read_text())
@@ -505,8 +549,8 @@ class TestMalformedBuildConfig:
                 id="ogrdb_species_but_disabled",
             ),
             pytest.param(
-                {"ogrdb": {"species": ["Homo sapiens"]}},
-                id="ogrdb_species_without_enabled",
+                {"ogrdb": {"enabled": False, "species": ["Homo sapiens"]}},
+                id="ogrdb_species_under_enabled_false",
             ),
             pytest.param({"gene_db": {"version": "May 2026"}}, id="gene_db_version_malformed"),
             pytest.param({"v_quest": {"version": "2026/05"}}, id="v_quest_version_malformed"),
@@ -577,6 +621,21 @@ class TestMalformedBuildConfig:
 
         with pytest.raises(DatabaseError, match="every species entry names one"):
             _validate_build_config({source: {"enabled": True, "species": [entry]}})
+
+    @pytest.mark.offline
+    @pytest.mark.parametrize("source", ["ogrdb", "gene_db", "v_quest"])
+    def test_listing_species_enables_the_source(self, source):
+        """A section with species and no `enabled` key used to fail asking for
+        `enabled: true`; listing species is asking for the source."""
+        cfg = {source: {"species": ["Rattus norvegicus"]}}
+        _validate_build_config(cfg)
+        assert cfg[source]["enabled"] is True
+
+    @pytest.mark.offline
+    def test_species_under_a_disabled_source_still_fail(self):
+        cfg = {"gene_db": {"enabled": False, "species": ["Rattus norvegicus"]}}
+        with pytest.raises(DatabaseError, match="gene_db.enabled is false"):
+            _validate_build_config(cfg)
 
     @pytest.mark.parametrize("version", [True, 0, -1, "3"])
     def test_ogrdb_version_must_be_a_positive_integer(self, version):

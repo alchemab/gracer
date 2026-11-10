@@ -384,6 +384,10 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
         _check_bool(src, "enabled", f"{name}.enabled")
         species = src.get("species")
         _require_species_list(species, f"{name}.species")
+        # Listing species is asking for the source: `enabled` defaults to
+        # true then, and is filled in here for everything that reads it later.
+        if species and "enabled" not in src:
+            src["enabled"] = True
         enabled = src.get("enabled", False)
         if enabled and not species:
             _fail(f"{name}.enabled is true but {name}.species is empty or missing.")
@@ -391,9 +395,9 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
         # one is almost always a config mistake.
         if species and not enabled:
             _fail(
-                f"{name}.species is populated but {name}.enabled is not true; "
-                f"{title} would be silently skipped. Add `enabled: true` under "
-                f"{name}, or remove the species list if this section is "
+                f"{name}.species is populated but {name}.enabled is false; "
+                f"{title} would be silently skipped. Remove `enabled: false` "
+                f"under {name}, or remove the species list if this section is "
                 "intentionally disabled."
             )
         _check_version(name, src.get("version", "latest"), f"{name}.version")

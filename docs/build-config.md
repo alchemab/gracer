@@ -41,7 +41,7 @@ For anything a preset doesn't cover (other species, strains, custom germlines), 
 
 - V-QUEST labels are its directory names, so some are groups (`Chondrichthyes`, `Teleostei`, `Nonhuman primates`) rather than species.
 - GENE-DB lists a strain row (`Bos taurus_Hereford`, that strain's alleles only) and a bare species row (`Mus musculus (+64 strains)`, its own records plus every strain's). Write the label without the `(+N strains)` note.
-- OGRDB lists one row per species and strain, showing which strains have a complete germline set.
+- OGRDB lists one row per species, counting what the bare label builds (`all 20` strains for *Mus musculus*), and one per strain, counting what `strains: [<strain>]` builds: that strain's sets plus the sets OGRDB files under no strain.
 - Only buildable loci (at least one V and one J) are shown; a summary line counts the hidden entries. `gracer.list_ogrdb_available()`, `gracer.list_genedb_available()` and `gracer.list_vquest_available()` return everything, fragmentary entries included.
 
 ## Writing a build config
@@ -88,6 +88,8 @@ gene_db:
 custom_fasta: []
 ```
 
+A source section that lists species is enabled; `enabled: false` with species listed is an error rather than a silently skipped source.
+
 The filters govern every germline the build keeps: the amino-acid germlines that numbering and V/D/J calls use, and the nucleotide germlines the `igblastn` database is built from.
 
 `exclude_partial` reads IMGT's *partial* header field, so it applies to GENE-DB, V-QUEST and custom FASTA records that carry one (OGRDB sets have no such field):
@@ -112,10 +114,10 @@ The optional `loci:` key on a species entry limits which chain types are downloa
 ## Germline sources
 
 - **GENE-DB** (default): weekly snapshots of IMGT/GENE-DB archived at [JamieHeather/genedb-releases](https://github.com/JamieHeather/genedb-releases), one static file per release. Broad species coverage and the canonical IMGT allele names used by ANARCI, IgBLAST and other tools.
-- **OGRDB** (optional, `enabled: true`): the AIRR Community's [Open Germline Receptor Database](https://ogrdb.airr-community.org), evidence-based germline sets with monotonic per-set versions for exact pinning. Covers *Homo sapiens*, *Mus musculus* and *Macaca mulatta*, IG loci only. Agreement with GENE-DB on human V calls is ≥98%.
+- **OGRDB** (optional, `enabled: true`): the AIRR Community's [Open Germline Receptor Database](https://ogrdb.airr-community.org), evidence-based germline sets with monotonic per-set versions for exact pinning. Covers fewer species than GENE-DB, IG loci only: *Homo sapiens*, *Mus musculus*, *Macaca mulatta*, *Oncorhynchus mykiss* (IGH) and *Peromyscus leucopus* as of November 2026; `gracer db list-species` shows the current list. Agreement with GENE-DB on human V calls is ≥98%.
 - **V-QUEST reference** (optional, `enabled: true`): weekly snapshots of the [IMGT/V-QUEST reference directory](https://www.imgt.org/download/V-QUEST/IMGT_V-QUEST_reference_directory/) archived at [aretasg/vquest-releases](https://github.com/aretasg/vquest-releases). Per-species or per-group FASTAs covering taxa GENE-DB does not (Chondrichthyes, Teleostei, Nonhuman primates). IMGT publishes only the current release; the archive holds earlier ones from its first harvest on.
 
-When several sources provide the same species, priority is **GENE-DB → OGRDB → V-QUEST → custom_fasta**: a species written by a higher-priority source is skipped by the lower ones. Since OGRDB carries only IG loci, a GENE-DB entry that requests only TCR loci for a species does not block OGRDB IG for it, so `gene_db: [{label: "Homo sapiens", loci: [TRA, TRB, TRG, TRD]}]` with `ogrdb: [{label: "Homo sapiens"}]` builds OGRDB human IG plus GENE-DB human TCR.
+When several sources provide the same species, priority is **GENE-DB → OGRDB → V-QUEST → custom_fasta**, decided per species and locus: each locus comes from the highest-priority source that wrote both V and J genes for it, and the lower sources skip it, saying so in the build output. A lower source still supplies the loci a higher one lacks or was not asked for. GENE-DB has no sheep IGH V or J genes, so `gene_db: [{label: "Ovis aries"}]` with `v_quest: [{label: "Ovis aries"}]` builds GENE-DB sheep IGK and IGL plus V-QUEST sheep IGH; and `gene_db: [{label: "Homo sapiens", loci: [TRA, TRB, TRG, TRD]}]` with `ogrdb: [{label: "Homo sapiens"}]` builds OGRDB human IG plus GENE-DB human TCR. To take a locus from a lower source when a higher one has it, leave it out of the higher source's `loci:`. Custom FASTA is not de-duplicated against the others (see below).
 
 ```yaml
 ogrdb:

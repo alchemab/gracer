@@ -440,6 +440,32 @@ def _write_buckets(
     return written
 
 
+# Which source supplies each (species key, chain) a later source must leave alone.
+Supplied = dict[tuple[str, str], str]
+
+
+def buildable_chains(output_dir: str | Path) -> set[tuple[str, str]]:
+    """The (species key, chain) pairs with both V and J amino-acid files under
+    ``<output_dir>/fasta/``, the ones an HMM is built from. Reads the names
+    :func:`_write_bucket_dir` gives its files (``Ovis_aries_HV.fasta``)."""
+    present: set[tuple[str, str, str]] = set()
+    for path in (Path(output_dir) / "fasta").glob("*.fasta"):
+        species_key, _, suffix = path.stem.rpartition("_")
+        if species_key and len(suffix) == 2:
+            present.add((species_key, suffix[0], suffix[1]))
+    return {(s, c) for s, c, g in present if g == "V" and (s, c, "J") in present}
+
+
+def _report_supplied(source: str, skipped: "Iterable[tuple[str, str]]", supplied: Supplied) -> None:
+    """Report each (species key, chain) *source* left out because a
+    higher-priority source already supplies it."""
+    for species_key, chain in sorted(set(skipped)):
+        _report(
+            f"  {source}: skipped {key_to_label(species_key)} {CHAIN_TYPE_TO_LOCUS[chain]}, "
+            f"which {supplied[(species_key, chain)]} supplies."
+        )
+
+
 def _warn_unbuildable(
     label_chains: "dict[str, frozenset[str] | None]",
     aa_buckets: Buckets,
@@ -495,11 +521,14 @@ def _check_labels_carried(requested: "Iterable[str]", carried: set[str]) -> None
     lines = []
     for label in unknown:
         same_but_case = by_casefold.get(label.casefold())
-        close = (
-            [same_but_case]
-            if same_but_case
-            else difflib.get_close_matches(label, sorted(carried), n=3, cutoff=0.75)
-        )
+        # `list-species` shows bare labels as "Mus musculus (+64 strains)".
+        without_note = re.sub(r"\s*\(\+\d+ strains?\)$", "", label)
+        if same_but_case:
+            close = [same_but_case]
+        elif without_note in carried:
+            close = [without_note]
+        else:
+            close = difflib.get_close_matches(label, sorted(carried), n=3, cutoff=0.75)
         hint = f" (did you mean {' or '.join(repr(c) for c in close)}?)" if close else ""
         lines.append(f"  {label!r}{hint}")
     raise ValueError(

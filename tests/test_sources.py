@@ -359,7 +359,19 @@ class TestFetchSpeciesStrains:
         ]
 
     @staticmethod
-    def _main(ogrdb, monkeypatch, tmp_path, species, pre_resolved):
+    def _main(ogrdb, monkeypatch, tmp_path, species, pins):
+        """Run ogrdb.main with *pins* ({(label, strain, loci): set_versions})
+        on the species entries they belong to, as a lockfile carries them."""
+
+        def key(item):
+            strains = item.get("strains")
+            strain = strains[0] if isinstance(strains, list) else strains
+            return item["label"], strain, tuple(item["loci"]) if item.get("loci") else None
+
+        species = [
+            {**item, "set_versions": pins[key(item)]} if key(item) in pins else item
+            for item in species
+        ]
         monkeypatch.setattr(
             ogrdb, "list_ogrdb_species", lambda: [{"label": "Mus musculus", "id": "2"}]
         )
@@ -370,7 +382,7 @@ class TestFetchSpeciesStrains:
             "get_germline_set",
             lambda sid, ver: fetched.append((sid, ver)) or get_set(sid, ver),
         )
-        _, per_entry = ogrdb.main(species=species, output_dir=tmp_path, pre_resolved=pre_resolved)
+        _, per_entry = ogrdb.main(species=species, output_dir=tmp_path)
         return fetched, per_entry
 
     def test_main_keeps_the_pins_of_a_strain_entry_a_bare_one_covers(
@@ -393,18 +405,18 @@ class TestFetchSpeciesStrains:
         """Entries pinning one set to the same version (as gracer's own
         lockfiles do) pass; different versions fail naming both entries."""
         species = [{"label": "Mus musculus"}, {"label": "Mus musculus", "loci": ["IGK"]}]
-        pre_resolved = {
+        pins = {
             ("Mus musculus", None, None): {"all strains IGK KJ": bare_pin},
             ("Mus musculus", None, ("IGK",)): {"all strains IGK KJ": 1},
         }
         if ok:
-            self._main(ogrdb, monkeypatch, tmp_path, species, pre_resolved)
+            self._main(ogrdb, monkeypatch, tmp_path, species, pins)
             return
         with pytest.raises(
             ValueError,
             match=r"version 2 by the 'Mus musculus' entry and to 1 by the 'Mus musculus' entry \(loci: \[IGK\]\)",
         ):
-            self._main(ogrdb, monkeypatch, tmp_path, species, pre_resolved)
+            self._main(ogrdb, monkeypatch, tmp_path, species, pins)
 
     _ALL_SETS = ["C57BL/6 IGH H6", "C57BL/6J IGK K6J", "NZB/BlNJ IGK KNZB", "all strains IGK KJ"]
 
@@ -1245,3 +1257,16 @@ def test_a_damaged_gzip_download_is_a_source_failure(damage):
         with pytest.raises(DatabaseError, match=match):
             with _fetch_errors("IMGT/GENE-DB", "IMGT/GENE-DB"):
                 _http.fetch_text(url)
+
+
+def test_ogrdb_gapped_fasta_skips_a_header_with_no_allele():
+    """A bare '>' in OGRDB's gapped FASTA raised IndexError and failed the build."""
+    from unittest import mock
+
+    from gracer.germline_db.sources import ogrdb
+
+    text = ">IGHV1-2*02|x\nCAG\nGTG\n>\nAAA\n> IGHV1-3*01\nTTT\n"
+    resp = mock.Mock(text=text, raise_for_status=lambda: None)
+    with mock.patch.object(ogrdb.session, "get", return_value=resp):
+        seqs = ogrdb._fetch_gapped_fasta("set", "1")
+    assert seqs == {"IGHV1-2*02": "CAGGTG", "IGHV1-3*01": "TTT"}

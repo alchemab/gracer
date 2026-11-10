@@ -80,7 +80,7 @@ python -m benchmarks.performance regions                          # CDR/FWR agre
 python -m benchmarks.performance profile --count 500              # cProfile the pipeline
 ```
 
-Each tool runs in an isolated subprocess so HMM databases, numba JIT caches and worker pools don't leak between them; results land in `benchmarks/performance/results/` and the plotters run automatically. Comparison tools (antpack, immunum, anarci, anarcii, polars) are **not** in the repo `.venv`; they live in the `gracer` conda env, so invoke the suite with that interpreter.
+Each tool runs in an isolated subprocess so HMM databases, numba JIT caches and worker pools don't leak between them; results land in `benchmarks/performance/results/` and the plotters run automatically. Comparison tools (antpack, immunum, anarci, anarcii, polars, matplotlib) are **not** in the repo `.venv`. Their pinned versions are in [benchmarks/requirements.txt](benchmarks/requirements.txt); create the env with `conda env create -f benchmarks/environment.yml` (it adds ANARCI from bioconda and PyTorch from conda-forge, since pip's PyTorch aborts on a second OpenMP runtime) and invoke the suite with that env's interpreter.
 
 A throwaway script is justified only for something the suite genuinely cannot express (isolating one function, A/B-ing two git revisions). When that happens, prefer extending the suite. Two properties are easy to get wrong by hand and are already handled there:
 

@@ -51,9 +51,9 @@ from typing import Any
 import numpy as np
 
 from . import DELETE, INSERT, MATCH, StateVector
+from .compact import GAP_BYTE
 
 _V_LAST = 104
-_GAP = ord("-")
 _CYS = ord("C")
 _TRP = ord("W")
 _CDRS = ((27, 38), (56, 65))
@@ -105,12 +105,12 @@ def _score(layout: _Layout, seq: Any, row: Any) -> int:
     fw = int((~(_IN_CDR_MASK[col[ins]] | _IN_CDR_MASK[col[ins] - 1])).sum())
     on, at = col[~ins], idx[~ins]
     allele = row[on - 1]
-    gap = allele == _GAP
+    gap = allele == GAP_BYTE
     fw += int((gap & ~_IN_CDR_MASK[on]).sum())
     matches = int((~gap & (allele == seq[at])).sum())
     if on.size:
         span = np.arange(on.min(), on.max() + 1)
-        empty = ~np.isin(span, on) & (row[span - 1] != _GAP) & ~_IN_CDR_MASK[span]
+        empty = ~np.isin(span, on) & (row[span - 1] != GAP_BYTE) & ~_IN_CDR_MASK[span]
         fw += int(empty.sum())
     return matches - _FW_INDEL * fw
 
@@ -208,7 +208,7 @@ def _layout(
         i = inner[col]
         if i is not None and i < anchors[0][0]:
             anchors.insert(0, (i, col))
-    filled = (np.flatnonzero(row[:_V_LAST] != _GAP) + 1).tolist()
+    filled = (np.flatnonzero(row[:_V_LAST] != GAP_BYTE) + 1).tolist()
     layout: _Layout = {i: (c, False) for i, c in anchors}
 
     # Before the first anchor: the residues the aligner numbered there, plus

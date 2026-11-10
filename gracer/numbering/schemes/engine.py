@@ -18,7 +18,7 @@ import numpy as np
 
 from ...exceptions import AlignmentError
 from .. import DELETE, INSERT, MATCH, StateVector
-from ..compact import _CompactNumbering
+from ..compact import GAP_BYTE, _CompactNumbering
 from . import _base
 from ._base import _MAX_INS_LETTERS, _SMOOTH_BUF_REGION, CDR3_LAST_STATE, alphabet, gap_missing
 from .tables import _N_STATES, IMGT, Anchored, FromStart, Rule, Scheme, Symmetric
@@ -45,7 +45,6 @@ _N_SINGLE = 26  # codes 0-25 are one letter
 _CHUNK = 512
 
 
-@functools.lru_cache(maxsize=4096)
 def _anchored_labels(
     gap_order: tuple[int, ...],
     insert_at: int,
@@ -69,14 +68,13 @@ def _anchored_labels(
     return labels
 
 
-@functools.lru_cache(maxsize=256)
-def get_imgt_cdr(length: int, maxlength: int, start: int, end: int) -> list[tuple[int, str] | None]:
+def _symmetric_labels(length: int, maxlength: int, start: int, end: int) -> list[tuple[int, str]]:
     """Symmetric IMGT labels for a CDR of ``length`` residues.
 
     ``maxlength`` is the CDR's position count before insertions (12 for CDR1,
     10 for CDR2, 13 for CDR3); ``start`` and ``end`` are its first and
     one-past-last positions. Residues fill from both ends inwards, then
-    insertions go either side of the centre. A ``None`` entry is a gap.
+    insertions go either side of the centre.
     """
     # Residues alternate front, back, front, ... so the front gets the odd one.
     filled = min(length, maxlength)
@@ -87,11 +85,9 @@ def get_imgt_cdr(length: int, maxlength: int, start: int, end: int) -> list[tupl
     extra = max(length - maxlength, 0)
     left = start + n_front - 1
     right = end - n_back
-    gaps: list[tuple[int, str] | None] = [None] * (maxlength - filled)
     return (
         [(start + i, " ") for i in range(n_front)]
         + [(left, c) for c in alphabet[: extra // 2]]
-        + gaps
         + [(right, c) for c in reversed(alphabet[: (extra + 1) // 2])]
         + [(right + i, " ") for i in range(n_back)]
     )
@@ -104,9 +100,7 @@ def _rule_labels(rule: Rule, length: int, start: int) -> _Outcome:
         maxlength = rule.last - rule.first + 1
         if length > maxlength + 2 * _MAX_INS_LETTERS:
             return _DECLINE
-        return [
-            a for a in get_imgt_cdr(length, maxlength, rule.first, rule.last + 1) if a is not None
-        ]
+        return _symmetric_labels(length, maxlength, rule.first, rule.last + 1)
     if isinstance(rule, FromStart):
         gf = rule.gap_first
         order = ((gf,) if gf is not None and start <= gf <= rule.last else ()) + tuple(
@@ -565,7 +559,7 @@ def _number_group(
     is_gap = k < gaps[row]
     out_pos = np.where(is_gap, prev[row] + 1 + k, pos[row]).astype(np.uint8)
     out_ins = np.where(is_gap, 32, _CODE_BYTE1[code[row] + 1]).astype(np.uint8).tobytes()
-    out_aa = np.where(is_gap, 45, lab.aa[row]).astype(np.uint8).tobytes()
+    out_aa = np.where(is_gap, GAP_BYTE, lab.aa[row]).astype(np.uint8).tobytes()
     out_bounds = np.concatenate(([0], np.cumsum(width)))[lab.bounds]
 
     ext = scheme.extend_to
@@ -600,7 +594,7 @@ def _number_group(
             and sequences[d][end + 1] != "*"
             and out_pos[b - 1] == ext - 1
             and out_ins[b - 1] == 32
-            and out_aa[b - 1] != 45
+            and out_aa[b - 1] != GAP_BYTE
         ):
             # Scheme.extend_to: the residue after the domain takes `ext`.
             results.append(

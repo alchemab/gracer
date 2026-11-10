@@ -1,0 +1,24 @@
+# Conda environment for the benchmark suite: gracer plus every tool it is
+# compared against. From the repository root:
+#
+#   conda env create -f benchmarks/environment.yml
+#   conda activate gracer-bench
+#
+# ANARCI and HMMER come from bioconda (ANARCI is not on PyPI). PyTorch, which
+# ANARCII needs, comes from conda-forge rather than pip: the pip wheel bundles
+# its own libomp, and loading it beside conda's llvm-openmp aborts the process
+# ("OMP: Error #15") as soon as anarcii is imported. The rest is
+# benchmarks/requirements.txt, the source of truth for the pinned versions.
+name: gracer-bench
+channels:
+  - conda-forge
+  - bioconda
+  - nodefaults
+dependencies:
+  - python=3.13
+  - anarci==2024.05.21
+  - pytorch
+  - pip
+  - pip:
+      - -e ..
+      - -r requirements.txt

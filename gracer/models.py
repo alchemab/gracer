@@ -15,14 +15,13 @@ import numpy.typing as npt
 
 from .annotation.germline import _D_CHAINS, GermlineHit
 from .annotation.vhh_score import compute_vhh_score
-from .numbering.compact import NumberingList, _CompactNumbering
+from .numbering.compact import GAP_BYTE, NumberingList, _CompactNumbering
 from .output.regions import (
-    _REGION_DEFS,
     REGION_LABELS,
-    _region_key,
     extract_regions,
     fwr4_last_position,
     junction_anchors,
+    region_bounds,
 )
 
 if TYPE_CHECKING:
@@ -241,7 +240,7 @@ class DomainResult:
             n = self.numbering
             if isinstance(n, _CompactNumbering):
                 aa = np.frombuffer(n.aa, dtype=np.uint8)
-                rp = n.pos[aa != 45].astype(np.int64)  # 45 == ord('-')
+                rp = n.pos[aa != GAP_BYTE].astype(np.int64)
             else:
                 rp = np.array([pos for (pos, _), aa in n if aa != "-"], dtype=np.int64)
             self._cached_real_pos = rp
@@ -457,7 +456,7 @@ class DomainResult:
         return True
 
     def _region_def(self) -> dict[str, tuple[int, int]] | None:
-        return _REGION_DEFS.get(_region_key(self.scheme, self.chain_type))
+        return region_bounds(self.scheme, self.chain_type)
 
     @property
     def complete_vdj(self) -> bool | None:

@@ -36,10 +36,11 @@ if TYPE_CHECKING:
     import pandas as pd
 
 from ...exceptions import GracerWarning
+from ...io import parse_fasta
 from ...loci import IG_LOCI, LOCUS_TO_CHAIN
 from .. import label_to_key
 from .._imgt import make_header
-from ..builder._common import _examples, _report
+from ..builder._common import _examples, _fail, _report
 from ..translate import (
     _c_translation,
     _d_six_frame,
@@ -190,14 +191,11 @@ def _fetch_gapped_fasta(gset_id: str, version: str) -> dict[str, str]:
     r = session.get(url, timeout=10)
     r.raise_for_status()
     seqs: dict[str, str] = {}
-    label: str | None = None
-    for line in r.text.splitlines():
-        line = line.strip()
-        if line.startswith(">"):
-            label = line[1:].split("|")[0].split()[0]
-            seqs[label] = ""
-        elif label is not None:
-            seqs[label] += line
+    for title, seq in parse_fasta(r.text.splitlines()):
+        # The allele is the first word before any '|'; a bare '>' names none.
+        label = title.split("|")[0].split()
+        if label:
+            seqs[label[0]] = seq
     return seqs
 
 
@@ -602,8 +600,6 @@ def main(
     *,
     output_dir: str | Path,
     nt_output_dir: str | Path | None = None,
-    pre_resolved: dict[tuple[str, str | None, tuple[str, ...] | None], dict[str, int]]
-    | None = None,
 ) -> tuple[set[str], dict[tuple[str, str | None, tuple[str, ...] | None], dict[str, int]]]:
     """
     *species*       – list of species items; each item may be:
@@ -613,13 +609,12 @@ def main(
                       - a dict with ``label`` + ``strains`` list (fetched
                         together, merged under the one species):
                         ``{"label": "Mus musculus", "strains": ["C57BL/6", "BALB/c"]}``
+                      - any dict may carry ``set_versions`` (``{set_name: int}``),
+                        as a resolved lockfile does, to pin its sets exactly
     *version*       – version for all germline sets: integer or "latest".
     *output_dir*    – root directory for fasta/ output.
     *nt_output_dir* – if provided, also write ungapped NT FASTA files to
                       fasta_nt/ relative to this directory.
-    *pre_resolved*  – ``{(label, strain_or_None, loci_or_None): {set_name: int}}``
-                      from a resolved config for exact reproducibility; loci
-                      is the entry's ``loci`` as a tuple.
 
     Returns ``(written_species, per_entry_set_versions)`` where
     ``per_entry_set_versions`` maps ``(label, strain_or_None, loci_or_None)``
@@ -650,12 +645,23 @@ def main(
     # strains' strain-free sets) is then fetched and written once, and a
     # label two strains use for different genes is seen, and kept apart.
     groups: dict[str, list[_Entry]] = {}
+    # A lockfile's pins, by the entry they were resolved for.
+    pins: dict[tuple[str, _Entry], dict[str, int]] = {}
     for item in species_items:
         label, strain = _parse_species_item(item)
         if label is None:
             continue
         loci = item.get("loci") if isinstance(item, dict) else None
         entry = (strain, tuple(loci) if loci else None)
+        # `in`, not truthiness: `set_versions: null` must fail, not fetch latest.
+        if isinstance(item, dict) and "set_versions" in item:
+            earlier = pins.get((label, entry))
+            if earlier is not None and earlier != item["set_versions"]:
+                _fail(
+                    f"ogrdb lists {describe_entry(label, *entry)} twice, with different "
+                    f"set_versions ({earlier} and {item['set_versions']}); keep one."
+                )
+            pins[(label, entry)] = item["set_versions"]
         if entry not in groups.setdefault(label, []):
             groups[label].append(entry)
 
@@ -672,7 +678,7 @@ def main(
         pinned: dict[str, int] = {}
         pinned_by: dict[str, _Entry] = {}
         for entry in requested:
-            for name, ver in (pre_resolved or {}).get((label, *entry), {}).items():
+            for name, ver in pins.get((label, entry), {}).items():
                 if name in pinned and pinned[name] != ver:
                     raise ValueError(
                         f"OGRDB set {name!r} is pinned to version {pinned[name]} by "

@@ -11,6 +11,7 @@ if TYPE_CHECKING:
 
 from ..annotation.germline import GermlineHit
 from ..loci import CHAIN_TYPE_TO_LOCUS
+from ..numbering.compact import GAP_BYTE
 from .regions import REGION_LABELS
 
 # Meta fields, GRACER's extensions included.
@@ -97,7 +98,7 @@ _TSV_BOOL_FIELDS = frozenset(
 
 # aa byte → 'x' for every residue, '-' kept: the gap pattern of a domain,
 # part of the layout key (see columns.layouts) the writer caches on.
-_GAP_MASK = bytes(45 if i == 45 else 120 for i in range(256))
+_GAP_MASK = bytes(GAP_BYTE if i == GAP_BYTE else 120 for i in range(256))
 
 
 def _mutation_string(mutations: list[tuple[str, str, str]] | None) -> str | None:

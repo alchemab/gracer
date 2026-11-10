@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 
-from ..numbering.compact import _CompactNumbering, insertion_codes
+from ..numbering.compact import GAP_BYTE, _CompactNumbering, insertion_codes
 from .rows import (
     _GAP_MASK,
     _META_FIELDS,
@@ -158,7 +158,7 @@ def _positions(pos_b: bytes, ins_b: bytes, aa_b: bytes) -> list[tuple[int, str, 
     """(position, insertion code, carries a residue) per numbered position.
     ``aa_b`` may be the residues or a layout's gap pattern."""
     codes = insertion_codes(ins_b, len(pos_b))
-    return [(p, c, a != 45) for p, c, a in zip(pos_b, codes, aa_b)]
+    return [(p, c, a != GAP_BYTE) for p, c, a in zip(pos_b, codes, aa_b)]
 
 
 def layouts(cols: Columns) -> set[Layout]:
@@ -197,7 +197,6 @@ def _split_name(name: str) -> tuple[int, str]:
 #: Byte for a position a row's alignment did not reach (before its first
 #: residue or after its last): blank in TSV/CSV, null in Parquet, NaN in pandas.
 _UNOBSERVED = 0
-_GAP = 45  # '-'
 
 
 def _residue_matrix(cols: Columns, pos_cols: list[str]) -> np.ndarray:
@@ -256,7 +255,7 @@ def _residue_matrix(cols: Columns, pos_cols: list[str]) -> np.ndarray:
                 last[r] = max(last[r], target)
     column = np.arange(width)
     inside = (column >= first[:, None]) & (column <= last[:, None])
-    out[inside & (out == _UNOBSERVED)] = _GAP
+    out[inside & (out == _UNOBSERVED)] = GAP_BYTE
     return out
 
 
@@ -385,6 +384,6 @@ def dataframe(cols: Columns, meta_cols: list[str], pos_cols: list[str]) -> Any:
     for j, c in enumerate(pos_cols):
         column = matrix[:, j]
         residues = np.array([chr(x) for x in column.tolist()], dtype=object)
-        residues[column == 0] = np.nan
+        residues[column == _UNOBSERVED] = np.nan
         data[c] = residues
     return pd.DataFrame(data)

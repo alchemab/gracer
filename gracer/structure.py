@@ -52,7 +52,7 @@ from typing import IO, TYPE_CHECKING, Any, Iterable, NamedTuple
 
 from .exceptions import AlignmentError, GracerError, GracerWarning, SchemeError
 from .loci import CHAIN_TYPE_TO_LOCUS
-from .output.regions import _REGION_DEFS, _region_key
+from .output.regions import region_bounds
 
 if TYPE_CHECKING:
     from Bio.PDB.Structure import Structure
@@ -427,7 +427,7 @@ def _assign(
             )
         # The residues after this domain, up to the next one, continue from
         # past the scheme's last position.
-        rd = _REGION_DEFS.get(_region_key(scheme, d.chain_type))
+        rd = region_bounds(scheme, d.chain_type)
         next_number = max(last, rd["fwr4"][1] if rd else 0) + 1 + offset
         j = end + 1
         while j < n and ids[j] is None and domain_of[j] is None:

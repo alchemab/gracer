@@ -362,20 +362,26 @@ def test_lockfile_keeps_ogrdb_loci(tmp_path):
     ]
 
 
+def _fake_ogrdb_listing(monkeypatch, ogrdb):
+    """OGRDB's species list, offline."""
+    monkeypatch.setattr(ogrdb, "list_ogrdb_species", lambda: [{"label": "Mus musculus", "id": "2"}])
+
+
 @pytest.mark.offline
 def test_ogrdb_lockfile_pins_reach_their_own_loci_entry(tmp_path, monkeypatch):
-    """Rebuilding from a lockfile hands each OGRDB entry its own pins, even
-    when another entry shares its label and strain."""
+    """Rebuilding from a lockfile fetches each OGRDB entry at its own pins,
+    even when another entry shares its label and strain."""
     from gracer.germline_db.builder.steps import _fetch_sources
     from gracer.germline_db.sources import ogrdb
 
     seen = {}
 
-    def fake_main(**kwargs):
-        seen.update(kwargs["pre_resolved"])
-        return set(), {}
+    def fake_fetch(label, **kwargs):
+        seen[label] = kwargs["pinned_set_versions"]
+        return {}, {}
 
-    monkeypatch.setattr(ogrdb, "main", fake_main)
+    _fake_ogrdb_listing(monkeypatch, ogrdb)
+    monkeypatch.setattr(ogrdb, "fetch_species", fake_fetch)
     plan = _ogrdb_plan(
         [
             {"label": "Mus musculus", "loci": ["IGH"], "set_versions": {"Mouse IGH": 3}},
@@ -383,10 +389,7 @@ def test_ogrdb_lockfile_pins_reach_their_own_loci_entry(tmp_path, monkeypatch):
         ]
     )
     _fetch_sources(plan, tmp_path)
-    assert seen == {
-        ("Mus musculus", None, ("IGH",)): {"Mouse IGH": 3},
-        ("Mus musculus", None, ("IGK",)): {"Mouse IGK": 2},
-    }
+    assert seen == {"Mus musculus": {"Mouse IGH": 3, "Mouse IGK": 2}}
 
 
 @pytest.mark.offline
@@ -396,7 +399,7 @@ def test_ogrdb_entry_listed_twice_with_different_pins_fails(tmp_path, monkeypatc
     from gracer.germline_db.builder.steps import _fetch_sources
     from gracer.germline_db.sources import ogrdb
 
-    monkeypatch.setattr(ogrdb, "main", lambda **_kwargs: (set(), {}))
+    _fake_ogrdb_listing(monkeypatch, ogrdb)
     entry = {"label": "Mus musculus", "strains": ["C57BL/6"], "loci": ["IGH"]}
     plan = _ogrdb_plan(
         [

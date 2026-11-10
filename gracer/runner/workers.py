@@ -8,8 +8,6 @@ and what it needs, never the entry points in runner.core and runner.tables.
 
 import gc
 import math
-import pickle
-import zlib
 from collections import defaultdict
 from itertools import chain as _chain
 from typing import Any, Callable, NamedTuple
@@ -31,10 +29,7 @@ from ..numbering.profiles import (
     get_filtered_profiles,
     scan_targets,
 )
-from ..output.columns import Layout, present_meta
-from ..output.columns import from_results as columns_from_results
-from ..output.columns import layouts as column_layouts
-from ..output.parallel_writer import _RowBatch
+from ..output.parallel_writer import _combine_row_outputs, _rows_from_results
 from .domains import number_sequences_from_alignment
 from .pool import _freeze_worker_heap, _GrowingPool
 
@@ -93,80 +88,6 @@ def _narrows_scan(profiles: list[Profile], restrict: frozenset[str] | set[str]) 
         return True
     species = {p.species for p in profiles if p.chain_type in restrict}
     return len(species) > 1
-
-
-# ── AIRR columns built in the worker ─────────────────────────────────────────
-# annotate() asks the pool workers for AIRR column batches instead of
-# SequenceResults (see parallel_writer.write_row_batches for why).
-
-
-class _RowOutput(NamedTuple):
-    """One producer's AIRR columns for its unique sequences, plus the writer's
-    column bookkeeping; the per-unique-sequence half of parallel_writer._RowBatch.
-
-    Each blob is one producer's ``(Columns, rows per unique sequence)``,
-    pickled and zlib-compressed in the producer, so the main process never
-    unpickles or re-pickles a row: it only records where each input's rows
-    live.
-    """
-
-    blobs: list[bytes]
-    offsets: list[int]  # first unique index held by each blob
-    row_counts: list[int]  # rows per unique sequence
-    layouts: set[Layout]  # the numbering layouts in these rows
-    present: set[str]  # meta columns that carried a value
-    unnumbered: bool  # whether the scheme left any domain unnumbered
-
-
-def _rows_from_results(
-    results: list[SequenceResult],
-    annotate_regions: bool,
-) -> _RowOutput:
-    """Build AIRR columns for ``results`` (sequence_id left empty; the main
-    process fills it in input order) plus the column bookkeeping the writer
-    needs: the numbering layouts and which meta columns carry a value.
-    ``unnumbered`` says whether the scheme left any domain unnumbered, for the
-    main process to report once."""
-    cols, counts = columns_from_results(results, [""] * len(results), annotate_regions)
-    unnumbered = any(r.unnumbered_domains for r in results)
-    blob = zlib.compress(pickle.dumps((cols, counts), protocol=pickle.HIGHEST_PROTOCOL), 1)
-    return _RowOutput([blob], [0], counts, column_layouts(cols), present_meta(cols), unnumbered)
-
-
-def _combine_row_outputs(outputs: list[_RowOutput]) -> _RowOutput:
-    combined = _RowOutput(
-        [],
-        [],
-        [],
-        set(),
-        set(),
-        any(o.unnumbered for o in outputs),
-    )
-    for out in outputs:
-        combined.blobs.extend(out.blobs)
-        combined.offsets.extend(len(combined.row_counts) + x for x in out.offsets)
-        combined.row_counts.extend(out.row_counts)
-        combined.layouts.update(out.layouts)
-        combined.present.update(out.present)
-    return combined
-
-
-def _row_batch(
-    out: _RowOutput,
-    ids: list[int],
-    batch_to_unique: list[int],
-) -> _RowBatch:
-    """Map each input sequence, in input order, to its ID and its unique
-    sequence's rows. The rows stay in their blobs; the part reader assigns
-    IDs and copies duplicates (see parallel_writer._read_part)."""
-    return _RowBatch(
-        out.blobs,
-        out.offsets,
-        list(zip(ids, batch_to_unique)),
-        [out.row_counts[u] for u in batch_to_unique],
-        out.layouts,
-        out.present,
-    )
 
 
 class _NumberOpts(NamedTuple):

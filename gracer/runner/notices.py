@@ -4,7 +4,7 @@ They go through :mod:`warnings`, so callers choose how often they show
 (Python's default shows each distinct message once per call site), silence
 them or turn them into errors with the usual filters; the CLI prints them as
 ``gracer: <message>`` lines. Only the main process issues them: pool workers
-hand back a flag instead (see workers._RowOutput).
+hand back a flag instead (see output.parallel_writer._RowOutput).
 """
 
 import functools

@@ -47,6 +47,7 @@ from .._imgt import (
 )
 from ..builder._common import _examples, _report
 from . import regap
+from .regap import Alignments, GeneDict
 
 # Known species in a fixed order, ahead of any other species found in fasta/
 # (see main). The order is load-bearing: it sets the order of database.json and
@@ -66,10 +67,8 @@ all_species = [
 
 all_tr_species = ["Homo_sapiens", "Mus_musculus"]
 
-# (species, allele) → sequence
-GeneDict = dict[tuple[str, str], str]
-# (species, chain_type) → GeneDict
-Alignments = dict[tuple[str, str], GeneDict]
+# GeneDict: (species, allele) → sequence; Alignments: (species, chain_type) →
+# GeneDict. Declared in regap, which this module imports.
 
 
 def read_alignment(

@@ -128,13 +128,16 @@ def list_release_files(release_dir: str) -> list[str]:
     ]
 
 
+def _fasta_url(release_dir: str, dir_name: str, ig_or_tr: str, gene_prefix: str) -> str:
+    return f"{RAW_BASE}/{release_dir}/{dir_name}/{ig_or_tr}/{gene_prefix}.fasta.gz"
+
+
 def _download_fasta(release_dir: str, dir_name: str, ig_or_tr: str, gene_prefix: str) -> str | None:
     """Return the FASTA text at the archive URL, or ``None`` on 404.
 
     Files are stored gzipped in the archive; see :func:`._http.fetch_text`.
     """
-    url = f"{RAW_BASE}/{release_dir}/{dir_name}/{ig_or_tr}/{gene_prefix}.fasta.gz"
-    return fetch_text(url, timeout=30)
+    return fetch_text(_fasta_url(release_dir, dir_name, ig_or_tr, gene_prefix), timeout=30)
 
 
 def main(
@@ -212,8 +215,9 @@ def main(
             for locus in loci_tuple:
                 ig_or_tr = "IG" if locus.startswith("IG") else "TR"
                 for gene_prefix in _LOCUS_GENES.get(locus, ()):
-                    url = f"{RAW_BASE}/{release_dir}/{dir_name}/{ig_or_tr}/{gene_prefix}.fasta.gz"
-                    _report(f"  Downloading {url} ...")
+                    _report(
+                        f"  Downloading {_fasta_url(release_dir, dir_name, ig_or_tr, gene_prefix)} ..."
+                    )
                     fasta_text = _download_fasta(release_dir, dir_name, ig_or_tr, gene_prefix)
                     if fasta_text is None:
                         continue

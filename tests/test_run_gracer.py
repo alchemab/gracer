@@ -2,7 +2,7 @@ from unittest.mock import patch
 
 import numpy as np
 import pytest
-from _data import SEQUENCES_DIR, VH, VL, parse_fasta
+from _data import SEQUENCES_DIR, VH, VL, parse_fasta, rejected_before_input
 
 from gracer import DatabaseError, GracerWarning, SequenceResult, number
 from gracer.numbering import StateVector
@@ -309,30 +309,18 @@ class TestRestrictAndSpeciesValidation:
         assert results[0].species == "Homo sapiens"
 
     def test_unknown_species_raises_before_reading_input(self, tmp_path):
-        from gracer import annotate, stream
-
-        with pytest.raises(ValueError, match="Unknown species 'Martian'"):
-            number([VH], species=["Martian"], ncpu=1)
-        with pytest.raises(ValueError, match="Unknown species"):
-            stream([VH], species=["Martian"])
-        with pytest.raises(ValueError, match="Unknown species"):
-            annotate([VH], str(tmp_path / "out.tsv"), species=["Martian"])
-        assert not (tmp_path / "out.tsv").exists()
+        rejected_before_input(
+            tmp_path, ValueError, "Unknown species 'Martian'", species=["Martian"]
+        )
 
     @pytest.mark.offline
     def test_species_filter_without_a_database_says_build_one(self, tmp_path, monkeypatch):
         """With no database, the species check used to report "Unknown
         species ... The germline database holds: ." instead."""
-        from gracer import annotate, stream
-
         monkeypatch.setattr("gracer.runner.domains.available_species", lambda: [])
-        species = ["Homo sapiens"]
-        with pytest.raises(DatabaseError, match="gracer db build --preset"):
-            number([VH], species=species, ncpu=1)
-        with pytest.raises(DatabaseError, match="gracer db build --preset"):
-            stream([VH], species=species)
-        with pytest.raises(DatabaseError, match="gracer db build --preset"):
-            annotate([VH], str(tmp_path / "out.tsv"), species=species)
+        rejected_before_input(
+            tmp_path, DatabaseError, "gracer db build --preset", species=["Homo sapiens"]
+        )
 
 
 class TestBatchSizeValidation:
@@ -341,14 +329,7 @@ class TestBatchSizeValidation:
 
     @pytest.mark.parametrize("batch_size", [0, -5, 2.5, True])
     def test_non_positive_or_non_int_batch_size_raises(self, batch_size, tmp_path):
-        from gracer import annotate, stream
-
-        with pytest.raises(ValueError, match="batch_size"):
-            number([VH], batch_size=batch_size, backend="nw", ncpu=1)
-        with pytest.raises(ValueError, match="batch_size"):
-            stream([VH], batch_size=batch_size)
-        with pytest.raises(ValueError, match="batch_size"):
-            annotate([VH], str(tmp_path / "out.tsv"), batch_size=batch_size)
+        rejected_before_input(tmp_path, ValueError, "batch_size", batch_size=batch_size)
 
 
 class TestNcpuValidation:
@@ -358,15 +339,7 @@ class TestNcpuValidation:
     @pytest.mark.offline
     @pytest.mark.parametrize("ncpu", [-1, 2.5, True])
     def test_negative_or_non_int_ncpu_raises(self, ncpu, tmp_path):
-        from gracer import annotate, stream
-
-        with pytest.raises(ValueError, match="ncpu"):
-            number([VH], ncpu=ncpu)
-        with pytest.raises(ValueError, match="ncpu"):
-            stream([VH], ncpu=ncpu)
-        with pytest.raises(ValueError, match="ncpu"):
-            annotate([VH], str(tmp_path / "out.tsv"), ncpu=ncpu)
-        assert not (tmp_path / "out.tsv").exists()
+        rejected_before_input(tmp_path, ValueError, "ncpu", ncpu=ncpu)
         # An option mistake is reported before a missing input path.
         with pytest.raises(ValueError, match="ncpu"):
             number(tmp_path / "nope.fasta", ncpu=ncpu)
@@ -386,24 +359,13 @@ class TestScoreThresholdValidation:
     @pytest.mark.parametrize("backend", ["hmmer", "nw"])
     @pytest.mark.parametrize("threshold", ["eighty", [80], True])
     def test_raises_before_any_input_is_read(self, backend, threshold, tmp_path):
-        from gracer import annotate, stream
-
-        read: list[str] = []
-
-        def sequences():
-            read.append(VH)
-            yield VH
-
-        with pytest.raises(ValueError, match="score_threshold must be a number"):
-            number(sequences(), score_threshold=threshold, backend=backend, ncpu=1)
-        with pytest.raises(ValueError, match="score_threshold must be a number"):
-            stream(sequences(), score_threshold=threshold, backend=backend)
-        with pytest.raises(ValueError, match="score_threshold must be a number"):
-            annotate(
-                sequences(), str(tmp_path / "out.tsv"), score_threshold=threshold, backend=backend
-            )
-        assert read == []
-        assert not (tmp_path / "out.tsv").exists()
+        rejected_before_input(
+            tmp_path,
+            ValueError,
+            "score_threshold must be a number",
+            score_threshold=threshold,
+            backend=backend,
+        )
 
     @pytest.mark.parametrize("threshold", [80, np.float32(80.0), "80"])
     def test_numbers_and_numeric_strings_are_accepted(self, threshold):
@@ -612,23 +574,15 @@ class TestRestrictDefaultFollowsScheme:
         """It used to raise only when the TCR domain reached the scheme
         dispatch: after number() had read every input, on stream()'s first
         next(), and after annotate() had set up its writer."""
-        from gracer import annotate, stream
         from gracer.exceptions import SchemeError
 
-        def unread():
-            raise AssertionError("input was read")
-            yield
-
-        tcr_chothia = {"restrict": ["A", "H"], "scheme": "chothia"}
-        message = "TCR chains can only be numbered with IMGT or AHo schemes, not 'chothia'"
-        with pytest.raises(SchemeError, match=message):
-            number(unread(), **tcr_chothia)
-        with pytest.raises(SchemeError, match=message):
-            stream([VL], **tcr_chothia)
-        out = tmp_path / "out.tsv"
-        with pytest.raises(SchemeError, match=message):
-            annotate(unread(), out, **tcr_chothia)
-        assert not out.exists()
+        rejected_before_input(
+            tmp_path,
+            SchemeError,
+            "TCR chains can only be numbered with IMGT or AHo schemes, not 'chothia'",
+            restrict=["A", "H"],
+            scheme="chothia",
+        )
 
     def test_case_insensitive_scheme(self):
         from gracer.runner.domains import _resolve_restrict

@@ -8,7 +8,9 @@ test module imports this as ``from _data import ...``.
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 TESTS_DIR = Path(__file__).parent
 SEQUENCES_DIR = TESTS_DIR / "test_sequences"
@@ -85,3 +87,24 @@ def point_mutants(seq: str, motif: str, n: int, offset: int = 2) -> list[str]:
     ``offset`` places into ``motif`` (at most 20, one per amino acid)."""
     i = seq.index(motif) + offset
     return [seq[:i] + aa + seq[i + 1 :] for aa in "ACDEFGHIKLMNPQRSTVWY"[:n]]
+
+
+def rejected_before_input(tmp_path: Path, exc: type[Exception], match: str, **options: Any) -> None:
+    """Assert that number, stream and annotate each raise *exc* for *options*
+    at the call, before reading any input, and that annotate writes nothing."""
+    import pytest
+
+    from gracer import annotate, number, stream
+
+    def unread() -> Iterator[str]:
+        raise AssertionError("input was read")
+        yield
+
+    with pytest.raises(exc, match=match):
+        number(unread(), **options)
+    with pytest.raises(exc, match=match):
+        stream(unread(), **options)
+    out = tmp_path / "out.tsv"
+    with pytest.raises(exc, match=match):
+        annotate(unread(), out, **options)
+    assert not out.exists()

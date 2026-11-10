@@ -10,7 +10,7 @@ native scheme, which these tests check against running that scheme directly.
 from __future__ import annotations
 
 import pytest
-from _data import VH, VL, corpus_sequence
+from _data import VH, VL, corpus_sequence, rejected_before_input
 
 from gracer import number
 from gracer.exceptions import SchemeError
@@ -183,21 +183,13 @@ class TestTCR:
         """It used to be found only when the run's options were resolved a
         second time: after number() had read every input, on stream()'s first
         next(), and after annotate() had set up its writer."""
-        from gracer import annotate, stream
-
-        def unread():
-            raise AssertionError("input was read")
-            yield
-
-        tcr_kabat = {"restrict": ["A"], "cdr_definition": "kabat"}
-        with pytest.raises(SchemeError, match="TCR chains have only IMGT CDRs"):
-            number(unread(), **tcr_kabat)
-        with pytest.raises(SchemeError, match="TCR chains have only IMGT CDRs"):
-            stream([TCR_ALPHA], **tcr_kabat)
-        out = tmp_path / "out.tsv"
-        with pytest.raises(SchemeError, match="TCR chains have only IMGT CDRs"):
-            annotate(unread(), out, **tcr_kabat)
-        assert not out.exists()
+        rejected_before_input(
+            tmp_path,
+            SchemeError,
+            "TCR chains have only IMGT CDRs",
+            restrict=["A"],
+            cdr_definition="kabat",
+        )
 
     def test_imgt_definition_numbers_tcr_on_aho(self):
         (got,) = number([TCR_ALPHA], scheme="aho", cdr_definition="imgt")

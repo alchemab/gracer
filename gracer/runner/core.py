@@ -663,10 +663,9 @@ def _stream_iter(
             for s, sid, u, is_last in zip(batch, ids, batch_to_unique, last):
                 yield _for_input(unique_out[u], s, sid, bool(is_last))
         else:
-            rb = _row_batch(unique_out, ids, batch_to_unique)
             if not unnumbered_warned:
-                unnumbered_warned = _notify_unnumbered(rb.unnumbered, scheme)
-            yield rb
+                unnumbered_warned = _notify_unnumbered(unique_out.unnumbered, scheme)
+            yield _row_batch(unique_out, ids, batch_to_unique)
 
     pre_profiles = _preclass_profiles(backend, species, restrict)
 

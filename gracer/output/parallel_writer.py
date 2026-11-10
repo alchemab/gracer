@@ -57,10 +57,6 @@ class _RowBatch:
     layouts     – the numbering layouts in the batch (columns.Layout);
                   drives column order/pruning.
     present     – meta columns that carried a non-null value in the rows.
-    ``n_sequences`` is how many *input*
-    sequences the batch covers — not the row count, which counts domains — so
-    a progress display can report input progress. ``unnumbered`` says whether
-    the scheme left any domain unnumbered, for the main process to report once.
     """
 
     blobs: list[bytes]
@@ -69,8 +65,6 @@ class _RowBatch:
     row_counts: list[int]
     layouts: set[Layout]
     present: set[str]
-    n_sequences: int = 0
-    unnumbered: bool = False
 
 
 # One spilled part is a list of segments, each a row range of one batch:
@@ -204,24 +198,19 @@ def _merge_parquet_parts(
             writer.write_table(pa.concat_tables(batch))
 
 
-def _width_of(pool: Any) -> int:
-    """How many workers ``pool`` runs (a _GrowingPool's current width)."""
-    return int(getattr(pool, "width", None) or getattr(pool, "_processes", None) or 4)
-
-
-def _windowed_imap(pool: Any, fn: Any, jobs: list[Any]) -> Iterator[Any]:
+def _windowed_imap(pool: Any, fn: Any, jobs: list[Any], window: int) -> Iterator[Any]:
     """``pool.imap`` over ``jobs``, in order, with a bounded backlog.
 
     A single ``imap`` queues every job at once, and when the workers format
     parts faster than the parent writes them the finished parts pile up in
     the parent — measured at ~0.25 MB per 1,000 input sequences. Submitting
-    windows of one pool width, the next queued before the current one is
+    windows of ``window`` jobs (the pool's width), the next queued before the current one is
     drained, keeps every worker busy while capping the backlog at two
     windows (each part ~2.4 MB of text) regardless of input size. A worker
     that dies raises WorkerError rather than stalling the output (see
     runner.pool._WatchedPool).
     """
-    window = max(2, _width_of(pool))
+    window = max(2, window)
     chunks = [jobs[i : i + window] for i in range(0, len(jobs), window)]
     current = pool.imap_collect(fn, chunks[0])
     for following in chunks[1:]:
@@ -318,8 +307,9 @@ class _Spiller:
         self.chunks.append(self._chunk)
 
 
-def _formatting_pool(pool: Any, pool_holder: dict[str, Any] | None) -> Any:
-    """A fresh pool, as wide as the numbering ``pool``, which it releases.
+def _formatting_pool(pool: Any, pool_holder: dict[str, Any] | None) -> tuple[Any, int]:
+    """A fresh pool, as wide as the numbering ``pool`` (a _GrowingPool), which
+    it releases; and that width.
 
     Formatting in the numbering workers ran on top of the heap numbering had
     churned, which the allocator does not return: on a 2M-sequence nw run a
@@ -327,12 +317,12 @@ def _formatting_pool(pool: Any, pool_holder: dict[str, Any] | None) -> Any:
     """
     from ..runner.pool import _POOL_CTX
 
-    width = _width_of(pool)
+    width: int = pool.width
     pool.terminate()
     pool.join()
     if pool_holder is not None:
         pool_holder["pool"] = None
-    return _POOL_CTX.Pool(width)
+    return _POOL_CTX.Pool(width), width
 
 
 def _write_formatted(
@@ -419,10 +409,10 @@ def write_row_batches(
         meta_cols = [c for c in keep_cols if c not in pos_col_set]
         pos_cols = keep_cols[len(meta_cols) :]
         pool = pool_holder.get("pool") if pool_holder else None
-        format_pool = (
+        format_pool, width = (
             _formatting_pool(pool, pool_holder)
             if pool is not None and len(spiller.paths) > 1
-            else None
+            else (None, 0)
         )
         try:
             # In the pool, parts for a .gz output come back as gzip members, so
@@ -443,7 +433,7 @@ def write_row_batches(
                 for i, p in enumerate(spiller.paths)
             ]
             formatted: Iterable[Any] = (
-                _windowed_imap(format_pool, _format_part_job, jobs)
+                _windowed_imap(format_pool, _format_part_job, jobs, width)
                 if format_pool is not None
                 else (_format_part_job(j) for j in jobs)
             )

@@ -877,9 +877,9 @@ class TestAnnotateRowBatchWriter:
         calls: list[int] = []
         real = parallel_writer._windowed_imap
 
-        def spy(pool, fn, jobs):
+        def spy(pool, fn, jobs, window):
             calls.append(len(jobs))
-            return real(pool, fn, jobs)
+            return real(pool, fn, jobs, window)
 
         seqs = [VH, VL, LYSOZYME] * 1000
         pooled, serial = tmp_path / f"pooled{suffix}", tmp_path / "serial.tsv"

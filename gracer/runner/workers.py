@@ -170,8 +170,6 @@ def _row_batch(
         [out.row_counts[u] for u in batch_to_unique],
         out.layouts,
         out.present,
-        len(ids),
-        out.unnumbered,
     )
 
 

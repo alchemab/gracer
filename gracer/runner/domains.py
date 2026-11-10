@@ -30,7 +30,7 @@ from ..loci import (
 from ..models import DomainResult, SequenceResult
 from ..numbering import INSERT, MATCH, StateVector
 from ..numbering.cdr3_tail import cdr3_from_short_fwr4, extend_cdr3_to_j_motif
-from ..numbering.compact import _CompactNumbering
+from ..numbering.compact import GAP_BYTE, _CompactNumbering
 from ..numbering.germline_layout import transfer_layout
 from ..numbering.schemes import SCHEMES, Scheme, number_batch
 from ..output.regions import CDR_DEFINITIONS, SCHEME_CDR_DEFINITION, extract_regions
@@ -277,7 +277,7 @@ def _imgt_state_vector(numbering: Any, start: int | None, _end: int | None) -> S
     if not numbering or start is None or not isinstance(numbering, _CompactNumbering):
         return None
     aa = np.frombuffer(numbering.aa, dtype=np.uint8)
-    real = aa != 45  # ord("-")
+    real = aa != GAP_BYTE
     ins = np.frombuffer(numbering.ins, dtype=np.uint8)
     if len(ins) != len(aa):  # two-byte insertion codes: the first byte decides
         ins = ins[::2]
@@ -310,7 +310,7 @@ def _imgt_state_vectors(
     nums = [items[k][0] for k in batch]
     aa = np.frombuffer(b"".join(n.aa for n in nums), dtype=np.uint8)
     ins = np.frombuffer(b"".join(n.ins for n in nums), dtype=np.uint8)
-    real = aa != 45  # ord("-")
+    real = aa != GAP_BYTE
     # Each domain's slice of the real residues.
     real_before = np.concatenate([[0], np.cumsum(real)])
     edges = real_before[np.cumsum([0] + [len(n.aa) for n in nums])]

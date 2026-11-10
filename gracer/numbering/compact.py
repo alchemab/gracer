@@ -22,6 +22,9 @@ import numpy as np
 NumberingPair = tuple[tuple[int, str], str]
 NumberingList = list[NumberingPair]
 
+#: The byte a gap ('-') takes in a compact numbering's residues.
+GAP_BYTE = ord("-")
+
 
 def insertion_codes(ins: bytes, n: int) -> Iterable[str]:
     """The insertion code of each of ``n`` positions, from ``ins`` in either

@@ -26,7 +26,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Any
 
-from ..numbering.compact import _CompactNumbering
+from ..numbering.compact import GAP_BYTE, _CompactNumbering
 
 _TETRAD_BY_SCHEME: dict[str, tuple[int, int, int, int]] = {
     "imgt": (42, 49, 50, 52),
@@ -108,7 +108,7 @@ def compute_vhh_score(numbering: Any, scheme: str, chain_type: str) -> float | N
         aa_bytes = numbering.aa
         for p in positions:
             i = pos_bytes.rfind(p)
-            while i >= 0 and aa_bytes[i] == 45:  # '-'
+            while i >= 0 and aa_bytes[i] == GAP_BYTE:
                 i = pos_bytes.rfind(p, 0, i)
             if i >= 0:
                 residues[p] = chr(aa_bytes[i])

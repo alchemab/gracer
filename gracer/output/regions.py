@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..numbering.compact import _CompactNumbering
+from ..numbering.compact import GAP_BYTE, _CompactNumbering
 
 # CDR/FWR position boundaries (inclusive) per scheme and chain class.
 # Insertion positions (e.g. (31, 'A')) belong to whichever region their
@@ -303,8 +303,9 @@ def extract_regions(numbering: Any, scheme: str, chain_type: str) -> dict[str, s
         label_ids = numbering.pos.tobytes().translate(label_tbl)
         aa_bytes = numbering.aa
         buckets = [bytearray() for _ in REGION_LABELS]
+        gap = GAP_BYTE  # a local: this loop runs per residue
         for lid, aa in zip(label_ids, aa_bytes):
-            if aa == 45 or lid == 0xFF:  # gap or no region
+            if aa == gap or lid == 0xFF:  # gap or no region
                 continue
             buckets[lid].append(aa)
         return {label: buckets[i].decode("ascii") for i, label in enumerate(REGION_LABELS)}

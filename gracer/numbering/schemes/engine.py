@@ -18,7 +18,7 @@ import numpy as np
 
 from ...exceptions import AlignmentError
 from .. import DELETE, INSERT, MATCH, StateVector
-from ..compact import _CompactNumbering
+from ..compact import GAP_BYTE, _CompactNumbering
 from . import _base
 from ._base import _MAX_INS_LETTERS, _SMOOTH_BUF_REGION, CDR3_LAST_STATE, alphabet, gap_missing
 from .tables import _N_STATES, IMGT, Anchored, FromStart, Rule, Scheme, Symmetric
@@ -559,7 +559,7 @@ def _number_group(
     is_gap = k < gaps[row]
     out_pos = np.where(is_gap, prev[row] + 1 + k, pos[row]).astype(np.uint8)
     out_ins = np.where(is_gap, 32, _CODE_BYTE1[code[row] + 1]).astype(np.uint8).tobytes()
-    out_aa = np.where(is_gap, 45, lab.aa[row]).astype(np.uint8).tobytes()
+    out_aa = np.where(is_gap, GAP_BYTE, lab.aa[row]).astype(np.uint8).tobytes()
     out_bounds = np.concatenate(([0], np.cumsum(width)))[lab.bounds]
 
     ext = scheme.extend_to
@@ -594,7 +594,7 @@ def _number_group(
             and sequences[d][end + 1] != "*"
             and out_pos[b - 1] == ext - 1
             and out_ins[b - 1] == 32
-            and out_aa[b - 1] != 45
+            and out_aa[b - 1] != GAP_BYTE
         ):
             # Scheme.extend_to: the residue after the domain takes `ext`.
             results.append(

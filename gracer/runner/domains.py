@@ -274,19 +274,7 @@ def _imgt_state_vector(numbering: Any, start: int | None, _end: int | None) -> S
     species' HMM won the alignment. The numbered residues run contiguously
     from ``start``, so their sequence indices follow from it.
     """
-    if not numbering or start is None or not isinstance(numbering, _CompactNumbering):
-        return None
-    aa = np.frombuffer(numbering.aa, dtype=np.uint8)
-    real = aa != GAP_BYTE
-    ins = np.frombuffer(numbering.ins, dtype=np.uint8)
-    if len(ins) != len(aa):  # two-byte insertion codes: the first byte decides
-        ins = ins[::2]
-    pos = numbering.pos[real]
-    data = np.empty((3, pos.size), dtype=np.int32)
-    data[0] = pos
-    data[1] = np.where(ins[real] == 32, MATCH, INSERT)  # 32 == ord(" ")
-    data[2] = np.arange(start, start + pos.size)
-    return StateVector.from_data(data)
+    return _imgt_state_vectors([(numbering, start, _end)])[0]
 
 
 def _imgt_state_vectors(
@@ -294,22 +282,22 @@ def _imgt_state_vectors(
 ) -> list[StateVector | None]:
     """:func:`_imgt_state_vector` for each ``(numbering, start, end)``, in one
     numpy pass over the concatenated numberings: per domain, the calls cost
-    more than the arithmetic. Two-byte insertion codes (never seen in real
-    repertoires) take the per-domain path."""
+    more than the arithmetic."""
     out: list[StateVector | None] = [None] * len(items)
-    batch: list[int] = []
-    for k, (numbering, start, _end) in enumerate(items):
-        if not numbering or start is None or not isinstance(numbering, _CompactNumbering):
-            continue
-        if len(numbering.ins) == len(numbering.aa):
-            batch.append(k)
-        else:
-            out[k] = _imgt_state_vector(*items[k])
+    batch = [
+        k
+        for k, (numbering, start, _end) in enumerate(items)
+        if numbering and start is not None and isinstance(numbering, _CompactNumbering)
+    ]
     if not batch:
         return out
     nums = [items[k][0] for k in batch]
     aa = np.frombuffer(b"".join(n.aa for n in nums), dtype=np.uint8)
-    ins = np.frombuffer(b"".join(n.ins for n in nums), dtype=np.uint8)
+    # With two-byte insertion codes (never seen in real repertoires) the
+    # first byte decides.
+    ins = np.frombuffer(
+        b"".join(n.ins if len(n.ins) == len(n.aa) else n.ins[::2] for n in nums), dtype=np.uint8
+    )
     real = aa != GAP_BYTE
     # Each domain's slice of the real residues.
     real_before = np.concatenate([[0], np.cumsum(real)])

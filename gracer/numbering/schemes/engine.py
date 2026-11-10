@@ -475,28 +475,6 @@ def _regions(lab: _Labelled, d: int, n_regions: int) -> list[list[_Pair]]:
     return regions
 
 
-def _extend(
-    numbering: list[_Pair],
-    end: int | None,
-    sequence: str,
-    scheme: Scheme,
-) -> int | None:
-    """AHo's extra C-terminal position; see ``Scheme.extend_to``."""
-    ext = scheme.extend_to
-    if (
-        ext is not None
-        and numbering
-        and end is not None
-        and numbering[-1][0] == (ext - 1, " ")
-        and numbering[-1][1] != "-"
-        and end + 1 < len(sequence)
-        and sequence[end + 1] != "*"
-    ):
-        numbering.append(((ext, " "), sequence[end + 1]))
-        end += 1
-    return end
-
-
 def _repeats_a_label(
     dom: np.ndarray,
     pos: np.ndarray,
@@ -562,7 +540,10 @@ def _number_group(
     out_aa = np.where(is_gap, GAP_BYTE, lab.aa[row]).astype(np.uint8).tobytes()
     out_bounds = np.concatenate(([0], np.cumsum(width)))[lab.bounds]
 
+    # Scheme.extend_to: a domain ending on the position before it extends to
+    # the next residue, unless that is a stop (not part of the domain).
     ext = scheme.extend_to
+    tail = ext - 1 if ext is not None else -1
     results: list[_Result] = []
     ob = out_bounds.tolist()
     for d, (start, end, declined, is_slow) in enumerate(
@@ -576,6 +557,10 @@ def _number_group(
         start = None if start < 0 else start
         end = None if end < 0 else end
         a, b = ob[d], ob[d + 1]
+        seq = sequences[d]
+        at = end + 1 if tail >= 0 and end is not None and end + 1 < len(seq) else -1
+        if at > 0 and seq[at] == "*":
+            at = -1
         if declined or a == b:
             results.append(([], start, end))
         elif is_slow:
@@ -585,27 +570,22 @@ def _number_group(
                 # No insertion code left to re-code a repeated label with.
                 results.append(([], start, end))
                 continue
-            end = _extend(numbering, end, sequences[d], scheme)
+            if at > 0 and numbering and numbering[-1][0] == (tail, " ") and numbering[-1][1] != "-":
+                numbering.append(((tail + 1, " "), seq[at]))
+                end = at
             results.append((_CompactNumbering.from_pairs(numbering), start, end))
         elif (
-            ext is not None
-            and end is not None
-            and end + 1 < len(sequences[d])
-            and sequences[d][end + 1] != "*"
-            and out_pos[b - 1] == ext - 1
-            and out_ins[b - 1] == 32
-            and out_aa[b - 1] != GAP_BYTE
+            at > 0 and out_pos[b - 1] == tail and out_ins[b - 1] == 32 and out_aa[b - 1] != GAP_BYTE
         ):
-            # Scheme.extend_to: the residue after the domain takes `ext`.
             results.append(
                 (
                     _CompactNumbering(
-                        np.append(out_pos[a:b], np.uint8(ext)),
+                        np.append(out_pos[a:b], np.uint8(tail + 1)),
                         out_ins[a:b] + b" ",
-                        out_aa[a:b] + sequences[d][end + 1].encode("latin-1"),
+                        out_aa[a:b] + seq[at].encode("latin-1"),
                     ),
                     start,
-                    end + 1,
+                    at,
                 )
             )
         else:

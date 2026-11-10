@@ -3,6 +3,7 @@ API: N/C-terminal truncation labels, complete_vdj, and the V/J region split."""
 
 import dataclasses
 
+import numpy as np
 import pytest
 from _data import VH, VL, corpus_sequence
 
@@ -138,6 +139,19 @@ def test_aho_does_not_number_a_stop_past_the_domain():
     assert d.numbering[-1] == ((148, " "), "K")
     # A residue there is still numbered.
     assert _light(VL + "RTVAAP", "aho").numbering[-1] == ((149, " "), "R")
+
+
+@pytest.mark.parametrize("tail", ["RTVAAP", "*GSHHHHHH"])
+def test_aho_149_is_the_same_on_the_slow_numbering_path(monkeypatch, tail):
+    """A domain with a repeated label or a two-letter code is numbered by
+    gap_missing, not the compact packing; AHo's 149 must not depend on it."""
+    from gracer.numbering.schemes import engine
+
+    compact = _light(VL + tail, "aho")
+    monkeypatch.setattr(engine, "_repeats_a_label", lambda dom, *_: np.unique(dom))
+    slow = _light(VL + tail, "aho")
+    assert list(slow.numbering) == list(compact.numbering)
+    assert slow.end == compact.end
 
 
 @pytest.mark.parametrize("backend", ["hmmer", "nw"])

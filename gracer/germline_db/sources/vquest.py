@@ -34,7 +34,7 @@ from typing import Any
 from ...loci import ALL_LOCI, LOCUS_TO_CHAIN
 from .. import key_to_label, label_to_key
 from ..builder._common import _report
-from ._http import _github_headers, fetch_text, list_archive_dirs, session
+from ._http import _github_headers, cached_text, fetch_text, list_archive_dirs, session
 from .genedb import (
     Buckets,
     Supplied,
@@ -77,12 +77,21 @@ def list_releases() -> list[tuple[str, str, str]]:
     return releases
 
 
+_RELEASE_DIR = re.compile(r"\d{4}-\d{2}-\d{2}_VQUEST_(\d{6}-\d+)")
+
+
 def resolve_release(pinned: str | None = None) -> tuple[str, str]:
     """Return ``(release_dir, imgt_release_string)`` for *pinned*.
 
     Accepts ``None`` / ``"latest"`` (newest release), an archive date
-    ``"YYYY-MM-DD"``, or an IMGT release string like ``"202631-1"``.
+    ``"YYYY-MM-DD"``, an IMGT release string like ``"202631-1"``, or a full
+    release directory name (``"2026-08-17_VQUEST_202631-1"``, what a lockfile
+    records), which needs no GitHub API call.
     """
+    full = _RELEASE_DIR.fullmatch(pinned or "")
+    if full:
+        _report(f"  V-QUEST release: {pinned}")
+        return full.group(0), full.group(1)
     releases = list_releases()
     if not releases:
         raise RuntimeError("No releases found in aretasg/vquest-releases.")
@@ -110,28 +119,34 @@ def list_release_files(release_dir: str) -> tuple[str, ...]:
     One recursive git-trees call for the whole release (e.g.
     ``"Chondrichthyes/IG/IGHV.fasta.gz"``), rather than a contents-API call
     per directory: unauthenticated GitHub API calls are limited to 60 an hour.
-    Cached, as a tuple, for the process.
+    Cached, as a tuple, for the process, and on disk (a release never
+    changes), so a rebuild from the cache makes no API call.
     ``GITHUB_TOKEN``, when set, is sent with it.
     """
-    url = (
-        "https://api.github.com/repos/aretasg/vquest-releases/git/trees/"
-        f"main:releases/{release_dir}"
-    )
-    resp = session.get(
-        url,
-        params={"recursive": "1"},
-        headers=_github_headers(),
-        timeout=10,
-    )
-    resp.raise_for_status()
-    tree = resp.json()
-    if tree.get("truncated"):
-        raise RuntimeError(f"GitHub truncated the file listing of {release_dir}.")
-    return tuple(
-        e["path"]
-        for e in tree["tree"]
-        if e.get("type") == "blob" and e["path"].endswith(".fasta.gz")
-    )
+
+    def fetch() -> str:
+        url = (
+            "https://api.github.com/repos/aretasg/vquest-releases/git/trees/"
+            f"main:releases/{release_dir}"
+        )
+        resp = session.get(
+            url,
+            params={"recursive": "1"},
+            headers=_github_headers(),
+            timeout=10,
+        )
+        resp.raise_for_status()
+        tree = resp.json()
+        if tree.get("truncated"):
+            raise RuntimeError(f"GitHub truncated the file listing of {release_dir}.")
+        return "\n".join(
+            e["path"]
+            for e in tree["tree"]
+            if e.get("type") == "blob" and e["path"].endswith(".fasta.gz")
+        )
+
+    text = cached_text(f"vquest/{release_dir}/files", fetch) or ""
+    return tuple(line for line in text.splitlines() if line)
 
 
 def _fasta_url(release_dir: str, dir_name: str, ig_or_tr: str, gene_prefix: str) -> str:
@@ -143,7 +158,10 @@ def _download_fasta(release_dir: str, dir_name: str, ig_or_tr: str, gene_prefix:
 
     Files are stored gzipped in the archive; see :func:`._http.fetch_text`.
     """
-    return fetch_text(_fasta_url(release_dir, dir_name, ig_or_tr, gene_prefix), timeout=30)
+    return cached_text(
+        f"vquest/{release_dir}/{dir_name}/{ig_or_tr}/{gene_prefix}.fasta",
+        lambda: fetch_text(_fasta_url(release_dir, dir_name, ig_or_tr, gene_prefix), timeout=30),
+    )
 
 
 def main(
@@ -262,7 +280,8 @@ def main(
                     "`gracer db list-species` lists the loci each label has."
                 )
 
-            entry: dict[str, Any] = {"label": label, "version": imgt_release}
+            # The directory name, which pins the release with no API call.
+            entry: dict[str, Any] = {"label": label, "version": release_dir}
             if loci:
                 entry["loci"] = list(loci)
             resolved.append(entry)

@@ -916,23 +916,29 @@ class TestFetchGenedbMainReturnShape:
             output_dir=tmp_path,
         )
         assert out == [
-            {"label": "Homo sapiens", "loci": ["TRA", "TRB", "TRG", "TRD"], "version": "2026-05-11"}
+            {
+                "label": "Homo sapiens",
+                "loci": ["TRA", "TRB", "TRG", "TRD"],
+                "version": "2026-05-11_stub",
+            }
         ]
 
-    def test_rewrites_version_to_resolved_date(self, tmp_path):
+    def test_rewrites_version_to_the_release_directory(self, tmp_path):
+        """The lockfile records the directory name, which pins the release
+        with no GitHub API call; the date alone needs one."""
         from gracer.germline_db.sources import genedb as fetch_genedb
 
         out = fetch_genedb.main(
             species=[{"label": "Vicugna pacos", "version": "latest"}],
             output_dir=tmp_path,
         )
-        assert out[0]["version"] == "2026-05-11"
+        assert out[0]["version"] == "2026-05-11_stub"
 
     def test_string_species_becomes_label_dict(self, tmp_path):
         from gracer.germline_db.sources import genedb as fetch_genedb
 
         out = fetch_genedb.main(species=["Mus musculus"], output_dir=tmp_path)
-        assert out == [{"label": "Mus musculus", "version": "2026-05-11"}]
+        assert out == [{"label": "Mus musculus", "version": "2026-05-11_stub"}]
 
 
 def test_archive_listing_is_fetched_once_per_process():
@@ -1003,6 +1009,21 @@ class TestResolveRelease:
 
         assert fetch_vquest.resolve_release(pin) == expected
 
+    def test_a_release_directory_resolves_without_listing(self, monkeypatch):
+        """A lockfile's pin: no GitHub API call (60 an hour without a token)."""
+        from gracer.germline_db.sources import genedb, vquest
+
+        def no_listing():
+            raise AssertionError("no API listing for a full release name")
+
+        monkeypatch.setattr(vquest, "list_releases", no_listing)
+        monkeypatch.setattr(genedb, "list_releases", no_listing)
+        assert vquest.resolve_release("2026-08-17_VQUEST_202631-1") == (
+            "2026-08-17_VQUEST_202631-1",
+            "202631-1",
+        )
+        assert genedb.resolve_release("2026-09-14_GENEDB_202637-7") == "2026-09-14_GENEDB_202637-7"
+
     def test_unknown_pin_raises(self):
         from gracer.germline_db.sources import vquest as fetch_vquest
 
@@ -1034,7 +1055,7 @@ class TestFetchVquestMainReturnShape:
         monkeypatch.setattr(fetch_vquest, "_accumulate_buckets", lambda *a, **k: None)
         monkeypatch.setattr(fetch_vquest, "_write_buckets", lambda *a, **k: None)
 
-    def test_version_rewritten_to_canonical_imgt_string(self, tmp_path):
+    def test_version_rewritten_to_the_release_directory(self, tmp_path):
         from gracer.germline_db.sources import vquest as fetch_vquest
 
         for pin in ("latest", "202631-1", "2026-08-17"):
@@ -1042,7 +1063,13 @@ class TestFetchVquestMainReturnShape:
                 species=[{"label": "Chondrichthyes", "loci": ["IGH"], "version": pin}],
                 output_dir=tmp_path,
             )
-            assert resolved == [{"label": "Chondrichthyes", "version": "202631-1", "loci": ["IGH"]}]
+            assert resolved == [
+                {
+                    "label": "Chondrichthyes",
+                    "version": "2026-08-17_VQUEST_202631-1",
+                    "loci": ["IGH"],
+                }
+            ]
 
     def test_string_species_becomes_label_dict(self, tmp_path):
         from gracer.germline_db.sources import vquest as fetch_vquest
@@ -1051,7 +1078,7 @@ class TestFetchVquestMainReturnShape:
             species=["Chondrichthyes"],
             output_dir=tmp_path,
         )
-        assert resolved == [{"label": "Chondrichthyes", "version": "202631-1"}]
+        assert resolved == [{"label": "Chondrichthyes", "version": "2026-08-17_VQUEST_202631-1"}]
 
 
 class TestVquestTcrLoci:
@@ -1395,3 +1422,81 @@ def test_ogrdb_gapped_fasta_skips_a_header_with_no_allele():
     with mock.patch.object(ogrdb.session, "get", return_value=resp):
         seqs = ogrdb._fetch_gapped_fasta("set", "1")
     assert seqs == {"IGHV1-2*02": "CAGGTG", "IGHV1-3*01": "TTT"}
+
+
+class TestDownloadCache:
+    """Releases never change, so a cached copy makes a rebuild work offline
+    and costs no GitHub API call (60 an hour without a token)."""
+
+    def test_second_fetch_comes_from_the_cache(self, tmp_path, monkeypatch):
+        from gracer.germline_db.sources import _http
+
+        monkeypatch.setenv("GRACER_CACHE_DIR", str(tmp_path))
+        calls = []
+        fetch = lambda: calls.append(1) or "ACGT"  # noqa: E731
+        assert _http.cached_text("genedb/r1/x", fetch) == "ACGT"
+        assert _http.cached_text("genedb/r1/x", fetch) == "ACGT"
+        assert calls == [1]
+        assert (tmp_path / "genedb" / "r1" / "x.gz").is_file()
+
+    def test_a_404_is_not_cached_and_a_corrupt_entry_is_refetched(self, tmp_path, monkeypatch):
+        from gracer.germline_db.sources import _http
+
+        monkeypatch.setenv("GRACER_CACHE_DIR", str(tmp_path))
+        assert _http.cached_text("k", lambda: None) is None
+        assert not (tmp_path / "k.gz").exists()
+        (tmp_path / "k.gz").write_bytes(b"not gzip")
+        assert _http.cached_text("k", lambda: "fresh") == "fresh"
+        assert _http.cached_text("k", lambda: "unused") == "fresh"
+
+    def test_empty_setting_turns_it_off(self, tmp_path, monkeypatch):
+        from gracer.germline_db.sources import _http
+
+        monkeypatch.setenv("GRACER_CACHE_DIR", "")
+        assert _http.cache_dir() is None
+        calls = []
+        _http.cached_text("k", lambda: calls.append(1) or "x")
+        _http.cached_text("k", lambda: calls.append(1) or "x")
+        assert calls == [1, 1]
+
+    def test_genedb_release_offline_from_the_cache(self, tmp_path, monkeypatch):
+        """With the release pinned by its directory name, nothing goes to the
+        network once the release is cached."""
+        from gracer.germline_db.sources import genedb
+
+        monkeypatch.setenv("GRACER_CACHE_DIR", str(tmp_path))
+        monkeypatch.setattr(genedb, "fetch_text", lambda url: ">a\nACGT\n")
+        genedb.download_nt_fasta.cache_clear()
+        first = genedb.download_nt_fasta("2026-09-14_GENEDB_test")
+
+        def offline(url):
+            raise AssertionError("went to the network")
+
+        monkeypatch.setattr(genedb, "fetch_text", offline)
+        genedb.download_nt_fasta.cache_clear()
+        assert genedb.download_nt_fasta("2026-09-14_GENEDB_test") == first
+        genedb.download_nt_fasta.cache_clear()
+
+    def test_listing_falls_back_to_the_last_good_copy_only_when_unreachable(
+        self, tmp_path, monkeypatch
+    ):
+        """OGRDB's lists change upstream, so they are fetched every build; the
+        copy kept last time is used only when OGRDB cannot be reached."""
+        from gracer.germline_db.sources import _http
+
+        monkeypatch.setenv("GRACER_CACHE_DIR", str(tmp_path))
+        assert _http.last_good_text("l", lambda: "v1", "list") == "v1"
+        assert _http.last_good_text("l", lambda: "v2", "list") == "v2"
+
+        def unreachable():
+            raise requests.ConnectionError("offline")
+
+        assert _http.last_good_text("l", unreachable, "list") == "v2"
+        with pytest.raises(requests.ConnectionError):
+            _http.last_good_text("never-kept", unreachable, "list")
+
+        def broken():
+            raise requests.HTTPError("500")
+
+        with pytest.raises(requests.HTTPError):
+            _http.last_good_text("l", broken, "list")

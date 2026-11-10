@@ -194,7 +194,8 @@ An entry that names no version gets the release this gracer version pins, as pre
 
 - **OGRDB:** `version: N` pins every germline set to that integer version.
 - **GENE-DB:** a global `version: "YYYY-MM-DD"` snapshot, or a `version:` key on one species entry, which overrides the global one.
-- **V-QUEST:** `"latest"`, an IMGT release string (`"202631-1"`) or an archive date (`"YYYY-MM-DD"`); the lockfile records the release string. Pins go back to the archive's first harvest.
+- **V-QUEST:** `"latest"`, an IMGT release string (`"202631-1"`) or an archive date (`"YYYY-MM-DD"`). Pins go back to the archive's first harvest.
+- Both also take the release's full directory name in its archive (`"2026-09-14_GENEDB_202637-7"`, `"2026-08-17_VQUEST_202631-1"`), which is what lockfiles record and what gracer pins. A build pinned that way finds its release without asking GitHub; a date, an IMGT release string or `latest` takes one GitHub API call per source to look the directory up (GitHub allows 60 an hour without `GITHUB_TOKEN`).
 
 ```yaml
 ogrdb:
@@ -246,6 +247,14 @@ v_quest: {}
 - `export-lock` writes custom FASTA paths relative to the lockfile when the files sit in its directory or below, so a lockfile committed beside its FASTA files works from any checkout; other paths stay absolute.
 - A rebuild from a lockfile is hashed before it is installed. If a hash differs, the build fails, leaves the installed database as it was, and names the cause: a different gracer version, or (with matching versions) a custom FASTA or an upstream release that changed. A build that does reproduce says so. `--allow-mismatch` (`allow_mismatch=True` in Python) installs the new build anyway; the lockfile it writes describes the new build. A lockfile without `database_sha256` is checked on `hmm_sha256` alone; one written before sources were switched on by listing species carries `enabled:` keys, which are still read; and one with a newer `schema_version` than this gracer reads is refused.
 - In Python, `gracer.export_lockfile()` / `gracer.export_lockfile("custom/path.yml")` does the same as `gracer db export-lock`.
+
+## Download cache
+
+Downloads that cannot change once published (a GENE-DB release, V-QUEST release files and their listing, an OGRDB germline set at a numbered version) are kept in `~/.cache/gracer` (`$XDG_CACHE_HOME/gracer` when that is set), so a rebuild reads them from disk. OGRDB's species and set lists do change, so they are fetched every build; the copy kept from the last build is used only when OGRDB cannot be reached, and the build says so.
+
+- A rebuild from a lockfile, and a preset build, works offline once its releases are cached: build once on a machine with internet, then rebuild on compute nodes that have none, pointing them at the same cache with `GRACER_CACHE_DIR`.
+- `GRACER_CACHE_DIR=/some/dir` keeps the cache elsewhere; `GRACER_CACHE_DIR=""` turns it off.
+- The cache is safe to delete at any time; the next build downloads again. A GENE-DB release is about 1 MB there.
 
 ## Database location
 

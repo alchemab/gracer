@@ -26,6 +26,7 @@ by the OGRDB germline-sets endpoint.  An empty/None subgroup matches only when
 no strain is specified.
 """
 
+import json
 import re
 import warnings
 from collections import Counter
@@ -49,7 +50,7 @@ from ..translate import (
     _translate,
     _translate_gapped_nt,
 )
-from ._http import session
+from ._http import cached_text, last_good_text, session
 from .genedb import Buckets, Supplied, _report_supplied, _write_buckets, unknown_labels
 
 OGRDB_BASE = "https://ogrdb.airr-community.org/api_v2/germline"
@@ -117,8 +118,10 @@ def _request(url: str) -> dict[str, Any]:
 
 def list_ogrdb_species() -> list[dict[str, Any]]:
     """Return list of {id, label} dicts for species available in OGRDB."""
-    result = _request(f"{OGRDB_BASE}/species")
-    species_list: list[dict[str, Any]] = result["species"]
+    text = last_good_text(
+        "ogrdb/species", lambda: json.dumps(_request(f"{OGRDB_BASE}/species")), "OGRDB species list"
+    )
+    species_list: list[dict[str, Any]] = json.loads(text)["species"]
     return species_list
 
 
@@ -128,8 +131,12 @@ def list_germline_sets(species_id: str) -> list[dict[str, Any]]:
     Each entry includes ``species_subgroup`` (strain name or empty/None) and
     ``species_subgroup_type`` (e.g. 'none' or 'strain').
     """
-    result = _request(f"{OGRDB_BASE}/sets/{species_id}")
-    sets_list: list[dict[str, Any]] = result["germline_species"]
+    text = last_good_text(
+        f"ogrdb/sets/{species_id}",
+        lambda: json.dumps(_request(f"{OGRDB_BASE}/sets/{species_id}")),
+        "OGRDB germline set list",
+    )
+    sets_list: list[dict[str, Any]] = json.loads(text)["germline_species"]
     return sets_list
 
 
@@ -141,8 +148,14 @@ def get_germline_set_versions(set_id: str) -> list[Any]:
 
 
 def get_germline_set(set_id: str, version: str = "latest") -> dict[str, Any]:
-    """Return raw OGRDB GermlineSet JSON for set_id at version."""
-    return _request(f"{OGRDB_BASE}/set/{set_id}/{version}/airr")
+    """Return raw OGRDB GermlineSet JSON for set_id at version. A numbered
+    version never changes, so it is kept in the download cache."""
+    url = f"{OGRDB_BASE}/set/{set_id}/{version}/airr"
+    if str(version) == "latest":
+        return _request(url)
+    text = cached_text(f"ogrdb/{set_id}/{version}/airr.json", lambda: json.dumps(_request(url)))
+    result: dict[str, Any] = json.loads(text or "{}")
+    return result
 
 
 # ── Translation ──────────────────────────────────────────────────────────────
@@ -161,10 +174,19 @@ def _infer_frame(seq_type: str, j_codon_frame: str | None = None) -> int:
 def _fetch_gapped_fasta(gset_id: str, version: str) -> dict[str, str]:
     """Return {allele_label: gapped_nt_seq} from the OGRDB gapped-FASTA endpoint."""
     url = f"{OGRDB_BASE}/set/{gset_id}/{version}/gapped"
-    r = session.get(url, timeout=10)
-    r.raise_for_status()
+
+    def fetch() -> str:
+        r = session.get(url, timeout=10)
+        r.raise_for_status()
+        return r.text
+
+    text = (
+        fetch()
+        if str(version) == "latest"
+        else cached_text(f"ogrdb/{gset_id}/{version}/gapped.fasta", fetch)
+    )
     seqs: dict[str, str] = {}
-    for title, seq in parse_fasta(r.text.splitlines()):
+    for title, seq in parse_fasta((text or "").splitlines()):
         # The allele is the first word before any '|'; a bare '>' names none.
         label = title.split("|")[0].split()
         if label:

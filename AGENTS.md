@@ -25,7 +25,7 @@ ruff format . && ruff check --fix .   # formatter + lint; CI fails on any diff
 git config core.hooksPath .githooks   # once per clone: pre-commit runs the same ruff checks on staged files
 ```
 
-**Note: `pytest` builds its own germline database.** [tests/conftest.py](tests/conftest.py) sets `GRACER_DB_DIR` to a temporary directory before anything imports gracer, then a session-scoped autouse fixture runs `gracer db build --build-config tests/test_build_config.yml --force` into it and deletes it on teardown; the production database is never touched. Scripts run outside pytest still hit the production database. First run in a fresh checkout also pays numba JIT compilation cost.
+**Note: `pytest` builds its own germline database.** [tests/conftest.py](tests/conftest.py) sets `GRACER_DB_DIR` to a temporary directory (and turns the download cache off with `GRACER_CACHE_DIR=""`, so stubbed fetchers are never answered from a real cache) before anything imports gracer, then a session-scoped autouse fixture runs `gracer db build --build-config tests/test_build_config.yml --force` into it and deletes it on teardown; the production database is never touched. Scripts run outside pytest still hit the production database. First run in a fresh checkout also pays numba JIT compilation cost.
 
 Building the database manually (needed once before any `gracer` invocation):
 

@@ -18,13 +18,12 @@ import numpy as np
 
 from ...exceptions import AlignmentError
 from .. import DELETE, INSERT, MATCH, StateVector
-from ..compact import GAP_BYTE, _CompactNumbering
+from ..compact import GAP_BYTE, NumberingList, _CompactNumbering
 from . import _base
 from ._base import _MAX_INS_LETTERS, _SMOOTH_BUF_REGION, CDR3_LAST_STATE, alphabet, gap_missing
 from .tables import _N_STATES, IMGT, Anchored, FromStart, Rule, Scheme, Symmetric
 
 _Label = tuple[int, str]
-_Pair = tuple[_Label, str]
 
 # What a rule makes of a region: new labels, or keep the aligned ones, or
 # decline the whole domain (more insertions than A–Z, AA–ZZ can code).
@@ -461,9 +460,9 @@ def _label_batch(
     return _Labelled(r_dom, r_reg, r_pos, r_code, aa, start, end, declined, bounds)
 
 
-def _regions(lab: _Labelled, d: int, n_regions: int) -> list[list[_Pair]]:
+def _regions(lab: _Labelled, d: int, n_regions: int) -> list[NumberingList]:
     """Domain ``d``'s numbered regions as pair lists."""
-    regions: list[list[_Pair]] = [[] for _ in range(n_regions)]
+    regions: list[NumberingList] = [[] for _ in range(n_regions)]
     a, b = lab.bounds[d], lab.bounds[d + 1]
     for reg, p, c, x in zip(
         lab.region[a:b].tolist(),
@@ -504,7 +503,7 @@ def _repeats_a_label(
     return np.array(out, dtype=np.int32)
 
 
-_Result = tuple[_CompactNumbering | list[_Pair], int | None, int | None]
+_Result = tuple[_CompactNumbering | NumberingList, int | None, int | None]
 
 
 def _number_group(
@@ -610,7 +609,7 @@ def number_batch(
     declines the domain) and the 0-based inclusive start and end of the
     numbered stretch in its sequence.
     """
-    results: list[_Result | None] = [None] * len(svs)
+    results: dict[int, _Result] = {}
     by_scheme: dict[int, list[int]] = {}
     for i, s in enumerate(schemes):
         by_scheme.setdefault(id(s), []).append(i)
@@ -621,14 +620,14 @@ def number_batch(
             numbered = _number_group([svs[i] for i in part], [sequences[i] for i in part], scheme)
             for i, res in zip(part, numbered):
                 results[i] = res
-    return results  # type: ignore[return-value]
+    return [results[i] for i in range(len(svs))]
 
 
 def number(
     state_vector: StateVector,
     sequence: str,
     scheme: Scheme,
-) -> tuple[list[_Pair], int | None, int | None]:
+) -> tuple[NumberingList, int | None, int | None]:
     """Number one aligned domain: the gapped ``((position, insertion), aa)``
     pairs (empty when the scheme declines it) and the 0-based inclusive start
     and end of the numbered stretch in ``sequence``."""
@@ -640,7 +639,7 @@ def scheme_regions(
     state_vector: StateVector,
     sequence: str,
     scheme: Scheme,
-) -> tuple[list[list[_Pair]] | None, int | None, int | None]:
+) -> tuple[list[NumberingList] | None, int | None, int | None]:
     """The numbered regions, ungapped and before repeated labels are re-coded
     (None when the scheme declines the domain). For tests and probes."""
     lab = _label_batch([state_vector], [sequence], scheme)
@@ -654,6 +653,6 @@ def scheme_regions(
 def number_imgt(
     state_vector: StateVector,
     sequence: str,
-) -> tuple[list[_Pair], int | None, int | None]:
+) -> tuple[NumberingList, int | None, int | None]:
     """:func:`number` under IMGT."""
     return number(state_vector, sequence, IMGT)

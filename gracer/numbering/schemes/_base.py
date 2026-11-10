@@ -9,6 +9,8 @@ import itertools
 import numpy as np
 
 from ...exceptions import AlignmentError
+from .. import StatePairs
+from ..compact import NumberingList
 
 alphabet = (
     list("ABCDEFGHIJKLMNOPQRSTUVWXYZ") + [c * 2 for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"] + [" "]
@@ -32,7 +34,6 @@ _MAX_INS_LETTERS = 52  # A–Z + AA–ZZ insertion codes supported per position
 # L97, AHo's last CDR3 state); 118 opens FR4.
 CDR3_LAST_STATE = 117
 
-_SmoothPair = tuple[tuple[int, str], int | None]
 
 # The states a CDR-junction zone's residues take, by zone (_SMOOTH_BUF_REGION
 # 0-5): insertions at the C-terminal end of FW1/2/3 or the N-terminal start of
@@ -49,7 +50,7 @@ _JUNCTION_PATTERNS = [
 ]
 
 
-def smooth_insertions(state_vector: list[_SmoothPair]) -> list[_SmoothPair]:
+def smooth_insertions(state_vector: StatePairs) -> StatePairs:
     """
     Correct the alignment towards the expected IMGT placement; the scheme
     renumbering functions then translate from IMGT to their own scheme.
@@ -72,8 +73,8 @@ def smooth_insertions(state_vector: list[_SmoothPair]) -> list[_SmoothPair]:
 
     # Collect each buffered zone's columns and relabel them once the path
     # leaves the zone.
-    smoothed: list[_SmoothPair] = []
-    zone: list[_SmoothPair] = []
+    smoothed: StatePairs = []
+    zone: StatePairs = []
     for column in state_vector:
         if _SMOOTH_BUF_REGION_LIST[column[0][0]] != -2:
             zone.append(column)
@@ -88,7 +89,7 @@ def smooth_insertions(state_vector: list[_SmoothPair]) -> list[_SmoothPair]:
     return smoothed + zone
 
 
-def _smooth_zone(zone: list[_SmoothPair]) -> list[_SmoothPair]:
+def _smooth_zone(zone: StatePairs) -> StatePairs:
     """One buffered zone's columns, relabelled if it holds an insertion."""
     if not any(t == "i" for (_s, t), _ in zone):
         return zone
@@ -113,7 +114,7 @@ def _smooth_zone(zone: list[_SmoothPair]) -> list[_SmoothPair]:
     return [(s, si) for s, (_, si) in zip(states, residues)]
 
 
-def _smooth_fw1(zone: list[_SmoothPair]) -> list[_SmoothPair]:
+def _smooth_fw1(zone: StatePairs) -> StatePairs:
     """FW1 before CDR1: insertions here are taken for a misaligned N terminus
     when the alignment skipped at least as many leading states as it inserted.
     The residues then take consecutive match states ending at the zone's
@@ -145,8 +146,8 @@ def _free_insertion_code(pos: int, taken: set[tuple[int, str]]) -> tuple[int, st
 
 
 def gap_missing(
-    numbering: list[list[tuple[tuple[int, str], str]]],
-) -> list[tuple[tuple[int, str], str]]:
+    numbering: list[NumberingList],
+) -> NumberingList:
     """
     Place gaps when a number is missing between two numbered residues. All
     supported schemes are continuously numbered, so a position skipped inside
@@ -168,7 +169,7 @@ def gap_missing(
     labelled = list(itertools.chain.from_iterable(numbering))
     if not labelled:
         return []
-    gapped: list[tuple[tuple[int, str], str]] = []
+    gapped: NumberingList = []
     taken: set[tuple[int, str]] = set()
     last = labelled[0][0][0]  # no gaps before the first label
     for label, aa in labelled:

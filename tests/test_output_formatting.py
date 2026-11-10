@@ -111,7 +111,7 @@ def test_position_columns_do_not_depend_on_the_hash_seed():
         "ranks, pos = {}, set()\n"
         "for codes in ('DCBA ', ' ABCD'):\n"
         "    _record_layout([(33, c, True) for c in codes], ranks, pos)\n"
-        "print(_final_columns(ranks, pos, set(), False)[0])\n"
+        "print(_final_columns(ranks, pos, set())[1])\n"
     )
     outs = {run_python(code, PYTHONHASHSEED=seed) for seed in "0123"}
     assert len(outs) == 1, outs

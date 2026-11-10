@@ -434,7 +434,6 @@ def write_row_batches(
     batches: Iterable[_RowBatch],
     outfile: str,
     fmt: str,
-    annotate_regions: bool = False,
     chunk_size: int = 50_000,
     pool_holder: dict[str, Any] | None = None,
 ) -> None:
@@ -478,20 +477,9 @@ def write_row_batches(
             used_meta_cols |= batch.present
             spiller.add(batch)
         spiller.finish()
-        if not used_meta_cols:
-            # No input rows. Give the columns an unannotated row carries, so
-            # the file still has a header (and a Parquet file a schema).
-            used_meta_cols = {"sequence_id", "sequence_aa", "annotated"}
 
         # The column set is settled; format the parts against it.
-        keep_cols, pos_col_set = _final_columns(
-            pos_ranks,
-            all_pos,
-            used_meta_cols,
-            annotate_regions,
-        )
-        meta_cols = [c for c in keep_cols if c not in pos_col_set]
-        pos_cols = keep_cols[len(meta_cols) :]
+        meta_cols, pos_cols = _final_columns(pos_ranks, all_pos, used_meta_cols)
         pool = pool_holder.get("pool") if pool_holder else None
         format_pool, width = (
             _formatting_pool(pool, pool_holder)
@@ -525,7 +513,7 @@ def write_row_batches(
                 formatted,
                 outfile,
                 fmt,
-                sep.join(keep_cols),
+                sep.join(meta_cols + pos_cols),
                 compress,
                 parquet_schema(meta_cols, pos_cols) if fmt == "parquet" else None,
                 spiller.chunks,

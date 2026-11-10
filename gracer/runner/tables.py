@@ -219,7 +219,6 @@ def annotate(
                 batches,
                 outfile,
                 fmt,
-                annotate_regions=annotate_regions,
                 pool_holder=pool_holder,
             )
         finally:

@@ -483,8 +483,6 @@ class TestHmmAlleles:
 class TestCliCustomFastaConfig:
     def test_missing_path_exits_with_error(self, tmp_path):
         cfg = {
-            "ogrdb": {"species": []},
-            "gene_db": {"species": []},
             "custom_fasta": ["/nonexistent/path.fasta"],
         }
         config = tmp_path / "build_config.yml"
@@ -493,13 +491,10 @@ class TestCliCustomFastaConfig:
         result = runner.invoke(app, ["db", "build", "--build-config", str(config), "--force"])
 
         assert result.exit_code != 0
-        assert "custom_fasta" in result.output or "not found" in result.output
+        assert "custom_fasta path not found" in result.output
 
     def test_no_sources_exits_with_error(self, tmp_path):
-        cfg = {
-            "ogrdb": {"species": []},
-            "gene_db": {"species": []},
-        }
+        cfg = {}
         config = tmp_path / "build_config.yml"
         config.write_text(yaml.dump(cfg))
 
@@ -512,8 +507,6 @@ class TestCliCustomFastaConfig:
         fasta = tmp_path / "genes.fasta"
         _write_fasta(fasta, "Felis catus", "H", use_nt=True)
         cfg = {
-            "ogrdb": {"species": []},
-            "gene_db": {"species": []},
             "custom_fasta": [{"path": str(fasta), "sequence_type": "nt"}],
         }
         config = tmp_path / "build_config.yml"
@@ -779,7 +772,7 @@ class TestCliCustomFastaFlag:
         result = runner.invoke(app, ["db", "build", "--custom-fasta", str(fasta), "--force"])
 
         assert result.exit_code != 0
-        assert "V-REGION" in result.output or "not IMGT-gapped" in result.output
+        assert "not IMGT-gapped" in result.output
 
 
 # ── Custom FASTA in lockfiles ─────────────────────────────────────────────────

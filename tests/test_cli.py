@@ -366,8 +366,6 @@ def test_library_does_not_import_the_cli():
     gracer/cli/build.py while gracer/__init__.py re-exported it as public API,
     which inverted the dependency.
     """
-    import re
-    from pathlib import Path
 
     import gracer
 
@@ -387,7 +385,6 @@ def test_library_does_not_import_the_cli():
 def test_build_pipeline_is_free_of_cli_dependencies():
     """The build pipeline reports progress through an injected callback so it
     carries no typer/Rich dependency of its own."""
-    from pathlib import Path
 
     from gracer.germline_db.builder import _common, config, lockfile, pipeline, steps
 
@@ -931,8 +928,6 @@ class TestDatabaseVersionNotice:
 
 class TestMissingDatabaseMessage:
     def test_names_every_preset(self):
-        from pathlib import Path
-
         from gracer.germline_db.builder.config import (
             PRESET_SUMMARIES,
             VALID_PRESETS,

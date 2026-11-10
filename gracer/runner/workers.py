@@ -179,15 +179,15 @@ def _hmm_pool_batch(
     pool: Any,
     ncpu: int,
     n_chunks: int,
-    pre_profiles: list[Profile] | None,
+    pre_profiles: list[Profile],
     score_threshold: float,
     opts: _NumberOpts,
     emit_rows: bool | None = None,
 ) -> Callable[[], Any]:
     """Queue one batch on the combined-worker HMMer path. Runs
-    pre-classification on the main thread when ``pre_profiles`` is given (see
-    :func:`_preclass_profiles`), then fans (chunk_seqs, chunk_preds) out to
-    workers. Returns a
+    pre-classification on the main thread against ``pre_profiles`` (none
+    when it would not narrow the scan; see :func:`_preclass_profiles`), then
+    fans (chunk_seqs, chunk_preds) out to workers. Returns a
     collector (see :func:`_collector`); calling it blocks for the results.
 
     ``ncpu`` sizes the pre-classification scan; ``n_chunks`` is how many pieces
@@ -198,14 +198,7 @@ def _hmm_pool_batch(
     path should over-subscribe too is an open question — it needs an A/B, not
     an assumption, so the policy stays at the call sites.
     """
-    if pre_profiles is not None:
-        preds: list[_ScanTarget] = scan_targets(
-            [s for _, s in batch_seqs],
-            pre_profiles,
-            ncpu,
-        )
-    else:
-        preds = [None] * len(batch_seqs)
+    preds: list[_ScanTarget] = scan_targets([s for _, s in batch_seqs], pre_profiles, ncpu)
     chunksize = max(1, math.ceil(len(batch_seqs) / n_chunks))
     chunk_args = [
         (
@@ -317,41 +310,10 @@ def _nw_pool_batch(
     return _collector(pool, _nw_shared_worker, chunk_args, emit_rows)
 
 
-def _hmmer_scan_batch(
-    batch_seqs: list[tuple[str, str]],
-    pre_profiles: list[Profile],
-    ncpu: int,
-    score_threshold: float,
-    hmmer_species: list[str] | None,
-    user_restrict: frozenset[str] | set[str],
-) -> list[Any]:
-    """HMMER scan on the main process, narrowed per sequence by the
-    ungapped pre-classifier when it can drop HMMs (see :func:`_narrows_scan`
-    and :func:`_run_hmmer_grouped`)."""
-    if not pre_profiles:
-        return run_hmmer(
-            batch_seqs,
-            ncpu=ncpu,
-            score_threshold=score_threshold,
-            hmmer_species=hmmer_species,
-            restrict=user_restrict,
-        )
-
-    predictions = scan_targets([seq for _, seq in batch_seqs], pre_profiles, ncpu)
-    return _run_hmmer_grouped(
-        batch_seqs,
-        predictions,
-        frozenset(user_restrict),
-        ncpu,
-        score_threshold,
-        hmmer_species,
-    )
-
-
 def _align_and_number_serial(
     batch_seqs: list[tuple[str, str]],
     backend: str,
-    pre_profiles: list[Profile] | None,
+    pre_profiles: list[Profile],
     ncpu: int,
     score_threshold: float | None,
     opts: _NumberOpts,
@@ -367,13 +329,12 @@ def _align_and_number_serial(
     if backend == "hmmer":
         # Only nw leaves its default unresolved (None); hmmer's is 80.
         assert score_threshold is not None
-        alignments = _hmmer_scan_batch(
-            batch_seqs,
-            pre_profiles or [],
-            ncpu,
-            score_threshold,
-            opts.species,
-            opts.restrict,
+        # Narrowed per sequence by the pre-classifier when it can drop HMMs
+        # (see _narrows_scan); with no profiles every prediction is None and
+        # this is one plain scan.
+        preds = scan_targets([s for _, s in batch_seqs], pre_profiles, ncpu)
+        alignments = _run_hmmer_grouped(
+            batch_seqs, preds, frozenset(opts.restrict), ncpu, score_threshold, opts.species
         )
     else:
         # Imported here, not at module scope: this pulls numba (~44 MB).
@@ -393,15 +354,15 @@ def _preclass_profiles(
     backend: str,
     species: list[str] | None,
     restrict: frozenset[str] | set[str],
-) -> list[Profile] | None:
-    """Profiles for the hmmer pre-classifier, or None when it would not run.
+) -> list[Profile]:
+    """Profiles for the hmmer pre-classifier, or none when it would not run.
 
     It narrows the hmmer scan only when it can drop an HMM (see
     :func:`_narrows_scan`); nw narrows inside its own kernel call."""
     if backend != "hmmer":
-        return None
+        return []
     profiles = get_filtered_profiles(species, restrict=None)
-    return profiles if _narrows_scan(profiles, restrict) else None
+    return profiles if _narrows_scan(profiles, restrict) else []
 
 
 def _pool_init_for(

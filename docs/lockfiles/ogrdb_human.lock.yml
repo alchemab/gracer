@@ -1,5 +1,5 @@
 build_info:
-  built_at: '2026-11-09T00:32:15Z'
+  built_at: '2026-11-10T16:50:48Z'
   database_sha256: 4fb4192206efb340026fbc62e0e8359f4784b32fb27ff1aab708d91894e40698
   gracer_version: 1.0.0
   hmm_sha256: ccd401ef7a8ea13ab050801e5a581a2838b4334c3b562308121f915212bc41e1
@@ -7,10 +7,8 @@ custom_fasta: []
 filters:
   exclude_partial: 5prime
   exclude_pseudogenes: true
-gene_db:
-  enabled: false
+gene_db: {}
 ogrdb:
-  enabled: true
   species:
   - label: Homo sapiens
     set_versions:
@@ -19,5 +17,4 @@ ogrdb:
       IGKappa_VJ: 5
       IGLambda_VJ: 4
 schema_version: 1
-v_quest:
-  enabled: false
+v_quest: {}

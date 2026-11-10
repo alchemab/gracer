@@ -125,6 +125,25 @@ def _plan_custom_fasta(
     return planned
 
 
+def _pinned_entries(src_cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    """A gene_db or v_quest block's species entries, each with its own version
+    or else the block's ('latest' when unset), so a pinned block version (as
+    every preset sets) is not silently 'latest'; [] when the source is off.
+    A ``loci`` list is kept, so TCR-only entries stay apart from IG ones; an
+    empty one means every locus and is dropped."""
+    if not src_cfg.get("enabled", False):
+        return []
+    default = src_cfg.get("version", "latest")
+    entries = []
+    for item in src_cfg.get("species") or []:
+        entry = {"label": item} if isinstance(item, str) else dict(item)
+        entry["version"] = str(entry.get("version") or default)
+        if not entry.get("loci"):
+            entry.pop("loci", None)
+        entries.append(entry)
+    return entries
+
+
 def _plan_sources(
     cfg: dict[str, Any],
     base_dir: Path,
@@ -138,31 +157,8 @@ def _plan_sources(
     v_quest_cfg = cfg.get("v_quest") or {}
     filters_cfg = cfg.get("filters") or {}
 
-    # Each gene_db entry gets a version (per-species or global). The 'loci'
-    # field is kept so TCR-only entries can be told apart from IG entries.
-    genedb_entries: list[dict[str, Any]] = []
-    if gene_db_cfg.get("enabled", False):
-        global_version = gene_db_cfg.get("version", "latest")
-        for item in gene_db_cfg.get("species") or []:
-            if isinstance(item, str):
-                item = {"label": item}
-            entry: dict[str, Any] = {
-                "label": item.get("label", ""),
-                "version": str(item.get("version") or global_version),
-            }
-            if item.get("loci"):
-                entry["loci"] = item["loci"]
-            genedb_entries.append(entry)
-
-    # v_quest entries take the global version the same way, so a pinned
-    # v_quest.version (as every vnar preset build sets) is not silently "latest".
-    vquest_species: list[dict[str, Any]] = []
-    if v_quest_cfg.get("enabled", False):
-        vquest_global = v_quest_cfg.get("version", "latest")
-        for item in v_quest_cfg.get("species") or []:
-            item = {"label": item} if isinstance(item, str) else dict(item)
-            item["version"] = str(item.get("version") or vquest_global)
-            vquest_species.append(item)
+    genedb_entries = _pinned_entries(gene_db_cfg)
+    vquest_species = _pinned_entries(v_quest_cfg)
 
     custom_fasta = _plan_custom_fasta(cfg, base_dir, cli_custom_fasta, allow_mismatch)
 

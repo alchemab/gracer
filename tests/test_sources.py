@@ -885,7 +885,7 @@ class TestFetchGenedbMainReturnShape:
         monkeypatch.setattr(fetch_genedb, "download_nt_fasta", lambda d: "")
         monkeypatch.setattr(fetch_genedb, "_accumulate_buckets", lambda *a, **k: None)
         monkeypatch.setattr(fetch_genedb, "_write_buckets", lambda *a, **k: None)
-        monkeypatch.setattr(fetch_genedb, "_warn_unbuildable", lambda *a, **k: None)
+        monkeypatch.setattr(fetch_genedb, "_check_labels_carried", lambda *a, **k: None)
 
     def test_preserves_loci_field(self, tmp_path):
         from gracer.germline_db.sources import genedb as fetch_genedb

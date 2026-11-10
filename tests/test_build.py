@@ -2,6 +2,7 @@
 itself, install, lockfiles and progress reporting."""
 
 import json
+import warnings
 from pathlib import Path
 
 import pytest
@@ -417,7 +418,11 @@ def test_vquest_fills_a_chain_genedb_lacks(tmp_path, monkeypatch):
     """Source priority is per species and chain, decided by what each source
     wrote. GENE-DB has sheep IGK but no IGH V or J (only an IGHD), so V-QUEST
     supplies sheep IGH and is kept out of IGK. V-QUEST used to drop every
-    chain of a species GENE-DB was asked for, leaving sheep without IGH."""
+    chain of a species GENE-DB was asked for, leaving sheep without IGH.
+
+    IGH then comes from V-QUEST alone: GENE-DB's stray IGHD is replaced, and
+    GENE-DB's "no V or J for IGH" warning, which used to fire before V-QUEST
+    ran, is not given."""
     from gracer.germline_db.builder.steps import _fetch_sources, _SourcePlan
     from gracer.germline_db.sources import genedb, vquest
 
@@ -433,10 +438,18 @@ def test_vquest_fills_a_chain_genedb_lacks(tmp_path, monkeypatch):
         )
         return species
 
+    records = {
+        "IGHV": ("V-REGION", "ATG" * 10),
+        "IGHJ": ("J-REGION", "TGGACGTTCGGTGGAGGCACCAAGCTGGAAATCAAA"),
+        "IGHD": ("D-REGION", "GGTTACTATGGT"),
+        "IGKV": ("V-REGION", "ATG" * 10),
+    }
+
     def fake_download(_release, _dir, _ig_or_tr, prefix):
-        if prefix not in ("IGHV", "IGKV"):
+        if prefix not in records:
             return None
-        return f">A|{prefix}1-1*01|Ovis aries|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+        region, nt = records[prefix]
+        return f">A|{prefix}1-1*01|Ovis aries|F|{region}|||||||||| | \n{nt}\n"
 
     monkeypatch.setattr(genedb, "main", fake_genedb)
     monkeypatch.setattr(vquest, "resolve_release", lambda v: ("2026-08-17_VQUEST_1", "1"))
@@ -450,10 +463,42 @@ def test_vquest_fills_a_chain_genedb_lacks(tmp_path, monkeypatch):
         exclude_pseudogenes=True,
         exclude_partial="5prime",
     )
-    _fetch_sources(plan, tmp_path)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", GracerWarning)
+        _fetch_sources(plan, tmp_path)
     fasta = tmp_path / "fasta"
     assert "IGHV1-1*01" in (fasta / "Ovis_aries_HV.fasta").read_text()
+    assert "IGHJ1-1*01" in (fasta / "Ovis_aries_HJ.fasta").read_text()
+    d_genes = (fasta / "Ovis_aries_HD.fasta").read_text()
+    assert "IGHD1-1*01" in d_genes and "IGHD1*01" not in d_genes
     assert "IGKV1-1*01" not in (fasta / "Ovis_aries_KV.fasta").read_text()
+
+
+@pytest.mark.offline
+def test_genedb_locus_no_source_supplies_still_warns(tmp_path, monkeypatch):
+    """The warning moved to after every source wrote; with nothing filling
+    the locus it must still be given."""
+    from gracer.germline_db.builder.steps import _fetch_sources, _SourcePlan
+    from gracer.germline_db.sources import genedb
+
+    def fake_genedb(species, output_dir, nt_output_dir):
+        genedb._write_bucket_dir(
+            {("Ovis_aries", "K", "V"): [("GENEDB|IGKV1*01", "DIQM")]}, output_dir, "fasta"
+        )
+        return species
+
+    monkeypatch.setattr(genedb, "main", fake_genedb)
+    plan = _SourcePlan(
+        genedb_entries=[{"label": "Ovis aries", "loci": ["IGK"]}],
+        ogrdb_species=[],
+        ogrdb_version="latest",
+        vquest_species=[],
+        custom_fasta=[],
+        exclude_pseudogenes=True,
+        exclude_partial="5prime",
+    )
+    with pytest.warns(GracerWarning, match="'Ovis aries' produced no J genes for IGK"):
+        _fetch_sources(plan, tmp_path)
 
 
 def test_test_database_uses_the_preset_genedb_release():

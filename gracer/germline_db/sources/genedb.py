@@ -30,7 +30,7 @@ import re
 import warnings
 from collections import defaultdict
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Iterable, NamedTuple
+from typing import TYPE_CHECKING, Any, Container, Iterable, NamedTuple
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -433,6 +433,7 @@ def _write_buckets(
 ) -> set[str]:
     """Write a source's amino-acid and (when asked) nucleotide buckets;
     returns the species keys with amino-acid records."""
+    _replace_fragments(aa_buckets, output_dir, nt_output_dir)
     written = _write_bucket_dir(aa_buckets, output_dir, "fasta")
     if nt_buckets and nt_output_dir:
         _write_bucket_dir(nt_buckets, nt_output_dir, "fasta_nt")
@@ -444,16 +445,50 @@ def _write_buckets(
 Supplied = dict[tuple[str, str], str]
 
 
-def buildable_chains(output_dir: str | Path) -> set[tuple[str, str]]:
-    """The (species key, chain) pairs with both V and J amino-acid files under
-    ``<output_dir>/fasta/``, the ones an HMM is built from. Reads the names
-    :func:`_write_bucket_dir` gives its files (``Ovis_aries_HV.fasta``)."""
+def written_genes(output_dir: str | Path) -> set[tuple[str, str, str]]:
+    """The (species key, chain, gene type) amino-acid files under
+    ``<output_dir>/fasta/``, from the names :func:`_write_bucket_dir` and
+    custom FASTA give them (``Ovis_aries_HV.fasta``)."""
     present: set[tuple[str, str, str]] = set()
     for path in (Path(output_dir) / "fasta").glob("*.fasta"):
         species_key, _, suffix = path.stem.rpartition("_")
         if species_key and len(suffix) == 2:
             present.add((species_key, suffix[0], suffix[1]))
+    return present
+
+
+def buildable_chains(output_dir: str | Path) -> set[tuple[str, str]]:
+    """The (species key, chain) pairs with both V and J amino-acid files under
+    ``<output_dir>/fasta/``, the ones an HMM is built from."""
+    present = written_genes(output_dir)
     return {(s, c) for s, c, g in present if g == "V" and (s, c, "J") in present}
+
+
+def _replace_fragments(
+    aa_buckets: Buckets, output_dir: str | Path, nt_output_dir: str | Path | None
+) -> None:
+    """Delete what earlier sources wrote for each (species key, chain) these
+    buckets bring V and J genes to and nothing on disk has both for yet: the
+    chain then comes from this source alone. GENE-DB has sheep IGHD but no
+    IGHV or IGHJ; V-QUEST supplies sheep IGH, its own IGHD included."""
+    fills = {(s, c) for s, c, g in aa_buckets if g == "V" and (s, c, "J") in aa_buckets}
+    dirs = [Path(output_dir) / "fasta"]
+    if nt_output_dir is not None:
+        dirs.append(Path(nt_output_dir) / "fasta_nt")
+    for species_key, chain in sorted(fills - buildable_chains(output_dir)):
+        stale = [
+            path
+            for d in dirs
+            for gene_type in "VJDC"
+            if (path := d / f"{species_key}_{chain}{gene_type}.fasta").exists()
+        ]
+        for path in stale:
+            path.unlink()
+        if stale:
+            _report(
+                f"  Replaced the {key_to_label(species_key)} {CHAIN_TYPE_TO_LOCUS[chain]} "
+                "genes an earlier source wrote without both V and J."
+            )
 
 
 def _report_supplied(source: str, skipped: "Iterable[tuple[str, str]]", supplied: Supplied) -> None:
@@ -466,24 +501,26 @@ def _report_supplied(source: str, skipped: "Iterable[tuple[str, str]]", supplied
         )
 
 
+def warn_unbuildable(species: list[Any], output_dir: str | Path) -> None:
+    """Warn for each GENE-DB label and locus in *species* that no source wrote
+    both V and J genes for under *output_dir*. Run once every source has
+    written, so a locus a lower-priority source supplies is not warned about."""
+    _warn_unbuildable(_label_chains(species), written_genes(output_dir))
+
+
 def _warn_unbuildable(
     label_chains: "dict[str, frozenset[str] | None]",
-    aa_buckets: Buckets,
-    carried: set[str] | None = None,
+    written: "Container[tuple[str, str, str]]",
 ) -> None:
-    """Fail for a requested label the release does not carry at all (when
-    *carried* is given), and warn for each requested label and locus that ended
-    up without both V and J genes, since no HMM can be built for it.  Checked per
-    species key, which is what an HMM is built from, so strains that only
-    complement each other pass.
+    """Warn for each requested label and locus without both V and J genes in
+    *written* ((species key, chain, gene type) triples), since no HMM can be
+    built for it.  Checked per species key, which is what an HMM is built
+    from, so strains that only complement each other pass.
     """
-    if carried is not None:
-        _check_labels_carried(label_chains, carried)
     for label, chains in label_chains.items():
         key = _label_to_key(label)
         present = {
-            chain: {g for g in "VJ" if (key, chain, g) in aa_buckets}
-            for chain in CHAIN_TYPE_TO_LOCUS
+            chain: {g for g in "VJ" if (key, chain, g) in written} for chain in CHAIN_TYPE_TO_LOCUS
         }
         if chains is None:
             if not any(gs == {"V", "J"} for gs in present.values()):
@@ -539,6 +576,28 @@ def _check_labels_carried(requested: "Iterable[str]", carried: set[str]) -> None
     )
 
 
+def _label_chains(species: list[Any]) -> "dict[str, frozenset[str] | None]":
+    """Each requested label → the chains its entries ask for, None for all.
+
+    Duplicate labels (e.g. one entry pinning `Homo sapiens` to IG loci and
+    another to TCR loci — what happens when antibody+tcr presets combine)
+    UNION their chain sets, not overwrite. An entry with no `loci` means "all
+    chains this species has in GENE-DB" and dominates any per-locus siblings.
+    """
+    label_chains: dict[str, frozenset[str] | None] = {}
+    for item in species:
+        label = item["label"] if isinstance(item, dict) else item
+        loci = item.get("loci") if isinstance(item, dict) else None
+        chains = frozenset(LOCUS_TO_CHAIN[l] for l in loci if l in LOCUS_TO_CHAIN) if loci else None
+        if label in label_chains:
+            prev = label_chains[label]
+            # None (any-chain) subsumes any specific set.
+            label_chains[label] = None if prev is None or chains is None else prev | chains
+        else:
+            label_chains[label] = chains
+    return label_chains
+
+
 def main(
     species: list[dict[str, Any]] | None = None,
     *,
@@ -580,39 +639,23 @@ def main(
         _report("Done.")
         return [{"label": "*", "version": resolved_date}]
 
-    # Group labels by their requested version to minimise downloads;
-    # also build label_chains mapping for the whole call.
-    #
-    # Duplicate labels (e.g. one entry pinning `Homo sapiens` to IG loci and
-    # another to TCR loci — what happens when antibody+tcr presets combine)
-    # must UNION their chain sets, not overwrite. An entry with no `loci`
-    # means "all chains this species has in GENE-DB" and dominates any
-    # per-locus siblings.
+    # Group labels by their requested version to minimise downloads.
     version_labels: dict[str, list[str]] = defaultdict(list)
-    label_chains: dict[str, frozenset[str] | None] = {}
     for item in species:
         label = item["label"] if isinstance(item, dict) else item
         version = item.get("version", "latest") if isinstance(item, dict) else "latest"
-        loci = item.get("loci") if isinstance(item, dict) else None
         if label not in version_labels[version]:
             version_labels[version].append(label)
-        chains = frozenset(LOCUS_TO_CHAIN[l] for l in loci if l in LOCUS_TO_CHAIN) if loci else None
-        if label in label_chains:
-            prev = label_chains[label]
-            # None (any-chain) subsumes any specific set.
-            if prev is None or chains is None:
-                label_chains[label] = None
-            else:
-                label_chains[label] = prev | chains
-        else:
-            label_chains[label] = chains
+    label_chains = _label_chains(species)
 
     resolved: dict[str, str] = {  # requested_version → resolved_date
         version: fetch_release(version, {l: label_chains[l] for l in labels})
         for version, labels in version_labels.items()
     }
 
-    _warn_unbuildable(label_chains, aa_buckets, carried)
+    # A locus without V or J is warned about by the build, once every source
+    # has written (warn_unbuildable): a lower-priority one may supply it.
+    _check_labels_carried(label_chains, carried)
     _write_buckets(aa_buckets, output_dir, nt_buckets, nt_output_dir)
     _report("Done.")
 

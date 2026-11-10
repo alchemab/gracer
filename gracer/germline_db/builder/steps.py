@@ -271,6 +271,11 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
             except CustomFastaError as exc:
                 _fail(str(exc))
 
+    # Only now, with every source written: a GENE-DB locus without V or J may
+    # have been supplied by a lower-priority source or a custom FASTA.
+    if plan.genedb_entries:
+        fetch_genedb.warn_unbuildable(plan.genedb_entries, tmpdir)
+
     # ── Attribution reminders: one line per upstream source used ────────────
     # Deduped across gene_db + v_quest so a combined preset (e.g. antibody
     # + vnar) does not emit the IMGT line twice. Custom FASTA carries the

@@ -704,7 +704,7 @@ def get_database_info() -> dict[str, Any]:
         sources: dict[str, Any] = {}
         for src in ("ogrdb", "gene_db", "v_quest"):
             src_cfg = cfg.get(src) or {}
-            if src_cfg.get("enabled") and src_cfg.get("species"):
+            if src_cfg.get("enabled") is not False and src_cfg.get("species"):
                 sources[src] = src_cfg["species"]
         custom = cfg.get("custom_fasta") or []
         if custom:

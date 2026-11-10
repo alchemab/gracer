@@ -98,7 +98,7 @@ _LociOpt = Annotated[
         metavar="LOCI",
         help=(
             "Loci for every --species (repeatable or comma-separated), e.g. "
-            "IGH,IGK,IGL. Default: the IG loci, plus TCR for human and mouse."
+            "IGH,IGK,IGL. Default: every locus the sources have for the species."
         ),
     ),
 ]

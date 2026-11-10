@@ -161,9 +161,9 @@ class TestExpandPresets:
         # The antibody preset was flipped from OGRDB to IMGT/GENE-DB as the
         # default source; OGRDB is now opt-in via an explicit build config.
         cfg = _expand_presets(["antibody"])
-        assert cfg["ogrdb"] == {"enabled": False}
-        assert cfg["gene_db"]["enabled"] is True
-        assert cfg["v_quest"] == {"enabled": False}
+        assert "ogrdb" not in cfg
+        assert cfg["gene_db"]["species"]
+        assert "v_quest" not in cfg
         labels = [s["label"] for s in cfg["gene_db"]["species"]]
         assert labels == ["Homo sapiens"]
         for entry in cfg["gene_db"]["species"]:
@@ -171,29 +171,29 @@ class TestExpandPresets:
 
     def test_tcr_preset_uses_genedb_only(self):
         cfg = _expand_presets(["tcr"])
-        assert cfg["ogrdb"] == {"enabled": False}
-        assert cfg["gene_db"]["enabled"] is True
-        assert cfg["v_quest"] == {"enabled": False}
+        assert "ogrdb" not in cfg
+        assert cfg["gene_db"]["species"]
+        assert "v_quest" not in cfg
         for entry in cfg["gene_db"]["species"]:
             assert entry["loci"] == ["TRA", "TRB", "TRG", "TRD"]
 
     def test_vhh_preset_vicugna_igh_only(self):
         cfg = _expand_presets(["vhh"])
-        assert cfg["ogrdb"] == {"enabled": False}
-        assert cfg["gene_db"]["enabled"] is True
-        assert cfg["v_quest"] == {"enabled": False}
+        assert "ogrdb" not in cfg
+        assert cfg["gene_db"]["species"]
+        assert "v_quest" not in cfg
         assert cfg["gene_db"]["species"] == [{"label": "Vicugna pacos", "loci": ["IGH"]}]
 
     def test_vnar_preset_uses_v_quest_only(self):
         cfg = _expand_presets(["vnar"])
-        assert cfg["ogrdb"] == {"enabled": False}
-        assert cfg["gene_db"] == {"enabled": False}
-        assert cfg["v_quest"]["enabled"] is True
+        assert "ogrdb" not in cfg
+        assert "gene_db" not in cfg
+        assert cfg["v_quest"]["species"]
         assert cfg["v_quest"]["species"] == [{"label": "Chondrichthyes", "loci": ["IGH"]}]
 
     def test_vertebrate_preset_spans_the_clades(self):
         cfg = _expand_presets(["vertebrate"])
-        assert cfg["ogrdb"] == {"enabled": False}
+        assert "ogrdb" not in cfg
         labels = [s["label"] for s in cfg["gene_db"]["species"]]
         assert labels == [
             "Homo sapiens",
@@ -209,9 +209,9 @@ class TestExpandPresets:
 
     def test_combined_presets_merge(self):
         cfg = _expand_presets(["antibody", "tcr", "vhh", "vnar"])
-        assert cfg["ogrdb"] == {"enabled": False}
-        assert cfg["gene_db"]["enabled"] is True
-        assert cfg["v_quest"]["enabled"] is True
+        assert "ogrdb" not in cfg
+        assert cfg["gene_db"]["species"]
+        assert cfg["v_quest"]["species"]
         # antibody (human) + tcr (human, mouse) + vhh (alpaca) = 4
         assert len(cfg["gene_db"]["species"]) == 4
         assert len(cfg["v_quest"]["species"]) == 1
@@ -713,9 +713,13 @@ class TestMalformedBuildConfig:
     def test_listing_species_enables_the_source(self, source):
         """A section with species and no `enabled` key used to fail asking for
         `enabled: true`; listing species is asking for the source."""
+        from gracer.germline_db.builder.config import _canonical
+
         cfg = {source: {"species": ["Rattus norvegicus"]}}
         _validate_build_config(cfg)
-        assert cfg[source]["enabled"] is True
+        assert [e["label"] for e in _canonical(cfg, False)[source]["species"]] == [
+            "Rattus norvegicus"
+        ]
 
     @pytest.mark.offline
     def test_species_under_a_disabled_source_still_fail(self):
@@ -1527,7 +1531,7 @@ class TestLockfileMismatchAdvice:
         cause = _mismatch_cause(cfg, Plan())
         assert "mine.fa differs" in cause
         assert "upstream" not in cause
-        assert "upstream" in _mismatch_cause({"gene_db": {"enabled": True}}, None)
+        assert "upstream" in _mismatch_cause({"gene_db": {"species": ["Homo sapiens"]}}, None)
 
 
 @pytest.mark.usefixtures("mid_install")

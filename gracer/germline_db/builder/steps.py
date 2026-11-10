@@ -128,7 +128,7 @@ def _pinned_entries(src_cfg: dict[str, Any]) -> list[dict[str, Any]]:
     every preset sets) is not silently 'latest'; [] when the source is off.
     A ``loci`` list is kept, so TCR-only entries stay apart from IG ones; an
     empty one means every locus and is dropped."""
-    if not src_cfg.get("enabled", False):
+    if src_cfg.get("enabled") is False:
         return []
     default = src_cfg.get("version", "latest")
     entries = []
@@ -161,7 +161,9 @@ def _plan_sources(
 
     plan = _SourcePlan(
         genedb_entries=genedb_entries,
-        ogrdb_species=(ogrdb_cfg.get("species") or []) if ogrdb_cfg.get("enabled", False) else [],
+        ogrdb_species=[]
+        if ogrdb_cfg.get("enabled") is False
+        else list(ogrdb_cfg.get("species") or []),
         ogrdb_version=ogrdb_cfg.get("version", "latest"),
         vquest_species=vquest_species,
         custom_fasta=custom_fasta,

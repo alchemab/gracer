@@ -1055,8 +1055,9 @@ class TestFetchVquestMainReturnShape:
 
 
 class TestVquestTcrLoci:
-    """TCR germlines are built for human and mouse only by default; a V-QUEST
-    entry that names TCR loci asks for them, so it overrides that default."""
+    """A V-QUEST entry builds TCR germlines for any species: named, or by
+    naming no loci at all. TCR used to come only for human and mouse unless
+    named, a rule that read as "no loci means antibodies only"."""
 
     _TRAV = ">A|TRAV1-1*01|Macaca mulatta|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
 
@@ -1072,7 +1073,7 @@ class TestVquestTcrLoci:
         monkeypatch.setattr(fetch_vquest, "_download_fasta", lambda *a: self._TRAV)
         monkeypatch.setattr(fetch_vquest, "list_release_files", vquest_listing("Macaca_mulatta"))
 
-    def test_explicit_tcr_loci_override_the_human_mouse_default(self, tmp_path):
+    def test_explicit_tcr_loci(self, tmp_path):
         from gracer.germline_db.sources import vquest as fetch_vquest
 
         _, written = fetch_vquest.main(
@@ -1094,11 +1095,11 @@ class TestVquestTcrLoci:
         ):
             fetch_vquest.main(species=[{"label": "Macaca mulata"}], output_dir=tmp_path)
 
-    def test_bare_label_keeps_the_default(self, tmp_path):
+    def test_bare_label_takes_tcr_too(self, tmp_path):
         from gracer.germline_db.sources import vquest as fetch_vquest
 
         _, written = fetch_vquest.main(species=[{"label": "Macaca mulatta"}], output_dir=tmp_path)
-        assert written == set()
+        assert written == {"Macaca_mulatta"}
 
 
 class TestPartialFlag:

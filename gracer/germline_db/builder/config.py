@@ -159,16 +159,9 @@ def _expand_presets(presets: list[str], latest: bool = False) -> dict[str, Any]:
                     merged.append(entry)
 
     sources = {
-        source: (
-            {
-                "enabled": True,
-                "version": "latest" if latest else version,
-                "species": species[source],
-            }
-            if species[source]
-            else {"enabled": False}
-        )
+        source: {"version": "latest" if latest else version, "species": species[source]}
         for source, version in pinned.items()
+        if species[source]
     }
     return {
         "schema_version": 1,
@@ -328,9 +321,11 @@ _REMOTE_SOURCES = (
     ("gene_db", "IMGT/GENE-DB"),
     ("v_quest", "V-QUEST reference"),
 )
+# `enabled` is read for configs and lockfiles written before a source was on
+# simply by listing species; gracer no longer writes or documents it.
 _SOURCE_KEYS = frozenset({"enabled", "version", "species"})
 _SPECIES_KEYS = {
-    "gene_db": frozenset({"label", "loci", "version"}),
+    "gene_db": frozenset({"label", "loci", "strains", "version"}),
     "v_quest": frozenset({"label", "loci", "version"}),
     "ogrdb": frozenset({"label", "loci", "strains", "set_versions"}),
 }
@@ -407,11 +402,8 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
         _check_bool(src, "enabled", f"{name}.enabled")
         species = src.get("species")
         _require_species_list(species, f"{name}.species")
-        # Listing species is asking for the source: `enabled` defaults to
-        # true then, and is filled in here for everything that reads it later.
-        if species and "enabled" not in src:
-            src["enabled"] = True
-        enabled = src.get("enabled", False)
+        # A source is on when it lists species; an old `enabled:` is read.
+        enabled = src.get("enabled", bool(species))
         if enabled and not species:
             _fail(f"{name}.enabled is true but {name}.species is empty or missing.")
         # The reverse: a disabled source is skipped, so species listed under
@@ -437,6 +429,19 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
                     f"{name}.species entry {item!r} has no 'label'; every species entry names one."
                 )
             _check_loci(item, f"{name}.species")
+            strains = item.get("strains")
+            if strains is not None and not (
+                (isinstance(strains, str) and strains.strip())
+                or (
+                    isinstance(strains, list)
+                    and strains
+                    and all(isinstance(x, str) and x.strip() for x in strains)
+                )
+            ):
+                _fail(
+                    f"strains for {label!r} in {name}.species must be a strain name or a "
+                    f"list of them, got {strains!r}."
+                )
             # A per-species version of None inherits the source's (steps.py).
             # OGRDB pins sets, not species, so has no per-species version.
             if name != "ogrdb" and item.get("version") is not None:
@@ -516,15 +521,22 @@ def _canonical(cfg: dict[str, Any], latest: bool) -> dict[str, Any]:
     for source in SOURCE_TITLES:
         block = cfg.get(source) or {}
         entries = []
-        if block.get("enabled", bool(block.get("species"))):
+        if block.get("enabled", True):
             for item in block.get("species") or []:
                 entry = _request(item)
                 if source != "ogrdb":
                     entry["version"] = str(
                         entry.get("version") or block.get("version") or defaults[source]
                     )
+                if source == "gene_db" and entry.get("strains"):
+                    # IMGT files a strain's records under "Species_Strain",
+                    # so `strains:` (as OGRDB takes it) becomes those labels.
+                    strains = entry.pop("strains")
+                    for strain in [strains] if isinstance(strains, str) else strains:
+                        entries.append({**entry, "label": f"{entry['label']}_{strain}"})
+                    continue
                 entries.append(entry)
-        out[source] = {"enabled": bool(entries), "species": entries}
+        out[source] = {"species": entries}
         if source == "ogrdb" and "version" in block:
             out[source]["version"] = block["version"]
     if cfg.get("build_info"):
@@ -576,7 +588,7 @@ def _merge(base: dict[str, Any], extra: dict[str, Any]) -> dict[str, Any]:
             if _entry_identity(source, entry) not in replaced
             and _species_key(entry["label"]) not in requested
         ] + e["species"]
-        out[source] = {"enabled": bool(entries), "species": entries}
+        out[source] = {"species": entries}
         if source == "ogrdb":
             versions = {block["version"] for block in (b, e) if "version" in block}
             if len(versions) > 1:

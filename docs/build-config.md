@@ -60,7 +60,7 @@ Resolving species:
 
 - GENE-DB comes first, for every species, because its IMGT allele names are the ones ANARCI, IgBLAST and the presets use. A locus comes from one source, never a mix, since the sources name the same alleles differently.
 - `--source ogrdb` (or `source: ogrdb` in a config) tries that source first; loci it lacks still come from the others. OGRDB curates differently from IMGT and can have the larger set: for rhesus IGH it holds about four times as many V alleles as GENE-DB. When GENE-DB supplies a species OGRDB also has, the build says so.
-- `--loci IGH,IGK` narrows every `--species` to those loci. Without it, a request takes every IG locus, plus the TCR loci for human and mouse. A requested locus no source has is warned about.
+- `--loci IGH,IGK` narrows every `--species` to those loci. Without it, a request takes every locus the sources have for the species, TCR included. A requested locus no source has is warned about.
 - Labels match exactly, case included; `gracer db list-species` lists them. A label no source carries fails before any download, naming the closest labels any source has.
 - A request records its result, not itself: the lockfile lists each locus under the source it came from, at the release it resolved to, so a rebuild needs no resolving.
 
@@ -106,13 +106,13 @@ The filters govern every germline the build keeps: the amino-acid germlines that
 
 ### Restricting chain types
 
-The optional `loci:` key on a species entry limits which chain types are downloaded: `IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD`. Omitting it includes every IG locus the source has, but TCR loci only for human and mouse. Naming TCR loci (e.g. `loci: [TRA, TRB]`) builds them for any species on GENE-DB and V-QUEST; OGRDB carries IG loci only. A requested label and locus that ends up without both V and J genes builds no HMM, and the build warns about it.
+The optional `loci:` key on a species entry limits which chain types are downloaded: `IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD`. Omitting it includes every locus the source has for the species, TCR included; OGRDB carries IG loci only. Camelid and shark records labelled IGK or IGL are dropped even when named, since those species have no light-chain loci and such records are mislabelled upstream. A requested label and locus that ends up without both V and J genes builds no HMM, and the build warns about it.
 
 ```yaml
 - label: "Sus scrofa"
   loci: [IGH]                 # heavy chains only
 - label: "Macaca mulatta"
-  loci: [IGH, IGK, IGL, TRA, TRB]   # TCR too, which a bare label leaves out
+  loci: [IGH, IGK, IGL]       # antibodies only, leaving out the TCR loci a bare label includes
 ```
 
 ## Germline sources
@@ -139,14 +139,15 @@ gene_db:
 
 ## Species labels and strains
 
-**GENE-DB.** Labels are matched against IMGT's FASTA header field 3, where most alleles carry a strain (`Mus musculus_C57BL/6`, `Bos taurus_Hereford`). A bare species label (`Mus musculus`) selects every strain; a strain label (`Bos taurus_Hereford`) selects that strain only. Subspecies are separate labels (`Mus musculus castaneus`), not included in the bare species. IMGT gives each allele one reference record, so merging strains never yields one allele name from two strains. If a config lists a bare species and one of its strains, a strain record is kept when either entry asks for its locus:
+**GENE-DB.** Labels are matched against IMGT's FASTA header field 3, where most alleles carry a strain (`Mus musculus_C57BL/6`, `Bos taurus_Hereford`). A bare species label (`Mus musculus`) selects every strain; `strains:` narrows it, as for OGRDB (`label: "Bos taurus"` with `strains: [Hereford]` is the label `Bos taurus_Hereford`, which also works written out). Subspecies are separate labels (`Mus musculus castaneus`), not included in the bare species. IMGT gives each allele one reference record, so merging strains never yields one allele name from two strains. If a config lists a bare species and one of its strains, a strain record is kept when either entry asks for its locus:
 
 ```yaml
 gene_db:
   species:
     - label: "Bos taurus"            # IGK from every strain
       loci: [IGK]
-    - label: "Bos taurus_Holstein"   # plus Holstein IGH
+    - label: "Bos taurus"            # plus Holstein IGH
+      strains: [Holstein]
       loci: [IGH]
 ```
 
@@ -233,20 +234,17 @@ filters:
   exclude_partial: 5prime
   exclude_pseudogenes: true
 gene_db:
-  enabled: true
   species:
   - label: Homo sapiens
     loci: [IGH, IGK, IGL]
     version: '2026-09-14'
-ogrdb:
-  enabled: false
+ogrdb: {}
 schema_version: 1
-v_quest:
-  enabled: false
+v_quest: {}
 ```
 
 - `export-lock` writes custom FASTA paths relative to the lockfile when the files sit in its directory or below, so a lockfile committed beside its FASTA files works from any checkout; other paths stay absolute.
-- A rebuild from a lockfile is hashed before it is installed. If a hash differs, the build fails, leaves the installed database as it was, and names the cause: a different gracer version, or (with matching versions) a custom FASTA or an upstream release that changed. A build that does reproduce says so. `--allow-mismatch` (`allow_mismatch=True` in Python) installs the new build anyway; the lockfile it writes describes the new build. A lockfile without `database_sha256` is checked on `hmm_sha256` alone, and one with a newer `schema_version` than this gracer reads is refused.
+- A rebuild from a lockfile is hashed before it is installed. If a hash differs, the build fails, leaves the installed database as it was, and names the cause: a different gracer version, or (with matching versions) a custom FASTA or an upstream release that changed. A build that does reproduce says so. `--allow-mismatch` (`allow_mismatch=True` in Python) installs the new build anyway; the lockfile it writes describes the new build. A lockfile without `database_sha256` is checked on `hmm_sha256` alone; one written before sources were switched on by listing species carries `enabled:` keys, which are still read; and one with a newer `schema_version` than this gracer reads is refused.
 - In Python, `gracer.export_lockfile()` / `gracer.export_lockfile("custom/path.yml")` does the same as `gracer db export-lock`.
 
 ## Database location

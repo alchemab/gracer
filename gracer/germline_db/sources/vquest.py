@@ -233,7 +233,7 @@ def main(
             loci_tuple: tuple[str, ...] = tuple(loci) if loci else ALL_LOCI
             # V-QUEST labels are directories (often taxa), not the species in
             # the FASTA headers, so requested loci pass as chains for every
-            # species: naming a TCR locus overrides the human/mouse default.
+            # species. Without loci, every locus the directory has.
             chains = (
                 frozenset(LOCUS_TO_CHAIN[l] for l in loci if l in LOCUS_TO_CHAIN) if loci else None
             )

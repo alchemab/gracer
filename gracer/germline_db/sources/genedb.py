@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 
 from ...exceptions import GracerWarning
 from ...io import parse_fasta
-from ...loci import CHAIN_TYPE_TO_LOCUS, LOCUS_TO_CHAIN, TCR_CHAINS, VNAR_SPECIES_LABELS
+from ...loci import CHAIN_TYPE_TO_LOCUS, LOCUS_TO_CHAIN, VNAR_SPECIES_LABELS
 from .. import key_to_label, label_to_key
 from .._imgt import REGION_GENE, allele_loci, make_header
 from ..builder._common import _report
@@ -133,7 +133,6 @@ _SPECIES_MAP = {
     "Raja eglanteria": "Raja_eglanteria",
 }
 
-_TCR_SPECIES = frozenset({"Homo_sapiens", "Mus_musculus"})
 # Species/taxa whose curated germlines are heavy-chain only. Camelid VHH and
 # shark VNAR/IgNAR loci carry no light-chain counterpart, so any stray K/L
 # records (from mislabelling upstream) are dropped rather than trusted.
@@ -289,7 +288,7 @@ def _classify_record(
     strain suffix; see :func:`_requested_chains`) → frozenset of allowed chain
     letters (or ``None`` = all chains for that label).  Pass ``None`` to include
     all species; *chains*, when given, are then the allowed chains for every
-    species, else the default heuristic applies (TCR for human and mouse only).
+    species, else every chain is allowed.
     """
     parts = header.split("|")
     if len(parts) < 5:
@@ -321,8 +320,6 @@ def _classify_record(
         if allowed_chains is not None:
             if chain not in allowed_chains:
                 return False
-        elif chain in TCR_CHAINS and species_key not in _TCR_SPECIES:
-            return False
         return not (chain in ("K", "L") and species_key in _NO_LIGHT_CHAIN)
 
     kept_chains = [chain for chain, _ in loci if kept(chain)]

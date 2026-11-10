@@ -26,7 +26,7 @@ presets: [antibody]
 # GENE-DB, OGRDB and V-QUEST with both V and J genes for it. `gracer db
 # list-species` lists the labels; they match exactly, case included.
 #   label:  (required) the species, e.g. "Rattus norvegicus"
-#   loci:   which loci (default: every IG locus, plus TCR for human and mouse)
+#   loci:   which loci (default: every locus the sources have, TCR included)
 #   source: gene_db | ogrdb | v_quest, to try that source first; loci it lacks
 #           still come from the others
 species: []
@@ -49,19 +49,20 @@ filters:
 # Every entry is a label or a mapping with a label: key plus optional keys:
 #   label:   (required) Species name as the source writes it.
 #   loci:    Which loci: IGH, IGK, IGL, TRA, TRB, TRG, TRD.  Omitting loci:
-#            includes every IG locus, and TCR for human and mouse only.
-#   strains: (ogrdb only) Strains to take, e.g. ["C57BL/6"]; default all.
-#            Sets OGRDB files under no strain are always included.
+#            includes every locus the source has for the species.
+#   strains: (gene_db, ogrdb) Strains to take, e.g. ["Holstein"]; default all.
+#            OGRDB sets filed under no strain are always included.
 #   version: (gene_db, v_quest) This entry's release, overriding the block's.
 #
 # gene_db – IMGT/GENE-DB weekly snapshots (github.com/JamieHeather/genedb-releases),
-#           canonical IMGT allele names. A bare label takes every strain; a
-#           strain label (Bos taurus_Hereford) takes that strain only.
+#           canonical IMGT allele names. A label takes every strain unless
+#           strains: narrows it (IMGT's own "Bos taurus_Hereford" works too).
 #           version: a snapshot date ("YYYY-MM-DD") or "latest".
 # gene_db:
 #   version: "2024-06-01"
 #   species:
-#     - label: "Bos taurus_Holstein"
+#     - label: "Bos taurus"
+#       strains: ["Holstein"]
 #       loci: [IGH]
 #
 # ogrdb   – AIRR Community OGRDB (ogrdb.airr-community.org), IG loci only,

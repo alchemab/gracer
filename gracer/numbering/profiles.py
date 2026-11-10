@@ -406,8 +406,9 @@ def _stack_pssms(profiles: list[Profile]) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _encode(seq: str) -> np.ndarray:
-    """ord lookup table: ASCII residue → PSSM column index, -1 for unknowns."""
-    return _AA_TABLE[np.frombuffer(seq.upper().encode("ascii"), dtype=np.uint8)]
+    """ord lookup table: ASCII residue → PSSM column index, -1 for unknowns
+    (lower case included: io upper-cases every input on the way in)."""
+    return _AA_TABLE[np.frombuffer(seq.encode("ascii"), dtype=np.uint8)]
 
 
 class ProfileBuckets(NamedTuple):

@@ -54,33 +54,6 @@ from .genedb import Buckets, _write_buckets
 
 OGRDB_BASE = "https://ogrdb.airr-community.org/api_v2/germline"
 
-# Known-good OGRDB species used as an offline fallback when the /species
-# endpoint is unreachable. The live endpoint is source of truth — this is only
-# consulted if the network call fails. Update if a species is added to OGRDB
-# and offline validation should recognise it.
-_FALLBACK_OGRDB_SPECIES = frozenset(
-    {
-        "Homo sapiens",
-        "Mus musculus",
-        "Macaca mulatta",
-        "Oncorhynchus mykiss",
-    }
-)
-
-
-def _supported_ogrdb_labels() -> frozenset[str]:
-    """Return the current set of OGRDB species labels.
-
-    Fetches from the live /species endpoint and falls back to
-    :data:`_FALLBACK_OGRDB_SPECIES` if the network call fails.
-    Not cached: callers that need to avoid repeated calls should cache locally.
-    """
-    try:
-        return frozenset(s["label"] for s in list_ogrdb_species())
-    except Exception:
-        return _FALLBACK_OGRDB_SPECIES
-
-
 _GENE_TYPES = ("V", "J", "D", "C")
 
 # One requested entry for a species: (strain, or None for every strain;
@@ -243,9 +216,15 @@ def validate_species(labels: list[str], available: set[str] | None = None) -> No
 
     *available* — if given, validates against this set instead of hitting the
     OGRDB /species endpoint. Callers that already have the species list can
-    pass it to avoid a redundant network round-trip.
+    pass it to avoid a redundant network round-trip. Without it, a failure to
+    reach OGRDB propagates: a hard-coded list would pass a species OGRDB has
+    dropped and refuse one it has added.
     """
-    known = frozenset(available) if available is not None else _supported_ogrdb_labels()
+    known = (
+        frozenset(available)
+        if available is not None
+        else frozenset(s["label"] for s in list_ogrdb_species())
+    )
     unknown = [s for s in labels if s not in known]
     if unknown:
         raise ValueError(

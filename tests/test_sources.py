@@ -521,16 +521,19 @@ class TestValidateSpecies:
         with pytest.raises(ValueError, match="Unknown species"):
             validate_species(["Canis lupus"])
 
-    def test_unreachable_ogrdb_falls_back_to_the_known_labels(self, monkeypatch):
+    def test_unreachable_ogrdb_is_an_error_not_a_guess(self, monkeypatch):
+        """A hard-coded fallback list passed species OGRDB had dropped and
+        refused ones it had added; failing to reach OGRDB now says so."""
         from gracer.germline_db.sources import ogrdb
 
         def unreachable():
-            raise ConnectionError("offline")
+            raise requests.ConnectionError("offline")
 
         monkeypatch.setattr(ogrdb, "list_ogrdb_species", unreachable)
-        validate_species(["Homo sapiens"])
-        with pytest.raises(ValueError, match="Unknown species"):
-            validate_species(["Canis lupus"])
+        with pytest.raises(requests.ConnectionError):
+            validate_species(["Homo sapiens"])
+        # A caller that has the list does not need OGRDB.
+        validate_species(["Homo sapiens"], available={"Homo sapiens"})
 
 
 class TestWriteFastas:

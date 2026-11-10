@@ -40,20 +40,21 @@ TOOLS = HERE / "tools"
 
 # ── Per-command tool specs ────────────────────────────────────────────────────
 
-# (tool key for --exclude-tools, banner, script). The key is what a caller
-# names to skip a tool; skipping does not delete its result JSON, so the plot
-# still redraws that tool from the last measurement of it.
-_SPEED_SPECS: list[tuple[str, str, Path]] = [
-    ("gracer", "GRACER", TOOLS / "bench_gracer.py"),
-    ("anarci", "ANARCI", TOOLS / "bench_anarci.py"),
-    ("antpack", "antpack", TOOLS / "bench_antpack.py"),
-    ("immunum", "immunum", TOOLS / "bench_immunum.py"),
+# (tool key for --exclude-tools, banner, script, extra script arguments). The
+# key is what a caller names to skip a tool; skipping does not delete its
+# result JSON, so the plot still redraws that tool from the last measurement.
+_Spec = tuple[str, str, Path, tuple[str, ...]]
+_SPEED_SPECS: list[_Spec] = [
+    ("gracer", "GRACER", TOOLS / "bench_gracer.py", ()),
+    ("anarci", "ANARCI", TOOLS / "bench_anarci.py", ()),
+    ("antpack", "antpack", TOOLS / "bench_antpack.py", ()),
+    ("immunum", "immunum", TOOLS / "bench_immunum.py", ()),
 ]
 
-_GERMLINE_SPECS: list[tuple[str, str, Path]] = [
-    ("gracer", "GRACER germline", TOOLS / "bench_gracer_germline.py"),
-    ("anarci", "ANARCI germline", TOOLS / "bench_anarci_germline.py"),
-    ("antpack", "antpack germline", TOOLS / "bench_antpack_germline.py"),
+_GERMLINE_SPECS: list[_Spec] = [
+    ("gracer", "GRACER germline", TOOLS / "bench_gracer_germline.py", ()),
+    ("anarci", "ANARCI germline", TOOLS / "bench_anarci.py", ("--germline",)),
+    ("antpack", "antpack germline", TOOLS / "bench_antpack.py", ("--germline",)),
 ]
 
 _SPEED_TOOL_KEYS = ["gracer", "anarci", "antpack", "immunum", "anarcii"]
@@ -84,13 +85,13 @@ def _forwarded_bench_args(args: argparse.Namespace) -> list[str]:
 # ── speed / germline / regions ────────────────────────────────────────────────
 
 
-def _run_tool_sweep(args: argparse.Namespace, specs: list[tuple[str, str, Path]]) -> None:
+def _run_tool_sweep(args: argparse.Namespace, specs: list[_Spec]) -> None:
     excluded = set(getattr(args, "exclude_tools", ()) or ())
-    for key, banner, script in specs:
+    for key, banner, script, extra in specs:
         if key in excluded:
             print(f"\n=== {banner}: skipped (--exclude-tools) ===", flush=True)
             continue
-        cmd = [sys.executable, str(script), *_forwarded_bench_args(args)]
+        cmd = [sys.executable, str(script), *extra, *_forwarded_bench_args(args)]
         rc = _run_subprocess(cmd, banner)
         if rc != 0:
             print(f"  {banner}: exit {rc} — continuing", file=sys.stderr)
@@ -106,7 +107,7 @@ def _replot(kind: str, args: argparse.Namespace) -> None:
 def cmd_speed(args: argparse.Namespace) -> None:
     specs = _SPEED_SPECS
     if args.anarcii:
-        specs = specs + [("anarcii", "ANARCII", TOOLS / "bench_anarcii.py")]
+        specs = specs + [("anarcii", "ANARCII", TOOLS / "bench_anarcii.py", ())]
     _run_tool_sweep(args, specs)
     _replot("speed", args)
 

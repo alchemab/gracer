@@ -554,8 +554,8 @@ class DomainResult:
         """VHH score from the FR2 hallmark tetrad.
 
         Returns a score in [0, 1], not a probability, where 1 = perfect VHH
-        tetrad (F/E/R/G at IMGT 42/49/50/52) and 0 = perfect classical VH
-        tetrad (V/G/L/W).
+        tetrad (F/E/R at IMGT 42/49/50 and G, L or F at 52) and 0 = perfect
+        classical VH tetrad (V/G/L/W).
         Scored with BLOSUM62 against both references and normalized per position,
         so a single unusual residue can't dominate the four-position average.
         Only defined for heavy chains in IMGT/Kabat/Chothia/Martin schemes;

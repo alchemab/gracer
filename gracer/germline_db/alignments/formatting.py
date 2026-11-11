@@ -101,12 +101,7 @@ def read_alignment(
             try:
                 # Custom FASTA headers may stop after the region (custom_fasta
                 # accepts five fields); a missing partial field is unflagged.
-                if excluded_by_filters(
-                    fields["functionality"],
-                    fields.get("partial", ""),
-                    exclude_pseudogenes,
-                    exclude_partial,
-                ):
+                if excluded_by_filters(fields, exclude_pseudogenes, exclude_partial):
                     continue
                 if set(sequence) - allowed:
                     continue
@@ -313,12 +308,7 @@ def read_nt_alignment(
             fields = dict(zip(IMGT_FIELDS, title.split("|")))
             if "species" not in fields:
                 continue
-            if excluded_by_filters(
-                fields.get("functionality", ""),
-                fields.get("partial", ""),
-                exclude_pseudogenes,
-                exclude_partial,
-            ):
+            if excluded_by_filters(fields, exclude_pseudogenes, exclude_partial):
                 continue
             allele = fields["allele"].strip()
             species_key = label_to_key(fields["species"].strip())

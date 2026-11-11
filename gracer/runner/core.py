@@ -304,7 +304,7 @@ def _prepare_run(
     _maybe_warn_db_version()
     _maybe_warn_empty_filter(call.species, call.chains)
     _maybe_warn_no_c_genes(assign_c_gene, call.species)
-    opts = _NumberOpts(
+    return _NumberOpts(
         call.scheme,
         call.chains,
         assign_germline,
@@ -316,7 +316,6 @@ def _prepare_run(
         mutations,
         top_germlines,
     )
-    return opts
 
 
 def number(

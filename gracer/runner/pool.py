@@ -380,38 +380,30 @@ def _count_input_sequences(input: Any) -> int | None:
 
             return int(pq.ParquetFile(path).metadata.num_rows)
         if suffix in _FASTA_SUFFIXES:
-            # Records are "\n>" plus the one at byte 0. Carry the last byte
+            # Records are "\n>", counting one at byte 0. Carry the last byte
             # between chunks so a delimiter split across the boundary counts.
-            total = 0
-            with open(path, "rb") as fh:
-                prev = b""
-                first = True
-                while True:
-                    chunk = fh.read(1 << 20)
-                    if not chunk:
-                        break
-                    if first and chunk.startswith(b">"):
-                        total += 1
-                    first = False
-                    total += (prev + chunk).count(b"\n>")
-                    prev = chunk[-1:]
+            total, prev = 0, b"\n"
+            for chunk in _read_chunks(path):
+                total += (prev + chunk).count(b"\n>")
+                prev = chunk[-1:]
             return total
         if suffix in (".csv", ".tsv"):  # what the reader takes
-            total = 0
-            with open(path, "rb") as fh:
-                last = b""
-                while True:
-                    chunk = fh.read(1 << 20)
-                    if not chunk:
-                        break
-                    total += chunk.count(b"\n")
-                    last = chunk[-1:]
-            if last and last != b"\n":  # unterminated final line
-                total += 1
-            return max(0, total - 1)  # header
+            total, last = 0, b"\n"
+            for chunk in _read_chunks(path):
+                total += chunk.count(b"\n")
+                last = chunk[-1:]
+            # Plus an unterminated final line, less the header.
+            return max(0, total + (last != b"\n") - 1)
     except Exception:
         return None
     return None
+
+
+def _read_chunks(path: Path) -> Iterator[bytes]:
+    """``path``'s bytes, 1 MiB at a time."""
+    with open(path, "rb") as fh:
+        while chunk := fh.read(1 << 20):
+            yield chunk
 
 
 def _grow_stream_pool(

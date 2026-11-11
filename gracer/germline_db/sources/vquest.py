@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import functools
 import re
-from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +38,7 @@ from .genedb import (
     Buckets,
     Supplied,
     _accumulate_buckets,
+    _by_version,
     _report_supplied,
     _write_buckets,
     unknown_labels,
@@ -202,15 +202,9 @@ def main(
     if not species:
         return [], set()
 
-    # Group items by pinned version so each unique version is resolved once
-    # (mirrors genedb.main). Historical releases mix cleanly in one build.
-    version_items: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for item in species:
-        if isinstance(item, dict):
-            version = item.get("version", "latest")
-            version_items[version].append(item)
-        else:
-            version_items["latest"].append({"label": item})
+    # Each unique version is resolved once. Historical releases mix cleanly
+    # in one build.
+    version_items = _by_version(species)
 
     resolved_by_version: dict[str, tuple[str, str]] = {
         v: resolve_release(None if v == "latest" else v) for v in version_items

@@ -435,16 +435,6 @@ def _nw_jit(seq_enc, pssm, gaps):  # type: ignore[no-untyped-def]
     return best[0], j_path, si_path, st_path
 
 
-def _state_vector_from_paths(
-    j_path: np.ndarray,
-    si_path: np.ndarray,
-    st_path: np.ndarray,
-) -> StateVector:
-    # j_path already has insertion positions shifted (+1) by the Numba kernel,
-    # and st_path uses StateVector's kind codes (0 match, 1 insert, 2 delete).
-    return StateVector(j_path, st_path, si_path)
-
-
 def _profile_nw(seq_enc: np.ndarray, profile: Profile) -> tuple[float, StateVector]:
     """Score and state vector for one sequence against one profile.
 
@@ -453,7 +443,7 @@ def _profile_nw(seq_enc: np.ndarray, profile: Profile) -> tuple[float, StateVect
     entry point the kernel tests call.
     """
     best_score, j_path, si_path, st_path = _nw_jit(seq_enc, profile.pssm, profile.gaps)
-    return float(best_score), _state_vector_from_paths(j_path, si_path, st_path)
+    return float(best_score), StateVector(j_path, st_path, si_path)
 
 
 def _fix_lambda_cdr2_orphan(sv: StateVector) -> None:
@@ -553,7 +543,10 @@ def _best_domain(
             best_paths = (j_path, si_path, st_path)
     if best_paths is None:
         return best_score, None, None
-    return best_score, best_profile, _state_vector_from_paths(*best_paths)
+    # The kernel's paths are already a state vector's arrays: j_path has
+    # insertions shifted (+1), st_path uses StateVector's kind codes.
+    j_path, si_path, st_path = best_paths
+    return best_score, best_profile, StateVector(j_path, st_path, si_path)
 
 
 # HMMER bit-scores are length-normalised by the null model and NW scores are

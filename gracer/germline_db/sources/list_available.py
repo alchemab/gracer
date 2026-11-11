@@ -176,12 +176,7 @@ def list_genedb_available(
         if gene_type is None or not loci:
             continue
         fields = dict(zip(IMGT_FIELDS, parts))
-        if excluded_by_filters(
-            fields.get("functionality", ""),
-            fields.get("partial", ""),
-            exclude_pseudogenes,
-            exclude_partial,
-        ):
+        if excluded_by_filters(fields, exclude_pseudogenes, exclude_partial):
             filtered_out.update(fetch_genedb.matching_labels(species))
             continue
         for label in fetch_genedb.matching_labels(species):

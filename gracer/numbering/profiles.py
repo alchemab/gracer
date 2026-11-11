@@ -156,7 +156,7 @@ def get_filtered_profiles(
 #
 # Note H covers conventional mammalian IGH, camelid VHH, and shark VNAR: all
 # carry chain_type == "H" and are distinguished by species at emit time, not by
-# a distinct bucket here (see domains._VNAR_SPECIES_LABELS for one such split).
+# a distinct bucket here (see loci.VNAR_SPECIES_LABELS for one such split).
 
 CHAIN_BUCKETS: dict[str, frozenset[str]] = {
     "H": frozenset({"H"}),

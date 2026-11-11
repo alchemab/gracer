@@ -158,7 +158,11 @@ def _hmm_align_and_number_worker(
     # each scan leaves its hits as cyclic garbage holding C-side alignment
     # memory. Under the raised worker threshold (_WORKER_GC_THRESHOLD0) few
     # young collections run per task, and that garbage piled up to ~20 MB a
-    # worker. The alignments hold none of it, so collect it here.
+    # worker. The alignments hold none of it, so collect it here. Early 3.14
+    # releases (incremental GC) skip the young generation in gc.collect(1), so
+    # collect it explicitly first; collect(1) still catches hits promoted
+    # during the task on 3.12/3.13.
+    gc.collect(0)
     gc.collect(1)
     results = number_sequences_from_alignment(chunk_seqs, alignments, *opts)
     if emit_rows is not None:

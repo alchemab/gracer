@@ -46,15 +46,6 @@ _Numbered = list[tuple[Any, int | None, int | None]]
 
 valid_schemes = frozenset(SCHEMES)
 
-# Shark IgNAR/VNAR heavy-chain-only domains have a non-canonical framework
-# (deleted CDR2, extra type-1 CDR1–CDR3 disulfide, shorter FR). The Chothia,
-# Kabat, Martin, and AHo schemes all assume a conventional V-Ig CDR1/CDR2/CDR3
-# framework and produce meaningless positions when applied to VNAR. IMGT's
-# gapped position system tolerates the shorter framework enough to give a
-# useful (though still approximate) numbering, so we hard-fail non-IMGT
-# schemes for shark-species hits rather than emit misleading output.
-_VNAR_SPECIES_LABELS = VNAR_SPECIES_LABELS
-
 
 def _validate_scheme(scheme: str) -> str:
     """*scheme* lower-cased, or SchemeError if gracer does not implement it."""
@@ -105,7 +96,7 @@ def scheme_supports_species(scheme: str, species: str, cdr_definition: str | Non
     up front (the CLI does, from --restrict-species) can check first rather
     than get an empty result.
     """
-    return species not in _VNAR_SPECIES_LABELS or (
+    return species not in VNAR_SPECIES_LABELS or (
         scheme.lower() == "imgt" and (cdr_definition or "imgt").lower() == "imgt"
     )
 
@@ -444,7 +435,7 @@ def _apply_germline_layouts(
     check = [
         k
         for k, (t, (numbering, _, _)) in enumerate(zip(todo, numbered))
-        if numbering and t[4]["species"] not in _VNAR_SPECIES_LABELS
+        if numbering and t[4]["species"] not in VNAR_SPECIES_LABELS
     ]
     if not check:
         return
@@ -558,7 +549,7 @@ def number_sequences_from_alignment(
             if (
                 ct == "H"
                 and d_idx == len(state_vectors) - 1
-                and details["species"] not in _VNAR_SPECIES_LABELS
+                and details["species"] not in VNAR_SPECIES_LABELS
             ):
                 motifs = j_cdr3_end_motifs(ct, details["species"])
                 extended = extend_cdr3_to_j_motif(state_vector, seq, motifs)

@@ -225,12 +225,7 @@ def process_custom_fasta(
                 header_skips.append(allele or record_id)
                 continue
 
-            if excluded_by_filters(
-                fields.get("functionality", ""),
-                fields.get("partial", ""),
-                exclude_pseudogenes,
-                exclude_partial,
-            ):
+            if excluded_by_filters(fields, exclude_pseudogenes, exclude_partial):
                 filtered += 1
                 continue
 

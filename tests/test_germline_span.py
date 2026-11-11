@@ -8,7 +8,7 @@ from _data import VH
 
 from gracer import number
 from gracer.annotation import germline
-from gracer.annotation.germline import _best_germlines
+from gracer.annotation.germline import _best_germlines, _identities
 
 # Human light chains whose cut reads were called IGLV2-11*03 / IGKV2-40*02,
 # references that start at IMGT 9 and 19, before identity used the span.
@@ -33,8 +33,9 @@ def test_reference_missing_the_unread_positions_gains_nothing():
     query = _rows("---" + body[3:])
     matrix = _rows(full, partial)
     nongap = (matrix != ord("-")).astype(np.float32)
+    ident = _identities(query, matrix, nongap)
     ((hit, mismatch, row),) = _best_germlines(
-        query, matrix, nongap, [("sp", "V1*01"), ("sp", "V2*01")]
+        query, matrix, [("sp", "V1*01"), ("sp", "V2*01")], ident
     )
     assert (hit.gene, hit.identity, mismatch, row) == ("V1*01", 1.0, 0, 0)
 

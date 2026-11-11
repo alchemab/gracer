@@ -418,28 +418,28 @@ def annotate(
     species = _resolve_species(restrict_species, check_scheme, check_cdr)
     runner_backend = backend.value
 
-    if igblast_mode and scheme_value != "imgt":
-        _err.print(
-            "[yellow]Warning:[/yellow] --scheme is ignored when --backend is 'igblastp' or 'igblastn' "
-            "(IgBLAST does not produce per-residue numbering)."
-        )
-    if igblast_mode and cdr_definition is not None:
-        _err.print(
-            "[yellow]Warning:[/yellow] --cdr-definition is ignored when --backend is 'igblastp' or "
-            "'igblastn' (IgBLAST reports its own IMGT regions)."
-        )
-    if igblast_mode and fill_fwr1:
-        _err.print(
-            "[yellow]Warning:[/yellow] --fill-fwr1 is ignored when --backend is 'igblastp' or 'igblastn'."
-        )
-    if igblast_mode and mutations:
-        _err.print(
-            "[yellow]Warning:[/yellow] --mutations is ignored when --backend is 'igblastp' or 'igblastn'."
-        )
-    if igblast_mode and top_germlines:
-        _err.print(
-            "[yellow]Warning:[/yellow] --top-germlines is ignored when --backend is 'igblastp' or 'igblastn'."
-        )
+    if igblast_mode:
+        ignored = [
+            (
+                "--scheme",
+                scheme_value != "imgt",
+                " (IgBLAST does not produce per-residue numbering)",
+            ),
+            (
+                "--cdr-definition",
+                cdr_definition is not None,
+                " (IgBLAST reports its own IMGT regions)",
+            ),
+            ("--fill-fwr1", fill_fwr1, ""),
+            ("--mutations", mutations, ""),
+            ("--top-germlines", top_germlines, ""),
+        ]
+        for flag, given, why in ignored:
+            if given:
+                _err.print(
+                    f"[yellow]Warning:[/yellow] {flag} is ignored when --backend is 'igblastp' "
+                    f"or 'igblastn'{why}."
+                )
 
     # Stdin streams as a lazy iterator of sequences after a one-line peek for
     # format detection; file paths flow through annotate() untouched.

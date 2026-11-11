@@ -626,6 +626,16 @@ def _label_chains(species: list[Any]) -> "dict[str, frozenset[str] | None]":
     return label_chains
 
 
+def _by_version(species: list[Any]) -> dict[str, list[dict[str, Any]]]:
+    """*species* entries grouped by requested version, so each release is
+    fetched once; a bare label is ``{"label": label}`` at ``"latest"``."""
+    grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for item in species:
+        entry = item if isinstance(item, dict) else {"label": item}
+        grouped[entry.get("version", "latest")].append(entry)
+    return grouped
+
+
 def main(
     species: list[dict[str, Any]] | None = None,
     *,
@@ -667,18 +677,10 @@ def main(
         _report("Done.")
         return [{"label": "*", "version": resolved_date}]
 
-    # Group labels by their requested version to minimise downloads.
-    version_labels: dict[str, list[str]] = defaultdict(list)
-    for item in species:
-        label = item["label"] if isinstance(item, dict) else item
-        version = item.get("version", "latest") if isinstance(item, dict) else "latest"
-        if label not in version_labels[version]:
-            version_labels[version].append(label)
     label_chains = _label_chains(species)
-
     resolved: dict[str, str] = {  # requested_version → resolved_date
-        version: fetch_release(version, {l: label_chains[l] for l in labels})
-        for version, labels in version_labels.items()
+        version: fetch_release(version, {e["label"]: label_chains[e["label"]] for e in entries})
+        for version, entries in _by_version(species).items()
     }
 
     # A locus without V or J is warned about by the build, once every source
@@ -692,12 +694,5 @@ def main(
     # resolved date. Losing `loci` here breaks the `_is_tcr_only` dedup check on
     # rebuild — a Homo sapiens TCR-only gene_db entry would then be dropped
     # because OGRDB covers Homo sapiens IG.
-    out: list[dict[str, str]] = []
-    for item in species:
-        if isinstance(item, dict):
-            entry = dict(item)
-            entry["version"] = resolved[item.get("version", "latest")]
-        else:
-            entry = {"label": item, "version": resolved["latest"]}
-        out.append(entry)
-    return out
+    entries = [item if isinstance(item, dict) else {"label": item} for item in species]
+    return [{**e, "version": resolved[e.get("version", "latest")]} for e in entries]

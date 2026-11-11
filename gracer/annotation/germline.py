@@ -858,33 +858,22 @@ def _top_germlines(
 def _best_germlines(
     query_arr: Any,
     matrix: Any,
-    nongap: Any,
     names: list[tuple[str, str]],
-    exclude: Any = None,
+    ident: Any,
     junction: Any = None,
-    encoding: tuple[Any, Any] | None = None,
-    ident: Any = None,
 ) -> list[tuple[GermlineHit, int, int]]:
     """Best-identity germline per query row: ``(hit, aa_mismatch, row)``.
 
-    Identity is matches over the germline's non-gap positions inside the
-    read's observed span, its first to last residue. Positions a truncated
-    read never covered count against no germline, so a reference that itself
-    starts or ends inside the span the read lacks gains nothing over a full
-    one; a full-length read spans every position. ``nongap`` is
-    the germlines' (n, 128) non-gap mask. Columns in the boolean ``exclude``
-    mask are scored -1 so they never win. ``tied`` lists every germline
-    sharing the best identity, when that identity is above 0. ``junction``,
-    the germlines' (n, 128) junction mask, keeps those columns out of the
-    mismatch count; identity, and so the call, still scores them.
-    ``encoding`` is ``matrix``'s :func:`_encoding`, cached by the caller.
-    ``ident`` is :func:`_identities` already computed by the caller, which
-    also ranks it (see :func:`_top_germlines`).
+    ``ident`` is :func:`_identities` of the rows against ``matrix``: matches
+    over the germline's non-gap positions inside the read's observed span,
+    its first to last residue. Positions a truncated read never covered count
+    against no germline, so a reference that itself starts or ends inside the
+    span the read lacks gains nothing over a full one; a full-length read
+    spans every position. A germline scored -1 never wins. ``tied`` lists
+    every germline sharing the best identity, when that identity is above 0.
+    ``junction``, the germlines' (n, 128) junction mask, keeps those columns
+    out of the mismatch count; identity, and so the call, still scores them.
     """
-    if ident is None:
-        ident = _identities(query_arr, matrix, nongap, encoding)
-    if exclude is not None:
-        ident = np.where(exclude, -1.0, ident)
     best_indices = ident.argmax(axis=1)
     raw_best = ident[np.arange(len(query_arr)), best_indices]
     best_identities = np.maximum(0.0, raw_best)
@@ -927,51 +916,51 @@ def _mutation_list(
     return muts, ambiguous
 
 
-def _assign_v_genes(
-    query_arr: Any,
-    chunk_idx: list[int],
-    results: "list[GermlinesDict]",
-    v_matrix: Any,
-    v_nongap: Any,
-    v_names: list[tuple[str, str]],
-    v_cdr3_len: Any,
-    v_junction: Any,
-    mutations: bool = False,
-    v_encoding: tuple[Any, Any] | None = None,
-    top_germlines: int = 0,
-) -> dict[str, list[tuple[int, int]]]:
-    """
-    Score query_arr against a pre-filtered V germline matrix.
-    Writes v_gene / v_aa_mismatch (and, with ``mutations``, v_mutations /
-    v_mutations_ambiguous; with ``top_germlines``, v_call_top) into
-    results[global_idx] and returns
-    j_groups_by_species: species -> [(chunk_local_idx, global_idx)] for J scoring.
-    Caller is responsible for pre-filtering v_matrix/v_nongap/v_names to the
-    relevant species — no masking is applied here.
-    """
-    j_groups_by_species: dict[str, list[tuple[int, int]]] = defaultdict(list)
-    ident = _identities(query_arr, v_matrix, v_nongap, v_encoding)
-    best = _best_germlines(query_arr, v_matrix, v_nongap, v_names, junction=v_junction, ident=ident)
+def _record_calls(
+    seg: str,
+    query: Any,
+    targets: list[int],
+    results: list[Any],  # GermlinesDict, keyed by seg below
+    ident: Any,
+    germ: dict[str, Any],
+    mutations: bool,
+    top_germlines: int,
+) -> list[GermlineHit | None]:
+    """Write each query row's ``seg`` ("v" or "j") call into
+    ``results[targets[k]]``: the gene, its mismatch count and CDR3 share
+    (and for J its last IMGT position; with ``mutations``, the mutation
+    lists; with ``top_germlines``, the top list). ``germ`` holds the
+    germlines' matrix, names, CDR3 counts and junction mask, row for row with
+    ``ident`` (see :func:`_best_germlines`). Returns each row's hit, None for
+    a row with no germline residue in its span: argmax would name the first
+    allele, a call nothing supports."""
+    names = germ["names"]
+    best = _best_germlines(query, germ["matrix"], names, ident, germ["junction"])
     if top_germlines:
-        for global_idx, top in zip(chunk_idx, _top_germlines(ident, v_names, top_germlines)):
-            results[global_idx]["v_call_top"] = top
-    index = {name: i for i, name in enumerate(v_names)} if mutations else {}
-    for chunk_local_idx, (global_idx, (hit, mismatch, row)) in enumerate(zip(chunk_idx, best)):
+        for t, top in zip(targets, _top_germlines(ident, names, top_germlines)):
+            results[t][f"{seg}_call_top"] = top
+    index = {name: i for i, name in enumerate(names)} if mutations else {}
+    gene_k, mismatch_k, cdr3_k, muts_k, ambiguous_k = (
+        f"{seg}_{key}"
+        for key in ("gene", "aa_mismatch", "cdr3_residues", "mutations", "mutations_ambiguous")
+    )
+    hits: list[GermlineHit | None] = []
+    for k, (t, (hit, mismatch, row)) in enumerate(zip(targets, best)):
         if hit.identity <= 0.0:
-            # No germline residue in the read's span: argmax would name the
-            # first allele, a call nothing supports.
+            hits.append(None)
             continue
-        results[global_idx]["v_gene"] = hit
-        results[global_idx]["v_aa_mismatch"] = mismatch
-        results[global_idx]["v_cdr3_residues"] = int(v_cdr3_len[row])
+        res = results[t]
+        res[gene_k] = hit
+        res[mismatch_k] = mismatch
+        res[cdr3_k] = int(germ["cdr3_len"][row])
+        if seg == "j":
+            res["j_imgt_end"] = int(germ["last"][row])
         if mutations:
-            muts, ambiguous = _mutation_list(
-                query_arr[chunk_local_idx], v_matrix, row, v_junction, hit, index
+            res[muts_k], res[ambiguous_k] = _mutation_list(
+                query[k], germ["matrix"], row, germ["junction"], hit, index
             )
-            results[global_idx]["v_mutations"] = muts
-            results[global_idx]["v_mutations_ambiguous"] = ambiguous
-        j_groups_by_species[hit.species].append((chunk_local_idx, global_idx))
-    return j_groups_by_species
+        hits.append(hit)
+    return hits
 
 
 def _assign_j_genes(
@@ -982,82 +971,43 @@ def _assign_j_genes(
     mutations: bool = False,
     top_germlines: int = 0,
 ) -> None:
-    """
-    Score each species group in j_groups_by_species against J germlines for chain_type,
-    restricted to the V gene's species.
-    Writes j_gene / j_aa_mismatch (and, with ``mutations``, j_mutations /
-    j_mutations_ambiguous; with ``top_germlines``, j_call_top, ranked within
-    the same species, so j_call leads it) into results[global_idx].
-    """
+    """Score each group of query rows in ``j_groups_by_species`` (V species
+    → [(query row, result index)]) against the J germlines of
+    ``chain_type`` from the V call's species only, and record the calls
+    (:func:`_record_calls`); j_call_top ranks within that species, so j_call
+    leads it."""
     j_data = _germline_np.get(("J", chain_type))
     if j_data is None:
         return
-    j_names = j_data["names"]
-    index = {name: i for i, name in enumerate(j_names)} if mutations else {}
-
-    for v_species, species_domain_pairs in j_groups_by_species.items():
-        j_cache_key = (("J", chain_type), frozenset([v_species]))
-        if j_cache_key not in _species_mask_cache:
-            _species_mask_cache[j_cache_key] = np.array(
-                [sp == v_species for sp, _ in j_names], dtype=bool
-            )
-        if not _species_mask_cache[j_cache_key].any():
+    _junction("J", chain_type)  # builds j_data["junction"] on first use
+    for v_species, pairs in j_groups_by_species.items():
+        mask = _species_mask(("J", chain_type), [v_species])
+        if not mask.any():
             # The V species has no J genes for this chain: no J call, rather
             # than an identity-0 allele from another species.
             continue
-        q = query_arr[[li for li, _ in species_domain_pairs]]
-        ident = np.where(
-            _species_mask_cache[j_cache_key],
-            _identities(
-                q,
-                j_data["matrix"],
-                j_data["nongap"],
-                _encoding(j_data["matrix"], ("J", chain_type)),
-            ),
-            -1.0,
+        q = query_arr[[li for li, _ in pairs]]
+        encoding = _encoding(j_data["matrix"], ("J", chain_type))
+        ident = np.where(mask, _identities(q, j_data["matrix"], j_data["nongap"], encoding), -1.0)
+        _record_calls(
+            "j", q, [g for _, g in pairs], results, ident, j_data, mutations, top_germlines
         )
-        best = _best_germlines(
-            q,
-            j_data["matrix"],
-            j_data["nongap"],
-            j_names,
-            junction=_junction("J", chain_type),
-            ident=ident,
-        )
-        if top_germlines:
-            tops = _top_germlines(ident, j_names, top_germlines)
-            for (_, global_idx), top in zip(species_domain_pairs, tops):
-                results[global_idx]["j_call_top"] = top
-        for (local_idx, global_idx), (hit, mismatch, row) in zip(species_domain_pairs, best):
-            if hit.identity <= 0.0:
-                # A read that stops before the J: no call, as for V.
-                continue
-            results[global_idx]["j_gene"] = hit
-            results[global_idx]["j_aa_mismatch"] = mismatch
-            results[global_idx]["j_cdr3_residues"] = int(j_data["cdr3_len"][row])
-            results[global_idx]["j_imgt_end"] = int(j_data["last"][row])
-            if mutations:
-                muts, ambiguous = _mutation_list(
-                    query_arr[local_idx],
-                    j_data["matrix"],
-                    row,
-                    _junction("J", chain_type),
-                    hit,
-                    index,
-                )
-                results[global_idx]["j_mutations"] = muts
-                results[global_idx]["j_mutations_ambiguous"] = ambiguous
 
 
-def _species_rows(key: tuple[str, str], allowed_species: Sequence[str]) -> Any:
-    """Rows of ``_germline_np[key]`` whose species is in *allowed_species*."""
+def _species_mask(key: tuple[str, str], allowed_species: Sequence[str]) -> Any:
+    """Which rows of ``_germline_np[key]`` belong to *allowed_species*, cached."""
     sp_set = frozenset(allowed_species)
     cache_key = (key, sp_set)
     if cache_key not in _species_mask_cache:
         _species_mask_cache[cache_key] = np.array(
             [sp in sp_set for sp, _ in _germline_np[key]["names"]], dtype=bool
         )
-    return np.flatnonzero(_species_mask_cache[cache_key])
+    return _species_mask_cache[cache_key]
+
+
+def _species_rows(key: tuple[str, str], allowed_species: Sequence[str]) -> Any:
+    """Rows of ``_germline_np[key]`` whose species is in *allowed_species*."""
+    return np.flatnonzero(_species_mask(key, allowed_species))
 
 
 def _batch_germline_assignment(
@@ -1100,38 +1050,30 @@ def _batch_germline_assignment(
             by_chain[entry.chain_type].append(idx)
 
     for chain_type, indices in by_chain.items():
-        v_data = _germline_np[("V", chain_type)]
-        sp_indices = _species_rows(("V", chain_type), allowed_species)
-        if not len(sp_indices):
+        rows = _species_rows(("V", chain_type), allowed_species)
+        if not len(rows):
             # No allowed species has V genes for this chain: leave its calls None.
             continue
-
-        v_matrix = v_data["matrix"][sp_indices]
-        v_nongap = v_data["nongap"][sp_indices]
-        v_names = [v_data["names"][i] for i in sp_indices]
-        v_cdr3_len = v_data["cdr3_len"][sp_indices]
-        v_junction = _junction("V", chain_type)[sp_indices]
+        # The allowed species' V germlines, row for row.
+        v_data = _germline_np[("V", chain_type)]
+        v = {key: v_data[key][rows] for key in ("matrix", "nongap", "cdr3_len")}
+        v["names"] = [v_data["names"][i] for i in rows]
+        v["junction"] = _junction("V", chain_type)[rows]
+        v_encoding = _encoding(v["matrix"], (("V", chain_type), frozenset(allowed_species)))
 
         for chunk_start in range(0, len(indices), _chunk):
             chunk_idx = indices[chunk_start : chunk_start + _chunk]
             query_arr = _build_state_matrix([domain_data[i] for i in chunk_idx])
-
-            j_groups_by_species = _assign_v_genes(
-                query_arr,
-                chunk_idx,
-                results,
-                v_matrix,
-                v_nongap,
-                v_names,
-                v_cdr3_len,
-                v_junction,
-                mutations,
-                _encoding(v_matrix, (("V", chain_type), frozenset(allowed_species))),
-                top_germlines,
+            ident = _identities(query_arr, v["matrix"], v["nongap"], v_encoding)
+            v_hits = _record_calls(
+                "v", query_arr, chunk_idx, results, ident, v, mutations, top_germlines
             )
-            _assign_j_genes(
-                query_arr, chain_type, j_groups_by_species, results, mutations, top_germlines
-            )
+            # J is scored within the V call's species.
+            j_groups: dict[str, list[tuple[int, int]]] = defaultdict(list)
+            for k, (i, hit) in enumerate(zip(chunk_idx, v_hits)):
+                if hit is not None:
+                    j_groups[hit.species].append((k, i))
+            _assign_j_genes(query_arr, chain_type, j_groups, results, mutations, top_germlines)
             if fill_fwr1:
                 for k, i in enumerate(chunk_idx):
                     hit = results[i]["v_gene"]
@@ -1158,19 +1100,16 @@ def _batch_germline_assignment(
             continue
         v_species = v_hit.species
         if cdr3_aa and assign_d_gene and chain_type in _D_CHAINS:
-            d1, d2 = _score_d_genes(cdr3_aa, chain_type, v_species, v_tail, j_head)
-            if d1 is not None:
-                results[idx]["d_gene"] = GermlineHit(v_species, d1.allele, d1.identity, d1.tied)
-                results[idx]["d_region_seq"] = d1.window
-                results[idx]["d_aa_mismatch"] = round((1 - d1.identity) * len(d1.window))
-                results[idx]["d_frame"] = d1.frame
-                if d2 is not None:
-                    results[idx]["d2_gene"] = GermlineHit(
-                        v_species, d2.allele, d2.identity, d2.tied
-                    )
-                    results[idx]["d2_region_seq"] = d2.window
-                    results[idx]["d2_aa_mismatch"] = round((1 - d2.identity) * len(d2.window))
-                    results[idx]["d2_frame"] = d2.frame
+            res: Any = results[idx]
+            d_hits = _score_d_genes(cdr3_aa, chain_type, v_species, v_tail, j_head)
+            # D2 only beside a D call.
+            for prefix, d in zip(("d", "d2"), d_hits):
+                if d is None:
+                    break
+                res[f"{prefix}_gene"] = GermlineHit(v_species, d.allele, d.identity, d.tied)
+                res[f"{prefix}_region_seq"] = d.window
+                res[f"{prefix}_aa_mismatch"] = round((1 - d.identity) * len(d.window))
+                res[f"{prefix}_frame"] = d.frame
         if assign_c_gene and c_tail_aa:
             c_allele, c_id, c_seq, c_tied = _score_c_gene(c_tail_aa, chain_type, v_species)
             if c_allele is not None:

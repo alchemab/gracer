@@ -4,6 +4,7 @@ and region vocabularies, the J motif that marks IMGT 118, and the header
 gracer writes for every record."""
 
 import re
+from collections.abc import Mapping
 
 # The J motif whose first residue is IMGT 118, in the order to try them: the
 # canonical W/F-G-x-G, then the W/F-x-x-G some J genes carry instead (human
@@ -119,10 +120,11 @@ def partial_excluded(partial: str, mode: str) -> bool:
 
 
 def excluded_by_filters(
-    functionality: str, partial: str, exclude_pseudogenes: bool, exclude_partial: str
+    fields: Mapping[str, str], exclude_pseudogenes: bool, exclude_partial: str
 ) -> bool:
-    """Whether the build filters drop a record with these IMGT functionality
-    and partial fields. The one rule for amino-acid, nucleotide and custom
+    """Whether the build filters drop a record with these IMGT header
+    ``fields`` (see :data:`IMGT_FIELDS`); a missing functionality or partial
+    field reads as empty. The one rule for amino-acid, nucleotide and custom
     FASTA records, so every germline section of a build keeps the same alleles.
 
     IMGT functionality: "F" = functional; "(F)" and "[F]" = functional with
@@ -130,6 +132,7 @@ def excluded_by_filters(
     still functional; "P" = pseudogene, "ORF" = open reading frame. V-QUEST
     ships ~93% of Chondrichthyes IGHV as "(F)".
     """
+    functionality = fields.get("functionality", "")
     if exclude_pseudogenes and functionality.strip().strip("()[]") != "F":
         return True
-    return partial_excluded(partial, exclude_partial)
+    return partial_excluded(fields.get("partial", ""), exclude_partial)

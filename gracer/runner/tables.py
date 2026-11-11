@@ -10,14 +10,8 @@ from typing import Any, Callable, Iterable, Iterator
 
 from ..exceptions import GracerWarning
 from ..io import _check_not_input, _infer_output_format, _iter_id_seq_pairs
-from ..models import SequenceResult
 from ..output.parallel_writer import _RowBatch, write_row_batches
-from ..output.writers import (
-    airr_csv_output,
-    airr_parquet_output,
-    airr_tsv_output,
-    to_dataframe,
-)
+from ..output.writers import _row_batches, to_dataframe
 from .core import _stream_iter, _validate_call, _validate_top_germlines, stream
 from .pool import _count_input_sequences
 
@@ -115,36 +109,14 @@ def number_dataframe(
     return merged.reset_index(drop=True)
 
 
-# Ticks per batch: the hmmer/nw path hands the writer whole _RowBatch objects,
-# so batch_size (default 2_000) is the natural granularity.
+# Ticks per batch, in input sequences: a sequence's rows are its domains.
 def _tick_batches(
     batches: "Iterator[_RowBatch]",
     progress: "Callable[[int], None]",
 ) -> "Iterator[_RowBatch]":
     for batch in batches:
         yield batch
-        # Input sequences, not rows: a sequence's rows are its domains.
         progress(len(batch.order))
-
-
-# Ticks in fixed chunks so the callback overhead stays negligible on the
-# per-result igblast path.
-_PROGRESS_TICK = 500
-
-
-def _tick_results(
-    results: "Iterator[SequenceResult]",
-    progress: "Callable[[int], None]",
-) -> "Iterator[SequenceResult]":
-    pending = 0
-    for res in results:
-        yield res
-        pending += 1
-        if pending >= _PROGRESS_TICK:
-            progress(pending)
-            pending = 0
-    if pending:
-        progress(pending)
 
 
 def annotate(
@@ -181,9 +153,8 @@ def annotate(
     compute; the writer's spilled row parts add O(50k) rows.
 
     ``progress``, if given, is called with the number of input sequences
-    finished since the last call — once per batch on the hmmer/nw path, in
-    fixed ticks on the igblast path. This is what lets the CLI show a progress
-    display without rebuilding the pipeline.
+    finished since the last call, once per batch. This is what lets the CLI
+    show a progress display without rebuilding the pipeline.
 
     A ``cdr_definition`` implies ``annotate_regions``: the definition only
     changes the region columns.
@@ -200,14 +171,15 @@ def annotate(
         input, backend, scheme, restrict, cdr_definition, species, batch_size, ncpu, score_threshold
     )
 
+    pairs = _iter_id_seq_pairs(input, sequence_column)
+    pool_holder: dict[str, Any] = {}
+    batches: Iterator[_RowBatch]
     if backend in ("hmmer", "nw"):
         # Rows are built inside the pool workers and only bookkeeping, a
         # pickle spill and the final (pooled) formatting run on the main
-        # process; see parallel_writer.write_row_batches. Output is byte-identical to
-        # the SequenceResult path below, which igblast still uses.
-        pool_holder: dict[str, Any] = {}
+        # process; see parallel_writer.write_row_batches.
         batches = _stream_iter(
-            _iter_id_seq_pairs(input, sequence_column),
+            pairs,
             call,
             assign_germline=assign_germline,
             assign_d_gene=assign_d_gene,
@@ -220,30 +192,16 @@ def annotate(
             _total_hint=_count_input_sequences(input),
             _pool_holder=pool_holder,
         )
-        if progress is not None:
-            batches = _tick_batches(batches, progress)
-        try:
-            write_row_batches(
-                batches,
-                outfile,
-                fmt,
-                pool_holder=pool_holder,
-            )
-        finally:
-            pool = pool_holder.get("pool")
-            if pool is not None:
-                pool.terminate()
-                pool.join()
-        return
-
-    writer = {
-        "tsv": airr_tsv_output,
-        "csv": airr_csv_output,
-        "parquet": airr_parquet_output,
-    }[fmt]
-
-    # igblast reads none of the numbering options.
-    results = _stream_iter(_iter_id_seq_pairs(input, sequence_column), call, batch_size=batch_size)
+    else:
+        # igblast reads none of the numbering options; its results become the
+        # same batches on the main process.
+        batches = _row_batches(_stream_iter(pairs, call, batch_size=batch_size), annotate_regions)
     if progress is not None:
-        results = _tick_results(results, progress)
-    writer(results, outfile, annotate_regions=annotate_regions)
+        batches = _tick_batches(batches, progress)
+    try:
+        write_row_batches(batches, outfile, fmt, pool_holder=pool_holder)
+    finally:
+        pool = pool_holder.get("pool")
+        if pool is not None:
+            pool.terminate()
+            pool.join()

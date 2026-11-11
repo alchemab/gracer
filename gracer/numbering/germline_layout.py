@@ -45,6 +45,7 @@ only the rest reach this module.
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from collections.abc import Sequence
 from typing import Any
 
@@ -89,29 +90,38 @@ _Layout = dict[int, tuple[int, bool]]
 _IN_CDR_MASK = np.zeros(_V_LAST + 2, dtype=bool)
 for _lo, _hi in _CDRS:
     _IN_CDR_MASK[_lo : _hi + 1] = True
+_IN_CDR: list[bool] = _IN_CDR_MASK.tolist()
 
 
 def _score(layout: _Layout, seq: Any, row: Any) -> int:
     """Residues identical to the allele minus ``_FW_INDEL`` per framework
     indel against it, over IMGT 1-104. A framework indel is an inserted residue outside the CDRs, a
     residue on a framework column the allele gaps, or a framework column the
-    allele fills left empty between the layout's first and last residues."""
-    n = len(layout)
-    idx = np.fromiter(layout, dtype=np.intp, count=n)
-    col = np.fromiter((c for c, _ in layout.values()), dtype=np.intp, count=n)
-    ins = np.fromiter((i for _, i in layout.values()), dtype=bool, count=n)
-    v = col <= _V_LAST
-    idx, col, ins = idx[v], col[v], ins[v]
-    fw = int((~(_IN_CDR_MASK[col[ins]] | _IN_CDR_MASK[col[ins] - 1])).sum())
-    on, at = col[~ins], idx[~ins]
-    allele = row[on - 1]
-    gap = allele == GAP_BYTE
-    fw += int((gap & ~_IN_CDR_MASK[on]).sum())
-    matches = int((~gap & (allele == seq[at])).sum())
-    if on.size:
-        span = np.arange(on.min(), on.max() + 1)
-        empty = ~np.isin(span, on) & (row[span - 1] != GAP_BYTE) & ~_IN_CDR_MASK[span]
-        fw += int(empty.sum())
+    allele fills left empty between the layout's first and last residues.
+
+    Plain Python over bytes: a layout is ~100 residues, where numpy's per-call
+    overhead made this ~2.7x slower."""
+    s, r = seq.tobytes(), row.tobytes()
+    fw = matches = 0
+    on: set[int] = set()
+    for i, (c, ins) in layout.items():
+        if c > _V_LAST:
+            continue
+        if ins:
+            if not (_IN_CDR[c] or _IN_CDR[c - 1]):
+                fw += 1
+            continue
+        on.add(c)
+        allele = r[c - 1]
+        if allele == GAP_BYTE:
+            if not _IN_CDR[c]:
+                fw += 1
+        elif allele == s[i]:
+            matches += 1
+    if on:
+        for c in range(min(on), max(on) + 1):
+            if c not in on and r[c - 1] != GAP_BYTE and not _IN_CDR[c]:
+                fw += 1
     return matches - _FW_INDEL * fw
 
 
@@ -216,7 +226,7 @@ def _layout(
     first_i, first_col = anchors[0]
     numbered = [i for i, (c, _) in current.items() if c < first_col and i < first_i]
     start = min(numbered) if numbered else first_i
-    lead_cols = [c for c in filled if c < first_col]
+    lead_cols = filled[: bisect_left(filled, first_col)]
     room = len(lead_cols) - (first_i - start)
     if room > 0:
         start = max(first_free, start - room)
@@ -226,7 +236,7 @@ def _layout(
             return None
         layout.update(lead)
     for (a_i, a_col), (b_i, b_col) in zip(anchors, anchors[1:]):
-        cols = [c for c in filled if a_col < c < b_col]
+        cols = filled[bisect_right(filled, a_col) : bisect_left(filled, b_col)]
         part = _segment(range(a_i + 1, b_i), cols, seq, row, leading=False)
         if part is None:
             return None

@@ -41,11 +41,16 @@ dependencies = [
     "typer>=0.20.1",
     "pyyaml>=6.0.3",
     "requests>=2.32.4",
+    # Imported directly (sources/_http.py), so declared rather than left to
+    # requests; 2.6.3 is the floor the 2026-11 security audit (F45) set.
+    "urllib3>=2.6.3",
     "rich>=14.3.4",
     # Floors are the oldest releases with Python 3.12 wheels, and CI's
     # lowest-direct job runs the suite against exactly these.
     "pandas>=2.1.1",
-    "pyarrow>=14",
+    # 14.0.1, not 14: 14.0.0 unpickles extension-type metadata on read
+    # (CVE-2023-47248), and Parquet input can come from a third party.
+    "pyarrow>=14.0.1",
     "numpy>=1.26",
     "numba>=0.59",
 ]
@@ -53,7 +58,8 @@ dependencies = [
 [project.optional-dependencies]
 # ruff is pinned exactly: its formatter style changes between releases, and CI
 # and every editor must produce the same output.
-dev = ["pytest>=8", "pytest-cov>=7", "mypy>=1.14", "ruff==0.17.0"]
+# pytest 9.0.3 fixes the predictable /tmp/pytest-of-<user> (CVE-2025-71176).
+dev = ["pytest>=9.0.3", "pytest-cov>=7", "mypy>=1.14", "ruff==0.17.0"]
 # Benchmark dependencies (anarcii, immunum, antpack, matplotlib, psutil) are pinned
 # in benchmarks/requirements.txt and intentionally excluded from published metadata
 # — PyPI users never run the comparison benchmarks; devs clone the repo and install
@@ -64,6 +70,11 @@ Homepage = "https://github.com/alchemab/gracer"
 
 [project.scripts]
 gracer = "gracer.cli.__main__:main"
+
+[tool.uv]
+# uv.lock does not lock build requirements, so pin setuptools for `uv sync`
+# and `uv build`; bump it deliberately rather than taking each new release.
+build-constraint-dependencies = ["setuptools==84.2.1"]
 
 [tool.pytest.ini_options]
 markers = [

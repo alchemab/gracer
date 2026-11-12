@@ -383,7 +383,7 @@ def dataframe(cols: Columns, meta_cols: list[str], pos_cols: list[str]) -> "pd.D
         values = cols.meta[c]
         if c == "sequence_id":
             # Input positions, or to_dataframe()'s seq_ids, which may be strings.
-            ints = all(isinstance(v, int) for v in values)
+            ints = all(isinstance(v, (int, np.integer)) for v in values)
             data[c] = pd.array(values, dtype="Int64" if ints else "string")
         else:
             data[c] = pd.array(values, dtype=_PANDAS_DTYPE[META_SCHEMA.get(c, _STR)])

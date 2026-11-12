@@ -20,17 +20,22 @@ twice:
 
 - ``preset``: unrestricted, against the ``vertebrate`` preset;
 - ``own``: against the all-species database restricted to its own species,
-  the control for what the species' own germlines would give.
+  the control for what the species' own germlines would give;
+- ``anarcii`` (with ``--anarcii``): ANARCII's antibody accuracy model on CPU,
+  the alignment-free tool whose premise is that alignment fails on species
+  missing from its reference. Scored on the same domains by the same rule; a
+  residue it leaves unnumbered counts as wrong, like one the HMM leaves out.
 
 Per domain: found (any domain returned), same chain type, exact (every scored
 residue numbered at its true position), wrong residues (true
 residues missing from the domain or at another position), and, for the preset,
 the panel species whose HMM scored best.
 
-Usage (from the repo root):
+Usage (from the repo root; ``--anarcii`` needs the benchmark environment):
     python benchmarks/qualitative/vertebrate_preset_mining.py
     python benchmarks/qualitative/vertebrate_preset_mining.py --skip-build
     python benchmarks/qualitative/vertebrate_preset_mining.py --skip-build --mutation-rate 0.1
+    python benchmarks/qualitative/vertebrate_preset_mining.py --skip-build --anarcii
 """
 
 from __future__ import annotations
@@ -181,10 +186,36 @@ def _labels(domain) -> dict[int, str]:
     return out
 
 
+def _anarcii_rows(domains: list[dict], ncpu: int) -> list:
+    """Number *domains* with ANARCII, in the same row format as the HMM modes."""
+    from anarcii import Anarcii
+
+    model = Anarcii(seq_type="antibody", mode="accuracy", cpu=True, ncpu=ncpu, verbose=False)
+    out = model.number([(str(i), d["sequence"]) for i, d in enumerate(domains)])
+    rows = []
+    for i in range(len(domains)):
+        r = out.get(str(i))
+        if r is None or r.get("error") or not r.get("numbering"):
+            rows.append(None)
+            continue
+        labels = {}
+        idx = r["query_start"]
+        for (pos, ins), aa in r["numbering"]:
+            if aa == "-":
+                continue
+            labels[idx] = f"{pos}{ins.strip()}"
+            idx += 1
+        rows.append({"chain_type": r["chain_type"], "hmm_species": None, "labels": labels})
+    return rows
+
+
 def worker(domains_path: Path, out_path: Path, mode: str, ncpu: int) -> None:
     from gracer import number
 
     domains = json.loads(domains_path.read_text())
+    if mode == "anarcii":
+        out_path.write_text(json.dumps(_anarcii_rows(domains, ncpu)))
+        return
     if mode == "preset":
         groups = {None: list(range(len(domains)))}
     else:
@@ -272,7 +303,10 @@ def main() -> None:
     parser.add_argument(
         "--mutation-rate", type=float, default=0.0, help="Share of V residues substituted"
     )
-    parser.add_argument("--worker", choices=["preset", "own"], help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--anarcii", action="store_true", help="Also number every domain with ANARCII"
+    )
+    parser.add_argument("--worker", choices=["preset", "own", "anarcii"], help=argparse.SUPPRESS)
     args = parser.parse_args()
 
     if args.worker:  # --workdir is the caller's output directory here
@@ -291,7 +325,8 @@ def main() -> None:
     domains_path.write_text(json.dumps(domains))
     print(f"{len(domains)} test domains from {len({d['species'] for d in domains})} species")
 
-    hits = {mode: run_mode(args.workdir, out_dir, mode, args.ncpu) for mode in ("preset", "own")}
+    modes = ["preset", "own"] + (["anarcii"] if args.anarcii else [])
+    hits = {mode: run_mode(args.workdir, out_dir, mode, args.ncpu) for mode in modes}
     rows = []
     for i, d in enumerate(domains):
         row = {k: d[k] for k in ("species", "chain", "v_allele", "j_allele")}
@@ -305,32 +340,32 @@ def main() -> None:
 
     def summarise(g: pd.DataFrame) -> pd.Series:
         nearest = Counter(g["preset_hmm_species"].dropna()).most_common(1)
-        return pd.Series(
-            {
-                "domains": len(g),
-                "found, preset": int(g["preset_found"].sum()),
-                "found, own": int(g["own_found"].sum()),
-                "exact, preset": int(g["preset_exact"].sum()),
-                "exact, own": int(g["own_exact"].sum()),
-                "wrong residues, preset": int(g["preset_wrong"].sum()),
-                "wrong residues, own": int(g["own_wrong"].sum()),
-                "chain type kept, preset": int(g["preset_same_chain"].sum()),
-                "nearest panel HMM": nearest[0][0] if nearest else None,
-            }
-        )
+        s: dict = {"domains": len(g)}
+        for metric, col in (("found", "found"), ("exact", "exact"), ("wrong residues", "wrong")):
+            for mode in modes:
+                s[f"{metric}, {mode}"] = int(g[f"{mode}_{col}"].sum())
+        s["chain type kept, preset"] = int(g["preset_same_chain"].sum())
+        if "anarcii" in modes:
+            s["chain type kept, anarcii"] = int(g["anarcii_same_chain"].sum())
+        s["nearest panel HMM"] = nearest[0][0] if nearest else None
+        return pd.Series(s)
 
     by_species = per_domain.groupby(["species", "chain"]).apply(summarise).reset_index()
     total = summarise(per_domain)
     by_species.to_csv(out_dir / "summary.csv", index=False)
+    names = {"preset": "preset", "own": "own species", "anarcii": "ANARCII"}
+    kept = {m: total.get(f"chain type kept, {m}", "—") for m in modes}
     lines = [
         f"{len(per_domain)} domains, {per_domain['species'].nunique()} species outside the panel",
         "",
-        "| | preset | own species |",
-        "| --- | ---: | ---: |",
-        f"| found | {total['found, preset']} | {total['found, own']} |",
-        f"| exact | {total['exact, preset']} | {total['exact, own']} |",
-        f"| wrong residues | {total['wrong residues, preset']} | {total['wrong residues, own']} |",
-        f"| chain type kept | {total['chain type kept, preset']} | — |",
+        "| | " + " | ".join(names[m] for m in modes) + " |",
+        "| --- | " + " | ".join("---:" for _ in modes) + " |",
+        "| found | " + " | ".join(str(total[f"found, {m}"]) for m in modes) + " |",
+        "| exact | " + " | ".join(str(total[f"exact, {m}"]) for m in modes) + " |",
+        "| wrong residues | "
+        + " | ".join(str(total[f"wrong residues, {m}"]) for m in modes)
+        + " |",
+        "| chain type kept | " + " | ".join(str(kept[m]) for m in modes) + " |",
         "",
         _markdown(by_species),
     ]

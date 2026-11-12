@@ -38,6 +38,10 @@ accepted domain:
 Usage (from repo root):
     python benchmarks/qualitative/junction_ii_sensitivity.py
     python benchmarks/qualitative/junction_ii_sensitivity.py --n 5000 --variants genedb_full ogrdb
+
+JII_CROSS_SPECIES_DB and JII_OGRDB_DB, if set, point the ``multi`` and ``ogrdb``
+variants at prebuilt database directories (any ``GRACER_DB_DIR``) instead of the
+ones ``cross_species_numbering.py`` builds under ``results/``.
 """
 
 from __future__ import annotations
@@ -68,7 +72,12 @@ from gracer.paths import DB_DIR  # noqa: E402
 
 RESULTS_DIR = Path(__file__).parent / "results"
 WORKDIR = RESULTS_DIR / "junction_ii"
-CROSS_SPECIES_DB = RESULTS_DIR / "cross_species" / "pkg" / "gracer" / "build_database" / "database"
+CROSS_SPECIES_DB = Path(
+    os.environ.get(
+        "JII_CROSS_SPECIES_DB",
+        RESULTS_DIR / "cross_species" / "database",
+    )
+)
 
 II_GRID: list[float | None] = [
     None,
@@ -145,9 +154,11 @@ def _load_hmms(db_dir: Path, chains: str) -> list[pyhmmer.plan7.HMM]:
 def _ogrdb_db() -> Path:
     from cross_species_numbering import build_isolated
 
-    db = WORKDIR / "ogrdb" / "pkg" / "gracer" / "build_database" / "database"
+    if "JII_OGRDB_DB" in os.environ:
+        return Path(os.environ["JII_OGRDB_DB"])
+    db = WORKDIR / "ogrdb" / "database"
     if not (db / "hmms" / "germline.hmm").exists():
-        build_isolated(
+        db = build_isolated(
             WORKDIR / "ogrdb",
             {
                 "schema_version": 1,

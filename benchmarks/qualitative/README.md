@@ -71,7 +71,8 @@ which change.
 | `species_preclassifier.py` | Species narrowing of the unrestricted HMMER scan: how far below the top ungapped score the full scan's winning species sits, profiles kept per margin, and (`--identity`) output with narrowing on vs off | regression check, not in the paper |
 | `preclassifier_equivalence.py` | Numbers OAS heavy/kappa/lambda/paired, PLAbDab-nano VHH and OTS TCR with the chain-class pre-filter on and off and compares every domain, call and bit score | Supplementary Section S1 |
 | `v_call_label_ties.py` | Resolves GRACER's and ANARCI's V labels on `paired` to germline proteins: gene-level, allele-level and gene-or-same-sequence agreement | Supplementary Section S8 |
-| `cross_species_numbering.py` | Leave-one-species-out: builds an 11-species GENE-DB + OGRDB database in an isolated package copy and compares numbering under each `species=` restriction with the source species' own HMMs | not reported in the paper |
+| `cross_species_numbering.py` | Leave-one-species-out: builds an 11-species GENE-DB + OGRDB database into its own `GRACER_DB_DIR` and compares numbering under each `species=` restriction with the source species' own HMMs | not reported in the paper |
+| `vertebrate_preset_mining.py` | Numbers germline V+J joins of the 21 IMGT/GENE-DB species the `vertebrate` preset lacks, against the preset and against each species' own germlines; `--mutation-rate` substitutes V residues, `--anarcii` adds ANARCII's accuracy model on the same domains, scored by the same rule | Supplementary Section S17 |
 
 Three scripts change gracer's HMM tuning by editing module globals in
 `gracer.numbering.hmm`: `long_cdr3_failure_rate.py`,

@@ -3,20 +3,15 @@ Compare V-gene assignment quality on OAS bulk heavy chains when GRACER is built
 from OGRDB-only vs IMGT/GENE-DB-only human germline sources.
 
 Workflow:
-  1. Back up the existing gracer/germline_db/database/ to a temporary location.
-  2. Build OGRDB-only human-IGH database  -> database_ogrdb_human/
-  3. Build GENE-DB-only human-IGH database -> database_genedb_human/
-  4. Restore the original database/.
-  5. For each snapshot, in an isolated subprocess: swap database/ to point at the
-     snapshot, run GRACER over the OAS heavy bulk dataset, write per-sequence
-     CSV with v_call, v_pident, j_call, j_pident.
-  6. Compare the two CSVs: coverage, % identity distribution, high-quality rate,
+  1. Build the OGRDB-only and GENE-DB-only human databases into
+     snapshots/ogrdb_human/ and snapshots/genedb_human/ through GRACER_DB_DIR.
+  2. For each snapshot, in a subprocess with GRACER_DB_DIR pointing at it, run
+     GRACER over the dataset and write a per-sequence CSV with v_call,
+     v_pident, j_call, j_pident.
+  3. Compare the two CSVs: coverage, % identity distribution, high-quality rate,
      gene-level disagreement.
 
-Safety: the user's original database/ is preserved in a backup directory for the
-duration of the run and restored in a finally block. The script aborts up front
-if a stale backup or stale snapshot directory is present, to avoid clobbering
-work from a prior interrupted run.
+The installed database is never touched.
 
 Usage (from repo root):
     python benchmarks/databases/bench_ogrdb_vs_genedb.py
@@ -28,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -38,10 +34,6 @@ BENCH_DIR = REPO_ROOT / "benchmarks"
 CONFIG_DIR = Path(__file__).parent / "configs"
 RESULTS_DIR = Path(__file__).parent / "results"
 SNAPSHOT_DIR = Path(__file__).parent / "snapshots"
-
-GRACER_PKG_DIR = REPO_ROOT / "gracer"
-DB_DIR = GRACER_PKG_DIR / "build_database" / "database"
-DB_BACKUP_DIR = GRACER_PKG_DIR / "build_database" / "database.bench_backup"
 
 SOURCES = {
     "ogrdb": {
@@ -68,46 +60,6 @@ def _split_calls(call: str | None) -> list[str]:
     return [a.strip() for a in str(call).split(",") if a.strip()]
 
 
-# ── Database directory management ────────────────────────────────────────────
-
-
-def _swap_in(snapshot: Path) -> None:
-    """Make database/ a symlink to the given snapshot. Assumes database/ is gone."""
-    if DB_DIR.exists() or DB_DIR.is_symlink():
-        raise RuntimeError(f"refuse to overwrite {DB_DIR} (caller must clear it first)")
-    DB_DIR.symlink_to(snapshot.resolve(), target_is_directory=True)
-
-
-def _clear_db() -> None:
-    """Remove database/ if it is a symlink, directory, or absent."""
-    if DB_DIR.is_symlink():
-        DB_DIR.unlink()
-    elif DB_DIR.exists():
-        shutil.rmtree(DB_DIR)
-
-
-def _backup_db() -> None:
-    """Move the user's real database/ aside so build/swap operations are safe."""
-    if DB_BACKUP_DIR.exists():
-        raise RuntimeError(
-            f"stale backup at {DB_BACKUP_DIR} — a prior run was interrupted. "
-            f"Inspect, restore manually if needed, then remove the backup directory."
-        )
-    if DB_DIR.is_symlink():
-        # Already a symlink (e.g. a previous run left things mid-swap). Just unlink.
-        DB_DIR.unlink()
-        return
-    if DB_DIR.exists():
-        DB_DIR.rename(DB_BACKUP_DIR)
-
-
-def _restore_db() -> None:
-    """Restore the original database/ from backup (idempotent)."""
-    _clear_db()
-    if DB_BACKUP_DIR.exists():
-        DB_BACKUP_DIR.rename(DB_DIR)
-
-
 # ── Build phase ──────────────────────────────────────────────────────────────
 
 
@@ -124,23 +76,16 @@ def build_snapshots(force: bool) -> None:
                     f"[build] reusing existing snapshot {meta['snapshot']} (use --force-build to rebuild)"
                 )
 
-    _backup_db()
-    try:
-        for name, meta in SOURCES.items():
-            if meta["snapshot"].exists():
-                continue
-            print(f"[build] {name}: building from {meta['config'].name}")
-            _clear_db()
-            subprocess.run(
-                ["gracer", "db", "build", "--build-config", str(meta["config"]), "--force"],
-                check=True,
-            )
-            if not DB_DIR.exists():
-                raise RuntimeError(f"build for {name} did not produce {DB_DIR}")
-            shutil.move(str(DB_DIR), str(meta["snapshot"]))
-            print(f"[build] {name}: snapshot saved to {meta['snapshot']}")
-    finally:
-        _restore_db()
+    for name, meta in SOURCES.items():
+        if meta["snapshot"].exists():
+            continue
+        print(f"[build] {name}: building from {meta['config'].name}")
+        subprocess.run(
+            ["gracer", "db", "build", "--build-config", str(meta["config"]), "--force"],
+            check=True,
+            env={**os.environ, "GRACER_DB_DIR": str(meta["snapshot"].resolve())},
+        )
+        print(f"[build] {name}: snapshot saved to {meta['snapshot']}")
 
 
 # ── Inference phase ──────────────────────────────────────────────────────────
@@ -218,22 +163,20 @@ def run_inference(source: str, dataset: str, n: int, ncpu: int, out_csv: Path) -
 
     restrict = {"oas_heavy": ["H"], "paired": ["H", "K", "L"]}.get(dataset)
 
-    _backup_db()
-    try:
-        _clear_db()
-        _swap_in(meta["snapshot"])
-        print(f"[infer] {source}: database/ -> {meta['snapshot'].name}")
-        script = INFERENCE_SCRIPT.format(
-            bench_dir=str(BENCH_DIR),
-            dataset=dataset,
-            n=n,
-            ncpu=ncpu,
-            out_csv=str(out_csv),
-            restrict=restrict,
-        )
-        subprocess.run([sys.executable, "-c", script], check=True)
-    finally:
-        _restore_db()
+    print(f"[infer] {source}: GRACER_DB_DIR -> {meta['snapshot'].name}")
+    script = INFERENCE_SCRIPT.format(
+        bench_dir=str(BENCH_DIR),
+        dataset=dataset,
+        n=n,
+        ncpu=ncpu,
+        out_csv=str(out_csv),
+        restrict=restrict,
+    )
+    subprocess.run(
+        [sys.executable, "-c", script],
+        check=True,
+        env={**os.environ, "GRACER_DB_DIR": str(meta["snapshot"].resolve())},
+    )
 
 
 # ── Comparison ───────────────────────────────────────────────────────────────

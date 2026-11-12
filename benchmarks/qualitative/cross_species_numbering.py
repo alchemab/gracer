@@ -24,10 +24,9 @@ Each metric is reported for every reference-numbered sequence ("all") and for
 those whose reference numbering reaches the end of FWR4 ("complete"), which
 drops reads that stop in or just after the J region.
 
-Isolation: ``gracer db build`` writes into the package directory, so the build
-goes into a copy of the ``gracer`` package under ``--workdir`` and every
-gracer call runs in a subprocess with that copy first on ``PYTHONPATH``. The
-production database is never touched.
+Isolation: the build and every gracer call run in a subprocess with
+``GRACER_DB_DIR`` set to ``<workdir>/database``, so the production database is
+never touched.
 
 Usage (from repo root):
     python benchmarks/qualitative/cross_species_numbering.py
@@ -39,7 +38,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -109,26 +107,19 @@ def _conditions(ref: str, tests: list[str]) -> dict[str, list[str]]:
 
 def _env(workdir: Path) -> dict[str, str]:
     env = os.environ.copy()
-    env["PYTHONPATH"] = str(workdir / "pkg")
+    env["GRACER_DB_DIR"] = str((workdir / "database").resolve())
     return env
 
 
 def build_isolated(workdir: Path, cfg: dict) -> Path:
-    """Build *cfg* into a private copy of the gracer package under *workdir*.
+    """Build *cfg* into ``<workdir>/database`` and return that directory.
 
-    Returns the copy's database directory. Run gracer against it with
-    ``_env(workdir)``; the production database is never touched.
+    Run gracer against it with ``_env(workdir)``; the production database is
+    never touched.
     """
     import yaml
 
-    pkg = workdir / "pkg"
-    if pkg.exists():
-        shutil.rmtree(pkg)
-    shutil.copytree(
-        REPO_ROOT / "gracer",
-        pkg / "gracer",
-        ignore=shutil.ignore_patterns("__pycache__", "database", "*.nbi", "*.nbc"),
-    )
+    workdir.mkdir(parents=True, exist_ok=True)
     cfg_path = workdir / "build_config.yml"
     cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False))
     subprocess.run(
@@ -146,7 +137,7 @@ def build_isolated(workdir: Path, cfg: dict) -> Path:
         cwd=workdir,
         env=_env(workdir),
     )
-    return pkg / "gracer" / "build_database" / "database"
+    return workdir / "database"
 
 
 def build(workdir: Path) -> None:
@@ -166,7 +157,7 @@ def build(workdir: Path) -> None:
     )
 
 
-# ── Worker (runs inside the isolated package) ───────────────────────────────
+# ── Worker (runs against the isolated database) ─────────────────────────────
 
 
 def _labels(dom) -> tuple[int, list[str]]:
@@ -178,11 +169,10 @@ def _labels(dom) -> tuple[int, list[str]]:
 def worker(
     seq_file: Path, out_file: Path, conds: dict[str, list[str]], restrict: list[str], ncpu: int
 ) -> None:
-    import gracer
     from gracer import number
+    from gracer.paths import DB_DIR, HMM_DIR
 
-    assert "pkg" in Path(gracer.__file__).parts, gracer.__file__
-    from gracer.paths import HMM_DIR
+    assert "GRACER_DB_DIR" in os.environ and DB_DIR == Path(os.environ["GRACER_DB_DIR"]), DB_DIR
 
     seqs = json.loads(seq_file.read_text())
     hmm_names = [

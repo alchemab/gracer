@@ -41,7 +41,7 @@ Usage (from repo root):
 
 JII_CROSS_SPECIES_DB and JII_OGRDB_DB, if set, point the ``multi`` and ``ogrdb``
 variants at prebuilt database directories (any ``GRACER_DB_DIR``) instead of the
-isolated package copies.
+ones ``cross_species_numbering.py`` builds under ``results/``.
 """
 
 from __future__ import annotations
@@ -75,7 +75,7 @@ WORKDIR = RESULTS_DIR / "junction_ii"
 CROSS_SPECIES_DB = Path(
     os.environ.get(
         "JII_CROSS_SPECIES_DB",
-        RESULTS_DIR / "cross_species" / "pkg" / "gracer" / "build_database" / "database",
+        RESULTS_DIR / "cross_species" / "database",
     )
 )
 
@@ -156,7 +156,7 @@ def _ogrdb_db() -> Path:
 
     if "JII_OGRDB_DB" in os.environ:
         return Path(os.environ["JII_OGRDB_DB"])
-    db = WORKDIR / "ogrdb" / "pkg" / "gracer" / "build_database" / "database"
+    db = WORKDIR / "ogrdb" / "database"
     if not (db / "hmms" / "germline.hmm").exists():
         db = build_isolated(
             WORKDIR / "ogrdb",

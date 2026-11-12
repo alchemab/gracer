@@ -175,7 +175,12 @@ class TestPipelineSurfacesWorkerFailure:
         with pytest.raises(WorkerError):
             _within(lambda: annotate(self.SEQS, str(tmp_path / "out.tsv"), ncpu=2))
 
-    def test_annotate_formatting_worker_death(self, monkeypatch, tmp_path):
+    @pytest.mark.parametrize("name", ["out.tsv", "out.parquet"])
+    def test_annotate_formatting_worker_death(self, monkeypatch, tmp_path, name):
         monkeypatch.setattr(parallel_writer, "_format_part_job", _exit_worker)
         with pytest.raises(WorkerError, match="exited with code 3"):
-            _within(lambda: annotate(self.SEQS, str(tmp_path / "out.tsv"), ncpu=2))
+            _within(lambda: annotate(self.SEQS, str(tmp_path / name), ncpu=2))
+        # The part-written output is removed, since a header and some rows
+        # would pass for a finished run. (Parquet collects every part before it
+        # opens the file, so only the text formats ever left one.)
+        assert not (tmp_path / name).exists()

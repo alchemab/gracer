@@ -13,3 +13,18 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+
+  # Python dependencies, via uv.lock, on the same terms. pyhmmer is pinned
+  # exactly (its version is part of what a build lockfile certifies), so it
+  # is left alone. Security fixes come as their own PR whatever the schedule.
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      python:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: pyhmmer
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]

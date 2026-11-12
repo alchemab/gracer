@@ -131,10 +131,6 @@ class _WatchedPool(MPPool):
         self._stopping = False
         super().__init__(*args, **kwargs)
 
-    def close(self) -> None:
-        self._stopping = True
-        super().close()
-
     def terminate(self) -> None:
         self._stopping = True
         if any(p.exitcode is not None for p in self._started):
@@ -162,7 +158,7 @@ class _WatchedPool(MPPool):
         return process
 
     def _check_workers(self) -> None:
-        if self._stopping:  # closing or terminating: workers exit by design
+        if self._stopping:  # terminating: workers exit by design
             return
         for process in self._started:
             code = process.exitcode

@@ -91,6 +91,17 @@ class TestWatchedPool:
             with pytest.raises(WorkerError, match="SIGKILL"):
                 _within(lambda: pool.collect(handle))
 
+    def test_killed_worker_after_close_raises(self):
+        """close() stops new work, but the tasks already queued keep running;
+        a worker dying then must still raise, not hang the wait."""
+        with _POOL_CTX.Pool(2) as pool:
+            pool.map(abs, [-1, -2])  # workers are up
+            handle = pool.map_async(_slow_square, range(40), chunksize=1)
+            pool.close()
+            _kill_first_worker(pool)
+            with pytest.raises(WorkerError, match="SIGKILL"):
+                _within(lambda: pool.collect(handle))
+
     def test_worker_exiting_in_imap_raises(self):
         with _POOL_CTX.Pool(2) as pool:
             results = pool.imap_collect(_exit_worker, [1, 2, 3])

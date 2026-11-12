@@ -106,7 +106,9 @@ def d_stops_excluded(sequence: str) -> bool:
 # identity and leaves nothing to fill FWR1 from), or drop every partial one.
 # 3'-partial references only lack the end of FR3, and some sets are almost
 # all 3'-partial (66 of 73 alpaca IGHV in GENE-DB 2026-09-14), so 5prime is
-# the default.
+# the default. One that stops before IMGT 104 is still dropped from the HMM
+# and the germline references, by formatting.format_v_genes, so it is never
+# called.
 PARTIAL_MODES = ("none", "5prime", "all")
 
 

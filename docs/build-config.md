@@ -175,6 +175,8 @@ The HMMs are trained on germlines gapped to IMGT positions 1–108, but not ever
 
 When most of a species/chain set's V alleles miss either conserved Cys, or (for IG chains) carry an internal framework gap outside IMGT's usual positions (10, 73, 81, 82), the build re-gaps that set: each V is aligned to a fixed V-only seed HMM (`germline_db/seed_v.hmm`, human IMGT/GENE-DB) and numbered with the IMGT scheme, which places CDR gaps by IMGT's length rules. The build prints which sets it re-gapped. Residues in an insertion column have no IMGT position and are left out of that allele's germline. Where IMGT's own gapping fills column 1, the allele is not 5'-partial, so its first residue stays on IMGT 1 even when the seed's alignment starts a few residues in (rabbit IGHV's IMGT 1, a salmonid IGHV's leading Gly, an FR1 the human seed does not recognise): the residues before IMGT 11 are laid on columns 1–10 along the seed's path, deleting columns only when there are fewer residues than columns and inserting a residue only when there are more. Sets already in the IMGT frame, and VNAR germlines, keep their gapping. The seed is fixed, so a lockfile rebuilds the same database whatever else it contains.
 
+V references that stop before IMGT 104 are dropped from the HMM and the germline references (`format_v_genes` in [formatting.py](../gracer/germline_db/alignments/formatting.py)), so they are never called. A read from one of them is called as the nearest complete allele, and the differences are reported as mutations. The build prints which alleles it dropped.
+
 ## Custom FASTA files
 
 `custom_fasta` adds your own germlines, one entry per FASTA file. Use `sequence_type: nt` for nucleotide or `aa` for amino acid; omit it to auto-detect:

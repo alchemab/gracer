@@ -45,7 +45,8 @@ residue index), so Phase 2 does not depend on which one ran. The `igblastp` and
 (`Homo_sapiens_H`, `Mus_musculus_K`, `Homo_sapiens_A`, …) with pyhmmer, from
 the germlines the build config names (see [build-config.md](build-config.md)).
 Each HMM models a V(D)J domain on the IMGT frame (128 match states for heavy
-chains, 127 for light). It is trained on every V joined to every J of its
+chains, 127 for light; the state vector is 128 long for both). It is trained
+on every V joined to every J of its
 species and chain, one allele per gene: the `*01` allele, or, where a set has
 none (OGRDB's temporary labels such as `IGKV-YZJK` carry no number), the
 lowest-numbered allele. Germline calls score every allele, not only these.

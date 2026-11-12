@@ -874,10 +874,22 @@ def _best_germlines(
     ``junction``, the germlines' (n, 128) junction mask, keeps those columns
     out of the mismatch count; identity, and so the call, still scores them.
     """
-    best_indices = ident.argmax(axis=1)
-    raw_best = ident[np.arange(len(query_arr)), best_indices]
+    raw_best = ident.max(axis=1)
     best_identities = np.maximum(0.0, raw_best)
     tied_mask = (ident == raw_best[:, None]) & (raw_best[:, None] > 0.0)
+    # The call's first allele is the first of the ties by name, and the row
+    # returned, the mismatch count, and the mutation list all follow it, so
+    # every field of a tied call describes the same allele. Alleles are
+    # name-sorted within a species, so this only differs from the argmax row
+    # when two species tie.
+    tied_rows = [np.where(tied_mask[k])[0] for k in range(len(query_arr))]
+    best_indices = np.array(
+        [
+            min(rows, key=lambda i: (names[i][1], i)) if rows.size else int(ident[k].argmax())
+            for k, rows in enumerate(tied_rows)
+        ],
+        dtype=np.intp,
+    )
     mismatch = _mutated(
         query_arr, matrix[best_indices], None if junction is None else junction[best_indices]
     ).sum(axis=1)
@@ -890,7 +902,7 @@ def _best_germlines(
             species=species,
             gene=gene,
             identity=float(best_identities[k]),
-            tied=sorted([names[i] for i in np.where(tied_mask[k])[0]], key=lambda x: x[1]),
+            tied=sorted([names[i] for i in tied_rows[k]], key=lambda x: x[1]),
         )
         out.append((hit, int(mismatch[k]), best))
     return out

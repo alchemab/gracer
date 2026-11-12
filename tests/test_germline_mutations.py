@@ -175,6 +175,34 @@ def test_ambiguous_lists_positions_a_tied_allele_carries():
     assert ambiguous == ["10"]
 
 
+def test_tied_call_names_mutations_and_row_follow_the_first_allele_by_name():
+    """A cross-species tie where the table order and the name order disagree:
+    the call, its species, the row returned and the mismatch count must all
+    describe the first tied allele by name, as ``v_call`` lists it.
+
+    sp_b's allele is full length with two mismatches (126/128); sp_a's covers
+    half the positions with one (63/64). The identities are equal, the
+    mismatch counts are not, so a pick by table order shows as mismatch 2."""
+    from gracer.annotation.germline import _best_germlines, _identities
+
+    def arr(s: str) -> np.ndarray:
+        return np.frombuffer(s.encode("ascii"), dtype=np.uint8)
+
+    query = "A" * 128
+    full = "S" + "A" * 62 + "S" + "A" * 64  # two mismatches over 128 positions
+    half = "S" + "A" * 63 + "-" * 64  # one mismatch over 64 positions
+    matrix = np.vstack([arr(full), arr(half)])
+    nongap = matrix != ord("-")
+    names = [("sp_b", "V9*01"), ("sp_a", "V1*01")]
+    ident = _identities(arr(query)[None], matrix, nongap)
+    [(hit, mismatch, row)] = _best_germlines(arr(query)[None], matrix, names, ident)
+    assert hit.tied == [("sp_a", "V1*01"), ("sp_b", "V9*01")]
+    assert hit.identity == 126 / 128 == 63 / 64
+    assert (hit.species, hit.gene) == ("sp_a", "V1*01")
+    assert row == 1
+    assert mismatch == 1
+
+
 # ── Output columns ────────────────────────────────────────────────────────────
 
 

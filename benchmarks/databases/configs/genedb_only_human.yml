@@ -11,7 +11,7 @@ ogrdb:
 
 gene_db:
   enabled: true
-  version: latest
+  version: '2026-09-14'
   species:
     - label: "Homo sapiens"
       loci: [IGH, IGK, IGL]

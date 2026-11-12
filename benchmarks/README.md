@@ -72,7 +72,7 @@ listed.
 | Change touches | Run | Unchanged looks like |
 | --- | --- | --- |
 | Anything in the pipeline | `pytest` | all green |
-| HMM construction, junction tuning (`numbering/hmm.py`) | `qualitative/long_cdr3_failure_rate.py --outfile <scratch>.tsv` | failure counts at baseline / 0.93 / 0.95: paired_1287156 24 / 0 / 0 (Supplementary Section S3), oas_heavy 5,986 / 5,963 / 5,964 |
+| HMM construction, junction tuning (`numbering/hmm.py`) | `qualitative/long_cdr3_failure_rate.py --outfile <scratch>.tsv` | failure counts at baseline / 0.93 / 0.95: paired_1287156 26 / 0 / 0 (Supplementary Section S3), oas_heavy 5,966 / 5,941 / 5,942 |
 | | `qualitative/test_boost_neutrality.py` | 100% agreement below CDR3 20 aa bar a handful of sequences; disagreement concentrated in the ≥20 aa bucket |
 | Numbering schemes, region boundaries | `qualitative/scheme_fidelity.py --json-out <scratch>.json --md-out <scratch>.md` | every scheme matches ANARCI on every shared position (§S2) |
 | | `qualitative/germline_numbering_audit.py`, `qualitative/mutated_cdr2_audit.py` | CDR2 audit (not reported in the paper) |

@@ -26,6 +26,7 @@ Outputs:
 from __future__ import annotations
 
 import math
+import os
 import random
 from collections import defaultdict
 from pathlib import Path
@@ -41,9 +42,7 @@ RESULTS_DIR = BASE / "gracer_results"
 PLOTS_DIR = BASE / "plots"
 PLOTS_DIR.mkdir(parents=True, exist_ok=True)
 
-IGHD_NT_FASTA = (
-    BASE.parent.parent.parent / "gracer" / "build_database" / "database" / "igblast_nt" / "D.fasta"
-)
+IGHD_NT_FASTA = Path(os.environ["GRACER_DB_DIR"]) / "igblast_nt" / "D.fasta"
 
 CELL_ORDER = ["naive_sc", "activated_sc", "naive_bulk", "activated_bulk"]
 CELL_LABEL = {

@@ -4,8 +4,8 @@
 
 | Backend | Speed (100k heavy chains, 10 cores) | Notes |
 | --- | --- | --- |
-| `hmmer` (default) | ~26,100 seq/s | HMMER3 via pyhmmer; reports e-values |
-| `nw` | ~35,300 seq/s | Profile Needleman–Wunsch built from the same HMMs, compiled with numba; no e-values (`evalue` is empty) |
+| `hmmer` (default) | ~26,900 seq/s | HMMER3 via pyhmmer; reports e-values |
+| `nw` | ~42,400 seq/s | Profile Needleman–Wunsch built from the same HMMs, compiled with numba; no e-values (`evalue` is empty) |
 | `igblastp` / `igblastn` | ~1,000 seq/s with germline calls | NCBI IgBLAST; no per-position numbering ([igblast.md](igblast.md)) |
 
 Both HMM backends number every domain of a multi-domain construct and share the numbering, germline and output steps. Use `nw` when you want the extra speed; its first run compiles the alignment kernel, which is cached on disk afterwards.
@@ -13,7 +13,7 @@ Both HMM backends number every domain of a multi-domain construct and share the 
 ## Getting the most speed
 
 - **Restrict chains and species** when you know them: `--restrict-locus IGH --restrict-species "Homo sapiens"` (`restrict=["IGH"]`, `species=["Homo sapiens"]`). Only those HMMs are loaded and scanned, and only that species' germlines compete for calls. It is the single most effective option.
-- **Use `nw`** for ~1.3–1.4× over `hmmer`.
+- **Use `nw`** for ~1.4–1.6× over `hmmer`.
 - **Use every core** (the default, `--ncpu 0`). The worker pool is sized to the input, one worker per 1,250 sequences (`hmmer`) or 2,500 (`nw`), so small inputs run in a single process, where a pool would cost more than it saves.
 - **Prefer `number()` for repetitive input**: it aligns each distinct sequence once across the whole input, where `stream()` and `annotate()` deduplicate per batch.
 - **Germline calls and regions are cheap**: about 1 s per 100,000 sequences each. D calls (`-d`) cost more.
@@ -24,18 +24,18 @@ Both HMM backends number every domain of a multi-domain construct and share the 
 
 ## Benchmarks
 
-Measured with the suite in `benchmarks/performance/` on an Apple M1 Pro (10 cores, 16 GB), `ncpu=10`, medians of three, 2026-10-26.
+Measured with the suite in `benchmarks/performance/` on an Apple M1 Pro (10 cores, 16 GB), `ncpu=10`, medians of three, 2026-11-11.
 
 **Speed**, 100,000 unique OAS heavy chains (ERR220445), restricted to human heavy chains, IMGT. The suite numbers an in-memory list, so file reading is not included:
 
 | Tool | Numbering only | + germline | + regions |
 | --- | ---: | ---: | ---: |
-| immunum (Polars plugin) | **1.49 s** | N/A | **1.35 s** |
-| GRACER-NW | *2.83 s* | **3.52 s** | *3.80 s* |
-| GRACER-HMMER | 3.83 s | *4.53 s* | 4.88 s |
-| AntPack | 9.57 s | 12.67 s | 12.72 s |
-| GRACER-IgBLAST | N/A | 103.88 s | 103.68 s |
-| ANARCI | 121.98 s | 146.92 s | N/A |
+| immunum (Polars plugin) | **1.49 s** | N/A | **1.34 s** |
+| GRACER-NW | *2.36 s* | **3.08 s** | *3.45 s* |
+| GRACER-HMMER | 3.72 s | *4.51 s* | 4.78 s |
+| AntPack | 9.60 s | 12.68 s | 12.87 s |
+| GRACER-IgBLAST | N/A | 104.14 s | 103.87 s |
+| ANARCI | 119.33 s | 144.12 s | N/A |
 
 GRACER-IgBLAST was timed against a human IG database: IgBLAST slows as its germline database grows, while the HMM backends, restricted to human heavy chains, load only the human IGH HMM.
 
@@ -43,16 +43,16 @@ GRACER-IgBLAST was timed against a human IG database: IgBLAST slows as its germl
 
 | N | GRACER-NW | GRACER-HMMER | AntPack | immunum | immunum, streaming |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1,000 | 5 | 9 | 3 | 2 | 6 |
-| 5,000 | 185 | 166 | 15 | 19 | 81 |
-| 10,000 | 363 | 358 | 30 | 64 | 153 |
-| 50,000 | 898 | 492 | 342 | 425 | 731 |
-| 100,000 | 906 | 501 | 903 | 803 | 1,080 |
-| 250,000 | 912 | 501 | 2,289 | 1,804 | 1,622 |
-| 500,000 | 905 | 512 | 4,669 | 3,462 | 1,867 |
-| 1,000,000 | 904 | 528 | 9,351 | 6,126 | 2,283 |
-| 2,000,000 | 906 | 528 | 18,931 | 11,390 | 2,529 |
+| 1,000 | 1 | 7 | 3 | 2 | 6 |
+| 5,000 | 181 | 163 | 15 | 19 | 81 |
+| 10,000 | 358 | 356 | 30 | 64 | 153 |
+| 50,000 | 896 | 466 | 342 | 425 | 731 |
+| 100,000 | 904 | 475 | 903 | 803 | 1,080 |
+| 250,000 | 905 | 484 | 2,289 | 1,804 | 1,622 |
+| 500,000 | 905 | 496 | 4,669 | 3,462 | 1,867 |
+| 1,000,000 | 905 | 510 | 9,351 | 6,126 | 2,283 |
+| 2,000,000 | 910 | 515 | 18,931 | 11,390 | 2,529 |
 
-GRACER's peak is flat from 50,000 sequences, once the pool is full; below that it is the heaviest of these tools, the cost of its worker pool. AntPack and immunum grow with the input and pass both GRACER backends between 100,000 and 250,000. `annotate()`, which also writes the AIRR file, peaks 2–61 MB above `stream()`.
+GRACER's peak is flat from 50,000 sequences, once the pool is full; below that it is the heaviest of these tools, the cost of its worker pool. AntPack and immunum grow with the input and pass both GRACER backends between 100,000 and 250,000. `annotate()`, which also writes the AIRR file, peaks up to 84 MB above `stream()`.
 
 To reproduce, see [benchmarks/performance/README.md](../benchmarks/performance/README.md).

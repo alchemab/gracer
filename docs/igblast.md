@@ -32,16 +32,16 @@ results = number(nt_sequences, backend="igblastn", species=["Homo sapiens"])
 
 **Pass the species.** With `--restrict-species` / `species=`, IgBLAST searches only that species' germlines, which is faster on a multi-species database and keeps every V, D and J call in that species. Without it, every species in the database competes. The species also sets IgBLAST's `-organism` (human, mouse, rat, rabbit, rhesus monkey; human otherwise). IgBLAST's time grows with the size of its germline database even when the search is restricted, so a database built for the species you analyse is fastest.
 
-**Numbering nucleotide reads.** `igblastn` does not number. To number reads, pass IgBLAST's translation (`translation` on the result, `sequence_aa` in the output) to `hmmer` or `nw`:
+**Numbering nucleotide sequences.** `igblastn` does not number. To number nucleotide sequences, pass IgBLAST's translation (`translation` on the result, `sequence_aa` in the output) to `hmmer` or `nw`:
 
 ```python
 nt = number(nt_sequences, backend="igblastn", species=["Homo sapiens"])
 results = number([r.translation or "" for r in nt], assign_germline=True)
 ```
 
-A read with no translation comes out as an unannotated row, so `results[i]` is still read `i`.
+A sequence with no translation comes out as an unannotated row, so `results[i]` is still sequence `i`.
 
-The translation runs from the V start, in the V frame, to the end of the read: a 5′ leader is dropped and a 3′ constant region kept. A read with a frameshift translates out of frame past the indel and will usually not number.
+The translation runs from the V start, in the V frame, to the end of the sequence: a 5′ leader is dropped and a 3′ constant region kept. A sequence with a frameshift translates out of frame past the indel and will usually not number.
 
 ## Compared with the HMM backends
 

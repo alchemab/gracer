@@ -13,7 +13,7 @@ Input is amino-acid sequences. For nucleotide sequences, the optional [IgBLAST b
 - **Numbering** in IMGT, Chothia, Kabat, Martin and AHo, with CDR/FWR regions under any of seven CDR definitions (IMGT, Kabat, Chothia, AbM, Contact, North, …), for every domain of a construct (scFv, bispecific, tandem)
 - **Germline calls**: V and J (D and C optional) with identities, mismatches and per-position mutation lists, against a germline database you build from pinned IMGT/GENE-DB, OGRDB or IMGT/V-QUEST releases, or your own FASTA, and reproduce from a lockfile
 - **AIRR rearrangement output** (amino-acid subset) as TSV, CSV or Parquet, or a pandas DataFrame
-- **Fast, bounded memory**: ~27,000 sequences per second with HMMER3 and ~42,000 with the profile Needleman–Wunsch backend on a 10-core laptop; streaming keeps memory flat whatever the input size (a run adds under 1 GB at 10 cores, on top of the loaded models)
+- **Fast, bounded memory**: ~27,000 sequences per second with HMMER3 and ~42,000 with the profile Needleman–Wunsch backend on a 10-core laptop, 32× and 51× faster than ANARCI ([benchmarks](docs/performance.md#benchmarks)); streaming keeps memory flat whatever the input size (a run adds under 1 GB at 10 cores, on top of the loaded models)
 - **No external binaries**: HMMER3 runs in-process through [pyhmmer](https://pyhmmer.readthedocs.io); [NCBI IgBLAST](https://ncbi.github.io/igblast/) is an optional backend, and the route for nucleotide input (installed separately; see [IgBLAST setup](docs/igblast.md#setup))
 - **Structures and ML**: renumber PDB/mmCIF files, and encode numbered sequences or language-model embeddings on a common position axis
 

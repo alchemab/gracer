@@ -13,6 +13,35 @@ permissions:
 # Both jobs install from uv.lock (--locked fails if it is out of date with
 # pyproject.toml), so CI resolves the same versions as a local `uv sync`.
 jobs:
+  # Whether anything besides Markdown changed. Docs-only changes skip the jobs
+  # that need it; a job skipped by its `if` still counts as passed for the
+  # required checks. lint always runs: ruff also formats Markdown code blocks.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: List changed files
+        id: diff
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          # A new branch has no previous commit (all zeros): run everything.
+          if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(git diff --name-only "$BASE...$HEAD")
+          echo "$files"
+          if grep -qv '\.md$' <<< "$files"; then code=true; else code=false; fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
   lint:
     runs-on: ubuntu-latest
     steps:
@@ -37,33 +66,40 @@ jobs:
       - name: Type-check
         run: uv run mypy gracer
 
+  # Gated per step, not per job: a skipped matrix job reports one `test` check
+  # instead of the required `test (3.x)` ones.
   test:
+    needs: changes
     runs-on: ubuntu-latest
     strategy:
       matrix:
         python-version: ["3.12", "3.13", "3.14"]
 
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - if: needs.changes.outputs.code == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
       - name: Set up uv
+        if: needs.changes.outputs.code == 'true'
         uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           python-version: ${{ matrix.python-version }}
 
       - name: Install package and test dependencies
+        if: needs.changes.outputs.code == 'true'
         run: uv sync --locked --extra dev
 
       - name: Run tests
+        if: needs.changes.outputs.code == 'true'
         # The build fetches from GitHub; the token lifts its API rate limit.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: uv run pytest tests/ --cov=gracer --cov-report=xml
 
       - name: Upload coverage
-        if: matrix.python-version == '3.12'
+        if: needs.changes.outputs.code == 'true' && matrix.python-version == '3.12'
         uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5.5.5
         with:
           files: coverage.xml
@@ -72,6 +108,8 @@ jobs:
   # The suite against the oldest dependency versions pyproject.toml allows, so
   # the floors stay true rather than copied forward.
   lowest-deps:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -98,6 +136,8 @@ jobs:
   # GRACER_REQUIRE_IGBLAST turns the end-to-end tests' skip into a failure, so
   # a broken install cannot pass here as skipped tests.
   igblast:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -136,6 +176,8 @@ jobs:
   # Build the sdist and wheel and run gracer from the installed wheel, so a
   # package-data file missing from the distribution fails here, not after release.
   package:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

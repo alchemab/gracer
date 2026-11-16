@@ -645,7 +645,7 @@ def _run_igblastp_once(
     if result.returncode != 0:
         raise GracerError(f"igblastp failed ({seqtype}):\n{result.stderr.strip()}")
 
-    return _parse_tabular(result.stdout)
+    return _every_query(_parse_tabular(result.stdout), fasta_path, "igblastp", result.stderr)
 
 
 def run_igblastp(
@@ -776,9 +776,7 @@ def _run_igblastn_once(
         raise GracerError(f"igblastn failed ({seqtype}):\n{result.stderr.strip()}")
 
     rows: dict[str, dict[str, str]] = {}
-    lines = result.stdout.splitlines()
-    if not lines:
-        return rows
+    lines = result.stdout.splitlines() or [""]
     header = lines[0].split("\t")
     for line in lines[1:]:
         fields = line.split("\t")
@@ -788,7 +786,22 @@ def _run_igblastn_once(
             if seq_id in rows:
                 raise GracerError(f"igblastn reported query {seq_id!r} twice.")
             rows[seq_id] = row
-    return rows
+    return _every_query(rows, fasta_path, "igblastn", result.stderr)
+
+
+def _every_query(results: dict[str, _R], fasta_path: Path, tool: str, stderr: str) -> dict[str, _R]:
+    """*results*, checked to cover every query in *fasta_path*.
+
+    igblastp and igblastn report each query, hit or not, but a worker thread
+    that throws (``CEXCEPTION`` on stderr) drops its batch and the tool still
+    exits 0, so a short result is a failure, not a set of queries without hits."""
+    with open(fasta_path) as fh:
+        expected = sum(1 for line in fh if line.startswith(">"))
+    if len(results) != expected:
+        raise GracerError(
+            f"{tool} reported {len(results)} of {expected} queries:\n{stderr.strip()}"
+        )
+    return results
 
 
 def _str_field(val: str) -> str | None:

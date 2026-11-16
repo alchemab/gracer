@@ -608,7 +608,8 @@ class TestSpeciesSeqidLists:
         monkeypatch.setattr(
             igblast._ncbi.subprocess, "run", lambda cmd, **_: commands.append(cmd) or Done()
         )
-        for name in ("J.pin", "D.nin", "V.nin"):
+        # No queries, so the empty output the fake returns is complete.
+        for name in ("J.pin", "D.nin", "V.nin", "q.faa", "q.fna"):
             (tmp_path / name).write_text("")
         lists = {seg: tmp_path / f"{seg}.bsl" for seg in ("V", "D", "J")}
         igblast._run_igblastp_once(
@@ -636,8 +637,28 @@ def test_igblastn_without_d_genes_stands_the_j_database_in(monkeypatch, tmp_path
     monkeypatch.setattr(igblast._ncbi, "find_tool", lambda _name: "/bin/igblastn")
     monkeypatch.setattr(igblast._ncbi.subprocess, "run", fake_run)
     query = tmp_path / "q.fa"
-    query.write_text(">q\nACGT\n")
+    query.write_text("")  # no queries, so the fake's empty output is complete
     igblast._run_igblastn_once(query, tmp_path, "Ig", "human")
     cmd = seen[0]
     assert cmd[cmd.index("-germline_db_D") + 1] == str(tmp_path / "J")
     assert cmd[cmd.index("-num_alignments_D") + 1] == "0"
+
+
+@pytest.mark.parametrize("tool", ["igblastp", "igblastn"])
+def test_a_query_missing_from_the_output_fails_the_run(tool, monkeypatch, tmp_path):
+    # A worker thread that throws drops its batch and the tool still exits 0.
+    from gracer.annotation import igblast
+    from gracer.exceptions import GracerError
+
+    def crashed(cmd, **_kwargs):
+        return subprocess.CompletedProcess(
+            cmd, 0, "", "CEXCEPTION: Attempt to access NULL pointer."
+        )
+
+    monkeypatch.setattr(igblast._ncbi, "find_tool", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(igblast._ncbi.subprocess, "run", crashed)
+    query = tmp_path / "q.fa"
+    query.write_text(">q\nACGT\n")
+    run = igblast._run_igblastp_once if tool == "igblastp" else igblast._run_igblastn_once
+    with pytest.raises(GracerError, match=rf"{tool} reported 0 of 1 queries:\n.*NULL pointer"):
+        run(query, tmp_path, "Ig", "human")

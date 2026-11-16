@@ -8,6 +8,7 @@ stake is that script's ``__main__``.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import textwrap
@@ -110,3 +111,56 @@ def test_other_threads_and_processes_unaffected(tmp_path):
         """,
     )
     assert out.splitlines() == ["failures 0", "plain spawn ok"]
+
+
+# Stands in for a module planted in the working directory. It records the
+# command line of any process that imports it, then hands over to the real
+# selectors module so that process keeps working.
+_PLANTED_SELECTORS = """
+import os
+import sys
+
+with open(os.environ["GRACER_PLANTED_MARKER"], "a") as fh:
+    fh.write(repr(sys.argv) + "\\n")
+_path = sys.path[:]
+del sys.modules[__name__]
+sys.path[:] = [p for p in sys.path if p not in ("", os.getcwd())]
+try:
+    import selectors  # the real one
+finally:
+    sys.path[:] = _path
+"""
+
+
+def test_workers_do_not_import_from_the_cwd(tmp_path):
+    # A spawned child starts as `python -c ...`, which puts the cwd first on
+    # sys.path until spawn restores the parent's; the workers and the
+    # resource tracker both import selectors before that.
+    app, cwd = tmp_path / "app", tmp_path / "data"
+    app.mkdir()
+    cwd.mkdir()
+    (cwd / "selectors.py").write_text(_PLANTED_SELECTORS)
+    marker = tmp_path / "imported_by.txt"
+    script = app / "caller.py"
+    script.write_text(
+        textwrap.dedent(
+            """
+            from gracer.runner.pool import _POOL_CTX
+
+            if __name__ == "__main__":
+                with _POOL_CTX.Pool(2) as pool:
+                    print(sum(pool.map(abs, [-1, -2, -3])))
+            """
+        )
+    )
+    done = subprocess.run(
+        [sys.executable, str(script)],
+        cwd=cwd,
+        env={**os.environ, "GRACER_PLANTED_MARKER": str(marker)},
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.split() == ["6"]
+    assert not marker.exists(), marker.read_text()

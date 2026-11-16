@@ -21,11 +21,11 @@ restrict a search to the requested species.
 import json
 import re
 import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any
 
+from ... import _ncbi
 from .. import label_to_key
 from .._imgt import J_118_MOTIFS
 from ..translate import _translate_with_stops
@@ -112,19 +112,8 @@ def _run_makeblastdb(
                 continue
             fasta = tmp / f"{name}.fasta"
             fasta.write_text("\n".join(entries) + "\n")
-            result = subprocess.run(
-                [
-                    makeblastdb,
-                    "-parse_seqids",
-                    "-in",
-                    str(fasta),
-                    "-dbtype",
-                    dbtype,
-                    "-out",
-                    str(tmp / name),
-                ],
-                capture_output=True,
-                text=True,
+            result = _ncbi.run(
+                [makeblastdb, "-parse_seqids", "-in", fasta, "-dbtype", dbtype, "-out", tmp / name]
             )
             if result.returncode != 0:
                 raise RuntimeError(
@@ -140,7 +129,7 @@ def _load_db(db_json_path: Path) -> tuple[str, dict[str, Any]]:
     either is missing."""
     if not db_json_path.is_file():
         raise FileNotFoundError(f"database.json not found at {db_json_path}")
-    makeblastdb = shutil.which("makeblastdb")
+    makeblastdb = _ncbi.find_tool("makeblastdb")
     if not makeblastdb:
         raise RuntimeError(
             "makeblastdb not found in PATH. Install NCBI BLAST+ to build IgBLAST databases."

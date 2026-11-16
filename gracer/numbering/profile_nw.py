@@ -28,11 +28,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import numba
 import numpy as np
 
 from .._parallel import map_chunks
 from . import DELETE, INSERT, MATCH, AlignmentResult, StateVector, is_alignable
+from ._numba import refuse_numba_config
 from .profiles import (
     _PRECLASS_MAX_LEN,
     Profile,
@@ -46,6 +46,10 @@ from .profiles import (
     bucket_profiles,
     get_filtered_profiles,
 )
+
+refuse_numba_config()  # before numba reads a .numba_config.yaml in the cwd
+
+import numba  # noqa: E402
 
 # ── Numba first-run JIT notification ─────────────────────────────────────────
 # The @numba.njit(cache=True) kernels below compile on first invocation and

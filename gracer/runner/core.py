@@ -18,6 +18,7 @@ from typing import Any, Callable, Iterable, Iterator, Mapping, NamedTuple, cast
 from ..annotation.germline import GermlineHit, _ensure_loaded
 from ..io import _iter_id_seq_pairs, _missing_input
 from ..models import DomainResult, GermlinesDict, GracerResults, SequenceResult
+from ..numbering._numba import refuse_numba_config
 from ..output.parallel_writer import _row_batch, _rows_from_results
 from .domains import (
     _DEFAULT_ALLOW,
@@ -300,6 +301,9 @@ def _prepare_run(
     filter notices and gather its numbering options. Shared by
     :func:`number` and :func:`_stream_iter`; the igblast backends never reach
     it."""
+    # Before any input is read: the default backend imports numba only once
+    # a run outgrows the numpy pre-classifier, which would fail it midway.
+    refuse_numba_config()
     _ensure_loaded()
     # `species` filters the HMM/NW profile set as well as germline scoring.
     _maybe_warn_db_version()

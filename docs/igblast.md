@@ -10,6 +10,8 @@ GRACER can hand alignment to [NCBI IgBLAST](https://ncbi.github.io/igblast/) ins
    conda install bioconda::igblast==1.22.0 bioconda::blast==2.16.0
    ```
 
+   gracer starts every BLAST+ and IgBLAST tool in a private empty directory, so a `<tool>.ini`, `.ncbirc` or `internal_data` in the directory you run from is never read. IgBLAST then finds its `internal_data` through `IGDATA`, which the bioconda package sets; with a manual install, set `IGDATA` to the IgBLAST directory that holds `internal_data`. The tools see only `PATH` (absolute entries), `HOME`, `TMPDIR`, the locale variables, `IGDATA`, `NCBI` and `NCBI_CONFIG_PATH` from your environment.
+
 2. Build (or rebuild) the database with them on your PATH. `gracer db build` then also writes the BLAST databases: `igblast/` (protein, for `igblastp`) and `igblast_nt/` (nucleotide, for `igblastn`).
 
    ```bash

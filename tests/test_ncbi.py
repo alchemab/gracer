@@ -74,3 +74,18 @@ def test_makeblastdb_ignores_a_planted_config(tmp_path, monkeypatch):
     assert done.returncode == 0, done.stderr
     assert (work / "db.pin").exists() or (work / "db.pdb").exists()
     assert not log.exists()
+
+
+def test_a_path_with_a_space_is_reached_through_one_link(tmp_path):
+    # BLAST splits database names on whitespace, even within one argument.
+    spaced = tmp_path / "db dir"
+    spaced.mkdir()
+    (spaced / "V.fasta").write_text(">s1\nEVQL\n")
+    done = _ncbi.run(
+        ["/bin/sh", "-c", 'echo "$@"; cat "$1.fasta"', "sh", spaced / "V", spaced / "J"]
+    )
+    assert done.returncode == 0, done.stderr
+    args, content = done.stdout.split("\n", 1)
+    # Relative, so looked up from the private cwd, and one link for one directory.
+    assert args.split() == ["p0/V", "p0/J"]
+    assert content == ">s1\nEVQL\n"

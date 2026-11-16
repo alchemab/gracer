@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import re
+import shlex
+import stat
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -63,3 +65,25 @@ def require_database(db_dir: Path, artifact: Path | None = None) -> None:
     """
     if (db_dir / INSTALL_MARKER.name).exists() or (artifact is not None and not artifact.exists()):
         raise database_error(db_dir)
+
+
+def shared_directory_warning(db_dir: Path) -> str | None:
+    """A warning when *db_dir* is writable by its group or by everyone (POSIX
+    mode bits), else None. Whoever can write it can change the germlines and
+    HMMs every run reads, and plant links or FIFOs where a build writes."""
+    try:
+        mode = db_dir.stat().st_mode
+    except OSError:
+        return None  # no database yet: the build creates it, numbering errors
+    who = [
+        name
+        for bit, name in ((stat.S_IWGRP, "its group"), (stat.S_IWOTH, "all users"))
+        if mode & bit
+    ]
+    if not who:
+        return None
+    return (
+        f"the germline database directory {db_dir} is writable by {' and '.join(who)}, "
+        "so other users can change the germlines and HMMs gracer reads from it. "
+        f"Unless everyone who can write it is trusted, run: chmod go-w {shlex.quote(str(db_dir))}"
+    )

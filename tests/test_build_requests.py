@@ -207,7 +207,7 @@ class TestCombineAndAdd:
         lock.write_text(
             yaml.dump({**_canonical({}, False), "build_info": {"hmm_sha256": "a" * 64}})
         )
-        alone, _ = _resolve_config(str(lock), None, True, False)
+        alone, _ = _resolve_config(str(lock), None, False, False)
         combined, _ = _resolve_config(str(lock), ["vhh"], False, False)
         assert alone["build_info"] == {"hmm_sha256": "a" * 64}
         assert "build_info" not in combined
@@ -295,6 +295,21 @@ class TestRerunsAndAdds:
         pipeline._build_database(presets=["antibody"], reporter=lines.append)
         assert any("Already installed" in line for line in lines)
         assert (db / "hmms" / "germline.hmm").read_text() == "old hmm"
+
+    def test_a_lockfile_with_custom_fasta_is_not_a_rerun(self, db, tmp_path):
+        from gracer.germline_db.builder import pipeline
+
+        self._install_lock(db, ["antibody"])
+        fasta = tmp_path / "extra.fasta"
+        fasta.write_text(">x\nA\n")
+        with pytest.raises(DatabaseError, match="already installed"):
+            pipeline._build_database(
+                build_config=str(db / _LOCKFILE_NAME),
+                cli_custom_fasta=[str(fasta)],
+                reporter=lambda _line: None,
+            )
+        cfg, _ = _resolve_config(str(db / _LOCKFILE_NAME), None, True, False)
+        assert "build_info" not in cfg  # no stale hashes to fail a --force build
 
     def test_a_different_request_still_needs_force_or_add(self, db):
         from gracer.germline_db.builder import pipeline

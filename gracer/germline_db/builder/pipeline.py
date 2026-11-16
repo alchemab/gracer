@@ -216,11 +216,11 @@ def _matches_installed(
     lockfile itself (its hashes), or the same pinned entries and filters, as a
     preset rerun asks for. Requests that need resolving (species, OGRDB sets
     not yet pinned, "latest", custom FASTA) never match here."""
-    if not lock:
+    if not lock or cli_custom_fasta:
         return False
     if cfg.get("build_info"):
         return _same_hashes(cfg["build_info"], lock)
-    if cfg.get("species") or cfg.get("custom_fasta") or cli_custom_fasta:
+    if cfg.get("species") or cfg.get("custom_fasta"):
         return False
     installed = {k: v for k, v in lock.items() if k != "build_info"}
     try:

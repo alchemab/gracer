@@ -707,5 +707,8 @@ def _resolve_config(
         cfg = _merge(cfg, part)
     if installed is not None:
         cfg = _merge(installed, cfg, by_locus=True)
+    if has_cli_custom_fasta:
+        # The lockfile's hashes describe a build without these files.
+        cfg.pop("build_info", None)
     _validate_build_config(cfg)
     return cfg, base_dir

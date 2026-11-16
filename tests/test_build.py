@@ -1341,6 +1341,22 @@ class TestRebuildFriction:
         with pipeline._exclusive_build():
             pass
 
+    def test_another_users_lock_file_still_locks(self, tmp_path, monkeypatch):
+        import os
+
+        from gracer.germline_db.builder import pipeline
+
+        if os.geteuid() == 0:
+            pytest.skip("root writes through permission bits")
+        monkeypatch.setattr(pipeline, "_DB_DIR", tmp_path)
+        lock = tmp_path / pipeline._BUILD_LOCK
+        lock.touch()
+        lock.chmod(0o444)  # as another user's 0644 file looks to this one
+        with pipeline._exclusive_build():
+            with pytest.raises(DatabaseError, match="another `gracer db build`"):
+                with pipeline._exclusive_build():
+                    pass
+
     def test_filesystem_without_locks_builds_with_a_warning(self, tmp_path, monkeypatch):
         import errno
 

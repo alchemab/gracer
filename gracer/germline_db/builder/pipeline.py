@@ -268,9 +268,15 @@ def _exclusive_build() -> Iterator[None]:
         _DB_DIR.mkdir(parents=True, exist_ok=True)
         if not os.access(_DB_DIR, os.W_OK):
             raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
-        handle = os.fdopen(
-            _open_regular(_DB_DIR / _BUILD_LOCK, os.O_WRONLY | os.O_CREAT | os.O_APPEND), "a"
-        )
+        lock = _DB_DIR / _BUILD_LOCK
+        try:
+            fd = _open_regular(lock, os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+        except PermissionError:
+            # Another user's lock file in a shared directory: flock takes a
+            # read-only descriptor too (NFS, which emulates flock with write
+            # locks, keeps the writable one above for whoever owns the file).
+            fd = _open_regular(lock, os.O_RDONLY)
+        handle = os.fdopen(fd, "rb")
     except OSError as exc:
         _fail(
             f"cannot write to the germline database directory {_DB_DIR} "

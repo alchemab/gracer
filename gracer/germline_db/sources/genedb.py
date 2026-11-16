@@ -43,6 +43,7 @@ from .. import key_to_label, label_to_key
 from .._imgt import REGION_GENE, allele_loci, make_header
 from ..builder._common import _report, _report_once
 from ..translate import _d_six_frame, _j_frame, _translate, _translate_gapped_nt
+from . import _pinned
 from ._http import cached_text, fetch_text, list_archive_dirs
 
 
@@ -100,7 +101,8 @@ def get_genedb_dataframe(
 
 
 GITHUB_API = "https://api.github.com/repos/JamieHeather/genedb-releases/contents/releases"
-RAW_BASE = "https://raw.githubusercontent.com/JamieHeather/genedb-releases/main/releases"
+# Followed by the ref: the pinned commit for a release gracer pins, else main.
+RAW_ROOT = "https://raw.githubusercontent.com/JamieHeather/genedb-releases"
 NT_FASTA_FILE = "IMGTGENEDB-ReferenceSequences.fasta-nt-WithGaps-F+ORF+inframeP"
 
 # Species whose key is not simply their label with spaces → underscores: IMGT
@@ -222,7 +224,9 @@ def download_nt_fasta(release_dir: str) -> str:
     bytes so a transparently-decompressed response is handled the same
     as a raw one.
     """
-    base_url = f"{RAW_BASE}/{release_dir}/{NT_FASTA_FILE}"
+    raw_base = f"{RAW_ROOT}/{_pinned.ref(release_dir)}/releases"
+    base_url = f"{raw_base}/{release_dir}/{NT_FASTA_FILE}"
+    pin = _pinned.pinned_release(release_dir)
 
     def fetch() -> str | None:
         for suffix in (".gz", ""):
@@ -234,10 +238,14 @@ def download_nt_fasta(release_dir: str) -> str:
         return None
 
     # A release never changes, so the cached copy is the release.
-    text = cached_text(f"genedb/{release_dir}/{NT_FASTA_FILE}", fetch)
+    text = cached_text(
+        f"genedb/{release_dir}/{NT_FASTA_FILE}",
+        fetch,
+        sha256=pin.files[NT_FASTA_FILE] if pin else None,
+    )
     if text is None:
         raise RuntimeError(
-            f"No FASTA (plain or .gz) found for release {release_dir!r} at {RAW_BASE}."
+            f"No FASTA (plain or .gz) found for release {release_dir!r} at {raw_base}."
         )
     return text
 

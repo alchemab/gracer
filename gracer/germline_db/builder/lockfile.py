@@ -196,8 +196,14 @@ def _write_lockfile(
         "build_info": build_info,
     }
     # The contents summary goes to build_info.yml only: the lockfile says how
-    # to build the database, and the summary is what came of it.
-    info: dict[str, Any] = {**build_info, **({"contents": contents} if contents else {})}
+    # to build the database, and the summary is what came of it. So does the
+    # hash of the pressed HMMs, the file numbering actually reads, which
+    # numbering.hmm._open_hmm_file checks before pyhmmer parses it.
+    info: dict[str, Any] = {
+        **build_info,
+        "h3m_sha256": _hash_file(tmpdir / "hmms" / "germline.hmm.h3m"),
+        **({"contents": contents} if contents else {}),
+    }
     (tmpdir / "build_info.yml").write_text(
         yaml.dump(info, default_flow_style=False), encoding="utf-8"
     )

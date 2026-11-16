@@ -16,7 +16,10 @@ from ANARCI. See LICENSE.ANARCI.
 
 from __future__ import annotations
 
+import hashlib
+import io
 import os
+import re
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -26,7 +29,7 @@ from ..annotation.germline import (
     IMGT_N_STATES,
     usual_j_end,
 )
-from ..exceptions import AlignmentError
+from ..exceptions import AlignmentError, DatabaseError
 from ..germline_db import key_to_label, require_database
 from ..loci import IG_CHAINS
 from ..paths import HMM_DIR
@@ -108,15 +111,54 @@ def _tune_junction_transitions(hmm: pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]) -
 _ORD_DOT = ord(".")
 
 
+# The sha256 of germline.hmm.h3m, which a build records in build_info.yml
+# (germline_db.builder.lockfile._write_lockfile). Read as a line rather than as
+# YAML, so hmmer pool workers need not import yaml (~15 ms each) for one key;
+# the file is gracer's own, with its top-level keys at column 0.
+_RECORDED_H3M = re.compile(rb"^h3m_sha256: '?([0-9a-f]{64})'?$", re.M)
+
+
+def _open_hmm_file() -> pyhmmer.plan7.HMMFile[pyhmmer.easel.Alphabet]:
+    """The database's HMMs, opened for reading.
+
+    pyhmmer reads the pressed ``germline.hmm.h3m`` in place of the text file,
+    and HMMER trusts that binary format: a crafted model makes its reader run
+    past a buffer. So when the build recorded the file's hash, its bytes are
+    read, checked, and those same bytes parsed, leaving no window to swap the
+    file between check and read. A database built before the hash was
+    recorded is read unchecked, as before.
+    """
+    hmm_file_path = HMM_DIR / "germline.hmm"
+    require_database(HMM_DIR.parent, hmm_file_path)
+    try:
+        recorded = _RECORDED_H3M.search((HMM_DIR.parent / "build_info.yml").read_bytes())
+    except FileNotFoundError:
+        recorded = None
+    if recorded is None:
+        return pyhmmer.plan7.HMMFile(hmm_file_path)
+    pressed = HMM_DIR / "germline.hmm.h3m"
+    try:
+        data = pressed.read_bytes()
+    except FileNotFoundError:
+        data = b""
+    if hashlib.sha256(data).hexdigest() != recorded.group(1).decode():
+        raise DatabaseError(
+            f"{pressed} does not match the sha256 recorded when the database was "
+            "built (build_info.yml): it was changed, replaced or damaged since, "
+            "and gracer will not load it. Rebuild the database, for example "
+            f"gracer db build --build-config {HMM_DIR.parent / 'gracer-build.lock.yml'} "
+            "--force."
+        )
+    return pyhmmer.plan7.HMMFile(io.BytesIO(data))
+
+
 def _get_hmms(
     restrict: frozenset[str] | None = None,
     species: frozenset[str] | None = None,
 ) -> list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]]:
     cache_key = (restrict, species)
     if cache_key not in _hmm_cache:
-        hmm_file_path = HMM_DIR / "germline.hmm"
-        require_database(HMM_DIR.parent, hmm_file_path)
-        with pyhmmer.plan7.HMMFile(hmm_file_path) as hmm_file:
+        with _open_hmm_file() as hmm_file:
             hmms: list[pyhmmer.plan7.HMM[pyhmmer.easel.Alphabet]] = []
             for hmm in hmm_file:
                 name = hmm.name

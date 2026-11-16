@@ -381,6 +381,9 @@ def test_lockfile_keeps_ogrdb_loci(tmp_path):
         },
         vquest_entries=[],
     )
+    # build_info.yml records the pressed HMMs' hash, so a staged build has them.
+    (tmp_path / "hmms").mkdir()
+    (tmp_path / "hmms" / "germline.hmm.h3m").write_bytes(b"")
     _write_lockfile(tmp_path, plan, fetched, {"gracer_version": "x"})
     species = yaml.safe_load((tmp_path / _LOCKFILE_NAME).read_text())["ogrdb"]["species"]
     assert species == [
@@ -1213,9 +1216,10 @@ class TestLockfileReproduction:
 
         exported = yaml.safe_load((DB_DIR / _LOCKFILE_NAME).read_text())
         actual = yaml.safe_load((DB_DIR / "build_info.yml").read_text())
-        # build_info.yml also keeps the contents summary, which the lockfile,
-        # a recipe for the build, leaves out.
+        # build_info.yml also keeps the contents summary and the pressed HMMs'
+        # hash, which the lockfile, a recipe for the build, leaves out.
         assert actual.pop("contents")
+        assert len(actual.pop("h3m_sha256")) == 64
         assert exported["build_info"] == actual
         assert actual["hmm_sha256"] != bogus
         assert len(actual["database_sha256"]) == 64
@@ -1602,3 +1606,85 @@ def test_metadata_commands_refuse_a_database_mid_install(tmp_path):
         result = runner.invoke(app, args)
         assert result.exit_code == 1, args
         assert "interrupted while replacing it" in result.output, args
+
+
+class TestPressedHmmIntegrity:
+    """pyhmmer reads the pressed germline.hmm.h3m, whose binary reader HMMER
+    trusts (audit F60); the build records its hash and numbering checks it
+    before parsing (F52, F13)."""
+
+    @pytest.fixture
+    def db_copy(self, tmp_path, monkeypatch):
+        """A copy of the test database's HMMs and build_info.yml that
+        numbering.hmm reads in place of the session's."""
+        import shutil
+
+        from gracer.numbering import hmm
+
+        db = tmp_path / "db"
+        shutil.copytree(HMM_DIR, db / "hmms")
+        shutil.copy(DB_DIR / "build_info.yml", db / "build_info.yml")
+        monkeypatch.setattr(hmm, "HMM_DIR", db / "hmms")
+        monkeypatch.setattr(hmm, "_hmm_cache", {})
+        return db
+
+    def test_build_records_the_pressed_hash(self):
+        import hashlib
+
+        info = yaml.safe_load((DB_DIR / "build_info.yml").read_text(encoding="utf-8"))
+        h3m = (HMM_DIR / "germline.hmm.h3m").read_bytes()
+        assert info["h3m_sha256"] == hashlib.sha256(h3m).hexdigest()
+        # build_info.yml only: the lockfile says how to build, not what was pressed.
+        lock = yaml.safe_load((DB_DIR / _LOCKFILE_NAME).read_text(encoding="utf-8"))
+        assert "h3m_sha256" not in lock["build_info"]
+
+    def test_verified_load_matches_the_path_load(self, db_copy):
+        import pyhmmer
+
+        from gracer.numbering import hmm
+
+        loaded = hmm._get_hmms()
+        with pyhmmer.plan7.HMMFile(db_copy / "hmms" / "germline.hmm") as fh:
+            direct = list(fh)
+        assert [h.name for h in loaded] == [h.name for h in direct]
+        assert [h.M for h in loaded] == [h.M for h in direct]
+
+    def test_a_tampered_h3m_is_refused(self, db_copy):
+        from gracer.numbering import hmm
+
+        h3m = db_copy / "hmms" / "germline.hmm.h3m"
+        data = bytearray(h3m.read_bytes())
+        data[-1] ^= 0xFF
+        h3m.write_bytes(bytes(data))
+        with pytest.raises(DatabaseError, match="does not match the sha256 recorded"):
+            hmm._get_hmms()
+
+    def test_a_missing_h3m_is_refused(self, db_copy):
+        from gracer.numbering import hmm
+
+        (db_copy / "hmms" / "germline.hmm.h3m").unlink()
+        with pytest.raises(DatabaseError, match="does not match the sha256 recorded"):
+            hmm._get_hmms()
+
+    def test_an_older_database_without_the_hash_still_loads(self, db_copy):
+        from gracer.numbering import hmm
+
+        info_path = db_copy / "build_info.yml"
+        info = yaml.safe_load(info_path.read_text(encoding="utf-8"))
+        del info["h3m_sha256"]
+        info_path.write_text(yaml.dump(info), encoding="utf-8")
+        assert hmm._get_hmms()
+
+    def test_a_quoted_hash_is_still_found(self, db_copy):
+        """yaml.dump quotes a hex digest that would read as a number."""
+        from gracer.numbering import hmm
+
+        info_path = db_copy / "build_info.yml"
+        text = info_path.read_text(encoding="utf-8")
+        digest = yaml.safe_load(text)["h3m_sha256"]
+        info_path.write_text(
+            text.replace(f"h3m_sha256: {digest}", f"h3m_sha256: '{digest}'"), encoding="utf-8"
+        )
+        (db_copy / "hmms" / "germline.hmm.h3m").write_bytes(b"x")
+        with pytest.raises(DatabaseError):
+            hmm._get_hmms()

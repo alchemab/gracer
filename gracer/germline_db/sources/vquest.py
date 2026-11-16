@@ -34,6 +34,7 @@ from typing import Any
 from ...loci import ALL_LOCI, LOCUS_TO_CHAIN
 from .. import key_to_label, label_to_key
 from ..builder._common import _report, _report_once
+from . import _pinned
 from ._http import _github_headers, cached_text, fetch_text, list_archive_dirs, session
 from .genedb import (
     Buckets,
@@ -45,7 +46,8 @@ from .genedb import (
 )
 
 GITHUB_API = "https://api.github.com/repos/aretasg/vquest-releases/contents/releases"
-RAW_BASE = "https://raw.githubusercontent.com/aretasg/vquest-releases/main/releases"
+# Followed by the ref: the pinned commit for a release gracer pins, else main.
+RAW_ROOT = "https://raw.githubusercontent.com/aretasg/vquest-releases"
 
 
 # AIRR locus → gene-prefix FASTA files V-QUEST publishes for that locus.
@@ -121,8 +123,12 @@ def list_release_files(release_dir: str) -> tuple[str, ...]:
     per directory: unauthenticated GitHub API calls are limited to 60 an hour.
     Cached, as a tuple, for the process, and on disk (a release never
     changes), so a rebuild from the cache makes no API call.
-    ``GITHUB_TOKEN``, when set, is sent with it.
+    ``GITHUB_TOKEN``, when set, is sent with it. A release gracer pins is
+    listed from its recorded file hashes, with no call at all.
     """
+    pin = _pinned.pinned_release(release_dir)
+    if pin is not None:
+        return tuple(sorted(pin.files))
 
     def fetch() -> str:
         url = (
@@ -150,17 +156,23 @@ def list_release_files(release_dir: str) -> tuple[str, ...]:
 
 
 def _fasta_url(release_dir: str, dir_name: str, ig_or_tr: str, gene_prefix: str) -> str:
-    return f"{RAW_BASE}/{release_dir}/{dir_name}/{ig_or_tr}/{gene_prefix}.fasta.gz"
+    return (
+        f"{RAW_ROOT}/{_pinned.ref(release_dir)}/releases/"
+        f"{release_dir}/{dir_name}/{ig_or_tr}/{gene_prefix}.fasta.gz"
+    )
 
 
 def _download_fasta(release_dir: str, dir_name: str, ig_or_tr: str, gene_prefix: str) -> str | None:
     """Return the FASTA text at the archive URL, or ``None`` on 404.
 
     Files are stored gzipped in the archive; see :func:`._http.fetch_text`.
+    A pinned release's file must match its recorded hash (``_pinned``).
     """
+    pin = _pinned.pinned_release(release_dir)
     return cached_text(
         f"vquest/{release_dir}/{dir_name}/{ig_or_tr}/{gene_prefix}.fasta",
         lambda: fetch_text(_fasta_url(release_dir, dir_name, ig_or_tr, gene_prefix), timeout=30),
+        sha256=pin.files.get(f"{dir_name}/{ig_or_tr}/{gene_prefix}.fasta.gz") if pin else None,
     )
 
 

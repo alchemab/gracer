@@ -40,7 +40,7 @@ V/J columns need `--assign-germline`; D columns also `--assign-d-gene`, C column
 | --- | --- |
 | `sequence_id` | The input record's 0-based position: FASTA record, table row or list item. Shared by the rows of a multi-domain sequence; see [joining output to input](#joining-output-to-input) |
 | `sequence` | `igblastn` only: the nucleotide read as IgBLAST oriented it |
-| `sequence_aa` | The input sequence. On `igblastn`, IgBLAST's translation from the V start, in the V frame, to the end of the read |
+| `sequence_aa` | The input sequence. On `igblastn`, IgBLAST's translation from the V start, in the V frame, to the end of the read. Empty on an unannotated row whose input no backend aligns: a character outside the amino-acid alphabet, or more than 2,000 residues |
 | `rev_comp` | `igblastn` only: `T` when IgBLAST reverse-complemented the read |
 | `annotated` | `T` for a numbered domain. `F` for a sequence with no numbered domain: no hit above the threshold, a CDR too long for the scheme's insertion codes ([long CDRs](numbering-schemes.md#long-cdrs-and-insertion-codes)), or characters outside the amino-acid alphabet |
 | `domain_idx` | 0-based index of the domain within its sequence, N to C |

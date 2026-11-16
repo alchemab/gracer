@@ -373,13 +373,15 @@ def scan_targets(
     global _numpy_cells_spent
     if not profiles:
         return [None] * len(seqs)
-    cells = sum(map(len, seqs)) * len(profiles)
+    # Sequences over _PRECLASS_MAX_LEN are not scored (see _preclass_encode),
+    # so they cost nothing and pad nothing.
+    cells = sum(n for n in map(len, seqs) if n <= _PRECLASS_MAX_LEN) * len(profiles)
     if _numpy_cells_spent + cells > _NUMPY_PRECLASS_BUDGET_CELLS or _numba_scorer_loaded():
         from .profile_nw import predict_scan_targets
 
         return predict_scan_targets(seqs, profiles, ncpu)
     _numpy_cells_spent += cells
-    encs = [_encode(s if is_alignable(s) else "") for s in seqs]
+    encs = [_preclass_encode(s) for s in seqs]
     pssms, lengths = _stack_pssms(profiles)
     scores = _ungapped_scores_numpy(encs, pssms, lengths)
     seq_lens = np.array([len(e) for e in encs], dtype=np.int64)
@@ -403,6 +405,17 @@ def _stack_pssms(profiles: list[Profile]) -> tuple[np.ndarray, np.ndarray]:
     for i, p in enumerate(profiles):
         stack[i, :, : p.M] = p.pssm
     return stack, lengths
+
+
+def _preclass_encode(seq: str) -> np.ndarray:
+    """``seq`` encoded for the pre-classifier, or empty when it is not
+    alignable or longer than ``_PRECLASS_MAX_LEN``. Either way it gets no
+    bucket (an empty sequence scores 0, under ``_PRECLASS_MIN_SCORE``), as
+    its length alone would decide, so a long sequence costs nothing to score
+    and never pads a batch to its length."""
+    if len(seq) > _PRECLASS_MAX_LEN or not is_alignable(seq):
+        seq = ""
+    return _encode(seq)
 
 
 def _encode(seq: str) -> np.ndarray:

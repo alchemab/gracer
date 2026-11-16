@@ -1537,3 +1537,65 @@ class TestDownloadCache:
 
         with pytest.raises(requests.HTTPError):
             _http.last_good_text("l", broken, "list")
+
+
+class TestPinnedReleases:
+    """The releases gracer pins are fetched at a fixed archive commit, which
+    a force-push or a recreated repository cannot change (audit F1)."""
+
+    def test_every_pin_has_a_commit(self):
+        from gracer.germline_db.builder.config import (
+            _PINNED_GENEDB_VERSION,
+            _PINNED_VQUEST_VERSION,
+        )
+        from gracer.germline_db.sources import _pinned
+
+        for version in (_PINNED_GENEDB_VERSION, _PINNED_VQUEST_VERSION):
+            commit = _pinned.ref(version)
+            assert len(commit) == 40 and int(commit, 16) >= 0, f"{version} has no commit"
+
+    def test_genedb_fetches_a_pinned_release_at_its_commit(self, monkeypatch):
+        from gracer.germline_db.builder.config import _PINNED_GENEDB_VERSION
+        from gracer.germline_db.sources import _pinned, genedb
+
+        urls: list[str] = []
+        monkeypatch.setattr(genedb, "fetch_text", lambda url: urls.append(url) or ">x\nACGT\n")
+        for version, ref in (
+            (_PINNED_GENEDB_VERSION, _pinned.ref(_PINNED_GENEDB_VERSION)),
+            ("2024-01-01_GENEDB_test", "main"),
+        ):
+            urls.clear()
+            genedb.download_nt_fasta.cache_clear()
+            try:
+                genedb.download_nt_fasta(version)
+            finally:
+                genedb.download_nt_fasta.cache_clear()
+            assert urls and all(f"/{ref}/releases/{version}/" in u for u in urls)
+
+    def test_vquest_lists_and_fetches_a_pinned_release_at_its_commit(self, monkeypatch):
+        from gracer.germline_db.builder.config import _PINNED_VQUEST_VERSION
+        from gracer.germline_db.sources import _pinned, vquest
+
+        commit = _pinned.ref(_PINNED_VQUEST_VERSION)
+        assert f"/{commit}/releases/" in vquest._fasta_url(
+            _PINNED_VQUEST_VERSION, "Chondrichthyes", "IG", "IGHV"
+        )
+        assert "/main/releases/" in vquest._fasta_url("2024-01-01_VQUEST_x", "H", "IG", "IGHV")
+
+        seen: list[str] = []
+
+        class _Resp:
+            def raise_for_status(self) -> None:
+                pass
+
+            def json(self) -> dict[str, object]:
+                return {"tree": [{"type": "blob", "path": "H/IG/IGHV.fasta.gz"}]}
+
+        monkeypatch.setattr(vquest.session, "get", lambda url, **k: seen.append(url) or _Resp())
+        monkeypatch.setenv("GRACER_CACHE_DIR", "")
+        vquest.list_release_files.cache_clear()
+        try:
+            assert vquest.list_release_files(_PINNED_VQUEST_VERSION) == ("H/IG/IGHV.fasta.gz",)
+        finally:
+            vquest.list_release_files.cache_clear()
+        assert seen and seen[0].endswith(f"/git/trees/{commit}:releases/{_PINNED_VQUEST_VERSION}")

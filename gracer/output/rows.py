@@ -11,6 +11,7 @@ if TYPE_CHECKING:
 
 from ..annotation.germline import GermlineHit
 from ..loci import CHAIN_TYPE_TO_LOCUS
+from ..numbering import MAX_NUCLEOTIDES, MAX_RESIDUES, is_alignable
 from ..numbering.compact import GAP_BYTE
 from .regions import REGION_LABELS
 
@@ -230,11 +231,19 @@ def _domain_meta_row(
 
 def _unannotated_row(result: "SequenceResult", seq_id: Any) -> dict[str, Any]:
     """The single row a sequence without domains gets; top_score still shows
-    the best score found, useful for diagnosing near misses."""
+    the best score found, useful for diagnosing near misses.
+
+    The input is echoed only when a backend could have aligned it
+    (numbering.is_alignable). Anything else, such as a spreadsheet formula,
+    a lone surrogate (which no encoder writes) or a record past the length
+    cap, is left empty: its sequence_id still joins the row to the input."""
+    nt = result.nucleotide
+    limit = MAX_NUCLEOTIDES if nt else MAX_RESIDUES
+    echoed = result.sequence if is_alignable(result.sequence, limit) else None
     return {
         "sequence_id": seq_id,
-        "sequence": result.sequence if result.nucleotide else None,
-        "sequence_aa": None if result.nucleotide else result.sequence,
+        "sequence": echoed if nt else None,
+        "sequence_aa": None if nt else echoed,
         "annotated": False,
         "top_score": result.top_score or None,
     }

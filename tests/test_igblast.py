@@ -81,7 +81,7 @@ def test_igblast_errors_rebuild_from_the_installed_lockfile(call, monkeypatch, t
 
     # The tool check runs first, so only the missing-tool case may fail it.
     found = None if call == "missing_tool" else "/usr/bin/true"
-    monkeypatch.setattr(igblast.shutil, "which", lambda tool: found)
+    monkeypatch.setattr(igblast._ncbi, "find_tool", lambda tool: found)
     calls = {
         "missing_tool": lambda: igblast._check_available("igblastp"),
         "igblastp_db": lambda: igblast.run_igblastp([("s", "EVQL")], db_dir=tmp_path),
@@ -262,7 +262,7 @@ def test_build_nt_writes_j_rows_to_the_auxiliary_file(monkeypatch, tmp_path):
     }
     db_json = tmp_path / "database.json"
     db_json.write_text(json.dumps(db))
-    monkeypatch.setattr(builder.shutil, "which", lambda name: "/bin/makeblastdb")
+    monkeypatch.setattr(builder._ncbi, "find_tool", lambda name: "/bin/makeblastdb")
     monkeypatch.setattr(builder, "_run_makeblastdb", lambda *a, **k: None)
 
     builder.build_nt(db_json, tmp_path / "igblast_nt")
@@ -283,11 +283,11 @@ def test_makeblastdb_input_fasta_is_installed_beside_its_database(monkeypatch, t
         out.with_suffix(".pin").write_text("")
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    monkeypatch.setattr(builder.subprocess, "run", makeblastdb)
+    monkeypatch.setattr(builder._ncbi.subprocess, "run", makeblastdb)
     out = tmp_path / "igblast"
     out.mkdir()
     builder._run_makeblastdb(
-        "makeblastdb",
+        "/bin/makeblastdb",
         [([">Homo_sapiens_V1\nQV"], "V"), ([">Homo_sapiens_J1\nWG"], "J")],
         out,
         "prot",
@@ -305,7 +305,7 @@ def test_build_nt_says_the_germlines_have_no_nucleotides(monkeypatch, tmp_path):
 
     db_json = tmp_path / "database.json"
     db_json.write_text(json.dumps({"V": {"H": {"Homo sapiens": {"IGHV3-23*01": "-" * 128}}}}))
-    monkeypatch.setattr(builder.shutil, "which", lambda name: "/bin/makeblastdb")
+    monkeypatch.setattr(builder._ncbi, "find_tool", lambda name: "/bin/makeblastdb")
 
     with pytest.raises(RuntimeError, match="no nucleotide germlines") as excinfo:
         builder.build_nt(db_json, tmp_path / "igblast_nt")
@@ -581,7 +581,7 @@ class TestSpeciesSeqidLists:
         from gracer.annotation import igblast
 
         # Text lists, so the test reads them whether or not BLAST+ is installed.
-        monkeypatch.setattr(igblast.shutil, "which", lambda _name: None)
+        monkeypatch.setattr(igblast._ncbi, "find_tool", lambda _name: None)
         with igblast._species_seqidlists(db_dir, segments, species) as lists:
             return {seg: p.read_text().split() for seg, p in lists.items()}
 
@@ -604,8 +604,9 @@ class TestSpeciesSeqidLists:
         class Done:
             returncode, stdout, stderr = 0, "", ""
 
+        monkeypatch.setattr(igblast._ncbi, "find_tool", lambda name: f"/bin/{name}")
         monkeypatch.setattr(
-            igblast.subprocess, "run", lambda cmd, **_: commands.append(cmd) or Done()
+            igblast._ncbi.subprocess, "run", lambda cmd, **_: commands.append(cmd) or Done()
         )
         for name in ("J.pin", "D.nin", "V.nin"):
             (tmp_path / name).write_text("")

@@ -10,7 +10,10 @@ import errno
 import fcntl
 import json
 import os
+import re
+import shlex
 import shutil
+import stat
 import sys
 import tempfile
 from contextlib import contextmanager
@@ -19,8 +22,9 @@ from typing import Any, Iterator, Sequence
 
 import yaml
 
+from gracer import _ncbi
 from gracer.exceptions import DatabaseError
-from gracer.germline_db import require_database
+from gracer.germline_db import require_database, shared_directory_warning
 from gracer.germline_db.builder._common import _fail, _report, _Reporter, _reporting, _warn
 from gracer.germline_db.builder.config import (
     SOURCE_TITLES,
@@ -49,6 +53,11 @@ from gracer.paths import PIPELINE_DIR as _PIPELINE_DIR
 # Held for the length of a build, so two builds into one directory cannot
 # delete each other's staged files (see _exclusive_build).
 _BUILD_LOCK = ".build.lock"
+
+# The form of build_info.built_at once ":" is replaced: the only stamp a
+# history file name takes, since the replaced lockfile is anyone's who can
+# write the database directory, and its built_at could hold "/" or "..".
+_STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z")
 
 # The entries an install swaps into the database directory, in swap order:
 # live name → where the build staged it, under its temporary directory.
@@ -259,7 +268,9 @@ def _exclusive_build() -> Iterator[None]:
         _DB_DIR.mkdir(parents=True, exist_ok=True)
         if not os.access(_DB_DIR, os.W_OK):
             raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
-        handle = open(_DB_DIR / _BUILD_LOCK, "a")
+        handle = os.fdopen(
+            _open_regular(_DB_DIR / _BUILD_LOCK, os.O_WRONLY | os.O_CREAT | os.O_APPEND), "a"
+        )
     except OSError as exc:
         _fail(
             f"cannot write to the germline database directory {_DB_DIR} "
@@ -267,6 +278,9 @@ def _exclusive_build() -> Iterator[None]:
             "setting GRACER_DB_DIR (e.g. GRACER_DB_DIR=~/gracer-db), and set it for "
             "every gracer run that should use that database."
         )
+    shared = shared_directory_warning(_DB_DIR)
+    if shared:
+        _warn(shared)
     with handle:
         try:
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -287,6 +301,24 @@ def _exclusive_build() -> Iterator[None]:
                 "concurrent builds into it are not prevented; run one at a time."
             )
         yield
+
+
+def _open_regular(path: Path, flags: int, mode: int = 0o644, dir_fd: int | None = None) -> int:
+    """Open *path* in the database directory without following a symlink,
+    refusing anything but a regular file. Anyone who can write the directory
+    could otherwise point a write at a file of their choosing, or hang the
+    build on a FIFO (O_NONBLOCK makes opening one return or fail at once)."""
+    try:
+        fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, mode, dir_fd=dir_fd)
+    except OSError as exc:
+        # ELOOP: a symlink. ENXIO: a FIFO opened for writing with no reader.
+        if exc.errno in (errno.ELOOP, errno.ENXIO):
+            raise OSError(exc.errno, f"{path} is not a regular file") from None
+        raise
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise OSError(errno.EINVAL, f"{path} is not a regular file")
+    return fd
 
 
 def _forget_loaded_database() -> None:
@@ -329,20 +361,37 @@ def _keep_replaced_lockfile(text: str | None, new_build_info: dict[str, str]) ->
     except yaml.YAMLError:
         old = {}
     old_info = (old.get("build_info") if isinstance(old, dict) else None) or {}
+    if not isinstance(old_info, dict):
+        old_info = {}
     if all(old_info.get(k) == new_build_info.get(k) for k in ("hmm_sha256", "database_sha256")):
         return
-    stamp = str(old_info.get("built_at") or "unknown-date").replace(":", "-")
+    # Its own date when that has the form gracer writes; else this build's,
+    # which is when the replaced database stopped being the live one.
+    stamps = (str(info.get("built_at")).replace(":", "-") for info in (old_info, new_build_info))
+    stamp = next((s for s in stamps if _STAMP.fullmatch(s)), "unknown-date")
     dest = _HISTORY_DIR / f"gracer-build.{stamp}.lock.yml"
     try:
         _HISTORY_DIR.mkdir(exist_ok=True)
-        if not dest.exists():
-            dest.write_text(text, encoding="utf-8")
+        # Opened without following links, so a history/ that is a symlink is
+        # refused rather than written through, and the file is created new.
+        dir_fd = os.open(_HISTORY_DIR, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+            with os.fdopen(_open_regular(Path(dest.name), flags, dir_fd=dir_fd), "w") as f:
+                f.write(text)
+        except FileExistsError:
+            # The same stamp is the same database, kept by an earlier build,
+            # as long as what holds the name is a file.
+            if not stat.S_ISREG(os.lstat(dest.name, dir_fd=dir_fd).st_mode):
+                raise OSError(errno.EEXIST, f"{dest} is not a regular file") from None
+        finally:
+            os.close(dir_fd)
     except OSError as exc:
         _warn(f"could not keep the replaced database's lockfile in {_HISTORY_DIR}: {exc}")
         return
     _report(
         f"Previous database's lockfile kept at {dest}\n"
-        f"  (rebuild it with: gracer db build --build-config {dest} --force)"
+        f"  (rebuild it with: gracer db build --build-config {shlex.quote(str(dest))} --force)"
     )
 
 
@@ -396,7 +445,9 @@ def _backup(name: str) -> Path:
 
 
 def _remove(path: Path) -> None:
-    if path.is_dir():
+    # A symlink is unlinked, not followed: rmtree refuses one, which left a
+    # link planted at a backup name blocking every later install.
+    if path.is_dir() and not path.is_symlink():
         shutil.rmtree(path, ignore_errors=True)
     else:
         path.unlink(missing_ok=True)
@@ -411,9 +462,10 @@ def _recover_interrupted_install() -> bool:
     swap, and the marker names the entries the previous database lacked. The
     marker goes only after the loop, so dying here just repeats it next time.
     """
-    if not _INSTALL_MARKER.exists():
+    if not os.path.lexists(_INSTALL_MARKER):
         return False
-    added = _INSTALL_MARKER.read_text().split()
+    with os.fdopen(_open_regular(_INSTALL_MARKER, os.O_RDONLY)) as f:
+        added = f.read().split()
     for name in _INSTALLED:
         if _backup(name).exists():
             _remove(_DB_DIR / name)
@@ -434,15 +486,14 @@ def _install(tmpdir: Path) -> None:
     are as broken as no HMMs, and `db info` and `export-lock` read
     build_info.yml and the lockfile, so new germlines under the previous
     metadata report a build that is not on disk. The slow copies happen off to
-    the side; the live database is only touched by the same-filesystem renames
-    in the swap block, and a failure there is rolled back.
+    the side, in a directory of this install's own (mkdtemp: a random name,
+    mode 0700), so nothing another user plants in the database directory can
+    redirect them; the live database is only touched by the same-filesystem
+    renames in the swap block, and a failure there is rolled back.
     """
     # (name in the live directory, where the build left it)
     entries = [(name, tmpdir / staged) for name, staged in _INSTALLED.items()]
     _DB_DIR.mkdir(parents=True, exist_ok=True)
-
-    def incoming(name: str) -> Path:
-        return _DB_DIR / f".{name}.incoming"
 
     # A build has already recovered; this is for any other caller, since the
     # clean-up below would otherwise delete the previous database's backups.
@@ -450,8 +501,11 @@ def _install(tmpdir: Path) -> None:
     # Without a marker the last swap or rollback completed, so whatever is
     # left beside the live database is stale.
     for name, _ in entries:
-        _remove(incoming(name))
         _remove(_backup(name))
+    staging = Path(tempfile.mkdtemp(dir=_DB_DIR, prefix=".staging-"))
+
+    def incoming(name: str) -> Path:
+        return staging / name
 
     # Track what has moved so a partial swap can be unwound in reverse.
     backed_up: list[str] = []
@@ -469,9 +523,10 @@ def _install(tmpdir: Path) -> None:
         # refuses to read them until the next install has put the previous
         # database back (_recover_interrupted_install). It lists the entries
         # the swap adds, which that has to remove rather than restore.
-        _INSTALL_MARKER.write_text(
-            "".join(f"{name}\n" for name, _ in entries if not (_DB_DIR / name).exists())
-        )
+        added = "".join(f"{name}\n" for name, _ in entries if not (_DB_DIR / name).exists())
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        with os.fdopen(_open_regular(_INSTALL_MARKER, flags), "w") as marker:
+            marker.write(added)
         for name, _ in entries:
             live = _DB_DIR / name
             if live.exists():
@@ -494,8 +549,7 @@ def _install(tmpdir: Path) -> None:
         for name, _ in entries:
             _remove(_backup(name))
     finally:
-        for name, _ in entries:
-            _remove(incoming(name))
+        shutil.rmtree(staging, ignore_errors=True)
 
 
 def _build_igblast_dbs(tmpdir: Path) -> None:
@@ -511,7 +565,7 @@ def _build_igblast_dbs(tmpdir: Path) -> None:
     stages none, and the install then removes the previous build's, which were
     made from different germlines."""
     had_igblast = _IGBLAST_DB_DIR.exists() or _IGBLAST_NT_DB_DIR.exists()
-    if not shutil.which("makeblastdb"):
+    if not _ncbi.find_tool("makeblastdb"):
         if had_igblast:
             _warn(
                 "removing the previous IgBLAST databases, "

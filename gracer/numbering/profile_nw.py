@@ -28,11 +28,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import numba
 import numpy as np
 
 from .._parallel import map_chunks
 from . import DELETE, INSERT, MATCH, AlignmentResult, StateVector, is_alignable
+from ._numba import refuse_numba_config
 from .profiles import (
     _PRECLASS_MAX_LEN,
     Profile,
@@ -41,11 +41,16 @@ from .profiles import (
     _decide_bucket,
     _decide_species,
     _encode,
+    _preclass_encode,
     _scan_targets_from_scores,
     _stack_pssms,
     bucket_profiles,
     get_filtered_profiles,
 )
+
+refuse_numba_config()  # before numba reads a .numba_config.yaml in the cwd
+
+import numba  # noqa: E402
 
 # ── Numba first-run JIT notification ─────────────────────────────────────────
 # The @numba.njit(cache=True) kernels below compile on first invocation and
@@ -187,7 +192,7 @@ def predict_scan_targets(
     bucket_cols = _bucket_columns(profiles)
 
     def _chunk_classify(chunk: list[str]) -> list[tuple[str, frozenset[str]] | None]:
-        encs = [_encode(s if is_alignable(s) else "") for s in chunk]
+        encs = [_preclass_encode(s) for s in chunk]
         offsets = np.zeros(len(encs) + 1, dtype=np.int64)
         np.cumsum([len(e) for e in encs], out=offsets[1:])
         flat = np.concatenate(encs) if encs else np.empty(0, dtype=np.int32)
@@ -592,8 +597,10 @@ def _process_sequence(
     """
     _maybe_notify_jit_compile("_nw_jit")
     if not is_alignable(seq):
-        # Characters no backend can align (see numbering.is_alignable): no
-        # domain, as on the hmmer backend, rather than aligning them as X.
+        # Characters no backend can align, or more residues than any aligns
+        # (see numbering.is_alignable): no domain, as on the hmmer backend,
+        # rather than aligning them as X or re-aligning a long tandem's
+        # leftovers once per copy.
         return [], [], [], 0.0
     enc = _encode(seq)
     if score_threshold is None:

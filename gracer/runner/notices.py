@@ -17,8 +17,9 @@ import yaml
 
 from ..annotation.germline import has_c_references
 from ..exceptions import GracerWarning
+from ..germline_db import shared_directory_warning
 from ..models import SequenceResult
-from ..numbering import unalignable_chars
+from ..numbering import MAX_NUCLEOTIDES, MAX_RESIDUES, unalignable_chars
 from ..numbering.profiles import (
     _get_profiles,
     get_filtered_profiles,
@@ -161,6 +162,24 @@ def _maybe_warn_db_version(db_dir: Path | None = None) -> None:
         _warn(message)
 
 
+# ── Database directory others can write ──────────────────────────────────────
+# A shared GRACER_DB_DIR that a group or everyone can write lets any of them
+# change what every run reads. Said once per process and directory: the main
+# process issues run notices and pool workers never do, and a run loop would
+# otherwise repeat it for every call site. A build says it again (pipeline).
+
+
+@functools.cache
+def _warn_shared_db(db_dir: Path) -> None:
+    message = shared_directory_warning(db_dir)
+    if message is not None:
+        _warn(message)
+
+
+def _maybe_warn_shared_db(db_dir: Path | None = None) -> None:
+    _warn_shared_db(DB_DIR if db_dir is None else db_dir)
+
+
 # ── Empty-filter warning ─────────────────────────────────────────────────────
 # Unknown chain types and species are rejected when the call is validated, but
 # a valid ``restrict`` and ``species`` can still intersect nothing in the
@@ -276,3 +295,29 @@ def _maybe_notify_nucleotide(ids: Iterable[int], sequences: Iterable[str]) -> bo
             )
             return True
     return False
+
+
+# ── Sequences over the length cap ────────────────────────────────────────────
+# No backend aligns a sequence longer than numbering.MAX_RESIDUES (igblastn:
+# MAX_NUCLEOTIDES); it comes out unannotated. Counted on the main process over
+# every input record, and reported once, at the end of the run.
+
+
+def _length_limit(backend: str) -> int:
+    return MAX_NUCLEOTIDES if backend == "igblastn" else MAX_RESIDUES
+
+
+def _count_too_long(sequences: Iterable[str], backend: str) -> int:
+    limit = _length_limit(backend)
+    return sum(len(s) > limit for s in sequences)
+
+
+def _notify_too_long(count: int, backend: str) -> None:
+    if not count:
+        return
+    unit = "nucleotides" if backend == "igblastn" else "residues"
+    _warn(
+        f"{count:,} sequence(s) longer than {_length_limit(backend):,} {unit} "
+        "were not aligned and come out unannotated (annotated=F); no antibody "
+        "or TCR construct is that long."
+    )

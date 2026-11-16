@@ -2,6 +2,7 @@
 itself, install, lockfiles and progress reporting."""
 
 import json
+import sys
 import warnings
 from pathlib import Path
 
@@ -65,7 +66,7 @@ def test_skipped_igblast_build_removes_stale_databases(monkeypatch, tmp_path):
 
     db = _live_db(tmp_path, monkeypatch, igblast=True)
     staged = _staged_build(tmp_path, igblast=False)
-    monkeypatch.setattr(pipeline.shutil, "which", lambda name: None)
+    monkeypatch.setattr(pipeline._ncbi, "find_tool", lambda name: None)
     with pytest.warns(GracerWarning, match="removing the previous IgBLAST databases"):
         pipeline._build_igblast_dbs(staged)
     pipeline._install(staged)
@@ -92,7 +93,7 @@ def test_interrupted_igblast_build_leaves_the_live_database(monkeypatch, tmp_pat
 
     db = _live_db(tmp_path, monkeypatch, igblast=True)
     staged = _staged_build(tmp_path, igblast=False)
-    monkeypatch.setattr(pipeline.shutil, "which", lambda _name: "/usr/bin/makeblastdb")
+    monkeypatch.setattr(pipeline._ncbi, "find_tool", lambda _name: "/usr/bin/makeblastdb")
 
     def build(db_json, output_dir):
         output_dir.mkdir()
@@ -918,7 +919,7 @@ class TestInstallIsCrashSafe:
         real_copytree = shutil.copytree
 
         def exploding_copytree(src, dst, *args, **kwargs):
-            if ".hmms.incoming" in str(dst):
+            if Path(dst).name == "hmms" and Path(dst).parent.name.startswith(".staging-"):
                 raise OSError(28, "No space left on device")
             return real_copytree(src, dst, *args, **kwargs)
 
@@ -1282,7 +1283,7 @@ def test_failed_igblast_build_stages_only_the_other_database(tmp_path, monkeypat
     _live_db(tmp_path, monkeypatch, igblast=False)
     staged = _staged_build(tmp_path, igblast=False)
     dirs = {"protein": staged / "igblast", "nucleotide": staged / "igblast_nt"}
-    monkeypatch.setattr(pipeline.shutil, "which", lambda _name: "/usr/bin/makeblastdb")
+    monkeypatch.setattr(pipeline._ncbi, "find_tool", lambda _name: "/usr/bin/makeblastdb")
 
     def builder(kind):
         def build(db_json, output_dir):
@@ -1377,7 +1378,7 @@ class TestRebuildFriction:
         from gracer.germline_db.builder import pipeline
 
         _live_db(tmp_path, monkeypatch, igblast=True)
-        monkeypatch.setattr(pipeline.shutil, "which", lambda _name: None)
+        monkeypatch.setattr(pipeline._ncbi, "find_tool", lambda _name: None)
         with pytest.warns(GracerWarning, match="removing the previous IgBLAST databases"):
             pipeline._build_igblast_dbs(_staged_build(tmp_path, igblast=False))
 
@@ -1422,6 +1423,162 @@ class TestReplacedLockfileHistory:
         text = yaml.dump({"build_info": self.OLD})
         with pytest.warns(GracerWarning, match="could not keep the replaced database's lockfile"):
             self._keep(monkeypatch, tmp_path, text, self.NEW)
+
+
+@pytest.mark.offline
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX symlinks, FIFOs and mode bits")
+class TestSharedDatabaseDirectory:
+    """Another user who can write a shared GRACER_DB_DIR plants links, FIFOs
+    and lockfiles there; a build must neither write through them nor hang."""
+
+    OLD = TestReplacedLockfileHistory.OLD
+    NEW = TestReplacedLockfileHistory.NEW
+
+    def _keep(self, monkeypatch, db, text):
+        from gracer.germline_db.builder import _common, pipeline
+
+        monkeypatch.setattr(pipeline, "_HISTORY_DIR", db / "history")
+        messages: list[str] = []
+        with _common._reporting(messages.append):
+            pipeline._keep_replaced_lockfile(text, self.NEW)
+        return messages
+
+    def test_built_at_cannot_name_a_path_outside_history(self, monkeypatch, tmp_path):
+        db = tmp_path / "db"
+        db.mkdir()
+        text = yaml.dump({"build_info": {**self.OLD, "built_at": "x/../../../ESCAPED"}})
+        self._keep(monkeypatch, db, text)
+        assert not list(tmp_path.rglob("ESCAPED*"))
+        # Named by when it was replaced instead.
+        [kept] = (db / "history").iterdir()
+        assert kept.name == "gracer-build.2026-11-02T10-00-00Z.lock.yml"
+        assert kept.read_text() == text
+
+    def test_a_planted_link_at_the_history_name_is_not_followed(self, monkeypatch, tmp_path):
+        db = tmp_path / "db"
+        (db / "history").mkdir(parents=True)
+        target = tmp_path / "victim" / "rc"
+        target.parent.mkdir()
+        (db / "history" / "gracer-build.2026-10-13T09-41-02Z.lock.yml").symlink_to(target)
+        with pytest.warns(GracerWarning, match="not a regular file"):
+            messages = self._keep(monkeypatch, db, yaml.dump({"build_info": self.OLD}))
+        assert not target.exists()
+        assert not messages  # no claim that it was kept
+
+    def test_a_history_dir_that_is_a_link_is_refused(self, monkeypatch, tmp_path):
+        db = tmp_path / "db"
+        db.mkdir()
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        (db / "history").symlink_to(elsewhere)
+        with pytest.warns(GracerWarning, match="could not keep"):
+            self._keep(monkeypatch, db, yaml.dump({"build_info": self.OLD}))
+        assert not list(elsewhere.iterdir())
+
+    def test_the_rebuild_command_is_quoted(self, monkeypatch, tmp_path):
+        import shlex
+
+        db = tmp_path / "a db; rm -rf ~"
+        db.mkdir()
+        messages = self._keep(monkeypatch, db, yaml.dump({"build_info": self.OLD}))
+        kept = db / "history" / "gracer-build.2026-10-13T09-41-02Z.lock.yml"
+        assert f"--build-config {shlex.quote(str(kept))} --force" in messages[-1]
+
+    @pytest.mark.parametrize("plant", ["fifo", "dangling_link"])
+    def test_the_build_lock_must_be_a_regular_file(self, monkeypatch, tmp_path, plant):
+        import os
+
+        from gracer.germline_db.builder import pipeline
+
+        monkeypatch.setattr(pipeline, "_DB_DIR", tmp_path)
+        target = tmp_path / "victim"
+        if plant == "fifo":
+            os.mkfifo(tmp_path / ".build.lock")
+        else:
+            (tmp_path / ".build.lock").symlink_to(target)
+        # A FIFO used to block here until something opened it for reading.
+        with pytest.raises(DatabaseError, match="not a regular file"):
+            with pipeline._exclusive_build():
+                pass
+        assert not target.exists()
+
+    def test_a_planted_link_at_the_marker_is_not_written_through(self, monkeypatch, tmp_path):
+        from gracer.germline_db.builder import pipeline
+
+        db = _live_db(tmp_path, monkeypatch, igblast=False)
+        (db / "database.json").write_text("old")
+        target = tmp_path / "victim"
+        (db / ".install-incomplete").symlink_to(target)
+        with pytest.raises(OSError, match="not a regular file"):
+            pipeline._install(_staged_build(tmp_path, igblast=False))
+        assert not target.exists()
+        assert (db / "database.json").read_text() == "old"
+
+    def test_the_install_stages_where_nothing_can_be_planted(self, monkeypatch, tmp_path):
+        """The old fixed staging names followed a link re-planted during the
+        slow hmms copy; they are no longer used at all."""
+        from gracer.germline_db.builder import pipeline
+
+        db = _live_db(tmp_path, monkeypatch, igblast=False)
+        target = tmp_path / "victim"
+        target.write_text("theirs")
+        real_copytree = pipeline.shutil.copytree
+
+        def copy_then_plant(src, dst, *args, **kwargs):
+            # What a co-user's busy loop does while hmms is being copied.
+            real_copytree(src, dst, *args, **kwargs)
+            (db / ".database.json.incoming").symlink_to(target)
+
+        monkeypatch.setattr(pipeline.shutil, "copytree", copy_then_plant)
+        pipeline._install(_staged_build(tmp_path, igblast=False))
+        assert target.read_text() == "theirs"
+        assert (db / "database.json").read_text() == "new"
+        assert not [p for p in db.iterdir() if p.name.startswith(".staging-")]
+
+    def test_a_link_at_a_backup_name_does_not_block_the_install(self, monkeypatch, tmp_path):
+        from gracer.germline_db.builder import pipeline
+
+        db = _live_db(tmp_path, monkeypatch, igblast=False)
+        (db / "hmms").mkdir()
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "keep").write_text("theirs")
+        (db / ".hmms.backup").symlink_to(elsewhere)
+        pipeline._install(_staged_build(tmp_path, igblast=False))
+        assert (db / "database.json").read_text() == "new"
+        assert (elsewhere / "keep").read_text() == "theirs"
+        assert not (db / ".hmms.backup").is_symlink()
+
+    def test_a_group_writable_directory_warns_at_build(self, monkeypatch, tmp_path):
+        from gracer.germline_db.builder import pipeline
+
+        db = tmp_path / "db"
+        db.mkdir()
+        db.chmod(0o775)
+        monkeypatch.setattr(pipeline, "_DB_DIR", db)
+        with pytest.warns(GracerWarning, match="writable by its group"):
+            with pipeline._exclusive_build():
+                pass
+        db.chmod(0o755)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            with pipeline._exclusive_build():
+                pass
+
+    def test_a_world_writable_directory_warns_once_per_process_at_load(self, tmp_path):
+        from gracer.runner import notices
+
+        db = tmp_path / "db"
+        db.mkdir()
+        db.chmod(0o777)
+        notices._warn_shared_db.cache_clear()
+        try:
+            with pytest.warns(GracerWarning, match="its group and all users") as caught:
+                notices._maybe_warn_shared_db(db)
+                notices._maybe_warn_shared_db(db)
+            assert len(caught) == 1
+        finally:
+            notices._warn_shared_db.cache_clear()
 
 
 class TestBuildForgetsTheReplacedDatabase:

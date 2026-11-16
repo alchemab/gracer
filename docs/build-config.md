@@ -197,6 +197,7 @@ An entry that names no version gets the release this gracer version pins, as pre
 - **GENE-DB:** a global `version: "YYYY-MM-DD"` snapshot, or a `version:` key on one species entry, which overrides the global one.
 - **V-QUEST:** `"latest"`, an IMGT release string (`"202631-1"`) or an archive date (`"YYYY-MM-DD"`). Pins go back to the archive's first harvest.
 - Both also take the release's full directory name in its archive (`"2026-09-14_GENEDB_202637-7"`, `"2026-08-17_VQUEST_202631-1"`), which is what lockfiles record and what gracer pins. A build pinned that way finds its release without asking GitHub; a date, an IMGT release string or `latest` takes one GitHub API call per source to look the directory up (GitHub allows 60 an hour without `GITHUB_TOKEN`).
+- The releases gracer pins are fetched at a fixed commit of their archive (`gracer/germline_db/sources/_pinned.py`), not from its `main` branch, so a release rewritten upstream is never picked up. Any other release (`--latest`, or another one named explicitly) comes from `main`; a lockfile rebuild of one still compares the database hashes it records.
 
 ```yaml
 ogrdb:
@@ -268,6 +269,8 @@ gracer db build --preset antibody
 
 A build fails before downloading anything when it cannot write to the directory (a system-wide install, a container running as another user), and suggests `GRACER_DB_DIR`.
 
+A shared database should be writable only by whoever builds it: anyone who can write the directory can change what every run reads. Builds, and the first run in each process, warn when the directory is writable by its group or by all users.
+
 ## Rebuilding
 
 - Rerunning the request the installed database was built from (the same presets, or its own lockfile) does nothing and succeeds, without downloading, so a script or job array can run the same `gracer db build` every time.
@@ -277,7 +280,7 @@ A build fails before downloading anything when it cannot write to the directory 
 - One build at a time writes a database directory: a second build into the same directory, for example from a job array where every job builds on start-up, fails at once saying another build is running. The first installs a complete database. The lock is a file lock, so it has limits: on a network filesystem mounted without lock support (some Lustre and NFS setups) the build warns and runs unlocked, and a few such filesystems accept the lock without enforcing it. On shared cluster storage, run one build at a time.
 - Do not rebuild a database while jobs are numbering with it: a running job keeps what it has loaded, but pool workers it starts later read the new files, so one run could mix two databases. To change a shared database, build into a new directory (`GRACER_DB_DIR`) and point new jobs at it.
 - In Python, numbering after `build_database()` in the same process (a notebook) uses the new database.
-- A build that replaces a database keeps the replaced database's lockfile in `<database dir>/history/`, named by when that database was built (`gracer-build.2026-10-13T09-41-02Z.lock.yml`), and prints the command that rebuilds it. Overwriting a database therefore never loses the record of the one earlier results came from. Rebuilding an identical database keeps nothing, and nothing is pruned (each file is a few KB). `gracer db info` shows how many there are. A kept lockfile rebuilds the old database exactly only while its pinned releases are still published and with the gracer version that built it; otherwise the build reports the mismatch and needs `--allow-mismatch`.
+- A build that replaces a database keeps the replaced database's lockfile in `<database dir>/history/`, named by when that database was built (`gracer-build.2026-10-13T09-41-02Z.lock.yml`; by when it was replaced if its lockfile has no date in that form), and prints the command that rebuilds it. Overwriting a database therefore never loses the record of the one earlier results came from. Rebuilding an identical database keeps nothing, and nothing is pruned (each file is a few KB). `gracer db info` shows how many there are. A kept lockfile rebuilds the old database exactly only while its pinned releases are still published and with the gracer version that built it; otherwise the build reports the mismatch and needs `--allow-mismatch`.
 - A failed build leaves the installed database as it was. The new one is swapped in by a few renames at the very end; if the process dies during them (a kill, a power cut), numbering, the igblast backends, `gracer validate`, `db info` and `db export-lock` refuse the half-swapped database until a build completes, rather than reading germlines or metadata from two builds. The next build first puts the previous database back, so it is kept if that build fails too.
 - A build config is checked for keys gracer does not read (`locus:` for `loci:`, say), which fail the build with the key they most resemble rather than being silently ignored.
 

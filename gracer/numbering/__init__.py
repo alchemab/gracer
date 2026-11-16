@@ -22,8 +22,21 @@ def unalignable_chars(sequence: str) -> str:
     return sequence.translate(_ALIGNABLE)
 
 
-def is_alignable(sequence: str) -> bool:
-    return not sequence.translate(_ALIGNABLE)
+#: Longest sequence, in residues, any backend aligns. Real antibody and TCR
+#: constructs (scFvs, tandems, full-length chains) are well under it. A longer
+#: record is left unannotated: past it, the nw backend's re-alignment of each
+#: leftover stretch grows quadratically with tandem copies, pyhmmer aborts the
+#: whole run (at 100,000 residues), and one record costs as much as thousands.
+MAX_RESIDUES = 2_000
+#: The same cap for igblastn's nucleotide input: a codon per residue.
+MAX_NUCLEOTIDES = 3 * MAX_RESIDUES
+
+
+def is_alignable(sequence: str, max_length: int = MAX_RESIDUES) -> bool:
+    """Whether a backend aligns ``sequence``: at most ``max_length`` residues
+    (igblastn passes three times as many nucleotides), none of them outside
+    the amino-acid alphabet (see :func:`unalignable_chars`)."""
+    return len(sequence) <= max_length and not sequence.translate(_ALIGNABLE)
 
 
 #: ``StateVector.kind`` codes.

@@ -20,6 +20,19 @@ J_118_MOTIFS = (re.compile(r"[FW]G.G"), re.compile(r"[FW]..G"), re.compile(r"[A-
 # another character, so the custom FASTA reader rejects them up front.
 GERMLINE_AA_CHARS = frozenset("ACDEFGHIKLMNPQRSTVWY.")
 
+# An allele name gracer will write into a call column (v_call, ...): a locus
+# prefix, then letters, digits and * / . _ ( ) -. Every IMGT and OGRDB name
+# fits (IGHV(II)-1-1*01, TRAV14/DV4*02, IGKV-YKPT_NZB-BlNJ, the D frames'
+# IGHD1-1*01_rf2); a quote, comma, space, newline, '=' or Rich markup does
+# not, so a name from a compromised source cannot become a spreadsheet
+# formula, split a call list or inject a FASTA record.
+_ALLELE_NAME = re.compile(r"(?:IG[HKL]|TR[ABGD])[A-Z0-9*/._()-]*\Z", re.IGNORECASE)
+
+
+def valid_allele_name(name: str) -> bool:
+    return _ALLELE_NAME.match(name) is not None
+
+
 # Pipe-separated fields of an IMGT reference FASTA header, in order.
 IMGT_FIELDS = (
     "accession_number",

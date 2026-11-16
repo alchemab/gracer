@@ -28,20 +28,20 @@ from __future__ import annotations
 
 import math
 import re
-import shutil
-import subprocess
 import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterator, TypeVar
 
+from .. import _ncbi
 from .._parallel import map_chunks
 from ..exceptions import GracerError
 from ..germline_db import key_to_label, require_database
 from ..germline_db._imgt import J_118_MOTIFS
 from ..loci import IG_CHAINS, LOCUS_TO_CHAIN, TCR_CHAINS
 from ..models import DomainResult, GermlinesDict, SequenceResult
+from ..numbering import MAX_NUCLEOTIDES, MAX_RESIDUES, is_alignable
 from ..output.regions import REGION_LABELS
 from ..paths import DB_DIR, IGBLAST_DB_DIR, IGBLAST_NT_DB_DIR
 from .germline import GermlineHit
@@ -109,6 +109,8 @@ def _parse_tabular(output: str) -> dict[str, _QueryResult]:
     for line in output.splitlines():
         if line.startswith("# Query:"):
             current_qid = line.split("# Query:", 1)[1].strip()
+            if current_qid in results:
+                raise GracerError(f"igblastp reported query {current_qid!r} twice.")
             current_qr = _QueryResult()
             results[current_qid] = current_qr
             in_summary = False
@@ -378,15 +380,18 @@ def _query_result_to_domain(seq: str, qr: _QueryResult) -> DomainResult | None:
 _REBUILD = f"gracer db build --build-config {DB_DIR / 'gracer-build.lock.yml'} --force"
 
 
-def _check_available(tool: str) -> None:
-    """Raise GracerError if *tool* (igblastp / igblastn) is not found in PATH."""
-    if not shutil.which(tool):
+def _check_available(tool: str) -> str:
+    """The absolute path of *tool* (igblastp / igblastn) on PATH; GracerError
+    if it is not there."""
+    path = _ncbi.find_tool(tool)
+    if not path:
         raise GracerError(
             f"{tool} not found in PATH. --backend {tool} needs NCBI IgBLAST and "
             "BLAST+ ('conda install bioconda::igblast==1.22.0 "
             "bioconda::blast==2.16.0'), then a database rebuild so it includes "
             f"the IgBLAST databases: '{_REBUILD}'."
         )
+    return path
 
 
 # The BLAST databases are refused while a build is swapping them in, or after
@@ -449,7 +454,7 @@ def _species_seqidlists(
         yield {}
         return
     wanted = set(species)
-    aliastool = shutil.which("blastdb_aliastool")
+    aliastool = _ncbi.find_tool("blastdb_aliastool")
     with tempfile.TemporaryDirectory(prefix="gracer_seqids_") as tmp:
         lists: dict[str, Path] = {}
         for segment in segments:
@@ -470,10 +475,7 @@ def _species_seqidlists(
             lists[segment] = text
             if aliastool:
                 binary = Path(tmp) / f"{segment}.bsl"
-                done = subprocess.run(
-                    [aliastool, "-seqid_file_in", str(text), "-seqid_file_out", str(binary)],
-                    capture_output=True,
-                )
+                done = _ncbi.run([aliastool, "-seqid_file_in", text, "-seqid_file_out", binary])
                 if done.returncode == 0 and binary.is_file():
                     lists[segment] = binary
         yield lists
@@ -484,25 +486,24 @@ def _species_alias_db(db: Path, seqidlist: Path | None) -> Path | None:
     ``seqidlist``, written beside the list; None when there is no list or
     ``blastdb_aliastool`` cannot make one. igblastp searches J as a plain
     ``-db``, which takes no seqid list."""
-    aliastool = shutil.which("blastdb_aliastool")
+    aliastool = _ncbi.find_tool("blastdb_aliastool")
     if seqidlist is None or aliastool is None or seqidlist.suffix != ".bsl":
         return None
     alias = seqidlist.with_name(f"{db.name}_species")
-    done = subprocess.run(
+    done = _ncbi.run(
         [
             aliastool,
             "-db",
-            str(db),
+            db,
             "-dbtype",
             "prot",
             "-seqidlist",
-            str(seqidlist),
+            seqidlist,
             "-out",
-            str(alias),
+            alias,
             "-title",
             alias.name,
-        ],
-        capture_output=True,
+        ]
     )
     return alias if done.returncode == 0 and alias.with_suffix(".pal").is_file() else None
 
@@ -519,11 +520,17 @@ def _fan_out(
     suffix: str,
     restrict: frozenset[str] | set[str] | None,
     run_once: Callable[[Path, str], dict[str, _R]],
+    max_length: int = MAX_RESIDUES,
 ) -> tuple[dict[str, _R], dict[str, _R]]:
     """The (Ig, TCR) results of *run_once* (a FASTA path and an IgBLAST
     seqtype) over ncpu chunks of *sequences*, each chunk written once as a
     temporary *suffix* FASTA. A seqtype whose chains *restrict* excludes is
     not run, since its results would only be filtered out.
+
+    Only sequences :func:`~gracer.numbering.is_alignable` passes (up to
+    *max_length* letters, nothing else) are written, so none gets no result:
+    a newline and '>' in a tabular cell would otherwise add a query of its
+    own. A result for a query the chunk did not hold is an error.
 
     Each chunk runs single-threaded IgBLAST subprocesses (``_ONE_THREAD``);
     ``-num_threads`` scales poorly (igblastp 1.22.0: 2.2× on 10 threads),
@@ -535,11 +542,18 @@ def _fan_out(
 
     def run_chunk(chunk: list[tuple[str, str]]) -> tuple[dict[str, _R], dict[str, _R]]:
         with _temp_fasta(chunk, suffix) as fasta:
-            return (
+            parts = (
                 run_once(fasta, "Ig") if run_ig else {},
                 run_once(fasta, "TCR") if run_tcr else {},
             )
+        names = {name for name, _ in chunk}
+        for part in parts:
+            unknown = part.keys() - names
+            if unknown:
+                raise GracerError(f"IgBLAST reported unknown queries: {sorted(unknown)[:5]!r}.")
+        return parts
 
+    sequences = [(name, seq) for name, seq in sequences if is_alignable(seq, max_length)]
     ig: dict[str, _R] = {}
     tcr: dict[str, _R] = {}
     if sequences:
@@ -595,12 +609,13 @@ def _run_igblastp_once(
     v_db = db_dir / "V"
     j_db = db_dir / "J"
 
-    cmd = [
-        "igblastp",
+    # Paths stay Path: _ncbi.run makes them absolute before leaving the cwd.
+    cmd: list[str | Path] = [
+        _check_available("igblastp"),
         "-query",
-        str(fasta_path),
+        fasta_path,
         "-germline_db_V",
-        str(v_db),
+        v_db,
         "-organism",
         organism,
         "-ig_seqtype",
@@ -614,7 +629,7 @@ def _run_igblastp_once(
         *_ONE_THREAD,
     ]
     if seqidlists and "V" in seqidlists:
-        cmd += ["-germline_db_V_seqidlist", str(seqidlists["V"])]
+        cmd += ["-germline_db_V_seqidlist", seqidlists["V"]]
     # J searched as an auxiliary BLAST database because igblastp is V-only
     # by architectural design — J-gene assignment in IgBLAST relies on
     # nucleotide-level junction analysis (via the .aux file) that a protein
@@ -624,9 +639,9 @@ def _run_igblastp_once(
     j_exists = j_db.with_suffix(".pdb").exists() or j_db.with_suffix(".pin").exists()
     if j_exists:
         # The requested species' J genes only, when an alias could be made.
-        cmd += ["-db", str(species_j_db or j_db), "-num_alignments", "3"]
+        cmd += ["-db", species_j_db or j_db, "-num_alignments", "3"]
 
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    result = _ncbi.run(cmd)
     if result.returncode != 0:
         raise GracerError(f"igblastp failed ({seqtype}):\n{result.stderr.strip()}")
 
@@ -720,14 +735,15 @@ def _run_igblastn_once(
     d_db = db_dir / "D"
     aux = db_dir / "auxiliary.txt"
 
-    cmd = [
-        "igblastn",
+    # Paths stay Path: _ncbi.run makes them absolute before leaving the cwd.
+    cmd: list[str | Path] = [
+        _check_available("igblastn"),
         "-query",
-        str(fasta_path),
+        fasta_path,
         "-germline_db_V",
-        str(v_db),
+        v_db,
         "-germline_db_J",
-        str(j_db),
+        j_db,
         "-organism",
         organism,
         "-ig_seqtype",
@@ -742,15 +758,15 @@ def _run_igblastn_once(
     ]
     searched = ["V", "J"]
     if d_db.with_suffix(".ndb").exists() or d_db.with_suffix(".nin").exists():
-        cmd += ["-germline_db_D", str(d_db), "-num_alignments_D", "3"]
+        cmd += ["-germline_db_D", d_db, "-num_alignments_D", "3"]
         searched.append("D")
     for segment in searched:
         if seqidlists and segment in seqidlists:
-            cmd += [f"-germline_db_{segment}_seqidlist", str(seqidlists[segment])]
+            cmd += [f"-germline_db_{segment}_seqidlist", seqidlists[segment]]
     if aux.is_file():
-        cmd += ["-auxiliary_data", str(aux)]
+        cmd += ["-auxiliary_data", aux]
 
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    result = _ncbi.run(cmd)
     if result.returncode != 0:
         raise GracerError(f"igblastn failed ({seqtype}):\n{result.stderr.strip()}")
 
@@ -764,6 +780,8 @@ def _run_igblastn_once(
         row = dict(zip(header, fields))
         seq_id = row.get("sequence_id", "")
         if seq_id:
+            if seq_id in rows:
+                raise GracerError(f"igblastn reported query {seq_id!r} twice.")
             rows[seq_id] = row
     return rows
 
@@ -938,6 +956,7 @@ def run_igblastn(
             ".fna",
             restrict,
             lambda fasta, seqtype: _run_igblastn_once(fasta, db_dir, seqtype, organism, seqidlists),
+            max_length=MAX_NUCLEOTIDES,
         )
     merged = _merge_ig_tcr(
         ig_rows,

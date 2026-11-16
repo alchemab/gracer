@@ -360,6 +360,16 @@ def fetch_species(
 
     all_sets = list_germline_sets(sp_id)
 
+    set_names = sorted({m.get("germline_set_name", m.get("germline_set_id", "")) for m in all_sets})
+    unpinnable = sorted(set(pinned_set_versions or {}) - set(set_names))
+    if unpinnable:
+        # Pins are looked up by set name, so one OGRDB does not have was
+        # skipped without a word and every set fetched at the newest version.
+        raise ValueError(
+            f"set_versions for {species_label!r} names {', '.join(map(repr, unpinnable))}, "
+            f"which OGRDB has no germline set called. Its sets: {', '.join(set_names) or 'none'}."
+        )
+
     available_strains = sorted({(m.get("species_subgroup") or "").strip() for m in all_sets} - {""})
     unknown = [s for s in strains if s not in available_strains]
     if unknown:

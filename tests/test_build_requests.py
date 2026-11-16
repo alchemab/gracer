@@ -231,6 +231,33 @@ class TestCombineAndAdd:
             )
 
 
+class TestSetVersions:
+    @pytest.mark.parametrize(
+        "value, message",
+        [
+            ({"Human IGH": [1]}, "must be a positive integer"),
+            ({"Human IGH": ".."}, "must be a positive integer"),
+            ({"Human IGH": True}, "must be a positive integer"),
+            ({"Human IGH": 0}, "must be a positive integer"),
+            ([1], "must map germline set names"),
+            ({}, "must map germline set names"),
+            (None, "must map germline set names"),
+        ],
+    )
+    def test_bad_set_versions_fail(self, value, message):
+        from gracer.germline_db.builder.config import _validate_build_config
+
+        entry = {"label": "Homo sapiens", "set_versions": value}
+        with pytest.raises(DatabaseError, match=message):
+            _validate_build_config({"ogrdb": {"species": [entry]}})
+
+    def test_good_set_versions_pass(self):
+        from gracer.germline_db.builder.config import _validate_build_config
+
+        entry = {"label": "Homo sapiens", "set_versions": {"Human IGH": 3}}
+        _validate_build_config({"ogrdb": {"species": [entry]}})
+
+
 class TestStrains:
     def test_genedb_strains_become_imgt_strain_labels(self, tmp_path):
         """GENE-DB takes `strains:` as OGRDB does; IMGT files a strain's

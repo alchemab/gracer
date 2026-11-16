@@ -43,6 +43,10 @@ _REGION_GENE: dict[str, str] = {**REGION_GENE, "C-REGION": "C"}
 
 # Validation thresholds
 _HEADER_SKIP_MAX_RATIO = 0.25  # fail if >25% of records have unusable headers
+# A V-REGION ungapped: a V with both Cys in the IMGT frame has >= ~85, the
+# longest IMGT V-REGIONs ~110; nucleotides read as protein run ~300.
+_V_MIN_AA_LEN = 80
+_V_MAX_AA_LEN = 130
 _J_MIN_AA_LEN = 8
 _J_MAX_AA_LEN = 30
 
@@ -147,6 +151,17 @@ def _iter_records(handle: TextIO, file_name: str) -> Iterator[tuple[str, str]]:
         raise CustomFastaError(f"Could not parse {file_name} as FASTA: {exc}") from None
 
 
+def _without_strain(label: str) -> str:
+    """*label* without an IMGT strain suffix (``Rattus norvegicus_BN/SsNHsdMCW``
+    → ``Rattus norvegicus``), so each strain is not a species of its own and a
+    ``/`` in a strain name does not make the label unusable as a filename.
+
+    IMGT writes ``Genus species_Strain``; only that shape, a space before the
+    first ``_``, loses its suffix, so a label spelled ``Homo_sapiens`` stays."""
+    head, sep, _ = label.partition("_")
+    return head.strip() if sep and " " in head.strip() else label
+
+
 def process_custom_fasta(
     file_path: str | Path,
     output_dir: str | Path,
@@ -172,9 +187,8 @@ def process_custom_fasta(
       * it is unreadable, empty, compressed, binary, or not FASTA at all;
       * no usable records were written;
       * more than 25% of records had unrecognisable headers;
-      * any V-REGION lacks the conserved Cys at IMGT position 23 or 104
-        (indicates the sequence is not IMGT-gapped);
-      * any J-REGION has an implausible AA length outside 8-30 residues;
+      * any V-REGION has an implausible AA length outside 80-130 residues,
+        or any J-REGION outside 8-30;
       * any sequence carries a character other than the 20 amino acids and
         the gap '.' once translated (an ambiguous codon or residue, 'X', '*'),
         which alignment formatting would otherwise drop without a word (D
@@ -209,7 +223,10 @@ def process_custom_fasta(
             fields = dict(zip(IMGT_FIELDS, parts))
 
             allele = fields.get("allele", "").strip()
-            species_label = fields.get("species", "").strip()
+            species_label = _without_strain(fields.get("species", "").strip())
+            if len(parts) > 2:
+                parts[2] = species_label
+                clean_header = "|".join(parts)
             region = fields.get("region", "").strip()
 
             record_id = (title.split() or ["<unnamed>"])[0]
@@ -270,11 +287,17 @@ def process_custom_fasta(
                 bad_d.append(f"{allele} ({sequence.count('X')} X in {len(sequence)} aa)")
                 continue
 
+            # A V outside the IMGT frame is not refused here: the formatter
+            # repairs a set gapped in another frame, as it does GENE-DB's own
+            # (regap.py), and reports any allele it still cannot use. Its
+            # length still catches a sequence read as the wrong type.
             if gene_type == "V":
-                pos23 = sequence[22] if len(sequence) > 22 else "-"
-                pos104 = sequence[103] if len(sequence) > 103 else "-"
-                if pos23 != "C" or pos104 != "C":
-                    bad_v.append(f"{allele} (len={len(sequence)}, pos23={pos23}, pos104={pos104})")
+                ungapped = sequence.replace(".", "")
+                # A partial V is short by nature; the formatter drops it if
+                # it lacks a conserved Cys.
+                floor = 0 if fields.get("partial") else _V_MIN_AA_LEN
+                if not (floor <= len(ungapped) <= _V_MAX_AA_LEN):
+                    bad_v.append(f"{allele} (aa_len={len(ungapped)})")
                     continue
             elif gene_type == "J":
                 ungapped = sequence.replace(".", "")
@@ -364,9 +387,9 @@ def process_custom_fasta(
 
     if bad_v:
         errors.append(
-            f"{len(bad_v)} V-REGION sequence(s) in {file_name} are not IMGT-gapped: "
-            "missing the conserved Cys at IMGT position 23 and/or 104. V-REGIONs must be "
-            "aligned to the 108-column IMGT scheme (use gap dots '.' for insertion positions). "
+            f"{len(bad_v)} V-REGION sequence(s) in {file_name} have implausible length "
+            f"(expected {_V_MIN_AA_LEN}-{_V_MAX_AA_LEN} AA once ungapped); a nucleotide "
+            "file read as amino acids, or the reverse, does this: set sequence_type. "
             f"Examples: {_examples(bad_v)}"
         )
 

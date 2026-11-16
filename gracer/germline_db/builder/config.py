@@ -575,7 +575,14 @@ def _canonical(cfg: dict[str, Any], latest: bool) -> dict[str, Any]:
     if cfg.get("build_info"):
         out["build_info"] = cfg["build_info"]
     if cfg.get("presets"):
-        return _merge(_canonical(_expand_presets(cfg["presets"], latest), latest), out)
+        expanded = _expand_presets(cfg["presets"], latest)
+        # A source block's version covers the presets' entries for that
+        # source as well as the block's own.
+        for source in SOURCE_TITLES:
+            version = (cfg.get(source) or {}).get("version")
+            if version is not None and source in expanded:
+                expanded[source]["version"] = version
+        return _merge(_canonical(expanded, latest), out)
     return out
 
 

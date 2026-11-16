@@ -243,6 +243,23 @@ class TestOneConfigFile:
         assert [e["label"] for e in merged["ogrdb"]["species"]] == ["Homo sapiens"]
         assert merged["species"] == [{"label": "Ovis aries", "source": "v_quest"}]
 
+    def test_a_block_version_covers_the_presets_entries(self, tmp_path):
+        cfg = tmp_path / "c.yml"
+        cfg.write_text(
+            "presets: [antibody]\ngene_db:\n  version: '2024-01-01'\n"
+            "  species:\n    - label: Felis catus\n      version: '2025-01-01'\n"
+        )
+        merged, _ = _resolve_config(str(cfg), None, False, False)
+        versions = {e["label"]: e["version"] for e in merged["gene_db"]["species"]}
+        assert versions["Homo sapiens"] == "2024-01-01"
+        assert versions["Felis catus"] == "2025-01-01"  # its own wins
+
+    def test_an_ogrdb_version_beside_presets_is_not_a_conflict(self, tmp_path):
+        cfg = tmp_path / "c.yml"
+        cfg.write_text("presets: [antibody]\nogrdb:\n  version: 3\n  species: [Mus musculus]\n")
+        merged, _ = _resolve_config(str(cfg), None, False, False)
+        assert merged["ogrdb"].get("version") == 3
+
 
 class TestSetVersions:
     @pytest.mark.parametrize(

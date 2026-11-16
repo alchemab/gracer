@@ -1540,97 +1540,62 @@ class TestDownloadCache:
 
 
 class TestPinnedReleases:
-    """The releases gracer pins are fetched at a fixed archive commit and must
-    match the sha256 recorded for each file (audit F1): a release rewritten
-    upstream fails the build instead of being installed."""
+    """The releases gracer pins are fetched at a fixed archive commit, which
+    a force-push or a recreated repository cannot change (audit F1)."""
 
-    def test_every_pin_has_a_commit_and_file_hashes(self):
+    def test_every_pin_has_a_commit(self):
         from gracer.germline_db.builder.config import (
             _PINNED_GENEDB_VERSION,
             _PINNED_VQUEST_VERSION,
         )
-        from gracer.germline_db.sources import _pinned, genedb
+        from gracer.germline_db.sources import _pinned
 
         for version in (_PINNED_GENEDB_VERSION, _PINNED_VQUEST_VERSION):
-            pin = _pinned.pinned_release(version)
-            assert pin is not None, f"{version} has no entry in pinned_releases.json"
-            assert len(pin.commit) == 40 and pin.files
-            assert all(len(h) == 64 for h in pin.files.values())
-        assert genedb.NT_FASTA_FILE in _pinned.pinned_release(_PINNED_GENEDB_VERSION).files
+            commit = _pinned.ref(version)
+            assert len(commit) == 40 and int(commit, 16) >= 0, f"{version} has no commit"
 
-    def test_cached_text_refuses_a_download_that_does_not_match(self, tmp_path, monkeypatch):
-        from gracer.germline_db.sources import _http
-
-        monkeypatch.setenv("GRACER_CACHE_DIR", str(tmp_path))
-        good = _http._text_sha256("ACGT")
-        assert _http.cached_text("k", lambda: "ACGT", sha256=good) == "ACGT"
-        with pytest.raises(RuntimeError, match="does not match the release gracer pins"):
-            _http.cached_text("other", lambda: "TAMPERED", sha256=good)
-        assert not (tmp_path / "other.gz").exists()
-        with pytest.raises(RuntimeError, match="not found"):
-            _http.cached_text("gone", lambda: None, sha256=good)
-
-    def test_a_tampered_cache_entry_is_fetched_again(self, tmp_path, monkeypatch):
-        from gracer.germline_db.sources import _http
-
-        monkeypatch.setenv("GRACER_CACHE_DIR", str(tmp_path))
-        _http._write_cache(tmp_path / "k.gz", "TAMPERED")
-        good = _http._text_sha256("ACGT")
-        assert _http.cached_text("k", lambda: "ACGT", sha256=good) == "ACGT"
-        assert _http._read_cache(tmp_path / "k.gz") == "ACGT"
-
-    def test_pinned_genedb_release_fails_closed_on_tampered_download(self, monkeypatch):
-        """End to end through the build's error translation: a changed
-        upstream file is a failed download naming the mismatch."""
-        from gracer.exceptions import DatabaseError
+    def test_genedb_fetches_a_pinned_release_at_its_commit(self, monkeypatch):
         from gracer.germline_db.builder.config import _PINNED_GENEDB_VERSION
-        from gracer.germline_db.builder.steps import _fetch_errors
         from gracer.germline_db.sources import _pinned, genedb
 
-        urls = []
+        urls: list[str] = []
         monkeypatch.setattr(genedb, "fetch_text", lambda url: urls.append(url) or ">x\nACGT\n")
-        genedb.download_nt_fasta.cache_clear()
-        try:
-            with pytest.raises(DatabaseError, match="does not match the release gracer pins"):
-                with _fetch_errors("IMGT/GENE-DB", "IMGT/GENE-DB"):
-                    genedb.download_nt_fasta(_PINNED_GENEDB_VERSION)
-        finally:
+        for version, ref in (
+            (_PINNED_GENEDB_VERSION, _pinned.ref(_PINNED_GENEDB_VERSION)),
+            ("2024-01-01_GENEDB_test", "main"),
+        ):
+            urls.clear()
             genedb.download_nt_fasta.cache_clear()
-        commit = _pinned.pinned_release(_PINNED_GENEDB_VERSION).commit
-        assert urls and all(f"/{commit}/releases/" in u for u in urls)
+            try:
+                genedb.download_nt_fasta(version)
+            finally:
+                genedb.download_nt_fasta.cache_clear()
+            assert urls and all(f"/{ref}/releases/{version}/" in u for u in urls)
 
-    def test_unpinned_genedb_release_is_fetched_from_main_unchecked(self, monkeypatch):
-        from gracer.germline_db.sources import genedb
-
-        urls = []
-        monkeypatch.setattr(genedb, "fetch_text", lambda url: urls.append(url) or ">x\nACGT\n")
-        genedb.download_nt_fasta.cache_clear()
-        try:
-            assert genedb.download_nt_fasta("2024-01-01_GENEDB_test") == ">x\nACGT\n"
-        finally:
-            genedb.download_nt_fasta.cache_clear()
-        assert "/main/releases/" in urls[0]
-
-    def test_pinned_vquest_release_is_listed_without_github_and_checked(self, monkeypatch):
+    def test_vquest_lists_and_fetches_a_pinned_release_at_its_commit(self, monkeypatch):
         from gracer.germline_db.builder.config import _PINNED_VQUEST_VERSION
         from gracer.germline_db.sources import _pinned, vquest
 
-        def no_api(*a, **k):
-            raise AssertionError("asked the GitHub API")
-
-        monkeypatch.setattr(vquest.session, "get", no_api)
-        vquest.list_release_files.cache_clear()
-        try:
-            files = vquest.list_release_files(_PINNED_VQUEST_VERSION)
-        finally:
-            vquest.list_release_files.cache_clear()
-        pin = _pinned.pinned_release(_PINNED_VQUEST_VERSION)
-        assert set(files) == set(pin.files)
-        assert "Chondrichthyes/IG/IGHV.fasta.gz" in files
-
-        monkeypatch.setattr(vquest, "fetch_text", lambda url, timeout: ">x\nACGT\n")
-        with pytest.raises(RuntimeError, match="does not match the release gracer pins"):
-            vquest._download_fasta(_PINNED_VQUEST_VERSION, "Chondrichthyes", "IG", "IGHV")
-        assert f"/{pin.commit}/releases/" in vquest._fasta_url(
+        commit = _pinned.ref(_PINNED_VQUEST_VERSION)
+        assert f"/{commit}/releases/" in vquest._fasta_url(
             _PINNED_VQUEST_VERSION, "Chondrichthyes", "IG", "IGHV"
         )
+        assert "/main/releases/" in vquest._fasta_url("2024-01-01_VQUEST_x", "H", "IG", "IGHV")
+
+        seen: list[str] = []
+
+        class _Resp:
+            def raise_for_status(self) -> None:
+                pass
+
+            def json(self) -> dict[str, object]:
+                return {"tree": [{"type": "blob", "path": "H/IG/IGHV.fasta.gz"}]}
+
+        monkeypatch.setattr(vquest.session, "get", lambda url, **k: seen.append(url) or _Resp())
+        monkeypatch.setenv("GRACER_CACHE_DIR", "")
+        vquest.list_release_files.cache_clear()
+        try:
+            assert vquest.list_release_files(_PINNED_VQUEST_VERSION) == ("H/IG/IGHV.fasta.gz",)
+        finally:
+            vquest.list_release_files.cache_clear()
+        assert seen and seen[0].endswith(f"/git/trees/{commit}:releases/{_PINNED_VQUEST_VERSION}")

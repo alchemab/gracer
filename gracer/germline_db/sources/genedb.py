@@ -226,7 +226,6 @@ def download_nt_fasta(release_dir: str) -> str:
     """
     raw_base = f"{RAW_ROOT}/{_pinned.ref(release_dir)}/releases"
     base_url = f"{raw_base}/{release_dir}/{NT_FASTA_FILE}"
-    pin = _pinned.pinned_release(release_dir)
 
     def fetch() -> str | None:
         for suffix in (".gz", ""):
@@ -238,11 +237,7 @@ def download_nt_fasta(release_dir: str) -> str:
         return None
 
     # A release never changes, so the cached copy is the release.
-    text = cached_text(
-        f"genedb/{release_dir}/{NT_FASTA_FILE}",
-        fetch,
-        sha256=pin.files[NT_FASTA_FILE] if pin else None,
-    )
+    text = cached_text(f"genedb/{release_dir}/{NT_FASTA_FILE}", fetch)
     if text is None:
         raise RuntimeError(
             f"No FASTA (plain or .gz) found for release {release_dir!r} at {raw_base}."

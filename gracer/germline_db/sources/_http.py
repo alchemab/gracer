@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import functools
 import gzip
-import hashlib
 import os
 import tempfile
 import zlib
@@ -129,37 +128,18 @@ def _write_cache(path: Path | None, text: str) -> None:
             Path(tmp).unlink(missing_ok=True)
 
 
-def _text_sha256(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def cached_text(key: str, fetch: Callable[[], str | None], sha256: str | None = None) -> str | None:
+def cached_text(key: str, fetch: Callable[[], str | None]) -> str | None:
     """*fetch*'s text, kept under *key* in :func:`cache_dir` for the next build.
 
     Only for content that cannot change once published: a germline release
     file, a release's file listing, an OGRDB set at a fixed version. A cached
     copy makes a rebuild work offline and costs no GitHub API call. Nothing is
     kept for a None (a 404); an entry that will not read is fetched again.
-
-    With *sha256* (a pinned release's file, see ``_pinned``), a cached entry
-    whose text does not match is fetched again, and a download that does not
-    match, or is missing, raises RuntimeError: the build fails rather than use
-    a release that changed after gracer pinned it.
     """
     path = _cache_path(key)
     text = _read_cache(path)
-    if text is not None and sha256 is not None and _text_sha256(text) != sha256:
-        text = None
     if text is None:
         text = fetch()
-        if sha256 is not None:
-            got = "nothing (not found)" if text is None else _text_sha256(text)
-            if got != sha256:
-                raise RuntimeError(
-                    f"{key} does not match the release gracer pins (sha256 expected "
-                    f"{sha256}, got {got}); it was changed upstream after it was "
-                    "pinned, so the build will not use it."
-                )
         if text is not None:
             _write_cache(path, text)
     return text

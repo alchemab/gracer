@@ -124,6 +124,5 @@ exclude = ["gracer.germline_db.database*"]
     "py.typed",
     "germline_db/build_config_template.yml",
     "germline_db/seed_v.hmm",
-    "germline_db/sources/pinned_releases.json",
     "example_data/*.fasta",
 ]

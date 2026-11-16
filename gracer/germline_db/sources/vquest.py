@@ -124,16 +124,13 @@ def list_release_files(release_dir: str) -> tuple[str, ...]:
     Cached, as a tuple, for the process, and on disk (a release never
     changes), so a rebuild from the cache makes no API call.
     ``GITHUB_TOKEN``, when set, is sent with it. A release gracer pins is
-    listed from its recorded file hashes, with no call at all.
+    listed at its pinned commit (``_pinned``), as its files are fetched.
     """
-    pin = _pinned.pinned_release(release_dir)
-    if pin is not None:
-        return tuple(sorted(pin.files))
 
     def fetch() -> str:
         url = (
             "https://api.github.com/repos/aretasg/vquest-releases/git/trees/"
-            f"main:releases/{release_dir}"
+            f"{_pinned.ref(release_dir)}:releases/{release_dir}"
         )
         resp = session.get(
             url,
@@ -166,13 +163,10 @@ def _download_fasta(release_dir: str, dir_name: str, ig_or_tr: str, gene_prefix:
     """Return the FASTA text at the archive URL, or ``None`` on 404.
 
     Files are stored gzipped in the archive; see :func:`._http.fetch_text`.
-    A pinned release's file must match its recorded hash (``_pinned``).
     """
-    pin = _pinned.pinned_release(release_dir)
     return cached_text(
         f"vquest/{release_dir}/{dir_name}/{ig_or_tr}/{gene_prefix}.fasta",
         lambda: fetch_text(_fasta_url(release_dir, dir_name, ig_or_tr, gene_prefix), timeout=30),
-        sha256=pin.files.get(f"{dir_name}/{ig_or_tr}/{gene_prefix}.fasta.gz") if pin else None,
     )
 
 

@@ -448,10 +448,29 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
                     f"strains for {label!r} in {name}.species must be a strain name or a "
                     f"list of them, got {strains!r}."
                 )
+            if "set_versions" in item:
+                _check_set_versions(item["set_versions"], label)
             # A per-species version of None inherits the source's (steps.py).
             # OGRDB pins sets, not species, so has no per-species version.
             if name != "ogrdb" and item.get("version") is not None:
                 _check_version(name, item["version"], f"{name} species version for {label!r}")
+
+
+def _check_set_versions(value: Any, label: str) -> None:
+    """Fail unless *value* maps OGRDB germline set names to positive integer
+    versions. A value read as anything else was ignored, and the set
+    fetched at its newest; one that is not an integer named a cache path."""
+    what = f"set_versions for {label!r} in ogrdb.species"
+    if not isinstance(value, dict) or not value:
+        _fail(
+            f"{what} must map germline set names to versions "
+            f"(e.g. {{Human IGH VDJbase: 3}}), got {value!r}."
+        )
+    for name, version in value.items():
+        if not isinstance(name, str) or not name.strip():
+            _fail(f"{what}: set names must be strings, got {name!r}.")
+        if isinstance(version, bool) or not isinstance(version, int) or version <= 0:
+            _fail(f"{what}: the version of {name!r} must be a positive integer, got {version!r}.")
 
 
 def _check_presets(value: Any) -> None:
@@ -545,10 +564,25 @@ def _canonical(cfg: dict[str, Any], latest: bool) -> dict[str, Any]:
         out[source] = {"species": entries}
         if source == "ogrdb" and "version" in block:
             out[source]["version"] = block["version"]
+    if out["species"]:
+        # A request replaces what the file's own source sections list for its
+        # species too, not only a preset's entries: it says where its loci
+        # come from.
+        requests = {"species": out["species"], "filters": {}, "custom_fasta": []}
+        out = _merge(
+            {**out, "species": []}, {**requests, **{s: {"species": []} for s in SOURCE_TITLES}}
+        )
     if cfg.get("build_info"):
         out["build_info"] = cfg["build_info"]
     if cfg.get("presets"):
-        return _merge(_canonical(_expand_presets(cfg["presets"], latest), latest), out)
+        expanded = _expand_presets(cfg["presets"], latest)
+        # A source block's version covers the presets' entries for that
+        # source as well as the block's own.
+        for source in SOURCE_TITLES:
+            version = (cfg.get(source) or {}).get("version")
+            if version is not None and source in expanded:
+                expanded[source]["version"] = version
+        return _merge(_canonical(expanded, latest), out)
     return out
 
 
@@ -707,5 +741,8 @@ def _resolve_config(
         cfg = _merge(cfg, part)
     if installed is not None:
         cfg = _merge(installed, cfg, by_locus=True)
+    if has_cli_custom_fasta:
+        # The lockfile's hashes describe a build without these files.
+        cfg.pop("build_info", None)
     _validate_build_config(cfg)
     return cfg, base_dir

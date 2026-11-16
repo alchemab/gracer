@@ -135,7 +135,7 @@ gracer renumber model.pdb.gz > model_imgt.pdb
 gracer db build [OPTIONS]
 ```
 
-Download germlines and build the HMM database. Name what to build with any mix of `--preset`, `--species`, `--build-config` and `--custom-fasta`; they combine into one database, and with none of them the command errors. Rerunning the request the installed database was built from does nothing; a different one needs `--force` to replace it, or `gracer db add` to add to it. Also builds IgBLAST BLAST databases alongside the HMM database when `makeblastdb` is found in PATH. The database goes to `$GRACER_DB_DIR` when that is set (see [Database location](build-config.md#database-location)).
+Download germlines and build the HMM database. Name what to build with any mix of `--preset`, `--species`, `--build-config` and `--custom-fasta`; they combine into one database, and with none of them the command errors. Rerunning the presets or lockfile the installed database was built from does nothing; a `--species`, `--custom-fasta` or `--latest` request is resolved afresh, so rerunning one needs `--force`, and a script that reruns a build should use the database's lockfile (`gracer db export-lock`). A different request needs `--force` to replace the database, or `gracer db add` to add to it. Also builds IgBLAST BLAST databases alongside the HMM database when `makeblastdb` is found in PATH. The database goes to `$GRACER_DB_DIR` when that is set (see [Database location](build-config.md#database-location)).
 
 | Option | Description |
 | --- | --- |
@@ -145,7 +145,7 @@ Download germlines and build the HMM database. Name what to build with any mix o
 | `--loci LOCI` | Loci for every `--species` (repeatable or comma-separated), e.g. `IGH,IGK`. Default: every locus the sources have for the species. |
 | `--source SOURCE` | `gene_db`, `ogrdb` or `v_quest`: the source to try first for every `--species`; loci it lacks still come from the others. |
 | `--custom-fasta PATH` | Path to a custom IMGT-formatted FASTA to include in the build (repeatable). Sequence type (nt/aa) is auto-detected. When used alone, builds a custom-only database with no remote downloads. |
-| `--force`, `-f` | Replace the installed database, even with an identical build. Not needed to rerun the request it was built from, which does nothing |
+| `--force`, `-f` | Replace the installed database, even with an identical build. Not needed to rerun the presets or lockfile it was built from, which does nothing |
 | `--latest` | Fetch the newest upstream germline release for every entry that names no version, instead of the releases this gracer version pins |
 | `--allow-mismatch` | Install the build even if it does not reproduce the hashes in the `--build-config` lockfile. Without it, a mismatch fails and leaves the installed database unchanged. |
 

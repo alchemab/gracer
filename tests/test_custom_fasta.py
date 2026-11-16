@@ -190,6 +190,18 @@ class TestProcessCustomFasta:
         )
         assert records == {("Felis catus", "IGHV1-1*01"): _AA_V}
 
+    def test_nt_j_is_read_in_its_declared_codon_start(self, tmp_path):
+        # Human TRAJ16*01, codon_start 3: its FARG motif is not the canonical
+        # FGXG, so without the header's frame frame 0 read GFQMARSCSLQGEPC.
+        nt = "ggttttcagatggccagaagctgctctttgcaaggggaaccatgttaaaggtggatctta"
+        parts = _imgt_header("X1", "TRAJ16*01", "Felis catus", "J-REGION").split("|")
+        parts[7] = "3"
+        fasta = tmp_path / "genes.fasta"
+        fasta.write_text(f">{'|'.join(parts)}\n{nt}\n")
+        process_custom_fasta(fasta, tmp_path)
+        content = (tmp_path / "fasta" / "Felis_catus_AJ.fasta").read_text()
+        assert content.splitlines()[1] == "FSDGQKLLFARGTMLKVDL"
+
     def test_nt_auto_detected_and_translated(self, tmp_path):
         fasta = tmp_path / "genes.fasta"
         _write_fasta(fasta, "Felis catus", "H", use_nt=True)
@@ -487,17 +499,58 @@ class TestCliCustomFastaConfig:
 
 
 class TestCustomFastaValidation:
-    def test_v_region_missing_cys23_raises(self, tmp_path):
-        """V-REGION without conserved Cys at IMGT position 23 is rejected."""
-        fasta = tmp_path / "bad_v.fasta"
-        # Take a valid V and remove the Cys at position 23 (index 22)
-        seq = list(_AA_V)
-        seq[22] = "K"
-        header = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
-        fasta.write_text(f">{header}\n{''.join(seq)}\n")
+    @pytest.mark.offline
+    def test_v_set_outside_the_imgt_frame_is_repaired_not_refused(self, tmp_path):
+        """IMGT's own gapped V sets for cat, dog, macaque and rat carry a column
+        for every insertion any allele has, so the Cys sit off 23 and 104; the
+        formatter repairs such a set (regap.py), and custom FASTA used to
+        refuse it before it got there."""
+        from gracer.germline_db.alignments.formatting import main as fmt_main
 
-        with pytest.raises(CustomFastaError, match="not IMGT-gapped"):
-            process_custom_fasta(fasta, tmp_path)
+        human = json.loads(GERMLINE_JSON.read_text())["V"]["H"]["Homo sapiens"]
+        allele, gapped = next((a, v) for a, v in sorted(human.items()) if a.endswith("*01"))
+        shifted = gapped[:15] + "." + gapped[15:]  # an insertion column at 16
+        assert shifted[22] != "C"
+        fasta = tmp_path / "in.fasta"
+        v_hdr = _imgt_header("X1", allele, "Felis catus", "V-REGION")
+        j_hdr = _imgt_header("X2", "IGHJ1*01", "Felis catus", "J-REGION")
+        fasta.write_text(f">{v_hdr}\n{shifted}\n>{j_hdr}\n{_AA_J}\n")
+        work = tmp_path / "work"
+        process_custom_fasta(fasta, work)
+        (work / "alignments").mkdir()
+        fmt_main(work_dir=work)
+        repaired = _formatted_db(work)["V"]["H"]["Felis catus"][allele]
+        assert repaired[22] == "C" and repaired[103] == "C"
+
+    def test_imgt_strain_suffix_is_dropped_from_the_species(self, tmp_path):
+        # A "/" in the strain made the label unusable as a filename, and each
+        # strain became a species of its own.
+        fasta = tmp_path / "rat.fasta"
+        records = []
+        for i, label in enumerate(["Rattus norvegicus_BN/SsNHsdMCW", "Rattus norvegicus_LEW"]):
+            v_hdr = _imgt_header(f"X{i}", f"IGHV1-{i + 1}*01", label, "V-REGION")
+            records.append(f">{v_hdr}\n{_AA_V}\n")
+        fasta.write_text("".join(records))
+        assert process_custom_fasta(fasta, tmp_path) == {"Rattus_norvegicus"}
+        written = (tmp_path / "fasta" / "Rattus_norvegicus_HV.fasta").read_text()
+        assert written.count("|Rattus norvegicus|") == 2
+
+    def test_a_v_read_as_the_wrong_type_is_refused_by_length(self, tmp_path):
+        fasta = tmp_path / "genes.fasta"
+        header = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
+        fasta.write_text(f">{header}\n{_AA_V[:43]}\n")
+        with pytest.raises(CustomFastaError, match="implausible length"):
+            process_custom_fasta(fasta, tmp_path / "full")
+        # The same length flagged partial is IMGT's own record, not a misread.
+        parts = header.split("|")
+        parts[13] = "partial in 3'"
+        fasta.write_text(f">{'|'.join(parts)}\n{_AA_V[:43]}\n")
+        process_custom_fasta(fasta, tmp_path / "partial")
+
+    def test_underscored_species_keeps_its_name(self, tmp_path):
+        fasta = tmp_path / "genes.fasta"
+        _write_fasta(fasta, "Homo_sapiens", "H")
+        assert process_custom_fasta(fasta, tmp_path) == {"Homo_sapiens"}
 
     def test_j_region_too_short_raises(self, tmp_path):
         """J-REGION shorter than the 8-30 AA band is rejected."""
@@ -728,14 +781,14 @@ class TestCliCustomFastaFlag:
     def test_flag_reports_validation_errors(self, tmp_path):
         """CLI surfaces process_custom_fasta errors as exit code 1 with the message."""
         fasta = tmp_path / "bad.fasta"
-        # Ungapped V — Cys will not land at IMGT 23 / 104
+        # A stop in a V: not one of the 20 amino acids.
         header = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
-        fasta.write_text(f">{header}\n{'K' * 100}\n")
+        fasta.write_text(f">{header}\n{'K' * 50}*{'K' * 50}\n")
 
         result = runner.invoke(app, ["db", "build", "--custom-fasta", str(fasta), "--force"])
 
         assert result.exit_code != 0
-        assert "not IMGT-gapped" in result.output
+        assert "characters other than" in result.output
 
 
 # ── Custom FASTA in lockfiles ─────────────────────────────────────────────────
@@ -996,8 +1049,8 @@ class TestUnreadableInput:
 
 
 class TestBuildFiltersApplyFirst:
-    """A file downloaded from IMGT carries pseudogenes that are not IMGT-gapped;
-    the build's filters drop them, so they must not fail the build first."""
+    """A file downloaded from IMGT carries pseudogenes with stop codons; the
+    build's filters drop them, so they must not fail the build first."""
 
     def _write(self, path, *, pseudo_functionality="P"):
         ok_v = _imgt_header("X1", "IGHV1-1*01", "Homo sapiens", "V-REGION")
@@ -1005,12 +1058,12 @@ class TestBuildFiltersApplyFirst:
             "X2", "IGHV1-2*01", "Homo sapiens", "V-REGION", functionality=pseudo_functionality
         )
         j = _imgt_header("X3", "IGHJ1*01", "Homo sapiens", "J-REGION")
-        path.write_text(f">{ok_v}\n{_AA_V}\n>{pseudo_v}\nKKKK\n>{j}\n{_AA_J}\n")
+        path.write_text(f">{ok_v}\n{_AA_V}\n>{pseudo_v}\nKK*KK\n>{j}\n{_AA_J}\n")
 
     def test_filtered_pseudogene_is_skipped_not_rejected(self, tmp_path):
         fasta = tmp_path / "in.fa"
         self._write(fasta)
-        with pytest.raises(CustomFastaError, match="not IMGT-gapped"):
+        with pytest.raises(CustomFastaError, match="characters other than"):
             process_custom_fasta(fasta, tmp_path / "out")
         process_custom_fasta(fasta, tmp_path / "out2", exclude_pseudogenes=True)
         written = (tmp_path / "out2" / "fasta" / "Homo_sapiens_HV.fasta").read_text()

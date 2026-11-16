@@ -98,6 +98,17 @@ def _build_database(
     lockfile describing it. With *add*, the request is layered over the
     installed database's lockfile, so the new database holds both."""
     with _reporting(reporter):
+        resolved = None
+        if not add:
+            # A replacing build's request does not depend on what is installed,
+            # so it is resolved first, and a rerun of the installed request
+            # returns here: without the lock, which concurrent reruns in a job
+            # array would fight over, or write access it does not need.
+            resolved = _resolve_config(
+                build_config, presets, bool(cli_custom_fasta), latest, species=species
+            )
+            if not force and _rerun_of_installed(resolved[0], cli_custom_fasta):
+                return
         with _exclusive_build():
             # Before the guard: an install killed mid-swap can leave no live
             # hmms, and the guard would then miss the database recovery puts
@@ -119,20 +130,17 @@ def _build_database(
                     "nothing to add to; rebuild it with everything it should hold and --force."
                 )
 
-            cfg, base_dir = _resolve_config(
+            cfg, base_dir = resolved or _resolve_config(
                 build_config,
                 presets,
                 bool(cli_custom_fasta),
                 latest,
                 species=species,
-                base=installed_lock if add else None,
+                base=installed_lock,
             )
             if installed is not None and not force and not add:
                 if _matches_installed(cfg, installed_lock, cli_custom_fasta):
-                    _report(
-                        f"[bold green]Already installed:[/bold green] the database at "
-                        f"{_DB_DIR} was built from this request; nothing to do."
-                    )
+                    _report_rerun()
                     return
                 holding = f", holding {installed}" if installed else ""
                 _fail(
@@ -189,6 +197,28 @@ def _build_database(
         _report("[bold green]gracer database built successfully.[/bold green]")
 
 
+def _rerun_of_installed(cfg: dict[str, Any], cli_custom_fasta: list[str] | None) -> bool:
+    """Whether *cfg* is the request the installed database was built from,
+    judged without the build lock; reported when it is.
+
+    An install in progress, or one that died mid-swap, leaves its marker:
+    the build then goes through the lock, which refuses while another build
+    holds it and recovers a dead one, and judges again."""
+    if os.path.lexists(_INSTALL_MARKER) or not _HMM_DIR.exists():
+        return False
+    if not _matches_installed(cfg, _installed_lockfile(), cli_custom_fasta):
+        return False
+    _report_rerun()
+    return True
+
+
+def _report_rerun() -> None:
+    _report(
+        f"[bold green]Already installed:[/bold green] the database at "
+        f"{_DB_DIR} was built from this request; nothing to do."
+    )
+
+
 def _installed_lockfile() -> dict[str, Any] | None:
     """The installed database's lockfile as a mapping, None when it cannot be
     read (a database built before lockfiles, or a damaged one)."""
@@ -216,11 +246,11 @@ def _matches_installed(
     lockfile itself (its hashes), or the same pinned entries and filters, as a
     preset rerun asks for. Requests that need resolving (species, OGRDB sets
     not yet pinned, "latest", custom FASTA) never match here."""
-    if not lock:
+    if not lock or cli_custom_fasta:
         return False
     if cfg.get("build_info"):
         return _same_hashes(cfg["build_info"], lock)
-    if cfg.get("species") or cfg.get("custom_fasta") or cli_custom_fasta:
+    if cfg.get("species") or cfg.get("custom_fasta"):
         return False
     installed = {k: v for k, v in lock.items() if k != "build_info"}
     try:
@@ -670,7 +700,8 @@ def build_database(
     force:
         Replace the installed database, even with an identical build (how it
         gets IgBLAST databases once ``makeblastdb`` is on PATH). A rerun of the
-        request it was built from needs no ``force``: it does nothing.
+        presets or lockfile it was built from needs no ``force``: it does
+        nothing.
     add:
         Add to the installed database: the request is layered over its
         lockfile, so the new database holds both. A species requested again

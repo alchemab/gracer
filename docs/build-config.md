@@ -181,9 +181,10 @@ custom_fasta:
 ```
 
 - Records the build's `filters` remove (pseudogenes, partial references) are skipped before anything else is checked, so a file downloaded from IMGT can be used as it is.
-- Sequences must be IMGT-gapped (`.` for gaps; `-` is read as `.`). After translation every residue must be one of the 20 amino acids (D genes may also carry `X`); the build fails on an `X`, `*` or ambiguity code, including an NT codon containing `N`, and names the alleles.
+- Sequences are IMGT-gapped (`.` for gaps; `-` is read as `.`). A V set gapped in another frame, as IMGT's own downloads are for cat, dog, macaque and rat, is repaired like a downloaded one ([Germlines gapped outside the IMGT frame](#germlines-gapped-outside-the-imgt-frame)); a V-REGION must still be 80–130 residues once ungapped (shorter if flagged partial), which catches a nucleotide file read as protein or the reverse. After translation every residue must be one of the 20 amino acids (D genes may also carry `X`); the build fails on an `X`, `*` or ambiguity code, including an NT codon containing `N`, and names the alleles.
 - Nucleotide V, J and D genes also go into the igblastn database, as the downloaded sources' do; amino-acid ones serve igblastp only.
 - A nucleotide D gene goes in as GENE-DB's do: translated in all six frames, of which D calls score the three forward ones and report the frame in `d_frame`. An amino-acid D gene is scored as given, and its calls have no `d_frame`.
+- An IMGT strain suffix is dropped from the species (`Rattus norvegicus_BN/SsNHsdMCW` → `Rattus norvegicus`), as for GENE-DB downloads; a species spelled with underscores (`Homo_sapiens`) is kept as it is.
 - A TRAVx/DVy V gene (IMGT's name for a TRAV gene that also rearranges in TRD) goes into both the TRA and the TRD references.
 - Custom entries are processed after the other sources and not de-duplicated against them.
 - Relative paths resolve against the directory holding the config file; paths passed with `--custom-fasta` resolve against the working directory.
@@ -195,6 +196,7 @@ An entry that names no version gets the release this gracer version pins, as pre
 
 - **OGRDB:** `version: N` pins every germline set to that integer version.
 - **GENE-DB:** a global `version: "YYYY-MM-DD"` snapshot, or a `version:` key on one species entry, which overrides the global one.
+- A source block's `version:` also covers what a config's `presets:` list for that source; an entry's own `version:` still wins.
 - **V-QUEST:** `"latest"`, an IMGT release string (`"202631-1"`) or an archive date (`"YYYY-MM-DD"`). Pins go back to the archive's first harvest.
 - Both also take the release's full directory name in its archive (`"2026-09-14_GENEDB_202637-7"`, `"2026-08-17_VQUEST_202631-1"`), which is what lockfiles record and what gracer pins. A build pinned that way finds its release without asking GitHub; a date, an IMGT release string or `latest` takes one GitHub API call per source to look the directory up (GitHub allows 60 an hour without `GITHUB_TOKEN`).
 - The releases gracer pins are fetched at a fixed commit of their archive (`gracer/germline_db/sources/_pinned.py`), not from its `main` branch, so a release rewritten upstream is never picked up. Any other release (`--latest`, or another one named explicitly) comes from `main`; a lockfile rebuild of one still compares the database hashes it records.
@@ -273,7 +275,7 @@ A shared database should be writable only by whoever builds it: anyone who can w
 
 ## Rebuilding
 
-- Rerunning the request the installed database was built from (the same presets, or its own lockfile) does nothing and succeeds, without downloading, so a script or job array can run the same `gracer db build` every time.
+- Rerunning the request the installed database was built from (the same presets, or its own lockfile) does nothing and succeeds, without downloading, taking the build lock or needing write access, so a script or job array can run the same `gracer db build` every time, including against a read-only database. A `--species`, `--custom-fasta` or `--latest` request is resolved afresh, so it is not such a rerun: export the lockfile (`gracer db export-lock`) and rerun that.
 - `gracer db add` adds to the installed database: `gracer db add --species "Rattus norvegicus"` rebuilds it from its own lockfile plus rat, so it keeps everything it held. A species it already holds is resolved afresh. In Python, `build_database(..., add=True)`.
 - Otherwise a build replaces the installed database. A request other than the one it was built from needs `--force` (`force=True`); without it, the error names what the installed database holds. To replace an antibody database with one holding TCR too, name both: `gracer db build --preset antibody --preset tcr --force`.
 - Without `--force`, a build whose result is identical to the installed database (same hashes), such as `db add` of a species it already holds, leaves it as it is. With `--force` it is reinstalled, which is how a database gets the IgBLAST databases once `makeblastdb` is on PATH (see [igblast.md](igblast.md)).

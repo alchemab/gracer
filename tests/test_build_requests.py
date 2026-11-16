@@ -207,7 +207,7 @@ class TestCombineAndAdd:
         lock.write_text(
             yaml.dump({**_canonical({}, False), "build_info": {"hmm_sha256": "a" * 64}})
         )
-        alone, _ = _resolve_config(str(lock), None, True, False)
+        alone, _ = _resolve_config(str(lock), None, False, False)
         combined, _ = _resolve_config(str(lock), ["vhh"], False, False)
         assert alone["build_info"] == {"hmm_sha256": "a" * 64}
         assert "build_info" not in combined
@@ -229,6 +229,63 @@ class TestCombineAndAdd:
                 False,
                 base={"ogrdb": {"version": 2, "species": ["Mus musculus"]}},
             )
+
+
+class TestOneConfigFile:
+    def test_a_request_replaces_the_files_own_source_section(self, tmp_path):
+        cfg = tmp_path / "c.yml"
+        cfg.write_text(
+            "species:\n  - label: Ovis aries\n    source: v_quest\n"
+            "ogrdb:\n  species: [Ovis aries, Homo sapiens]\n"
+        )
+        merged, _ = _resolve_config(str(cfg), None, False, False)
+        # OGRDB is fetched first and would win over the requested source.
+        assert [e["label"] for e in merged["ogrdb"]["species"]] == ["Homo sapiens"]
+        assert merged["species"] == [{"label": "Ovis aries", "source": "v_quest"}]
+
+    def test_a_block_version_covers_the_presets_entries(self, tmp_path):
+        cfg = tmp_path / "c.yml"
+        cfg.write_text(
+            "presets: [antibody]\ngene_db:\n  version: '2024-01-01'\n"
+            "  species:\n    - label: Felis catus\n      version: '2025-01-01'\n"
+        )
+        merged, _ = _resolve_config(str(cfg), None, False, False)
+        versions = {e["label"]: e["version"] for e in merged["gene_db"]["species"]}
+        assert versions["Homo sapiens"] == "2024-01-01"
+        assert versions["Felis catus"] == "2025-01-01"  # its own wins
+
+    def test_an_ogrdb_version_beside_presets_is_not_a_conflict(self, tmp_path):
+        cfg = tmp_path / "c.yml"
+        cfg.write_text("presets: [antibody]\nogrdb:\n  version: 3\n  species: [Mus musculus]\n")
+        merged, _ = _resolve_config(str(cfg), None, False, False)
+        assert merged["ogrdb"].get("version") == 3
+
+
+class TestSetVersions:
+    @pytest.mark.parametrize(
+        "value, message",
+        [
+            ({"Human IGH": [1]}, "must be a positive integer"),
+            ({"Human IGH": ".."}, "must be a positive integer"),
+            ({"Human IGH": True}, "must be a positive integer"),
+            ({"Human IGH": 0}, "must be a positive integer"),
+            ([1], "must map germline set names"),
+            ({}, "must map germline set names"),
+            (None, "must map germline set names"),
+        ],
+    )
+    def test_bad_set_versions_fail(self, value, message):
+        from gracer.germline_db.builder.config import _validate_build_config
+
+        entry = {"label": "Homo sapiens", "set_versions": value}
+        with pytest.raises(DatabaseError, match=message):
+            _validate_build_config({"ogrdb": {"species": [entry]}})
+
+    def test_good_set_versions_pass(self):
+        from gracer.germline_db.builder.config import _validate_build_config
+
+        entry = {"label": "Homo sapiens", "set_versions": {"Human IGH": 3}}
+        _validate_build_config({"ogrdb": {"species": [entry]}})
 
 
 class TestStrains:
@@ -295,6 +352,56 @@ class TestRerunsAndAdds:
         pipeline._build_database(presets=["antibody"], reporter=lines.append)
         assert any("Already installed" in line for line in lines)
         assert (db / "hmms" / "germline.hmm").read_text() == "old hmm"
+
+    def test_a_rerun_needs_neither_the_lock_nor_write_access(self, db):
+        # Job-array reruns used to fight over the lock, and a read-only
+        # database (a container as another user) failed outright.
+        import os
+
+        from gracer.germline_db.builder import pipeline
+
+        if os.geteuid() == 0:
+            pytest.skip("root writes through permission bits")
+        self._install_lock(db, ["antibody"])
+        lines: list[str] = []
+        with pipeline._exclusive_build():  # another build's lock, held
+            db.chmod(0o500)
+            try:
+                pipeline._build_database(presets=["antibody"], reporter=lines.append)
+            finally:
+                db.chmod(0o700)
+        assert any("Already installed" in line for line in lines)
+
+    def test_a_marker_sends_a_rerun_through_the_lock(self, db, monkeypatch):
+        from gracer.germline_db.builder import pipeline
+
+        self._install_lock(db, ["antibody"])
+        (db / ".install-incomplete").write_text("")
+        locked: list[bool] = []
+        real = pipeline._exclusive_build
+
+        def watched():
+            locked.append(True)
+            return real()
+
+        monkeypatch.setattr(pipeline, "_exclusive_build", watched)
+        pipeline._build_database(presets=["antibody"], reporter=lambda _line: None)
+        assert locked == [True]
+
+    def test_a_lockfile_with_custom_fasta_is_not_a_rerun(self, db, tmp_path):
+        from gracer.germline_db.builder import pipeline
+
+        self._install_lock(db, ["antibody"])
+        fasta = tmp_path / "extra.fasta"
+        fasta.write_text(">x\nA\n")
+        with pytest.raises(DatabaseError, match="already installed"):
+            pipeline._build_database(
+                build_config=str(db / _LOCKFILE_NAME),
+                cli_custom_fasta=[str(fasta)],
+                reporter=lambda _line: None,
+            )
+        cfg, _ = _resolve_config(str(db / _LOCKFILE_NAME), None, True, False)
+        assert "build_info" not in cfg  # no stale hashes to fail a --force build
 
     def test_a_different_request_still_needs_force_or_add(self, db):
         from gracer.germline_db.builder import pipeline

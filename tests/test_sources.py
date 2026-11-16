@@ -75,6 +75,12 @@ class TestFetchSpeciesFailuresAreFatal:
         with pytest.raises(ValueError, match="not found in OGRDB"):
             ogrdb.fetch_species("Homo sapiens")
 
+    def test_a_pin_for_a_set_ogrdb_lacks_fails(self, ogrdb):
+        # Pins are looked up by set name; a misspelt one was skipped without
+        # a word, and the set fetched at its newest version.
+        with pytest.raises(ValueError, match=r"names 'IGHV'.*Its sets: Human IGH"):
+            ogrdb.fetch_species("Homo sapiens", species_id="1", pinned_set_versions={"IGHV": 1})
+
     def test_set_fetch(self, ogrdb, monkeypatch):
         def boom(*_a):
             raise RuntimeError("503")

@@ -173,7 +173,8 @@ def build(
             "-f",
             help=(
                 "Replace the installed database, even with an identical build. Not "
-                "needed to rerun the request it was built from, which does nothing."
+                "needed to rerun the presets or lockfile it was built from, which does "
+                "nothing."
             ),
         ),
     ] = False,

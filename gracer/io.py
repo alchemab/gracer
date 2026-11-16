@@ -178,10 +178,14 @@ def _stream_seqs_from_file(
             )
         import pyarrow.parquet as pq
 
-        pf = pq.ParquetFile(path)
-        columns = _columns(pf.schema_arrow.names)
+        columns = _columns(pq.ParquetFile(path).schema_arrow.names)
+        # Read dictionary-encoded, as Parquet writers store a string column
+        # by default: decoded, a file of a few hundred bytes describing 10,000
+        # copies of one long string expands to all of them in Arrow, and again
+        # in Python. See _dictionary_cells.
+        pf = pq.ParquetFile(path, read_dictionary=columns)
         for batch in pf.iter_batches(batch_size=chunk_size, columns=columns):
-            yield from _cells(batch.column(sequence_column).to_pylist())
+            yield from _cells(_dictionary_cells(batch.column(sequence_column)))
         return
 
     if base_suffix not in (".tsv", ".csv"):
@@ -244,6 +248,25 @@ def _stream_seqs_from_file(
         chunk = chunk.iloc[to_skip:]
         to_skip = 0
         yield from _cells(chunk[sequence_column].tolist())
+
+
+def _dictionary_cells(array: Any) -> list[Any]:
+    """A Parquet column chunk's values as Python objects. A dictionary-encoded
+    one is expanded through its dictionary, so rows holding the same value
+    share one ``str``: memory stays the size of the distinct values, however
+    many rows repeat them. Only the values the batch uses are converted, since
+    a batch carries its row group's whole dictionary."""
+    import pyarrow as pa
+
+    if not pa.types.is_dictionary(array.type):
+        values: list[Any] = array.to_pylist()
+        return values
+    codes = array.indices.to_pylist()
+    used = sorted({c for c in codes if c is not None})
+    lookup = dict(
+        zip(used, array.dictionary.take(pa.array(used, type=array.indices.type)).to_pylist())
+    )
+    return [None if c is None else lookup[c] for c in codes]
 
 
 def _csv_header(path: Path, delimiter: str, is_gz: bool) -> list[str]:

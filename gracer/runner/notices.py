@@ -18,7 +18,7 @@ import yaml
 from ..annotation.germline import has_c_references
 from ..exceptions import GracerWarning
 from ..models import SequenceResult
-from ..numbering import unalignable_chars
+from ..numbering import MAX_NUCLEOTIDES, MAX_RESIDUES, unalignable_chars
 from ..numbering.profiles import (
     _get_profiles,
     get_filtered_profiles,
@@ -276,3 +276,29 @@ def _maybe_notify_nucleotide(ids: Iterable[int], sequences: Iterable[str]) -> bo
             )
             return True
     return False
+
+
+# ── Sequences over the length cap ────────────────────────────────────────────
+# No backend aligns a sequence longer than numbering.MAX_RESIDUES (igblastn:
+# MAX_NUCLEOTIDES); it comes out unannotated. Counted on the main process over
+# every input record, and reported once, at the end of the run.
+
+
+def _length_limit(backend: str) -> int:
+    return MAX_NUCLEOTIDES if backend == "igblastn" else MAX_RESIDUES
+
+
+def _count_too_long(sequences: Iterable[str], backend: str) -> int:
+    limit = _length_limit(backend)
+    return sum(len(s) > limit for s in sequences)
+
+
+def _notify_too_long(count: int, backend: str) -> None:
+    if not count:
+        return
+    unit = "nucleotides" if backend == "igblastn" else "residues"
+    _warn(
+        f"{count:,} sequence(s) longer than {_length_limit(backend):,} {unit} "
+        "were not aligned and come out unannotated (annotated=F); no antibody "
+        "or TCR construct is that long."
+    )

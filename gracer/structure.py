@@ -71,6 +71,15 @@ _MAX_CONSECUTIVE_CA = 4.2
 
 _FORMATS = {".pdb": "pdb", ".ent": "pdb", ".cif": "cif", ".mmcif": "cif"}
 
+# Largest structure file renumber reads, decompressed, in characters. An
+# atom_site row is ~80-100 bytes, so this holds ~10M atoms: several times the
+# largest cryo-EM assemblies in the PDB (a few million atoms), while a few KB
+# of gzip can no longer inflate into all of memory.
+_MAX_STRUCTURE_CHARS = 1 << 30
+# Longest PDB line read. Records are 80 columns; Biopython's header regexes
+# are quadratic in line length (a 40k-character HEADER takes 4 s).
+_MAX_PDB_LINE = 1_000
+
 ResidueId = tuple[int, str]
 
 
@@ -724,9 +733,7 @@ def _cell_from_cryst1(line: str) -> dict[str, Any] | None:
         }
     except ValueError:
         return None
-    cell["space_group"] = line[55:66].strip()
-    cell["z"] = line[66:70].strip()
-    return cell
+    return _with_symmetry(cell, line[55:66].strip(), line[66:70].strip())
 
 
 def _cell_from_cif(d: dict[str, list[str]]) -> dict[str, Any] | None:
@@ -736,8 +743,24 @@ def _cell_from_cif(d: dict[str, list[str]]) -> dict[str, Any] | None:
         return None
     sg = d.get("_symmetry.space_group_name_H-M", ["?"])[0]
     z = d.get("_cell.Z_PDB", ["?"])[0]
-    cell["space_group"] = "" if sg in ".?" else sg
-    cell["z"] = "" if z in ".?" else z
+    return _with_symmetry(cell, sg, z)
+
+
+# A Hermann-Mauguin symbol as PDB and mmCIF write it ('P 1 21 1', 'H 3 2',
+# 'P 43 21 2', 'I 41/a', 'R 3 :H', 'P -1'), within CRYST1's 11 columns, and Z.
+_SPACE_GROUP = re.compile(r"[A-Za-z0-9 ():/.\-]{1,11}\Z")
+_Z = re.compile(r"\d{1,4}\Z")
+
+
+def _with_symmetry(cell: dict[str, Any], space_group: str, z: str) -> dict[str, Any]:
+    """``cell`` with its space group and Z, each "" when absent or not of
+    the expected form: both are written back verbatim, into CRYST1's fixed
+    columns or a quoted mmCIF value, where a quote or newline would end the
+    field and inject records of its own."""
+    # mmCIF writes an unknown or inapplicable value as '?' or '.'.
+    known = space_group not in (".", "?") and _SPACE_GROUP.match(space_group)
+    cell["space_group"] = space_group if known else ""
+    cell["z"] = z if _Z.match(z) else ""
     return cell
 
 
@@ -829,11 +852,24 @@ def _read(path: str | Path) -> Structure:
     name = Path(path).name.split(".")[0]
     try:
         with _open(path, "rt") as fh:
-            text = fh.read()
+            # One character more than the cap, to tell a file at it from one past it.
+            text = fh.read(_MAX_STRUCTURE_CHARS + 1)
     except zlib.error as e:
         # A corrupt gzip stream, which unlike a bad header or a truncated
         # file is not an OSError.
         raise GracerError(f"{str(path)!r} is not a readable {fmt} file: {e}") from e
+    if len(text) > _MAX_STRUCTURE_CHARS:
+        raise ValueError(
+            f"{str(path)!r} is larger than {_MAX_STRUCTURE_CHARS >> 30} GiB uncompressed; "
+            "renumber reads structures up to that size."
+        )
+    if fmt == "pdb":
+        lineno, longest = max(enumerate(map(len, text.split("\n")), 1), key=lambda x: x[1])
+        if longest > _MAX_PDB_LINE:
+            raise ValueError(
+                f"{str(path)!r} line {lineno} is {longest:,} characters long; PDB records "
+                f"are 80 columns, and renumber reads lines of up to {_MAX_PDB_LINE:,}."
+            )
     # Any: Biopython leaves get_structure unannotated, and its stubs leave
     # out the header the parsers attach.
     parser: Any = PDBParser(QUIET=True) if fmt == "pdb" else MMCIFParser(QUIET=True)

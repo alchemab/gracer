@@ -356,7 +356,10 @@ class TestPreClassifier:
         monkeypatch.setattr(profiles_mod, "_numba_scorer_loaded", lambda: False)
         monkeypatch.setattr(profiles_mod, "_numpy_cells_spent", 0)
         assert scan_targets(seqs, profiles) == expected
-        assert profiles_mod._numpy_cells_spent == sum(map(len, seqs)) * len(profiles)
+        # The scFv is over _PRECLASS_MAX_LEN, so it is not scored or charged.
+        scored = [s for s in seqs if len(s) <= profiles_mod._PRECLASS_MAX_LEN]
+        assert len(scored) == len(seqs) - 1
+        assert profiles_mod._numpy_cells_spent == sum(map(len, scored)) * len(profiles)
 
     def test_scan_targets_moves_to_the_kernel_past_its_budget(self, monkeypatch):
         import gracer.numbering.profile_nw as profile_nw

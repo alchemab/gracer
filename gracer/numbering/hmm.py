@@ -391,8 +391,10 @@ def run_hmmer(
     and suits the many-HMM regime.
     """
     # pyhmmer refuses to digitize a sequence with a character outside its
-    # alphabet, and one such sequence used to abort the whole run. They are
-    # left out of the scan and come back with no hits.
+    # alphabet, and its scan refuses one over 100,000 residues; one such
+    # sequence used to abort the whole run. They (and any sequence over
+    # numbering.MAX_RESIDUES) are left out of the scan and come back with no
+    # hits.
     alignable = [i for i, (_, seq) in enumerate(sequence_list) if is_alignable(seq)]
     if len(alignable) < len(sequence_list):
         results: list[AlignmentResult] = [([], [], [], 0.0) for _ in sequence_list]

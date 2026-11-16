@@ -42,6 +42,7 @@ from ..germline_db import key_to_label, require_database
 from ..germline_db._imgt import J_118_MOTIFS
 from ..loci import IG_CHAINS, LOCUS_TO_CHAIN, TCR_CHAINS
 from ..models import DomainResult, GermlinesDict, SequenceResult
+from ..numbering import MAX_NUCLEOTIDES, MAX_RESIDUES, is_alignable
 from ..output.regions import REGION_LABELS
 from ..paths import DB_DIR, IGBLAST_DB_DIR, IGBLAST_NT_DB_DIR
 from .germline import GermlineHit
@@ -109,6 +110,8 @@ def _parse_tabular(output: str) -> dict[str, _QueryResult]:
     for line in output.splitlines():
         if line.startswith("# Query:"):
             current_qid = line.split("# Query:", 1)[1].strip()
+            if current_qid in results:
+                raise GracerError(f"igblastp reported query {current_qid!r} twice.")
             current_qr = _QueryResult()
             results[current_qid] = current_qr
             in_summary = False
@@ -519,11 +522,17 @@ def _fan_out(
     suffix: str,
     restrict: frozenset[str] | set[str] | None,
     run_once: Callable[[Path, str], dict[str, _R]],
+    max_length: int = MAX_RESIDUES,
 ) -> tuple[dict[str, _R], dict[str, _R]]:
     """The (Ig, TCR) results of *run_once* (a FASTA path and an IgBLAST
     seqtype) over ncpu chunks of *sequences*, each chunk written once as a
     temporary *suffix* FASTA. A seqtype whose chains *restrict* excludes is
     not run, since its results would only be filtered out.
+
+    Only sequences :func:`~gracer.numbering.is_alignable` passes (up to
+    *max_length* letters, nothing else) are written, so none gets no result:
+    a newline and '>' in a tabular cell would otherwise add a query of its
+    own. A result for a query the chunk did not hold is an error.
 
     Each chunk runs single-threaded IgBLAST subprocesses (``_ONE_THREAD``);
     ``-num_threads`` scales poorly (igblastp 1.22.0: 2.2× on 10 threads),
@@ -535,11 +544,18 @@ def _fan_out(
 
     def run_chunk(chunk: list[tuple[str, str]]) -> tuple[dict[str, _R], dict[str, _R]]:
         with _temp_fasta(chunk, suffix) as fasta:
-            return (
+            parts = (
                 run_once(fasta, "Ig") if run_ig else {},
                 run_once(fasta, "TCR") if run_tcr else {},
             )
+        names = {name for name, _ in chunk}
+        for part in parts:
+            unknown = part.keys() - names
+            if unknown:
+                raise GracerError(f"IgBLAST reported unknown queries: {sorted(unknown)[:5]!r}.")
+        return parts
 
+    sequences = [(name, seq) for name, seq in sequences if is_alignable(seq, max_length)]
     ig: dict[str, _R] = {}
     tcr: dict[str, _R] = {}
     if sequences:
@@ -764,6 +780,8 @@ def _run_igblastn_once(
         row = dict(zip(header, fields))
         seq_id = row.get("sequence_id", "")
         if seq_id:
+            if seq_id in rows:
+                raise GracerError(f"igblastn reported query {seq_id!r} twice.")
             rows[seq_id] = row
     return rows
 
@@ -938,6 +956,7 @@ def run_igblastn(
             ".fna",
             restrict,
             lambda fasta, seqtype: _run_igblastn_once(fasta, db_dir, seqtype, organism, seqidlists),
+            max_length=MAX_NUCLEOTIDES,
         )
     merged = _merge_ig_tcr(
         ig_rows,

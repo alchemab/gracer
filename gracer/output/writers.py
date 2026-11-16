@@ -8,6 +8,7 @@ writers serialise them through the one writer
 from __future__ import annotations
 
 import os
+import re
 from itertools import batched
 from typing import TYPE_CHECKING, Any, Iterable, Iterator, Sequence
 
@@ -19,12 +20,34 @@ from .rows import _final_columns
 
 _BATCH = 2_000
 
+# Control characters (C0, DEL, NEL), the Unicode line and paragraph
+# separators, and lone surrogates. Each breaks a TSV/CSV line for some reader
+# (pandas stops at NUL; str.splitlines() splits on NEL and U+2028/9), and a
+# surrogate cannot be encoded at all, which used to abort the write after the
+# whole run had been computed.
+_BAD_ID_CHARS = re.compile("[\x00-\x1f\x7f\x85\u2028\u2029\ud800-\udfff]")
+
+
+def _check_id(sequence_id: Any, record: int) -> Any:
+    """``sequence_id``, or ValueError naming the record when its text holds
+    a character :data:`_BAD_ID_CHARS` matches. gracer's own IDs are input
+    positions; only an ID the caller set or passed can hold one."""
+    if not isinstance(sequence_id, int):
+        bad = _BAD_ID_CHARS.search(str(sequence_id))
+        if bad is not None:
+            raise ValueError(
+                f"sequence_id {sequence_id!r} of record {record} contains "
+                f"{bad.group()!r}; IDs may not hold control characters, line "
+                "separators or lone surrogates."
+            )
+    return sequence_id
+
 
 def _labelled(results: Iterable["SequenceResult"]) -> Iterator[tuple[int, "SequenceResult"]]:
     """``(sequence_id, result)`` pairs for the writer; a result without an ID
     is labelled with its 0-based index, as :func:`to_dataframe` does."""
     for i, res in enumerate(results):
-        yield (res.sequence_id if res.sequence_id is not None else i), res
+        yield (_check_id(res.sequence_id, i) if res.sequence_id is not None else i), res
 
 
 def _row_batches(
@@ -208,11 +231,14 @@ def to_dataframe(
     """
     if seq_ids is not None and len(seq_ids) != len(results):
         raise ValueError("seq_ids length must match results length")
-    ids: list[Any] = (
-        list(seq_ids)
-        if seq_ids is not None
-        else [r.sequence_id if r.sequence_id is not None else i for i, r in enumerate(results)]
-    )
+    ids: list[Any] = [
+        _check_id(sid, i)
+        for i, sid in enumerate(
+            seq_ids
+            if seq_ids is not None
+            else [r.sequence_id if r.sequence_id is not None else i for i, r in enumerate(results)]
+        )
+    ]
     cols, _counts = from_results(results, ids, annotate_regions)
     pos_ranks: dict[tuple[int, str], int] = {}
     all_pos: set[tuple[int, str]] = set()

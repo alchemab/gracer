@@ -35,6 +35,7 @@ from .notices import (
     _maybe_warn_db_version,
     _maybe_warn_empty_filter,
     _maybe_warn_no_c_genes,
+    _maybe_warn_shared_db,
     _notify_unnumbered,
 )
 from .pool import (
@@ -302,6 +303,7 @@ def _prepare_run(
     _ensure_loaded()
     # `species` filters the HMM/NW profile set as well as germline scoring.
     _maybe_warn_db_version()
+    _maybe_warn_shared_db()
     _maybe_warn_empty_filter(call.species, call.chains)
     _maybe_warn_no_c_genes(assign_c_gene, call.species)
     opts = _NumberOpts(

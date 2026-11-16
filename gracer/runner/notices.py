@@ -17,6 +17,7 @@ import yaml
 
 from ..annotation.germline import has_c_references
 from ..exceptions import GracerWarning
+from ..germline_db import shared_directory_warning
 from ..models import SequenceResult
 from ..numbering import unalignable_chars
 from ..numbering.profiles import (
@@ -159,6 +160,24 @@ def _maybe_warn_db_version(db_dir: Path | None = None) -> None:
     message = _db_version_message(DB_DIR if db_dir is None else db_dir)
     if message is not None:
         _warn(message)
+
+
+# ── Database directory others can write ──────────────────────────────────────
+# A shared GRACER_DB_DIR that a group or everyone can write lets any of them
+# change what every run reads. Said once per process and directory: the main
+# process issues run notices and pool workers never do, and a run loop would
+# otherwise repeat it for every call site. A build says it again (pipeline).
+
+
+@functools.cache
+def _warn_shared_db(db_dir: Path) -> None:
+    message = shared_directory_warning(db_dir)
+    if message is not None:
+        _warn(message)
+
+
+def _maybe_warn_shared_db(db_dir: Path | None = None) -> None:
+    _warn_shared_db(DB_DIR if db_dir is None else db_dir)
 
 
 # ── Empty-filter warning ─────────────────────────────────────────────────────

@@ -243,10 +243,17 @@ def process_custom_fasta(
                 frames = _d_six_frame(allele, sequence.upper().replace("-", "").replace(".", ""))
                 sequence = "".join(aa for _, aa in frames)
             elif seq_is_nt:
+                # codon_start, as GENE-DB reads it: the FR4-motif rescue in
+                # _j_frame misses J genes with a non-canonical motif (human
+                # TRAJ16 FARG, TRAJ35 CGSG), which frame 0 then mistranslates.
+                codon_start = fields.get("codon_start", "")
+                declared = int(codon_start) - 1 if codon_start in ("1", "2", "3") else 0
                 sequence = (
                     _translate_gapped_nt(sequence)
                     if gene_type == "V"
-                    else _translate(sequence, _j_frame(sequence) if gene_type == "J" else 0)
+                    else _translate(
+                        sequence, _j_frame(sequence, declared) if gene_type == "J" else 0
+                    )
                 )
             else:
                 sequence = sequence.upper()

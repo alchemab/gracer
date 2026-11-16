@@ -190,6 +190,18 @@ class TestProcessCustomFasta:
         )
         assert records == {("Felis catus", "IGHV1-1*01"): _AA_V}
 
+    def test_nt_j_is_read_in_its_declared_codon_start(self, tmp_path):
+        # Human TRAJ16*01, codon_start 3: its FARG motif is not the canonical
+        # FGXG, so without the header's frame frame 0 read GFQMARSCSLQGEPC.
+        nt = "ggttttcagatggccagaagctgctctttgcaaggggaaccatgttaaaggtggatctta"
+        parts = _imgt_header("X1", "TRAJ16*01", "Felis catus", "J-REGION").split("|")
+        parts[7] = "3"
+        fasta = tmp_path / "genes.fasta"
+        fasta.write_text(f">{'|'.join(parts)}\n{nt}\n")
+        process_custom_fasta(fasta, tmp_path)
+        content = (tmp_path / "fasta" / "Felis_catus_AJ.fasta").read_text()
+        assert content.splitlines()[1] == "FSDGQKLLFARGTMLKVDL"
+
     def test_nt_auto_detected_and_translated(self, tmp_path):
         fasta = tmp_path / "genes.fasta"
         _write_fasta(fasta, "Felis catus", "H", use_nt=True)

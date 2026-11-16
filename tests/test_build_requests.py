@@ -296,6 +296,41 @@ class TestRerunsAndAdds:
         assert any("Already installed" in line for line in lines)
         assert (db / "hmms" / "germline.hmm").read_text() == "old hmm"
 
+    def test_a_rerun_needs_neither_the_lock_nor_write_access(self, db):
+        # Job-array reruns used to fight over the lock, and a read-only
+        # database (a container as another user) failed outright.
+        import os
+
+        from gracer.germline_db.builder import pipeline
+
+        if os.geteuid() == 0:
+            pytest.skip("root writes through permission bits")
+        self._install_lock(db, ["antibody"])
+        lines: list[str] = []
+        with pipeline._exclusive_build():  # another build's lock, held
+            db.chmod(0o500)
+            try:
+                pipeline._build_database(presets=["antibody"], reporter=lines.append)
+            finally:
+                db.chmod(0o700)
+        assert any("Already installed" in line for line in lines)
+
+    def test_a_marker_sends_a_rerun_through_the_lock(self, db, monkeypatch):
+        from gracer.germline_db.builder import pipeline
+
+        self._install_lock(db, ["antibody"])
+        (db / ".install-incomplete").write_text("")
+        locked: list[bool] = []
+        real = pipeline._exclusive_build
+
+        def watched():
+            locked.append(True)
+            return real()
+
+        monkeypatch.setattr(pipeline, "_exclusive_build", watched)
+        pipeline._build_database(presets=["antibody"], reporter=lambda _line: None)
+        assert locked == [True]
+
     def test_a_lockfile_with_custom_fasta_is_not_a_rerun(self, db, tmp_path):
         from gracer.germline_db.builder import pipeline
 

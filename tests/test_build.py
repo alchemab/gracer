@@ -257,7 +257,8 @@ class TestBuildPresetCli:
     @pytest.mark.offline
     def test_species_request_replaces_entries_for_that_species(self):
         """A request says where its loci come from, so it replaces what an
-        earlier input listed for the same species, in any source."""
+        earlier input listed for the same species, in any source: --loci IGH
+        builds human IGH only."""
         merged, _ = _resolve_config(
             "", ["antibody"], False, False, species=[{"label": "Homo sapiens", "loci": ["IGH"]}]
         )

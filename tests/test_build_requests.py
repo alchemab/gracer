@@ -168,6 +168,40 @@ class TestCombineAndAdd:
         assert "build_info" not in cfg
         assert cfg["species"] == [{"label": "Rattus norvegicus"}]
 
+    def test_add_with_loci_keeps_the_species_other_installed_loci(self):
+        installed = {
+            "gene_db": {"species": [{"label": "Ovis aries", "loci": ["IGK", "IGL"]}]},
+            "v_quest": {"species": [{"label": "Ovis aries", "loci": ["IGH"]}]},
+            "ogrdb": {"species": ["Ovis aries"]},
+        }
+        request = [{"label": "Ovis aries", "loci": ["IGL"]}]
+        cfg, _ = _resolve_config("", None, False, False, species=request, base=installed)
+        assert [e["loci"] for e in cfg["gene_db"]["species"]] == [["IGK"]]
+        assert [e["loci"] for e in cfg["v_quest"]["species"]] == [["IGH"]]
+        # A bare OGRDB entry stands for its IG loci, less the one taken over.
+        assert [e["loci"] for e in cfg["ogrdb"]["species"]] == [["IGH", "IGK"]]
+        assert cfg["species"] == request
+        # A bare request still replaces the whole species.
+        bare, _ = _resolve_config("", None, False, False, species=["Ovis aries"], base=installed)
+        assert all(not bare[s]["species"] for s in ("gene_db", "v_quest", "ogrdb"))
+
+    def test_add_with_loci_replaces_a_presets_entries_whole(self):
+        # Within the request, --loci means only those loci, as in `db build`;
+        # only what is installed keeps its other loci.
+        installed = {"gene_db": {"species": [{"label": "Homo sapiens", "loci": ["TRB"]}]}}
+        request = [{"label": "Homo sapiens", "loci": ["IGH"]}]
+        cfg, _ = _resolve_config("", ["antibody"], False, False, species=request, base=installed)
+        assert [e["loci"] for e in cfg["gene_db"]["species"]] == [["TRB"]]
+
+    def test_add_with_only_custom_fasta_keeps_the_installed_request(self):
+        installed = {
+            "filters": {"exclude_partial": "none"},
+            "gene_db": {"species": [{"label": "Homo sapiens", "loci": ["IGH"]}]},
+        }
+        cfg, _ = _resolve_config("", None, True, False, base=installed)
+        assert [e["label"] for e in cfg["gene_db"]["species"]] == ["Homo sapiens"]
+        assert cfg["filters"] == {"exclude_partial": "none"}
+
     def test_a_lockfile_alone_keeps_its_hashes_to_check(self, tmp_path):
         lock = tmp_path / "lock.yml"
         lock.write_text(

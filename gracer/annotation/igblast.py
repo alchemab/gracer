@@ -760,6 +760,11 @@ def _run_igblastn_once(
     if d_db.with_suffix(".ndb").exists() or d_db.with_suffix(".nin").exists():
         cmd += ["-germline_db_D", d_db, "-num_alignments_D", "3"]
         searched.append("D")
+    else:
+        # No D genes in this build (light chains, TRA/TRG, a V/J custom
+        # FASTA). Without -germline_db_D igblastn falls back to human_gl_D and
+        # exits, so the J database stands in, searched for no alignments.
+        cmd += ["-germline_db_D", j_db, "-num_alignments_D", "0"]
     for segment in searched:
         if seqidlists and segment in seqidlists:
             cmd += [f"-germline_db_{segment}_seqidlist", seqidlists[segment]]

@@ -621,3 +621,23 @@ class TestSpeciesSeqidLists:
         for seg in ("V", "D", "J"):
             flag = f"-germline_db_{seg}_seqidlist"
             assert nucleotide[nucleotide.index(flag) + 1] == str(lists[seg])
+
+
+def test_igblastn_without_d_genes_stands_the_j_database_in(monkeypatch, tmp_path):
+    # Without -germline_db_D igblastn looks for human_gl_D and exits.
+    from gracer.annotation import igblast
+
+    seen: list[list[str]] = []
+
+    def fake_run(cmd, **_kwargs):
+        seen.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(igblast._ncbi, "find_tool", lambda _name: "/bin/igblastn")
+    monkeypatch.setattr(igblast._ncbi.subprocess, "run", fake_run)
+    query = tmp_path / "q.fa"
+    query.write_text(">q\nACGT\n")
+    igblast._run_igblastn_once(query, tmp_path, "Ig", "human")
+    cmd = seen[0]
+    assert cmd[cmd.index("-germline_db_D") + 1] == str(tmp_path / "J")
+    assert cmd[cmd.index("-num_alignments_D") + 1] == "0"

@@ -11,7 +11,7 @@ import yaml
 
 from gracer.germline_db._imgt import PARTIAL_MODES
 from gracer.germline_db.builder._common import _fail, _report
-from gracer.loci import ALL_LOCI
+from gracer.loci import ALL_LOCI, IG_LOCI
 
 _VALID_LOCI = frozenset(ALL_LOCI)
 
@@ -568,32 +568,60 @@ def _entry_identity(source: str, entry: dict[str, Any]) -> tuple[Any, ...]:
     return (entry["label"], loci)
 
 
-def _merge(base: dict[str, Any], extra: dict[str, Any]) -> dict[str, Any]:
+def _merge(base: dict[str, Any], extra: dict[str, Any], by_locus: bool = False) -> dict[str, Any]:
     """*extra* layered over *base*, both canonical.
 
     An *extra* entry replaces a *base* entry asking for the same thing (so a
     config's version overrides a preset's), and an *extra* `species:` request
     replaces every *base* entry for that species, in any source: the request
-    says where its loci come from. Filters set in *extra* win. A lockfile's
-    build_info describes one build, so a merge drops it."""
-    requested = {_species_key(r["label"]) for r in extra["species"]}
+    says where its loci come from. With *by_locus* (adding to an installed
+    database), a request naming loci replaces only those loci, so the
+    database keeps the species' others. Filters set in *extra* win. A
+    lockfile's build_info describes one build, so a merge drops it."""
+    # Per species, the loci *extra* requests take over (None: all of them).
+    requested: dict[str, frozenset[str] | None] = {}
+    for r in extra["species"]:
+        key = _species_key(r["label"])
+        loci = frozenset(r["loci"]) if by_locus and r.get("loci") else None
+        prior = requested.get(key, frozenset())
+        requested[key] = None if loci is None or prior is None else prior | loci
+
+    def kept(entry: dict[str, Any], universe: Any = ALL_LOCI) -> dict[str, Any] | None:
+        """*entry* without the loci *extra* takes over, None when nothing is left."""
+        key = _species_key(entry["label"])
+        if key not in requested:
+            return entry
+        taken = requested[key]
+        if taken is None:
+            return None
+        own = entry.get("loci") or [locus for locus in ALL_LOCI if locus in universe]
+        left = [locus for locus in own if locus not in taken]
+        if not left:
+            return None
+        return entry if left == own and entry.get("loci") else {**entry, "loci": left}
+
+    def keep_all(entries: list[dict[str, Any]], universe: Any = ALL_LOCI) -> list[dict[str, Any]]:
+        return [e for e in (kept(entry, universe) for entry in entries) if e is not None]
+
     out: dict[str, Any] = {
         "schema_version": 1,
         "filters": {**base["filters"], **extra["filters"]},
-        "species": [r for r in base["species"] if _species_key(r["label"]) not in requested]
-        + extra["species"],
+        "species": keep_all(base["species"]) + extra["species"],
         "custom_fasta": base["custom_fasta"]
         + [c for c in extra["custom_fasta"] if c not in base["custom_fasta"]],
     }
     for source in SOURCE_TITLES:
         b, e = base[source], extra[source]
         replaced = {_entry_identity(source, entry) for entry in e["species"]}
-        entries = [
-            entry
-            for entry in b["species"]
-            if _entry_identity(source, entry) not in replaced
-            and _species_key(entry["label"]) not in requested
-        ] + e["species"]
+        # OGRDB holds IG sets only, so a bare OGRDB entry means its IG loci.
+        universe = IG_LOCI if source == "ogrdb" else ALL_LOCI
+        entries = (
+            keep_all(
+                [x for x in b["species"] if _entry_identity(source, x) not in replaced],
+                universe,
+            )
+            + e["species"]
+        )
         out[source] = {"species": entries}
         if source == "ogrdb":
             versions = {block["version"] for block in (b, e) if "version" in block}
@@ -629,20 +657,22 @@ def _resolve_config(
     custom_fasta paths resolve against.
 
     The inputs combine, each layered over the ones before it (see
-    :func:`_merge`): *base* (the installed database's lockfile, when adding to
-    it), *presets*, the *build_config* file, then *species* requests. A
-    lockfile's build_info, against which the build is checked, is kept only
-    when the lockfile is the sole input.
+    :func:`_merge`): *presets*, the *build_config* file, then *species*
+    requests; the result is then layered over *base* (the installed
+    database's lockfile, when adding to it), where a request naming loci
+    replaces only those loci. A lockfile's build_info, against which the
+    build is checked, is kept only when the lockfile is the sole input.
 
     The caller has to name what to build: there is no implicit default, so a
     build never depends on which directory it ran in.
     """
     parts: list[dict[str, Any]] = []
     base_dir = Path.cwd()
+    installed: dict[str, Any] | None = None
     if base is not None:
         base = {k: v for k, v in base.items() if k != "build_info"}
         _validate_build_config(base)
-        parts.append(_canonical(base, latest=False))
+        installed = _canonical(base, latest=False)
     if presets:
         _report(f"Using preset(s): {', '.join(presets)}")
         parts.append(_canonical(_expand_presets(presets, latest), latest))
@@ -654,6 +684,10 @@ def _resolve_config(
         requests = {"species": list(species)}
         _validate_build_config(requests)
         parts.append(_canonical(requests, latest))
+    if not parts and installed is not None:
+        # `db add` with only --custom-fasta: the installed request as it is.
+        parts.append(installed)
+        installed = None
     if not parts:
         if not has_cli_custom_fasta:
             _fail(
@@ -671,5 +705,7 @@ def _resolve_config(
     cfg = parts[0]
     for part in parts[1:]:
         cfg = _merge(cfg, part)
+    if installed is not None:
+        cfg = _merge(installed, cfg, by_locus=True)
     _validate_build_config(cfg)
     return cfg, base_dir

@@ -268,9 +268,15 @@ def _exclusive_build() -> Iterator[None]:
         _DB_DIR.mkdir(parents=True, exist_ok=True)
         if not os.access(_DB_DIR, os.W_OK):
             raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
-        handle = os.fdopen(
-            _open_regular(_DB_DIR / _BUILD_LOCK, os.O_WRONLY | os.O_CREAT | os.O_APPEND), "a"
-        )
+        lock = _DB_DIR / _BUILD_LOCK
+        try:
+            fd = _open_regular(lock, os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+        except PermissionError:
+            # Another user's lock file in a shared directory: flock takes a
+            # read-only descriptor too (NFS, which emulates flock with write
+            # locks, keeps the writable one above for whoever owns the file).
+            fd = _open_regular(lock, os.O_RDONLY)
+        handle = os.fdopen(fd, "rb")
     except OSError as exc:
         _fail(
             f"cannot write to the germline database directory {_DB_DIR} "
@@ -453,6 +459,28 @@ def _remove(path: Path) -> None:
         path.unlink(missing_ok=True)
 
 
+def _clear_backup(name: str) -> None:
+    """Remove the backup of *name*, or set it aside under a name of its own.
+
+    In a shared directory another user's files can be renamed but not deleted,
+    so a backup can outlive _remove; left at the backup name, it would make
+    every later swap fail (a directory cannot replace a non-empty one)."""
+    path = _backup(name)
+    _remove(path)
+    if not os.path.lexists(path):
+        return
+    aside = Path(tempfile.mkdtemp(dir=_DB_DIR, prefix=f".{name}.stale-"))
+    try:
+        os.replace(path, aside / name)
+    except OSError as exc:
+        shutil.rmtree(aside, ignore_errors=True)
+        _fail(
+            f"cannot remove {path}, left by an earlier install ({exc.strerror or exc}). "
+            "Ask its owner to delete it, then rerun."
+        )
+    _warn(f"could not delete {path}, so it was moved to {aside}; its owner can delete it.")
+
+
 def _recover_interrupted_install() -> bool:
     """Put the previous database back if an earlier install died mid-swap, or
     its rollback failed partway; return whether there was one to recover.
@@ -501,7 +529,7 @@ def _install(tmpdir: Path) -> None:
     # Without a marker the last swap or rollback completed, so whatever is
     # left beside the live database is stale.
     for name, _ in entries:
-        _remove(_backup(name))
+        _clear_backup(name)
     staging = Path(tempfile.mkdtemp(dir=_DB_DIR, prefix=".staging-"))
 
     def incoming(name: str) -> Path:
@@ -547,7 +575,7 @@ def _install(tmpdir: Path) -> None:
         # partway, the backups are the previous database and must survive.
         _INSTALL_MARKER.unlink()
         for name, _ in entries:
-            _remove(_backup(name))
+            _clear_backup(name)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 

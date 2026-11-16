@@ -53,6 +53,29 @@ def run(cmd: Sequence[str | Path]) -> "subprocess.CompletedProcess[str]":
     tool = str(cmd[0])
     if not os.path.isabs(tool):
         raise ValueError(f"NCBI tool path must be absolute, got {tool!r}")
-    args = [tool] + [str(a.absolute()) if isinstance(a, Path) else a for a in cmd[1:]]
     with tempfile.TemporaryDirectory(prefix="gracer_ncbi_") as cwd:
+        args = [tool] + [_argument(a, Path(cwd)) for a in cmd[1:]]
         return subprocess.run(args, cwd=cwd, env=_env(), capture_output=True, text=True)
+
+
+def _argument(arg: str | Path, cwd: Path) -> str:
+    """*arg* as the tool should see it, from *cwd*.
+
+    BLAST splits database names on whitespace (several databases can be given
+    in one argument), even within one argv entry, so a path with a space in a
+    directory name is reached through a link in *cwd* instead: a relative
+    database name is looked up from the working directory first."""
+    if not isinstance(arg, Path):
+        return arg
+    path = arg.absolute()
+    if not any(c.isspace() for c in str(path.parent)):
+        return str(path)
+    # One link per directory: igblastn crashes when one database is reached
+    # under two names (one passed as two segments' database, say).
+    for link in cwd.iterdir():
+        if link.readlink() == path.parent:
+            break
+    else:
+        link = cwd / f"p{len(list(cwd.iterdir()))}"
+        link.symlink_to(path.parent, target_is_directory=True)
+    return f"{link.name}/{path.name}"

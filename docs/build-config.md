@@ -77,7 +77,7 @@ species:
     loci: [IGH, IGK, IGL]
 ```
 
-A request replaces whatever else the build names for that species (a preset's entry, a source section's): it says where its loci come from.
+A request replaces whatever else the build names for that species (a preset's entry, a source section's): it says where its loci come from, so `--species "Homo sapiens" --loci IGH` builds human IGH only. `gracer db add` is the exception for what is already installed: there a request naming `loci` replaces only those loci, so `gracer db add --species "Ovis aries" --loci IGL` keeps the sheep IGH and IGK the database held.
 
 ## Writing a build config
 

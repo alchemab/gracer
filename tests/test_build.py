@@ -257,7 +257,8 @@ class TestBuildPresetCli:
     @pytest.mark.offline
     def test_species_request_replaces_entries_for_that_species(self):
         """A request says where its loci come from, so it replaces what an
-        earlier input listed for the same species, in any source."""
+        earlier input listed for the same species, in any source: --loci IGH
+        builds human IGH only."""
         merged, _ = _resolve_config(
             "", ["antibody"], False, False, species=[{"label": "Homo sapiens", "loci": ["IGH"]}]
         )
@@ -1339,6 +1340,45 @@ class TestRebuildFriction:
         # Released on exit: the next build gets it.
         with pipeline._exclusive_build():
             pass
+
+    def test_another_users_lock_file_still_locks(self, tmp_path, monkeypatch):
+        import os
+
+        from gracer.germline_db.builder import pipeline
+
+        if os.geteuid() == 0:
+            pytest.skip("root writes through permission bits")
+        monkeypatch.setattr(pipeline, "_DB_DIR", tmp_path)
+        lock = tmp_path / pipeline._BUILD_LOCK
+        lock.touch()
+        lock.chmod(0o444)  # as another user's 0644 file looks to this one
+        with pipeline._exclusive_build():
+            with pytest.raises(DatabaseError, match="another `gracer db build`"):
+                with pipeline._exclusive_build():
+                    pass
+
+    def test_an_undeletable_backup_is_set_aside(self, tmp_path, monkeypatch):
+        import os
+
+        from gracer.germline_db.builder import pipeline
+
+        if os.geteuid() == 0:
+            pytest.skip("root deletes through permission bits")
+        monkeypatch.setattr(pipeline, "_DB_DIR", tmp_path)
+        backup = pipeline._backup("hmms")
+        locked = backup / "sub"
+        locked.mkdir(parents=True)
+        (locked / "ALL.hmm").touch()
+        locked.chmod(0o500)  # its file cannot be deleted, as another user's
+        try:
+            with pytest.warns(GracerWarning, match="could not delete"):
+                pipeline._clear_backup("hmms")
+            assert not os.path.lexists(backup)
+            [aside] = tmp_path.glob(".hmms.stale-*")
+            assert (aside / "hmms" / "sub" / "ALL.hmm").exists()
+        finally:
+            for sub in tmp_path.glob("**/sub"):
+                sub.chmod(0o700)
 
     def test_filesystem_without_locks_builds_with_a_warning(self, tmp_path, monkeypatch):
         import errno

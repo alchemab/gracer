@@ -564,6 +564,14 @@ def _canonical(cfg: dict[str, Any], latest: bool) -> dict[str, Any]:
         out[source] = {"species": entries}
         if source == "ogrdb" and "version" in block:
             out[source]["version"] = block["version"]
+    if out["species"]:
+        # A request replaces what the file's own source sections list for its
+        # species too, not only a preset's entries: it says where its loci
+        # come from.
+        requests = {"species": out["species"], "filters": {}, "custom_fasta": []}
+        out = _merge(
+            {**out, "species": []}, {**requests, **{s: {"species": []} for s in SOURCE_TITLES}}
+        )
     if cfg.get("build_info"):
         out["build_info"] = cfg["build_info"]
     if cfg.get("presets"):

@@ -231,6 +231,19 @@ class TestCombineAndAdd:
             )
 
 
+class TestOneConfigFile:
+    def test_a_request_replaces_the_files_own_source_section(self, tmp_path):
+        cfg = tmp_path / "c.yml"
+        cfg.write_text(
+            "species:\n  - label: Ovis aries\n    source: v_quest\n"
+            "ogrdb:\n  species: [Ovis aries, Homo sapiens]\n"
+        )
+        merged, _ = _resolve_config(str(cfg), None, False, False)
+        # OGRDB is fetched first and would win over the requested source.
+        assert [e["label"] for e in merged["ogrdb"]["species"]] == ["Homo sapiens"]
+        assert merged["species"] == [{"label": "Ovis aries", "source": "v_quest"}]
+
+
 class TestSetVersions:
     @pytest.mark.parametrize(
         "value, message",

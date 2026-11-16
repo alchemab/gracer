@@ -40,7 +40,7 @@ from ...exceptions import GracerWarning
 from ...io import parse_fasta
 from ...loci import IG_LOCI, LOCUS_TO_CHAIN
 from .. import label_to_key
-from .._imgt import make_header
+from .._imgt import make_header, valid_allele_name
 from ..builder._common import _examples, _fail, _report
 from ..translate import (
     _c_translation,
@@ -415,11 +415,15 @@ def fetch_species(
 
         set_record_count = 0
         omitted: list[str] = []  # alleles with no usable sequence
+        bad_labels = 0  # alleles whose label is no allele name (see _imgt)
         for allele in allele_descs:
             gene_type = allele.get("sequence_type")
             if gene_type not in _GENE_TYPES:
                 continue
             label = allele["label"]
+            if not isinstance(label, str) or not valid_allele_name(label):
+                bad_labels += 1
+                continue
             functional = bool(allele.get("functional", False))
 
             if gene_type == "V":
@@ -456,6 +460,15 @@ def fetch_species(
             records.append((subgroup, chain, gene_type, label, functional, aa_seq, nt_seq))
             set_record_count += 1
 
+        if bad_labels:
+            # Counted, not named: the label is what cannot be trusted.
+            warnings.warn(
+                f"{set_name} v{set_ver}: left out {bad_labels} allele(s) whose OGRDB "
+                "label is not an allele name (a locus prefix such as IGHV, then "
+                "letters, digits and * / . _ ( ) -)",
+                GracerWarning,
+                stacklevel=2,
+            )
         if set_record_count == 0:
             warnings.warn(
                 f"Skipping empty germline set: {set_name} v{set_ver}", GracerWarning, stacklevel=2

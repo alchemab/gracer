@@ -45,6 +45,7 @@ from .._imgt import (
     allele_loci,
     d_stops_excluded,
     excluded_by_filters,
+    valid_allele_name,
 )
 from ..builder._common import _examples, _report, _warn
 from . import regap
@@ -94,6 +95,7 @@ def read_alignment(
     allowed = GERMLINE_AA_CHARS | {"X"} if allow_stops else GERMLINE_AA_CHARS
     records: GeneDict = {}
     conflicting: dict[tuple[str, str], None] = {}
+    bad_names = 0
     with open(input_file, "r", encoding="utf-8") as handle:
         region = ""
         for title, sequence in parse_fasta(handle):
@@ -108,6 +110,9 @@ def read_alignment(
                 if allow_stops and d_stops_excluded(sequence):
                     continue
 
+                if not valid_allele_name(fields["allele"]):
+                    bad_names += 1
+                    continue
                 record_region = fields["region"]
                 if record_region != region_name:
                     if region_name.startswith("C"):
@@ -125,6 +130,13 @@ def read_alignment(
             except KeyError:
                 _warn(f"skipped a record with a malformed header in {Path(input_file).name}")
                 continue
+    if bad_names:
+        # Counted, not named: the name itself is what cannot be trusted.
+        _warn(
+            f"{Path(input_file).name}: skipped {bad_names} record(s) whose allele name "
+            "is not a locus prefix (IGH, IGK, IGL, TRA, TRB, TRG, TRD) followed by "
+            "letters, digits and * / . _ ( ) -"
+        )
     if conflicting:
         names = ", ".join(f"{allele} ({species})" for species, allele in conflicting)
         _warn(

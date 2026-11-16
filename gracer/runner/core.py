@@ -30,6 +30,7 @@ from .domains import (
     _validate_scheme,
 )
 from .notices import (
+    _count_too_long,
     _maybe_notify_nucleotide,
     _maybe_notify_unalignable,
     _maybe_notify_unnumbered,
@@ -37,6 +38,7 @@ from .notices import (
     _maybe_warn_empty_filter,
     _maybe_warn_no_c_genes,
     _maybe_warn_shared_db,
+    _notify_too_long,
     _notify_unnumbered,
 )
 from .pool import (
@@ -441,11 +443,13 @@ def number(
     sequence_ids = [i for i, _ in pairs]
     seqs = [s for _, s in pairs]
     del pairs
+    # Every backend leaves these unaligned (numbering.is_alignable).
+    too_long = _count_too_long(seqs, backend)
 
     if backend in ("igblastp", "igblastn"):
-        return GracerResults(
-            _run_igblast(backend, sequence_ids, seqs, species, call.restrict, ncpu)
-        )
+        ig_results = _run_igblast(backend, sequence_ids, seqs, species, call.restrict, ncpu)
+        _notify_too_long(too_long, backend)
+        return GracerResults(ig_results)
 
     opts = _prepare_run(
         call, assign_germline, assign_d_gene, assign_c_gene, fill_fwr1, mutations, top_germlines
@@ -528,6 +532,7 @@ def number(
     logger.debug("Alignment and numbering took %.3fs", time.perf_counter() - _t_hmm)
 
     _maybe_notify_unnumbered(unique_results, scheme)
+    _notify_too_long(too_long, backend)
 
     # Pooled results were all unpickled in this process; expanding them to
     # input order allocates as much again, so it gets the same GC guard.
@@ -635,16 +640,21 @@ def _stream_iter(
 
     # The igblast backends never see the rows mode — annotate() routes only
     # hmmer/nw there.
+    # Sequences over the length cap, reported once the input is exhausted.
+    too_long = 0
     if backend in ("igblastp", "igblastn"):
         for ig_batch in batched(pairs, batch_size):
+            ig_seqs = [s for _, s in ig_batch]
+            too_long += _count_too_long(ig_seqs, backend)
             yield from _run_igblast(
                 backend,
                 [i for i, _ in ig_batch],
-                [s for _, s in ig_batch],
+                ig_seqs,
                 species,
                 call.restrict,
                 ncpu,
             )
+        _notify_too_long(too_long, backend)
         return
 
     opts = _prepare_run(
@@ -723,6 +733,7 @@ def _stream_iter(
         for items in batched(pairs, batch_size):
             ids = [i for i, _ in items]
             batch = [s for _, s in items]
+            too_long += _count_too_long(batch, backend)
             if not unalignable_warned:
                 unalignable_warned = _maybe_notify_unalignable(ids, batch)
             if not nucleotide_warned:
@@ -759,6 +770,7 @@ def _stream_iter(
         if pending is not None:
             collect, p_batch, p_to_unique, p_ids = pending
             yield from _finish(collect(), p_batch, p_to_unique, p_ids)
+        _notify_too_long(too_long, backend)
     finally:
         # Generators can be abandoned mid-iteration; terminate() matches what
         # `with Pool(...)` would have done on exit. When the pool was handed

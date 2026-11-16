@@ -19,6 +19,7 @@ from typing import Any, Iterator, Sequence
 
 import yaml
 
+from gracer import _ncbi
 from gracer.exceptions import DatabaseError
 from gracer.germline_db import require_database
 from gracer.germline_db.builder._common import _fail, _report, _Reporter, _reporting, _warn
@@ -511,7 +512,7 @@ def _build_igblast_dbs(tmpdir: Path) -> None:
     stages none, and the install then removes the previous build's, which were
     made from different germlines."""
     had_igblast = _IGBLAST_DB_DIR.exists() or _IGBLAST_NT_DB_DIR.exists()
-    if not shutil.which("makeblastdb"):
+    if not _ncbi.find_tool("makeblastdb"):
         if had_igblast:
             _warn(
                 "removing the previous IgBLAST databases, "

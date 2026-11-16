@@ -49,9 +49,9 @@ def test_makeblastdb_input_has_each_shared_allele_once(monkeypatch, tmp_path):
         seen.append(open(cmd[cmd.index("-in") + 1]).read())
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    monkeypatch.setattr(igblast.subprocess, "run", fake_run)
+    monkeypatch.setattr(igblast._ncbi.subprocess, "run", fake_run)
     entries = [">hs_TRAV14/DV4*01\nAAA", ">hs_TRAV14/DV4*01\nAAA", ">hs_TRDV2*01\nCCC"]
-    igblast._run_makeblastdb("makeblastdb", [(entries, "V")], tmp_path, "prot")
+    igblast._run_makeblastdb("/bin/makeblastdb", [(entries, "V")], tmp_path, "prot")
     assert seen == [">hs_TRAV14/DV4*01\nAAA\n>hs_TRDV2*01\nCCC\n"]
 
 

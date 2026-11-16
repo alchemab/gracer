@@ -10,6 +10,7 @@ import threading
 from collections.abc import Iterable, Sized
 from multiprocessing import TimeoutError as MPTimeoutError
 from multiprocessing import spawn
+from multiprocessing import util as mp_util
 from multiprocessing.context import SpawnContext, SpawnProcess
 from multiprocessing.pool import TERMINATE, AsyncResult
 from multiprocessing.pool import Pool as MPPool
@@ -26,6 +27,7 @@ _T = TypeVar("_T")
 _launching = threading.local()
 _hook_lock = threading.Lock()
 _preparation_data: Callable[[str], dict[str, Any]] | None = None
+_interpreter_flags: Callable[[], list[str]] | None = None
 
 
 def _worker_preparation_data(name: str) -> dict[str, Any]:
@@ -39,13 +41,46 @@ def _worker_preparation_data(name: str) -> dict[str, Any]:
     return data
 
 
+def _worker_interpreter_flags() -> list[str]:
+    """The interpreter flags a child is started with, plus ``-P`` when the
+    child is a gracer worker or the resource tracker its pool starts.
+
+    Both start as ``python -c ...``, which puts the cwd first on ``sys.path``;
+    the worker keeps it until ``spawn.prepare()`` restores the parent's path,
+    and the tracker for good. Both import ``selectors``, ``socket`` and others
+    before that, so a ``selectors.py`` in the cwd ran in every one. ``-P``
+    (3.11+) leaves the cwd off; the parent's own path is still restored.
+    """
+    assert _interpreter_flags is not None
+    args = _interpreter_flags()
+    if getattr(_launching, "worker", False) and not {"-P", "-I"} & set(args):
+        args.append("-P")
+    return args
+
+
 def _install_preparation_hook() -> None:
-    """Wrap ``spawn.get_preparation_data`` once, keeping whatever is there."""
-    global _preparation_data
+    """Wrap ``spawn.get_preparation_data`` and
+    ``util._args_from_interpreter_flags`` once, keeping whatever is there.
+    spawn and the resource tracker both look the latter up when called."""
+    global _preparation_data, _interpreter_flags
     with _hook_lock:
         if _preparation_data is None:
             _preparation_data = spawn.get_preparation_data
             spawn.get_preparation_data = _worker_preparation_data
+            _interpreter_flags = mp_util._args_from_interpreter_flags  # type: ignore[attr-defined]
+            mp_util._args_from_interpreter_flags = _worker_interpreter_flags  # type: ignore[attr-defined]
+
+
+@contextlib.contextmanager
+def _launching_workers() -> Iterator[None]:
+    """Mark this thread as launching gracer workers while the block runs."""
+    previous = getattr(_launching, "worker", False)
+    _install_preparation_hook()
+    _launching.worker = True
+    try:
+        yield
+    finally:
+        _launching.worker = previous
 
 
 class _WorkerProcess(SpawnProcess):
@@ -65,17 +100,14 @@ class _WorkerProcess(SpawnProcess):
     function is wrapped once, on the first worker launch, to drop the
     main-module entries only while this thread launches a gracer worker; it
     passes everything else through. ``__main__`` itself is never touched, so
-    other threads, and processes other code spawns, behave as usual.
+    other threads, and processes other code spawns, behave as usual. The
+    same flag starts the worker with ``-P`` (``_worker_interpreter_flags``).
     """
 
     @staticmethod
     def _Popen(process_obj: Any) -> Any:
-        _install_preparation_hook()
-        _launching.worker = True
-        try:
+        with _launching_workers():
             return SpawnProcess._Popen(process_obj)
-        finally:
-            _launching.worker = False
 
 
 # How often a wait on a pool checks that its workers are still alive. A wait
@@ -207,7 +239,10 @@ class _WorkerContext(SpawnContext):
         initargs: Iterable[Any] = (),
         maxtasksperchild: int | None = None,
     ) -> _WatchedPool:
-        return _WatchedPool(processes, initializer, initargs, maxtasksperchild, context=self)
+        # The pool's queues start the resource tracker, if nothing has yet;
+        # it too gets -P (_worker_interpreter_flags).
+        with _launching_workers():
+            return _WatchedPool(processes, initializer, initargs, maxtasksperchild, context=self)
 
 
 _POOL_CTX = _WorkerContext()

@@ -65,7 +65,7 @@ def test_skipped_igblast_build_removes_stale_databases(monkeypatch, tmp_path):
 
     db = _live_db(tmp_path, monkeypatch, igblast=True)
     staged = _staged_build(tmp_path, igblast=False)
-    monkeypatch.setattr(pipeline.shutil, "which", lambda name: None)
+    monkeypatch.setattr(pipeline._ncbi, "find_tool", lambda name: None)
     with pytest.warns(GracerWarning, match="removing the previous IgBLAST databases"):
         pipeline._build_igblast_dbs(staged)
     pipeline._install(staged)
@@ -92,7 +92,7 @@ def test_interrupted_igblast_build_leaves_the_live_database(monkeypatch, tmp_pat
 
     db = _live_db(tmp_path, monkeypatch, igblast=True)
     staged = _staged_build(tmp_path, igblast=False)
-    monkeypatch.setattr(pipeline.shutil, "which", lambda _name: "/usr/bin/makeblastdb")
+    monkeypatch.setattr(pipeline._ncbi, "find_tool", lambda _name: "/usr/bin/makeblastdb")
 
     def build(db_json, output_dir):
         output_dir.mkdir()
@@ -1282,7 +1282,7 @@ def test_failed_igblast_build_stages_only_the_other_database(tmp_path, monkeypat
     _live_db(tmp_path, monkeypatch, igblast=False)
     staged = _staged_build(tmp_path, igblast=False)
     dirs = {"protein": staged / "igblast", "nucleotide": staged / "igblast_nt"}
-    monkeypatch.setattr(pipeline.shutil, "which", lambda _name: "/usr/bin/makeblastdb")
+    monkeypatch.setattr(pipeline._ncbi, "find_tool", lambda _name: "/usr/bin/makeblastdb")
 
     def builder(kind):
         def build(db_json, output_dir):
@@ -1377,7 +1377,7 @@ class TestRebuildFriction:
         from gracer.germline_db.builder import pipeline
 
         _live_db(tmp_path, monkeypatch, igblast=True)
-        monkeypatch.setattr(pipeline.shutil, "which", lambda _name: None)
+        monkeypatch.setattr(pipeline._ncbi, "find_tool", lambda _name: None)
         with pytest.warns(GracerWarning, match="removing the previous IgBLAST databases"):
             pipeline._build_igblast_dbs(_staged_build(tmp_path, igblast=False))
 

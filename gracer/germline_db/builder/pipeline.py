@@ -700,7 +700,8 @@ def build_database(
     force:
         Replace the installed database, even with an identical build (how it
         gets IgBLAST databases once ``makeblastdb`` is on PATH). A rerun of the
-        request it was built from needs no ``force``: it does nothing.
+        presets or lockfile it was built from needs no ``force``: it does
+        nothing.
     add:
         Add to the installed database: the request is layered over its
         lockfile, so the new database holds both. A species requested again

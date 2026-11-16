@@ -274,7 +274,7 @@ A shared database should be writable only by whoever builds it: anyone who can w
 
 ## Rebuilding
 
-- Rerunning the request the installed database was built from (the same presets, or its own lockfile) does nothing and succeeds, without downloading, so a script or job array can run the same `gracer db build` every time.
+- Rerunning the request the installed database was built from (the same presets, or its own lockfile) does nothing and succeeds, without downloading, taking the build lock or needing write access, so a script or job array can run the same `gracer db build` every time, including against a read-only database. A `--species`, `--custom-fasta` or `--latest` request is resolved afresh, so it is not such a rerun: export the lockfile (`gracer db export-lock`) and rerun that.
 - `gracer db add` adds to the installed database: `gracer db add --species "Rattus norvegicus"` rebuilds it from its own lockfile plus rat, so it keeps everything it held. A species it already holds is resolved afresh. In Python, `build_database(..., add=True)`.
 - Otherwise a build replaces the installed database. A request other than the one it was built from needs `--force` (`force=True`); without it, the error names what the installed database holds. To replace an antibody database with one holding TCR too, name both: `gracer db build --preset antibody --preset tcr --force`.
 - Without `--force`, a build whose result is identical to the installed database (same hashes), such as `db add` of a species it already holds, leaves it as it is. With `--force` it is reinstalled, which is how a database gets the IgBLAST databases once `makeblastdb` is on PATH (see [igblast.md](igblast.md)).

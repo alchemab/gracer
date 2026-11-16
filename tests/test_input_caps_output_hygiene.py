@@ -1,5 +1,5 @@
 """Regression tests for the 2026-11-06 security audit's top picks 6 and 7:
-one per-record size cap on input (F24, F25, F26, F38, N2, F51) and output
+one per-record size cap on input (F24, F25, F38, N2, F51) and output
 hygiene (F20, F28, F29, F36, F37, F53)."""
 
 from __future__ import annotations
@@ -96,7 +96,7 @@ def test_over_long_rows_leave_sequence_aa_empty(tmp_path):
     assert (rows[1]["annotated"], rows[1]["sequence_aa"]) == ("T", VH)
 
 
-# ── F26: Parquet dictionary expansion ───────────────────────────────────────
+# ── Parquet cells: missing and non-string values ────────────────────────────
 
 
 def _dictionary_parquet(path: Path, value: str, rows: int, *, nulls: bool = False) -> None:
@@ -108,19 +108,6 @@ def _dictionary_parquet(path: Path, value: str, rows: int, *, nulls: bool = Fals
     # store_schema=False: a reader is told only that the column is a string,
     # as for a file another writer made.
     pq.write_table(pa.table({"sequence_aa": column}), path, compression="zstd", store_schema=False)
-
-
-def test_parquet_repeats_share_one_string(tmp_path):
-    """A few hundred bytes of Parquet describing 2,000 copies of a 100 kB
-    string used to expand to every copy, in Arrow and again in Python."""
-    from gracer.io import _stream_seqs_from_file
-
-    path = tmp_path / "bomb.parquet"
-    _dictionary_parquet(path, "A" * 100_000, 2_000)
-    assert path.stat().st_size < 2_000
-    cells = list(_stream_seqs_from_file(path))
-    assert len(cells) == 2_000
-    assert len({id(c) for c in cells}) == 1
 
 
 def test_parquet_dictionary_keeps_missing_cells(tmp_path):

@@ -313,6 +313,41 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
     )
 
 
+def _set_portable_composition(hmm: Any) -> None:
+    """Recompute *hmm*'s COMPO line in Python so it prints the same everywhere.
+
+    HMMER computes it (``p7_hmm_SetComposition``) as a chain of float32
+    multiply-adds, which arm64 builds fuse and x86_64 builds do not, so the
+    printed value could differ in its 5th decimal between the two and fail a
+    lockfile's ``hmm_sha256`` (one value in two of 19 models did, for the
+    publication lockfile). Python floats are IEEE doubles with no fusing, so
+    the same formula gives the same bits on every processor, within about 1e-6
+    of HMMER's own value (COMPO feeds only the bias filter). The emissions and
+    transitions it is computed from printed identically on both architectures."""
+    mm, mi, im, dm = 0, 1, 3, 5  # columns of HMMER's transition matrix
+    t = [list(row) for row in hmm.transition_probabilities]
+    match = [list(row) for row in hmm.match_emissions]
+    insert = [list(row) for row in hmm.insert_emissions]
+    m = hmm.M
+    # Expected occupancy of each match and insert state (p7_hmm_CalculateOccupancy).
+    mocc = [0.0] * (m + 1)
+    mocc[1] = t[0][mi] + t[0][mm]
+    for k in range(2, m + 1):
+        prev = t[k - 1]
+        mocc[k] = mocc[k - 1] * (prev[mm] + prev[mi]) + (1.0 - mocc[k - 1]) * prev[dm]
+    iocc = [mocc[k] * t[k][mi] / t[k][im] if t[k][im] else 0.0 for k in range(m + 1)]
+    iocc[0] = t[0][mi] / t[0][im] if t[0][im] else 0.0
+    compo = [0.0] * len(match[0])
+    for k in range(m + 1):
+        for x in range(len(compo)):
+            if k:
+                compo[x] += mocc[k] * match[k][x]
+            compo[x] += iocc[k] * insert[k][x]
+    total = sum(compo)
+    for x, value in enumerate(compo):
+        hmm.composition[x] = value / total
+
+
 def _build_hmms(tmpdir: Path, plan: _SourcePlan) -> None:
     """Steps 2-4: align the fetched germlines, build one HMM per alignment
     with pyhmmer (no external binaries) and press them, all under *tmpdir*."""
@@ -363,6 +398,7 @@ def _build_hmms(tmpdir: Path, plan: _SourcePlan) -> None:
         # lockfile reproduces its hashes.
         hmm.creation_time = None
         hmm.command_line = None
+        _set_portable_composition(hmm)
         hmms.append(hmm)
 
     with open(hmm_file_path, "wb") as fh:

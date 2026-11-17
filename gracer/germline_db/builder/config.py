@@ -671,12 +671,30 @@ def _merge(base: dict[str, Any], extra: dict[str, Any], by_locus: bool = False) 
     return out
 
 
+def _read_yaml(path: Path, what: str) -> Any:
+    """The one YAML document in *path*, failing with a message naming *what*
+    and the problem rather than a traceback: unreadable, not UTF-8, not
+    YAML, or more than one document."""
+    try:
+        text = path.read_bytes().decode("utf-8-sig")
+    except OSError as exc:
+        _fail(f"cannot read the {what} {str(path)!r}: {exc.strerror or exc}.")
+    except UnicodeDecodeError:
+        _fail(f"the {what} {str(path)!r} is not UTF-8 text; re-save it as UTF-8.")
+    try:
+        return yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        # Its str() names the line and column, and says "expected a single
+        # document" for a second one.
+        _fail(f"the {what} {str(path)!r} is not valid YAML:\n{exc}")
+
+
 def _load_config(path: Path) -> dict[str, Any]:
     """A build config or lockfile from *path*, validated."""
     if not path.is_file():
         _fail(f"build config not found at {str(path)!r}.")
     _report(f"Using build config: {path}")
-    cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
+    cfg = _read_yaml(path, "build config")
     _validate_build_config(cfg)
     return cfg  # type: ignore[no-any-return]
 

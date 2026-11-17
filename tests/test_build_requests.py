@@ -654,3 +654,20 @@ def test_species_resolve_against_the_live_pinned_releases(species, expected):
         for source in ("gene_db", "ogrdb", "v_quest")
     }
     assert {source: loci for source, loci in got.items() if loci} == expected
+
+
+@pytest.mark.parametrize(
+    "content, message",
+    [
+        (b"presets: [antibody\n", "is not valid YAML"),
+        (b"\xff\xfepresets: [antibody]\n", "is not UTF-8 text"),
+        (b"presets: [antibody]\n---\npresets: [tcr]\n", "but found another document"),
+    ],
+    ids=["syntax", "utf16", "two_documents"],
+)
+def test_a_broken_config_fails_with_a_message(tmp_path, content, message):
+    """Each was a traceback from yaml or the codec."""
+    path = tmp_path / "c.yml"
+    path.write_bytes(content)
+    with pytest.raises(DatabaseError, match=message):
+        _resolve_config(str(path), None, False, False)

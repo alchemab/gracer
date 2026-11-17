@@ -405,6 +405,14 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
             _check_keys(item, _CUSTOM_FASTA_KEYS, "custom_fasta entries")
             if not item.get("path"):
                 _fail(f"custom_fasta entry {item!r} has no 'path'.")
+            # Read as paths and a hex digest later; another type was a
+            # TypeError traceback there (path: 123 is a number in YAML).
+            for key in ("path", "sha256"):
+                if key in item and not isinstance(item[key], str):
+                    _fail(
+                        f"custom_fasta {key} must be a string, got "
+                        f"{_describe_type(item[key])} ({item[key]!r}); quote it in YAML."
+                    )
             if item.get("sequence_type") not in (None, "nt", "aa"):
                 _fail(
                     f"custom_fasta sequence_type for {item['path']!r} must be "

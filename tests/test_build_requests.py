@@ -731,3 +731,12 @@ def test_a_bad_build_info_fails_before_the_build(build_info, message):
     cfg = {"gene_db": {"species": ["Homo sapiens"]}, "build_info": build_info}
     with pytest.raises(DatabaseError, match=message):
         _validate_build_config(cfg)
+
+
+@pytest.mark.parametrize("entry", [{"path": 123}, {"path": "a.fa", "sha256": 5}])
+def test_a_custom_fasta_path_or_hash_that_is_not_a_string_fails(entry):
+    """path: 123 is a number in YAML; it was a TypeError traceback."""
+    from gracer.germline_db.builder.config import _validate_build_config
+
+    with pytest.raises(DatabaseError, match="must be a string"):
+        _validate_build_config({"custom_fasta": [entry]})

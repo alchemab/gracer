@@ -856,7 +856,10 @@ def init_build_config(dest: str | Path | None = None) -> Path:
     out = Path(dest) if dest else Path("build_config.yml")
     if out.exists():
         _fail(f"{out} already exists; remove it or choose another path.")
-    shutil.copyfile(_PIPELINE_DIR / "build_config_template.yml", out)
+    try:
+        shutil.copyfile(_PIPELINE_DIR / "build_config_template.yml", out)
+    except OSError as exc:
+        _fail(f"could not write the build config to {str(out)!r}: {exc.strerror or exc}.")
     return out
 
 

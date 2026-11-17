@@ -251,5 +251,8 @@ def export_lockfile(dest: str | Path | None = None) -> Path:
         path = Path(item["path"])
         if path.is_absolute() and path.is_relative_to(out_dir):
             item["path"] = str(path.relative_to(out_dir))
-    _dump_lockfile(lockfile, out)
+    try:
+        _dump_lockfile(lockfile, out)
+    except OSError as exc:
+        _fail(f"could not write the lockfile to {str(out)!r}: {exc.strerror or exc}.")
     return out

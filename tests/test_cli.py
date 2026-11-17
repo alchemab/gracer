@@ -862,6 +862,14 @@ class TestDbCommands:
         ]
         assert cfg["build_info"]["hmm_sha256"]
 
+    @pytest.mark.parametrize("command", ["export-lock", "init-config"])
+    def test_writing_into_a_missing_directory_is_an_error_line(self, tmp_path, command):
+        """Both were an OSError traceback."""
+        result = runner.invoke(app, ["db", command, str(tmp_path / "missing" / "out.yml")])
+        assert result.exit_code == 1
+        assert "could not write" in _message(result)
+        assert result.exception is None or isinstance(result.exception, SystemExit)
+
 
 def test_negative_ncpu_is_rejected(tmp_path):
     fasta = tmp_path / "in.fasta"

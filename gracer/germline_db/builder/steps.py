@@ -402,6 +402,21 @@ def _build_hmms(tmpdir: Path, plan: _SourcePlan) -> None:
     # e.g. a custom FASTA holding only J-REGIONs, or a species/loci
     # combination with nothing left after the pseudogene/partial filters.
     if not alignments:
+        # database.json keeps every V allele read, HMM or not: with some, V
+        # survived and no chain had a J beside it. A V-only custom FASTA was
+        # told no V-REGION survived.
+        db_json = tmpdir / "alignments" / "database.json"
+        read_v = db_json.is_file() and any(
+            json.loads(db_json.read_text(encoding="utf-8")).get("V", {}).values()
+        )
+        if read_v:
+            _fail(
+                "nothing to build HMMs from: V genes were read, but no species and "
+                "chain has a usable J allele beside them, and an HMM is built from V "
+                "and J together. Add the J genes (a custom FASTA needs J-REGION "
+                "records too), or relax the filters if they removed them; the "
+                "no-HMM warning above names each species and chain."
+            )
         _fail(
             "no alignments were produced, so there is nothing to build HMMs "
             "from. Every configured source was fetched, but no V-REGION "

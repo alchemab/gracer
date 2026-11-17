@@ -898,6 +898,16 @@ class TestDegenerateBuild:
         assert "Could not determine format" not in result.output
         assert "no alignments were produced" in result.output
 
+    @pytest.mark.usefixtures("preserve_test_database")
+    def test_v_only_custom_fasta_is_told_j_is_missing(self, tmp_path):
+        """It was told no V-REGION survived, though its V genes were read."""
+        v = "K" * 22 + "C" + "K" * 80 + "C" + "K" * 4  # Cys at IMGT 23 and 104
+        fasta = tmp_path / "vonly.fasta"
+        fasta.write_text(f">X1|IGHV1-1*01|Felis catus|F|V-REGION|x|x\n{v}\n")
+        result = runner.invoke(app, ["db", "build", "--custom-fasta", str(fasta), "--force"])
+        assert result.exit_code != 0
+        assert "V genes were read, but no species and chain has a usable J" in result.output
+
 
 class TestFetchNetworkFailure:
     """Every remote source must report unreachability the same, clean way."""

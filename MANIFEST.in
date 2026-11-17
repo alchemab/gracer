@@ -1,0 +1,10 @@
+# The sdist is the package source plus its licences and README. MANIFEST.in
+# rules apply after setuptools reads an existing gracer.egg-info/SOURCES.txt,
+# so these prunes also drop what a stale one lists: a SOURCES.txt from a tree
+# with a built database shipped that database in the sdist and in the wheel
+# built from it.
+prune gracer/germline_db/database
+prune build
+# setuptools adds tests/test_*.py by default, without conftest.py or the
+# fixtures they need, so they could not run from the sdist anyway.
+prune tests

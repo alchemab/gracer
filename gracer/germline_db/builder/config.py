@@ -453,6 +453,15 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
                     f"{name}.species entry {item!r} has no 'label'; every species entry names one."
                 )
             _check_loci(item, f"{name}.species")
+            tcr = sorted(set(item.get("loci") or []) - IG_LOCI)
+            if name == "ogrdb" and tcr:
+                # Refused here, not after OGRDB is fetched and the build has
+                # nothing to align ("no V-REGION survived").
+                _fail(
+                    f"ogrdb carries IG germline sets only, but {item.get('label')!r} asks "
+                    f"it for {', '.join(tcr)}. Take TCR loci from gene_db or v_quest, or "
+                    "use a species request (species:), which picks a source per locus."
+                )
             strains = item.get("strains")
             if strains is not None and not (
                 (isinstance(strains, str) and strains.strip())

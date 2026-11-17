@@ -740,3 +740,13 @@ def test_a_custom_fasta_path_or_hash_that_is_not_a_string_fails(entry):
 
     with pytest.raises(DatabaseError, match="must be a string"):
         _validate_build_config({"custom_fasta": [entry]})
+
+
+def test_an_ogrdb_entry_asking_for_tcr_loci_fails_validation():
+    """It passed, OGRDB was fetched, and the build failed late saying no
+    V-REGION survived."""
+    from gracer.germline_db.builder.config import _validate_build_config
+
+    entry = {"label": "Homo sapiens", "loci": ["IGH", "TRB"]}
+    with pytest.raises(DatabaseError, match="ogrdb carries IG germline sets only.*TRB"):
+        _validate_build_config({"ogrdb": {"species": [entry]}})

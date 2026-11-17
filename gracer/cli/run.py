@@ -414,7 +414,7 @@ def annotate(
     # species there. The API checks --restrict-locus, and skips it for igblast.
     check_scheme = "imgt" if igblast_mode else scheme_value
     check_cdr = None if igblast_mode or cdr_definition is None else cdr_definition.value
-    effective_ncpu = ncpu if ncpu > 0 else None  # None → annotate() uses os.cpu_count()
+    effective_ncpu = ncpu if ncpu > 0 else None  # None → every available CPU
     species = _resolve_species(restrict_species, check_scheme, check_cdr)
     runner_backend = backend.value
 

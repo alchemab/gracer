@@ -89,3 +89,10 @@ jobs:
           PY
           docker run --rm --user 12345:12345 -i gracer annotate -o - < many.fasta > many.tsv
           test "$(tail -n +2 many.tsv | wc -l)" -eq 6000
+
+      # The pool sizes itself from the container's CPU quota, not the host's
+      # cores: under --cpus 1 the runner's cores (2 or more) must read as 1.
+      - name: Check the image sees its CPU quota
+        run: |
+          nproc
+          test "$(docker run --rm --cpus 1 --entrypoint python gracer -c 'from gracer._parallel import available_cpus; print(available_cpus())')" = 1

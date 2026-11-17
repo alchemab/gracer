@@ -14,7 +14,7 @@ Both HMM backends number every domain of a multi-domain construct and share the 
 
 - **Restrict chains and species** when you know them: `--restrict-locus IGH --restrict-species "Homo sapiens"` (`restrict=["IGH"]`, `species=["Homo sapiens"]`). Only those HMMs are loaded and scanned, and only that species' germlines compete for calls. It is the single most effective option.
 - **Use `nw`** for ~1.4–1.6× over `hmmer`.
-- **Use every core** (the default, `--ncpu 0`). The worker pool is sized to the input, one worker per 1,250 sequences (`hmmer`) or 2,500 (`nw`), so small inputs run in a single process, where a pool would cost more than it saves.
+- **Use every core** (the default, `--ncpu 0`). "Every core" is what the process may run on: its CPU affinity, capped by a container's or cgroup's CPU quota (`docker --cpus`, a Kubernetes limit, a Slurm job), not the host's core count. The worker pool is sized to the input, one worker per 1,250 sequences (`hmmer`) or 2,500 (`nw`), so small inputs run in a single process, where a pool would cost more than it saves.
 - **Prefer `number()` for repetitive input**: it aligns each distinct sequence once across the whole input, where `stream()` and `annotate()` deduplicate per batch.
 - **Germline calls and regions are cheap**: about 1 s per 100,000 sequences each. D calls (`-d`) cost more.
 

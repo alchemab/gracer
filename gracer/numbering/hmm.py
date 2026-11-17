@@ -16,12 +16,12 @@ from ANARCI. See LICENSE.ANARCI.
 
 from __future__ import annotations
 
-import os
 from typing import Any, NamedTuple
 
 import numpy as np
 import pyhmmer
 
+from .._parallel import available_cpus
 from ..annotation.germline import (
     IMGT_N_STATES,
     usual_j_end,
@@ -444,7 +444,7 @@ def run_hmmer(
     if scan_species is not None:
         hmms = [h for h in hmms if _split_hmm_name(h.name)[0] in scan_species] or hmms
 
-    effective_cpus = ncpu if ncpu else (os.cpu_count() or 1)
+    effective_cpus = ncpu if ncpu else available_cpus()
     if hmms and len(hmms) < effective_cpus:
         per_seq_pairs: list[list[tuple[str, Any]]] = [[] for _ in sequence_list]
         for hmm, tophits in zip(

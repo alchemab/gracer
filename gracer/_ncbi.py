@@ -11,6 +11,7 @@ environment the tools need, and :func:`find_tool` skips relative ``PATH``
 entries (an empty one is the cwd).
 """
 
+import contextlib
 import os
 import shutil
 import subprocess
@@ -43,19 +44,25 @@ def _env() -> dict[str, str]:
     return env
 
 
-def run(cmd: Sequence[str | Path]) -> "subprocess.CompletedProcess[str]":
+def run(cmd: Sequence[str | Path], cwd: Path | None = None) -> "subprocess.CompletedProcess[str]":
     """Run an NCBI tool from a private empty directory, capturing its output.
 
     ``cmd[0]`` must be an absolute path (from :func:`find_tool`). Every
     ``Path`` argument is made absolute against the caller's cwd before the
     tool starts elsewhere, so pass file arguments as ``Path``, never ``str``.
+
+    *cwd* runs the tool in a directory of gracer's own making instead (one
+    nothing else can write to), for a ``str`` argument naming a file in it:
+    an alias database records such a name as given, and BLAST resolves it
+    from the alias file's own directory, wherever that is reached from.
     """
     tool = str(cmd[0])
     if not os.path.isabs(tool):
         raise ValueError(f"NCBI tool path must be absolute, got {tool!r}")
-    with tempfile.TemporaryDirectory(prefix="gracer_ncbi_") as cwd:
-        args = [tool] + [_argument(a, Path(cwd)) for a in cmd[1:]]
-        return subprocess.run(args, cwd=cwd, env=_env(), capture_output=True, text=True)
+    with contextlib.ExitStack() as stack:
+        where = cwd or Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="gracer_ncbi_")))
+        args = [tool] + [_argument(a, where) for a in cmd[1:]]
+        return subprocess.run(args, cwd=where, env=_env(), capture_output=True, text=True)
 
 
 def _argument(arg: str | Path, cwd: Path) -> str:
@@ -73,7 +80,7 @@ def _argument(arg: str | Path, cwd: Path) -> str:
     # One link per directory: igblastn crashes when one database is reached
     # under two names (one passed as two segments' database, say).
     for link in cwd.iterdir():
-        if link.readlink() == path.parent:
+        if link.is_symlink() and link.readlink() == path.parent:
             break
     else:
         link = cwd / f"p{len(list(cwd.iterdir()))}"

@@ -108,3 +108,29 @@ def test_run_igblastn_reports_cdr3_and_junction():
     assert domain.translation == domain.fwr1_aa + "".join(
         getattr(domain, f"{r}_aa") for r in ("cdr1", "fwr2", "cdr2", "fwr3", "cdr3", "fwr4")
     )
+
+
+@pytest.mark.usefixtures("igblastp_ready")
+def test_species_j_alias_under_a_tmpdir_with_a_space(tmp_path, monkeypatch):
+    """The alias recorded its seqid list's path, which BLAST splits at a
+    space: under such a TMPDIR no alias was made, and igblastp took J from
+    every species of the build despite --restrict-species."""
+    import tempfile
+
+    from gracer import _ncbi
+    from gracer.annotation.igblast import _species_alias_db, _species_seqidlists
+
+    _require("blastdb_aliastool", _igblast_db_dir(), "V.pin", "V.pdb")
+    spaced = tmp_path / "t mp"
+    spaced.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(spaced))
+    db_dir = _igblast_db_dir()
+    with _species_seqidlists(db_dir, ("J",), ["Homo sapiens"]) as lists:
+        assert " " in str(lists["J"])
+        alias = _species_alias_db(db_dir / "J", lists["J"])
+        assert alias is not None
+        done = _ncbi.run(
+            [_ncbi.find_tool("blastdbcmd"), "-db", alias, "-entry", "all", "-outfmt", "%a"]
+        )
+        ids = done.stdout.split()
+    assert ids and all(i.startswith("Homo_sapiens") for i in ids), ids[:5]

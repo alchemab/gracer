@@ -43,7 +43,9 @@ def _github_headers() -> dict[str, str]:
     """
     headers = {"Accept": "application/vnd.github.v3+json"}
     # A token lifts the limit to 5,000 an hour (shared CI runners hit 60).
-    token = os.environ.get("GITHUB_TOKEN")
+    # Stripped: a token read from a file keeps its newline, and requests then
+    # rejects the header with an error that prints the whole value, token and all.
+    token = os.environ.get("GITHUB_TOKEN", "").strip()
     if token:
         headers["Authorization"] = f"Bearer {token}"
     return headers

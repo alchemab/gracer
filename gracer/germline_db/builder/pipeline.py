@@ -25,7 +25,14 @@ import yaml
 from gracer import _ncbi
 from gracer.exceptions import DatabaseError
 from gracer.germline_db import require_database, shared_directory_warning
-from gracer.germline_db.builder._common import _fail, _report, _Reporter, _reporting, _warn
+from gracer.germline_db.builder._common import (
+    _fail,
+    _hash_file,
+    _report,
+    _Reporter,
+    _reporting,
+    _warn,
+)
 from gracer.germline_db.builder.config import (
     SOURCE_TITLES,
     _canonical,
@@ -139,10 +146,21 @@ def _build_database(
                 species=species,
                 base=installed_lock,
             )
+            repair = False
             if installed is not None and not force and not add:
                 if _matches_installed(cfg, installed_lock, cli_custom_fasta):
-                    _report_rerun()
-                    return
+                    if _installed_intact(installed_lock):
+                        _report_rerun()
+                        return
+                    # The request is the installed one, so rebuilding it is
+                    # what the user asked for; no --force needed.
+                    _warn(
+                        f"the database at {_DB_DIR} was built from this request, but "
+                        "its files do not match its lockfile's hashes (damaged or "
+                        "edited), so it is being rebuilt."
+                    )
+                    repair = True
+            if installed is not None and not force and not add and not repair:
                 holding = f", holding {installed}" if installed else ""
                 _fail(
                     f"a germline database is already installed at {_DB_DIR}{holding}.\n"
@@ -169,6 +187,7 @@ def _build_database(
                     if (
                         installed is not None
                         and not force
+                        and not repair
                         and _same_hashes(build_info, installed_lock)
                     ):
                         _report(
@@ -207,7 +226,8 @@ def _rerun_of_installed(cfg: dict[str, Any], cli_custom_fasta: list[str] | None)
     holds it and recovers a dead one, and judges again."""
     if os.path.lexists(_INSTALL_MARKER) or not _HMM_DIR.exists():
         return False
-    if not _matches_installed(cfg, _installed_lockfile(), cli_custom_fasta):
+    lock = _installed_lockfile()
+    if not _matches_installed(cfg, lock, cli_custom_fasta) or not _installed_intact(lock):
         return False
     _report_rerun()
     return True
@@ -229,6 +249,26 @@ def _installed_lockfile() -> dict[str, Any] | None:
     except yaml.YAMLError:
         return None
     return lock if isinstance(lock, dict) else None
+
+
+def _installed_intact(lock: dict[str, Any] | None) -> bool:
+    """Whether the installed files *lock* hashes still have its hashes, so a
+    rerun of its request has nothing to do. A hash the lockfile lacks (one
+    written before it was recorded) is not checked."""
+    built = (lock or {}).get("build_info") or {}
+    for key, rel in _HASHED_FILES:
+        if not built.get(key):
+            continue
+        # Where the build stages the file, mapped to where install puts it.
+        name, staged = next(
+            (n, st) for n, st in _INSTALLED.items() if f"{rel}/".startswith(f"{st}/")
+        )
+        try:
+            if _hash_file(_DB_DIR / name / rel[len(staged) :].lstrip("/")) != built[key]:
+                return False
+        except OSError:
+            return False
+    return True
 
 
 def _same_hashes(build_info: dict[str, str], lock: dict[str, Any] | None) -> bool:

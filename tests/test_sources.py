@@ -1018,6 +1018,19 @@ def test_release_file_listing_sends_the_github_token(monkeypatch):
     assert get.call_args.kwargs["headers"]["Authorization"] == "Bearer tok"
 
 
+def test_github_token_newline_is_stripped(monkeypatch):
+    """A token from `$(cat token-file)` or a secrets file keeps its newline;
+    requests then refuses the header and prints it, token included."""
+    import requests
+
+    from gracer.germline_db.sources import _http
+
+    monkeypatch.setenv("GITHUB_TOKEN", "tok\n")
+    headers = _http._github_headers()
+    assert headers["Authorization"] == "Bearer tok"
+    requests.Request("GET", "https://api.github.com", headers=headers).prepare()
+
+
 # ── sources.vquest pure-function unit tests ────────────────────────────────────
 
 

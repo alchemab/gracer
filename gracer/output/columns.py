@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import csv
 from collections.abc import Iterable, Sequence
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 import numpy as np
 
@@ -32,6 +32,8 @@ from .rows import (
 )
 
 if TYPE_CHECKING:
+    import pandas as pd
+
     from ..models import SequenceResult
 
 _BOOL, _INT, _FLOAT, _STR = "bool", "int", "float", "str"
@@ -362,10 +364,15 @@ def parquet_table(cols: Columns, meta_cols: list[str], pos_cols: list[str]) -> A
     return pa.Table.from_arrays(arrays, schema=schema)
 
 
-_PANDAS_DTYPE = {_BOOL: "boolean", _INT: "Int64", _FLOAT: "Float64", _STR: "string"}
+_PANDAS_DTYPE: dict[str, Literal["boolean", "Int64", "Float64", "string"]] = {
+    _BOOL: "boolean",
+    _INT: "Int64",
+    _FLOAT: "Float64",
+    _STR: "string",
+}
 
 
-def dataframe(cols: Columns, meta_cols: list[str], pos_cols: list[str]) -> Any:
+def dataframe(cols: Columns, meta_cols: list[str], pos_cols: list[str]) -> "pd.DataFrame":
     """``cols`` as a pandas DataFrame: nullable metadata dtypes, and one
     object column per position holding the residue, '-' for a gap inside the
     stretch the row's alignment covers, or NaN outside it (not observed)."""

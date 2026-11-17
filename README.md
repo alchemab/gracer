@@ -22,10 +22,12 @@ Input is amino-acid sequences. For nucleotide sequences, the optional [IgBLAST b
 ## Installation
 
 ```bash
-pip install gracer   # Python 3.12+
+git clone https://github.com/alchemab/gracer.git
+cd gracer
+pip install .        # Python 3.12 to 3.14
 ```
 
-Runs on Linux and macOS; on Windows, use [WSL2](https://learn.microsoft.com/windows/wsl/install).
+gracer is not on PyPI. It runs on glibc Linux (x86_64 and arm64) and Apple-silicon macOS. Intel macOS and musl Linux (Alpine) have no numba wheels, so the install fails there. On Windows, use [WSL2](https://learn.microsoft.com/windows/wsl/install).
 
 Then build a germline database, needed once per environment before numbering:
 

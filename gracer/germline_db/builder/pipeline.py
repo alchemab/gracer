@@ -127,7 +127,8 @@ def _build_database(
             if add and installed is not None and installed_lock is None:
                 _fail(
                     f"the database at {_DB_DIR} has no readable lockfile, so there is "
-                    "nothing to add to; rebuild it with everything it should hold and --force."
+                    "nothing to add to; rebuild it with everything it should hold "
+                    "(gracer db build ... --force)."
                 )
 
             cfg, base_dir = resolved or _resolve_config(
@@ -323,8 +324,9 @@ def _exclusive_build() -> Iterator[None]:
         except BlockingIOError:
             _fail(
                 f"another `gracer db build` is writing to {_DB_DIR}. Wait for it "
-                "to finish; it installs a complete database. Rerun with --force "
-                "afterwards only if you want this build instead."
+                "to finish; it installs a complete database. Then rerun this "
+                "command if you still want it (`db build` needs --force to "
+                "replace that database)."
             )
         except OSError as exc:
             # Some network filesystems (Lustre, NFS) are mounted without

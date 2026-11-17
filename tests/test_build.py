@@ -86,17 +86,23 @@ def test_igblast_databases_are_swapped_in_with_the_rest(monkeypatch, tmp_path):
 
 def _overlayfs_replace(db):
     """os.replace as overlayfs does it for a container image's database: a
-    directory already in the database (a lower layer) will not rename."""
+    directory already in the database (a lower layer) will not rename from
+    where it is. Each is marked by a file inside it, not by inode: Linux
+    reuses a freed inode at once, so a directory the swap places could take
+    a lower one's number."""
     import errno
     import os
 
     real = os.replace
-    # By inode: the new entries the swap places under the same names are not.
-    lower = {p.stat().st_ino for p in db.iterdir() if p.is_dir()}
+    for path in db.iterdir():
+        if path.is_dir():
+            (path / ".lower-layer").write_text("")
 
     def replace(src, dst):
         src = Path(src)
-        if src.is_dir() and src.stat().st_ino in lower:
+        # A copy or backup (another name, or under staging) is upper layer.
+        at_home = src.parent == db and not src.name.startswith(".")
+        if at_home and (src / ".lower-layer").is_file():
             raise OSError(errno.EXDEV, "Invalid cross-device link")
         return real(src, dst)
 

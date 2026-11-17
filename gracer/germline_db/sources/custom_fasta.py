@@ -208,6 +208,7 @@ def process_custom_fasta(
     bad_species: list[str] = []
     bad_chars: list[str] = []
     bad_d: list[str] = []
+    short_d: list[str] = []
     filtered = 0
 
     _preflight(Path(file_path))
@@ -259,6 +260,11 @@ def process_custom_fasta(
             frames: list[tuple[str, str]] = []
             if seq_is_nt and gene_type == "D":
                 frames = _d_six_frame(allele, sequence.upper().replace("-", "").replace(".", ""))
+                if not frames:
+                    # No frame of 3+ residues: it was written empty, and a
+                    # D call then failed on it.
+                    short_d.append(allele)
+                    continue
                 sequence = "".join(aa for _, aa in frames)
             elif seq_is_nt:
                 # codon_start, as GENE-DB reads it: the FR4-motif rescue in
@@ -415,6 +421,11 @@ def process_custom_fasta(
         _report(
             f"  Warning: {file_name} — skipped {len(header_skips)} record(s) "
             "(unrecognised format or missing chain/region fields)"
+        )
+    if short_d:
+        _report(
+            f"  {file_name}: skipped {len(short_d)} nucleotide D gene(s) too short to "
+            f"give a frame of 3 or more residues: {_examples(short_d)}"
         )
     if filtered:
         _report(

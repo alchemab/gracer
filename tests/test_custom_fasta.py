@@ -234,6 +234,18 @@ class TestProcessCustomFasta:
         content = (tmp_path / "fasta" / "Felis_catus_HV.fasta").read_text()
         assert _AA_V in content
 
+    def test_a_nucleotide_d_with_no_whole_frame_is_skipped(self, tmp_path):
+        """Shorter than 9 nt, no frame gives 3 residues; it was written with
+        an empty sequence, and `annotate -d` then aborted on it."""
+        fasta = tmp_path / "genes.fasta"
+        _write_fasta(fasta, "Felis catus", "H")
+        d_hdr = _imgt_header("X3", "IGHD9-9*01", "Felis catus", "D-REGION")
+        with open(fasta, "a") as fh:
+            fh.write(f">{d_hdr}\nGGTACAG\n")
+        process_custom_fasta(fasta, tmp_path)
+        d_file = tmp_path / "fasta" / "Felis_catus_HD.fasta"
+        assert not d_file.exists() or "IGHD9-9" not in d_file.read_text()
+
     def test_is_nt_false_skips_translation(self, tmp_path):
         """An AA V gene written only in A/C looks like NT to auto-detection, so
         only the override keeps it untranslated."""

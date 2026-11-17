@@ -20,6 +20,7 @@ from typing import Iterator, TextIO
 from gracer.exceptions import CustomFastaError
 
 from ...io import parse_fasta
+from ...loci import LOCUS_TO_CHAIN
 from .. import is_safe_species_key, label_to_key
 from .._imgt import (
     GENE_PREFIXES,
@@ -33,11 +34,11 @@ from .._imgt import (
 from ..builder._common import _examples, _report
 from ..translate import _d_six_frame, _j_frame, _translate, _translate_gapped_nt
 
-# Custom FASTA may also carry heavy-chain C genes, which no remote source
-# supplies through this path.
+# Custom FASTA may also carry C genes, which no remote source supplies
+# through this path; the formatter reads them for every chain.
 _ALLELE_CHAIN: dict[str, str] = {
     **{prefix: chain for prefix, (chain, _) in GENE_PREFIXES.items()},
-    "IGHC": "H",
+    **{f"{locus}C": chain for locus, chain in LOCUS_TO_CHAIN.items()},
 }
 _REGION_GENE: dict[str, str] = {**REGION_GENE, "C-REGION": "C"}
 

@@ -126,6 +126,10 @@ class TestInferChain:
             ("IGHJ1*01", "H"),
             ("IGHD3-10*01", "H"),
             ("IGHC*01", "H"),
+            # C genes of every chain, not IGHC alone.
+            ("IGKC*01", "K"),
+            ("IGLC1*01", "L"),
+            ("TRBC1*01", "B"),
             ("IGKV1-1*01", "K"),
             ("IGKJ1*01", "K"),
             ("IGLV1-1*01", "L"),

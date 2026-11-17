@@ -56,9 +56,34 @@ def _infer_chain(allele: str) -> str | None:
     return _ALLELE_CHAIN.get(allele[:4].upper())
 
 
-def _is_nt(sequence: str) -> bool:
-    chars = set(sequence.upper()) - {".", "-"}
-    return chars <= {"A", "T", "G", "C", "N"}
+# Letters no nucleotide code uses (IUPAC's ambiguity codes cover the rest).
+_PROTEIN_ONLY = frozenset("EFIJLOPQZ")
+
+
+def _file_is_nt(sequences: list[str]) -> bool:
+    """Whether a file's sequences are nucleotides, judged on the whole file:
+    one record misleads both ways (a short protein D such as ``GTG`` is all
+    bases; a nucleotide with an IUPAC code such as ``R`` looks like protein).
+    Protein when any letter is one no nucleotide code uses, else nucleotide
+    when nearly every letter is a plain base."""
+    letters = "".join(sequences).upper().replace(".", "").replace("-", "")
+    if not letters or _PROTEIN_ONLY & set(letters):
+        return False
+    bases = sum(letters.count(b) for b in "ACGTUN")
+    return bases >= 0.9 * len(letters)
+
+
+def _record_is_nt(sequence: str, file_nt: bool) -> bool:
+    """Whether one record is nucleotide: decided by the record when it is
+    clear (a protein-only letter; or 9 or more letters, every one a plain
+    base, which a protein almost never is), else by its file (*file_nt*), so
+    a file may still mix amino-acid V and J with nucleotide D."""
+    letters = set(sequence.upper()) - {".", "-"}
+    if letters & _PROTEIN_ONLY:
+        return False
+    if letters <= set("ACGTUN") and len(sequence.replace(".", "").replace("-", "")) >= 9:
+        return True
+    return file_nt
 
 
 # Leading bytes that identify a container the user needs to unpack first.
@@ -175,7 +200,7 @@ def process_custom_fasta(
     sequence to the correct ``{species_key}_{chain}{gene_type}.fasta`` file
     under *output_dir*/fasta/.
 
-    *is_nt*  None = auto-detect from sequence content, True/False = override.
+    *is_nt*  None = auto-detect (see :func:`_record_is_nt`), True/False = override.
 
     *exclude_pseudogenes* and *exclude_partial* are the build's filters
     (see ``_imgt.excluded_by_filters``). Records they remove are
@@ -216,132 +241,132 @@ def process_custom_fasta(
     # utf-8-sig transparently strips a UTF-8 BOM, which tools on Windows add and
     # which would otherwise hide the leading '>' from the parser.
     with open(file_path, "r", encoding="utf-8-sig") as handle:
-        for title, sequence in _iter_records(handle, file_name):
-            # Stripped once and written back stripped: read_alignment matches
-            # the fields exactly, so a padded ' V-REGION ' or species written
-            # as given failed the build or became a different database key.
-            parts = [p.strip() for p in title.split("|")]
+        records = list(_iter_records(handle, file_name))
+    file_nt = _file_is_nt([sequence for _, sequence in records]) if is_nt is None else is_nt
+    for title, sequence in records:
+        # Stripped once and written back stripped: read_alignment matches
+        # the fields exactly, so a padded ' V-REGION ' or species written
+        # as given failed the build or became a different database key.
+        parts = [p.strip() for p in title.split("|")]
+        clean_header = "|".join(parts)
+        fields = dict(zip(IMGT_FIELDS, parts))
+
+        allele = fields.get("allele", "").strip()
+        species_label = _without_strain(fields.get("species", "").strip())
+        if len(parts) > 2:
+            parts[2] = species_label
             clean_header = "|".join(parts)
-            fields = dict(zip(IMGT_FIELDS, parts))
+        region = fields.get("region", "").strip()
 
-            allele = fields.get("allele", "").strip()
-            species_label = _without_strain(fields.get("species", "").strip())
-            if len(parts) > 2:
-                parts[2] = species_label
-                clean_header = "|".join(parts)
-            region = fields.get("region", "").strip()
+        record_id = (title.split() or ["<unnamed>"])[0]
 
-            record_id = (title.split() or ["<unnamed>"])[0]
+        if not allele or not species_label or len(parts) < 5:
+            header_skips.append(record_id)
+            continue
 
-            if not allele or not species_label or len(parts) < 5:
-                header_skips.append(record_id)
+        chain_type = _infer_chain(allele)
+        gene_type = _REGION_GENE.get(region)
+
+        if chain_type is None or gene_type is None:
+            header_skips.append(allele or record_id)
+            continue
+
+        if excluded_by_filters(fields, exclude_pseudogenes, exclude_partial):
+            filtered += 1
+            continue
+
+        seq_is_nt = _record_is_nt(sequence, file_nt) if is_nt is None else is_nt
+        ungapped_nt = (
+            sequence.upper().replace(".", "").replace("-", "")
+            if seq_is_nt and gene_type in ("V", "J", "D")
+            else ""
+        )
+        # (allele, sequence) to write: one, except a nucleotide D, which
+        # goes in as GENE-DB's do, six frames each named with its frame
+        # (_f1.._rf3), since D calls score the forward frames by name.
+        frames: list[tuple[str, str]] = []
+        if seq_is_nt and gene_type == "D":
+            frames = _d_six_frame(allele, sequence.upper().replace("-", "").replace(".", ""))
+            if not frames:
+                # No frame of 3+ residues: it was written empty, and a
+                # D call then failed on it.
+                short_d.append(allele)
                 continue
-
-            chain_type = _infer_chain(allele)
-            gene_type = _REGION_GENE.get(region)
-
-            if chain_type is None or gene_type is None:
-                header_skips.append(allele or record_id)
-                continue
-
-            if excluded_by_filters(fields, exclude_pseudogenes, exclude_partial):
-                filtered += 1
-                continue
-
-            seq_is_nt = _is_nt(sequence) if is_nt is None else is_nt
-            ungapped_nt = (
-                sequence.upper().replace(".", "").replace("-", "")
-                if seq_is_nt and gene_type in ("V", "J", "D")
-                else ""
+            sequence = "".join(aa for _, aa in frames)
+        elif seq_is_nt:
+            # codon_start, as GENE-DB reads it: the FR4-motif rescue in
+            # _j_frame misses J genes with a non-canonical motif (human
+            # TRAJ16 FARG, TRAJ35 CGSG), which frame 0 then mistranslates.
+            codon_start = fields.get("codon_start", "")
+            declared = int(codon_start) - 1 if codon_start in ("1", "2", "3") else 0
+            sequence = (
+                _translate_gapped_nt(sequence)
+                if gene_type == "V"
+                else _translate(sequence, _j_frame(sequence, declared) if gene_type == "J" else 0)
             )
-            # (allele, sequence) to write: one, except a nucleotide D, which
-            # goes in as GENE-DB's do, six frames each named with its frame
-            # (_f1.._rf3), since D calls score the forward frames by name.
-            frames: list[tuple[str, str]] = []
-            if seq_is_nt and gene_type == "D":
-                frames = _d_six_frame(allele, sequence.upper().replace("-", "").replace(".", ""))
-                if not frames:
-                    # No frame of 3+ residues: it was written empty, and a
-                    # D call then failed on it.
-                    short_d.append(allele)
-                    continue
-                sequence = "".join(aa for _, aa in frames)
-            elif seq_is_nt:
-                # codon_start, as GENE-DB reads it: the FR4-motif rescue in
-                # _j_frame misses J genes with a non-canonical motif (human
-                # TRAJ16 FARG, TRAJ35 CGSG), which frame 0 then mistranslates.
-                codon_start = fields.get("codon_start", "")
-                declared = int(codon_start) - 1 if codon_start in ("1", "2", "3") else 0
-                sequence = (
-                    _translate_gapped_nt(sequence)
-                    if gene_type == "V"
-                    else _translate(
-                        sequence, _j_frame(sequence, declared) if gene_type == "J" else 0
-                    )
-                )
-            else:
-                sequence = sequence.upper()
-            sequence = sequence.replace("-", ".")
+        else:
+            sequence = sequence.upper()
+        sequence = sequence.replace("-", ".")
 
-            allowed = GERMLINE_AA_CHARS | {"X"} if gene_type == "D" else GERMLINE_AA_CHARS
-            # A frame read through a stop codon is kept, as GENE-DB's are.
-            unexpected = set(sequence) - allowed - ({"*"} if frames else set())
-            if unexpected:
-                bad_chars.append(f"{allele} ({''.join(sorted(unexpected))})")
+        allowed = GERMLINE_AA_CHARS | {"X"} if gene_type == "D" else GERMLINE_AA_CHARS
+        # A frame read through a stop codon is kept, as GENE-DB's are.
+        unexpected = set(sequence) - allowed - ({"*"} if frames else set())
+        if unexpected:
+            bad_chars.append(f"{allele} ({''.join(sorted(unexpected))})")
+            continue
+
+        if gene_type == "D" and not frames and d_stops_excluded(sequence):
+            bad_d.append(f"{allele} ({sequence.count('X')} X in {len(sequence)} aa)")
+            continue
+
+        # A V outside the IMGT frame is not refused here: the formatter
+        # repairs a set gapped in another frame, as it does GENE-DB's own
+        # (regap.py), and reports any allele it still cannot use. Its
+        # length still catches a sequence read as the wrong type.
+        if gene_type == "V":
+            ungapped = sequence.replace(".", "")
+            # A partial V is short by nature; the formatter drops it if
+            # it lacks a conserved Cys.
+            floor = 0 if fields.get("partial") else _V_MIN_AA_LEN
+            if not (floor <= len(ungapped) <= _V_MAX_AA_LEN):
+                bad_v.append(f"{allele} (aa_len={len(ungapped)})")
+                continue
+        elif gene_type == "J":
+            ungapped = sequence.replace(".", "")
+            if not (_J_MIN_AA_LEN <= len(ungapped) <= _J_MAX_AA_LEN):
+                bad_j.append(f"{allele} (aa_len={len(ungapped)})")
                 continue
 
-            if gene_type == "D" and not frames and d_stops_excluded(sequence):
-                bad_d.append(f"{allele} ({sequence.count('X')} X in {len(sequence)} aa)")
-                continue
+        species_key = label_to_key(species_label)
+        if not is_safe_species_key(species_key):
+            # The key is interpolated into the output filename below, so a
+            # label carrying a path separator would write outside output_dir.
+            bad_species.append(f"{allele} (species={species_label!r})")
+            continue
+        custom_species.add(species_key)
 
-            # A V outside the IMGT frame is not refused here: the formatter
-            # repairs a set gapped in another frame, as it does GENE-DB's own
-            # (regap.py), and reports any allele it still cannot use. Its
-            # length still catches a sequence read as the wrong type.
-            if gene_type == "V":
-                ungapped = sequence.replace(".", "")
-                # A partial V is short by nature; the formatter drops it if
-                # it lacks a conserved Cys.
-                floor = 0 if fields.get("partial") else _V_MIN_AA_LEN
-                if not (floor <= len(ungapped) <= _V_MAX_AA_LEN):
-                    bad_v.append(f"{allele} (aa_len={len(ungapped)})")
-                    continue
-            elif gene_type == "J":
-                ungapped = sequence.replace(".", "")
-                if not (_J_MIN_AA_LEN <= len(ungapped) <= _J_MAX_AA_LEN):
-                    bad_j.append(f"{allele} (aa_len={len(ungapped)})")
-                    continue
+        # A TRAVx/DVy V gene goes into TRD's references as well as TRA's.
+        chains = [chain_type] + [
+            c for c, g in allele_loci(allele) if g == gene_type and c != chain_type
+        ]
+        entries = [("|".join([parts[0], name, *parts[2:]]), aa) for name, aa in frames] or [
+            (clean_header, sequence)
+        ]
+        for chain in chains:
+            target = fasta_dir / f"{species_key}_{chain}{gene_type}.fasta"
+            with open(target, "a", encoding="utf-8") as out:
+                for header, aa in entries:
+                    print(f">{header}", file=out)
+                    print(aa, file=out)
+            if ungapped_nt:
+                nt_dir = Path(output_dir) / "fasta_nt"
+                nt_dir.mkdir(exist_ok=True)
+                nt_target = nt_dir / f"{species_key}_{chain}{gene_type}.fasta"
+                with open(nt_target, "a", encoding="utf-8") as out:
+                    print(f">{clean_header}", file=out)
+                    print(ungapped_nt, file=out)
 
-            species_key = label_to_key(species_label)
-            if not is_safe_species_key(species_key):
-                # The key is interpolated into the output filename below, so a
-                # label carrying a path separator would write outside output_dir.
-                bad_species.append(f"{allele} (species={species_label!r})")
-                continue
-            custom_species.add(species_key)
-
-            # A TRAVx/DVy V gene goes into TRD's references as well as TRA's.
-            chains = [chain_type] + [
-                c for c, g in allele_loci(allele) if g == gene_type and c != chain_type
-            ]
-            entries = [("|".join([parts[0], name, *parts[2:]]), aa) for name, aa in frames] or [
-                (clean_header, sequence)
-            ]
-            for chain in chains:
-                target = fasta_dir / f"{species_key}_{chain}{gene_type}.fasta"
-                with open(target, "a", encoding="utf-8") as out:
-                    for header, aa in entries:
-                        print(f">{header}", file=out)
-                        print(aa, file=out)
-                if ungapped_nt:
-                    nt_dir = Path(output_dir) / "fasta_nt"
-                    nt_dir.mkdir(exist_ok=True)
-                    nt_target = nt_dir / f"{species_key}_{chain}{gene_type}.fasta"
-                    with open(nt_target, "a", encoding="utf-8") as out:
-                        print(f">{clean_header}", file=out)
-                        print(ungapped_nt, file=out)
-
-            written += 1
+        written += 1
 
     total_seen = (
         written

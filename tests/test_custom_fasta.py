@@ -10,8 +10,8 @@ from typer.testing import CliRunner
 from gracer.cli import app
 from gracer.exceptions import CustomFastaError, GracerWarning
 from gracer.germline_db.sources.custom_fasta import (
+    _file_is_nt,
     _infer_chain,
-    _is_nt,
     process_custom_fasta,
 )
 from gracer.germline_db.translate import _translate as _translate_ungapped_nt
@@ -59,22 +59,28 @@ def _write_fasta(
     path.write_text(f">{v_header}\n{v_seq}\n>{j_header}\n{j_seq}\n")
 
 
-# ── _is_nt ────────────────────────────────────────────────────────────────────
+# ── _file_is_nt ───────────────────────────────────────────────────────────────
 
 
 @pytest.mark.parametrize(
-    "seq, expected",
+    "seqs, expected",
     [
-        ("ATGCGT", True),
-        ("ATGCGTN", True),
-        ("ATG...CGT", True),
-        ("atgcgt", True),
-        ("MKVSCAP", False),
-        ("WGQGTLVTVSSATK", False),  # Q (glutamine) is not in the NT alphabet
+        (["ATGCGT"], True),
+        (["ATGCGTN"], True),
+        (["ATG...CGT"], True),
+        (["atgcgt"], True),
+        (["MKVSCAP"], False),
+        (["WGQGTLVTVSSATK"], False),  # Q (glutamine) is not in the NT alphabet
+        # A short protein D is all bases on its own; the file's V says protein.
+        (["GTG", "QVQLVQSGAEVKKPGASVKVSCKAS"], False),
+        # A nucleotide with an IUPAC code is still nucleotide.
+        (["CAGGTGCAGCTGGTGCAGTCTGGGGCTGAGRTGAAGAAG", "TGGTTCGACCCCTGGGGC"], True),
+        # A protein D-only file of IUPAC-letter residues is not all bases.
+        (["GYSSGWY", "VTGTT"], False),
     ],
 )
-def test_is_nt(seq, expected):
-    assert _is_nt(seq) is expected
+def test_file_is_nt(seqs, expected):
+    assert _file_is_nt(seqs) is expected
 
 
 # ── _translate_gapped_nt ─────────────────────────────────────────────────────
@@ -218,30 +224,36 @@ class TestProcessCustomFasta:
         assert _AA_J in j_content
         assert _NT_V not in v_content
 
-    def test_is_nt_true_forces_translation(self, tmp_path):
+    def test_an_iupac_code_does_not_make_a_nucleotide_v_protein(self, tmp_path):
         """A trailing ambiguity code (R, in a partial codon translation drops)
-        puts this NT sequence outside the auto-detect alphabet, so only the
-        override gets it translated."""
+        put this NT sequence outside the per-record alphabet, so it was read as
+        protein; the file is judged as a whole now."""
         nt = _NT_V + "R"
         header = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
         fasta = tmp_path / "genes.fasta"
         fasta.write_text(f">{header}\n{nt}\n")
 
-        with pytest.raises(CustomFastaError, match="V-REGION"):
-            process_custom_fasta(fasta, tmp_path / "auto")  # read as AA: no Cys at 23
-
-        process_custom_fasta(fasta, tmp_path, is_nt=True)
+        process_custom_fasta(fasta, tmp_path)
         content = (tmp_path / "fasta" / "Felis_catus_HV.fasta").read_text()
         assert _AA_V in content
+
+    def test_a_short_protein_d_of_bases_is_read_as_protein(self, tmp_path):
+        fasta = tmp_path / "genes.fasta"
+        _write_fasta(fasta, "Felis catus", "H")
+        d_hdr = _imgt_header("X3", "IGHD1-1*01", "Felis catus", "D-REGION")
+        with open(fasta, "a") as fh:
+            fh.write(f">{d_hdr}\nGTG\n")
+        process_custom_fasta(fasta, tmp_path)
+        d = (tmp_path / "fasta" / "Felis_catus_HD.fasta").read_text()
+        assert "IGHD1-1*01|" in d and "GTG" in d and "_f1" not in d
 
     def test_a_nucleotide_d_with_no_whole_frame_is_skipped(self, tmp_path):
         """Shorter than 9 nt, no frame gives 3 residues; it was written with
         an empty sequence, and `annotate -d` then aborted on it."""
-        fasta = tmp_path / "genes.fasta"
-        _write_fasta(fasta, "Felis catus", "H")
+        v_hdr = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
         d_hdr = _imgt_header("X3", "IGHD9-9*01", "Felis catus", "D-REGION")
-        with open(fasta, "a") as fh:
-            fh.write(f">{d_hdr}\nGGTACAG\n")
+        fasta = tmp_path / "genes.fasta"
+        fasta.write_text(f">{v_hdr}\n{_NT_V}\n>{d_hdr}\nGGTACAG\n")
         process_custom_fasta(fasta, tmp_path)
         d_file = tmp_path / "fasta" / "Felis_catus_HD.fasta"
         assert not d_file.exists() or "IGHD9-9" not in d_file.read_text()

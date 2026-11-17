@@ -185,3 +185,19 @@ def test_workers_use_the_parents_database_after_the_env_changes(tmp_path):
         """,
     )
     assert out.split() == ["True", "/elsewhere"]
+
+
+def test_a_relative_database_dir_is_fixed_at_import(tmp_path):
+    out = _run(
+        tmp_path,
+        """
+        import os
+
+        os.environ["GRACER_DB_DIR"] = "db"
+        import gracer.paths
+
+        os.chdir("/")
+        print(gracer.paths.DB_DIR == gracer.paths.Path.cwd() / "db", gracer.paths.DB_DIR.is_absolute())
+        """,
+    )
+    assert out.split() == ["False", "True"]

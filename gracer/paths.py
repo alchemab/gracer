@@ -23,7 +23,8 @@ PIPELINE_DIR = GRACER_DIR / "germline_db"
 #: workers are started with it set to this value (runner.pool), so they use the
 #: parent's database even if the variable changed after import.
 DB_DIR = (
-    Path(os.environ["GRACER_DB_DIR"]).expanduser()
+    # Absolute, so a later os.chdir does not move the database.
+    Path(os.environ["GRACER_DB_DIR"]).expanduser().absolute()
     if os.environ.get("GRACER_DB_DIR")
     else PIPELINE_DIR / "database"
 )

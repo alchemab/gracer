@@ -9,9 +9,10 @@ from typer.testing import CliRunner
 
 from gracer.cli import app
 from gracer.exceptions import CustomFastaError, GracerWarning
+from gracer.germline_db.builder._common import _reporting
 from gracer.germline_db.sources.custom_fasta import (
+    _file_is_nt,
     _infer_chain,
-    _is_nt,
     process_custom_fasta,
 )
 from gracer.germline_db.translate import _translate as _translate_ungapped_nt
@@ -59,22 +60,28 @@ def _write_fasta(
     path.write_text(f">{v_header}\n{v_seq}\n>{j_header}\n{j_seq}\n")
 
 
-# ── _is_nt ────────────────────────────────────────────────────────────────────
+# ── _file_is_nt ───────────────────────────────────────────────────────────────
 
 
 @pytest.mark.parametrize(
-    "seq, expected",
+    "seqs, expected",
     [
-        ("ATGCGT", True),
-        ("ATGCGTN", True),
-        ("ATG...CGT", True),
-        ("atgcgt", True),
-        ("MKVSCAP", False),
-        ("WGQGTLVTVSSATK", False),  # Q (glutamine) is not in the NT alphabet
+        (["ATGCGT"], True),
+        (["ATGCGTN"], True),
+        (["ATG...CGT"], True),
+        (["atgcgt"], True),
+        (["MKVSCAP"], False),
+        (["WGQGTLVTVSSATK"], False),  # Q (glutamine) is not in the NT alphabet
+        # A short protein D is all bases on its own; the file's V says protein.
+        (["GTG", "QVQLVQSGAEVKKPGASVKVSCKAS"], False),
+        # A nucleotide with an IUPAC code is still nucleotide.
+        (["CAGGTGCAGCTGGTGCAGTCTGGGGCTGAGRTGAAGAAG", "TGGTTCGACCCCTGGGGC"], True),
+        # A protein D-only file of IUPAC-letter residues is not all bases.
+        (["GYSSGWY", "VTGTT"], False),
     ],
 )
-def test_is_nt(seq, expected):
-    assert _is_nt(seq) is expected
+def test_file_is_nt(seqs, expected):
+    assert _file_is_nt(seqs) is expected
 
 
 # ── _translate_gapped_nt ─────────────────────────────────────────────────────
@@ -126,6 +133,10 @@ class TestInferChain:
             ("IGHJ1*01", "H"),
             ("IGHD3-10*01", "H"),
             ("IGHC*01", "H"),
+            # C genes of every chain, not IGHC alone.
+            ("IGKC*01", "K"),
+            ("IGLC1*01", "L"),
+            ("TRBC1*01", "B"),
             ("IGKV1-1*01", "K"),
             ("IGKJ1*01", "K"),
             ("IGLV1-1*01", "L"),
@@ -214,21 +225,66 @@ class TestProcessCustomFasta:
         assert _AA_J in j_content
         assert _NT_V not in v_content
 
-    def test_is_nt_true_forces_translation(self, tmp_path):
+    def test_an_iupac_code_does_not_make_a_nucleotide_v_protein(self, tmp_path):
         """A trailing ambiguity code (R, in a partial codon translation drops)
-        puts this NT sequence outside the auto-detect alphabet, so only the
-        override gets it translated."""
+        put this NT sequence outside the per-record alphabet, so it was read as
+        protein; the file is judged as a whole now."""
         nt = _NT_V + "R"
         header = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
         fasta = tmp_path / "genes.fasta"
         fasta.write_text(f">{header}\n{nt}\n")
 
-        with pytest.raises(CustomFastaError, match="V-REGION"):
-            process_custom_fasta(fasta, tmp_path / "auto")  # read as AA: no Cys at 23
-
-        process_custom_fasta(fasta, tmp_path, is_nt=True)
+        process_custom_fasta(fasta, tmp_path)
         content = (tmp_path / "fasta" / "Felis_catus_HV.fasta").read_text()
         assert _AA_V in content
+
+    def test_a_short_protein_d_of_bases_is_read_as_protein(self, tmp_path):
+        fasta = tmp_path / "genes.fasta"
+        _write_fasta(fasta, "Felis catus", "H")
+        d_hdr = _imgt_header("X3", "IGHD1-1*01", "Felis catus", "D-REGION")
+        with open(fasta, "a") as fh:
+            fh.write(f">{d_hdr}\nGTG\n")
+        process_custom_fasta(fasta, tmp_path)
+        d = (tmp_path / "fasta" / "Felis_catus_HD.fasta").read_text()
+        assert "IGHD1-1*01|" in d and "GTG" in d and "_f1" not in d
+
+    def test_a_nucleotide_d_with_no_whole_frame_is_skipped(self, tmp_path):
+        """Shorter than 9 nt, no frame gives 3 residues; it was written with
+        an empty sequence, and `annotate -d` then aborted on it."""
+        v_hdr = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
+        d_hdr = _imgt_header("X3", "IGHD9-9*01", "Felis catus", "D-REGION")
+        fasta = tmp_path / "genes.fasta"
+        fasta.write_text(f">{v_hdr}\n{_NT_V}\n>{d_hdr}\nGGTACAG\n")
+        process_custom_fasta(fasta, tmp_path)
+        d_file = tmp_path / "fasta" / "Felis_catus_HD.fasta"
+        assert not d_file.exists() or "IGHD9-9" not in d_file.read_text()
+
+    def test_a_species_spelled_differently_is_one_species(self, tmp_path):
+        """'felis  catus' was a second species (a second file, or on a
+        case-insensitive disk the same file under two labels), and beside
+        'Felis_catus' an allele's two sequences overwrote without a warning."""
+        fasta = tmp_path / "genes.fasta"
+        _write_fasta(fasta, "Felis catus", "H")
+        with open(fasta, "a") as fh:
+            for label in ("felis  catus", "Felis_catus"):
+                fh.write(f">{_imgt_header('X9', 'IGHV9-9*01', label, 'V-REGION')}\n{_AA_V}\n")
+        lines: list[str] = []
+        with _reporting(lines.append):
+            process_custom_fasta(fasta, tmp_path)
+        files = sorted(p.name for p in (tmp_path / "fasta").iterdir())
+        assert files == ["Felis_catus_HJ.fasta", "Felis_catus_HV.fasta"]
+        v = (tmp_path / "fasta" / "Felis_catus_HV.fasta").read_text()
+        assert v.count("|Felis catus|") == 3
+        assert any("'felis catus' as 'Felis catus'" in line for line in lines)
+
+    def test_a_species_takes_the_spelling_a_remote_source_wrote(self, tmp_path):
+        (tmp_path / "fasta").mkdir()
+        (tmp_path / "fasta" / "Homo_sapiens_HV.fasta").write_text(
+            f">{_imgt_header('A', 'IGHV1-2*02', 'Homo sapiens', 'V-REGION')}\n{_AA_V}\n"
+        )
+        fasta = tmp_path / "genes.fasta"
+        _write_fasta(fasta, "homo sapiens", "H")
+        assert process_custom_fasta(fasta, tmp_path) == {"Homo_sapiens"}
 
     def test_is_nt_false_skips_translation(self, tmp_path):
         """An AA V gene written only in A/C looks like NT to auto-detection, so
@@ -363,6 +419,20 @@ class TestFormatAlignmentsCustomSpecies:
         assert "Felis_catus_H" not in alignments
         assert any("Felis catus H (no usable J allele)" in str(w.message) for w in caught)
         assert "IGHV1-1*01" in _formatted_db(tmp_path)["V"]["H"]["Felis catus"]
+
+    def test_d_genes_of_a_species_with_no_v_are_reported(self, tmp_path):
+        """A species is found by its V files, so these were dropped unseen."""
+        from gracer.germline_db.alignments.formatting import main as fmt_main
+
+        fasta = tmp_path / "genes.fasta"
+        _write_fasta(fasta, "Felis catus", "H")
+        d_hdr = _imgt_header("X3", "IGHD1-1*01", "Canis lupus", "D-REGION")
+        with open(fasta, "a") as fh:
+            fh.write(f">{d_hdr}\nGYSSGWY\n")
+        (tmp_path / "alignments").mkdir()
+        process_custom_fasta(fasta, tmp_path)
+        with pytest.warns(GracerWarning, match=r"left out 1 D/C gene file.*Canis lupus IGHD"):
+            fmt_main(work_dir=tmp_path)
 
     @pytest.mark.parametrize("use_nt", [True, False])
     def test_custom_d_genes_reach_the_d_call_table(self, tmp_path, use_nt):

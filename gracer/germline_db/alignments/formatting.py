@@ -501,6 +501,22 @@ def main(
                     )
         _report_species_chains(f"{gene} genes", list(store))
 
+    # A species is found by its V files, so D or C genes for one with no V
+    # (custom FASTA only; remote species are listed) were dropped unseen.
+    listed = {(sp, c) for sp in ig_species for c in "HKL"} | {
+        (sp, c) for sp in tr_species for c in "ABGD"
+    }
+    orphans = sorted(
+        f"{key_to_label(f.stem[:-3])} {CHAIN_TYPE_TO_LOCUS[f.stem[-2]]}{f.stem[-1]}"
+        for f in fasta_path.glob("*_[HKLABGD][DC].fasta")
+        if (f.stem[:-3], f.stem[-2]) not in listed
+    )
+    if orphans:
+        _warn(
+            f"left out {len(orphans)} D/C gene file(s) for species with no V genes in "
+            f"this build, which nothing can be numbered against: {_examples(orphans)}"
+        )
+
     # Sets gapped outside the IMGT frame are repaired (see regap.py); the
     # subset the HMMs are built from takes the same repaired alleles.
     all_valignments, regapped, regap_report = regap.regap_nonconforming(all_valignments)

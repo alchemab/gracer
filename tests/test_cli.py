@@ -985,6 +985,9 @@ class TestMissingDatabaseMessage:
         result = runner.invoke(app, ["validate"])
         assert result.exit_code == 1
         assert "no human IGH, IGK, IGL germlines" in _message(result)
+        # db build --preset antibody refused while another database was
+        # installed; db add keeps it and builds one when there is none.
+        assert "gracer db add --preset antibody" in _message(result)
 
 
 def test_cli_enums_match_the_api():

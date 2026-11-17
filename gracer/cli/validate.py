@@ -51,9 +51,8 @@ def validate() -> None:
         loci = ", ".join(CHAIN_TYPE_TO_LOCUS[c] for c in missing)
         _die(
             "validate numbers human antibody sequences, but the database at "
-            f"{DB_DIR} has no human {loci} germlines. Add them with "
-            "`gracer db build --preset antibody` (combine presets by repeating "
-            "--preset, e.g. --preset antibody --preset tcr)."
+            f"{DB_DIR} has no human {loci} germlines. Add them to it with "
+            "`gracer db add --preset antibody`."
         )
 
     _console.print("Running validation on bundled OAS Jaffe 2022 example sequences...")

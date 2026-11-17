@@ -42,6 +42,7 @@ class _Availability:
         self._ogrdb_ids: dict[str, str] | None = None
         self._ogrdb_loci: dict[str, set[str]] = {}
         self._vquest: dict[str, set[str]] | None = None
+        self._vquest_files: tuple[str, str, tuple[str, ...]] | None = None
         self._ogrdb_hint_failed = False
 
     def loci(self, source: str, label: str) -> set[str] | None:
@@ -124,6 +125,7 @@ class _Availability:
                     None if self.vquest_version == "latest" else self.vquest_version
                 )
                 files = vquest.list_release_files(release_dir)
+            self._vquest_files = (release_dir, self.vquest_version, files)
             genes: dict[str, set[str]] = {}
             for path in files:
                 parts = path.split("/")
@@ -136,6 +138,37 @@ class _Availability:
                 for label, g in genes.items()
             }
         return self._vquest
+
+    def vquest_groups(self) -> dict[str, str]:
+        """Each species V-QUEST files under a taxonomic group (a label with no
+        space, such as Chondrichthyes) → that group, read from the groups' V
+        files. For the error on an unknown label only: those species are
+        listed by name in a build's contents, but only the group is a label."""
+        self._vquest_listing()
+        if self._vquest_files is None:
+            return {}
+        from gracer.germline_db import key_to_label
+        from gracer.germline_db.builder.steps import _fetch_errors
+        from gracer.germline_db.sources import genedb, vquest
+
+        release_dir, _, files = self._vquest_files
+        members: dict[str, str] = {}
+        for path in files:
+            group, kind, name = (path.split("/") + ["", ""])[:3]
+            if " " in key_to_label(group) or not name[3:4] == "V":
+                continue
+            with _fetch_errors("IMGT V-QUEST", "V-QUEST"):
+                text = vquest._download_fasta(
+                    release_dir, group, kind, name.removesuffix(".fasta.gz")
+                )
+            for line in (text or "").splitlines():
+                fields = line[1:].split("|") if line.startswith(">") else []
+                if len(fields) > 2 and fields[2].strip():
+                    # Normalised as the build does: IMGT misspells some
+                    # (Ginglyomostoma), and the contents table shows the fix.
+                    species = key_to_label(genedb.normalise_species(fields[2].strip()))
+                    members.setdefault(species, key_to_label(group))
+        return members
 
 
 def _buildable(counts: dict[str, dict[str, int]]) -> set[str]:
@@ -209,7 +242,20 @@ def expand_species(cfg: dict[str, Any], latest: bool) -> None:
                 f"{'it' if len(missing) == 1 else 'them'}."
             )
     if unknown:
-        _fail(_unknown_message(unknown, available.labels()))
+        groups = available.vquest_groups()
+        filed = [
+            f"  {label!r} is in the V-QUEST group {groups[label]!r}"
+            for label in unknown
+            if label in groups
+        ]
+        message = _unknown_message(unknown, available.labels())
+        if filed:
+            # Listed by name in a build's contents, so it reads as a label.
+            message += (
+                "\n" + "\n".join(filed) + "\nV-QUEST files these species under a "
+                "group; request the group label to build them, with its other species."
+            )
+        _fail(message)
     cfg["species"] = []
 
 

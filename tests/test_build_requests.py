@@ -766,3 +766,19 @@ def test_a_request_no_source_supplies_says_so_not_config_keys(sources):
     with pytest.raises(DatabaseError, match="nothing to build") as caught:
         _plan_sources(cfg, base, [], False)
     assert "ogrdb.species" not in str(caught.value)
+
+
+def test_an_unknown_label_in_a_vquest_group_names_the_group(sources, monkeypatch):
+    """A build's contents list a group's species by name, but only the group
+    is a label; asking for the species said no source carries it."""
+    from gracer.germline_db.sources import vquest
+
+    def group_v(_release, group, _kind, prefix):
+        assert group == "Chondrichthyes" and prefix == "IGHV"
+        return ">M1|IGHV1S1*01|Ginglyomostoma cirratum|(F)|V-REGION|\nQV\n"
+
+    monkeypatch.setattr(vquest, "_download_fasta", group_v)
+    with pytest.raises(
+        DatabaseError, match="'Ginglymostoma cirratum' is in the V-QUEST group 'Chondrichthyes'"
+    ):
+        _expand(["Ginglymostoma cirratum"])

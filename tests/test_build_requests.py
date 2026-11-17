@@ -798,3 +798,23 @@ def test_printed_rebuild_commands_quote_a_path_with_a_space(tmp_path):
     assert f"--build-config {quoted} --force" in interrupted_install_message(db)
     message = _db_version_message(db)
     assert message is not None and f"--build-config {quoted} --force" in message
+
+
+@pytest.mark.parametrize("user_filter, shown", [("", 2), ("ignore", 0)])
+def test_a_repeated_build_warning_is_shown_each_time(user_filter, shown):
+    """Python shows a warning once per message per process by default, so a
+    second build in a notebook with the same problem said nothing. A filter
+    the caller sets still wins. A fresh interpreter, out of pytest's own."""
+    import subprocess
+    import sys
+
+    code = (
+        "import warnings\n"
+        + (f"warnings.filterwarnings({user_filter!r})\n" if user_filter else "")
+        + "from gracer.germline_db.builder._common import _warn\n"
+        "for _ in range(2):\n"
+        "    _warn('the same problem')\n"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    assert done.stderr.count("the same problem") == shown

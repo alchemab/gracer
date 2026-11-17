@@ -9,6 +9,7 @@ from typer.testing import CliRunner
 
 from gracer.cli import app
 from gracer.exceptions import CustomFastaError, GracerWarning
+from gracer.germline_db.builder._common import _reporting
 from gracer.germline_db.sources.custom_fasta import (
     _file_is_nt,
     _infer_chain,
@@ -257,6 +258,33 @@ class TestProcessCustomFasta:
         process_custom_fasta(fasta, tmp_path)
         d_file = tmp_path / "fasta" / "Felis_catus_HD.fasta"
         assert not d_file.exists() or "IGHD9-9" not in d_file.read_text()
+
+    def test_a_species_spelled_differently_is_one_species(self, tmp_path):
+        """'felis  catus' was a second species (a second file, or on a
+        case-insensitive disk the same file under two labels), and beside
+        'Felis_catus' an allele's two sequences overwrote without a warning."""
+        fasta = tmp_path / "genes.fasta"
+        _write_fasta(fasta, "Felis catus", "H")
+        with open(fasta, "a") as fh:
+            for label in ("felis  catus", "Felis_catus"):
+                fh.write(f">{_imgt_header('X9', 'IGHV9-9*01', label, 'V-REGION')}\n{_AA_V}\n")
+        lines: list[str] = []
+        with _reporting(lines.append):
+            process_custom_fasta(fasta, tmp_path)
+        files = sorted(p.name for p in (tmp_path / "fasta").iterdir())
+        assert files == ["Felis_catus_HJ.fasta", "Felis_catus_HV.fasta"]
+        v = (tmp_path / "fasta" / "Felis_catus_HV.fasta").read_text()
+        assert v.count("|Felis catus|") == 3
+        assert any("'felis catus' as 'Felis catus'" in line for line in lines)
+
+    def test_a_species_takes_the_spelling_a_remote_source_wrote(self, tmp_path):
+        (tmp_path / "fasta").mkdir()
+        (tmp_path / "fasta" / "Homo_sapiens_HV.fasta").write_text(
+            f">{_imgt_header('A', 'IGHV1-2*02', 'Homo sapiens', 'V-REGION')}\n{_AA_V}\n"
+        )
+        fasta = tmp_path / "genes.fasta"
+        _write_fasta(fasta, "homo sapiens", "H")
+        assert process_custom_fasta(fasta, tmp_path) == {"Homo_sapiens"}
 
     def test_is_nt_false_skips_translation(self, tmp_path):
         """An AA V gene written only in A/C looks like NT to auto-detection, so

@@ -188,6 +188,19 @@ def _without_strain(label: str) -> str:
     return head.strip() if sep and " " in head.strip() else label
 
 
+def _written_labels(fasta_dir: Path) -> dict[str, str]:
+    """Each species already written under *fasta_dir* (remote sources, earlier
+    custom files), by its case-folded key → the label its headers spell."""
+    labels: dict[str, str] = {}
+    for path in sorted(fasta_dir.glob("*.fasta")):
+        with open(path, encoding="utf-8") as handle:
+            header = handle.readline()
+        parts = header[1:].split("|") if header.startswith(">") else []
+        if len(parts) > 2 and parts[2].strip():
+            labels.setdefault(label_to_key(path.stem[:-3]).casefold(), parts[2].strip())
+    return labels
+
+
 def process_custom_fasta(
     file_path: str | Path,
     output_dir: str | Path,
@@ -235,6 +248,11 @@ def process_custom_fasta(
     bad_d: list[str] = []
     short_d: list[str] = []
     filtered = 0
+    # One spelling per species: "homo sapiens" or "Homo  sapiens" was a
+    # species of its own, and beside "Homo_sapiens" in one file its alleles
+    # overwrote each other's without the duplicate warning.
+    labels = _written_labels(fasta_dir)
+    folded: dict[str, str] = {}
 
     _preflight(Path(file_path))
 
@@ -252,7 +270,12 @@ def process_custom_fasta(
         fields = dict(zip(IMGT_FIELDS, parts))
 
         allele = fields.get("allele", "").strip()
-        species_label = _without_strain(fields.get("species", "").strip())
+        species_label = " ".join(_without_strain(fields.get("species", "")).split())
+        if species_label:
+            spelled = labels.setdefault(label_to_key(species_label).casefold(), species_label)
+            if spelled != species_label:
+                folded[species_label] = spelled
+                species_label = spelled
         if len(parts) > 2:
             parts[2] = species_label
             clean_header = "|".join(parts)
@@ -446,6 +469,12 @@ def process_custom_fasta(
         _report(
             f"  Warning: {file_name} — skipped {len(header_skips)} record(s) "
             "(unrecognised format or missing chain/region fields)"
+        )
+    if folded:
+        _report(
+            f"  {file_name}: read species "
+            + ", ".join(f"{given!r} as {spelled!r}" for given, spelled in folded.items())
+            + ", the spelling this build already has"
         )
     if short_d:
         _report(

@@ -286,7 +286,9 @@ def _check_loci(item: dict[str, Any], what: str) -> None:
 # names the vquest-releases archive directory.
 _VERSION_FORMATS: dict[str, tuple[str, str]] = {
     "gene_db": (
-        r"^\d{4}-\d{2}-\d{2}(_GENEDB_[\w.-]+)?$",
+        # Archive directories before 2022-11 are named _WBM_ (Wayback Machine
+        # snapshots) or _JH-GeneDL_, not _GENEDB_.
+        r"^\d{4}-\d{2}-\d{2}(_[A-Za-z-]+_[\w.-]+)?$",
         '"latest", a date "YYYY-MM-DD", or a release directory like "2026-09-14_GENEDB_202637-7"',
     ),
     "v_quest": (

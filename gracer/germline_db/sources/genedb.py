@@ -175,8 +175,9 @@ def list_releases() -> list[tuple[str, str]]:
 
 
 # A release directory's full name, which a lockfile records: a build pinned
-# by it needs no GitHub API call to find its release.
-_RELEASE_DIR = re.compile(r"\d{4}-\d{2}-\d{2}_GENEDB_[\w.-]+")
+# by it needs no GitHub API call to find its release. Releases before
+# 2022-11 are named _WBM_ or _JH-GeneDL_ rather than _GENEDB_.
+_RELEASE_DIR = re.compile(r"\d{4}-\d{2}-\d{2}_[A-Za-z-]+_[\w.-]+")
 
 
 def resolve_release(date: str | None = None) -> str:

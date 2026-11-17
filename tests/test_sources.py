@@ -1079,6 +1079,17 @@ class TestResolveRelease:
             "202631-1",
         )
         assert genedb.resolve_release("2026-09-14_GENEDB_202637-7") == "2026-09-14_GENEDB_202637-7"
+        # Archive releases before 2022-11 carry other prefixes; a build from
+        # one records its name in the lockfile all the same.
+        assert genedb.resolve_release("2019-07-03_WBM_201926-0") == "2019-07-03_WBM_201926-0"
+
+    def test_an_old_release_directory_passes_validation(self):
+        from gracer.germline_db.builder.config import _validate_build_config
+
+        for release in ("2019-07-03_WBM_201926-0", "2022-01-17_JH-GeneDL_20222-7"):
+            _validate_build_config(
+                {"gene_db": {"species": [{"label": "Homo sapiens", "version": release}]}}
+            )
 
     def test_unknown_pin_raises(self):
         from gracer.germline_db.sources import vquest as fetch_vquest

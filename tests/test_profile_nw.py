@@ -656,6 +656,7 @@ class TestJitCompileNotice:
 
         monkeypatch.setattr(nw, "_JIT_CACHE_DIR", tmp_path)
         monkeypatch.setattr(nw, "_jit_checked", set())
+        monkeypatch.delenv("NUMBA_CACHE_DIR", raising=False)
         return tmp_path
 
     @staticmethod
@@ -700,3 +701,19 @@ class TestJitCompileNotice:
         _maybe_notify_jit_compile("_ungapped_scores_batch")
         _maybe_notify_jit_compile("_ungapped_scores_batch")
         assert capsys.readouterr().err.count("compiling numba kernels") == 1
+
+    def test_numba_cache_dir_is_where_it_looks(self, cache, tmp_path, capsys, monkeypatch):
+        """With NUMBA_CACHE_DIR set (the Docker image sets it), numba caches in
+        a subdirectory there, and the in-tree __pycache__ is not read: looking
+        only in-tree announced a compile on every warm run."""
+        from gracer.numbering.profile_nw import _maybe_notify_jit_compile
+
+        user = tmp_path / "user"
+        (user / "numbering_abc").mkdir(parents=True)
+        monkeypatch.setenv("NUMBA_CACHE_DIR", str(user))
+        self._index(user / "numbering_abc", "_nw_jit")
+        self._index(cache, "_ungapped_scores_batch")  # in-tree only
+        _maybe_notify_jit_compile("_nw_jit")
+        assert capsys.readouterr().err == ""
+        _maybe_notify_jit_compile("_ungapped_scores_batch")
+        assert "compiling numba kernels" in capsys.readouterr().err

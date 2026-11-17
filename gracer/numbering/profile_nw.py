@@ -23,6 +23,7 @@ Limitations vs the hmmscan backend:
 from __future__ import annotations
 
 import math
+import os
 import re
 import sys
 from pathlib import Path
@@ -77,12 +78,15 @@ def _maybe_notify_jit_compile(kernel: str) -> None:
         return
     _jit_checked.add(kernel)
     tag = f"py{sys.version_info.major}{sys.version_info.minor}"
+    pattern = f"profile_nw.{kernel}-*.{tag}.nbi"
+    # NUMBA_CACHE_DIR, when set, is where numba keeps the cache instead, in a
+    # subdirectory named after this package's path. (The variable is the only
+    # way to set it: refuse_numba_config rules out a config file.)
+    user_dir = os.environ.get("NUMBA_CACHE_DIR", "")
     try:
         source_mtime = Path(__file__).stat().st_mtime
-        cached = any(
-            f.stat().st_mtime >= source_mtime
-            for f in _JIT_CACHE_DIR.glob(f"profile_nw.{kernel}-*.{tag}.nbi")
-        )
+        indexes = Path(user_dir).rglob(pattern) if user_dir else _JIT_CACHE_DIR.glob(pattern)
+        cached = any(f.stat().st_mtime >= source_mtime for f in indexes)
     except OSError:
         cached = False
     if not cached:

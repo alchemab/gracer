@@ -1695,3 +1695,17 @@ class TestPinnedReleases:
         finally:
             vquest.list_release_files.cache_clear()
         assert seen and seen[0].endswith(f"/git/trees/{commit}:releases/{_PINNED_VQUEST_VERSION}")
+
+
+def test_retry_after_is_capped():
+    """GitHub's rate limit can ask for hours; a build sat through it
+    silently. Capped, the retries run out and the build reports the 429."""
+    from urllib3 import HTTPResponse
+
+    from gracer.germline_db.sources import _http
+
+    resp = HTTPResponse(status=429, headers={"Retry-After": "21600"})
+    assert _http._retry.get_retry_after(resp) == _http._MAX_RETRY_AFTER
+    assert _http._retry.new(total=1).get_retry_after(resp) == _http._MAX_RETRY_AFTER
+    short = HTTPResponse(status=429, headers={"Retry-After": "2"})
+    assert _http._retry.get_retry_after(short) == 2

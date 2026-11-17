@@ -13,18 +13,33 @@ import os
 import tempfile
 import zlib
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
+
+if TYPE_CHECKING:
+    from urllib3 import BaseHTTPResponse
 
 session = requests.Session()
 session.headers["User-Agent"] = "gracer-build"
 # A build makes many requests (OGRDB several per species), so one transient
 # failure (a dropped connection, a 5xx, a 429) should not abort it. Idempotent
 # methods only; the final response is returned for raise_for_status to judge.
-_retry = Retry(
+# A server's Retry-After is honoured up to this many seconds. GitHub's rate
+# limit can ask for hours, which a build used to sit through silently; capped,
+# the retries run out and the build reports the 429/503 instead.
+_MAX_RETRY_AFTER = 30.0
+
+
+class _CappedRetry(Retry):
+    def get_retry_after(self, response: "BaseHTTPResponse") -> float | None:
+        wait = super().get_retry_after(response)
+        return None if wait is None else min(wait, _MAX_RETRY_AFTER)
+
+
+_retry = _CappedRetry(
     total=3,
     backoff_factor=1.0,
     status_forcelist=(429, 500, 502, 503, 504),

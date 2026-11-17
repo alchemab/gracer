@@ -1027,6 +1027,56 @@ class TestFetchGenedbMainReturnShape:
         assert out == [{"label": "Mus musculus", "version": "2026-05-11_stub"}]
 
 
+class TestOneLabelAtTwoReleases:
+    """Human IG at one release beside human TCR at another (a preset plus a
+    `--latest` add) took IG and TCR from both releases, mixing them."""
+
+    @pytest.fixture
+    def asked(self, monkeypatch):
+        from gracer.germline_db.sources import genedb as fetch_genedb
+
+        asked: dict[str, object] = {}
+        monkeypatch.setattr(fetch_genedb, "resolve_release", lambda v: f"rel-{v}")
+        monkeypatch.setattr(fetch_genedb, "download_nt_fasta", lambda d: d)
+        monkeypatch.setattr(
+            fetch_genedb,
+            "_accumulate_buckets",
+            lambda text, chains, *_a: asked.update({text: chains}),
+        )
+        monkeypatch.setattr(fetch_genedb, "_write_buckets", lambda *a, **k: None)
+        monkeypatch.setattr(fetch_genedb, "_check_labels_carried", lambda *a, **k: None)
+        return asked
+
+    def test_each_release_supplies_only_its_own_loci(self, asked, tmp_path):
+        from gracer.germline_db.sources import genedb as fetch_genedb
+
+        fetch_genedb.main(
+            species=[
+                {"label": "Homo sapiens", "loci": ["IGH"], "version": "A"},
+                {"label": "Homo sapiens", "loci": ["TRB"], "version": "B"},
+            ],
+            output_dir=tmp_path,
+        )
+        assert asked == {
+            "rel-A": {"Homo sapiens": frozenset({"H"})},
+            "rel-B": {"Homo sapiens": frozenset({"B"})},
+        }
+
+    @pytest.mark.parametrize("second_loci", [["IGH", "IGK"], None])
+    def test_one_locus_at_two_releases_fails(self, asked, tmp_path, second_loci):
+        from gracer.germline_db.sources import genedb as fetch_genedb
+
+        second = {"label": "Homo sapiens", "version": "B"}
+        if second_loci:
+            second["loci"] = second_loci
+        with pytest.raises(ValueError, match="two releases, rel-A and rel-B, for (IGH|every)"):
+            fetch_genedb.main(
+                species=[{"label": "Homo sapiens", "loci": ["IGH"], "version": "A"}, second],
+                output_dir=tmp_path,
+            )
+        assert asked == {}  # nothing downloaded
+
+
 def test_archive_listing_is_fetched_once_per_process():
     """Every build lists the archive, even a pinned one; unauthenticated GitHub
     API calls are limited to 60 an hour, so the listing must be cached."""

@@ -116,10 +116,27 @@ def _request(url: str) -> dict[str, Any]:
     return result
 
 
+def _listing(url: str, key: str) -> dict[str, list[Any]]:
+    """OGRDB's reply at *url*, checked to hold the list *key* names before
+    anything reads or keeps it: a reply of another shape was a KeyError or
+    TypeError traceback, and kept as the last good copy. RuntimeError, which
+    the build reports as a failed download."""
+    data = _request(url)
+    items = data.get(key) if isinstance(data, dict) else None
+    if not isinstance(items, list) or not all(isinstance(i, (dict, int, float)) for i in items):
+        raise RuntimeError(
+            f"OGRDB's reply from {url} is not the {key!r} list expected; its API may "
+            "have changed, or something else answered in its place."
+        )
+    return {key: items}
+
+
 def list_ogrdb_species() -> list[dict[str, Any]]:
     """Return list of {id, label} dicts for species available in OGRDB."""
     text = last_good_text(
-        "ogrdb/species", lambda: json.dumps(_request(f"{OGRDB_BASE}/species")), "OGRDB species list"
+        "ogrdb/species",
+        lambda: json.dumps(_listing(f"{OGRDB_BASE}/species", "species")),
+        "OGRDB species list",
     )
     species_list: list[dict[str, Any]] = json.loads(text)["species"]
     return species_list
@@ -133,7 +150,7 @@ def list_germline_sets(species_id: str) -> list[dict[str, Any]]:
     """
     text = last_good_text(
         f"ogrdb/sets/{species_id}",
-        lambda: json.dumps(_request(f"{OGRDB_BASE}/sets/{species_id}")),
+        lambda: json.dumps(_listing(f"{OGRDB_BASE}/sets/{species_id}", "germline_species")),
         "OGRDB germline set list",
     )
     sets_list: list[dict[str, Any]] = json.loads(text)["germline_species"]
@@ -142,8 +159,7 @@ def list_germline_sets(species_id: str) -> list[dict[str, Any]]:
 
 def get_germline_set_versions(set_id: str) -> list[Any]:
     """Return list of available version numbers (floats) for set_id."""
-    result = _request(f"{OGRDB_BASE}/set/{set_id}/versions")
-    versions: list[Any] = result["versions"]
+    versions: list[Any] = _listing(f"{OGRDB_BASE}/set/{set_id}/versions", "versions")["versions"]
     return versions
 
 

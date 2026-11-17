@@ -1095,6 +1095,34 @@ def test_archive_listing_is_fetched_once_per_process():
     assert get.call_count == 1
 
 
+def test_a_github_reply_that_is_not_a_listing_is_a_download_error():
+    """GitHub answers some failures with an object; iterating it was an
+    AttributeError traceback."""
+    from unittest import mock
+
+    from gracer.germline_db.sources import _http
+
+    resp = mock.Mock(json=lambda: {"message": "Not Found"})
+    with mock.patch.object(_http.session, "get", return_value=resp):
+        with pytest.raises(RuntimeError, match="not a directory listing: Not Found"):
+            _http.list_archive_dirs("https://api.github.com/repos/example/shape-test/contents")
+
+
+@pytest.mark.parametrize("reply", [{"other": []}, ["x"], {"species": "x"}])
+def test_an_ogrdb_reply_of_another_shape_is_a_download_error_and_not_kept(
+    reply, monkeypatch, tmp_path
+):
+    """It was a KeyError or TypeError traceback, and kept as the last good
+    copy for offline rebuilds."""
+    from gracer.germline_db.sources import ogrdb
+
+    monkeypatch.setenv("GRACER_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(ogrdb, "_request", lambda _url: reply)
+    with pytest.raises(RuntimeError, match="not the 'species' list expected"):
+        ogrdb.list_ogrdb_species()
+    assert not list(tmp_path.rglob("*.gz"))
+
+
 def test_release_file_listing_sends_the_github_token(monkeypatch):
     """`db list-species` lists a V-QUEST release through the GitHub API, so it
     needs the token's higher limit as much as a build does."""

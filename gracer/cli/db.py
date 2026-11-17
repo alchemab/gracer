@@ -136,6 +136,17 @@ _LatestOpt = Annotated[
         ),
     ),
 ]
+_AllowMismatchOpt = Annotated[
+    bool,
+    typer.Option(
+        "--allow-mismatch",
+        help=(
+            "Install the build even if it does not reproduce the hashes a lockfile "
+            "records, for the database or a custom FASTA. Without it, a mismatch "
+            "fails and leaves the installed database unchanged."
+        ),
+    ),
+]
 
 
 def _species_requests(
@@ -179,17 +190,7 @@ def build(
         ),
     ] = False,
     latest: _LatestOpt = False,
-    allow_mismatch: Annotated[
-        bool,
-        typer.Option(
-            "--allow-mismatch",
-            help=(
-                "Install the build even if it does not reproduce the hashes in the "
-                "--build-config lockfile. Without it, a mismatch fails and leaves "
-                "the installed database unchanged."
-            ),
-        ),
-    ] = False,
+    allow_mismatch: _AllowMismatchOpt = False,
 ) -> None:
     """Download germlines and build the HMM database.
 
@@ -224,6 +225,7 @@ def add(
     build_config: _BuildConfigOpt = "",
     custom_fasta: _CustomFastaOpt = None,
     latest: _LatestOpt = False,
+    allow_mismatch: _AllowMismatchOpt = False,
 ) -> None:
     """Add germlines to the installed database.
 
@@ -242,6 +244,7 @@ def add(
             build_config=build_config or None,
             custom_fasta=custom_fasta,
             latest=latest,
+            allow_mismatch=allow_mismatch,
             add=True,
         )
     except DatabaseError as exc:

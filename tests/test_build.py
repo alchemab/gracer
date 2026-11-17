@@ -1859,3 +1859,15 @@ class TestHmmOnlyMismatch:
     def test_otherwise_still_fails(self, expected):
         with pytest.raises(DatabaseError, match="does not reproduce"):
             self._check(expected, {"hmm_sha256": self.B, "database_sha256": self.A})
+
+
+def test_db_add_passes_allow_mismatch(monkeypatch):
+    """A changed custom FASTA fails `db add` with advice to pass
+    --allow-mismatch, so `db add` has to accept it (review M6)."""
+    from gracer.germline_db.builder import pipeline
+
+    seen = {}
+    monkeypatch.setattr(pipeline, "build_database", lambda **kw: seen.update(kw))
+    result = runner.invoke(app, ["db", "add", "--species", "Homo sapiens", "--allow-mismatch"])
+    assert result.exit_code == 0, result.output
+    assert seen["allow_mismatch"] is True and seen["add"] is True

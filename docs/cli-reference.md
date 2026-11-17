@@ -147,7 +147,7 @@ Download germlines and build the HMM database. Name what to build with any mix o
 | `--custom-fasta PATH` | Path to a custom IMGT-formatted FASTA to include in the build (repeatable). Sequence type (nt/aa) is auto-detected. When used alone, builds a custom-only database with no remote downloads. |
 | `--force`, `-f` | Replace the installed database, even with an identical build. Not needed to rerun the presets or lockfile it was built from, which does nothing |
 | `--latest` | Fetch the newest upstream germline release for every entry that names no version, instead of the releases this gracer version pins |
-| `--allow-mismatch` | Install the build even if it does not reproduce the hashes in the `--build-config` lockfile. Without it, a mismatch fails and leaves the installed database unchanged. |
+| `--allow-mismatch` | Install the build even if it does not reproduce the hashes a lockfile records, for the database or a custom FASTA. Without it, a mismatch fails and leaves the installed database unchanged. |
 
 ### `gracer db add`
 
@@ -155,7 +155,7 @@ Download germlines and build the HMM database. Name what to build with any mix o
 gracer db add [OPTIONS]
 ```
 
-Add germlines to the installed database: it is rebuilt from its own lockfile plus what you name, so it keeps everything it held. Takes `--species`, `--loci`, `--source`, `--preset`, `--build-config`, `--custom-fasta` and `--latest`, as `db build` does. A species the database already holds is resolved afresh; with no database installed, `db add` builds one. An unchanged result is not reinstalled.
+Add germlines to the installed database: it is rebuilt from its own lockfile plus what you name, so it keeps everything it held. Takes `--species`, `--loci`, `--source`, `--preset`, `--build-config`, `--custom-fasta`, `--latest` and `--allow-mismatch`, as `db build` does (`--allow-mismatch` matters when a custom FASTA the database was built from has changed since). A species the database already holds is resolved afresh; with no database installed, `db add` builds one. An unchanged result is not reinstalled.
 
 ```bash
 gracer db add --species "Rattus norvegicus"

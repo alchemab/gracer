@@ -3,12 +3,12 @@ resolving which one a build uses."""
 
 import difflib
 import re
-from importlib.metadata import version as _pkg_version
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from gracer._version import gracer_version
 from gracer.germline_db._imgt import PARTIAL_MODES
 from gracer.germline_db.builder._common import _fail, _report
 from gracer.loci import ALL_LOCI, IG_LOCI
@@ -369,7 +369,7 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
     if schema_version != 1:
         _fail(
             f"build config schema_version {schema_version!r} is not supported by "
-            f"gracer {_pkg_version('gracer')}, which reads schema_version 1. "
+            f"gracer {gracer_version()}, which reads schema_version 1. "
             "Upgrade gracer to build from this config."
         )
 

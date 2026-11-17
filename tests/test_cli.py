@@ -1,6 +1,7 @@
 import csv
 import os
 import re
+import tomllib
 from pathlib import Path
 
 import pandas as pd
@@ -1001,3 +1002,27 @@ def test_cli_enums_match_the_api():
     assert {b.value for b in Backend} == valid_backends
     assert {loc.value for loc in Locus} == set(ALL_LOCI)
     assert {b.value for b in NumberingBackend} == valid_backends - {"igblastp", "igblastn"}
+
+
+def test_version_without_installed_metadata():
+    """A source tree run without installing it (PYTHONPATH=.) has no
+    distribution: --version crashed, and a build did once it had run. A fresh
+    interpreter, so the metadata is hidden before gracer imports it."""
+    import subprocess
+    import sys
+
+    code = (
+        "import importlib.metadata as m\n"
+        "real = m.version\n"
+        "def hidden(name):\n"
+        "    if name == 'gracer':\n"
+        "        raise m.PackageNotFoundError(name)\n"
+        "    return real(name)\n"
+        "m.version = hidden\n"
+        "from gracer.cli import app\n"
+        "app(['--version'])\n"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    pyproject = (Path(__file__).parent.parent / "pyproject.toml").read_text()
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == tomllib.loads(pyproject)["project"]["version"]

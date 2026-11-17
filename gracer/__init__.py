@@ -90,9 +90,9 @@ _LAZY = {name: module for module, names in _LAZY_MODULES.items() for name in nam
 
 def __getattr__(name: str) -> object:
     if name == "__version__":
-        from importlib.metadata import version
+        from gracer._version import gracer_version
 
-        globals()["__version__"] = version("gracer")
+        globals()["__version__"] = gracer_version()
         return globals()["__version__"]
     if name in _LAZY:
         from importlib import import_module

@@ -1,7 +1,6 @@
 import shlex
 import warnings
 from difflib import get_close_matches
-from importlib.metadata import version as _pkg_version
 from typing import Annotated, Any, NoReturn, TextIO
 
 import typer
@@ -101,7 +100,9 @@ _python_showwarning = warnings.showwarning
 
 def _version_callback(value: bool) -> None:
     if value:
-        _console.print(_pkg_version("gracer"))
+        from gracer._version import gracer_version
+
+        _console.print(gracer_version())
         raise typer.Exit(0)
 
 

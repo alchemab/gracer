@@ -2,12 +2,12 @@
 built from, and writing and exporting the lockfile that describes it."""
 
 from datetime import datetime, timezone
-from importlib.metadata import version as _pkg_version
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from gracer._version import gracer_version
 from gracer.germline_db import require_database
 from gracer.germline_db.builder._common import _fail, _hash_file, _report, _warn
 from gracer.germline_db.builder.config import _read_installed
@@ -57,7 +57,7 @@ def _hash_build(tmpdir: Path) -> dict[str, str]:
     """build_info for the database staged under *tmpdir*, hashed before install."""
     info = {
         "built_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "gracer_version": _pkg_version("gracer"),
+        "gracer_version": gracer_version(),
     }
     for key, rel_path in _HASHED_FILES:
         info[key] = _hash_file(tmpdir / rel_path)

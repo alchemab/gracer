@@ -60,3 +60,32 @@ jobs:
           head -c 600 out.tsv
           test "$(head -1 out.tsv | cut -f1)" = "sequence_id"
           test "$(tail -n +2 out.tsv | wc -l)" -eq "$(grep -c '^>' gracer/example_data/OAS_Jaffe2022_subset.fasta)"
+
+      # As an arbitrary non-root user, which has no writable HOME: numba must
+      # load the kernels baked into the image (nw announces no compile), and a
+      # default run large enough to load the numba pre-classifier must work.
+      - name: Smoke test the image as a non-root user
+        run: |
+          docker run --rm --user 12345:12345 -i gracer annotate --backend nw -o - \
+            < gracer/example_data/OAS_Jaffe2022_subset.fasta > nw.tsv 2> nw.err
+          cat nw.err
+          ! grep -q "compiling numba kernels" nw.err
+          test "$(tail -n +2 nw.tsv | wc -l)" -eq "$(grep -c '^>' gracer/example_data/OAS_Jaffe2022_subset.fasta)"
+          # 6,000 distinct point mutants of the example chains (identical
+          # sequences are numbered once, so they would not add up).
+          python3 - > many.fasta <<'PY'
+          import random
+          rng = random.Random(0)
+          lines = open("gracer/example_data/OAS_Jaffe2022_subset.fasta").read().split(">")[1:]
+          seqs = ["".join(r.splitlines()[1:]) for r in lines]
+          seen = set()
+          while len(seen) < 6000:
+              s = list(rng.choice(seqs))
+              for _ in range(3):
+                  s[rng.randrange(len(s))] = rng.choice("ACDEFGHIKLMNPQRSTVWY")
+              seen.add("".join(s))
+          for i, s in enumerate(sorted(seen)):
+              print(f">s{i}\n{s}")
+          PY
+          docker run --rm --user 12345:12345 -i gracer annotate -o - < many.fasta > many.tsv
+          test "$(tail -n +2 many.tsv | wc -l)" -eq 6000

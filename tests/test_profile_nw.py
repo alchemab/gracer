@@ -717,3 +717,29 @@ class TestJitCompileNotice:
         assert capsys.readouterr().err == ""
         _maybe_notify_jit_compile("_ungapped_scores_batch")
         assert "compiling numba kernels" in capsys.readouterr().err
+
+
+def test_compile_kernels_caches_every_cached_kernel(tmp_path):
+    """The Docker image calls compile_kernels() at build time; a cache=True
+    kernel it misses compiles in every container, and fails for a user who
+    cannot write the cache (review M20). Kernels are found by inspection, so
+    a new one is covered without editing this test."""
+    from _data import run_python
+
+    cache = tmp_path / "numba"
+    out = run_python(
+        "import numba\n"
+        "from gracer.numbering import profile_nw as m\n"
+        "m.compile_kernels()\n"
+        "ks = [n for n, f in vars(m).items() if isinstance(f, numba.core.registry.CPUDispatcher)"
+        " and type(f._cache).__name__ != 'NullCache']\n"
+        "print('kernels=' + ','.join(sorted(ks)))\n"
+        "print('uncompiled=' + ','.join(sorted(n for n in ks if not getattr(m, n).signatures)))",
+        NUMBA_CACHE_DIR=str(cache),
+    )
+    lines = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+    kernels = set(lines["kernels"].split(","))
+    assert "_ungapped_scores_batch" in kernels and "_nw_jit" in kernels, kernels
+    assert lines["uncompiled"] == ""
+    cached = {p.name.split(".")[-3].rsplit("-", 1)[0] for p in cache.rglob("*.nbi")}
+    assert cached == kernels

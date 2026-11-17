@@ -684,3 +684,21 @@ def run_profile_nw(
 
     # Numba releases the GIL, so threads run the JIT kernel in true parallel.
     return [r for part in map_chunks(_chunk_worker, sequence_list, ncpu) for r in part]
+
+
+# A human IGHV3-23 heavy chain: one sequence takes every kernel's path.
+_WARMUP_SEQUENCE = (
+    "EVQLLESGGGLVQPGGSLRLSCAASGFTFSSYAMSWVRQAPGKGLEWVSAISGSGGSTYYADSVKG"
+    "RFTISRDNSKNTLYLQMNSLRAEDTAVYYCAKDRGYSSGWYFDYWGQGTLVTVSS"
+)
+
+
+def compile_kernels() -> None:
+    """Compile every ``cache=True`` kernel into numba's disk cache.
+
+    The Docker image runs this at build time, so a container starts with the
+    kernels compiled. A ``nw`` run compiles all but the batch pre-classifier,
+    which only a large default (``hmmer``) run reaches, so that is called too.
+    """
+    run_profile_nw([("warmup", _WARMUP_SEQUENCE)], ncpu=1)
+    predict_scan_targets([_WARMUP_SEQUENCE], get_filtered_profiles())

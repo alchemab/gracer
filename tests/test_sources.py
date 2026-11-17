@@ -101,6 +101,49 @@ class TestFetchSpeciesFailuresAreFatal:
             ogrdb.fetch_species("Homo sapiens", species_id="1")
 
 
+class TestPinnedEntryFetchesOnlyItsSets:
+    """A `version: 5` build skips a set that stops at v4; its lockfile pins
+    only the sets it took, and the rebuild fetched the skipped one at latest."""
+
+    _SETS = [
+        {"germline_set_id": "H", "germline_set_name": "Human IGH", "locus": "IGH"},
+        {"germline_set_id": "L", "germline_set_name": "Human IGL", "locus": "IGL"},
+    ]
+
+    @pytest.fixture
+    def fetched(self, monkeypatch):
+        from gracer.germline_db.sources import ogrdb
+
+        calls: list[tuple[str, str]] = []
+
+        def get_set(set_id, version):
+            calls.append((set_id, version))
+            return {"GermlineSet": [{"allele_descriptions": []}]}
+
+        monkeypatch.setattr(
+            ogrdb, "list_ogrdb_species", lambda: [{"label": "Homo sapiens", "id": "1"}]
+        )
+        monkeypatch.setattr(ogrdb, "list_germline_sets", lambda _id: [dict(s) for s in self._SETS])
+        monkeypatch.setattr(
+            ogrdb, "get_germline_set_versions", lambda i: [1, 2, 3, 4] + [5] * (i == "H")
+        )
+        monkeypatch.setattr(ogrdb, "get_germline_set", get_set)
+        monkeypatch.setattr(ogrdb, "_fetch_gapped_fasta", lambda *_a: {})
+        return ogrdb, calls
+
+    def test_a_set_the_lockfile_does_not_pin_is_not_fetched(self, fetched, tmp_path):
+        ogrdb, calls = fetched
+        entry = {"label": "Homo sapiens", "set_versions": {"Human IGH": 5}}
+        ogrdb.main(species=[entry], output_dir=tmp_path, nt_output_dir=tmp_path)
+        assert calls == [("H", "5")]
+
+    def test_an_unpinned_entry_beside_it_still_fetches_every_set(self, fetched, tmp_path):
+        ogrdb, calls = fetched
+        pinned = {"label": "Homo sapiens", "loci": ["IGH"], "set_versions": {"Human IGH": 5}}
+        ogrdb.main(species=[pinned, "Homo sapiens"], output_dir=tmp_path, nt_output_dir=tmp_path)
+        assert sorted(calls) == [("H", "5"), ("L", "4")]
+
+
 class TestFetchSpeciesOmittedAlleles:
     """An allele OGRDB lists without a usable sequence (a V with no gapped
     record) cannot be built; leaving it out must not go unnoticed."""

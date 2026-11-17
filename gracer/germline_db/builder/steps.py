@@ -203,9 +203,12 @@ def _plan_sources(
         exclude_partial=_partial_mode(filters_cfg.get("exclude_partial", "5prime")),
     )
     if not (plan.genedb_entries or plan.ogrdb_species or plan.vquest_species or plan.custom_fasta):
+        # Reached when every species request resolved to nothing (each is
+        # warned about above) or a config's sections are all empty. It named
+        # config keys, which a --species user never wrote.
         _fail(
-            "no species configured. Set ogrdb.species, gene_db.species, "
-            "v_quest.species, or custom_fasta."
+            "nothing to build: the request names no species or locus that a source "
+            "supplies (see any warnings above), and no custom FASTA."
         )
     return plan
 

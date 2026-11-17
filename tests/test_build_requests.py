@@ -750,3 +750,19 @@ def test_an_ogrdb_entry_asking_for_tcr_loci_fails_validation():
     entry = {"label": "Homo sapiens", "loci": ["IGH", "TRB"]}
     with pytest.raises(DatabaseError, match="ogrdb carries IG germline sets only.*TRB"):
         _validate_build_config({"ogrdb": {"species": [entry]}})
+
+
+def test_a_request_no_source_supplies_says_so_not_config_keys(sources):
+    """The error named ogrdb.species and the like, which a --species user
+    never wrote; the warning before it says which locus no source has."""
+    from gracer.germline_db.builder.expand import expand_species
+    from gracer.germline_db.builder.steps import _plan_sources
+
+    cfg, base = _resolve_config(
+        "", None, False, False, species=[{"label": "Rattus norvegicus", "loci": ["TRG"]}]
+    )
+    with pytest.warns(GracerWarning, match="no source has both V and J"):
+        expand_species(cfg, False)
+    with pytest.raises(DatabaseError, match="nothing to build") as caught:
+        _plan_sources(cfg, base, [], False)
+    assert "ogrdb.species" not in str(caught.value)

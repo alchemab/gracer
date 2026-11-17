@@ -547,7 +547,7 @@ class TestCliCustomFastaConfig:
         result = runner.invoke(app, ["db", "build", "--build-config", str(config), "--force"])
 
         assert result.exit_code != 0
-        assert "no species" in result.output
+        assert "nothing to build" in result.output
 
     def test_dict_form_with_sequence_type(self, tmp_path):
         fasta = tmp_path / "genes.fasta"

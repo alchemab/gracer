@@ -9,6 +9,7 @@ hand back a flag instead (see output.parallel_writer._RowOutput).
 
 import functools
 import os
+import shlex
 import warnings
 from collections.abc import Iterable
 from pathlib import Path
@@ -145,7 +146,7 @@ def _db_version_message(db_dir: Path) -> str | None:
         f"the germline database at {db_dir} was built by gracer {built_with} "
         f"and you are running {running}. Rebuild it with this version, from the "
         "same germline releases: gracer db build --build-config "
-        f"{db_dir / 'gracer-build.lock.yml'} --force --allow-mismatch "
+        f"{shlex.quote(str(db_dir / 'gracer-build.lock.yml'))} --force --allow-mismatch "
         "(a new gracer is not expected to reproduce the old build's hashes)"
     )
 

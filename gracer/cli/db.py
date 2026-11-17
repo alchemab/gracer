@@ -1,4 +1,5 @@
 import re
+import shlex
 from enum import Enum
 from pathlib import Path
 from typing import Annotated
@@ -360,7 +361,7 @@ def init_config(
         _die(str(exc))
     _console.print(
         f"Build config written to [bold]{escape(str(out))}[/bold]. Edit it, then run "
-        f"`gracer db build --build-config {escape(str(out))}`.",
+        f"`gracer db build --build-config {escape(shlex.quote(str(out)))}`.",
         soft_wrap=True,
     )
 

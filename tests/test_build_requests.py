@@ -782,3 +782,19 @@ def test_an_unknown_label_in_a_vquest_group_names_the_group(sources, monkeypatch
         DatabaseError, match="'Ginglymostoma cirratum' is in the V-QUEST group 'Chondrichthyes'"
     ):
         _expand(["Ginglymostoma cirratum"])
+
+
+def test_printed_rebuild_commands_quote_a_path_with_a_space(tmp_path):
+    """Copied from the message, the command split the path at the space."""
+    import shlex
+
+    from gracer.germline_db.builder.config import interrupted_install_message
+    from gracer.runner.notices import _db_version_message
+
+    db = tmp_path / "my db"
+    db.mkdir()
+    (db / "build_info.yml").write_text("gracer_version: 0.1.0\n")
+    quoted = shlex.quote(str(db / "gracer-build.lock.yml"))
+    assert f"--build-config {quoted} --force" in interrupted_install_message(db)
+    message = _db_version_message(db)
+    assert message is not None and f"--build-config {quoted} --force" in message

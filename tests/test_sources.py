@@ -1541,6 +1541,16 @@ class TestDownloadCache:
         assert _http.cached_text("n", lambda: "") == ""
         assert not (tmp_path / "n.gz").exists()
 
+    def test_entries_follow_the_umask_not_0600(self, tmp_path, monkeypatch):
+        """mkstemp makes files 0600, so a cache shared through
+        GRACER_CACHE_DIR was unreadable to every user but its writer."""
+        from gracer.germline_db.sources import _http
+
+        monkeypatch.setenv("GRACER_CACHE_DIR", str(tmp_path))
+        monkeypatch.setattr(_http, "_UMASK", 0o022)
+        _http.cached_text("k", lambda: "x")
+        assert (tmp_path / "k.gz").stat().st_mode & 0o777 == 0o644
+
     def test_empty_setting_turns_it_off(self, tmp_path, monkeypatch):
         from gracer.germline_db.sources import _http
 

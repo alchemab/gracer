@@ -118,6 +118,14 @@ def _read_cache(path: Path | None) -> str | None:
     return text or None
 
 
+# The process umask, read once at import (reading it means setting it, which
+# is not thread-safe later). Cache entries get the mode a plain open() would
+# give them: mkstemp makes them 0600, which locked other users out of a
+# cache shared through GRACER_CACHE_DIR.
+_UMASK = os.umask(0)
+os.umask(_UMASK)
+
+
 def _write_cache(path: Path | None, text: str) -> None:
     """Keep *text* at *path*, gzipped and atomically, so a killed build leaves
     no half-written entry. Failing to write never fails the build."""
@@ -129,6 +137,7 @@ def _write_cache(path: Path | None, text: str) -> None:
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
         with os.fdopen(fd, "wb") as handle:
             handle.write(gzip.compress(text.encode("utf-8"), compresslevel=6))
+        os.chmod(tmp, 0o666 & ~_UMASK)
         os.replace(tmp, path)
     except OSError:
         if tmp is not None:

@@ -44,7 +44,8 @@ def _source_block(species: list[Any]) -> dict[str, Any]:
 
 # The two files numbering reads: the HMMs drive alignment, database.json holds
 # every germline sequence used for V/D/J calls (D genes, J_cdr3 and the nt
-# tables never reach the HMMs). Both are byte-deterministic for given inputs.
+# tables never reach the HMMs). Both are byte-deterministic for given inputs
+# on one machine; see _check_reproduces for the HMM file across machines.
 _HASHED_FILES = (
     ("hmm_sha256", "hmms/germline.hmm"),
     ("database_sha256", "alignments/database.json"),
@@ -73,7 +74,8 @@ def _check_reproduces(
     Runs before install, so a failed reproduction leaves the live database as it
     was. ``allow_mismatch`` installs the build anyway; the lockfile written
     afterwards records it, so committing that file adopts it. A lockfile written
-    before database_sha256 existed is checked on the HMM hash alone.
+    before database_sha256 existed is checked on the HMM hash alone. When
+    only the HMM hash differs, under the same gracer, it warns instead.
     """
     expected = cfg.get("build_info") or {}
     expected_ver = expected.get("gracer_version")
@@ -96,6 +98,24 @@ def _check_reproduces(
                 f"is identical, but numbering and annotation may still differ "
                 f"because the code that reads it has changed."
             )
+        return
+
+    # Same germlines (database.json holds every sequence the HMMs are built
+    # from) and same gracer (which pins pyhmmer exactly): the HMM inputs are
+    # identical, so a different germline.hmm comes from how this machine's
+    # pyhmmer does float arithmetic (x86_64 and arm64 builds can differ in a
+    # printed digit), not from different germlines.
+    db_key = "database_sha256"
+    if expected_ver == this_version and expected.get(db_key) == build_info[db_key]:
+        _warn(
+            "this build reproduces the lockfile's germlines (database_sha256 "
+            "matches) but not its HMM file:\n"
+            + "\n".join(mismatched)
+            + "\nThe HMMs were built from identical inputs by the same gracer, so "
+            "the difference comes from this machine's floating-point arithmetic "
+            "(or a pyhmmer other than the one gracer pins); numbering is expected "
+            "to be unaffected. Installing it."
+        )
         return
 
     if other_gracer:

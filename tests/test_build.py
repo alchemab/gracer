@@ -1821,3 +1821,41 @@ def test_portable_composition_matches_hmmer():
     hmmer = list(hmm.composition)
     _set_portable_composition(hmm)
     assert list(hmm.composition) == pytest.approx(hmmer, abs=1e-6)
+
+
+class TestHmmOnlyMismatch:
+    """Same germlines and same gracer: a different germline.hmm is the
+    machine's float arithmetic (review H1), so it warns rather than fails."""
+
+    A, B = "a" * 64, "b" * 64
+
+    def _check(self, expected, got, allow_mismatch=False):
+        from gracer.germline_db.builder.lockfile import _check_reproduces
+
+        info = {"built_at": "x", "gracer_version": "9.9.9", **got}
+        _check_reproduces({"build_info": expected}, info, allow_mismatch)
+
+    def test_same_germlines_and_gracer_warn(self):
+        with pytest.warns(GracerWarning, match="reproduces the lockfile's germlines"):
+            self._check(
+                {"gracer_version": "9.9.9", "hmm_sha256": self.A, "database_sha256": self.A},
+                {"hmm_sha256": self.B, "database_sha256": self.A},
+            )
+
+    @pytest.mark.parametrize(
+        "expected",
+        [
+            # Different germlines.
+            {"gracer_version": "9.9.9", "hmm_sha256": A, "database_sha256": B},
+            # Different gracer: its HMM inputs may differ.
+            {"gracer_version": "1.0.0", "hmm_sha256": A, "database_sha256": A},
+            # Written before database_sha256: nothing vouches for the inputs.
+            {"gracer_version": "9.9.9", "hmm_sha256": A},
+            # No gracer version: nothing vouches for the same gracer.
+            {"hmm_sha256": A, "database_sha256": A},
+        ],
+        ids=["germlines", "gracer", "no-database-hash", "no-gracer-version"],
+    )
+    def test_otherwise_still_fails(self, expected):
+        with pytest.raises(DatabaseError, match="does not reproduce"):
+            self._check(expected, {"hmm_sha256": self.B, "database_sha256": self.A})

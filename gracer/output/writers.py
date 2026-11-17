@@ -13,6 +13,8 @@ from itertools import batched
 from typing import TYPE_CHECKING, Any, Iterable, Iterator, Sequence
 
 if TYPE_CHECKING:
+    import pandas as pd
+
     from ..models import SequenceResult
 
 from .columns import dataframe, from_results, layouts, present_meta, record_layouts
@@ -173,7 +175,7 @@ def to_dataframe(
     # only len() and indexing are used below.
     seq_ids: Sequence[str | int] | None = None,
     annotate_regions: bool = False,
-) -> Any:
+) -> "pd.DataFrame":
     """
     Flatten a list of SequenceResult objects into a pandas DataFrame.
 

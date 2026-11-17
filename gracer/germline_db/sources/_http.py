@@ -135,7 +135,11 @@ def _write_cache(path: Path | None, text: str) -> None:
             Path(tmp).unlink(missing_ok=True)
 
 
-def cached_text(key: str, fetch: Callable[[], str | None]) -> str | None:
+def cached_text(
+    key: str,
+    fetch: Callable[[], str | None],
+    check: Callable[[str], None] | None = None,
+) -> str | None:
     """*fetch*'s text, kept under *key* in :func:`cache_dir` for the next build.
 
     Only for content that cannot change once published: a germline release
@@ -143,14 +147,41 @@ def cached_text(key: str, fetch: Callable[[], str | None]) -> str | None:
     copy makes a rebuild work offline and costs no GitHub API call. Nothing is
     kept for a None (a 404) or empty text; an entry that will not read is
     fetched again.
+
+    *check* raises on text that is not what *key* names. A download that
+    fails it is not kept (a captive portal or proxy can answer 200 with its
+    own page, which would otherwise be served as the release on every later
+    build), and a kept entry that fails it is fetched again.
     """
     path = _cache_path(key)
     text = _read_cache(path)
+    if text is not None and check is not None:
+        try:
+            check(text)
+        except RuntimeError:
+            text = None
     if text is None:
         text = fetch()
+        if text is not None and check is not None:
+            check(text)
         if text:
             _write_cache(path, text)
     return text
+
+
+def fasta_check(url: str) -> Callable[[str], None]:
+    """A :func:`cached_text` check that the text from *url* is FASTA: empty,
+    or starting with a ``>`` record header."""
+
+    def check(text: str) -> None:
+        head = text.lstrip()
+        if head and not head.startswith(">"):
+            raise RuntimeError(
+                f"{url} did not return FASTA (it starts {head[:60]!r}); a proxy "
+                "or captive portal may have answered instead."
+            )
+
+    return check
 
 
 def last_good_text(key: str, fetch: Callable[[], str], what: str) -> str:

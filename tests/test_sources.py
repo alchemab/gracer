@@ -1505,6 +1505,28 @@ class TestDownloadCache:
         assert _http.cached_text("k", lambda: "fresh") == "fresh"
         assert _http.cached_text("k", lambda: "unused") == "fresh"
 
+    def test_a_portal_page_is_refused_and_not_kept(self, tmp_path, monkeypatch):
+        """A captive portal or proxy can answer 200 with its own page; kept,
+        it was served as the release on every later build (review M14)."""
+        from gracer.germline_db.sources import _http
+
+        monkeypatch.setenv("GRACER_CACHE_DIR", str(tmp_path))
+        check = _http.fasta_check("https://example/x.fasta")
+        portal = "<html><body>Sign in to the network</body></html>"
+        with pytest.raises(RuntimeError, match="did not return FASTA"):
+            _http.cached_text("k", lambda: portal, check)
+        assert not (tmp_path / "k.gz").exists()
+        assert _http.cached_text("k", lambda: ">a\nACGT\n", check) == ">a\nACGT\n"
+
+    def test_a_portal_page_kept_before_the_check_is_refetched(self, tmp_path, monkeypatch):
+        from gracer.germline_db.sources import _http
+
+        monkeypatch.setenv("GRACER_CACHE_DIR", str(tmp_path))
+        _http.cached_text("k", lambda: "<html>portal</html>")  # no check: kept
+        check = _http.fasta_check("https://example/x.fasta")
+        assert _http.cached_text("k", lambda: ">a\nAC\n", check) == ">a\nAC\n"
+        assert _http.cached_text("k", lambda: "unused", check) == ">a\nAC\n"
+
     def test_an_empty_entry_is_a_miss_and_empty_text_is_not_kept(self, tmp_path, monkeypatch):
         """A zero-byte entry was served as valid, empty content (review M15)."""
         import gzip
@@ -1546,6 +1568,21 @@ class TestDownloadCache:
         genedb.download_nt_fasta.cache_clear()
         assert genedb.download_nt_fasta("2026-09-14_GENEDB_test") == first
         genedb.download_nt_fasta.cache_clear()
+
+    def test_genedb_and_vquest_refuse_a_portal_page(self, tmp_path, monkeypatch):
+        from gracer.germline_db.sources import genedb, vquest
+
+        monkeypatch.setenv("GRACER_CACHE_DIR", str(tmp_path))
+        portal = lambda url, **kw: "<html>Sign in</html>"  # noqa: E731
+        monkeypatch.setattr(genedb, "fetch_text", portal)
+        monkeypatch.setattr(vquest, "fetch_text", portal)
+        genedb.download_nt_fasta.cache_clear()
+        with pytest.raises(RuntimeError, match="did not return FASTA"):
+            genedb.download_nt_fasta("2026-09-14_GENEDB_test")
+        genedb.download_nt_fasta.cache_clear()
+        with pytest.raises(RuntimeError, match="did not return FASTA"):
+            vquest._download_fasta("2026-08-17_VQUEST_test", "Homo_sapiens", "IG", "IGHV")
+        assert not list(tmp_path.rglob("*.gz"))
 
     def test_listing_falls_back_to_the_last_good_copy_only_when_unreachable(
         self, tmp_path, monkeypatch

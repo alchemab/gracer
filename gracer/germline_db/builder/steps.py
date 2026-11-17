@@ -104,7 +104,10 @@ def _plan_custom_fasta(
         path = path.resolve()
         if not path.is_file():
             _fail(f"custom_fasta path not found: {path}")
-        sha = _hash_file(path)
+        try:
+            sha = _hash_file(path)
+        except OSError as exc:
+            _fail(f"cannot read custom_fasta {path}: {exc.strerror or exc}.")
         if expected_sha and expected_sha != sha:
             changed = (
                 f"custom FASTA {path} has changed since the lockfile was written.\n"

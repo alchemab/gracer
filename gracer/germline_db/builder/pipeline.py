@@ -174,7 +174,7 @@ def _build_database(
             try:
                 expand_species(cfg, latest)
                 plan = _plan_sources(cfg, base_dir, cli_custom_fasta or [], allow_mismatch)
-                with tempfile.TemporaryDirectory() as tmp:
+                with _disk_full_is_an_error(), tempfile.TemporaryDirectory() as tmp:
                     tmpdir = Path(tmp)
                     fetched = _fetch_sources(plan, tmpdir)
                     _build_hmms(tmpdir, plan)
@@ -216,6 +216,23 @@ def _build_database(
             finally:
                 _clear_download_caches()
         _report("[bold green]gracer database built successfully.[/bold green]")
+
+
+@contextmanager
+def _disk_full_is_an_error() -> Iterator[None]:
+    """Report a full disk while the build stages its files (TMPDIR) as an
+    error saying so, not a traceback. Other OS errors still propagate."""
+    try:
+        yield
+    except OSError as exc:
+        if exc.errno not in (errno.ENOSPC, errno.EDQUOT):
+            raise
+        where = exc.filename or tempfile.gettempdir()
+        _fail(
+            f"ran out of disk space while building ({where}). The build stages its "
+            "files in the temporary directory; free space there, or point TMPDIR "
+            "at a disk with room, and rebuild. The installed database was not changed."
+        )
 
 
 def _rerun_of_installed(cfg: dict[str, Any], cli_custom_fasta: list[str] | None) -> bool:

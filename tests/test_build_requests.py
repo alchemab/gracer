@@ -422,6 +422,36 @@ class TestRerunsAndAdds:
             with pytest.raises(DatabaseError, match="installed lockfile"):
                 lockfile.export_lockfile(tmp_path / "out.yml")
 
+    def test_a_full_disk_is_an_error_not_a_traceback(self, db, monkeypatch):
+        import errno
+
+        from gracer.germline_db.builder import pipeline
+
+        self._install_lock(db, ["antibody"])
+
+        def full(*_args):
+            raise OSError(errno.ENOSPC, "No space left on device", "/tmp/x/fasta/a.fasta")
+
+        monkeypatch.setattr(pipeline, "_fetch_sources", full)
+        monkeypatch.setattr(pipeline, "expand_species", lambda *_a: None)
+        with pytest.raises(DatabaseError, match="ran out of disk space"):
+            pipeline._build_database(presets=["tcr"], force=True, reporter=lambda _l: None)
+        assert (db / "hmms" / "germline.hmm").read_text() == "old hmm"
+
+    def test_an_unreadable_custom_fasta_is_an_error(self, tmp_path):
+        import os
+
+        from gracer.germline_db.builder.steps import _plan_sources
+
+        if os.geteuid() == 0:
+            pytest.skip("root reads through permission bits")
+        fasta = tmp_path / "x.fasta"
+        fasta.write_text(">a\nA\n")
+        fasta.chmod(0)
+        cfg, base = _resolve_config("", None, True, False)
+        with pytest.raises(DatabaseError, match="cannot read custom_fasta"):
+            _plan_sources(cfg, base, [str(fasta)], False)
+
     def test_a_rerun_needs_neither_the_lock_nor_write_access(self, db):
         # Job-array reruns used to fight over the lock, and a read-only
         # database (a container as another user) failed outright.

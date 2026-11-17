@@ -1932,3 +1932,18 @@ def test_db_add_passes_allow_mismatch(monkeypatch):
     result = runner.invoke(app, ["db", "add", "--species", "Homo sapiens", "--allow-mismatch"])
     assert result.exit_code == 0, result.output
     assert seen["allow_mismatch"] is True and seen["add"] is True
+
+
+@pytest.mark.offline
+@pytest.mark.parametrize(
+    "source, host", [("OGRDB", "ogrdb.airr-community.org"), ("V-QUEST", "github.com")]
+)
+def test_a_non_json_reply_names_the_host_the_source_uses(source, host):
+    """Every source's message said to check github.com, OGRDB's included."""
+    import json
+
+    from gracer.germline_db.builder.steps import _fetch_errors
+
+    with pytest.raises(DatabaseError, match=f"reach {host}"):
+        with _fetch_errors(source, source):
+            raise json.JSONDecodeError("Expecting value", "<html>", 0)

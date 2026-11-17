@@ -46,11 +46,14 @@ def _fetch_errors(reachable_as: str, failed_as: str) -> Iterator[None]:
         # requests' JSONDecodeError subclasses this one. Caught before
         # ValueError, which it also is, and whose bare message ("Expecting
         # value: line 1 column 1") names neither the source nor the cause.
+        # OGRDB's listings come from its own server; GENE-DB's and V-QUEST's
+        # from GitHub, which this used to name for all three.
+        host = "ogrdb.airr-community.org" if failed_as == "OGRDB" else "github.com"
         _fail(
             f"{failed_as} download failed: the server's reply was not the JSON "
             "listing expected. A proxy, firewall or captive portal answering in "
             "the source's place is the usual cause; check that the machine can "
-            "reach github.com, then try again."
+            f"reach {host}, then try again."
         )
     except ValueError as exc:
         _fail(str(exc))

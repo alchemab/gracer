@@ -420,6 +420,20 @@ class TestFormatAlignmentsCustomSpecies:
         assert any("Felis catus H (no usable J allele)" in str(w.message) for w in caught)
         assert "IGHV1-1*01" in _formatted_db(tmp_path)["V"]["H"]["Felis catus"]
 
+    def test_d_genes_of_a_species_with_no_v_are_reported(self, tmp_path):
+        """A species is found by its V files, so these were dropped unseen."""
+        from gracer.germline_db.alignments.formatting import main as fmt_main
+
+        fasta = tmp_path / "genes.fasta"
+        _write_fasta(fasta, "Felis catus", "H")
+        d_hdr = _imgt_header("X3", "IGHD1-1*01", "Canis lupus", "D-REGION")
+        with open(fasta, "a") as fh:
+            fh.write(f">{d_hdr}\nGYSSGWY\n")
+        (tmp_path / "alignments").mkdir()
+        process_custom_fasta(fasta, tmp_path)
+        with pytest.warns(GracerWarning, match=r"left out 1 D/C gene file.*Canis lupus IGHD"):
+            fmt_main(work_dir=tmp_path)
+
     @pytest.mark.parametrize("use_nt", [True, False])
     def test_custom_d_genes_reach_the_d_call_table(self, tmp_path, use_nt):
         """D calls score D alleles named with their frame (_f1.._f3); custom

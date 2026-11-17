@@ -1041,3 +1041,22 @@ def test_build_lines_print_brackets_in_paths_as_written(capsys):
     )
     out = capsys.readouterr().out
     assert "[1d/5] Warning: /data/[run1]/x.fa, /a/[/x]/b.fa" in out
+
+
+@pytest.mark.parametrize("latest", [False, True])
+def test_list_species_lists_the_releases_a_build_uses(monkeypatch, latest):
+    """It listed the newest releases while a build used the pinned ones."""
+    from gracer.germline_db.builder.config import _PINNED_GENEDB_VERSION, _PINNED_VQUEST_VERSION
+    from gracer.germline_db.sources import list_available
+
+    seen = {}
+
+    def fake(genedb_date=None, vquest_version=None, query=None):
+        seen.update(genedb=genedb_date, vquest=vquest_version)
+        return True
+
+    monkeypatch.setattr(list_available, "print_available_species", fake)
+    result = runner.invoke(app, ["db", "list-species", *(["--latest"] if latest else [])])
+    assert result.exit_code == 0, result.output
+    expected = (None, None) if latest else (_PINNED_GENEDB_VERSION, _PINNED_VQUEST_VERSION)
+    assert (seen["genedb"], seen["vquest"]) == expected

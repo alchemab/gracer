@@ -376,15 +376,37 @@ def list_species(
             ),
         ),
     ] = None,
+    latest: Annotated[
+        bool,
+        typer.Option(
+            "--latest",
+            help=(
+                "List the newest GENE-DB and V-QUEST releases, as `db build --latest` "
+                "uses, instead of the ones this gracer version pins."
+            ),
+        ),
+    ] = False,
 ) -> None:
     """List species and loci available from OGRDB, IMGT/GENE-DB and IMGT/V-QUEST.
 
-    Useful when writing a custom build_config.yml. Exits non-zero only when
-    no source could be listed.
+    Lists the GENE-DB and V-QUEST releases a build uses: the pinned ones, or
+    the newest with --latest. Useful when writing a custom build_config.yml.
+    Exits non-zero only when no source could be listed.
     """
+    from gracer.germline_db.builder.config import (
+        _PINNED_GENEDB_VERSION,
+        _PINNED_VQUEST_VERSION,
+    )
     from gracer.germline_db.sources.list_available import print_available_species
 
-    if not print_available_species(query=query):
+    # The newest releases were listed while a build used the pinned ones, so a
+    # species listed could be one the build then did not find, or the reverse.
+    pinned = not latest
+    if not print_available_species(
+        genedb_date=_PINNED_GENEDB_VERSION if pinned else None,
+        vquest_version=_PINNED_VQUEST_VERSION if pinned else None,
+        query=query,
+    ):
         _die(
             "none of OGRDB, IMGT/GENE-DB or V-QUEST could be listed; check your "
             "network connection and try again."

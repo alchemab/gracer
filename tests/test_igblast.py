@@ -688,3 +688,29 @@ def test_an_id_too_long_for_makeblastdb_is_left_out_not_the_database(tmp_path):
         builder._run_makeblastdb(makeblastdb, [(entries, "V")], tmp_path, "prot")
     assert (tmp_path / "V.pin").exists() or (tmp_path / "V.pdb").exists()
     assert long_id not in (tmp_path / "V.fasta").read_text()
+
+
+def test_makeblastdb_builds_under_a_tmpdir_with_a_space(tmp_path, monkeypatch):
+    """BLAST+ 2.16.0's makeblastdb fails ("Database memory map file error")
+    in a directory whose path has a space, so such a TMPDIR cost the build
+    its IgBLAST databases. The real tool, since the failure is its."""
+    import os
+    import tempfile
+
+    from gracer import _ncbi
+    from gracer.germline_db.builder import igblast as builder
+
+    makeblastdb = _ncbi.find_tool("makeblastdb")
+    if makeblastdb is None:
+        if os.environ.get("GRACER_REQUIRE_IGBLAST") == "1":
+            pytest.fail("GRACER_REQUIRE_IGBLAST=1 but makeblastdb is not on PATH")
+        pytest.skip("makeblastdb not on PATH")
+    spaced = tmp_path / "t mp"
+    spaced.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(spaced))
+    out = tmp_path / "out"
+    out.mkdir()
+    builder._run_makeblastdb(
+        makeblastdb, [([">Homo_sapiens_IGKV1-5*01\nDIQMTQSPSTLSASVGDRVTITC"], "V")], out, "prot"
+    )
+    assert (out / "V.pdb").exists()

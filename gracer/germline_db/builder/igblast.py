@@ -19,6 +19,7 @@ restrict a search to the requested species.
 """
 
 import json
+import os
 import re
 import shutil
 import tempfile
@@ -94,6 +95,19 @@ def _j_aux_line(header: str, chain: str, nt: str, gapped_aa: str) -> str | None:
     return f"{header}\t{frame}\t{chain_type}\t{cdr3_end}\t{(len(nt) - frame) % 3}"
 
 
+def _scratch_dir() -> str | None:
+    """Where makeblastdb builds: the temp directory, unless its path has
+    whitespace, then /tmp. BLAST+ 2.16.0's makeblastdb fails ("Database
+    memory map file error") whenever its working directory or output path
+    has a space, however the path is passed, so a TMPDIR with one cost the
+    build its IgBLAST databases."""
+    default = tempfile.gettempdir()
+    if not any(c.isspace() for c in default):
+        return None
+    fallback = "/tmp"
+    return fallback if os.path.isdir(fallback) and os.access(fallback, os.W_OK) else None
+
+
 def _run_makeblastdb(
     makeblastdb: str,
     groups: list[tuple[list[str], str]],
@@ -109,7 +123,7 @@ def _run_makeblastdb(
     IgBLAST databases. No remote source's ids come near it (GENE-DB's longest
     is 39); a custom FASTA's species label can."""
     label = "" if dbtype == "prot" else f" ({dbtype})"
-    with tempfile.TemporaryDirectory() as _tmp:
+    with tempfile.TemporaryDirectory(dir=_scratch_dir()) as _tmp:
         tmp = Path(_tmp)
         for entries, name in groups:
             first: dict[str, str] = {}

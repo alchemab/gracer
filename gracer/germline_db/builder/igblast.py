@@ -19,6 +19,7 @@ restrict a search to the requested species.
 """
 
 import json
+import os
 import re
 import shutil
 import tempfile
@@ -29,6 +30,7 @@ from ... import _ncbi
 from .. import label_to_key
 from .._imgt import J_118_MOTIFS
 from ..translate import _translate_with_stops
+from ._common import _examples, _warn
 
 # IgBLAST's chain-type column in the J auxiliary file, by GRACER chain type.
 _J_AUX_CHAIN = {"H": "JH", "K": "JK", "L": "JL", "A": "JA", "B": "JB", "G": "JG", "D": "JD"}
@@ -37,6 +39,10 @@ _J_AUX_CHAIN = {"H": "JH", "K": "JK", "L": "JL", "A": "JA", "B": "JB", "G": "JG"
 # J gapping's motifs in its order, then a bare W/F-G as a last resort (human
 # TRAJ61 FGAN). Only alleles with no stored J sequence need it.
 _J_MOTIFS = (*J_118_MOTIFS, re.compile(r"[FW]G"))
+
+# makeblastdb -parse_seqids refuses a longer id, and with it the whole
+# database (BLAST+ 2.16.0: "the maximum allowed local id length is 50").
+_MAX_SEQID = 50
 
 # Index of IMGT position 118 in a stored 128-character J sequence.
 _IMGT_118 = 117
@@ -89,6 +95,19 @@ def _j_aux_line(header: str, chain: str, nt: str, gapped_aa: str) -> str | None:
     return f"{header}\t{frame}\t{chain_type}\t{cdr3_end}\t{(len(nt) - frame) % 3}"
 
 
+def _scratch_dir() -> str | None:
+    """Where makeblastdb builds: the temp directory, unless its path has
+    whitespace, then /tmp. BLAST+ 2.16.0's makeblastdb fails ("Database
+    memory map file error") whenever its working directory or output path
+    has a space, however the path is passed, so a TMPDIR with one cost the
+    build its IgBLAST databases."""
+    default = tempfile.gettempdir()
+    if not any(c.isspace() for c in default):
+        return None
+    fallback = "/tmp"
+    return fallback if os.path.isdir(fallback) and os.access(fallback, os.W_OK) else None
+
+
 def _run_makeblastdb(
     makeblastdb: str,
     groups: list[tuple[list[str], str]],
@@ -99,15 +118,25 @@ def _run_makeblastdb(
 
     An entry whose header is already in its group is left out: a TRAVx/DVy
     allele is both a TRA and a TRD V gene (``_imgt.allele_loci``), with one
-    sequence, and makeblastdb rejects a repeated id."""
+    sequence, and makeblastdb rejects a repeated id. So is one whose id is
+    over ``_MAX_SEQID``, with a warning: one such id failed the whole build's
+    IgBLAST databases. No remote source's ids come near it (GENE-DB's longest
+    is 39); a custom FASTA's species label can."""
     label = "" if dbtype == "prot" else f" ({dbtype})"
-    with tempfile.TemporaryDirectory() as _tmp:
+    with tempfile.TemporaryDirectory(dir=_scratch_dir()) as _tmp:
         tmp = Path(_tmp)
         for entries, name in groups:
             first: dict[str, str] = {}
             for entry in entries:
                 first.setdefault(entry.split("\n", 1)[0], entry)
-            entries = list(first.values())
+            too_long = [h[1:] for h in first if len(h[1:].split()[0]) > _MAX_SEQID]
+            if too_long:
+                _warn(
+                    f"left {len(too_long)} {name} allele(s) out of the IgBLAST{label} "
+                    f"database: makeblastdb takes ids of at most {_MAX_SEQID} characters, "
+                    f"and these (species and allele) are longer: {_examples(too_long)}"
+                )
+            entries = [e for h, e in first.items() if h[1:] not in too_long]
             if not entries:
                 continue
             fasta = tmp / f"{name}.fasta"

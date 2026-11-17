@@ -490,6 +490,10 @@ def _species_alias_db(db: Path, seqidlist: Path | None) -> Path | None:
     if seqidlist is None or aliastool is None or seqidlist.suffix != ".bsl":
         return None
     alias = seqidlist.with_name(f"{db.name}_species")
+    # Run beside the list, naming it bare, so the alias records it relative
+    # to itself. Given a path, it recorded that path, which BLAST splits at a
+    # space: under a TMPDIR with one, no alias was made and J went
+    # unrestricted.
     done = _ncbi.run(
         [
             aliastool,
@@ -498,12 +502,13 @@ def _species_alias_db(db: Path, seqidlist: Path | None) -> Path | None:
             "-dbtype",
             "prot",
             "-seqidlist",
-            seqidlist,
+            seqidlist.name,
             "-out",
-            alias,
+            alias.name,
             "-title",
             alias.name,
-        ]
+        ],
+        cwd=seqidlist.parent,
     )
     return alias if done.returncode == 0 and alias.with_suffix(".pal").is_file() else None
 

@@ -662,3 +662,55 @@ def test_a_query_missing_from_the_output_fails_the_run(tool, monkeypatch, tmp_pa
     run = igblast._run_igblastp_once if tool == "igblastp" else igblast._run_igblastn_once
     with pytest.raises(GracerError, match=rf"{tool} reported 0 of 1 queries:\n.*NULL pointer"):
         run(query, tmp_path, "Ig", "human")
+
+
+def test_an_id_too_long_for_makeblastdb_is_left_out_not_the_database(tmp_path):
+    """makeblastdb refuses an id over 50 characters, and the whole database
+    with it: one long custom FASTA species label failed every IgBLAST
+    database of the build. The real tool, since the limit is its."""
+    import os
+
+    from gracer import _ncbi
+    from gracer.exceptions import GracerWarning
+    from gracer.germline_db.builder import igblast as builder
+
+    makeblastdb = _ncbi.find_tool("makeblastdb")
+    if makeblastdb is None:
+        if os.environ.get("GRACER_REQUIRE_IGBLAST") == "1":
+            pytest.fail("GRACER_REQUIRE_IGBLAST=1 but makeblastdb is not on PATH")
+        pytest.skip("makeblastdb not on PATH")
+    long_id = "Mus_musculus_humanised_heavy_and_light_IGKV2-7-2*01"
+    entries = [
+        f">{long_id}\nDIVMTQSPLSLPVTPGEPASISC",
+        ">Homo_sapiens_IGKV1-5*01\nDIQMTQSPSTLSASVGDRVTITC",
+    ]
+    with pytest.warns(GracerWarning, match=r"left 1 V allele\(s\) out.*humanised"):
+        builder._run_makeblastdb(makeblastdb, [(entries, "V")], tmp_path, "prot")
+    assert (tmp_path / "V.pin").exists() or (tmp_path / "V.pdb").exists()
+    assert long_id not in (tmp_path / "V.fasta").read_text()
+
+
+def test_makeblastdb_builds_under_a_tmpdir_with_a_space(tmp_path, monkeypatch):
+    """BLAST+ 2.16.0's makeblastdb fails ("Database memory map file error")
+    in a directory whose path has a space, so such a TMPDIR cost the build
+    its IgBLAST databases. The real tool, since the failure is its."""
+    import os
+    import tempfile
+
+    from gracer import _ncbi
+    from gracer.germline_db.builder import igblast as builder
+
+    makeblastdb = _ncbi.find_tool("makeblastdb")
+    if makeblastdb is None:
+        if os.environ.get("GRACER_REQUIRE_IGBLAST") == "1":
+            pytest.fail("GRACER_REQUIRE_IGBLAST=1 but makeblastdb is not on PATH")
+        pytest.skip("makeblastdb not on PATH")
+    spaced = tmp_path / "t mp"
+    spaced.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(spaced))
+    out = tmp_path / "out"
+    out.mkdir()
+    builder._run_makeblastdb(
+        makeblastdb, [([">Homo_sapiens_IGKV1-5*01\nDIQMTQSPSTLSASVGDRVTITC"], "V")], out, "prot"
+    )
+    assert (out / "V.pdb").exists()

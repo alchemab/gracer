@@ -1876,3 +1876,29 @@ def test_a_build_forgets_the_release_listings(monkeypatch):
     assert _http.list_archive_dirs.cache_info().currsize == 1
     pipeline._clear_download_caches()
     assert _http.list_archive_dirs.cache_info().currsize == 0
+
+
+def test_list_species_does_not_say_an_unreachable_source_lacks_the_species(monkeypatch, capsys):
+    """ "no label contains 'rattus'" was printed under a source that could
+    not be reached, as if it had answered without the species."""
+    from gracer.germline_db.sources import list_available
+
+    def down(*_a, **_k):
+        raise RuntimeError("unreachable")
+
+    for name in ("list_ogrdb_available", "list_genedb_available", "list_vquest_available"):
+        monkeypatch.setattr(list_available, name, down)
+    assert not list_available.print_available_species(query="rattus")
+    out = capsys.readouterr().out
+    assert out.count("Could not") == 3
+    assert "no label contains" not in out
+
+
+def test_list_species_says_a_source_that_answered_lacks_the_species(monkeypatch, capsys):
+    from gracer.germline_db.sources import list_available
+
+    monkeypatch.setattr(list_available, "list_ogrdb_available", lambda *_a, **_k: [])
+    monkeypatch.setattr(list_available, "list_genedb_available", lambda *_a, **_k: ("d", []))
+    monkeypatch.setattr(list_available, "list_vquest_available", lambda *_a, **_k: ("r", []))
+    assert list_available.print_available_species(query="rattus")
+    assert capsys.readouterr().out.count("no label contains 'rattus'") == 3

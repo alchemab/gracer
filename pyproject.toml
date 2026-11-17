@@ -11,7 +11,10 @@ license = "BSD-3-Clause"
 authors = [
     { name = "Aretas Gaspariunas", email = "aretas.gaspariunas@alchemab.com" },
 ]
-requires-python = ">=3.12"
+# Capped at the newest Python numba ships wheels for (numba 0.66: 3.14).
+# Without the cap, uv picks a newer Python and fails building llvmlite from
+# source. Raise it with the numba pin.
+requires-python = ">=3.12,<3.15"
 classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",

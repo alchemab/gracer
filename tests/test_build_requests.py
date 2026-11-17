@@ -134,6 +134,22 @@ class TestExpandSpecies:
         # One species-list call, not a set listing per species.
         assert sources["ogrdb_sets"] == 0
 
+    def test_ogrdb_down_does_not_fail_a_species_genedb_supplies(self, sources, monkeypatch):
+        """The hint was the only OGRDB call, and its failure failed the build."""
+        import requests
+
+        from gracer.germline_db.sources import ogrdb
+
+        def down():
+            sources["ogrdb_species"] += 1
+            raise requests.ConnectionError("down")
+
+        monkeypatch.setattr(ogrdb, "list_ogrdb_species", down)
+        out = _expand(["Macaca mulatta", "Rattus norvegicus"])
+        assert [label for label, _, _ in out["gene_db"]] == ["Macaca mulatta", "Rattus norvegicus"]
+        # Not retried for the second species.
+        assert sources["ogrdb_species"] == 1
+
     def test_explicit_locus_no_source_has_warns(self, sources):
         with pytest.warns(GracerWarning, match="no source has both V and J genes for Rattus"):
             _expand([{"label": "Rattus norvegicus", "loci": ["IGH", "TRG"]}])

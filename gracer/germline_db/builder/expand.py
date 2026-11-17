@@ -15,6 +15,7 @@ listing the V-QUEST release.
 
 from typing import Any
 
+from gracer.exceptions import DatabaseError
 from gracer.germline_db.builder._common import _fail, _report, _warn
 from gracer.germline_db.builder.config import (
     _PINNED_GENEDB_VERSION,
@@ -41,6 +42,7 @@ class _Availability:
         self._ogrdb_ids: dict[str, str] | None = None
         self._ogrdb_loci: dict[str, set[str]] = {}
         self._vquest: dict[str, set[str]] | None = None
+        self._ogrdb_hint_failed = False
 
     def loci(self, source: str, label: str) -> set[str] | None:
         if source == "gene_db":
@@ -52,6 +54,18 @@ class _Availability:
     def ogrdb_carries(self, label: str) -> bool:
         """Whether OGRDB has *label*, from its species list alone."""
         return label in self._ogrdb_species()
+
+    def ogrdb_hint(self, label: str) -> bool:
+        """:meth:`ogrdb_carries` for a hint only: False, and no further tries,
+        when OGRDB cannot be listed, so an outage does not fail a build that
+        takes nothing from it."""
+        if self._ogrdb_hint_failed:
+            return False
+        try:
+            return self.ogrdb_carries(label)
+        except DatabaseError:
+            self._ogrdb_hint_failed = True
+            return False
 
     def labels(self) -> set[str]:
         """Every label any source carries, for suggestions."""
@@ -185,7 +199,7 @@ def expand_species(cfg: dict[str, Any], latest: bool) -> None:
         line = f"  {label}: " + ("; ".join(parts) or "nothing")
         # The default order puts GENE-DB first; OGRDB curates differently and
         # can be the better set (rhesus), so say it is there to choose.
-        if not override and "gene_db" in assigned and available.ogrdb_carries(label):
+        if not override and "gene_db" in assigned and available.ogrdb_hint(label):
             line += f" [dim](OGRDB also has {label}: add source: ogrdb to use it)[/dim]"
         _report(line)
         if missing and explicit:

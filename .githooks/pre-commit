@@ -11,15 +11,26 @@ ruff=.venv/bin/ruff
     exit 1
 }
 
+# Split the file list on newlines only (names may hold spaces), with globbing
+# off and git's quoting of unusual names off, so each name arrives verbatim.
+# Markdown is format-checked too: ruff formats its Python code blocks, and
+# CI's `ruff format --check .` covers them; `ruff check` lints Python only.
 failed=
-for f in $(git diff --cached --name-only --diff-filter=ACMR -- '*.py'); do
+IFS='
+'
+set -f
+for f in $(git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR -- '*.py' '*.md'); do
     if ! git show ":$f" | "$ruff" format --check --quiet --stdin-filename "$f" - >/dev/null 2>&1; then
         echo "pre-commit: $f is not formatted" >&2
         failed=1
     fi
-    if ! git show ":$f" | "$ruff" check --quiet --stdin-filename "$f" - >&2; then
-        failed=1
-    fi
+    case $f in
+    *.py)
+        if ! git show ":$f" | "$ruff" check --quiet --stdin-filename "$f" - >&2; then
+            failed=1
+        fi
+        ;;
+    esac
 done
 
 if [ -n "$failed" ]; then

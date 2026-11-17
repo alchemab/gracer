@@ -307,6 +307,7 @@ def fetch_species(
     version: str | int = "latest",
     entries: list[_Entry] | None = None,
     pinned_set_versions: dict[str, int] | None = None,
+    closed: dict[_Entry, frozenset[str]] | None = None,
     nt_buckets: "Buckets | None" = None,
     species_id: str | None = None,
     set_origins: dict[str, tuple[str, str]] | None = None,
@@ -326,6 +327,9 @@ def fetch_species(
     *pinned_set_versions* – germline_set_name → pinned version, taking priority
                             over *version*.  Intended for reproducing a previous
                             build from a resolved config.
+    *closed*            – entry → the only sets it fetches: a lockfile entry
+                          pins every set its build took, so a set it does not
+                          name was left out (a ``version: N`` the set lacks).
     *species_id*        – OGRDB's id for *species_label*, when the caller already
                           has the species list; looked up otherwise.
     *set_origins*       – if given, filled with germline_set_name → (its
@@ -396,15 +400,19 @@ def fetch_species(
             continue
 
         subgroup = (gset_meta.get("species_subgroup") or "").strip()
-        if not any(_asks_for(entry, subgroup, locus[:3]) for entry in entries):
+        gset_id = gset_meta["germline_set_id"]
+        set_name = gset_meta.get("germline_set_name", gset_id)
+        askers = [e for e in entries if _asks_for(e, subgroup, locus[:3])]
+        if not askers:
+            continue
+        if closed and all(e in closed and set_name not in closed[e] for e in askers):
+            seen_loci.add(locus)  # OGRDB has it; the lockfile left it out
             continue
         if supplied and (species_key, chain) in supplied:
             skipped.append((species_key, chain))
             seen_loci.add(locus)  # OGRDB has it, so no missing-locus warning
             continue
 
-        gset_id = gset_meta["germline_set_id"]
-        set_name = gset_meta.get("germline_set_name", gset_id)
         set_ver = _resolve_set_version(gset_id, set_name, version, pinned_set_versions)
         if set_ver is None:
             continue
@@ -728,12 +736,24 @@ def main(
                     )
                 pinned[name] = ver
                 pinned_by.setdefault(name, entry)
+        # An entry with pins fetches only the sets they name, so a set its
+        # build skipped stays out of the rebuild. Closed only when the
+        # entries a bare one covers are all pinned too; any open one asks
+        # for its sets as before.
+        closed: dict[_Entry, frozenset[str]] = {}
+        for entry in entries:
+            covered = [
+                r for r in requested if r == entry or (entry[0] is None and r[1] == entry[1])
+            ]
+            if all((label, r) in pins for r in covered):
+                closed[entry] = frozenset().union(*(pins[(label, r)] for r in covered))
         set_origins: dict[str, tuple[str, str]] = {}
         buckets, set_vers = fetch_species(
             label,
             version=version,
             entries=entries,
             pinned_set_versions=pinned or None,
+            closed=closed or None,
             nt_buckets=all_nt_buckets if nt_output_dir is not None else None,
             species_id=species_ids.get(label),
             set_origins=set_origins,

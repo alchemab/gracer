@@ -175,8 +175,9 @@ def list_releases() -> list[tuple[str, str]]:
 
 
 # A release directory's full name, which a lockfile records: a build pinned
-# by it needs no GitHub API call to find its release.
-_RELEASE_DIR = re.compile(r"\d{4}-\d{2}-\d{2}_GENEDB_[\w.-]+")
+# by it needs no GitHub API call to find its release. Releases before
+# 2022-11 are named _WBM_ or _JH-GeneDL_ rather than _GENEDB_.
+_RELEASE_DIR = re.compile(r"\d{4}-\d{2}-\d{2}_[A-Za-z-]+_[\w.-]+")
 
 
 def resolve_release(date: str | None = None) -> str:
@@ -639,6 +640,29 @@ def _by_version(species: list[Any]) -> dict[str, list[dict[str, Any]]]:
     return grouped
 
 
+def _check_one_release_per_locus(
+    per_release: "dict[str, dict[str, frozenset[str] | None]]",
+) -> None:
+    """Fail when two releases are asked for the same chain of one label:
+    the build would hold both releases' alleles under one locus."""
+    seen: dict[str, list[tuple[str, frozenset[str] | None]]] = defaultdict(list)
+    for release, label_chains in per_release.items():
+        for label, chains in label_chains.items():
+            for other, other_chains in seen[label]:
+                # None asks for every chain the species has.
+                if chains is None or other_chains is None:
+                    which = "every locus"
+                elif chains & other_chains:
+                    which = ", ".join(sorted(CHAIN_TYPE_TO_LOCUS[c] for c in chains & other_chains))
+                else:
+                    continue
+                raise ValueError(
+                    f"IMGT/GENE-DB {label!r} is asked for at two releases, {other} and "
+                    f"{release}, for {which}; pin each locus to one release."
+                )
+            seen[label].append((release, chains))
+
+
 def main(
     species: list[dict[str, Any]] | None = None,
     *,
@@ -662,29 +686,26 @@ def main(
     nt_buckets: Buckets | None = {} if nt_output_dir is not None else None
     carried: set[str] = set()
 
-    def fetch_release(
-        version: str,
-        label_chains: "dict[str, frozenset[str] | None] | None",
-    ) -> str:
-        """Download one release and bucket its matching records; returns
-        the release's directory name, which pins it with no API call."""
-        release_dir = resolve_release(None if version == "latest" else version)
-        _accumulate_buckets(
-            download_nt_fasta(release_dir), label_chains, aa_buckets, nt_buckets, carried
-        )
-        return release_dir
-
     if not species:
-        resolved_date = fetch_release("latest", None)
+        resolved_date = resolve_release(None)
+        _accumulate_buckets(download_nt_fasta(resolved_date), None, aa_buckets, nt_buckets, carried)
         _write_buckets(aa_buckets, output_dir, nt_buckets, nt_output_dir)
         _report("Done.")
         return [{"label": "*", "version": resolved_date}]
 
     label_chains = _label_chains(species)
-    resolved: dict[str, str] = {  # requested_version → resolved_date
-        version: fetch_release(version, {e["label"]: label_chains[e["label"]] for e in entries})
-        for version, entries in _by_version(species).items()
-    }
+    # requested version → release directory, which pins it with no API call
+    resolved: dict[str, str] = {}
+    by_release: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for version, entries in _by_version(species).items():
+        resolved[version] = resolve_release(None if version == "latest" else version)
+        by_release[resolved[version]].extend(entries)
+    # Each release supplies only the chains its own entries ask for: chains
+    # merged across releases took every locus from each, two releases mixed.
+    per_release = {release: _label_chains(entries) for release, entries in by_release.items()}
+    _check_one_release_per_locus(per_release)
+    for release, chains in per_release.items():
+        _accumulate_buckets(download_nt_fasta(release), chains, aa_buckets, nt_buckets, carried)
 
     # A locus without V or J is warned about by the build, once every source
     # has written (warn_unbuildable): a lower-priority one may supply it.

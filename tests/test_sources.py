@@ -101,6 +101,49 @@ class TestFetchSpeciesFailuresAreFatal:
             ogrdb.fetch_species("Homo sapiens", species_id="1")
 
 
+class TestPinnedEntryFetchesOnlyItsSets:
+    """A `version: 5` build skips a set that stops at v4; its lockfile pins
+    only the sets it took, and the rebuild fetched the skipped one at latest."""
+
+    _SETS = [
+        {"germline_set_id": "H", "germline_set_name": "Human IGH", "locus": "IGH"},
+        {"germline_set_id": "L", "germline_set_name": "Human IGL", "locus": "IGL"},
+    ]
+
+    @pytest.fixture
+    def fetched(self, monkeypatch):
+        from gracer.germline_db.sources import ogrdb
+
+        calls: list[tuple[str, str]] = []
+
+        def get_set(set_id, version):
+            calls.append((set_id, version))
+            return {"GermlineSet": [{"allele_descriptions": []}]}
+
+        monkeypatch.setattr(
+            ogrdb, "list_ogrdb_species", lambda: [{"label": "Homo sapiens", "id": "1"}]
+        )
+        monkeypatch.setattr(ogrdb, "list_germline_sets", lambda _id: [dict(s) for s in self._SETS])
+        monkeypatch.setattr(
+            ogrdb, "get_germline_set_versions", lambda i: [1, 2, 3, 4] + [5] * (i == "H")
+        )
+        monkeypatch.setattr(ogrdb, "get_germline_set", get_set)
+        monkeypatch.setattr(ogrdb, "_fetch_gapped_fasta", lambda *_a: {})
+        return ogrdb, calls
+
+    def test_a_set_the_lockfile_does_not_pin_is_not_fetched(self, fetched, tmp_path):
+        ogrdb, calls = fetched
+        entry = {"label": "Homo sapiens", "set_versions": {"Human IGH": 5}}
+        ogrdb.main(species=[entry], output_dir=tmp_path, nt_output_dir=tmp_path)
+        assert calls == [("H", "5")]
+
+    def test_an_unpinned_entry_beside_it_still_fetches_every_set(self, fetched, tmp_path):
+        ogrdb, calls = fetched
+        pinned = {"label": "Homo sapiens", "loci": ["IGH"], "set_versions": {"Human IGH": 5}}
+        ogrdb.main(species=[pinned, "Homo sapiens"], output_dir=tmp_path, nt_output_dir=tmp_path)
+        assert sorted(calls) == [("H", "5"), ("L", "4")]
+
+
 class TestFetchSpeciesOmittedAlleles:
     """An allele OGRDB lists without a usable sequence (a V with no gapped
     record) cannot be built; leaving it out must not go unnoticed."""
@@ -984,6 +1027,56 @@ class TestFetchGenedbMainReturnShape:
         assert out == [{"label": "Mus musculus", "version": "2026-05-11_stub"}]
 
 
+class TestOneLabelAtTwoReleases:
+    """Human IG at one release beside human TCR at another (a preset plus a
+    `--latest` add) took IG and TCR from both releases, mixing them."""
+
+    @pytest.fixture
+    def asked(self, monkeypatch):
+        from gracer.germline_db.sources import genedb as fetch_genedb
+
+        asked: dict[str, object] = {}
+        monkeypatch.setattr(fetch_genedb, "resolve_release", lambda v: f"rel-{v}")
+        monkeypatch.setattr(fetch_genedb, "download_nt_fasta", lambda d: d)
+        monkeypatch.setattr(
+            fetch_genedb,
+            "_accumulate_buckets",
+            lambda text, chains, *_a: asked.update({text: chains}),
+        )
+        monkeypatch.setattr(fetch_genedb, "_write_buckets", lambda *a, **k: None)
+        monkeypatch.setattr(fetch_genedb, "_check_labels_carried", lambda *a, **k: None)
+        return asked
+
+    def test_each_release_supplies_only_its_own_loci(self, asked, tmp_path):
+        from gracer.germline_db.sources import genedb as fetch_genedb
+
+        fetch_genedb.main(
+            species=[
+                {"label": "Homo sapiens", "loci": ["IGH"], "version": "A"},
+                {"label": "Homo sapiens", "loci": ["TRB"], "version": "B"},
+            ],
+            output_dir=tmp_path,
+        )
+        assert asked == {
+            "rel-A": {"Homo sapiens": frozenset({"H"})},
+            "rel-B": {"Homo sapiens": frozenset({"B"})},
+        }
+
+    @pytest.mark.parametrize("second_loci", [["IGH", "IGK"], None])
+    def test_one_locus_at_two_releases_fails(self, asked, tmp_path, second_loci):
+        from gracer.germline_db.sources import genedb as fetch_genedb
+
+        second = {"label": "Homo sapiens", "version": "B"}
+        if second_loci:
+            second["loci"] = second_loci
+        with pytest.raises(ValueError, match="two releases, rel-A and rel-B, for (IGH|every)"):
+            fetch_genedb.main(
+                species=[{"label": "Homo sapiens", "loci": ["IGH"], "version": "A"}, second],
+                output_dir=tmp_path,
+            )
+        assert asked == {}  # nothing downloaded
+
+
 def test_archive_listing_is_fetched_once_per_process():
     """Every build lists the archive, even a pinned one; unauthenticated GitHub
     API calls are limited to 60 an hour, so the listing must be cached."""
@@ -1079,6 +1172,17 @@ class TestResolveRelease:
             "202631-1",
         )
         assert genedb.resolve_release("2026-09-14_GENEDB_202637-7") == "2026-09-14_GENEDB_202637-7"
+        # Archive releases before 2022-11 carry other prefixes; a build from
+        # one records its name in the lockfile all the same.
+        assert genedb.resolve_release("2019-07-03_WBM_201926-0") == "2019-07-03_WBM_201926-0"
+
+    def test_an_old_release_directory_passes_validation(self):
+        from gracer.germline_db.builder.config import _validate_build_config
+
+        for release in ("2019-07-03_WBM_201926-0", "2022-01-17_JH-GeneDL_20222-7"):
+            _validate_build_config(
+                {"gene_db": {"species": [{"label": "Homo sapiens", "version": release}]}}
+            )
 
     def test_unknown_pin_raises(self):
         from gracer.germline_db.sources import vquest as fetch_vquest

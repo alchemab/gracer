@@ -134,6 +134,22 @@ class TestExpandSpecies:
         # One species-list call, not a set listing per species.
         assert sources["ogrdb_sets"] == 0
 
+    def test_ogrdb_down_does_not_fail_a_species_genedb_supplies(self, sources, monkeypatch):
+        """The hint was the only OGRDB call, and its failure failed the build."""
+        import requests
+
+        from gracer.germline_db.sources import ogrdb
+
+        def down():
+            sources["ogrdb_species"] += 1
+            raise requests.ConnectionError("down")
+
+        monkeypatch.setattr(ogrdb, "list_ogrdb_species", down)
+        out = _expand(["Macaca mulatta", "Rattus norvegicus"])
+        assert [label for label, _, _ in out["gene_db"]] == ["Macaca mulatta", "Rattus norvegicus"]
+        # Not retried for the second species.
+        assert sources["ogrdb_species"] == 1
+
     def test_explicit_locus_no_source_has_warns(self, sources):
         with pytest.warns(GracerWarning, match="no source has both V and J genes for Rattus"):
             _expand([{"label": "Rattus norvegicus", "loci": ["IGH", "TRG"]}])
@@ -313,6 +329,16 @@ class TestStrains:
             )
 
 
+def _sha(text: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+# The installed test database's files, and their hashes.
+_INSTALLED_HASHES = {"hmm_sha256": _sha("old hmm"), "database_sha256": _sha("old db")}
+
+
 class TestRerunsAndAdds:
     """A rerun of the installed database's request needs no --force, and an
     identical result is not reinstalled."""
@@ -324,7 +350,8 @@ class TestRerunsAndAdds:
         db = tmp_path / "db"
         (db / "hmms").mkdir(parents=True)
         (db / "hmms" / "germline.hmm").write_text("old hmm")
-        (db / "build_info.yml").write_text(yaml.dump({"hmm_sha256": "a" * 64}))
+        (db / "database.json").write_text("old db")
+        (db / "build_info.yml").write_text(yaml.dump(_INSTALLED_HASHES))
         for module in (pipeline, lockfile):
             monkeypatch.setattr(module, "_DB_DIR", db)
         monkeypatch.setattr(pipeline, "_INSTALL_MARKER", db / ".install-incomplete")
@@ -336,7 +363,7 @@ class TestRerunsAndAdds:
         from gracer.germline_db.builder.config import _expand_presets
 
         lock = _canonical(_expand_presets(presets), False)
-        lock["build_info"] = {"hmm_sha256": "a" * 64, "database_sha256": "b" * 64}
+        lock["build_info"] = dict(_INSTALLED_HASHES)
         (db / _LOCKFILE_NAME).write_text(yaml.dump(lock))
 
     def test_preset_rerun_is_a_no_op_without_downloading(self, db, monkeypatch):
@@ -352,6 +379,34 @@ class TestRerunsAndAdds:
         pipeline._build_database(presets=["antibody"], reporter=lines.append)
         assert any("Already installed" in line for line in lines)
         assert (db / "hmms" / "germline.hmm").read_text() == "old hmm"
+
+    def test_a_damaged_database_is_rebuilt_by_a_rerun(self, db, monkeypatch):
+        """A rerun matched the lockfile alone, so a truncated HMM file or a
+        lost database.json was reported as "nothing to do"."""
+        from gracer.exceptions import GracerWarning
+        from gracer.germline_db.builder import pipeline
+
+        self._install_lock(db, ["antibody"])
+        (db / "database.json").unlink()
+        self._stub_identical_build(monkeypatch)
+        installed = []
+        monkeypatch.setattr(pipeline, "_write_lockfile", lambda *_args: None)
+        monkeypatch.setattr(pipeline, "_build_igblast_dbs", lambda _tmp: None)
+        monkeypatch.setattr(pipeline, "_install", lambda tmp: installed.append(tmp))
+        monkeypatch.setattr(pipeline, "_keep_replaced_lockfile", lambda *_args: None)
+        monkeypatch.setattr(pipeline, "_forget_loaded_database", lambda: None)
+        with pytest.warns(GracerWarning, match="do not match its lockfile"):
+            pipeline._build_database(presets=["antibody"], reporter=lambda _line: None)
+        # Installed, though the rebuild has the lockfile's hashes.
+        assert installed
+
+    def test_an_edited_hmm_file_is_not_a_rerun(self, db):
+        from gracer.germline_db.builder import pipeline
+
+        self._install_lock(db, ["antibody"])
+        assert pipeline._installed_intact(pipeline._installed_lockfile())
+        (db / "hmms" / "germline.hmm").write_text("old hm")
+        assert not pipeline._installed_intact(pipeline._installed_lockfile())
 
     def test_a_rerun_needs_neither_the_lock_nor_write_access(self, db):
         # Job-array reruns used to fight over the lock, and a read-only
@@ -420,7 +475,7 @@ class TestRerunsAndAdds:
         monkeypatch.setattr(
             pipeline,
             "_hash_build",
-            lambda _tmp: {"hmm_sha256": "a" * 64, "database_sha256": "b" * 64},
+            lambda _tmp: dict(_INSTALLED_HASHES),
         )
 
     def test_force_reinstalls_an_identical_build(self, db, monkeypatch):
@@ -451,7 +506,7 @@ class TestRerunsAndAdds:
         monkeypatch.setattr(
             pipeline,
             "_hash_build",
-            lambda _tmp: {"hmm_sha256": "a" * 64, "database_sha256": "b" * 64},
+            lambda _tmp: dict(_INSTALLED_HASHES),
         )
 
         def no_install(*_args):

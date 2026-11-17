@@ -1505,6 +1505,20 @@ class TestDownloadCache:
         assert _http.cached_text("k", lambda: "fresh") == "fresh"
         assert _http.cached_text("k", lambda: "unused") == "fresh"
 
+    def test_an_empty_entry_is_a_miss_and_empty_text_is_not_kept(self, tmp_path, monkeypatch):
+        """A zero-byte entry was served as valid, empty content (review M15)."""
+        import gzip
+
+        from gracer.germline_db.sources import _http
+
+        monkeypatch.setenv("GRACER_CACHE_DIR", str(tmp_path))
+        (tmp_path / "k.gz").write_bytes(b"")
+        assert _http.cached_text("k", lambda: "fresh") == "fresh"
+        (tmp_path / "e.gz").write_bytes(gzip.compress(b""))
+        assert _http.cached_text("e", lambda: "fresh") == "fresh"
+        assert _http.cached_text("n", lambda: "") == ""
+        assert not (tmp_path / "n.gz").exists()
+
     def test_empty_setting_turns_it_off(self, tmp_path, monkeypatch):
         from gracer.germline_db.sources import _http
 

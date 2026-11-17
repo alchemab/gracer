@@ -104,13 +104,18 @@ def _cache_path(key: str) -> Path | None:
 
 
 def _read_cache(path: Path | None) -> str | None:
-    """The text cached at *path*; None when absent or unreadable."""
+    """The text cached at *path*; None when absent, unreadable or empty.
+
+    gzip's CRC rejects a truncated or corrupted entry. An empty one (a
+    zero-byte file, or empty text) is a miss too: it was never a release.
+    """
     if path is None or not path.is_file():
         return None
     try:
-        return gzip.decompress(path.read_bytes()).decode("utf-8")
+        text = gzip.decompress(path.read_bytes()).decode("utf-8")
     except (OSError, EOFError, zlib.error, UnicodeDecodeError):
         return None
+    return text or None
 
 
 def _write_cache(path: Path | None, text: str) -> None:
@@ -136,13 +141,14 @@ def cached_text(key: str, fetch: Callable[[], str | None]) -> str | None:
     Only for content that cannot change once published: a germline release
     file, a release's file listing, an OGRDB set at a fixed version. A cached
     copy makes a rebuild work offline and costs no GitHub API call. Nothing is
-    kept for a None (a 404); an entry that will not read is fetched again.
+    kept for a None (a 404) or empty text; an entry that will not read is
+    fetched again.
     """
     path = _cache_path(key)
     text = _read_cache(path)
     if text is None:
         text = fetch()
-        if text is not None:
+        if text:
             _write_cache(path, text)
     return text
 

@@ -1,3 +1,4 @@
+import re
 from enum import Enum
 from pathlib import Path
 from typing import Annotated
@@ -45,10 +46,23 @@ db_app = typer.Typer(
 )
 
 
+# The styles the build's progress lines use. Anything else in brackets is
+# data (a path, a label) and is printed as written.
+_OWN_MARKUP = re.compile(r"\[/?(?:bold cyan|bold green|bold red|bold|dim|yellow|green|red|cyan)\]")
+
+
 def _report(message: str) -> None:
     """Build progress, unwrapped: the lines carry URLs and paths, which a
-    hard wrap at the terminal width (80 columns when piped) breaks mid-word."""
-    _console.print(message, soft_wrap=True)
+    hard wrap at the terminal width (80 columns when piped) breaks mid-word.
+
+    Only gracer's own style tags are read as markup: a path printed in a line
+    was markup too, so "data/[run1]/x.fa" lost its "[run1]" and a "[/x]"
+    segment raised MarkupError."""
+    parts, end = [], 0
+    for tag in _OWN_MARKUP.finditer(message):
+        parts += [escape(message[end : tag.start()]), tag.group()]
+        end = tag.end()
+    _console.print("".join([*parts, escape(message[end:])]), soft_wrap=True)
 
 
 _BuildConfigOpt = Annotated[

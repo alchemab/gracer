@@ -1026,3 +1026,15 @@ def test_version_without_installed_metadata():
     pyproject = (Path(__file__).parent.parent / "pyproject.toml").read_text()
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == tomllib.loads(pyproject)["project"]["version"]
+
+
+def test_build_lines_print_brackets_in_paths_as_written(capsys):
+    """Build lines were read whole as markup: a "[run1]" segment of a path
+    vanished and a "[/x]" one raised MarkupError."""
+    from gracer.cli.db import _report
+
+    _report(
+        "[bold cyan]\\[1d/5][/bold cyan] [yellow]Warning:[/yellow] /data/[run1]/x.fa, /a/[/x]/b.fa"
+    )
+    out = capsys.readouterr().out
+    assert "[1d/5] Warning: /data/[run1]/x.fa, /a/[/x]/b.fa" in out

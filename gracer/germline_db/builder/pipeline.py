@@ -279,10 +279,14 @@ def _comparable(cfg: dict[str, Any]) -> tuple[Any, ...]:
 
 def _clear_download_caches() -> None:
     """Free the GENE-DB release a build cached (tens of MB), so a notebook
-    that builds and then numbers does not keep it."""
+    that builds and then numbers does not keep it, and forget the release
+    listings, so the next build in a long-lived process sees new releases."""
     genedb = sys.modules.get("gracer.germline_db.sources.genedb")
     if genedb is not None:
         genedb.download_nt_fasta.cache_clear()
+    http = sys.modules.get("gracer.germline_db.sources._http")
+    if http is not None:
+        http.list_archive_dirs.cache_clear()
 
 
 @contextmanager

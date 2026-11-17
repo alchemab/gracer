@@ -1709,3 +1709,21 @@ def test_retry_after_is_capped():
     assert _http._retry.new(total=1).get_retry_after(resp) == _http._MAX_RETRY_AFTER
     short = HTTPResponse(status=429, headers={"Retry-After": "2"})
     assert _http._retry.get_retry_after(short) == 2
+
+
+def test_a_build_forgets_the_release_listings(monkeypatch):
+    """In a long-lived process (a notebook) the listing was cached for good,
+    so a later --latest build never saw a newer release."""
+    from unittest import mock
+
+    from gracer.germline_db.builder import pipeline
+    from gracer.germline_db.sources import _http
+
+    resp = mock.Mock(json=lambda: [{"name": "r1", "type": "dir"}])
+    resp.raise_for_status = lambda: None
+    _http.list_archive_dirs.cache_clear()
+    with mock.patch.object(_http.session, "get", return_value=resp):
+        _http.list_archive_dirs("https://api.github.com/x")
+    assert _http.list_archive_dirs.cache_info().currsize == 1
+    pipeline._clear_download_caches()
+    assert _http.list_archive_dirs.cache_info().currsize == 0

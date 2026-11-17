@@ -662,8 +662,11 @@ def test_species_resolve_against_the_live_pinned_releases(species, expected):
         (b"presets: [antibody\n", "is not valid YAML"),
         (b"\xff\xfepresets: [antibody]\n", "is not UTF-8 text"),
         (b"presets: [antibody]\n---\npresets: [tcr]\n", "but found another document"),
+        # YAML keeps the last, so this built TCR alone without a word.
+        (b"presets: [antibody]\npresets: [tcr]\n", r"key 'presets' \(line 2\) twice"),
+        (b"gene_db:\n  species:\n    - label: Bos taurus\n      label: Ovis aries\n", "'label'"),
     ],
-    ids=["syntax", "utf16", "two_documents"],
+    ids=["syntax", "utf16", "two_documents", "repeated_key", "repeated_nested_key"],
 )
 def test_a_broken_config_fails_with_a_message(tmp_path, content, message):
     """Each was a traceback from yaml or the codec."""

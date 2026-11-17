@@ -99,8 +99,14 @@ def cache_dir() -> Path | None:
 
 
 def _cache_path(key: str) -> Path | None:
+    """Where *key* is kept, or None (not cached) when the cache is off or
+    *key* could leave it. Keys hold names from the network (an OGRDB set id
+    or version), so a ``..`` or empty part is refused, not resolved."""
     root = cache_dir()
-    return root / f"{key}.gz" if root else None
+    parts = key.replace("\\", "/").split("/")
+    if root is None or any(p in ("", ".", "..") for p in parts):
+        return None
+    return root.joinpath(*parts[:-1], f"{parts[-1]}.gz")
 
 
 def _read_cache(path: Path | None) -> str | None:

@@ -1551,6 +1551,22 @@ class TestDownloadCache:
         _http.cached_text("k", lambda: "x")
         assert (tmp_path / "k.gz").stat().st_mode & 0o777 == 0o644
 
+    @pytest.mark.parametrize(
+        "key", ["ogrdb/x/../../escaped/airr.json", "/abs/k", "a//b", "a/./b", "a\\..\\b"]
+    )
+    def test_a_key_that_could_leave_the_cache_is_not_cached(self, tmp_path, monkeypatch, key):
+        """Keys hold names from the network (an OGRDB set id or version);
+        '..' in one reached outside the cache directory."""
+        from gracer.germline_db.sources import _http
+
+        root = tmp_path / "cache"
+        monkeypatch.setenv("GRACER_CACHE_DIR", str(root))
+        calls = []
+        assert _http.cached_text(key, lambda: calls.append(1) or "x") == "x"
+        assert _http.cached_text(key, lambda: calls.append(1) or "x") == "x"
+        assert calls == [1, 1]
+        assert not list(tmp_path.rglob("*.gz"))
+
     def test_empty_setting_turns_it_off(self, tmp_path, monkeypatch):
         from gracer.germline_db.sources import _http
 

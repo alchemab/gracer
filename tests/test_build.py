@@ -1947,3 +1947,45 @@ def test_a_non_json_reply_names_the_host_the_source_uses(source, host):
     with pytest.raises(DatabaseError, match=f"reach {host}"):
         with _fetch_errors(source, source):
             raise json.JSONDecodeError("Expecting value", "<html>", 0)
+
+
+@pytest.mark.offline
+@pytest.mark.parametrize(
+    "status, token, hint",
+    [
+        (403, None, "set GITHUB_TOKEN"),
+        (429, "t", "GITHUB_TOKEN is set"),
+        (401, "t", "rejected GITHUB_TOKEN"),
+    ],
+)
+def test_a_github_refusal_mentions_the_token(monkeypatch, status, token, hint):
+    """A bare "403 Client Error" said nothing of the hourly limit or the fix."""
+    import requests
+
+    from gracer.germline_db.builder.steps import _fetch_errors
+
+    if token:
+        monkeypatch.setenv("GITHUB_TOKEN", token)
+    else:
+        monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    response = requests.Response()
+    response.status_code = status
+    response.url = "https://api.github.com/repos/x/y/contents/releases"
+    with pytest.raises(DatabaseError, match=hint):
+        with _fetch_errors("IMGT V-QUEST", "V-QUEST"):
+            raise requests.HTTPError(f"{status} Client Error", response=response)
+
+
+@pytest.mark.offline
+def test_a_refusal_from_another_host_gets_no_token_hint():
+    import requests
+
+    from gracer.germline_db.builder.steps import _fetch_errors
+
+    response = requests.Response()
+    response.status_code = 403
+    response.url = "https://ogrdb.airr-community.org/api/species"
+    with pytest.raises(DatabaseError) as caught:
+        with _fetch_errors("OGRDB", "OGRDB"):
+            raise requests.HTTPError("403 Client Error", response=response)
+    assert "GITHUB_TOKEN" not in str(caught.value)

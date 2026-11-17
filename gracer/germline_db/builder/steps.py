@@ -57,8 +57,34 @@ def _fetch_errors(reachable_as: str, failed_as: str) -> Iterator[None]:
         )
     except ValueError as exc:
         _fail(str(exc))
+    except requests.HTTPError as exc:
+        _fail(f"{failed_as} download failed: {exc}{_github_hint(exc)}")
     except (requests.RequestException, RuntimeError) as exc:
         _fail(f"{failed_as} download failed: {exc}")
+
+
+def _github_hint(exc: Any) -> str:
+    """What to do about a GitHub API refusal: a bare 401 or 403 said nothing
+    of the hourly limit or of GITHUB_TOKEN, the usual cause and the fix."""
+    import os
+
+    response = getattr(exc, "response", None)
+    url = getattr(response, "url", "") or ""
+    status = getattr(response, "status_code", None)
+    if "api.github.com" not in url or status not in (401, 403, 429):
+        return ""
+    if status == 401:
+        return "\nGitHub rejected GITHUB_TOKEN; check that it is valid, or unset it."
+    token = (
+        "GITHUB_TOKEN is set; it may lack access"
+        if os.environ.get("GITHUB_TOKEN")
+        else ("set GITHUB_TOKEN to a GitHub token (any, no scopes needed) for 5,000 an hour")
+    )
+    return (
+        "\nGitHub's API allows 60 requests an hour without a token, shared by "
+        f"everyone behind one IP address (a CI runner, a cluster); {token}. A pinned "
+        "build that has run once is cached and makes no API call."
+    )
 
 
 class _CustomFasta(NamedTuple):

@@ -13,18 +13,33 @@ import os
 import tempfile
 import zlib
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
+
+if TYPE_CHECKING:
+    from urllib3 import BaseHTTPResponse
 
 session = requests.Session()
 session.headers["User-Agent"] = "gracer-build"
 # A build makes many requests (OGRDB several per species), so one transient
 # failure (a dropped connection, a 5xx, a 429) should not abort it. Idempotent
 # methods only; the final response is returned for raise_for_status to judge.
-_retry = Retry(
+# A server's Retry-After is honoured up to this many seconds. GitHub's rate
+# limit can ask for hours, which a build used to sit through silently; capped,
+# the retries run out and the build reports the 429/503 instead.
+_MAX_RETRY_AFTER = 30.0
+
+
+class _CappedRetry(Retry):
+    def get_retry_after(self, response: "BaseHTTPResponse") -> float | None:
+        wait = super().get_retry_after(response)
+        return None if wait is None else min(wait, _MAX_RETRY_AFTER)
+
+
+_retry = _CappedRetry(
     total=3,
     backoff_factor=1.0,
     status_forcelist=(429, 500, 502, 503, 504),
@@ -99,18 +114,37 @@ def cache_dir() -> Path | None:
 
 
 def _cache_path(key: str) -> Path | None:
+    """Where *key* is kept, or None (not cached) when the cache is off or
+    *key* could leave it. Keys hold names from the network (an OGRDB set id
+    or version), so a ``..`` or empty part is refused, not resolved."""
     root = cache_dir()
-    return root / f"{key}.gz" if root else None
+    parts = key.replace("\\", "/").split("/")
+    if root is None or any(p in ("", ".", "..") for p in parts):
+        return None
+    return root.joinpath(*parts[:-1], f"{parts[-1]}.gz")
 
 
 def _read_cache(path: Path | None) -> str | None:
-    """The text cached at *path*; None when absent or unreadable."""
+    """The text cached at *path*; None when absent, unreadable or empty.
+
+    gzip's CRC rejects a truncated or corrupted entry. An empty one (a
+    zero-byte file, or empty text) is a miss too: it was never a release.
+    """
     if path is None or not path.is_file():
         return None
     try:
-        return gzip.decompress(path.read_bytes()).decode("utf-8")
+        text = gzip.decompress(path.read_bytes()).decode("utf-8")
     except (OSError, EOFError, zlib.error, UnicodeDecodeError):
         return None
+    return text or None
+
+
+# The process umask, read once at import (reading it means setting it, which
+# is not thread-safe later). Cache entries get the mode a plain open() would
+# give them: mkstemp makes them 0600, which locked other users out of a
+# cache shared through GRACER_CACHE_DIR.
+_UMASK = os.umask(0)
+os.umask(_UMASK)
 
 
 def _write_cache(path: Path | None, text: str) -> None:
@@ -124,27 +158,60 @@ def _write_cache(path: Path | None, text: str) -> None:
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
         with os.fdopen(fd, "wb") as handle:
             handle.write(gzip.compress(text.encode("utf-8"), compresslevel=6))
+        os.chmod(tmp, 0o666 & ~_UMASK)
         os.replace(tmp, path)
     except OSError:
         if tmp is not None:
             Path(tmp).unlink(missing_ok=True)
 
 
-def cached_text(key: str, fetch: Callable[[], str | None]) -> str | None:
+def cached_text(
+    key: str,
+    fetch: Callable[[], str | None],
+    check: Callable[[str], None] | None = None,
+) -> str | None:
     """*fetch*'s text, kept under *key* in :func:`cache_dir` for the next build.
 
     Only for content that cannot change once published: a germline release
     file, a release's file listing, an OGRDB set at a fixed version. A cached
     copy makes a rebuild work offline and costs no GitHub API call. Nothing is
-    kept for a None (a 404); an entry that will not read is fetched again.
+    kept for a None (a 404) or empty text; an entry that will not read is
+    fetched again.
+
+    *check* raises on text that is not what *key* names. A download that
+    fails it is not kept (a captive portal or proxy can answer 200 with its
+    own page, which would otherwise be served as the release on every later
+    build), and a kept entry that fails it is fetched again.
     """
     path = _cache_path(key)
     text = _read_cache(path)
+    if text is not None and check is not None:
+        try:
+            check(text)
+        except RuntimeError:
+            text = None
     if text is None:
         text = fetch()
-        if text is not None:
+        if text is not None and check is not None:
+            check(text)
+        if text:
             _write_cache(path, text)
     return text
+
+
+def fasta_check(url: str) -> Callable[[str], None]:
+    """A :func:`cached_text` check that the text from *url* is FASTA: empty,
+    or starting with a ``>`` record header."""
+
+    def check(text: str) -> None:
+        head = text.lstrip()
+        if head and not head.startswith(">"):
+            raise RuntimeError(
+                f"{url} did not return FASTA (it starts {head[:60]!r}); a proxy "
+                "or captive portal may have answered instead."
+            )
+
+    return check
 
 
 def last_good_text(key: str, fetch: Callable[[], str], what: str) -> str:

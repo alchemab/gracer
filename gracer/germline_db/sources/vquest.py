@@ -34,7 +34,14 @@ from ...loci import ALL_LOCI, LOCUS_TO_CHAIN
 from .. import key_to_label, label_to_key
 from ..builder._common import _report, _report_once
 from . import _pinned
-from ._http import _github_headers, cached_text, fetch_text, list_archive_dirs, session
+from ._http import (
+    _github_headers,
+    cached_text,
+    fasta_check,
+    fetch_text,
+    list_archive_dirs,
+    session,
+)
 from .genedb import (
     Buckets,
     Supplied,
@@ -164,9 +171,11 @@ def _download_fasta(release_dir: str, dir_name: str, ig_or_tr: str, gene_prefix:
 
     Files are stored gzipped in the archive; see :func:`._http.fetch_text`.
     """
+    url = _fasta_url(release_dir, dir_name, ig_or_tr, gene_prefix)
     return cached_text(
         f"vquest/{release_dir}/{dir_name}/{ig_or_tr}/{gene_prefix}.fasta",
-        lambda: fetch_text(_fasta_url(release_dir, dir_name, ig_or_tr, gene_prefix), timeout=30),
+        lambda: fetch_text(url, timeout=30),
+        fasta_check(url),
     )
 
 

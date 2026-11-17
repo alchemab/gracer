@@ -1505,6 +1505,68 @@ class TestDownloadCache:
         assert _http.cached_text("k", lambda: "fresh") == "fresh"
         assert _http.cached_text("k", lambda: "unused") == "fresh"
 
+    def test_a_portal_page_is_refused_and_not_kept(self, tmp_path, monkeypatch):
+        """A captive portal or proxy can answer 200 with its own page; kept,
+        it was served as the release on every later build (review M14)."""
+        from gracer.germline_db.sources import _http
+
+        monkeypatch.setenv("GRACER_CACHE_DIR", str(tmp_path))
+        check = _http.fasta_check("https://example/x.fasta")
+        portal = "<html><body>Sign in to the network</body></html>"
+        with pytest.raises(RuntimeError, match="did not return FASTA"):
+            _http.cached_text("k", lambda: portal, check)
+        assert not (tmp_path / "k.gz").exists()
+        assert _http.cached_text("k", lambda: ">a\nACGT\n", check) == ">a\nACGT\n"
+
+    def test_a_portal_page_kept_before_the_check_is_refetched(self, tmp_path, monkeypatch):
+        from gracer.germline_db.sources import _http
+
+        monkeypatch.setenv("GRACER_CACHE_DIR", str(tmp_path))
+        _http.cached_text("k", lambda: "<html>portal</html>")  # no check: kept
+        check = _http.fasta_check("https://example/x.fasta")
+        assert _http.cached_text("k", lambda: ">a\nAC\n", check) == ">a\nAC\n"
+        assert _http.cached_text("k", lambda: "unused", check) == ">a\nAC\n"
+
+    def test_an_empty_entry_is_a_miss_and_empty_text_is_not_kept(self, tmp_path, monkeypatch):
+        """A zero-byte entry was served as valid, empty content (review M15)."""
+        import gzip
+
+        from gracer.germline_db.sources import _http
+
+        monkeypatch.setenv("GRACER_CACHE_DIR", str(tmp_path))
+        (tmp_path / "k.gz").write_bytes(b"")
+        assert _http.cached_text("k", lambda: "fresh") == "fresh"
+        (tmp_path / "e.gz").write_bytes(gzip.compress(b""))
+        assert _http.cached_text("e", lambda: "fresh") == "fresh"
+        assert _http.cached_text("n", lambda: "") == ""
+        assert not (tmp_path / "n.gz").exists()
+
+    def test_entries_follow_the_umask_not_0600(self, tmp_path, monkeypatch):
+        """mkstemp makes files 0600, so a cache shared through
+        GRACER_CACHE_DIR was unreadable to every user but its writer."""
+        from gracer.germline_db.sources import _http
+
+        monkeypatch.setenv("GRACER_CACHE_DIR", str(tmp_path))
+        monkeypatch.setattr(_http, "_UMASK", 0o022)
+        _http.cached_text("k", lambda: "x")
+        assert (tmp_path / "k.gz").stat().st_mode & 0o777 == 0o644
+
+    @pytest.mark.parametrize(
+        "key", ["ogrdb/x/../../escaped/airr.json", "/abs/k", "a//b", "a/./b", "a\\..\\b"]
+    )
+    def test_a_key_that_could_leave_the_cache_is_not_cached(self, tmp_path, monkeypatch, key):
+        """Keys hold names from the network (an OGRDB set id or version);
+        '..' in one reached outside the cache directory."""
+        from gracer.germline_db.sources import _http
+
+        root = tmp_path / "cache"
+        monkeypatch.setenv("GRACER_CACHE_DIR", str(root))
+        calls = []
+        assert _http.cached_text(key, lambda: calls.append(1) or "x") == "x"
+        assert _http.cached_text(key, lambda: calls.append(1) or "x") == "x"
+        assert calls == [1, 1]
+        assert not list(tmp_path.rglob("*.gz"))
+
     def test_empty_setting_turns_it_off(self, tmp_path, monkeypatch):
         from gracer.germline_db.sources import _http
 
@@ -1532,6 +1594,21 @@ class TestDownloadCache:
         genedb.download_nt_fasta.cache_clear()
         assert genedb.download_nt_fasta("2026-09-14_GENEDB_test") == first
         genedb.download_nt_fasta.cache_clear()
+
+    def test_genedb_and_vquest_refuse_a_portal_page(self, tmp_path, monkeypatch):
+        from gracer.germline_db.sources import genedb, vquest
+
+        monkeypatch.setenv("GRACER_CACHE_DIR", str(tmp_path))
+        portal = lambda url, **kw: "<html>Sign in</html>"  # noqa: E731
+        monkeypatch.setattr(genedb, "fetch_text", portal)
+        monkeypatch.setattr(vquest, "fetch_text", portal)
+        genedb.download_nt_fasta.cache_clear()
+        with pytest.raises(RuntimeError, match="did not return FASTA"):
+            genedb.download_nt_fasta("2026-09-14_GENEDB_test")
+        genedb.download_nt_fasta.cache_clear()
+        with pytest.raises(RuntimeError, match="did not return FASTA"):
+            vquest._download_fasta("2026-08-17_VQUEST_test", "Homo_sapiens", "IG", "IGHV")
+        assert not list(tmp_path.rglob("*.gz"))
 
     def test_listing_falls_back_to_the_last_good_copy_only_when_unreachable(
         self, tmp_path, monkeypatch
@@ -1618,3 +1695,35 @@ class TestPinnedReleases:
         finally:
             vquest.list_release_files.cache_clear()
         assert seen and seen[0].endswith(f"/git/trees/{commit}:releases/{_PINNED_VQUEST_VERSION}")
+
+
+def test_retry_after_is_capped():
+    """GitHub's rate limit can ask for hours; a build sat through it
+    silently. Capped, the retries run out and the build reports the 429."""
+    from urllib3 import HTTPResponse
+
+    from gracer.germline_db.sources import _http
+
+    resp = HTTPResponse(status=429, headers={"Retry-After": "21600"})
+    assert _http._retry.get_retry_after(resp) == _http._MAX_RETRY_AFTER
+    assert _http._retry.new(total=1).get_retry_after(resp) == _http._MAX_RETRY_AFTER
+    short = HTTPResponse(status=429, headers={"Retry-After": "2"})
+    assert _http._retry.get_retry_after(short) == 2
+
+
+def test_a_build_forgets_the_release_listings(monkeypatch):
+    """In a long-lived process (a notebook) the listing was cached for good,
+    so a later --latest build never saw a newer release."""
+    from unittest import mock
+
+    from gracer.germline_db.builder import pipeline
+    from gracer.germline_db.sources import _http
+
+    resp = mock.Mock(json=lambda: [{"name": "r1", "type": "dir"}])
+    resp.raise_for_status = lambda: None
+    _http.list_archive_dirs.cache_clear()
+    with mock.patch.object(_http.session, "get", return_value=resp):
+        _http.list_archive_dirs("https://api.github.com/x")
+    assert _http.list_archive_dirs.cache_info().currsize == 1
+    pipeline._clear_download_caches()
+    assert _http.list_archive_dirs.cache_info().currsize == 0

@@ -44,7 +44,7 @@ from .._imgt import REGION_GENE, allele_loci, make_header
 from ..builder._common import _report, _report_once
 from ..translate import _d_six_frame, _j_frame, _translate, _translate_gapped_nt
 from . import _pinned
-from ._http import cached_text, fetch_text, list_archive_dirs
+from ._http import cached_text, fasta_check, fetch_text, list_archive_dirs
 
 
 def get_genedb_dataframe(
@@ -237,7 +237,7 @@ def download_nt_fasta(release_dir: str) -> str:
         return None
 
     # A release never changes, so the cached copy is the release.
-    text = cached_text(f"genedb/{release_dir}/{NT_FASTA_FILE}", fetch)
+    text = cached_text(f"genedb/{release_dir}/{NT_FASTA_FILE}", fetch, fasta_check(base_url))
     if text is None:
         raise RuntimeError(
             f"No FASTA (plain or .gz) found for release {release_dir!r} at {raw_base}."

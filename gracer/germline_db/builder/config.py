@@ -380,6 +380,14 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
     gene_db_cfg = _require_mapping(cfg.get("gene_db"), "gene_db")
     v_quest_cfg = _require_mapping(cfg.get("v_quest"), "v_quest")
     filters_cfg = _require_mapping(cfg.get("filters"), "filters")
+    # A lockfile's record of the build it describes; its hashes are compared
+    # only after a whole build, so a bad shape must fail here, not there.
+    build_info = _require_mapping(cfg.get("build_info"), "build_info")
+    for key, value in build_info.items():
+        hashed = key.endswith("_sha256")
+        if not isinstance(value, str) if hashed else isinstance(value, (dict, list)):
+            want = "a string" if hashed else "a single value"
+            _fail(f"build_info.{key} must be {want}, got {_describe_type(value)} ({value!r}).")
     _check_keys(filters_cfg, _FILTER_KEYS, "filters")
     _check_bool(filters_cfg, "exclude_pseudogenes", "filters.exclude_pseudogenes")
     _partial_mode(filters_cfg.get("exclude_partial", "5prime"))

@@ -688,3 +688,16 @@ def test_a_broken_config_fails_with_a_message(tmp_path, content, message):
     path.write_bytes(content)
     with pytest.raises(DatabaseError, match=message):
         _resolve_config(str(path), None, False, False)
+
+
+@pytest.mark.parametrize(
+    "build_info, message",
+    [("abc", "build_info must be a mapping"), ({"hmm_sha256": [1]}, "build_info.hmm_sha256")],
+)
+def test_a_bad_build_info_fails_before_the_build(build_info, message):
+    """It was read only after a whole build, and a string crashed there."""
+    from gracer.germline_db.builder.config import _validate_build_config
+
+    cfg = {"gene_db": {"species": ["Homo sapiens"]}, "build_info": build_info}
+    with pytest.raises(DatabaseError, match=message):
+        _validate_build_config(cfg)

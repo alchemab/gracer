@@ -1829,6 +1829,23 @@ class TestPinnedReleases:
         assert seen and seen[0].endswith(f"/git/trees/{commit}:releases/{_PINNED_VQUEST_VERSION}")
 
 
+def test_a_cache_directory_that_cannot_be_traversed_is_a_miss(monkeypatch, tmp_path):
+    """is_file() raised PermissionError there, failing the build."""
+    import os
+
+    from gracer.germline_db.sources import _http
+
+    if os.geteuid() == 0:
+        pytest.skip("root traverses through permission bits")
+    monkeypatch.setenv("GRACER_CACHE_DIR", str(tmp_path))
+    (tmp_path / "genedb").mkdir()
+    (tmp_path / "genedb").chmod(0)
+    try:
+        assert _http.cached_text("genedb/r/f", lambda: ">x\nA\n") == ">x\nA\n"
+    finally:
+        (tmp_path / "genedb").chmod(0o755)
+
+
 def test_retry_after_is_capped():
     """GitHub's rate limit can ask for hours; a build sat through it
     silently. Capped, the retries run out and the build reports the 429."""

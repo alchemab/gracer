@@ -139,9 +139,13 @@ def _read_cache(path: Path | None) -> str | None:
     gzip's CRC rejects a truncated or corrupted entry. An empty one (a
     zero-byte file, or empty text) is a miss too: it was never a release.
     """
-    if path is None or not path.is_file():
+    if path is None:
         return None
     try:
+        # Inside the try: is_file() raises, not returns False, under a
+        # directory the user cannot traverse.
+        if not path.is_file():
+            return None
         text = gzip.decompress(path.read_bytes()).decode("utf-8")
     except (OSError, EOFError, zlib.error, UnicodeDecodeError):
         return None

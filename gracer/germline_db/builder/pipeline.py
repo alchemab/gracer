@@ -37,6 +37,7 @@ from gracer.germline_db.builder.config import (
     SOURCE_TITLES,
     _canonical,
     _partial_mode,
+    _read_installed,
     _resolve_config,
     _validate_build_config,
 )
@@ -883,11 +884,11 @@ def get_database_info() -> dict[str, Any]:
     """
     info_path = _DB_DIR / "build_info.yml"
     require_database(_DB_DIR, info_path)
-    info: dict[str, Any] = yaml.safe_load(info_path.read_text(encoding="utf-8")) or {}
+    info = _read_installed(info_path, "installed build_info.yml")
 
     lock_file = _DB_DIR / _LOCKFILE_NAME
     if lock_file.exists():
-        cfg = yaml.safe_load(lock_file.read_text(encoding="utf-8")) or {}
+        cfg = _read_installed(lock_file, "installed lockfile")
         if cfg.get("filters"):
             info["filters"] = cfg["filters"]
         sources: dict[str, Any] = {}

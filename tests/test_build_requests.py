@@ -408,6 +408,20 @@ class TestRerunsAndAdds:
         (db / "hmms" / "germline.hmm").write_text("old hm")
         assert not pipeline._installed_intact(pipeline._installed_lockfile())
 
+    @pytest.mark.parametrize("damage", ["[unclosed\n", "- a list\n"])
+    @pytest.mark.parametrize("damaged", [_LOCKFILE_NAME, "build_info.yml"])
+    def test_damaged_metadata_is_an_error_not_a_traceback(self, db, tmp_path, damage, damaged):
+        """db info and export-lock raised yaml or attribute errors."""
+        from gracer.germline_db.builder import lockfile, pipeline
+
+        self._install_lock(db, ["antibody"])
+        (db / damaged).write_text(damage)
+        with pytest.raises(DatabaseError, match="installed"):
+            pipeline.get_database_info()
+        if damaged == _LOCKFILE_NAME:
+            with pytest.raises(DatabaseError, match="installed lockfile"):
+                lockfile.export_lockfile(tmp_path / "out.yml")
+
     def test_a_rerun_needs_neither_the_lock_nor_write_access(self, db):
         # Job-array reruns used to fight over the lock, and a read-only
         # database (a container as another user) failed outright.

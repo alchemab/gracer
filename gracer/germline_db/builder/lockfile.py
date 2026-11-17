@@ -10,6 +10,7 @@ import yaml
 
 from gracer.germline_db import require_database
 from gracer.germline_db.builder._common import _fail, _hash_file, _report, _warn
+from gracer.germline_db.builder.config import _read_installed
 from gracer.germline_db.builder.steps import _Fetched, _SourcePlan
 from gracer.paths import DB_DIR as _DB_DIR
 
@@ -245,7 +246,7 @@ def export_lockfile(dest: str | Path | None = None) -> Path:
     installed = _DB_DIR / _LOCKFILE_NAME
     require_database(_DB_DIR, installed)
     out = Path(dest) if dest else Path(_LOCKFILE_NAME)
-    lockfile = yaml.safe_load(installed.read_text(encoding="utf-8"))
+    lockfile = _read_installed(installed, "installed lockfile")
     out_dir = out.resolve().parent
     for item in lockfile.get("custom_fasta") or []:
         path = Path(item["path"])

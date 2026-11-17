@@ -715,6 +715,21 @@ def _read_yaml(path: Path, what: str) -> Any:
     return loaded
 
 
+def _read_installed(path: Path, what: str) -> dict[str, Any]:
+    """An installed database's YAML metadata file *path*, failing with a
+    message that says to rebuild when it is damaged (not YAML, or not a
+    mapping) rather than a traceback."""
+    data = _read_yaml(path, what)
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        _fail(
+            f"the {what} {str(path)!r} is damaged (not a mapping); rebuild the "
+            "database with everything it should hold (gracer db build ... --force)."
+        )
+    return data
+
+
 def _load_config(path: Path) -> dict[str, Any]:
     """A build config or lockfile from *path*, validated."""
     if not path.is_file():

@@ -5,6 +5,7 @@ collector tuning that pooled runs need.
 
 import contextlib
 import gc
+import os
 import signal
 import threading
 from collections.abc import Iterable, Sized
@@ -83,6 +84,27 @@ def _launching_workers() -> Iterator[None]:
         _launching.worker = previous
 
 
+@contextlib.contextmanager
+def _parent_database_dir() -> Iterator[None]:
+    """Launch a worker with ``GRACER_DB_DIR`` set to this process's database.
+
+    gracer.paths reads it once, at import; a worker imports gracer afresh and
+    reads it from the environment it was started with. Changed after import
+    (``os.environ[...] = ...`` in a notebook), the parent kept numbering
+    against its database and the workers against the new one."""
+    from gracer.paths import DB_DIR
+
+    previous = os.environ.get("GRACER_DB_DIR")
+    os.environ["GRACER_DB_DIR"] = str(DB_DIR)
+    try:
+        yield
+    finally:
+        if previous is None:
+            del os.environ["GRACER_DB_DIR"]
+        else:
+            os.environ["GRACER_DB_DIR"] = previous
+
+
 class _WorkerProcess(SpawnProcess):
     """A spawned worker that does not re-run the caller's main script.
 
@@ -106,7 +128,7 @@ class _WorkerProcess(SpawnProcess):
 
     @staticmethod
     def _Popen(process_obj: Any) -> Any:
-        with _launching_workers():
+        with _launching_workers(), _parent_database_dir():
             return SpawnProcess._Popen(process_obj)
 
 

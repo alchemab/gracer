@@ -84,6 +84,61 @@ def test_igblast_databases_are_swapped_in_with_the_rest(monkeypatch, tmp_path):
     assert sorted(p.name for p in db.iterdir() if p.name.startswith(".")) == []
 
 
+def _overlayfs_replace(db):
+    """os.replace as overlayfs does it for a container image's database: a
+    directory already in the database (a lower layer) will not rename."""
+    import errno
+    import os
+
+    real = os.replace
+    # By inode: the new entries the swap places under the same names are not.
+    lower = {p.stat().st_ino for p in db.iterdir() if p.is_dir()}
+
+    def replace(src, dst):
+        src = Path(src)
+        if src.is_dir() and src.stat().st_ino in lower:
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+        return real(src, dst)
+
+    return replace
+
+
+def test_install_replaces_a_database_baked_into_an_image(monkeypatch, tmp_path):
+    """`db build --force` and `db add` in a container failed with EXDEV."""
+    from gracer.germline_db.builder import pipeline
+
+    db = _live_db(tmp_path, monkeypatch, igblast=True)
+    (db / "hmms").mkdir()
+    (db / "hmms" / "germline.hmm").write_text("old")
+    monkeypatch.setattr(pipeline.os, "replace", _overlayfs_replace(db))
+    pipeline._install(_staged_build(tmp_path, igblast=True))
+    assert (db / "igblast" / "V.pin").read_text() == "new"
+    assert not (db / "hmms" / "germline.hmm").exists()  # the staged hmms/ is empty
+    assert sorted(p.name for p in db.iterdir() if p.name.startswith(".")) == []
+
+
+def test_a_failed_copy_aside_leaves_the_database_whole(monkeypatch, tmp_path):
+    import shutil
+
+    from gracer.germline_db.builder import pipeline
+
+    db = _live_db(tmp_path, monkeypatch, igblast=True)
+    monkeypatch.setattr(pipeline.os, "replace", _overlayfs_replace(db))
+    real_rmtree = shutil.rmtree
+
+    def rmtree(path, *a, **k):
+        if Path(path) == db / "igblast_nt":
+            raise OSError(5, "I/O error")
+        return real_rmtree(path, *a, **k)
+
+    monkeypatch.setattr(pipeline.shutil, "rmtree", rmtree)
+    with pytest.raises(OSError, match="I/O error"):
+        pipeline._install(_staged_build(tmp_path, igblast=True))
+    for name in ("igblast", "igblast_nt"):
+        assert (db / name / "V.pin").read_text() == "old"
+    assert not (db / ".install-incomplete").exists()
+
+
 def test_interrupted_igblast_build_leaves_the_live_database(monkeypatch, tmp_path):
     """Ctrl-C while makeblastdb runs used to leave a V-only protein database
     and no install marker; the igblast backends then ran it without J calls.

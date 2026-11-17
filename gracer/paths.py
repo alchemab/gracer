@@ -19,10 +19,12 @@ PIPELINE_DIR = GRACER_DIR / "germline_db"
 #: Where ``gracer db build`` writes the built database. Inside the package it
 #: survives upgrades (installers remove only the files a package installed) but
 #: is per environment; ``GRACER_DB_DIR`` moves it out, for a read-only install
-#: or a database shared between environments. Read once at import, so spawned
-#: pool workers see the same directory as the parent through the inherited env.
+#: or a database shared between environments. Read once at import; pool
+#: workers are started with it set to this value (runner.pool), so they use the
+#: parent's database even if the variable changed after import.
 DB_DIR = (
-    Path(os.environ["GRACER_DB_DIR"]).expanduser()
+    # Absolute, so a later os.chdir does not move the database.
+    Path(os.environ["GRACER_DB_DIR"]).expanduser().absolute()
     if os.environ.get("GRACER_DB_DIR")
     else PIPELINE_DIR / "database"
 )

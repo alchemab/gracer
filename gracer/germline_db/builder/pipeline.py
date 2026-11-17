@@ -557,6 +557,33 @@ def _clear_backup(name: str) -> None:
     _warn(f"could not delete {path}, so it was moved to {aside}; its owner can delete it.")
 
 
+def _set_aside(live: Path, backup: Path, staging: Path) -> None:
+    """``os.replace(live, backup)``, or where the filesystem refuses with
+    EXDEV (overlayfs does not rename a directory from a lower layer, which is
+    where the database baked into a container image lives), a copy put aside
+    and the original removed.
+
+    In an order recovery can undo: killed while copying, there is no backup
+    and the live entry is whole; once the backup exists it is complete, and
+    recovery puts it back over whatever is left of the live entry."""
+    try:
+        os.replace(live, backup)
+        return
+    except OSError as exc:
+        if exc.errno != errno.EXDEV or live.is_symlink() or not live.is_dir():
+            raise
+    copy = staging / f"{live.name}.aside"
+    shutil.copytree(live, copy, symlinks=True)
+    os.replace(copy, backup)
+    try:
+        shutil.rmtree(live)
+    except BaseException:
+        # The swap's rollback restores only entries it saw set aside.
+        _remove(live)
+        os.replace(backup, live)
+        raise
+
+
 def _recover_interrupted_install() -> bool:
     """Put the previous database back if an earlier install died mid-swap, or
     its rollback failed partway; return whether there was one to recover.
@@ -634,7 +661,7 @@ def _install(tmpdir: Path) -> None:
         for name, _ in entries:
             live = _DB_DIR / name
             if live.exists():
-                os.replace(live, _backup(name))
+                _set_aside(live, _backup(name), staging)
                 backed_up.append(name)
             if incoming(name).exists():
                 os.replace(incoming(name), live)

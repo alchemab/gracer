@@ -164,3 +164,40 @@ def test_workers_do_not_import_from_the_cwd(tmp_path):
     assert done.returncode == 0, done.stderr
     assert done.stdout.split() == ["6"]
     assert not marker.exists(), marker.read_text()
+
+
+def test_workers_use_the_parents_database_after_the_env_changes(tmp_path):
+    """gracer.paths reads GRACER_DB_DIR at import; a change after it moved the
+    workers to another database while the parent kept its own."""
+    out = _run(
+        tmp_path,
+        """
+        import os
+
+        import gracer.paths
+        from gracer.runner.pool import _POOL_CTX
+
+        if __name__ == "__main__":
+            os.environ["GRACER_DB_DIR"] = "/elsewhere"
+            with _POOL_CTX.Pool(1) as pool:
+                worker = pool.apply(eval, ("str(__import__('gracer.paths').paths.DB_DIR)",))
+            print(worker == str(gracer.paths.DB_DIR), os.environ["GRACER_DB_DIR"])
+        """,
+    )
+    assert out.split() == ["True", "/elsewhere"]
+
+
+def test_a_relative_database_dir_is_fixed_at_import(tmp_path):
+    out = _run(
+        tmp_path,
+        """
+        import os
+
+        os.environ["GRACER_DB_DIR"] = "db"
+        import gracer.paths
+
+        os.chdir("/")
+        print(gracer.paths.DB_DIR == gracer.paths.Path.cwd() / "db", gracer.paths.DB_DIR.is_absolute())
+        """,
+    )
+    assert out.split() == ["False", "True"]

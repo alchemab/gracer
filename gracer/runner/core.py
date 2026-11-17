@@ -9,12 +9,12 @@ import copy
 import logging
 import math
 import numbers
-import os
 import time
 from itertools import batched
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping, NamedTuple, cast
 
+from .._parallel import available_cpus
 from ..annotation.germline import GermlineHit, _ensure_loaded
 from ..io import _iter_id_seq_pairs, _missing_input
 from ..models import DomainResult, GermlinesDict, GracerResults, SequenceResult
@@ -117,14 +117,15 @@ def _validate_top_germlines(top_germlines: int) -> None:
 
 
 def _resolve_ncpu(ncpu: int | None) -> int:
-    """None or 0 both mean "use all cores", matching the CLI's ncpu=0."""
+    """None or 0 both mean "use all cores" (the ones this process may use,
+    a container's CPU quota included), matching the CLI's ncpu=0."""
     # A negative count used to reach the pool sizing and pyhmmer unchecked.
     # numpy integers are accepted, as they always worked.
     if ncpu is not None and (
         isinstance(ncpu, bool) or not isinstance(ncpu, numbers.Integral) or ncpu < 0
     ):
         raise ValueError(f"ncpu must be a non-negative integer or None, not {ncpu!r}")
-    return int(ncpu or 0) or os.cpu_count() or 1
+    return int(ncpu or 0) or available_cpus()
 
 
 class _Call(NamedTuple):

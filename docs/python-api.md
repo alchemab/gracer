@@ -37,7 +37,7 @@ They share these parameters:
 | `top_germlines` | `int` | `0` | List each domain's that many best V genes and best J genes, each named by its best allele, as `v_call_top` / `j_call_top` ([details](output-format.md#v-d-j-and-c-calls)) |
 | `backend` | `str` | `"hmmer"` | `"hmmer"`, `"nw"` (faster), `"igblastp"` (amino acid) or `"igblastn"` (nucleotide); the igblast backends ignore `scheme` and the numbering options ([igblast.md](igblast.md)) |
 | `score_threshold` | `float \| None` | `None` | Minimum domain score; `None` uses the backend default, 80 for `hmmer` and a length-scaled ~98 for `nw` ([score thresholds](score_threshold_calibration.md)) |
-| `ncpu` | `int \| None` | `None` | Worker processes; `None` or `0` uses every core |
+| `ncpu` | `int \| None` | `None` | Worker processes; `None` or `0` uses every core the process may run on (its CPU affinity, capped by a container or cgroup CPU quota) |
 | `batch_size` | `int` | `2000` | Sequences per batch; bounds the memory of `stream()` and `annotate()` |
 | `sequence_column` | `str` | `"sequence_aa"` | Sequence column of a TSV/CSV/Parquet input |
 

@@ -137,10 +137,15 @@ def build_database(request):
     )
     if result.exit_code != 0:
         shutil.rmtree(_TEST_DB_ROOT, ignore_errors=True)
-        pytest.exit(
-            f"Failed to build germline database for tests:\n{result.output}",
-            returncode=1,
-        )
+        # CliRunner keeps an exception the CLI did not handle (anything but
+        # a DatabaseError) in result.exception, not in its output, so the
+        # message used to show nothing of what failed.
+        detail = result.output
+        if result.exception is not None and not isinstance(result.exception, SystemExit):
+            import traceback
+
+            detail += "".join(traceback.format_exception(result.exception))
+        pytest.exit(f"Failed to build germline database for tests:\n{detail}", returncode=1)
 
     try:
         yield

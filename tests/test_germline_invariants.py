@@ -244,3 +244,24 @@ def test_j_golden(database, chain, allele, window, head):
     assert database["J"][chain]["Homo sapiens"][allele] == "-" * 108 + window
     if head is not None:
         assert database["J_cdr3"][chain]["Homo sapiens"][allele] == head
+
+
+def test_hmms_without_database_json_is_an_error_not_skipped_germlines(tmp_path, monkeypatch):
+    """With database.json gone but the HMMs there, germline assignment was
+    skipped without a word."""
+    import pytest
+
+    from gracer.annotation import germline
+    from gracer.exceptions import DatabaseError
+
+    (tmp_path / "hmms").mkdir()
+    (tmp_path / "hmms" / "germline.hmm").write_text("")
+    monkeypatch.setattr(germline, "GERMLINE_JSON", tmp_path / "database.json")
+    monkeypatch.setattr(germline, "HMM_DIR", tmp_path / "hmms")
+    germline._forget_database()
+    try:
+        with pytest.raises(DatabaseError, match="database.json is missing"):
+            germline._ensure_loaded()
+    finally:
+        monkeypatch.undo()
+        germline._forget_database()

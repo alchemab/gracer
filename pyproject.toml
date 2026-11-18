@@ -64,7 +64,7 @@ dependencies = [
 # pytest 9.0.3 fixes the predictable /tmp/pytest-of-<user> (CVE-2025-71176).
 # pandas-stubs tracks the pandas minor in uv.lock: mypy checks gracer's pandas
 # calls against it (no global ignore_missing_imports).
-dev = ["pytest>=9.0.3", "pytest-cov>=7", "mypy>=1.14", "ruff==0.17.0", "pandas-stubs>=3.0,<3.1"]
+dev = ["pytest>=9.0.3", "pytest-cov>=7", "mypy>=2.0", "ruff==0.17.0", "pandas-stubs>=3.0,<3.1"]
 # Benchmark dependencies (anarcii, immunum, antpack, matplotlib, psutil) are pinned
 # in benchmarks/requirements.txt and intentionally excluded from published metadata
 # — PyPI users never run the comparison benchmarks; devs clone the repo and install

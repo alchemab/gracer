@@ -17,6 +17,8 @@ ENV UV_COMPILE_BYTECODE=1 \
     NUMBA_CACHE_DIR=/app/numba-cache \
     NUMBA_CPU_NAME=generic
 
+# --locked, not --frozen, so an image is never built from a uv.lock out of
+# date with pyproject.toml (CI checks the same).
 # --no-editable installs gracer into the venv, so the database `db build` writes
 # into the package (gracer/germline_db/database) lands inside .venv as well.
 # compile_kernels() fills the numba cache, so a container loads the kernels
@@ -26,7 +28,7 @@ ENV UV_COMPILE_BYTECODE=1 \
 # numba, a changed source) is compiled and saved, and under --user nowhere
 # else is writable (HOME is /, the venv is root's), which failed the nw
 # backend and any default run large enough to load the numba pre-classifier.
-RUN uv sync --frozen --no-dev --no-editable && \
+RUN uv sync --locked --no-dev --no-editable && \
     gracer db build --preset antibody && \
     python -I -c "from gracer.numbering.profile_nw import compile_kernels; compile_kernels()" && \
     chmod -R a+rwX "$NUMBA_CACHE_DIR" && \

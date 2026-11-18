@@ -16,3 +16,15 @@ issues
 dev_notebooks
 .env
 .env.local
+# Secrets in any .env variant, and local tool state: worktrees (each a whole
+# checkout), caches and coverage data, none of which the image needs.
+.env.*
+.worktrees
+.claude
+.mypy_cache
+.ruff_cache
+.pytest_cache
+.coverage
+.coverage.*
+coverage.xml
+.DS_Store

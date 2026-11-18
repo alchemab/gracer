@@ -16,7 +16,7 @@ import numpy as np
 
 from ..numbering import MATCH, StateVector
 from ..numbering.germline_layout import _INNER, _RIGHT, _V_LAST
-from ..paths import GERMLINE_JSON
+from ..paths import GERMLINE_JSON, HMM_DIR
 
 if TYPE_CHECKING:
     from ..models import GermlinesDict
@@ -153,6 +153,16 @@ def _ensure_loaded() -> None:
         with open(GERMLINE_JSON) as fh:
             data: dict[str, Any] = _json.load(fh)
     except FileNotFoundError:
+        # No database yet: numbering reports that itself. HMMs without it is
+        # a damaged one, and germlines were then skipped without a word.
+        if (HMM_DIR / "germline.hmm").exists():
+            from ..exceptions import DatabaseError
+
+            raise DatabaseError(
+                f"{GERMLINE_JSON} is missing though the HMMs beside it are there, so "
+                "germlines cannot be assigned. Rebuild the database (gracer db "
+                "export-lock, then gracer db build --build-config <lockfile> --force)."
+            ) from None
         return
     try:
         all_germlines.update(data)

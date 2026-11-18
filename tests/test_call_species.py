@@ -48,6 +48,9 @@ def _point_loader_at(monkeypatch, path):
     from gracer.annotation import germline
 
     monkeypatch.setattr(germline, "GERMLINE_JSON", path)
+    # Its HMMs too: a database.json missing beside HMMs is a damaged database,
+    # which raises, where one with neither is no database yet.
+    monkeypatch.setattr(germline, "HMM_DIR", path.parent / "hmms")
     _forget_loaded_database()
     return germline
 

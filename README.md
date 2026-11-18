@@ -58,8 +58,12 @@ export GRACER_DB_DIR=~/.local/share/gracer/db
 
 ```bash
 docker compose build
-docker compose run --rm gracer annotate sequences.fasta --scheme chothia --assign-germline
+docker compose run --rm --user "$(id -u):$(id -g)" gracer annotate sequences.fasta --scheme chothia --assign-germline
 ```
+
+`--user` writes the output as you; without it, files on the mounted directory are owned by root.
+
+With `docker run`, add `--init` so `docker stop` ends gracer at once rather than after 10 seconds.
 
 ---
 

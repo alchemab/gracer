@@ -545,6 +545,15 @@ def main(
     jalignments = format_j_genes(jalignments)
 
     all_valignments, skipped = format_v_genes(all_valignments)
+    # The HMM's alleles are picked before the conserved-Cys check, so a chain
+    # whose every *01 lacks a Cys built no HMM though other alleles had both
+    # (Bos taurus_Hereford IGH with exclude_pseudogenes off). Re-picked from
+    # the usable alleles only then, so a chain that has an HMM keeps it byte
+    # for byte.
+    for entry, usable in all_valignments.items():
+        if usable and not valignments.get(entry):
+            candidates = _without_tra_v(usable) if entry[1] == "D" else usable
+            valignments[entry] = hmm_alleles(candidates)
     j_cdr3 = j_cdr3_heads(all_jalignments)
     all_jalignments = format_j_genes(all_jalignments)
 

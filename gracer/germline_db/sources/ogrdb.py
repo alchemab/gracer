@@ -449,6 +449,10 @@ def fetch_species(
 
         set_record_count = 0
         omitted: list[str] = []  # alleles with no usable sequence
+        # Non-functional V alleles whose gapped record opens with a stop codon
+        # (mouse IGHV-DUV7, IGHV-6CYM): expected of a pseudogene, and dropped
+        # by the default exclude_pseudogenes anyway, so not warned about.
+        stopped: list[str] = []
         bad_labels = 0  # alleles whose label is no allele name (see _imgt)
         for allele in allele_descs:
             gene_type = allele.get("sequence_type")
@@ -464,7 +468,7 @@ def fetch_species(
                 gapped = _lookup_gapped(gapped_nt, label)
                 aa_seq = _translate_gapped_nt(gapped) if gapped else ""
                 if not gapped or not aa_seq:
-                    omitted.append(label)
+                    (stopped if gapped and not functional else omitted).append(label)
                     continue
                 ungapped_nt = gapped.replace(".", "").replace("-", "")
                 records.append((subgroup, chain, gene_type, label, functional, aa_seq, ungapped_nt))
@@ -512,9 +516,15 @@ def fetch_species(
         if omitted:
             warnings.warn(
                 f"{set_name} v{set_ver}: left out {len(omitted)} allele(s) OGRDB lists "
-                "with no usable sequence (a V needs an IMGT-gapped record): " + _examples(omitted),
+                "with no usable sequence (a V needs an IMGT-gapped record that "
+                "translates): " + _examples(omitted),
                 GracerWarning,
                 stacklevel=2,
+            )
+        if stopped:
+            _report(
+                f"  {set_name} v{set_ver}: left out {len(stopped)} non-functional V "
+                f"allele(s) whose sequence opens with a stop codon: {_examples(stopped)}"
             )
 
         resolved_set_versions[set_name] = set_ver

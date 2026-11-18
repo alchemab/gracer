@@ -1925,3 +1925,39 @@ def test_custom_fasta_records_left_out_are_a_warning(tmp_path):
     fasta.write_text("".join(good) + ">bad header\nQV\n")
     with pytest.warns(GracerWarning, match="skipped 1 record"):
         process_custom_fasta(fasta, tmp_path)
+
+
+@pytest.mark.parametrize("functional, warned", [(False, False), (True, True)])
+def test_a_v_opening_with_a_stop_codon_is_warned_of_only_when_functional(
+    monkeypatch, recwarn, functional, warned
+):
+    """Every mouse IGH build warned that IGHV-DUV7 and IGHV-6CYM had no
+    usable sequence (a V needs an IMGT-gapped record); both have one, opening
+    with a stop codon, and are non-functional, which the default filters
+    drop anyway."""
+    from gracer.exceptions import GracerWarning
+    from gracer.germline_db.builder._common import _reporting
+    from gracer.germline_db.sources import ogrdb
+
+    set_meta = {"germline_set_id": "S1", "germline_set_name": "BALB/c IGH", "locus": "IGH"}
+    descs = [
+        {"sequence_type": "V", "label": "IGHV1-2*02", "functional": True},
+        {"sequence_type": "V", "label": "IGHV-DUV7", "functional": functional},
+    ]
+    monkeypatch.setattr(ogrdb, "list_germline_sets", lambda _id: [dict(set_meta)])
+    monkeypatch.setattr(ogrdb, "get_germline_set_versions", lambda _id: [3])
+    monkeypatch.setattr(
+        ogrdb, "get_germline_set", lambda *_a: {"GermlineSet": [{"allele_descriptions": descs}]}
+    )
+    monkeypatch.setattr(
+        ogrdb,
+        "_fetch_gapped_fasta",
+        lambda *_a: {"IGHV1-2*02": "CAGGTGCAG", "IGHV0-DUV7*00": "TAGGTTAAGCTG"},
+    )
+    lines: list[str] = []
+    with _reporting(lines.append):
+        ogrdb.fetch_species("Mus musculus", species_id="1", entries=[(None, ("IGH",))])
+    gracer_warnings = [w for w in recwarn.list if issubclass(w.category, GracerWarning)]
+    assert bool(gracer_warnings) is warned
+    if not warned:
+        assert any("opens with a stop codon: IGHV-DUV7" in line for line in lines)

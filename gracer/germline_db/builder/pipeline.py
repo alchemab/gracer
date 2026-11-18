@@ -656,9 +656,6 @@ def _install(tmpdir: Path) -> None:
     def incoming(name: str) -> Path:
         return staging / name
 
-    # Track what has moved so a partial swap can be unwound in reverse.
-    backed_up: list[str] = []
-    placed: list[str] = []
     try:
         for name, source in entries:
             if not source.exists():
@@ -680,16 +677,14 @@ def _install(tmpdir: Path) -> None:
             live = _DB_DIR / name
             if live.exists():
                 _set_aside(live, _backup(name), staging)
-                backed_up.append(name)
             if incoming(name).exists():
                 os.replace(incoming(name), live)
-                placed.append(name)
     except BaseException:
-        for name in reversed(placed):
-            os.replace(_DB_DIR / name, incoming(name))
-        for name in reversed(backed_up):
-            os.replace(_backup(name), _DB_DIR / name)
-        _INSTALL_MARKER.unlink(missing_ok=True)
+        # Undone from what is on disk, as crash recovery does. Lists of the
+        # entries moved missed one when Ctrl-C landed between a rename and
+        # its append, and the marker was then removed with that entry still
+        # set aside. No marker yet means nothing live was touched.
+        _recover_interrupted_install()
         raise
     else:
         # Only once the swap has succeeded: if the rollback above fails

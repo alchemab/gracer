@@ -214,7 +214,7 @@ gene_db:
       loci: [IGH, IGK]
     - label: "Rattus norvegicus_BN/SsNHsdMCW"
       loci: [IGK, IGL]
-      version: "2024-06-01"   # this entry pinned; others use "latest"
+      version: "2024-06-02"   # this entry pinned to that snapshot; others use "latest"
 ```
 
 ## Lockfiles

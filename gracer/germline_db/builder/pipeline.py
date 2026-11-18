@@ -207,10 +207,7 @@ def _build_database(
                         replaced_lockfile = _read_installed_lockfile()
                         _install(tmpdir)
                     except OSError as exc:
-                        _fail(
-                            f"could not install the new database into {_DB_DIR}: {exc}. "
-                            "The previous database was kept."
-                        )
+                        _install_failed(exc, build_info)
                     _keep_replaced_lockfile(replaced_lockfile, build_info)
                     _forget_loaded_database()
             finally:
@@ -233,6 +230,24 @@ def _disk_full_is_an_error() -> Iterator[None]:
             "files in the temporary directory; free space there, or point TMPDIR "
             "at a disk with room, and rebuild. The installed database was not changed."
         )
+
+
+def _install_failed(exc: OSError, build_info: dict[str, str]) -> None:
+    """Report an OSError from _install by what it left, which "The previous
+    database was kept." claimed whatever happened: the swap may have
+    completed (only its clean-up failed), or its rollback may not have."""
+    if os.path.lexists(_INSTALL_MARKER):
+        _fail(
+            f"could not install the new database into {_DB_DIR}: {exc}. Putting the "
+            "previous database back did not finish either, so the database is "
+            "refused until the next `gracer db build` (or `db add`) puts it back."
+        )
+    if _same_hashes(build_info, _installed_lockfile()):
+        _warn(f"installed the new database in {_DB_DIR}, but could not clean up after it: {exc}")
+        return
+    _fail(
+        f"could not install the new database into {_DB_DIR}: {exc}. The previous database was kept."
+    )
 
 
 def _rerun_of_installed(cfg: dict[str, Any], cli_custom_fasta: list[str] | None) -> bool:

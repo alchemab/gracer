@@ -542,6 +542,42 @@ class TestRerunsAndAdds:
         pipeline._build_database(presets=["antibody"], force=True)
         assert installed
 
+    @pytest.mark.parametrize("outcome", ["swapped", "flagged", "kept"])
+    def test_an_install_error_is_reported_by_what_it_left(self, db, monkeypatch, outcome):
+        """ "The previous database was kept." was said of every OSError from
+        the install, including one from cleaning up after a completed swap."""
+        from gracer.germline_db.builder import pipeline
+
+        self._install_lock(db, ["antibody"])
+        self._stub_identical_build(monkeypatch)
+        new = {"hmm_sha256": "c" * 64, "database_sha256": "d" * 64}
+        monkeypatch.setattr(pipeline, "_hash_build", lambda _tmp: dict(new))
+        for name in ("_write_lockfile", "_build_igblast_dbs", "_keep_replaced_lockfile"):
+            monkeypatch.setattr(pipeline, name, lambda *_a: None)
+        monkeypatch.setattr(pipeline, "_forget_loaded_database", lambda: None)
+
+        def install(_tmp):
+            if outcome == "swapped":
+                lock = yaml.safe_load((db / _LOCKFILE_NAME).read_text())
+                (db / _LOCKFILE_NAME).write_text(yaml.dump({**lock, "build_info": new}))
+            elif outcome == "flagged":
+                (db / ".install-incomplete").write_text("")
+            raise OSError(5, "I/O error")
+
+        monkeypatch.setattr(pipeline, "_install", install)
+        build = lambda: pipeline._build_database(  # noqa: E731
+            presets=["antibody"], force=True, reporter=lambda _l: None
+        )
+        if outcome == "swapped":
+            with pytest.warns(GracerWarning, match="installed the new database.*clean up"):
+                build()
+        else:
+            message = (
+                "refused until the next" if outcome == "flagged" else "previous database was kept"
+            )
+            with pytest.raises(DatabaseError, match=message):
+                build()
+
     def test_identical_build_is_not_reinstalled(self, db, monkeypatch):
         from gracer.germline_db.builder import pipeline
 

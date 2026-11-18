@@ -128,9 +128,9 @@ def main() -> None:
     # Backends, stacked; the database sits above and feeds all of them.
     bx, bw, bh = 1.75, 2.15, 0.4
     backends = [
-        ("HMMER", "default · multi-domain", yc + 0.5),
-        ("Profile NW", "fast path · multi-domain", yc),
-        ("IgBLAST", "nt or aa · no numbering", yc - 0.5),
+        ("HMMER", "default · as in ANARCI", yc + 0.5),
+        ("Profile NW", "fastest", yc),
+        ("IgBLAST", "nucleotide or amino acid", yc - 0.5),
     ]
     draw_box(
         ax,

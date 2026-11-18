@@ -33,6 +33,15 @@ works out from the numbering. Every method is scored on the k cut residues:
 Needs ``pip install ablang2`` (pulls in torch; downloads the weights on
 first use).
 
+By V mutation count (``--by-mutation``)
+----------------------------------------
+The same comparison split two ways: by whether each removed residue is
+somatically mutated (fwr1_fill_vs_ablang_by_mutation.csv), and by the number
+of V mutations in the uncut chain (fwr1_fill_by_v_mutations.csv), to show how
+the germline fill degrades as a repertoire matures. ``--paired`` points the
+held-out sections at another OAS paired unit, e.g. the unsorted (partly
+memory) 1287156 instead of the naive 1287171.
+
 Prevalence (``oas_heavy``)
 --------------------------
 How often reads of an FR1-primed bulk run (ERR220445) start inside FWR1, and
@@ -49,6 +58,8 @@ Usage (from the repository root)
     python benchmarks/qualitative/fwr1_fill_accuracy.py
     python benchmarks/qualitative/fwr1_fill_accuracy.py --n 5000 --bulk-n 50000
     python benchmarks/qualitative/fwr1_fill_accuracy.py --ablang --n 1000 --cuts 3 9 15 21
+    python benchmarks/qualitative/fwr1_fill_accuracy.py --by-mutation --n 20000 \
+        --paired benchmarks/data/1287156_1_Paired_All.csv.gz --outdir /tmp/fwr1_1287156
 """
 
 from __future__ import annotations
@@ -71,11 +82,11 @@ SPECIES = ["Homo sapiens"]
 CHAINS = ("heavy", "light")
 
 
-def load_pairs(n: int, ncpu: int | None) -> list[dict[str, str]]:
+def load_pairs(n: int, ncpu: int | None, paired: Path = PAIRED) -> list[dict[str, str]]:
     """The first *n* paired rows whose heavy and light domains both number
     from IMGT 1, as {"heavy": domain, "light": domain}."""
     df = pd.read_csv(
-        PAIRED,
+        paired,
         skiprows=1,
         nrows=n,
         usecols=["sequence_alignment_aa_heavy", "sequence_alignment_aa_light"],
@@ -250,12 +261,27 @@ def mutated_flags(pairs: list[dict[str, str]], ncpu: int | None) -> dict[str, li
     return out
 
 
+# Bins of the uncut chain's V mutation count (mutated_flags), inclusive.
+V_MUT_BINS = (
+    ("0", 0, 0),
+    ("1-2", 1, 2),
+    ("3-5", 3, 5),
+    ("6-10", 6, 10),
+    ("11-15", 11, 15),
+    ("16+", 16, 10**6),
+)
+
+
+def _v_mut_bin(count: int) -> str:
+    return next(lab for lab, lo, hi in V_MUT_BINS if lo <= count <= hi)
+
+
 def by_mutation(
     pairs: list[dict[str, str]],
     cuts: tuple[int, ...],
     filled: dict,
     ncpu: int | None,
-) -> pd.DataFrame:
+) -> tuple[pd.DataFrame, pd.DataFrame]:
     """AbLang2 vs the germline fill on the k removed residues, split by
     whether the read's residue is somatically mutated. ``ablang2_lead`` is
     AbLang2's correct residues minus the fill's, as a share of all k * n
@@ -267,6 +293,7 @@ def by_mutation(
     model = ablang2.pretrained("ablang2-paired", ncpu=ncpu or 1)
     flags = mutated_flags(pairs, ncpu)
     rows = []
+    bin_rows = []
     for k in cuts:
         for which, c in enumerate(CHAINS):
             truths = [p[c] for p in pairs]
@@ -278,14 +305,31 @@ def by_mutation(
                 inputs.append(pair)
             ab = [r[:k] for r in _ablang_restore(model, inputs, which)]
             t = {g: dict.fromkeys(("n", "ab", "gr"), 0) for g in ("mutated", "germline")}
+            b = {lab: dict.fromkeys(("chains", "n", "ab", "gr"), 0) for lab, _, _ in V_MUT_BINS}
             for truth, f, a, fl in zip(truths, fills, ab, flags[c]):
                 f = (f or "")[-k:].rjust(k, "\0")
                 a = a[-k:].rjust(k, "\0")
+                vb = b[_v_mut_bin(sum(fl))]
+                vb["chains"] += 1
                 for i in range(k):
                     g = t["mutated" if fl[i] else "germline"]
                     g["n"] += 1
                     g["ab"] += a[i] == truth[i]
                     g["gr"] += f[i] == truth[i]
+                    vb["n"] += 1
+                    vb["ab"] += a[i] == truth[i]
+                    vb["gr"] += f[i] == truth[i]
+            for lab, v in b.items():
+                bin_rows.append(
+                    {
+                        "chain": c,
+                        "cut": k,
+                        "v_mutations": lab,
+                        "chains": v["chains"],
+                        "ablang2_acc": v["ab"] / v["n"] if v["n"] else None,
+                        "gracer_acc": v["gr"] / v["n"] if v["n"] else None,
+                    }
+                )
             total = k * len(truths)
             for g, v in t.items():
                 rows.append(
@@ -300,7 +344,7 @@ def by_mutation(
                     }
                 )
             print(f"  cut {k:>2} {c}: done")
-    return pd.DataFrame(rows)
+    return pd.DataFrame(rows), pd.DataFrame(bin_rows)
 
 
 def prevalence(n: int, ncpu: int | None) -> None:
@@ -329,13 +373,13 @@ def prevalence(n: int, ncpu: int | None) -> None:
     )
 
 
-def _show(table: pd.DataFrame, name: str) -> None:
-    RESULTS.mkdir(parents=True, exist_ok=True)
-    path = RESULTS / name
+def _show(table: pd.DataFrame, name: str, outdir: Path = RESULTS) -> None:
+    outdir.mkdir(parents=True, exist_ok=True)
+    path = outdir / name
     table.to_csv(path, index=False)
     with pd.option_context("display.float_format", "{:.4f}".format, "display.width", 140):
         print(table.to_string(index=False))
-    print(f"wrote {path.relative_to(REPO_ROOT)}")
+    print(f"wrote {path}")
 
 
 def main() -> None:
@@ -356,12 +400,17 @@ def main() -> None:
         help="split the AbLang2 comparison by somatically mutated vs germline residues",
     )
     ap.add_argument("--ncpu", type=int, default=None)
+    ap.add_argument(
+        "--paired", type=Path, default=PAIRED, help="OAS paired unit for the held-out sections"
+    )
+    ap.add_argument("--outdir", type=Path, default=RESULTS, help="where the CSVs are written")
+    ap.add_argument("--no-prevalence", action="store_true", help="skip the bulk prevalence section")
     args = ap.parse_args()
 
     cuts = tuple(args.cuts)
-    pairs = load_pairs(args.n, args.ncpu)
+    pairs = load_pairs(args.n, args.ncpu, args.paired)
     filled = {k: gracer_fill(pairs, k, args.ncpu) for k in cuts}
-    _show(held_out(pairs, cuts, filled), "fwr1_fill_accuracy.csv")
+    _show(held_out(pairs, cuts, filled), "fwr1_fill_accuracy.csv", args.outdir)
     if args.ablang:
         print("\nAbLang2 comparison")
         table = compare(pairs, cuts, filled, args.ncpu)
@@ -370,11 +419,16 @@ def main() -> None:
                 index=["chain", "cut"], columns="method", values=["residue_acc", "prefix_exact"]
             ).reset_index(),
             "fwr1_fill_vs_ablang.csv",
+            args.outdir,
         )
     if args.by_mutation:
         print("\nAbLang2 comparison by mutated vs germline residues")
-        _show(by_mutation(pairs, cuts, filled, args.ncpu), "fwr1_fill_vs_ablang_by_mutation.csv")
-    prevalence(args.bulk_n, args.ncpu)
+        by_residue, by_v = by_mutation(pairs, cuts, filled, args.ncpu)
+        _show(by_residue, "fwr1_fill_vs_ablang_by_mutation.csv", args.outdir)
+        print("\nBy V mutation count of the uncut chain")
+        _show(by_v, "fwr1_fill_by_v_mutations.csv", args.outdir)
+    if not args.no_prevalence:
+        prevalence(args.bulk_n, args.ncpu)
 
 
 if __name__ == "__main__":

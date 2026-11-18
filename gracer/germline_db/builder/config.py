@@ -339,6 +339,7 @@ _SPECIES_KEYS = {
     "ogrdb": frozenset({"label", "loci", "strains", "set_versions"}),
 }
 _CUSTOM_FASTA_KEYS = frozenset({"path", "sequence_type", "sha256"})
+_BUILD_INFO_KEYS = frozenset({"built_at", "gracer_version", "hmm_sha256", "database_sha256"})
 
 
 def _check_keys(mapping: dict[str, Any], allowed: frozenset[str], what: str) -> None:
@@ -384,6 +385,9 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
     # A lockfile's record of the build it describes; its hashes are compared
     # only after a whole build, so a bad shape must fail here, not there.
     build_info = _require_mapping(cfg.get("build_info"), "build_info")
+    # A misspelt hash key (hmm_sha265) was read as no hash: the rebuild was
+    # then checked against nothing, without a word.
+    _check_keys(build_info, _BUILD_INFO_KEYS, "build_info")
     for key, value in build_info.items():
         hashed = key.endswith("_sha256")
         if not isinstance(value, str) if hashed else isinstance(value, (dict, list)):

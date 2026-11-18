@@ -830,3 +830,21 @@ def test_a_repeated_build_warning_is_shown_each_time(user_filter, shown):
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
     assert done.stderr.count("the same problem") == shown
+
+
+def test_a_misspelt_build_info_key_is_refused():
+    """hmm_sha265 was read as no hash, and the rebuild checked against nothing."""
+    from gracer.germline_db.builder.config import _validate_build_config
+
+    cfg = {"gene_db": {"species": ["Homo sapiens"]}, "build_info": {"hmm_sha265": "a" * 64}}
+    with pytest.raises(DatabaseError, match="unknown key 'hmm_sha265'.*Did you mean 'hmm_sha256'"):
+        _validate_build_config(cfg)
+
+
+def test_a_build_info_without_hashes_says_nothing_was_checked():
+    from gracer.germline_db.builder.lockfile import _check_reproduces
+
+    with pytest.warns(GracerWarning, match="could not be checked"):
+        _check_reproduces(
+            {"build_info": {"gracer_version": "1.0.0"}}, {"gracer_version": "1.0.0"}, False
+        )

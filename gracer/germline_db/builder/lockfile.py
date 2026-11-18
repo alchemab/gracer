@@ -91,6 +91,12 @@ def _check_reproduces(
     if not mismatched:
         if any(expected.get(key) for key, _ in _HASHED_FILES):
             _report("[green]Reproduced the lockfile:[/green] database hashes match.")
+        elif expected:
+            # A build_info with no hash checks nothing; said, not assumed.
+            _warn(
+                "the lockfile's build_info records no hmm_sha256 or database_sha256, "
+                "so this build could not be checked against it."
+            )
         # An identical database says nothing about the code that reads it.
         if other_gracer:
             _warn(

@@ -1,7 +1,5 @@
 """The public ``gracer`` namespace and the database helpers it exports."""
 
-from importlib.metadata import version
-
 import pytest
 import yaml
 from _data import run_python
@@ -51,8 +49,16 @@ def test_unknown_name_raises_attribute_error():
         gracer.nonexistent  # noqa: B018
 
 
-def test_version_matches_the_installed_metadata():
-    assert gracer.__version__ == version("gracer")
+def test_version_matches_pyproject():
+    """__version__ comes from the installed metadata, so comparing the two
+    could never fail. pyproject.toml is the source: an editable install made
+    before a version bump keeps the old number in its metadata (AGENTS.md),
+    and lockfiles and `gracer --version` then report it."""
+    import tomllib
+    from pathlib import Path
+
+    pyproject = tomllib.loads((Path(__file__).parent.parent / "pyproject.toml").read_text())
+    assert gracer.__version__ == pyproject["project"]["version"]
 
 
 class TestDatabaseHelpers:

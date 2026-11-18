@@ -2033,3 +2033,33 @@ def test_a_chain_with_v_but_no_j_is_attributed_to_its_source(tmp_path, monkeypat
     )
     fetched = _fetch_sources(plan, tmp_path)
     assert fetched.chain_sources[("Canis_lupus_familiaris", "K")] == ["GENE-DB"]
+
+
+@pytest.mark.network
+@pytest.mark.parametrize(
+    ("species", "expected"),
+    [
+        # GENE-DB has sheep IGK and IGL but no IGH V or J; V-QUEST has IGH.
+        ("Ovis aries", {"gene_db": ["IGK", "IGL"], "v_quest": ["IGH"]}),
+        ("Rattus norvegicus", {"gene_db": ["IGH", "IGK", "IGL"]}),
+        ("Chondrichthyes", {"v_quest": ["IGH"]}),
+    ],
+)
+def test_species_resolve_against_the_live_pinned_releases(species, expected):
+    """The listings expand_species reads, live, at the releases gracer pins
+    (stable unless the pins move or an archive rewrites a release)."""
+    # Here, not in test_build_requests.py: that module is all offline, and
+    # `pytest -m offline` selected these live tests with it.
+    from gracer.germline_db.builder.config import _resolve_config
+    from gracer.germline_db.builder.expand import expand_species
+
+    cfg, _ = _resolve_config("", None, False, False, species=[species])
+    expand_species(cfg, latest=False)
+    # IG only: a bare label takes TCR too, wherever a source has it.
+    got = {
+        source: [
+            locus for e in cfg[source]["species"] for locus in e["loci"] if locus.startswith("IG")
+        ]
+        for source in ("gene_db", "ogrdb", "v_quest")
+    }
+    assert {source: loci for source, loci in got.items() if loci} == expected

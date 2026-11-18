@@ -32,7 +32,7 @@ from typing import Any
 
 from ...loci import ALL_LOCI, LOCUS_TO_CHAIN
 from .. import key_to_label, label_to_key
-from ..builder._common import _report, _report_once
+from ..builder._common import _report, _report_once, _warn
 from . import _pinned
 from ._http import (
     _github_headers,
@@ -268,6 +268,7 @@ def main(
             dir_name = label_to_key(label.strip())
 
             any_hit = False
+            hit_loci: set[str] = set()
             for locus in loci_tuple:
                 ig_or_tr = "IG" if locus.startswith("IG") else "TR"
                 for gene_prefix in _LOCUS_GENES.get(locus, ()):
@@ -281,12 +282,21 @@ def main(
                         continue
                     _accumulate_buckets(fasta_text, None, aa_buckets, nt_buckets, chains=chains)
                     any_hit = True
+                    hit_loci.add(locus)
 
             if not any_hit:
                 raise ValueError(
                     f"V-QUEST: {label!r} has no germline files for "
                     f"{', '.join(loci_tuple)} in release {imgt_release}; "
                     "`gracer db list-species` lists the loci each label has."
+                )
+
+            # Loci named but not in the directory were left out without a word.
+            missing = [locus for locus in loci or [] if locus not in hit_loci]
+            if missing:
+                _warn(
+                    f"V-QUEST: {label!r} has no germline files for {', '.join(missing)} "
+                    f"in release {imgt_release}, so the build has none from it."
                 )
 
             # The directory name, which pins the release with no API call.

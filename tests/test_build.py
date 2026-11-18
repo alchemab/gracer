@@ -1999,3 +1999,37 @@ def test_a_refusal_from_another_host_gets_no_token_hint():
         with _fetch_errors("OGRDB", "OGRDB"):
             raise requests.HTTPError("403 Client Error", response=response)
     assert "GITHUB_TOKEN" not in str(caught.value)
+
+
+@pytest.mark.offline
+def test_a_chain_with_v_but_no_j_is_attributed_to_its_source(tmp_path, monkeypatch):
+    """Only chains with both V and J were attributed, so the contents table
+    showed a V-only one's source as "unknown"."""
+    from gracer.germline_db.builder.steps import _fetch_sources, _SourcePlan
+    from gracer.germline_db.sources import genedb
+
+    def fake_genedb(species, output_dir, nt_output_dir):
+        genedb._write_bucket_dir(
+            {
+                ("Canis_lupus_familiaris", "K", "V"): [
+                    ("G|IGKV1*01|Canis lupus familiaris|F|", "DIQM")
+                ]
+            },
+            output_dir,
+            "fasta",
+        )
+        return species
+
+    monkeypatch.setattr(genedb, "main", fake_genedb)
+    monkeypatch.setattr(genedb, "warn_unbuildable", lambda *_a: None)
+    plan = _SourcePlan(
+        genedb_entries=[{"label": "Canis lupus familiaris"}],
+        ogrdb_species=[],
+        ogrdb_version="latest",
+        vquest_species=[],
+        custom_fasta=[],
+        exclude_pseudogenes=True,
+        exclude_partial="5prime",
+    )
+    fetched = _fetch_sources(plan, tmp_path)
+    assert fetched.chain_sources[("Canis_lupus_familiaris", "K")] == ["GENE-DB"]

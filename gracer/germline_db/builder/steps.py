@@ -254,10 +254,16 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
     # *supplied* is read back from the files written so far, so it holds
     # what the sources delivered, not what the config asked them for.
     supplied: dict[tuple[str, str], str] = {}
+    # Who first wrote each chain's V genes, for the summary of a chain no
+    # source supplied (V but no J), which showed its source as "unknown".
+    wrote_v: dict[tuple[str, str], str] = {}
 
     def claim(source: str) -> None:
         for pair in fetch_genedb.buildable_chains(tmpdir):
             supplied.setdefault(pair, source)
+        for species_key, chain, gene in fetch_genedb.written_genes(tmpdir):
+            if gene == "V":
+                wrote_v.setdefault((species_key, chain), source)
 
     # ── Step 1a: GENE-DB (highest priority) ─────────────────────────────────
     resolved_genedb_entries: list[dict[str, Any]] = []
@@ -338,7 +344,7 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
     if resolved_genedb_entries or resolved_vquest_entries:
         _report(_IMGT_ATTRIBUTION)
 
-    chain_sources = {pair: [source] for pair, source in supplied.items()}
+    chain_sources = {pair: [source] for pair, source in {**wrote_v, **supplied}.items()}
     if plan.custom_fasta:
         for pair, size in _file_sizes(tmpdir).items():
             if size != before_custom.get(pair, 0):

@@ -12,11 +12,14 @@ GRACER can hand alignment to [NCBI IgBLAST](https://ncbi.github.io/igblast/) ins
 
    gracer starts every BLAST+ and IgBLAST tool in a private empty directory, so a `<tool>.ini`, `.ncbirc` or `internal_data` in the directory you run from is never read. IgBLAST then finds its `internal_data` through `IGDATA`, which the bioconda package sets; with a manual install, set `IGDATA` to the IgBLAST directory that holds `internal_data`. The tools see only `PATH` (absolute entries), `HOME`, `TMPDIR`, the locale variables, `IGDATA`, `NCBI` and `NCBI_CONFIG_PATH` from your environment.
 
-2. Build (or rebuild) the database with them on your PATH. `gracer db build` then also writes the BLAST databases: `igblast/` (protein, for `igblastp`) and `igblast_nt/` (nucleotide, for `igblastn`).
+2. Build (or rebuild) the database with them on your PATH. `gracer db build` then also writes the BLAST databases: `igblast/` (protein, for `igblastp`) and `igblast_nt/` (nucleotide, for `igblastn`). For a database you already have, rebuild it from its own lockfile, which keeps everything it holds:
 
    ```bash
-   gracer db build --preset antibody --force
+   gracer db export-lock installed.lock.yml
+   gracer db build --build-config installed.lock.yml --force
    ```
+
+   A first database is built as usual, e.g. `gracer db build --preset antibody`. (`--preset antibody --force` on an installed database replaces it with human IG alone.)
 
 ## Usage
 

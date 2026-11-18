@@ -54,8 +54,8 @@ Name a species and gracer finds its germlines: for each locus, the first source,
 ```text
 $ gracer db build --species "Ovis aries" --species "Macaca mulatta"
 Resolving species:
-  Ovis aries: IGH from V-QUEST; IGK, IGL from GENE-DB
-  Macaca mulatta: IGH, IGK, IGL from GENE-DB (OGRDB also has Macaca mulatta: add source: ogrdb to use it)
+  Ovis aries: IGH from V-QUEST; IGK, IGL, TRA, TRB, TRD from GENE-DB; no source has TRG
+  Macaca mulatta: IGH, IGK, IGL, TRA, TRB, TRG, TRD from GENE-DB (OGRDB also has Macaca mulatta: add source: ogrdb to use it)
 ```
 
 - GENE-DB comes first, for every species, because its IMGT allele names are the ones ANARCI, IgBLAST and the presets use. A locus comes from one source, never a mix, since the sources name the same alleles differently.

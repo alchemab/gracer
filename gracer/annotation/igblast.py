@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import math
 import re
+import shlex
 import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -377,7 +378,9 @@ def _query_result_to_domain(seq: str, qr: _QueryResult) -> DomainResult | None:
 # Rebuilds the installed database from the lockfile every build installs
 # beside it. `gracer db export-lock` first would overwrite any
 # ./gracer-build.lock.yml without asking.
-_REBUILD = f"gracer db build --build-config {DB_DIR / 'gracer-build.lock.yml'} --force"
+_REBUILD = (
+    f"gracer db build --build-config {shlex.quote(str(DB_DIR / 'gracer-build.lock.yml'))} --force"
+)
 
 
 def _check_available(tool: str) -> str:

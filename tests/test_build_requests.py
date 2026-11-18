@@ -408,6 +408,50 @@ class TestRerunsAndAdds:
         (db / "hmms" / "germline.hmm").write_text("old hm")
         assert not pipeline._installed_intact(pipeline._installed_lockfile())
 
+    @pytest.mark.parametrize("damage", ["[unclosed\n", "- a list\n"])
+    @pytest.mark.parametrize("damaged", [_LOCKFILE_NAME, "build_info.yml"])
+    def test_damaged_metadata_is_an_error_not_a_traceback(self, db, tmp_path, damage, damaged):
+        """db info and export-lock raised yaml or attribute errors."""
+        from gracer.germline_db.builder import lockfile, pipeline
+
+        self._install_lock(db, ["antibody"])
+        (db / damaged).write_text(damage)
+        with pytest.raises(DatabaseError, match="installed"):
+            pipeline.get_database_info()
+        if damaged == _LOCKFILE_NAME:
+            with pytest.raises(DatabaseError, match="installed lockfile"):
+                lockfile.export_lockfile(tmp_path / "out.yml")
+
+    def test_a_full_disk_is_an_error_not_a_traceback(self, db, monkeypatch):
+        import errno
+
+        from gracer.germline_db.builder import pipeline
+
+        self._install_lock(db, ["antibody"])
+
+        def full(*_args):
+            raise OSError(errno.ENOSPC, "No space left on device", "/tmp/x/fasta/a.fasta")
+
+        monkeypatch.setattr(pipeline, "_fetch_sources", full)
+        monkeypatch.setattr(pipeline, "expand_species", lambda *_a: None)
+        with pytest.raises(DatabaseError, match="ran out of disk space"):
+            pipeline._build_database(presets=["tcr"], force=True, reporter=lambda _l: None)
+        assert (db / "hmms" / "germline.hmm").read_text() == "old hmm"
+
+    def test_an_unreadable_custom_fasta_is_an_error(self, tmp_path):
+        import os
+
+        from gracer.germline_db.builder.steps import _plan_sources
+
+        if os.geteuid() == 0:
+            pytest.skip("root reads through permission bits")
+        fasta = tmp_path / "x.fasta"
+        fasta.write_text(">a\nA\n")
+        fasta.chmod(0)
+        cfg, base = _resolve_config("", None, True, False)
+        with pytest.raises(DatabaseError, match="cannot read custom_fasta"):
+            _plan_sources(cfg, base, [str(fasta)], False)
+
     def test_a_rerun_needs_neither_the_lock_nor_write_access(self, db):
         # Job-array reruns used to fight over the lock, and a read-only
         # database (a container as another user) failed outright.
@@ -654,3 +698,123 @@ def test_species_resolve_against_the_live_pinned_releases(species, expected):
         for source in ("gene_db", "ogrdb", "v_quest")
     }
     assert {source: loci for source, loci in got.items() if loci} == expected
+
+
+@pytest.mark.parametrize(
+    "content, message",
+    [
+        (b"presets: [antibody\n", "is not valid YAML"),
+        (b"\xff\xfepresets: [antibody]\n", "is not UTF-8 text"),
+        (b"presets: [antibody]\n---\npresets: [tcr]\n", "but found another document"),
+        # YAML keeps the last, so this built TCR alone without a word.
+        (b"presets: [antibody]\npresets: [tcr]\n", r"key 'presets' \(line 2\) twice"),
+        (b"gene_db:\n  species:\n    - label: Bos taurus\n      label: Ovis aries\n", "'label'"),
+    ],
+    ids=["syntax", "utf16", "two_documents", "repeated_key", "repeated_nested_key"],
+)
+def test_a_broken_config_fails_with_a_message(tmp_path, content, message):
+    """Each was a traceback from yaml or the codec."""
+    path = tmp_path / "c.yml"
+    path.write_bytes(content)
+    with pytest.raises(DatabaseError, match=message):
+        _resolve_config(str(path), None, False, False)
+
+
+@pytest.mark.parametrize(
+    "build_info, message",
+    [("abc", "build_info must be a mapping"), ({"hmm_sha256": [1]}, "build_info.hmm_sha256")],
+)
+def test_a_bad_build_info_fails_before_the_build(build_info, message):
+    """It was read only after a whole build, and a string crashed there."""
+    from gracer.germline_db.builder.config import _validate_build_config
+
+    cfg = {"gene_db": {"species": ["Homo sapiens"]}, "build_info": build_info}
+    with pytest.raises(DatabaseError, match=message):
+        _validate_build_config(cfg)
+
+
+@pytest.mark.parametrize("entry", [{"path": 123}, {"path": "a.fa", "sha256": 5}])
+def test_a_custom_fasta_path_or_hash_that_is_not_a_string_fails(entry):
+    """path: 123 is a number in YAML; it was a TypeError traceback."""
+    from gracer.germline_db.builder.config import _validate_build_config
+
+    with pytest.raises(DatabaseError, match="must be a string"):
+        _validate_build_config({"custom_fasta": [entry]})
+
+
+def test_an_ogrdb_entry_asking_for_tcr_loci_fails_validation():
+    """It passed, OGRDB was fetched, and the build failed late saying no
+    V-REGION survived."""
+    from gracer.germline_db.builder.config import _validate_build_config
+
+    entry = {"label": "Homo sapiens", "loci": ["IGH", "TRB"]}
+    with pytest.raises(DatabaseError, match="ogrdb carries IG germline sets only.*TRB"):
+        _validate_build_config({"ogrdb": {"species": [entry]}})
+
+
+def test_a_request_no_source_supplies_says_so_not_config_keys(sources):
+    """The error named ogrdb.species and the like, which a --species user
+    never wrote; the warning before it says which locus no source has."""
+    from gracer.germline_db.builder.expand import expand_species
+    from gracer.germline_db.builder.steps import _plan_sources
+
+    cfg, base = _resolve_config(
+        "", None, False, False, species=[{"label": "Rattus norvegicus", "loci": ["TRG"]}]
+    )
+    with pytest.warns(GracerWarning, match="no source has both V and J"):
+        expand_species(cfg, False)
+    with pytest.raises(DatabaseError, match="nothing to build") as caught:
+        _plan_sources(cfg, base, [], False)
+    assert "ogrdb.species" not in str(caught.value)
+
+
+def test_an_unknown_label_in_a_vquest_group_names_the_group(sources, monkeypatch):
+    """A build's contents list a group's species by name, but only the group
+    is a label; asking for the species said no source carries it."""
+    from gracer.germline_db.sources import vquest
+
+    def group_v(_release, group, _kind, prefix):
+        assert group == "Chondrichthyes" and prefix == "IGHV"
+        return ">M1|IGHV1S1*01|Ginglyomostoma cirratum|(F)|V-REGION|\nQV\n"
+
+    monkeypatch.setattr(vquest, "_download_fasta", group_v)
+    with pytest.raises(
+        DatabaseError, match="'Ginglymostoma cirratum' is in the V-QUEST group 'Chondrichthyes'"
+    ):
+        _expand(["Ginglymostoma cirratum"])
+
+
+def test_printed_rebuild_commands_quote_a_path_with_a_space(tmp_path):
+    """Copied from the message, the command split the path at the space."""
+    import shlex
+
+    from gracer.germline_db.builder.config import interrupted_install_message
+    from gracer.runner.notices import _db_version_message
+
+    db = tmp_path / "my db"
+    db.mkdir()
+    (db / "build_info.yml").write_text("gracer_version: 0.1.0\n")
+    quoted = shlex.quote(str(db / "gracer-build.lock.yml"))
+    assert f"--build-config {quoted} --force" in interrupted_install_message(db)
+    message = _db_version_message(db)
+    assert message is not None and f"--build-config {quoted} --force" in message
+
+
+@pytest.mark.parametrize("user_filter, shown", [("", 2), ("ignore", 0)])
+def test_a_repeated_build_warning_is_shown_each_time(user_filter, shown):
+    """Python shows a warning once per message per process by default, so a
+    second build in a notebook with the same problem said nothing. A filter
+    the caller sets still wins. A fresh interpreter, out of pytest's own."""
+    import subprocess
+    import sys
+
+    code = (
+        "import warnings\n"
+        + (f"warnings.filterwarnings({user_filter!r})\n" if user_filter else "")
+        + "from gracer.germline_db.builder._common import _warn\n"
+        "for _ in range(2):\n"
+        "    _warn('the same problem')\n"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    assert done.stderr.count("the same problem") == shown

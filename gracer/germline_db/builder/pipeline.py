@@ -37,6 +37,7 @@ from gracer.germline_db.builder.config import (
     SOURCE_TITLES,
     _canonical,
     _partial_mode,
+    _read_installed,
     _resolve_config,
     _validate_build_config,
 )
@@ -173,7 +174,7 @@ def _build_database(
             try:
                 expand_species(cfg, latest)
                 plan = _plan_sources(cfg, base_dir, cli_custom_fasta or [], allow_mismatch)
-                with tempfile.TemporaryDirectory() as tmp:
+                with _disk_full_is_an_error(), tempfile.TemporaryDirectory() as tmp:
                     tmpdir = Path(tmp)
                     fetched = _fetch_sources(plan, tmpdir)
                     _build_hmms(tmpdir, plan)
@@ -215,6 +216,23 @@ def _build_database(
             finally:
                 _clear_download_caches()
         _report("[bold green]gracer database built successfully.[/bold green]")
+
+
+@contextmanager
+def _disk_full_is_an_error() -> Iterator[None]:
+    """Report a full disk while the build stages its files (TMPDIR) as an
+    error saying so, not a traceback. Other OS errors still propagate."""
+    try:
+        yield
+    except OSError as exc:
+        if exc.errno not in (errno.ENOSPC, errno.EDQUOT):
+            raise
+        where = exc.filename or tempfile.gettempdir()
+        _fail(
+            f"ran out of disk space while building ({where}). The build stages its "
+            "files in the temporary directory; free space there, or point TMPDIR "
+            "at a disk with room, and rebuild. The installed database was not changed."
+        )
 
 
 def _rerun_of_installed(cfg: dict[str, Any], cli_custom_fasta: list[str] | None) -> bool:
@@ -856,7 +874,10 @@ def init_build_config(dest: str | Path | None = None) -> Path:
     out = Path(dest) if dest else Path("build_config.yml")
     if out.exists():
         _fail(f"{out} already exists; remove it or choose another path.")
-    shutil.copyfile(_PIPELINE_DIR / "build_config_template.yml", out)
+    try:
+        shutil.copyfile(_PIPELINE_DIR / "build_config_template.yml", out)
+    except OSError as exc:
+        _fail(f"could not write the build config to {str(out)!r}: {exc.strerror or exc}.")
     return out
 
 
@@ -880,11 +901,11 @@ def get_database_info() -> dict[str, Any]:
     """
     info_path = _DB_DIR / "build_info.yml"
     require_database(_DB_DIR, info_path)
-    info: dict[str, Any] = yaml.safe_load(info_path.read_text(encoding="utf-8")) or {}
+    info = _read_installed(info_path, "installed build_info.yml")
 
     lock_file = _DB_DIR / _LOCKFILE_NAME
     if lock_file.exists():
-        cfg = yaml.safe_load(lock_file.read_text(encoding="utf-8")) or {}
+        cfg = _read_installed(lock_file, "installed lockfile")
         if cfg.get("filters"):
             info["filters"] = cfg["filters"]
         sources: dict[str, Any] = {}

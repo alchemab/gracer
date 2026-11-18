@@ -898,6 +898,16 @@ class TestDegenerateBuild:
         assert "Could not determine format" not in result.output
         assert "no alignments were produced" in result.output
 
+    @pytest.mark.usefixtures("preserve_test_database")
+    def test_v_only_custom_fasta_is_told_j_is_missing(self, tmp_path):
+        """It was told no V-REGION survived, though its V genes were read."""
+        v = "K" * 22 + "C" + "K" * 80 + "C" + "K" * 4  # Cys at IMGT 23 and 104
+        fasta = tmp_path / "vonly.fasta"
+        fasta.write_text(f">X1|IGHV1-1*01|Felis catus|F|V-REGION|x|x\n{v}\n")
+        result = runner.invoke(app, ["db", "build", "--custom-fasta", str(fasta), "--force"])
+        assert result.exit_code != 0
+        assert "V genes were read, but no species and chain has a usable J" in result.output
+
 
 class TestFetchNetworkFailure:
     """Every remote source must report unreachability the same, clean way."""
@@ -1932,3 +1942,94 @@ def test_db_add_passes_allow_mismatch(monkeypatch):
     result = runner.invoke(app, ["db", "add", "--species", "Homo sapiens", "--allow-mismatch"])
     assert result.exit_code == 0, result.output
     assert seen["allow_mismatch"] is True and seen["add"] is True
+
+
+@pytest.mark.offline
+@pytest.mark.parametrize(
+    "source, host", [("OGRDB", "ogrdb.airr-community.org"), ("V-QUEST", "github.com")]
+)
+def test_a_non_json_reply_names_the_host_the_source_uses(source, host):
+    """Every source's message said to check github.com, OGRDB's included."""
+    import json
+
+    from gracer.germline_db.builder.steps import _fetch_errors
+
+    with pytest.raises(DatabaseError, match=f"reach {host}"):
+        with _fetch_errors(source, source):
+            raise json.JSONDecodeError("Expecting value", "<html>", 0)
+
+
+@pytest.mark.offline
+@pytest.mark.parametrize(
+    "status, token, hint",
+    [
+        (403, None, "set GITHUB_TOKEN"),
+        (429, "t", "GITHUB_TOKEN is set"),
+        (401, "t", "rejected GITHUB_TOKEN"),
+    ],
+)
+def test_a_github_refusal_mentions_the_token(monkeypatch, status, token, hint):
+    """A bare "403 Client Error" said nothing of the hourly limit or the fix."""
+    import requests
+
+    from gracer.germline_db.builder.steps import _fetch_errors
+
+    if token:
+        monkeypatch.setenv("GITHUB_TOKEN", token)
+    else:
+        monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    response = requests.Response()
+    response.status_code = status
+    response.url = "https://api.github.com/repos/x/y/contents/releases"
+    with pytest.raises(DatabaseError, match=hint):
+        with _fetch_errors("IMGT V-QUEST", "V-QUEST"):
+            raise requests.HTTPError(f"{status} Client Error", response=response)
+
+
+@pytest.mark.offline
+def test_a_refusal_from_another_host_gets_no_token_hint():
+    import requests
+
+    from gracer.germline_db.builder.steps import _fetch_errors
+
+    response = requests.Response()
+    response.status_code = 403
+    response.url = "https://ogrdb.airr-community.org/api/species"
+    with pytest.raises(DatabaseError) as caught:
+        with _fetch_errors("OGRDB", "OGRDB"):
+            raise requests.HTTPError("403 Client Error", response=response)
+    assert "GITHUB_TOKEN" not in str(caught.value)
+
+
+@pytest.mark.offline
+def test_a_chain_with_v_but_no_j_is_attributed_to_its_source(tmp_path, monkeypatch):
+    """Only chains with both V and J were attributed, so the contents table
+    showed a V-only one's source as "unknown"."""
+    from gracer.germline_db.builder.steps import _fetch_sources, _SourcePlan
+    from gracer.germline_db.sources import genedb
+
+    def fake_genedb(species, output_dir, nt_output_dir):
+        genedb._write_bucket_dir(
+            {
+                ("Canis_lupus_familiaris", "K", "V"): [
+                    ("G|IGKV1*01|Canis lupus familiaris|F|", "DIQM")
+                ]
+            },
+            output_dir,
+            "fasta",
+        )
+        return species
+
+    monkeypatch.setattr(genedb, "main", fake_genedb)
+    monkeypatch.setattr(genedb, "warn_unbuildable", lambda *_a: None)
+    plan = _SourcePlan(
+        genedb_entries=[{"label": "Canis lupus familiaris"}],
+        ogrdb_species=[],
+        ogrdb_version="latest",
+        vquest_species=[],
+        custom_fasta=[],
+        exclude_pseudogenes=True,
+        exclude_partial="5prime",
+    )
+    fetched = _fetch_sources(plan, tmp_path)
+    assert fetched.chain_sources[("Canis_lupus_familiaris", "K")] == ["GENE-DB"]

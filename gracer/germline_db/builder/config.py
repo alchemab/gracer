@@ -3,12 +3,13 @@ resolving which one a build uses."""
 
 import difflib
 import re
-from importlib.metadata import version as _pkg_version
+import shlex
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from gracer._version import gracer_version
 from gracer.germline_db._imgt import PARTIAL_MODES
 from gracer.germline_db.builder._common import _fail, _report
 from gracer.loci import ALL_LOCI, IG_LOCI
@@ -112,7 +113,7 @@ def interrupted_install_message(db_dir: Path) -> str:
         "interrupted while replacing it, so its files may come from two different "
         "builds. If a `gracer db build` is running, wait for it and retry; "
         "otherwise rebuild it (for example gracer db build --build-config "
-        f"{db_dir / 'gracer-build.lock.yml'} --force, which puts the previous "
+        f"{shlex.quote(str(db_dir / 'gracer-build.lock.yml'))} --force, which puts the previous "
         "database back first, or gracer db build --preset NAME --force if this "
         "was its first install)."
     )
@@ -369,7 +370,7 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
     if schema_version != 1:
         _fail(
             f"build config schema_version {schema_version!r} is not supported by "
-            f"gracer {_pkg_version('gracer')}, which reads schema_version 1. "
+            f"gracer {gracer_version()}, which reads schema_version 1. "
             "Upgrade gracer to build from this config."
         )
 
@@ -380,6 +381,14 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
     gene_db_cfg = _require_mapping(cfg.get("gene_db"), "gene_db")
     v_quest_cfg = _require_mapping(cfg.get("v_quest"), "v_quest")
     filters_cfg = _require_mapping(cfg.get("filters"), "filters")
+    # A lockfile's record of the build it describes; its hashes are compared
+    # only after a whole build, so a bad shape must fail here, not there.
+    build_info = _require_mapping(cfg.get("build_info"), "build_info")
+    for key, value in build_info.items():
+        hashed = key.endswith("_sha256")
+        if not isinstance(value, str) if hashed else isinstance(value, (dict, list)):
+            want = "a string" if hashed else "a single value"
+            _fail(f"build_info.{key} must be {want}, got {_describe_type(value)} ({value!r}).")
     _check_keys(filters_cfg, _FILTER_KEYS, "filters")
     _check_bool(filters_cfg, "exclude_pseudogenes", "filters.exclude_pseudogenes")
     _partial_mode(filters_cfg.get("exclude_partial", "5prime"))
@@ -397,6 +406,14 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
             _check_keys(item, _CUSTOM_FASTA_KEYS, "custom_fasta entries")
             if not item.get("path"):
                 _fail(f"custom_fasta entry {item!r} has no 'path'.")
+            # Read as paths and a hex digest later; another type was a
+            # TypeError traceback there (path: 123 is a number in YAML).
+            for key in ("path", "sha256"):
+                if key in item and not isinstance(item[key], str):
+                    _fail(
+                        f"custom_fasta {key} must be a string, got "
+                        f"{_describe_type(item[key])} ({item[key]!r}); quote it in YAML."
+                    )
             if item.get("sequence_type") not in (None, "nt", "aa"):
                 _fail(
                     f"custom_fasta sequence_type for {item['path']!r} must be "
@@ -437,6 +454,15 @@ def _validate_build_config(cfg: dict[str, Any]) -> None:
                     f"{name}.species entry {item!r} has no 'label'; every species entry names one."
                 )
             _check_loci(item, f"{name}.species")
+            tcr = sorted(set(item.get("loci") or []) - IG_LOCI)
+            if name == "ogrdb" and tcr:
+                # Refused here, not after OGRDB is fetched and the build has
+                # nothing to align ("no V-REGION survived").
+                _fail(
+                    f"ogrdb carries IG germline sets only, but {item.get('label')!r} asks "
+                    f"it for {', '.join(tcr)}. Take TCR loci from gene_db or v_quest, or "
+                    "use a species request (species:), which picks a source per locus."
+                )
             strains = item.get("strains")
             if strains is not None and not (
                 (isinstance(strains, str) and strains.strip())
@@ -671,12 +697,71 @@ def _merge(base: dict[str, Any], extra: dict[str, Any], by_locus: bool = False) 
     return out
 
 
+def _repeated_key(node: Any) -> str | None:
+    """A key given twice in one mapping anywhere under *node* (a composed YAML
+    node), with its line; YAML keeps the last, so a second `presets:`
+    replaced the first without a word."""
+    if isinstance(node, yaml.MappingNode):
+        seen: set[str] = set()
+        for key, value in node.value:
+            if isinstance(key, yaml.ScalarNode):
+                if key.value in seen:
+                    return f"{key.value!r} (line {key.start_mark.line + 1})"
+                seen.add(key.value)
+            found = _repeated_key(value)
+            if found:
+                return found
+    elif isinstance(node, yaml.SequenceNode):
+        for item in node.value:
+            found = _repeated_key(item)
+            if found:
+                return found
+    return None
+
+
+def _read_yaml(path: Path, what: str) -> Any:
+    """The one YAML document in *path*, failing with a message naming *what*
+    and the problem rather than a traceback: unreadable, not UTF-8, not
+    YAML, more than one document, or a key given twice in one mapping."""
+    try:
+        text = path.read_bytes().decode("utf-8-sig")
+    except OSError as exc:
+        _fail(f"cannot read the {what} {str(path)!r}: {exc.strerror or exc}.")
+    except UnicodeDecodeError:
+        _fail(f"the {what} {str(path)!r} is not UTF-8 text; re-save it as UTF-8.")
+    try:
+        repeated = _repeated_key(yaml.compose(text, Loader=yaml.SafeLoader))
+        loaded = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        # Its str() names the line and column, and says "expected a single
+        # document" for a second one.
+        _fail(f"the {what} {str(path)!r} is not valid YAML:\n{exc}")
+    if repeated:
+        _fail(f"the {what} {str(path)!r} gives the key {repeated} twice; keep one.")
+    return loaded
+
+
+def _read_installed(path: Path, what: str) -> dict[str, Any]:
+    """An installed database's YAML metadata file *path*, failing with a
+    message that says to rebuild when it is damaged (not YAML, or not a
+    mapping) rather than a traceback."""
+    data = _read_yaml(path, what)
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        _fail(
+            f"the {what} {str(path)!r} is damaged (not a mapping); rebuild the "
+            "database with everything it should hold (gracer db build ... --force)."
+        )
+    return data
+
+
 def _load_config(path: Path) -> dict[str, Any]:
     """A build config or lockfile from *path*, validated."""
     if not path.is_file():
         _fail(f"build config not found at {str(path)!r}.")
     _report(f"Using build config: {path}")
-    cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
+    cfg = _read_yaml(path, "build config")
     _validate_build_config(cfg)
     return cfg  # type: ignore[no-any-return]
 

@@ -41,7 +41,7 @@ from ...io import parse_fasta
 from ...loci import IG_LOCI, LOCUS_TO_CHAIN
 from .. import label_to_key
 from .._imgt import make_header, valid_allele_name
-from ..builder._common import _examples, _fail, _report
+from ..builder._common import _examples, _fail, _report, _warn
 from ..translate import (
     _c_translation,
     _d_six_frame,
@@ -116,10 +116,27 @@ def _request(url: str) -> dict[str, Any]:
     return result
 
 
+def _listing(url: str, key: str) -> dict[str, list[Any]]:
+    """OGRDB's reply at *url*, checked to hold the list *key* names before
+    anything reads or keeps it: a reply of another shape was a KeyError or
+    TypeError traceback, and kept as the last good copy. RuntimeError, which
+    the build reports as a failed download."""
+    data = _request(url)
+    items = data.get(key) if isinstance(data, dict) else None
+    if not isinstance(items, list) or not all(isinstance(i, (dict, int, float)) for i in items):
+        raise RuntimeError(
+            f"OGRDB's reply from {url} is not the {key!r} list expected; its API may "
+            "have changed, or something else answered in its place."
+        )
+    return {key: items}
+
+
 def list_ogrdb_species() -> list[dict[str, Any]]:
     """Return list of {id, label} dicts for species available in OGRDB."""
     text = last_good_text(
-        "ogrdb/species", lambda: json.dumps(_request(f"{OGRDB_BASE}/species")), "OGRDB species list"
+        "ogrdb/species",
+        lambda: json.dumps(_listing(f"{OGRDB_BASE}/species", "species")),
+        "OGRDB species list",
     )
     species_list: list[dict[str, Any]] = json.loads(text)["species"]
     return species_list
@@ -133,7 +150,7 @@ def list_germline_sets(species_id: str) -> list[dict[str, Any]]:
     """
     text = last_good_text(
         f"ogrdb/sets/{species_id}",
-        lambda: json.dumps(_request(f"{OGRDB_BASE}/sets/{species_id}")),
+        lambda: json.dumps(_listing(f"{OGRDB_BASE}/sets/{species_id}", "germline_species")),
         "OGRDB germline set list",
     )
     sets_list: list[dict[str, Any]] = json.loads(text)["germline_species"]
@@ -142,8 +159,7 @@ def list_germline_sets(species_id: str) -> list[dict[str, Any]]:
 
 def get_germline_set_versions(set_id: str) -> list[Any]:
     """Return list of available version numbers (floats) for set_id."""
-    result = _request(f"{OGRDB_BASE}/set/{set_id}/versions")
-    versions: list[Any] = result["versions"]
+    versions: list[Any] = _listing(f"{OGRDB_BASE}/set/{set_id}/versions", "versions")["versions"]
     return versions
 
 
@@ -433,6 +449,10 @@ def fetch_species(
 
         set_record_count = 0
         omitted: list[str] = []  # alleles with no usable sequence
+        # Non-functional V alleles whose gapped record opens with a stop codon
+        # (mouse IGHV-DUV7, IGHV-6CYM): expected of a pseudogene, and dropped
+        # by the default exclude_pseudogenes anyway, so not warned about.
+        stopped: list[str] = []
         bad_labels = 0  # alleles whose label is no allele name (see _imgt)
         for allele in allele_descs:
             gene_type = allele.get("sequence_type")
@@ -448,7 +468,7 @@ def fetch_species(
                 gapped = _lookup_gapped(gapped_nt, label)
                 aa_seq = _translate_gapped_nt(gapped) if gapped else ""
                 if not gapped or not aa_seq:
-                    omitted.append(label)
+                    (stopped if gapped and not functional else omitted).append(label)
                     continue
                 ungapped_nt = gapped.replace(".", "").replace("-", "")
                 records.append((subgroup, chain, gene_type, label, functional, aa_seq, ungapped_nt))
@@ -496,9 +516,15 @@ def fetch_species(
         if omitted:
             warnings.warn(
                 f"{set_name} v{set_ver}: left out {len(omitted)} allele(s) OGRDB lists "
-                "with no usable sequence (a V needs an IMGT-gapped record): " + _examples(omitted),
+                "with no usable sequence (a V needs an IMGT-gapped record that "
+                "translates): " + _examples(omitted),
                 GracerWarning,
                 stacklevel=2,
+            )
+        if stopped:
+            _report(
+                f"  {set_name} v{set_ver}: left out {len(stopped)} non-functional V "
+                f"allele(s) whose sequence opens with a stop codon: {_examples(stopped)}"
             )
 
         resolved_set_versions[set_name] = set_ver
@@ -562,9 +588,10 @@ def fetch_species(
     missing_ig = expected_ig - seen_loci
     if missing_ig:
         strain_desc = f" (strains={', '.join(strains)})" if strains else ""
-        _report(
-            f"  [yellow]Warning:[/yellow] {species_label!r}{strain_desc} is missing "
-            f"IG loci in OGRDB: {', '.join(sorted(missing_ig))}"
+        # A warning, not a progress line, so a Python caller sees it too.
+        _warn(
+            f"{species_label!r}{strain_desc} is missing IG loci in OGRDB: "
+            f"{', '.join(sorted(missing_ig))}"
         )
 
     return buckets, resolved_set_versions

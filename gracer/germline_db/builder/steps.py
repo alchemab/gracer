@@ -46,16 +46,45 @@ def _fetch_errors(reachable_as: str, failed_as: str) -> Iterator[None]:
         # requests' JSONDecodeError subclasses this one. Caught before
         # ValueError, which it also is, and whose bare message ("Expecting
         # value: line 1 column 1") names neither the source nor the cause.
+        # OGRDB's listings come from its own server; GENE-DB's and V-QUEST's
+        # from GitHub, which this used to name for all three.
+        host = "ogrdb.airr-community.org" if failed_as == "OGRDB" else "github.com"
         _fail(
             f"{failed_as} download failed: the server's reply was not the JSON "
             "listing expected. A proxy, firewall or captive portal answering in "
             "the source's place is the usual cause; check that the machine can "
-            "reach github.com, then try again."
+            f"reach {host}, then try again."
         )
     except ValueError as exc:
         _fail(str(exc))
+    except requests.HTTPError as exc:
+        _fail(f"{failed_as} download failed: {exc}{_github_hint(exc)}")
     except (requests.RequestException, RuntimeError) as exc:
         _fail(f"{failed_as} download failed: {exc}")
+
+
+def _github_hint(exc: Any) -> str:
+    """What to do about a GitHub API refusal: a bare 401 or 403 said nothing
+    of the hourly limit or of GITHUB_TOKEN, the usual cause and the fix."""
+    import os
+
+    response = getattr(exc, "response", None)
+    url = getattr(response, "url", "") or ""
+    status = getattr(response, "status_code", None)
+    if "api.github.com" not in url or status not in (401, 403, 429):
+        return ""
+    if status == 401:
+        return "\nGitHub rejected GITHUB_TOKEN; check that it is valid, or unset it."
+    token = (
+        "GITHUB_TOKEN is set; it may lack access"
+        if os.environ.get("GITHUB_TOKEN")
+        else ("set GITHUB_TOKEN to a GitHub token (any, no scopes needed) for 5,000 an hour")
+    )
+    return (
+        "\nGitHub's API allows 60 requests an hour without a token, shared by "
+        f"everyone behind one IP address (a CI runner, a cluster); {token}. A pinned "
+        "build that has run once is cached and makes no API call."
+    )
 
 
 class _CustomFasta(NamedTuple):
@@ -104,7 +133,10 @@ def _plan_custom_fasta(
         path = path.resolve()
         if not path.is_file():
             _fail(f"custom_fasta path not found: {path}")
-        sha = _hash_file(path)
+        try:
+            sha = _hash_file(path)
+        except OSError as exc:
+            _fail(f"cannot read custom_fasta {path}: {exc.strerror or exc}.")
         if expected_sha and expected_sha != sha:
             changed = (
                 f"custom FASTA {path} has changed since the lockfile was written.\n"
@@ -171,9 +203,12 @@ def _plan_sources(
         exclude_partial=_partial_mode(filters_cfg.get("exclude_partial", "5prime")),
     )
     if not (plan.genedb_entries or plan.ogrdb_species or plan.vquest_species or plan.custom_fasta):
+        # Reached when every species request resolved to nothing (each is
+        # warned about above) or a config's sections are all empty. It named
+        # config keys, which a --species user never wrote.
         _fail(
-            "no species configured. Set ogrdb.species, gene_db.species, "
-            "v_quest.species, or custom_fasta."
+            "nothing to build: the request names no species or locus that a source "
+            "supplies (see any warnings above), and no custom FASTA."
         )
     return plan
 
@@ -219,10 +254,16 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
     # *supplied* is read back from the files written so far, so it holds
     # what the sources delivered, not what the config asked them for.
     supplied: dict[tuple[str, str], str] = {}
+    # Who first wrote each chain's V genes, for the summary of a chain no
+    # source supplied (V but no J), which showed its source as "unknown".
+    wrote_v: dict[tuple[str, str], str] = {}
 
     def claim(source: str) -> None:
         for pair in fetch_genedb.buildable_chains(tmpdir):
             supplied.setdefault(pair, source)
+        for species_key, chain, gene in fetch_genedb.written_genes(tmpdir):
+            if gene == "V":
+                wrote_v.setdefault((species_key, chain), source)
 
     # ── Step 1a: GENE-DB (highest priority) ─────────────────────────────────
     resolved_genedb_entries: list[dict[str, Any]] = []
@@ -303,7 +344,7 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
     if resolved_genedb_entries or resolved_vquest_entries:
         _report(_IMGT_ATTRIBUTION)
 
-    chain_sources = {pair: [source] for pair, source in supplied.items()}
+    chain_sources = {pair: [source] for pair, source in {**wrote_v, **supplied}.items()}
     if plan.custom_fasta:
         for pair, size in _file_sizes(tmpdir).items():
             if size != before_custom.get(pair, 0):
@@ -367,6 +408,21 @@ def _build_hmms(tmpdir: Path, plan: _SourcePlan) -> None:
     # e.g. a custom FASTA holding only J-REGIONs, or a species/loci
     # combination with nothing left after the pseudogene/partial filters.
     if not alignments:
+        # database.json keeps every V allele read, HMM or not: with some, V
+        # survived and no chain had a J beside it. A V-only custom FASTA was
+        # told no V-REGION survived.
+        db_json = tmpdir / "alignments" / "database.json"
+        read_v = db_json.is_file() and any(
+            json.loads(db_json.read_text(encoding="utf-8")).get("V", {}).values()
+        )
+        if read_v:
+            _fail(
+                "nothing to build HMMs from: V genes were read, but no species and "
+                "chain has a usable J allele beside them, and an HMM is built from V "
+                "and J together. Add the J genes (a custom FASTA needs J-REGION "
+                "records too), or relax the filters if they removed them; the "
+                "no-HMM warning above names each species and chain."
+            )
         _fail(
             "no alignments were produced, so there is nothing to build HMMs "
             "from. Every configured source was fetched, but no V-REGION "

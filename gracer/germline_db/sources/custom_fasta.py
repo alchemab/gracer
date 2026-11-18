@@ -31,7 +31,7 @@ from .._imgt import (
     d_stops_excluded,
     excluded_by_filters,
 )
-from ..builder._common import _examples, _report
+from ..builder._common import _examples, _report, _warn
 from ..translate import _d_six_frame, _j_frame, _translate, _translate_gapped_nt
 
 # Custom FASTA may also carry C genes, which no remote source supplies
@@ -465,10 +465,12 @@ def process_custom_fasta(
     if errors:
         raise CustomFastaError("\n  - " + "\n  - ".join(errors))
 
+    # Warnings, not progress lines, so a Python caller sees them too: these
+    # records are left out of the database.
     if header_skips:
-        _report(
-            f"  Warning: {file_name} — skipped {len(header_skips)} record(s) "
-            "(unrecognised format or missing chain/region fields)"
+        _warn(
+            f"{file_name}: skipped {len(header_skips)} record(s) with an unrecognised "
+            f"header or missing chain/region fields: {_examples(header_skips)}"
         )
     if folded:
         _report(
@@ -477,8 +479,8 @@ def process_custom_fasta(
             + ", the spelling this build already has"
         )
     if short_d:
-        _report(
-            f"  {file_name}: skipped {len(short_d)} nucleotide D gene(s) too short to "
+        _warn(
+            f"{file_name}: skipped {len(short_d)} nucleotide D gene(s) too short to "
             f"give a frame of 3 or more residues: {_examples(short_d)}"
         )
     if filtered:

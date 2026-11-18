@@ -1,6 +1,7 @@
 import csv
 import os
 import re
+import tomllib
 from pathlib import Path
 
 import pandas as pd
@@ -862,6 +863,14 @@ class TestDbCommands:
         ]
         assert cfg["build_info"]["hmm_sha256"]
 
+    @pytest.mark.parametrize("command", ["export-lock", "init-config"])
+    def test_writing_into_a_missing_directory_is_an_error_line(self, tmp_path, command):
+        """Both were an OSError traceback."""
+        result = runner.invoke(app, ["db", command, str(tmp_path / "missing" / "out.yml")])
+        assert result.exit_code == 1
+        assert "could not write" in _message(result)
+        assert result.exception is None or isinstance(result.exception, SystemExit)
+
 
 def test_negative_ncpu_is_rejected(tmp_path):
     fasta = tmp_path / "in.fasta"
@@ -976,6 +985,9 @@ class TestMissingDatabaseMessage:
         result = runner.invoke(app, ["validate"])
         assert result.exit_code == 1
         assert "no human IGH, IGK, IGL germlines" in _message(result)
+        # db build --preset antibody refused while another database was
+        # installed; db add keeps it and builds one when there is none.
+        assert "gracer db add --preset antibody" in _message(result)
 
 
 def test_cli_enums_match_the_api():
@@ -993,3 +1005,58 @@ def test_cli_enums_match_the_api():
     assert {b.value for b in Backend} == valid_backends
     assert {loc.value for loc in Locus} == set(ALL_LOCI)
     assert {b.value for b in NumberingBackend} == valid_backends - {"igblastp", "igblastn"}
+
+
+def test_version_without_installed_metadata():
+    """A source tree run without installing it (PYTHONPATH=.) has no
+    distribution: --version crashed, and a build did once it had run. A fresh
+    interpreter, so the metadata is hidden before gracer imports it."""
+    import subprocess
+    import sys
+
+    code = (
+        "import importlib.metadata as m\n"
+        "real = m.version\n"
+        "def hidden(name):\n"
+        "    if name == 'gracer':\n"
+        "        raise m.PackageNotFoundError(name)\n"
+        "    return real(name)\n"
+        "m.version = hidden\n"
+        "from gracer.cli import app\n"
+        "app(['--version'])\n"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    pyproject = (Path(__file__).parent.parent / "pyproject.toml").read_text()
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == tomllib.loads(pyproject)["project"]["version"]
+
+
+def test_build_lines_print_brackets_in_paths_as_written(capsys):
+    """Build lines were read whole as markup: a "[run1]" segment of a path
+    vanished and a "[/x]" one raised MarkupError."""
+    from gracer.cli.db import _report
+
+    _report(
+        "[bold cyan]\\[1d/5][/bold cyan] [yellow]Warning:[/yellow] /data/[run1]/x.fa, /a/[/x]/b.fa"
+    )
+    out = capsys.readouterr().out
+    assert "[1d/5] Warning: /data/[run1]/x.fa, /a/[/x]/b.fa" in out
+
+
+@pytest.mark.parametrize("latest", [False, True])
+def test_list_species_lists_the_releases_a_build_uses(monkeypatch, latest):
+    """It listed the newest releases while a build used the pinned ones."""
+    from gracer.germline_db.builder.config import _PINNED_GENEDB_VERSION, _PINNED_VQUEST_VERSION
+    from gracer.germline_db.sources import list_available
+
+    seen = {}
+
+    def fake(genedb_date=None, vquest_version=None, query=None):
+        seen.update(genedb=genedb_date, vquest=vquest_version)
+        return True
+
+    monkeypatch.setattr(list_available, "print_available_species", fake)
+    result = runner.invoke(app, ["db", "list-species", *(["--latest"] if latest else [])])
+    assert result.exit_code == 0, result.output
+    expected = (None, None) if latest else (_PINNED_GENEDB_VERSION, _PINNED_VQUEST_VERSION)
+    assert (seen["genedb"], seen["vquest"]) == expected

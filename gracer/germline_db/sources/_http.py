@@ -77,7 +77,16 @@ def list_archive_dirs(api_url: str) -> tuple[str, ...]:
     """
     resp = session.get(api_url, headers=_github_headers(), timeout=10)
     resp.raise_for_status()
-    return tuple(e["name"] for e in resp.json() if e.get("type") == "dir")
+    entries = resp.json()
+    # A list of entries; anything else (GitHub answers some failures with a
+    # {"message": ...} object) was an AttributeError traceback.
+    if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
+        said = entries.get("message") if isinstance(entries, dict) else None
+        raise RuntimeError(
+            f"GitHub's reply from {api_url} is not a directory listing"
+            + (f": {said}" if said else "")
+        )
+    return tuple(e["name"] for e in entries if e.get("type") == "dir" and "name" in e)
 
 
 def fetch_text(url: str, timeout: float = 10) -> str | None:
@@ -130,9 +139,13 @@ def _read_cache(path: Path | None) -> str | None:
     gzip's CRC rejects a truncated or corrupted entry. An empty one (a
     zero-byte file, or empty text) is a miss too: it was never a release.
     """
-    if path is None or not path.is_file():
+    if path is None:
         return None
     try:
+        # Inside the try: is_file() raises, not returns False, under a
+        # directory the user cannot traverse.
+        if not path.is_file():
+            return None
         text = gzip.decompress(path.read_bytes()).decode("utf-8")
     except (OSError, EOFError, zlib.error, UnicodeDecodeError):
         return None

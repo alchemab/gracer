@@ -304,11 +304,13 @@ def print_available_species(
         ogrdb = list_ogrdb_available(query)
     except Exception as exc:
         console.print(f"  [yellow]Could not reach OGRDB: {exc}[/yellow]")
-        ogrdb = []
+        ogrdb = None
     else:
         answered += 1
 
-    if query and answered and not ogrdb:
+    # Only under a source that answered: "no label contains" under one that
+    # could not be reached claimed it lacks the species.
+    if query and ogrdb == []:
         console.print(f"  [dim]no label contains {query!r}[/dim]")
     if ogrdb:
         shown_ogrdb: list[tuple[str, str, list[str], dict[str, dict[str, int]]]] = []
@@ -343,12 +345,11 @@ def print_available_species(
         genedb = [e for e in genedb if _matches(e["label"], query)]
     except Exception as exc:
         console.print(f"  [yellow]Could not fetch GENE-DB release: {exc}[/yellow]")
-
-        genedb = []
+        genedb = None
     else:
         answered += 1
         console.print(f"  release: [bold]{resolved_date}[/bold]")
-    if query and not genedb:
+    if query and genedb == []:
         console.print(f"  [dim]no label contains {query!r}[/dim]")
     if genedb:
         # Filter: keep only labels with ≥1 buildable locus, and within those,
@@ -385,11 +386,11 @@ def print_available_species(
         imgt_release, vquest = list_vquest_available(vquest_version, query)
     except Exception as exc:
         console.print(f"  [yellow]Could not fetch V-QUEST release: {exc}[/yellow]")
-        vquest = []
+        vquest = None
     else:
         answered += 1
         console.print(f"  release: [bold]{imgt_release}[/bold]")
-    if query and not vquest:
+    if query and vquest == []:
         console.print(f"  [dim]no label contains {query!r}[/dim]")
     if vquest:
         shown_vq: list[tuple[str, list[str], dict[str, dict[str, int]]]] = []

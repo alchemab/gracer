@@ -181,7 +181,8 @@ class TestFetchSpeciesOmittedAlleles:
             "_fetch_gapped_fasta",
             lambda *_a: {"IGHV1-2*02": "CAGGTGCAG", "IGHV1-2*05": "CAGGTGCAA"},
         )
-        ogrdb.fetch_species("Homo sapiens", species_id="1")
+        # IGH only: the fixture has no IGK or IGL set, which is now warned of.
+        ogrdb.fetch_species("Homo sapiens", species_id="1", entries=[(None, ("IGH",))])
         assert not recwarn.list
 
 
@@ -1095,6 +1096,34 @@ def test_archive_listing_is_fetched_once_per_process():
     assert get.call_count == 1
 
 
+def test_a_github_reply_that_is_not_a_listing_is_a_download_error():
+    """GitHub answers some failures with an object; iterating it was an
+    AttributeError traceback."""
+    from unittest import mock
+
+    from gracer.germline_db.sources import _http
+
+    resp = mock.Mock(json=lambda: {"message": "Not Found"})
+    with mock.patch.object(_http.session, "get", return_value=resp):
+        with pytest.raises(RuntimeError, match="not a directory listing: Not Found"):
+            _http.list_archive_dirs("https://api.github.com/repos/example/shape-test/contents")
+
+
+@pytest.mark.parametrize("reply", [{"other": []}, ["x"], {"species": "x"}])
+def test_an_ogrdb_reply_of_another_shape_is_a_download_error_and_not_kept(
+    reply, monkeypatch, tmp_path
+):
+    """It was a KeyError or TypeError traceback, and kept as the last good
+    copy for offline rebuilds."""
+    from gracer.germline_db.sources import ogrdb
+
+    monkeypatch.setenv("GRACER_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(ogrdb, "_request", lambda _url: reply)
+    with pytest.raises(RuntimeError, match="not the 'species' list expected"):
+        ogrdb.list_ogrdb_species()
+    assert not list(tmp_path.rglob("*.gz"))
+
+
 def test_release_file_listing_sends_the_github_token(monkeypatch):
     """`db list-species` lists a V-QUEST release through the GitHub API, so it
     needs the token's higher limit as much as a build does."""
@@ -1801,6 +1830,23 @@ class TestPinnedReleases:
         assert seen and seen[0].endswith(f"/git/trees/{commit}:releases/{_PINNED_VQUEST_VERSION}")
 
 
+def test_a_cache_directory_that_cannot_be_traversed_is_a_miss(monkeypatch, tmp_path):
+    """is_file() raised PermissionError there, failing the build."""
+    import os
+
+    from gracer.germline_db.sources import _http
+
+    if os.geteuid() == 0:
+        pytest.skip("root traverses through permission bits")
+    monkeypatch.setenv("GRACER_CACHE_DIR", str(tmp_path))
+    (tmp_path / "genedb").mkdir()
+    (tmp_path / "genedb").chmod(0)
+    try:
+        assert _http.cached_text("genedb/r/f", lambda: ">x\nA\n") == ">x\nA\n"
+    finally:
+        (tmp_path / "genedb").chmod(0o755)
+
+
 def test_retry_after_is_capped():
     """GitHub's rate limit can ask for hours; a build sat through it
     silently. Capped, the retries run out and the build reports the 429."""
@@ -1831,3 +1877,87 @@ def test_a_build_forgets_the_release_listings(monkeypatch):
     assert _http.list_archive_dirs.cache_info().currsize == 1
     pipeline._clear_download_caches()
     assert _http.list_archive_dirs.cache_info().currsize == 0
+
+
+def test_list_species_does_not_say_an_unreachable_source_lacks_the_species(monkeypatch, capsys):
+    """ "no label contains 'rattus'" was printed under a source that could
+    not be reached, as if it had answered without the species."""
+    from gracer.germline_db.sources import list_available
+
+    def down(*_a, **_k):
+        raise RuntimeError("unreachable")
+
+    for name in ("list_ogrdb_available", "list_genedb_available", "list_vquest_available"):
+        monkeypatch.setattr(list_available, name, down)
+    assert not list_available.print_available_species(query="rattus")
+    out = capsys.readouterr().out
+    assert out.count("Could not") == 3
+    assert "no label contains" not in out
+
+
+def test_list_species_says_a_source_that_answered_lacks_the_species(monkeypatch, capsys):
+    from gracer.germline_db.sources import list_available
+
+    monkeypatch.setattr(list_available, "list_ogrdb_available", lambda *_a, **_k: [])
+    monkeypatch.setattr(list_available, "list_genedb_available", lambda *_a, **_k: ("d", []))
+    monkeypatch.setattr(list_available, "list_vquest_available", lambda *_a, **_k: ("r", []))
+    assert list_available.print_available_species(query="rattus")
+    assert capsys.readouterr().out.count("no label contains 'rattus'") == 3
+
+
+def test_a_locus_ogrdb_lacks_is_a_warning_python_callers_see(monkeypatch):
+    """It was a progress line only, which build_database() callers do not see."""
+    from gracer.exceptions import GracerWarning
+    from gracer.germline_db.sources import ogrdb
+
+    monkeypatch.setattr(ogrdb, "list_germline_sets", lambda _id: [])
+    with pytest.warns(GracerWarning, match="missing IG loci in OGRDB: IGK, IGL"):
+        ogrdb.fetch_species("Homo sapiens", species_id="1", entries=[(None, ("IGK", "IGL"))])
+
+
+def test_custom_fasta_records_left_out_are_a_warning(tmp_path):
+    from gracer.exceptions import GracerWarning
+    from gracer.germline_db.sources.custom_fasta import process_custom_fasta
+
+    v = "K" * 22 + "C" + "K" * 80 + "C" + "K" * 4
+    good = [f">X{i}|IGHV1-{i}*01|Felis catus|F|V-REGION|x\n{v}\n" for i in range(4)]
+    fasta = tmp_path / "g.fasta"
+    fasta.write_text("".join(good) + ">bad header\nQV\n")
+    with pytest.warns(GracerWarning, match="skipped 1 record"):
+        process_custom_fasta(fasta, tmp_path)
+
+
+@pytest.mark.parametrize("functional, warned", [(False, False), (True, True)])
+def test_a_v_opening_with_a_stop_codon_is_warned_of_only_when_functional(
+    monkeypatch, recwarn, functional, warned
+):
+    """Every mouse IGH build warned that IGHV-DUV7 and IGHV-6CYM had no
+    usable sequence (a V needs an IMGT-gapped record); both have one, opening
+    with a stop codon, and are non-functional, which the default filters
+    drop anyway."""
+    from gracer.exceptions import GracerWarning
+    from gracer.germline_db.builder._common import _reporting
+    from gracer.germline_db.sources import ogrdb
+
+    set_meta = {"germline_set_id": "S1", "germline_set_name": "BALB/c IGH", "locus": "IGH"}
+    descs = [
+        {"sequence_type": "V", "label": "IGHV1-2*02", "functional": True},
+        {"sequence_type": "V", "label": "IGHV-DUV7", "functional": functional},
+    ]
+    monkeypatch.setattr(ogrdb, "list_germline_sets", lambda _id: [dict(set_meta)])
+    monkeypatch.setattr(ogrdb, "get_germline_set_versions", lambda _id: [3])
+    monkeypatch.setattr(
+        ogrdb, "get_germline_set", lambda *_a: {"GermlineSet": [{"allele_descriptions": descs}]}
+    )
+    monkeypatch.setattr(
+        ogrdb,
+        "_fetch_gapped_fasta",
+        lambda *_a: {"IGHV1-2*02": "CAGGTGCAG", "IGHV0-DUV7*00": "TAGGTTAAGCTG"},
+    )
+    lines: list[str] = []
+    with _reporting(lines.append):
+        ogrdb.fetch_species("Mus musculus", species_id="1", entries=[(None, ("IGH",))])
+    gracer_warnings = [w for w in recwarn.list if issubclass(w.category, GracerWarning)]
+    assert bool(gracer_warnings) is warned
+    if not warned:
+        assert any("opens with a stop codon: IGHV-DUV7" in line for line in lines)

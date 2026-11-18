@@ -1,6 +1,6 @@
 # GRACER: Germline-Resolved Adaptive receptor Characterization Engine for Repertoires
 
-[![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/alchemab/gracer/actions/workflows/ci.yml/badge.svg)](https://github.com/alchemab/gracer/actions/workflows/ci.yml)
 [![Python 3.12 | 3.13 | 3.14](https://img.shields.io/badge/python-3.12%20%7C%203.13%20%7C%203.14-blue.svg)](pyproject.toml)
 [![mypy: strict](https://img.shields.io/badge/mypy-strict-blue.svg)](https://mypy.readthedocs.io/en/stable/command_line.html#cmdoption-mypy-strict)
@@ -152,4 +152,4 @@ GRACER began from the code of [ANARCI](https://github.com/oxpig/ANARCI) (Dunbar 
 
 ## Licence
 
-GRACER is BSD 3-Clause. See [LICENSE](LICENSE).
+GRACER is MIT-licensed. See [LICENSE](LICENSE). The parts adapted from ANARCI remain under BSD 3-Clause; see [LICENSE.ANARCI](LICENSE.ANARCI).

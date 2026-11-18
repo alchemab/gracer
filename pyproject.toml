@@ -7,7 +7,7 @@ name = "gracer"
 version = "1.0.0"
 description = "Numbering of antibody, TCR, VHH, and VNAR sequences with AIRR-style output"
 readme = "README.md"
-license = "BSD-3-Clause"
+license = "MIT AND BSD-3-Clause"
 authors = [
     { name = "Aretas Gaspariunas", email = "aretas.gaspariunas@alchemab.com" },
 ]

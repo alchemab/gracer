@@ -628,8 +628,10 @@ def _recover_interrupted_install() -> bool:
     """
     if not os.path.lexists(_INSTALL_MARKER):
         return False
-    with os.fdopen(_open_regular(_INSTALL_MARKER, os.O_RDONLY)) as f:
-        added = f.read().split()
+    # Bytes, decoded leniently: it lists entry names, which are ASCII, and a
+    # damaged one raised UnicodeDecodeError on every later build and read.
+    with os.fdopen(_open_regular(_INSTALL_MARKER, os.O_RDONLY), "rb") as f:
+        added = f.read().decode("utf-8", errors="replace").split()
     for name in _INSTALLED:
         if _backup(name).exists():
             _remove(_DB_DIR / name)

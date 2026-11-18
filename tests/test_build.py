@@ -2102,3 +2102,17 @@ def test_species_resolve_against_the_live_pinned_releases(species, expected):
         for source in ("gene_db", "ogrdb", "v_quest")
     }
     assert {source: loci for source, loci in got.items() if loci} == expected
+
+
+@pytest.mark.offline
+def test_a_damaged_install_marker_is_still_recovered(monkeypatch, tmp_path):
+    """A marker that was not UTF-8 raised UnicodeDecodeError on every build."""
+    from gracer.germline_db.builder import pipeline
+
+    db = _live_db(tmp_path, monkeypatch, igblast=False)
+    (db / "database.json").write_text("new")
+    (db / ".database.json.backup").write_text("old")
+    (db / ".install-incomplete").write_bytes(b"\xff\xfe\x00junk\n")
+    assert pipeline._recover_interrupted_install()
+    assert (db / "database.json").read_text() == "old"
+    assert not (db / ".install-incomplete").exists()

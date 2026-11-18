@@ -9,6 +9,7 @@ import pytest
 from _data import CORPUS, parse_fasta
 from typer.testing import CliRunner
 
+import gracer
 from gracer.cli import app
 
 runner = CliRunner()
@@ -372,10 +373,12 @@ def test_library_does_not_import_the_cli():
     pattern = re.compile(
         r"^\s*from\s+(gracer\.cli|\.cli|\.\.cli)\b|^\s*import\s+gracer\.cli\b", re.M
     )
+    # __main__.py is `python -m gracer`, the command line's own entry point.
     offenders = [
         str(path.relative_to(root))
         for path in root.rglob("*.py")
         if "cli/" not in str(path.relative_to(root)).replace("\\", "/")
+        and path.relative_to(root) != Path("__main__.py")
         and pattern.search(path.read_text())
     ]
     assert not offenders, f"library modules importing the CLI: {offenders}"
@@ -1060,3 +1063,15 @@ def test_list_species_lists_the_releases_a_build_uses(monkeypatch, latest):
     assert result.exit_code == 0, result.output
     expected = (None, None) if latest else (_PINNED_GENEDB_VERSION, _PINNED_VQUEST_VERSION)
     assert (seen["genedb"], seen["vquest"]) == expected
+
+
+def test_python_dash_m_gracer_runs_the_cli():
+    """It failed: the package had no __main__.py."""
+    import subprocess
+    import sys
+
+    done = subprocess.run(
+        [sys.executable, "-m", "gracer", "--version"], capture_output=True, text=True
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == gracer.__version__

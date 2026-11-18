@@ -61,6 +61,8 @@ docker compose build
 docker compose run --rm gracer annotate sequences.fasta --scheme chothia --assign-germline
 ```
 
+With `docker run`, add `--init` so `docker stop` ends gracer at once rather than after 10 seconds.
+
 ---
 
 ## Quick start

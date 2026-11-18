@@ -3,6 +3,9 @@
 services:
   gracer:
     build: .
+    # An init process as PID 1, so docker stop's SIGTERM ends gracer: as PID 1
+    # itself, Python ignores it, and the container was killed after 10 s.
+    init: true
     # The directory you run from, not the checkout: "." is relative to this
     # file, so the README's usage worked only from the top of the checkout.
     volumes:

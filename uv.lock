@@ -280,7 +280,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "biopython", specifier = ">=1.83" },
-    { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.14" },
+    { name = "mypy", marker = "extra == 'dev'", specifier = ">=2.0" },
     { name = "numba", specifier = ">=0.59" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "pandas", specifier = ">=2.1.1" },

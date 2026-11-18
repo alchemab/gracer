@@ -121,7 +121,10 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   # The suite against the oldest dependency versions pyproject.toml allows, so
-  # the floors stay true rather than copied forward.
+  # the floors stay true rather than copied forward. Not mypy: gracer is typed
+  # against the locked numpy, whose stubs older numpy lacks (103 errors at the
+  # floor), and the floors are runtime ones. mypy's own floor (2.0) is the
+  # oldest that passes on the locked dependencies.
   lowest-deps:
     needs: changes
     if: needs.changes.outputs.code == 'true'

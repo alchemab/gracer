@@ -65,7 +65,7 @@ One per input sequence.
 | `hit_table` | The aligner's hits, one dict each with `id` (the profile), `description`, `evalue`, `bitscore`, `bias` and the 0-based, half-open `query_start` / `query_end`. On `hmmer`, every profile hit above the threshold in e-value order, overlapping ones included; on `nw`, one per domain found, N to C, adding `species` and `chain_type` (`evalue` is NaN, `bias` 0); empty on the igblast backends |
 | `nucleotide` | True on `igblastn` |
 
-A sequence that is missing (an empty table cell, `None`) or holds a character outside the amino-acid alphabet (letters in either case, `*`, `-`, `.`, `_`, `~`) is not aligned and has no domains; the latter also issues a [`GracerWarning`](#warnings-and-errors). Whitespace counts as such a character in a list item or a table cell. Only FASTA input has whitespace removed, since its sequences may be wrapped over several lines.
+A sequence that is missing (an empty table cell, `None`) or holds a character outside the amino-acid alphabet (letters in either case and `*` for a stop) is not aligned and has no domains: a digit, whitespace, the gap marks `-`, `.` and `~`, and `_`, which some tools write for a stop (write it as `*`). Such a sequence also issues a [`GracerWarning`](#warnings-and-errors). Whitespace counts as such a character in a list item or a table cell. Only FASTA input has whitespace removed, since its sequences may be wrapped over several lines.
 
 Every `DomainResult` attribute is also available on `SequenceResult`, delegating to `domains[0]` (`None` without a domain): `results[0].cdr3_aa` is `results[0].domains[0].cdr3_aa`. On a multi-domain sequence these return the first domain only, with a one-time `UserWarning`; iterate `.domains` instead.
 

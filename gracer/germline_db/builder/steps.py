@@ -246,6 +246,11 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
 
     for sub in ("fasta", "fasta_nt", "alignments", "hmms"):
         (tmpdir / sub).mkdir(parents=True, exist_ok=True)
+    # The filters apply to presets too, which said so nowhere.
+    _report(
+        f"Filters: exclude_pseudogenes {plan.exclude_pseudogenes}, "
+        f"exclude_partial {plan.exclude_partial} (set under filters: in a build config)"
+    )
 
     # Each species' chain comes from the highest-priority source that has
     # both V and J genes for it, GENE-DB → OGRDB → V-QUEST: a lower source

@@ -758,9 +758,12 @@ class TestValidateCommand:
     """`gracer validate` is the install self-check the README points users to."""
 
     def test_passes_on_the_test_database(self):
+        from gracer.paths import DB_DIR
+
         result = runner.invoke(app, ["validate"])
         assert result.exit_code == 0, result.output
         assert "VALIDATION PASSED" in _message(result)
+        assert str(DB_DIR) in result.output.replace("\n", "")
 
     def test_reports_a_wrong_call(self, monkeypatch):
         from gracer.cli import validate as validate_mod
@@ -849,6 +852,8 @@ class TestDbCommands:
         assert pinned["gene_db"]["version"] in message
         assert info["database_sha256"] in result.output.replace("\n", "")
         assert "exclude_partial" in message and "5prime" in message
+        # Finding the database took a python -c one-liner.
+        assert str(DB_DIR) in result.output.replace("\n", "")
 
     def test_export_lock_writes_a_reusable_lockfile(self, tmp_path):
         import yaml

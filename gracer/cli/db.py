@@ -268,7 +268,7 @@ def add(
 
 @db_app.command("info")
 def info() -> None:
-    """Print build metadata (timestamp, version, SHA-256 hashes, filters, source species) and contents (species, locus, source, allele counts) for the current database."""
+    """Print the database path, build metadata (timestamp, version, SHA-256 hashes, filters, source species) and contents (species, locus, source, allele counts) for the current database."""
     from rich.table import Table
 
     try:
@@ -279,9 +279,12 @@ def info() -> None:
     except DatabaseError as exc:
         _die(str(exc))
 
+    from gracer.paths import DB_DIR
+
     # Plain lines rather than a table: a table wraps the 64-character hashes at
     # 80 columns, and a hash is only useful if it can be copied whole.
     rows = {
+        "path": str(DB_DIR),
         "built_at": metadata.get("built_at", "unknown"),
         "gracer_version": metadata.get("gracer_version", "unknown"),
         "hmm_sha256": metadata.get("hmm_sha256", "unknown"),

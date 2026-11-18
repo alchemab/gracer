@@ -27,6 +27,8 @@ cd gracer
 pip install .        # Python 3.12 to 3.14
 ```
 
+To follow the repository with `git pull`, install it editable instead (`pip install -e .`): a plain `pip install .` copies the code, so it keeps running the version from the day you installed until you reinstall. Set `GRACER_DB_DIR` (below) so the database lives outside the checkout.
+
 gracer is not on PyPI. It runs on glibc Linux (x86_64 and arm64) and Apple-silicon macOS. Intel macOS and musl Linux (Alpine) have no numba wheels, so the install fails there. On Windows, use [WSL2](https://learn.microsoft.com/windows/wsl/install).
 
 Then build a germline database, needed once per environment before numbering:

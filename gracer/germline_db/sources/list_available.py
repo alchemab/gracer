@@ -51,6 +51,9 @@ def list_ogrdb_available(query: str | None = None) -> list[dict[str, Any]]:
         strains: number of strains the bare row covers (0 for a strain row)
         loci:    sorted AIRR loci that contribute at least one allele
         counts:  ``{locus: {"V": n, "J": n, "D": n}}`` per locus and gene type
+        sets:    ``{germline_set_name: version}`` of the counted sets, at the
+                 newest version, which an unversioned build takes; OGRDB
+                 versions each set on its own, so there is no one release
     """
     from concurrent.futures import ThreadPoolExecutor
 
@@ -75,14 +78,16 @@ def list_ogrdb_available(query: str | None = None) -> list[dict[str, Any]]:
     # payloads; 8 concurrent workers keeps OGRDB happy and completes in ~2s.
     # A failed fetch propagates: swallowing it would drop the species from
     # the listing as though OGRDB did not carry it.
-    def _set_alleles(set_id: str) -> dict[str, set[str]]:
+    def _set_alleles(set_id: str) -> tuple[dict[str, set[str]], str, str]:
         data = fetch_ogrdb.get_germline_set(set_id, "latest")
-        alleles = data.get("GermlineSet", [{}])[0].get("allele_descriptions", [])
+        gset = data.get("GermlineSet", [{}])[0]
         labels: dict[str, set[str]] = defaultdict(set)
-        for a in alleles:
+        for a in gset.get("allele_descriptions", []):
             if a.get("sequence_type") in ("V", "J", "D"):
                 labels[a["sequence_type"]].add(a.get("label", ""))
-        return labels
+        version = gset.get("release_version")
+        shown = f"{int(version)}" if isinstance(version, (int, float)) else str(version or "?")
+        return labels, str(gset.get("germline_set_name") or set_id), shown
 
     with ThreadPoolExecutor(max_workers=8) as ex:
         set_alleles = list(ex.map(_set_alleles, (sid for sid, *_ in jobs)))
@@ -92,18 +97,22 @@ def list_ogrdb_available(query: str | None = None) -> list[dict[str, Any]]:
     # strains"), and the bare label every set. Mouse light-chain V and J sit
     # in different sets, so counting the sets apart showed neither as
     # buildable. Alleles are counted once per label, as the build writes them.
-    sets_by_label: dict[str, list[tuple[str | None, str, dict[str, set[str]]]]] = defaultdict(list)
-    for (_sid, label, strain, locus), alleles in zip(jobs, set_alleles):
-        sets_by_label[label].append((strain, locus, alleles))
+    sets_by_label: dict[str, list[tuple[str | None, str, dict[str, set[str]], str, str]]] = (
+        defaultdict(list)
+    )
+    for (_sid, label, strain, locus), (alleles, set_name, version) in zip(jobs, set_alleles):
+        sets_by_label[label].append((strain, locus, alleles, set_name, version))
 
     entries: list[dict[str, Any]] = []
     for label in sorted(sets_by_label):
         sets = sets_by_label[label]
-        strains = sorted({s for s, _, _ in sets if s is not None})
+        strains = sorted({s for s, *_ in sets if s is not None})
         for strain in [None, *strains]:
             loci_map: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
-            for set_strain, locus, alleles in sets:
+            versions: dict[str, str] = {}
+            for set_strain, locus, alleles, set_name, version in sets:
                 if strain is None or set_strain in (None, strain):
+                    versions[set_name] = version
                     for gene_type, names in alleles.items():
                         loci_map[locus][gene_type] |= names
             counts = {
@@ -119,6 +128,7 @@ def list_ogrdb_available(query: str | None = None) -> list[dict[str, Any]]:
                         "strains": len(strains) if strain is None else 0,
                         "loci": _sorted_loci(set(counts)),
                         "counts": counts,
+                        "sets": dict(sorted(versions.items())),
                     }
                 )
     return entries
@@ -313,14 +323,21 @@ def print_available_species(
     if query and ogrdb == []:
         console.print(f"  [dim]no label contains {query!r}[/dim]")
     if ogrdb:
-        shown_ogrdb: list[tuple[str, str, list[str], dict[str, dict[str, int]]]] = []
+        shown_ogrdb: list[tuple[str, str, list[str], dict[str, dict[str, int]], str]] = []
         for e in ogrdb:
             buildable_loci = [loc for loc in e["loci"] if _is_buildable(e["counts"][loc])]
             if buildable_loci:
                 strain = e["strain"] or (
                     f"[dim]all {e['strains']}[/dim]" if e.get("strains") else "[dim]—[/dim]"
                 )
-                shown_ogrdb.append((e["label"], strain, buildable_loci, e["counts"]))
+                # A bare row over strains counts every strain's sets; its
+                # strain rows below list them, so it does not repeat 40 of them.
+                sets = (
+                    "[dim]per strain, below[/dim]"
+                    if e.get("strains")
+                    else ", ".join(f"{name} {ver}" for name, ver in e.get("sets", {}).items())
+                )
+                shown_ogrdb.append((e["label"], strain, buildable_loci, e["counts"], sets))
         hidden_ogrdb = len(ogrdb) - len(shown_ogrdb)
         note = f"; [dim]{hidden_ogrdb} fragmentary entries hidden[/dim]" if hidden_ogrdb else ""
         console.print(
@@ -331,9 +348,10 @@ def print_available_species(
         tbl.add_column("Species label", no_wrap=True)
         tbl.add_column("Strain", no_wrap=True)
         tbl.add_column("Loci (V/J/D allele counts)")
-        for label, strain, loci, counts in shown_ogrdb:
+        tbl.add_column("Germline set versions")
+        for label, strain, loci, counts, sets in shown_ogrdb:
             rendered = " ".join(_format_locus_counts(loc, counts[loc]) for loc in loci)
-            tbl.add_row(label, strain, rendered)
+            tbl.add_row(label, strain, rendered, sets)
         console.print(tbl)
 
     console.print()

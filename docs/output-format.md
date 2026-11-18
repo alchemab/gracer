@@ -69,7 +69,7 @@ See [Scores](#scores) below.
 
 | Column | Description |
 | --- | --- |
-| `v_call`, `j_call` | Germline allele; tied alleles comma-separated |
+| `v_call`, `j_call` | Germline allele; tied alleles comma-separated, sorted by allele name as plain text (so `IGHV1-18*01` before `IGHV1-2*01`), which says nothing about which is likelier. Ties are common, and often span more than one gene: a consumer that takes the first entry, or strips alleles, should expect that |
 | `v_call_species`, `j_call_species` | Species of the call. For a V call tied across species, every species, the one J/D/C were scored against first |
 | `v_aa_identity`, `j_aa_identity` | Amino-acid identity to the call (`hmmer`, `nw`, `igblastp`). On `hmmer`/`nw`, over the germline positions between the domain's first and last residue, so a truncated read is not penalised for what it never covered |
 | `v_identity`, `j_identity` | `igblastn` only: nucleotide identity of IgBLAST's alignment |

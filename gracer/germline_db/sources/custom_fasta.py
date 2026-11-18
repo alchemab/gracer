@@ -182,10 +182,19 @@ def _without_strain(label: str) -> str:
     → ``Rattus norvegicus``), so each strain is not a species of its own and a
     ``/`` in a strain name does not make the label unusable as a filename.
 
-    IMGT writes ``Genus species_Strain``; only that shape, a space before the
-    first ``_``, loses its suffix, so a label spelled ``Homo_sapiens`` stays."""
+    IMGT writes ``Genus species_Strain``; that shape, a space before the
+    first ``_``, loses its suffix, so a label spelled ``Homo_sapiens`` stays.
+    Immcantation's copies of IMGT spell it ``Mus_musculus_C57BL/6``: an
+    underscored label loses what follows its second ``_`` unless that is a
+    subspecies (lower-case letters only), so ``Canis_lupus_familiaris`` stays."""
     head, sep, _ = label.partition("_")
-    return head.strip() if sep and " " in head.strip() else label
+    if sep and " " in head.strip():
+        return head.strip()
+    words = label.split("_")
+    rest = "".join(words[2:])
+    if " " not in label and len(words) > 2 and not (rest.isalpha() and rest.islower()):
+        return "_".join(words[:2])
+    return label
 
 
 def _written_labels(fasta_dir: Path) -> dict[str, str]:
@@ -220,6 +229,12 @@ def process_custom_fasta(
     skipped before the checks below, so a non-functional reference in a file
     downloaded from IMGT does not fail the build it would never have reached.
 
+    A record carrying a character other than the 20 amino acids and the gap
+    '.' once translated (an ambiguous codon or residue, 'X', '*'; D genes may
+    carry 'X') is skipped with a warning naming it, as one such IMGT allele
+    (human IGHV1-2*03) failed the whole file; alignment formatting would
+    otherwise drop it without a word.
+
     Returns the set of species keys (e.g. ``"Homo_sapiens"``) encountered.
 
     Raises ``CustomFastaError`` if any of these conditions hold for *file_path*:
@@ -228,10 +243,6 @@ def process_custom_fasta(
       * more than 25% of records had unrecognisable headers;
       * any V-REGION has an implausible AA length outside 80-130 residues,
         or any J-REGION outside 8-30;
-      * any sequence carries a character other than the 20 amino acids and
-        the gap '.' once translated (an ambiguous codon or residue, 'X', '*'),
-        which alignment formatting would otherwise drop without a word (D
-        genes may carry 'X', as the formatter allows there);
       * any species field cannot be used as a filename component.
     """
     fasta_dir = Path(output_dir) / "fasta"
@@ -406,8 +417,9 @@ def process_custom_fasta(
         if filtered and not (header_skips or bad_chars or bad_d or bad_v or bad_j or bad_species):
             raise CustomFastaError(
                 f"\n  - Every record in {file_name} ({filtered}) was removed by the "
-                "build filters: exclude_pseudogenes keeps functional ('F') genes "
-                "only, and exclude_partial drops references IMGT flags partial. "
+                "build filters: exclude_pseudogenes drops records whose functionality "
+                "is not 'F' (an empty field is kept), and exclude_partial drops "
+                "references IMGT flags partial. "
                 "Relax them under filters: in a build config to keep these."
             )
         hint = (
@@ -425,13 +437,14 @@ def process_custom_fasta(
             f"Examples: {_examples(header_skips)}"
         )
 
-    if bad_chars:
-        errors.append(
-            f"{len(bad_chars)} sequence(s) in {file_name} contain characters other than "
-            "the 20 amino acids and the gap '.' (in NT input, a codon with an "
-            "ambiguous base such as N translates to X). Examples, with the offending "
-            f"characters: {_examples(bad_chars)}"
-        )
+    bad_chars_note = (
+        f"{len(bad_chars)} sequence(s) in {file_name} contain characters other than "
+        "the 20 amino acids and the gap '.' (in NT input, a codon with an "
+        "ambiguous base such as N translates to X). Examples, with the offending "
+        f"characters: {_examples(bad_chars)}"
+    )
+    if bad_chars and not written:
+        errors.append(bad_chars_note)
 
     if bad_d:
         errors.append(
@@ -471,6 +484,12 @@ def process_custom_fasta(
         _warn(
             f"{file_name}: skipped {len(header_skips)} record(s) with an unrecognised "
             f"header or missing chain/region fields: {_examples(header_skips)}"
+        )
+    if bad_chars:
+        _warn(
+            f"{file_name}: skipped {len(bad_chars)} record(s) with characters other "
+            "than the 20 amino acids and the gap '.' (in NT input, a codon with an "
+            f"ambiguous base such as N translates to X): {_examples(bad_chars)}"
         )
     if folded:
         _report(

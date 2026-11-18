@@ -246,9 +246,16 @@ def _maybe_notify_unalignable(ids: Iterable[int], sequences: Iterable[str]) -> b
             shown = "".join(dict.fromkeys(bad))
             hint = (
                 " Remove alignment gaps before numbering, e.g. seq.replace('-', '')."
-                if _GAP_MARKS.intersection(bad)
+                if _GAP_MARKS.intersection(bad) - {"_"}
                 else ""
             )
+            # Some tools (ANARCI-based apps among them) write a stop as '_',
+            # which the gap hint misdirected.
+            if "_" in bad:
+                hint += (
+                    " If '_' marks a stop codon, write it as '*', which is numbered;"
+                    " if it marks a gap, remove it."
+                )
             _warn(
                 f"sequence {sid} contains {shown!r}, which is not an "
                 "amino-acid code; sequences with characters outside the amino-acid "

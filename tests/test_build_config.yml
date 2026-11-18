@@ -20,5 +20,5 @@ gene_db:
       loci: [IGH]
 
 filters:
-  exclude_pseudogenes: true  # Exclude pseudogenes (non-functional genes)
+  exclude_pseudogenes: true  # Keep functional genes only: drops pseudogenes (P) and ORFs
   exclude_partial: 5prime    # Drop references IMGT flags partial in 5' (none | 5prime | all)

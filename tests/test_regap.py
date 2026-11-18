@@ -117,6 +117,18 @@ class TestRegap:
         # A V that may be 5'-partial is not pinned.
         assert regap.regap_sequences([ungapped], seeds["H"], [False]) == [".." + gapped[2:]]
 
+    def test_short_ig_fr1_leaves_imgt_10_empty(self):
+        # Grass carp IGHV9-105*01 FR1 as IMGT gaps it: nine residues before
+        # IMGT 11, so 10 is empty. The seed's emissions alone put the gap at
+        # 3 (L on human L4); IMGT's IG FR1 gap is 10.
+        seeds = regap._load_seeds()
+        gapped = (
+            "VVLTQSEQS.VVVSPGGSHKLTCACSGFSV....SGTAMHWVRQAPGKGLEWIIYYYSD..."
+            "SYKSSAQSVQ.GRFTASKDSS..NFYLHMNQLKTEDTAVYYCARE."
+        )
+        ungapped = gapped.replace(".", "")
+        assert regap.regap_sequences([ungapped], seeds["H"], [True]) == [gapped]
+
     def test_overlong_fr1_inserts_one_residue_and_keeps_the_first(self):
         # Salmo salar IGHV15-124*01 has 11 residues before IMGT 11, one more
         # than columns 1-10 hold: one is an insertion (no column), not the

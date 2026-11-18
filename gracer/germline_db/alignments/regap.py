@@ -56,6 +56,9 @@ _FRAMEWORK = frozenset(range(1, 27)) | frozenset(range(39, 56)) | frozenset(rang
 # 2026-09-14; every other internal framework gap is in <= 0.5% of alleles).
 _IG_FRAMEWORK_GAPS = frozenset({10, 73, 81, 82})
 
+# The FR1 column IMGT leaves empty in a short IG FR1 (human IGHV3, IGLV).
+_IG_FR1_GAP = 10
+
 _V_COLUMNS = 108
 _GAP = "."
 # A framework column filled by at most this share of a set's alleles is taken
@@ -169,7 +172,10 @@ def _pinned_prefix(prefix: str, anchor: int, seed: Any) -> dict[int, int] | None
     The path inserts only when the residues outnumber the columns and
     deletes only when the columns outnumber the residues, so no residue loses
     its column to make room for a gap: IMGT puts length variation in the
-    CDRs, not in a framework the seed happens to gap."""
+    CDRs, not in a framework the seed happens to gap. On an IG chain the
+    first column left empty is IMGT 10, IMGT's FR1 gap, wherever the seed's
+    emissions would put it (fish IGHV9 FR1 ``VVLTQSEQS.V``); only further
+    empty columns follow the seed."""
     n, last = len(prefix), anchor - 1
     if not n or last < 1:
         return None
@@ -186,6 +192,8 @@ def _pinned_prefix(prefix: str, anchor: int, seed: Any) -> dict[int, int] | None
 
     neg = -math.inf
     may_insert, may_delete = n > last, n < last
+    ig_chain = str(seed.name).rsplit("_", 1)[-1] in IG_CHAINS
+    empty = _IG_FR1_GAP if ig_chain and may_delete and last >= _IG_FR1_GAP else None
     # M/I/D[i][k]: best score with residue i last emitted (M or I, after node
     # k) or with node k deleted after residue i; back-pointers alongside.
     m = [[neg] * (last + 1) for _ in range(n)]
@@ -195,7 +203,7 @@ def _pinned_prefix(prefix: str, anchor: int, seed: Any) -> dict[int, int] | None
     m[0][1] = emit(seed.match_emissions, 1, codes[0])
     for i in range(n):
         for k in range(1, last + 1):
-            if i and k > 1:
+            if i and k > 1 and k != empty:
                 options = [
                     (m[i - 1][k - 1] + t[k - 1][mm], ("M", i - 1, k - 1)),
                     (ins[i - 1][k - 1] + t[k - 1][im], ("I", i - 1, k - 1)),

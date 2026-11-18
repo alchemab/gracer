@@ -449,9 +449,13 @@ def _species_seqidlists(
     filter then dropped them), and took D and J from any species: igblastn
     gave a shark, ray, mouse or alpaca D to 35% of human reads, and igblastp a
     non-human J to 14%. A segment gets no list when no species is asked for,
-    or none of its germlines are from one (the filter then leaves no call, as
-    before). Lists are converted to BLAST's binary form when
-    ``blastdb_aliastool`` is on PATH; IgBLAST also reads them as text.
+    or none of its V germlines are from one (the V filter afterwards then
+    leaves no call). A D or J segment with none of the species' germlines gets
+    a list of one id no database holds, named ``<segment>_none``, so the search
+    gives no call rather than another species' (the filter reads V only);
+    that one needs ``blastdb_aliastool``, as IgBLAST reads it only in binary
+    form. Other lists are converted to binary when the tool is on PATH, and
+    IgBLAST also reads them as text.
     """
     if not species:
         yield {}
@@ -472,6 +476,21 @@ def _species_seqidlists(
                     and _parse_species_gene(line[1:].split()[0])[0] in wanted
                 ]
             if not ids:
+                if segment == "V":
+                    continue  # the V filter after the search drops such hits
+                # No germline of the species for this segment: searched whole,
+                # it gave a D or J call from another species, which the V-only
+                # filter afterwards kept. A list of one id no database holds
+                # gives none; IgBLAST refuses an empty list, and reads this one
+                # only in binary form. The "_none" name tells callers.
+                ids = ["gracer_no_germline_of_the_species"]
+                text = Path(tmp) / f"{segment}_none.txt"
+                text.write_text(ids[0] + "\n")
+                binary = text.with_suffix(".bsl")
+                if aliastool:
+                    done = _ncbi.run([aliastool, "-seqid_file_in", text, "-seqid_file_out", binary])
+                    if done.returncode == 0 and binary.is_file():
+                        lists[segment] = binary
                 continue
             text = Path(tmp) / f"{segment}.txt"
             text.write_text("\n".join(ids) + "\n")
@@ -645,7 +664,11 @@ def _run_igblastp_once(
     # of those versions exposes -germline_db_J.  D genes are not searched
     # (see the module docstring).
     j_exists = j_db.with_suffix(".pdb").exists() or j_db.with_suffix(".pin").exists()
-    if j_exists:
+    # A species with no J germlines gets no J call, not one from another
+    # species (an alias of none cannot be made, so the whole database was
+    # searched).
+    no_species_j = (seqidlists or {}).get("J", Path()).stem == "J_none"
+    if j_exists and not no_species_j:
         # The requested species' J genes only, when an alias could be made.
         cmd += ["-db", species_j_db or j_db, "-num_alignments", "3"]
 

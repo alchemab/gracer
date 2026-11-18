@@ -134,3 +134,40 @@ def test_species_j_alias_under_a_tmpdir_with_a_space(tmp_path, monkeypatch):
         )
         ids = done.stdout.split()
     assert ids and all(i.startswith("Homo_sapiens") for i in ids), ids[:5]
+
+
+def test_a_segment_the_species_lacks_gets_no_call_not_anothers(tmp_path):
+    """The species filter reads V only, so with no D (or J) germline of the
+    species, its D or J came from another species. Real tools."""
+    from gracer import _ncbi
+    from gracer.annotation.igblast import _species_seqidlists
+
+    _require("blastdb_aliastool", _igblast_nt_db_dir(), "V.nin", "V.ndb")
+    db = tmp_path / "db"
+    db.mkdir()
+    (db / "V.fasta").write_text(">Felis_catus_IGHV1*01\nCAG\n>Homo_sapiens_IGHV1*01\nCAG\n")
+    (db / "D.fasta").write_text(">Homo_sapiens_IGHD1*01\nGGT\n")
+    with _species_seqidlists(db, ("V", "D"), ["Felis catus"]) as lists:
+        assert lists["D"].name == "D_none.bsl" and lists["D"].is_file()
+        assert lists["V"].stem == "V"
+    assert _ncbi.find_tool("blastdb_aliastool")
+
+
+def test_igblastp_skips_the_j_search_for_a_species_with_no_j(monkeypatch, tmp_path):
+    import subprocess
+
+    from gracer.annotation import igblast
+
+    seen = []
+    monkeypatch.setattr(igblast, "_check_available", lambda tool: "/usr/bin/" + tool)
+    monkeypatch.setattr(
+        igblast._ncbi,
+        "run",
+        lambda cmd, **_k: seen.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", ""),
+    )
+    monkeypatch.setattr(igblast, "_every_query", lambda *_a: {})
+    (tmp_path / "J.pdb").write_text("")
+    for lists, searched in (({"J": tmp_path / "J_none.bsl"}, False), ({}, True)):
+        seen.clear()
+        igblast._run_igblastp_once(tmp_path / "q.faa", tmp_path, "Ig", "human", lists, None)
+        assert ("-db" in seen[0]) is searched

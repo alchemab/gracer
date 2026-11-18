@@ -164,7 +164,7 @@ gracer db add --species "Macaca mulatta" --source ogrdb
 
 ### `gracer db info`
 
-Print build metadata (timestamp, version, SHA-256 hashes of the HMMs and germline table, sequence filters) for the current database, along with the sources and species that fed the build (read from its lockfile), a contents table (species, locus, source, and how many V, J and D alleles it holds), and how many replaced databases' lockfiles are kept in its `history/` directory (see [Rebuilding](build-config.md#rebuilding)).
+Print the database's path, its build metadata (timestamp, version, SHA-256 hashes of the HMMs and germline table, sequence filters) for the current database, along with the sources and species that fed the build (read from its lockfile), a contents table (species, locus, source, and how many V, J and D alleles it holds), and how many replaced databases' lockfiles are kept in its `history/` directory (see [Rebuilding](build-config.md#rebuilding)).
 
 ### `gracer db export-lock [PATH]`
 
@@ -176,10 +176,10 @@ Write an annotated build config template to edit and pass to `--build-config`. `
 
 ### `gracer db list-species [QUERY] [--latest]`
 
-List species and loci available from OGRDB, IMGT/GENE-DB and the IMGT/V-QUEST reference, at the GENE-DB and V-QUEST releases a build uses: the ones this gracer version pins, or with `--latest` the newest, as `gracer db build --latest` uses (OGRDB has no release to pin; its sets are listed as they are now). `QUERY` shows only labels containing it, case ignored (`gracer db list-species rattus`), and skips fetching the other species' OGRDB sets, the slow part of the listing. Useful when writing a custom `build_config.yml`. A source that cannot be reached gets a warning in place of its table; the command exits 1 only when none of the three could be listed.
+List species and loci available from OGRDB, IMGT/GENE-DB and the IMGT/V-QUEST reference, at the GENE-DB and V-QUEST releases a build uses: the ones this gracer version pins, or with `--latest` the newest, as `gracer db build --latest` uses (OGRDB has no release to pin: it versions each germline set on its own, so its table lists each set at its newest version, the one an unversioned build takes). `QUERY` shows only labels containing it, case ignored (`gracer db list-species rattus`), and skips fetching the other species' OGRDB sets, the slow part of the listing. Useful when writing a custom `build_config.yml`. A source that cannot be reached gets a warning in place of its table; the command exits 1 only when none of the three could be listed.
 
 ---
 
 ## `gracer validate`
 
-Run bundled example sequences and verify expected output. Checks that the install and the built database work end-to-end.
+Run bundled example sequences and verify expected output. Checks that the install and the built database work end-to-end, and prints the path of the database it checked.

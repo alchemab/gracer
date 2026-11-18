@@ -55,6 +55,7 @@ def validate() -> None:
             "`gracer db add --preset antibody`."
         )
 
+    _console.print(f"Database: {DB_DIR}", soft_wrap=True)
     _console.print("Running validation on bundled OAS Jaffe 2022 example sequences...")
 
     seqs: list[str] = []

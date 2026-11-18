@@ -2006,3 +2006,39 @@ def test_a_vquest_species_directory_keeps_only_its_species(monkeypatch, tmp_path
         species=[{"label": "Mus musculus", "loci": ["IGL"]}], output_dir=tmp_path
     )
     assert written == {"Mus_musculus"}
+
+
+def test_ogrdb_listing_reports_each_sets_version(monkeypatch):
+    """OGRDB versions each germline set on its own, so list-species showed
+    no OGRDB version at all; each entry now names its sets' newest versions."""
+    from gracer.germline_db.sources import list_available, ogrdb
+
+    sets = [
+        {"germline_set_id": "S1", "germline_set_name": "IGH_VDJ", "locus": "IGH"},
+        {"germline_set_id": "S2", "germline_set_name": "IGKappa_VJ", "locus": "IGK"},
+    ]
+    payload = {
+        "S1": ("IGH_VDJ", 10.0, [("V", "IGHV1"), ("J", "IGHJ1")]),
+        "S2": ("IGKappa_VJ", 5.0, [("V", "IGKV1"), ("J", "IGKJ1")]),
+    }
+
+    def get_set(set_id, _version):
+        name, version, alleles = payload[set_id]
+        descs = [{"sequence_type": t, "label": a} for t, a in alleles]
+        return {
+            "GermlineSet": [
+                {
+                    "germline_set_name": name,
+                    "release_version": version,
+                    "allele_descriptions": descs,
+                }
+            ]
+        }
+
+    monkeypatch.setattr(
+        ogrdb, "list_ogrdb_species", lambda: [{"id": "9606", "label": "Homo sapiens"}]
+    )
+    monkeypatch.setattr(ogrdb, "list_germline_sets", lambda _id: sets)
+    monkeypatch.setattr(ogrdb, "get_germline_set", get_set)
+    (entry,) = list_available.list_ogrdb_available()
+    assert entry["sets"] == {"IGH_VDJ": "10", "IGKappa_VJ": "5"}

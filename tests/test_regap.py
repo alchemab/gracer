@@ -104,6 +104,51 @@ class TestRegap:
         ungapped = _IGHV1_2.replace(".", "")
         assert regap.regap_sequences([ungapped], seeds["H"]) == [_IGHV1_2]
 
+    def test_first_residue_pinned_to_imgt_1(self):
+        # Rabbit IGHV1S28*01: the seed's local alignment starts at the Ser on
+        # IMGT 3 and left the Gln on IMGT 1 out; IMGT gaps 2.
+        seeds = regap._load_seeds()
+        gapped = (
+            "Q.SLEESRG.GLIKPGGTLTLTCTASGFTI....SSYDMSWVRQAPGKELEWIGYISYG..."
+            "GSAYYASWAK.SRSTITRNTNENTVTLKMTSLTAADTATYFCAR.."
+        )
+        ungapped = gapped.replace(".", "")
+        assert regap.regap_sequences([ungapped], seeds["H"], [True]) == [gapped]
+        # A V that may be 5'-partial is not pinned.
+        assert regap.regap_sequences([ungapped], seeds["H"], [False]) == [".." + gapped[2:]]
+
+    def test_overlong_fr1_inserts_one_residue_and_keeps_the_first(self):
+        # Salmo salar IGHV15-124*01 has 11 residues before IMGT 11, one more
+        # than columns 1-10 hold: one is an insertion (no column), not the
+        # leading Gly, and no column is left empty to make room for a gap.
+        seeds = regap._load_seeds()
+        ungapped = (
+            "GQTMESIPSSPLQKKPGETLNLSCRGTGYTFTSYGMNWIRQPTGKPLEWMGWINTNTGAAGYAKTLE"
+            "GRIELTKDSSVSMTHLKLSGLKAEDSAVYYCARW"
+        )
+        (gapped,) = regap.regap_sequences([ungapped], seeds["H"], [True])
+        assert gapped is not None
+        assert gapped[:12] == "GQTMESIPSSLQ"
+
+    def test_regap_nonconforming_pins_alleles_imgt_starts_at_1(self):
+        # IMGT's own gapping fills column 1, so the first residue is IMGT 1;
+        # one starting with a gap may be 5'-partial and is left to the seed.
+        rabbit = (
+            "Q.SLEESRG.GLIKPGGTLTLTCTASGFTI....SSYDMSWVRQAPGKELEWIGYISYG..."
+            "GSAYYASWAK.SRSTITRNTNENTVTLKMTSLTAADTATYFCAR.."
+        )
+        shifted = _insertion_columns(rabbit, (15, 27))
+        all_v = {
+            ("Oryctolagus_cuniculus", "H"): {
+                ("Oryctolagus_cuniculus", "a"): shifted,
+                ("Oryctolagus_cuniculus", "b"): "." + shifted[1:],
+            }
+        }
+        out, _, _ = regap.regap_nonconforming(all_v)
+        genes = out[("Oryctolagus_cuniculus", "H")]
+        assert genes[("Oryctolagus_cuniculus", "a")] == rabbit
+        assert genes[("Oryctolagus_cuniculus", "b")] == ".." + rabbit[2:]
+
     def test_regap_nonconforming_reports_and_marks_the_set(self):
         shifted = _insertion_columns(_IGHV1_2, (15, 27))
         all_v = {

@@ -33,6 +33,7 @@ VNAR sets are left alone: they have no CDR2 and their own framework.
 
 from __future__ import annotations
 
+import math
 import sys
 from pathlib import Path
 from typing import Any
@@ -145,8 +146,149 @@ def _load_seeds() -> dict[str, pyhmmer.plan7.HMM[Alphabet]]:
     return {h.name.rsplit("_", 1)[1]: h for h in hmms}
 
 
-def regap_sequences(sequences: list[str], seed: pyhmmer.plan7.HMM[Alphabet]) -> list[str | None]:
-    """IMGT-gap each ungapped V against *seed*; None where it does not align."""
+def _residue_columns(numbering: list[Any], start: int) -> dict[int, int]:
+    """IMGT column (1–104, insertions left out) → sequence index of its residue."""
+    cols: dict[int, int] = {}
+    index = start
+    for (position, code), residue in numbering:
+        if residue == "-":
+            continue
+        if code == " " and position <= 104:
+            cols[position] = index
+        index += 1
+    return cols
+
+
+def _pinned_prefix(prefix: str, anchor: int, seed: Any) -> dict[int, int] | None:
+    """Residue index → IMGT column (1 to ``anchor - 1``) for *prefix*, the
+    residues of a V-REGION before the one on column *anchor*: the seed's
+    Viterbi path, with the first residue on IMGT 1 and the path ending in the
+    anchor's match state. A residue the path inserts is left out. None when
+    no path fits.
+
+    The path inserts only when the residues outnumber the columns and
+    deletes only when the columns outnumber the residues, so no residue loses
+    its column to make room for a gap: IMGT puts length variation in the
+    CDRs, not in a framework the seed happens to gap."""
+    n, last = len(prefix), anchor - 1
+    if not n or last < 1:
+        return None
+    alphabet = seed.alphabet
+    background = Background(alphabet).residue_frequencies
+    codes = [alphabet.symbols.index(c) if c in alphabet.symbols[:20] else -1 for c in prefix]
+    t = [
+        [math.log(p) if p > 0 else -math.inf for p in row] for row in seed.transition_probabilities
+    ]
+    mm, mi, md, im, ii, dm, dd = range(7)
+
+    def emit(table: Any, k: int, x: int) -> float:
+        return math.log(table[k][x] / background[x]) if x >= 0 else 0.0
+
+    neg = -math.inf
+    may_insert, may_delete = n > last, n < last
+    # M/I/D[i][k]: best score with residue i last emitted (M or I, after node
+    # k) or with node k deleted after residue i; back-pointers alongside.
+    m = [[neg] * (last + 1) for _ in range(n)]
+    ins = [[neg] * (last + 1) for _ in range(n)]
+    d = [[neg] * (last + 1) for _ in range(n)]
+    back: dict[tuple[str, int, int], tuple[str, int, int] | None] = {("M", 0, 1): None}
+    m[0][1] = emit(seed.match_emissions, 1, codes[0])
+    for i in range(n):
+        for k in range(1, last + 1):
+            if i and k > 1:
+                options = [
+                    (m[i - 1][k - 1] + t[k - 1][mm], ("M", i - 1, k - 1)),
+                    (ins[i - 1][k - 1] + t[k - 1][im], ("I", i - 1, k - 1)),
+                    (d[i - 1][k - 1] + t[k - 1][dm], ("D", i - 1, k - 1)),
+                ]
+                score, prev = max(options, key=lambda o: o[0])
+                if score > neg:
+                    m[i][k] = score + emit(seed.match_emissions, k, codes[i])
+                    back[("M", i, k)] = prev
+            if i and may_insert:
+                options = [
+                    (m[i - 1][k] + t[k][mi], ("M", i - 1, k)),
+                    (ins[i - 1][k] + t[k][ii], ("I", i - 1, k)),
+                ]
+                score, prev = max(options, key=lambda o: o[0])
+                if score > neg:
+                    ins[i][k] = score + emit(seed.insert_emissions, k, codes[i])
+                    back[("I", i, k)] = prev
+            if k > 1 and may_delete:
+                options = [
+                    (m[i][k - 1] + t[k - 1][md], ("M", i, k - 1)),
+                    (d[i][k - 1] + t[k - 1][dd], ("D", i, k - 1)),
+                ]
+                score, prev = max(options, key=lambda o: o[0])
+                if score > neg:
+                    d[i][k] = score
+                    back[("D", i, k)] = prev
+    # Into the anchor's match state from the last prefix residue.
+    ends = [
+        (m[n - 1][last] + t[last][mm], ("M", n - 1, last)),
+        (ins[n - 1][last] + t[last][im], ("I", n - 1, last)),
+        (d[n - 1][last] + t[last][dm], ("D", n - 1, last)),
+    ]
+    score, state = max(ends, key=lambda o: o[0])
+    if score == neg:
+        return None
+    columns: dict[int, int] = {}
+    node: tuple[str, int, int] | None = state
+    while node is not None:
+        kind, i, k = node
+        if kind == "M":
+            columns[i] = k
+        node = back[node]
+    return columns
+
+
+def _pin_first_residue(
+    numbering: list[Any], start: int, sequence: str, seed: pyhmmer.plan7.HMM[Alphabet]
+) -> tuple[list[Any], int]:
+    """*numbering* with the V-REGION's first residue on IMGT 1.
+
+    The seed's local alignment may start a few residues in and leave the
+    first ones out: IMGT 1 of rabbit IGHV, a salmonid IGHV's leading Gly, a
+    whole FR1 the human seed does not recognise. The residues before the
+    first one on column 11 or later are laid onto the columns before it by
+    the seed's own path, with the first residue pinned to IMGT 1; the rest of
+    the numbering is kept."""
+    cols = _residue_columns(numbering, start)
+    if cols.get(1) == 0:
+        return numbering, start
+    first = min(cols, default=None)
+    if first is None:
+        return numbering, start
+    anchor = min((c for c in cols if c >= max(11, first)), default=None)
+    if anchor is None:
+        return numbering, start
+    head = _pinned_prefix(sequence[: cols[anchor]], anchor, seed)
+    if head is None:
+        return numbering, start
+    # Residues the path inserts stay in the numbering, on an insertion code,
+    # so the residues after Cys104 are still counted from the right index.
+    pinned: list[Any] = []
+    column = 1
+    for i in range(cols[anchor]):
+        if i in head:
+            column = head[i]
+            pinned.append(((column, " "), sequence[i]))
+        else:
+            pinned.append(((column, "A"), sequence[i]))
+    rest = [entry for entry in numbering if entry[1] != "-" and entry[0][0] >= anchor]
+    return pinned + rest, 0
+
+
+def regap_sequences(
+    sequences: list[str],
+    seed: pyhmmer.plan7.HMM[Alphabet],
+    starts_at_one: list[bool] | None = None,
+) -> list[str | None]:
+    """IMGT-gap each ungapped V against *seed*; None where it does not align.
+
+    Where *starts_at_one* says a V's first residue is IMGT 1 (IMGT's own
+    gapping fills column 1, so the V-REGION is not 5'-partial), the first
+    residue is kept on IMGT 1 (see :func:`_pin_first_residue`)."""
     # Imported here: the numbering package loads germline tables lazily and is
     # not otherwise needed to build a database.
     from ...numbering.hmm import _hmm_alignment_to_states
@@ -168,6 +310,8 @@ def regap_sequences(sequences: list[str], seed: pyhmmer.plan7.HMM[Alphabet]) -> 
             states = _hmm_alignment_to_states(domain, 0, 1, len(sequences[i]), seed.M)
             numbering, start, _end = number_imgt(states, sequences[i])
             if numbering and start is not None:
+                if starts_at_one is not None and starts_at_one[i]:
+                    numbering, start = _pin_first_residue(numbering, start, sequences[i], seed)
                 out[i] = _gapped_from_numbering(numbering, start, sequences[i])
     return out
 
@@ -204,7 +348,11 @@ def regap_nonconforming(
             report.append(f"{species} {chain_type}: out of IMGT frame, no seed HMM for this chain")
             continue
         keys = list(genes)
-        new = regap_sequences([genes[k].replace(_GAP, "").replace("-", "") for k in keys], seed)
+        new = regap_sequences(
+            [genes[k].replace(_GAP, "").replace("-", "") for k in keys],
+            seed,
+            [genes[k][:1] not in (_GAP, "-", "") for k in keys],
+        )
         result[(species, chain_type)] = {
             k: (n if n is not None else genes[k]) for k, n in zip(keys, new)
         }

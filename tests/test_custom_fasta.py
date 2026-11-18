@@ -1145,3 +1145,19 @@ class TestBuildFiltersApplyFirst:
         fasta.write_text(f">{header}\n{_AA_V}\n")
         with pytest.raises(CustomFastaError, match="removed by the build filters"):
             process_custom_fasta(fasta, tmp_path / "out", exclude_pseudogenes=True)
+
+
+def test_a_locus_with_j_but_no_v_is_warned_of(tmp_path):
+    """The no-HMM warning starts from the V files, so a J-only locus (an
+    OGRDB J-only set) went unmentioned."""
+    from gracer.germline_db.alignments.formatting import main as fmt_main
+
+    fasta = tmp_path / "genes.fasta"
+    _write_fasta(fasta, "Felis catus", "H")
+    j_hdr = _imgt_header("X9", "IGKJ1*01", "Felis catus", "J-REGION")
+    with open(fasta, "a") as fh:
+        fh.write(f">{j_hdr}\n{_AA_J}\n")
+    (tmp_path / "alignments").mkdir()
+    process_custom_fasta(fasta, tmp_path)
+    with pytest.warns(GracerWarning, match="J genes but no V genes: Felis catus IGK"):
+        fmt_main(work_dir=tmp_path)

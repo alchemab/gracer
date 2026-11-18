@@ -516,6 +516,18 @@ def main(
             f"left out {len(orphans)} D/C gene file(s) for species with no V genes in "
             f"this build, which nothing can be numbered against: {_examples(orphans)}"
         )
+    # A chain is found by its V file, so one with J genes but no V (an OGRDB
+    # J-only set) built no HMM, and the no-HMM warning, which starts from the
+    # V files, never named it.
+    j_only = sorted(
+        f"{key_to_label(f.stem[:-3])} {CHAIN_TYPE_TO_LOCUS[f.stem[-2]]}"
+        for f in fasta_path.glob("*_[HKLABGD]J.fasta")
+        if not (fasta_path / f"{f.stem[:-1]}V.fasta").is_file()
+    )
+    if j_only:
+        _warn(
+            f"no HMM for {len(j_only)} locus/loci with J genes but no V genes: {_examples(j_only)}"
+        )
 
     # Sets gapped outside the IMGT frame are repaired (see regap.py); the
     # subset the HMMs are built from takes the same repaired alleles.

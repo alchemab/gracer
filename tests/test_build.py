@@ -965,7 +965,7 @@ class TestDegenerateBuild:
         fasta.write_text(f">X1|IGHV1-1*01|Felis catus|F|V-REGION|x|x\n{v}\n")
         result = runner.invoke(app, ["db", "build", "--custom-fasta", str(fasta), "--force"])
         assert result.exit_code != 0
-        assert "V genes were read, but no species and chain has a usable J" in result.output
+        assert "V genes were read, but no species and chain has both" in result.output
 
 
 class TestFetchNetworkFailure:

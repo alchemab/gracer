@@ -1,4 +1,4 @@
-# Usage: docker compose run --rm gracer annotate <file>
+# Usage: docker compose run --rm --user "$(id -u):$(id -g)" gracer annotate <file>
 # The image's entrypoint is `gracer`, so name the subcommand (annotate, renumber, db, validate).
 services:
   gracer:

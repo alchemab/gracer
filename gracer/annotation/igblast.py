@@ -44,7 +44,7 @@ from ..loci import IG_CHAINS, LOCUS_TO_CHAIN, TCR_CHAINS
 from ..models import DomainResult, GermlinesDict, SequenceResult
 from ..numbering import MAX_NUCLEOTIDES, MAX_RESIDUES, is_alignable
 from ..output.regions import REGION_LABELS
-from ..paths import DB_DIR, IGBLAST_DB_DIR, IGBLAST_NT_DB_DIR
+from ..paths import DB_DIR, GERMLINE_JSON, IGBLAST_DB_DIR, IGBLAST_NT_DB_DIR
 from .germline import GermlineHit
 
 _SPECIES_TO_IGBLAST_ORG: dict[str, str] = {
@@ -383,6 +383,43 @@ _REBUILD = (
 )
 
 
+def _rebuild_hint() -> str:
+    """How to rebuild the installed database with its IgBLAST databases: from
+    its lockfile when it has one. Without one (no database yet, or one built
+    before lockfiles) the lockfile the hint named did not exist."""
+    if (DB_DIR / "gracer-build.lock.yml").is_file():
+        return f"rebuild the same database: '{_REBUILD}'"
+    return (
+        "rebuild the database, naming everything it should hold (for example "
+        "'gracer db build --preset antibody --force')"
+    )
+
+
+def _missing_db_hint(nucleotide: bool) -> str:
+    """What to do about a missing BLAST database. Installing makeblastdb was
+    suggested even when it was on PATH, or when the germlines were protein
+    only, which no igblastn database can be built from."""
+    if nucleotide:
+        try:
+            with open(GERMLINE_JSON, encoding="utf-8") as fh:
+                has_nt = '"V_nt"' in fh.read()
+        except OSError:
+            has_nt = True
+        if not has_nt:
+            return (
+                "This database's germlines are protein sequences only (from custom "
+                "FASTA), so no igblastn database can be built from them: use "
+                "--backend igblastp, or add nucleotide germlines and rebuild."
+            )
+    if _ncbi.find_tool("makeblastdb"):
+        return (
+            f"makeblastdb is on PATH, so a build would make them; {_rebuild_hint()}. "
+            "If the build then warns that the IgBLAST database build failed, that "
+            "says why."
+        )
+    return f"Put makeblastdb (NCBI BLAST+) on PATH and {_rebuild_hint()}."
+
+
 def _check_available(tool: str) -> str:
     """The absolute path of *tool* (igblastp / igblastn) on PATH; GracerError
     if it is not there."""
@@ -392,7 +429,7 @@ def _check_available(tool: str) -> str:
             f"{tool} not found in PATH. --backend {tool} needs NCBI IgBLAST and "
             "BLAST+ ('conda install bioconda::igblast==1.22.0 "
             "bioconda::blast==2.16.0'), then a database rebuild so it includes "
-            f"the IgBLAST databases: '{_REBUILD}'."
+            f"the IgBLAST databases; {_rebuild_hint()}."
         )
     return path
 
@@ -701,9 +738,7 @@ def run_igblastp(
 
     if not (db_dir / "V.pin").exists() and not (db_dir / "V.pdb").exists():
         raise GracerError(
-            f"IgBLAST databases not found in {db_dir}. "
-            "Put makeblastdb (NCBI BLAST+) on PATH and rebuild the same database: "
-            f"'{_REBUILD}'."
+            f"IgBLAST databases not found in {db_dir}. {_missing_db_hint(nucleotide=False)}"
         )
 
     organism = _organism(species)
@@ -986,8 +1021,7 @@ def run_igblastn(
     if not (db_dir / "V.nin").exists() and not (db_dir / "V.ndb").exists():
         raise GracerError(
             f"IgBLAST nucleotide databases not found in {db_dir}. "
-            "Put makeblastdb (NCBI BLAST+) on PATH and rebuild the same database: "
-            f"'{_REBUILD}'."
+            f"{_missing_db_hint(nucleotide=True)}"
         )
 
     organism = _organism(species)

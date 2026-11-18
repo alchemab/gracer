@@ -3,6 +3,8 @@
 services:
   gracer:
     build: .
+    # The directory you run from, not the checkout: "." is relative to this
+    # file, so the README's usage worked only from the top of the checkout.
     volumes:
-      - .:/data
+      - ${PWD}:/data
     working_dir: /data

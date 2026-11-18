@@ -265,6 +265,16 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
             if gene == "V":
                 wrote_v.setdefault((species_key, chain), source)
 
+    # OGRDB's labels are checked before any download: an unknown one used to
+    # fail only once the GENE-DB release (tens of MB) had been fetched.
+    if plan.ogrdb_species:
+        with _fetch_errors("OGRDB", "OGRDB"):
+            labels = [fetch_ogrdb._parse_species_item(item)[0] for item in plan.ogrdb_species]
+            fetch_ogrdb.validate_species(
+                [label for label in labels if label],
+                available={s["label"] for s in fetch_ogrdb.list_ogrdb_species()},
+            )
+
     # ── Step 1a: GENE-DB (highest priority) ─────────────────────────────────
     resolved_genedb_entries: list[dict[str, Any]] = []
     if plan.genedb_entries:

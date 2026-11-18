@@ -2193,3 +2193,26 @@ def test_part_of_a_locus_from_a_later_source_is_not_mixed_in(tmp_path, monkeypat
         _fetch_sources(plan, tmp_path)
     assert not (tmp_path / "fasta" / "Ovis_aries_LJ.fasta").exists()
     assert any("Left out part of a locus" in line and "Ovis aries IGL" in line for line in lines)
+
+
+@pytest.mark.offline
+def test_an_unknown_ogrdb_label_fails_before_the_genedb_download(tmp_path, monkeypatch):
+    from gracer.germline_db.builder.steps import _fetch_sources, _SourcePlan
+    from gracer.germline_db.sources import genedb, ogrdb
+
+    def no_download(*_a, **_k):
+        raise AssertionError("GENE-DB was downloaded before OGRDB's labels were checked")
+
+    monkeypatch.setattr(genedb, "main", no_download)
+    monkeypatch.setattr(ogrdb, "list_ogrdb_species", lambda: [{"label": "Homo sapiens", "id": "1"}])
+    plan = _SourcePlan(
+        genedb_entries=[{"label": "Homo sapiens"}],
+        ogrdb_species=["Homo sapien"],
+        ogrdb_version="latest",
+        vquest_species=[],
+        custom_fasta=[],
+        exclude_pseudogenes=True,
+        exclude_partial="5prime",
+    )
+    with pytest.raises(DatabaseError, match="Homo sapien"):
+        _fetch_sources(plan, tmp_path)

@@ -2152,3 +2152,44 @@ def test_database_info_says_which_igblast_databases_are_installed(monkeypatch, t
         (db / "igblast" / "V.pdb").write_text("")
     info = pipeline.get_database_info()
     assert info["igblast"] == {"protein": igblast, "nucleotide": False}
+
+
+@pytest.mark.offline
+def test_part_of_a_locus_from_a_later_source_is_not_mixed_in(tmp_path, monkeypatch):
+    """A GENE-DB V-only locus and a later source's J-only one combined into
+    one locus from two sources, which name alleles differently."""
+    from gracer.germline_db.builder._common import _reporting
+    from gracer.germline_db.builder.steps import _fetch_sources, _SourcePlan
+    from gracer.germline_db.sources import genedb, vquest
+
+    def fake_genedb(species, output_dir, nt_output_dir):
+        genedb._write_bucket_dir(
+            {("Ovis_aries", "L", "V"): [("G|IGLV1*01|Ovis aries|F|", "DIQM")]}, output_dir, "fasta"
+        )
+        return species
+
+    monkeypatch.setattr(genedb, "main", fake_genedb)
+    monkeypatch.setattr(genedb, "warn_unbuildable", lambda *_a: None)
+    monkeypatch.setattr(vquest, "resolve_release", lambda v: ("2026-08-17_VQUEST_1", "1"))
+    monkeypatch.setattr(vquest, "list_release_files", lambda _r: ("Ovis_aries/IG/IGLJ.fasta.gz",))
+    monkeypatch.setattr(
+        vquest,
+        "_download_fasta",
+        lambda *_a: (
+            ">A|IGLJ1-1*01|Ovis aries|F|J-REGION|||||||||| | \nTGGACGTTCGGTGGAGGCACCAAGCTGGAAATCAAA\n"
+        ),
+    )
+    plan = _SourcePlan(
+        genedb_entries=[{"label": "Ovis aries", "loci": ["IGL"]}],
+        ogrdb_species=[],
+        ogrdb_version="latest",
+        vquest_species=[{"label": "Ovis aries"}],
+        custom_fasta=[],
+        exclude_pseudogenes=True,
+        exclude_partial="5prime",
+    )
+    lines: list[str] = []
+    with _reporting(lines.append):
+        _fetch_sources(plan, tmp_path)
+    assert not (tmp_path / "fasta" / "Ovis_aries_LJ.fasta").exists()
+    assert any("Left out part of a locus" in line and "Ovis aries IGL" in line for line in lines)

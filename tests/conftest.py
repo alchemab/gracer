@@ -69,6 +69,24 @@ def pytest_runtest_call(item):
         raise
 
 
+@pytest.fixture(autouse=True)
+def _offline_means_offline(request, monkeypatch):
+    """Fail an ``offline`` test that makes a real HTTP request, naming it.
+
+    The marker only skipped the database build, so a test that reached the
+    network unstubbed (an error path that downloads) still passed online and
+    failed under ``pytest -m offline`` without one.
+    """
+    if not request.node.get_closest_marker("offline"):
+        return
+    import requests.adapters
+
+    def refuse(_adapter, req, *_args, **_kwargs):
+        raise AssertionError(f"an offline test made a network request: {req.url}")
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", refuse)
+
+
 def _snapshot_db(dest: Path) -> None:
     """Copy the current on-disk database directory tree to *dest*."""
     if _DB_DIR.exists():

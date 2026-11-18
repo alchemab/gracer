@@ -466,6 +466,16 @@ class TestUnalignableSequences:
         with pytest.warns(GracerWarning, match="Remove alignment gaps before numbering"):
             number([self.BAD[key]], backend="nw", ncpu=1)
 
+    def test_underscore_is_told_to_write_a_stop_as_star(self):
+        """Some ANARCI-based apps write a stop as '_'; the gap hint alone
+        told them to delete it."""
+        from gracer import GracerWarning
+
+        seq = self.BAD["digit"].replace("1", "_")
+        with pytest.warns(GracerWarning, match=r"write it as '\*'") as caught:
+            number([seq], backend="nw", ncpu=1)
+        assert "Remove alignment gaps" not in str(caught[0].message)
+
     def test_stream_warns_once_per_call(self):
         """stream() checks batch by batch; once it has warned it stops looking."""
         from gracer import GracerWarning, stream

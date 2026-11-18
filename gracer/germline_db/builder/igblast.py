@@ -119,9 +119,10 @@ def _run_makeblastdb(
     An entry whose header is already in its group is left out: a TRAVx/DVy
     allele is both a TRA and a TRD V gene (``_imgt.allele_loci``), with one
     sequence, and makeblastdb rejects a repeated id. So is one whose id is
-    over ``_MAX_SEQID``, with a warning: one such id failed the whole build's
-    IgBLAST databases. No remote source's ids come near it (GENE-DB's longest
-    is 39); a custom FASTA's species label can."""
+    over ``_MAX_SEQID``, or that repeats an earlier one in other case, with a
+    warning: either failed the whole build's IgBLAST databases. No remote
+    source's ids come near the length (GENE-DB's longest is 39), nor repeat
+    one in other case; a custom FASTA can."""
     label = "" if dbtype == "prot" else f" ({dbtype})"
     with tempfile.TemporaryDirectory(dir=_scratch_dir()) as _tmp:
         tmp = Path(_tmp)
@@ -136,7 +137,25 @@ def _run_makeblastdb(
                     f"database: makeblastdb takes ids of at most {_MAX_SEQID} characters, "
                     f"and these (species and allele) are longer: {_examples(too_long)}"
                 )
-            entries = [e for h, e in first.items() if h[1:] not in too_long]
+            # makeblastdb compares ids case-insensitively: two differing only in
+            # case ("IGHV1-2*02", "IGHv1-2*02" in a custom FASTA) failed the
+            # whole database. The first is kept.
+            kept: dict[str, str] = {}
+            case_twins: list[str] = []
+            for header, entry in first.items():
+                if header[1:] in too_long:
+                    continue
+                if header.casefold() in kept:
+                    case_twins.append(header[1:])
+                    continue
+                kept[header.casefold()] = entry
+            if case_twins:
+                _warn(
+                    f"left {len(case_twins)} {name} allele(s) out of the IgBLAST{label} "
+                    "database: makeblastdb reads ids regardless of case, and each repeats "
+                    f"one already in it in other case: {_examples(case_twins)}"
+                )
+            entries = list(kept.values())
             if not entries:
                 continue
             fasta = tmp / f"{name}.fasta"

@@ -74,6 +74,26 @@ def test_skipped_igblast_build_removes_stale_databases(monkeypatch, tmp_path):
     assert (db / "database.json").read_text() == "new"
 
 
+def test_a_failed_igblast_build_says_the_previous_database_goes(monkeypatch, tmp_path):
+    """The install then removed the previous build's BLAST database without
+    a word; only the makeblastdb-missing case said so."""
+    from gracer.germline_db.builder import igblast, pipeline
+
+    db = _live_db(tmp_path, monkeypatch, igblast=True)
+    staged = _staged_build(tmp_path, igblast=False)
+    monkeypatch.setattr(pipeline._ncbi, "find_tool", lambda _name: "/usr/bin/makeblastdb")
+
+    def fail(_db_json, _out):
+        raise RuntimeError("makeblastdb failed for V genes")
+
+    monkeypatch.setattr(igblast, "build", fail)
+    monkeypatch.setattr(igblast, "build_nt", fail)
+    with pytest.warns(GracerWarning, match="previous protein IgBLAST database is removed"):
+        pipeline._build_igblast_dbs(staged)
+    pipeline._install(staged)
+    assert not (db / "igblast").exists()
+
+
 def test_igblast_databases_are_swapped_in_with_the_rest(monkeypatch, tmp_path):
     from gracer.germline_db.builder import pipeline
 
@@ -140,8 +160,43 @@ def test_a_failed_copy_aside_leaves_the_database_whole(monkeypatch, tmp_path):
     monkeypatch.setattr(pipeline.shutil, "rmtree", rmtree)
     with pytest.raises(OSError, match="I/O error"):
         pipeline._install(_staged_build(tmp_path, igblast=True))
+    # The rollback could not remove what the failed rmtree left of the live
+    # entry, so the marker stays and readers refuse the database; a real
+    # failed rmtree leaves it half deleted. The next install (here, its
+    # recovery once the disk works) puts the previous database back whole.
+    assert (db / ".install-incomplete").exists()
+    monkeypatch.setattr(pipeline.shutil, "rmtree", real_rmtree)
+    assert pipeline._recover_interrupted_install()
     for name in ("igblast", "igblast_nt"):
         assert (db / name / "V.pin").read_text() == "old"
+    assert not (db / ".install-incomplete").exists()
+
+
+def test_ctrl_c_right_after_a_rename_is_rolled_back(monkeypatch, tmp_path):
+    """The rollback listed each entry after moving it, so Ctrl-C between
+    setting the live database.json aside and that append left it only in its
+    backup, unrestored, and removed the marker that would have flagged it."""
+    import os
+
+    from gracer.germline_db.builder import pipeline
+
+    db = _live_db(tmp_path, monkeypatch, igblast=False)
+    (db / "hmms").mkdir()
+    (db / "hmms" / "germline.hmm").write_text("old")
+    for name in ("database.json", "build_info.yml", pipeline._LOCKFILE_NAME):
+        (db / name).write_text("old")
+    real = os.replace
+
+    def replace(src, dst):
+        real(src, dst)
+        if Path(src) == db / "database.json":  # just set aside, not yet listed
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(pipeline.os, "replace", replace)
+    with pytest.raises(KeyboardInterrupt):
+        pipeline._install(_staged_build(tmp_path, igblast=False))
+    assert (db / "database.json").read_text() == "old"
+    assert (db / "hmms" / "germline.hmm").read_text() == "old"
     assert not (db / ".install-incomplete").exists()
 
 
@@ -2067,3 +2122,33 @@ def test_species_resolve_against_the_live_pinned_releases(species, expected):
         for source in ("gene_db", "ogrdb", "v_quest")
     }
     assert {source: loci for source, loci in got.items() if loci} == expected
+
+
+@pytest.mark.offline
+def test_a_damaged_install_marker_is_still_recovered(monkeypatch, tmp_path):
+    """A marker that was not UTF-8 raised UnicodeDecodeError on every build."""
+    from gracer.germline_db.builder import pipeline
+
+    db = _live_db(tmp_path, monkeypatch, igblast=False)
+    (db / "database.json").write_text("new")
+    (db / ".database.json.backup").write_text("old")
+    (db / ".install-incomplete").write_bytes(b"\xff\xfe\x00junk\n")
+    assert pipeline._recover_interrupted_install()
+    assert (db / "database.json").read_text() == "old"
+    assert not (db / ".install-incomplete").exists()
+
+
+@pytest.mark.offline
+@pytest.mark.parametrize("igblast", [True, False])
+def test_database_info_says_which_igblast_databases_are_installed(monkeypatch, tmp_path, igblast):
+    """Nothing said so; the igblast backends found out when run."""
+    from gracer.germline_db.builder import pipeline
+
+    db = _live_db(tmp_path, monkeypatch, igblast=igblast)
+    (db / "hmms").mkdir()
+    (db / "hmms" / "germline.hmm").write_text("hmm")
+    (db / "build_info.yml").write_text("hmm_sha256: x\n")
+    if igblast:
+        (db / "igblast" / "V.pdb").write_text("")
+    info = pipeline.get_database_info()
+    assert info["igblast"] == {"protein": igblast, "nucleotide": False}

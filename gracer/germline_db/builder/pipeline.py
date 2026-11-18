@@ -207,10 +207,7 @@ def _build_database(
                         replaced_lockfile = _read_installed_lockfile()
                         _install(tmpdir)
                     except OSError as exc:
-                        _fail(
-                            f"could not install the new database into {_DB_DIR}: {exc}. "
-                            "The previous database was kept."
-                        )
+                        _install_failed(exc, build_info)
                     _keep_replaced_lockfile(replaced_lockfile, build_info)
                     _forget_loaded_database()
             finally:
@@ -233,6 +230,24 @@ def _disk_full_is_an_error() -> Iterator[None]:
             "files in the temporary directory; free space there, or point TMPDIR "
             "at a disk with room, and rebuild. The installed database was not changed."
         )
+
+
+def _install_failed(exc: OSError, build_info: dict[str, str]) -> None:
+    """Report an OSError from _install by what it left, which "The previous
+    database was kept." claimed whatever happened: the swap may have
+    completed (only its clean-up failed), or its rollback may not have."""
+    if os.path.lexists(_INSTALL_MARKER):
+        _fail(
+            f"could not install the new database into {_DB_DIR}: {exc}. Putting the "
+            "previous database back did not finish either, so the database is "
+            "refused until the next `gracer db build` (or `db add`) puts it back."
+        )
+    if _same_hashes(build_info, _installed_lockfile()):
+        _warn(f"installed the new database in {_DB_DIR}, but could not clean up after it: {exc}")
+        return
+    _fail(
+        f"could not install the new database into {_DB_DIR}: {exc}. The previous database was kept."
+    )
 
 
 def _rerun_of_installed(cfg: dict[str, Any], cli_custom_fasta: list[str] | None) -> bool:
@@ -613,8 +628,10 @@ def _recover_interrupted_install() -> bool:
     """
     if not os.path.lexists(_INSTALL_MARKER):
         return False
-    with os.fdopen(_open_regular(_INSTALL_MARKER, os.O_RDONLY)) as f:
-        added = f.read().split()
+    # Bytes, decoded leniently: it lists entry names, which are ASCII, and a
+    # damaged one raised UnicodeDecodeError on every later build and read.
+    with os.fdopen(_open_regular(_INSTALL_MARKER, os.O_RDONLY), "rb") as f:
+        added = f.read().decode("utf-8", errors="replace").split()
     for name in _INSTALLED:
         if _backup(name).exists():
             _remove(_DB_DIR / name)
@@ -656,9 +673,6 @@ def _install(tmpdir: Path) -> None:
     def incoming(name: str) -> Path:
         return staging / name
 
-    # Track what has moved so a partial swap can be unwound in reverse.
-    backed_up: list[str] = []
-    placed: list[str] = []
     try:
         for name, source in entries:
             if not source.exists():
@@ -680,16 +694,14 @@ def _install(tmpdir: Path) -> None:
             live = _DB_DIR / name
             if live.exists():
                 _set_aside(live, _backup(name), staging)
-                backed_up.append(name)
             if incoming(name).exists():
                 os.replace(incoming(name), live)
-                placed.append(name)
     except BaseException:
-        for name in reversed(placed):
-            os.replace(_DB_DIR / name, incoming(name))
-        for name in reversed(backed_up):
-            os.replace(_backup(name), _DB_DIR / name)
-        _INSTALL_MARKER.unlink(missing_ok=True)
+        # Undone from what is on disk, as crash recovery does. Lists of the
+        # entries moved missed one when Ctrl-C landed between a rename and
+        # its append, and the marker was then removed with that entry still
+        # set aside. No marker yet means nothing live was touched.
+        _recover_interrupted_install()
         raise
     else:
         # Only once the swap has succeeded: if the rollback above fails
@@ -745,7 +757,17 @@ def _build_igblast_dbs(tmpdir: Path) -> None:
             # protein database and igblastn only the nucleotide one, so a
             # failure drops just its own.
             shutil.rmtree(out_dir, ignore_errors=True)
-            _warn(f"IgBLAST {kind} database build failed: {exc}")
+            live = _IGBLAST_DB_DIR if kind == "protein" else _IGBLAST_NT_DB_DIR
+            # Said, since the install then removes the previous build's (made
+            # from other germlines), which it used to do without a word.
+            dropped = (
+                f"; the previous {kind} IgBLAST database is removed with this install, "
+                f"so {'igblastp' if kind == 'protein' else 'igblastn'} will not run "
+                "until a build makes it"
+                if live.exists()
+                else ""
+            )
+            _warn(f"IgBLAST {kind} database build failed: {exc}{dropped}")
 
 
 def build_database(
@@ -918,4 +940,10 @@ def get_database_info() -> dict[str, Any]:
             sources["custom_fasta"] = custom
         if sources:
             info["sources"] = sources
+    # Which igblast backends the database can serve: nothing said so, and the
+    # backends found out only when run.
+    info["igblast"] = {
+        "protein": any((_IGBLAST_DB_DIR / f"V.{ext}").exists() for ext in ("pin", "pdb")),
+        "nucleotide": any((_IGBLAST_NT_DB_DIR / f"V.{ext}").exists() for ext in ("nin", "ndb")),
+    }
     return info

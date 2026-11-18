@@ -44,7 +44,7 @@ from ..loci import IG_CHAINS, LOCUS_TO_CHAIN, TCR_CHAINS
 from ..models import DomainResult, GermlinesDict, SequenceResult
 from ..numbering import MAX_NUCLEOTIDES, MAX_RESIDUES, is_alignable
 from ..output.regions import REGION_LABELS
-from ..paths import DB_DIR, IGBLAST_DB_DIR, IGBLAST_NT_DB_DIR
+from ..paths import DB_DIR, GERMLINE_JSON, IGBLAST_DB_DIR, IGBLAST_NT_DB_DIR
 from .germline import GermlineHit
 
 _SPECIES_TO_IGBLAST_ORG: dict[str, str] = {
@@ -383,6 +383,43 @@ _REBUILD = (
 )
 
 
+def _rebuild_hint() -> str:
+    """How to rebuild the installed database with its IgBLAST databases: from
+    its lockfile when it has one. Without one (no database yet, or one built
+    before lockfiles) the lockfile the hint named did not exist."""
+    if (DB_DIR / "gracer-build.lock.yml").is_file():
+        return f"rebuild the same database: '{_REBUILD}'"
+    return (
+        "rebuild the database, naming everything it should hold (for example "
+        "'gracer db build --preset antibody --force')"
+    )
+
+
+def _missing_db_hint(nucleotide: bool) -> str:
+    """What to do about a missing BLAST database. Installing makeblastdb was
+    suggested even when it was on PATH, or when the germlines were protein
+    only, which no igblastn database can be built from."""
+    if nucleotide:
+        try:
+            with open(GERMLINE_JSON, encoding="utf-8") as fh:
+                has_nt = '"V_nt"' in fh.read()
+        except OSError:
+            has_nt = True
+        if not has_nt:
+            return (
+                "This database's germlines are protein sequences only (from custom "
+                "FASTA), so no igblastn database can be built from them: use "
+                "--backend igblastp, or add nucleotide germlines and rebuild."
+            )
+    if _ncbi.find_tool("makeblastdb"):
+        return (
+            f"makeblastdb is on PATH, so a build would make them; {_rebuild_hint()}. "
+            "If the build then warns that the IgBLAST database build failed, that "
+            "says why."
+        )
+    return f"Put makeblastdb (NCBI BLAST+) on PATH and {_rebuild_hint()}."
+
+
 def _check_available(tool: str) -> str:
     """The absolute path of *tool* (igblastp / igblastn) on PATH; GracerError
     if it is not there."""
@@ -392,7 +429,7 @@ def _check_available(tool: str) -> str:
             f"{tool} not found in PATH. --backend {tool} needs NCBI IgBLAST and "
             "BLAST+ ('conda install bioconda::igblast==1.22.0 "
             "bioconda::blast==2.16.0'), then a database rebuild so it includes "
-            f"the IgBLAST databases: '{_REBUILD}'."
+            f"the IgBLAST databases; {_rebuild_hint()}."
         )
     return path
 
@@ -449,9 +486,13 @@ def _species_seqidlists(
     filter then dropped them), and took D and J from any species: igblastn
     gave a shark, ray, mouse or alpaca D to 35% of human reads, and igblastp a
     non-human J to 14%. A segment gets no list when no species is asked for,
-    or none of its germlines are from one (the filter then leaves no call, as
-    before). Lists are converted to BLAST's binary form when
-    ``blastdb_aliastool`` is on PATH; IgBLAST also reads them as text.
+    or none of its V germlines are from one (the V filter afterwards then
+    leaves no call). A D or J segment with none of the species' germlines gets
+    a list of one id no database holds, named ``<segment>_none``, so the search
+    gives no call rather than another species' (the filter reads V only);
+    that one needs ``blastdb_aliastool``, as IgBLAST reads it only in binary
+    form. Other lists are converted to binary when the tool is on PATH, and
+    IgBLAST also reads them as text.
     """
     if not species:
         yield {}
@@ -472,6 +513,21 @@ def _species_seqidlists(
                     and _parse_species_gene(line[1:].split()[0])[0] in wanted
                 ]
             if not ids:
+                if segment == "V":
+                    continue  # the V filter after the search drops such hits
+                # No germline of the species for this segment: searched whole,
+                # it gave a D or J call from another species, which the V-only
+                # filter afterwards kept. A list of one id no database holds
+                # gives none; IgBLAST refuses an empty list, and reads this one
+                # only in binary form. The "_none" name tells callers.
+                ids = ["gracer_no_germline_of_the_species"]
+                text = Path(tmp) / f"{segment}_none.txt"
+                text.write_text(ids[0] + "\n")
+                binary = text.with_suffix(".bsl")
+                if aliastool:
+                    done = _ncbi.run([aliastool, "-seqid_file_in", text, "-seqid_file_out", binary])
+                    if done.returncode == 0 and binary.is_file():
+                        lists[segment] = binary
                 continue
             text = Path(tmp) / f"{segment}.txt"
             text.write_text("\n".join(ids) + "\n")
@@ -645,7 +701,11 @@ def _run_igblastp_once(
     # of those versions exposes -germline_db_J.  D genes are not searched
     # (see the module docstring).
     j_exists = j_db.with_suffix(".pdb").exists() or j_db.with_suffix(".pin").exists()
-    if j_exists:
+    # A species with no J germlines gets no J call, not one from another
+    # species (an alias of none cannot be made, so the whole database was
+    # searched).
+    no_species_j = (seqidlists or {}).get("J", Path()).stem == "J_none"
+    if j_exists and not no_species_j:
         # The requested species' J genes only, when an alias could be made.
         cmd += ["-db", species_j_db or j_db, "-num_alignments", "3"]
 
@@ -678,9 +738,7 @@ def run_igblastp(
 
     if not (db_dir / "V.pin").exists() and not (db_dir / "V.pdb").exists():
         raise GracerError(
-            f"IgBLAST databases not found in {db_dir}. "
-            "Put makeblastdb (NCBI BLAST+) on PATH and rebuild the same database: "
-            f"'{_REBUILD}'."
+            f"IgBLAST databases not found in {db_dir}. {_missing_db_hint(nucleotide=False)}"
         )
 
     organism = _organism(species)
@@ -963,8 +1021,7 @@ def run_igblastn(
     if not (db_dir / "V.nin").exists() and not (db_dir / "V.ndb").exists():
         raise GracerError(
             f"IgBLAST nucleotide databases not found in {db_dir}. "
-            "Put makeblastdb (NCBI BLAST+) on PATH and rebuild the same database: "
-            f"'{_REBUILD}'."
+            f"{_missing_db_hint(nucleotide=True)}"
         )
 
     organism = _organism(species)

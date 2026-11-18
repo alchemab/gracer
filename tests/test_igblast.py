@@ -714,3 +714,60 @@ def test_makeblastdb_builds_under_a_tmpdir_with_a_space(tmp_path, monkeypatch):
         makeblastdb, [([">Homo_sapiens_IGKV1-5*01\nDIQMTQSPSTLSASVGDRVTITC"], "V")], out, "prot"
     )
     assert (out / "V.pdb").exists()
+
+
+def test_ids_differing_only_in_case_keep_the_database(tmp_path):
+    """makeblastdb reads ids regardless of case, so two such ids failed the
+    whole database. The real tool, since the rule is its."""
+    import os
+
+    from gracer import _ncbi
+    from gracer.exceptions import GracerWarning
+    from gracer.germline_db.builder import igblast as builder
+
+    makeblastdb = _ncbi.find_tool("makeblastdb")
+    if makeblastdb is None:
+        if os.environ.get("GRACER_REQUIRE_IGBLAST") == "1":
+            pytest.fail("GRACER_REQUIRE_IGBLAST=1 but makeblastdb is not on PATH")
+        pytest.skip("makeblastdb not on PATH")
+    entries = [">Homo_sapiens_IGHV1-2*02\nQVQLVQSGAEV", ">Homo_sapiens_IGHv1-2*02\nQVQLVQSGAEA"]
+    with pytest.warns(GracerWarning, match=r"left 1 V allele\(s\) out.*IGHv1-2\*02"):
+        builder._run_makeblastdb(makeblastdb, [(entries, "V")], tmp_path, "prot")
+    assert (tmp_path / "V.pdb").exists()
+
+
+class TestMissingDatabaseHints:
+    """The hints named a lockfile that might not exist, and asked for
+    makeblastdb even when it was on PATH or could not help."""
+
+    @pytest.fixture
+    def db(self, tmp_path, monkeypatch):
+        from gracer.annotation import igblast
+
+        monkeypatch.setattr(igblast, "DB_DIR", tmp_path)
+        monkeypatch.setattr(igblast, "GERMLINE_JSON", tmp_path / "database.json")
+        (tmp_path / "database.json").write_text('{"V": {}, "V_nt": {}}')
+        return tmp_path
+
+    def test_no_lockfile_is_not_named(self, db, monkeypatch):
+        from gracer.annotation import igblast
+
+        monkeypatch.setattr(igblast._ncbi, "find_tool", lambda _t: None)
+        hint = igblast._missing_db_hint(nucleotide=False)
+        assert "gracer-build.lock.yml" not in hint and "--preset antibody --force" in hint
+        (db / "gracer-build.lock.yml").write_text("{}")
+        assert "gracer-build.lock.yml" in igblast._missing_db_hint(nucleotide=False)
+
+    def test_makeblastdb_on_path_is_not_asked_for(self, db, monkeypatch):
+        from gracer.annotation import igblast
+
+        monkeypatch.setattr(igblast._ncbi, "find_tool", lambda _t: "/usr/bin/makeblastdb")
+        hint = igblast._missing_db_hint(nucleotide=False)
+        assert "is on PATH" in hint and "Put makeblastdb" not in hint
+
+    def test_protein_only_germlines_point_to_igblastp(self, db, monkeypatch):
+        from gracer.annotation import igblast
+
+        (db / "database.json").write_text('{"V": {}}')
+        monkeypatch.setattr(igblast._ncbi, "find_tool", lambda _t: None)
+        assert "--backend igblastp" in igblast._missing_db_hint(nucleotide=True)

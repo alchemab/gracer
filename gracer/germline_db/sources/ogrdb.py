@@ -41,7 +41,7 @@ from ...io import parse_fasta
 from ...loci import IG_LOCI, LOCUS_TO_CHAIN
 from .. import label_to_key
 from .._imgt import make_header, valid_allele_name
-from ..builder._common import _examples, _fail, _report
+from ..builder._common import _examples, _fail, _report, _warn
 from ..translate import (
     _c_translation,
     _d_six_frame,
@@ -578,9 +578,10 @@ def fetch_species(
     missing_ig = expected_ig - seen_loci
     if missing_ig:
         strain_desc = f" (strains={', '.join(strains)})" if strains else ""
-        _report(
-            f"  [yellow]Warning:[/yellow] {species_label!r}{strain_desc} is missing "
-            f"IG loci in OGRDB: {', '.join(sorted(missing_ig))}"
+        # A warning, not a progress line, so a Python caller sees it too.
+        _warn(
+            f"{species_label!r}{strain_desc} is missing IG loci in OGRDB: "
+            f"{', '.join(sorted(missing_ig))}"
         )
 
     return buckets, resolved_set_versions

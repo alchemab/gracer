@@ -181,7 +181,8 @@ class TestFetchSpeciesOmittedAlleles:
             "_fetch_gapped_fasta",
             lambda *_a: {"IGHV1-2*02": "CAGGTGCAG", "IGHV1-2*05": "CAGGTGCAA"},
         )
-        ogrdb.fetch_species("Homo sapiens", species_id="1")
+        # IGH only: the fixture has no IGK or IGL set, which is now warned of.
+        ogrdb.fetch_species("Homo sapiens", species_id="1", entries=[(None, ("IGH",))])
         assert not recwarn.list
 
 
@@ -1902,3 +1903,25 @@ def test_list_species_says_a_source_that_answered_lacks_the_species(monkeypatch,
     monkeypatch.setattr(list_available, "list_vquest_available", lambda *_a, **_k: ("r", []))
     assert list_available.print_available_species(query="rattus")
     assert capsys.readouterr().out.count("no label contains 'rattus'") == 3
+
+
+def test_a_locus_ogrdb_lacks_is_a_warning_python_callers_see(monkeypatch):
+    """It was a progress line only, which build_database() callers do not see."""
+    from gracer.exceptions import GracerWarning
+    from gracer.germline_db.sources import ogrdb
+
+    monkeypatch.setattr(ogrdb, "list_germline_sets", lambda _id: [])
+    with pytest.warns(GracerWarning, match="missing IG loci in OGRDB: IGK, IGL"):
+        ogrdb.fetch_species("Homo sapiens", species_id="1", entries=[(None, ("IGK", "IGL"))])
+
+
+def test_custom_fasta_records_left_out_are_a_warning(tmp_path):
+    from gracer.exceptions import GracerWarning
+    from gracer.germline_db.sources.custom_fasta import process_custom_fasta
+
+    v = "K" * 22 + "C" + "K" * 80 + "C" + "K" * 4
+    good = [f">X{i}|IGHV1-{i}*01|Felis catus|F|V-REGION|x\n{v}\n" for i in range(4)]
+    fasta = tmp_path / "g.fasta"
+    fasta.write_text("".join(good) + ">bad header\nQV\n")
+    with pytest.warns(GracerWarning, match="skipped 1 record"):
+        process_custom_fasta(fasta, tmp_path)

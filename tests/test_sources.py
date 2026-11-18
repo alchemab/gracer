@@ -1961,3 +1961,48 @@ def test_a_v_opening_with_a_stop_codon_is_warned_of_only_when_functional(
     assert bool(gracer_warnings) is warned
     if not warned:
         assert any("opens with a stop codon: IGHV-DUV7" in line for line in lines)
+
+
+def test_a_vquest_entry_warns_of_named_loci_its_directory_lacks(monkeypatch, tmp_path):
+    """Asked for IGH and IGK, a directory with IGH only built IGH alone,
+    without a word."""
+    from gracer.exceptions import GracerWarning
+    from gracer.germline_db.sources import vquest
+
+    monkeypatch.setattr(vquest, "resolve_release", lambda v: ("2026-08-17_VQUEST_1", "1"))
+    monkeypatch.setattr(
+        vquest,
+        "list_release_files",
+        lambda _r: ("Ovis_aries/IG/IGHV.fasta.gz", "Ovis_aries/IG/IGHJ.fasta.gz"),
+    )
+
+    def download(_release, _dir, _kind, prefix):
+        region = "V-REGION" if prefix.endswith("V") else "J-REGION"
+        nt = "ATG" * 10 if region == "V-REGION" else "TGGACGTTCGGTGGAGGCACCAAGCTGGAAATCAAA"
+        return f">A|{prefix}1-1*01|Ovis aries|F|{region}|||||||||| | \n{nt}\n"
+
+    monkeypatch.setattr(vquest, "_download_fasta", download)
+    with pytest.warns(GracerWarning, match="'Ovis aries' has no germline files for IGK"):
+        vquest.main(species=[{"label": "Ovis aries", "loci": ["IGH", "IGK"]}], output_dir=tmp_path)
+
+
+def test_a_vquest_species_directory_keeps_only_its_species(monkeypatch, tmp_path):
+    """V-QUEST's Mus_musculus directory files Mus spretus records too, which
+    a "Mus musculus" entry installed as a species of its own."""
+    from gracer.germline_db.sources import vquest
+
+    monkeypatch.setattr(vquest, "resolve_release", lambda v: ("2026-08-17_VQUEST_1", "1"))
+    monkeypatch.setattr(vquest, "list_release_files", lambda _r: ("Mus_musculus/IG/IGLV.fasta.gz",))
+    monkeypatch.setattr(
+        vquest,
+        "_download_fasta",
+        lambda *_a: (
+            ">A|IGLV1*01|Mus musculus|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+            ">B|IGLV1*01|Mus musculus_C57BL/6|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+            ">C|IGLV2*01|Mus spretus|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+        ),
+    )
+    _, written = vquest.main(
+        species=[{"label": "Mus musculus", "loci": ["IGL"]}], output_dir=tmp_path
+    )
+    assert written == {"Mus_musculus"}

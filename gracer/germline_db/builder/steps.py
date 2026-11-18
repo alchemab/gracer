@@ -265,6 +265,16 @@ def _fetch_sources(plan: _SourcePlan, tmpdir: Path) -> _Fetched:
             if gene == "V":
                 wrote_v.setdefault((species_key, chain), source)
 
+    # OGRDB's labels are checked before any download: an unknown one used to
+    # fail only once the GENE-DB release (tens of MB) had been fetched.
+    if plan.ogrdb_species:
+        with _fetch_errors("OGRDB", "OGRDB"):
+            labels = [fetch_ogrdb._parse_species_item(item)[0] for item in plan.ogrdb_species]
+            fetch_ogrdb.validate_species(
+                [label for label in labels if label],
+                available={s["label"] for s in fetch_ogrdb.list_ogrdb_species()},
+            )
+
     # ── Step 1a: GENE-DB (highest priority) ─────────────────────────────────
     resolved_genedb_entries: list[dict[str, Any]] = []
     if plan.genedb_entries:
@@ -409,8 +419,8 @@ def _build_hmms(tmpdir: Path, plan: _SourcePlan) -> None:
     # combination with nothing left after the pseudogene/partial filters.
     if not alignments:
         # database.json keeps every V allele read, HMM or not: with some, V
-        # survived and no chain had a J beside it. A V-only custom FASTA was
-        # told no V-REGION survived.
+        # survived but no chain had a usable V and J both. A V-only custom
+        # FASTA was told no V-REGION survived.
         db_json = tmpdir / "alignments" / "database.json"
         read_v = db_json.is_file() and any(
             json.loads(db_json.read_text(encoding="utf-8")).get("V", {}).values()
@@ -418,10 +428,10 @@ def _build_hmms(tmpdir: Path, plan: _SourcePlan) -> None:
         if read_v:
             _fail(
                 "nothing to build HMMs from: V genes were read, but no species and "
-                "chain has a usable J allele beside them, and an HMM is built from V "
-                "and J together. Add the J genes (a custom FASTA needs J-REGION "
-                "records too), or relax the filters if they removed them; the "
-                "no-HMM warning above names each species and chain."
+                "chain has both a usable V and a usable J allele, and an HMM is built "
+                "from the two together. The no-HMM warning above names each species "
+                "and chain and which it lacks: add those genes (a custom FASTA needs "
+                "J-REGION records too), or relax the filters if they removed them."
             )
         _fail(
             "no alignments were produced, so there is nothing to build HMMs "

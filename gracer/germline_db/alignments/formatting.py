@@ -516,6 +516,18 @@ def main(
             f"left out {len(orphans)} D/C gene file(s) for species with no V genes in "
             f"this build, which nothing can be numbered against: {_examples(orphans)}"
         )
+    # A chain is found by its V file, so one with J genes but no V (an OGRDB
+    # J-only set) built no HMM, and the no-HMM warning, which starts from the
+    # V files, never named it.
+    j_only = sorted(
+        f"{key_to_label(f.stem[:-3])} {CHAIN_TYPE_TO_LOCUS[f.stem[-2]]}"
+        for f in fasta_path.glob("*_[HKLABGD]J.fasta")
+        if not (fasta_path / f"{f.stem[:-1]}V.fasta").is_file()
+    )
+    if j_only:
+        _warn(
+            f"no HMM for {len(j_only)} locus/loci with J genes but no V genes: {_examples(j_only)}"
+        )
 
     # Sets gapped outside the IMGT frame are repaired (see regap.py); the
     # subset the HMMs are built from takes the same repaired alleles.
@@ -533,6 +545,15 @@ def main(
     jalignments = format_j_genes(jalignments)
 
     all_valignments, skipped = format_v_genes(all_valignments)
+    # The HMM's alleles are picked before the conserved-Cys check, so a chain
+    # whose every *01 lacks a Cys built no HMM though other alleles had both
+    # (Bos taurus_Hereford IGH with exclude_pseudogenes off). Re-picked from
+    # the usable alleles only then, so a chain that has an HMM keeps it byte
+    # for byte.
+    for entry, usable in all_valignments.items():
+        if usable and not valignments.get(entry):
+            candidates = _without_tra_v(usable) if entry[1] == "D" else usable
+            valignments[entry] = hmm_alleles(candidates)
     j_cdr3 = j_cdr3_heads(all_jalignments)
     all_jalignments = format_j_genes(all_jalignments)
 

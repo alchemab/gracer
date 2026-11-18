@@ -1145,3 +1145,38 @@ class TestBuildFiltersApplyFirst:
         fasta.write_text(f">{header}\n{_AA_V}\n")
         with pytest.raises(CustomFastaError, match="removed by the build filters"):
             process_custom_fasta(fasta, tmp_path / "out", exclude_pseudogenes=True)
+
+
+def test_a_locus_with_j_but_no_v_is_warned_of(tmp_path):
+    """The no-HMM warning starts from the V files, so a J-only locus (an
+    OGRDB J-only set) went unmentioned."""
+    from gracer.germline_db.alignments.formatting import main as fmt_main
+
+    fasta = tmp_path / "genes.fasta"
+    _write_fasta(fasta, "Felis catus", "H")
+    j_hdr = _imgt_header("X9", "IGKJ1*01", "Felis catus", "J-REGION")
+    with open(fasta, "a") as fh:
+        fh.write(f">{j_hdr}\n{_AA_J}\n")
+    (tmp_path / "alignments").mkdir()
+    process_custom_fasta(fasta, tmp_path)
+    with pytest.warns(GracerWarning, match="J genes but no V genes: Felis catus IGK"):
+        fmt_main(work_dir=tmp_path)
+
+
+def test_a_chain_whose_every_star01_lacks_the_cys_still_gets_an_hmm(tmp_path):
+    """The HMM's alleles were picked (the *01s) before the conserved-Cys
+    check dropped them all, so Bos taurus_Hereford IGH built no HMM with
+    exclude_pseudogenes off, though its *02 had both Cys."""
+    from gracer.germline_db.alignments.formatting import main as fmt_main
+
+    no_cys = "K" * 108
+    fasta = tmp_path / "genes.fasta"
+    fasta.write_text(
+        f">X1|IGHV1-1*01|Felis catus|P|V-REGION|x\n{no_cys}\n"
+        f">X2|IGHV1-1*02|Felis catus|F|V-REGION|x\n{_AA_V}\n"
+        f">X3|IGHJ1*01|Felis catus|F|J-REGION|x\n{_AA_J}\n"
+    )
+    (tmp_path / "alignments").mkdir()
+    process_custom_fasta(fasta, tmp_path)
+    alignments = fmt_main(work_dir=tmp_path)
+    assert "Felis_catus_H" in alignments

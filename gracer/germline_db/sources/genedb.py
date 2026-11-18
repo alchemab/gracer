@@ -458,6 +458,22 @@ def _write_buckets(
 ) -> set[str]:
     """Write a source's amino-acid and (when asked) nucleotide buckets;
     returns the species keys with amino-acid records."""
+    # Part of a locus (no V and J together) for one an earlier source already
+    # started is left out: a GENE-DB V-only locus and an OGRDB J-only set
+    # combined into one locus from two sources, which name alleles
+    # differently. A source bringing V and J replaces the earlier part below.
+    started = {(s, c) for s, c, _ in written_genes(output_dir)}
+    fills = {(s, c) for s, c, g in aa_buckets if g == "V" and (s, c, "J") in aa_buckets}
+    partial = sorted({k[:2] for k in aa_buckets if k[:2] in started and k[:2] not in fills})
+    if partial:
+        for buckets in (aa_buckets, nt_buckets or {}):
+            for key in [k for k in buckets if k[:2] in partial]:
+                del buckets[key]
+        _report(
+            "  Left out part of a locus an earlier source started (a locus comes from "
+            "one source): "
+            + ", ".join(f"{key_to_label(s)} {CHAIN_TYPE_TO_LOCUS[c]}" for s, c in partial)
+        )
     _replace_fragments(aa_buckets, output_dir, nt_output_dir)
     written = _write_bucket_dir(aa_buckets, output_dir, "fasta")
     if nt_buckets and nt_output_dir:

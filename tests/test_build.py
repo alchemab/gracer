@@ -74,6 +74,26 @@ def test_skipped_igblast_build_removes_stale_databases(monkeypatch, tmp_path):
     assert (db / "database.json").read_text() == "new"
 
 
+def test_a_failed_igblast_build_says_the_previous_database_goes(monkeypatch, tmp_path):
+    """The install then removed the previous build's BLAST database without
+    a word; only the makeblastdb-missing case said so."""
+    from gracer.germline_db.builder import igblast, pipeline
+
+    db = _live_db(tmp_path, monkeypatch, igblast=True)
+    staged = _staged_build(tmp_path, igblast=False)
+    monkeypatch.setattr(pipeline._ncbi, "find_tool", lambda _name: "/usr/bin/makeblastdb")
+
+    def fail(_db_json, _out):
+        raise RuntimeError("makeblastdb failed for V genes")
+
+    monkeypatch.setattr(igblast, "build", fail)
+    monkeypatch.setattr(igblast, "build_nt", fail)
+    with pytest.warns(GracerWarning, match="previous protein IgBLAST database is removed"):
+        pipeline._build_igblast_dbs(staged)
+    pipeline._install(staged)
+    assert not (db / "igblast").exists()
+
+
 def test_igblast_databases_are_swapped_in_with_the_rest(monkeypatch, tmp_path):
     from gracer.germline_db.builder import pipeline
 

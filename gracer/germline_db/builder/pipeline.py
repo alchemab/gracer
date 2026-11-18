@@ -757,7 +757,17 @@ def _build_igblast_dbs(tmpdir: Path) -> None:
             # protein database and igblastn only the nucleotide one, so a
             # failure drops just its own.
             shutil.rmtree(out_dir, ignore_errors=True)
-            _warn(f"IgBLAST {kind} database build failed: {exc}")
+            live = _IGBLAST_DB_DIR if kind == "protein" else _IGBLAST_NT_DB_DIR
+            # Said, since the install then removes the previous build's (made
+            # from other germlines), which it used to do without a word.
+            dropped = (
+                f"; the previous {kind} IgBLAST database is removed with this install, "
+                f"so {'igblastp' if kind == 'protein' else 'igblastn'} will not run "
+                "until a build makes it"
+                if live.exists()
+                else ""
+            )
+            _warn(f"IgBLAST {kind} database build failed: {exc}{dropped}")
 
 
 def build_database(

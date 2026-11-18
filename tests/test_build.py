@@ -2136,3 +2136,19 @@ def test_a_damaged_install_marker_is_still_recovered(monkeypatch, tmp_path):
     assert pipeline._recover_interrupted_install()
     assert (db / "database.json").read_text() == "old"
     assert not (db / ".install-incomplete").exists()
+
+
+@pytest.mark.offline
+@pytest.mark.parametrize("igblast", [True, False])
+def test_database_info_says_which_igblast_databases_are_installed(monkeypatch, tmp_path, igblast):
+    """Nothing said so; the igblast backends found out when run."""
+    from gracer.germline_db.builder import pipeline
+
+    db = _live_db(tmp_path, monkeypatch, igblast=igblast)
+    (db / "hmms").mkdir()
+    (db / "hmms" / "germline.hmm").write_text("hmm")
+    (db / "build_info.yml").write_text("hmm_sha256: x\n")
+    if igblast:
+        (db / "igblast" / "V.pdb").write_text("")
+    info = pipeline.get_database_info()
+    assert info["igblast"] == {"protein": igblast, "nucleotide": False}

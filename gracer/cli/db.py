@@ -288,6 +288,13 @@ def info() -> None:
         "database_sha256": metadata.get("database_sha256", "not recorded"),
         **(metadata.get("filters") or {}),
     }
+    igblast = metadata.get("igblast") or {}
+    built = [
+        f"{kind} (--backend {backend})"
+        for kind, backend in (("protein", "igblastp"), ("nucleotide", "igblastn"))
+        if igblast.get(kind)
+    ]
+    rows["igblast"] = ", ".join(built) or "none (built when makeblastdb is on PATH)"
     width = max(map(len, rows)) + 2
     for key, value in rows.items():
         _console.print(f"[bold]{key:<{width}}[/bold]{value}", soft_wrap=True)

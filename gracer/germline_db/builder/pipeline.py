@@ -940,4 +940,10 @@ def get_database_info() -> dict[str, Any]:
             sources["custom_fasta"] = custom
         if sources:
             info["sources"] = sources
+    # Which igblast backends the database can serve: nothing said so, and the
+    # backends found out only when run.
+    info["igblast"] = {
+        "protein": any((_IGBLAST_DB_DIR / f"V.{ext}").exists() for ext in ("pin", "pdb")),
+        "nucleotide": any((_IGBLAST_NT_DB_DIR / f"V.{ext}").exists() for ext in ("nin", "ndb")),
+    }
     return info

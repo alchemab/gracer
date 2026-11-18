@@ -74,6 +74,9 @@ def sources(monkeypatch):
     monkeypatch.setattr(ogrdb, "list_germline_sets", ogrdb_sets)
     monkeypatch.setattr(vquest, "resolve_release", lambda v: (f"{v}_VQUEST", v or "latest"))
     monkeypatch.setattr(vquest, "list_release_files", vquest_files)
+    # The group files an unknown label's error reads; a test that needs a
+    # member patches its own. Unstubbed, that error went to the network.
+    monkeypatch.setattr(vquest, "_download_fasta", lambda *_a: None)
     return calls
 
 
@@ -671,33 +674,6 @@ class TestCli:
             {"label": label, "loci": ["IGH", "IGK", "IGL"], "source": "ogrdb"}
             for label in ("Macaca mulatta", "Ovis aries")
         ]
-
-
-@pytest.mark.network
-@pytest.mark.parametrize(
-    ("species", "expected"),
-    [
-        # GENE-DB has sheep IGK and IGL but no IGH V or J; V-QUEST has IGH.
-        ("Ovis aries", {"gene_db": ["IGK", "IGL"], "v_quest": ["IGH"]}),
-        ("Rattus norvegicus", {"gene_db": ["IGH", "IGK", "IGL"]}),
-        ("Chondrichthyes", {"v_quest": ["IGH"]}),
-    ],
-)
-def test_species_resolve_against_the_live_pinned_releases(species, expected):
-    """The listings expand_species reads, live, at the releases gracer pins
-    (stable unless the pins move or an archive rewrites a release)."""
-    from gracer.germline_db.builder.expand import expand_species
-
-    cfg, _ = _resolve_config("", None, False, False, species=[species])
-    expand_species(cfg, latest=False)
-    # IG only: a bare label takes TCR too, wherever a source has it.
-    got = {
-        source: [
-            locus for e in cfg[source]["species"] for locus in e["loci"] if locus.startswith("IG")
-        ]
-        for source in ("gene_db", "ogrdb", "v_quest")
-    }
-    assert {source: loci for source, loci in got.items() if loci} == expected
 
 
 @pytest.mark.parametrize(

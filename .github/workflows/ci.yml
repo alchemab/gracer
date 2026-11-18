@@ -5,19 +5,32 @@ on:
     branches: ["**"]
   pull_request:
     branches: ["**"]
+  # Weekly, so an upstream germline source that changes or breaks (the suite
+  # builds from GENE-DB, OGRDB and V-QUEST) shows even when nothing is pushed.
+  schedule:
+    - cron: "0 6 * * 1"
+
+# One run per branch: a pull request's run and its branch's push run share a
+# group, as do a branch's successive pushes, so the newer cancels the older.
+# master keeps every run, so each of its commits has a result.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 # Read-only token: no job writes to the repository.
 permissions:
   contents: read
 
-# Both jobs install from uv.lock (--locked fails if it is out of date with
-# pyproject.toml), so CI resolves the same versions as a local `uv sync`.
+# The jobs install from uv.lock (--locked fails if it is out of date with
+# pyproject.toml), so CI resolves the same versions as a local `uv sync`; the
+# lowest-deps job installs the oldest versions pyproject.toml allows instead.
 jobs:
   # Whether anything besides Markdown changed. Docs-only changes skip the jobs
   # that need it; a job skipped by its `if` still counts as passed for the
   # required checks. lint always runs: ruff also formats Markdown code blocks.
   changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     outputs:
       code: ${{ steps.diff.outputs.code }}
     steps:
@@ -44,6 +57,7 @@ jobs:
 
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -71,6 +85,7 @@ jobs:
   test:
     needs: changes
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       matrix:
         python-version: ["3.12", "3.13", "3.14"]
@@ -111,6 +126,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -139,6 +155,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         # A login shell, so the micromamba environment's binaries are on PATH.
@@ -179,6 +196,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

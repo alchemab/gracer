@@ -69,6 +69,24 @@ def pytest_runtest_call(item):
         raise
 
 
+@pytest.fixture(autouse=True)
+def _offline_means_offline(request, monkeypatch):
+    """Fail an ``offline`` test that makes a real HTTP request, naming it.
+
+    The marker only skipped the database build, so a test that reached the
+    network unstubbed (an error path that downloads) still passed online and
+    failed under ``pytest -m offline`` without one.
+    """
+    if not request.node.get_closest_marker("offline"):
+        return
+    import requests.adapters
+
+    def refuse(_adapter, req, *_args, **_kwargs):
+        raise AssertionError(f"an offline test made a network request: {req.url}")
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", refuse)
+
+
 def _snapshot_db(dest: Path) -> None:
     """Copy the current on-disk database directory tree to *dest*."""
     if _DB_DIR.exists():
@@ -119,10 +137,15 @@ def build_database(request):
     )
     if result.exit_code != 0:
         shutil.rmtree(_TEST_DB_ROOT, ignore_errors=True)
-        pytest.exit(
-            f"Failed to build germline database for tests:\n{result.output}",
-            returncode=1,
-        )
+        # CliRunner keeps an exception the CLI did not handle (anything but
+        # a DatabaseError) in result.exception, not in its output, so the
+        # message used to show nothing of what failed.
+        detail = result.output
+        if result.exception is not None and not isinstance(result.exception, SystemExit):
+            import traceback
+
+            detail += "".join(traceback.format_exception(result.exception))
+        pytest.exit(f"Failed to build germline database for tests:\n{detail}", returncode=1)
 
     try:
         yield

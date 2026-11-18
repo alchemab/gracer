@@ -257,7 +257,7 @@ Returns a dict with `database_dir`, `built_at`, `gracer_version`, `hmm_sha256` a
 | --- | --- |
 | `export_lockfile(dest=None)` | Write the installed database's lockfile (default `./gracer-build.lock.yml`); returns its `Path` ([lockfiles](build-config.md#lockfiles)) |
 | `init_build_config(dest=None)` | Write the annotated build config template (default `./build_config.yml`); refuses to overwrite |
-| `get_database_info()` | Build metadata: `built_at`, `gracer_version`, the two hashes, and the lockfile's `filters` and `sources` |
+| `get_database_info()` | Build metadata: `built_at`, `gracer_version`, the two hashes, the lockfile's `filters` and `sources`, and `contents` (one row per species and locus: `species`, `locus`, `source`, and the `V`, `J` and `D` allele counts, as the build's contents table shows) |
 | `available_species()` | Species the installed database has V genes for; the values `species=` accepts |
 | `scheme_supports_species(scheme, species, cdr_definition=None)` | False only for a shark VNAR species under a non-IMGT scheme or CDR definition |
 | `list_ogrdb_available(query=None)`, `list_genedb_available(date=None, exclude_pseudogenes=False, exclude_partial="none")`, `list_vquest_available(version=None, query=None)` | What the upstream sources offer, for writing a build config; `gracer db list-species` prints all three. `query` keeps labels containing it (case ignored); the filters count only what a build with them keeps |

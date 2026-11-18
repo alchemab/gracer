@@ -385,11 +385,14 @@ def _genedb_config(tmp_path: Path) -> Path:
 
 @pytest.mark.network
 def test_build_with_vquest(tmp_path):
-    """Download Chondrichthyes IGH from the vquest-releases archive."""
+    """Download Chondrichthyes IGH from the vquest-releases archive, at the
+    release gracer pins: with no version, it fetched the newest, so an
+    upstream release could break it with nothing in gracer changed."""
+    from gracer.germline_db.builder.config import _PINNED_VQUEST_VERSION
     from gracer.germline_db.sources.vquest import main as vquest_main
 
     resolved, written = vquest_main(
-        species=[{"label": "Chondrichthyes", "loci": ["IGH"]}],
+        species=[{"label": "Chondrichthyes", "loci": ["IGH"], "version": _PINNED_VQUEST_VERSION}],
         output_dir=tmp_path,
     )
 
@@ -400,6 +403,7 @@ def test_build_with_vquest(tmp_path):
     assert (fasta_dir / "Ginglymostoma_cirratum_HV.fasta").exists()
     assert "IGHV" in (fasta_dir / "Ginglymostoma_cirratum_HV.fasta").read_text()
     assert resolved and resolved[0]["label"] == "Chondrichthyes"
+    assert resolved[0]["version"] == _PINNED_VQUEST_VERSION
     # The lockfile is written from these entries; without the loci a rebuild
     # would fetch every locus.
     assert resolved[0]["loci"] == ["IGH"]
@@ -2033,3 +2037,33 @@ def test_a_chain_with_v_but_no_j_is_attributed_to_its_source(tmp_path, monkeypat
     )
     fetched = _fetch_sources(plan, tmp_path)
     assert fetched.chain_sources[("Canis_lupus_familiaris", "K")] == ["GENE-DB"]
+
+
+@pytest.mark.network
+@pytest.mark.parametrize(
+    ("species", "expected"),
+    [
+        # GENE-DB has sheep IGK and IGL but no IGH V or J; V-QUEST has IGH.
+        ("Ovis aries", {"gene_db": ["IGK", "IGL"], "v_quest": ["IGH"]}),
+        ("Rattus norvegicus", {"gene_db": ["IGH", "IGK", "IGL"]}),
+        ("Chondrichthyes", {"v_quest": ["IGH"]}),
+    ],
+)
+def test_species_resolve_against_the_live_pinned_releases(species, expected):
+    """The listings expand_species reads, live, at the releases gracer pins
+    (stable unless the pins move or an archive rewrites a release)."""
+    # Here, not in test_build_requests.py: that module is all offline, and
+    # `pytest -m offline` selected these live tests with it.
+    from gracer.germline_db.builder.config import _resolve_config
+    from gracer.germline_db.builder.expand import expand_species
+
+    cfg, _ = _resolve_config("", None, False, False, species=[species])
+    expand_species(cfg, latest=False)
+    # IG only: a bare label takes TCR too, wherever a source has it.
+    got = {
+        source: [
+            locus for e in cfg[source]["species"] for locus in e["loci"] if locus.startswith("IG")
+        ]
+        for source in ("gene_db", "ogrdb", "v_quest")
+    }
+    assert {source: loci for source, loci in got.items() if loci} == expected

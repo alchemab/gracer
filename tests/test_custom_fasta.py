@@ -569,7 +569,7 @@ class TestCliCustomFastaConfig:
 
 
 class TestCustomFastaValidation:
-    @pytest.mark.offline
+    # Not offline: it reads the session's test database (GERMLINE_JSON).
     def test_v_set_outside_the_imgt_frame_is_repaired_not_refused(self, tmp_path):
         """IMGT's own gapped V sets for cat, dog, macaque and rat carry a column
         for every insertion any allele has, so the Cys sit off 23 and 104; the

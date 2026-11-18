@@ -54,8 +54,8 @@ Name a species and gracer finds its germlines: for each locus, the first source,
 ```text
 $ gracer db build --species "Ovis aries" --species "Macaca mulatta"
 Resolving species:
-  Ovis aries: IGH from V-QUEST; IGK, IGL from GENE-DB
-  Macaca mulatta: IGH, IGK, IGL from GENE-DB (OGRDB also has Macaca mulatta: add source: ogrdb to use it)
+  Ovis aries: IGH from V-QUEST; IGK, IGL, TRA, TRB, TRD from GENE-DB; no source has TRG
+  Macaca mulatta: IGH, IGK, IGL, TRA, TRB, TRG, TRD from GENE-DB (OGRDB also has Macaca mulatta: add source: ogrdb to use it)
 ```
 
 - GENE-DB comes first, for every species, because its IMGT allele names are the ones ANARCI, IgBLAST and the presets use. A locus comes from one source, never a mix, since the sources name the same alleles differently.
@@ -214,12 +214,12 @@ gene_db:
       loci: [IGH, IGK]
     - label: "Rattus norvegicus_BN/SsNHsdMCW"
       loci: [IGK, IGL]
-      version: "2024-06-01"   # this entry pinned; others use "latest"
+      version: "2024-06-02"   # this entry pinned to that snapshot; others use "latest"
 ```
 
 ## Lockfiles
 
-Every build writes a lockfile next to the database. It records the release each source resolved to (`latest` becomes a date or set version), the filters, each custom FASTA with its SHA-256, and SHA-256 hashes of the two files numbering reads: `hmm_sha256` for the HMMs and `database_sha256` for `database.json`, which holds every germline used for V/D/J calls. Export it, commit it, and rebuild from it anywhere:
+Every build writes a lockfile next to the database. It records the release each source resolved to (`latest` becomes the release directory, such as `2026-09-14_GENEDB_202637-7`, or the OGRDB set version), the filters, each custom FASTA with its SHA-256, and SHA-256 hashes of the two files numbering reads: `hmm_sha256` for the HMMs and `database_sha256` for `database.json`, which holds every germline used for V/D/J calls. Export it, commit it, and rebuild from it anywhere:
 
 ```bash
 gracer db export-lock                                    # → ./gracer-build.lock.yml
@@ -242,7 +242,7 @@ gene_db:
   species:
   - label: Homo sapiens
     loci: [IGH, IGK, IGL]
-    version: '2026-09-14'
+    version: 2026-09-14_GENEDB_202637-7
 ogrdb: {}
 schema_version: 1
 v_quest: {}

@@ -5,7 +5,7 @@ GRACER is organised as four verbs:
 ```text
 gracer annotate [OPTIONS] [INPUT_FILE]   # number sequences
 gracer renumber [OPTIONS] STRUCTURE      # renumber a PDB / mmCIF structure
-gracer db       {build|info|export-lock|init-config|list-species}
+gracer db       {build|add|info|export-lock|init-config|list-species}
 gracer validate                          # run bundled example, verify install
 ```
 

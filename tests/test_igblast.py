@@ -714,3 +714,23 @@ def test_makeblastdb_builds_under_a_tmpdir_with_a_space(tmp_path, monkeypatch):
         makeblastdb, [([">Homo_sapiens_IGKV1-5*01\nDIQMTQSPSTLSASVGDRVTITC"], "V")], out, "prot"
     )
     assert (out / "V.pdb").exists()
+
+
+def test_ids_differing_only_in_case_keep_the_database(tmp_path):
+    """makeblastdb reads ids regardless of case, so two such ids failed the
+    whole database. The real tool, since the rule is its."""
+    import os
+
+    from gracer import _ncbi
+    from gracer.exceptions import GracerWarning
+    from gracer.germline_db.builder import igblast as builder
+
+    makeblastdb = _ncbi.find_tool("makeblastdb")
+    if makeblastdb is None:
+        if os.environ.get("GRACER_REQUIRE_IGBLAST") == "1":
+            pytest.fail("GRACER_REQUIRE_IGBLAST=1 but makeblastdb is not on PATH")
+        pytest.skip("makeblastdb not on PATH")
+    entries = [">Homo_sapiens_IGHV1-2*02\nQVQLVQSGAEV", ">Homo_sapiens_IGHv1-2*02\nQVQLVQSGAEA"]
+    with pytest.warns(GracerWarning, match=r"left 1 V allele\(s\) out.*IGHv1-2\*02"):
+        builder._run_makeblastdb(makeblastdb, [(entries, "V")], tmp_path, "prot")
+    assert (tmp_path / "V.pdb").exists()

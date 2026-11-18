@@ -6,6 +6,13 @@ on:
   pull_request:
     branches: ["**"]
 
+# One run per branch: a pull request's run and its branch's push run share a
+# group, as do a branch's successive pushes, so the newer cancels the older.
+# master keeps every run, so each of its commits has a result.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
 # Read-only token: no job writes to the repository.
 permissions:
   contents: read

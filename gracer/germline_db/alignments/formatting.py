@@ -225,11 +225,12 @@ def j_cdr3_heads(jalignments: Alignments) -> Alignments:
     }
 
 
-def format_v_genes(valignments: Alignments) -> tuple[Alignments, list[str]]:
+def format_v_genes(valignments: Alignments) -> tuple[Alignments, list[tuple[str, bool]]]:
     """Each V in the IMGT 1–108 window, and the alleles left out for lacking
-    the conserved Cys at 23 or 104."""
+    the conserved Cys at 23 or 104, each with whether its reference stops
+    before IMGT 104 (IMGT's references flagged partial in 3')."""
     formatted: Alignments = {}
-    skipped: list[str] = []
+    skipped: list[tuple[str, bool]] = []
     for (species, chain_type), genes in valignments.items():
         kept = formatted[(species, chain_type)] = {}
         for key, sequence in genes.items():
@@ -237,7 +238,8 @@ def format_v_genes(valignments: Alignments) -> tuple[Alignments, list[str]]:
             if window[22] == "C" and window[103] == "C":
                 kept[key] = window
             else:
-                skipped.append(f"{key[1]} ({species}, {chain_type})")
+                ends_early = window[22] == "C" and not window[103:].strip(".")
+                skipped.append((f"{key[1]} ({species}, {chain_type})", ends_early))
     return formatted, skipped
 
 
@@ -557,10 +559,19 @@ def main(
     j_cdr3 = j_cdr3_heads(all_jalignments)
     all_jalignments = format_j_genes(all_jalignments)
 
-    if skipped:
+    # A reference that stops before 104 is IMGT's partial-in-3' record, not
+    # a data error; said so, since the bare count read like one.
+    short = [name for name, ends_early in skipped if ends_early]
+    lacking = [name for name, ends_early in skipped if not ends_early]
+    if short:
         _report(
-            f"  Skipped {len(skipped)} V allele(s) without the conserved Cys at IMGT 23 "
-            f"and/or 104: {_examples(skipped)}"
+            f"  Skipped {len(short)} V allele(s) whose reference ends before the "
+            f"conserved Cys at IMGT 104 (IMGT's references partial in 3'): {_examples(short)}"
+        )
+    if lacking:
+        _report(
+            f"  Skipped {len(lacking)} V allele(s) without the conserved Cys at IMGT 23 "
+            f"and/or 104: {_examples(lacking)}"
         )
 
     # Read NT sequences from fasta_nt/ if present (written by fetch modules when nt_output_dir is set)

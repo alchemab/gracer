@@ -144,8 +144,13 @@ def excluded_by_filters(
     weaker germline evidence (cDNA-only, or potentially deleterious change),
     still functional; "P" = pseudogene, "ORF" = open reading frame. V-QUEST
     ships ~93% of Chondrichthyes IGHV as "(F)".
+
+    An empty functionality is unknown, not non-functional, so
+    ``exclude_pseudogenes`` keeps it: a user's own germline set without the
+    field lost every record. Every GENE-DB, V-QUEST and OGRDB record carries
+    one, so only custom FASTA reaches this.
     """
-    functionality = fields.get("functionality", "")
-    if exclude_pseudogenes and functionality.strip().strip("()[]") != "F":
+    functionality = fields.get("functionality", "").strip()
+    if exclude_pseudogenes and functionality and functionality.strip("()[]") != "F":
         return True
     return partial_excluded(fields.get("partial", ""), exclude_partial)

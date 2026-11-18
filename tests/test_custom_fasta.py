@@ -605,6 +605,22 @@ class TestCustomFastaValidation:
         written = (tmp_path / "fasta" / "Rattus_norvegicus_HV.fasta").read_text()
         assert written.count("|Rattus norvegicus|") == 2
 
+    @pytest.mark.parametrize(
+        "label, species",
+        [
+            ("Mus_musculus_C57BL/6", "Mus_musculus"),  # Immcantation's spelling
+            ("Mus_musculus_BALB/c", "Mus_musculus"),
+            ("Mus_musculus_c57bl/6", "Mus_musculus"),
+            ("Canis_lupus_familiaris", "Canis_lupus_familiaris"),  # a subspecies
+            ("Homo_sapiens", "Homo_sapiens"),
+        ],
+    )
+    def test_underscored_strain_suffix_is_dropped(self, tmp_path, label, species):
+        fasta = tmp_path / "mouse.fasta"
+        v_hdr = _imgt_header("X1", "IGHV1-1*01", label, "V-REGION")
+        fasta.write_text(f">{v_hdr}\n{_AA_V}\n")
+        assert process_custom_fasta(fasta, tmp_path) == {species}
+
     def test_a_v_read_as_the_wrong_type_is_refused_by_length(self, tmp_path):
         fasta = tmp_path / "genes.fasta"
         header = _imgt_header("X1", "IGHV1-1*01", "Felis catus", "V-REGION")
@@ -695,6 +711,20 @@ class TestCustomFastaValidation:
 
         with pytest.raises(CustomFastaError, match=r"IGHV1-1\*01 \(X\)"):
             process_custom_fasta(fasta, tmp_path)
+
+    def test_ambiguous_record_among_good_ones_is_skipped_and_named(self, tmp_path):
+        """One IMGT allele with an N codon (human IGHV1-2*03) failed the
+        whole file; it is left out with a warning instead."""
+        nt = _NT_V[:30] + "N" + _NT_V[31:]
+        bad = _imgt_header("X1", "IGHV1-2*03", "Felis catus", "V-REGION")
+        good = _imgt_header("X2", "IGHV1-1*01", "Felis catus", "V-REGION")
+        fasta = tmp_path / "genes.fasta"
+        fasta.write_text(f">{bad}\n{nt}\n>{good}\n{_NT_V}\n")
+
+        with pytest.warns(GracerWarning, match=r"skipped 1 record.*IGHV1-2\*03 \(X\)"):
+            process_custom_fasta(fasta, tmp_path)
+        written = (tmp_path / "fasta" / "Felis_catus_HV.fasta").read_text()
+        assert "IGHV1-1*01" in written and "IGHV1-2*03" not in written
 
     @pytest.mark.parametrize("bad", ["B", "*", "Z"])
     def test_non_amino_acid_residue_raises(self, tmp_path, bad):
@@ -844,6 +874,8 @@ class TestCliCustomFastaFlag:
 
         assert result.exit_code == 0, result.output
         assert "custom FASTA only" in result.output
+        # The filters apply to every build, presets included, and say so.
+        assert "exclude_pseudogenes True, exclude_partial 5prime" in result.output
         germlines = json.loads((GERMLINE_JSON).read_text())
         assert "Felis catus" in germlines["V"]["H"]
         assert "Canis lupus" in germlines["V"]["H"]
@@ -1133,11 +1165,26 @@ class TestBuildFiltersApplyFirst:
     def test_filtered_pseudogene_is_skipped_not_rejected(self, tmp_path):
         fasta = tmp_path / "in.fa"
         self._write(fasta)
-        with pytest.raises(CustomFastaError, match="characters other than"):
+        with pytest.warns(GracerWarning, match="characters other than"):
             process_custom_fasta(fasta, tmp_path / "out")
         process_custom_fasta(fasta, tmp_path / "out2", exclude_pseudogenes=True)
         written = (tmp_path / "out2" / "fasta" / "Homo_sapiens_HV.fasta").read_text()
         assert "IGHV1-1*01" in written and "IGHV1-2*01" not in written
+
+    def test_empty_functionality_is_kept(self, tmp_path):
+        """A user's own set without the IMGT functionality field lost every
+        record to exclude_pseudogenes; unknown is not non-functional."""
+        fasta = tmp_path / "in.fa"
+        v = _imgt_header("X1", "IGHV1-1*01", "Homo sapiens", "V-REGION", functionality="")
+        j = _imgt_header("X2", "IGHJ1*01", "Homo sapiens", "J-REGION", functionality="")
+        fasta.write_text(f">{v}\n{_AA_V}\n>{j}\n{_AA_J}\n")
+        process_custom_fasta(fasta, tmp_path / "out", exclude_pseudogenes=True)
+        written = (tmp_path / "out" / "fasta" / "Homo_sapiens_HV.fasta").read_text()
+        assert "IGHV1-1*01" in written
+        records = TestCustomFastaWritesWhatTheBuildKeeps._read(
+            tmp_path / "out" / "fasta" / "Homo_sapiens_HV.fasta", "V-REGION"
+        )
+        assert ("Homo sapiens", "IGHV1-1*01") in records
 
     def test_everything_filtered_says_which_filter(self, tmp_path):
         fasta = tmp_path / "in.fa"
@@ -1180,3 +1227,24 @@ def test_a_chain_whose_every_star01_lacks_the_cys_still_gets_an_hmm(tmp_path):
     process_custom_fasta(fasta, tmp_path)
     alignments = fmt_main(work_dir=tmp_path)
     assert "Felis_catus_H" in alignments
+
+
+def test_a_v_ending_before_104_is_told_apart_from_one_lacking_a_cys():
+    """IMGT's references partial in 3' stop before Cys 104; the skip note
+    read as though they were data errors."""
+    from gracer.germline_db.alignments.formatting import format_v_genes
+
+    short = _AA_V[:90]  # Cys 23 present, ends before 104
+    no_cys = _AA_V.replace("C", "K")
+    _, skipped = format_v_genes(
+        {
+            ("Felis catus", "H"): {
+                ("Felis catus", "IGHV1-1*02"): short,
+                ("Felis catus", "IGHV1-2*01"): no_cys,
+            }
+        }
+    )
+    assert dict(skipped) == {
+        "IGHV1-1*02 (Felis catus, H)": True,
+        "IGHV1-2*01 (Felis catus, H)": False,
+    }

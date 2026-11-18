@@ -49,6 +49,7 @@ from .genedb import (
     _by_version,
     _report_supplied,
     _write_buckets,
+    matching_labels,
     unknown_labels,
 )
 
@@ -269,6 +270,12 @@ def main(
 
             any_hit = False
             hit_loci: set[str] = set()
+            # A species directory (Mus_musculus) also files records of other
+            # species (Mus spretus, subspecies), which a "Mus musculus" entry
+            # installed as species of their own. Only its species (and its
+            # strains) is kept; a group directory (Chondrichthyes) keeps all.
+            own = {label: chains} if " " in label.strip() else None
+            others: set[str] = set()
             for locus in loci_tuple:
                 ig_or_tr = "IG" if locus.startswith("IG") else "TR"
                 for gene_prefix in _LOCUS_GENES.get(locus, ()):
@@ -280,7 +287,12 @@ def main(
                     fasta_text = _download_fasta(release_dir, dir_name, ig_or_tr, gene_prefix)
                     if fasta_text is None:
                         continue
-                    _accumulate_buckets(fasta_text, None, aa_buckets, nt_buckets, chains=chains)
+                    _accumulate_buckets(fasta_text, own, aa_buckets, nt_buckets, chains=chains)
+                    if own is not None:
+                        for line in fasta_text.splitlines():
+                            fields = line[1:].split("|") if line.startswith(">") else []
+                            if len(fields) > 2 and label not in matching_labels(fields[2].strip()):
+                                others.add(fields[2].strip())
                     any_hit = True
                     hit_loci.add(locus)
 
@@ -289,6 +301,12 @@ def main(
                     f"V-QUEST: {label!r} has no germline files for "
                     f"{', '.join(loci_tuple)} in release {imgt_release}; "
                     "`gracer db list-species` lists the loci each label has."
+                )
+
+            if others:
+                _report(
+                    f"  V-QUEST {label!r}: left out the records it files for other species: "
+                    + ", ".join(sorted(others))
                 )
 
             # Loci named but not in the directory were left out without a word.

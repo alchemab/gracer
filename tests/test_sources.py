@@ -1984,3 +1984,25 @@ def test_a_vquest_entry_warns_of_named_loci_its_directory_lacks(monkeypatch, tmp
     monkeypatch.setattr(vquest, "_download_fasta", download)
     with pytest.warns(GracerWarning, match="'Ovis aries' has no germline files for IGK"):
         vquest.main(species=[{"label": "Ovis aries", "loci": ["IGH", "IGK"]}], output_dir=tmp_path)
+
+
+def test_a_vquest_species_directory_keeps_only_its_species(monkeypatch, tmp_path):
+    """V-QUEST's Mus_musculus directory files Mus spretus records too, which
+    a "Mus musculus" entry installed as a species of its own."""
+    from gracer.germline_db.sources import vquest
+
+    monkeypatch.setattr(vquest, "resolve_release", lambda v: ("2026-08-17_VQUEST_1", "1"))
+    monkeypatch.setattr(vquest, "list_release_files", lambda _r: ("Mus_musculus/IG/IGLV.fasta.gz",))
+    monkeypatch.setattr(
+        vquest,
+        "_download_fasta",
+        lambda *_a: (
+            ">A|IGLV1*01|Mus musculus|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+            ">B|IGLV1*01|Mus musculus_C57BL/6|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+            ">C|IGLV2*01|Mus spretus|F|V-REGION|||||||||| | \n" + "ATG" * 10 + "\n"
+        ),
+    )
+    _, written = vquest.main(
+        species=[{"label": "Mus musculus", "loci": ["IGL"]}], output_dir=tmp_path
+    )
+    assert written == {"Mus_musculus"}

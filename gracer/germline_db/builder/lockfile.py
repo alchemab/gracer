@@ -75,8 +75,7 @@ def _check_reproduces(
     Runs before install, so a failed reproduction leaves the live database as it
     was. ``allow_mismatch`` installs the build anyway; the lockfile written
     afterwards records it, so committing that file adopts it. A lockfile written
-    before database_sha256 existed is checked on the HMM hash alone. When
-    only the HMM hash differs, under the same gracer, it warns instead.
+    before database_sha256 existed is checked on the HMM hash alone.
     """
     expected = cfg.get("build_info") or {}
     expected_ver = expected.get("gracer_version")
@@ -108,27 +107,21 @@ def _check_reproduces(
         return
 
     # Same germlines (database.json holds every sequence the HMMs are built
-    # from) and same gracer (which pins pyhmmer exactly): the HMM inputs are
-    # identical, so a different germline.hmm comes from how this machine's
-    # pyhmmer does float arithmetic (x86_64 and arm64 builds can differ in a
-    # printed digit), not from different germlines.
+    # from) and same gracer, which pins pyhmmer exactly and writes the HMM file
+    # the same on every processor: nothing left should change germline.hmm.
     db_key = "database_sha256"
-    if expected_ver == this_version and expected.get(db_key) == build_info[db_key]:
-        _warn(
-            "this build reproduces the lockfile's germlines (database_sha256 "
-            "matches) but not its HMM file:\n"
-            + "\n".join(mismatched)
-            + "\nThe HMMs were built from identical inputs by the same gracer, so "
-            "the difference comes from this machine's floating-point arithmetic "
-            "(or a pyhmmer other than the one gracer pins); numbering is expected "
-            "to be unaffected. Installing it."
-        )
-        return
-
+    hmm_only = bool(expected.get(db_key)) and expected[db_key] == build_info[db_key]
     if other_gracer:
         cause = (
             f"The lockfile was written by gracer {expected_ver} and you are running "
             f"{this_version}; a different gracer cannot be expected to reproduce it."
+        )
+    elif hmm_only:
+        cause = (
+            "The germlines match (database_sha256) and so does the gracer version, "
+            "which pins pyhmmer exactly, so the HMM file should match too: the "
+            "lockfile's hmm_sha256 was edited or damaged, or this gracer is a "
+            "different build under the same version number."
         )
     else:
         cause = "gracer versions match, so " + _mismatch_cause(cfg, plan)

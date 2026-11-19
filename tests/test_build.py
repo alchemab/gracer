@@ -1954,8 +1954,10 @@ def test_portable_composition_matches_hmmer():
 
 
 class TestHmmOnlyMismatch:
-    """Same germlines and same gracer: a different germline.hmm is the
-    machine's float arithmetic (review H1), so it warns rather than fails."""
+    """Same germlines and same gracer, which pins pyhmmer and writes the HMM
+    file the same on every processor: a different germline.hmm means an edited
+    lockfile or another build under the same version, so it fails as any
+    mismatch does, and --allow-mismatch installs it."""
 
     A, B = "a" * 64, "b" * 64
 
@@ -1965,11 +1967,16 @@ class TestHmmOnlyMismatch:
         info = {"built_at": "x", "gracer_version": "9.9.9", **got}
         _check_reproduces({"build_info": expected}, info, allow_mismatch)
 
-    def test_same_germlines_and_gracer_warn(self):
-        with pytest.warns(GracerWarning, match="reproduces the lockfile's germlines"):
+    SAME = {"gracer_version": "9.9.9", "hmm_sha256": A, "database_sha256": A}
+
+    def test_same_germlines_and_gracer_fail_naming_the_cause(self):
+        with pytest.raises(DatabaseError, match="edited or damaged"):
+            self._check(self.SAME, {"hmm_sha256": self.B, "database_sha256": self.A})
+
+    def test_allow_mismatch_installs_it(self):
+        with pytest.warns(GracerWarning, match="Installing it anyway"):
             self._check(
-                {"gracer_version": "9.9.9", "hmm_sha256": self.A, "database_sha256": self.A},
-                {"hmm_sha256": self.B, "database_sha256": self.A},
+                self.SAME, {"hmm_sha256": self.B, "database_sha256": self.A}, allow_mismatch=True
             )
 
     @pytest.mark.parametrize(

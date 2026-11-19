@@ -92,6 +92,9 @@ _TOOL_SPECS: list[tuple[str, Path, list[str]]] = [
         ["--backend", "nw", "--api", "annotate"],
     ),
     ("antpack_batch", TOOLS_DIR / "bench_antpack_memory.py", []),
+    # Opt-in: AntPack's command-line --offline mode, which reads the FASTA one
+    # record at a time; single-threaded, so slow at large N.
+    ("antpack_cli", TOOLS_DIR / "bench_antpack_cli_memory.py", []),
     ("immunum_polars", TOOLS_DIR / "bench_immunum_memory.py", []),
     # Same plugin on Polars' streaming engine (scan -> number -> sink), the
     # route that keeps immunum's memory bounded; see the tool's docstring.
@@ -327,7 +330,7 @@ def main() -> None:
         choices=all_tool_names,
         metavar="TOOL",
         help="Run only these tools (default: everything except the "
-        "gracer _number/_annotate API variants)",
+        "gracer _number/_annotate API variants and antpack_cli)",
     )
     parser.add_argument(
         "--repeats",
@@ -344,7 +347,9 @@ def main() -> None:
     if args.tools:
         exclude = {n for n in all_tool_names if n not in set(args.tools)}
     else:
-        exclude = {n for n in all_tool_names if n.endswith(("_number", "_annotate"))}
+        exclude = {
+            n for n in all_tool_names if n.endswith(("_number", "_annotate")) or n == "antpack_cli"
+        }
     exclude |= set(args.exclude_tools)
     all_frames = []
 

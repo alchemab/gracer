@@ -312,6 +312,24 @@ def region_from_pos_aa(pairs: list[tuple]) -> dict[str, str | None]:
     return {r: "".join(v) or None for r, v in buckets.items()}
 
 
+def immunum_pairs(result: dict) -> list[tuple[str, str]]:
+    """(position, residue) pairs from one immunum ``number()`` result.
+
+    immunum 2.x returns a ``numbering`` list of ``{position, residue}`` structs,
+    1.x parallel ``positions`` / ``residues`` lists. Any other shape raises
+    KeyError rather than reading as an unnumbered sequence.
+    """
+    if "numbering" in result:
+        return [(x["position"], x["residue"]) for x in result["numbering"] or []]
+    return list(zip(result["positions"] or [], result["residues"] or []))
+
+
+def immunum_version() -> str:
+    from importlib.metadata import version
+
+    return version("immunum")
+
+
 def numbering_str(pairs: list[tuple]) -> str:
     """Format numbering as 'pos:aa|pos:aa|...' string."""
     parts = []

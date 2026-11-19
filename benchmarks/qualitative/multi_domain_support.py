@@ -11,7 +11,9 @@ and counts how many domains each tool returns, and of which chain class:
 A construct counts as resolved when the tool returns exactly the expected
 domains, in order, with the right chain class (heavy vs light; kappa and
 lambda both count as light). AntPack is run twice: SingleChainAnnotator, and
-PairedChainAnnotator, its dedicated scFv path.
+PairedChainAnnotator, its dedicated scFv path. ANARCII is run twice too: its
+default numbering call, and its scFv mode (``number(seqs, scfv=True)``); so is
+immunum: ``Annotator.number``, and from 2.0 ``Annotator.number_domains``.
 
 Run from the repository root in an environment with every tool installed:
 
@@ -21,6 +23,8 @@ Run from the repository root in an environment with every tool installed:
 from __future__ import annotations
 
 import argparse
+import re
+from functools import partial
 from pathlib import Path
 
 import pandas as pd
@@ -100,11 +104,20 @@ def run_anarci(seqs: list[str]) -> list[list[str]]:
     ]
 
 
-def run_anarcii(seqs: list[str]) -> list[list[str]]:
+def run_anarcii(seqs: list[str], scfv: bool = False) -> list[list[str]]:
     from anarcii import Anarcii
 
-    res = Anarcii(seq_type="antibody", cpu=True).number(seqs)
-    return [[_cls(v["chain_type"])] if not v.get("error") else [] for v in res.values()]
+    res = Anarcii(seq_type="antibody", cpu=True).number(seqs, scfv=scfv)
+    # Keys are "Sequence 001" (1-based); scFv mode splits one into
+    # "Sequence 001-1", "Sequence 001-2", ... in N-to-C order.
+    out: list[list[str]] = [[] for _ in seqs]
+    for key, v in res.items():
+        match = re.fullmatch(r"Sequence (\d+)(?:-\d+)?", key)
+        if match is None:
+            raise ValueError(f"unexpected ANARCII result key {key!r}")
+        if not v.get("error"):
+            out[int(match.group(1)) - 1].append(_cls(v["chain_type"]))
+    return out
 
 
 def run_antpack_single(seqs: list[str]) -> list[list[str]]:
@@ -135,8 +148,11 @@ def run_antpack_paired(seqs: list[str]) -> list[list[str]]:
 
 
 def run_immunum(seqs: list[str]) -> list[list[str]]:
+    from importlib.metadata import version
+
     import immunum
 
+    print(f"immunum {version('immunum')}")
     ann = immunum.Annotator(chains=CHAINS, scheme="imgt")
     out = []
     for s in seqs:
@@ -148,14 +164,26 @@ def run_immunum(seqs: list[str]) -> list[list[str]]:
     return out
 
 
+def run_immunum_domains(seqs: list[str]) -> list[list[str]]:
+    """immunum >= 2.0's multi-domain call; no domains on 1.x, which lacks it."""
+    import immunum
+
+    ann = immunum.Annotator(chains=CHAINS, scheme="imgt")
+    if not hasattr(ann, "number_domains"):
+        return [[] for _ in seqs]
+    return [[_cls(d.chain) for d in ann.number_domains(s) if not d.error] for s in seqs]
+
+
 TOOLS = {
     "GRACER-HMMER": lambda s: run_gracer(s, "hmmer"),
     "GRACER-NW": lambda s: run_gracer(s, "nw"),
     "ANARCI": run_anarci,
     "ANARCII": run_anarcii,
+    "ANARCII (scFv)": partial(run_anarcii, scfv=True),
     "AntPack (single)": run_antpack_single,
     "AntPack (paired)": run_antpack_paired,
     "immunum": run_immunum,
+    "immunum (domains)": run_immunum_domains,
 }
 
 

@@ -1,11 +1,11 @@
 """
 Figure 1 — GRACER pipeline overview.
 
-    Sequences ─┬─▶ HMMER      ─┬─▶ Annotate ─▶ AIRR table
+    Sequences ─┬─▶ HMMER      ─┬─▶ Annotate ─▶ AIRR-style table
                ├─▶ Profile NW ─┘                   ▲
                └─▶ IgBLAST ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┘ (bypasses numbering)
 
-An example AIRR row sits underneath. The pinned germline
+An example AIRR-style row sits underneath. The pinned germline
 database feeds all three backends. HMMER and profile NW
 share the numbering + germline phase; IgBLAST returns its own calls and skips
 it. Drawn at print width (7 in) so font sizes are what the reader sees.
@@ -171,7 +171,9 @@ def main() -> None:
 
     out_x, out_w = 5.85, 1.1
     draw_arrow(ax, ann_x + ann_w + 0.02, yc, out_x - 0.02, yc)
-    draw_box(ax, out_x, yc - stage_h / 2, out_w, stage_h, "AIRR table", "one row\nper domain")
+    draw_box(
+        ax, out_x, yc - stage_h / 2, out_w, stage_h, "AIRR-style", "table, one row\nper domain"
+    )
 
     # IgBLAST returns its own calls and skips the numbering phase.
     yi = yc - 0.58
@@ -209,7 +211,7 @@ def main() -> None:
     ax.text(
         x,
         top + 0.08,
-        "Example AIRR row",
+        "Example AIRR-style row",
         fontsize=8,
         fontweight="bold",
         color=STAGE_EDGE,

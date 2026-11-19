@@ -101,10 +101,13 @@ except ImportError:
 
 
 def time_immunum(seqs: list[str], chains: list[str]) -> float:
+    # Numbering and regions, as GRACER returns: immunum has no call returning
+    # both, and segment() numbers each sequence again before splitting it.
     df = _pl.DataFrame({"sequence": seqs})
     t0 = time.perf_counter()
     df.with_columns(
-        _imp.segment(_pl.col("sequence"), chains=chains, scheme=SCHEME).alias("segmented")
+        _imp.number(_pl.col("sequence"), chains=chains, scheme=SCHEME).alias("numbered"),
+        _imp.segment(_pl.col("sequence"), chains=chains, scheme=SCHEME).alias("segmented"),
     )
     return time.perf_counter() - t0
 

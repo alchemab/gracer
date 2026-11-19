@@ -88,16 +88,20 @@ def run_antpack(seqs: list[str]) -> list[dict[str, str]]:
 
 
 def run_immunum(seqs: list[str]) -> list[dict[str, str]]:
+    import sys
+    from pathlib import Path
+
     import immunum.polars as ip
     import polars as pl
 
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from utils import immunum_pairs, immunum_version
+
+    print(f"immunum {immunum_version()}, polars {pl.__version__}")
     df = pl.DataFrame({"s": seqs}).with_columns(
         ip.number(pl.col("s"), chains=["G"], scheme="imgt").alias("n")
     )
-    return [
-        _labels(zip(r["positions"], r["residues"])) if r and r.get("positions") else {}
-        for r in df["n"].to_list()
-    ]
+    return [_labels(immunum_pairs(r)) if r else {} for r in df["n"].to_list()]
 
 
 def main() -> None:

@@ -25,6 +25,8 @@ from utils import (
     REGION_COLS,
     SCHEME,
     chain_restrict,
+    immunum_pairs,
+    immunum_version,
     load_sequences,
     numbering_str,
     region_from_pos_aa,
@@ -247,6 +249,7 @@ def run_immunum(seqs, chains):
     import immunum.polars as imp
     import polars as pl
 
+    print(f"  immunum {immunum_version()}, polars {pl.__version__}", flush=True)
     df = pl.DataFrame({"seq_id": list(range(len(seqs))), "sequence": seqs})
     df = df.with_columns(
         imp.number(pl.col("sequence"), chains=chains, scheme=SCHEME).alias("numbered"),
@@ -260,13 +263,12 @@ def run_immunum(seqs, chains):
         numbered = row["numbered"] or {}
         segmented = row["segmented"] or {}
 
-        if numbered.get("error") or not numbered.get("positions"):
+        pairs = immunum_pairs(numbered) if numbered else []
+        if numbered.get("error") or not pairs:
             rows.append(_null_row(i, seq, numbered.get("error", "no_result")))
             continue
 
-        numbering_str = "|".join(
-            f"{p}:{a}" for p, a in zip(numbered["positions"], numbered["residues"])
-        )
+        numbering_str = "|".join(f"{p}:{a}" for p, a in pairs)
 
         regions = {col: None for col in REGION_COLS}
         if not segmented.get("error"):

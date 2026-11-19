@@ -213,12 +213,12 @@ embs = [embed(s) for s in df["sequence_aa"]]
 arr, codes, positions = gracer.align_embeddings(df, embs, offset=1)
 ```
 
-- **`embeddings`**: one `(L, D)` array per row, computed on the row's whole `sequence_aa` (a domain's residues sit at `sequence_start - 1` to `sequence_end - 1`). Anything `numpy.asarray` accepts; an unannotated row may be `None`. The two rows of an scFv share a `sequence_aa` and can share an array.
+- **`embeddings`**: one `(L, D)` array per row, computed on the row's whole `sequence_aa` (a domain's residues sit at `sequence_aa_start - 1` to `sequence_aa_end - 1`). Anything `numpy.asarray` accepts; an unannotated row may be `None`. The two rows of an scFv share a `sequence_aa` and can share an array.
 - **`offset`**: leading tokens to skip, e.g. `1` for ESM-2's `<cls>`; one value per row when the prefix varies (a paired model's light chain).
 - **`positions`**: the axis, as for `encode_positions`; a subset (CDR-H3 only) keeps the array small.
 - **Returns** `(array, codes, positions)`: a residue's cell holds its vector, a gap or unreached position zeros; `codes` is the `"index"` encoding on the same axis, telling them apart.
 
-The array is `rows × len(positions) × D`: 100,000 rows × 150 positions × 1,280 is 77 GB in float32, so for large inputs pass a `positions` subset, `dtype="float16"`, or slices of the frame. Each row's numbered residues must spell `sequence_aa[sequence_start - 1:sequence_end]`, else it raises `ValueError` naming the rows; this fails on a `pd.concat` of separately numbered frames (number the combined input in one call), on arrays shorter than `offset + sequence_end` (a tokenizer mismatch), and on `igblastn` output.
+The array is `rows × len(positions) × D`: 100,000 rows × 150 positions × 1,280 is 77 GB in float32, so for large inputs pass a `positions` subset, `dtype="float16"`, or slices of the frame. Each row's numbered residues must spell `sequence_aa[sequence_aa_start - 1:sequence_aa_end]`, else it raises `ValueError` naming the rows; this fails on a `pd.concat` of separately numbered frames (number the combined input in one call), on arrays shorter than `offset + sequence_aa_end` (a tokenizer mismatch), and on `igblastn` output.
 
 ---
 

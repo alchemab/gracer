@@ -207,7 +207,7 @@ def to_dataframe(
         productive, stop_codon, contains_x, complete_vdj,
         truncation_nterm, truncation_cterm, vhh_score,
         locus, hmm_species, top_score, evalue, bitscore,
-        sequence_start, sequence_end,
+        sequence_aa_start, sequence_aa_end,
         v_call, v_call_species, v_identity | v_aa_identity, v_aa_mismatch,
         [v_call_top, v_call_top_species, v_call_top_identities,]  (if top_germlines)
         [v_mutations_aa, v_mutations_ambiguous,]  (if mutations)

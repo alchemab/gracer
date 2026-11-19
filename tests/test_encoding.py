@@ -183,8 +183,8 @@ def _assert_placed(df: pd.DataFrame, out: np.ndarray, codes: np.ndarray, positio
 def _numbered_frame(rows: list[dict[str, str]], columns: list[str], spans) -> pd.DataFrame:
     df = _frame(rows, columns)
     df["sequence_aa"] = [s for s, _, _ in spans]
-    df["sequence_start"] = [b for _, b, _ in spans]
-    df["sequence_end"] = [e for _, _, e in spans]
+    df["sequence_aa_start"] = [b for _, b, _ in spans]
+    df["sequence_aa_end"] = [e for _, _, e in spans]
     return df
 
 
@@ -293,5 +293,5 @@ def test_rejects_igblastn_output_and_frames_without_spans():
     emb = [_index_embedding("GGACDEFGG")]
     with pytest.raises(ValueError, match="igblastn"):
         gracer.align_embeddings(df.assign(sequence="ACGT"), emb)
-    with pytest.raises(ValueError, match="sequence_start"):
-        gracer.align_embeddings(df.drop(columns="sequence_start"), emb)
+    with pytest.raises(ValueError, match="sequence_aa_start"):
+        gracer.align_embeddings(df.drop(columns="sequence_aa_start"), emb)

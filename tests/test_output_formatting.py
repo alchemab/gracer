@@ -35,7 +35,7 @@ def _cells(cols, names, sep="\t"):
         ("v_aa_identity", [1.0, 1.0, None], ["1.0", "1.0", ""]),
         ("v_aa_identity", [1.0, 0.95, None], ["1.0", "0.95", ""]),
         ("evalue", [6.72987118013345e-58, 1e30], ["6.72987118013345e-58", "1e+30"]),
-        ("sequence_start", [1, None, 17], ["1", "", "17"]),
+        ("sequence_aa_start", [1, None, 17], ["1", "", "17"]),
         ("productive", [True, False, None], ["T", "F", ""]),
         ("top_score", [181.5372, None, 80.0, 99.995], ["181.54", "", "80.00", "100.00"]),
         ("v_call", ["IGHV1-2*02", None], ["IGHV1-2*02", ""]),
@@ -94,8 +94,8 @@ def test_an_insertion_code_inside_the_stretch_is_a_gap():
 
 def test_parquet_keeps_the_schema_types():
     table = parquet_table(
-        _cols(v_aa_identity=[1.0, None], sequence_start=[1, None], productive=[True, None]),
-        ["v_aa_identity", "sequence_start", "productive"],
+        _cols(v_aa_identity=[1.0, None], sequence_aa_start=[1, None], productive=[True, None]),
+        ["v_aa_identity", "sequence_aa_start", "productive"],
         [],
     )
     assert [str(f.type) for f in table.schema] == ["double", "int64", "bool"]

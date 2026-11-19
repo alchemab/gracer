@@ -181,12 +181,39 @@ def test_igblastn_rows_put_nucleotides_in_sequence_and_translation_in_sequence_a
     assert pd.isna(df.loc[1, "sequence_aa"])
 
 
+def test_igblastn_coordinates_split_into_read_and_translation():
+    """``sequence_aa_start``/``_end`` index ``sequence_aa`` on every backend;
+    on igblastn the read's coordinates go out as AIRR's ``v_sequence_start``
+    and ``j_sequence_end``. The translation starts at the V start, so the
+    domain is its first (j_end - v_start + 1) // 3 residues, capped at its
+    length."""
+    from gracer.annotation.igblast import _sequence_result
+    from gracer.output.writers import to_dataframe
+
+    row = _reverse_complemented_row()
+    row["v_sequence_start"], row["j_sequence_end"] = "3", "119"  # 39 codons
+    long_row = dict(row, sequence_aa="E" * 45)
+    read = "CTGCACCTC" * 13 + "GT"
+    df = to_dataframe(
+        [
+            _sequence_result(read, _airr_row_to_domain(long_row), True),
+            _sequence_result(read, _airr_row_to_domain(row), True),
+        ],
+        seq_ids=["long", "short"],
+    )
+    assert df["sequence_aa_start"].tolist() == [1, 1]
+    assert df["sequence_aa_end"].tolist() == [39, 25]  # 25: the translation's length
+    assert df["v_sequence_start"].tolist() == [3, 3]
+    assert df["j_sequence_end"].tolist() == [119, 119]
+
+
 def test_amino_acid_rows_have_no_nucleotide_columns():
     from gracer.annotation.igblast import _sequence_result
     from gracer.output.writers import to_dataframe
 
     df = to_dataframe([_sequence_result("EVQLVESGG", None)], seq_ids=["aa"])
     assert "sequence" not in df.columns and "rev_comp" not in df.columns
+    assert "v_sequence_start" not in df.columns and "j_sequence_end" not in df.columns
     assert df.loc[0, "sequence_aa"] == "EVQLVESGG"
 
 

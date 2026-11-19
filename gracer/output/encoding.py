@@ -211,7 +211,7 @@ def align_embeddings(
     df :
         A pandas DataFrame of gracer output, as for :func:`encode_positions`.
         Besides the position columns it needs ``sequence_aa``,
-        ``sequence_start`` and ``sequence_end``. Its position columns must be
+        ``sequence_aa_start`` and ``sequence_aa_end``. Its position columns must be
         in the order gracer wrote them: a ``pd.concat`` of separately numbered
         frames appends columns at the end, which this detects and rejects.
         Concatenate the inputs and number them in one call instead.
@@ -251,10 +251,10 @@ def align_embeddings(
     ------
     ValueError
         If a row's numbered residues, read in column order, are not
-        ``sequence_aa[sequence_start - 1:sequence_end]`` (columns out of
+        ``sequence_aa[sequence_aa_start - 1:sequence_aa_end]`` (columns out of
         order, or missing from the frame), or an array is too short for its
         row's domain (usually a tokenizer offset or an input mix-up). Also on
-        ``igblastn`` output, whose ``sequence_start`` counts nucleotides.
+        ``igblastn`` output, which has no numbered positions.
 
     Examples
     --------
@@ -278,13 +278,14 @@ def align_embeddings(
         )
     if (offsets < 0).any():
         raise ValueError("offset must not be negative")
-    missing = [c for c in ("sequence_aa", "sequence_start", "sequence_end") if c not in df.columns]
+    missing = [
+        c for c in ("sequence_aa", "sequence_aa_start", "sequence_aa_end") if c not in df.columns
+    ]
     if missing:
         raise ValueError(f"df lacks the column(s) {', '.join(missing)}")
     if "sequence" in df.columns and (df["sequence"].fillna("").astype(str) != "").any():
         raise ValueError(
-            "align_embeddings does not take igblastn output: its sequence_start "
-            "and sequence_end count nucleotides"
+            "align_embeddings does not take igblastn output: it has no numbered positions"
         )
 
     letters = _read_letters(df, present)
@@ -295,14 +296,16 @@ def align_embeddings(
     # column of the frame (counting over `positions` would shift a subset).
     rank = np.cumsum(is_residue, axis=1, dtype=np.int32) - 1
     # na_value: pandas before 2.2 refuses to turn a nullable Int64 NA into NaN.
-    start = pd.to_numeric(df["sequence_start"], errors="coerce").to_numpy(
+    start = pd.to_numeric(df["sequence_aa_start"], errors="coerce").to_numpy(
         dtype=float, na_value=np.nan
     )
-    end = pd.to_numeric(df["sequence_end"], errors="coerce").to_numpy(dtype=float, na_value=np.nan)
+    end = pd.to_numeric(df["sequence_aa_end"], errors="coerce").to_numpy(
+        dtype=float, na_value=np.nan
+    )
     sequences = df["sequence_aa"].to_numpy(dtype=object, na_value="")
     numbered = count > 0
     if (numbered & (np.isnan(start) | np.isnan(end))).any():
-        raise ValueError("a row with numbered residues has no sequence_start/sequence_end")
+        raise ValueError("a row with numbered residues has no sequence_aa_start/sequence_aa_end")
     start0 = np.where(numbered, start - 1, 0).astype(np.int64)
     end1 = np.where(numbered, end, 0).astype(np.int64)
 
@@ -320,7 +323,7 @@ def align_embeddings(
         shown = ", ".join(str(i) for i in ids[bad][:5])
         raise ValueError(
             f"{int(bad.sum())} row(s) have numbered residues that do not read as "
-            f"sequence_aa[sequence_start - 1:sequence_end] in column order ({shown}). "
+            f"sequence_aa[sequence_aa_start - 1:sequence_aa_end] in column order ({shown}). "
             "Position columns out of gracer's order (e.g. after pd.concat of "
             "separately numbered frames) or missing from df cause this."
         )

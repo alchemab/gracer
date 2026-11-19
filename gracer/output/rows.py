@@ -35,8 +35,8 @@ _META_FIELDS = [
     "top_score",
     "evalue",
     "bitscore",
-    "sequence_start",
-    "sequence_end",
+    "sequence_aa_start",
+    "sequence_aa_end",
     "v_call",
     "v_call_species",
     "v_identity",
@@ -47,6 +47,7 @@ _META_FIELDS = [
     "v_call_top_identities",
     "v_mutations_aa",
     "v_mutations_ambiguous",
+    "v_sequence_start",
     "v_germline_start",
     "v_germline_end",
     "v_numbering_start",
@@ -76,6 +77,7 @@ _META_FIELDS = [
     "j_call_top_identities",
     "j_mutations_aa",
     "j_mutations_ambiguous",
+    "j_sequence_end",
     "j_germline_start",
     "j_germline_end",
     "j_numbering_start",
@@ -149,10 +151,19 @@ def _domain_meta_row(
     # Only igblastn identities are nucleotide, as AIRR's v_identity etc. mean;
     # every other backend's are amino-acid and go out as v_aa_identity etc.
     nt = bool(gl.get("_igblast_nucleotide"))
+    aa_start, aa_end = domain.start, domain.end
+    if nt and aa_start is not None:
+        # igblastn's start/end index the read (v_sequence_start/j_sequence_end
+        # below); its sequence_aa is translated from the V start in the V
+        # frame, so the domain is that translation's first whole codons.
+        aa_start, aa_end = 0, None
+        if domain.end is not None:
+            codons = (domain.end - domain.start + 1) // 3
+            aa_end = min(codons, len(gl.get("_igblast_sequence_aa") or "")) - 1
     row: dict[str, Any] = {
         "sequence_id": seq_id,
-        # igblastn: IgBLAST's oriented read, which sequence_start/end index,
-        # and its translation; every other backend's input is amino-acid.
+        # igblastn: IgBLAST's oriented read and its translation; every other
+        # backend's input is amino-acid.
         "sequence": gl.get("_igblast_sequence") if nt else None,
         "sequence_aa": gl.get("_igblast_sequence_aa") if nt else result.sequence,
         "rev_comp": gl.get("_igblast_rev_comp") if nt else None,
@@ -170,8 +181,10 @@ def _domain_meta_row(
         "top_score": top_score,
         "evalue": domain.evalue,
         "bitscore": domain.bitscore,
-        "sequence_start": (domain.start + 1) if domain.start is not None else None,
-        "sequence_end": (domain.end + 1) if domain.end is not None else None,
+        "sequence_aa_start": (aa_start + 1) if aa_start is not None else None,
+        "sequence_aa_end": (aa_end + 1) if aa_end is not None else None,
+        "v_sequence_start": (domain.start + 1) if nt and domain.start is not None else None,
+        "j_sequence_end": (domain.end + 1) if nt and domain.end is not None else None,
         "v_call": v.call if v else None,
         "v_call_species": v.call_species if v else None,
         "v_identity": v.identity if v and nt else None,

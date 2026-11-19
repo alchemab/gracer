@@ -8,7 +8,7 @@ GRACER is an amino-acid-first tool. Its output conforms to the amino-acid-deriva
 
 This is not full AIRR compliance. The schema's mandatory nucleotide fields (`sequence_alignment`, `germline_alignment`, nucleotide `junction`, the CIGAR strings) cannot come from amino-acid input, and `productive` has a nucleotide-level definition that an amino-acid tool can only approximate. `--backend igblastn` writes `sequence` and `rev_comp` from IgBLAST's AIRR output, but not its nucleotide alignments or CIGAR strings.
 
-An AIRR name is used only where the value means what AIRR defines. AIRR's `v_identity` is the identity of a nucleotide alignment, so the amino-acid backends (`hmmer`, `nw`, `igblastp`) report `v_aa_identity` instead, and `hmmer`/`nw` report where the V and J regions sit in the chosen scheme as `v_numbering_start`/`_end` rather than germline coordinates. Each output carries only the columns its backend fills. Columns beyond the schema (`hmm_species`, `v_call_species`, `vhh_score`, the position columns, …) are GRACER extensions. One type departs from the schema on purpose: `sequence_id` is the input position, an integer in Parquet and pandas where AIRR has a string, so output joins back to its input without a cast.
+An AIRR name is used only where the value means what AIRR defines. AIRR's `v_identity` is the identity of a nucleotide alignment, so the amino-acid backends (`hmmer`, `nw`, `igblastp`) report `v_aa_identity` instead, and `hmmer`/`nw` report where the V and J regions sit in the chosen scheme as `v_numbering_start`/`_end` rather than germline coordinates. AIRR's Rearrangement schema has no domain coordinates in `sequence_aa`, so `sequence_aa_start`/`_end` are GRACER extensions; AIRR's nucleotide `v_sequence_start` and `j_sequence_end` appear on `igblastn` only. Each output carries only the columns its backend fills. Columns beyond the schema (`hmm_species`, `v_call_species`, `vhh_score`, the position columns, …) are GRACER extensions. One type departs from the schema on purpose: `sequence_id` is the input position, an integer in Parquet and pandas where AIRR has a string, so output joins back to its input without a cast.
 
 ## Joining output to input
 
@@ -44,7 +44,8 @@ V/J columns need `--assign-germline`; D columns also `--assign-d-gene`, C column
 | `rev_comp` | `igblastn` only: `T` when IgBLAST reverse-complemented the read |
 | `annotated` | `T` for a numbered domain. `F` for a sequence with no numbered domain: no hit above the threshold, a CDR too long for the scheme's insertion codes ([long CDRs](numbering-schemes.md#long-cdrs-and-insertion-codes)), or characters outside the amino-acid alphabet |
 | `domain_idx` | 0-based index of the domain within its sequence, N to C |
-| `sequence_start`, `sequence_end` | 1-based first and last residue of the domain in `sequence_aa` (in `sequence` on `igblastn`) |
+| `sequence_aa_start`, `sequence_aa_end` | 1-based first and last residue of the domain in `sequence_aa`, on every backend |
+| `v_sequence_start`, `j_sequence_end` | `igblastn` only: 1-based first and last nucleotide of the domain (V start to J end) in `sequence` |
 | `locus` | AIRR locus (`IGH`, `IGK`, …) |
 | `hmm_species` | Species of the best-scoring HMM. For the species of the germline, use `v_call_species` |
 | `productive` | `F` on a stop codon (`stop_codon`). Otherwise `T` when the domain reaches FWR4, and empty when it ends in FWR3 or CDR3, where an amino-acid read cannot show whether V and J are in frame. On `igblastp`, empty unless there is a stop codon, since a protein has no reading frame |
@@ -82,7 +83,7 @@ See [Scores](#scores) below.
 | `v_numbering_start`, `v_numbering_end` | `hmmer`/`nw`: first and last position of the V region (to the end of FWR3) in `--scheme` |
 | `j_numbering_start`, `j_numbering_end` | `hmmer`/`nw`: first and last position of the J region (from FWR4) |
 | `v_germline_start`, `v_germline_end`, `j_germline_start`, `j_germline_end` | IgBLAST backends: 1-based alignment coordinates in the germline (amino acids on `igblastp`, nucleotides on `igblastn`) |
-| `fwr1_fill_aa` | For a domain starting inside IMGT FWR1 (positions 2–26): the missing FWR1 residues from the V call, in order, to go before `sequence_start`. Where tied alleles disagree, the residue most carry. Inferred, not observed: numbering, regions and identities leave them out ([details](how_it_works.md#fwr1-fill)) |
+| `fwr1_fill_aa` | For a domain starting inside IMGT FWR1 (positions 2–26): the missing FWR1 residues from the V call, in order, to go before `sequence_aa_start`. Where tied alleles disagree, the residue most carry. Inferred, not observed: numbering, regions and identities leave them out ([details](how_it_works.md#fwr1-fill)) |
 | `fwr1_fill_ambiguous` | 1-based positions in `fwr1_fill_aa` where the tied alleles disagreed |
 | `fwr1_unfilled` | FWR1 positions no tied allele reaches (some references start inside FWR1); `0` when the fill reaches FWR1's start |
 | `d_call`, `d2_call` | IGH, TRB, TRD: D allele, and the 3′ D of a candidate D-D fusion. An amino-acid hint, not a gene-usage estimate ([D calls](python-api.md#d-calls)) |

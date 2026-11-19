@@ -909,7 +909,7 @@ class TestIntegerColumnsStayIntegers:
     """
 
     SEQS = [VH, VL, LYSOZYME]  # lysozyme yields no domain → missing ints
-    INT_FIELDS = ("domain_idx", "sequence_start", "sequence_end")
+    INT_FIELDS = ("domain_idx", "sequence_aa_start", "sequence_aa_end")
 
     def test_to_pandas_uses_nullable_integers(self):
         df = number(self.SEQS, ncpu=1, backend="nw").to_pandas()

@@ -167,4 +167,4 @@ def test_cli_fill_flag(tmp_path):
     with out.open(newline="") as fh:
         (row,) = csv.DictReader(fh, delimiter="\t")
     assert row["v_call"]  # implies --assign-germline
-    assert len(row["fwr1_fill_aa"]) == 4 and row["sequence_start"] == "1"
+    assert len(row["fwr1_fill_aa"]) == 4 and row["sequence_aa_start"] == "1"

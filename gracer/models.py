@@ -104,7 +104,7 @@ class GermlinesDict(TypedDict, total=False):
     # AIRR names (v_identity, ...) rather than the v_aa_identity extensions.
     _igblast_nucleotide: bool
     # igblastn only: IgBLAST's oriented read (reverse-complemented when
-    # rev_comp, which sequence_start/end index) and its amino-acid translation
+    # rev_comp, which DomainResult.start/end index) and its amino-acid translation
     # from the V start in the V frame to the end of the read.
     _igblast_sequence: str | None
     _igblast_sequence_aa: str | None

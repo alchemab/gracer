@@ -281,15 +281,47 @@ def list_vquest_available(
     return imgt_release, entries
 
 
-def _format_locus_counts(locus: str, counts: dict[str, int]) -> str:
-    """Render one locus + count triple as e.g. ``IGH:80/6/24``.
+LocusRow = tuple[list[str], list[str], dict[str, dict[str, int]], list[str]]
+"""One table row: leading cells, buildable loci, allele counts, trailing cells."""
 
-    Format is ``LOCUS:V/J/D``. Zero-valued gene types render as ``0``.
+
+def _print_locus_table(
+    console: Any, head: list[str], rows: list[LocusRow], tail: list[str]
+) -> None:
+    """Print *rows* with one column per locus any row has, each cell its ``V/J/D`` counts.
+
+    Each locus header carries the ``V/J/D`` key, laid out as its cells are.
+
+    The *head* columns (labels) never wrap, since a label is only useful copied
+    whole. When the table is wider than the console, each count cell stacks
+    ``V/``, ``J/`` and ``D`` on their own lines rather than letting the cell
+    fold mid-number, which read ``392/11/60`` as ``392/``, ``11/6``, ``0``.
     """
-    v = counts.get("V", 0)
-    j = counts.get("J", 0)
-    d = counts.get("D", 0)
-    return f"{locus}:{v}/{j}/{d}"
+    from rich.measure import Measurement
+    from rich.table import Table
+
+    loci = _sorted_loci({loc for _, row_loci, _, _ in rows for loc in row_loci})
+    for sep in ("/", "/\n"):
+        # A stacked or wrapping (trailing) column makes a row several lines tall.
+        tbl = Table(header_style="bold", show_lines=sep != "/" or bool(tail))
+        for name in head:
+            tbl.add_column(name, no_wrap=True)
+        for locus in loci:
+            tbl.add_column(f"{locus}\n{sep.join('VJD')}", justify="right", no_wrap=True)
+        for name in tail:
+            tbl.add_column(name)
+        for head_cells, row_loci, counts, tail_cells in rows:
+            cells = [
+                sep.join(str(counts[loc].get(g, 0)) for g in "VJD") if loc in row_loci else ""
+                for loc in loci
+            ]
+            tbl.add_row(*head_cells, *cells, *tail_cells)
+        # Rich clamps a measurement to the width it is given, so measure
+        # unbounded; the minimum lets the trailing columns wrap.
+        unbounded = console.options.update_width(10**6)
+        if Measurement.get(console, unbounded, tbl).minimum <= console.width:
+            break
+    console.print(tbl)
 
 
 def print_available_species(
@@ -304,7 +336,6 @@ def print_available_species(
     tell a partial listing from none at all.
     """
     from rich.console import Console
-    from rich.table import Table
 
     console = Console()
     answered = 0
@@ -344,15 +375,15 @@ def print_available_species(
             f"  entries: showing [bold green]{len(shown_ogrdb)}[/bold green] buildable "
             f"(≥ 1 locus with V ≥ 1 and J ≥ 1){note}"
         )
-        tbl = Table(show_header=True, header_style="bold", box=None, pad_edge=False)
-        tbl.add_column("Species label", no_wrap=True)
-        tbl.add_column("Strain", no_wrap=True)
-        tbl.add_column("Loci (V/J/D allele counts)")
-        tbl.add_column("Germline set versions")
-        for label, strain, loci, counts, sets in shown_ogrdb:
-            rendered = " ".join(_format_locus_counts(loc, counts[loc]) for loc in loci)
-            tbl.add_row(label, strain, rendered, sets)
-        console.print(tbl)
+        _print_locus_table(
+            console,
+            ["Species label", "Strain"],
+            [
+                ([label, strain], loci, counts, [sets])
+                for label, strain, loci, counts, sets in shown_ogrdb
+            ],
+            ["Germline set versions"],
+        )
 
     console.print()
     console.print(
@@ -388,13 +419,12 @@ def print_available_species(
             f"(≥ 1 locus with V ≥ 1 and J ≥ 1); "
             f"[dim]{hidden} fragmentary labels hidden[/dim]"
         )
-        tbl = Table(show_header=True, header_style="bold", box=None, pad_edge=False)
-        tbl.add_column("Species label", no_wrap=True)
-        tbl.add_column("Loci (V/J/D allele counts)")
-        for label, loci, counts in shown:
-            rendered = " ".join(_format_locus_counts(loc, counts[loc]) for loc in loci)
-            tbl.add_row(label, rendered)
-        console.print(tbl)
+        _print_locus_table(
+            console,
+            ["Species label"],
+            [([label], loci, counts, []) for label, loci, counts in shown],
+            [],
+        )
 
     console.print()
     console.print(
@@ -422,13 +452,12 @@ def print_available_species(
             f"  labels: showing [bold green]{len(shown_vq)}[/bold green] buildable "
             f"(≥ 1 locus with V ≥ 1 and J ≥ 1){note}"
         )
-        tbl = Table(show_header=True, header_style="bold", box=None, pad_edge=False)
-        tbl.add_column("Species / group label", no_wrap=True)
-        tbl.add_column("Loci (V/J/D allele counts)")
-        for label, loci, counts in shown_vq:
-            rendered = " ".join(_format_locus_counts(loc, counts[loc]) for loc in loci)
-            tbl.add_row(label, rendered)
-        console.print(tbl)
+        _print_locus_table(
+            console,
+            ["Species / group label"],
+            [([label], loci, counts, []) for label, loci, counts in shown_vq],
+            [],
+        )
 
     console.print()
     console.print(

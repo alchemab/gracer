@@ -293,7 +293,12 @@ Every allele tied for the highest identity goes into the call, comma-separated
 in allele-name order, and `*_call_species` gives each allele's species in the
 same order. The first allele of the call is the reference for every
 single-value column: its mismatch count and mutation list are reported, and J,
-D and C are scored against its species. The germline-guided V layout and FWR1
+D and C are scored against its species. A V call tied across species has J
+scored in all of them; when the best J comes from one species, that species'
+V alleles move to the front of the call (name order within each species), so
+D and C follow the J's evidence rather than the alphabet. When J ties across
+those species too, both calls stay in name order and list every tie, the same
+allele name once per species. The germline-guided V layout and FWR1
 fill do not pick one allele: they check or vote across every tied allele
 ([Germline-guided V layout](#germline-guided-v-layout), [FWR1 fill](#fwr1-fill)).
 D calls are the exception: alleles listed together score the same but can match

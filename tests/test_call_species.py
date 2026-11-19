@@ -172,3 +172,61 @@ def _spec_for(domain, seq, imgt_state_vector):
 
     sv = imgt_state_vector(domain.numbering, domain.start, domain.end)
     return _DomainSpec(sv, seq, domain.chain_type, "")
+
+
+# PLAbDab-nano VHHs whose V ties a human with an alpaca allele.
+_HUMAN_J_VHH = (
+    "EVQLVESGGGLVQPGGSLRLSCAASGFTFDDYAMSWVRQAPGKGLEWIGRMYNNGRTSYNPSLKSLVTISRDNSKNTLY"
+    "LQMNSLRAEDTATYYCARDNLGYRPSENLYGMDVWGQGTTVTVSS"
+)
+_ALPACA_J_VHH = (
+    "EVQLEESGGGLVRPGGSLRLSCAASGFPFSKYFMSWVRQAPGKGLEWVSTISASGNYETYTESVKGRFTIARDNAKNTLY"
+    "LQMNSLKPEDTAVYYCAKGSWARDMTRGQGTQVTVSS"
+)
+
+
+@pytest.mark.parametrize(
+    ("seq", "species", "j_call", "j_mismatch"),
+    [
+        (_HUMAN_J_VHH, HS, "IGHJ6*01,IGHJ6*02", 0),
+        (_ALPACA_J_VHH, VP, "IGHJ4*01,IGHJ6*01", 2),
+    ],
+)
+def test_a_v_tie_across_species_takes_the_species_of_its_j(seq, species, j_call, j_mismatch):
+    """J is searched in every species the V call ties across, and the species
+    the best J comes from leads the V call: alphabetical order is no evidence."""
+    d = number([seq], ncpu=1, assign_germline=True)[0].domains[0]
+    v_species = d.v_call_species.split(",")
+    assert set(v_species) == {HS, VP}
+    assert v_species[0] == species
+    # Each species' alleles stay together, in name order.
+    alleles = d.v_call.split(",")
+    for sp in (HS, VP):
+        mine = [a for a, s in zip(alleles, v_species) if s == sp]
+        assert mine == sorted(mine)
+    assert (d.j_call, d.j_call_species) == (j_call, f"{species},{species}")
+    assert d.germlines["j_aa_mismatch"] == j_mismatch
+
+
+def test_leading_species_redoes_the_first_allele_columns():
+    import numpy as np
+
+    from gracer.annotation.germline import _lead_with_species
+
+    query = np.frombuffer(b"A" * 128, dtype=np.uint8)
+    human = np.frombuffer(b"A" * 127 + b"C", dtype=np.uint8)
+    alpaca = np.frombuffer(b"C" + b"A" * 127, dtype=np.uint8)
+    germ = {
+        "names": [(VP, "IGHV3S1*01"), (HS, "IGHV3-23*01")],
+        "matrix": np.stack([alpaca, human]),
+        "junction": np.zeros((2, 128), dtype=bool),
+        "cdr3_len": np.array([2, 3]),
+    }
+    hit = GermlineHit(VP, "IGHV3S1*01", 0.99, [(VP, "IGHV3S1*01"), (HS, "IGHV3-23*01")])
+    top = [(VP, "IGHV3S1*01", 0.99), (HS, "IGHV3-23*01", 0.99), (HS, "IGHV1-2*02", 0.8)]
+    res = {"v_aa_mismatch": 1, "v_call_top": top}
+    _lead_with_species(hit, HS, query, res, germ, mutations=True)
+    assert (hit.call, hit.call_species) == ("IGHV3-23*01,IGHV3S1*01", f"{HS},{VP}")
+    assert res["v_mutations"] == [("128", "C", "A")]
+    assert res["v_aa_mismatch"] == 1 and res["v_cdr3_residues"] == 3
+    assert [a for _, a, _ in res["v_call_top"]] == ["IGHV3-23*01", "IGHV3S1*01", "IGHV1-2*02"]

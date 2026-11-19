@@ -985,22 +985,22 @@ def _record_calls(
 def _assign_j_genes(
     query_arr: Any,
     chain_type: str,
-    j_groups_by_species: dict[str, list[tuple[int, int]]],
+    j_groups_by_species: dict[tuple[str, ...], list[tuple[int, int]]],
     results: "list[GermlinesDict]",
     mutations: bool = False,
     top_germlines: int = 0,
 ) -> None:
-    """Score each group of query rows in ``j_groups_by_species`` (V species
-    → [(query row, result index)]) against the J germlines of
-    ``chain_type`` from the V call's species only, and record the calls
-    (:func:`_record_calls`); j_call_top ranks within that species, so j_call
-    leads it."""
+    """Score each group of query rows in ``j_groups_by_species`` (the V
+    call's species → [(query row, result index)]) against the J germlines of
+    ``chain_type`` from those species only, and record the calls
+    (:func:`_record_calls`); j_call_top ranks within them, so j_call leads it.
+    A V call tied across species has J searched in all of its species."""
     j_data = _germline_np.get(("J", chain_type))
     if j_data is None:
         return
     _junction("J", chain_type)  # builds j_data["junction"] on first use
     for v_species, pairs in j_groups_by_species.items():
-        mask = _species_mask(("J", chain_type), [v_species])
+        mask = _species_mask(("J", chain_type), list(v_species))
         if not mask.any():
             # The V species has no J genes for this chain: no J call, rather
             # than an identity-0 allele from another species.
@@ -1011,6 +1011,38 @@ def _assign_j_genes(
         _record_calls(
             "j", q, [g for _, g in pairs], results, ident, j_data, mutations, top_germlines
         )
+
+
+def _call_species_set(hit: GermlineHit) -> tuple[str, ...]:
+    """The distinct species of *hit*'s alleles, in the call's order."""
+    return tuple(dict.fromkeys(sp for sp, _ in hit.tied)) or (hit.species,)
+
+
+def _lead_with_species(
+    hit: GermlineHit,
+    species: str,
+    query: Any,
+    res: Any,  # GermlinesDict
+    germ: dict[str, Any],
+    mutations: bool,
+) -> None:
+    """Put *species*' alleles first in the V call *hit*, name order kept
+    within each species, and redo what refers to the call's first allele: the
+    mismatch count, CDR3 share, mutation lists and the top list's lead."""
+    hit.tied = [a for a in hit.tied if a[0] == species] + [a for a in hit.tied if a[0] != species]
+    hit.species, hit.gene = hit.tied[0]
+    index = {name: i for i, name in enumerate(germ["names"])}
+    row = index[hit.tied[0]]
+    res["v_aa_mismatch"] = int(_mutated(query, germ["matrix"][row], germ["junction"][row]).sum())
+    res["v_cdr3_residues"] = int(germ["cdr3_len"][row])
+    if mutations:
+        res["v_mutations"], res["v_mutations_ambiguous"] = _mutation_list(
+            query, germ["matrix"], row, germ["junction"], hit, index
+        )
+    top = res.get("v_call_top")
+    if top:
+        lead = [e for e in top if e[2] == top[0][2] and e[0] == species]
+        res["v_call_top"] = lead + [e for e in top if e not in lead]
 
 
 def _species_mask(key: tuple[str, str], allowed_species: Sequence[str]) -> Any:
@@ -1087,12 +1119,23 @@ def _batch_germline_assignment(
             v_hits = _record_calls(
                 "v", query_arr, chunk_idx, results, ident, v, mutations, top_germlines
             )
-            # J is scored within the V call's species.
-            j_groups: dict[str, list[tuple[int, int]]] = defaultdict(list)
+            # J is scored within the V call's species: all of them, when the
+            # V alleles tie across species.
+            j_groups: dict[tuple[str, ...], list[tuple[int, int]]] = defaultdict(list)
             for k, (i, hit) in enumerate(zip(chunk_idx, v_hits)):
                 if hit is not None:
-                    j_groups[hit.species].append((k, i))
+                    j_groups[_call_species_set(hit)].append((k, i))
             _assign_j_genes(query_arr, chain_type, j_groups, results, mutations, top_germlines)
+            # A V call tied across species takes the species of its J, when
+            # the J names one; a J tied across them too decides nothing, and
+            # both calls stay in name order.
+            for k, (i, hit) in enumerate(zip(chunk_idx, v_hits)):
+                j_call = results[i]["j_gene"]
+                if hit is None or j_call is None or len(_call_species_set(hit)) < 2:
+                    continue
+                j_species = _call_species_set(j_call)
+                if len(j_species) == 1 and j_species[0] != hit.species:
+                    _lead_with_species(hit, j_species[0], query_arr[k], results[i], v, mutations)
             if fill_fwr1:
                 for k, i in enumerate(chunk_idx):
                     hit = results[i]["v_gene"]

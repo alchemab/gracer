@@ -74,7 +74,7 @@ def test_j_list_ranks_within_the_v_call_species(monkeypatch):
     monkeypatch.setattr(germline, "_species_mask_cache", {})
     monkeypatch.setattr(germline, "_encoding_cache", {})
     results: list = [{}]
-    _assign_j_genes(row(query)[None, :], "H", {"Homo sapiens": [(0, 0)]}, results, False, 5)
+    _assign_j_genes(row(query)[None, :], "H", {("Homo sapiens",): [(0, 0)]}, results, False, 5)
     assert results[0]["j_call_top"] == [("Homo sapiens", "IGHJ4*01", pytest.approx(10 / 11))]
     assert results[0]["j_gene"].call == "IGHJ4*01"
 

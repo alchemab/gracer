@@ -91,7 +91,7 @@ One numbered variable domain.
 | `vhh_score` | `float \| None` | 0–1 from the FR2 hallmark tetrad, 1 = VHH-like; heavy chains only |
 | `germlines` | `dict` | Raw germline-assignment data; prefer the properties below |
 | `v_call` / `j_call` | `str \| None` | Germline alleles |
-| `v_call_species` / `j_call_species` | `str \| None` | Species of the call; for a V call tied across species, every species, comma-separated, the one J was scored against first |
+| `v_call_species` / `j_call_species` | `str \| None` | Species of each allele of the call, comma-separated in the same order; the first is the one J was scored against |
 | `v_call_identity` / `j_call_identity` | `float \| None` | Identity to the call: amino acid, or nucleotide on `igblastn` |
 | `v_aa_mismatch` / `j_aa_mismatch` | `int \| None` | Mismatches against the call; on `hmmer`/`nw`, the positions in `v_mutations` / `j_mutations` |
 | `v_mutations` / `j_mutations` | `list[tuple[str, str, str]] \| None` | With `mutations=True`: `(position, germline residue, query residue)` per difference, positions in the domain's scheme; `[]` for a domain identical to its germline |

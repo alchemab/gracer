@@ -108,8 +108,8 @@ See [Scores](#scores) below.
 
 | Column | Description |
 | --- | --- |
-| `v_call`, `j_call` | Germline allele; tied alleles comma-separated, sorted by allele name as plain text (so `IGHV1-18*01` before `IGHV1-2*01`), which says nothing about which is likelier. Ties are common, and often span more than one gene: a consumer that takes the first entry, or strips alleles, should expect that |
-| `v_call_species`, `j_call_species` | Species of the call. For a V call tied across species, every species, the one J/D/C were scored against first |
+| `v_call`, `j_call` | Germline allele; tied alleles comma-separated, sorted by allele name as plain text (so `IGHV1-18*01` before `IGHV1-2*01`), which says nothing about which is likelier. Ties are common, and often span more than one gene: a consumer that takes the first entry, or strips alleles, should expect that. The first allele is the reference for the single-value columns: `*_aa_mismatch`, `*_mutations_aa` and the species J, D and C are scored in |
+| `v_call_species`, `j_call_species` | Species of each allele of the call, comma-separated in the same order, so the k-th species is the k-th allele's. The first is the one J, D and C were scored against |
 | `v_aa_identity`, `j_aa_identity` | Amino-acid identity to the call (`hmmer`, `nw`, `igblastp`). On `hmmer`/`nw`, over the germline positions between the domain's first and last residue, so a truncated read is not penalised for what it never covered |
 | `v_identity`, `j_identity` | `igblastn` only: nucleotide identity of IgBLAST's alignment |
 | `v_aa_mismatch`, `j_aa_mismatch` | Mismatch count. On `hmmer`/`nw`, the positions listed in `*_mutations_aa`: the codons next to the recombination junction and `X` are not counted ([details](how_it_works.md#germline-mutations)) |

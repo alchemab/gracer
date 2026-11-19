@@ -38,11 +38,11 @@ class GermlineHit:
 
     @property
     def call_species(self) -> str:
-        """The species of :attr:`call`'s alleles, comma-joined, ``species``
-        first: alleles of two species can tie on a V call, and ``species`` is
-        the one J, D and C were scored against."""
-        others = dict.fromkeys(sp for sp, _ in self.tied if sp != self.species)
-        return ",".join([self.species, *others])
+        """The species of each of :attr:`call`'s alleles, comma-joined in the
+        same order, so the k-th species is the k-th allele's: alleles of two
+        species can tie on a V call. The first is ``species``, the one J, D
+        and C were scored against."""
+        return ",".join(sp for sp, _ in self.tied) if self.tied else self.species
 
 
 @dataclass(frozen=True)
@@ -699,10 +699,9 @@ def _score_c_gene(
     tail_len = len(c_tail_aa)
     tail_arr = np.frombuffer(c_tail_aa.encode("ascii"), dtype=np.uint8)
 
-    best_allele: str | None = None
     best_identity = 0.0
-    best_window = ""
-    tied: dict[str, None] = {}
+    # Each allele tied for the best identity, with the window it was scored on.
+    tied: dict[str, str] = {}
 
     for group in length_groups:
         n = min(tail_len, group["c_len"])
@@ -710,21 +709,20 @@ def _score_c_gene(
             continue
         c_matrix = group["c_matrix"][:, :n]  # (n_alleles, n)
         identities = (c_matrix == tail_arr[:n]).sum(axis=1) / n  # (n_alleles,)
-        best_idx = int(identities.argmax())
-        identity = float(identities[best_idx])
+        identity = float(identities.max())
         if identity > best_identity:
             best_identity = identity
-            best_allele = group["alleles"][best_idx]
-            best_window = c_tail_aa[:n]
             tied = {}
         if identity == best_identity and best_identity > 0.0:
             for ai in np.where(identities == identity)[0]:
-                tied.setdefault(group["alleles"][int(ai)])
+                tied.setdefault(group["alleles"][int(ai)], c_tail_aa[:n])
 
     if best_identity < _C_MIN_IDENTITY:
         return None, 0.0, "", []
     all_tied = sorted([(species, a) for a in tied], key=lambda x: x[1])
-    return best_allele, best_identity, best_window, all_tied
+    # The first allele of the call stands for it, as for V and J.
+    best_allele = all_tied[0][1]
+    return best_allele, best_identity, tied[best_allele], all_tied
 
 
 # ── FWR1 fill ─────────────────────────────────────────────────────────────────
@@ -888,6 +886,17 @@ def _best_germlines(
     raw_best = ident[np.arange(len(query_arr)), best_indices]
     best_identities = np.maximum(0.0, raw_best)
     tied_mask = (ident == raw_best[:, None]) & (raw_best[:, None] > 0.0)
+    # Tied germlines in name order, database order between equal names. The
+    # first stands for the call, as the call lists it first: the mismatch
+    # count, the mutation list and the J/D/C species all refer to it.
+    tied_rows = [
+        sorted(np.where(tied_mask[k])[0].tolist(), key=lambda i: names[i][1])
+        for k in range(len(query_arr))
+    ]
+    best_indices = np.array(
+        [rows[0] if rows else int(b) for rows, b in zip(tied_rows, best_indices)],
+        dtype=np.intp,
+    )
     mismatch = _mutated(
         query_arr, matrix[best_indices], None if junction is None else junction[best_indices]
     ).sum(axis=1)
@@ -900,7 +909,7 @@ def _best_germlines(
             species=species,
             gene=gene,
             identity=float(best_identities[k]),
-            tied=sorted([names[i] for i in np.where(tied_mask[k])[0]], key=lambda x: x[1]),
+            tied=[names[i] for i in tied_rows[k]],
         )
         out.append((hit, int(mismatch[k]), best))
     return out

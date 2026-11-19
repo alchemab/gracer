@@ -101,8 +101,9 @@ def test_each_list_starts_with_its_call():
         (d.v_call, d.v_call_species, d.v_call_identity, d.v_call_top),
         (d.j_call, d.j_call_species, d.j_call_identity, d.j_call_top),
     ):
-        assert top[0] == (species, call.split(",")[0], identity)
-        assert {sp for sp, _, _ in top} == {species}
+        first = species.split(",")[0]
+        assert top[0] == (first, call.split(",")[0], identity)
+        assert {sp for sp, _, _ in top} == {first}
 
 
 def test_lists_are_none_unless_requested():

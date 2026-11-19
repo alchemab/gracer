@@ -289,6 +289,16 @@ the default `exclude_partial: 5prime` drops those IMGT flags as 5′-partial (se
 [build-config.md](build-config.md#writing-a-build-config)), and scoring over
 the read's span covers unflagged ones.
 
+Every allele tied for the highest identity goes into the call, comma-separated
+in allele-name order, and `*_call_species` gives each allele's species in the
+same order. The first allele of the call is the reference for every
+single-value column: its mismatch count and mutation list are reported, and J,
+D and C are scored against its species. The germline-guided V layout and FWR1
+fill do not pick one allele: they check or vote across every tied allele
+([Germline-guided V layout](#germline-guided-v-layout), [FWR1 fill](#fwr1-fill)).
+D calls are the exception: alleles listed together score the same but can match
+stretches of different length, and the D columns describe the longest.
+
 ### FWR1 fill
 
 Reads amplified with FR1 primers start partway into FWR1. With

@@ -5,7 +5,7 @@ Produces the numbers for:
   - Per-tool coverage and numbering concordance vs GRACER-NW
   - CDR/FWR annotation availability
   - VHH/VH separation via the FR2-tetrad vhh_score (§2.8)
-  - AntPack rejection rate on the strong-VHH subset (vhh_score >= 0.75)
+  - AntPack rejection rate on the VHH subset (vhh_score >= 0.5)
   - CDR3 length distribution on the strong-VHH subset: GRACER-HMMER vs ANARCI
 
 The vhh_score is derived from GRACER-NW's numbering (its numbering is
@@ -32,7 +32,7 @@ DATA_DIR = Path(__file__).parent / "results" / "data"
 DATASET = "oas_camelid_heavy"
 TOOLS = ["gracer_hmmer", "gracer_nw", "anarci", "anarcii", "antpack", "immunum"]
 REFERENCE = "gracer_nw"
-STRONG_VHH_THRESHOLD = 0.75
+STRONG_VHH_THRESHOLD = 0.5
 
 
 def numbering_str_to_tuples(s):

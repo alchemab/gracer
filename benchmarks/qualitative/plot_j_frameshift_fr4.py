@@ -108,7 +108,7 @@ def draw_sequence_panel(ax, fwr4_seqs: dict[str, pd.Series], flagged_mask: pd.Se
     ax.text(
         0.5,
         1.00,
-        "Top FR4 sequences on J-frameshifted vs in-frame reads",
+        "Top FR4 sequences on J-frameshifted vs in-frame sequences",
         ha="center",
         va="top",
         fontsize=12,

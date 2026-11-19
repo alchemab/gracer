@@ -1,8 +1,8 @@
 """
 Graphical abstract for the Bioinformatics Application Note.
 
-    Sequences ─▶ GRACER (number · call genes, pinned germlines) ─▶ AIRR table
-    [42,400 seq/s]        [<1 GB at any input size]        [0.3% frameshifted reads accepted]
+    Sequences ─▶ GRACER (number · call genes, pinned germlines) ─▶ AIRR-style table
+    [42,400 seq/s]        [<1 GB at any input size]        [0.3% frameshifted accepted]
 
 OUP's specification: 5:2 landscape, at least 5 x 2 in, sans-serif 12-16 pt,
 editable PDF, no caption. Drawn at 10 x 4 in with every font at 24 pt or
@@ -100,13 +100,13 @@ def main() -> None:
     )
     arrow(ax, 7.05, 7.6, yc)
     box(ax, 7.65, y0 + 0.3, 2.1, h - 0.6, STAGE_COLOR, STAGE_EDGE)
-    ax.text(8.7, yc, "AIRR table", ha="center", va="center", fontsize=26, color=INK)
+    ax.text(8.7, yc, "AIRR-style\ntable", ha="center", va="center", fontsize=26, color=INK)
 
     # ── bottom row: three headline numbers (Table 2) ─────────────────────────
     tiles = (
         ("up to 42,400", ("sequences/s", "on a laptop CPU")),
         ("<1 GB", ("memory at any", "input size")),
-        ("0.3%", ("frameshifted", "reads accepted")),
+        ("0.3%", ("frameshifted", "accepted")),
     )
     tw, gap, ty, th = 3.05, 0.175, 0.15, 1.85
     for i, (big, lines) in enumerate(tiles):

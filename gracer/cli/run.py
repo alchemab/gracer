@@ -405,6 +405,7 @@ def annotate(
                 _in_path = _in_path.with_suffix("")
             outfile = str(_in_path.with_name(f"{_in_path.stem}_gracer_output.tsv"))
 
+    from gracer.runner.provenance import sidecar_path
     from gracer.runner.tables import annotate as _annotate
 
     scheme_value = scheme.value
@@ -479,4 +480,7 @@ def annotate(
         _die(str(e))
 
     if outfile != "-":
-        _err.print(f"[bold green]Wrote[/bold green] {escape(outfile)}")
+        _err.print(
+            f"[bold green]Wrote[/bold green] {escape(outfile)} "
+            f"(run record: {escape(str(sidecar_path(outfile)))})"
+        )

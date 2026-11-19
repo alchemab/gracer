@@ -30,6 +30,44 @@ joined = out.merge(fa, left_on="sequence_id", right_index=True, how="left")
 
 For gzipped FASTA, pass `gzip.open("in.fasta.gz", "rt")` to `SeqIO.parse`.
 
+## Run record
+
+Every file `gracer annotate` writes (and `annotate()` in Python) gets a run record beside it, `<outfile>.gracer.yml`: `results.tsv` comes with `results.tsv.gracer.yml`. The output itself is unchanged, so every reader opens it as before. A Parquet output also carries the same record in its file metadata under the key `gracer`, so it survives the file being moved on its own:
+
+```python
+import pyarrow.parquet as pq
+
+record = pq.read_metadata("results.parquet").metadata[b"gracer"].decode()
+```
+
+The record's `run:` section holds what the output depends on: the gracer version that ran, the time, the input path (`<iterable>` for an in-memory list), the backend and every option that changes the output, resolved (`species` as the database spells it, `score_threshold` at the backend's default when unset, the IgBLAST version on the igblast backends). `ncpu` and `batch_size` are left out because they don't change the output. Below `run:` is the installed database's lockfile, verbatim, so the record is also a build config: `gracer db build --build-config results.tsv.gracer.yml` rebuilds the database that produced the result ([Lockfiles](build-config.md#lockfiles)).
+
+```yaml
+run:
+  gracer_version: 1.0.0
+  created_at: '2026-11-19T12:00:00Z'
+  input: reads.fasta
+  sequence_column: sequence_aa
+  backend: hmmer
+  scheme: imgt
+  cdr_definition: null
+  score_threshold: 80.0
+  species:
+  - Homo sapiens
+  restrict: null
+  regions: true
+  assign_germline: true
+  ...
+build_info:
+  database_sha256: 84e070eb…
+  hmm_sha256: e41d70da…
+  ...
+gene_db: ...
+schema_version: 1
+```
+
+Writing to stdout (`-o -`) writes no record. A rerun into the same file removes the old record first, so a run that fails leaves no record describing an output it did not finish.
+
 ## Columns
 
 V/J columns need `--assign-germline`; D columns also `--assign-d-gene`, C columns `--assign-c-gene`; the FWR1-fill columns need `--fill-fwr1`, the mutation columns `--mutations` and the top-germline columns `--top-germlines` (all `hmmer`/`nw` only). Region columns need `--regions` or `--cdr-definition`.

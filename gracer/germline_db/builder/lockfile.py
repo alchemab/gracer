@@ -240,6 +240,20 @@ def _dump_lockfile(lockfile: dict[str, Any], path: Path) -> None:
     )
 
 
+def installed_lockfile(out_dir: Path) -> dict[str, Any]:
+    """The installed database's lockfile, for writing into *out_dir*: custom
+    FASTA paths inside that directory become relative to it, so the written
+    file rebuilds from any checkout. Fails as :func:`export_lockfile` does."""
+    installed = _DB_DIR / _LOCKFILE_NAME
+    require_database(_DB_DIR, installed)
+    lockfile = _read_installed(installed, "installed lockfile")
+    for item in lockfile.get("custom_fasta") or []:
+        path = Path(item["path"])
+        if path.is_absolute() and path.is_relative_to(out_dir):
+            item["path"] = str(path.relative_to(out_dir))
+    return lockfile
+
+
 def export_lockfile(dest: str | Path | None = None) -> Path:
     """Copy the installed database's lockfile to *dest* (default:
     ./gracer-build.lock.yml).
@@ -249,15 +263,8 @@ def export_lockfile(dest: str | Path | None = None) -> Path:
     Fails when no database has been built, or while a build is installing one
     or was interrupted doing so (the live lockfile may not describe it).
     """
-    installed = _DB_DIR / _LOCKFILE_NAME
-    require_database(_DB_DIR, installed)
     out = Path(dest) if dest else Path(_LOCKFILE_NAME)
-    lockfile = _read_installed(installed, "installed lockfile")
-    out_dir = out.resolve().parent
-    for item in lockfile.get("custom_fasta") or []:
-        path = Path(item["path"])
-        if path.is_absolute() and path.is_relative_to(out_dir):
-            item["path"] = str(path.relative_to(out_dir))
+    lockfile = installed_lockfile(out.resolve().parent)
     try:
         _dump_lockfile(lockfile, out)
     except OSError as exc:

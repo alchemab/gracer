@@ -14,6 +14,7 @@ from ..output.parallel_writer import _RowBatch, write_row_batches
 from ..output.writers import _row_batches, to_dataframe
 from .core import _stream_iter, _validate_call, _validate_top_germlines, stream
 from .pool import _count_input_sequences
+from .provenance import PARQUET_KEY, render, run_record, sidecar_path
 
 
 def number_dataframe(
@@ -149,6 +150,13 @@ def annotate(
     ``.tsv[.gz]`` → TSV, ``.csv[.gz]`` → CSV, ``.parquet`` → Parquet.
     Pass ``"-"`` to write TSV to stdout.
 
+    Beside a file output it writes ``<outfile>.gracer.yml``: the gracer
+    version, the run's options and the installed database's lockfile, so
+    ``gracer db build --build-config <outfile>.gracer.yml`` rebuilds the
+    database that produced it. A Parquet output also carries that record in
+    its key-value metadata under ``"gracer"``. See
+    :mod:`gracer.runner.provenance`.
+
     Peak memory is O(``batch_size``) both for input reading and for gracer's
     compute; the writer's spilled row parts add O(50k) rows.
 
@@ -170,6 +178,24 @@ def annotate(
     call = _validate_call(
         input, backend, scheme, restrict, cdr_definition, species, batch_size, ncpu, score_threshold
     )
+    record = None
+    if outfile != "-":
+        options: dict[str, Any] = {"regions": annotate_regions}
+        if backend in ("hmmer", "nw"):
+            options.update(
+                assign_germline=assign_germline,
+                assign_d_gene=assign_d_gene,
+                assign_c_gene=assign_c_gene,
+                fill_fwr1=fill_fwr1,
+                mutations=mutations,
+                top_germlines=top_germlines,
+            )
+        record = render(
+            run_record(call, input, options, sequence_column), Path(outfile).resolve().parent
+        )
+        # A record left from an earlier run must not outlive the file it
+        # describes, should this run fail before writing its own.
+        sidecar_path(outfile).unlink(missing_ok=True)
 
     pairs = _iter_id_seq_pairs(input, sequence_column)
     pool_holder: dict[str, Any] = {}
@@ -199,7 +225,15 @@ def annotate(
     if progress is not None:
         batches = _tick_batches(batches, progress)
     try:
-        write_row_batches(batches, outfile, fmt, pool_holder=pool_holder)
+        write_row_batches(
+            batches,
+            outfile,
+            fmt,
+            pool_holder=pool_holder,
+            parquet_metadata={PARQUET_KEY: record} if record else None,
+        )
+        if record is not None:
+            sidecar_path(outfile).write_text(record, encoding="utf-8")
     finally:
         pool = pool_holder.get("pool")
         if pool is not None:

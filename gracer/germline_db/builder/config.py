@@ -766,6 +766,10 @@ def _load_config(path: Path) -> dict[str, Any]:
         _fail(f"build config not found at {str(path)!r}.")
     _report(f"Using build config: {path}")
     cfg = _read_yaml(path, "build config")
+    # An annotate provenance sidecar is the installed lockfile plus the run's
+    # settings under `run:`, so it rebuilds the database that produced it.
+    if isinstance(cfg, dict):
+        cfg.pop("run", None)
     _validate_build_config(cfg)
     return cfg  # type: ignore[no-any-return]
 

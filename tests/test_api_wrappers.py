@@ -1053,6 +1053,9 @@ class TestParquetPartsWithDisagreeingTypes:
             chunk_size=2,
         )
         ta, tb = pq.read_table(a), pq.read_table(b)
+        # annotate() alone adds its run record; every other bit must match.
+        meta = {k: v for k, v in (ta.schema.metadata or {}).items() if k != b"gracer"}
+        ta = ta.replace_schema_metadata(meta or None)
         assert ta.equals(tb) and ta.schema.equals(tb.schema, check_metadata=True)
 
 

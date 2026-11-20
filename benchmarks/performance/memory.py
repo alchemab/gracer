@@ -271,8 +271,9 @@ def plot_results(df: pd.DataFrame, dataset: str, out_dir: Path) -> None:
             )
             if ax is axes[0]:
                 handles.append(line)
-        ax.set_xlabel("Sequences (N)")
-        ax.set_ylabel(ylabel)
+        ax.set_xlabel("Sequences (N)", fontsize=12)
+        ax.set_ylabel(ylabel, fontsize=12)
+        ax.tick_params(labelsize=11)
         ax.set_xscale("log")
         ax.set_yscale("log")
         # Panel letters rather than a figure title: this goes into the paper,
@@ -286,7 +287,7 @@ def plot_results(df: pd.DataFrame, dataset: str, out_dir: Path) -> None:
         labels=[label_for(t).replace("\n", " ") for t in present],
         loc="center left",
         bbox_to_anchor=(0.885, 0.5),
-        fontsize=8,
+        fontsize=10,
         frameon=True,
     )
     out = out_dir / f"memory_{dataset}.png"

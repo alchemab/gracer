@@ -53,6 +53,6 @@ GRACER-IgBLAST was timed against a human IG database: IgBLAST slows as its germl
 | 1,000,000 | 905 | 510 | 9,351 | 6,126 | 2,283 |
 | 2,000,000 | 910 | 515 | 18,931 | 11,390 | 2,529 |
 
-GRACER's peak is flat from 50,000 sequences, once the pool is full; below that it is the heaviest of these tools, the cost of its worker pool. AntPack and immunum grow with the input and pass both GRACER backends between 100,000 and 250,000. `annotate()`, which also writes the AIRR file, peaks up to 84 MB above `stream()`.
+GRACER's peak is flat from 50,000 sequences, once the pool is full; below that it is the heaviest of these tools, the cost of its worker pool. AntPack and immunum grow with the input and pass both GRACER backends between 100,000 and 250,000 at 10 cores; with more cores the pool is larger, so they pass later. `annotate()`, which also writes the AIRR file, peaks up to 84 MB above `stream()`.
 
 To reproduce, see [benchmarks/performance/README.md](../benchmarks/performance/README.md).

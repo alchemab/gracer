@@ -34,6 +34,7 @@ def number_dataframe(
     score_threshold: float | None = None,
     batch_size: int = 2_000,
     backend: str = "hmmer",
+    nucleotide: bool = False,
 ) -> Any:
     """Number a pandas DataFrame and return a new DataFrame with the
     original columns joined to gracer's AIRR-style output columns.
@@ -81,6 +82,7 @@ def number_dataframe(
             score_threshold=score_threshold,
             batch_size=batch_size,
             backend=backend,
+            nucleotide=nucleotide,
         )
     )
     if input_df.empty:
@@ -138,6 +140,7 @@ def annotate(
     backend: str = "hmmer",
     sequence_column: str = "sequence_aa",
     annotate_regions: bool = False,
+    nucleotide: bool = False,
     progress: "Callable[[int], None] | None" = None,
 ) -> None:
     """End-to-end file-in-file-out: reads ``input`` (FASTA/CSV/TSV/Parquet
@@ -168,7 +171,16 @@ def annotate(
     _check_not_input(input, outfile)
     _validate_top_germlines(top_germlines)
     call = _validate_call(
-        input, backend, scheme, restrict, cdr_definition, species, batch_size, ncpu, score_threshold
+        input,
+        backend,
+        scheme,
+        restrict,
+        cdr_definition,
+        species,
+        batch_size,
+        ncpu,
+        score_threshold,
+        nucleotide,
     )
 
     pairs = _iter_id_seq_pairs(input, sequence_column)

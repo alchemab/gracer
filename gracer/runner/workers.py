@@ -13,6 +13,7 @@ from itertools import chain as _chain
 from typing import Any, Callable, NamedTuple
 
 from ..models import SequenceResult
+from ..nucleotide import FrameMeta, attach_frames
 from ..numbering.hmm import _get_hmms, run_hmmer, species_filter
 
 # Numba-free: safe to import eagerly. The names that do need numba
@@ -140,12 +141,20 @@ def _run_hmmer_grouped(
 
 
 def _hmm_align_and_number_worker(
-    args: tuple[list[tuple[str, str]], list[_ScanTarget], float, _NumberOpts, "bool | None"],
+    args: tuple[
+        list[tuple[str, str]],
+        list[_ScanTarget],
+        float,
+        _NumberOpts,
+        "bool | None",
+        "FrameMeta | None",
+    ],
 ) -> Any:
     """Combined worker: HMM scan (grouped by pre-classification prediction, if
     supplied) then numbering on the chunk, all in-process. Returns
-    list[SequenceResult], or the AIRR-row output when ``emit_rows`` is set."""
-    chunk_seqs, chunk_preds, score_threshold, opts, emit_rows = args
+    list[SequenceResult], or the AIRR-row output when ``emit_rows`` is set.
+    ``chunk_nt`` (nucleotide input) holds each sequence's read and frame."""
+    chunk_seqs, chunk_preds, score_threshold, opts, emit_rows, chunk_nt = args
     alignments = _run_hmmer_grouped(
         chunk_seqs,
         chunk_preds,
@@ -165,6 +174,8 @@ def _hmm_align_and_number_worker(
     gc.collect(0)
     gc.collect(1)
     results = number_sequences_from_alignment(chunk_seqs, alignments, *opts)
+    if chunk_nt is not None:
+        attach_frames(results, chunk_nt)
     if emit_rows is not None:
         return _rows_from_results(results, emit_rows)
     return results
@@ -179,6 +190,7 @@ def _hmm_pool_batch(
     score_threshold: float,
     opts: _NumberOpts,
     emit_rows: bool | None = None,
+    nt_meta: FrameMeta | None = None,
 ) -> Callable[[], Any]:
     """Queue one batch on the combined-worker HMMer path. Runs
     pre-classification on the main thread against ``pre_profiles`` (none
@@ -203,6 +215,7 @@ def _hmm_pool_batch(
             score_threshold,
             opts,
             emit_rows,
+            None if nt_meta is None else nt_meta[i : i + chunksize],
         )
         for i in range(0, len(batch_seqs), chunksize)
     ]
@@ -261,7 +274,9 @@ def _nw_pool_init(
 
 
 def _nw_shared_worker(
-    args: tuple[list[tuple[str, str]], float | None, _NumberOpts, "bool | None"],
+    args: tuple[
+        list[tuple[str, str]], float | None, _NumberOpts, "bool | None", "FrameMeta | None"
+    ],
 ) -> Any:
     """profile-NW worker that reads sp_profiles from the worker-init global.
 
@@ -272,7 +287,7 @@ def _nw_shared_worker(
     # Imported here, not at module scope: this pulls numba (~44 MB).
     from ..numbering.profile_nw import _process_sequence
 
-    chunk_seqs, score_threshold, opts, emit_rows = args
+    chunk_seqs, score_threshold, opts, emit_rows, chunk_nt = args
     sp_profiles = _WORKER_SP_PROFILES
     assert sp_profiles is not None, "_nw_pool_init must set _WORKER_SP_PROFILES"
     alignments = [
@@ -280,6 +295,8 @@ def _nw_shared_worker(
         for _, seq in chunk_seqs
     ]
     results = number_sequences_from_alignment(chunk_seqs, alignments, *opts)
+    if chunk_nt is not None:
+        attach_frames(results, chunk_nt)
     if emit_rows is not None:
         return _rows_from_results(results, emit_rows)
     return results
@@ -292,6 +309,7 @@ def _nw_pool_batch(
     score_threshold: float | None,
     opts: _NumberOpts,
     emit_rows: bool | None = None,
+    nt_meta: FrameMeta | None = None,
 ) -> Callable[[], Any]:
     """Queue one batch on the profile-NW pool (workers set up by
     :func:`_nw_pool_init`), cut into ``n_chunks`` pieces. Callers
@@ -300,7 +318,13 @@ def _nw_pool_batch(
     :func:`_collector`); calling it blocks for the results."""
     chunksize = max(1, math.ceil(len(batch_seqs) / n_chunks))
     chunk_args = [
-        (batch_seqs[i : i + chunksize], score_threshold, opts, emit_rows)
+        (
+            batch_seqs[i : i + chunksize],
+            score_threshold,
+            opts,
+            emit_rows,
+            None if nt_meta is None else nt_meta[i : i + chunksize],
+        )
         for i in range(0, len(batch_seqs), chunksize)
     ]
     return _collector(pool, _nw_shared_worker, chunk_args, emit_rows)
@@ -313,6 +337,7 @@ def _align_and_number_serial(
     ncpu: int,
     score_threshold: float | None,
     opts: _NumberOpts,
+    nt_meta: FrameMeta | None = None,
 ) -> list[SequenceResult]:
     """Align one batch on the main process, then number it — the no-pool path.
 
@@ -343,7 +368,10 @@ def _align_and_number_serial(
             hmmer_species=opts.species,
             restrict=opts.restrict,
         )
-    return number_sequences_from_alignment(batch_seqs, alignments, *opts)
+    results = number_sequences_from_alignment(batch_seqs, alignments, *opts)
+    if nt_meta is not None:
+        attach_frames(results, nt_meta)
+    return results
 
 
 def _preclass_profiles(

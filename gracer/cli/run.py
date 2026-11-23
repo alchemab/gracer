@@ -227,10 +227,23 @@ def annotate(
         typer.Option(
             "--sequence-column",
             "-c",
-            help="Column name containing amino acid sequences",
+            help="Column name containing the sequences (amino acids, or reads with --nucleotide)",
             rich_help_panel="Input / Output",
         ),
     ] = "sequence_aa",
+    nucleotide: Annotated[
+        bool,
+        typer.Option(
+            "--nucleotide",
+            "-n",
+            help=(
+                "Input is nucleotide reads: hmmer/nw translate each read and number its "
+                "best-scoring frame, writing the read to 'sequence'. Implied by "
+                "--backend igblastn; not with igblastp"
+            ),
+            rich_help_panel="Input / Output",
+        ),
+    ] = False,
     outfile: Annotated[
         str | None,
         typer.Option(
@@ -470,6 +483,7 @@ def annotate(
                 score_threshold=score_threshold,
                 backend=runner_backend,
                 sequence_column=sequence_column,
+                nucleotide=nucleotide,
                 # A CDR definition implies regions in the API itself.
                 annotate_regions=annotate_regions or igblast_mode,
                 progress=tick,

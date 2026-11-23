@@ -1,0 +1,209 @@
+"""Nucleotide input on the hmmer and nw backends (``nucleotide=True``): each
+read is translated in six frames, the best-scoring frame is numbered, and the
+output carries the read, its orientation and the domain's span in it."""
+
+import csv
+import random
+import re
+
+import pytest
+from _data import VH, VL, run_python
+from typer.testing import CliRunner
+
+from gracer import GracerWarning, number, stream, to_dataframe
+from gracer.nucleotide import (
+    frame_chooser,
+    reverse_complement,
+    translatable,
+    translate,
+    translate_frames,
+    trim_after_j,
+)
+from gracer.numbering import MAX_NUCLEOTIDES, MAX_RESIDUES
+
+_CODON = {
+    "A": "GCC", "C": "TGC", "D": "GAC", "E": "GAG", "F": "TTC", "G": "GGC", "H": "CAC",
+    "I": "ATC", "K": "AAG", "L": "CTG", "M": "ATG", "N": "AAC", "P": "CCC", "Q": "CAG",
+    "R": "CGC", "S": "AGC", "T": "ACC", "V": "GTG", "W": "TGG", "Y": "TAC", "*": "TGA",
+}  # fmt: skip
+
+
+def back_translate(aa: str) -> str:
+    return "".join(_CODON[a] for a in aa)
+
+
+# A heavy-chain read as a 5' RACE or 10x library gives it: leader, V(D)J, and
+# the start of CH1 (an Ig domain, which the J-tail trim cuts off).
+LEADER = back_translate("MEFGLSWVFLVALLRGVQC")
+CH1 = back_translate("ASTKGPSVFPLAPSSKSTSGGTAALGCLVKDYFPEP")
+READ = LEADER + back_translate(VH) + CH1
+
+
+class TestTranslation:
+    def test_frames_agree_with_translate(self):
+        """The batch translation slices one buffer per strand; every read,
+        however short, must come out as translating it alone gives."""
+        rng = random.Random(0)
+        reads = ["", "A", "AC", "ACG", "ACGT", "NNNACGTRY", "acgtu"]
+        reads += [
+            "".join(rng.choice("ACGTN") for _ in range(rng.randint(0, 40))) for _ in range(300)
+        ]
+        assert translate_frames(reads) == [translate(r, f) for r in reads for f in range(6)]
+
+    def test_both_strands_and_offsets(self):
+        nt = back_translate(VH)
+        assert translate(nt, 0) == VH
+        assert translate("GC" + nt, 2) == VH
+        assert translate(reverse_complement(nt), 3) == VH
+        assert translate(reverse_complement("G" + nt), 4) == VH
+
+    def test_unknown_bases_translate_to_x(self):
+        assert translate("ATGNNNRYSTGG", 0) == "MXXW"
+
+    def test_translatable(self):
+        assert translatable("ACGTNRYKM")
+        assert not translatable("ACG-T")
+        assert not translatable("ACG*")
+        assert not translatable("A" * (MAX_NUCLEOTIDES + 1))
+
+
+class TestTrimAfterJ:
+    def test_cuts_twenty_past_the_last_motif(self):
+        """The last J motif, not the first, so an scFv keeps its second domain."""
+        scfv = VH + "GGGGS" * 3 + VL
+        motifs = [m.start() for m in re.finditer(r"[WF]G.G[TS]", scfv)]
+        assert len(motifs) == 2 and motifs[0] < len(VH) < motifs[1]
+        assert trim_after_j(scfv + "X" * 50) == (scfv + "X" * 50)[: motifs[1] + 20]
+
+    def test_no_motif_keeps_everything(self):
+        assert trim_after_j("QVQLQQWGAGLLKPSE") == "QVQLQQWGAGLLKPSE"
+
+
+class TestNumbering:
+    @pytest.mark.parametrize("backend", ["hmmer", "nw"])
+    def test_every_frame_numbers_as_the_protein(self, backend):
+        """The read in each of the six frames numbers exactly as its protein,
+        and the result says which frame and strand it was."""
+        (ref,) = number([VH], backend=backend, ncpu=1)
+        reads, frames = [], []
+        for prefix in ("", "G", "GC"):
+            reads += [prefix + READ, reverse_complement(prefix + READ)]
+            frames += [len(prefix), 3 + len(prefix)]
+        results = number(reads, backend=backend, ncpu=1, nucleotide=True)
+        shift = len(LEADER) // 3
+        for read, frame, res in zip(reads, frames, results):
+            assert (res.sequence, res.nucleotide, res.frame) == (read, True, frame)
+            assert res.rev_comp is (frame >= 3)
+            (dom,) = res.domains
+            assert list(dom.numbering) == list(ref.domains[0].numbering)
+            assert (dom.start, dom.end) == (ref.start + shift, ref.end + shift)
+            assert res.translation is not None
+            assert res.translation[dom.start : dom.end + 1] == VH[ref.start : ref.end + 1]
+
+    def test_duplicates_keep_the_frame(self):
+        """number() aligns a repeated read once and copies the result."""
+        a, b = number([READ, READ], ncpu=1, nucleotide=True)
+        assert a is not b and a.frame == b.frame == 0 and a.domains and b.domains
+
+    def test_stream_matches_number(self):
+        reads = [READ, reverse_complement(READ), "G" + READ]
+        streamed = list(stream(reads, ncpu=1, nucleotide=True, batch_size=2))
+        numbered = number(reads, ncpu=1, nucleotide=True)
+        assert [r.frame for r in streamed] == [r.frame for r in numbered] == [0, 3, 1]
+
+    def test_not_a_read_is_left_unannotated(self):
+        with pytest.warns(GracerWarning, match="not a nucleotide code"):
+            gap, ok = number(["ACGT-" + READ, READ], ncpu=1, nucleotide=True)
+        assert not gap.domains and gap.frame is None and gap.translation is None
+        assert ok.domains
+
+    def test_length_cap_counts_nucleotides(self):
+        """A read is capped at MAX_NUCLEOTIDES, not the residue cap."""
+        long_read = READ + "A" * (MAX_RESIDUES + 100 - len(READ))
+        (res,) = number([long_read], ncpu=1, nucleotide=True)
+        assert res.domains
+        with pytest.warns(GracerWarning, match="nucleotides"):
+            (res,) = number(["A" * (MAX_NUCLEOTIDES + 1)], ncpu=1, nucleotide=True)
+        assert not res.domains
+
+    def test_igblastp_refuses(self):
+        with pytest.raises(ValueError, match="igblastp"):
+            number([READ], backend="igblastp", nucleotide=True)
+
+    def test_no_numba_for_a_small_hmmer_run(self):
+        """The frame scorer runs numpy within the pre-classifier's budget, so
+        a few reads on the default backend never load numba (~0.3 s)."""
+        out = run_python(
+            "import sys\n"
+            "from gracer import number\n"
+            f"(r,) = number(['{READ}'], ncpu=1, nucleotide=True)\n"
+            "print(bool(r.domains), 'numba' in sys.modules)"
+        )
+        assert out == "True False"
+
+
+class TestFrameChooser:
+    def test_trim_is_off_for_c_genes(self):
+        """C-gene calls read the constant region, so it must reach them."""
+        named = [("0", READ)]
+        trimmed, _ = frame_chooser(None, {"H"}, trim=True)(named, 1)
+        whole, meta = frame_chooser(None, {"H"}, trim=False)(named, 1)
+        assert whole[0][1] == translate(READ, 0) and meta == [(READ, 0)]
+        assert len(trimmed[0][1]) < len(whole[0][1])
+
+
+class TestPoolWorkers:
+    """Pooled runs attach frames in the worker, where annotate() also builds
+    its rows, so a worker without the frames would write amino-acid rows."""
+
+    def test_hmmer_worker(self):
+        from gracer.runner.workers import _hmm_align_and_number_worker, _NumberOpts
+
+        opts = _NumberOpts("imgt", frozenset({"H"}), False, False, False, None, False, None)
+        aa = trim_after_j(translate(READ, 0))
+        args = ([("0", aa)], [None], 80.0, opts, None, [(READ, 0)])
+        (res,) = _hmm_align_and_number_worker(args)
+        assert (res.sequence, res.frame, bool(res.domains)) == (READ, 0, True)
+
+    def test_nw_worker(self):
+        from gracer.runner.workers import _NumberOpts, _nw_pool_init, _nw_shared_worker
+
+        _nw_pool_init(None, frozenset({"H"}))
+        opts = _NumberOpts("imgt", frozenset({"H"}), False, False, False, None, False, None)
+        rc = reverse_complement(READ)
+        args = ([("0", trim_after_j(translate(rc, 3)))], None, opts, None, [(rc, 3)])
+        (res,) = _nw_shared_worker(args)
+        assert (res.sequence, res.frame, res.rev_comp, bool(res.domains)) == (rc, 3, True, True)
+
+
+class TestOutput:
+    def test_columns(self):
+        """sequence is the read oriented to its frame; the V-J span of it
+        translates to the domain's residues in sequence_aa."""
+        reads = ["GC" + READ, reverse_complement(READ)]
+        results = number(reads, ncpu=1, nucleotide=True, assign_germline=True)
+        df = to_dataframe(results)
+        assert list(df.rev_comp) == [False, True]
+        assert list(df.sequence) == ["GC" + READ, READ]
+        for row in df.itertuples():
+            span = row.sequence[row.v_sequence_start - 1 : row.j_sequence_end]
+            assert (
+                translate(span, 0)
+                == row.sequence_aa[row.sequence_aa_start - 1 : row.sequence_aa_end]
+            )
+        # Identities are amino-acid: nothing was aligned at the nucleotide level.
+        assert df.v_aa_identity.notna().all()
+        assert "v_identity" not in df or df.v_identity.isna().all()
+
+    def test_cli(self, tmp_path):
+        from gracer.cli import app
+
+        fasta = tmp_path / "in.fasta"
+        fasta.write_text(f">r\n{reverse_complement(READ)}\n")
+        out = tmp_path / "out.tsv"
+        result = CliRunner().invoke(app, ["annotate", str(fasta), "-o", str(out), "--nucleotide"])
+        assert result.exit_code == 0, result.output
+        with out.open(newline="") as fh:
+            (row,) = csv.DictReader(fh, delimiter="\t")
+        assert (row["sequence"], row["rev_comp"]) == (READ, "T")
+        assert row["sequence_aa"] == translate(READ, 0)

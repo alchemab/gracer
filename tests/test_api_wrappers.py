@@ -512,7 +512,8 @@ class TestNucleotideInput:
         with pytest.warns(GracerWarning, match="looks like nucleotides") as caught:
             results = number([VH, self.NT], backend=backend, ncpu=1)
         messages = [str(w.message) for w in caught if "nucleotides" in str(w.message)]
-        assert len(messages) == 1 and "sequence 1 " in messages[0] and "igblastn" in messages[0]
+        assert len(messages) == 1 and "sequence 1 " in messages[0]
+        assert "nucleotide=True" in messages[0]
         assert [bool(r.domains) for r in results] == [True, False]
 
     def test_lowercase_and_n_count(self):

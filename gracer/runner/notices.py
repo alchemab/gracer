@@ -296,36 +296,56 @@ def _maybe_notify_nucleotide(ids: Iterable[int], sequences: Iterable[str]) -> bo
         if n - len(seq.translate(_NUCLEOTIDES)) >= _NUCLEOTIDE_MIN_FRACTION * n:
             _warn(
                 f"sequence {sid} looks like nucleotides (almost all A/C/G/T/N). "
-                "The hmmer and nw backends number amino-acid sequences, so a "
-                "nucleotide read comes out unannotated (annotated=F). Translate it "
-                "first, or use the igblastn backend, which takes nucleotide input "
-                "and calls germlines and regions but does not number (docs/igblast.md)."
+                "Without nucleotide=True (--nucleotide) the hmmer and nw backends "
+                "read amino acids, so a nucleotide read comes out unannotated "
+                "(annotated=F). Pass it to translate each read and number its "
+                "best frame (docs/nucleotide-input.md)."
+            )
+            return True
+    return False
+
+
+def _maybe_notify_untranslatable(ids: Iterable[int], sequences: Iterable[str]) -> bool:
+    """Under ``nucleotide=True``: warn about the first read with a character
+    outside the IUPAC nucleotide codes, which is not translated, and say
+    whether there was one."""
+    from ..nucleotide import _IUPAC
+
+    for sid, seq in zip(ids, sequences):
+        bad = seq.translate(_IUPAC)
+        if bad:
+            shown = "".join(dict.fromkeys(bad))
+            _warn(
+                f"sequence {sid} contains {shown!r}, which is not a nucleotide "
+                "code; reads with characters outside the IUPAC nucleotide codes "
+                "are not translated and come out unannotated (annotated=F)."
             )
             return True
     return False
 
 
 # ── Sequences over the length cap ────────────────────────────────────────────
-# No backend aligns a sequence longer than numbering.MAX_RESIDUES (igblastn:
-# MAX_NUCLEOTIDES); it comes out unannotated. Counted on the main process over
-# every input record, and reported once, at the end of the run.
+# No backend aligns a sequence longer than numbering.MAX_RESIDUES (igblastn, and
+# hmmer/nw under nucleotide=True: MAX_NUCLEOTIDES); it comes out unannotated.
+# Counted on the main process over every input record, and reported once, at
+# the end of the run.
 
 
-def _length_limit(backend: str) -> int:
-    return MAX_NUCLEOTIDES if backend == "igblastn" else MAX_RESIDUES
+def _length_limit(backend: str, nucleotide: bool = False) -> int:
+    return MAX_NUCLEOTIDES if nucleotide or backend == "igblastn" else MAX_RESIDUES
 
 
-def _count_too_long(sequences: Iterable[str], backend: str) -> int:
-    limit = _length_limit(backend)
+def _count_too_long(sequences: Iterable[str], backend: str, nucleotide: bool = False) -> int:
+    limit = _length_limit(backend, nucleotide)
     return sum(len(s) > limit for s in sequences)
 
 
-def _notify_too_long(count: int, backend: str) -> None:
+def _notify_too_long(count: int, backend: str, nucleotide: bool = False) -> None:
     if not count:
         return
-    unit = "nucleotides" if backend == "igblastn" else "residues"
+    unit = "nucleotides" if nucleotide or backend == "igblastn" else "residues"
     _warn(
-        f"{count:,} sequence(s) longer than {_length_limit(backend):,} {unit} "
+        f"{count:,} sequence(s) longer than {_length_limit(backend, nucleotide):,} {unit} "
         "were not aligned and come out unannotated (annotated=F); no antibody "
         "or TCR construct is that long."
     )

@@ -1,20 +1,30 @@
-"""Number nucleotide reads by translating them and running the protein backends.
-
-Exploratory prototype: every read is translated in its six frames, all six
-go through :func:`gracer.number` unchanged, and each read keeps the frame whose
-domains score highest. Phase 1 and Phase 2 are untouched.
+"""Nucleotide input for the hmmer and nw backends: each read is translated in
+its six frames, and the frame whose translation scores best against the
+profiles (ungapped, as the pre-classifier scores) is the one aligned and
+numbered. Phase 1 and Phase 2 see an amino-acid sequence as for any other run;
+the runner attaches the read and frame to each result afterwards
+(:func:`attach_frames`), and the writer derives the nucleotide columns from
+them.
 
 Frames are 0-2 (forward, offset 0-2) and 3-5 (reverse complement, offset 0-2).
+Numba-free: pool workers import it to attach frames. The scorer it calls
+(profiles.best_ungapped_scores) imports numba only for a large batch.
+
+How the frame rule, the J-tail trim and their constants were chosen:
+docs/nucleotide-input.md.
 """
 
 from __future__ import annotations
 
 import re
-from typing import Any, Sequence
+from typing import TYPE_CHECKING, Callable, Sequence
 
 import numpy as np
 
-from .models import SequenceResult
+from .numbering import MAX_NUCLEOTIDES
+
+if TYPE_CHECKING:
+    from .models import SequenceResult
 
 # Standard genetic code, codon index = 16 * b1 + 4 * b2 + b3 over T, C, A, G.
 _CODE = b"FFLLSSSSYY**CC*WLLLLPPPPHHQQRRRRIIIMTTTTNNKKSSRRVVVVAAAADDEEGGGG"
@@ -30,13 +40,12 @@ for _a in range(4):
     for _b2 in range(4):
         for _c in range(4):
             _TABLE[25 * _a + 5 * _b2 + _c] = _CODE[16 * _a + 4 * _b2 + _c]
+# IUPAC nucleotide codes. A read with anything else (a gap, a stop, a digit) is
+# not translated and comes out unannotated, as an amino-acid sequence with a
+# character outside its alphabet does. Ambiguity codes translate to X.
+_IUPAC = str.maketrans("", "", "ACGTUNRYSWKMBDHVacgtunryswkmbdhv")
 
 N_FRAMES = 6
-#: Frames whose ungapped score is this close to a read's best still get the
-#: full alignment. On 7,494 OAS reads (Jaffe 10x, Rubelt MiSeq, Bashford 454)
-#: IgBLAST's frame scored >= 33.5 and was the argmax but once (2.2 behind);
-#: the best other frame's 99th percentile was 27.6. 10 kept 1.00 frames/read.
-PRESELECT_MARGIN = 10.0
 
 
 def reverse_complement(read: str) -> str:
@@ -57,6 +66,43 @@ def translate(read: str, frame: int) -> str:
     return bytes(_TABLE[idx]).decode()
 
 
+def _codons(buf: bytes) -> np.ndarray:
+    """The amino acid of the codon starting at every position of ``buf``
+    (its last two positions start none)."""
+    b = _BASE[np.frombuffer(buf, dtype=np.uint8)].astype(np.int16)
+    out: np.ndarray = _TABLE[25 * b[:-2] + 5 * b[1:-1] + b[2:]]
+    return out
+
+
+def translate_frames(reads: Sequence[str]) -> list[str]:
+    """Every read in its six frames, read-major (read 0's frames 0-5, then
+    read 1's), as :func:`translate` gives them. One numpy pass per strand over
+    the whole batch rather than one per read and frame."""
+    lengths = [len(r) for r in reads]
+    fwd = "".join(reads).encode("ascii", "replace")
+    total = len(fwd)
+    aa = (_codons(fwd), _codons(fwd.translate(_COMPLEMENT)[::-1]))
+    out: list[str] = []
+    start = 0
+    for n in lengths:
+        # Read k sits at [start, start + n) forward, at [total - start - n,
+        # total - start) reverse complemented. Its last codon starts at n - 3.
+        for strand, s in ((0, start), (1, total - start - n)):
+            for offset in range(3):
+                if offset > n - 3:
+                    out.append("")
+                else:
+                    out.append(aa[strand][s + offset : s + n - 2 : 3].tobytes().decode())
+        start += n
+    return out
+
+
+def translatable(read: str) -> bool:
+    """Whether ``read`` is translated at all: IUPAC codes only, and within
+    :data:`numbering.MAX_NUCLEOTIDES`."""
+    return len(read) <= MAX_NUCLEOTIDES and not read.translate(_IUPAC)
+
+
 def nt_span(frame: int, aa_start: int, aa_end: int) -> tuple[int, int]:
     """0-based inclusive nucleotide span, in the oriented read (reverse
     complemented for frames 3-5), of residues ``aa_start``..``aa_end``."""
@@ -65,12 +111,8 @@ def nt_span(frame: int, aa_start: int, aa_end: int) -> tuple[int, int]:
 
 
 #: The J motif (IMGT 118-122: W/F G x G, then FWR4's T/S) and how many residues
-#: to keep past its first one. The T/S matters: IGHV4-34's FR1 carries WGAG
-#: (then L), and on a read whose J motif is mutated, cutting there drops the
-#: whole domain. Over the human IG germlines it matches every J and no V.
-#: FWR4 ends ten residues after 118; 20 leaves room for the last motif to sit
-#: in CDR3 (FGSGS) when the J's own is mutated (WGQGI). 14 truncated FWR4 on
-#: 1 read in 6,000; 20 and 30 changed none, 20 being the cheaper.
+#: to keep past its first one. The T/S keeps IGHV4-34's FR1 WGAG (then L) from
+#: matching. Chosen in docs/nucleotide-input.md#j-tail-trim.
 _J_MOTIF = re.compile(r"[WF]G.G[TS]")
 J_TAIL = 20
 
@@ -87,73 +129,59 @@ def trim_after_j(translation: str, tail: int | None = None) -> str:
     return translation if last is None else translation[: last.start() + tail]
 
 
-def frame_scores(translations: Sequence[str], ncpu: int = 1) -> np.ndarray:
-    """Best ungapped score of each translation over every profile (the
-    pre-classifier's scorer). A stop (``*``) or ``X`` breaks a segment, so a
-    wrong frame, stop-ridden, scores low."""
-    from ._parallel import map_chunks
-    from .numbering.profile_nw import _ungapped_scores_batch
-    from .numbering.profiles import _encode, _get_profiles, _stack_pssms
-
-    pssms, lengths = _stack_pssms(_get_profiles())
-
-    def chunk(part: list[str]) -> list[float]:
-        encs = [_encode(t) for t in part]
-        offsets = np.zeros(len(encs) + 1, dtype=np.int64)
-        np.cumsum([len(e) for e in encs], out=offsets[1:])
-        flat = np.concatenate(encs) if encs else np.empty(0, dtype=np.int32)
-        return list(_ungapped_scores_batch(flat, offsets, pssms, lengths).max(axis=1))
-
-    return np.array([s for part in map_chunks(chunk, list(translations), ncpu) for s in part])
+#: Per unique read: the read, and the frame chosen (None when it was not
+#: translated).
+FrameMeta = list[tuple[str, "int | None"]]
+FrameChooser = Callable[[list[tuple[str, str]], int], tuple[list[tuple[str, str]], FrameMeta]]
 
 
-def _score(result: SequenceResult) -> float:
-    return sum(d.bitscore for d in result.domains) if result.domains else float("-inf")
+def frame_chooser(
+    species: list[str] | None,
+    restrict: frozenset[str] | set[str],
+    trim: bool,
+) -> FrameChooser:
+    """A function that takes a batch's ``(name, read)`` pairs and ``ncpu``,
+    and returns the ``(name, translation)`` pairs to align, each in the frame
+    scoring best against the profiles the run aligns against, and the
+    :data:`FrameMeta` for :func:`attach_frames`. ``trim`` cuts each
+    translation past its J (:func:`trim_after_j`); the run turns it off when
+    it calls C genes, which read the tail.
 
-
-def number_nucleotide(
-    reads: Sequence[str],
-    frames: Sequence[Sequence[int]] | None = None,
-    trim: bool | None = None,
-    preselect: float | None = PRESELECT_MARGIN,
-    **number_kwargs: Any,
-) -> tuple[list[SequenceResult], list[int | None]]:
-    """Number each read in the frame whose domains score highest.
-
-    ``frames`` gives the frames to try per read (default: all six). ``trim``
-    cuts each translation past its last J motif (:func:`trim_after_j`);
-    default on, except with ``assign_c_gene``, which reads the tail.
-    ``preselect`` keeps only the frames whose ungapped score
-    (:func:`frame_scores`) is within that margin of the read's best; None
-    aligns every frame. Returns one result per read, numbered on that frame's
-    translation, and the chosen frame (None when no frame gave a domain).
+    Only the best frame goes on. Keeping every frame within 10 of the best
+    and aligning them all changed 1 read in 13,500 (two frames 2.2 apart; the
+    best gave no domain): see docs/nucleotide-input.md#frame-choice.
     """
-    from .runner.core import number
+    from .numbering.profiles import _stack_pssms, best_ungapped_scores, get_filtered_profiles
 
-    if trim is None:
-        trim = not number_kwargs.get("assign_c_gene", False)
-    tried = [list(range(N_FRAMES)) for _ in reads] if frames is None else [list(f) for f in frames]
-    flat = [translate(read, f) for read, fs in zip(reads, tried) for f in fs]
-    if trim:
-        flat = [trim_after_j(t) for t in flat]
-    if preselect is not None:
-        scores = frame_scores(flat, ncpu=number_kwargs.get("ncpu") or 1)
-        kept_tried, kept_flat, k = [], [], 0
-        for fs in tried:
-            s = scores[k : k + len(fs)]
-            keep = [j for j in range(len(fs)) if s[j] >= s.max() - preselect]
-            kept_tried.append([fs[j] for j in keep])
-            kept_flat += [flat[k + j] for j in keep]
-            k += len(fs)
-        tried, flat = kept_tried, kept_flat
-    results = number(flat, **number_kwargs)
-    chosen: list[SequenceResult] = []
-    chosen_frame: list[int | None] = []
-    k = 0
-    for fs in tried:
-        group = [results[k + j] for j in range(len(fs))]
-        k += len(fs)
-        best = max(range(len(fs)), key=lambda j: _score(group[j]))
-        chosen.append(group[best])
-        chosen_frame.append(fs[best] if group[best].domains else None)
-    return chosen, chosen_frame
+    profiles = get_filtered_profiles(species, restrict)
+    stacked = _stack_pssms(profiles) if profiles else None
+
+    def choose(named: list[tuple[str, str]], ncpu: int) -> tuple[list[tuple[str, str]], FrameMeta]:
+        ok = [translatable(read) for _, read in named]
+        flat = translate_frames([read if k else "" for (_, read), k in zip(named, ok)])
+        if trim:
+            flat = [trim_after_j(t) for t in flat]
+        if stacked is None or not flat:
+            best = np.zeros(len(named), dtype=np.intp)
+        else:
+            scores = best_ungapped_scores(flat, *stacked, ncpu=ncpu)
+            best = scores.reshape(len(named), N_FRAMES).argmax(axis=1)
+        aa = [
+            (name, flat[N_FRAMES * i + int(f)]) for i, ((name, _), f) in enumerate(zip(named, best))
+        ]
+        meta: FrameMeta = [
+            (read, int(f) if k else None) for (_, read), f, k in zip(named, best, ok)
+        ]
+        return aa, meta
+
+    return choose
+
+
+def attach_frames(results: list[SequenceResult], meta: FrameMeta) -> None:
+    """Make each result one of a read: ``sequence`` the read, ``frame`` the
+    frame its domains were numbered in (their start/end index
+    ``SequenceResult.translation``)."""
+    for result, (read, frame) in zip(results, meta):
+        result.sequence = read
+        result.nucleotide = True
+        result.frame = frame

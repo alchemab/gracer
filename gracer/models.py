@@ -641,9 +641,36 @@ class SequenceResult:
     unnumbered_domains: int = 0
     # The input record's 0-based position in the input.
     sequence_id: int | None = None
-    # True when ``sequence`` is nucleotide (the igblastn backend), so the
-    # writers put it in AIRR ``sequence`` rather than ``sequence_aa``.
+    # True when ``sequence`` is nucleotide (the igblastn backend, or
+    # ``nucleotide=True`` on hmmer/nw), so the writers put it in AIRR
+    # ``sequence`` rather than ``sequence_aa``.
     nucleotide: bool = False
+    # ``nucleotide=True`` on hmmer/nw: the frame the read was numbered in, 0-2
+    # forward and 3-5 reverse complement (offset frame % 3); None when the read
+    # was not translated. The domains' start/end index ``translation``.
+    frame: int | None = None
+
+    @property
+    def translation(self) -> str | None:
+        """The amino-acid sequence the domains were numbered on, for a
+        nucleotide read: the read in ``frame`` on hmmer/nw, IgBLAST's
+        translation from the V start on igblastn (see
+        :attr:`DomainResult.translation`). None for amino-acid input."""
+        if self.frame is not None:
+            from .nucleotide import translate
+
+            return translate(self.sequence, self.frame)
+        d = self._domain0()
+        return d.translation if d else None
+
+    @property
+    def rev_comp(self) -> bool | None:
+        """Whether the read was numbered on its reverse complement (nucleotide
+        input only)."""
+        if self.frame is not None:
+            return self.frame >= 3
+        d = self._domain0()
+        return d.rev_comp if d else None
 
     def _domain0(self) -> "DomainResult | None":
         if len(self.domains) > 1:
@@ -722,8 +749,6 @@ class SequenceResult:
     v_germline_end = _FromDomain0[int]()
     j_germline_start = _FromDomain0[int]()
     j_germline_end = _FromDomain0[int]()
-    translation = _FromDomain0[str]()
-    rev_comp = _FromDomain0[bool]()
     v_numbering_start = _FromDomain0[int]()
     v_numbering_end = _FromDomain0[int]()
     j_numbering_start = _FromDomain0[int]()

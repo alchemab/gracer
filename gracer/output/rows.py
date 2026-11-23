@@ -11,6 +11,7 @@ if TYPE_CHECKING:
 
 from ..annotation.germline import GermlineHit
 from ..loci import CHAIN_TYPE_TO_LOCUS
+from ..nucleotide import nt_span, reverse_complement
 from ..numbering import MAX_NUCLEOTIDES, MAX_RESIDUES, is_alignable
 from ..numbering.compact import GAP_BYTE
 from .regions import REGION_LABELS
@@ -160,13 +161,35 @@ def _domain_meta_row(
         if domain.end is not None:
             codons = (domain.end - domain.start + 1) // 3
             aa_end = min(codons, len(gl.get("_igblast_sequence_aa") or "")) - 1
+    # igblastn: IgBLAST's oriented read and its translation, and the domain's
+    # span in the read. hmmer/nw on a nucleotide read: the read oriented to
+    # its frame, that frame's translation (which start/end index), and the
+    # span from the frame's offset. Amino-acid input: the sequence alone.
+    frame = result.frame
+    sequence: str | None = None
+    sequence_aa: str | None = result.sequence
+    rev_comp: bool | None = None
+    v_sequence_start = j_sequence_end = None
+    if nt:
+        sequence = gl.get("_igblast_sequence")
+        sequence_aa = gl.get("_igblast_sequence_aa")
+        rev_comp = gl.get("_igblast_rev_comp")
+        if domain.start is not None:
+            v_sequence_start = domain.start + 1
+        if domain.end is not None:
+            j_sequence_end = domain.end + 1
+    elif frame is not None:
+        rev_comp = frame >= 3
+        sequence = reverse_complement(result.sequence) if rev_comp else result.sequence
+        sequence_aa = result.translation
+        if domain.start is not None and domain.end is not None:
+            first, last = nt_span(frame, domain.start, domain.end)
+            v_sequence_start, j_sequence_end = first + 1, last + 1
     row: dict[str, Any] = {
         "sequence_id": seq_id,
-        # igblastn: IgBLAST's oriented read and its translation; every other
-        # backend's input is amino-acid.
-        "sequence": gl.get("_igblast_sequence") if nt else None,
-        "sequence_aa": gl.get("_igblast_sequence_aa") if nt else result.sequence,
-        "rev_comp": gl.get("_igblast_rev_comp") if nt else None,
+        "sequence": sequence,
+        "sequence_aa": sequence_aa,
+        "rev_comp": rev_comp,
         "annotated": True,
         "domain_idx": domain_idx,
         "productive": domain.productive,
@@ -183,8 +206,8 @@ def _domain_meta_row(
         "bitscore": domain.bitscore,
         "sequence_aa_start": (aa_start + 1) if aa_start is not None else None,
         "sequence_aa_end": (aa_end + 1) if aa_end is not None else None,
-        "v_sequence_start": (domain.start + 1) if nt and domain.start is not None else None,
-        "j_sequence_end": (domain.end + 1) if nt and domain.end is not None else None,
+        "v_sequence_start": v_sequence_start,
+        "j_sequence_end": j_sequence_end,
         "v_call": v.call if v else None,
         "v_call_species": v.call_species if v else None,
         "v_identity": v.identity if v and nt else None,

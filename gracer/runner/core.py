@@ -564,18 +564,30 @@ def number(
         with _POOL_CTX.Pool(pool_width, initializer=initializer, initargs=initargs) as pool:
             # Checked while the workers import, rather than before spawning them.
             _input_notices(sequence_ids, seqs, call.nucleotide)
-            if backend == "nw":
-                aligned, nt_meta = _translated(choose, all_named, ncpu)
+            if backend == "nw" and choose is None:
                 with _gc_paused():
                     unique_results = _nw_pool_batch(
-                        aligned,
+                        all_named,
                         pool,
                         pool_width * 4,
                         score_threshold,
                         opts,
-                        None,
-                        nt_meta,
                     )()
+            elif backend == "nw":
+                # Nucleotide reads: choose frames and queue one slice per
+                # worker in turn, as hmmer pre-classifies below, so the
+                # workers start on the first slice while the parent
+                # translates the rest. Choosing every frame first left the
+                # pool idle for ~1 s per 20k reads.
+                slice_len = max(1, math.ceil(len(all_named) / pool_width))
+                nw_collectors = []
+                for i in range(0, len(all_named), slice_len):
+                    aligned, nt_meta = _translated(choose, all_named[i : i + slice_len], ncpu)
+                    nw_collectors.append(
+                        _nw_pool_batch(aligned, pool, 4, score_threshold, opts, None, nt_meta)
+                    )
+                with _gc_paused():
+                    unique_results = [r for collect in nw_collectors for r in collect()]
             else:
                 # Only nw leaves its default unresolved (None); hmmer's is 80.
                 assert score_threshold is not None

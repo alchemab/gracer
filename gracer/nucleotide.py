@@ -120,7 +120,7 @@ J_TAIL = 20
 def trim_after_j(translation: str, tail: int | None = None) -> str:
     """``translation`` cut ``tail`` residues past its last J motif, or whole
     when it has none. The constant region past J (CH1/CL is an Ig domain)
-    otherwise drives HMMER past its filters at ~2.5x the cost; the last motif,
+    otherwise drives HMMER past its filters at ~2.4x the cost; the last motif,
     not the first, so an scFv keeps its second domain."""
     tail = J_TAIL if tail is None else tail
     last = None

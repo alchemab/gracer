@@ -152,16 +152,18 @@ class TestFrameChooser:
         assert len(trimmed[0][1]) < len(whole[0][1])
 
 
-class TestPoolWorkers:
-    """Pooled runs attach frames in the worker, where annotate() also builds
-    its rows, so a worker without the frames would write amino-acid rows."""
+class TestPool:
+    """A pooled run attaches each read and frame in the worker, where
+    annotate() also builds its rows: a worker that skipped it would write
+    amino-acid rows."""
+
+    OPTS = ("imgt", frozenset({"H"}), False, False, False, None, False, None)
 
     def test_hmmer_worker(self):
         from gracer.runner.workers import _hmm_align_and_number_worker, _NumberOpts
 
-        opts = _NumberOpts("imgt", frozenset({"H"}), False, False, False, None, False, None)
         aa = trim_after_j(translate(READ, 0))
-        args = ([("0", aa)], [None], 80.0, opts, None, [(READ, 0)])
+        args = ([("0", aa)], [None], 80.0, _NumberOpts(*self.OPTS), None, [(READ, 0)])
         (res,) = _hmm_align_and_number_worker(args)
         assert (res.sequence, res.frame, bool(res.domains)) == (READ, 0, True)
 
@@ -169,11 +171,42 @@ class TestPoolWorkers:
         from gracer.runner.workers import _NumberOpts, _nw_pool_init, _nw_shared_worker
 
         _nw_pool_init(None, frozenset({"H"}))
-        opts = _NumberOpts("imgt", frozenset({"H"}), False, False, False, None, False, None)
         rc = reverse_complement(READ)
-        args = ([("0", trim_after_j(translate(rc, 3)))], None, opts, None, [(rc, 3)])
+        aa = trim_after_j(translate(rc, 3))
+        args = ([("0", aa)], None, _NumberOpts(*self.OPTS), None, [(rc, 3)])
         (res,) = _nw_shared_worker(args)
         assert (res.sequence, res.frame, res.rev_comp, bool(res.domains)) == (rc, 3, True, True)
+
+    @pytest.mark.parametrize("backend", ["hmmer", "nw"])
+    def test_pooled_matches_serial(self, monkeypatch, tmp_path, backend):
+        """40 distinct reads through a real 4-worker pool, as in
+        test_pool_sizing, against the serial path: number() and annotate()."""
+        import pandas as pd
+        from _data import point_mutants
+
+        import gracer.runner.pool as gracer_pool
+        from gracer import annotate
+
+        prot = point_mutants(VH, "RRDYRFDMGFDY", 20) + point_mutants(VL, "QHSRDLPLT", 20)
+        reads = [LEADER + back_translate(p) + CH1 for p in prot]
+        reads = [reverse_complement(r) if i % 2 else r for i, r in enumerate(reads)]
+        kw = dict(backend=backend, nucleotide=True, assign_germline=True)
+        serial = number(reads, ncpu=1, **kw)
+        annotate(reads, tmp_path / "serial.tsv", ncpu=1, **kw)
+
+        monkeypatch.setattr(gracer_pool, "_POOL_SEQS_PER_WORKER_HMMER", 10)
+        monkeypatch.setattr(gracer_pool, "_POOL_SEQS_PER_WORKER_NW", 10)
+        pooled = number(reads, ncpu=4, **kw)
+        annotate(reads, tmp_path / "pooled.tsv", ncpu=4, batch_size=10, **kw)
+
+        assert [r.frame for r in serial] == [r.frame for r in pooled] == [0, 3] * 20
+        for a, b in zip(serial, pooled):
+            assert b.domains and [list(d.numbering) for d in a.domains] == [
+                list(d.numbering) for d in b.domains
+            ]
+        s, p = (pd.read_csv(tmp_path / f, sep="\t") for f in ("serial.tsv", "pooled.tsv"))
+        pd.testing.assert_frame_equal(s, p)
+        assert (p.rev_comp == "T").sum() == 20 and p.sequence.notna().all()
 
 
 class TestOutput:

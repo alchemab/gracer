@@ -24,7 +24,7 @@ They share these parameters:
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `sequences` / `input` | iterable of `str`, or `str \| Path` | — | Amino-acid sequences (nucleotide for `backend="igblastn"`), or a FASTA/TSV/CSV/Parquet path (optionally `.gz`) |
+| `sequences` / `input` | iterable of `str`, or `str \| Path` | — | Amino-acid sequences (nucleotide with `nucleotide=True` or `backend="igblastn"`), or a FASTA/TSV/CSV/Parquet path (optionally `.gz`) |
 | `scheme` | `str` | `"imgt"` | `imgt`, `chothia`, `chothia_legacy`, `kabat`, `martin`, `aho` ([numbering-schemes.md](numbering-schemes.md)) |
 | `cdr_definition` | `str \| None` | `None` | CDR/FWR boundaries independent of `scheme`: `imgt`, `kabat`, `chothia`, `chothia_legacy`, `abm`, `contact`, `north`. Region strings, `v_region` and `j_region` follow it (`junction_aa` stays Cys 104 to Trp/Phe 118); numbering and position fields follow `scheme`; D calls read the IMGT CDR3 under every scheme and definition. Antibody chains only, apart from `imgt` ([details](numbering-schemes.md#choosing-the-cdr-definition-separately---cdr-definition)). In `annotate()` and `number_dataframe()` it implies `annotate_regions` |
 | `restrict` | iterable of `str` | all chains | Chain types to accept: chain codes (`H`, `K`, `L`, `A`, `B`, `G`, `D`) or AIRR loci (`IGH` … `TRD`), any case |
@@ -40,6 +40,7 @@ They share these parameters:
 | `ncpu` | `int \| None` | `None` | Worker processes; `None` or `0` uses every core the process may run on (its CPU affinity, capped by a container or cgroup CPU quota) |
 | `batch_size` | `int` | `2000` | Sequences per batch; bounds the memory of `stream()` and `annotate()` |
 | `sequence_column` | `str` | `"sequence_aa"` | Sequence column of a TSV/CSV/Parquet input |
+| `nucleotide` | `bool` | `False` | `hmmer`/`nw`: the input is nucleotide reads; each is translated in six frames and numbered in the best one ([nucleotide-input.md](nucleotide-input.md)). Implied by `igblastn`; `igblastp` raises |
 
 Options are checked before any input is read: a bad `backend`, `scheme`, `cdr_definition`, `restrict`, `species` (a bare string or a species not in the database), `score_threshold` (not a number), `batch_size`, `ncpu` or `top_germlines` raises at once, as do an input path that does not exist (`FileNotFoundError`) and a TCR chain in `restrict` that the `scheme` (other than IMGT or AHo) or the `cdr_definition` (other than IMGT) cannot number (`SchemeError`). `annotate()` also rejects an `outfile` whose suffix is not `.tsv`, `.csv` (either optionally `.gz`) or `.parquet`, and one that is the input file under any name (a symlink, a hard link, or a differently cased name on a case-insensitive filesystem).
 
@@ -58,12 +59,15 @@ One per input sequence.
 | Attribute | Description |
 | --- | --- |
 | `sequence_id` | The record's 0-based position in the input (an `int`), whatever the input shape. Unique per input record: join output back to input row *i* on `sequence_id == i` ([output-format.md](output-format.md#joining-output-to-input)) |
-| `sequence` | The input sequence (the nucleotide read on `igblastn`) |
+| `sequence` | The input sequence (the nucleotide read on `igblastn` or with `nucleotide=True`) |
 | `domains` | `list[DomainResult]`, N to C; empty when nothing was numbered |
 | `unnumbered_domains` | Domains found but not numbered: a CDR too long for the scheme's insertion codes ([long CDRs](numbering-schemes.md#long-cdrs-and-insertion-codes)), or a shark VNAR hit under a non-IMGT scheme or CDR definition |
 | `top_score` | Best score any profile gave the sequence, before the threshold; 0.0 on the igblast backends |
 | `hit_table` | The aligner's hits, one dict each with `id` (the profile), `description`, `evalue`, `bitscore`, `bias` and the 0-based, half-open `query_start` / `query_end`. On `hmmer`, every profile hit above the threshold in e-value order, overlapping ones included; on `nw`, one per domain found, N to C, adding `species` and `chain_type` (`evalue` is NaN, `bias` 0); empty on the igblast backends |
-| `nucleotide` | True on `igblastn` |
+| `nucleotide` | True for nucleotide input (`igblastn`, or `nucleotide=True`) |
+| `frame` | `nucleotide=True` only: the frame numbered, 0-2 forward and 3-5 on the reverse complement (offset `frame % 3`); None when the read was not translated |
+| `translation` | Nucleotide input: the amino-acid sequence the domains' `start`/`end` index (the read in `frame`; IgBLAST's translation on `igblastn`) |
+| `rev_comp` | Nucleotide input: whether the read was reverse-complemented |
 
 A sequence that is missing (an empty table cell, `None`) or holds a character outside the amino-acid alphabet (letters in either case and `*` for a stop) is not aligned and has no domains: a digit, whitespace, the gap marks `-`, `.` and `~`, and `_`, which some tools write for a stop (write it as `*`). Such a sequence also issues a [`GracerWarning`](#warnings-and-errors). Whitespace counts as such a character in a list item or a table cell. Only FASTA input has whitespace removed, since its sequences may be wrapped over several lines.
 
@@ -128,7 +132,7 @@ d.j_region  # FDY + WGQGTLVTVSS
 
 ## Warnings and errors
 
-A run that completes but may not give what was asked for issues a `gracer.GracerWarning` (a `UserWarning`), at most once per call per kind: sequences with characters outside the amino-acid alphabet, input that looks like nucleotides (almost all A/C/G/T/N; use `igblastn`), domains the scheme could not number, a species × chain filter that matches no profile, C-gene assignment without C-gene references, or a database built by another major gracer version. Use the standard filters, e.g. `warnings.simplefilter("error", gracer.GracerWarning)`; the CLI prints them as `gracer: …` lines.
+A run that completes but may not give what was asked for issues a `gracer.GracerWarning` (a `UserWarning`), at most once per call per kind: sequences with characters outside the amino-acid alphabet, input that looks like nucleotides (almost all A/C/G/T/N; pass `nucleotide=True`), reads with a character outside the IUPAC nucleotide codes under `nucleotide=True`, domains the scheme could not number, a species × chain filter that matches no profile, C-gene assignment without C-gene references, or a database built by another major gracer version. Use the standard filters, e.g. `warnings.simplefilter("error", gracer.GracerWarning)`; the CLI prints them as `gracer: …` lines.
 
 Errors derive from `GracerError`: `SchemeError` (an unknown scheme or CDR definition, or one that cannot number the requested chains), `DatabaseError` (a missing database or a failed build), `AlignmentError` and `WorkerError` (a worker process of a pooled run was killed or crashed, or failed to start). Misused options raise `TypeError`/`ValueError`. `gracer.__version__` is the installed version.
 

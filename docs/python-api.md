@@ -149,8 +149,16 @@ for r in results:
         print(d.chain_type, d.v_call, d.d_call, d.j_call, d.cdr3_aa)
 
 # numbered positions
-for (pos, ins), aa in results[0].domains[0].numbering:
+numbering = results[0].domains[0].numbering
+for (pos, ins), aa in numbering:
     print(f"{pos}{ins.strip()} {aa}")
+
+# one position, by its label in the scheme
+numbering["111B"]  # == numbering[(111, "B")]; '-' for a gap, KeyError if absent
+numbering.get("111B")  # None if absent
+"111B" in numbering
+numbering["105":"117"]  # pairs from 105 to 117, both included, in numbering order
+numbering[0]  # an int still indexes the list: ((1, " "), "Q")
 
 # to a DataFrame / file
 results.to_pandas(annotate_regions=True).to_csv("numbered.csv", index=False)

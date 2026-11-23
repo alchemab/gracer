@@ -43,6 +43,7 @@ from ..germline_db._imgt import J_118_MOTIFS
 from ..loci import IG_CHAINS, LOCUS_TO_CHAIN, TCR_CHAINS
 from ..models import DomainResult, GermlinesDict, SequenceResult
 from ..numbering import MAX_NUCLEOTIDES, MAX_RESIDUES, is_alignable
+from ..numbering.compact import _CompactNumbering
 from ..output.regions import REGION_LABELS
 from ..paths import DB_DIR, GERMLINE_JSON, IGBLAST_DB_DIR, IGBLAST_NT_DB_DIR
 from .germline import GermlineHit
@@ -359,7 +360,7 @@ def _query_result_to_domain(seq: str, qr: _QueryResult) -> DomainResult | None:
         germlines["_igblast_j_germline_end"] = j_hit.send
 
     return DomainResult(
-        numbering=[],
+        numbering=_CompactNumbering.from_pairs([]),
         start=start,
         end=end,
         chain_type=chain_type,
@@ -984,7 +985,7 @@ def _airr_row_to_domain(row: dict[str, str]) -> DomainResult | None:
     bitscore = _float_field(row.get("v_score", ""))
 
     return DomainResult(
-        numbering=[],
+        numbering=_CompactNumbering.from_pairs([]),
         start=start,
         end=end,
         chain_type=chain_type,

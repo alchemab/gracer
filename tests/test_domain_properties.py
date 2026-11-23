@@ -369,3 +369,62 @@ class TestVJRegionSplit:
             imgt.d_region,
             imgt.j_region,
         )
+
+
+@pytest.mark.parametrize("scheme", ["imgt", "kabat"])
+def test_numbering_looks_up_a_residue_by_its_scheme_position(scheme):
+    numbering = number([VH], ncpu=1, scheme=scheme)[0].numbering
+    for (pos, ins), aa in numbering:
+        label = f"{pos}{ins.strip()}"
+        assert numbering[label] == numbering[(pos, ins)] == numbering.get(label) == aa
+        assert label in numbering and label.lower() in numbering
+    assert numbering[0] == ((1, " "), "Q")  # an int still indexes the list
+    assert numbering[0] in numbering
+    assert "111ZZ" not in numbering and "foo" not in numbering
+    assert numbering.get("111ZZ") is None and numbering.get("200", "x") == "x"
+    with pytest.raises(KeyError):
+        numbering["111ZZ"]
+
+
+def test_numbering_lookup_reads_two_letter_insertion_codes():
+    from gracer.numbering.compact import _CompactNumbering
+
+    num = _CompactNumbering.from_pairs([((111, " "), "A"), ((111, "AA"), "C"), ((112, " "), "-")])
+    assert (num["111"], num["111AA"], num[(111, "AA")], num["112"]) == ("A", "C", "C", "-")
+    assert "111A" not in num
+
+
+def _labels(pairs):
+    return [f"{pos}{ins.strip()}" for (pos, ins), _aa in pairs]
+
+
+def test_numbering_slices_by_scheme_labels_both_ends_included():
+    imgt = number([VH], ncpu=1, scheme="imgt")[0].numbering
+    cdr3 = imgt["105":"117"]
+    assert "".join(aa for _, aa in cdr3 if aa != "-") == "ARRDYRFDMGFDY"
+    assert _labels(cdr3)[0] == "105" and _labels(cdr3)[-1] == "117"
+    labels = _labels(imgt)
+    assert cdr3 == list(imgt)[labels.index("105") : labels.index("117") + 1]
+    assert imgt[(27, " ") : "38"] == imgt["27":"38"]
+    assert imgt[:"3"] == list(imgt)[:3] and imgt["127":] == list(imgt)[-2:]
+    assert imgt[2:5] == list(imgt)[2:5]  # an int slice still slices the list
+    assert imgt[np.int64(2) : np.int64(5)] == imgt[2:5] and imgt[np.int64(0)] == imgt[0]
+    kabat = number([VH], ncpu=1, scheme="kabat")[0].numbering
+    # The end label is the position itself: 82A-82C come before 83, not 82.
+    assert _labels(kabat["81":"82"]) == ["81", "82"]
+    assert _labels(kabat["81":"83"]) == ["81", "82", "82A", "82B", "82C", "83"]
+    with pytest.raises(KeyError):
+        kabat["35A":]
+    with pytest.raises(TypeError):
+        imgt[0:"38"]
+    with pytest.raises(TypeError):
+        imgt["1":"38":2]
+
+
+def test_a_plain_label_past_the_domain_clamps_to_its_end():
+    numbering = number([VH[10:-5]], ncpu=1, scheme="imgt")[0].numbering
+    first, last = numbering[0][0][0], numbering[-1][0][0]
+    assert first > 1 and last < 128
+    assert numbering["1":"26"] == numbering[f"{first}" : "26"]
+    assert numbering["100":"128"] == numbering["100" : f"{last}"]
+    assert numbering["1":"1"] == [] and numbering["128":] == []

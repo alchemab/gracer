@@ -20,7 +20,7 @@ As with `igblastn`, a TSV/CSV/Parquet input is read from `sequence_aa` unless `-
 ## What it does
 
 1. **Translate.** Each read is translated in frames 0-2 (offsets 0-2 on the read) and 3-5 (the same on its reverse complement), whole codons only. A codon with an ambiguity code (`N`, `R`, `Y`, …) translates to `X`. A read with any character outside the IUPAC nucleotide codes (a gap, a digit, `*`) is not translated and comes out unannotated, with a warning. Reads are capped at 6,000 nt, not the 2,000-residue cap.
-2. **Cut past J.** Each translation is cut 20 residues past its last J motif, `[WF]G.G[TS]` (IMGT 118-122). This is skipped under `--assign-c-gene`, since C calls read the constant region. See [J-tail trim](#j-tail-trim).
+2. **Cut past J.** Each translation is cut 20 residues past its last J motif, `[WF][GA].G..[LVIF]` (IMGT 118-121, then FWR4's first hydrophobic residue at 124). This is skipped under `--assign-c-gene`, since C calls read the constant region. See [J-tail trim](#j-tail-trim).
 3. **Choose the frame.** Each frame is scored with the pre-classifier's ungapped scorer ([how_it_works.md](how_it_works.md#chain-class-pre-classification)), best over the profiles the run aligns against. The best frame goes on, and only that one. A stop codon or `X` breaks an ungapped segment, so a wrong frame, full of stops, scores low. See [Frame choice](#frame-choice).
 4. **Number.** The chosen frame's cut translation goes through the backend and Phase 2 unchanged.
 
@@ -52,9 +52,17 @@ The reference frame below is the one whose translation contains IgBLAST's `seque
 A 10x or 5' RACE read runs on into the constant region. CH1 and CL are Ig domains, so they push HMMER past its filters: with the frame known, `hmmer` on the full translations of 1,000 heavy-chain reads took 1.53 s, against 0.65 s on their V-J translations, one core. The cut removes most of that.
 
 - **The last motif, not the first,** so an scFv keeps its second domain.
-- **The T/S.** The looser `[WF]G.G` matched 8 of 479 human IG V alleles, all IGHV4-34 (FR1 `QQWGAGLL`). On a read whose J motif was mutated, the cut fell in FR1 and a 158-bit domain vanished. `[WF]G.G[TS]` matches all 33 human IG J alleles and no V. TRBJ2-2 is `FGEGS`, hence the S.
+- **The motif.** A missed cut costs time; a wrong cut costs correctness. A match inside the domain is the last match only when the J's own motif has been mutated away, but then the cut drops everything after it. So the motif is anchored on FWR4 rather than kept short. Over a vertebrate + TCR build (2,056 V and 381 J alleles; 14 species):
+
+  | Motif | IG J | TR J | V matched |
+  | --- | --- | --- | --- |
+  | `[WF]G.G` | | | 8 of 479 human alone (IGHV4-34 FR1 `QQWGAGLL`) |
+  | `[WF]G.G[TS]` (first choice) | 131/131 | 146/163 | 13: mouse IGHV2 and trout IGHV11/14 CDR2 `IWG.GS` |
+  | `[WF][GA].G..[LVIF]` (used) | 131/131 | 162/163 | 0 |
+
+  `[TS]` missed the TCR Js with I or A at 122 (TRAJ56 `FGKGI`, TRDJ3 `FGTGI`) and TRGJ's `FAEGT`, hence `[GA]` and the free 122. Shark IGHJ mostly lack the motif either way (29-30 of 87), so shark reads are seldom cut and pay the constant region's cost. On reads, the anchored motif changed nothing on the 6,000 held-out human reads below (it cut 96.8% of them, `[WF]G.G[TS]` 94.2%). It changed 2 of 3,000 bactrian camel reads (SRR3544217, SRR3544219), both for the better: their J motif was mutated (`RGQG`, `CAQG`), and `[WF]G.G[TS]` cut at a `WGVGS`/`WGCGS` in the long CDR3, truncating FWR4 on one and giving the other a wrong junction (`CAWRFWG`; IgBLAST's and the anchored motif's is `CAWRFWGCGSWWDASSVHYC`).
 - **20 residues.** FWR4 ends ten residues after IMGT 118. On the exploration set (6,000 reads), 14 truncated FWR4 on one read: its J motif was mutated (`WGQGIL`), so the cut fell after a `FGSGS` in CDR3. 20 and 30 changed nothing. 20 is the cheaper.
-- **Held out** (6,000 reads). No read lost a domain or moved to a worse frame. Six 5'-truncated reads gained a domain in IgBLAST's frame (2 on `hmmer`, 4 on `nw`). One `hmmer` numbering changed with the same span and junction (bit-score 135 to 136).
+- **Held out** (6,000 reads). No read lost a domain or moved to a worse frame. Six 5'-truncated reads gained a domain in IgBLAST's frame (2 on `hmmer`, 4 on `nw`). One `hmmer` numbering changed with the same span, residues, CDR1 string, calls and junction (bit-score 135.0 to 135.9): a 5'-truncated read starting inside CDR1 in a stretch unlike its V germline (`ITLCGG` for IGHV3-30's `SGFTF`), which IgBLAST leaves unaligned. Its ten CDR1 residues sit at 28-38 with a gap at 31 when cut, at 29-38 when not. That is HMMER's length model moving the path through an ambiguous stretch; neither placement can be checked against the germline there.
 
 ## Speed
 
@@ -65,7 +73,7 @@ Measured on a 10-core laptop: 20,000 full-length 10x reads (Jaffe 1279053, heavy
 | `hmmer` | 7,800 reads/s | 15,400 seq/s | 7,000 reads/s | 12,000 seq/s |
 | `nw` | 10,500 reads/s | 15,700 seq/s | 8,300 reads/s | 13,400 seq/s |
 
-`igblastn` runs at ~1,000 seq/s with germline calls ([performance.md](performance.md)); it was not re-measured on these reads. Most of the gap to the amino-acid baseline is the frame choice in the parent (~1 s per 20k reads with 10 threads: translation 0.2 s, trim 0.2 s, scoring the rest) and the longer sequences aligned (a 5' leader, ~20 residues past J). One dataset and one machine: a 5'-truncated library has no leader or constant region to pay for, and a pool narrower than 10 workers makes the parent's share smaller.
+`igblastn` on the same 20,000 reads, against the same human IG database, took 97 s: 206 reads/s, against 7,300 (`hmmer`) and 9,700 (`nw`) for `number(nucleotide=True)` in the same session (three alternating runs each). Its ~1,000 seq/s in [performance.md](performance.md) is for heavy chains without a leader or constant region. Junctions agreed on all of 2,000 reads both annotated. Most of the gap to the amino-acid baseline is the frame choice in the parent (~1 s per 20k reads with 10 threads: translation 0.2 s, trim 0.2 s, scoring the rest) and the longer sequences aligned (a 5' leader, ~20 residues past J). One dataset and one machine: a 5'-truncated library has no leader or constant region to pay for, and a pool narrower than 10 workers makes the parent's share smaller.
 
 ## Limits
 
@@ -76,4 +84,4 @@ Measured on a 10-core laptop: 20,000 full-length 10x reads (Jaffe 1279053, heavy
 
   IgBLAST aligns nucleotides and reports such reads as non-productive. Use `igblastn` where frameshifts matter, e.g. on 454 data.
 - **No nucleotide alignment.** Identities, mutations and `productive` are amino-acid level. There is no `sequence_alignment`, CIGAR or nucleotide `junction`. Synonymous-only alleles are not told apart.
-- **J motif checked on human IG only.** TCR and other species' J genes have not been checked against `[WF]G.G[TS]`. A J without the motif is not cut, which costs time, not correctness. A V carrying it would be cut inside the domain, as IGHV4-34 was with the looser motif.
+- **The J motif was checked on germlines, not on TCR or mouse reads,** of which none were at hand. No V allele in the vertebrate + TCR build carries it, but one somatic mutation could make one (mouse IGHV2's `IWGDGSTN` needs an L, V, I or F at the N). That cuts the domain only on a read whose J motif is also mutated. Shark reads are seldom cut (see [J-tail trim](#j-tail-trim)).

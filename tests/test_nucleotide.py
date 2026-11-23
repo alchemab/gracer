@@ -4,7 +4,6 @@ output carries the read, its orientation and the domain's span in it."""
 
 import csv
 import random
-import re
 
 import pytest
 from _data import VH, VL, run_python
@@ -12,6 +11,7 @@ from typer.testing import CliRunner
 
 from gracer import GracerWarning, number, stream, to_dataframe
 from gracer.nucleotide import (
+    _J_MOTIF,
     frame_chooser,
     reverse_complement,
     translatable,
@@ -71,12 +71,27 @@ class TestTrimAfterJ:
     def test_cuts_twenty_past_the_last_motif(self):
         """The last J motif, not the first, so an scFv keeps its second domain."""
         scfv = VH + "GGGGS" * 3 + VL
-        motifs = [m.start() for m in re.finditer(r"[WF]G.G[TS]", scfv)]
+        motifs = [m.start() for m in _J_MOTIF.finditer(scfv)]
         assert len(motifs) == 2 and motifs[0] < len(VH) < motifs[1]
         assert trim_after_j(scfv + "X" * 50) == (scfv + "X" * 50)[: motifs[1] + 20]
 
     def test_no_motif_keeps_everything(self):
         assert trim_after_j("QVQLQQWGAGLLKPSE") == "QVQLQQWGAGLLKPSE"
+
+    @pytest.mark.parametrize(
+        "inside",
+        [
+            "LEWLGVIWGDGSTNYNSALKSRLSISKDNSKSQVFLKMNSLQTDDTAMYYCAR",  # mouse IGHV2 CDR2
+            "TAMYYCGASPRDGGGWGVGSCWYGLNFNY",  # a camel CDR3
+        ],
+    )
+    def test_v_and_cdr3_stretches_do_not_cut(self, inside):
+        """With the J's own motif mutated (WGQE, RGQG), a motif matching
+        inside the domain would cut FR3 or FWR4 off: the old [WF]G.G[TS]
+        matched both of these."""
+        for j in ("WGQETLVTVSS", "RGQGTQVTVSS"):
+            read = inside + j + "ASTKGPSVFPLAPSSKSTSG"
+            assert trim_after_j(read) == read
 
 
 class TestNumbering:

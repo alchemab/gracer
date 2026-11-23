@@ -475,7 +475,7 @@ def number(
 
     ``nucleotide=True`` reads the input as nucleotide reads on ``hmmer`` and
     ``nw``: each is translated in its six frames, cut 20 residues past its
-    last J motif (W/F-G-x-G-T/S; not under ``assign_c_gene``, which reads the
+    last J motif (W/F-G/A-x-G, then FWR4's L/V/I/F; not under ``assign_c_gene``, which reads the
     constant region), and numbered in the frame that scores best against the
     profiles. Each result's ``sequence`` is the read, ``frame`` the frame
     (3-5 on the reverse complement) and ``translation`` the sequence its

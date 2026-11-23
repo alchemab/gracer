@@ -110,10 +110,11 @@ def nt_span(frame: int, aa_start: int, aa_end: int) -> tuple[int, int]:
     return offset + 3 * aa_start, offset + 3 * aa_end + 2
 
 
-#: The J motif (IMGT 118-122: W/F G x G, then FWR4's T/S) and how many residues
-#: to keep past its first one. The T/S keeps IGHV4-34's FR1 WGAG (then L) from
-#: matching. Chosen in docs/nucleotide-input.md#j-tail-trim.
-_J_MOTIF = re.compile(r"[WF]G.G[TS]")
+#: The J motif (IMGT 118-121, W/F G/A x G, then FWR4's first hydrophobic
+#: residue at 124) and how many residues to keep past its first one. The
+#: anchor keeps V and CDR3 stretches from matching (mouse IGHV2's CDR2
+#: IWGDGSTN, camel CDR3s' WGVGS). Chosen in docs/nucleotide-input.md#j-tail-trim.
+_J_MOTIF = re.compile(r"[WF][GA].G..[LVIF]")
 J_TAIL = 20
 
 

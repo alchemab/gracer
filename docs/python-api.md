@@ -18,7 +18,7 @@ A germline database must be built first (`gracer db build --preset antibody`, or
 | `number(sequences, ...)` | Number everything and return `GracerResults`, one `SequenceResult` per input in input order. Identical sequences are aligned once across the whole input |
 | `stream(sequences, ...)` | Generator of `SequenceResult`, one batch at a time, for bounded memory; duplicates are removed per batch |
 | `annotate(input, outfile, ...)` | File (or iterable) in, AIRR TSV/CSV/Parquet out; what the `gracer` CLI runs. `progress=fn` is called with the number of sequences finished since the last call |
-| `number_dataframe(df, sequence_column="sequence_aa", annotate_regions=False, ...)` | Number a DataFrame column and return it joined with the results. Where an input column shares a name with an output one, the input's is kept, with a warning naming them: drop gracer's columns before numbering its output again |
+| `number_dataframe(df, sequence_column=None, annotate_regions=False, ...)` | Number a DataFrame column and return it joined with the results. Where an input column shares a name with an output one, the input's is kept, with a warning naming them: drop gracer's columns before numbering its output again |
 
 They share these parameters:
 
@@ -39,7 +39,7 @@ They share these parameters:
 | `score_threshold` | `float \| None` | `None` | Minimum domain score; `None` uses the backend default, 80 for `hmmer` and a length-scaled ~98 for `nw` ([score thresholds](score_threshold_calibration.md)) |
 | `ncpu` | `int \| None` | `None` | Worker processes; `None` or `0` uses every core the process may run on (its CPU affinity, capped by a container or cgroup CPU quota) |
 | `batch_size` | `int` | `2000` | Sequences per batch; bounds the memory of `stream()` and `annotate()` |
-| `sequence_column` | `str` | `"sequence_aa"` | Sequence column of a TSV/CSV/Parquet input |
+| `sequence_column` | `str \| None` | `None` | Sequence column of a TSV/CSV/Parquet input (and of `number_dataframe`'s DataFrame); `None` reads `sequence_aa`, or `sequence` for nucleotide input (`nucleotide=True` or `igblastn`) |
 | `nucleotide` | `bool` | `False` | `hmmer`/`nw`: the input is nucleotide reads; each is translated in six frames and numbered in the best one ([nucleotide-input.md](nucleotide-input.md)). Implied by `igblastn`; `igblastp` raises |
 
 Options are checked before any input is read: a bad `backend`, `scheme`, `cdr_definition`, `restrict`, `species` (a bare string or a species not in the database), `score_threshold` (not a number), `batch_size`, `ncpu` or `top_germlines` raises at once, as do an input path that does not exist (`FileNotFoundError`) and a TCR chain in `restrict` that the `scheme` (other than IMGT or AHo) or the `cdr_definition` (other than IMGT) cannot number (`SchemeError`). `annotate()` also rejects an `outfile` whose suffix is not `.tsv`, `.csv` (either optionally `.gz`) or `.parquet`, and one that is the input file under any name (a symlink, a hard link, or a differently cased name on a case-insensitive filesystem).

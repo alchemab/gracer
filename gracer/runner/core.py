@@ -97,6 +97,15 @@ def _resolve_score_threshold(threshold: float | None, backend: str) -> float | N
     return None
 
 
+def _sequence_column(column: str | None, backend: str, nucleotide: bool) -> str:
+    """The table column sequences are read from: ``column``, or by default
+    AIRR's ``sequence`` for nucleotide input (``nucleotide`` or igblastn)
+    and ``sequence_aa`` otherwise."""
+    if column is not None:
+        return column
+    return "sequence" if nucleotide or backend == "igblastn" else "sequence_aa"
+
+
 def _validate_backend(backend: str) -> None:
     if backend not in valid_backends:
         raise ValueError(
@@ -395,7 +404,7 @@ def number(
     score_threshold: float | None = None,
     batch_size: int = 2_000,
     backend: str = "hmmer",
-    sequence_column: str = "sequence_aa",
+    sequence_column: str | None = None,
     nucleotide: bool = False,
 ) -> GracerResults:
     """
@@ -505,7 +514,8 @@ def number(
     )
     ncpu, species = call.ncpu, call.species
 
-    pairs = list(_iter_id_seq_pairs(sequences, sequence_column))
+    column = _sequence_column(sequence_column, backend, nucleotide)
+    pairs = list(_iter_id_seq_pairs(sequences, column))
     sequence_ids = [i for i, _ in pairs]
     seqs = [s for _, s in pairs]
     del pairs
@@ -648,7 +658,7 @@ def stream(
     score_threshold: float | None = None,
     batch_size: int = 2_000,
     backend: str = "hmmer",
-    sequence_column: str = "sequence_aa",
+    sequence_column: str | None = None,
     nucleotide: bool = False,
 ) -> Iterator[SequenceResult]:
     """
@@ -661,7 +671,7 @@ def stream(
       - a ``str`` / ``pathlib.Path`` pointing to a FASTA (.fa/.fasta/.faa/.fna,
         optionally .gz), AIRR TSV (.tsv), CSV (.csv), or Parquet (.parquet)
         file. Tabular inputs must contain a ``sequence_column`` column
-        (default ``sequence_aa``). Files are read record by record (FASTA)
+        (default ``sequence_aa``; ``sequence`` for nucleotide input). Files are read record by record (FASTA)
         or in chunks (tabular).
 
     Each result's ``sequence_id`` is set as :func:`number` sets it: the
@@ -690,7 +700,7 @@ def stream(
         nucleotide,
     )
     return _stream_iter(
-        _iter_id_seq_pairs(input, sequence_column),
+        _iter_id_seq_pairs(input, _sequence_column(sequence_column, backend, nucleotide)),
         call,
         assign_germline=assign_germline,
         assign_d_gene=assign_d_gene,

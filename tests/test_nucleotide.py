@@ -255,3 +255,45 @@ class TestOutput:
             (row,) = csv.DictReader(fh, delimiter="\t")
         assert (row["sequence"], row["rev_comp"]) == (READ, "T")
         assert row["sequence_aa"] == translate(READ, 0)
+
+
+class TestSequenceColumn:
+    """AIRR tables keep the read in ``sequence``, so nucleotide input reads
+    that column by default; amino-acid input still reads ``sequence_aa``."""
+
+    def test_file_and_dataframe(self, tmp_path):
+        import pandas as pd
+
+        from gracer import number_dataframe
+
+        table = tmp_path / "in.tsv"
+        pd.DataFrame({"sequence": [READ], "sequence_aa": [VH]}).to_csv(table, sep="\t", index=False)
+        (res,) = number(table, ncpu=1, nucleotide=True)
+        assert res.sequence == READ and res.frame == 0
+        (aa,) = number(table, ncpu=1)
+        assert aa.sequence == VH and aa.frame is None
+        df = number_dataframe(pd.DataFrame({"sequence": [READ]}), ncpu=1, nucleotide=True)
+        assert df.rev_comp.tolist() == [False]
+
+    def test_explicit_column_wins(self, tmp_path):
+        import pandas as pd
+
+        table = tmp_path / "in.csv"
+        pd.DataFrame({"read": [READ]}).to_csv(table, index=False)
+        (res,) = number(table, ncpu=1, nucleotide=True, sequence_column="read")
+        assert res.domains
+        with pytest.raises(ValueError, match="'sequence'"):
+            number(table, ncpu=1, nucleotide=True)
+
+    def test_cli_stdin(self, tmp_path):
+        from gracer.cli import app
+
+        out = tmp_path / "out.tsv"
+        tsv = f"sequence_id\tsequence\nr\t{READ}\n"
+        result = CliRunner().invoke(
+            app, ["annotate", "-", "-o", str(out), "--nucleotide"], input=tsv
+        )
+        assert result.exit_code == 0, result.output
+        with out.open(newline="") as fh:
+            (row,) = csv.DictReader(fh, delimiter="\t")
+        assert row["sequence"] == READ and row["annotated"] == "T"

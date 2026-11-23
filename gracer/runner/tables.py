@@ -12,13 +12,19 @@ from ..exceptions import GracerWarning
 from ..io import _check_not_input, _infer_output_format, _iter_id_seq_pairs
 from ..output.parallel_writer import _RowBatch, write_row_batches
 from ..output.writers import _row_batches, to_dataframe
-from .core import _stream_iter, _validate_call, _validate_top_germlines, stream
+from .core import (
+    _sequence_column,
+    _stream_iter,
+    _validate_call,
+    _validate_top_germlines,
+    stream,
+)
 from .pool import _count_input_sequences
 
 
 def number_dataframe(
     df: Any,
-    sequence_column: str = "sequence_aa",
+    sequence_column: str | None = None,
     annotate_regions: bool = False,
     ncpu: int | None = None,
     scheme: str = "imgt",
@@ -58,6 +64,7 @@ def number_dataframe(
     ``score_threshold``, ``ncpu``, ``batch_size``, etc.).
     """
     annotate_regions = annotate_regions or cdr_definition is not None
+    sequence_column = _sequence_column(sequence_column, backend, nucleotide)
     if sequence_column not in df.columns:
         raise ValueError(f"DataFrame must have a {sequence_column!r} column.")
 
@@ -138,7 +145,7 @@ def annotate(
     score_threshold: float | None = None,
     batch_size: int = 2_000,
     backend: str = "hmmer",
-    sequence_column: str = "sequence_aa",
+    sequence_column: str | None = None,
     annotate_regions: bool = False,
     nucleotide: bool = False,
     progress: "Callable[[int], None] | None" = None,
@@ -183,7 +190,7 @@ def annotate(
         nucleotide,
     )
 
-    pairs = _iter_id_seq_pairs(input, sequence_column)
+    pairs = _iter_id_seq_pairs(input, _sequence_column(sequence_column, backend, nucleotide))
     pool_holder: dict[str, Any] = {}
     batches: Iterator[_RowBatch]
     if backend in ("hmmer", "nw"):

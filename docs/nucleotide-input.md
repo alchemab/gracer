@@ -4,7 +4,7 @@
 
 ```bash
 gracer annotate reads.fasta --nucleotide -a -r -o out.tsv
-gracer annotate airr.tsv --nucleotide -c sequence -a      # AIRR table: the reads are in 'sequence'
+gracer annotate airr.tsv --nucleotide -a                 # AIRR table: reads from 'sequence'
 ```
 
 ```python
@@ -15,7 +15,7 @@ results[0].frame  # 0-2 forward, 3-5 reverse complement
 results[0].translation  # what the domains' start/end index
 ```
 
-As with `igblastn`, a TSV/CSV/Parquet input is read from `sequence_aa` unless `--sequence-column` names another column. `--backend igblastn` reads nucleotides already and ignores the flag; `igblastp` refuses it.
+A TSV/CSV/Parquet input is read from AIRR's `sequence` column, as on `igblastn`, unless `--sequence-column` names another. `--backend igblastn` reads nucleotides already and ignores the flag; `igblastp` refuses it.
 
 ## What it does
 

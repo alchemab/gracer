@@ -223,14 +223,17 @@ def annotate(
     ] = None,
     # ── Input / Output ──────────────────────────────────────────────
     sequence_column: Annotated[
-        str,
+        str | None,
         typer.Option(
             "--sequence-column",
             "-c",
-            help="Column name containing the sequences (amino acids, or reads with --nucleotide)",
+            help=(
+                "Column name containing the sequences. Default: 'sequence_aa', or "
+                "'sequence' for nucleotide input (--nucleotide or --backend igblastn)"
+            ),
             rich_help_panel="Input / Output",
         ),
-    ] = "sequence_aa",
+    ] = None,
     nucleotide: Annotated[
         bool,
         typer.Option(
@@ -418,6 +421,7 @@ def annotate(
                 _in_path = _in_path.with_suffix("")
             outfile = str(_in_path.with_name(f"{_in_path.stem}_gracer_output.tsv"))
 
+    from gracer.runner.core import _sequence_column
     from gracer.runner.tables import annotate as _annotate
 
     scheme_value = scheme.value
@@ -458,7 +462,9 @@ def annotate(
     # format detection; file paths flow through annotate() untouched.
     if input_file == "-":
         try:
-            source: str | Iterator[str] = _stdin_sequences(sequence_column)
+            source: str | Iterator[str] = _stdin_sequences(
+                _sequence_column(sequence_column, runner_backend, nucleotide)
+            )
         except _USER_ERRORS as e:
             _die(f"Cannot read input from stdin: {e}")
     else:

@@ -29,13 +29,13 @@ AIRR-schema numbering, germline assignment, and region extraction for antibody (
 
 | Argument | Description |
 | --- | --- |
-| `INPUT_FILE` | FASTA (`.fa`/`.fasta`/`.faa`/`.fna`[`.gz`]), AIRR TSV (`.tsv`[`.gz`]), CSV (`.csv`[`.gz`]), or Parquet (`.parquet`). TSV/CSV/Parquet files must contain a `sequence_aa` column. Omit (or pass `-`) to read FASTA or AIRR TSV from stdin (auto-detected: streams starting with `>` are parsed as FASTA, otherwise TSV). Input is read as UTF-8; a byte-order mark is ignored. |
+| `INPUT_FILE` | FASTA (`.fa`/`.fasta`/`.faa`/`.fna`[`.gz`]), AIRR TSV (`.tsv`[`.gz`]), CSV (`.csv`[`.gz`]), or Parquet (`.parquet`). TSV/CSV/Parquet files must contain a `sequence_aa` column (`sequence` for nucleotide input; see `--sequence-column`). Omit (or pass `-`) to read FASTA or AIRR TSV from stdin (auto-detected: streams starting with `>` are parsed as FASTA, otherwise TSV). Input is read as UTF-8; a byte-order mark is ignored. |
 
 ### Input / Output
 
 | Option | Description |
 | --- | --- |
-| `--sequence-column`, `-c` | Column name containing the sequences: amino acids, or reads with `--nucleotide` (default: `sequence_aa`) |
+| `--sequence-column`, `-c` | Column name containing the sequences (default: `sequence_aa`; `sequence` for nucleotide input, `--nucleotide` or `--backend igblastn`) |
 | `--nucleotide`, `-n` | Input is nucleotide reads: `hmmer`/`nw` translate each in six frames and number the best-scoring one, writing the read to `sequence` ([nucleotide-input.md](nucleotide-input.md)). Implied by `--backend igblastn`; not with `igblastp` |
 | `--outfile`, `-o` | Output file: AIRR TSV (`.tsv`[`.gz`]), AIRR CSV (`.csv`[`.gz`]), or Parquet (`.parquet`). Format is inferred from the extension. Pass `-` to write TSV to stdout. Default: `<input_stem>_gracer_output.tsv` next to the input file (e.g. `foo.csv` → `foo_gracer_output.tsv`); `gracer_output.tsv` when reading from stdin. |
 

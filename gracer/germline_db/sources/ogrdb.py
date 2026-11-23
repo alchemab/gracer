@@ -30,6 +30,7 @@ import json
 import re
 import warnings
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -280,29 +281,52 @@ def _resolve_set_version(
     set_name: str,
     version: str | int,
     pinned: dict[str, int] | None,
-) -> int | None:
+) -> int | str:
     """The version of one germline set to fetch: a pin from a resolved config,
-    else the newest (*version* "latest") or *version* itself. None, with a
-    warning, when OGRDB does not carry what was asked for."""
+    else the newest (*version* "latest") or *version* itself. When OGRDB does
+    not carry what was asked for, the warning to give instead: this runs in a
+    download thread, and the caller warns in set order."""
     if pinned and set_name in pinned:
         return pinned[set_name]
     available = {int(v) for v in get_germline_set_versions(gset_id)}
     if str(version).lower() == "latest":
         if not available:
-            warnings.warn(
-                f"No versions found for {set_name}; skipping", GracerWarning, stacklevel=3
-            )
-            return None
+            return f"No versions found for {set_name}; skipping"
         return max(available)
     if int(version) not in available:
-        warnings.warn(
+        return (
             f"Version {int(version)} not available for {set_name} "
-            f"(available: {sorted(available)}); skipping",
-            GracerWarning,
-            stacklevel=3,
+            f"(available: {sorted(available)}); skipping"
         )
-        return None
     return int(version)
+
+
+# Sets fetched at once. Each OGRDB request takes ~0.5 s however small its
+# reply, and a build makes up to three per set, one after another; the server
+# answers 8 in parallel in the time of one (list_available uses as many).
+_FETCH_WORKERS = 8
+
+
+def _download_set(
+    gset_id: str, set_name: str, version: str | int, pinned: dict[str, int] | None
+) -> tuple[int | str, list[dict[str, Any]], dict[str, str]]:
+    """One set's version (or the warning :func:`_resolve_set_version` gives),
+    allele descriptions and gapped V FASTA. Network only, so it is safe in a
+    thread; a failed fetch raises, which is fatal to the build: carrying on
+    would install a database missing the set."""
+    set_ver = _resolve_set_version(gset_id, set_name, version, pinned)
+    if isinstance(set_ver, str):
+        return set_ver, [], {}
+    data = get_germline_set(gset_id, str(set_ver))
+    allele_descs: list[dict[str, Any]] = data.get("GermlineSet", [{}])[0].get(
+        "allele_descriptions", []
+    )
+    # The gapped FASTA is the only source of V genes; without it the set
+    # would install with none.
+    gapped_nt: dict[str, str] = {}
+    if any(a.get("sequence_type") == "V" for a in allele_descs):
+        gapped_nt = _fetch_gapped_fasta(gset_id, str(set_ver))
+    return set_ver, allele_descs, gapped_nt
 
 
 def _strain_tag(strain: str) -> str:
@@ -409,6 +433,8 @@ def fetch_species(
     c_alleles: list[tuple[str, str, str, bool, str]] = []
     j_leftovers: dict[str, Counter[str]] = {}
 
+    # The sets to fetch, as (id, name, strain, locus, chain), in OGRDB's order.
+    jobs: list[tuple[str, str, str, str, str]] = []
     for gset_meta in all_sets:
         locus = gset_meta.get("locus", "")
         chain = LOCUS_TO_CHAIN.get(locus[:3])
@@ -428,24 +454,25 @@ def fetch_species(
             skipped.append((species_key, chain))
             seen_loci.add(locus)  # OGRDB has it, so no missing-locus warning
             continue
+        jobs.append((gset_id, set_name, subgroup, locus, chain))
 
-        set_ver = _resolve_set_version(gset_id, set_name, version, pinned_set_versions)
-        if set_ver is None:
+    # Downloaded in parallel, read in order below, so the output and its
+    # warnings do not depend on which reply came first. On a failure the
+    # queued downloads are cancelled and the first failing set's error raised.
+    pool = ThreadPoolExecutor(max_workers=max(1, min(_FETCH_WORKERS, len(jobs))))
+    try:
+        downloads = list(
+            pool.map(lambda job: _download_set(job[0], job[1], version, pinned_set_versions), jobs)
+        )
+    finally:
+        pool.shutdown(cancel_futures=True)
+
+    for (gset_id, set_name, subgroup, locus, chain), (set_ver, allele_descs, gapped_nt) in zip(
+        jobs, downloads
+    ):
+        if isinstance(set_ver, str):
+            warnings.warn(set_ver, GracerWarning, stacklevel=2)
             continue
-        ver = str(set_ver)
-
-        # Fetch the set JSON once; reuse for all gene types. A failure is
-        # fatal: carrying on would install a database missing the set.
-        data = get_germline_set(gset_id, ver)
-
-        gs = data.get("GermlineSet", [{}])[0]
-        allele_descs = gs.get("allele_descriptions", [])
-
-        # The gapped FASTA is the only source of V genes; without it the set
-        # would install with none, so a failed fetch is fatal.
-        gapped_nt: dict[str, str] = {}
-        if any(a.get("sequence_type") == "V" for a in allele_descs):
-            gapped_nt = _fetch_gapped_fasta(gset_id, ver)
 
         set_record_count = 0
         omitted: list[str] = []  # alleles with no usable sequence

@@ -1,8 +1,9 @@
 """
 Graphical abstract for the Bioinformatics Application Note.
 
-    Sequences ─▶ GRACER (number · call genes, pinned germlines) ─▶ AIRR-style table
-    [42,400 seq/s]        [<1 GB at any input size]        [0.3% frameshifted accepted]
+    Sequences ─▶ GRACER (number · call genes · CDR/FR, any germline DB, pinned)
+                 ─▶ AIRR table
+    [42,400 seq/s]        [<1 GB at any input size]        [0.3% out-of-frame J accepted]
 
 OUP's specification: 5:2 landscape, at least 5 x 2 in, sans-serif 12-16 pt,
 editable PDF, no caption. Drawn at 10 x 4 in with every font at 24 pt or
@@ -71,15 +72,16 @@ def main() -> None:
     ax.axis("off")
 
     # ── top row: the pipeline ────────────────────────────────────────────────
-    y0, h = 2.2, 1.6
+    y0, h = 2.0, 1.85
     yc = y0 + h / 2
-    box(ax, 0.25, y0 + 0.3, 2.1, h - 0.6, STAGE_COLOR, STAGE_EDGE)
-    ax.text(1.3, yc, "Sequences", ha="center", va="center", fontsize=26, color=INK)
-    arrow(ax, 2.4, 2.95, yc)
-    box(ax, 3.0, y0, 4.0, h, CORE_COLOR, CORE_EDGE, lw=3)
+    box(ax, 0.2, y0 + 0.35, 1.85, h - 0.7, STAGE_COLOR, STAGE_EDGE)
+    ax.text(1.125, yc, "Sequences", ha="center", va="center", fontsize=24, color=INK)
+    arrow(ax, 2.1, 2.6, yc)
+    box(ax, 2.65, y0, 4.7, h, CORE_COLOR, CORE_EDGE, lw=3)
+    cx = 2.65 + 4.7 / 2
     ax.text(
-        5.0,
-        y0 + h - 0.38,
+        cx,
+        y0 + h - 0.33,
         "GRACER",
         ha="center",
         va="center",
@@ -87,35 +89,36 @@ def main() -> None:
         weight="bold",
         color=CORE_EDGE,
     )
-    ax.text(5.0, yc - 0.08, "number · call genes", ha="center", va="center", fontsize=24, color=INK)
+    for dy, line in ((1.13, "number · call V(D)J genes"), (0.72, "annotate CDRs and FRs")):
+        ax.text(cx, y0 + dy, line, ha="center", va="center", fontsize=24, color=INK)
     ax.text(
-        5.0,
+        cx,
         y0 + 0.3,
-        "pinned germlines",
+        "any germline DB, pinned",
         ha="center",
         va="center",
         fontsize=24,
         color=DB_EDGE,
         weight="bold",
     )
-    arrow(ax, 7.05, 7.6, yc)
-    box(ax, 7.65, y0 + 0.3, 2.1, h - 0.6, STAGE_COLOR, STAGE_EDGE)
-    ax.text(8.7, yc, "AIRR-style\ntable", ha="center", va="center", fontsize=26, color=INK)
+    arrow(ax, 7.4, 7.9, yc)
+    box(ax, 7.95, y0 + 0.35, 1.85, h - 0.7, STAGE_COLOR, STAGE_EDGE)
+    ax.text(8.875, yc, "AIRR table", ha="center", va="center", fontsize=24, color=INK)
 
     # ── bottom row: three headline numbers (Table 2) ─────────────────────────
     tiles = (
         ("up to 42,400", ("sequences/s", "on a laptop CPU")),
         ("<1 GB", ("memory at any", "input size")),
-        ("0.3%", ("frameshifted", "accepted")),
+        ("0.3%", ("out-of-frame J", "accepted")),
     )
-    tw, gap, ty, th = 3.05, 0.175, 0.15, 1.85
+    tw, gap, ty, th = 3.05, 0.175, 0.15, 1.7
     for i, (big, lines) in enumerate(tiles):
         tx = 0.25 + i * (tw + gap)
         box(ax, tx, ty, tw, th, "white", STAGE_EDGE, lw=2)
         cx = tx + tw / 2
         ax.text(
             cx,
-            ty + th - 0.42,
+            ty + th - 0.4,
             big,
             ha="center",
             va="center",
@@ -126,7 +129,7 @@ def main() -> None:
         for j, line in enumerate(lines):
             ax.text(
                 cx,
-                ty + 0.78 - j * 0.42,
+                ty + 0.74 - j * 0.4,
                 line,
                 ha="center",
                 va="center",

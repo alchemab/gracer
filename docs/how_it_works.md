@@ -35,6 +35,26 @@ residue index), so Phase 2 does not depend on which one ran. The `igblastp` and
 `igblastn` backends call NCBI IgBLAST instead and skip Phase 2 (see
 [igblast.md](igblast.md)).
 
+## Concepts
+
+Three kinds of position run through the pipeline, and each belongs to one
+stage:
+
+- **IMGT state** (1–128): a column of the HMM's IMGT frame. Phase 1 emits one
+  per aligned residue, as a match on that state or an insertion after it; a
+  state the domain skips is a deletion. The state vector is the same 128 long
+  for every chain and backend, and it is internal: no output shows it.
+- **Scheme position** (`(111, "B")`, written `111B`): what Phase 2 assigns a
+  residue under `--scheme`. It starts from the IMGT state and is then
+  relabelled by the scheme's length rules, so an insertion state becomes an
+  insertion code and a CDR's positions follow its length, not the path the
+  aligner took. Even under IMGT, a CDR's scheme positions need not be its
+  residues' IMGT states. `numbering`, `mutate`, `v_mutations_aa` and
+  `v_numbering_start` all speak in scheme positions.
+- **Output column** (`1`, `2`, …, `111A`, …): one per scheme position, named
+  by its label and holding that position's residue, `-` for a gap or empty
+  where the read did not reach ([output-format.md](output-format.md)).
+
 ---
 
 ## Phase 1: Alignment Scan
@@ -45,7 +65,8 @@ residue index), so Phase 2 does not depend on which one ran. The `igblastp` and
 (`Homo_sapiens_H`, `Mus_musculus_K`, `Homo_sapiens_A`, …) with pyhmmer, from
 the germlines the build config names (see [build-config.md](build-config.md)).
 Each HMM models a V(D)J domain on the IMGT frame (128 match states for heavy
-chains, 127 for light). It is trained on every V joined to every J of its
+chains, 127 for light; the state vector is 128 long for both). It is trained
+on every V joined to every J of its
 species and chain, one allele per gene: the `*01` allele, or, where a set has
 none (OGRDB's temporary labels such as `IGKV-YZJK` carry no number), the
 lowest-numbered allele. Germline calls score every allele, not only these.

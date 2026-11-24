@@ -5,6 +5,7 @@ column-preservation and multi-domain row expansion semantics.
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 from _data import LYSOZYME, SCFV, VH, VL, run_python
@@ -759,6 +760,14 @@ class TestRunGracerFromFile:
         results = number(p, backend="nw")
         df = results.to_pandas(seq_ids=["overridden_1", "overridden_2"])
         assert list(df["sequence_id"]) == ["overridden_1", "overridden_2"]
+
+    def test_numpy_integer_seq_ids_keep_the_integer_column(self, tmp_path):
+        p = tmp_path / "in.fasta"
+        p.write_text(f">alpha\n{VH}\n>beta\n{VL}\n")
+        results = number(p, backend="nw")
+        df = results.to_pandas(seq_ids=np.arange(10, 12))
+        assert str(df["sequence_id"].dtype) == "Int64"
+        assert list(df["sequence_id"]) == [10, 11]
 
     def test_global_dedup_still_applied(self, tmp_path):
         # Same sequence twice: dedup on seq, results in 2 output rows

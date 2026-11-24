@@ -605,6 +605,17 @@ def main(
             if loaded:
                 nt_found.append((species, chain_type))
         _report_species_chains("NT sequences", nt_found)
+        # igblastn calls from V_nt, so it holds the V alleles V does: the
+        # filters drop the same records from both, but format_v_genes and
+        # read_alignment's residue checks drop some from V alone. Matched on
+        # the allele name: the two key their species differently.
+        for entry in list(v_nt_alignments):
+            in_v = {allele for _, allele in all_valignments.get(entry, {})}
+            kept = {key: seq for key, seq in v_nt_alignments[entry].items() if key[1] in in_v}
+            if kept:
+                v_nt_alignments[entry] = kept
+            else:
+                del v_nt_alignments[entry]
 
     write_germlines(
         all_valignments,

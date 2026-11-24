@@ -1358,7 +1358,9 @@ class TestPartialFlag:
 
     def test_nt_germlines_follow_the_build_filters(self, tmp_path):
         """The nucleotide germlines igblastn is built from used to keep the
-        pseudogenes and partial references the filters drop from V."""
+        pseudogenes and partial references the filters drop from V, and the
+        3'-partial references that stop before IMGT 104, which formatting
+        drops from V whatever the filters say."""
         import json
 
         from gracer.germline_db.alignments import formatting
@@ -1367,19 +1369,27 @@ class TestPartialFlag:
         codons[22] = codons[103] = "TGT"  # the conserved Cys at IMGT 23 and 104
         v_nt = "".join(codons)
         tail = " | | | | |324+0=324|{}| |"
-        fasta = "".join(
-            f">{acc}|IGHV1-1*{n}|Homo sapiens|{func}|V-REGION|1..324|324 nt|1"
-            + tail.format(partial)
-            + f"\n{v_nt}\n"
-            for acc, n, func, partial in (
-                ("A", "01", "F", " "),
-                ("B", "02", "P", " "),
-                ("C", "03", "F", "partial in 5'"),
-                ("D", "04", "ORF", " "),
+        fasta = (
+            "".join(
+                f">{acc}|IGHV1-1*{n}|Homo sapiens|{func}|V-REGION|1..324|324 nt|1"
+                + tail.format(partial)
+                + f"\n{v_nt}\n"
+                for acc, n, func, partial in (
+                    ("A", "01", "F", " "),
+                    ("B", "02", "P", " "),
+                    ("C", "03", "F", "partial in 5'"),
+                    ("D", "04", "ORF", " "),
+                )
             )
-        ) + (
-            ">E|IGHJ1*01|Homo sapiens|F|J-REGION|1..42|42 nt|1| | | | |42+0=42| | |\n"
-            "TGGGGTCAGGGTACCCTGGTGACCGTGAGCAGCGCCACCAAG\n"
+            + (
+                # Kept by the 5prime filter, but stops before the Cys at IMGT 104.
+                ">F|IGHV1-1*05|Homo sapiens|F|V-REGION|1..300|300 nt|1| | | | |300+0=300|partial in 3'| |\n"
+                f"{v_nt[:300]}\n"
+            )
+            + (
+                ">E|IGHJ1*01|Homo sapiens|F|J-REGION|1..42|42 nt|1| | | | |42+0=42| | |\n"
+                "TGGGGTCAGGGTACCCTGGTGACCGTGAGCAGCGCCACCAAG\n"
+            )
         )
         aa, nt = {}, {}
         _accumulate_buckets(fasta, None, aa, nt)

@@ -511,17 +511,23 @@ def write_row_batches(
                 if format_pool is not None
                 else (_format_part_job(j) for j in jobs)
             )
-            _write_formatted(
-                formatted,
-                outfile,
-                fmt,
-                sep.join(meta_cols + pos_cols),
-                compress,
-                parquet_schema(meta_cols, pos_cols).with_metadata(parquet_metadata or {})
-                if fmt == "parquet"
-                else None,
-                spiller.chunks,
-            )
+            try:
+                _write_formatted(
+                    formatted,
+                    outfile,
+                    fmt,
+                    sep.join(meta_cols + pos_cols),
+                    compress,
+                    parquet_schema(meta_cols, pos_cols).with_metadata(parquet_metadata or {})
+                    if fmt == "parquet"
+                    else None,
+                    spiller.chunks,
+                )
+            except BaseException:
+                # A part-written file would pass for a finished run.
+                if outfile != "-":
+                    Path(outfile).unlink(missing_ok=True)
+                raise
         finally:
             if format_pool is not None:
                 format_pool.terminate()

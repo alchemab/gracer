@@ -111,6 +111,8 @@ The filters govern every germline the build keeps: the amino-acid germlines that
 | `all` (or `true`) | Every partial reference, 3′-partial ones included. 3′-partial references only lack the end of FR3; dropping them removes most alpaca IGHV alleles (66 of 73 in GENE-DB 2026-09-14) |
 | `none` (or `false`) | Nothing |
 
+Whatever the value, a V reference that stops before IMGT 104 is dropped ([Germlines gapped outside the IMGT frame](#germlines-gapped-outside-the-imgt-frame)).
+
 ### Restricting chain types
 
 The optional `loci:` key on a species entry limits which chain types are downloaded: `IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD`. Omitting it includes every locus the source has for the species, TCR included; OGRDB carries IG loci only. Camelid and shark records labelled IGK or IGL are dropped even when named, since those species have no light-chain loci and such records are mislabelled upstream. A requested label and locus that ends up without both V and J genes builds no HMM, and the build warns about it.
@@ -175,6 +177,8 @@ The HMMs are trained on germlines gapped to IMGT positions 1–108, but not ever
 
 When most of a species/chain set's V alleles miss either conserved Cys, or (for IG chains) carry an internal framework gap outside IMGT's usual positions (10, 73, 81, 82), the build re-gaps that set: each V is aligned to a fixed V-only seed HMM (`germline_db/seed_v.hmm`, human IMGT/GENE-DB) and numbered with the IMGT scheme, which places CDR gaps by IMGT's length rules. The build prints which sets it re-gapped. Residues in an insertion column have no IMGT position and are left out of that allele's germline. Where IMGT's own gapping fills column 1, the allele is not 5'-partial, so its first residue stays on IMGT 1 even when the seed's alignment starts a few residues in (rabbit IGHV's IMGT 1, a salmonid IGHV's leading Gly, an FR1 the human seed does not recognise): the residues before IMGT 11 are laid on columns 1–10 along the seed's path, deleting columns only when there are fewer residues than columns and inserting a residue only when there are more. Sets already in the IMGT frame, and VNAR germlines, keep their gapping. The seed is fixed, so a lockfile rebuilds the same database whatever else it contains.
 
+V references that stop before IMGT 104 are dropped from the HMM and the germline references (`format_v_genes` in [formatting.py](../gracer/germline_db/alignments/formatting.py)), so they are never called. A read from one of them is called as the nearest complete allele, and the differences are reported as mutations. The build prints which alleles it dropped.
+
 ## Custom FASTA files
 
 `custom_fasta` adds your own germlines, one entry per FASTA file. Use `sequence_type: nt` for nucleotide or `aa` for amino acid; omit it to auto-detect:
@@ -200,7 +204,7 @@ custom_fasta:
 
 An entry that names no version gets the release this gracer version pins, as presets do: GENE-DB and V-QUEST releases bumped with each gracer release, so the same config on the same gracer builds the same database. `--latest` (`latest=True`) resolves those entries to the newest release instead; an explicit version wins either way. OGRDB versions each germline set on its own, so an unversioned OGRDB entry takes each set's newest version; the lockfile records the set versions used.
 
-- **OGRDB:** `version: N` pins every germline set to that integer version.
+- **OGRDB:** `version: N` fetches version N of every germline set; a set that has no version N is skipped with a warning.
 - **GENE-DB:** a global `version: "YYYY-MM-DD"` snapshot, or a `version:` key on one species entry, which overrides the global one.
 - A source block's `version:` also covers what a config's `presets:` list for that source; an entry's own `version:` still wins.
 - **V-QUEST:** `"latest"`, an IMGT release string (`"202631-1"`) or an archive date (`"YYYY-MM-DD"`). Pins go back to the archive's first harvest.

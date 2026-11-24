@@ -428,3 +428,65 @@ def test_a_plain_label_past_the_domain_clamps_to_its_end():
     assert numbering["1":"26"] == numbering[f"{first}" : "26"]
     assert numbering["100":"128"] == numbering["100" : f"{last}"]
     assert numbering["1":"1"] == [] and numbering["128":] == []
+
+
+@pytest.mark.parametrize("scheme", ["imgt", "kabat"])
+def test_sequence_index_finds_each_numbered_residue_in_the_input(scheme):
+    seq = "GGGG" + VH  # a leader, so the index is not the numbering's
+    res = number([seq], ncpu=1, scheme=scheme)[0]
+    d = res.domains[0]
+    for (pos, ins), aa in d.numbering:
+        label = f"{pos}{ins.strip()}"
+        i = d.sequence_index(label)
+        assert (i is None) if aa == "-" else (seq[i] == aa)
+    assert res.sequence_index("64") == d.sequence_index("64")
+    if scheme == "imgt":  # CDR2 INPS--NGGT: 64 is the second G
+        assert d.sequence_index("64") == seq.index("GGTNF") + 1
+    with pytest.raises(KeyError):
+        d.sequence_index("35Z")
+
+
+def test_sequence_index_mutates_only_that_position():
+    d = number([VH], ncpu=1, scheme="imgt")[0].domains[0]
+    i = d.sequence_index("64")
+    variant = number([VH[:i] + "A" + VH[i + 1 :]], ncpu=1, scheme="imgt")[0].numbering
+    assert [(a, b) for a, b in zip(d.numbering, variant) if a != b] == [
+        (((64, " "), "G"), ((64, " "), "A"))
+    ]
+
+
+def test_sequence_index_is_none_on_a_gap_and_a_keyerror_without_a_domain():
+    d = number([VH], ncpu=1, scheme="imgt")[0].domains[0]
+    assert d.numbering["60"] == "-" and d.sequence_index("60") is None
+    with pytest.raises(KeyError):
+        number(["AAAA"], ncpu=1)[0].sequence_index("64")
+
+
+def test_mutate_substitutes_by_scheme_position():
+    seq = "GGGG" + VH
+    res = number([seq], ncpu=1, scheme="imgt")[0]
+    variant = res.mutate({"64": "A", (27, " "): "W"})
+    changed = [(k, a, b) for k, (a, b) in enumerate(zip(seq, variant)) if a != b]
+    assert changed == [
+        (res.domains[0].sequence_index("27"), seq[res.domains[0].sequence_index("27")], "W"),
+        (res.domains[0].sequence_index("64"), "G", "A"),
+    ]
+    renumbered = number([variant], ncpu=1, scheme="imgt")[0].numbering
+    assert (renumbered["27"], renumbered["64"]) == ("W", "A")
+    assert res.mutate({}) == seq
+
+
+@pytest.mark.parametrize(
+    "mutations,domain,error",
+    [
+        pytest.param({"60": "A"}, 0, ValueError, id="gap"),
+        pytest.param({"35Z": "A"}, 0, KeyError, id="unlisted"),
+        pytest.param({"64": "AA"}, 0, ValueError, id="two_letters"),
+        pytest.param({"64": "-"}, 0, ValueError, id="not_an_amino_acid"),
+        pytest.param({"64": "A"}, 1, ValueError, id="no_such_domain"),
+    ],
+)
+def test_mutate_refuses_what_is_not_a_substitution(mutations, domain, error):
+    res = number([VH], ncpu=1, scheme="imgt")[0]
+    with pytest.raises(error):
+        res.mutate(mutations, domain=domain)

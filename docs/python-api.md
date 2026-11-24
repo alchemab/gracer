@@ -64,6 +64,7 @@ One per input sequence.
 | `top_score` | Best score any profile gave the sequence, before the threshold; 0.0 on the igblast backends |
 | `hit_table` | The aligner's hits, one dict each with `id` (the profile), `description`, `evalue`, `bitscore`, `bias` and the 0-based, half-open `query_start` / `query_end`. On `hmmer`, every profile hit above the threshold in e-value order, overlapping ones included; on `nw`, one per domain found, N to C, adding `species` and `chain_type` (`evalue` is NaN, `bias` 0); empty on the igblast backends |
 | `nucleotide` | True on `igblastn` |
+| `mutate(mutations, domain=0)` | `sequence` with residues substituted by scheme position, `{"64": "A", "111B": "Y"}`, in `domains[domain]`; returns the variant string. `KeyError` for a position the numbering does not list, `ValueError` for a gap position (filling it is an insertion) or a replacement that is not one amino-acid letter |
 
 A sequence that is missing (an empty table cell, `None`) or holds a character outside the amino-acid alphabet (letters in either case and `*` for a stop) is not aligned and has no domains: a digit, whitespace, the gap marks `-`, `.` and `~`, and `_`, which some tools write for a stop (write it as `*`). Such a sequence also issues a [`GracerWarning`](#warnings-and-errors). Whitespace counts as such a character in a list item or a table cell. Only FASTA input has whitespace removed, since its sequences may be wrapped over several lines.
 
@@ -75,7 +76,8 @@ One numbered variable domain.
 
 | Attribute | Type | Description |
 | --- | --- | --- |
-| `numbering` | `list` | `[((pos, ins_code), aa), ...]` from the first numbered residue to the last; a skipped position inside that stretch is a gap, `aa == "-"` |
+| `numbering` | `list` | `[((pos, ins_code), aa), ...]` from the first numbered residue to the last; a skipped position inside that stretch is a gap, `aa == "-"`. Also indexed and sliced by scheme position: `numbering["111B"]`, `numbering["105":"117"]` ([examples](#examples)) |
+| `sequence_index(label)` | `int \| None` | Index in `sequence` of the residue at scheme position `label` (`"64"`, `"111B"`), to edit the sequence by its numbering; `None` for a gap, `KeyError` for a position the numbering does not list |
 | `start` / `end` | `int` | 0-based inclusive slice of the domain in `sequence` |
 | `chain_type` | `str` | `H`, `K`, `L`, `A`, `B`, `G`, `D` |
 | `species` | `str` | Species of the best-scoring HMM; for the germline's species use `v_call_species` |
@@ -159,6 +161,10 @@ numbering.get("111B")  # None if absent
 "111B" in numbering
 numbering["105":"117"]  # pairs from 105 to 117, both included, in numbering order
 numbering[0]  # an int still indexes the list: ((1, " "), "Q")
+
+# variants by scheme position (substitutions only; number them to read theirs)
+variant = results[0].mutate({"64": "A", "111B": "Y"})  # domain=1 for an scFv's second
+results[0].domains[0].sequence_index("64")  # the residue's index in the sequence
 
 # to a DataFrame / file
 results.to_pandas(annotate_regions=True).to_csv("numbered.csv", index=False)

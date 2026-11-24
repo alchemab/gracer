@@ -4,6 +4,7 @@ from typing import (
     Any,
     Generic,
     Iterator,
+    Mapping,
     NoReturn,
     TypedDict,
     TypeVar,
@@ -15,7 +16,8 @@ import numpy.typing as npt
 
 from .annotation.germline import _D_CHAINS, GermlineHit
 from .annotation.vhh_score import compute_vhh_score
-from .numbering.compact import GAP_BYTE, NumberingList, _CompactNumbering
+from .numbering import unalignable_chars
+from .numbering.compact import GAP_BYTE, NumberingList, _CompactNumbering, _label_key
 from .output.regions import (
     REGION_LABELS,
     extract_regions,
@@ -224,6 +226,20 @@ class DomainResult:
     _cached_real_pos: npt.NDArray[np.int64] | None = field(
         default=None, init=False, repr=False, compare=False
     )
+
+    def sequence_index(self, label: str | tuple[int, str]) -> int | None:
+        """The 0-based index in the input sequence of the residue at scheme
+        position ``label`` (``"64"``, ``"111B"`` or ``(111, "B")``), for
+        editing the sequence by its numbering; None when the numbering lists
+        the position as a gap. Raises KeyError when it does not list it."""
+        key = _label_key(label)
+        i = self.start
+        if i is not None:
+            for pc, aa in self.numbering:
+                if pc == key:
+                    return None if aa == "-" else i
+                i += aa != "-"
+        raise KeyError(label)
 
     def _real_positions(self) -> npt.NDArray[np.int64]:
         """Positions that carry a residue (gaps excluded), in numbering order,
@@ -645,7 +661,7 @@ class SequenceResult:
     # writers put it in AIRR ``sequence`` rather than ``sequence_aa``.
     nucleotide: bool = False
 
-    def _domain0(self) -> "DomainResult | None":
+    def _domain0(self, stacklevel: int = 4) -> "DomainResult | None":
         if len(self.domains) > 1:
             import warnings
 
@@ -655,9 +671,41 @@ class SequenceResult:
                 "SequenceResult has multiple domains; convenience property returns domains[0]. "
                 "Iterate .domains for full coverage.",
                 UserWarning,
-                stacklevel=4,  # warn ← _domain0 ← _read ← __get__ ← caller
+                stacklevel=stacklevel,  # warn ← _domain0 ← _read ← __get__ ← caller
             )
         return self.domains[0] if self.domains else None
+
+    def mutate(self, mutations: Mapping[str | tuple[int, str], str], domain: int = 0) -> str:
+        """``sequence`` with residues substituted by scheme position:
+        ``mutate({"64": "A", "111B": "Y"})`` on ``domains[domain]``. Returns
+        the variant only; number it to read its numbering.
+
+        Raises KeyError for a position the domain's numbering does not list,
+        ValueError for a gap position (filling one is an insertion), for a
+        replacement that is not one amino-acid letter, or for a result with
+        no such domain or a nucleotide sequence."""
+        if self.nucleotide:
+            raise ValueError("cannot mutate a nucleotide sequence by its numbering")
+        if not 0 <= domain < len(self.domains):
+            raise ValueError(f"no numbered domain {domain} (the result has {len(self.domains)})")
+        d = self.domains[domain]
+        residues = list(self.sequence)
+        for label, aa in mutations.items():
+            if not isinstance(aa, str) or len(aa) != 1 or unalignable_chars(aa):
+                raise ValueError(f"{label}: {aa!r} is not one amino-acid letter")
+            i = d.sequence_index(label)
+            if i is None:
+                raise ValueError(f"{label} is a gap in this domain: filling it is an insertion")
+            residues[i] = aa
+        return "".join(residues)
+
+    def sequence_index(self, label: str | tuple[int, str]) -> int | None:
+        """:meth:`DomainResult.sequence_index` of ``domains[0]``; KeyError
+        without a domain."""
+        d = self._domain0(stacklevel=3)
+        if d is None:
+            raise KeyError(label)
+        return d.sequence_index(label)
 
     numbering = _FromDomain0["NumberingList | _CompactNumbering"]()
     chain_type = _FromDomain0[str]()

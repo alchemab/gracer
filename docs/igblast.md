@@ -58,7 +58,7 @@ The translation runs from the V start, in the V frame, to the end of the sequenc
 | Germline calls | V, J, D, C | V, J | V, D, J, with nucleotide identities |
 | Regions | From the numbering, any CDR definition | IgBLAST's V annotation for `-organism`; CDR3, FWR4 and junction from the J hit's W/F-G-x-G motif, ending with its alignment | IgBLAST's annotation; CDR3, FWR4 and junction from the J auxiliary file the build writes |
 | Nucleotide AIRR fields | `sequence`, `rev_comp`, `junction` with `--nucleotide`; no alignments | None | `sequence`, `rev_comp`, `sequence_alignment`, `germline_alignment`, CIGARs and `junction`, from IgBLAST |
-| Scores | Bit-score / NW score | BLAST bit-score and e-value of the V hit | `0.0` placeholders |
+| Scores | Bit-score / NW score | BLAST bit-score and e-value of the V hit | IgBLAST's `v_score` and `v_support`: nucleotide bit-score and e-value of the V alignment |
 | External binaries | None | `igblastp` | `igblastn` |
 
 Options that act on numbering (`--scheme`, `--cdr-definition`, `--score-threshold`, `--fill-fwr1`, `--mutations`) are ignored by the igblast backends.

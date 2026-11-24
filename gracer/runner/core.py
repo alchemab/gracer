@@ -18,6 +18,7 @@ from .._parallel import available_cpus
 from ..annotation.germline import GermlineHit, _ensure_loaded
 from ..io import _iter_id_seq_pairs, _missing_input
 from ..models import DomainResult, GermlinesDict, GracerResults, SequenceResult
+from ..nucleotide import FrameChooser, FrameMeta
 from ..numbering._numba import refuse_numba_config
 from ..output.parallel_writer import _row_batch, _rows_from_results
 from .domains import (
@@ -34,6 +35,7 @@ from .notices import (
     _maybe_notify_nucleotide,
     _maybe_notify_unalignable,
     _maybe_notify_unnumbered,
+    _maybe_notify_untranslatable,
     _maybe_warn_db_version,
     _maybe_warn_empty_filter,
     _maybe_warn_no_c_genes,
@@ -95,6 +97,15 @@ def _resolve_score_threshold(threshold: float | None, backend: str) -> float | N
     return None
 
 
+def _sequence_column(column: str | None, backend: str, nucleotide: bool) -> str:
+    """The table column sequences are read from: ``column``, or by default
+    AIRR's ``sequence`` for nucleotide input (``nucleotide`` or igblastn)
+    and ``sequence_aa`` otherwise."""
+    if column is not None:
+        return column
+    return "sequence" if nucleotide or backend == "igblastn" else "sequence_aa"
+
+
 def _validate_backend(backend: str) -> None:
     if backend not in valid_backends:
         raise ValueError(
@@ -145,6 +156,9 @@ class _Call(NamedTuple):
     chains: frozenset[str]
     # Resolved to the backend's default (None on nw and igblast).
     score_threshold: float | None
+    # hmmer/nw translate each read and number its best frame (see
+    # gracer.nucleotide); False on igblast, which reads nucleotides itself.
+    nucleotide: bool = False
 
 
 def _validate_call(
@@ -157,12 +171,18 @@ def _validate_call(
     batch_size: int,
     ncpu: int | None,
     score_threshold: float | None = None,
+    nucleotide: bool = False,
 ) -> _Call:
     """Check and resolve a call's options and check its input path before any
     input is read, so a typo fails at once rather than after a large file has
     been scanned or the germline data has loaded. Each option is read here
     only: ``restrict`` may be a one-shot iterator."""
     _validate_backend(backend)
+    if nucleotide and backend == "igblastp":
+        raise ValueError(
+            "nucleotide=True needs the hmmer, nw or igblastn backend; igblastp "
+            "takes amino-acid input."
+        )
     _validate_batch_size(batch_size)
     cpus = _resolve_ncpu(ncpu)
     explicit = _as_chain_set(restrict)
@@ -187,7 +207,17 @@ def _validate_call(
     # Last: it loads the germline data, or fails when there is no database,
     # which would hide any mistake above.
     canonical = _canonical_species(species)
-    return _Call(backend, cpus, canonical, explicit, scheme, cdr_definition, chains, threshold)
+    return _Call(
+        backend,
+        cpus,
+        canonical,
+        explicit,
+        scheme,
+        cdr_definition,
+        chains,
+        threshold,
+        nucleotide and backend in ("hmmer", "nw"),
+    )
 
 
 def _igblast_runner(backend: str) -> Callable[..., list[SequenceResult]]:
@@ -250,6 +280,7 @@ def _for_input(
         unnumbered_domains=result.unnumbered_domains,
         sequence_id=sequence_id,
         nucleotide=result.nucleotide,
+        frame=result.frame,
     )
 
 
@@ -289,6 +320,36 @@ def _dedup_batch(batch: list[str]) -> tuple[list[tuple[str, str]], list[int]]:
             unique_seqs.append((str(idx), s))
         batch_to_unique.append(idx)
     return unique_seqs, batch_to_unique
+
+
+def _input_notices(ids: list[int], seqs: list[str], nucleotide: bool) -> None:
+    """The input-alphabet notices :func:`number` issues: for reads under
+    ``nucleotide``, for amino-acid sequences otherwise."""
+    if nucleotide:
+        _maybe_notify_untranslatable(ids, seqs)
+    else:
+        _maybe_notify_unalignable(ids, seqs)
+        _maybe_notify_nucleotide(ids, seqs)
+
+
+def _frame_chooser(call: _Call, opts: _NumberOpts) -> FrameChooser | None:
+    """The run's frame chooser under ``nucleotide``, None otherwise. Its
+    J-tail trim is off when C genes are called, since they read the tail."""
+    if not call.nucleotide:
+        return None
+    from ..nucleotide import frame_chooser
+
+    return frame_chooser(opts.species, opts.restrict, trim=not opts.assign_c_gene)
+
+
+def _translated(
+    choose: FrameChooser | None, named: list[tuple[str, str]], ncpu: int
+) -> tuple[list[tuple[str, str]], FrameMeta | None]:
+    """``named`` as the backend aligns it: each read's best-frame translation
+    and the frames chosen, under ``nucleotide``; unchanged otherwise."""
+    if choose is None:
+        return named, None
+    return choose(named, ncpu)
 
 
 def _prepare_run(
@@ -343,7 +404,8 @@ def number(
     score_threshold: float | None = None,
     batch_size: int = 2_000,
     backend: str = "hmmer",
-    sequence_column: str = "sequence_aa",
+    sequence_column: str | None = None,
+    nucleotide: bool = False,
 ) -> GracerResults:
     """
     Accepts amino-acid sequence strings, or a ``str`` / ``pathlib.Path`` pointing
@@ -420,6 +482,17 @@ def number(
     is left out (counted in ``unnumbered_domains``), as under a non-IMGT
     scheme. Ignored by igblast backends.
 
+    ``nucleotide=True`` reads the input as nucleotide reads on ``hmmer`` and
+    ``nw``: each is translated in its six frames, cut 20 residues past its
+    last J motif (W/F-G/A-x-G, then FWR4's L/V/I/F; not under ``assign_c_gene``, which reads the
+    constant region), and numbered in the frame that scores best against the
+    profiles. Each result's ``sequence`` is the read, ``frame`` the frame
+    (3-5 on the reverse complement) and ``translation`` the sequence its
+    domains' ``start``/``end`` index. The length cap counts nucleotides. A
+    read with a character outside the IUPAC nucleotide codes is left
+    unannotated. ``igblastn`` reads nucleotides anyway; ``igblastp`` raises.
+    See docs/nucleotide-input.md.
+
     ``batch_size`` is the batch the serial ``nw`` path aligns at a time. The
     ``hmmer`` backend scans every unique sequence in one call (pyhmmer threads
     it), and a pool takes the whole input in one dispatch: number() keeps
@@ -437,15 +510,17 @@ def number(
         batch_size,
         ncpu,
         score_threshold,
+        nucleotide,
     )
     ncpu, species = call.ncpu, call.species
 
-    pairs = list(_iter_id_seq_pairs(sequences, sequence_column))
+    column = _sequence_column(sequence_column, backend, nucleotide)
+    pairs = list(_iter_id_seq_pairs(sequences, column))
     sequence_ids = [i for i, _ in pairs]
     seqs = [s for _, s in pairs]
     del pairs
     # Every backend leaves these unaligned (numbering.is_alignable).
-    too_long = _count_too_long(seqs, backend)
+    too_long = _count_too_long(seqs, backend, call.nucleotide)
 
     if backend in ("igblastp", "igblastn"):
         ig_results = _run_igblast(backend, sequence_ids, seqs, species, call.restrict, ncpu)
@@ -467,6 +542,7 @@ def number(
     _t_hmm = time.perf_counter()
     unique_results: list[SequenceResult] = []
     pre_profiles = _preclass_profiles(backend, species, restrict)
+    choose = _frame_chooser(call, opts)
 
     # number() knows the whole input, so it can size the pool to it rather than
     # gating a jump to ncpu; a width of 1 means the serial path below. With a
@@ -476,29 +552,29 @@ def number(
     # over-subscribed 4× the pool width; see _hmm_pool_batch.
     pool_width = _pool_width(n_unique, ncpu, backend)
     if pool_width <= 1:
-        _maybe_notify_unalignable(sequence_ids, seqs)
-        _maybe_notify_nucleotide(sequence_ids, seqs)
+        _input_notices(sequence_ids, seqs, call.nucleotide)
         # pyhmmer threads its own scan, so hmmer takes the whole input in one
         # call; the nw kernel is single-threaded and runs batch by batch.
         serial_batch = max(1, n_unique) if backend == "hmmer" else batch_size
         for batch_seqs in map(list, batched(all_named, serial_batch)):
+            aligned, nt_meta = _translated(choose, batch_seqs, ncpu)
             unique_results.extend(
                 _align_and_number_serial(
-                    batch_seqs,
+                    aligned,
                     backend,
                     pre_profiles,
                     ncpu,
                     score_threshold,
                     opts,
+                    nt_meta,
                 )
             )
     else:
         initializer, initargs = _pool_init_for(backend, species, restrict)
         with _POOL_CTX.Pool(pool_width, initializer=initializer, initargs=initargs) as pool:
             # Checked while the workers import, rather than before spawning them.
-            _maybe_notify_unalignable(sequence_ids, seqs)
-            _maybe_notify_nucleotide(sequence_ids, seqs)
-            if backend == "nw":
+            _input_notices(sequence_ids, seqs, call.nucleotide)
+            if backend == "nw" and choose is None:
                 with _gc_paused():
                     unique_results = _nw_pool_batch(
                         all_named,
@@ -507,6 +583,21 @@ def number(
                         score_threshold,
                         opts,
                     )()
+            elif backend == "nw":
+                # Nucleotide reads: choose frames and queue one slice per
+                # worker in turn, as hmmer pre-classifies below, so the
+                # workers start on the first slice while the parent
+                # translates the rest. Choosing every frame first left the
+                # pool idle for ~1 s per 20k reads.
+                slice_len = max(1, math.ceil(len(all_named) / pool_width))
+                nw_collectors = []
+                for i in range(0, len(all_named), slice_len):
+                    aligned, nt_meta = _translated(choose, all_named[i : i + slice_len], ncpu)
+                    nw_collectors.append(
+                        _nw_pool_batch(aligned, pool, 4, score_threshold, opts, None, nt_meta)
+                    )
+                with _gc_paused():
+                    unique_results = [r for collect in nw_collectors for r in collect()]
             else:
                 # Only nw leaves its default unresolved (None); hmmer's is 80.
                 assert score_threshold is not None
@@ -514,26 +605,31 @@ def number(
                 # than classifying every sequence before queueing any: the
                 # workers start on the first slice while the parent classifies
                 # the rest. Four chunks per slice keeps the over-subscription.
+                # A nucleotide slice has its frames chosen the same way.
                 slice_len = max(1, math.ceil(len(all_named) / pool_width))
-                collectors = [
-                    _hmm_pool_batch(
-                        all_named[i : i + slice_len],
-                        pool,
-                        ncpu,
-                        4,
-                        pre_profiles,
-                        score_threshold,
-                        opts,
+                collectors = []
+                for i in range(0, len(all_named), slice_len):
+                    aligned, nt_meta = _translated(choose, all_named[i : i + slice_len], ncpu)
+                    collectors.append(
+                        _hmm_pool_batch(
+                            aligned,
+                            pool,
+                            ncpu,
+                            4,
+                            pre_profiles,
+                            score_threshold,
+                            opts,
+                            None,
+                            nt_meta,
+                        )
                     )
-                    for i in range(0, len(all_named), slice_len)
-                ]
                 with _gc_paused():
                     unique_results = [r for collect in collectors for r in collect()]
 
     logger.debug("Alignment and numbering took %.3fs", time.perf_counter() - _t_hmm)
 
     _maybe_notify_unnumbered(unique_results, scheme)
-    _notify_too_long(too_long, backend)
+    _notify_too_long(too_long, backend, call.nucleotide)
 
     # Pooled results were all unpickled in this process; expanding them to
     # input order allocates as much again, so it gets the same GC guard.
@@ -562,7 +658,8 @@ def stream(
     score_threshold: float | None = None,
     batch_size: int = 2_000,
     backend: str = "hmmer",
-    sequence_column: str = "sequence_aa",
+    sequence_column: str | None = None,
+    nucleotide: bool = False,
 ) -> Iterator[SequenceResult]:
     """
     Generator variant of :func:`number`. Yields one SequenceResult per input
@@ -574,7 +671,7 @@ def stream(
       - a ``str`` / ``pathlib.Path`` pointing to a FASTA (.fa/.fasta/.faa/.fna,
         optionally .gz), AIRR TSV (.tsv), CSV (.csv), or Parquet (.parquet)
         file. Tabular inputs must contain a ``sequence_column`` column
-        (default ``sequence_aa``). Files are read record by record (FASTA)
+        (default ``sequence_aa``; ``sequence`` for nucleotide input). Files are read record by record (FASTA)
         or in chunks (tabular).
 
     Each result's ``sequence_id`` is set as :func:`number` sets it: the
@@ -591,10 +688,19 @@ def stream(
     # below runs nothing until it is consumed, and counting a file reads it.
     _validate_top_germlines(top_germlines)
     call = _validate_call(
-        input, backend, scheme, restrict, cdr_definition, species, batch_size, ncpu, score_threshold
+        input,
+        backend,
+        scheme,
+        restrict,
+        cdr_definition,
+        species,
+        batch_size,
+        ncpu,
+        score_threshold,
+        nucleotide,
     )
     return _stream_iter(
-        _iter_id_seq_pairs(input, sequence_column),
+        _iter_id_seq_pairs(input, _sequence_column(sequence_column, backend, nucleotide)),
         call,
         assign_germline=assign_germline,
         assign_d_gene=assign_d_gene,
@@ -687,10 +793,12 @@ def _stream_iter(
             yield _row_batch(unique_out, ids, batch_to_unique)
 
     pre_profiles = _preclass_profiles(backend, species, restrict)
+    choose = _frame_chooser(call, opts)
 
     def _pool_dispatch(
         unique_seqs: list[tuple[str, str]],
         pool: _GrowingPool,
+        nt_meta: FrameMeta | None,
     ) -> Callable[[], Any]:
         if backend == "hmmer":
             assert score_threshold is not None  # resolved to 80; only nw's is None
@@ -705,6 +813,7 @@ def _stream_iter(
                 score_threshold,
                 opts,
                 _emit_rows,
+                nt_meta,
             )
         return _nw_pool_batch(
             unique_seqs,
@@ -713,6 +822,7 @@ def _stream_iter(
             score_threshold,
             opts,
             _emit_rows,
+            nt_meta,
         )
 
     # The pool is sized from max(_total_hint, unique sequences seen so far).
@@ -734,12 +844,19 @@ def _stream_iter(
         for items in batched(pairs, batch_size):
             ids = [i for i, _ in items]
             batch = [s for _, s in items]
-            too_long += _count_too_long(batch, backend)
-            if not unalignable_warned:
-                unalignable_warned = _maybe_notify_unalignable(ids, batch)
-            if not nucleotide_warned:
-                nucleotide_warned = _maybe_notify_nucleotide(ids, batch)
+            too_long += _count_too_long(batch, backend, call.nucleotide)
+            if call.nucleotide:
+                if not unalignable_warned:
+                    unalignable_warned = _maybe_notify_untranslatable(ids, batch)
+            else:
+                if not unalignable_warned:
+                    unalignable_warned = _maybe_notify_unalignable(ids, batch)
+                if not nucleotide_warned:
+                    nucleotide_warned = _maybe_notify_nucleotide(ids, batch)
             unique_seqs, batch_to_unique = _dedup_batch(batch)
+            # Each read's frame is chosen here, in the parent, so the next
+            # batch's overlaps the workers' compute as pre-classifying does.
+            unique_seqs, nt_meta = _translated(choose, unique_seqs, ncpu)
             seen_unique += len(unique_seqs)
             width = _pool_width(max(hint, seen_unique), ncpu, backend)
             if pool is None and width > 1:
@@ -750,7 +867,7 @@ def _stream_iter(
             elif pool is not None and seen_unique > hint:
                 _grow_stream_pool(pool, seen_unique, ncpu, backend)
             if pool is not None:
-                queued = (_pool_dispatch(unique_seqs, pool), batch, batch_to_unique, ids)
+                queued = (_pool_dispatch(unique_seqs, pool, nt_meta), batch, batch_to_unique, ids)
                 if pending is not None:
                     collect, p_batch, p_to_unique, p_ids = pending
                     yield from _finish(collect(), p_batch, p_to_unique, p_ids)
@@ -765,13 +882,14 @@ def _stream_iter(
                 ncpu,
                 score_threshold,
                 opts,
+                nt_meta,
             )
             unique_out = results if _emit_rows is None else _rows_from_results(results, _emit_rows)
             yield from _finish(unique_out, batch, batch_to_unique, ids)
         if pending is not None:
             collect, p_batch, p_to_unique, p_ids = pending
             yield from _finish(collect(), p_batch, p_to_unique, p_ids)
-        _notify_too_long(too_long, backend)
+        _notify_too_long(too_long, backend, call.nucleotide)
     finally:
         # Generators can be abandoned mid-iteration; terminate() matches what
         # `with Pool(...)` would have done on exit. When the pool was handed

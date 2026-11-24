@@ -798,3 +798,53 @@ class TestMissingDatabaseHints:
         (db / "database.json").write_text('{"V": {}}')
         monkeypatch.setattr(igblast._ncbi, "find_tool", lambda _t: None)
         assert "--backend igblastp" in igblast._missing_db_hint(nucleotide=True)
+
+
+class TestPassesFollowTheDatabase:
+    """The Ig and TCR passes each ran whenever restrict allowed them, so an
+    antibody-only database paid for a TCR pass that could find nothing:
+    igblastn on 20k 10x reads took 79.6 s against 44.5 s for the Ig pass."""
+
+    V = (
+        ">Homo_sapiens_IGHV1-18*01\nCAG\n"
+        ">Mus_musculus_TRAV14/DV4*01\nCAG\n"
+        ">Vicugna_pacos_IGHV3S1*01\nCAG\n"
+    )
+
+    def test_db_chains(self, tmp_path):
+        import os
+
+        from gracer.annotation import igblast
+
+        assert igblast._db_chains(tmp_path, None) is None
+        (tmp_path / "V.fasta").write_text(self.V)
+        assert igblast._db_chains(tmp_path, None) == {"H", "A"}
+        assert igblast._db_chains(tmp_path, ["Mus musculus"]) == {"A"}
+        assert igblast._db_chains(tmp_path, ["Vicugna pacos"]) == {"H"}
+        # A rebuilt database is read again, not served from the cache.
+        (tmp_path / "V.fasta").write_text(">Homo_sapiens_TRBV2*01\nCAG\n")
+        st = (tmp_path / "V.fasta").stat()
+        os.utime(tmp_path / "V.fasta", ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
+        assert igblast._db_chains(tmp_path, None) == {"B"}
+
+    @pytest.mark.parametrize(
+        ("available", "restrict", "passes"),
+        [
+            (None, None, ["Ig", "TCR"]),
+            (frozenset({"H", "K", "L"}), None, ["Ig"]),
+            (frozenset({"A", "B"}), None, ["TCR"]),
+            (frozenset({"H", "A"}), frozenset({"A"}), ["TCR"]),
+            (frozenset({"H"}), frozenset({"B"}), []),
+        ],
+    )
+    def test_fan_out_runs_only_what_can_hit(self, available, restrict, passes):
+        from gracer.annotation import igblast
+
+        ran = []
+
+        def run_once(fasta, seqtype):
+            ran.append(seqtype)
+            return {}
+
+        igblast._fan_out([("0", "QVQLVQSG")], 1, ".faa", restrict, run_once, available=available)
+        assert ran == passes

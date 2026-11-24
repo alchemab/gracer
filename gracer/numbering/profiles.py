@@ -388,6 +388,30 @@ def scan_targets(
     return _scan_targets_from_scores(scores, seq_lens, profiles, _bucket_columns(profiles))
 
 
+def best_ungapped_scores(
+    seqs: list[str], pssms: np.ndarray, lengths: np.ndarray, ncpu: int = 1
+) -> np.ndarray:
+    """Each sequence's best ungapped score over the stacked profiles
+    (:func:`_stack_pssms`), in numpy under the budget :func:`scan_targets`
+    keeps, else with the numba kernel. Nucleotide input picks its frame
+    with it. The budget counts padded cells, since the numpy scorer pads
+    every sequence to the longest: a batch of many short reads must not
+    allocate (profiles x sequences x profile length) per residue."""
+    global _numpy_cells_spent
+    encs = [_encode(s) for s in seqs]
+    longest = max((len(e) for e in encs), default=0)
+    cells = len(encs) * longest * len(lengths)
+    if _numpy_cells_spent + cells > _NUMPY_PRECLASS_BUDGET_CELLS or _numba_scorer_loaded():
+        from .profile_nw import ungapped_scores
+
+        scores = ungapped_scores(encs, pssms, lengths, ncpu)
+    else:
+        _numpy_cells_spent += cells
+        scores = _ungapped_scores_numpy(encs, pssms, lengths)
+    out: np.ndarray = scores.max(axis=1) if len(encs) else np.zeros(0, dtype=np.float32)
+    return out
+
+
 def _bucket_columns(profiles: list[Profile]) -> list[tuple[str, np.ndarray]]:
     cols: dict[str, list[int]] = defaultdict(list)
     for i, p in enumerate(profiles):

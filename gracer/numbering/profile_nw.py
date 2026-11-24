@@ -206,6 +206,25 @@ def predict_scan_targets(
     return [r for part in map_chunks(_chunk_classify, seqs, ncpu) for r in part]
 
 
+def ungapped_scores(
+    encs: list[np.ndarray], pssms: np.ndarray, lengths: np.ndarray, ncpu: int = 1
+) -> np.ndarray:
+    """(sequences, profiles) ungapped scores of encoded sequences against
+    the stacked profiles, over ``ncpu`` threads. See
+    ``profiles.best_ungapped_scores``, which calls it past its numpy budget."""
+    _maybe_notify_jit_compile("_ungapped_scores_batch")
+
+    def _chunk(part: list[np.ndarray]) -> np.ndarray:
+        offsets = np.zeros(len(part) + 1, dtype=np.int64)
+        np.cumsum([len(e) for e in part], out=offsets[1:])
+        flat = np.concatenate(part) if part else np.empty(0, dtype=np.int32)
+        out: np.ndarray = _ungapped_scores_batch(flat, offsets, pssms, lengths)
+        return out
+
+    parts = map_chunks(_chunk, encs, ncpu)
+    return np.concatenate(parts) if parts else np.empty((0, len(lengths)), dtype=np.float32)
+
+
 _NEG_INF = np.float32(-1e30)
 # Shortest unaligned stretch _process_sequence searches for a further domain.
 _MIN_SEGMENT_RESIDUES = 70

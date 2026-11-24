@@ -66,6 +66,8 @@ def run_record(
         run["scheme"] = call.scheme
         run["cdr_definition"] = call.cdr_definition
         run["score_threshold"] = call.score_threshold
+        # Reads translated in their best frame (gracer.nucleotide).
+        run["nucleotide"] = call.nucleotide
     run["species"] = call.species
     run["restrict"] = sorted(call.restrict) if call.restrict else None
     run.update(options)

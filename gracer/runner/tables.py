@@ -12,14 +12,20 @@ from ..exceptions import GracerWarning
 from ..io import _check_not_input, _infer_output_format, _iter_id_seq_pairs
 from ..output.parallel_writer import _RowBatch, write_row_batches
 from ..output.writers import _row_batches, to_dataframe
-from .core import _stream_iter, _validate_call, _validate_top_germlines, stream
+from .core import (
+    _sequence_column,
+    _stream_iter,
+    _validate_call,
+    _validate_top_germlines,
+    stream,
+)
 from .pool import _count_input_sequences
 from .provenance import PARQUET_KEY, render, run_record, sidecar_path
 
 
 def number_dataframe(
     df: Any,
-    sequence_column: str = "sequence_aa",
+    sequence_column: str | None = None,
     annotate_regions: bool = False,
     ncpu: int | None = None,
     scheme: str = "imgt",
@@ -35,6 +41,7 @@ def number_dataframe(
     score_threshold: float | None = None,
     batch_size: int = 2_000,
     backend: str = "hmmer",
+    nucleotide: bool = False,
 ) -> Any:
     """Number a pandas DataFrame and return a new DataFrame with the
     original columns joined to gracer's AIRR-style output columns.
@@ -58,6 +65,7 @@ def number_dataframe(
     ``score_threshold``, ``ncpu``, ``batch_size``, etc.).
     """
     annotate_regions = annotate_regions or cdr_definition is not None
+    sequence_column = _sequence_column(sequence_column, backend, nucleotide)
     if sequence_column not in df.columns:
         raise ValueError(f"DataFrame must have a {sequence_column!r} column.")
 
@@ -82,6 +90,7 @@ def number_dataframe(
             score_threshold=score_threshold,
             batch_size=batch_size,
             backend=backend,
+            nucleotide=nucleotide,
         )
     )
     if input_df.empty:
@@ -137,8 +146,9 @@ def annotate(
     score_threshold: float | None = None,
     batch_size: int = 2_000,
     backend: str = "hmmer",
-    sequence_column: str = "sequence_aa",
+    sequence_column: str | None = None,
     annotate_regions: bool = False,
+    nucleotide: bool = False,
     progress: "Callable[[int], None] | None" = None,
 ) -> None:
     """End-to-end file-in-file-out: reads ``input`` (FASTA/CSV/TSV/Parquet
@@ -176,8 +186,18 @@ def annotate(
     _check_not_input(input, outfile)
     _validate_top_germlines(top_germlines)
     call = _validate_call(
-        input, backend, scheme, restrict, cdr_definition, species, batch_size, ncpu, score_threshold
+        input,
+        backend,
+        scheme,
+        restrict,
+        cdr_definition,
+        species,
+        batch_size,
+        ncpu,
+        score_threshold,
+        nucleotide,
     )
+    sequence_column = _sequence_column(sequence_column, backend, nucleotide)
     record = None
     if outfile != "-":
         options: dict[str, Any] = {"regions": annotate_regions}

@@ -7,6 +7,7 @@
 | `hmmer` (default) | ~26,900 seq/s | HMMER3 via pyhmmer; reports e-values |
 | `nw` | ~42,400 seq/s | Profile Needleman–Wunsch built from the same HMMs, compiled with numba; no e-values (`evalue` is empty) |
 | `igblastp` / `igblastn` | ~1,000 seq/s with germline calls | NCBI IgBLAST; no per-position numbering ([igblast.md](igblast.md)) |
+| `hmmer` / `nw` with `--nucleotide` | ~7,000-10,500 reads/s (20k full-length 10x reads; `igblastn` ~450 reads/s on the same) | Six-frame translation, best frame numbered ([nucleotide-input.md](nucleotide-input.md#speed)) |
 
 Both HMM backends number every domain of a multi-domain construct and share the numbering, germline and output steps. Use `nw` when you want the extra speed; its first run compiles the alignment kernel, which is cached on disk afterwards.
 

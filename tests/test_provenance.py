@@ -103,3 +103,19 @@ def test_igblast_version_is_read_from_the_tool(monkeypatch):
     assert provenance._igblast_version("igblastn") == "1.22.0"
     monkeypatch.setattr(_ncbi, "find_tool", lambda name: None)
     assert provenance._igblast_version("igblastn") is None
+
+
+def test_nucleotide_runs_record_it_and_the_column_read(tmp_path):
+    """Whether reads were translated changes every row, so the record says
+    so, with the column actually read (None meant 'the default')."""
+    from test_nucleotide import READ
+
+    table = tmp_path / "in.tsv"
+    pd.DataFrame({"sequence": [READ]}).to_csv(table, sep="\t", index=False)
+    out = tmp_path / "out.tsv"
+    annotate(table, out, ncpu=1, nucleotide=True)
+    run = yaml.safe_load(provenance.sidecar_path(out).read_text())["run"]
+    assert (run["nucleotide"], run["sequence_column"]) == (True, "sequence")
+    annotate(_fasta(tmp_path), out, ncpu=1)
+    run = yaml.safe_load(provenance.sidecar_path(out).read_text())["run"]
+    assert (run["nucleotide"], run["sequence_column"]) == (False, "sequence_aa")

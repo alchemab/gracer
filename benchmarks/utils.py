@@ -54,6 +54,19 @@ DATASETS = {
         DATA_DIR / "hiv_bulk" / "SRR6206386_CAP351_Heavy_Bulk.csv.gz",
         DATA_DIR / "hiv_bulk" / "SRR6266461_CAP256_Heavy_Bulk.csv.gz",
     ],
+    # Nucleotide-input checks (qualitative/nucleotide_input_eval.py). Held-out
+    # human IG: the frame rule and J-tail trim were set on Jaffe 1279049,
+    # Rubelt SRR2905655 and ERR220445; these three were held out.
+    "nt_ig_heldout": [
+        DATA_DIR / "jaffe_2022" / "1279053_1_Paired_All.csv.gz",
+        DATA_DIR / "rubelt_2016" / "SRR2905697_Heavy_IGHG.csv.gz",
+        DATA_DIR / "ERR3004231_1_Light_Bulk.csv.gz",
+    ],
+    # Greiff et al. 2017, C57BL/6 mouse heavy bulk: the mouse IGHV2 family
+    # carries a J-like W-G-x-G in CDR2.
+    "greiff_mouse_heavy": [
+        DATA_DIR / "greiff_2017" / f"ERR17596{k}_Heavy_Bulk.csv.gz" for k in range(28, 37)
+    ],
     # Rubelt et al. 2016 twin-cohort heavy chains, already split by isotype in
     # OAS. IGHM/IGHD approximate the naive compartment and the class-switched
     # isotypes the memory one, which is what lets a reported naive-vs-memory
@@ -105,6 +118,13 @@ DOWNLOAD_URLS: dict[str, str] = {
     "SRR26157723_1_Paired_All.csv.gz": f"{_OTS_BASE}/Wang_2024/csv_paired/SRR26157723_1_Paired_All.csv.gz",
     "SRR26157747_1_Paired_All.csv.gz": f"{_OTS_BASE}/Wang_2024/csv_paired/SRR26157747_1_Paired_All.csv.gz",
     "SRR26157783_1_Paired_All.csv.gz": f"{_OTS_BASE}/Wang_2024/csv_paired/SRR26157783_1_Paired_All.csv.gz",
+    # Nucleotide-input held-out units (Jaffe 2022, Rubelt 2016) and Greiff 2017 mouse.
+    "1279053_1_Paired_All.csv.gz": f"{_OAS_BASE}/paired/Jaffe_2022/csv/1279053_1_Paired_All.csv.gz",
+    "SRR2905697_Heavy_IGHG.csv.gz": f"{_OAS_BASE}/unpaired/Rubelt_2016/csv/SRR2905697_Heavy_IGHG.csv.gz",
+    **{
+        f"ERR17596{k}_Heavy_Bulk.csv.gz": f"{_OAS_BASE}/unpaired/Greiff_2017/csv/ERR17596{k}_Heavy_Bulk.csv.gz"
+        for k in range(28, 37)
+    },
     # TheraSAbDab — therapeutic mAb sequences (heavy/light).
     "therasabdab.csv": "https://opig.stats.ox.ac.uk/webapps/sabdab-sabpred/static/downloads/"
     "TheraSAbDab_SeqStruc_OnlineDownload.csv",

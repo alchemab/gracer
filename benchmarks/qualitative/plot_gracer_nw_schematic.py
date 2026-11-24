@@ -124,13 +124,22 @@ def main() -> None:
     in_h, stage_h = 0.8, 0.68
 
     draw_box(ax, 0.05, yc - in_h / 2, 1.15, in_h, "Sequences", "FASTA · CSV\nTSV · Parquet")
+    ax.text(
+        0.05 + 1.15 / 2,
+        yc + in_h / 2 + 0.05,
+        "amino acid or nucleotide",
+        ha="center",
+        va="bottom",
+        fontsize=6.5,
+        color=MUTED,
+    )
 
     # Backends, stacked; the database sits above and feeds all of them.
     bx, bw, bh = 1.75, 2.15, 0.4
     backends = [
         ("HMMER", "default · as in ANARCI", yc + 0.5),
         ("Profile NW", "fastest", yc),
-        ("IgBLAST", "nucleotide or amino acid", yc - 0.5),
+        ("IgBLAST", "nucleotide-level calls", yc - 0.5),
     ]
     draw_box(
         ax,

@@ -77,14 +77,14 @@ Measured on a 10-core laptop: 20,000 full-length 10x reads (Jaffe 1279053, heavy
 | `hmmer` | 7,800 reads/s | 15,400 seq/s | 7,000 reads/s | 12,000 seq/s |
 | `nw` | 10,500 reads/s | 15,700 seq/s | 8,300 reads/s | 13,400 seq/s |
 
-`igblastn` on the same 20,000 reads, against the same human IG database, took 44.5 s: 450 reads/s, the same as ten single-threaded `igblastn` processes run by hand, against 7,300 (`hmmer`) and 9,700 (`nw`) for `number(nucleotide=True)`. Its ~1,000 seq/s in [performance.md](performance.md) is for heavy chains without a leader or constant region. Junctions agreed on all of 2,000 reads both annotated. Most of the gap to the amino-acid baseline is the frame choice in the parent (~1 s per 20k reads with 10 threads: translation 0.2 s, trim 0.2 s, scoring the rest) and the longer sequences aligned (a 5' leader, ~20 residues past J). One dataset and one machine: a 5'-truncated library has no leader or constant region to pay for, and a pool narrower than 10 workers makes the parent's share smaller.
+Against `igblastn`, on the same 20,000 reads and a human IG database (`benchmarks/qualitative/nucleotide_input_eval.py speed`, medians of three): `hmmer` 8,705 reads/s, `nw` 11,540, `igblastn` 403. `igblastn` there runs as fast as ten single-threaded `igblastn` processes started by hand. Its ~1,000 seq/s in [performance.md](performance.md) is for heavy chains without a leader or constant region. Most of the gap to the amino-acid baseline is the frame choice in the parent (~1 s per 20k reads with 10 threads: translation 0.2 s, trim 0.2 s, scoring the rest) and the longer sequences aligned (a 5' leader, ~20 residues past J). One dataset and one machine: a 5'-truncated library has no leader or constant region to pay for, and a pool narrower than 10 workers makes the parent's share smaller.
 
 ## Limits
 
-- **Frameshifts.** A read with an indel is numbered in one frame. Simulated single-nucleotide deletions in ~2,000 in-frame reads per site gave:
-  - in FR2 (IMGT 45): the downstream frame numbers as a 5'-truncated domain, with the right junction and J; 88% carry `stop_codon=T`, 12% look clean;
-  - in CDR3 (IMGT 110): the V frame is kept and J is lost, so the junction is mostly empty (`cdr3_partial`); ~3.7% get a different junction, most with `productive=T`;
-  - in FR4 (IMGT 122): the junction is intact and every read is flagged `fwr4_short`.
+- **Frameshifts.** A read with an indel is numbered in one frame. One nucleotide deleted at IMGT 45, 110 or 122 of 2,000 clean full-length 10x heavy chains (Jaffe 1279053; `benchmarks/qualitative/nucleotide_input_eval.py frameshift`) gave:
+  - in FR2 (IMGT 45): the junction is kept; 86.8% carry `stop_codon=T`, 13.2% look clean;
+  - in CDR3 (IMGT 110, 1,805 reads): 81.2% lose the junction (`cdr3_partial`). 17.7% get a different junction with `productive=T`: past the deletion the out-of-frame J offers a W taken for IMGT 118. All but one of those have J identity under 0.7, which no intact read has (a cut-off read off these same reads), and 89% are flagged `fwr4_short`; filter on `j_aa_identity` where frameshifts are common;
+  - in FR4 (IMGT 122): the junction is kept and every read is flagged `fwr4_short`.
 
   IgBLAST aligns nucleotides and reports such reads as non-productive. Use `igblastn` where frameshifts matter, e.g. on 454 data.
 - **No nucleotide alignment.** Identities, mutations and `productive` are amino-acid level. There is no `sequence_alignment`, CIGAR or nucleotide `junction`. Synonymous-only alleles are not told apart.

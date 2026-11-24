@@ -111,6 +111,14 @@ class GermlinesDict(TypedDict, total=False):
     _igblast_sequence: str | None
     _igblast_sequence_aa: str | None
     _igblast_rev_comp: bool | None
+    # igblastn only: IgBLAST's nucleotide junction, alignments and CIGARs,
+    # passed through as its AIRR output writes them (CIGARs against _igblast_sequence).
+    _igblast_junction: str | None
+    _igblast_sequence_alignment: str | None
+    _igblast_germline_alignment: str | None
+    _igblast_v_cigar: str | None
+    _igblast_d_cigar: str | None
+    _igblast_j_cigar: str | None
 
 
 # ── Read-only accessors ───────────────────────────────────────────────────────
@@ -405,25 +413,35 @@ class DomainResult:
         """The post-J tail prefix used when scoring the assigned C germline, or None."""
         return self.germlines.get("c_region_seq") or None
 
-    @property
-    def junction_aa(self) -> str | None:
-        if "_igblast_junction_aa" in self.germlines:
-            return self.germlines["_igblast_junction_aa"] or None
+    def _junction_span(self) -> tuple[int, int] | None:
+        """The junction's first and last residue, 0-based among the domain's
+        residues (so ``start + i`` indexes the sequence), or None.
+
+        The last residue at or before the Cys, through the first at or after
+        the Trp/Phe, read off the domain's own numbering: the IMGT 104-118
+        junction under every scheme and CDR definition. A read that stops
+        before the Trp/Phe, or a junction with no CDR3 between its anchors,
+        has none, rather than a fragment of one."""
         anchors = junction_anchors(self.scheme, self.chain_type)
         if anchors is None:
             return None
         cys, trp = anchors
         rp = self._real_positions()
-        # The last residue at or before the Cys, through the first at or
-        # after the Trp/Phe, read off the domain's own numbering: the IMGT
-        # 104-118 junction under every scheme and CDR definition. A read that
-        # stops before the Trp/Phe, or a junction with no CDR3 between its
-        # anchors, has none, rather than a fragment of one.
         # Positions run in numbering order, so never decrease.
         i = int(rp.searchsorted(cys, "right")) - 1
         j = int(rp.searchsorted(trp, "left"))
         if i < 0 or j >= len(rp) or j - i < 2:
             return None
+        return i, j
+
+    @property
+    def junction_aa(self) -> str | None:
+        if "_igblast_junction_aa" in self.germlines:
+            return self.germlines["_igblast_junction_aa"] or None
+        span = self._junction_span()
+        if span is None:
+            return None
+        i, j = span
         n = self.numbering
         if isinstance(n, _CompactNumbering):
             return n.aa.replace(b"-", b"")[i : j + 1].decode("latin-1")

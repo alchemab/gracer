@@ -485,6 +485,26 @@ def _following_residues(result: SequenceResult, i: int, end: int | None = None) 
     return result.sequence[end + 1 : stop]
 
 
+def germline_requested(
+    assign_germline: bool,
+    assign_d_gene: bool,
+    assign_c_gene: bool,
+    fill_fwr1: bool,
+    mutations: bool,
+    top_germlines: int,
+) -> bool:
+    """Whether V/J calling runs: asked for, or implied by an option that
+    reads its result (see :func:`number_sequences_from_alignment`)."""
+    return (
+        assign_germline
+        or assign_d_gene
+        or assign_c_gene
+        or fill_fwr1
+        or mutations
+        or top_germlines > 0
+    )
+
+
 def number_sequences_from_alignment(
     sequences: list[tuple[str, str]],
     alignments: list[Any],
@@ -513,13 +533,8 @@ def number_sequences_from_alignment(
     :func:`_validate_cdr_definition`) numbers each domain a second time under
     the definition's native scheme and reads the regions from that.
     """
-    assign_germline = (
-        assign_germline
-        or assign_d_gene
-        or assign_c_gene
-        or fill_fwr1
-        or mutations
-        or top_germlines > 0
+    assign_germline = germline_requested(
+        assign_germline, assign_d_gene, assign_c_gene, fill_fwr1, mutations, top_germlines
     )
     native_scheme, region_prefix = (
         CDR_DEFINITIONS[cdr_definition] if cdr_definition is not None else (scheme, scheme)

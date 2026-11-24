@@ -129,6 +129,16 @@ gracer db build --build-config gracer-build.lock.yml   # rebuilds the identical 
 
 ---
 
+## Support
+
+GRACER is maintained by Alchemab Therapeutics as time permits, without a guaranteed level of support. We prioritise fixing bugs, especially ones that give wrong numbering or germline calls, and will also try to answer questions, improve the documentation and consider suggested features.
+
+- Report a bug, ask a question or suggest a feature by [opening an issue](https://github.com/alchemab/gracer/issues) (preferred). For a bug, include `gracer --version`, the `gracer db info` output, the command and a sequence that shows the problem.
+- Or email [aretas.gaspariunas@alchemab.com](mailto:aretas.gaspariunas@alchemab.com).
+- Pull requests are welcome.
+
+---
+
 ## Citing
 
 If you publish results produced with GRACER, please cite the germline databases you built against:

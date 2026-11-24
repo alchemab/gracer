@@ -47,7 +47,15 @@ META_SCHEMA: dict[str, str] = {
         else _FLOAT
         if name in {"vhh_score", "top_score", "evalue", "bitscore"} or name.endswith("_identity")
         else _INT
-        if name in {"domain_idx", "fwr1_unfilled", "d_frame", "d2_frame", "junction_aa_length"}
+        if name
+        in {
+            "domain_idx",
+            "fwr1_unfilled",
+            "d_frame",
+            "d2_frame",
+            "junction_length",
+            "junction_aa_length",
+        }
         or name.endswith(("_start", "_end", "_mismatch"))
         else _STR
     )

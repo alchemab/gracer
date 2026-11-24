@@ -339,3 +339,55 @@ class TestGermlineEnds:
         aligned = {("Homo_sapiens", chain): {key: j}}
         assert format_j_genes(aligned)[("Homo_sapiens", chain)][key] == window
         assert j_cdr3_heads(aligned)[("Homo_sapiens", chain)][key] == head
+
+
+# Human lysozyme C (UniProt P61626): no domain, so no call of any kind.
+LYSOZYME = "KVFERCELARTLKRLGMDGYRGISLANWMCLAKWESGYNTRATNYNAGDRSTDYGIFQINSRYWCNDGKTPGAVNACHLSCSALLQDNIADAVACAKRVVRDPQGIRAWVAWRNRCQNRDVRQYVQGCGV"
+
+
+@pytest.mark.parametrize(
+    ("options", "kept"),
+    [
+        ({}, set()),
+        ({"assign_germline": True}, {"v_call", "j_call"}),
+        ({"mutations": True}, {"v_call", "j_call"}),
+        ({"assign_d_gene": True}, {"v_call", "j_call", "d_call"}),
+        ({"assign_c_gene": True}, {"v_call", "j_call", "c_call"}),
+    ],
+)
+def test_call_columns_kept_when_calls_asked_for(tmp_path, options, kept):
+    """annotate and number_dataframe write the call columns a run asked for
+    even when no row fills them (here: no domain at all), so the output says
+    'nothing called' rather than looking like calling was switched off."""
+    import pandas as pd
+
+    from gracer import annotate, number_dataframe
+
+    fasta = tmp_path / "in.fasta"
+    fasta.write_text(f">x\n{LYSOZYME}\n")
+    out = tmp_path / "out.tsv"
+    annotate(fasta, out, ncpu=1, **options)
+    written = pd.read_csv(out, sep="\t")
+    frame = number_dataframe(pd.DataFrame({"sequence_aa": [LYSOZYME]}), ncpu=1, **options)
+    calls = {"v_call", "j_call", "d_call", "c_call"}
+    for df in (written, frame):
+        assert df["annotated"].isin(["F", False]).all()
+        assert calls & set(df.columns) == kept
+        assert df[sorted(kept)].isna().all().all()
+        # Only the calls: their companion columns still go when empty.
+        assert "v_call_species" not in df
+
+
+def test_d_call_column_kept_beside_v_calls(tmp_path):
+    """A light chain gets V and J but never a D; d_call stays under
+    assign_d_gene."""
+    import pandas as pd
+
+    from gracer import annotate
+
+    fasta = tmp_path / "in.fasta"
+    fasta.write_text(f">vl\n{VL}\n")
+    out = tmp_path / "out.tsv"
+    annotate(fasta, out, ncpu=1, assign_d_gene=True)
+    df = pd.read_csv(out, sep="\t")
+    assert df["v_call"].notna().all() and df["d_call"].isna().all()

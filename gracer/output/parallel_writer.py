@@ -437,6 +437,7 @@ def write_row_batches(
     chunk_size: int = 50_000,
     pool_holder: dict[str, Any] | None = None,
     parquet_metadata: dict[str, str] | None = None,
+    keep_meta: Iterable[str] = (),
 ) -> None:
     """Write AIRR output from :class:`_RowBatch` objects: columns built by the
     pool workers on the hmmer/nw path, or from SequenceResults on the main
@@ -447,6 +448,8 @@ def write_row_batches(
     are formatted in parallel whenever the alignment ran in a pool and
     serially otherwise. ``parquet_metadata`` is stored as the Parquet file's
     key-value metadata, which readers that do not ask for it ignore.
+    ``keep_meta`` names metadata columns to write even when no row fills
+    them (the call columns a run asked for).
 
     Peak memory is O(``chunk_size``) rows; parts of ``chunk_size /
     _SUB_CHUNKS_PER_CHUNK`` rows are spilled so the final formatting can be
@@ -472,7 +475,7 @@ def write_row_batches(
         spiller = _Spiller(tmpdir, chunk_size, max(1, chunk_size // _SUB_CHUNKS_PER_CHUNK))
         pos_ranks: dict[tuple[int, str], int] = {}
         all_pos: set[tuple[int, str]] = set()
-        used_meta_cols: set[str] = set()
+        used_meta_cols: set[str] = set(keep_meta)
         layouts_seen: set[Layout] = set()
         for batch in batches:
             record_layouts(batch.layouts, layouts_seen, pos_ranks, all_pos)

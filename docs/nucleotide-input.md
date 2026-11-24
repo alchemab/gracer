@@ -35,6 +35,7 @@ Steps 1-3 run in the parent, as the `hmmer` pre-classifier does, one slice or ba
 | `sequence_aa` | The chosen frame's full translation, constant region included |
 | `sequence_aa_start`, `sequence_aa_end` | The domain in `sequence_aa`, as for amino-acid input |
 | `v_sequence_start`, `j_sequence_end` | The domain's first and last nucleotide in `sequence`, 1-based. They span the whole codons of `sequence_aa_start` to `sequence_aa_end` |
+| `junction`, `junction_length` | With `--regions`: the codons of `junction_aa` in `sequence`, and their count |
 | `v_aa_identity`, … | Amino-acid, as on every protein backend; `v_identity` stays empty |
 
 An unannotated read is echoed in `sequence`, unoriented. On the Python side, `SequenceResult.sequence` is the read as given, `frame` the frame, `translation` its translation and `rev_comp` whether it was reverse-complemented. The domains' `start`/`end` index `translation`.
@@ -87,6 +88,6 @@ Against `igblastn`, on the same 20,000 reads and a human IG database (`benchmark
   - in FR4 (IMGT 122): the junction is kept and every read is flagged `fwr4_short`.
 
   IgBLAST aligns nucleotides and reports such reads as non-productive. Use `igblastn` where frameshifts matter, e.g. on 454 data.
-- **No nucleotide alignment.** Identities, mutations and `productive` are amino-acid level. There is no `sequence_alignment`, CIGAR or nucleotide `junction`. Synonymous-only alleles are not told apart.
+- **No nucleotide alignment.** Identities, mutations and `productive` are amino-acid level. There is no `sequence_alignment` or CIGAR; `junction` is the junction residues' codons, not a germline alignment. Synonymous-only alleles are not told apart.
 - **A read whose FWR4 is mutated past the J motif** can be cut a few residues short of FWR4's end: 9 of 25,652 mouse reads, none of 35,622 TCR or 6,000 human ones. It comes out `fwr4_short`, junction intact.
 - **Shark reads are seldom cut**, as most shark J genes lack the motif (see [J-tail trim](#j-tail-trim)). That costs time, not correctness. No shark nucleotide reads were tested.

@@ -1019,6 +1019,12 @@ def _airr_row_to_domain(row: dict[str, str]) -> DomainResult | None:
     germlines["_igblast_sequence"] = _str_field(row.get("sequence", ""))
     germlines["_igblast_sequence_aa"] = _str_field(row.get("sequence_aa", ""))
     germlines["_igblast_rev_comp"] = _bool_field(row.get("rev_comp", "F"))
+    germlines["_igblast_junction"] = _str_field(row.get("junction", ""))
+    germlines["_igblast_sequence_alignment"] = _str_field(row.get("sequence_alignment", ""))
+    germlines["_igblast_germline_alignment"] = _str_field(row.get("germline_alignment", ""))
+    germlines["_igblast_v_cigar"] = _str_field(row.get("v_cigar", ""))
+    germlines["_igblast_d_cigar"] = _str_field(row.get("d_cigar", ""))
+    germlines["_igblast_j_cigar"] = _str_field(row.get("j_cigar", ""))
     # IgBLAST's AIRR v_score / v_support: the V alignment's bit score and e-value.
     bitscore = _float_field(row.get("v_score", ""))
 

@@ -26,6 +26,7 @@ Gene names in the BLAST databases are prefixed with species:
 
 from __future__ import annotations
 
+import functools
 import math
 import re
 import shlex
@@ -572,6 +573,33 @@ def _species_alias_db(db: Path, seqidlist: Path | None) -> Path | None:
     return alias if done.returncode == 0 and alias.with_suffix(".pal").is_file() else None
 
 
+@functools.lru_cache(maxsize=8)
+def _v_chains(v_fasta: Path, mtime_ns: int) -> frozenset[tuple[str, str]]:
+    """(species, chain type) of every V germline in an IgBLAST database's
+    ``V.fasta``. Cached per file and modification time: a stream calls the
+    runner once a batch."""
+    found: set[tuple[str, str]] = set()
+    with open(v_fasta) as fh:
+        for line in fh:
+            if line.startswith(">"):
+                species, gene = _parse_species_gene(line[1:].split()[0])
+                chain = LOCUS_TO_CHAIN.get(gene[:3])
+                if chain is not None:
+                    found.add((species, chain))
+    return frozenset(found)
+
+
+def _db_chains(db_dir: Path, species: list[str] | None) -> frozenset[str] | None:
+    """The chain types ``db_dir``'s V germlines cover, those of ``species``
+    only when given; None when the database has no ``V.fasta`` to read."""
+    v_fasta = db_dir / "V.fasta"
+    if not v_fasta.is_file():
+        return None
+    pairs = _v_chains(v_fasta, v_fasta.stat().st_mtime_ns)
+    wanted = set(species) if species else None
+    return frozenset(c for sp, c in pairs if wanted is None or sp in wanted)
+
+
 # Each IgBLAST process runs one thread (see _fan_out). Said explicitly: left to
 # its default, igblastp 1.22.0 now and then aborted (SIGABRT/SIGTRAP) when
 # several ran at once, in 2 of 40 three-chunk runs against 0 of 40 with it.
@@ -585,11 +613,16 @@ def _fan_out(
     restrict: frozenset[str] | set[str] | None,
     run_once: Callable[[Path, str], dict[str, _R]],
     max_length: int = MAX_RESIDUES,
+    available: frozenset[str] | None = None,
 ) -> tuple[dict[str, _R], dict[str, _R]]:
     """The (Ig, TCR) results of *run_once* (a FASTA path and an IgBLAST
     seqtype) over ncpu chunks of *sequences*, each chunk written once as a
     temporary *suffix* FASTA. A seqtype whose chains *restrict* excludes is
-    not run, since its results would only be filtered out.
+    not run, since its results would only be filtered out; nor is one whose
+    chains the database (or the species asked for) has no V germline of, in
+    *available* (None: assume both). An antibody-only database thus runs the
+    Ig pass alone, where the TCR pass had cost as much again: igblastn on
+    20k 10x reads took 79.6 s with both, 44.5 s with Ig only.
 
     Only sequences :func:`~gracer.numbering.is_alignable` passes (up to
     *max_length* letters, nothing else) are written, so none gets no result:
@@ -601,8 +634,11 @@ def _fan_out(
     while ncpu concurrent single-threaded processes scale near-linearly. The
     threads here only wait on subprocesses, so the GIL is not a bottleneck.
     """
-    run_ig = not restrict or bool(restrict & IG_CHAINS)
-    run_tcr = not restrict or bool(restrict & TCR_CHAINS)
+    wanted = frozenset(restrict) if restrict else IG_CHAINS | TCR_CHAINS
+    if available is not None:
+        wanted &= available
+    run_ig = bool(wanted & IG_CHAINS)
+    run_tcr = bool(wanted & TCR_CHAINS)
 
     def run_chunk(chunk: list[tuple[str, str]]) -> tuple[dict[str, _R], dict[str, _R]]:
         with _temp_fasta(chunk, suffix) as fasta:
@@ -725,8 +761,9 @@ def run_igblastp(
 ) -> list[SequenceResult]:
     """Run igblastp on a list of (id, sequence) tuples.
 
-    Runs once for Ig chains and once for TCR chains, keeping the hit with the
-    higher V identity per sequence.  Returns list[SequenceResult] in input order.
+    Runs once for Ig chains and once for TCR chains (each only when the
+    database has V germlines of them; see :func:`_fan_out`), keeping the hit
+    with the higher V identity per sequence.  Returns list[SequenceResult] in input order.
 
     Parallelism model: see :func:`_fan_out`. On 5k oas_heavy, ten single-threaded
     processes take 6.1 s vs 18.9 s for one process with -num_threads 10 (3.1×).
@@ -752,6 +789,7 @@ def run_igblastp(
             lambda fasta, seqtype: _run_igblastp_once(
                 fasta, db_dir, seqtype, organism, seqidlists, species_j_db
             ),
+            available=_db_chains(db_dir, species),
         )
     merged = _merge_ig_tcr(
         ig_qrs,
@@ -1040,6 +1078,7 @@ def run_igblastn(
             restrict,
             lambda fasta, seqtype: _run_igblastn_once(fasta, db_dir, seqtype, organism, seqidlists),
             max_length=MAX_NUCLEOTIDES,
+            available=_db_chains(db_dir, species),
         )
     merged = _merge_ig_tcr(
         ig_rows,

@@ -111,6 +111,8 @@ The filters govern every germline the build keeps: the amino-acid germlines that
 | `all` (or `true`) | Every partial reference, 3′-partial ones included. 3′-partial references only lack the end of FR3; dropping them removes most alpaca IGHV alleles (66 of 73 in GENE-DB 2026-09-14) |
 | `none` (or `false`) | Nothing |
 
+Whatever the value, a V reference that stops before IMGT 104 is dropped ([Germlines gapped outside the IMGT frame](#germlines-gapped-outside-the-imgt-frame)).
+
 ### Restricting chain types
 
 The optional `loci:` key on a species entry limits which chain types are downloaded: `IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD`. Omitting it includes every locus the source has for the species, TCR included; OGRDB carries IG loci only. Camelid and shark records labelled IGK or IGL are dropped even when named, since those species have no light-chain loci and such records are mislabelled upstream. A requested label and locus that ends up without both V and J genes builds no HMM, and the build warns about it.
@@ -202,7 +204,7 @@ custom_fasta:
 
 An entry that names no version gets the release this gracer version pins, as presets do: GENE-DB and V-QUEST releases bumped with each gracer release, so the same config on the same gracer builds the same database. `--latest` (`latest=True`) resolves those entries to the newest release instead; an explicit version wins either way. OGRDB versions each germline set on its own, so an unversioned OGRDB entry takes each set's newest version; the lockfile records the set versions used.
 
-- **OGRDB:** `version: N` pins every germline set to that integer version.
+- **OGRDB:** `version: N` fetches version N of every germline set; a set that has no version N is skipped with a warning.
 - **GENE-DB:** a global `version: "YYYY-MM-DD"` snapshot, or a `version:` key on one species entry, which overrides the global one.
 - A source block's `version:` also covers what a config's `presets:` list for that source; an entry's own `version:` still wins.
 - **V-QUEST:** `"latest"`, an IMGT release string (`"202631-1"`) or an archive date (`"YYYY-MM-DD"`). Pins go back to the archive's first harvest.

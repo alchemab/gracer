@@ -102,6 +102,25 @@ _REGION_META_FIELDS = ["junction", "junction_length", "junction_aa", "junction_a
     f"{label}_aa" for label in REGION_LABELS
 ]
 
+#: The AIRR Rearrangement schema's required fields (airr-standards 2.0),
+#: written by ``annotate(airr_strict=True)`` even when no row fills them.
+AIRR_REQUIRED = (
+    "sequence_id",
+    "sequence",
+    "rev_comp",
+    "productive",
+    "v_call",
+    "d_call",
+    "j_call",
+    "sequence_alignment",
+    "germline_alignment",
+    "junction",
+    "junction_aa",
+    "v_cigar",
+    "d_cigar",
+    "j_cigar",
+)
+
 _TSV_BOOL_FIELDS = frozenset(
     {"rev_comp", "annotated", "productive", "stop_codon", "contains_x", "complete_vdj"}
 )

@@ -37,6 +37,7 @@ AIRR-schema numbering, germline assignment, and region extraction for antibody (
 | --- | --- |
 | `--sequence-column`, `-c` | Column name containing the sequences (default: `sequence_aa`; `sequence` for nucleotide input, `--nucleotide` or `--backend igblastn`) |
 | `--nucleotide`, `-n` | Input is nucleotide reads: `hmmer`/`nw` translate each in six frames and number the best-scoring one, writing the read to `sequence` ([nucleotide-input.md](nucleotide-input.md)). Implied by `--backend igblastn`; not with `igblastp` |
+| `--airr-strict` | Write every column the AIRR Rearrangement schema requires, empty where GRACER has no value, so the file passes AIRR validation. Implies `--regions`. See [AIRR conformance](output-format.md#airr-conformance) |
 | `--outfile`, `-o` | Output file: AIRR TSV (`.tsv`[`.gz`]), AIRR CSV (`.csv`[`.gz`]), or Parquet (`.parquet`). Format is inferred from the extension. Pass `-` to write TSV to stdout. Default: `<input_stem>_gracer_output.tsv` next to the input file (e.g. `foo.csv` → `foo_gracer_output.tsv`); `gracer_output.tsv` when reading from stdin. |
 
 ### Numbering

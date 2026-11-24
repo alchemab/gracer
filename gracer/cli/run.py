@@ -256,6 +256,18 @@ def annotate(
             rich_help_panel="Input / Output",
         ),
     ] = None,
+    airr_strict: Annotated[
+        bool,
+        typer.Option(
+            "--airr-strict",
+            help=(
+                "Write every column the AIRR Rearrangement schema requires, empty where "
+                "gracer has no value (the nucleotide alignments and CIGARs on amino-acid "
+                "input), so the file passes AIRR validation. Implies --regions."
+            ),
+            rich_help_panel="Input / Output",
+        ),
+    ] = False,
     # ── Numbering ───────────────────────────────────────────────────
     scheme: SchemeOption = Scheme.imgt,
     restrict: LocusOption = None,
@@ -491,6 +503,7 @@ def annotate(
                 backend=runner_backend,
                 sequence_column=sequence_column,
                 nucleotide=nucleotide,
+                airr_strict=airr_strict,
                 # A CDR definition implies regions in the API itself.
                 annotate_regions=annotate_regions or igblast_mode,
                 progress=tick,

@@ -11,6 +11,7 @@ from typing import Any, Callable, Iterable, Iterator
 from ..exceptions import GracerWarning
 from ..io import _check_not_input, _infer_output_format, _iter_id_seq_pairs
 from ..output.parallel_writer import _RowBatch, write_row_batches
+from ..output.rows import AIRR_REQUIRED
 from ..output.writers import _row_batches, _to_dataframe
 from .core import (
     _sequence_column,
@@ -183,6 +184,7 @@ def annotate(
     sequence_column: str | None = None,
     annotate_regions: bool = False,
     nucleotide: bool = False,
+    airr_strict: bool = False,
     progress: "Callable[[int], None] | None" = None,
 ) -> None:
     """End-to-end file-in-file-out: reads ``input`` (FASTA/CSV/TSV/Parquet
@@ -211,10 +213,15 @@ def annotate(
     A ``cdr_definition`` implies ``annotate_regions``: the definition only
     changes the region columns.
 
+    ``airr_strict`` writes every column the AIRR Rearrangement schema
+    requires (``rows.AIRR_REQUIRED``), empty where gracer has no value for
+    it, so the file passes ``airr.validate_rearrangement``. It implies
+    ``annotate_regions``, which fills ``junction_aa``.
+
     See :func:`number` for shared parameter semantics (``backend``, ``species``,
     ``score_threshold``, ``ncpu``, ``batch_size``, etc.).
     """
-    annotate_regions = annotate_regions or cdr_definition is not None
+    annotate_regions = annotate_regions or cdr_definition is not None or airr_strict
     outfile = os.fspath(outfile)
     fmt = _infer_output_format(outfile)
     _check_not_input(input, outfile)
@@ -234,7 +241,7 @@ def annotate(
     sequence_column = _sequence_column(sequence_column, backend, nucleotide)
     record = None
     if outfile != "-":
-        options: dict[str, Any] = {"regions": annotate_regions}
+        options: dict[str, Any] = {"regions": annotate_regions, "airr_strict": airr_strict}
         if backend in ("hmmer", "nw"):
             options.update(
                 assign_germline=assign_germline,
@@ -293,7 +300,8 @@ def annotate(
                 fill_fwr1,
                 mutations,
                 top_germlines,
-            ),
+            )
+            + (AIRR_REQUIRED if airr_strict else ()),
         )
         if record is not None:
             sidecar_path(outfile).write_text(record, encoding="utf-8")

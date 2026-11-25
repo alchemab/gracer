@@ -1,11 +1,11 @@
 build_info:
-  built_at: '2026-11-24T02:09:17Z'
-  database_sha256: 92aecac8581038940bf9d40e4cb8c9199c33f29ec24ce3f0bce5801fd5cc1b10
+  built_at: '2026-11-25T00:23:46Z'
+  database_sha256: 397fb54e11d00968b843bce0abec6a9d47720b0ee056f74cffff32c44693c344
   gracer_version: 1.0.0
-  hmm_sha256: c4df9f0b5361e19157b9b58c51bc34009e939fc9cbb1bb4a1692ea7e0d3b626a
+  hmm_sha256: 5c0f73b309453097e8a6dceada35ef307507237f695ad59eb1b82bd3756b255b
 custom_fasta: []
 filters:
-  exclude_partial: none
+  exclude_partial: 5prime
   exclude_pseudogenes: true
 gene_db:
   species:

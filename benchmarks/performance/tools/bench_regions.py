@@ -112,6 +112,17 @@ def time_immunum(seqs: list[str], chains: list[str]) -> float:
     return time.perf_counter() - t0
 
 
+def time_immunum_segment(seqs: list[str], chains: list[str]) -> float:
+    # segment() alone: it numbers each sequence but returns only regions, so
+    # this is immunum's region time without paying for numbering twice.
+    df = _pl.DataFrame({"sequence": seqs})
+    t0 = time.perf_counter()
+    df.with_columns(
+        _imp.segment(_pl.col("sequence"), chains=chains, scheme=SCHEME).alias("segmented"),
+    )
+    return time.perf_counter() - t0
+
+
 # ── ANARCII ─────────────────────────────────────────────────────────────────
 
 try:
@@ -180,6 +191,11 @@ def main() -> None:
             out["immunum"] = repeat_time(
                 "immunum",
                 lambda: time_immunum(plain, restrict["antpack_immunum"]),
+                args.repeats,
+            )
+            out["immunum_segment"] = repeat_time(
+                "immunum segment() only",
+                lambda: time_immunum_segment(plain, restrict["antpack_immunum"]),
                 args.repeats,
             )
 

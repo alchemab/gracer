@@ -4,8 +4,8 @@
 
 | Backend | Speed (100k heavy chains, 10 cores) | Notes |
 | --- | --- | --- |
-| `hmmer` (default) | ~26,900 seq/s | HMMER3 via pyhmmer; reports e-values |
-| `nw` | ~42,400 seq/s | Profile Needleman–Wunsch built from the same HMMs, compiled with numba; no e-values (`evalue` is empty) |
+| `hmmer` (default) | ~27,200 seq/s | HMMER3 via pyhmmer; reports e-values |
+| `nw` | ~43,500 seq/s | Profile Needleman–Wunsch built from the same HMMs, compiled with numba; no e-values (`evalue` is empty) |
 | `igblastp` / `igblastn` | ~1,000 seq/s with germline calls | NCBI IgBLAST; no per-position numbering ([igblast.md](igblast.md)) |
 | `hmmer` / `nw` with `--nucleotide` | ~7,000-10,500 reads/s (20k full-length 10x reads; `igblastn` ~450 reads/s on the same) | Six-frame translation, best frame numbered ([nucleotide-input.md](nucleotide-input.md#speed)) |
 
@@ -25,20 +25,20 @@ Both HMM backends number every domain of a multi-domain construct and share the 
 
 ## Benchmarks
 
-Measured with the suite in `benchmarks/performance/` on an Apple M1 Pro (10 cores, 16 GB), `ncpu=10`, medians of three, 2026-11-11.
+Measured with the suite in `benchmarks/performance/` on an Apple M1 Pro (10 cores, 16 GB), `ncpu=10`, medians of three; speed 2026-11-25, memory 2026-11-11.
 
 **Speed**, 100,000 unique OAS heavy chains (ERR220445), restricted to human heavy chains, IMGT. The suite numbers an in-memory list, so file reading is not included:
 
 | Tool | Numbering only | + germline | + regions |
 | --- | ---: | ---: | ---: |
-| immunum (Polars plugin) | **1.49 s** | N/A | **1.34 s** |
-| GRACER-NW | *2.36 s* | **3.08 s** | *3.45 s* |
-| GRACER-HMMER | 3.72 s | *4.51 s* | 4.78 s |
-| AntPack | 9.60 s | 12.68 s | 12.87 s |
-| GRACER-IgBLAST | N/A | 104.14 s | 103.87 s |
-| ANARCI | 119.33 s | 144.12 s | N/A |
+| immunum (Polars plugin) | **1.77 s** | N/A | **2.95 s** |
+| GRACER-NW | *2.30 s* | **3.08 s** | *3.30 s* |
+| GRACER-HMMER | 3.68 s | *4.46 s* | 4.73 s |
+| AntPack | 9.56 s | 12.53 s | 12.79 s |
+| GRACER-IgBLAST | N/A | 99.57 s | 99.97 s |
+| ANARCI | 118.76 s | 143.19 s | N/A |
 
-GRACER-IgBLAST was timed against a human IG database: IgBLAST slows as its germline database grows, while the HMM backends, restricted to human heavy chains, load only the human IGH HMM.
+immunum has no call that returns numbering and regions together, so its region time is `number()` and `segment()` in one Polars expression; `segment()` alone, which returns only regions, takes 1.29 s. GRACER-IgBLAST was timed against a human IG database: IgBLAST slows as its germline database grows, while the HMM backends, restricted to human heavy chains, load only the human IGH HMM.
 
 **Peak memory added by the run**, HIV-donor bulk heavy chains, physical footprint of the whole process tree (MB), above a baseline taken once each tool is imported and warmed up on 100 sequences. The interpreter, the imports and the models the warm-up loaded are not counted; GRACER's pool workers start inside the run, so they are. GRACER numbers with `stream()` from a FASTA file; AntPack and immunum hold the input in memory (immunum also through Polars' streaming engine):
 

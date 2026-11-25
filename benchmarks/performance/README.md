@@ -24,7 +24,7 @@ plot from everything recorded so far. Results land in [results/](results/).
 | --- | --- | --- | --- |
 | `speed` | Numbering wall time | gracer (hmmer, nw), ANARCI, AntPack, immunum; ANARCII with `--anarcii` | `speed_<tool>_<dataset>.json`, `speed_<dataset>.png` |
 | `germline` | Numbering + V/J assignment wall time | gracer (hmmer, nw, igblastp if on PATH), ANARCI, AntPack | `germline_<tool>_<dataset>.json`, `germline_<dataset>.png` |
-| `regions` | Raw sequence → CDR/FWR strings | gracer, AntPack, immunum; ANARCII with `--anarcii` (ANARCI has no region API) | `regions_<dataset>.json`, `regions_<dataset>.png` |
+| `regions` | Raw sequence → CDR/FWR strings | gracer, AntPack, immunum (numbering and regions; `segment()` alone as `immunum_segment`); ANARCII with `--anarcii` (ANARCI has no region API) | `regions_<dataset>.json`, `regions_<dataset>.png` |
 | `memory` | Peak memory (physical footprint) over the whole process tree | as `speed`, plus ANARCI at `ncpu=1` and immunum on Polars' streaming engine (`immunum_polars_streaming`) | `memory_all.csv`, `memory_<dataset>.png` |
 | `profile` | cProfile of `number()`, or `run_hmmer` across an ncpu sweep | gracer | stdout |
 | `profile-workers` | Per-stage time inside the pool workers and the parent, worker busy %, straggler and format tails, GC pauses | gracer | stdout, `--out` JSON |

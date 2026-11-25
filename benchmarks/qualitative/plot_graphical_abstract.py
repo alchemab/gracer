@@ -3,7 +3,7 @@ Graphical abstract for the Bioinformatics Application Note.
 
     Sequences ─▶ GRACER (number · call genes · CDR/FR, any germline DB, pinned)
                  ─▶ AIRR table
-    [43,500 seq/s]        [<1 GB at any input size]        [0.3% out-of-frame J accepted]
+    [43,500 seq/s]        [~1 GB at any input size]        [0.3% out-of-frame J accepted]
 
 OUP's specification: 5:2 landscape, at least 5 x 2 in, sans-serif 12-16 pt,
 editable PDF, no caption. Drawn at 10 x 4 in with every font at 24 pt or
@@ -108,7 +108,7 @@ def main() -> None:
     # ── bottom row: three headline numbers (Table 2) ─────────────────────────
     tiles = (
         ("up to 43,500", ("sequences/s", "on a laptop CPU")),
-        ("<1 GB", ("memory at any", "input size")),
+        ("~1 GB", ("memory at any", "input size")),
         ("0.3%", ("out-of-frame J", "accepted")),
     )
     tw, gap, ty, th = 3.05, 0.175, 0.15, 1.7

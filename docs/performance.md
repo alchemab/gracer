@@ -21,11 +21,11 @@ Both HMM backends number every domain of a multi-domain construct and share the 
 
 ## Memory
 
-`stream()` and `annotate()` hold one batch at a time, so their memory does not grow with the input: ~0.5 GB (`hmmer`) or ~0.9 GB (`nw`) at 10 cores from 50,000 to 2 million sequences, and they can number files larger than RAM. Most of it is the worker pool, ~41 MB per `hmmer` worker and ~89 MB per `nw` worker, so `--ncpu` caps it. `number()` keeps every result in memory; use `stream()` or `annotate()` for large inputs.
+`stream()` and `annotate()` hold one batch at a time, so their memory does not grow with the input: ~0.6 GB (`hmmer`) or just under 1 GB (`nw`) at 10 cores from 50,000 to 2 million sequences, and they can number files larger than RAM. Most of it is the worker pool, ~41 MB per `hmmer` worker and ~89 MB per `nw` worker, so `--ncpu` caps it. `number()` keeps every result in memory; use `stream()` or `annotate()` for large inputs.
 
 ## Benchmarks
 
-Measured with the suite in `benchmarks/performance/` on an Apple M1 Pro (10 cores, 16 GB), `ncpu=10`, medians of three; speed 2026-11-25, memory 2026-11-11.
+Measured with the suite in `benchmarks/performance/` on an Apple M1 Pro (10 cores, 16 GB), `ncpu=10`, medians of three; speed and memory 2026-11-25.
 
 **Speed**, 100,000 unique OAS heavy chains (ERR220445), restricted to human heavy chains, IMGT. The suite numbers an in-memory list, so file reading is not included:
 
@@ -40,20 +40,20 @@ Measured with the suite in `benchmarks/performance/` on an Apple M1 Pro (10 core
 
 immunum has no call that returns numbering and regions together, so its region time is `number()` and `segment()` in one Polars expression; `segment()` alone, which returns only regions, takes 1.29 s. GRACER-IgBLAST was timed against a human IG database: IgBLAST slows as its germline database grows, while the HMM backends, restricted to human heavy chains, load only the human IGH HMM.
 
-**Peak memory added by the run**, HIV-donor bulk heavy chains, physical footprint of the whole process tree (MB), above a baseline taken once each tool is imported and warmed up on 100 sequences. The interpreter, the imports and the models the warm-up loaded are not counted; GRACER's pool workers start inside the run, so they are. GRACER numbers with `stream()` from a FASTA file; AntPack and immunum hold the input in memory (immunum also through Polars' streaming engine):
+**Peak memory**, HIV-donor bulk heavy chains, physical footprint of the whole process tree (MB, 2²⁰ bytes). It includes the interpreter, the tool's imports and its loaded models, as a real caller's process would: each tool is first warmed up on 100 sequences, GRACER's in a separate process because a run's main process never loads its models. GRACER numbers with `stream()` from a FASTA file; AntPack and immunum hold the input in memory (immunum also through Polars' streaming engine):
 
 | N | GRACER-NW | GRACER-HMMER | AntPack | immunum | immunum, streaming |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1,000 | 1 | 7 | 3 | 2 | 6 |
-| 5,000 | 181 | 163 | 15 | 19 | 81 |
-| 10,000 | 358 | 356 | 30 | 64 | 153 |
-| 50,000 | 896 | 466 | 342 | 425 | 731 |
-| 100,000 | 904 | 475 | 903 | 803 | 1,080 |
-| 250,000 | 905 | 484 | 2,289 | 1,804 | 1,622 |
-| 500,000 | 905 | 496 | 4,669 | 3,462 | 1,867 |
-| 1,000,000 | 905 | 510 | 9,351 | 6,126 | 2,283 |
-| 2,000,000 | 910 | 515 | 18,931 | 11,390 | 2,529 |
+| 1,000 | 121 | 97 | 72 | 102 | 104 |
+| 5,000 | 255 | 247 | 87 | 137 | 169 |
+| 10,000 | 433 | 441 | 105 | 187 | 265 |
+| 50,000 | 975 | 546 | 445 | 737 | 1,028 |
+| 100,000 | 982 | 567 | 1,021 | 1,375 | 1,762 |
+| 250,000 | 983 | 582 | 2,372 | 3,289 | 3,080 |
+| 500,000 | 980 | 587 | 4,775 | 6,484 | 4,708 |
+| 1,000,000 | 988 | 596 | 9,607 | 12,879 | 5,449 |
+| 2,000,000 | 988 | 605 | 19,110 | 25,659 | 6,400 |
 
-GRACER's peak is flat from 50,000 sequences, once the pool is full; below that it is the heaviest of these tools, the cost of its worker pool. AntPack and immunum grow with the input and pass both GRACER backends between 100,000 and 250,000 at 10 cores; with more cores the pool is larger, so they pass later. `annotate()`, which also writes the AIRR file, peaks up to 84 MB above `stream()`.
+GRACER's peak is flat from 50,000 sequences, once the pool is full; below that it is the heaviest of these tools, the cost of its worker pool. AntPack and immunum grow with the input and pass both GRACER backends by 100,000 at 10 cores; with more cores the pool is larger, so they pass later. `annotate()`, which also writes the AIRR file, peaks up to 92 MB above `stream()` (`hmmer`) or 51 MB (`nw`, 1,020–1,039 MB from 50,000).
 
 To reproduce, see [benchmarks/performance/README.md](../benchmarks/performance/README.md).

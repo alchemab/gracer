@@ -1,8 +1,9 @@
 """GRACER peak-memory benchmark — runs in an isolated subprocess.
 
-Sequences are written to a temp FASTA before the measurement window and the
-in-memory sample list is dropped, so the baseline captures only whatever
-gracer itself needs to allocate as it streams the file. This reflects
+A child process writes the sample to a temp FASTA before the measurement
+window (``utils.memory_inputs``), so this process never holds the input and
+the measurement captures only what gracer itself allocates as it streams the
+file. This reflects
 gracer's real advantage: it can process inputs larger than RAM.
 
 Usage:
@@ -13,7 +14,6 @@ Outputs a single JSON line (utils.emit_memory_result) for "gracer_nw".
 from __future__ import annotations
 
 import argparse
-import gc
 import json
 import sys
 import tempfile
@@ -24,10 +24,8 @@ from utils import (
     SCHEME,
     chain_restrict,
     emit_memory_result,
-    load_all_sequences,
+    memory_inputs,
     peak_memory_mb,
-    sample_sequences,
-    write_fasta_sample,
 )
 
 try:
@@ -58,18 +56,13 @@ def main():
     args = parser.parse_args()
 
     restrict = chain_restrict(args.dataset)["gracer"]
-    all_seqs = load_all_sequences(args.dataset)
-    plain, _ = sample_sequences(all_seqs, args.n)
-
     with tempfile.TemporaryDirectory(prefix="gracer_mem_") as tmpdir:
-        fasta_path = write_fasta_sample(plain, Path(tmpdir) / "input.fasta")
+        fasta_path, warm = memory_inputs(args.dataset, args.n, Path(tmpdir))
 
         # Warmup: load HMMs/PSSMs and JIT-compile NW kernel before the
-        # measurement window. Uses a small in-memory slice so the warmup
-        # itself does not touch the FASTA.
-        warmup = plain[: min(100, len(plain))]
+        # measurement window, on a small in-memory slice of the sample.
         for _ in gracer.stream(
-            warmup,
+            warm,
             scheme=SCHEME,
             ncpu=args.ncpu,
             backend=args.backend,
@@ -78,10 +71,9 @@ def main():
         ):
             pass
 
-        # Drop the in-memory sample so the baseline reflects a caller who
-        # only has the file on disk. peak_memory_mb also runs gc.collect().
-        del all_seqs, plain, warmup
-        gc.collect()
+        # The baseline reflects a caller who only has the file on disk; the
+        # sample was written by a child process. peak_memory_mb runs gc.collect().
+        del warm
 
         kw = dict(
             scheme=SCHEME,

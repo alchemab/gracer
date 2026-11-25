@@ -46,13 +46,18 @@ Memory-specific notes:
 - `--repeats N` records the median of N runs. Use 3 for anything you quote:
   gracer's peak depends on how many pool workers happen to be active, and a
   busy machine reads low.
-- `peak_mb` is the peak physical footprint (macOS `phys_footprint`, else
-  USS + swap) summed over the process tree, measured by a sampler running in
-  its own process, minus the same at a baseline taken after the tool is
-  imported and warmed up: what the run adds, not the process's absolute size. Footprint counts pages the OS has compressed or swapped,
-  which RSS drops, and counts a shared page once rather than once per process.
-  The summed RSS is kept in `peak_rss_mb`; rows recorded before the switch are
-  RSS and tagged `metric=rss`.
+- `peak_mb` is the absolute peak physical footprint (macOS `phys_footprint`,
+  else USS + swap) summed over the process tree, measured by a sampler running
+  in its own process: the interpreter, the tool's imports and its warmed-up
+  database or model, plus what the run allocates. `baseline_mb` is the
+  footprint when sampling began, after the tool was imported and warmed up,
+  and `delta_mb` the rise over it. The input sample is written by a child
+  process (`utils.memory_inputs`), so the measured process never holds the
+  dataset it was drawn from. Footprint counts pages the OS has compressed or
+  swapped, which RSS drops, and counts a shared page once rather than once per
+  process. The summed RSS delta is kept in `peak_rss_mb`. `metric` says what
+  `peak_mb` holds: `footprint_abs` the absolute peak; in older rows,
+  `footprint` the delta alone and `rss` the RSS delta.
 
 For gracer variants outside the defaults, call the tool script directly.
 Its results are merged into the same JSON and plotted next to the rest:

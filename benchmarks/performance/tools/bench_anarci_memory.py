@@ -19,7 +19,6 @@ Outputs a single JSON line (utils.emit_memory_result) for "anarci".
 from __future__ import annotations
 
 import argparse
-import gc
 import json
 import sys
 import tempfile
@@ -30,12 +29,10 @@ from utils import (
     SCHEME,
     chain_restrict,
     emit_memory_result,
-    load_all_sequences,
+    memory_inputs,
     peak_memory_mb,
     read_fasta_named,
-    sample_sequences,
     silence_fd,
-    write_fasta_sample,
 )
 
 try:
@@ -63,15 +60,12 @@ def main():
     args = parser.parse_args()
 
     allow = chain_restrict(args.dataset)["anarci"]
-    all_seqs = load_all_sequences(args.dataset)
-    plain, _ = sample_sequences(all_seqs, args.n)
-
     with tempfile.TemporaryDirectory(prefix="anarci_mem_") as tmpdir:
-        fasta_path = write_fasta_sample(plain, Path(tmpdir) / "input.fasta")
+        fasta_path, warm = memory_inputs(args.dataset, args.n, Path(tmpdir))
 
         # Warmup: pay the HMM-load + Pool-startup cost outside the measurement
         # window so peak reflects steady-state behaviour on the real input.
-        warm_named = [(f"seq_{i}", s) for i, s in enumerate(plain[: min(100, len(plain))])]
+        warm_named = [(f"seq_{i}", s) for i, s in enumerate(warm)]
         with silence_fd(1):
             _anarci_run(
                 warm_named,
@@ -82,8 +76,7 @@ def main():
                 allowed_species=["human"],
             )
 
-        del all_seqs, plain, warm_named
-        gc.collect()
+        del warm, warm_named
 
         def run():
             named = read_fasta_named(fasta_path)

@@ -18,7 +18,6 @@ Outputs a single JSON line (utils.emit_memory_result) for "antpack_cli".
 from __future__ import annotations
 
 import argparse
-import gc
 import json
 import shutil
 import subprocess
@@ -30,10 +29,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 from utils import (
     SCHEME,
     emit_memory_result,
-    load_all_sequences,
+    memory_inputs,
     peak_memory_mb,
-    sample_sequences,
-    write_fasta_sample,
 )
 
 
@@ -53,13 +50,8 @@ def main():
     parser.add_argument("--ncpu", type=int, default=10)  # unused: the CLI is single-threaded
     args = parser.parse_args()
 
-    all_seqs = load_all_sequences(args.dataset)
-    plain, _ = sample_sequences(all_seqs, args.n)
-
     with tempfile.TemporaryDirectory(prefix="antpack_cli_mem_") as tmpdir:
-        fasta_path = write_fasta_sample(plain, Path(tmpdir) / "input.fasta")
-        del all_seqs, plain
-        gc.collect()
+        fasta_path, _ = memory_inputs(args.dataset, args.n, Path(tmpdir))
 
         def run():
             subprocess.run(

@@ -96,7 +96,9 @@ input on both (`git worktree add`) and diff the AIRR output.
 - `peak_memory_mb`: peak memory over the **whole process tree**, sampled by a
   separate process ([mem_sampler.py](mem_sampler.py)). gracer works in a
   spawned pool, so sampling the parent process alone reports it at a few MB
-  when the real figure is near 2 GB. Quote `footprint_mb`, not `rss_mb`: RSS
+  when the real figure is near 2 GB. It returns the rise over a baseline and
+  the baseline itself (`footprint_mb`, `baseline_mb`); their sum is the
+  absolute peak. Quote footprint, not `rss_mb`: RSS
   drops pages the OS has compressed or swapped, and an in-process sampler
   thread starves while a tool such as AntPack holds the GIL.
 - `numbering_str` / `parse_numbering`: the `pos:aa|pos:aa|…` numbering format

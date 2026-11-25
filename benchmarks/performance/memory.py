@@ -5,12 +5,15 @@ Each subprocess starts with a clean memory baseline, eliminating GC carry-over
 between tools that caused noisy measurements.
 
 Every tool is sampled over its whole process tree by a separate sampler
-process (see ``utils.peak_memory_mb``). ``peak_mb`` is the peak physical
-footprint delta, which counts compressed and swapped-out pages; the summed
-RSS delta is kept in ``peak_rss_mb`` for comparison. Rows recorded before the
-switch hold RSS in ``peak_mb`` and are tagged ``metric=rss``; only
-``metric=footprint`` rows are plotted once any exist, so the two never share
-a curve.
+process (see ``utils.peak_memory_mb``). ``peak_mb`` is the absolute peak
+physical footprint of the process tree, which counts compressed and
+swapped-out pages: the interpreter, the tool's imports and its warmed-up
+database or model, plus what the run itself allocates. That run-time part is
+``delta_mb``, the rise over ``baseline_mb``, the footprint when sampling began.
+The summed RSS delta is kept in ``peak_rss_mb`` for comparison. The ``metric``
+column says what ``peak_mb`` holds: ``footprint_abs`` the absolute peak,
+``footprint`` (older rows) the delta alone, ``rss`` (oldest rows) the RSS
+delta. Only the newest kind present is plotted, so two never share a curve.
 
 Usage (from the repository root; ``python benchmarks/performance/memory.py``
 takes the same arguments):
@@ -197,13 +200,17 @@ def run_memory_benchmark(
             label = f"{tool_name} (N={n:,})"
             print(f"  {label:<35}  ", end="", flush=True)
             mems: list[float] = []
+            deltas: list[float] = []
+            bases: list[float] = []
             rsss: list[float] = []
             secs: list[float] = []
             for _ in range(repeats):
                 data = run_tool_subprocess(script, dataset, n, ncpu, extra_args)
                 if data is None:
                     break
-                mems.append(data["peak_mb"])
+                mems.append(data["peak_mb"] + data["baseline_mb"])
+                deltas.append(data["peak_mb"])
+                bases.append(data["baseline_mb"])
                 rsss.append(data["peak_rss_mb"])
                 secs.append(data["elapsed_s"])
             if not mems:
@@ -225,8 +232,10 @@ def run_memory_benchmark(
                     "dataset": dataset,
                     "n": n,
                     "peak_mb": mem,
+                    "delta_mb": statistics.median(deltas),
+                    "baseline_mb": statistics.median(bases),
                     "peak_rss_mb": statistics.median(rsss),
-                    "metric": "footprint",
+                    "metric": "footprint_abs",
                     "elapsed_s": elapsed,
                     "repeats": len(mems),
                     "spread_mb": max(mems) - min(mems),
@@ -237,6 +246,13 @@ def run_memory_benchmark(
 
 
 # ── Plotting ──────────────────────────────────────────────────────────────────
+
+
+_PEAK_LABELS = {
+    "footprint_abs": "Peak memory (MB)",
+    "footprint": "Peak memory delta (MB)",
+    "rss": "Peak RSS delta (MB)",
+}
 
 
 def plot_results(df: pd.DataFrame, dataset: str, out_dir: Path) -> None:
@@ -253,7 +269,7 @@ def plot_results(df: pd.DataFrame, dataset: str, out_dir: Path) -> None:
     for ax, (y_col, ylabel, panel, title) in zip(
         axes,
         [
-            ("peak_mb", "Peak memory delta (MB)", "a", "Peak memory usage"),
+            ("peak_mb", _PEAK_LABELS[df["metric"].iloc[0]], "a", "Peak memory usage"),
             ("peak_mb", "MB per 1k sequences", "b", "Memory efficiency"),
         ],
     ):
@@ -390,8 +406,8 @@ def main() -> None:
     # few counts still produces a figure covering the whole recorded series.
     for dataset in args.datasets:
         sub = combined[combined["dataset"] == dataset]
-        if (sub["metric"] == "footprint").any():
-            sub = sub[sub["metric"] == "footprint"]
+        newest = next((m for m in _PEAK_LABELS if (sub["metric"] == m).any()), None)
+        sub = sub[sub["metric"] == newest]
         if not sub.empty:
             plot_results(sub, dataset, args.outdir)
 

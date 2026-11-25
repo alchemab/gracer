@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import csv
 import gc
 import json
+import multiprocessing
 import os
 import subprocess
 import sys
@@ -399,6 +401,40 @@ def write_fasta_sample(seqs: Iterable[str], path: Path) -> Path:
     return path
 
 
+WARMUP_N = 100  # sequences a memory benchmark warms its tool up on
+
+
+def _write_memory_inputs(dataset: str, n: int, out_dir: str) -> None:
+    plain, _ = sample_sequences(load_all_sequences(dataset), n)
+    out = Path(out_dir)
+    write_fasta_sample(plain, out / "input.fasta")
+    write_fasta_sample(plain[:WARMUP_N], out / "warmup.fasta")
+    with open(out / "input.csv", "w", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(["sequence"])
+        writer.writerows([s] for s in plain)
+
+
+def memory_inputs(dataset: str, n: int, out_dir: Path) -> tuple[Path, list[str]]:
+    """Write a memory benchmark's input; return its FASTA and the warm-up sequences.
+
+    ``out_dir`` gets ``input.fasta`` and ``input.csv`` (the same ``n``-sequence
+    sample, seeded as in ``sample_sequences``) and ``warmup.fasta`` (its first
+    ``WARMUP_N``). The whole dataset is loaded and sampled in a spawned child
+    process, so the measuring process never holds it: memory a process frees
+    is not always returned to the OS, and the 2.6M-sequence HIV set left
+    behind in the measuring process would count towards its absolute peak.
+    """
+    child = multiprocessing.get_context("spawn").Process(
+        target=_write_memory_inputs, args=(dataset, n, str(out_dir))
+    )
+    child.start()
+    child.join()
+    if child.exitcode != 0:
+        raise RuntimeError(f"writing the {dataset} sample failed (exit {child.exitcode})")
+    return Path(out_dir) / "input.fasta", read_fasta_seqs(Path(out_dir) / "warmup.fasta")
+
+
 def read_fasta_seqs(path: Path) -> list[str]:
     """Read a FASTA file into a plain sequence list."""
     seqs: list[str] = []
@@ -438,6 +474,7 @@ def read_fasta_named(path: Path) -> list[tuple[str, str]]:
 
 class MemoryPeak(NamedTuple):
     footprint_mb: float  # peak delta of physical footprint over the process tree
+    baseline_mb: float  # physical footprint of the process tree when sampling began
     rss_mb: float  # peak delta of summed RSS, for comparison with old results
     elapsed_s: float
     samples: int
@@ -445,12 +482,14 @@ class MemoryPeak(NamedTuple):
 
 def emit_memory_result(tool: str, peak: MemoryPeak) -> None:
     """Print a memory tool script's result: the one JSON line memory.py reads,
-    ``{"tool", "peak_mb", "peak_rss_mb", "elapsed_s", "samples"}``."""
+    ``{"tool", "peak_mb", "baseline_mb", "peak_rss_mb", "elapsed_s", "samples"}``.
+    ``peak_mb`` is the delta over ``baseline_mb``; their sum is the absolute peak."""
     print(
         json.dumps(
             {
                 "tool": tool,
                 "peak_mb": peak.footprint_mb,
+                "baseline_mb": peak.baseline_mb,
                 "peak_rss_mb": peak.rss_mb,
                 "elapsed_s": peak.elapsed_s,
                 "samples": peak.samples,
@@ -463,7 +502,9 @@ def peak_memory_mb(fn: Callable[[], None], interval: float = 0.05) -> MemoryPeak
     """Run ``fn()`` while an out-of-process sampler watches this process tree.
 
     Returns peak deltas over a baseline taken after ``gc.collect()``, so
-    caller-held state does not leak into the measurement. Each sample sums
+    caller-held state does not leak into the measurement, and the footprint
+    baseline itself, so that ``footprint_mb + baseline_mb`` is the absolute
+    peak of the process tree. Each sample sums
     every recursive child alive at that instant: gracer works in a spawned
     pool and anarci forks workers, so parent-only sampling would miss nearly
     all of their memory.
@@ -500,6 +541,7 @@ def peak_memory_mb(fn: Callable[[], None], interval: float = 0.05) -> MemoryPeak
     mb = 1024**2
     return MemoryPeak(
         footprint_mb=(peaks["peak_footprint"] - peaks["baseline_footprint"]) / mb,
+        baseline_mb=peaks["baseline_footprint"] / mb,
         rss_mb=(peaks["peak_rss"] - peaks["baseline_rss"]) / mb,
         elapsed_s=elapsed,
         samples=peaks["samples"],

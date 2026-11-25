@@ -13,7 +13,6 @@ Outputs a single JSON line (utils.emit_memory_result) for "antpack_batch".
 from __future__ import annotations
 
 import argparse
-import gc
 import json
 import sys
 import tempfile
@@ -24,11 +23,9 @@ from utils import (
     SCHEME,
     chain_restrict,
     emit_memory_result,
-    load_all_sequences,
+    memory_inputs,
     peak_memory_mb,
     read_fasta_seqs,
-    sample_sequences,
-    write_fasta_sample,
 )
 
 try:
@@ -50,19 +47,15 @@ def main():
     args = parser.parse_args()
 
     chains = chain_restrict(args.dataset)["antpack_immunum"]
-    all_seqs = load_all_sequences(args.dataset)
-    plain, _ = sample_sequences(all_seqs, args.n)
-
     with tempfile.TemporaryDirectory(prefix="antpack_mem_") as tmpdir:
-        fasta_path = write_fasta_sample(plain, Path(tmpdir) / "input.fasta")
+        fasta_path, warm = memory_inputs(args.dataset, args.n, Path(tmpdir))
 
         # Warmup: initialise the annotator and run a small batch before the
         # measurement window.
         sc_warm = _SCA(chains, scheme=SCHEME)
-        sc_warm.analyze_seqs(plain[: min(100, len(plain))])
+        sc_warm.analyze_seqs(warm)
 
-        del all_seqs, plain, sc_warm
-        gc.collect()
+        del warm, sc_warm
 
         def run():
             seqs = read_fasta_seqs(fasta_path)

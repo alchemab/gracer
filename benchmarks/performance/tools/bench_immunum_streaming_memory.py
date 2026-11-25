@@ -17,8 +17,6 @@ Outputs a single JSON line (utils.emit_memory_result) for "immunum_polars_stream
 from __future__ import annotations
 
 import argparse
-import csv
-import gc
 import json
 import sys
 import tempfile
@@ -29,9 +27,8 @@ from utils import (
     SCHEME,
     chain_restrict,
     emit_memory_result,
-    load_all_sequences,
+    memory_inputs,
     peak_memory_mb,
-    sample_sequences,
 )
 
 try:
@@ -54,25 +51,18 @@ def main():
     args = parser.parse_args()
 
     chains = chain_restrict(args.dataset)["antpack_immunum"]
-    all_seqs = load_all_sequences(args.dataset)
-    plain, _ = sample_sequences(all_seqs, args.n)
-
     with tempfile.TemporaryDirectory(prefix="immunum_stream_mem_") as tmpdir:
+        _, warm = memory_inputs(args.dataset, args.n, Path(tmpdir))
         csv_path = Path(tmpdir) / "input.csv"
         out_path = Path(tmpdir) / "output.parquet"
-        with open(csv_path, "w", newline="") as fh:
-            writer = csv.writer(fh)
-            writer.writerow(["sequence"])
-            writer.writerows([s] for s in plain)
 
         # Warmup: run a small batch before the measurement window.
-        df_warm = _pl.DataFrame({"sequence": plain[: min(100, len(plain))]})
+        df_warm = _pl.DataFrame({"sequence": warm})
         df_warm.with_columns(
             _imp.number(_pl.col("sequence"), chains=chains, scheme=SCHEME).alias("n")
         )
 
-        del all_seqs, plain, df_warm
-        gc.collect()
+        del warm, df_warm
 
         def run():
             (

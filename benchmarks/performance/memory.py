@@ -262,8 +262,10 @@ def plot_results(df: pd.DataFrame, dataset: str, out_dir: Path) -> None:
     present = [t for t in ordered_keys(df["tool"].unique(), LEGEND_ORDER) if t in PALETTE]
     colour = colours_for(present)
 
-    fig, axes = plt.subplots(1, 2, figsize=(14, 5), gridspec_kw={"wspace": 0.25})
-    fig.subplots_adjust(left=0.06, right=0.88)
+    # Drawn at the size it is printed (a full text width in the paper), so the
+    # font sizes below are the printed sizes; a larger canvas scaled down to
+    # fit shrinks every label with it.
+    fig, axes = plt.subplots(1, 2, figsize=(7.2, 3.2), gridspec_kw={"wspace": 0.3})
     handles = []
 
     for ax, (y_col, ylabel, panel, title) in zip(
@@ -278,36 +280,40 @@ def plot_results(df: pd.DataFrame, dataset: str, out_dir: Path) -> None:
             y = sub[y_col].clip(lower=0.01)
             if ax is axes[1]:
                 y = y / (sub["n"] / 1000)
+            style = style_for(tool)
+            for key in ("linewidth", "markersize"):
+                style[key] = style[key] * 0.6
             (line,) = ax.plot(
                 sub["n"],
                 y,
                 label=label_for(tool).replace("\n", " "),
                 color=colour[tool],
-                **style_for(tool),
+                **style,
             )
             if ax is axes[0]:
                 handles.append(line)
-        ax.set_xlabel("Sequences (N)", fontsize=12)
-        ax.set_ylabel(ylabel, fontsize=12)
-        ax.tick_params(labelsize=11)
+        ax.set_xlabel("Sequences (N)", fontsize=9)
+        ax.set_ylabel(ylabel, fontsize=9)
+        ax.tick_params(labelsize=8)
         ax.set_xscale("log")
         ax.set_yscale("log")
         # Panel letters rather than a figure title: this goes into the paper,
         # where the caption names the dataset and refers to (a) and (b). The
         # dataset stays identifiable here through the output filename.
-        ax.set_title(f"{panel}) {title}", loc="left", fontweight="bold")
+        ax.set_title(f"{panel}) {title}", loc="left", fontweight="bold", fontsize=9)
         ax.grid(True, alpha=0.3)
 
     fig.legend(
         handles=handles,
         labels=[label_for(t).replace("\n", " ") for t in present],
-        loc="center left",
-        bbox_to_anchor=(0.885, 0.5),
-        fontsize=10,
-        frameon=True,
+        loc="upper center",
+        bbox_to_anchor=(0.5, 0.0),
+        ncol=3,
+        fontsize=8,
+        frameon=False,
     )
     out = out_dir / f"memory_{dataset}.png"
-    plt.savefig(out, dpi=150, bbox_inches="tight")
+    plt.savefig(out, dpi=300, bbox_inches="tight")
     plt.close(fig)
     print(f"Plot → {out}")
 

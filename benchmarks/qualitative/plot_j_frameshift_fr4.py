@@ -108,7 +108,7 @@ def draw_sequence_panel(ax, fwr4_seqs: dict[str, pd.Series], flagged_mask: pd.Se
     ax.text(
         0.5,
         1.00,
-        "Top FR4 sequences on J-frameshifted vs in-frame sequences",
+        "Most frequent FR4 strings in out-of-frame and in-frame J sequences",
         ha="center",
         va="top",
         fontsize=12,
@@ -195,10 +195,12 @@ def draw_sequence_panel(ax, fwr4_seqs: dict[str, pd.Series], flagged_mask: pd.Se
             transform=ax.transAxes,
         )
         ax.add_patch(rect)
-        ax.text(
+        label = ax.text(
             x + 0.025, legend_y, name, ha="left", va="center", fontsize=9, transform=ax.transAxes
         )
-        x += 0.045 + len(name) * 0.0105
+        # Step past the label's drawn width, so spacing follows the font size.
+        extent = label.get_window_extent(renderer=ax.figure.canvas.get_renderer())
+        x = ax.transAxes.inverted().transform((extent.x1, 0))[0] + 0.03
 
 
 def main() -> None:
@@ -225,11 +227,14 @@ def main() -> None:
         }
     )
 
-    fig, ax = plt.subplots(figsize=(12.0, 6.5))
+    # Drawn near its printed width (a full text width), so the font sizes are
+    # close to the printed ones; the layout is in axes fractions, so only the
+    # text grows relative to the residue boxes.
+    fig, ax = plt.subplots(figsize=(8.0, 4.33))
     draw_sequence_panel(ax, fwr4_seqs, flagged_mask)
 
     out = PLOTS_DIR / "j_frameshift_fr4.png"
-    plt.savefig(out, dpi=180, bbox_inches="tight")
+    plt.savefig(out, dpi=300, bbox_inches="tight")
     plt.close(fig)
     print(f"  Supplementary Figure S4 → {out}")
 

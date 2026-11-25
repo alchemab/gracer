@@ -161,12 +161,13 @@ def run_anarcii(seqs, seq_type="antibody"):
         if r is None or r.get("error") or not r.get("numbering"):
             rows.append(_null_row(i, seq, (r or {}).get("error", "no_result")))
             continue
-        # numbering is list of ((pos_int, ins_char), aa) tuples
-        raw_pairs = r["numbering"]
-        # Convert to (pos_int, aa) for region_from_pos_aa, skipping gap residues
-        pairs = [(pos, aa) for (pos, _ins), aa in raw_pairs if aa != "-"]
-        regions = region_from_pos_aa(pairs)
-        num_str = "|".join(f"{pos}:{aa}" for pos, aa in pairs)
+        # numbering is a list of ((pos_int, ins_char), aa) tuples. Keep the
+        # insertion code in the label (111A, 111B, ...) as the other adapters
+        # do: dropping it gives three residues the label 111, which
+        # parse_numbering then collapses into one.
+        pairs = [(pos, aa) for pos, aa in r["numbering"] if aa != "-"]
+        regions = region_from_pos_aa([(p, aa) for (p, _ins), aa in pairs])
+        num_str = numbering_str(pairs)
         rows.append(
             {
                 "seq_id": i,

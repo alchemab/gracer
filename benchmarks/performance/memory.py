@@ -265,7 +265,8 @@ def plot_results(df: pd.DataFrame, dataset: str, out_dir: Path) -> None:
     # Drawn at the size it is printed (a full text width in the paper), so the
     # font sizes below are the printed sizes; a larger canvas scaled down to
     # fit shrinks every label with it.
-    fig, axes = plt.subplots(1, 2, figsize=(7.2, 3.2), gridspec_kw={"wspace": 0.3})
+    fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.5), gridspec_kw={"wspace": 0.25})
+    fig.subplots_adjust(bottom=0.3)
     handles = []
 
     for ax, (y_col, ylabel, panel, title) in zip(
@@ -306,10 +307,12 @@ def plot_results(df: pd.DataFrame, dataset: str, out_dir: Path) -> None:
     fig.legend(
         handles=handles,
         labels=[label_for(t).replace("\n", " ") for t in present],
-        loc="upper center",
+        loc="lower center",
         bbox_to_anchor=(0.5, 0.0),
-        ncol=3,
-        fontsize=8,
+        ncol=6,
+        fontsize=7.5,
+        handlelength=2.5,
+        columnspacing=1.2,
         frameon=False,
     )
     out = out_dir / f"memory_{dataset}.png"

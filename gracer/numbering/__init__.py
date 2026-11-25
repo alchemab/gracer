@@ -45,7 +45,7 @@ _KIND_CHARS = ("m", "i", "d")
 _KIND_CODES = {"m": MATCH, "i": INSERT, "d": DELETE}
 
 # The historical form, still used where a path is written out by hand (tests)
-# or walked residue by residue (smooth_insertions, gap re-coding):
+# or walked residue by residue (gap re-coding):
 # ((imgt_state, kind), sequence_index) with kind in 'm'/'i'/'d' and None for
 # a deletion's index.
 StatePairs = list[tuple[tuple[int, str], int | None]]

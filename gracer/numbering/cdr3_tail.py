@@ -91,8 +91,8 @@ def extend_cdr3_to_j_motif(
     resume = int(head_res[-1]) + 1 if len(head_res) else cdr3_si
     # The last kept match or deletion state. Both aligners label an insertion
     # with the state that follows it, so the surplus goes on anchor + 1; on
-    # the anchor itself, smooth_insertions turns insertions at 105 into
-    # duplicate 105 matches.
+    # the anchor itself, insertions at 105 fall in a junction zone and would
+    # be re-laid (schemes/junctions.py).
     head_cols = head[0][head[1] != INSERT]
     anchor = int(head_cols[-1]) if len(head_cols) else _CDR3_FIRST - 1
     n_tail = end + 1 - resume

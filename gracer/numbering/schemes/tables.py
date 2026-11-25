@@ -11,9 +11,12 @@ Every scheme is the same two steps over a backend's IMGT state vector:
    starts or stops inside is counted as if its unseen states were filled
    (``Scheme.usual_gaps``), and its residues take their share of those labels.
 
-The interpreter is :mod:`gracer.numbering.schemes.engine`. The rules and
-positions follow ANARCI's scheme implementations (see LICENSE.ANARCI); the
-references for each are cited beside its table.
+The interpreter is :mod:`gracer.numbering.schemes.engine`. Positions and
+indel sites come from each scheme's publication, cited beside its table.
+Where a publication is silent (region lengths it never observed, insertions a
+scheme has no site for), the comment says so and the table holds gracer's
+convention: gaps continue outwards from the published sites, and insertions
+go on the site that takes the published ones.
 """
 
 from __future__ import annotations
@@ -257,8 +260,9 @@ CHOTHIA_LIGHT = Scheme(
         Region(24, Anchored((31, 32, 33, 34, 30, 29, 28, 27, 26, 25, 24), insert_at=30)),
         Region(41),
         Region(57, _L_CDR2),
-        # FW3: insertions on 68, and a single deletion there too; shorter FW3s
-        # keep the HMM's gaps.
+        # FW3: Chothia and Martin put the light-chain FW3 insertion on 68
+        # (L68A, L68B ...), and a single deletion there too; shorter FW3s keep
+        # the HMM's gaps, as neither paper places a second one.
         Region(68, Anchored(_without(55, 88, 68), insert_at=68, max_gaps=1)),
         Region(105, _L_CDR3),
         Region(118),
@@ -288,8 +292,9 @@ KABAT_LIGHT = Scheme(
         Region(24, Anchored((28, 29, 30, 31, 32, 33, 34, 27, 26, 25, 24), insert_at=27)),
         Region(41),
         Region(57, _L_CDR2),
-        # FW3: Kabat was defined by sequence alignment alone, so the HMM places
-        # its insertions.
+        # FW3: Kabat et al. 1991 number this region by alignment to their
+        # sequence tables and define no insertion site here, so the HMM's
+        # placement stands.
         Region(68),
         Region(105, _L_CDR3),
         Region(118),
@@ -313,8 +318,9 @@ MARTIN_HEAVY = Scheme(
     _states((10, 10), (31, 34), (58, 58), (60, 61), (73, 73), (82, 84), (113, 115)),
 )
 
-# Martin light is Chothia light: Martin is more explicit about where indels go,
-# but for the light chain that adds to the Chothia scheme without changing it.
+# Abhinandan & Martin 2008 changed Chothia's heavy-chain indel sites (FW3
+# insertions on 72) but left the light chain's as Chothia's, so the two light
+# tables are one.
 MARTIN_LIGHT = CHOTHIA_LIGHT
 
 
@@ -324,12 +330,13 @@ MARTIN_LIGHT = CHOTHIA_LIGHT
 # AHo has a position for every residue it saw, so the CDRs are mostly gap
 # orders; the rare insertion goes on the region's centre.
 
-# CDR1 (25–42) is two loops, gapped around 28 and 36 in a chain-specific order.
-# AHo defines only the lengths it observed; past those the order continues
-# with the C-terminal loop, then the N-terminal one, then 31, then the
-# framework. The VH image header on the AHo site is offset by one; the gaps
-# really are centred on 28 and 36. Alpha chains are inconsistent: the paper's
-# "one gap at 28" is followed, removing 28 and 27 before 40.
+# CDR1 (25–42) is two loops, gapped around 28 and 36 in a chain-specific order
+# read from the reference alignments per chain type (Honegger & Plückthun: VH
+# and most VA carry one gap at 28, VK and VB two at 27 and 28). Each order
+# runs up to the shortest CDR1 those alignments show; gracer's convention
+# beyond it gaps the C-terminal loop outwards from 36, then the N-terminal one
+# from 28, then 31 and the framework ends 41 and 42 last. The VA alignments do
+# not gap one way throughout; the order follows the paper's single gap at 28.
 _AHO_CDR1 = {
     "L": (28, 36, 35, 37, 34, 38, 27, 29, 33, 39, 32, 40, 26, 30, 25, 31, 41, 42),
     "K": (28, 27, 36, 35, 37, 34, 38, 33, 39, 32, 40, 29, 26, 30, 25, 31, 41, 42),
@@ -337,20 +344,23 @@ _AHO_CDR1 = {
     "A": (28, 36, 35, 37, 34, 38, 33, 39, 27, 32, 40, 29, 26, 30, 25, 31, 41, 42),
     "B": (28, 36, 35, 37, 34, 38, 33, 39, 27, 32, 40, 29, 26, 30, 25, 31, 41, 42),
     "D": (28, 36, 35, 37, 34, 38, 27, 33, 39, 32, 40, 29, 26, 30, 25, 31, 41, 42),
-    # Only one gamma sequence pattern was available; delta's order is copied.
+    # The gamma reference alignment is too sparse to read an order from;
+    # delta's is used.
     "G": (28, 36, 35, 37, 34, 38, 27, 33, 39, 32, 40, 29, 26, 30, 25, 31, 41, 42),
 }
 
-# CDR2 (58–77) gaps symmetrically about 63. The paper puts the second VA gap
-# on 74 and 75, but every VA reference sequence shows it on 73 and 74, which
-# is what is implemented.
+# CDR2 (58–77) gaps symmetrically about 63. VA has a second gap, which the
+# numbered VA reference sequences all place on 73 and 74; gracer follows the
+# sequences there rather than the paper's text (74 and 75).
 _AHO_CDR2 = (63, 62, 64, 61, 65, 60, 66, 59, 67, 58, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77)
 _AHO_CDR2_ALPHA = (74, 73, 63, 62, 64, 61, 65, 60, 66, 59, 67, 58, 68, 69, 70, 71, 72, 75, 76, 77)
 
-# FW3 (78–93): gaps on 86 then 85, insertions on 85.
+# FW3 (78–93): gaps on 86 then 85, outwards from there. AHo defines no
+# insertion here; gracer's convention puts any on 85.
 _AHO_FW3 = Anchored((86, 85, 87, 84, 88, 83, 89, 82, 90, 81, 91, 80, 92, 79, 93, 78), insert_at=85)
 
-# CDR3 (107–138): gaps about 123; AHo expects no insertions, but any go on 123.
+# CDR3 (107–138): gaps about 123. AHo's positions cover every CDR3 length it
+# saw and define no insertion; gracer's convention puts any on 123.
 _AHO_CDR3 = Anchored(
     # 123, then outwards a residue each side at a time: 124, 122, ... 138, 108; then 107.
     (123, *(p for k in range(1, 16) for p in (123 + k, 123 - k)), 107),

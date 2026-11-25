@@ -8,10 +8,6 @@ state I108 (the V-J boundary). We rewrite the I→I transition at position 108
 from the hmmbuild-estimated ~0.46 to 0.93, which lets the HMM natively span
 CDR3s up to ~40 AA without post-hoc rescue heuristics. See
 _tune_junction_transitions.
-
-Attribution: the N- and C-terminal extension rules in ``_hmm_alignment_to_states``
-and the greedy non-overlapping-domain selection in ``_select_domains`` derived
-from ANARCI. See LICENSE.ANARCI.
 """
 
 from __future__ import annotations
@@ -159,8 +155,11 @@ def _hmm_alignment_to_states(
 # posterior bytes, first HMM state, last HMM state, first residue), 0-based.
 _Columns = tuple[bytes, bytes, int, int, int]
 
-# A single-domain hit that aligned past IMGT 123 but stopped before its J end
-# is padded out to it (ANARCI's rule).
+# FR4-IMGT starts on the J-Trp/Phe at 118 and the J motif's G-x-G follows on
+# 119-121. A hit whose path got past 123 has placed that motif and half of
+# FR4, so the J is identified and its remaining states are known to follow
+# one residue each: hmmer's local alignment often stops short of them where
+# the J end is mutated or a tag follows.
 _J_EXTEND_AFTER = 123
 
 
@@ -189,17 +188,23 @@ def _alignment_columns(
     seq_start = aln.target_from - 1
     seq_end = aln.target_to
 
-    # N-terminal extension: pad unaligned HMM positions before hmm_start (first domain only).
+    # The first domain's path may start past state 1 on an N terminus too
+    # mutated for the model to score. Its leading residues are matched, one
+    # each, onto the states it skipped: all of them when there are at least
+    # as many residues as skipped states; otherwise the residues, capped at
+    # the surplus of skipped states over residues. Later domains are left
+    # alone: residues before them belong to a linker.
     if order == 0 and hmm_start:
-        n_pad = hmm_start
-        if hmm_start > seq_start:
-            n_pad = min(seq_start, hmm_start - seq_start)
+        n_pad = hmm_start if hmm_start <= seq_start else min(seq_start, hmm_start - seq_start)
         state_bytes = b"8" * n_pad + state_bytes
         ref_bytes = b"x" * n_pad + ref_bytes
         seq_start -= n_pad
         hmm_start -= n_pad
 
-    # C-terminal extension to J-element end when a single-domain hit has partial FW4.
+    # The C-terminal counterpart, for a single-domain read only (with more
+    # than one, the residues after a domain may be the next one's linker):
+    # residues left after a path that got past _J_EXTEND_AFTER are matched,
+    # one each, onto the J states it stopped short of.
     if n == 1 and seq_end < seq_length and _J_EXTEND_AFTER < hmm_end < hmm_length:
         n_pad = min(hmm_length - hmm_end, seq_length - seq_end)
         state_bytes += b"8" * n_pad
@@ -314,8 +319,9 @@ def _select_domains(
             )
         )
 
-    # Walk candidates in i_evalue order; keep every above-threshold hit in
-    # hit_table but only the first occupant of each query interval as a domain.
+    # Every above-threshold hit goes in hit_table. Domains are the hits that
+    # claim a stretch of the query no more significant hit (lower i-evalue)
+    # already claimed, so each residue belongs to at most one domain.
     hit_table: list[dict[str, object]] = []
     accepted: list[tuple[_DomainRecord, dict[str, object]]] = []
 

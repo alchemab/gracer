@@ -2,19 +2,20 @@
 
 The first group are real sequences, mined from the OAS repertoires and
 TheraSAbDab under ``benchmarks/data`` for reaching a scheme branch nothing else
-did, and pinned to ANARCI's numbering of them (the scheme code is derived from
-ANARCI's, and the snapshots were generated with ANARCI 1.3). The rest drive the
+did, and pinned to ANARCI's numbering of them (the snapshots were generated
+with ANARCI 1.3, which gracer agrees with on these). The rest drive the
 same code with hand-built state vectors, for branches real data reaches too
 rarely to mine; where a value is pinned, it was checked against ANARCI's own
 function on the same input.
 """
 
+import numpy as np
 import pytest
 from _data import load_snapshot
 
 from gracer import number
 from gracer.numbering import StateVector
-from gracer.numbering.schemes import _base
+from gracer.numbering.schemes import _base, junctions
 from gracer.runner.notices import _cdr3_limit
 
 
@@ -28,7 +29,7 @@ def _number(sv, seq, scheme="imgt", chain=None):
 # name -> (sequence, schemes pinned to ANARCI, leading residues ANARCI leaves unaligned)
 EDGE_CASES = {
     # TheraSAbDab solitomab VH: an FW1 insertion (EVQLLEQSG), which Chothia,
-    # Kabat and Martin renumber by their FW1 rule after smooth_insertions
+    # Kabat and Martin renumber by their FW1 rule after the junction relayout
     # keeps it. IMGT is left out: it has no fixed FW1 insertion site, so the position
     # follows whichever HMM aligned it (ANARCI 3A, gracer 4A).
     "solitomab_vh": (
@@ -38,7 +39,7 @@ EDGE_CASES = {
         0,
     ),
     # OAS ERR220445 heavy with insertions at the CDR/framework junctions, which
-    # smooth_insertions moves into the CDRs by its enforced patterns. ANARCI
+    # the junction relayout moves into the CDRs. ANARCI
     # leaves the leading ASREGT unaligned; every residue both number agrees.
     "err220445_vh_junctions": (
         "ASREGTSCKDVLGYTFHPLLTMHWVRQAPGQGLEWMGWLNPYSGDTNYAQKFQGRVTMTRDTSISTAYMHLTSVT"
@@ -86,28 +87,28 @@ def test_edge_case_matches_anarci(name, scheme, backend):
 
 
 @pytest.mark.parametrize("name", ["solitomab_vh", "err220445_vh_junctions"])
-def test_edge_cases_take_the_smoothing_path(name, monkeypatch):
+def test_edge_cases_take_the_relayout_path(name, monkeypatch):
     """Guards the cases above against an HMM change that stops them reaching
-    smooth_insertions: each must carry an insertion in a buffered zone, and the
+    the junction relayout: each must carry an insertion in a zone, and the
     junction case must actually be rewritten."""
     calls = []
-    real = _base.smooth_insertions
+    real = junctions.relayout
 
-    def spy(state_vector):
-        out = real(state_vector)
-        calls.append((state_vector, out))
+    def spy(data, lens):
+        out = real(data, lens)
+        calls.append((data, out[0]))
         return out
 
-    monkeypatch.setattr(_base, "smooth_insertions", spy)
+    monkeypatch.setattr(junctions, "relayout", spy)
     number([EDGE_CASES[name][0]], scheme="chothia", ncpu=1)
     assert calls
-    state_vector, out = calls[0]
-    assert any(t == "i" and _base._SMOOTH_BUF_REGION_LIST[s] != -2 for (s, t), _ in state_vector)
+    data, out = calls[0]
+    assert junctions.needs_relayout(data)
     if name == "err220445_vh_junctions":
-        assert out != state_vector
+        assert not np.array_equal(out, data)
 
 
-# ── smooth_insertions on hand-built state vectors ─────────────────────────────
+# ── The junction relayout on hand-built state vectors ─────────────────────────
 
 
 def _matched_from(prefix: list, start: int) -> list:
@@ -120,7 +121,11 @@ def _matched_from(prefix: list, start: int) -> list:
     return sv
 
 
-class TestSmoothInsertionsFw1:
+def _relayout(pairs: list) -> list:
+    return junctions.relayout_one(StateVector.from_pairs(pairs)).pairs()
+
+
+class TestRelayoutFw1:
     """An FW1 insertion is only allowed while the N terminus has no unused
     deletions; otherwise it is read as a misalignment and the residues are
     shifted back onto the deleted positions."""
@@ -132,21 +137,21 @@ class TestSmoothInsertionsFw1:
             + [((8, "i"), 5)]
         )
         sv = _matched_from(prefix, 9)
-        # Matches ANARCI 1.3's smooth_insertions on the same input.
+        # Matches ANARCI 1.3 on the same input.
         expected = [((3 + k, "m"), k) for k in range(6)] + sv[9:]
-        assert _base.smooth_insertions(sv) == expected
+        assert _relayout(sv) == expected
 
     def test_insertion_kept_without_nterm_deletions(self):
         prefix = [((i, "m"), i - 1) for i in range(1, 9)] + [((8, "i"), 8)]
         sv = _matched_from(prefix, 9)
-        assert _base.smooth_insertions(sv) == sv  # as ANARCI 1.3
+        assert _relayout(sv) == sv  # as ANARCI 1.3
 
     def test_buffer_without_match_states_is_left_as_aligned(self):
         """ANARCI 1.3 raises IndexError here (it indexes new_states[0] of an
         empty list); gracer keeps the alignment's placement instead."""
         prefix = [((i, "d"), None) for i in range(1, 23)] + [((22, "i"), 0)]
         sv = _matched_from(prefix, 23)
-        assert _base.smooth_insertions(sv) == sv
+        assert _relayout(sv) == sv
 
 
 def test_fw3_end_surplus_becomes_cdr3_insertions_not_repeated_105():
@@ -161,7 +166,7 @@ def test_fw3_end_surplus_becomes_cdr3_insertions_not_repeated_105():
         + [((104, "i"), 4), ((104, "m"), 5)]
         + [((s, "m"), s - 99) for s in range(105, 108)]
     )
-    out = _base.smooth_insertions(sv)
+    out = _relayout(sv)
     assert [state for state, _ in out][3:] == [
         (103, "m"),
         (104, "m"),
@@ -200,15 +205,15 @@ def test_leading_insertion_follows_the_state_before_it(scheme):
 
 
 @pytest.mark.offline
-def test_smoothing_that_opens_a_path_with_an_insertion_numbers_it_in_place():
-    # A hmmer domain starting on FW2 with a CDR1-buffer insertion: smoothing
+def test_relayout_that_opens_a_path_with_an_insertion_numbers_it_in_place():
+    # A hmmer domain starting on FW2 with a CDR1-zone insertion: the relayout
     # moves it onto 38 as an insertion, ahead of every match.
     sv = StateVector.from_pairs(
         [((38, "m"), 0), ((39, "i"), 1), ((39, "m"), 2), ((40, "m"), 3)]
         + [((s, "m"), s - 37) for s in range(41, 60)]
     )
     seq = "ACDEFGHIKLMNPQRSTVWYACDE"
-    assert _base.smooth_insertions(sv.pairs())[0] == ((38, "i"), 0)
+    assert _relayout(sv.pairs())[0] == ((38, "i"), 0)
     numbering, _s, _e = _number(sv, seq, "imgt", "H")
     assert numbering[:3] == [((37, "A"), "A"), ((38, " "), "C"), ((39, " "), "D")]
     assert all(aa != "-" for _p, aa in numbering)

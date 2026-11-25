@@ -69,8 +69,8 @@ def test_head_ending_on_an_insertion_keeps_its_label():
 
 
 def test_long_tail_after_105_numbers_without_duplicate_labels():
-    # Alignment stops on 105, the first CDR3 state, inside smooth_insertions'
-    # 103-105 buffer. Surplus labelled 105 was turned into extra 105 matches,
+    # Alignment stops on 105, the first CDR3 state, inside the 103-105
+    # junction zone (schemes/junctions.py). Surplus labelled 105 was turned into extra 105 matches,
     # and the writer kept one residue of each run of duplicates. Checked on
     # scheme_regions, the labels before gap_missing's duplicate guard re-codes
     # a repeat, so the guard cannot hide the bug.
@@ -123,11 +123,12 @@ def test_motif_must_end_after_the_aligned_residues():
     assert extend_cdr3_to_j_motif(sv, seq, _MOTIFS) is None
 
 
-def test_smooth_insertions_keeps_a_trailing_buffered_zone():
-    # An insertion in a buffered zone (FW1) forces the slow path; the vector
-    # then ends on 117-119, another buffered zone, with nothing after it to
+def test_relayout_keeps_a_trailing_zone():
+    # An insertion in a zone (FW1) makes the batch go through the relayout;
+    # the vector then ends on 117-119, another zone, with nothing after it to
     # flush it. Those residues used to vanish from the numbering.
-    from gracer.numbering.schemes._base import smooth_insertions
+    from gracer.numbering import StateVector
+    from gracer.numbering.schemes.junctions import relayout_one
 
     sv = [
         ((26, "m"), 0),
@@ -139,7 +140,7 @@ def test_smooth_insertions_keeps_a_trailing_buffered_zone():
         ((118, "m"), 6),
         ((119, "m"), 7),
     ]
-    out = smooth_insertions(sv)
+    out = relayout_one(StateVector.from_pairs(sv)).pairs()
     assert [si for _, si in out if si is not None] == list(range(8))
 
 

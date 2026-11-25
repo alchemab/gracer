@@ -6,7 +6,7 @@ What goes where: rules an agent would break before thinking to look something up
 
 ## What GRACER is
 
-A numbering tool for antibody, TCR, VHH, and VNAR amino-acid sequences, with AIRR-style output (amino-acid subset of the rearrangement schema; see [docs/output-format.md](docs/output-format.md#airr-conformance)). The alignment backends (profile Needleman-Wunsch JIT-compiled with numba; pyhmmer without external HMMER/muscle binaries), the OGRDB/GENE-DB-driven build pipeline, and the typer-based CLI are gracer's own. The numbering-scheme rules (IMGT/Chothia/Kabat/Martin/AHo), the CDR-junction insertion smoothing and the HMM domain parsing are adapted from [ANARCI](https://github.com/oxpig/ANARCI), which gracer began from (commit 79f6c57); see the per-file `Attribution:` docstrings for exact scope and [LICENSE.ANARCI](LICENSE.ANARCI) for the upstream BSD-3 licence. CLI entrypoint is `gracer`.
+A numbering tool for antibody, TCR, VHH, and VNAR amino-acid sequences, with AIRR-style output (amino-acid subset of the rearrangement schema; see [docs/output-format.md](docs/output-format.md#airr-conformance)). The alignment backends (profile Needleman-Wunsch JIT-compiled with numba; pyhmmer without external HMMER/muscle binaries), the OGRDB/GENE-DB-driven build pipeline, and the typer-based CLI are gracer's own, and so is everything else. gracer began from [ANARCI](https://github.com/oxpig/ANARCI) (commit 79f6c57) but no longer carries its code; the licence is MIT only, so do not copy ANARCI code back in. ANARCI's numbering is still the snapshot reference in `tests/anarci_output/`. CLI entrypoint is `gracer`.
 
 ## Commands
 

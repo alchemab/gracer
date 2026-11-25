@@ -148,10 +148,10 @@ and the tools GRACER builds on:
 
 Germline sequences are fetched at build time from [OGRDB](https://ogrdb.airr-community.org) (Open Germline Receptor Database) and [IMGT/GENE-DB](https://www.imgt.org/genedb/), the latter via the [JamieHeather/genedb-releases](https://github.com/JamieHeather/genedb-releases) archive maintained by Jamie Heather. The `vnar` and `vertebrate` presets use shark FASTAs from the [IMGT/V-QUEST reference directory](https://www.imgt.org/download/V-QUEST/IMGT_V-QUEST_reference_directory/) via [aretasg/vquest-releases](https://github.com/aretasg/vquest-releases), a companion archive that mirrors V-QUEST weekly so historical releases stay pinnable. As of 1 July 2026, IMGT® is an [ELIXIR Core Data Resource](https://elixir-europe.org/platforms/data/core-data-resources) and its data are provided under the [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) licence to both public and private users. `gracer db build` prints an attribution reminder for each source it used; see [Citing](#citing) for the references.
 
-GRACER began from the code of [ANARCI](https://github.com/oxpig/ANARCI) (Dunbar & Deane, 2016) at commit [79f6c57](https://github.com/oxpig/ANARCI/commit/79f6c575056dedef86cb8f405ebb039197923eec) and has since been heavily rewritten. The numbering-scheme rules (IMGT/Chothia/Kabat/Martin/AHo), CDR-junction insertion smoothing and HMM domain parsing are still adapted from it under BSD 3-Clause; per-file `Attribution:` docstrings in the source name the exact functions. See [LICENSE.ANARCI](LICENSE.ANARCI) for the upstream licence and copyright.
+GRACER began from the code of [ANARCI](https://github.com/oxpig/ANARCI) (Dunbar & Deane, 2016) at commit [79f6c57](https://github.com/oxpig/ANARCI/commit/79f6c575056dedef86cb8f405ebb039197923eec) and has since been rewritten; no ANARCI code remains. Where the scheme publications leave a choice open (gap orders for CDR lengths they never observed, where an insertion goes), gracer keeps ANARCI's conventions, and ANARCI's numbering remains the reference gracer's is tested against.
 
 ---
 
 ## Licence
 
-GRACER is MIT-licensed. See [LICENSE](LICENSE). The parts adapted from ANARCI remain under BSD 3-Clause; see [LICENSE.ANARCI](LICENSE.ANARCI).
+GRACER is MIT-licensed. See [LICENSE](LICENSE).

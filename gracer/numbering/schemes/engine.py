@@ -2,10 +2,10 @@
 
 A batch of domains is numbered in one pass of numpy operations over their
 concatenated state vectors, so the per-domain cost is a few microseconds
-rather than a Python walk of ~130 states. Three rare cases go through the
-historical pair lists instead: an insertion in a CDR-junction buffer
-(``smooth_insertions``), a numbering that repeats a label (``gap_missing``
-re-codes it) and two-letter insertion codes (``_CompactNumbering.from_pairs``).
+rather than a Python walk of ~130 states. Two rare cases go through the
+historical pair lists instead: a numbering that repeats a label
+(``gap_missing`` re-codes it) and two-letter insertion codes
+(``_CompactNumbering.from_pairs``).
 """
 
 from __future__ import annotations
@@ -19,8 +19,8 @@ import numpy as np
 from ...exceptions import AlignmentError
 from .. import DELETE, INSERT, MATCH, StateVector
 from ..compact import GAP_BYTE, NumberingList, _CompactNumbering
-from . import _base
-from ._base import _MAX_INS_LETTERS, _SMOOTH_BUF_REGION, CDR3_LAST_STATE, alphabet, gap_missing
+from . import junctions
+from ._base import _MAX_INS_LETTERS, CDR3_LAST_STATE, alphabet, gap_missing
 from .tables import _N_STATES, IMGT, Anchored, FromStart, Rule, Scheme, Symmetric
 
 _Label = tuple[int, str]
@@ -211,9 +211,9 @@ class _Columns(NamedTuple):
 
 
 def _columns(svs: list[StateVector]) -> tuple[_Columns, np.ndarray]:
-    """The batch's columns after ``smooth_insertions``, and per domain whether
-    a residue is matched to the CDR3's last state (see :func:`_bounded`),
-    which is read from the path as aligned, before smoothing."""
+    """The batch's columns after :func:`.junctions.relayout`, and per domain
+    whether a residue is matched to the CDR3's last state (see
+    :func:`_bounded`), which is read from the path as aligned, before it."""
     n_dom = len(svs)
     lens = np.fromiter((len(sv) for sv in svs), dtype=np.int32, count=n_dom)
     data = (
@@ -231,20 +231,9 @@ def _columns(svs: list[StateVector]) -> tuple[_Columns, np.ndarray]:
         > 0
     )
 
-    buffered = (kind == INSERT) & (_SMOOTH_BUF_REGION[state] != -2)
-    if buffered.any():
-        # Splice the smoothed domains in: the rest of the batch is copied in
-        # a few large slices rather than re-concatenated domain by domain.
-        first = np.cumsum(lens, dtype=np.int32) - lens
-        pieces, at = [], 0
-        for d in np.unique(dom[buffered]).tolist():
-            # Through the module so tests can spy on it.
-            smoothed = StateVector.from_pairs(_base.smooth_insertions(svs[d].pairs()))
-            pieces += [data[:, at : first[d]], smoothed.data]
-            at = first[d] + lens[d]
-            lens[d] = len(smoothed)
-        pieces.append(data[:, at:])
-        data = np.concatenate(pieces, axis=1)
+    if junctions.needs_relayout(data):
+        # Through the module so tests can spy on it.
+        data, lens = junctions.relayout(data, lens)
         dom = np.repeat(np.arange(n_dom, dtype=np.int32), lens)
 
     first = np.cumsum(lens, dtype=np.int32) - lens
@@ -283,7 +272,7 @@ def _state_map(c: _Columns, scheme: Scheme) -> tuple[np.ndarray, np.ndarray, np.
 
     # An insertion takes the last match's (or scheme-state deletion's) label.
     # One that opens the path has none: it follows the state before its own,
-    # which the alignment did not reach (smooth_insertions can open a path
+    # which the alignment did not reach (the junction relayout can open a path
     # with a CDR insertion, e.g. (38, 'i') on a domain starting at FW2).
     scheme_col = is_m | (is_d & ~istate)
     last_col = np.maximum.accumulate(np.where(scheme_col | seg, entry, 0))

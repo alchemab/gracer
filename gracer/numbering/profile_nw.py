@@ -500,11 +500,12 @@ def _fix_heavy_fwr4_anchor(sv: StateVector, seq: str, prof: Profile) -> StateVec
     # When CDR3 contains an internal WGxy motif, NW may anchor FWR4 there
     # instead of the true WG.GT. Search for the canonical heavy-chain FWR4
     # pattern in the FWR4 residues; if its last hit is at offset > 0, the
-    # residues before it become CDR3 insertions (at IMGT 117; smooth_insertions
-    # places them in Phase 2) and FWR4 is laid out again from the true W, one
-    # residue per state, so no gap opens where the misplaced anchor left a
-    # residue. The last hit, found with overlaps: a CDR3 ending in WG before a
-    # J reading WGTGT gives WGWGTGT, whose first hit is the CDR3's WG.
+    # residues before it become CDR3 insertions (at IMGT 117; the junction
+    # relayout places them in Phase 2) and FWR4 is laid out again from the
+    # true W, one residue per state, so no gap opens where the misplaced
+    # anchor left a residue. The last hit, found with overlaps: a CDR3 ending
+    # in WG before a J reading WGTGT gives WGWGTGT, whose first hit is the
+    # CDR3's WG.
     #
     # A path the misplaced anchor ran off the profile's last state lost the
     # FWR4 residues it pushed past it, so the tail goes on into them while

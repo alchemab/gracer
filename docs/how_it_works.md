@@ -203,7 +203,19 @@ operations ([`numbering/schemes/engine.py`](../gracer/numbering/schemes/engine.p
 IMGT, Chothia, Kabat, Martin and AHo are declared as data in
 [`numbering/schemes/tables.py`](../gracer/numbering/schemes/tables.py), one
 table per chain class (`SCHEMES[scheme][chain]`; Chothia, Kabat and Martin have
-heavy and light tables and no TCR entries). Every scheme is the same two steps:
+heavy and light tables and no TCR entries).
+
+Before any scheme reads the batch, a **junction relayout**
+([`numbering/schemes/junctions.py`](../gracer/numbering/schemes/junctions.py))
+moves an insertion the aligner left in the three framework states at a CDR
+edge into the CDR. This happens where a mutated conserved residue (C104, say)
+lets a CDR residue take its column, which pushes a surplus residue into the
+framework. The CDR's length rule then places it. An insertion in FW1 before
+C23 is read as an N terminus the aligner only partly placed, when the path
+skipped at least as many states as it inserted. Its residues then shift onto
+those skipped states. A path that ends inside a zone is left as aligned.
+
+Every scheme is then the same two steps:
 
 1. **State map.** The 128 IMGT states are split into regions, and each aligned
    residue is labelled `state + offset`. A state the scheme has no position

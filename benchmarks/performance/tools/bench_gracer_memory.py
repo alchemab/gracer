@@ -4,7 +4,9 @@ A child process writes the sample to a temp FASTA before the measurement
 window (``utils.memory_inputs``), so this process never holds the input and
 the measurement captures only what gracer itself allocates as it streams the
 file. This reflects
-gracer's real advantage: it can process inputs larger than RAM.
+gracer's real advantage: it can process inputs larger than RAM. The warm-up
+also runs in a child, so this process holds only ``import gracer`` when
+sampling starts, as a real caller's does.
 
 Usage:
     python tools/bench_gracer_memory.py --n 50000 --backend nw
@@ -15,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing
 import sys
 import tempfile
 from pathlib import Path
@@ -34,6 +37,13 @@ try:
     HAS_GRACER = True
 except ImportError:
     HAS_GRACER = False
+
+
+def _warm_up(seqs: list[str], backend: str, restrict) -> None:
+    for _ in gracer.stream(
+        seqs, scheme=SCHEME, backend=backend, restrict=restrict, species=["Homo sapiens"]
+    ):
+        pass
 
 
 def main():
@@ -59,20 +69,21 @@ def main():
     with tempfile.TemporaryDirectory(prefix="gracer_mem_") as tmpdir:
         fasta_path, warm = memory_inputs(args.dataset, args.n, Path(tmpdir))
 
-        # Warmup: load HMMs/PSSMs and JIT-compile NW kernel before the
-        # measurement window, on a small in-memory slice of the sample.
-        for _ in gracer.stream(
-            warm,
-            scheme=SCHEME,
-            ncpu=args.ncpu,
-            backend=args.backend,
-            restrict=restrict,
-            species=["Homo sapiens"],
-        ):
-            pass
+        # Warm-up in a spawned child: it fills numba's disk cache, so the
+        # measured workers load the NW kernel rather than compile it, without
+        # loading anything into this process. An in-process warm-up runs 100
+        # sequences without a pool, so the parent would hold the NW kernel
+        # (numba), HMMs and germlines, which a real run's parent never loads:
+        # that added ~50 MB to NW's peak and up to ~15 MB to HMMER's.
+        ctx = multiprocessing.get_context("spawn")
+        proc = ctx.Process(target=_warm_up, args=(warm, args.backend, restrict))
+        proc.start()
+        proc.join()
+        if proc.exitcode != 0:
+            raise RuntimeError(f"warm-up process exited with {proc.exitcode}")
 
-        # The baseline reflects a caller who only has the file on disk; the
-        # sample was written by a child process. peak_memory_mb runs gc.collect().
+        # The baseline reflects a caller who only has the file on disk and has
+        # imported gracer. peak_memory_mb runs gc.collect().
         del warm
 
         kw = dict(

@@ -28,8 +28,12 @@ twice:
 
 Per domain: found (any domain returned), same chain type, exact (every scored
 residue numbered at its true position), wrong residues (true
-residues missing from the domain or at another position), and, for the preset,
-the panel species whose HMM scored best.
+residues missing from the domain or at another position), unnumbered residues
+(the missing ones alone), and, for the preset, the panel species whose HMM
+scored best. Unnumbered residues are wrong whatever the true gapping, so they
+do not depend on the reference columns, which for some species (all three
+teleosts) come from the database's own re-gapping against a human seed HMM;
+the other wrong residues do.
 
 Usage (from the repo root; ``--anarcii`` needs the benchmark environment):
     python benchmarks/qualitative/vertebrate_preset_mining.py
@@ -267,16 +271,19 @@ def score(domain: dict, hit: dict | None) -> dict:
             "same_chain": False,
             "exact": False,
             "wrong": len(truth),
+            "unnumbered": len(truth),
             "hmm_species": None,
         }
     labels = {int(k): v for k, v in hit["labels"].items()}
     wrong = sum(labels.get(i) != pos for i, pos in truth.items())
+    unnumbered = sum(i not in labels for i in truth)
     chain_ok = hit["chain_type"] == domain["chain"]
     return {
         "found": True,
         "same_chain": chain_ok,
         "exact": wrong == 0,
         "wrong": wrong,
+        "unnumbered": unnumbered,
         "hmm_species": hit["hmm_species"],
     }
 
@@ -341,7 +348,12 @@ def main() -> None:
     def summarise(g: pd.DataFrame) -> pd.Series:
         nearest = Counter(g["preset_hmm_species"].dropna()).most_common(1)
         s: dict = {"domains": len(g)}
-        for metric, col in (("found", "found"), ("exact", "exact"), ("wrong residues", "wrong")):
+        for metric, col in (
+            ("found", "found"),
+            ("exact", "exact"),
+            ("wrong residues", "wrong"),
+            ("unnumbered residues", "unnumbered"),
+        ):
             for mode in modes:
                 s[f"{metric}, {mode}"] = int(g[f"{mode}_{col}"].sum())
         s["chain type kept, preset"] = int(g["preset_same_chain"].sum())
@@ -364,6 +376,9 @@ def main() -> None:
         "| exact | " + " | ".join(str(total[f"exact, {m}"]) for m in modes) + " |",
         "| wrong residues | "
         + " | ".join(str(total[f"wrong residues, {m}"]) for m in modes)
+        + " |",
+        "| unnumbered residues | "
+        + " | ".join(str(total[f"unnumbered residues, {m}"]) for m in modes)
         + " |",
         "| chain type kept | " + " | ".join(str(kept[m]) for m in modes) + " |",
         "",

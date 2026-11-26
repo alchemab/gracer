@@ -95,9 +95,9 @@ def _maybe_notify_unnumbered(results: list[SequenceResult], scheme: str) -> bool
 
 
 # ── Missing C-gene references ────────────────────────────────────────────────
-# IMGT/GENE-DB — the default source — carries V/J/D only, so assign_c_gene on a
-# default build returns an empty c_call for every sequence with nothing to say
-# why.
+# A database with no C genes for the species (one an older gracer built from
+# IMGT/GENE-DB, which then took V/J/D only, or a species no source has C genes
+# for) returns an empty c_call for every sequence with nothing to say why.
 
 
 def _maybe_warn_no_c_genes(assign_c_gene: bool, species: list[str] | None) -> None:
@@ -106,9 +106,11 @@ def _maybe_warn_no_c_genes(assign_c_gene: bool, species: list[str] | None) -> No
     scope = f" for species {sorted(species)!r}" if species else ""
     _warn(
         f"C-gene assignment was requested but the germline database has "
-        f"no C-gene references{scope}, so c_call will be empty. IMGT/GENE-DB "
-        "builds carry V/J/D genes only; add an OGRDB source or a custom FASTA "
-        "with C-REGION records to the build config."
+        f"no C-gene references{scope}, so c_call will be empty. C genes come "
+        "from IMGT/GENE-DB, OGRDB or a custom FASTA with C-REGION records, when "
+        "the source has them for the species. A database an older gracer built "
+        "from GENE-DB holds its V/J/D genes only: rebuild it (`gracer db build "
+        "--force` with the same request)."
     )
 
 

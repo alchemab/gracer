@@ -31,7 +31,7 @@ They share these parameters:
 | `species` | `list[str] \| None` | `None` | Restrict the profile scan and germline calls to these species (case-insensitive, `_` read as a space); `None` uses every species in the database. Also the fastest way to run when the species is known |
 | `assign_germline` | `bool` | `False` | V/J germline calls (implied by the five options below) |
 | `assign_d_gene` | `bool` | `False` | D calls (IGH, TRB, TRD) |
-| `assign_c_gene` | `bool` | `False` | C gene / isotype; needs the constant region in the input and C genes in the database, which IMGT/GENE-DB builds don't have |
+| `assign_c_gene` | `bool` | `False` | C gene / isotype; needs the constant region in the input and C genes in the database for the species |
 | `fill_fwr1` | `bool` | `False` | For a domain starting inside IMGT FWR1 (positions 2–26), the missing residues from its V call, as `fwr1_fill_aa` ([details](how_it_works.md#fwr1-fill)) |
 | `mutations` | `bool` | `False` | List differences from the V and J calls as `v_mutations` / `j_mutations` ([details](how_it_works.md#germline-mutations)) |
 | `top_germlines` | `int` | `0` | List each domain's that many best V genes and best J genes, each named by its best allele, as `v_call_top` / `j_call_top` ([details](output-format.md#v-d-j-and-c-calls)) |

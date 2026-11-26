@@ -1,9 +1,11 @@
 """D- and C-gene calling.
 
-The test database is built from IMGT/GENE-DB, which carries V/J/D only, so C
-references are injected into the loaded germline tables here, through the same
-``_c_length_groups`` builder the loader uses. Everything runs at ``ncpu=1``:
-spawned pool workers load their own tables and would not see the injection.
+The test database is built from IMGT/GENE-DB, whose C genes are their first
+exon only. Most tests here inject their own C references into the loaded
+germline tables instead, through the same ``_c_length_groups`` builder the
+loader uses, so they do not depend on a GENE-DB release. Everything runs at
+``ncpu=1``: spawned pool workers load their own tables and would not see the
+injection.
 """
 
 import pytest
@@ -42,6 +44,14 @@ def c_references(monkeypatch):
         )
 
     return install
+
+
+@pytest.fixture
+def no_c_references(monkeypatch):
+    """Drop every C reference the test database carries."""
+    germline._ensure_loaded()
+    for key in [k for k in germline._dc_germlines_np if k[0] == "C"]:
+        monkeypatch.delitem(germline._dc_germlines_np, key)
 
 
 @pytest.fixture
@@ -126,17 +136,70 @@ class TestCGeneCall:
         assert germline._score_c_gene(IGHG1_CH1[:20], "H", "Homo sapiens") == (None, 0.0, "", [])
 
 
+class TestGenedbCGenes:
+    """The C genes a GENE-DB build carries (the first exon of each), called
+    with nothing injected."""
+
+    def test_heavy_chain_ch1(self):
+        dom = number([VH + IGHG1_CH1], ncpu=1, assign_c_gene=True)[0].domains[0]
+        # IGHG1 alleles that differ only past CH1 tie.
+        assert {a.split("*")[0] for a in dom.c_call.split(",")} == {"IGHG1"}
+        assert dom.c_call_identity == 1.0
+        assert set(dom.c_call_species.split(",")) == {"Homo sapiens"}
+
+    def test_kappa_c_region(self):
+        dom = number([VL + IGKC], ncpu=1, assign_c_gene=True)[0].domains[0]
+        assert dom.c_call.startswith("IGKC*")
+        assert dom.c_call_identity == 1.0
+
+    # IGHG4A is a second IgG4 gene whose CH1 protein is IGHG4's.
+    ISOTYPES = {
+        "IGHM": {"IGHM"},
+        "IGHD": {"IGHD"},
+        "IGHG1": {"IGHG1"},
+        "IGHG2": {"IGHG2"},
+        "IGHG3": {"IGHG3"},
+        "IGHG4": {"IGHG4", "IGHG4A"},
+        "IGHA1": {"IGHA1"},
+        "IGHA2": {"IGHA2"},
+        "IGHE": {"IGHE"},
+    }
+
+    @pytest.mark.parametrize("gene", sorted(ISOTYPES))
+    def test_the_first_exon_tells_every_isotype_and_igg_subclass_apart(self, gene):
+        # A whole CH1 calls its own isotype, every allele of it; a shorter tail
+        # may tie (IgG2 and IgG4 share their first 74 residues).
+        germline._ensure_loaded()
+        refs = germline.all_germlines["C"]["H"]["Homo sapiens"]
+        alleles = [a for a in refs if a.split("*")[0] == gene]
+        assert alleles
+        for allele in alleles:
+            tail = refs[allele].replace("-", "")
+            if len(tail) < 20:  # a 3'-partial reference too short to call
+                continue
+            _, identity, _, tied = germline._score_c_gene(tail, "H", "Homo sapiens")
+            assert identity == 1.0
+            assert {a.split("*")[0] for _, a in tied} <= self.ISOTYPES[gene], allele
+
+    def test_a_tail_past_the_first_exon_is_scored_over_the_exon(self):
+        # IGHG1's hinge follows CH1; the reference stops before it.
+        dom = number([VH + IGHG1_CH1 + "EPKSCDKTHTCPPCP"], ncpu=1, assign_c_gene=True)[0]
+        assert {a.split("*")[0] for a in dom.domains[0].c_call.split(",")} == {"IGHG1"}
+        assert dom.domains[0].c_call_identity == 1.0
+
+
 def _c_warnings(caught) -> list[str]:
     return [str(w.message) for w in caught if "no C-gene references" in str(w.message)]
 
 
+@pytest.mark.usefixtures("no_c_references")
 class TestNoCReferencesWarning:
     def test_warns_when_the_database_has_no_c_genes(self):
-        assert not germline.has_c_references(), "test DB unexpectedly carries C genes"
+        assert not germline.has_c_references()
         with pytest.warns(GracerWarning) as caught:
             number([VH], ncpu=1, assign_c_gene=True)
         (message,) = _c_warnings(caught)
-        assert "OGRDB" in message and "C-REGION" in message
+        assert "GENE-DB" in message and "OGRDB" in message and "rebuild" in message
 
     def test_names_the_species_filter(self):
         with pytest.warns(GracerWarning, match=r"for species \['Homo sapiens'\]"):

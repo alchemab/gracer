@@ -5,8 +5,7 @@ Figure 1 — GRACER pipeline overview.
                ├─▶ Profile NW ─┘                   ▲
                └─▶ IgBLAST ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┘ (bypasses numbering)
 
-An example AIRR-style row sits underneath. The pinned germline
-database feeds all three backends. HMMER and profile NW
+The pinned germline database feeds all three backends. HMMER and profile NW
 share the numbering + germline phase; IgBLAST returns its own calls and skips
 it. Drawn at print width (7 in) so font sizes are what the reader sees.
 
@@ -22,7 +21,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
-from matplotlib.patches import FancyBboxPatch, Rectangle  # noqa: E402
+from matplotlib.patches import FancyBboxPatch  # noqa: E402
 
 PLOTS_DIR = Path(__file__).parent / "results" / "plots"
 
@@ -112,15 +111,14 @@ def main() -> None:
     PLOTS_DIR.mkdir(parents=True, exist_ok=True)
 
     # Axes span the whole figure in inches, so fontsize is true print size.
-    width, height = 7.0, 3.55
-    fig = plt.figure(figsize=(width, height))
+    width, height, bottom = 7.0, 2.8, 0.35  # nothing is drawn below y = bottom
+    fig = plt.figure(figsize=(width, height - bottom))
     ax = fig.add_axes([0, 0, 1, 1])
     ax.set_xlim(0, width)
-    ax.set_ylim(0, height)
+    ax.set_ylim(bottom, height)
     ax.axis("off")
 
-    row_h = 0.8  # space reserved below for the example row
-    yc = 1.15 + row_h  # centre line of the main row
+    yc = 1.15  # centre line of the main row
     in_h, stage_h = 0.8, 0.68
 
     draw_box(ax, 0.05, yc - in_h / 2, 1.15, in_h, "Sequences", "FASTA · CSV\nTSV · Parquet")
@@ -144,7 +142,7 @@ def main() -> None:
     draw_box(
         ax,
         bx,
-        2.1 + row_h,
+        2.1,
         bw,
         0.6,
         "Pinned germline database",
@@ -154,7 +152,7 @@ def main() -> None:
         title_size=9,
         body_size=7.5,
     )
-    draw_arrow(ax, bx + bw / 2, 2.1 + row_h, bx + bw / 2, yc + 0.5 + bh / 2 + 0.02, color=DB_EDGE)
+    draw_arrow(ax, bx + bw / 2, 2.1, bx + bw / 2, yc + 0.5 + bh / 2 + 0.02, color=DB_EDGE)
     for name, note, y in backends:
         draw_box(ax, bx, y - bh / 2, bw, bh, "", facecolor=BACKEND_COLOR, edgecolor=BACKEND_EDGE)
         ax.text(bx + 0.1, y, name, va="center", fontsize=9, fontweight="bold", color=BACKEND_EDGE)
@@ -164,7 +162,7 @@ def main() -> None:
     # HMMER and profile NW share the numbering + germline phase.
     ann_x, ann_w = 4.4, 1.25
     draw_arrow(ax, bx + bw + 0.02, yc + 0.5, ann_x - 0.02, yc + 0.15)
-    draw_arrow(ax, bx + bw + 0.02, yc, ann_x - 0.02, yc - 0.05)
+    draw_arrow(ax, bx + bw + 0.02, yc, ann_x - 0.02, yc)
     draw_box(
         ax, ann_x, yc - stage_h / 2, ann_w, stage_h, "Annotate", "IMGT numbering*\nV(D)J · CDR/FR"
     )
@@ -206,37 +204,6 @@ def main() -> None:
         color=BACKEND_EDGE,
         style="italic",
     )
-
-    # Example output row.
-    cols = [
-        ("v_call", "IGHV3-9*01"),
-        ("j_call", "IGHJ4*02"),
-        ("cdr3_aa", "AKVSYLSTASSLDY"),
-        ("fwr4_aa", "WGQGTLVTVSS"),
-        ("productive", "T"),
-    ]
-    col_w = [1.15, 1.0, 1.75, 1.45, 0.9]
-    x, top = 0.05, 0.6
-    ax.text(
-        x,
-        top + 0.08,
-        "Example AIRR-style row",
-        fontsize=8,
-        fontweight="bold",
-        color=STAGE_EDGE,
-        va="bottom",
-    )
-    for (key, value), w in zip(cols, col_w):
-        ax.add_patch(Rectangle((x, top - 0.25), w, 0.25, fc="#ECEFF1", ec="white"))
-        ax.add_patch(Rectangle((x, top - 0.52), w, 0.27, fc="white", ec="#ECEFF1"))
-        ax.text(
-            x + 0.06, top - 0.125, key, fontsize=7.5, family="monospace", color=MUTED, va="center"
-        )
-        ax.text(
-            x + 0.06, top - 0.385, value, fontsize=7.5, family="monospace", color=INK, va="center"
-        )
-        x += w
-    ax.text(x + 0.05, top - 0.385, "…", fontsize=9, color=MUTED, va="center")
 
     out = PLOTS_DIR / "gracer_nw_schematic.png"
     plt.savefig(out, dpi=220, bbox_inches="tight", pad_inches=0.05, facecolor="white")

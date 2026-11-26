@@ -265,8 +265,7 @@ def plot_results(df: pd.DataFrame, dataset: str, out_dir: Path) -> None:
     # Drawn at the size it is printed (a full text width in the paper), so the
     # font sizes below are the printed sizes; a larger canvas scaled down to
     # fit shrinks every label with it.
-    fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.5), gridspec_kw={"wspace": 0.25})
-    fig.subplots_adjust(bottom=0.3)
+    fig, axes = plt.subplots(1, 2, figsize=(6.3, 2.3), gridspec_kw={"wspace": 0.25})
     handles = []
 
     for ax, (y_col, ylabel, panel, title) in zip(
@@ -283,7 +282,7 @@ def plot_results(df: pd.DataFrame, dataset: str, out_dir: Path) -> None:
                 y = y / (sub["n"] / 1000)
             style = style_for(tool)
             for key in ("linewidth", "markersize"):
-                style[key] = style[key] * 0.6
+                style[key] = style[key] * 0.5
             (line,) = ax.plot(
                 sub["n"],
                 y,
@@ -293,27 +292,28 @@ def plot_results(df: pd.DataFrame, dataset: str, out_dir: Path) -> None:
             )
             if ax is axes[0]:
                 handles.append(line)
-        ax.set_xlabel("Sequences (N)", fontsize=9)
-        ax.set_ylabel(ylabel, fontsize=9)
-        ax.tick_params(labelsize=8)
+        ax.set_xlabel("Sequences (N)", fontsize=7)
+        ax.set_ylabel(ylabel, fontsize=7)
+        ax.tick_params(labelsize=6.5, pad=2)
         ax.set_xscale("log")
         ax.set_yscale("log")
         # Panel letters rather than a figure title: this goes into the paper,
         # where the caption names the dataset and refers to (a) and (b). The
         # dataset stays identifiable here through the output filename.
-        ax.set_title(f"{panel}) {title}", loc="left", fontweight="bold", fontsize=9)
+        ax.set_title(f"{panel}) {title}", loc="left", fontweight="bold", fontsize=7)
         ax.grid(True, alpha=0.3)
 
-    fig.legend(
+    # Inside panel b's empty lower left, so the panels keep the figure's
+    # width and the legend stays smaller than the caption.
+    axes[1].legend(
         handles=handles,
         labels=[label_for(t).replace("\n", " ") for t in present],
-        loc="lower center",
-        bbox_to_anchor=(0.5, 0.0),
-        ncol=6,
-        fontsize=7.5,
-        handlelength=2.5,
-        columnspacing=1.2,
+        loc="lower left",
+        fontsize=6,
         frameon=False,
+        handlelength=2.2,
+        labelspacing=0.3,
+        borderaxespad=0.3,
     )
     out = out_dir / f"memory_{dataset}.png"
     plt.savefig(out, dpi=300, bbox_inches="tight")

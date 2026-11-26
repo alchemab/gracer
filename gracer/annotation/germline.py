@@ -189,8 +189,8 @@ def _ensure_loaded() -> None:
 
 def has_c_references(species: list[str] | None = None) -> bool:
     """Whether the database carries C-gene references for any of *species*
-    (any species when None). IMGT/GENE-DB builds hold V/J/D only; C genes come
-    from OGRDB or a custom FASTA with C-REGION records."""
+    (any species when None). C genes come from IMGT/GENE-DB (the first exon
+    only), OGRDB or a custom FASTA with C-REGION records."""
     _ensure_loaded()
     return any(
         gene_type == "C" and (species is None or sp in species)

@@ -22,6 +22,10 @@ strain label matches that strain only.  Subspecies are written with a space
 Merging strains needs no conflict rule: IMGT gives each allele a single
 reference record, so an allele name never appears under two labels.  All
 strains of a species share one normalised species key and one output file.
+
+C genes come as one record per exon. Only the first exon is taken (see
+:data:`_C_FIRST_EXON`), and it is translated the way OGRDB's are, by
+:func:`..translate._c_translation`.
 """
 
 import bisect
@@ -29,7 +33,7 @@ import difflib
 import functools
 import re
 import warnings
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Container, Iterable, NamedTuple
 
@@ -41,10 +45,29 @@ from ...io import parse_fasta
 from ...loci import CHAIN_TYPE_TO_LOCUS, LOCUS_TO_CHAIN, VNAR_SPECIES_LABELS
 from .. import key_to_label, label_to_key
 from .._imgt import REGION_GENE, allele_loci, make_header
-from ..builder._common import _report, _report_once
-from ..translate import _d_six_frame, _j_frame, _translate, _translate_gapped_nt
+from ..builder._common import _examples, _report, _report_once
+from ..translate import (
+    _c_translation,
+    _d_six_frame,
+    _j_frame,
+    _j_leftover,
+    _translate,
+    _translate_gapped_nt,
+)
 from . import _pinned
 from ._http import cached_text, fasta_check, fetch_text, list_archive_dirs
+
+# The region label of a C gene's first exon: CH1 for IGH, the single
+# C-REGION exon for IGK and IGL, EX1 for the TR loci. Only that exon is
+# taken. c_call scores a C tail against each reference from its first residue
+# on, so the first exon serves any tail that starts at it; one that runs past
+# it (a full-length heavy chain) is scored over the exon alone, where OGRDB's
+# whole coding sequences cover more (docs/build-config.md, Germline sources).
+# A C gene without a first exon (IMGT holds some alleles only as later exons)
+# is left out.
+# Labels such as C-LIKE or G-ALPHA1 belong to genes that are not IG or TR C
+# genes, and are left out too.
+_C_FIRST_EXON = frozenset({"CH1", "C-REGION", "EX1"})
 
 
 def get_genedb_dataframe(
@@ -79,23 +102,25 @@ def get_genedb_dataframe(
     release_dir = resolve_release(date)
     nt_fasta_text = download_nt_fasta(release_dir)
 
+    aa_buckets: Buckets = {}
+    _accumulate_buckets(nt_fasta_text, lc, aa_buckets, None)
     rows: list[dict[str, Any]] = []
-    for header, raw_nt in parse_fasta(nt_fasta_text.splitlines()):
-        for c in _classify_record(header, lc):
-            if c.gene_type == "D":
-                continue
-            for _, aa_seq in _aa_records(c, raw_nt):
-                rows.append(
-                    {
-                        "gene_type": c.gene_type,
-                        "chain_type": c.chain,
-                        "species": c.species_key,
-                        "gene_name": c.allele,
-                        "sequence": aa_seq,
-                        "functional": c.functional,
-                        "partial": bool(c.partial),
-                    }
-                )
+    for (species_key, chain, gene_type), records in aa_buckets.items():
+        if gene_type == "D":
+            continue
+        for header, aa_seq in records:
+            parts = header.split("|")
+            rows.append(
+                {
+                    "gene_type": gene_type,
+                    "chain_type": chain,
+                    "species": species_key,
+                    "gene_name": parts[1],
+                    "sequence": aa_seq,
+                    "functional": parts[3],
+                    "partial": bool(parts[13].strip()),
+                }
+            )
 
     return pd.DataFrame(rows)
 
@@ -322,11 +347,15 @@ def _classify_record(
     functional = parts[3].strip()
     region = parts[4].strip()
 
-    gene_type = REGION_GENE.get(region)
-    if gene_type is None:
-        return []
-
-    loci = allele_loci(allele)
+    if region in _C_FIRST_EXON:
+        # A C gene's name (IGHG1, TRBC2, ...) carries its locus in its first
+        # three letters.
+        chain = LOCUS_TO_CHAIN.get(allele[:3].upper())
+        gene_type = "C"
+        loci = [(chain, gene_type)] if chain else []
+    else:
+        gene_type = REGION_GENE.get(region, "")
+        loci = allele_loci(allele) if gene_type else []
     if not loci:
         return []
 
@@ -370,12 +399,25 @@ def _classify_record(
     ]
 
 
-def _aa_records(c: _Classified, nt_seq: str) -> list[tuple[str, str]]:
+def _aa_records(
+    c: _Classified, nt_seq: str, j_leftover: str | None = None
+) -> list[tuple[str, str]]:
     """``(out_header, aa_seq)`` for one classified IMGT NT record.
 
     D genes yield up to six entries (3 forward + 3 reverse-complement frames);
-    V and J genes yield at most one.
+    V, J and C genes yield at most one. A C gene is translated as OGRDB's
+    are, by ``_c_translation`` with its chain's *j_leftover*. Its header names
+    the region ``C``, as OGRDB's do, which formatting reads as a whole C gene.
     """
+    if c.gene_type == "C":
+        # Where the J's last nucleotide varies (TRAC, TRDC), GENE-DB opens
+        # the exon with an `n` in its place; the J leftover fills it instead.
+        aa_seq = _c_translation(nt_seq.replace(".", "").lstrip("nN"), j_leftover)
+        if not aa_seq:
+            return []
+        return [
+            (make_header("GENEDB", c.allele, c.species_label, c.functional, "C", c.partial), aa_seq)
+        ]
     region = f"{c.gene_type}-REGION"
     if c.gene_type == "D":
         return [
@@ -408,13 +450,26 @@ def _accumulate_buckets(
     and, when given, the ungapped NT records into *nt_buckets* (D genes as one
     forward record there, not six frames). *carried*, when given, collects
     every label the release could be asked for (see :func:`matching_labels`);
-    *chains* are passed on to :func:`_classify_record`."""
+    *chains* are passed on to :func:`_classify_record`.
+
+    C genes are translated once every record is read, as OGRDB's are: the
+    codon the J-C splice splits is completed from the chain's J genes (see
+    ``_c_translation``). They get no NT record, as OGRDB's do not, since
+    nothing reads one."""
+    c_records: list[tuple[_Classified, str]] = []
+    j_leftovers: dict[tuple[str, str], Counter[str]] = defaultdict(Counter)
     for header, raw_nt in parse_fasta(nt_fasta_text.splitlines()):
         if carried is not None:
             fields = header.split("|", 3)
             if len(fields) > 2:
                 carried.update(matching_labels(fields[2].strip()))
         for c in _classify_record(header, label_chains, chains):
+            if c.gene_type == "C":
+                c_records.append((c, raw_nt))
+                continue
+            if c.gene_type == "J":
+                frame = _j_frame(raw_nt, c.j_frame)
+                j_leftovers[(c.species_key, c.chain)][_j_leftover(raw_nt, frame)] += 1
             key = (c.species_key, c.chain, c.gene_type)
             for record in _aa_records(c, raw_nt):
                 aa_buckets.setdefault(key, []).append(record)
@@ -430,6 +485,23 @@ def _accumulate_buckets(
                         c.partial,
                     )
                     nt_buckets.setdefault(key, []).append((nt_header, ungapped))
+
+    untranslated: list[str] = []
+    for c, raw_nt in c_records:
+        leftovers = j_leftovers.get((c.species_key, c.chain))
+        leftover = leftovers.most_common(1)[0][0] if leftovers else None
+        records = _aa_records(c, raw_nt, leftover)
+        if records:
+            aa_buckets.setdefault((c.species_key, c.chain, "C"), []).extend(records)
+        else:
+            untranslated.append(f"{c.allele} ({c.species_label})")
+    if untranslated:
+        warnings.warn(
+            f"IMGT/GENE-DB: left out {len(untranslated)} C allele(s) with no stop-free "
+            "translation: " + _examples(untranslated),
+            GracerWarning,
+            stacklevel=2,
+        )
 
 
 def _write_bucket_dir(buckets: Buckets, output_dir: str | Path, subdir: str) -> set[str]:

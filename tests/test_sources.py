@@ -265,6 +265,107 @@ class TestCTranslation:
         assert aa.startswith("ASTKGPSVFPLAPSS")
 
 
+def _genedb_record(allele, region, nt, functional="F", partial=" ", species="Homo sapiens"):
+    """A GENE-DB FASTA record with the fields gracer reads filled in."""
+    return (
+        f">X|{allele}|{species}|{functional}|{region}|1..{len(nt)}|{len(nt)} nt|1| | | | |"
+        f"{len(nt)}+0={len(nt)}|{partial}| |\n{nt}\n"
+    )
+
+
+class TestGenedbCGenes:
+    """GENE-DB stores C genes one record per exon. Only the first exon is taken
+    (CH1, C-REGION, EX1), and it is translated as OGRDB's C genes are."""
+
+    # GENE-DB's CH1 already opens with the J's last nucleotide (field 6 reads
+    # "g,210..502" for IGHG1*01), so it reads in frame.
+    _IGHG1_CH1 = "G" + _IGHG1_NT
+    # TRAC*01 EX1 (X02883): an `n` stands in for the J's last nucleotide,
+    # which differs between TRAJ genes.
+    _TRAC_EX1 = (
+        "natatccagaaccctgaccctgccgtgtaccagctgagagactctaaatccagtgacaagtctgtctgcc"
+        "tattcaccgattttgattctcaaacaaatgtgtcacaaagtaaggattct"
+    )
+    # TRAJ3*01, codon_start 2: one nucleotide is left after its last codon.
+    _TRAJ3 = "ggggtacagcagtgcttccaagataatctttggatcagggaccagactcagcatccggccaa"
+
+    def _buckets(self, fasta, label_chains=None):
+        buckets = {}
+        _accumulate_buckets(fasta, label_chains, buckets, None)
+        return buckets
+
+    def test_first_exon_only(self):
+        fasta = (
+            _genedb_record("IGHG1*01", "CH1", self._IGHG1_CH1)
+            + _genedb_record("IGHG1*01", "H", "GAGCCCAAATCTTGTGACAAAACTCACACATGC")
+            + _genedb_record("IGHG1*01", "CH2", _IGHG1_NT)
+            + _genedb_record("IGHG1*01", "M1", _IGHG1_NT)
+            + _genedb_record("IGKC*01", "C-REGION", "C" + _IGKC_NT)
+            # Not IG or TR C genes: lambda-like and an MHC domain.
+            + _genedb_record("IGLL1*01", "C-LIKE", _IGHG1_NT)
+            + _genedb_record("HLA-A*01", "C-REGION", _IGHG1_NT)
+        )
+        buckets = self._buckets(fasta)
+        assert set(buckets) == {("Homo_sapiens", "H", "C"), ("Homo_sapiens", "K", "C")}
+        [(header, aa)] = buckets[("Homo_sapiens", "H", "C")]
+        assert aa.startswith("ASTKGPSVFPLAPSS")
+        # Region "C", as OGRDB writes it: formatting reads that as a whole C gene.
+        assert header.split("|")[1:5] == ["IGHG1*01", "Homo sapiens", "F", "C"]
+        [(_, igkc)] = buckets[("Homo_sapiens", "K", "C")]
+        assert igkc.startswith("RTVAAPSVFIFPPS")
+
+    def test_placeholder_is_filled_from_the_j(self):
+        fasta = _genedb_record("TRAC*01", "EX1", self._TRAC_EX1) + (
+            ">X|TRAJ3*01|Homo sapiens|F|J-REGION|504..565|62 nt|2| | | | |62+0=62| | |\n"
+            f"{self._TRAJ3}\n"
+        )
+        [(_, aa)] = self._buckets(fasta)[("Homo_sapiens", "A", "C")]
+        assert aa.startswith("NIQNPDPAVYQLRDSKSSDK")
+
+    def test_without_a_j_the_split_residue_is_left_out(self):
+        fasta = _genedb_record("TRAC*01", "EX1", self._TRAC_EX1)
+        [(_, aa)] = self._buckets(fasta)[("Homo_sapiens", "A", "C")]
+        assert aa.startswith("IQNPDPAVYQ")
+
+    def test_chain_and_species_filters_apply(self):
+        fasta = _genedb_record("IGHG1*01", "CH1", self._IGHG1_CH1) + _genedb_record(
+            "IGKC*01", "C-REGION", "C" + _IGKC_NT
+        )
+        assert set(self._buckets(fasta, {"Homo sapiens": frozenset("K")})) == {
+            ("Homo_sapiens", "K", "C")
+        }
+        assert self._buckets(fasta, {"Mus musculus": None}) == {}
+
+    @pytest.mark.parametrize("mode, kept", [("5prime", {"*01", "*03"}), ("all", {"*01"})])
+    def test_formatting_keeps_a_short_first_exon_and_reads_the_partial_flag(
+        self, tmp_path, mode, kept
+    ):
+        """A CH1 is under 100 residues for IgG. Formatting drops C records that
+        short as exon fragments unless their region is C, so the region matters."""
+        from gracer.germline_db.alignments.formatting import read_alignment
+
+        fasta = (
+            _genedb_record("IGHG1*01", "CH1", self._IGHG1_CH1)
+            # Shifted: c_call compares from the first residue, so it would misscore.
+            + _genedb_record("IGHG1*02", "CH1", _IGHG1_NT[10:], partial="partial in 5'")
+            + _genedb_record("IGHG1*03", "CH1", self._IGHG1_CH1[:90], partial="partial in 3'")
+        )
+        _split_and_write(fasta, output_dir=tmp_path)
+        alleles = read_alignment(
+            tmp_path / "fasta" / "Homo_sapiens_HC.fasta", region_name="C", exclude_partial=mode
+        )
+        assert {allele[-3:] for _, allele in alleles} == kept
+        assert len(alleles[("Homo sapiens", "IGHG1*01")]) < 100
+
+    def test_untranslatable_c_gene_is_left_out_with_a_warning(self):
+        from gracer import GracerWarning
+
+        # A stop in frame 0, and too short for a codon in the other two.
+        fasta = _genedb_record("IGHG9*01", "CH1", "TAG")
+        with pytest.warns(GracerWarning, match=r"left out 1 C allele.*IGHG9\*01"):
+            assert self._buckets(fasta) == {}
+
+
 class TestFetchSpeciesStrains:
     """Mouse in OGRDB: heavy and light chains are filed under different strain
     names, the light-chain J genes sit in sets filed under no strain, and a

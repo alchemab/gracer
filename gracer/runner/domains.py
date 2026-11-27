@@ -22,6 +22,7 @@ from ..exceptions import SchemeError
 from ..loci import (
     ALL_CHAINS,
     CHAIN_TYPE_TO_LOCUS,
+    CHONDRICHTHYES_LABELS,
     IG_CHAINS,
     LOCUS_TO_CHAIN,
     TCR_CHAINS,
@@ -435,7 +436,7 @@ def _apply_germline_layouts(
     check = [
         k
         for k, (t, (numbering, _, _)) in enumerate(zip(todo, numbered))
-        if numbering and t[4]["species"] not in VNAR_SPECIES_LABELS
+        if numbering and t[4]["species"] not in CHONDRICHTHYES_LABELS
     ]
     if not check:
         return
@@ -549,7 +550,7 @@ def number_sequences_from_alignment(
             if (
                 ct == "H"
                 and d_idx == len(state_vectors) - 1
-                and details["species"] not in VNAR_SPECIES_LABELS
+                and details["species"] not in CHONDRICHTHYES_LABELS
             ):
                 motifs = j_cdr3_end_motifs(ct, details["species"])
                 extended = extend_cdr3_to_j_motif(state_vector, seq, motifs)

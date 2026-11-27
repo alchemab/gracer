@@ -85,7 +85,7 @@ PRESET_SUMMARIES: dict[str, str] = {
     "antibody": "human IG (IGH, IGK, IGL) from IMGT/GENE-DB",
     "tcr": "human and mouse TCR (TRA, TRB, TRG, TRD) from IMGT/GENE-DB",
     "vhh": "alpaca IGH (VHH) from IMGT/GENE-DB",
-    "vnar": "shark VNAR and cartilaginous-fish IGH from IMGT/V-QUEST; IMGT numbering only",
+    "vnar": "shark VNAR and cartilaginous-fish IGH from IMGT/V-QUEST; VNAR in IMGT numbering only",
     "vertebrate": "an IG panel of one or two species per vertebrate clade",
 }
 

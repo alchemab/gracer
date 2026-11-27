@@ -18,7 +18,7 @@ schema_version: 1
 
 # ── Presets ─────────────────────────────────────────────────────────────────
 # antibody (human IG), tcr (human + mouse TCR), vhh (alpaca IGH),
-# vnar (shark IGH; IMGT numbering only), vertebrate (one IG panel per clade).
+# vnar (shark VNAR, IMGT numbering only, and cartilaginous-fish IGH), vertebrate (one IG panel per clade).
 presets: [antibody]
 
 # ── Species ─────────────────────────────────────────────────────────────────

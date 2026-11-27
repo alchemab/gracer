@@ -22,7 +22,7 @@ from typing import NamedTuple
 import numpy as np
 import pyhmmer.plan7
 
-from ..loci import IG_CHAINS, TCR_CHAINS, VNAR_SPECIES_LABELS
+from ..loci import CHONDRICHTHYES_LABELS, IG_CHAINS, TCR_CHAINS
 from . import is_alignable
 from .hmm import _get_hmms, _split_hmm_name
 
@@ -156,7 +156,7 @@ def get_filtered_profiles(
 #
 # Note H covers conventional mammalian IGH, camelid VHH, and shark VNAR: all
 # carry chain_type == "H" and are distinguished by species at emit time, not by
-# a distinct bucket here (see loci.VNAR_SPECIES_LABELS for one such split).
+# a distinct bucket here (see loci.CHONDRICHTHYES_LABELS for one such split).
 
 CHAIN_BUCKETS: dict[str, frozenset[str]] = {
     "H": frozenset({"H"}),
@@ -202,7 +202,8 @@ _PRECLASS_MAX_LEN = 170
 # aligned best over a longer span, 21.6 and 28.5 bits down in the ungapped
 # score, which cannot bridge a deletion. Their V/J species did not change.
 _PRECLASS_SPECIES_MARGIN = 20.0
-# Shark VNAR species get a tighter margin. On mammalian reads their HMMs were
+# Cartilaginous-fish taxa (loci.CHONDRICHTHYES_LABELS, VNAR and conventional)
+# get a tighter margin. On mammalian reads their HMMs were
 # most of what the 20-bit margin still kept (2.5-3 of ~6 heavy HMMs per human
 # heavy chain) yet never won, bar the two deletion reads above; where a shark
 # did win, on VNAR reads, it sat at most 5.7 bits below the top. 15 bits cut
@@ -272,7 +273,7 @@ def _decide_species(
 ) -> list[frozenset[str] | None]:
     """Per sequence, the species to scan within its predicted bucket: those
     whose best profile there scores within :data:`_PRECLASS_SPECIES_MARGIN`
-    (:data:`_PRECLASS_VNAR_MARGIN` for shark VNAR species) of the bucket's
+    (:data:`_PRECLASS_VNAR_MARGIN` for the cartilaginous-fish taxa) of the bucket's
     top. None where the bucket is None."""
     out: list[frozenset[str] | None] = [None] * len(buckets)
     cols_of = dict(bucket_cols)
@@ -285,7 +286,7 @@ def _decide_species(
         names = [profiles[c].species for c in cols]
         margin = np.array(
             [
-                _PRECLASS_VNAR_MARGIN if n in VNAR_SPECIES_LABELS else _PRECLASS_SPECIES_MARGIN
+                _PRECLASS_VNAR_MARGIN if n in CHONDRICHTHYES_LABELS else _PRECLASS_SPECIES_MARGIN
                 for n in names
             ]
         )

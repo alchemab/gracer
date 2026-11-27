@@ -141,7 +141,7 @@ Download germlines and build the HMM database. Name what to build with any mix o
 | Option | Description |
 | --- | --- |
 | `--build-config PATH` | Build config or exported lockfile to build from. Relative `custom_fasta` paths in it resolve against its directory. |
-| `--preset` | Build preset (repeatable): `antibody` (GENE-DB human IG), `tcr` (GENE-DB human+mouse TCR), `vhh` (GENE-DB alpaca IGH), `vnar` (V-QUEST Chondrichthyes IGH; IMGT scheme only), `vertebrate` (an IG panel of one or two species per clade, for mining mixed-origin data). |
+| `--preset` | Build preset (repeatable): `antibody` (GENE-DB human IG), `tcr` (GENE-DB human+mouse TCR), `vhh` (GENE-DB alpaca IGH), `vnar` (V-QUEST Chondrichthyes IGH; VNAR hits IMGT scheme only), `vertebrate` (an IG panel of one or two species per clade, for mining mixed-origin data). |
 | `--species LABEL` | A species to build from whichever source has it (repeatable), e.g. `"Rattus norvegicus"`; see [Requesting species](build-config.md#requesting-species). |
 | `--loci LOCI` | Loci for every `--species` (repeatable or comma-separated), e.g. `IGH,IGK`. Default: every locus the sources have for the species. |
 | `--source SOURCE` | `gene_db`, `ogrdb` or `v_quest`: the source to try first for every `--species`; loci it lacks still come from the others. |

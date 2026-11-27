@@ -42,7 +42,7 @@ if TYPE_CHECKING:
 
 from ...exceptions import GracerWarning
 from ...io import parse_fasta
-from ...loci import CHAIN_TYPE_TO_LOCUS, LOCUS_TO_CHAIN, VNAR_SPECIES_LABELS
+from ...loci import CHAIN_TYPE_TO_LOCUS, CHONDRICHTHYES_LABELS, LOCUS_TO_CHAIN
 from .. import key_to_label, label_to_key
 from .._imgt import REGION_GENE, allele_loci, make_header
 from ..builder._common import _examples, _report, _report_once
@@ -163,7 +163,7 @@ _SPECIES_MAP = {
 # Species/taxa whose curated germlines are heavy-chain only. Camelid VHH and
 # shark VNAR/IgNAR loci carry no light-chain counterpart, so any stray K/L
 # records (from mislabelling upstream) are dropped rather than trusted.
-_NO_LIGHT_CHAIN = frozenset({"Vicugna_pacos", *map(label_to_key, VNAR_SPECIES_LABELS)})
+_NO_LIGHT_CHAIN = frozenset({"Vicugna_pacos", *map(label_to_key, CHONDRICHTHYES_LABELS)})
 
 # (species_key, chain, gene_type) → [(header, seq), ...]
 Buckets = dict[tuple[str, str, str], list[tuple[str, str]]]

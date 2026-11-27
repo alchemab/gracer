@@ -1,8 +1,9 @@
 """Do IG domains of species outside the ``vertebrate`` preset still number correctly?
 
 The ``vertebrate`` preset carries one or two species per clade (human, mouse,
-rabbit, alpaca, chicken, rainbow trout, sharks) so that IG domains of mixed or
-unknown origin are found and numbered by homology to the nearest panel member.
+rabbit, alpaca, chicken, rainbow trout and zebrafish, sharks) so that IG domains
+of mixed or unknown origin are found and numbered by homology to the nearest
+panel member.
 This script tests that on every other IMGT/GENE-DB species.
 
 Two databases are built into ``--workdir`` (``GRACER_DB_DIR``; the production
@@ -31,7 +32,7 @@ residue numbered at its true position), wrong residues (true
 residues missing from the domain or at another position), unnumbered residues
 (the missing ones alone), and, for the preset, the panel species whose HMM
 scored best. Unnumbered residues are wrong whatever the true gapping, so they
-do not depend on the reference columns, which for some species (all three
+do not depend on the reference columns, which for some species (both
 teleosts) come from the database's own re-gapping against a human seed HMM;
 the other wrong residues do.
 

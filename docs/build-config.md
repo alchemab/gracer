@@ -22,8 +22,8 @@ Presets are repeatable; combine them to build one database covering several rece
 | `antibody` | IMGT/GENE-DB | *Homo sapiens* | IGH, IGK, IGL |
 | `tcr` | IMGT/GENE-DB | *Homo sapiens*, *Mus musculus* | TRA, TRB, TRG, TRD |
 | `vhh` | IMGT/GENE-DB | *Vicugna pacos* | IGH |
-| `vnar` | IMGT/V-QUEST reference | Chondrichthyes (8 shark taxa) | IGH |
-| `vertebrate` | IMGT/GENE-DB + V-QUEST reference | *Homo sapiens*, *Mus musculus*, *Oryctolagus cuniculus*, *Vicugna pacos*, *Gallus gallus*, *Oncorhynchus mykiss*, Chondrichthyes | IG (IGH only for alpaca, trout and shark; no IGK for chicken) |
+| `vnar` | IMGT/V-QUEST reference | Chondrichthyes (5 sharks, 2 skates, 1 ratfish) | IGH |
+| `vertebrate` | IMGT/GENE-DB + V-QUEST reference | *Homo sapiens*, *Mus musculus*, *Oryctolagus cuniculus*, *Vicugna pacos*, *Gallus gallus*, *Oncorhynchus mykiss*, *Danio rerio*, Chondrichthyes | IG (IGH only for alpaca, the fish and shark; no IGK for chicken) |
 
 ```bash
 gracer db build --preset tcr
@@ -35,8 +35,8 @@ Presets use the germline releases gracer pins (see [Pinning versions](#pinning-v
 The build's [filters](#writing-a-build-config) apply to presets too: by default they drop pseudogenes and ORFs, and references IMGT flags partial at the 5′ end. The build output and `gracer db info` both show them. To change them, name the preset in a config with a `filters:` section (`presets: [antibody]` plus `filters:`); there are no command-line flags for them.
 
 - `vhh` covers *Vicugna pacos* only, the one camelid with IGH V and J alleles in IMGT/GENE-DB; `tcr` covers human and mouse for the same reason (see [numbering-schemes.md](numbering-schemes.md) for TCR scheme constraints).
-- `vnar` covers the eight elasmobranch species in the IMGT/V-QUEST reference (~108 IGHV alleles). VNAR domains can only be numbered under IMGT: Chothia, Kabat, Martin and AHo positions are undefined for VNAR's deleted-CDR2 fold.
-- `vertebrate` is for IG domains of mixed or unknown origin, such as PDB structures. It carries one or two species per clade (primate, rodent, lagomorph, camelid, bird, teleost, shark), and a species outside the panel numbers by homology to its nearest member. Adding every species IMGT has would make closely related species compete for the same hits: in a build of every GENE-DB species only 37% of human heavy chains kept a human label (66% with this panel), and the unrestricted scan ran 8× slower than human-only (2.6× for this panel). Read a domain's species from its V call (`v_call` and `v_call_species`), which compares the alleles of every species in the database; the `hmm_species` column is the best-scoring HMM, and alpaca IGHV3 often outscores human IGHV3 on human chains. Add `--preset tcr` for T-cell receptors.
+- `vnar` covers the eight cartilaginous-fish taxa in the IMGT/V-QUEST reference (~108 IGHV alleles). Only nurse shark and wobbegong carry VNAR germlines; the other six (two requiem sharks, horn shark, two skates and a ratfish) carry conventional heavy-chain V genes with a CDR2 and number under every scheme. VNAR domains can only be numbered under IMGT: Chothia, Kabat, Martin and AHo positions are undefined for VNAR's deleted-CDR2 fold.
+- `vertebrate` is for IG domains of mixed or unknown origin, such as PDB structures. It carries one or two species per clade (primate, rodent, lagomorph, camelid, bird, teleost, shark), and a species outside the panel numbers by homology to its nearest member. Adding every species IMGT has would make closely related species compete for the same hits: in a build of every GENE-DB species only 37% of human heavy chains kept a human label (66% with this panel), and the unrestricted scan ran 8× slower than human-only (3.0× for this panel). Read a domain's species from its V call (`v_call` and `v_call_species`), which compares the alleles of every species in the database; the `hmm_species` column is the best-scoring HMM, and alpaca IGHV3 often outscores human IGHV3 on human chains. Add `--preset tcr` for T-cell receptors.
 
 For a species no preset covers, request it (see [Requesting species](#requesting-species)). For strains, a particular source or release, or your own germlines, write a build config.
 

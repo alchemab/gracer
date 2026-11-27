@@ -40,10 +40,11 @@ ALL_LOCI: tuple[str, ...] = tuple(CHAIN_TYPE_TO_LOCUS.values())
 #: The immunoglobulin loci.
 IG_LOCI: frozenset[str] = frozenset(CHAIN_TYPE_TO_LOCUS[c] for c in IG_CHAINS)
 
-#: Shark (elasmobranch) species whose IGH germlines are VNAR domains. They have
-#: no CDR2 and their own IMGT gapping, so the runner numbers them in IMGT only
-#: and the build leaves their germline gapping alone.
-VNAR_SPECIES_LABELS: frozenset[str] = frozenset(
+#: The cartilaginous-fish taxa of the IMGT/V-QUEST reference (sharks, skates,
+#: a ratfish), heavy chain only. The build leaves their germline gapping alone,
+#: Phase 2 skips germline layout and CDR3-tail recovery for them, and the
+#: pre-classifier gives them a tighter species margin.
+CHONDRICHTHYES_LABELS: frozenset[str] = frozenset(
     {
         "Ginglymostoma cirratum",
         "Carcharhinus leucas",
@@ -55,3 +56,9 @@ VNAR_SPECIES_LABELS: frozenset[str] = frozenset(
         "Raja eglanteria",
     }
 )
+
+#: The taxa among them whose IGH germlines are VNAR domains (48 of nurse
+#: shark's 51 V alleles, all 7 of wobbegong's). VNAR has no CDR2, so the runner
+#: numbers these in IMGT only. The other taxa carry conventional heavy-chain V
+#: genes with a CDR2 and number under every scheme.
+VNAR_SPECIES_LABELS: frozenset[str] = frozenset({"Ginglymostoma cirratum", "Orectolobus maculatus"})

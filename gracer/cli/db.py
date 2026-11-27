@@ -88,7 +88,7 @@ _PresetOpt = Annotated[
             "'vnar' (V-QUEST Chondrichthyes IGH; experimental — shark VNAR "
             "hits can only be numbered with --scheme imgt), 'vertebrate' "
             "(one IG panel per clade: human, mouse, rabbit, alpaca, chicken, "
-            "trout, shark; for mining mixed-origin data)."
+            "trout, zebrafish, shark; for mining mixed-origin data)."
         ),
         case_sensitive=False,
     ),

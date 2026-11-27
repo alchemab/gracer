@@ -42,7 +42,7 @@ import pyhmmer
 from pyhmmer.easel import Alphabet, DigitalSequenceBlock, TextMSA, TextSequence
 from pyhmmer.plan7 import Background, Builder, HMMFile
 
-from ...loci import IG_CHAINS, VNAR_SPECIES_LABELS
+from ...loci import CHONDRICHTHYES_LABELS, IG_CHAINS
 from ...paths import PIPELINE_DIR
 from .. import key_to_label
 
@@ -91,7 +91,7 @@ def _mostly_out_of_frame(genes: GeneDict, chain_type: str) -> bool:
 
 def needs_regap(species: str, chain_type: str, genes: GeneDict) -> bool:
     """A set is repaired when most of its alleles are out of frame."""
-    if not genes or key_to_label(species) in VNAR_SPECIES_LABELS:
+    if not genes or key_to_label(species) in CHONDRICHTHYES_LABELS:
         return False
     return _mostly_out_of_frame(genes, chain_type)
 

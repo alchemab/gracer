@@ -319,6 +319,7 @@ class TestExpandPresets:
             "Vicugna pacos",
             "Gallus gallus",
             "Oncorhynchus mykiss",
+            "Danio rerio",
         ]
         assert cfg["v_quest"]["species"] == [{"label": "Chondrichthyes", "loci": ["IGH"]}]
         for entry in cfg["gene_db"]["species"]:

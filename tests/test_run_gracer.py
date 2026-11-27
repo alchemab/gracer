@@ -702,6 +702,11 @@ class TestPublicHelpersReplacePrivateReaches:
         # VNAR is IMGT-only: AHo handles TCR chains but not VNAR's deleted CDR2.
         for scheme in ("chothia", "chothia_legacy", "kabat", "martin", "aho"):
             assert not gracer.scheme_supports_species(scheme, "Ginglymostoma cirratum"), scheme
+            assert not gracer.scheme_supports_species(scheme, "Orectolobus maculatus"), scheme
+            # The other cartilaginous fish carry conventional V genes with a
+            # CDR2, so every scheme numbers them.
+            for conventional in ("Carcharhinus leucas", "Hydrolagus colliei", "Raja eglanteria"):
+                assert gracer.scheme_supports_species(scheme, conventional), (scheme, conventional)
         # ...and IMGT CDRs: Phase 2 skips VNAR under another CDR definition.
         assert gracer.scheme_supports_species("imgt", "Ginglymostoma cirratum", "imgt")
         assert not gracer.scheme_supports_species("imgt", "Ginglymostoma cirratum", "kabat")

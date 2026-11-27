@@ -64,9 +64,21 @@ class _PlainSpawnContext(multiprocessing.context.SpawnContext):
     """gracer's pool context stops its workers from re-running the caller's
     main script; the timers reach the workers only through that re-run, so
     this script's pools use plain spawn workers. They are still gracer's
-    _WatchedPool, whose waits the collectors and the writer call."""
+    _WatchedPool, whose waits the collectors and the writer call.
 
-    Pool = _pool._WorkerContext.Pool
+    ``_WorkerContext.Pool`` is not reused: it builds the pool inside
+    ``_launching_workers()``, which strips the main module from every process
+    launched in that block, these plain spawn workers included, so they
+    never re-ran this script and reported no timers."""
+
+    def Pool(
+        self,
+        processes: int | None = None,
+        initializer: Callable[..., object] | None = None,
+        initargs: Any = (),
+        maxtasksperchild: int | None = None,
+    ) -> _pool._WatchedPool:
+        return _pool._WatchedPool(processes, initializer, initargs, maxtasksperchild, context=self)
 
 
 _pool._POOL_CTX = _runner._POOL_CTX = _PlainSpawnContext()

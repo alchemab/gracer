@@ -98,7 +98,10 @@ python benchmarks/performance/plot.py --kind speed    # redraw without re-runnin
   anarci and antpack; gracer's is `bench_gracer_germline.py`),
   `bench_<tool>_memory.py` memory, and `bench_regions.py` covers every tool's
   region extraction. `bench_worker_footprint.py` breaks one worker's RSS down
-  by what it loads.
+  by what it loads. `output_identity.py` is not a timing tool: it hashes
+  `number()` and `annotate()` output per dataset × backend × scheme × filter,
+  for proving a change output-neutral. Run it on both revisions (each from its
+  own editable install, e.g. a `git worktree`) and diff the two JSON files.
 
 Before adding a new script, check whether a new option on an existing
 `tools/bench_*.py` would do. Throwaway scripts are for questions the suite

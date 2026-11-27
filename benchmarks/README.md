@@ -88,8 +88,11 @@ the published numbers live, and several have no output option. Copy
 `results/` aside before re-running one, or restore it afterwards.
 
 `profile` and cProfile show where time goes but not whether output
-changed. For a byte-identity check across two revisions, number the same
-input on both (`git worktree add`) and diff the AIRR output.
+changed. For an identity check across two revisions, run
+[performance/tools/output_identity.py](performance/tools/output_identity.py)
+on both (`git worktree add`, each with its own editable install) and diff
+the two JSON files; it hashes `number()` rows and the `annotate()` TSV bytes
+over heavy, light, VHH and TCR inputs.
 
 ## Shared helpers ([utils.py](utils.py))
 

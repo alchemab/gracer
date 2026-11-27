@@ -30,6 +30,8 @@ The `nw` default is set so that both backends apply the same stringency at every
 
 Both defaults sit far above chance: residue-shuffled copies of real sequences score at most 13 on `hmmer` and 27 on `nw`.
 
+The offset table, the length fit, the shuffled-sequence null and the check of what the `nw` default accepts and rejects against `hmmer`'s 80 come from `benchmarks/qualitative/nw_threshold_length_calibration.py`.
+
 ## Choosing a threshold
 
 - The defaults suit V domains, fragments and full-length chains alike; most users never need to change them.

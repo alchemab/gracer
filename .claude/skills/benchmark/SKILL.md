@@ -65,16 +65,42 @@ install, and confirm `gracer.__file__` from inside a worker if in doubt.
 
 ## 4. Proving output identity
 
-For a change meant to be output-neutral:
+For a change meant to be output-neutral, use
+`benchmarks/performance/tools/output_identity.py`. Don't write a new hasher.
+Run it once on each revision, each from its own editable install, and diff
+the results:
 
-- Snapshot `number()` per (backend × restricted/defaults × dataset) as
-  canonical rows: chain, species, start, end, bit score, e-value, numbering.
-  Hash them, and compare the hashes before and after. Cover heavy, kappa,
-  lambda, VHH and TCR inputs, not just OAS heavy.
-- Hash e-values as `repr(float)`, never rounded. A ×2 e-value change (Z, the
-  number of profiles scanned) once hid behind 6-decimal rounding.
-- As the final gate, byte-compare `annotate()` output: `cmp` for TSV/CSV,
-  `pyarrow.Table.equals` for Parquet.
+```bash
+git worktree add ../gracer-base <base-rev>   # then an editable install of it in its own venv
+python benchmarks/performance/tools/output_identity.py --out a.json   # in the base worktree
+python benchmarks/performance/tools/output_identity.py --out b.json   # in this tree
+diff a.json b.json
+```
+
+- It hashes canonical `number()` rows for every combination of dataset,
+  backend, scheme (IMGT, Kabat, AHo) and filter (defaults, human only), plus
+  the Kabat and North CDR definitions.
+- Each row holds chain, species, start, end, bit score, e-value, numbering,
+  V/J/D/C calls and regions. As the final gate, it also hashes the bytes of
+  the `annotate()` TSV.
+- Each key that differs names a slice to investigate.
+- The datasets cover heavy, kappa, lambda, VHH and TCR input. On a database
+  whose species OTS doesn't cover, add `--datasets tcr_germline` to get TCR
+  input built from the database's own germlines.
+- `--n` sets the sequences per dataset (default 2000). `--ncpu` defaults to 4.
+- E-values are hashed as `repr(float)`, never rounded. A ×2 e-value change
+  (Z, the number of profiles scanned) once hid behind 6-decimal rounding.
+  Keep it that way if you extend the script.
+- Check that each worktree imports its own code
+  (`python -c "import gracer; print(gracer.__file__)"`). A shared venv makes
+  both runs measure the same tree, and the diff comes out empty for the wrong
+  reason.
+- The script covers TSV only. If the change touches CSV or Parquet output,
+  byte-compare that output as well: `cmp` for CSV, `pyarrow.Table.equals`
+  for Parquet.
+- If you need a slice the script doesn't cover, add it to the script.
+  Don't write a one-off.
+
 
 ## 5. Reporting
 

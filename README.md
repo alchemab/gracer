@@ -22,14 +22,20 @@ Input is amino-acid sequences, or nucleotide reads with `--nucleotide`, which tr
 ## Installation
 
 ```bash
-git clone https://github.com/alchemab/gracer.git
-cd gracer
-pip install .        # Python 3.12 to 3.14
+pip install gracer   # Python 3.12 to 3.14
 ```
 
-To follow the repository with `git pull`, install it editable instead (`pip install -e .`): a plain `pip install .` copies the code, so it keeps running the version from the day you installed until you reinstall. Set `GRACER_DB_DIR` (below) so the database lives outside the checkout.
+gracer runs on glibc Linux (x86_64 and arm64) and Apple-silicon macOS. Intel macOS and musl Linux (Alpine) have no numba wheels, so the install fails there. On Windows, use [WSL2](https://learn.microsoft.com/windows/wsl/install).
 
-gracer is not on PyPI. It runs on glibc Linux (x86_64 and arm64) and Apple-silicon macOS. Intel macOS and musl Linux (Alpine) have no numba wheels, so the install fails there. On Windows, use [WSL2](https://learn.microsoft.com/windows/wsl/install).
+To run the development version, install from a clone, editable so that `git pull` updates it:
+
+```bash
+git clone https://github.com/alchemab/gracer.git
+cd gracer
+pip install -e .
+```
+
+A plain `pip install .` copies the code instead, so it keeps running the version from the day you installed until you reinstall. Set `GRACER_DB_DIR` (below) so the database lives outside the checkout.
 
 Then build a germline database, needed once per environment before numbering:
 

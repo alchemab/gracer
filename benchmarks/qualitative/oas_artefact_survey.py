@@ -1,6 +1,6 @@
 """
 Survey of reads in OAS that fast numbering tools pass as complete antibodies
-but GRACER does not — beyond the J frameshifts of §3.2.
+but GRACER does not — beyond the J frameshifts of Supplementary Section S11.
 
 Samples ROWS_PER_UNIT reads from each of N_UNITS randomly chosen OAS human
 heavy-chain Illumina units (one per study), numbers them with every tool and
@@ -8,7 +8,7 @@ keeps IgBLAST's own annotation from the OAS export alongside. A read "passes"
 when a tool reports CDR3 >= 8 aa and FR4 >= 8 aa. Discordant reads (ANARCII or
 immunum pass, GRACER-HMMER does not) are classified from IgBLAST evidence:
 
-  - J frameshift: net J indel not a multiple of 3 (§3.2);
+  - J frameshift: net J indel not a multiple of 3 (Supplementary Section S11);
   - FR4 divergence: last 11 residues share < 50% identity with the
     IgBLAST-called germline, with no J indel;
   - J truncated: IgBLAST's J alignment stops > 6 nt short of the germline end;

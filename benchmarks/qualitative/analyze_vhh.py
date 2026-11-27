@@ -1,9 +1,9 @@
 """
-Compute §3.7 VHH benchmark numbers from compare.py output on plabdab_nano_vhh.
+Compute VHH benchmark numbers (not in the paper) from compare.py output on plabdab_nano_vhh.
 
-Mirrors the §3.8 analysis structure with two additions:
+Mirrors analyze_tcr.py's structure with two additions:
   - CDRH3 concordance vs the PLAbDab-nano-published (structure-linked) CDR
-  - CDR3 length distribution split for the §2.7 long-CDR3 tuning story
+  - CDR3 length distribution split for the long-CDR3 tuning (Supplementary Section S3)
 
 V-gene concordance is intentionally omitted: OGRDB has no VHH curation and
 IMGT/GENE-DB covers only a handful of camelid V alleles, so a V-gene
@@ -22,7 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 import pandas as pd
-from utils import DATASETS, REGION_COLS, parse_numbering
+from utils import REGION_COLS, parse_numbering, read_plabdab_nano_vhh
 
 DATA_DIR = Path(__file__).parent / "results" / "data"
 TOOLS = ["gracer_hmmer", "gracer_nw", "anarci", "anarcii", "antpack", "immunum"]
@@ -39,7 +39,7 @@ def _region_populated(row) -> bool:
 
 def _load_ground_truth():
     """Map sequence → structure-linked CDRH3 from PLAbDab-nano."""
-    df = pd.read_csv(DATASETS["plabdab_nano_vhh"], usecols=["sequence", "cdr_sequences"]).dropna()
+    df = read_plabdab_nano_vhh(["sequence", "cdr_sequences"]).dropna()
     df = df.drop_duplicates(subset="sequence").reset_index(drop=True)
     gt = {}
     for _, r in df.iterrows():

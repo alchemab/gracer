@@ -28,7 +28,7 @@ Supporting checks
    germline at ~90-100% identity; frameshifted FR4 diverges.
 
 2. Clean single-cell data. Report the J-frameshift rate on the paired
-   single-cell heavy-chain dataset from §3.1 (OAS 1287171), where it should be
+   single-cell heavy-chain dataset of Supplementary Section S8 (OAS 1287171), where it should be
    ~0%, showing the artefact is a property of the bulk data.
 
 Outputs
@@ -83,7 +83,7 @@ PALETTE = {
     "antpack": "#757575",
 }
 # AntPack rejects most of these reads outright, so its pass rate is reported
-# but left out of the plot (see §3.2).
+# but left out of the plot (see Supplementary Section S11).
 PLOT_EXCLUDE = {"antpack"}
 
 DATA_DIR = Path(__file__).parent / "results" / "data"

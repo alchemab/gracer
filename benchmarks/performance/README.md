@@ -25,7 +25,7 @@ plot from everything recorded so far. Results land in [results/](results/).
 | `speed` | Numbering wall time | gracer (hmmer, nw), ANARCI, AntPack, immunum; ANARCII with `--anarcii` | `speed_<tool>_<dataset>.json`, `speed_<dataset>.png` |
 | `germline` | Numbering + V/J assignment wall time | gracer (hmmer, nw, igblastp if on PATH), ANARCI, AntPack | `germline_<tool>_<dataset>.json`, `germline_<dataset>.png` |
 | `regions` | Raw sequence → CDR/FWR strings | gracer, AntPack, immunum (numbering and regions; `segment()` alone as `immunum_segment`); ANARCII with `--anarcii` (ANARCI has no region API) | `regions_<dataset>.json`, `regions_<dataset>.png` |
-| `memory` | Peak memory (physical footprint) over the whole process tree | as `speed`, plus ANARCI at `ncpu=1` and immunum on Polars' streaming engine (`immunum_polars_streaming`) | `memory_all.csv`, `memory_<dataset>.png` |
+| `memory` | Peak memory (physical footprint) over the whole process tree | gracer (hmmer, nw), ANARCI, AntPack, immunum, plus ANARCI at `ncpu=1` and immunum on Polars' streaming engine (`immunum_polars_streaming`); ANARCII with `--tools anarcii` | `memory_all.csv`, `memory_<dataset>.png` |
 | `profile` | cProfile of `number()`, or `run_hmmer` across an ncpu sweep | gracer | stdout |
 | `profile-workers` | Per-stage time inside the pool workers and the parent, worker busy %, straggler and format tails, GC pauses | gracer | stdout, `--out` JSON |
 
@@ -76,6 +76,7 @@ python benchmarks/performance/plot.py --kind speed    # redraw without re-runnin
 | Supplementary Table S5, germline / region columns | `germline --counts 100000`, `regions --counts 100000` |
 | Figure 2, Supplementary Table S6 | `python -m benchmarks.performance memory --datasets hiv_bulk_heavy --tools gracer_hmmer gracer_nw gracer_hmmer_annotate gracer_nw_annotate antpack_batch immunum_polars immunum_polars_streaming --counts 1000 5000 10000 50000 100000 250000 500000 1000000 2000000 --repeats 3` |
 | Supplementary Table S6, ANARCI column | the same with `--tools anarci --counts 1000 5000 10000 50000 100000` |
+| Supplementary Table S6, ANARCII column | the same with `--tools anarcii --counts 1000 5000 10000 50000` |
 | Supplementary Section S10 (per-worker cost) | `python -m benchmarks.performance.tools.bench_worker_footprint --backend hmmer` (and `--backend nw`) |
 
 ## Layout

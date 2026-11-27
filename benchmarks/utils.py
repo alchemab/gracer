@@ -41,7 +41,7 @@ DATASETS = {
     # and pre-annotated CDR loops from OPIG's SabDab-nano curation pipeline.
     "plabdab_nano_vhh": DATA_DIR / "plabdab_nano_vhh.csv.gz",
     # OAS bactrian camel heavy bulk (Li et al. 2017) — raw sequences used to
-    # measure the §2.7 long-CDR3 rescue rate on VHH.
+    # measure the long-CDR3 rescue rate on VHH; camel repertoire in Supplementary Section S13.
     "oas_camelid_heavy": [
         DATA_DIR / "SRR3544217_1_Heavy_Bulk.csv.gz",
         DATA_DIR / "SRR3544218_1_Heavy_Bulk.csv.gz",
@@ -49,7 +49,7 @@ DATASETS = {
         DATA_DIR / "SRR3544220_1_Heavy_Bulk.csv.gz",
         DATA_DIR / "SRR3544222_1_Heavy_Bulk.csv.gz",
     ],
-    # HIV donor bulk heavy — used for large-N memory scaling tests (§3.5).
+    # HIV donor bulk heavy — used for large-N memory scaling tests (Supplementary Section S10).
     # Concatenation of 3 donor samples yielding ~2.6M unique sequences.
     "hiv_bulk_heavy": [
         DATA_DIR / "hiv_bulk" / "SRR4417619_Z258_Heavy_Bulk.csv.gz",
@@ -203,6 +203,21 @@ IMGT_REGIONS = {
 REGION_COLS = list(IMGT_REGIONS.keys())
 
 
+def read_plabdab_nano_vhh(usecols: list[str] | None = None) -> pd.DataFrame:
+    """PLAbDab-nano's all-sequences download without its VNARs.
+
+    The paper's copy (downloaded 2026-07-03) holds VHHs only. PLAbDab-nano has
+    since appended its 456 VNARs (``type == "VNAR"``) to the same download, so
+    a fresh copy would otherwise mix them into every VHH benchmark. VNARs have
+    their own dataset (``analyze_vnar.py``). On the paper's copy this drops
+    nothing.
+    """
+    cols = None if usecols is None else list(dict.fromkeys([*usecols, "type"]))
+    df = pd.read_csv(DATASETS["plabdab_nano_vhh"], usecols=cols)
+    df = df[df["type"] != "VNAR"].reset_index(drop=True)
+    return df if usecols is None else df[usecols]
+
+
 def load_sequences(dataset: str, n: int | None = None) -> list[str]:
     """Load up to ``n`` amino acid sequences from a dataset (all when ``None``).
 
@@ -249,7 +264,7 @@ def load_sequences(dataset: str, n: int | None = None) -> list[str]:
         )
     elif dataset == "plabdab_nano_vhh":
         # ~4.5k rows but only ~2k unique sequences.
-        df = pd.read_csv(path, usecols=["sequence"]).dropna()
+        df = read_plabdab_nano_vhh(["sequence"]).dropna()
         seqs = df["sequence"].drop_duplicates().tolist()
     elif dataset in ("oas_camelid_heavy", "hiv_bulk_heavy", "rubelt_naive", "rubelt_memory"):
         # Raw sequence_alignment_aa only: OAS's own ANARCI-derived annotations

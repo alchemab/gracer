@@ -1,4 +1,4 @@
-"""Compare V/J-gene identity attribution rules on light chains (§S12).
+"""Compare V/J-gene identity attribution rules on light chains (not in the paper).
 
 Runs GRACER (`nw` backend), AntPack VJGeneTool, and — if `igblastp`
 is on PATH — GRACER's `igblastp` backend on the paired IGK/IGL sequences

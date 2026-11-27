@@ -1,5 +1,5 @@
 """
-Replicates the §3.2 J-frameshift result across bulk heavy-chain datasets.
+Replicates the J-frameshift result (Supplementary Section S11, Table S8) across bulk heavy-chain datasets.
 
 For each dataset, reads are classified from IgBLAST's J alignment in the OAS
 export exactly as in `partial_seq_analysis.py`: J-frameshifted when the net

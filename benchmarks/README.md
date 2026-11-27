@@ -6,7 +6,7 @@ Everything used to measure GRACER against other numbering tools.
 | --- | --- | --- |
 | [performance/](performance/) | How fast, and how much memory, per tool | `python -m benchmarks.performance <command>` |
 | [qualitative/](qualitative/) | Is the numbering / annotation right, and where do tools disagree | one script per analysis |
-| [databases/](databases/) | Do OGRDB and IMGT/GENE-DB builds give the same V-gene calls (§3.3, §S1) | `python benchmarks/databases/bench_ogrdb_vs_genedb.py` |
+| [databases/](databases/) | Do OGRDB and IMGT/GENE-DB builds give the same V-gene calls (Supplementary Section S4) | `python benchmarks/databases/bench_ogrdb_vs_genedb.py` |
 
 Each subfolder has its own README with the per-script details.
 
@@ -43,13 +43,13 @@ files to reclaim space.
 
 | Name | Source | Used by |
 | --- | --- | --- |
-| `oas_heavy`, `oas_kappa`, `oas_lambda` | OAS bulk (Bashford-Rogers 2013, Corcoran 2016) | speed / memory / germline / regions; §3.4, §3.2 |
-| `paired` | OAS paired, Jaffe 2022 (1287171) | §3.1, §S12 |
-| `ots_paired` | OTS paired TCR, Wang 2024 | §3.8 |
-| `plabdab_nano_vhh` | PLAbDab-nano | §S5 |
-| `oas_camelid_heavy` | OAS bulk bactrian camel, Li 2017 | §3.7 |
-| `hiv_bulk_heavy` | OAS bulk HIV donors (3 studies, ~2.6M unique) | memory scaling (§3.5); §3.6 |
-| `therasabdab` | Thera-SAbDab therapeutics | `profile` default, quick checks |
+| `oas_heavy`, `oas_kappa`, `oas_lambda` | OAS bulk (Bashford-Rogers 2013, Corcoran 2016) | speed (Supplementary Section S9), J frameshifts (S11), pre-filter check (S1) |
+| `paired` | OAS paired, Jaffe 2022 (1287171) | Supplementary Sections S4, S8, S13, S16 |
+| `ots_paired` | OTS paired TCR, Wang 2024 | Supplementary Section S14 |
+| `plabdab_nano_vhh` | PLAbDab-nano | Supplementary Section S13 |
+| `oas_camelid_heavy` | OAS bulk bactrian camel, Li 2017 | Supplementary Section S13 |
+| `hiv_bulk_heavy` | OAS bulk HIV donors (3 studies, ~2.6M unique) | memory (Figure 2, Supplementary Section S10), J frameshifts (S11), long CDR3s (S12) |
+| `therasabdab` | Thera-SAbDab therapeutics | multi-domain constructs (Supplementary Section S1), VHH negatives (S13), `profile` default |
 
 Load datasets with the two loaders in `utils.py`:
 
@@ -74,13 +74,13 @@ listed.
 | Anything in the pipeline | `pytest` | all green |
 | HMM construction, junction tuning (`numbering/hmm.py`) | `qualitative/long_cdr3_failure_rate.py --outfile <scratch>.tsv` | failure counts at baseline / 0.93 / 0.95: paired_1287156 26 / 0 / 0 (Supplementary Section S3), oas_heavy 5,966 / 5,941 / 5,942 |
 | | `qualitative/test_boost_neutrality.py` | 100% agreement below CDR3 20 aa bar a handful of sequences; disagreement concentrated in the ≥20 aa bucket |
-| Numbering schemes, region boundaries | `qualitative/scheme_fidelity.py --json-out <scratch>.json --md-out <scratch>.md` | every scheme matches ANARCI on every shared position (§S2) |
+| Numbering schemes, region boundaries | `qualitative/scheme_fidelity.py --json-out <scratch>.json --md-out <scratch>.md` | every scheme matches ANARCI on every shared position (Supplementary Section S2) |
 | | `qualitative/germline_numbering_audit.py`, `qualitative/mutated_cdr2_audit.py` | CDR2 audit (not reported in the paper) |
 | | `qualitative/cdr2_disagreement_audit.py` | per-tool match rates on the cross-tool CDR2 disagreement subset unchanged from the previous run |
-| Germline calling (`annotation/germline.py`) | `qualitative/light_chain_vj_attribution.py` | the §S12 table |
+| Germline calling (`annotation/germline.py`) | `qualitative/light_chain_vj_attribution.py` | light-chain identity attribution (not reported in the paper) |
 | | `qualitative/d_call_agreement.py --dataset <ds> --n <n> --label <name>` | D called on real / shuffled junctions, D2 real / shuffled, right gene and window where IgBLAST's D is ≥12 nt with ≤1 mismatch: oas_heavy n=20000 37.9% / 9.6%, 0.06% / 0%, 77.9%; paired n=10000 62.4% / 14.4%, 0.11% / 0%, 93.4%; ots_paired n=10000 25.6% / 11.9%, 0% / 0%, 97.6% |
 | | `GRACER_DB_DIR=<OGRDB build> qualitative/c_tail_length.py --out <scratch>.csv` | human OGRDB IGHC: real C with 2 substitutions scores ≥0.90 at 20 residues (p1); missing isotype, non-C and out-of-register tails ≤0.50. With `--reads` on Jaffe 2022 runs 1279050, 1279054, 1279052 and 1287171 (47,286 heavy reads): right isotype for 100% at 5–20 residues and no wrong-isotype call; with the read's isotype removed, best identity ≤0.55 at 20, ≤0.67 at 15, ≤0.83 at 12 |
-| | `qualitative/compare.py --datasets paired --n 10000 --outdir <scratch>`, then `visualize.py --data-dir <scratch>` | §3.1 coverage and concordance |
+| | `qualitative/compare.py --datasets paired --n 10000 --outdir <scratch>`, then `visualize.py --data-dir <scratch>` | coverage and concordance (Supplementary Section S8) |
 | Throughput or memory (runner, pools, writer) | `performance speed` / `memory --repeats 3` | same-session A/B against the previous revision, idle machine |
 
 Most qualitative scripts write straight into `qualitative/results/`, where

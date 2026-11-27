@@ -15,6 +15,7 @@ Usage (from benchmarks/):
 
 from __future__ import annotations
 
+import io
 from pathlib import Path
 
 import matplotlib
@@ -22,6 +23,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.patches import FancyBboxPatch  # noqa: E402
+from PIL import Image  # noqa: E402
 
 PLOTS_DIR = Path(__file__).parent / "results" / "plots"
 
@@ -35,6 +37,13 @@ DB_EDGE = "#2E7D32"
 ARROW_COLOR = "#37474F"
 INK = "#212121"
 MUTED = "#546E7A"
+
+
+def save_tiff(fig, out: Path, dpi: int = 1200, **kw) -> None:
+    """Write an RGB, LZW-compressed TIFF (matplotlib's own TIFF keeps alpha)."""
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=dpi, **kw)
+    Image.open(buf).convert("RGB").save(out, compression="tiff_lzw", dpi=(dpi, dpi))
 
 
 def draw_box(
@@ -124,10 +133,10 @@ def main() -> None:
     draw_box(ax, 0.05, yc - in_h / 2, 1.15, in_h, "Sequences", "FASTA · CSV\nTSV · Parquet")
     ax.text(
         0.05 + 1.15 / 2,
-        yc + in_h / 2 + 0.05,
+        yc - in_h / 2 - 0.05,
         "amino acid or nucleotide",
         ha="center",
-        va="bottom",
+        va="top",
         fontsize=6.5,
         color=MUTED,
     )
@@ -163,15 +172,13 @@ def main() -> None:
     ann_x, ann_w = 4.4, 1.25
     draw_arrow(ax, bx + bw + 0.02, yc + 0.5, ann_x - 0.02, yc + 0.15)
     draw_arrow(ax, bx + bw + 0.02, yc, ann_x - 0.02, yc)
-    draw_box(
-        ax, ann_x, yc - stage_h / 2, ann_w, stage_h, "Annotate", "IMGT numbering*\nV(D)J · CDR/FR"
-    )
+    draw_box(ax, ann_x, yc - stage_h / 2, ann_w, stage_h, "Annotate", "numbering*\nV(D)J · CDR/FR")
     ax.text(
         ann_x + ann_w / 2,
-        yc + stage_h / 2 + 0.05,
-        "*or Chothia, Kabat, Martin, AHo",
+        yc - stage_h / 2 - 0.05,
+        "*IMGT, Chothia, Kabat, Martin, AHo",
         ha="center",
-        va="bottom",
+        va="top",
         fontsize=6.5,
         color=MUTED,
     )
@@ -206,7 +213,10 @@ def main() -> None:
     )
 
     out = PLOTS_DIR / "gracer_nw_schematic.png"
-    plt.savefig(out, dpi=220, bbox_inches="tight", pad_inches=0.05, facecolor="white")
+    kw = {"bbox_inches": "tight", "pad_inches": 0.05, "facecolor": "white"}
+    plt.savefig(out, dpi=220, **kw)
+    # Submission copy: OUP asks for TIFF at 1200 dpi for line art (350 for colour).
+    save_tiff(fig, out.with_suffix(".tif"), **kw)
     plt.close(fig)
     print(f"  Schematic → {out}")
 

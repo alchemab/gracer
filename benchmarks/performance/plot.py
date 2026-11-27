@@ -83,7 +83,8 @@ def style_for(key: str) -> dict:
                 "zorder": 3,
             }
         return {"linewidth": 2.5, "linestyle": "-", "marker": "o", "markersize": 6, "zorder": 4}
-    family = next((f for f in _COMPARATOR_MARKERS if key.startswith(f)), None)
+    # Longest match, so ``anarcii`` is not drawn as ``anarci``.
+    family = max((f for f in _COMPARATOR_MARKERS if key.startswith(f)), key=len, default=None)
     style = {
         "linewidth": 1.5,
         "linestyle": "--",

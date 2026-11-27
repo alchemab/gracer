@@ -1,9 +1,9 @@
 """
-Figure 3 — §3.6 long-CDR3 ablation, pooled over three HIV-donor bulk repertoires.
+Supplementary Figure S2 — long-CDR3 ablation (Supplementary Section S12), pooled over three HIV-donor bulk repertoires.
 
 For each CDR3 length bucket (IgBLAST CDR3 length from the OAS export), the
 share of unique CDR3s that GRACER-HMMER numbers with a full FR4, with the
-§2.6 retune on and off. Reads the per-read results written by
+V-J junction retune (Supplementary Section S3) on and off. Reads the per-read results written by
 `analyze_hiv_rescue.py`; matches Supplementary Table S6 in the draft. Wilson 95% CIs are drawn
 as ribbons; unique-CDR3 counts per bucket appear as a faint log-scale
 background bar for scale context.

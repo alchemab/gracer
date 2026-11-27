@@ -1,11 +1,11 @@
 """
-Measure §2.7 long-CDR3 rescue rate on bactrian camel bulk repertoire (OAS Li 2017).
+Measure the long-CDR3 rescue rate on bactrian camel bulk repertoire (OAS Li 2017).
 
 Compares GRACER-HMMER (with V-J junction tuning) against ANARCI (default HMM
 transitions, no tuning) on ~50k raw bactrian camel heavy-chain sequences. The
 tuning story: ANARCI's default HMM prefers V-only local alignments for CDR3s
 above ~30 AA, truncating the annotation before FR4. GRACER's boosted I→I
-transition at position 108 (§2.7) rescues these. The empirical prediction is
+transition at position 108 (Supplementary Section S3) rescues these. The empirical prediction is
 that on a bulk immunised camelid repertoire — which contains VHH with
 naturally long CDR3s — GRACER produces full FR4 annotations for a
 non-trivial fraction of sequences ANARCI leaves truncated.
@@ -27,7 +27,7 @@ DATA_DIR = Path(__file__).parent / "results" / "data"
 
 # FR4 length threshold below which we consider it truncated / incomplete.
 # Canonical VHH FR4 is 11 residues (WGXGTQVTVSS-like); 8 is the same QC
-# threshold used in §3.2 for J-frameshifted reads.
+# threshold used in Supplementary Section S11 for J-frameshifted reads.
 _FR4_MIN = 8
 
 

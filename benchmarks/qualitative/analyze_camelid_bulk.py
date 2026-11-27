@@ -1,15 +1,15 @@
 """
-Compute §3.7.1 (OAS bulk camelid heavy) benchmark numbers.
+Compute the OAS bulk camel heavy-chain numbers (Table 2; Supplementary Section S13, Table S13).
 
 Produces the numbers for:
   - Per-tool coverage and numbering concordance vs GRACER-NW
   - CDR/FWR annotation availability
-  - VHH/VH separation via the FR2-tetrad vhh_score (§2.8)
+  - VHH/VH separation via the FR2-tetrad vhh_score (Supplementary Section S13)
   - AntPack rejection rate on the VHH subset (vhh_score >= 0.5)
   - CDR3 length distribution on the strong-VHH subset: GRACER-HMMER vs ANARCI
 
 The vhh_score is derived from GRACER-NW's numbering (its numbering is
-the reference throughout §3.7). Because vhh_score is a per-sequence property
+the reference throughout Supplementary Section S13). Because vhh_score is a per-sequence property
 of the tetrad residues, other tools' coverage/annotation is evaluated on
 the same VHH subset regardless of whether they emit a score themselves.
 
@@ -86,7 +86,7 @@ def main():
     ref = frames[REFERENCE]
     n_total = len(ref)
 
-    # Derive vhh_score from GRACER-NW numbering — the reference throughout §3.7
+    # Derive vhh_score from GRACER-NW numbering — the reference throughout Supplementary Section S13
     print("Computing vhh_score from GRACER-NW numbering...", flush=True)
     ref = ref.copy()
     ref["vhh_score"] = compute_vhh_score_series(ref)

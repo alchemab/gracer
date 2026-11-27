@@ -1,5 +1,5 @@
 """
-Figure — §3.7 vhh_score distribution on OAS bactrian camel bulk heavy reads.
+vhh_score distribution (not in the paper; the camel results are Supplementary Section S13) on OAS bactrian camel bulk heavy reads.
 
 Reads GRACER-NW numbering from
     benchmarks/qualitative/results/data/gracer_nw_oas_camelid_heavy.csv

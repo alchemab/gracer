@@ -1,5 +1,5 @@
 """
-Labelled evaluation of GRACER's `vhh_score` FR2-tetrad score (§2.7).
+Labelled evaluation of GRACER's `vhh_score` FR2-tetrad score (Supplementary Section S13).
 
 Positives: unique VHH sequences from PLAbDab-nano (natural, humanised and
 synthetic). Negatives: human VH (OAS paired single-cell, 1287171), mouse VH
@@ -37,7 +37,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 sys.path.insert(0, str(Path(__file__).parent))
-from utils import DATASETS  # noqa: E402
+from utils import DATASETS, read_plabdab_nano_vhh  # noqa: E402
 
 RESULTS_DIR = Path(__file__).parent / "results"
 CACHE_DIR = RESULTS_DIR / "data" / "vhh_classifier_eval"
@@ -63,7 +63,7 @@ def load_sets() -> pd.DataFrame:
     if cache.exists():
         return pd.read_csv(cache)
     parts = []
-    nano = pd.read_csv(DATASETS["plabdab_nano_vhh"])
+    nano = read_plabdab_nano_vhh()
     nano = nano.drop_duplicates("sequence")
     parts.append(
         pd.DataFrame(

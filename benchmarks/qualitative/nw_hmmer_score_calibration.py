@@ -31,9 +31,11 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(REPO_ROOT))
+sys.path.insert(0, str(REPO_ROOT / "benchmarks"))
 
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
+from utils import read_plabdab_nano_vhh  # noqa: E402
 
 import gracer  # noqa: E402
 
@@ -95,8 +97,11 @@ def _load(dataset: str, n: int) -> tuple[list[str], set[str], list[str]]:
     open_fn = (
         (lambda p: open(p, "rt")) if str(path).endswith(".csv") else (lambda p: gzip.open(p, "rt"))
     )
-    with open_fn(path) as fh:
-        df = pd.read_csv(fh, skiprows=skip, usecols=[col], low_memory=False)
+    if dataset == "plabdab_nano_vhh":
+        df = read_plabdab_nano_vhh([col])
+    else:
+        with open_fn(path) as fh:
+            df = pd.read_csv(fh, skiprows=skip, usecols=[col], low_memory=False)
     seqs = df[col].dropna().astype(str)
     seqs = seqs.str.replace("-", "").str.upper()
     seqs = seqs[seqs.str.match(r"^[ACDEFGHIKLMNPQRSTVWY]+$", na=False)]

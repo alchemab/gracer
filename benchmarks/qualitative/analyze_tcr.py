@@ -1,7 +1,7 @@
 """
-Compute §3.8 TCR concordance table numbers from compare.py output.
+Compute the TCR concordance numbers (Supplementary Section S14, Table S14) from compare.py output.
 
-Mirrors the §3.1 methodology (§3.1 numbers come from visualize.py):
+Mirrors the paired-chain methodology of Supplementary Section S8 (whose numbers come from visualize.py):
   - Coverage: fraction of sequences numbered as their true locus
   - Wrong locus: fraction numbered as another chain type; these are not
     coverage, though a scheme shared by both loci numbers them alike

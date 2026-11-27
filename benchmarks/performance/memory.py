@@ -32,6 +32,7 @@ to quote on its own.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import statistics
 import subprocess
@@ -45,6 +46,7 @@ from utils import DATASETS
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import pandas as pd
+from PIL import Image
 from plot import PALETTE, colours_for, label_for, ordered_keys, style_for
 
 RESULTS_DIR = Path(__file__).parent / "results"
@@ -61,6 +63,7 @@ LEGEND_ORDER = [
     "immunum_polars_streaming",
     "anarci",
     "anarci_1cpu",
+    "anarcii",
 ]
 
 # ── Tool definitions ──────────────────────────────────────────────────────────
@@ -108,6 +111,8 @@ _TOOL_SPECS: list[tuple[str, Path, list[str]]] = [
         TOOLS_DIR / "bench_anarci_memory.py",
         ["--ncpu", "1", "--label", "anarci_1cpu"],
     ),
+    # Opt-in: ANARCII on CPU numbers ~38 seq/s, so 50,000 sequences take ~20 min.
+    ("anarcii", TOOLS_DIR / "bench_anarcii_memory.py", []),
 ]
 
 
@@ -304,7 +309,9 @@ def plot_results(df: pd.DataFrame, dataset: str, out_dir: Path) -> None:
         ax.grid(True, alpha=0.3)
 
     # Inside panel b's empty lower left, so the panels keep the figure's
-    # width and the legend stays smaller than the caption.
+    # width and the legend stays smaller than the caption. The lower y limit
+    # leaves room for every entry below the lines.
+    axes[1].set_ylim(bottom=0.02)
     axes[1].legend(
         handles=handles,
         labels=[label_for(t).replace("\n", " ") for t in present],
@@ -317,6 +324,13 @@ def plot_results(df: pd.DataFrame, dataset: str, out_dir: Path) -> None:
     )
     out = out_dir / f"memory_{dataset}.png"
     plt.savefig(out, dpi=300, bbox_inches="tight")
+    # Submission copy: OUP asks for TIFF at 1200 dpi for line art (350 for
+    # colour). RGB, since matplotlib's own TIFF keeps the alpha channel.
+    buf = io.BytesIO()
+    plt.savefig(buf, format="png", dpi=1200, bbox_inches="tight")
+    Image.open(buf).convert("RGB").save(
+        out.with_suffix(".tif"), compression="tiff_lzw", dpi=(1200, 1200)
+    )
     plt.close(fig)
     print(f"Plot → {out}")
 
@@ -356,7 +370,7 @@ def main() -> None:
         choices=all_tool_names,
         metavar="TOOL",
         help="Run only these tools (default: everything except the "
-        "gracer _number/_annotate API variants and antpack_cli)",
+        "gracer _number/_annotate API variants, antpack_cli and anarcii)",
     )
     parser.add_argument(
         "--repeats",
@@ -374,7 +388,9 @@ def main() -> None:
         exclude = {n for n in all_tool_names if n not in set(args.tools)}
     else:
         exclude = {
-            n for n in all_tool_names if n.endswith(("_number", "_annotate")) or n == "antpack_cli"
+            n
+            for n in all_tool_names
+            if n.endswith(("_number", "_annotate")) or n in ("antpack_cli", "anarcii")
         }
     exclude |= set(args.exclude_tools)
     all_frames = []

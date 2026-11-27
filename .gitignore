@@ -66,6 +66,7 @@ benchmarks/databases/results/**/*.csv
 benchmarks/databases/results/**/*.png
 benchmarks/databases/results/**/*.json
 benchmarks/performance/results/*.png
+benchmarks/performance/results/*.tif
 benchmarks/qualitative/dd_fusion/gracer_results/*.csv.gz
 benchmarks/qualitative/dd_fusion/pools/*.csv.gz
 benchmarks/qualitative/dd_fusion/nt_validation_per_candidate.tsv

@@ -4,7 +4,7 @@ Long-CDR3 benchmark on HIV-donor bulk repertoires (OAS).
 Two parts, both bucketed by IgBLAST's CDR3 length from the OAS export so that
 no tool under test decides which reads count as long:
 
-1. Ablation. GRACER-HMMER with the §2.6 V-J junction retune vs the same
+1. Ablation. GRACER-HMMER with the V-J junction retune (Supplementary Section S3) vs the same
    backend, HMMs and database with the retune switched off, on 500,000-read
    samples from three HIV-donor bulk heavy-chain studies. Reports, per CDR3
    length bucket, how many unique CDR3s each variant numbers with a full FR4.

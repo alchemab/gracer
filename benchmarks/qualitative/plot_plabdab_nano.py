@@ -1,5 +1,5 @@
 """
-Supplementary Figure S2 — PLAbDab-nano VHH benchmarks (extended detail for §3.7).
+PLAbDab-nano VHH benchmarks (not in the paper; VHH results are Supplementary Section S13).
 
 Two panels:
   (a) Per-tool CDRH3 exact-match rate against the PLAbDab-nano-published
@@ -26,10 +26,10 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
+from utils import read_plabdab_nano_vhh  # noqa: E402
 
 DATA_DIR = Path(__file__).parent / "results" / "data"
 PLOTS_DIR = Path(__file__).parent / "results" / "plots"
-REF_PATH = Path(__file__).parent.parent / "data" / "plabdab_nano_vhh.csv.gz"
 
 DATASET = "plabdab_nano_vhh"
 
@@ -54,7 +54,7 @@ LENGTH_BINS = [
 
 def load_reference() -> pd.DataFrame:
     df = (
-        pd.read_csv(REF_PATH)
+        read_plabdab_nano_vhh()
         .dropna(subset=["sequence"])
         .drop_duplicates(subset=["sequence"])
         .reset_index(drop=True)

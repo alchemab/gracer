@@ -1,5 +1,5 @@
 """
-Supplementary Figure S4 — FR4 sequences on J-frameshifted OAS heavy-chain reads (§S9).
+Supplementary Figure S1 — FR4 sequences on J-frameshifted OAS heavy-chain reads (Supplementary Section S11).
 Top FR4 sequences emitted by immunum and ANARCII on J-frameshifted reads,
 shown alongside the canonical J-element tails on in-frame reads, coloured by
 the Lesk scheme as a per-residue identity cue. Per-tool pass rates are in

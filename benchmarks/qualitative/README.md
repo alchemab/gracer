@@ -26,21 +26,21 @@ index, never on matching residue strings.
 
 | Script | Reads | Paper |
 | --- | --- | --- |
-| `visualize.py` | all datasets | §3.1 coverage / concordance (plus overview plots) |
-| `partial_seq_analysis.py` | `oas_heavy` (+ `paired` clean control) | §3.2, §S9.1–§S9.4 |
-| `j_frameshift_replication.py` | `oas_heavy` + the three `hiv_bulk_heavy` runs | §3.2 Table 2, Supplementary Table S13 |
-| `plot_j_frameshift_fr4.py` | `results/j_frameshift_analysis_oas_heavy.csv` from `partial_seq_analysis.py` | Supplementary Figure S4 |
-| `oas_frameshift_prevalence.py` | every OAS human heavy-chain unit (ENA platform lookup, sampled runs; needs network) | §3.2, §S9.6, Supplementary Table S14 |
+| `visualize.py` | all datasets | Supplementary Section S8, Table S4 (coverage / concordance; plus overview plots) |
+| `partial_seq_analysis.py` | `oas_heavy` (+ `paired` clean control) | Table 2, Supplementary Section S11, Table S7 |
+| `j_frameshift_replication.py` | `oas_heavy` + the three `hiv_bulk_heavy` runs | Table 2, Supplementary Table S8 |
+| `plot_j_frameshift_fr4.py` | `results/j_frameshift_analysis_oas_heavy.csv` from `partial_seq_analysis.py` | Supplementary Figure S1 |
+| `oas_frameshift_prevalence.py` | every OAS human heavy-chain unit (ENA platform lookup, sampled runs; needs network) | Supplementary Section S11, Table S9 |
 | `oas_artefact_survey.py` | 40 sampled OAS Illumina heavy-chain studies, every tool (needs network) | not reported in the paper |
-| `vhh_classifier_eval.py` | `plabdab_nano_vhh`, `paired`, `therasabdab`, OAS mouse heavy, Li 2016 camelid libraries (needs network) | §3.7, Supplementary Table S4 |
-| `analyze_tcr.py` | `ots_paired` | §3.8, Supplementary Table S7 |
-| `trg_fr4_comparison.py` | three PDB human γ chains + a germline TRGV9/TRGJP1 chain (embedded) | Supplementary Section S14 (TRG FR4) |
-| `analyze_vnar.py` | PLAbDab-nano VNAR release (downloaded on first use) | Supplementary Section S15, Table S18 |
-| `analyze_camelid_bulk.py` | `oas_camelid_heavy` | §3.7 |
-| `plot_vhh_score_distribution.py` | `oas_camelid_heavy` (GRACER-NW) | Supplementary Figure S3 |
+| `vhh_classifier_eval.py` | `plabdab_nano_vhh`, `paired`, `therasabdab`, OAS mouse heavy, Li 2016 camelid libraries (needs network) | Supplementary Section S13, Table S12 |
+| `analyze_tcr.py` | `ots_paired` | Table 2, Supplementary Section S14, Table S14 |
+| `trg_fr4_comparison.py` | three PDB human γ chains + a germline TRGV9/TRGJP1 chain (embedded) | Supplementary Section S14, Table S16 (TRG FR4) |
+| `analyze_vnar.py` | PLAbDab-nano VNAR release (downloaded on first use) | Supplementary Section S15, Table S17 |
+| `analyze_camelid_bulk.py` | `oas_camelid_heavy` | Table 2, Supplementary Table S13 |
+| `plot_vhh_score_distribution.py` | `oas_camelid_heavy` (GRACER-NW) | not reported in the paper |
 | `analyze_camelid_rescue.py` | `oas_camelid_heavy` | not reported in the paper |
-| `analyze_vhh.py` | `plabdab_nano_vhh` | §S5 |
-| `plot_plabdab_nano.py` | `plabdab_nano_vhh` | Supplementary Figure S2 |
+| `analyze_vhh.py` | `plabdab_nano_vhh` | not reported in the paper |
+| `plot_plabdab_nano.py` | `plabdab_nano_vhh` | not reported in the paper |
 
 ## Self-contained analyses
 
@@ -50,17 +50,17 @@ which change.
 
 | Script | What it does | Paper |
 | --- | --- | --- |
-| `analyze_hiv_rescue.py` | Long-CDR3 retune ablation (GRACER-HMMER, retune on vs off) on the three HIV-donor bulk repertoires, plus every tool on the long-CDR3 subset. Caches per-donor CSVs in `results/data/hiv_bulk/` | §3.6 Table 7, §S6 |
-| `plot_hiv_rescue_curve.py` | Full-FR4 share by CDR3 length, retune on vs off, from those cached CSVs | Figure 3 |
-| `long_cdr3_failure_rate.py` | HMM truncation rate at swept I→I junction values | §S4 |
-| `scheme_fidelity.py` | Per-scheme match vs ANARCI on the therapeutic mAbs in `tests/anarci_output/` | §S2 |
+| `analyze_hiv_rescue.py` | Long-CDR3 retune ablation (GRACER-HMMER, retune on vs off) on the three HIV-donor bulk repertoires, plus every tool on the long-CDR3 subset. Caches per-donor CSVs in `results/data/hiv_bulk/` | Table 2, Supplementary Section S12, Tables S10–S11 |
+| `plot_hiv_rescue_curve.py` | Full-FR4 share by CDR3 length, retune on vs off, from those cached CSVs | Supplementary Figure S2 |
+| `long_cdr3_failure_rate.py` | HMM truncation rate at swept I→I junction values | Supplementary Section S3 |
+| `scheme_fidelity.py` | Per-scheme match vs ANARCI on the therapeutic mAbs in `tests/anarci_output/` | Supplementary Section S2 |
 | `germline_numbering_audit.py` | Test A: numbering of every shipped IGHV germline vs IMGT's own gapping | not reported in the paper |
 | `mutated_cdr2_audit.py` | Test B: CDR2 gap pattern on somatically mutated sequences vs their germline | not reported in the paper |
 | `cdr2_disagreement_audit.py` | CDR2 gap pattern on the OAS heavy sequences where the tools disagree, scored against the called germline | regression check, not in the paper |
-| `multi_domain_support.py` | Domains returned by every tool on synthetic scFv and tandem constructs built from TheraSAbDab | Table 1, §S1 |
+| `multi_domain_support.py` | Domains returned by every tool on synthetic scFv and tandem constructs built from Thera-SAbDab | Table 1, Supplementary Section S1 |
 | `fwr1_fill_accuracy.py` | `--fill-fwr1` cut-and-restore accuracy on `paired` (5' RACE, so FWR1 is observed), plus how often `oas_heavy` reads start inside FWR1 and what the fill does for them. `--ablang` adds AbLang2 restore, alone and with the partner chain (needs `ablang2`) | not reported in the paper |
 | `c_tail_length.py` | C-call identity by tail length against the installed database's C genes: real C prefixes (unmutated and substituted), isotypes and subclasses missing from the references, non-C tails (V alone or behind a linker or tag, shuffled C, another chain's C) and tails out of register. `--reads` scores the CH1 tails of real 10x heavy reads from OAS paired files against 10x's own isotype call. Sets the 20-residue minimum and the `_C_MIN_IDENTITY` floor; needs a database with C genes (OGRDB) | not reported in the paper |
-| `light_chain_vj_attribution.py` | V/J identity attribution on light chains, GRACER vs AntPack vs igblastp | §S12 |
+| `light_chain_vj_attribution.py` | V/J identity attribution on light chains, GRACER vs AntPack vs igblastp | not reported in the paper |
 | `d_call_agreement.py` | D/D2 calls vs IgBLAST's nucleotide `d_call` in OAS (gene and CDR3 position, stratified by IgBLAST's D length), plus the call rate on shuffled junctions — `--null-reps` for a spread on the small inverted and D-D counts, which is how inverted D was evaluated and then dropped (the `p0`/`p1`/`p2` labels are inverted-frame penalties of 0, 1 and 2). Results merge into `results/d_call_agreement_<dataset>.json` by `--label` | regression check, not in the paper |
 | `inverted_d_composition.py` | Orientation skew of the database's D translations and of called D windows. A negative result: the reverse-complement rows are intrinsically His/Pro/Lys-rich, so composition cannot validate an inverted D call — the docstring records why. Inverted D is no longer called, so only the germline arm is informative | negative result, not in the paper |
 | `inverted_d_nt_decoy.py` | Target-decoy test of the published nucleotide filter for inverted D (Prabakaran et al. 2025) on CDR3 nucleotides: real inverted D queries vs shuffled and reversed decoys, forward D as positive control. A negative result: the filter does not separate inverted D from decoys, which is why gracer does not call it. Needs the IgBLAST nucleotide databases | negative result, not in the paper |
@@ -82,7 +82,7 @@ process, so all three keep the scan in-process: `run_hmmer` directly, or
 defaults, and a comparison run through them would compare the default
 against itself.
 
-## D–D fusion study: `dd_fusion/` (§S11)
+## D–D fusion study: `dd_fusion/` (Supplementary Section S5)
 
 A self-contained pipeline over OAS Jaffe 2022 and Rubelt 2016 files.
 Run the steps in order:
@@ -101,7 +101,7 @@ Run the steps in order:
 
 The summary `.tsv` files and `plots/` in that folder are the committed
 results the paper cites. They were regenerated after the D-calling rewrite
-that fixed issues 02/03 (D confined to the junction V and J leave
+(D confined to the junction V and J leave
 unexplained, local alignment, minimum scores), which cut D-D calls about
 sevenfold. `run_gracer.py` skips pools whose output already exists, so
 delete `gracer_results/` before re-running after a caller change.
@@ -112,5 +112,5 @@ delete `gracer_results/` before re-running after a caller change.
 
 For the paper's exact germline set, build from
 [gracer-build-publication.lock.yml](gracer-build-publication.lock.yml) first
-(see the benchmarks README). The §3.3 / §S1 OGRDB comparison uses its own
+(see the benchmarks README). The OGRDB comparison (Supplementary Section S4, Table S2) uses its own
 builds, driven by [databases/](../databases/).

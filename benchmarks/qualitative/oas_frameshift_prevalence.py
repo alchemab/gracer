@@ -5,7 +5,7 @@ Estimates how common J-segment frameshifts are across OAS human heavy-chain data
    looks up each run's sequencing platform in ENA.
 2. Samples RUNS_PER_PLATFORM runs per platform (the largest human heavy-chain
    unit of each run), streams the first ROWS_PER_UNIT rows of each, and
-   classifies reads from IgBLAST's J alignment as in §3.2: frameshifted when
+   classifies reads from IgBLAST's J alignment as in Supplementary Section S11: frameshifted when
    the net J indel is not a multiple of 3, deep when the first indel lies
    >= DEEP_NT nt from the J end (five or more FR4 codons corrupted).
 3. Combines per-platform rates, weighted by each unit's unique-sequence count,
@@ -13,7 +13,7 @@ Estimates how common J-segment frameshifts are across OAS human heavy-chain data
    bootstrap 95% CIs over sampled units.
 
 Network access to opig.stats.ox.ac.uk and www.ebi.ac.uk is required. The unit
-list, ENA lookup and per-unit counts are cached under
+list, ENA lookup, per-unit counts and the streamed rows (rows/) are cached under
 results/data/oas_frameshift_prevalence/.
 
 Usage (from benchmarks/):
@@ -151,7 +151,15 @@ def stream_rows(url: str, n: int) -> pd.DataFrame:
 
 
 def unit_counts(row: pd.Series) -> dict:
-    df = stream_rows(row["url"], ROWS_PER_UNIT)
+    # The streamed rows are kept, so a rerun classifies the same sequences even
+    # if OAS reprocesses the unit; OAS files carry no version.
+    cache = CACHE_DIR / "rows" / row["file"]
+    if cache.exists():
+        df = pd.read_csv(cache, dtype=str, keep_default_na=False)
+    else:
+        df = stream_rows(row["url"], ROWS_PER_UNIT)
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        df.to_csv(cache, index=False)
     df = df[df["sequence_alignment_aa"] != ""]
     fs = df["j_cigar"].map(net_indel) % 3 != 0
     dist = pd.Series(

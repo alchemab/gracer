@@ -42,7 +42,7 @@ _PRESETS: dict[str, dict[str, Any]] = {
     },
     # Shark IgNAR/VNAR heavy-chain-only domains. IMGT/GENE-DB does not carry
     # any Chondrichthyes germlines; V-QUEST reference does (108 IGHV alleles
-    # across 8 elasmobranch species, IGHJ, IGHD). Numbering uses conventional
+    # across 8 cartilaginous-fish taxa, IGHJ, IGHD). Numbering uses conventional
     # heavy-chain schemes — no VNAR-native scheme exists yet — so germline
     # calls are indicative rather than precise.
     "vnar": {
@@ -85,7 +85,7 @@ PRESET_SUMMARIES: dict[str, str] = {
     "antibody": "human IG (IGH, IGK, IGL) from IMGT/GENE-DB",
     "tcr": "human and mouse TCR (TRA, TRB, TRG, TRD) from IMGT/GENE-DB",
     "vhh": "alpaca IGH (VHH) from IMGT/GENE-DB",
-    "vnar": "shark IGH (VNAR) from IMGT/V-QUEST; IMGT numbering only",
+    "vnar": "shark VNAR and cartilaginous-fish IGH from IMGT/V-QUEST; IMGT numbering only",
     "vertebrate": "an IG panel of one or two species per vertebrate clade",
 }
 

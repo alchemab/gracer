@@ -119,6 +119,7 @@ delete `gracer_results/` before re-running after a caller change.
 ## Germline pinning
 
 For the paper's exact germline set, build from
-[gracer-build-publication.lock.yml](gracer-build-publication.lock.yml) first
-(see the benchmarks README). The OGRDB comparison (Supplementary Section S4, Table S2) uses its own
-builds, driven by [databases/](../databases/).
+[publication.lock.yml](../lockfiles/publication.lock.yml) first. The scripts
+that build their own databases (S3, S4, S17) do so from the other lockfiles in
+[lockfiles/](../lockfiles/); see
+[Germline databases](../README.md#germline-databases) in the benchmarks README.

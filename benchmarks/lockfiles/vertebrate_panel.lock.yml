@@ -1,0 +1,39 @@
+build_info:
+  built_at: '2026-11-27T01:15:24Z'
+  database_sha256: 08e575a6895e86543de2ca579191c75cbca6f1ee98bc776249c5db67f46509b8
+  gracer_version: 1.0.0
+  hmm_sha256: 54bd6f960bbb4ac48810682cd7f4aa8cb38ed291378e985b33aedb80ac6c9538
+custom_fasta: []
+filters:
+  exclude_partial: 5prime
+  exclude_pseudogenes: true
+gene_db:
+  species:
+  - label: Homo sapiens
+    loci: [IGH, IGK, IGL]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Mus musculus
+    loci: [IGH, IGK, IGL]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Oryctolagus cuniculus
+    loci: [IGH, IGK, IGL]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Vicugna pacos
+    loci: [IGH]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Gallus gallus
+    loci: [IGH, IGL]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Oncorhynchus mykiss
+    loci: [IGH]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Danio rerio
+    loci: [IGH]
+    version: 2026-09-14_GENEDB_202637-7
+ogrdb: {}
+schema_version: 1
+v_quest:
+  species:
+  - label: Chondrichthyes
+    loci: [IGH]
+    version: 2026-08-17_VQUEST_202631-1

@@ -39,9 +39,13 @@ Usage (from repo root):
     python benchmarks/qualitative/junction_ii_sensitivity.py
     python benchmarks/qualitative/junction_ii_sensitivity.py --n 5000 --variants genedb_full ogrdb
 
-JII_CROSS_SPECIES_DB and JII_OGRDB_DB, if set, point the ``multi`` and ``ogrdb``
-variants at prebuilt database directories (any ``GRACER_DB_DIR``) instead of the
-ones ``cross_species_numbering.py`` builds under ``results/``.
+The GENE-DB variants (human, mouse, alpaca) read the installed database: build
+it from ``benchmarks/lockfiles/publication.lock.yml``. The ``ogrdb`` and
+``multi`` variants are built under ``results/junction_ii/`` from
+``ogrdb_human.lock.yml`` and ``cross_species.lock.yml`` in the same directory,
+on every run and hash-checked against them. JII_OGRDB_DB and
+JII_CROSS_SPECIES_DB, if set, point them at prebuilt database directories (any
+``GRACER_DB_DIR``) instead.
 """
 
 from __future__ import annotations
@@ -72,12 +76,7 @@ from gracer.paths import DB_DIR  # noqa: E402
 
 RESULTS_DIR = Path(__file__).parent / "results"
 WORKDIR = RESULTS_DIR / "junction_ii"
-CROSS_SPECIES_DB = Path(
-    os.environ.get(
-        "JII_CROSS_SPECIES_DB",
-        RESULTS_DIR / "cross_species" / "database",
-    )
-)
+LOCK_DIR = REPO_ROOT / "benchmarks" / "lockfiles"
 
 II_GRID: list[float | None] = [
     None,
@@ -151,27 +150,14 @@ def _load_hmms(db_dir: Path, chains: str) -> list[pyhmmer.plan7.HMM]:
         return [h for h in f if h.name.rsplit("_", 1)[1] in chains]
 
 
-def _ogrdb_db() -> Path:
+def _isolated_db(name: str, lockfile: str, env_var: str) -> Path:
+    """``$env_var`` if set, else ``WORKDIR/name/database`` built from *lockfile*."""
+    import yaml
     from cross_species_numbering import build_isolated
 
-    if "JII_OGRDB_DB" in os.environ:
-        return Path(os.environ["JII_OGRDB_DB"])
-    db = WORKDIR / "ogrdb" / "database"
-    if not (db / "hmms" / "germline.hmm").exists():
-        db = build_isolated(
-            WORKDIR / "ogrdb",
-            {
-                "schema_version": 1,
-                "filters": {"exclude_pseudogenes": True, "exclude_partial": "5prime"},
-                "gene_db": {"enabled": False, "species": []},
-                "ogrdb": {
-                    "enabled": True,
-                    "version": "latest",
-                    "species": [{"label": "Homo sapiens"}],
-                },
-            },
-        )
-    return db
+    if env_var in os.environ:
+        return Path(os.environ[env_var])
+    return build_isolated(WORKDIR / name, yaml.safe_load((LOCK_DIR / lockfile).read_text()))
 
 
 def variants(selected: list[str] | None) -> dict[str, tuple[str, list]]:
@@ -195,9 +181,17 @@ def variants(selected: list[str] | None) -> dict[str, tuple[str, list]]:
             for f in (0.25, 0.5)
             for s in (1, 2, 3)
         },
-        "ogrdb": ("heavy", lambda: _load_hmms(_ogrdb_db(), "H")),
+        "ogrdb": (
+            "heavy",
+            lambda: _load_hmms(_isolated_db("ogrdb", "ogrdb_human.lock.yml", "JII_OGRDB_DB"), "H"),
+        ),
         "mouse": ("heavy", lambda: [_build(_msa(db, "H", "Mus musculus"))]),
-        "multi": ("heavy", lambda: _load_hmms(CROSS_SPECIES_DB, "H")),
+        "multi": (
+            "heavy",
+            lambda: _load_hmms(
+                _isolated_db("multi", "cross_species.lock.yml", "JII_CROSS_SPECIES_DB"), "H"
+            ),
+        ),
         "alpaca": ("camelid", lambda: [_build(_msa(db, "H", "Vicugna pacos"))]),
         "genedb_K_full": ("kappa", lambda: [_build(_msa(db, "K", hs))]),
         "genedb_K_allele": ("kappa", lambda: [_build(_msa(db, "K", hs, all_v_alleles=True))]),

@@ -26,9 +26,9 @@ Modes:
     on 20,000 full-length 10x reads, alternating, medians of ``--repeats``.
 
 The database must hold every species and locus a mode reads: human IG and
-TR and mouse IGH for ``frames`` (e.g. ``gracer db build --preset vertebrate
---preset tcr``), human IG for the others; ``speed`` also needs IgBLAST and a
-database built with it on PATH. Point ``GRACER_DB_DIR`` at a scratch build to
+TR and mouse IGH for ``frames``, human IG for the others. The paper's results
+use ``benchmarks/lockfiles/publication.lock.yml``, which holds all of them.
+``speed`` also needs IgBLAST and a database built with it on PATH. Point ``GRACER_DB_DIR`` at a scratch build to
 leave the installed one alone. IgBLAST's run time grows with the database,
 so time ``speed`` on a human-IG-only build.
 

@@ -1,0 +1,98 @@
+build_info:
+  built_at: '2026-11-27T17:12:14Z'
+  database_sha256: 4adb5b7f6b6dc510506df4c187249ac011bac2fa1ca4749f3c856ae3ed9880ce
+  gracer_version: 1.0.0
+  hmm_sha256: db51ab350d15fbe1cb4f127cc9289aff914614642ee8a06f50656cac513ade25
+custom_fasta: []
+filters:
+  exclude_partial: 5prime
+  exclude_pseudogenes: true
+gene_db:
+  species:
+  - label: Bos taurus
+    loci: [IGH, IGK, IGL]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Camelus dromedarius
+    loci: [IGK]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Canis lupus familiaris
+    loci: [IGH, IGK, IGL]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Capra hircus
+    loci: [IGK, IGL]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Ctenopharyngodon idella
+    loci: [IGH]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Danio rerio
+    loci: [IGH]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Equus caballus
+    loci: [IGH, IGK]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Felis catus
+    loci: [IGH, IGK, IGL]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Gallus gallus
+    loci: [IGH, IGL]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Gorilla gorilla gorilla
+    loci: [IGH, IGK, IGL]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Homo sapiens
+    loci: [IGH, IGK, IGL]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Lemur catta
+    loci: [IGH, IGK, IGL]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Macaca fascicularis
+    loci: [IGH]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Macaca mulatta
+    loci: [IGH, IGK, IGL]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Mus musculus
+    loci: [IGH, IGK, IGL]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Mus spretus
+    loci: [IGL]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Mustela putorius furo
+    loci: [IGH, IGK, IGL]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Neogale vison
+    loci: [IGH]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Oncorhynchus mykiss
+    loci: [IGH]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Ornithorhynchus anatinus
+    loci: [IGH]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Oryctolagus cuniculus
+    loci: [IGH, IGK, IGL]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Ovis aries
+    loci: [IGK, IGL]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Pongo abelii
+    loci: [IGH, IGK, IGL]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Pongo pygmaeus
+    loci: [IGH, IGK, IGL]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Rattus norvegicus
+    loci: [IGH, IGK, IGL]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Salmo salar
+    loci: [IGH]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Sus scrofa
+    loci: [IGH, IGK, IGL]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Vicugna pacos
+    loci: [IGH]
+    version: 2026-09-14_GENEDB_202637-7
+ogrdb: {}
+schema_version: 1
+v_quest: {}

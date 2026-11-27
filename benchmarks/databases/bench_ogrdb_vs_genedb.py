@@ -4,7 +4,11 @@ from OGRDB-only vs IMGT/GENE-DB-only human germline sources.
 
 Workflow:
   1. Build the OGRDB-only and GENE-DB-only human databases into
-     snapshots/ogrdb_human/ and snapshots/genedb_human/ through GRACER_DB_DIR.
+     snapshots/ogrdb_human/ and snapshots/genedb_human/ through GRACER_DB_DIR,
+     from the lockfiles in benchmarks/lockfiles/ (OGRDB IGH_VDJ v10,
+     IGKappa_VJ v5, IGLambda_VJ v4, IGHC v1; GENE-DB 2026-09-14). Every run
+     rebuilds them and checks their hashes, so a stale snapshot is never
+     reused; --skip-build reuses the snapshots as they are.
   2. For each snapshot, in a subprocess with GRACER_DB_DIR pointing at it, run
      GRACER over the dataset and write a per-sequence CSV with v_call,
      v_pident, j_call, j_pident.
@@ -24,24 +28,23 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BENCH_DIR = REPO_ROOT / "benchmarks"
-CONFIG_DIR = Path(__file__).parent / "configs"
+LOCK_DIR = BENCH_DIR / "lockfiles"
 RESULTS_DIR = Path(__file__).parent / "results"
 SNAPSHOT_DIR = Path(__file__).parent / "snapshots"
 
 SOURCES = {
     "ogrdb": {
-        "config": CONFIG_DIR / "ogrdb_only_human.yml",
+        "config": LOCK_DIR / "ogrdb_human.lock.yml",
         "snapshot": SNAPSHOT_DIR / "ogrdb_human",
     },
     "genedb": {
-        "config": CONFIG_DIR / "genedb_only_human.yml",
+        "config": LOCK_DIR / "genedb_human_ig.lock.yml",
         "snapshot": SNAPSHOT_DIR / "genedb_human",
     },
 }
@@ -63,29 +66,20 @@ def _split_calls(call: str | None) -> list[str]:
 # ── Build phase ──────────────────────────────────────────────────────────────
 
 
-def build_snapshots(force: bool) -> None:
-    """Build OGRDB-only and GENE-DB-only human-IG databases and snapshot them."""
+def build_snapshots() -> None:
+    """Build the OGRDB-only and GENE-DB-only human-IG snapshots from their lockfiles.
+
+    The build fails if a hash differs from the lockfile's, so a snapshot that
+    does not match its lockfile is never used.
+    """
     SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)
     for name, meta in SOURCES.items():
-        if meta["snapshot"].exists():
-            if force:
-                print(f"[build] removing existing snapshot {meta['snapshot']}")
-                shutil.rmtree(meta["snapshot"])
-            else:
-                print(
-                    f"[build] reusing existing snapshot {meta['snapshot']} (use --force-build to rebuild)"
-                )
-
-    for name, meta in SOURCES.items():
-        if meta["snapshot"].exists():
-            continue
-        print(f"[build] {name}: building from {meta['config'].name}")
+        print(f"[build] {name}: {meta['config'].name}")
         subprocess.run(
             ["gracer", "db", "build", "--build-config", str(meta["config"]), "--force"],
             check=True,
             env={**os.environ, "GRACER_DB_DIR": str(meta["snapshot"].resolve())},
         )
-        print(f"[build] {name}: snapshot saved to {meta['snapshot']}")
 
 
 # ── Inference phase ──────────────────────────────────────────────────────────
@@ -458,9 +452,6 @@ def main() -> None:
         help="Reuse existing snapshot directories; skip the build phase",
     )
     parser.add_argument(
-        "--force-build", action="store_true", help="Rebuild snapshots even if they already exist"
-    )
-    parser.add_argument(
         "--skip-infer", action="store_true", help="Reuse existing per-source CSVs; skip inference"
     )
     parser.add_argument("--outdir", type=Path, default=RESULTS_DIR)
@@ -470,7 +461,7 @@ def main() -> None:
     dataset_outdir.mkdir(parents=True, exist_ok=True)
 
     if not args.skip_build:
-        build_snapshots(force=args.force_build)
+        build_snapshots()
     else:
         for name, meta in SOURCES.items():
             if not meta["snapshot"].exists():

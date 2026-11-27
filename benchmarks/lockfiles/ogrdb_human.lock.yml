@@ -1,0 +1,21 @@
+build_info:
+  built_at: '2026-11-27T17:12:51Z'
+  database_sha256: 92816eb69d09b4a7ba6f76500891a7fe6b6342eb8af3efbb662e8cc935cd14c6
+  gracer_version: 1.0.0
+  hmm_sha256: 0477f50e542fe45eb8a5545bde41b523d8f31250bc517060e87c7dd8a277db38
+custom_fasta: []
+filters:
+  exclude_partial: none
+  exclude_pseudogenes: true
+gene_db: {}
+ogrdb:
+  species:
+  - label: Homo sapiens
+    loci: [IGH, IGK, IGL]
+    set_versions:
+      IGHC: 1
+      IGH_VDJ: 10
+      IGKappa_VJ: 5
+      IGLambda_VJ: 4
+schema_version: 1
+v_quest: {}

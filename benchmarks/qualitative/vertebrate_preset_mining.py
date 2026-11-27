@@ -7,9 +7,13 @@ panel member.
 This script tests that on every other IMGT/GENE-DB species.
 
 Two databases are built into ``--workdir`` (``GRACER_DB_DIR``; the production
-database is never touched): the ``vertebrate`` preset, and every bare
-IMGT/GENE-DB species with buildable IG loci at the same release. From the
-second, each non-panel species contributes up to ``--per-chain`` V alleles per
+database is never touched), each from a lockfile in ``benchmarks/lockfiles/``,
+so later changes to the preset or to gracer's pinned releases cannot change
+the experiment: ``vertebrate_panel.lock.yml``, the ``vertebrate`` preset as it
+stood for Supplementary Section S17 (GENE-DB 2026-09-14, V-QUEST 202631-1), and
+``genedb_all_species.lock.yml``, every bare IMGT/GENE-DB species with buildable
+IG loci at the same release. The panel's species are read from its lockfile.
+From the second, each non-panel species contributes up to ``--per-chain`` V alleles per
 chain (a seeded sample). Each V allele is joined to the species' first J allele
 through a few random junction residues, as in a rearranged gene. V residues up
 to IMGT 105 and J residues from IMGT 118 are scored against their germline
@@ -58,8 +62,9 @@ import pandas as pd
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_WORKDIR = Path(__file__).parent / "results" / "vertebrate_preset_mining"
-GENEDB_RELEASE = "2026-09-14"  # the vertebrate preset's pinned release
-IG_LOCI = ("IGH", "IGK", "IGL")
+LOCK_DIR = REPO_ROOT / "benchmarks" / "lockfiles"
+PANEL_LOCK = LOCK_DIR / "vertebrate_panel.lock.yml"
+ALL_SPECIES_LOCK = LOCK_DIR / "genedb_all_species.lock.yml"
 STANDARD_AA = set("ACDEFGHIKLMNPQRSTVWY")
 # Random residues between the V and J germlines (N/D-derived), per chain.
 JUNCTION_LENGTHS = {"H": (4, 10), "K": (0, 2), "L": (0, 2)}
@@ -69,9 +74,9 @@ CONSERVED = {23, 41, 104}
 
 
 def _panel() -> set[str]:
-    from gracer.germline_db.builder.config import _PRESETS
+    import yaml
 
-    return {s["label"] for s in _PRESETS["vertebrate"]["gene_db"]["species"]}
+    return {s["label"] for s in yaml.safe_load(PANEL_LOCK.read_text())["gene_db"]["species"]}
 
 
 # ── Build ────────────────────────────────────────────────────────────────────
@@ -84,28 +89,9 @@ def _gracer(db_dir: Path, *args: str) -> None:
 
 
 def build(workdir: Path) -> None:
-    import yaml
-
-    from gracer.germline_db.sources.list_available import _is_buildable, list_genedb_available
-
-    panel = _panel()
-    _, entries = list_genedb_available(GENEDB_RELEASE)
-    species = []
-    for e in entries:
-        if "_" in e["label"]:  # strain rows; the bare species row selects every strain
-            continue
-        loci = [loc for loc in IG_LOCI if _is_buildable(e["counts"].get(loc, {}))]
-        if loci:
-            species.append({"label": e["label"], "loci": loci})
-    print(f"{len(species)} GENE-DB species with IG loci, {len(panel)} in the panel")
-    cfg = {
-        "schema_version": 1,
-        "gene_db": {"enabled": True, "version": GENEDB_RELEASE, "species": species},
-    }
-    cfg_path = workdir / "all_species.yml"
-    cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False))
-    _gracer(workdir / "db_vertebrate", "db", "build", "--preset", "vertebrate", "--force")
-    _gracer(workdir / "db_all", "db", "build", "--build-config", str(cfg_path), "--force")
+    """Build both databases from their lockfiles, which check the build's hashes."""
+    for name, lock in (("db_vertebrate", PANEL_LOCK), ("db_all", ALL_SPECIES_LOCK)):
+        _gracer(workdir / name, "db", "build", "--build-config", str(lock), "--force")
 
 
 # ── Test domains ─────────────────────────────────────────────────────────────

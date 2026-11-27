@@ -17,7 +17,7 @@ uv sync --extra dev                        # or: pip install -e .
 pip install -r benchmarks/requirements.txt # anarcii, immunum, antpack, matplotlib, psutil
 conda install bioconda::anarci==2024.05.21 # ANARCI is not on PyPI
 conda install bioconda::igblast            # optional: enables the igblastp rows
-gracer db build --preset antibody          # the germline database (human + mouse IG)
+gracer db build --build-config benchmarks/lockfiles/publication.lock.yml --force  # the paper's database
 ```
 
 Install gracer **editable**. A non-editable `pip install .` leaves a copy in
@@ -25,11 +25,24 @@ Install gracer **editable**. A non-editable `pip install .` leaves a copy in
 benchmarks would silently measure an old build. Check with
 `python -c "import gracer; print(gracer.__file__)"`.
 
-To reproduce the paper's germline pinning exactly, build from its lockfile:
+### Germline databases
 
-```bash
-gracer db build --build-config benchmarks/qualitative/gracer-build-publication.lock.yml --force
-```
+Every result in the paper comes from a database built from a lockfile in
+[lockfiles/](lockfiles/), never from a preset or an unversioned release,
+which change with gracer's pins and upstream. A lockfile records each source's
+exact release and the database's hashes, so with the same gracer version
+`gracer db build --build-config <lockfile>` rebuilds that database exactly, or
+fails and says why. Scripts that build their own databases do so into their
+results directory, never into the installed one.
+
+| Lockfile | Database | Used for |
+|---|---|---|
+| [publication.lock.yml](lockfiles/publication.lock.yml) | Human IG and TR, mouse IG, alpaca IGH (GENE-DB 2026-09-14), Chondrichthyes IGH (V-QUEST 202631-1) | The installed database for every other result |
+| [genedb_human_ig.lock.yml](lockfiles/genedb_human_ig.lock.yml) | Human IG, GENE-DB 2026-09-14, no partial filter | S4, Table S2 (`databases/bench_ogrdb_vs_genedb.py`) |
+| [ogrdb_human.lock.yml](lockfiles/ogrdb_human.lock.yml) | Human IG, OGRDB IGH_VDJ v10, IGKappa_VJ v5, IGLambda_VJ v4, IGHC v1 | S4, Table S2; S3 `ogrdb` variant (`qualitative/junction_ii_sensitivity.py`) |
+| [cross_species.lock.yml](lockfiles/cross_species.lock.yml) | 11 GENE-DB species, 2026-09-14 | S3 `multi` variant |
+| [vertebrate_panel.lock.yml](lockfiles/vertebrate_panel.lock.yml) | The `vertebrate` preset as tested in S17 | S17, Tables S20–S21 (`qualitative/vertebrate_preset_mining.py`) |
+| [genedb_all_species.lock.yml](lockfiles/genedb_all_species.lock.yml) | Every GENE-DB species with IG germlines, 2026-09-14 | S17 test domains and own-species control |
 
 Any tool that isn't installed is skipped with a warning. Its previously
 recorded results are still plotted.

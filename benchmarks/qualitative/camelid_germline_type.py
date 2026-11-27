@@ -9,11 +9,11 @@ of Li et al. (PRJNA321369; OAS bulk units), scored by vhh_classifier_eval.py;
 GENE-DB has IGH germlines for alpaca but not camel, so calls are cross-species.
 Reads whose tied V calls span both types are reported as ``mixed``.
 
-Needs a database with alpaca IGH and the cached scores from
-vhh_classifier_eval.py:
+Needs a database with alpaca IGH (the paper's: the publication lockfile; calls
+are restricted to alpaca, so any build with the same alpaca germlines gives the
+same result) and the cached scores from vhh_classifier_eval.py:
 
-    export GRACER_DB_DIR=/tmp/db_alpaca
-    gracer db build --species "Vicugna pacos" --force
+    gracer db build --build-config benchmarks/lockfiles/publication.lock.yml --force
     python qualitative/vhh_classifier_eval.py     # writes camelid_scores.csv
 
 Usage (from benchmarks/):

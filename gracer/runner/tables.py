@@ -11,7 +11,8 @@ from typing import Any, Callable, Iterable, Iterator
 from ..exceptions import GracerWarning
 from ..io import _check_not_input, _infer_output_format, _iter_id_seq_pairs
 from ..output.parallel_writer import _RowBatch, write_row_batches
-from ..output.writers import _row_batches, to_dataframe
+from ..output.rows import AIRR_REQUIRED
+from ..output.writers import _row_batches, _to_dataframe
 from .core import (
     _sequence_column,
     _stream_iter,
@@ -19,6 +20,7 @@ from .core import (
     _validate_top_germlines,
     stream,
 )
+from .domains import germline_requested
 from .pool import _count_input_sequences
 from .provenance import PARQUET_KEY, render, run_record, sidecar_path
 
@@ -97,10 +99,19 @@ def number_dataframe(
         # No rows, so no column carries a value to be kept, and nothing to
         # join on: the input comes back as it was (arguments still validated).
         return input_df.copy()
-    annotated = to_dataframe(
+    annotated = _to_dataframe(
         results,
-        seq_ids=list(range(len(input_df))),
-        annotate_regions=annotate_regions,
+        list(range(len(input_df))),
+        annotate_regions,
+        keep_meta=_kept_columns(
+            backend,
+            assign_germline,
+            assign_d_gene,
+            assign_c_gene,
+            fill_fwr1,
+            mutations,
+            top_germlines,
+        ),
     )
     annotated = annotated.set_index("sequence_id")
     collided = [c for c in annotated.columns if c in input_df.columns]
@@ -117,6 +128,30 @@ def number_dataframe(
     annotated = annotated.drop(columns=collided)
     merged = input_df.merge(annotated, left_index=True, right_index=True, how="left")
     return merged.reset_index(drop=True)
+
+
+def _kept_columns(
+    backend: str,
+    assign_germline: bool,
+    assign_d_gene: bool,
+    assign_c_gene: bool,
+    fill_fwr1: bool,
+    mutations: bool,
+    top_germlines: int,
+) -> tuple[str, ...]:
+    """Call columns written even when every row leaves them empty, for each
+    call the run asked for, so a run in which nothing got a call says so
+    rather than dropping the column. igblast reads none of these options."""
+    if backend not in ("hmmer", "nw"):
+        return ()
+    vj = germline_requested(
+        assign_germline, assign_d_gene, assign_c_gene, fill_fwr1, mutations, top_germlines
+    )
+    return (
+        (("v_call", "j_call") if vj else ())
+        + (("d_call",) if assign_d_gene else ())
+        + (("c_call",) if assign_c_gene else ())
+    )
 
 
 # Ticks per batch, in input sequences: a sequence's rows are its domains.
@@ -149,6 +184,7 @@ def annotate(
     sequence_column: str | None = None,
     annotate_regions: bool = False,
     nucleotide: bool = False,
+    airr_strict: bool = False,
     progress: "Callable[[int], None] | None" = None,
 ) -> None:
     """End-to-end file-in-file-out: reads ``input`` (FASTA/CSV/TSV/Parquet
@@ -177,10 +213,15 @@ def annotate(
     A ``cdr_definition`` implies ``annotate_regions``: the definition only
     changes the region columns.
 
+    ``airr_strict`` writes every column the AIRR Rearrangement schema
+    requires (``rows.AIRR_REQUIRED``), empty where gracer has no value for
+    it, so the file passes ``airr.validate_rearrangement``. It implies
+    ``annotate_regions``, which fills ``junction_aa``.
+
     See :func:`number` for shared parameter semantics (``backend``, ``species``,
     ``score_threshold``, ``ncpu``, ``batch_size``, etc.).
     """
-    annotate_regions = annotate_regions or cdr_definition is not None
+    annotate_regions = annotate_regions or cdr_definition is not None or airr_strict
     outfile = os.fspath(outfile)
     fmt = _infer_output_format(outfile)
     _check_not_input(input, outfile)
@@ -200,7 +241,7 @@ def annotate(
     sequence_column = _sequence_column(sequence_column, backend, nucleotide)
     record = None
     if outfile != "-":
-        options: dict[str, Any] = {"regions": annotate_regions}
+        options: dict[str, Any] = {"regions": annotate_regions, "airr_strict": airr_strict}
         if backend in ("hmmer", "nw"):
             options.update(
                 assign_germline=assign_germline,
@@ -251,6 +292,16 @@ def annotate(
             fmt,
             pool_holder=pool_holder,
             parquet_metadata={PARQUET_KEY: record} if record else None,
+            keep_meta=_kept_columns(
+                backend,
+                assign_germline,
+                assign_d_gene,
+                assign_c_gene,
+                fill_fwr1,
+                mutations,
+                top_germlines,
+            )
+            + (AIRR_REQUIRED if airr_strict else ()),
         )
         if record is not None:
             sidecar_path(outfile).write_text(record, encoding="utf-8")

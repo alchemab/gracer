@@ -22,6 +22,8 @@ _META_FIELDS = [
     "sequence",
     "sequence_aa",
     "rev_comp",
+    "sequence_alignment",
+    "germline_alignment",
     "annotated",
     "domain_idx",
     "productive",
@@ -43,6 +45,7 @@ _META_FIELDS = [
     "v_identity",
     "v_aa_identity",
     "v_aa_mismatch",
+    "v_cigar",
     "v_call_top",
     "v_call_top_species",
     "v_call_top_identities",
@@ -61,6 +64,7 @@ _META_FIELDS = [
     "d_identity",
     "d_aa_identity",
     "d_aa_mismatch",
+    "d_cigar",
     "d_frame",
     "d2_call",
     "d2_call_species",
@@ -73,6 +77,7 @@ _META_FIELDS = [
     "j_identity",
     "j_aa_identity",
     "j_aa_mismatch",
+    "j_cigar",
     "j_call_top",
     "j_call_top_species",
     "j_call_top_identities",
@@ -90,11 +95,31 @@ _META_FIELDS = [
     "c_aa_mismatch",
 ]
 
-# junction_aa / junction_aa_length are region-derived and only emitted when
+# The junction columns are region-derived and only emitted when
 # annotate_regions=True — they are added alongside the fwrN_aa / cdrN_aa columns.
-_REGION_META_FIELDS = ["junction_aa", "junction_aa_length"] + [
+# The nucleotide junction needs a read: igblastn, or --nucleotide on hmmer/nw.
+_REGION_META_FIELDS = ["junction", "junction_length", "junction_aa", "junction_aa_length"] + [
     f"{label}_aa" for label in REGION_LABELS
 ]
+
+#: The AIRR Rearrangement schema's required fields (airr-standards 2.0),
+#: written by ``annotate(airr_strict=True)`` even when no row fills them.
+AIRR_REQUIRED = (
+    "sequence_id",
+    "sequence",
+    "rev_comp",
+    "productive",
+    "v_call",
+    "d_call",
+    "j_call",
+    "sequence_alignment",
+    "germline_alignment",
+    "junction",
+    "junction_aa",
+    "v_cigar",
+    "d_cigar",
+    "j_cigar",
+)
 
 _TSV_BOOL_FIELDS = frozenset(
     {"rev_comp", "annotated", "productive", "stop_codon", "contains_x", "complete_vdj"}
@@ -190,6 +215,8 @@ def _domain_meta_row(
         "sequence": sequence,
         "sequence_aa": sequence_aa,
         "rev_comp": rev_comp,
+        "sequence_alignment": gl.get("_igblast_sequence_alignment"),
+        "germline_alignment": gl.get("_igblast_germline_alignment"),
         "annotated": True,
         "domain_idx": domain_idx,
         "productive": domain.productive,
@@ -213,6 +240,7 @@ def _domain_meta_row(
         "v_identity": v.identity if v and nt else None,
         "v_aa_identity": v.identity if v and not nt else None,
         "v_aa_mismatch": gl.get("v_aa_mismatch"),
+        "v_cigar": gl.get("_igblast_v_cigar"),
         **_top_columns("v_call_top", gl.get("v_call_top")),
         "v_mutations_aa": _mutation_string(gl.get("v_mutations")),
         "v_mutations_ambiguous": _join(gl.get("v_mutations_ambiguous")),
@@ -228,6 +256,7 @@ def _domain_meta_row(
         "d_identity": dg.identity if dg and nt else None,
         "d_aa_identity": dg.identity if dg and not nt else None,
         "d_aa_mismatch": gl.get("d_aa_mismatch"),
+        "d_cigar": gl.get("_igblast_d_cigar"),
         "d_frame": gl.get("d_frame"),
         "d2_call": d2g.call if d2g else None,
         "d2_call_species": d2g.call_species if d2g else None,
@@ -240,6 +269,7 @@ def _domain_meta_row(
         "j_identity": jg.identity if jg and nt else None,
         "j_aa_identity": jg.identity if jg and not nt else None,
         "j_aa_mismatch": gl.get("j_aa_mismatch"),
+        "j_cigar": gl.get("_igblast_j_cigar"),
         **_top_columns("j_call_top", gl.get("j_call_top")),
         "j_mutations_aa": _mutation_string(gl.get("j_mutations")),
         "j_mutations_ambiguous": _join(gl.get("j_mutations_ambiguous")),
@@ -262,6 +292,19 @@ def _domain_meta_row(
         junc = domain.junction_aa
         row["junction_aa"] = junc
         row["junction_aa_length"] = len(junc) if junc is not None else None
+        junc_nt: str | None = None
+        if nt:
+            junc_nt = gl.get("_igblast_junction")
+        elif frame is not None and sequence is not None and domain.start is not None:
+            # The junction's residues are the translation's start + i..start + j
+            # (a domain's residues are sequence[start:end + 1]), each a whole
+            # codon of the oriented read.
+            span = domain._junction_span()
+            if span is not None:
+                first, last = nt_span(frame, domain.start + span[0], domain.start + span[1])
+                junc_nt = sequence[first : last + 1]
+        row["junction"] = junc_nt
+        row["junction_length"] = len(junc_nt) if junc_nt is not None else None
     return row
 
 

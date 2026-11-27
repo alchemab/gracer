@@ -6,7 +6,9 @@
 
 GRACER is an amino-acid-first tool. Its output follows the [AIRR Community rearrangement schema](https://docs.airr-community.org/en/stable/datarep/rearrangements.html)'s conventions for the fields it writes: field names, types, `T`/`F` booleans, empty-string nulls, 1-based coordinates and locus names (`IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD`).
 
-This is not full AIRR compliance. The schema's required nucleotide fields (`sequence_alignment`, `germline_alignment`, nucleotide `junction`, the CIGAR strings) cannot be filled from amino-acid input, and GRACER leaves those columns out rather than writing them empty. It also drops any column that is empty in every row, including required ones such as `v_call` when germlines are not assigned, so its files are not complete AIRR rearrangement files. It does not write the optional `sequence_alignment_aa` either. `productive` has a nucleotide-level definition that an amino-acid tool can only approximate. `--backend igblastn` writes `sequence` and `rev_comp` from IgBLAST's AIRR output, but not its nucleotide alignments or CIGAR strings; `--nucleotide` on `hmmer`/`nw` writes them from the chosen frame ([nucleotide-input.md](nucleotide-input.md#output)).
+By default the output is not a complete AIRR rearrangement file. The schema's required nucleotide fields (`sequence_alignment`, `germline_alignment`, the CIGAR strings) cannot be filled from amino-acid input, and GRACER leaves those columns out rather than writing them empty. It also drops any column that is empty in every row, apart from the calls a run asks for: `v_call` and `j_call` under `--assign-germline` (or an option that implies it), `d_call` under `--assign-d-gene` and `c_call` under `--assign-c-gene` are kept even when no row gets one. It does not write the optional `sequence_alignment_aa` either. `productive` has a nucleotide-level definition that an amino-acid tool can only approximate. `--backend igblastn` passes IgBLAST's `sequence`, `rev_comp`, `sequence_alignment`, `germline_alignment`, CIGAR strings and (with `--regions`) nucleotide `junction` through; `--nucleotide` on `hmmer`/`nw` writes `sequence`, `rev_comp` and `junction` from the chosen frame ([nucleotide-input.md](nucleotide-input.md#output)), but has no nucleotide alignment to write.
+
+`--airr-strict` (`annotate(airr_strict=True)`) writes every required column, so the file passes the AIRR Community's `airr` library validator (`airr.validate_rearrangement`, checked against airr-standards 2.0). It implies `--regions`, which fills `junction_aa`. Columns GRACER has no value for stay empty, which the schema allows: on amino-acid input that is `sequence`, `rev_comp`, `sequence_alignment`, `germline_alignment`, `junction` and the CIGARs, so the file is schema-valid without carrying a nucleotide annotation. Only `igblastn` fills them all. The `airr` library reads TSV; CSV and Parquet output carry the same columns.
 
 An AIRR name is used only where the value means what AIRR defines. AIRR's `v_identity` is the identity of a nucleotide alignment, so the amino-acid backends (`hmmer`, `nw`, `igblastp`) report `v_aa_identity` instead, and `hmmer`/`nw` report where the V and J regions sit in the chosen scheme as `v_numbering_start`/`_end` rather than germline coordinates. AIRR's Rearrangement schema has no domain coordinates in `sequence_aa`, so `sequence_aa_start`/`_end` are GRACER extensions; AIRR's nucleotide `v_sequence_start` and `j_sequence_end` appear only for nucleotide input (`igblastn`, or `--nucleotide`). Each output carries only the columns its backend fills. Columns beyond the schema (`hmm_species`, `v_call_species`, `vhh_score`, the position columns, …) are GRACER extensions. One type departs from the schema on purpose: `sequence_id` is the input position, an integer in Parquet and pandas where AIRR has a string, so output joins back to its input without a cast.
 
@@ -80,6 +82,7 @@ V/J columns need `--assign-germline`; D columns also `--assign-d-gene`, C column
 | `sequence` | Nucleotide input only: the read as IgBLAST oriented it (`igblastn`), or reverse-complemented when the chosen frame is (`--nucleotide`) |
 | `sequence_aa` | The input sequence. On `igblastn`, IgBLAST's translation from the V start, in the V frame, to the end of the read; under `--nucleotide`, the whole read translated in the chosen frame. Empty on an unannotated row whose input no backend aligns: a character outside the amino-acid alphabet, or more than 2,000 residues |
 | `rev_comp` | Nucleotide input only: `T` when the read was reverse-complemented |
+| `sequence_alignment`, `germline_alignment` | `igblastn` only: IgBLAST's alignment of the read and of the germline it assembled, as its AIRR output writes them |
 | `annotated` | `T` for a numbered domain. `F` for a sequence with no numbered domain: no hit above the threshold, a CDR too long for the scheme's insertion codes ([long CDRs](numbering-schemes.md#long-cdrs-and-insertion-codes)), or characters outside the amino-acid alphabet |
 | `domain_idx` | 0-based index of the domain within its sequence, N to C |
 | `sequence_aa_start`, `sequence_aa_end` | 1-based first and last residue of the domain in `sequence_aa`, on every backend |
@@ -124,7 +127,7 @@ See [Scores](#scores) below.
 | `fwr1_fill_aa` | For a domain starting inside IMGT FWR1 (positions 2–26): the missing FWR1 residues from the V call, in order, to go before `sequence_aa_start`. Where tied alleles disagree, the residue most carry. Inferred, not observed: numbering, regions and identities leave them out ([details](how_it_works.md#fwr1-fill)) |
 | `fwr1_fill_ambiguous` | 1-based positions in `fwr1_fill_aa` where the tied alleles disagreed |
 | `fwr1_unfilled` | FWR1 positions no tied allele reaches (some references start inside FWR1); `0` when the fill reaches FWR1's start |
-| `d_call`, `d2_call` | IGH, TRB, TRD: D allele, and the 3′ D of a candidate D-D fusion. An amino-acid hint, not a gene-usage estimate ([D calls](python-api.md#d-calls)) |
+| `d_call`, `d2_call` | IGH, TRB, TRD: D allele, and the 3′ D of a candidate D-D fusion. An amino-acid hint, not a gene-usage estimate ([D calls](python-api.md#d-calls)). `annotate` and `number_dataframe` write `d_call` under `--assign-d-gene` even when no row has a D (and `v_call`, `j_call`, `c_call` likewise); `to_dataframe` drops them then, as it does every empty column |
 | `d_call_species`, `d2_call_species` | Species of the D call |
 | `d_aa_identity`, `d2_aa_identity` | Identity of the matched CDR3 stretch to the D germline (`d_identity`, `d2_identity` on `igblastn`, nucleotide) |
 | `d_aa_mismatch`, `d2_aa_mismatch` | Mismatches in the matched stretch |
@@ -132,12 +135,14 @@ See [Scores](#scores) below.
 | `c_call`, `c_call_species` | C gene (isotype), when the input includes the constant region and the database has C genes. Scored on the residues between the domain and the next one (or the read's end), at least 20 of them, compared from the first residue on with each reference over the length the two share (a GENE-DB reference is the first exon only, see [Germline sources](build-config.md#germline-sources)); a best identity under 60% is no call |
 | `c_aa_identity`, `c_identity` | Identity of the post-J tail to the C germline (`c_identity` on `igblastn`) |
 | `c_aa_mismatch` | Mismatches in the scored C region |
+| `v_cigar`, `d_cigar`, `j_cigar` | `igblastn` only: IgBLAST's CIGAR strings, against `sequence` |
 
 ### Regions and positions
 
 | Column | Description |
 | --- | --- |
 | `fwr1_aa` … `fwr4_aa`, `cdr1_aa` … `cdr3_aa` | Region sequences, by `--cdr-definition` when given, else the scheme's own boundaries ([region boundaries](numbering-schemes.md#region-boundaries)) |
+| `junction`, `junction_length` | Nucleotide input only: the codons of `junction_aa` in `sequence` (`--nucleotide`), or IgBLAST's junction (`igblastn`), and its length |
 | `junction_aa`, `junction_aa_length` | Conserved Cys (IMGT 104) through the J motif's Trp/Phe (IMGT 118), the AIRR junction: the same residues under every scheme and CDR definition, whatever CDR3 they draw, and its length. Empty when the domain lacks CDR3 or either anchor |
 | `1`, `2`, …, `111A`, … | One column per numbered position, holding the residue. `-` is a gap: a position inside the domain's aligned stretch (first to last numbered residue) that holds none. Empty (null in Parquet, NaN in pandas) is a position outside that stretch, which the read did not reach. So `-` always means a deletion, never truncation |
 

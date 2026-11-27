@@ -243,6 +243,22 @@ class TestOutput:
         assert df.v_aa_identity.notna().all()
         assert "v_identity" not in df or df.v_identity.isna().all()
 
+    def test_junction(self):
+        """junction is junction_aa's codons in sequence, on either strand and
+        at any frame offset; amino-acid input has none."""
+        reads = ["GC" + READ, reverse_complement(READ)]
+        df = to_dataframe(number(reads, ncpu=1, nucleotide=True), annotate_regions=True)
+        for row in df.itertuples():
+            assert row.junction_aa.startswith("C") and row.junction_aa[-1] in "WF"
+            assert translate(row.junction, 0) == row.junction_aa
+            assert row.junction_length == 3 * row.junction_aa_length == len(row.junction)
+            # The codons sit where the junction's residues do in sequence_aa.
+            first = row.sequence_aa.index(row.junction_aa)
+            offset = 2 if not row.rev_comp else 0
+            assert row.sequence[offset + 3 * first :].startswith(row.junction)
+        aa = to_dataframe(number([VH], ncpu=1), annotate_regions=True)
+        assert "junction" not in aa and aa.junction_aa.notna().all()
+
     def test_cli(self, tmp_path):
         from gracer.cli import app
 

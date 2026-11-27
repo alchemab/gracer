@@ -114,6 +114,29 @@ def test_airr_row_to_domain_returns_domain_result():
     assert domain.germlines["_igblast_productive"] is True
 
 
+def test_igblastn_alignments_pass_through():
+    """igblastn's nucleotide junction, alignments and CIGARs come out under
+    their AIRR names; the junction, like junction_aa, with the regions."""
+    from gracer.annotation.igblast import _sequence_result
+    from gracer.output.writers import to_dataframe
+
+    passed = {
+        "junction": "TGTGCGAGATACTTTGACTACTGG",
+        "sequence_alignment": "GAGGTGCAG...",
+        "germline_alignment": "GAGGTGCAA...",
+        "v_cigar": "296M",
+        "d_cigar": "10S8M",
+        "j_cigar": "300S48M",
+    }
+    domain = _airr_row_to_domain({**_minimal_airr_row(), **passed})
+    result = _sequence_result("ACGT" * 30, domain, nucleotide=True)
+    row = to_dataframe([result], annotate_regions=True).iloc[0]
+    for column, value in passed.items():
+        assert row[column] == value
+    assert row["junction_length"] == len(passed["junction"])
+    assert "junction" not in to_dataframe([result])
+
+
 @pytest.mark.parametrize("v_call", ["", ","])
 def test_airr_row_to_domain_missing_v_call_returns_none(v_call):
     row = _minimal_airr_row()

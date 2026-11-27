@@ -202,27 +202,28 @@ def to_dataframe(
     (values kept as native types — None instead of empty string), plus
     numbered position columns and optional region columns:
 
-        sequence_id, [sequence,] sequence_aa, [rev_comp,]  (sequence / rev_comp: igblastn)
+        sequence_id, [sequence,] sequence_aa, [rev_comp,]  (nucleotide input)
+        [sequence_alignment, germline_alignment,]  (igblastn)
         annotated, domain_idx,
         productive, stop_codon, contains_x, complete_vdj,
         truncation_nterm, truncation_cterm, vhh_score,
         locus, hmm_species, top_score, evalue, bitscore,
         sequence_aa_start, sequence_aa_end,
-        v_call, v_call_species, v_identity | v_aa_identity, v_aa_mismatch,
+        v_call, v_call_species, v_identity | v_aa_identity, v_aa_mismatch, [v_cigar,]
         [v_call_top, v_call_top_species, v_call_top_identities,]  (if top_germlines)
         [v_mutations_aa, v_mutations_ambiguous,]  (if mutations)
         v_germline_start, v_germline_end | v_numbering_start, v_numbering_end,
         [fwr1_fill_aa, fwr1_fill_ambiguous, fwr1_unfilled,]  (if fill_fwr1)
-        d_call, d_call_species, d_identity | d_aa_identity, d_aa_mismatch, d_frame,
+        d_call, d_call_species, d_identity | d_aa_identity, d_aa_mismatch, [d_cigar,] d_frame,
         d2_call, d2_call_species, d2_identity | d2_aa_identity, d2_aa_mismatch, d2_frame,
-        j_call, j_call_species, j_identity | j_aa_identity, j_aa_mismatch,
+        j_call, j_call_species, j_identity | j_aa_identity, j_aa_mismatch, [j_cigar,]
         [j_call_top, j_call_top_species, j_call_top_identities,]  (if top_germlines)
         [j_mutations_aa, j_mutations_ambiguous,]  (if mutations)
         j_germline_start, j_germline_end | j_numbering_start, j_numbering_end,
         c_call, c_call_species, c_identity | c_aa_identity, c_aa_mismatch,
         (``a | b``: igblastn writes the AIRR name ``a``, the other backends
         ``b``; the germline_* pair comes from either IgBLAST backend)
-        [junction_aa, junction_aa_length,
+        [[junction, junction_length,] (nucleotide input) junction_aa, junction_aa_length,
          fwr1_aa, cdr1_aa, fwr2_aa, cdr2_aa, fwr3_aa, cdr3_aa, fwr4_aa,]  (if annotate_regions)
         <position columns …>
 
@@ -231,6 +232,17 @@ def to_dataframe(
     ``top_score`` shows the best score found (useful for diagnosing
     near-miss sequences).
     """
+    return _to_dataframe(results, seq_ids, annotate_regions)
+
+
+def _to_dataframe(
+    results: list[SequenceResult],
+    seq_ids: Sequence[str | int] | None,
+    annotate_regions: bool,
+    keep_meta: Iterable[str] = (),
+) -> "pd.DataFrame":
+    """:func:`to_dataframe`, also writing the ``keep_meta`` columns when no
+    row fills them (see ``write_row_batches``)."""
     if seq_ids is not None and len(seq_ids) != len(results):
         raise ValueError("seq_ids length must match results length")
     ids: list[Any] = [
@@ -245,5 +257,5 @@ def to_dataframe(
     pos_ranks: dict[tuple[int, str], int] = {}
     all_pos: set[tuple[int, str]] = set()
     record_layouts(layouts(cols), set(), pos_ranks, all_pos)
-    meta_cols, pos_cols = _final_columns(pos_ranks, all_pos, present_meta(cols))
+    meta_cols, pos_cols = _final_columns(pos_ranks, all_pos, present_meta(cols) | set(keep_meta))
     return dataframe(cols, meta_cols, pos_cols)

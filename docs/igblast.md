@@ -1,6 +1,6 @@
 # IgBLAST Backends
 
-GRACER can hand alignment to [NCBI IgBLAST](https://ncbi.github.io/igblast/) instead of its own HMM pipeline: `--backend igblastp` for amino-acid input and `--backend igblastn` for nucleotide input. IgBLAST calls germline genes and annotates regions in one pass, against the same germline database GRACER builds, and the output has the same AIRR columns as the other backends. Use it when you want IgBLAST's calls, or nucleotide-level ones; for per-position numbering use `hmmer` or `nw`.
+GRACER can hand alignment to [NCBI IgBLAST](https://ncbi.github.io/igblast/) instead of its own HMM pipeline: `--backend igblastp` for amino-acid input and `--backend igblastn` for nucleotide input. IgBLAST calls germline genes and annotates regions in one pass, against the same germline database GRACER builds, and the output has the same AIRR columns as the other backends; `igblastn` adds IgBLAST's nucleotide alignments, CIGAR strings and junction ([output format](output-format.md#airr-conformance)). Use it when you want IgBLAST's calls, or nucleotide-level ones; for per-position numbering use `hmmer` or `nw`.
 
 ## Setup
 
@@ -57,7 +57,8 @@ The translation runs from the V start, in the V frame, to the end of the sequenc
 | Multi-domain constructs | Yes | No (one domain per sequence) | No |
 | Germline calls | V, J, D, C | V, J | V, D, J, with nucleotide identities |
 | Regions | From the numbering, any CDR definition | IgBLAST's V annotation for `-organism`; CDR3, FWR4 and junction from the J hit's W/F-G-x-G motif, ending with its alignment | IgBLAST's annotation; CDR3, FWR4 and junction from the J auxiliary file the build writes |
-| Scores | Bit-score / NW score | BLAST bit-score and e-value of the V hit | `0.0` placeholders |
+| Nucleotide AIRR fields | `sequence`, `rev_comp`, `junction` with `--nucleotide`; no alignments | None | `sequence`, `rev_comp`, `sequence_alignment`, `germline_alignment`, CIGARs and `junction`, from IgBLAST |
+| Scores | Bit-score / NW score | BLAST bit-score and e-value of the V hit | IgBLAST's `v_score` and `v_support`: nucleotide bit-score and e-value of the V alignment |
 | External binaries | None | `igblastp` | `igblastn` |
 
 Options that act on numbering (`--scheme`, `--cdr-definition`, `--score-threshold`, `--fill-fwr1`, `--mutations`) are ignored by the igblast backends.

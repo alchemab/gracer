@@ -37,6 +37,7 @@ AIRR-schema numbering, germline assignment, and region extraction for antibody (
 | --- | --- |
 | `--sequence-column`, `-c` | Column name containing the sequences (default: `sequence_aa`; `sequence` for nucleotide input, `--nucleotide` or `--backend igblastn`) |
 | `--nucleotide`, `-n` | Input is nucleotide reads: `hmmer`/`nw` translate each in six frames and number the best-scoring one, writing the read to `sequence` ([nucleotide-input.md](nucleotide-input.md)). Implied by `--backend igblastn`; not with `igblastp` |
+| `--airr-strict` | Write every column the AIRR Rearrangement schema requires, empty where GRACER has no value, so the file passes AIRR validation. Implies `--regions`. See [AIRR conformance](output-format.md#airr-conformance) |
 | `--outfile`, `-o` | Output file: AIRR TSV (`.tsv`[`.gz`]), AIRR CSV (`.csv`[`.gz`]), or Parquet (`.parquet`). Format is inferred from the extension. Pass `-` to write TSV to stdout. Default: `<input_stem>_gracer_output.tsv` next to the input file (e.g. `foo.csv` → `foo_gracer_output.tsv`); `gracer_output.tsv` when reading from stdin. |
 
 ### Numbering
@@ -48,7 +49,7 @@ AIRR-schema numbering, germline assignment, and region extraction for antibody (
 | `--restrict-species` | Restrict HMM profiles and germline assignment to a species, e.g. `Homo sapiens` (repeatable; case-insensitive, `_` reads as a space) |
 | `--score-threshold`, `-t` | Minimum domain score. Default is backend-specific: 80 for `hmmer` (bit-score); for `nw` (log2-odds) it scales with the query's length, 98 for a V domain, equivalent stringency to hmmer's 80 at every length. Ignored by igblast backends. See [score_threshold_calibration.md](score_threshold_calibration.md). |
 | `--backend` | Alignment backend: `hmmer` (default, pyhmmer, multi-domain capable), `nw` (profile Needleman-Wunsch, multi-domain capable, faster), `igblastp` (NCBI IgBLAST, AA input), or `igblastn` (NCBI IgBLAST, NT input). `igblastp`/`igblastn` bypass `--scheme` and need IgBLAST and BLAST+ installed ([setup](igblast.md#setup)). |
-| `--regions`, `-r` | Add `fwr1`/`cdr1`/`fwr2`/`cdr2`/`fwr3`/`cdr3`/`fwr4` and `junction_aa`/`junction_aa_length` columns to output |
+| `--regions`, `-r` | Add `fwr1`/`cdr1`/`fwr2`/`cdr2`/`fwr3`/`cdr3`/`fwr4` and `junction_aa`/`junction_aa_length` columns to output, and on nucleotide input (`--nucleotide`, `igblastn`) `junction`/`junction_length` |
 | `--cdr-definition` | CDR/FWR boundaries to use regardless of `--scheme`: `imgt`, `kabat`, `chothia`, `chothia_legacy`, `abm`, `contact`, `north` (case-insensitive; default: the scheme's own). For example `-s imgt --cdr-definition kabat` gives IMGT position columns with Kabat region columns. Implies `--regions`. Antibody chains only, apart from `imgt`. Ignored by igblast backends. See [numbering-schemes.md](numbering-schemes.md#choosing-the-cdr-definition-separately---cdr-definition) |
 
 ### Germline assignment

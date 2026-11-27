@@ -76,7 +76,7 @@ python benchmarks/performance/plot.py --kind speed    # redraw without re-runnin
 | Supplementary Table S5, germline / region columns | `germline --counts 100000`, `regions --counts 100000` |
 | Figure 2, Supplementary Table S6 | `python -m benchmarks.performance memory --datasets hiv_bulk_heavy --tools gracer_hmmer gracer_nw gracer_hmmer_annotate gracer_nw_annotate antpack_batch immunum_polars immunum_polars_streaming --counts 1000 5000 10000 50000 100000 250000 500000 1000000 2000000 --repeats 3` |
 | Supplementary Table S6, ANARCI column | the same with `--tools anarci --counts 1000 5000 10000 50000 100000` |
-| Supplementary Table S6, ANARCII column | the same with `--tools anarcii --counts 1000 5000 10000 50000` |
+| Supplementary Table S6, ANARCII column | the same with `--tools anarcii --counts 1000 5000 10000 50000 100000` |
 | Supplementary Section S10 (per-worker cost) | `python -m benchmarks.performance.tools.bench_worker_footprint --backend hmmer` (and `--backend nw`) |
 
 ## Layout

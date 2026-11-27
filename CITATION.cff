@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use GRACER, please cite it using the metadata below."
+type: software
+title: "GRACER: Germline-Resolved Adaptive receptor Characterization Engine for Repertoires"
+abstract: >-
+  Numbering of antibody, TCR, VHH, and VNAR amino-acid sequences with
+  AIRR-style output.
+authors:
+  - family-names: Gaspariunas
+    given-names: Aretas
+    affiliation: Alchemab Therapeutics Ltd
+version: 1.0.0
+license: MIT
+repository-code: "https://github.com/alchemab/gracer"
+keywords:
+  - antibody
+  - TCR
+  - VHH
+  - nanobody
+  - VNAR
+  - numbering
+  - AIRR

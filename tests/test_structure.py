@@ -14,6 +14,9 @@ The fixtures in tests/test_structures/ are unmodified RCSB entries:
 - 1HZH.pdb.gz: intact IgG1 b12 (heavy H, K; light L, M) with N-glycans (A, B),
   in PDB format: interchain disulfides, glycan LINKs, CONECT, CISPEP, HELIX,
   SHEET, REMARK 465 for a heavy-chain constant-region gap, REMARK 500.
+- 1AQK.cif.gz: human anti-tetanus-toxoid Fab (L lambda, H), whose light and
+  heavy chains both start with pyroglutamate (PCA, a HETATM).
+- 1IEH.cif.gz: NMR ensemble of a single-domain VH (chain A), 10 models.
 """
 
 import gzip
@@ -53,6 +56,8 @@ TCR = STRUCTURES / "1AO7.cif.gz"
 GAPPED = STRUCTURES / "1FH5.cif.gz"
 LISTED_GAP = STRUCTURES / "5IES.cif.gz"
 IGG = STRUCTURES / "1HZH.pdb.gz"
+PYROGLU = STRUCTURES / "1AQK.cif.gz"
+NMR = STRUCTURES / "1IEH.cif.gz"
 
 runner = CliRunner()
 
@@ -493,6 +498,100 @@ class TestForcefieldNames:
         """The backbone test does not pull in HETATM ligands (1HZH's glycans)."""
         result = igg[0]
         assert {"A", "B"}.isdisjoint(result.chains)
+
+
+class TestDepositedOddities:
+    """What deposited files hold that a chain's ATOM records alone do not:
+    modified residues as HETATM, NMR ensembles, residues with two names."""
+
+    def test_pyroglutamate_numbers_as_the_first_residue(self):
+        # A PCA left out of the sequence, but counted when ids are written
+        # back, shifts the whole chain by one.
+        result = renumber(PYROGLU)
+        model = result.structure[0]
+        for cid, locus, j_motif in (("L", "IGL", "PHE"), ("H", "IGH", "TRP")):
+            chain = model[cid]
+            assert result.chains[cid].sequence[0] == "Q"
+            assert chain[("H_PCA", 1, " ")].get_resname() == "PCA"
+            assert (_at(chain, 23), _at(chain, 104), _at(chain, 118)) == ("CYS", "CYS", j_motif)
+            first = next(m for m in result.residues if m.chain == cid)
+            assert (first.resname, first.new_resseq, first.domain, first.locus) == (
+                "PCA",
+                1,
+                0,
+                locus,
+            )
+        buf = io.StringIO()
+        result.save(buf, fmt="pdb")
+        assert any(
+            ln.startswith("HETATM")
+            and ln[17:20] == "PCA"
+            and ln[21] == "H"
+            and ln[22:27] == "   1 "
+            for ln in buf.getvalue().splitlines()
+        )
+
+    def test_nmr_ensemble_keeps_the_first_model(self):
+        original = _read(NMR)
+        assert len(original) == 10
+        result = renumber(original)
+        assert len(original) == 10  # the input Structure is copied, not modified
+        assert len(result.structure) == 1
+        chain = result.structure[0]["A"]
+        assert (_at(chain, 23), _at(chain, 104), _at(chain, 118)) == ("CYS", "CYS", "TRP")
+        first = [r.id for r in original.child_list[0]["A"]]
+        assert [(m.old_resseq, m.old_icode) for m in result.residues] == [x[1:] for x in first]
+        buf = io.StringIO()
+        result.save(buf, fmt="pdb")
+        text = buf.getvalue()
+        assert "MODEL" not in text
+        atoms = sum(ln.startswith(("ATOM", "HETATM")) for ln in text.splitlines())
+        assert atoms == len(list(original.child_list[0].get_atoms()))
+
+    @staticmethod
+    def _microheterogeneous(tmp_path, number=52, alt="ASP"):
+        """1MEL with chain A residue ``number`` deposited as two residues at
+        one position (altloc A as itself, B as ``alt``), as crystallography
+        writes microheterogeneity; Biopython reads a DisorderedResidue."""
+        out, extra, serial = [], [], 90000
+        for ln in gzip.open(VHH, "rt").read().splitlines(keepends=True):
+            ours = ln.startswith("ATOM") and ln[21] == "A" and int(ln[22:26]) == number
+            if extra and not ours:
+                out.extend(extra)
+                extra = []
+            if ours:
+                out.append(ln[:16] + "A" + ln[17:54] + "  0.60" + ln[60:])
+                if ln[12:16].strip() in ("N", "CA", "C", "O", "CB"):
+                    extra.append(f"{ln[:6]}{serial:5d}{ln[11:16]}B{alt}{ln[20:54]}  0.40{ln[60:]}")
+                    serial += 1
+                continue
+            out.append(ln)
+        path = tmp_path / "microheterogeneous.pdb"
+        path.write_text("".join(out))
+        return path
+
+    @pytest.mark.filterwarnings("ignore::gracer.exceptions.GracerWarning")
+    def test_microheterogeneous_residue_moves_with_both_names(self, tmp_path):
+        path = self._microheterogeneous(tmp_path)
+        assert _read(path)[0]["A"][52].disordered_get_id_list() == ["ASN", "ASP"]
+        result = renumber(path)
+
+        def numbers(r):
+            return {(m.chain, m.old_resseq, m.old_icode): m.new_resseq for m in r.residues}
+
+        assert numbers(result) == numbers(renumber(VHH))
+        new = numbers(result)[("A", 52, " ")]
+        residue = result.structure[0]["A"][new]
+        assert [residue.child_dict[n].id for n in ("ASN", "ASP")] == [(" ", new, " ")] * 2
+        out = tmp_path / "out.pdb"
+        result.save(out)
+        written = {
+            (ln[16], ln[17:20])
+            for ln in out.read_text().splitlines()
+            if ln.startswith("ATOM") and ln[21] == "A" and int(ln[22:26]) == new
+        }
+        assert written == {("A", "ASN"), ("B", "ASP")}
+        assert PDBParser(QUIET=True).get_structure("x", out)[0]["A"][new].is_disordered() == 2
 
 
 class TestErrors:

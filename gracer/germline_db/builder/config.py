@@ -66,6 +66,7 @@ _PRESETS: dict[str, dict[str, Any]] = {
                 {"label": "Vicugna pacos", "loci": ["IGH"]},
                 {"label": "Gallus gallus", "loci": ["IGH", "IGL"]},
                 {"label": "Oncorhynchus mykiss", "loci": ["IGH"]},
+                {"label": "Danio rerio", "loci": ["IGH"]},
             ],
         },
         "v_quest": {

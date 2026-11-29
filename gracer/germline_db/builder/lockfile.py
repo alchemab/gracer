@@ -124,7 +124,14 @@ def _check_reproduces(
             "different build under the same version number."
         )
     else:
-        cause = "gracer versions match, so " + _mismatch_cause(cfg, plan)
+        # One version number can cover several builds between releases (a
+        # development checkout), whose database.json may differ.
+        cause = (
+            "gracer versions match, so "
+            + _mismatch_cause(cfg, plan)
+            + " Or this gracer is a different build under the same version number,"
+            " such as a development checkout."
+        )
     message = (
         "this build does not reproduce the supplied lockfile.\n"
         + "\n".join(mismatched)

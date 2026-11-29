@@ -1998,6 +1998,13 @@ class TestHmmOnlyMismatch:
         with pytest.raises(DatabaseError, match="does not reproduce"):
             self._check(expected, {"hmm_sha256": self.B, "database_sha256": self.A})
 
+    def test_different_germlines_under_one_version_name_a_development_build(self):
+        """Between releases one version number covers many builds, so a
+        changed database.json is not necessarily an upstream change."""
+        expected = {"gracer_version": "9.9.9", "hmm_sha256": self.A, "database_sha256": self.A}
+        with pytest.raises(DatabaseError, match="different build under the same version"):
+            self._check(expected, {"hmm_sha256": self.A, "database_sha256": self.B})
+
 
 def test_db_add_passes_allow_mismatch(monkeypatch):
     """A changed custom FASTA fails `db add` with advice to pass

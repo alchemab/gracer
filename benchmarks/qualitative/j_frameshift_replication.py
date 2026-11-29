@@ -18,12 +18,19 @@ results/j_frameshift_by_position.csv (pooled, by indel position) and a printed
 summary. Per-tool
 outputs are cached under results/data/j_frameshift_replication/.
 
+With --nucleotide, the same sampled reads are numbered from OAS's raw
+``sequence`` column with ``number(nucleotide=True)`` instead, by the GRACER
+backends only, to check that translation in gracer gives the same result as
+the amino-acid translation OAS supplies. Outputs then end in ``_nt``.
+
 Usage (from benchmarks/, with the comparison tools installed):
     python qualitative/j_frameshift_replication.py
+    python qualitative/j_frameshift_replication.py --nucleotide
 """
 
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -31,7 +38,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 sys.path.insert(0, str(Path(__file__).parent))
 
 import pandas as pd
-from analyze_hiv_rescue import run_tool
+from analyze_hiv_rescue import run_gracer, run_tool
 from partial_seq_analysis import has_indel, net_indel
 
 BENCH_ROOT = Path(__file__).parent.parent
@@ -73,6 +80,7 @@ def sample_reads(path: Path) -> tuple[pd.DataFrame, dict]:
         skiprows=1,
         nrows=SCAN_N,
         usecols=[
+            "sequence",
             "sequence_alignment_aa",
             "j_cigar",
             "productive",
@@ -116,6 +124,13 @@ def passes(res: pd.DataFrame) -> pd.Series:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument(
+        "--nucleotide", action="store_true", help="GRACER on the raw reads, nucleotide=True"
+    )
+    nucleotide = parser.parse_args().nucleotide
+    tools = {t: TOOLS[t] for t in ("gracer_hmmer", "gracer_nw")} if nucleotide else TOOLS
+    sfx = "_nt" if nucleotide else ""
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     rows, pooled = [], []
     for name, path in DATASETS.items():
@@ -130,15 +145,19 @@ def main() -> None:
             flush=True,
         )
         slug = path.name.split("_")[0]
-        seqs = reads["sequence_alignment_aa"].tolist()
+        seqs = reads["sequence" if nucleotide else "sequence_alignment_aa"].tolist()
         row = {"dataset": name, **stats, "n_frameshift": n_fs, "n_control": len(reads) - n_fs}
-        for tool, label in TOOLS.items():
-            cache = CACHE_DIR / f"{slug}_{tool}.csv"
+        for tool, label in tools.items():
+            cache = CACHE_DIR / f"{slug}_{tool}{sfx}.csv"
             if cache.exists():
                 res = pd.read_csv(cache)
             else:
                 print(f"    {label}...", flush=True)
-                res = run_tool(tool, seqs)
+                res = (
+                    run_gracer(seqs, backend=tool.removeprefix("gracer_"), nucleotide=True)
+                    if nucleotide
+                    else run_tool(tool, seqs)
+                )
                 res.to_csv(cache, index=False)
             ok = passes(res)
             row[f"{tool}_fs"] = 100 * ok[(reads["group"] == "frameshift").values].mean()
@@ -152,27 +171,27 @@ def main() -> None:
             for a, b in zip(pos["j_sequence_alignment"], pos["j_germline_alignment"])
         ]
         pos = pos[["dist"]].assign(dataset=name)
-        for tool in TOOLS:
-            res = pd.read_csv(CACHE_DIR / f"{slug}_{tool}.csv")
+        for tool in tools:
+            res = pd.read_csv(CACHE_DIR / f"{slug}_{tool}{sfx}.csv")
             pos[tool] = passes(res).values[fs_mask]
         pooled.append(pos)
 
     by_pos = pd.concat(pooled, ignore_index=True)
     by_pos["position"] = pd.cut(by_pos["dist"], bins=POSITION_BINS, labels=POSITION_LABELS)
     grp = by_pos.groupby("position", observed=True)
-    pos_table = grp[list(TOOLS)].mean().mul(100)
+    pos_table = grp[list(tools)].mean().mul(100)
     pos_table.insert(0, "n", grp.size())
-    pos_table.to_csv(RESULTS_DIR / "j_frameshift_by_position.csv")
+    pos_table.to_csv(RESULTS_DIR / f"j_frameshift_by_position{sfx}.csv")
     print("\nPass rate by first-indel distance from the J end (nt), pooled over datasets")
-    print(pos_table.rename(columns=TOOLS).round(1).to_string())
+    print(pos_table.rename(columns=tools).round(1).to_string())
     print("\nReads per position bin and dataset")
     print(pd.crosstab(by_pos["position"], by_pos["dataset"]).to_string())
 
     out = pd.DataFrame(rows)
-    out.to_csv(RESULTS_DIR / "j_frameshift_replication.csv", index=False)
+    out.to_csv(RESULTS_DIR / f"j_frameshift_replication{sfx}.csv", index=False)
     print("\nFalse-positive pass rate on J-frameshifted reads (control in brackets)")
     for _, r in out.iterrows():
-        cells = "  ".join(f"{TOOLS[t]} {r[t + '_fs']:.1f} ({r[t + '_ctrl']:.1f})" for t in TOOLS)
+        cells = "  ".join(f"{tools[t]} {r[t + '_fs']:.1f} ({r[t + '_ctrl']:.1f})" for t in tools)
         print(f"  {r['dataset']:34s} n={r['n_frameshift']:>5,}  {cells}")
 
 

@@ -92,8 +92,8 @@ def _disable_retune() -> None:
     hmm._hmm_cache.clear()
 
 
-def _number_chunk(args: tuple[list[str], str]) -> list[tuple[str | None, str | None]]:
-    seqs, backend = args
+def _number_chunk(args: tuple[list[str], str, bool]) -> list[tuple[str | None, str | None]]:
+    seqs, backend, nucleotide = args
     from gracer import number
 
     results = number(
@@ -104,6 +104,7 @@ def _number_chunk(args: tuple[list[str], str]) -> list[tuple[str | None, str | N
         assign_germline=False,
         restrict={"H"},
         species=["Homo sapiens"],
+        nucleotide=nucleotide,
     )
     out = []
     for r in results:
@@ -112,11 +113,13 @@ def _number_chunk(args: tuple[list[str], str]) -> list[tuple[str | None, str | N
     return out
 
 
-def run_gracer(seqs: list[str], backend: str = "hmmer", tuned: bool = True) -> pd.DataFrame:
+def run_gracer(
+    seqs: list[str], backend: str = "hmmer", tuned: bool = True, nucleotide: bool = False
+) -> pd.DataFrame:
     """Numbers in our own process pool so the untuned variant can patch every
     worker; the tuned variant goes through the same path for symmetry."""
     chunk = max(1, len(seqs) // (NCPU * 8) + 1)
-    chunks = [(seqs[i : i + chunk], backend) for i in range(0, len(seqs), chunk)]
+    chunks = [(seqs[i : i + chunk], backend, nucleotide) for i in range(0, len(seqs), chunk)]
     init = None if tuned else _disable_retune
     with ProcessPoolExecutor(max_workers=NCPU, initializer=init) as pool:
         rows = [row for part in pool.map(_number_chunk, chunks) for row in part]

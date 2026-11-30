@@ -26,8 +26,12 @@ Modes:
     on 20,000 full-length 10x reads, alternating, medians of ``--repeats``.
 
 The database must hold every species and locus a mode reads: human IG and
-TR and mouse IGH for ``frames``, human IG for the others. The paper's results
-use ``benchmarks/lockfiles/publication.lock.yml``, which holds all of them.
+TR and mouse IGH for ``frames``, human IG for ``frameshift`` and ``speed``.
+The paper's ``frames`` and ``frameshift`` results use
+``benchmarks/lockfiles/publication.lock.yml``. ``motif`` scans whatever
+database is installed, so its counts depend on it: the paper's use
+``benchmarks/lockfiles/nucleotide_motif.lock.yml`` (14 species, with human
+and mouse TR), and the result records the scanned database's hash and loci.
 ``speed`` also needs IgBLAST and a database built with it on PATH. Point ``GRACER_DB_DIR`` at a scratch build to
 leave the installed one alone. IgBLAST's run time grows with the database,
 so time ``speed`` on a human-IG-only build.
@@ -36,6 +40,7 @@ Usage (from the repository root):
     python benchmarks/qualitative/nucleotide_input_eval.py frames
     python benchmarks/qualitative/nucleotide_input_eval.py frameshift
     python benchmarks/qualitative/nucleotide_input_eval.py speed
+    gracer db build --build-config benchmarks/lockfiles/nucleotide_motif.lock.yml --force  # with GRACER_DB_DIR set
     python benchmarks/qualitative/nucleotide_input_eval.py motif
 
 Each mode prints its tables and writes
@@ -235,11 +240,24 @@ def motif_mode(args: argparse.Namespace) -> dict:
     """Every V and J germline of the installed database against each J-tail
     motif: a J without a match is not cut (time only); a V with one can be
     cut inside the domain when the read's own J motif is mutated."""
-    from gracer.paths import GERMLINE_JSON
+    import yaml
+
+    from gracer.paths import DB_DIR, GERMLINE_JSON
 
     db = json.loads(Path(GERMLINE_JSON).read_text())
     motifs = {**MOTIFS, f"{nuc._J_MOTIF.pattern} (used)": nuc._J_MOTIF}
-    out: dict = {}
+    # The counts depend on which germlines were scanned: record the database.
+    info = yaml.safe_load((DB_DIR / "build_info.yml").read_text())
+    loci: dict[str, list[str]] = {}
+    for row in info.get("contents", []):
+        loci.setdefault(row["species"], []).append(row["locus"])
+    out: dict = {
+        "database": {
+            "database_sha256": info.get("database_sha256"),
+            "built_at": info.get("built_at"),
+            "loci": loci,
+        }
+    }
     for name, m in motifs.items():
         rec: dict = {}
         for seg in ("J", "V"):

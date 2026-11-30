@@ -43,6 +43,7 @@ results directory, never into the installed one.
 | [cross_species.lock.yml](lockfiles/cross_species.lock.yml) | 11 GENE-DB species, 2026-09-14 | S3 `multi` variant |
 | [vertebrate_panel.lock.yml](lockfiles/vertebrate_panel.lock.yml) | The `vertebrate` preset as tested in S17 | S17, Tables S20–S21 (`qualitative/vertebrate_preset_mining.py`) |
 | [genedb_all_species.lock.yml](lockfiles/genedb_all_species.lock.yml) | Every GENE-DB species with IG germlines, 2026-09-14 | S17 test domains and own-species control |
+| [nucleotide_motif.lock.yml](lockfiles/nucleotide_motif.lock.yml) | The pre-zebrafish `vertebrate` preset (14 species, IG) plus human and mouse TR | S6 J-tail motif scan (`qualitative/nucleotide_input_eval.py motif`) |
 
 Any tool that isn't installed is skipped with a warning. Its previously
 recorded results are still plotted.

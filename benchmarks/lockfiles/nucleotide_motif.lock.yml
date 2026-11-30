@@ -1,0 +1,36 @@
+build_info:
+  built_at: '2026-11-30T14:57:38Z'
+  database_sha256: bd662a152fb4e22acc64a6068118a6cbc8a1586ea96ad3e858406bf068ba5659
+  gracer_version: 1.0.0
+  hmm_sha256: 3960b83df321710963370942e9dcbb3bc7c5996b97defe6cffc720e0e34808c5
+custom_fasta: []
+filters:
+  exclude_partial: 5prime
+  exclude_pseudogenes: true
+gene_db:
+  species:
+  - label: Homo sapiens
+    loci: [IGH, IGK, IGL, TRA, TRB, TRD, TRG]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Mus musculus
+    loci: [IGH, IGK, IGL, TRA, TRB, TRD, TRG]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Oryctolagus cuniculus
+    loci: [IGH, IGK, IGL]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Vicugna pacos
+    loci: [IGH]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Gallus gallus
+    loci: [IGH, IGL]
+    version: 2026-09-14_GENEDB_202637-7
+  - label: Oncorhynchus mykiss
+    loci: [IGH]
+    version: 2026-09-14_GENEDB_202637-7
+ogrdb: {}
+schema_version: 1
+v_quest:
+  species:
+  - label: Chondrichthyes
+    loci: [IGH]
+    version: 2026-08-17_VQUEST_202631-1

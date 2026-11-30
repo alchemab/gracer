@@ -12,10 +12,54 @@ permissions:
   contents: read
 
 jobs:
+  # A germline pin bump changes the database every preset, --species request
+  # and unversioned config entry builds, so its users must hear of it: refuse a
+  # release whose notes do not name each pin that changed since the previous
+  # tag. The notes are read through the API, not from the event, which holds
+  # them as published: edit the notes and re-run the failed jobs.
+  pin-notes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the release notes name every germline pin bump
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          pins() {
+            git show "$1:gracer/germline_db/builder/config.py" |
+              sed -nE 's/^_PINNED_[A-Z]+_VERSION = "(.*)"$/\1/p'
+          }
+          # Two pins (GENE-DB, V-QUEST); fewer means the pattern no longer
+          # matches config.py, which would pass every release unchecked.
+          test "$(pins "$TAG" | wc -l)" -eq 2
+          if ! prev=$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null); then
+            echo "no earlier tag to compare with"
+            exit 0
+          fi
+          notes=$(gh release view "$TAG" --json body --jq .body)
+          status=0
+          for pin in $(pins "$TAG"); do
+            if pins "$prev" | grep -qxF "$pin"; then continue; fi
+            echo "germline pin changed since $prev: $pin"
+            if ! grep -qF "$pin" <<< "$notes"; then
+              echo "::error::The release notes do not mention the germline pin bump to $pin; add it and re-run."
+              status=1
+            fi
+          done
+          exit $status
+
   # The whole of ci.yml on the release's tag. Its package job checks the wheel
   # holds every tracked package file and no database, and builds and validates
   # a database from it.
   ci:
+    needs: pin-notes
     uses: ./.github/workflows/ci.yml
     secrets: inherit
 

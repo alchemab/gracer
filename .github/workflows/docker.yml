@@ -14,6 +14,7 @@ jobs:
   # build; a job skipped by its `if` still counts as passed for required checks.
   changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     outputs:
       code: ${{ steps.diff.outputs.code }}
     steps:
@@ -42,6 +43,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

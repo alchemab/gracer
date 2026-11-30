@@ -9,6 +9,9 @@ on:
   # builds from GENE-DB, OGRDB and V-QUEST) shows even when nothing is pushed.
   schedule:
     - cron: "0 6 * * 1"
+  # Called by publish.yml, so a release is uploaded only after the full suite
+  # passes on its tag.
+  workflow_call:
 
 # One run per branch: a pull request's run and its branch's push run share a
 # group, as do a branch's successive pushes, so the newer cancels the older.

@@ -12,7 +12,15 @@ permissions:
   contents: read
 
 jobs:
+  # The whole of ci.yml on the release's tag. Its package job checks the wheel
+  # holds every tracked package file and no database, and builds and validates
+  # a database from it.
+  ci:
+    uses: ./.github/workflows/ci.yml
+    secrets: inherit
+
   build:
+    needs: ci
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -39,25 +47,6 @@ jobs:
 
       - name: Build sdist and wheel
         run: uv build
-
-      # The germline database is built per install, never shipped (see the
-      # package-data note in pyproject.toml).
-      - name: Check no germline database is packaged
-        run: |
-          if unzip -l dist/*.whl | grep -q 'germline_db/database/'; then
-            echo "wheel contains a germline database" >&2
-            exit 1
-          fi
-          if tar -tzf dist/*.tar.gz | grep -q 'germline_db/database/'; then
-            echo "sdist contains a germline database" >&2
-            exit 1
-          fi
-
-      - name: Smoke-test the wheel in a clean environment
-        run: |
-          uv venv "$RUNNER_TEMP/smoke"
-          uv pip install --python "$RUNNER_TEMP/smoke" dist/*.whl
-          "$RUNNER_TEMP/smoke/bin/gracer" --version
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

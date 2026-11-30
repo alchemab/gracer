@@ -1,5 +1,6 @@
 # GRACER: Germline-Resolved Adaptive receptor Characterization Engine for Repertoires
 
+[![PyPI](https://img.shields.io/pypi/v/gracer.svg)](https://pypi.org/project/gracer/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/alchemab/gracer/actions/workflows/ci.yml/badge.svg)](https://github.com/alchemab/gracer/actions/workflows/ci.yml)
 [![Coverage](https://codecov.io/gh/alchemab/gracer/graph/badge.svg?token=AHMH270RSH)](https://codecov.io/gh/alchemab/gracer)

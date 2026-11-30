@@ -54,6 +54,17 @@ downloaded into `benchmarks/data/` the first time they are used (see
 `DOWNLOAD_URLS`). The folder is gitignored and can grow to several GB; delete
 files to reclaim space.
 
+The exact files the paper's results were computed on are archived at Zenodo,
+[doi:10.5281/zenodo.24684813](https://doi.org/10.5281/zenodo.24684813), with
+their source URLs and checksums. The sources publish no versioned releases, so
+a fresh download may differ. To use the archive instead, unpack it over a
+checkout from the repository root:
+
+```bash
+unzip gracer_benchmark_data.zip   # adds benchmarks/data/ and benchmarks/qualitative/results/data/
+shasum -a 256 -c SHA256SUMS       # sha256sum -c SHA256SUMS on Linux
+```
+
 | Name | Source | Used by |
 | --- | --- | --- |
 | `oas_heavy`, `oas_kappa`, `oas_lambda` | OAS bulk (Bashford-Rogers 2013, Corcoran 2016) | speed (Supplementary Section S9), J frameshifts (S11), pre-filter check (S1) |

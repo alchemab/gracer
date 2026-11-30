@@ -22,6 +22,8 @@ authors:
     given-names: Harry
     affiliation: Alchemab Therapeutics Ltd
 version: 1.0.0
+date-released: "2026-11-30"
+doi: 10.5281/zenodo.24684485
 license: MIT
 repository-code: "https://github.com/alchemab/gracer"
 keywords:

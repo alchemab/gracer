@@ -6,6 +6,7 @@
 [![Python 3.12 | 3.13 | 3.14](https://img.shields.io/badge/python-3.12%20%7C%203.13%20%7C%203.14-blue.svg)](pyproject.toml)
 [![mypy: strict](https://img.shields.io/badge/mypy-strict-blue.svg)](https://mypy.readthedocs.io/en/stable/command_line.html#cmdoption-mypy-strict)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24684485.svg)](https://doi.org/10.5281/zenodo.24684485)
 
 Numbers antibody, TCR, camelid VHH and shark VNAR variable domains, calls their germline genes and writes AIRR-style output, in one pass.
 
@@ -149,7 +150,7 @@ GRACER is maintained by Alchemab Therapeutics as time permits, without a guarant
 
 A GRACER preprint is in preparation. Until it is out, please cite this repository:
 
-> Gaspariūnas, A. *et al.* GRACER: Germline-Resolved Adaptive receptor Characterization Engine for Repertoires. <https://github.com/alchemab/gracer>
+> Gaspariūnas, A. *et al.* GRACER: Germline-Resolved Adaptive receptor Characterization Engine for Repertoires. Zenodo. <https://doi.org/10.5281/zenodo.24684485>
 
 <!-- TODO: replace with the preprint reference and DOI once posted. -->
 

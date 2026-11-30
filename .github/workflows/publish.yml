@@ -1,0 +1,84 @@
+name: Publish to PyPI
+
+# Publishing a GitHub release uploads that tag's sdist and wheel to PyPI. PyPI
+# trusts this workflow through trusted publishing (OIDC), so there is no API
+# token: the pypi.org project names this repository, this file and the `pypi`
+# environment, and accepts uploads from nothing else.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          python-version: "3.12"
+
+      # A PyPI version cannot be reused, so refuse a tag that disagrees with the
+      # version being built, or with the one Zenodo reads from CITATION.cff.
+      - name: Check the tag matches pyproject.toml and CITATION.cff
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          pyproject=$(sed -nE 's/^version = "(.*)"$/\1/p' pyproject.toml)
+          citation=$(sed -nE 's/^version: (.*)$/\1/p' CITATION.cff)
+          echo "tag=$TAG pyproject=$pyproject CITATION.cff=$citation"
+          test "$TAG" = "v$pyproject"
+          test "$citation" = "$pyproject"
+
+      - name: Build sdist and wheel
+        run: uv build
+
+      # The germline database is built per install, never shipped (see the
+      # package-data note in pyproject.toml).
+      - name: Check no germline database is packaged
+        run: |
+          if unzip -l dist/*.whl | grep -q 'germline_db/database/'; then
+            echo "wheel contains a germline database" >&2
+            exit 1
+          fi
+          if tar -tzf dist/*.tar.gz | grep -q 'germline_db/database/'; then
+            echo "sdist contains a germline database" >&2
+            exit 1
+          fi
+
+      - name: Smoke-test the wheel in a clean environment
+        run: |
+          uv venv "$RUNNER_TEMP/smoke"
+          uv pip install --python "$RUNNER_TEMP/smoke" dist/*.whl
+          "$RUNNER_TEMP/smoke/bin/gracer" --version
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Must match the environment named in PyPI's trusted publisher settings.
+    environment:
+      name: pypi
+      url: https://pypi.org/project/gracer/
+    permissions:
+      id-token: write # the OIDC token PyPI exchanges for a short-lived upload token
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

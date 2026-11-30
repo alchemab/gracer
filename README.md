@@ -149,7 +149,7 @@ GRACER is maintained by Alchemab Therapeutics as time permits, without a guarant
 
 A GRACER preprint is in preparation. Until it is out, please cite this repository:
 
-> Gaspariunas, A. *et al.* GRACER: Germline-Resolved Adaptive receptor Characterization Engine for Repertoires. <https://github.com/alchemab/gracer>
+> Gaspariūnas, A. *et al.* GRACER: Germline-Resolved Adaptive receptor Characterization Engine for Repertoires. <https://github.com/alchemab/gracer>
 
 <!-- TODO: replace with the preprint reference and DOI once posted. -->
 

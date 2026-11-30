@@ -6,8 +6,20 @@ abstract: >-
   Numbering of antibody, TCR, VHH, and VNAR amino-acid sequences with
   AIRR-style output.
 authors:
-  - family-names: Gaspariunas
+  - family-names: Gaspariūnas
     given-names: Aretas
+    affiliation: Alchemab Therapeutics Ltd
+  - family-names: Zajdel
+    given-names: Marek
+    affiliation: Alchemab Therapeutics Ltd
+  - family-names: Revale
+    given-names: Santiago
+    affiliation: Alchemab Therapeutics Ltd
+  - family-names: Ginn
+    given-names: Jessica
+    affiliation: Alchemab Therapeutics Ltd
+  - family-names: Dobson
+    given-names: Harry
     affiliation: Alchemab Therapeutics Ltd
 version: 1.0.0
 license: MIT

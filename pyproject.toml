@@ -10,6 +10,15 @@ readme = "README.md"
 license = "MIT"
 authors = [
     { name = "Aretas Gaspariūnas", email = "aretas.gaspariunas@alchemab.com" },
+    { name = "Marek Zajdel" },
+    { name = "Santiago Revale" },
+    { name = "Jessica Ginn" },
+    { name = "Sofia Krasik" },
+    { name = "Irina M. Armean" },
+    { name = "David Brocks" },
+    { name = "Amparo Toboso-Navasa" },
+    { name = "Harry Dobson" },
+    { name = "Jacob D. Galson" },
 ]
 # Capped at the newest Python numba ships wheels for (numba 0.66: 3.14).
 # Without the cap, uv picks a newer Python and fails building llvmlite from

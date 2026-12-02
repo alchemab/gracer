@@ -149,11 +149,11 @@ GRACER is maintained by Alchemab Therapeutics as time permits, without a guarant
 
 ## Citing
 
-A GRACER preprint is in preparation. Until it is out, please cite this repository:
+If you use GRACER, please cite the preprint:
 
-> Gaspariūnas, A. *et al.* GRACER: Germline-Resolved Adaptive receptor Characterization Engine for Repertoires. Zenodo. <https://doi.org/10.5281/zenodo.24684485>
+> Gaspariūnas, A., Zajdel, M., Revale, S., Ginn, J., Krasik, S., Armean, I.M., Brocks, D., Toboso-Navasa, A., Dobson, H. & Galson, J.D. GRACER: fast, reproducible HMM-based numbering of antibody and T-cell receptor sequences. *bioRxiv* (2026). <https://doi.org/10.64898/2026.11.30.770188>
 
-<!-- TODO: replace with the preprint reference and DOI once posted. -->
+To cite a specific release of the software, use its Zenodo DOI ([all versions](https://doi.org/10.5281/zenodo.24684485)).
 
 Please also cite the germline databases you built against:
 

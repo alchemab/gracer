@@ -1,7 +1,7 @@
 # The base image is pinned by digest, since a tag such as 3.14-slim is re-pushed
 # with new Python patches, Debian releases and security rebuilds. Dependabot
 # keeps both FROM lines current; they must stay identical (see below).
-FROM python:3.14.10-slim-trixie@sha256:9aaa474097d094040649f2162a627c0049b408f52138d980916788d80f04802f AS builder
+FROM python:3.14.10-slim-trixie@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604 AS builder
 
 # uv installs from uv.lock, so the image runs the dependency versions CI tests
 # rather than whatever pip resolves on the day it is built.
@@ -40,7 +40,7 @@ RUN uv sync --locked --no-dev --no-editable && \
 # Only the venv is carried over: uv, its download cache and the source tree stay
 # in the builder. Same base image, since the venv's python links to its
 # interpreter, and same path, since its scripts' shebangs are absolute.
-FROM python:3.14.10-slim-trixie@sha256:9aaa474097d094040649f2162a627c0049b408f52138d980916788d80f04802f
+FROM python:3.14.10-slim-trixie@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604
 
 COPY --from=builder /app/.venv /app/.venv
 COPY --from=builder /app/numba-cache /app/numba-cache

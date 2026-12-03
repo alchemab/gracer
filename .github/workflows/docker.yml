@@ -7,10 +7,12 @@ on:
     branches: ["master"]
   # A published release also pushes the tested images (linux/amd64 and
   # linux/arm64, under one multi-platform tag) to the GitHub Container Registry
-  # as ghcr.io/alchemab/gracer:<version> and :latest. Run by hand with a tag to
+  # as ghcr.io/alchemab/gracer:<version>, and :latest when it is the repository's
+  # latest release. publish.yml calls this once the release has passed its
+  # checks and reached PyPI, so a release refused there gets no image either;
+  # inside the call the event is still the release. Run by hand with a tag to
   # publish the image of a release made before this existed.
-  release:
-    types: [published]
+  workflow_call:
   workflow_dispatch:
     inputs:
       tag:
@@ -29,7 +31,7 @@ jobs:
     outputs:
       code: ${{ steps.diff.outputs.code }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -66,7 +68,7 @@ jobs:
     timeout-minutes: 30
 
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # A release checks out its tag already; a manual run, the tag given.
           ref: ${{ inputs.tag || github.ref }}
@@ -182,14 +184,17 @@ jobs:
   # Only this job can write packages, and it runs only for a release or a
   # manual run, never for a push or a pull request. Each platform's image is
   # pushed under its own tag (<version>-amd64, <version>-arm64), then the
-  # version and latest tags are made one multi-platform index over both, so
-  # `docker pull` picks the image for the machine it runs on.
+  # version tag is made one multi-platform index over both, so `docker pull`
+  # picks the image for the machine it runs on. latest follows the release
+  # GitHub marks as latest, so a pre-release, a patch to an older line or a
+  # manual run for an old tag leaves it where it is.
   publish:
     needs: build
     if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
+      contents: read # to look up the latest release
       packages: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -201,16 +206,21 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ACTOR: ${{ github.actor }}
+          GH_REPO: ${{ github.repository }}
           IMAGE: ghcr.io/${{ github.repository }}
           TAG: ${{ inputs.tag || github.event.release.tag_name }}
         run: |
           version="${TAG#v}"
+          tags=(-t "$IMAGE:$version")
+          latest=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
+          echo "tag=$TAG latest release=$latest"
+          if [ "$TAG" = "$latest" ]; then tags+=(-t "$IMAGE:latest"); fi
           echo "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
           for arch in amd64 arm64; do
             docker load < "gracer-image-$arch.tar.gz"
             docker tag gracer "$IMAGE:$version-$arch"
             docker push "$IMAGE:$version-$arch"
           done
-          docker buildx imagetools create -t "$IMAGE:$version" -t "$IMAGE:latest" \
+          docker buildx imagetools create "${tags[@]}" \
             "$IMAGE:$version-amd64" "$IMAGE:$version-arm64"
           docker buildx imagetools inspect "$IMAGE:$version"

@@ -9,8 +9,6 @@ COPY --from=ghcr.io/astral-sh/uv:0.12.5 /uv /bin/uv
 
 WORKDIR /app
 
-COPY . .
-
 # numba's compiled kernels go to a cache outside the venv, compiled for a
 # generic CPU so the cache built here also matches the machine the image runs
 # on (a host-specific cache would miss there and recompile on every run).
@@ -24,18 +22,33 @@ ENV UV_COMPILE_BYTECODE=1 \
     NUMBA_CPU_NAME=generic \
     GRACER_DB_DIR=/db
 
-# --locked, not --frozen, so an image is never built from a uv.lock out of
-# date with pyproject.toml (CI checks the same).
+# The dependencies are installed in a layer of their own, from the lockfile
+# alone, so an edit to gracer's source reuses it rather than reinstalling them.
+# The cache mount keeps uv's downloaded wheels between local builds (it is
+# never part of the image); UV_LINK_MODE=copy is what lets uv install from a
+# cache on another filesystem. --locked, not --frozen, so an image is never
+# built from a uv.lock out of date with pyproject.toml (CI checks the same).
+COPY pyproject.toml uv.lock ./
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --locked --no-dev --no-install-project
+
+COPY . .
+
 # --no-editable installs gracer into the venv, since the source tree stays in
-# the builder. compile_kernels() fills the numba cache, so a container loads
-# the kernels instead of compiling them (python -I imports the venv's gracer,
-# not the source tree in the working directory); it loads profiles, so a
-# database is built for it and for `gracer validate`, then left behind in this
-# stage. The cache is left writable by every user: a kernel that misses it
+# the builder. The test suites the wheels ship (pandas, numba, numpy, pyhmmer,
+# pyarrow: ~80 MB with their bytecode) are deleted: nothing at runtime imports
+# them, only numba's own developer tools do. `testing` packages are kept, since
+# numpy and pandas import those. compile_kernels() fills the numba cache, so a
+# container loads the kernels instead of compiling them (python -I imports the
+# venv's gracer, not the source tree in the working directory); it loads
+# profiles, so a database is built for it and for `gracer validate`, then left
+# behind in this stage. The cache is left writable by every user: a kernel that misses it
 # (another numba, a changed source) is compiled and saved, and under --user
 # nowhere else is writable (HOME is /, the venv is root's), which failed the nw
 # backend and any default run large enough to load the numba pre-classifier.
-RUN uv sync --locked --no-dev --no-editable && \
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --locked --no-dev --no-editable && \
+    find /app/.venv/lib -depth -type d -name tests -path '*/site-packages/*' -exec rm -rf {} + && \
     gracer db build --preset antibody && \
     python -I -c "from gracer.numbering.profile_nw import compile_kernels; compile_kernels()" && \
     chmod -R a+rwX "$NUMBA_CACHE_DIR" && \

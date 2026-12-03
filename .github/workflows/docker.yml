@@ -5,6 +5,16 @@ on:
     branches: ["master"]
   pull_request:
     branches: ["master"]
+  # A published release also pushes the tested image to the GitHub Container
+  # Registry as ghcr.io/alchemab/gracer:<version> and :latest. Run by hand with
+  # a tag to publish the image of a release made before this existed.
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and push, e.g. v1.0.0"
+        required: true
 
 permissions:
   contents: read
@@ -48,10 +58,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          # A release checks out its tag already; a manual run, the tag given.
+          ref: ${{ inputs.tag || github.ref }}
           persist-credentials: false
 
+      # The source label links the image to this repository on ghcr.io.
       - name: Build Docker image
-        run: docker build -t gracer .
+        run: docker build --label org.opencontainers.image.source=https://github.com/${{ github.repository }} -t gracer .
 
       # `gracer validate` already runs inside the build; this exercises the
       # image as users run it: through the entrypoint, on stdin, via annotate.
@@ -98,3 +111,53 @@ jobs:
         run: |
           nproc
           test "$(docker run --rm --cpus 1 --entrypoint python gracer -c 'from gracer._parallel import available_cpus; print(available_cpus())')" = 1
+
+      # Hand the image that passed the checks above to the publish job, so the
+      # image pushed is the one tested rather than a rebuild.
+      - name: Save the image for publishing
+        if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+        run: docker save gracer | gzip > gracer-image.tar.gz
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+        with:
+          name: gracer-image
+          path: gracer-image.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+
+  # Only this job can write packages, and it runs only for a release or a
+  # manual run, never for a push or a pull request.
+  publish:
+    needs: build
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gracer-image
+
+      - name: Load the image and check its version matches the tag
+        env:
+          TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: |
+          docker load < gracer-image.tar.gz
+          version=$(docker run --rm gracer --version)
+          echo "tag=$TAG image=$version"
+          test "$TAG" = "v$version"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Push to the GitHub Container Registry
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+          IMAGE: ghcr.io/${{ github.repository }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          for t in "$VERSION" latest; do
+            docker tag gracer "$IMAGE:$t"
+            docker push "$IMAGE:$t"
+          done

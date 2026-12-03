@@ -29,7 +29,6 @@ _PRESETS: dict[str, dict[str, Any]] = {
         "gene_db": {
             "species": [
                 {"label": "Homo sapiens", "loci": ["TRA", "TRB", "TRG", "TRD"]},
-                {"label": "Mus musculus", "loci": ["TRA", "TRB", "TRG", "TRD"]},
             ],
         },
     },
@@ -83,7 +82,7 @@ VALID_PRESETS: tuple[str, ...] = tuple(_PRESETS)
 #: One line per preset, for the message a missing database gives.
 PRESET_SUMMARIES: dict[str, str] = {
     "antibody": "human IG (IGH, IGK, IGL) from IMGT/GENE-DB",
-    "tcr": "human and mouse TCR (TRA, TRB, TRG, TRD) from IMGT/GENE-DB",
+    "tcr": "human TCR (TRA, TRB, TRG, TRD) from IMGT/GENE-DB",
     "vhh": "alpaca IGH (VHH) from IMGT/GENE-DB",
     "vnar": "shark VNAR and cartilaginous-fish IGH from IMGT/V-QUEST; VNAR in IMGT numbering only",
     "vertebrate": "an IG panel of one or two species per vertebrate clade",

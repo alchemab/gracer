@@ -291,8 +291,9 @@ class TestExpandPresets:
         assert "ogrdb" not in cfg
         assert cfg["gene_db"]["species"]
         assert "v_quest" not in cfg
-        for entry in cfg["gene_db"]["species"]:
-            assert entry["loci"] == ["TRA", "TRB", "TRG", "TRD"]
+        assert cfg["gene_db"]["species"] == [
+            {"label": "Homo sapiens", "loci": ["TRA", "TRB", "TRG", "TRD"]}
+        ]
 
     def test_vhh_preset_vicugna_igh_only(self):
         cfg = _expand_presets(["vhh"])
@@ -330,8 +331,8 @@ class TestExpandPresets:
         assert "ogrdb" not in cfg
         assert cfg["gene_db"]["species"]
         assert cfg["v_quest"]["species"]
-        # antibody (human) + tcr (human, mouse) + vhh (alpaca) = 4
-        assert len(cfg["gene_db"]["species"]) == 4
+        # antibody (human IG) + tcr (human TR) + vhh (alpaca) = 3
+        assert len(cfg["gene_db"]["species"]) == 3
         assert len(cfg["v_quest"]["species"]) == 1
 
     def test_overlapping_presets_list_each_entry_once(self):

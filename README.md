@@ -44,7 +44,7 @@ Then build a germline database, needed once per environment before numbering:
 
 ```bash
 gracer db build --preset antibody                       # human IG (IGH, IGK, IGL) from IMGT/GENE-DB
-gracer db build --preset tcr                            # human and mouse TCR
+gracer db build --preset tcr                            # human TCR (TRA, TRB, TRG, TRD)
 gracer db build --preset vhh                            # alpaca IGH
 gracer db build --preset vnar                           # shark VNAR (IMGT scheme only)
 gracer db build --preset vertebrate                     # an IG panel across vertebrate clades, for mixed-origin data

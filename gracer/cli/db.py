@@ -84,7 +84,7 @@ _PresetOpt = Annotated[
         "--preset",
         help=(
             "Build preset (repeatable): 'antibody' (GENE-DB human IG), "
-            "'tcr' (GENE-DB human+mouse TCR), 'vhh' (GENE-DB alpaca IGH), "
+            "'tcr' (GENE-DB human TCR), 'vhh' (GENE-DB alpaca IGH), "
             "'vnar' (V-QUEST Chondrichthyes IGH; experimental — shark VNAR "
             "hits can only be numbered with --scheme imgt), 'vertebrate' "
             "(one IG panel per clade: human, mouse, rabbit, alpaca, chicken, "

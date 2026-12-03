@@ -66,12 +66,21 @@ jobs:
       - name: Build Docker image
         run: docker build --label org.opencontainers.image.source=https://github.com/${{ github.repository }} -t gracer .
 
-      # `gracer validate` already runs inside the build; this exercises the
-      # image as users run it: through the entrypoint, on stdin, via annotate.
-      - name: Smoke test the image
+      # The image ships no database, so the first step is the README's: build
+      # one into a named volume, as a non-root user (no writable HOME, so no
+      # download cache). Every later run reads it from the volume.
+      - name: Build a database into a volume
         run: |
           docker run --rm gracer --version
-          docker run --rm -i gracer annotate -o - < gracer/example_data/OAS_Jaffe2022_subset.fasta > out.tsv
+          docker volume create gracer-db
+          docker run --rm --user 12345:12345 -v gracer-db:/db gracer db build --preset antibody
+          docker run --rm --user 12345:12345 -v gracer-db:/db gracer validate
+
+      # This exercises the image as users run it: through the entrypoint, on
+      # stdin, via annotate.
+      - name: Smoke test the image
+        run: |
+          docker run --rm -i -v gracer-db:/db gracer annotate -o - < gracer/example_data/OAS_Jaffe2022_subset.fasta > out.tsv
           head -c 600 out.tsv
           test "$(head -1 out.tsv | cut -f1)" = "sequence_id"
           test "$(tail -n +2 out.tsv | wc -l)" -eq "$(grep -c '^>' gracer/example_data/OAS_Jaffe2022_subset.fasta)"
@@ -81,7 +90,7 @@ jobs:
       # default run large enough to load the numba pre-classifier must work.
       - name: Smoke test the image as a non-root user
         run: |
-          docker run --rm --user 12345:12345 -i gracer annotate --backend nw -o - \
+          docker run --rm --user 12345:12345 -i -v gracer-db:/db gracer annotate --backend nw -o - \
             < gracer/example_data/OAS_Jaffe2022_subset.fasta > nw.tsv 2> nw.err
           cat nw.err
           ! grep -q "compiling numba kernels" nw.err
@@ -102,8 +111,19 @@ jobs:
           for i, s in enumerate(sorted(seen)):
               print(f">s{i}\n{s}")
           PY
-          docker run --rm --user 12345:12345 -i gracer annotate -o - < many.fasta > many.tsv
+          docker run --rm --user 12345:12345 -i -v gracer-db:/db gracer annotate -o - < many.fasta > many.tsv
           test "$(tail -n +2 many.tsv | wc -l)" -eq 6000
+
+      # A database in the volume persists between containers and can be added
+      # to, as with a pip install's.
+      - name: Smoke test adding to the database in a volume
+        run: |
+          docker run --rm --user 12345:12345 -v gracer-db:/db gracer db add --preset tcr
+          docker run --rm -v gracer-db:/db gracer db info > info.txt
+          cat info.txt
+          grep -q IGH info.txt
+          grep -q TRB info.txt
+          docker run --rm --user 12345:12345 -v gracer-db:/db gracer validate
 
       # The pool sizes itself from the container's CPU quota, not the host's
       # cores: under --cpus 1 the runner's cores (2 or more) must read as 1.

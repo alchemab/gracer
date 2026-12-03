@@ -65,16 +65,21 @@ export GRACER_DB_DIR=~/.local/share/gracer/db
 
 ### Docker
 
-[Dockerfile](Dockerfile) and [docker-compose.yml](docker-compose.yml) build an image with the `antibody` database already built:
+Each release publishes an image to the GitHub Container Registry, tagged with the version and `latest`. The steps match a pip install's: install, build a database, run:
 
 ```bash
-docker compose build
-docker compose run --rm --user "$(id -u):$(id -g)" gracer annotate sequences.fasta --scheme chothia --assign-germline
+docker pull ghcr.io/alchemab/gracer
+alias gracer='docker run --rm --user "$(id -u):$(id -g)" -v gracer-db:/db -v "$PWD":/data ghcr.io/alchemab/gracer'
+
+gracer db build --preset antibody   # or any `gracer db` command above
+gracer annotate sequences.fasta --scheme chothia --assign-germline
 ```
 
-`--user` writes the output as you; without it, files on the mounted directory are owned by root.
+The database lives in the `gracer-db` volume, so it is kept between runs and through image upgrades, as with pip.
 
-With `docker run`, add `--init` so `docker stop` ends gracer at once rather than after 10 seconds.
+`-v "$PWD":/data` lets gracer read and write files in the current directory. `--user` makes the output files yours rather than root's; keep the same `--user` for every run, since the database in the volume belongs to whoever built it.
+
+`docker pull` again to update; for a reproducible setup, pin a release in both lines (`ghcr.io/alchemab/gracer:<version>`). To build the image yourself from a clone, run `docker build -t gracer .` and use `gracer` as the image name in the alias.
 
 ---
 

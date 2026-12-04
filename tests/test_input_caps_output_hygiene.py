@@ -148,9 +148,9 @@ def test_renumber_rejects_a_long_pdb_line(tmp_path):
 
 
 def test_renumber_caps_the_decompressed_size(monkeypatch):
-    from gracer import structure
+    from gracer.structure import files
 
-    monkeypatch.setattr(structure, "_MAX_STRUCTURE_CHARS", 10_000)
+    monkeypatch.setattr(files, "_MAX_STRUCTURE_CHARS", 10_000)
     with pytest.raises(ValueError, match="uncompressed"):
         gracer.renumber(STRUCTURES / "1MEL.pdb.gz")
 
@@ -164,7 +164,7 @@ _CELL = {f"_cell.{n}": ["10.0"] for n in ("length_a", "length_b", "length_c")} |
 
 @pytest.mark.parametrize("space_group", ["P 1 21 1", "H 3 2", "P 21 21 21", "R 3 :H", "P -1"])
 def test_real_space_groups_are_kept(space_group):
-    from gracer.structure import _cell_from_cif
+    from gracer.structure.files import _cell_from_cif
 
     d = _CELL | {"_symmetry.space_group_name_H-M": [space_group], "_cell.Z_PDB": ["4"]}
     cell = _cell_from_cif(d)
@@ -183,7 +183,7 @@ def test_real_space_groups_are_kept(space_group):
     ],
 )
 def test_malformed_symmetry_is_dropped(space_group, z):
-    from gracer.structure import _cell_from_cif, _cif_cell, _cryst1
+    from gracer.structure.files import _cell_from_cif, _cif_cell, _cryst1
 
     d = _CELL | {"_symmetry.space_group_name_H-M": [space_group], "_cell.Z_PDB": [z]}
     cell = _cell_from_cif(d)
@@ -194,7 +194,7 @@ def test_malformed_symmetry_is_dropped(space_group, z):
 
 
 def test_cryst1_symmetry_is_validated_too():
-    from gracer.structure import _cell_from_cryst1
+    from gracer.structure.files import _cell_from_cryst1
 
     line = "CRYST1   10.000   10.000   10.000  90.00  90.00  90.00 P 1'21 1      4"
     cell = _cell_from_cryst1(line)

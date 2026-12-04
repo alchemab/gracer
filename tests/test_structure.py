@@ -17,6 +17,8 @@ The fixtures in tests/test_structures/ are unmodified RCSB entries:
 - 1AQK.cif.gz: human anti-tetanus-toxoid Fab (L lambda, H), whose light and
   heavy chains both start with pyroglutamate (PCA, a HETATM).
 - 1IEH.cif.gz: NMR ensemble of a single-domain VH (chain A), 10 models.
+- 3C08.pdb.gz: matuzumab Fab (L, H), in PDB format; REMARK 465 lists
+  unobserved CDR1 residues in both chains (L 26-27, H 26-31).
 """
 
 import gzip
@@ -24,6 +26,7 @@ import io
 import os
 import subprocess
 import sys
+import warnings
 from pathlib import Path
 
 import pytest
@@ -37,16 +40,10 @@ from gracer.cli import app
 from gracer.exceptions import GracerError, GracerWarning, SchemeError
 from gracer.models import DomainResult, SequenceResult
 from gracer.numbering.schemes import SCHEMES
-from gracer.structure import (
-    DOMAIN_OFFSET,
-    _carry_records,
-    _check_numberable,
-    _deposited,
-    _Missing,
-    _one_letter,
-    _read,
-    renumber,
-)
+from gracer.structure import DOMAIN_OFFSET, renumber
+from gracer.structure.core import _check_numberable
+from gracer.structure.deposited import _deposited, _Missing, _one_letter
+from gracer.structure.files import _carry_records, _read
 
 STRUCTURES = Path(__file__).parent / "test_structures"
 FV = STRUCTURES / "1FVC.cif.gz"
@@ -58,6 +55,7 @@ LISTED_GAP = STRUCTURES / "5IES.cif.gz"
 IGG = STRUCTURES / "1HZH.pdb.gz"
 PYROGLU = STRUCTURES / "1AQK.cif.gz"
 NMR = STRUCTURES / "1IEH.cif.gz"
+MATUZUMAB = STRUCTURES / "3C08.pdb.gz"
 
 runner = CliRunner()
 
@@ -200,10 +198,17 @@ class TestUnnumberedResidues:
 
 class TestMissingDensity:
     def test_break_inside_cdr_h3_is_reported(self):
-        result = renumber(GAPPED, scheme="chothia")
-        assert [(b.chain, b.domain, b.before, b.after) for b in result.chain_breaks] == [
-            ("H", 0, (96, " "), (106, " "))
-        ]
+        # 1FH5's deposited sequence lacks the residues too, so it cannot hold
+        # the break: the count comes from the residue numbers.
+        with pytest.warns(GracerWarning) as caught:
+            result = renumber(GAPPED, scheme="chothia")
+        notices = [str(w.message) for w in caught]
+        assert any("chain H: the full sequence" in n for n in notices)
+        assert any("1 chain break inside a domain" in n for n in notices)
+        assert [
+            (b.chain, b.domain, b.before, b.after, b.missing, b.missing_from)
+            for b in result.chain_breaks
+        ] == [("H", 0, (96, " "), (106, " "), 9, "numbering")]
         heavy = result.structure[0]["H"]
         assert (_at(heavy, 92), _at(heavy, 103)) == ("CYS", "TRP")
 
@@ -221,14 +226,98 @@ class TestMissingDensity:
         old = {(r.old_resseq, r.old_icode.strip()) for r in result.residues if r.chain == "L"}
         assert (27, "A") not in old
 
-    def test_unlisted_missing_residues_are_numbered_from_the_observed(self):
+    def test_insertion_codes_leave_only_the_distance_to_count_by(self):
+        """5IES is Kabat-numbered: its eight unobserved CDR-L1 residues are
+        27A-27H, so the jump from 27 to 30 says nothing; the CA atoms 15.8 A
+        apart need at least 4."""
         structure = _read(LISTED_GAP)
         structure.header["missing_residues"] = []
-        result = renumber(structure)
-        assert _at(result.structure[0]["L"], 28) == "LYS"
-        assert [(b.chain, b.before, b.after) for b in result.chain_breaks] == [
-            ("L", (27, " "), (30, " "))
+        structure.header["seqres"] = {}
+        with pytest.warns(GracerWarning, match=r"L 27-30 \(4, fewest the distance allows\)"):
+            result = renumber(structure)
+        assert [
+            (b.chain, b.before, b.after, b.missing, b.missing_from) for b in result.chain_breaks
+        ] == [("L", (27, " "), (30, " "), 4, "distance")]
+
+    @staticmethod
+    def _numbers(result):
+        return {
+            (m.chain, m.old_resseq, m.old_icode): (m.new_resseq, m.new_icode)
+            for m in result.residues
+            if m.domain is not None
+        }
+
+    @staticmethod
+    def _keep(tmp_path, keep):
+        with gzip.open(MATUZUMAB, "rt") as fh:
+            lines = [ln for ln in fh if keep(ln)]
+        path = tmp_path / "3c08.pdb"
+        path.write_text("".join(lines))
+        return path
+
+    def test_unlisted_break_is_counted_from_the_residue_numbers(self, tmp_path):
+        """3C08 with only its ATOM records. Numbered from the observed residues
+        alone, His H32 took IMGT 27, leaving the gap between it and Trp H33,
+        to which it is bonded; the jumps H 25-32 and L 25-28 count the
+        missing residues."""
+        path = self._keep(tmp_path, lambda ln: ln.startswith(("ATOM", "TER", "END")))
+        with pytest.warns(GracerWarning, match="2 chain breaks"):
+            result = renumber(path)
+        assert [
+            (b.chain, b.before, b.after, b.missing, b.missing_from) for b in result.chain_breaks
+        ] == [
+            ("L", (25, " "), (28, " "), 2, "numbering"),
+            ("H", (25, " "), (32, " "), 6, "numbering"),
         ]
+        assert _at(result.structure[0]["H"], 37) == "HIS"
+        assert self._numbers(result) == self._numbers(renumber(MATUZUMAB))
+
+    def test_mmcif_sequence_places_unlisted_missing_residues(self):
+        """With 5IES's missing residues unlisted, _pdbx_poly_seq_scheme's
+        sequence still places the eight in CDR-L1 (27A-27H)."""
+        structure = _read(LISTED_GAP)
+        structure.header["missing_residues"] = []
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            result = renumber(structure)
+        assert result.chain_breaks == []
+        assert self._numbers(result) == self._numbers(renumber(LISTED_GAP))
+
+    def test_seqres_places_unlisted_missing_residues(self, tmp_path):
+        path = self._keep(tmp_path, lambda ln: not ln.startswith("REMARK 465"))
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            result = renumber(path)
+        assert result.chain_breaks == []
+        assert self._numbers(result) == self._numbers(renumber(MATUZUMAB))
+        assert result.chains["H"].sequence == renumber(MATUZUMAB).chains["H"].sequence
+
+    def test_seqres_of_another_chain_is_ignored(self, tmp_path):
+        def swap(ln):
+            return ln[:11] + {"H": "L", "L": "H"}.get(ln[11], ln[11]) + ln[12:]
+
+        path = self._keep(tmp_path, lambda ln: not ln.startswith("REMARK 465"))
+        path.write_text("".join(swap(ln) if ln.startswith("SEQRES") else ln for ln in path.open()))
+        with pytest.warns(GracerWarning) as caught:
+            result = renumber(path)
+        notices = [str(w.message) for w in caught]
+        assert sorted(n[:7] for n in notices if "so it was not used" in n) == ["chain H", "chain L"]
+        assert any("2 chain breaks" in n for n in notices)
+        assert {b.chain for b in result.chain_breaks} == {"H", "L"}
+        assert _at(result.structure[0]["H"], 37) == "HIS"
+
+    def test_imgt_numbered_file_places_its_missing_residues_from_seqres(self, tmp_path):
+        """An IMGT-numbered file's numbers do not increase along the chain
+        (CDR3 runs 111A, 112A, 112), so REMARK 465 cannot place its missing
+        residues; SEQRES can, and renumbering it changes nothing."""
+        path = tmp_path / "imgt.pdb"
+        with pytest.warns(GracerWarning):  # REMARK 500/800 are dropped
+            renumber(MATUZUMAB).save(path)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            result = renumber(path)
+        assert result.chain_breaks == []
+        assert all(k[1:] == v for k, v in self._numbers(result).items())
 
     def test_out_of_order_numbering_keeps_the_observed_residues(self):
         # IMGT-numbered files run 112A, 112 in CDR3: residue numbers cannot
@@ -692,7 +781,7 @@ class TestCli:
     def test_warns_on_missing_density(self, tmp_path):
         result = runner.invoke(app, ["renumber", str(GAPPED), "-o", str(tmp_path / "o.cif")])
         assert result.exit_code == 0, result.output
-        assert "missing density" in result.stderr
+        assert "1 chain break inside a domain" in result.stderr
 
     def test_bad_output_extension(self, tmp_path):
         result = runner.invoke(app, ["renumber", str(FV), "-o", str(tmp_path / "o.txt")])
@@ -718,7 +807,7 @@ def test_structure_text_is_read_as_utf8_whatever_the_locale(tmp_path, suffix):
     data = "data_x\n_struct.title 'Ángstrom'\n".encode()
     path.write_bytes(gzip.compress(data) if suffix.endswith(".gz") else data)
     code = (
-        "import sys; from gracer.structure import _open\n"
+        "import sys; from gracer.structure.files import _open\n"
         "with _open(sys.argv[1], 'rt') as fh: print(fh.read().encode('unicode_escape').decode())"
     )
     env = dict(os.environ, LC_ALL="en_US.ISO8859-1", PYTHONUTF8="0")

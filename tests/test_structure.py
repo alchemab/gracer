@@ -29,6 +29,7 @@ import sys
 import warnings
 from pathlib import Path
 
+import numpy as np
 import pytest
 from Bio.PDB import MMCIFParser, PDBParser
 from Bio.PDB.Atom import Atom
@@ -42,7 +43,7 @@ from gracer.models import DomainResult, SequenceResult
 from gracer.numbering.schemes import SCHEMES
 from gracer.structure import DOMAIN_OFFSET, renumber
 from gracer.structure.core import _check_numberable
-from gracer.structure.deposited import _deposited, _Missing, _one_letter
+from gracer.structure.deposited import _deposited, _gap, _Missing, _one_letter
 from gracer.structure.files import _carry_records, _read
 
 STRUCTURES = Path(__file__).parent / "test_structures"
@@ -318,6 +319,23 @@ class TestMissingDensity:
             result = renumber(path)
         assert result.chain_breaks == []
         assert all(k[1:] == v for k, v in self._numbers(result).items())
+
+    def test_gap_without_a_full_backbone(self):
+        """A model with CA atoms only (coarse-grained) is judged by CA-CA
+        distance; one without CA atoms gets no minimum; one without backbone
+        atoms has no break to find."""
+
+        def residue(n, **atoms):
+            r = Residue((" ", n, " "), "GLY", " ")
+            for name, xyz in atoms.items():
+                r.add(Atom(name, np.array(xyz, "f"), 0.0, 1.0, " ", name, n, name[0]))
+            return r
+
+        ca = residue(1, CA=(0, 0, 0))
+        assert _gap(ca, residue(2, CA=(3.8, 0, 0))) is None
+        assert _gap(ca, residue(2, CA=(11.0, 0, 0))) == (11.0, 2)
+        assert _gap(residue(1, CB=(0, 0, 0)), residue(2, CB=(9.0, 0, 0))) is None
+        assert _gap(residue(1, C=(0, 0, 0)), residue(2, N=(3.0, 0, 0))) == (3.0, 0)
 
     def test_out_of_order_numbering_keeps_the_observed_residues(self):
         # IMGT-numbered files run 112A, 112 in CDR3: residue numbers cannot

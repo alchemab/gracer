@@ -3,7 +3,8 @@ name: Publish to PyPI
 # Publishing a GitHub release uploads that tag's sdist and wheel to PyPI. PyPI
 # trusts this workflow through trusted publishing (OIDC), so there is no API
 # token: the pypi.org project names this repository, this file and the `pypi`
-# environment, and accepts uploads from nothing else.
+# environment, and accepts uploads from nothing else. After the upload it runs
+# docker.yml, which pushes the release's image to ghcr.io.
 on:
   release:
     types: [published]
@@ -21,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -68,12 +69,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           python-version: "3.12"
 
@@ -115,3 +116,12 @@ jobs:
           path: dist/
 
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  # The Docker image of the same tag, only once that tag has passed the checks
+  # above and reached PyPI, so every image has a matching PyPI release.
+  docker:
+    needs: publish
+    uses: ./.github/workflows/docker.yml
+    permissions:
+      contents: read
+      packages: write

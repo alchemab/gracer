@@ -664,17 +664,34 @@ def _fan_out(
     return ig, tcr
 
 
+def _receptor(gene: str) -> str | None:
+    """The receptor of a gene named in IMGT's scheme, "Ig" (IGHV1-2*01) or
+    "TCR" (TRAV12-2*01); None for any other name (a custom FASTA's)."""
+    m = _GENE_PREFIX.match(gene)
+    if m is None:
+        return None
+    return "Ig" if m.group(1).startswith("IG") else "TCR"
+
+
 def _merge_ig_tcr(
     ig: dict[str, _R],
     tcr: dict[str, _R],
     has_v: Callable[[_R], bool],
     v_identity: Callable[[_R], float],
+    v_gene: Callable[[_R], str],
 ) -> dict[str, _R]:
     """Per sequence, the Ig or TCR result with the higher V identity; Ig wins
-    ties. Results without a V hit are dropped."""
-    merged = {seq_id: r for seq_id, r in ig.items() if has_v(r)}
+    ties. Results without a V hit are dropped, and so are results whose V gene
+    belongs to the other receptor: both passes search the same V database, so
+    a TCR read ties on V in the Ig pass, whose J and D searches then draw on
+    IG genes alone (a TRAJ read came back IGKJ, or with no J)."""
+
+    def keep(r: _R, seqtype: str) -> bool:
+        return has_v(r) and _receptor(v_gene(r)) in (seqtype, None)
+
+    merged = {seq_id: r for seq_id, r in ig.items() if keep(r, "Ig")}
     for seq_id, r in tcr.items():
-        if not has_v(r):
+        if not keep(r, "TCR"):
             continue
         existing = merged.get(seq_id)
         if existing is None or v_identity(r) > v_identity(existing):
@@ -797,6 +814,7 @@ def run_igblastp(
         tcr_qrs,
         has_v=lambda qr: bool(qr.v_hits),
         v_identity=lambda qr: qr.v_hits[0].pident,
+        v_gene=lambda qr: _parse_species_gene(qr.v_hits[0].sseqid)[1],
     )
 
     def _v_chain(qr: _QueryResult) -> str:
@@ -1092,6 +1110,7 @@ def run_igblastn(
         tcr_rows,
         has_v=lambda row: bool(row.get("v_call", "").strip()),
         v_identity=_identity,
+        v_gene=lambda row: _parse_species_gene(row.get("v_call", "").split(",")[0])[1],
     )
 
     if restrict:

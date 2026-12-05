@@ -80,6 +80,37 @@ def test_run_igblastp_splits_cdr3_at_the_alignment_ends():
     assert d.j_region == "FDYWGQGTLVTVSS"
 
 
+def _trb_read() -> str:
+    """Human TRBV20-1*01 + N + TRBJ2-7*01 from the test database's own
+    nucleotide germlines, J in frame with V."""
+    import json
+
+    from Bio.Seq import Seq
+
+    from gracer import paths
+
+    db = json.loads(paths.GERMLINE_JSON.read_text())
+    v = db["V_nt"]["B"]["Homo sapiens"]["TRBV20-1*01"].upper()
+    j = db["J_nt"]["B"]["Homo sapiens"]["TRBJ2-7*01"].upper()
+    # TRBJ2-7's codons start one base in (c|TCC|TAC|GAG: SYEQY...).
+    mid = "GGGACAGGG"
+    mid += "G" * (-(len(v) + len(mid) + 1) % 3)
+    read = v + mid + j
+    assert "*" not in str(Seq(read[: len(read) // 3 * 3]).translate())
+    return read
+
+
+@pytest.mark.usefixtures("igblastn_ready")
+def test_run_igblastn_takes_a_tcr_read_from_the_tcr_pass():
+    """The Ig pass ties on a TCR read's V (both passes search one V database)
+    and finds only IG J genes; the TCR pass's call is the one kept."""
+    [result] = run_igblastn([("trb", _trb_read())], species=["Homo sapiens"])
+    domain = result.domains[0]
+    assert domain.chain_type == "B"
+    assert domain.v_call.split(",")[0].startswith("TRBV20-1")
+    assert domain.j_call.split(",")[0].startswith("TRBJ2-7")
+
+
 @pytest.mark.usefixtures("igblastn_ready")
 def test_run_igblastn_reports_cdr3_and_junction():
     """End-to-end: a simulated human IGH read (AIRRship, IGHV1-18 / IGHJ5,

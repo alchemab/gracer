@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from gracer.annotation.igblast import _airr_row_to_domain, _organism
+from gracer.annotation.igblast import _airr_row_to_domain, _merge_ig_tcr, _organism
 from gracer.models import DomainResult
 
 # Neither the network nor the test database (see conftest.build_database).
@@ -871,3 +871,46 @@ class TestPassesFollowTheDatabase:
 
         igblast._fan_out([("0", "QVQLVQSG")], 1, ".faa", restrict, run_once, available=available)
         assert ran == passes
+
+
+# ── Ig / TCR pass merge ──────────────────────────────────────────────────────
+
+
+def _row(v: str, identity: str = "100", j: str = "") -> dict[str, str]:
+    return {"v_call": f"Homo_sapiens_{v}", "v_identity": identity, "j_call": j}
+
+
+def _merge(ig, tcr):
+    return _merge_ig_tcr(
+        ig,
+        tcr,
+        has_v=lambda r: bool(r["v_call"]),
+        v_identity=lambda r: float(r["v_identity"]),
+        v_gene=lambda r: r["v_call"].split(",")[0].removeprefix("Homo_sapiens_"),
+    )
+
+
+def test_each_pass_keeps_only_its_own_receptors_v_genes():
+    """Both passes search one V database, so a TCR read ties on V in the Ig
+    pass, whose J came from IG genes alone: the TCR pass must win it."""
+    ig = {
+        "tcr": _row("TRBV20-1*01", j="Homo_sapiens_IGKJ2*01"),
+        "ig": _row("IGHV3-23*01", j="Homo_sapiens_IGHJ4*02"),
+    }
+    tcr = {
+        "tcr": _row("TRBV20-1*01", j="Homo_sapiens_TRBJ2-7*01"),
+        "ig": _row("IGHV3-23*01", j=""),
+    }
+    merged = _merge(ig, tcr)
+    assert merged["tcr"] is tcr["tcr"]
+    assert merged["ig"] is ig["ig"]
+
+
+def test_genes_outside_imgt_naming_keep_the_identity_rule():
+    """A custom FASTA's names say nothing of the receptor: higher V identity
+    wins, Ig on a tie, as before."""
+    ig = {"a": _row("myV1"), "b": _row("myV1", "90")}
+    tcr = {"a": _row("myV1"), "b": _row("myV2", "95")}
+    merged = _merge(ig, tcr)
+    assert merged["a"] is ig["a"]
+    assert merged["b"] is tcr["b"]

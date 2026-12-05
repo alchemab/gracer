@@ -14,7 +14,13 @@ from pathlib import Path
 
 import pytest
 
-from gracer.annotation.igblast import _airr_row_to_domain, _merge_ig_tcr, _organism
+from gracer.annotation.igblast import (
+    _airr_row_to_domain,
+    _igblastn_chain,
+    _merge_ig_tcr,
+    _organism,
+    _tra_or_trd,
+)
 from gracer.models import DomainResult
 
 # Neither the network nor the test database (see conftest.build_database).
@@ -914,3 +920,28 @@ def test_genes_outside_imgt_naming_keep_the_identity_rule():
     merged = _merge(ig, tcr)
     assert merged["a"] is ig["a"]
     assert merged["b"] is tcr["b"]
+
+
+# ── TRA / TRD from the J ─────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("chain", "j_gene", "expected"),
+    [
+        ("A", "TRDJ1*01", "D"),  # a shared TRAVx/DVy V, IgBLAST said TRA
+        ("D", "TRAJ47*01", "A"),
+        ("A", "TRAJ47*01", "A"),
+        ("A", "", "A"),  # no J call: the V's locus stands
+        ("B", "TRDJ1*01", "B"),  # only TRA and TRD share V genes
+        ("H", "IGHJ4*02", "H"),
+    ],
+)
+def test_tra_or_trd_follows_the_j(chain, j_gene, expected):
+    assert _tra_or_trd(chain, j_gene) == expected
+
+
+def test_igblastn_chain_reads_the_j_call():
+    row = {"locus": "TRA", "j_call": "Homo_sapiens_TRDJ1*01,Homo_sapiens_TRDJ1*02"}
+    assert _igblastn_chain(row) == "D"
+    assert _igblastn_chain({"locus": "TRA", "j_call": ""}) == "A"
+    assert _igblastn_chain({"locus": "", "j_call": ""}) == ""

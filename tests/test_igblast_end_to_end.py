@@ -100,6 +100,50 @@ def _trb_read() -> str:
     return read
 
 
+def _trd_read_on_a_shared_v() -> str:
+    """Human TRAV14/DV4*01 (a V gene TRA and TRD share) + N + TRDJ1*01."""
+    import json
+
+    from Bio.Seq import Seq
+
+    from gracer import paths
+
+    db = json.loads(paths.GERMLINE_JSON.read_text())
+    v = db["V_nt"]["D"]["Homo sapiens"]["TRAV14/DV4*01"].upper()
+    j = db["J_nt"]["D"]["Homo sapiens"]["TRDJ1*01"].upper()
+    # TRDJ1's codons start two bases in (ac|ACC|GAT|AAA: TDKLI...).
+    mid = "GGGACAGGG"
+    mid += "G" * (-(len(v) + len(mid) + 2) % 3)
+    read = v + mid + j
+    assert "*" not in str(Seq(read[: len(read) // 3 * 3]).translate())
+    return read
+
+
+@pytest.mark.usefixtures("igblastn_ready")
+def test_run_igblastn_names_tra_or_trd_by_the_j():
+    """IgBLAST names the locus from the V, TRA for a shared TRAVx/DVy gene;
+    the TRDJ makes it a TRD read."""
+    [result] = run_igblastn([("trd", _trd_read_on_a_shared_v())], species=["Homo sapiens"])
+    domain = result.domains[0]
+    assert domain.j_call.split(",")[0].startswith("TRDJ1")
+    assert domain.chain_type == "D"
+    # restrict sees the same chain.
+    [kept] = run_igblastn([("trd", _trd_read_on_a_shared_v())], restrict={"D"})
+    assert kept.domains and kept.domains[0].chain_type == "D"
+
+
+@pytest.mark.usefixtures("igblastp_ready")
+def test_run_igblastp_names_tra_or_trd_by_the_j():
+    from Bio.Seq import Seq
+
+    nt = _trd_read_on_a_shared_v()
+    aa = str(Seq(nt[: len(nt) // 3 * 3]).translate())
+    [result] = run_igblastp([("trd", aa)], species=["Homo sapiens"])
+    domain = result.domains[0]
+    assert domain.j_call.split(",")[0].startswith("TRDJ1")
+    assert domain.chain_type == "D"
+
+
 @pytest.mark.usefixtures("igblastn_ready")
 def test_run_igblastn_takes_a_tcr_read_from_the_tcr_pass():
     """The Ig pass ties on a TCR read's V (both passes search one V database)

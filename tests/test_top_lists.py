@@ -88,10 +88,23 @@ def test_lists_rank_distinct_genes_best_first():
     assert len(d.v_call_top) == 4
     assert 1 <= len(d.j_call_top) <= 4
     for top in (d.v_call_top, d.j_call_top):
-        scores = [s for _, _, s in top]
-        assert scores == sorted(scores, reverse=True)
         genes = [a.split("*")[0] for _, a, _ in top]
         assert len(set(genes)) == len(genes)
+
+
+def test_lists_rank_by_the_call_score_and_report_identity():
+    """The call score orders the list; each entry reports its identity, which
+    need not fall along it."""
+    names = [("sp", "V1*01"), ("sp", "V2*01"), ("sp", "V3*01")]
+    score = np.array([[50, 70, 60]])
+    ident = np.array([[0.95, 0.90, 0.92]])
+    assert _top_germlines(score, names, 3, ident) == [
+        [("sp", "V2*01", 0.90), ("sp", "V3*01", 0.92), ("sp", "V1*01", 0.95)]
+    ]
+    # Germlines the score leaves out (-1, not scored) are never listed.
+    assert _top_germlines(np.array([[50, -1, 60]]), names, 3, ident) == [
+        [("sp", "V3*01", 0.92), ("sp", "V1*01", 0.95)]
+    ]
 
 
 def test_each_list_starts_with_its_call():

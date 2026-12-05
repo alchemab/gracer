@@ -246,9 +246,11 @@ class TestDGeneCall:
     # Exact forward-frame translations of human IGHD genes.
     D_A = "GYSSGWY"  # IGHD6-19*01, frame 1
     D_B = "YYYDSSGYYY"  # IGHD3-22*01, frame 2
-    # Planted CDR3s end in N + IGHJ4's FDY. A D ending in Y right before FDY
-    # would lose that Y to IGHJ4, whose CDR3 head is YFDY.
-    J = "GFDY"
+    # Planted CDR3s end in N (G) + IGHJ4's whole CDR3 head, YFDY, so J is
+    # IGHJ4 though the scaffold's FWR4 is IGHJ6's: the J call scores the head,
+    # and on FDY alone IGHJ6's (...YYGMDV) fits D_B's YYY + G better. The G
+    # keeps D_B's last Y from going to IGHJ4.
+    J = "GYFDY"
 
     def _number(self, body: str):
         return number([_vh_with_cdr3_body(body)], ncpu=1, assign_d_gene=True)[0].domains[0]

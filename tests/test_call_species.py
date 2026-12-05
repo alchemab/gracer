@@ -174,23 +174,17 @@ def _spec_for(domain, seq, imgt_state_vector):
     return _DomainSpec(sv, seq, domain.chain_type, "")
 
 
-# PLAbDab-nano VHHs whose V ties a human with an alpaca allele.
-_HUMAN_J_VHH = (
-    "EVQLVESGGGLVQPGGSLRLSCAASGFTFDDYAMSWVRQAPGKGLEWIGRMYNNGRTSYNPSLKSLVTISRDNSKNTLY"
-    "LQMNSLRAEDTATYYCARDNLGYRPSENLYGMDVWGQGTTVTVSS"
-)
+# A PLAbDab-nano VHH whose V ties a human with an alpaca allele, and whose J is
+# alpaca's: name order alone would put the human allele first.
 _ALPACA_J_VHH = (
-    "EVQLEESGGGLVRPGGSLRLSCAASGFPFSKYFMSWVRQAPGKGLEWVSTISASGNYETYTESVKGRFTIARDNAKNTLY"
-    "LQMNSLKPEDTAVYYCAKGSWARDMTRGQGTQVTVSS"
+    "QVQLVETGGGLVQPGGSLRLSCTASGFIFSANQMNWVRQAPGKGLEWLSGISTRGDTTSYADSVKGRFTISRDNAKNTLY"
+    "LQMNSLQPDDTAVYFCARVCIRGPEPKLRCDDWGQGTQVTVSS"
 )
 
 
 @pytest.mark.parametrize(
     ("seq", "species", "j_call", "j_mismatch"),
-    [
-        (_HUMAN_J_VHH, HS, "IGHJ6*01,IGHJ6*02", 0),
-        (_ALPACA_J_VHH, VP, "IGHJ4*01,IGHJ6*01", 2),
-    ],
+    [(_ALPACA_J_VHH, VP, "IGHJ4*01", 1)],
 )
 def test_a_v_tie_across_species_takes_the_species_of_its_j(seq, species, j_call, j_mismatch):
     """J is searched in every species the V call ties across, and the species
@@ -204,7 +198,7 @@ def test_a_v_tie_across_species_takes_the_species_of_its_j(seq, species, j_call,
     for sp in (HS, VP):
         mine = [a for a, s in zip(alleles, v_species) if s == sp]
         assert mine == sorted(mine)
-    assert (d.j_call, d.j_call_species) == (j_call, f"{species},{species}")
+    assert (d.j_call, d.j_call_species) == (j_call, ",".join([species] * len(j_call.split(","))))
     assert d.germlines["j_aa_mismatch"] == j_mismatch
 
 

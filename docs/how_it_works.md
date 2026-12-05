@@ -297,14 +297,17 @@ from `runner/domains.py` before the scheme numbers the domain):
   since IMGT puts length variation in the CDRs; a real one puts a whole
   framework out of register and gains far more.
 - Layouts that empty a CDR the allele has are not considered. Every allele
-  tied for the call must give the same layout, the call must be at least 75%
-  identical, and at most four residues the aligner left out may be added.
+  tied for the call must give the same layout, some allele must be at least
+  75% identical, and at most four residues the aligner left out may be added.
 
 Every domain gets a V-only call for this, whether or not germlines are
 requested, so numbering does not depend on `assign_germline`
 (`annotation.germline.v_layout_alleles`). Domains whose filled IMGT states
-1–104 already match their best allele over their span are settled in numpy;
-only the rest run the transfer.
+1–104 already match their most identical allele over their span are settled
+in numpy, on identity alone. Only the rest get the V call's score
+([Germline assignment](#germline-assignment)) and run the transfer, with the
+alleles tied for that call. Scoring every domain instead added about 12% to
+`nw` numbering time and changed the numbering of 18 of 184k real domains.
 
 ### Germline assignment
 
@@ -322,7 +325,43 @@ the default `exclude_partial: 5prime` drops those IMGT flags as 5′-partial (se
 [build-config.md](build-config.md#writing-a-build-config)), and scoring over
 the read's span covers unflagged ones.
 
-Every allele tied for the highest identity goes into the call, comma-separated
+Identity is what a call reports, not what chooses it.
+
+- **V alleles** are ranked by BLOSUM62 over the best-scoring stretch of IMGT
+  1–108 in the read's numbered row. A residue opposite a gap on either side
+  scores −8, and the stretch is the highest-summing run of consecutive
+  positions. Badly fitting ends (a trimmed or mutated 3′ end, FR1 primer
+  residues) drop out, as in a local alignment, without realigning.
+- **J alleles** are ranked by identity over their rows extended with the CDR3
+  residues each J contributes (the `J_cdr3` section), back to IMGT 112. The
+  stored J rows keep only IMGT 115–128. That is not enough to tell apart
+  genes that share FWR4 (IGHJ1, J4 and J5) once the head is mutated, or
+  mouse TRGJ genes.
+
+Identity alone favours an allele whose germline ends early. A read residue
+opposite its gap counts for no allele, while it can mismatch any allele that
+has a residue there. Identity also weighs a conservative substitution like a
+radical one.
+
+The BLOSUM62 ranking matched igblastp's (blastp, BLOSUM62, gap 11/1) on
+simulated IGH reads, so realigning adds nothing. On reads with known alleles
+(AIRRship human IGH, 10–15% / >20% mutation), V allele accuracy rose from
+66% / 36% to 76% / 49%, and J gene accuracy from 71% / 44% to 88% / 66%.
+Scoring gave 1/k credit to a call spanning k genes, with germlines of
+identical protein counted as one. On real human heavy, kappa and lambda
+reads, the new calls agree more often with igblastn's nucleotide calls on
+the same database. The losses are small: under one point of V allele
+accuracy on simulated TRB and on real mouse heavy chains, and 1.5 points
+of agreement on human lambda reads at 80–90% V identity.
+
+Scoring every pair exactly would cost about 60 times the identity pass. So
+each germline first gets an upper bound from six column blocks: a block's
+full sum where a stretch crosses it, its positive part where a stretch ends
+in it. The few germlines with the best bounds are then scored exactly, and
+only those whose bound reaches their score are scored too. The result
+equals the full scan.
+
+Every allele tied for the best score goes into the call, comma-separated
 in allele-name order, and `*_call_species` gives each allele's species in the
 same order. The first allele of the call is the reference for every
 single-value column: its mismatch count and mutation list are reported, and J,

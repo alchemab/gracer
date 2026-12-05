@@ -344,7 +344,7 @@ class DomainResult:
 
     # ── Top germlines (top_germlines) ─────────────────────────────────────
     # The best V / J genes, best first, scored as the call is, each once and
-    # named by its best allele: (species, allele, identity). Equal identities
+    # named by its best allele: (species, allele, identity). Equal scores
     # go in allele-name order, so a gene whose alleles tie is named by the
     # first of them and each list starts with its call's first allele. J
     # ranks within the V call's species, as j_call does. None when not

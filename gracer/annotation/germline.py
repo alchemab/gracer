@@ -846,7 +846,7 @@ _V_GAP_SCORE = -8
 # Column blocks of the upper bound that spares most germlines the exact scan.
 _V_SCORE_BLOCKS = 6
 # Germlines scored exactly per read before the bound prunes the rest.
-_V_SCORE_SEEDS = 4
+_V_SCORE_SEEDS = 1
 
 # BLOSUM62 (Henikoff & Henikoff 1992), rows and columns in _BLOSUM62_LETTERS
 # order. Written out rather than loaded from Biopython, which pool workers do
@@ -880,9 +880,9 @@ _BLOSUM62 = (
 )
 
 _blosum: tuple[Any, Any] | None = None
-# Per (germline key, species subset): the germlines' residue codes and one-hot
-# rows over them, for _v_call_scores.
-_v_score_cache: dict[Any, tuple[Any, Any]] = {}
+# Per (germline key, species subset): what _v_call_scores needs of the
+# germlines (see _v_score_germlines).
+_v_score_cache: dict[Any, dict[str, Any]] = {}
 
 
 def _blosum62() -> tuple[Any, Any]:
@@ -903,20 +903,56 @@ def _blosum62() -> tuple[Any, Any]:
     return _blosum
 
 
-def _v_score_germlines(matrix: Any, cache_key: Any = None) -> tuple[Any, Any]:
-    """``(codes, one_hot)`` of a V germline matrix over IMGT 1-108: each
-    residue's row in the BLOSUM table, and each germline one-hot over them,
-    (n, 108 * table size) float32."""
+def _v_score_germlines(
+    matrix: Any, names: list[tuple[str, str]], cache_key: Any = None
+) -> dict[str, Any]:
+    """What _v_call_scores needs of a V germline matrix, cached per
+    ``cache_key``: ``codes``, each residue of IMGT 1-108 as its row in the
+    BLOSUM table; ``blocks``, per column block the (column, letter) pairs some
+    germline carries and the germlines' one-hot over them, transposed
+    ((pairs, n) float32; a letter no germline has at a column would only
+    multiply zeros); and ``gene_of``, each germline's gene as an integer."""
     cached = _v_score_cache.get(cache_key) if cache_key is not None else None
     if cached is not None:
         return cached
     code, table = _blosum62()
     codes = code[matrix[:, :_V_SCORE_COLS]]
-    one_hot = (codes[:, :, None] == np.arange(len(table))).reshape(len(matrix), -1)
-    out = (codes, one_hot.astype(np.float32))
+    edges = np.linspace(0, _V_SCORE_COLS, _V_SCORE_BLOCKS + 1).astype(int)
+    blocks = []
+    for lo, hi in zip(edges, edges[1:]):
+        one_hot = codes[:, lo:hi, None] == np.arange(len(table))  # (n, width, letters)
+        cols, letters = np.nonzero(one_hot.any(axis=0))
+        onehot_t = one_hot[:, cols, letters].T.astype(np.float32)
+        blocks.append((cols + lo, letters, np.ascontiguousarray(onehot_t)))
+    gene_of = np.unique([allele.split("*")[0] for _, allele in names], return_inverse=True)[1]
+    out = {"codes": codes, "blocks": blocks, "gene_of": gene_of}
     if cache_key is not None:
         _v_score_cache[cache_key] = out
     return out
+
+
+def _scored_identities(query_arr: Any, matrix: Any, score: Any) -> Any:
+    """:func:`_identities` for the germlines ``score`` scored (0 or more),
+    -1 for the rest: the only ones a call or top list can name, so the full
+    (n_queries, n_germlines) identity pass is not needed beside the score.
+    Pair by pair, which also beats _identities' one-hot product outright when
+    there are few germlines (J)."""
+    ident = np.full(score.shape, -1.0)
+    qi, gi = np.nonzero(score >= 0)
+    if not len(qi):
+        return ident
+    observed = query_arr != ord("-")
+    n_states = observed.shape[1]
+    first = observed.argmax(axis=1)
+    last = n_states - 1 - observed[:, ::-1].argmax(axis=1)
+    states = np.arange(n_states)
+    span = (states >= first[:, None]) & (states <= last[:, None])
+    germ = matrix[gi]
+    counted = span[qi] & (germ != ord("-"))
+    matches = (counted & (query_arr[qi] == germ)).sum(axis=1)
+    in_span = counted.sum(axis=1)
+    ident[qi, gi] = np.where(in_span > 0, matches / np.maximum(in_span, 1), 0.0)
+    return ident
 
 
 def _stretch_scores(query_codes: Any, germ_codes: Any, qi: Any, gi: Any) -> Any:
@@ -949,26 +985,24 @@ def _v_call_scores(
     than identity, so each germline first gets an upper bound: per block of
     columns, its full sum (a stretch crossing the block takes all of it) and
     its positive part (a stretch ending inside it takes at most that), chained
-    as Kadane chains columns. A few germlines with the best bounds are then
-    scored exactly, setting the score the ``n_genes``-th best gene reaches at
-    least, and only germlines whose bound reaches it are scored too.
+    as Kadane chains columns. The germline(s) with the best bound
+    (``_V_SCORE_SEEDS``, more for a top list) are then scored exactly, setting
+    the score the ``n_genes``-th best gene reaches at least, and only
+    germlines whose bound reaches it are scored too.
     """
     n = len(query_arr)
     scores = np.full((n, len(matrix)), -1, dtype=np.int32)
     if n == 0 or len(matrix) == 0:
         return scores
     code, table = _blosum62()
-    germ_codes, germ_one_hot = _v_score_germlines(matrix, cache_key)
+    germ = _v_score_germlines(matrix, names, cache_key)
+    germ_codes = germ["codes"]
     query_codes = code[query_arr[:, :_V_SCORE_COLS]]
-    size = len(table)
-    # Per query column and letter, the score each letter would get: the
-    # germline's one-hot rows pick it out, one matrix product per block.
-    col_scores = table[query_codes].astype(np.float32)  # (n, cols, size)
-    edges = np.linspace(0, _V_SCORE_COLS, _V_SCORE_BLOCKS + 1).astype(int)
     bound = entering = None
-    for lo, hi in zip(edges, edges[1:]):
-        block = col_scores[:, lo:hi].reshape(n, -1)
-        onehot_t = germ_one_hot[:, lo * size : hi * size].T
+    for cols, letters, onehot_t in germ["blocks"]:
+        # Per (column, letter) a germline may carry, the score the query's
+        # residue there gets; the germlines' one-hot rows sum their own.
+        block = table[query_codes[:, cols], letters].astype(np.float32)
         full = block @ onehot_t
         positive = np.maximum(block, 0) @ onehot_t
         ending = positive if entering is None else np.maximum(positive, entering + positive)
@@ -977,13 +1011,16 @@ def _v_call_scores(
     assert bound is not None
     rows = np.arange(n)
     seeds = min(len(matrix), max(_V_SCORE_SEEDS, 2 * n_genes))
-    seed = np.argpartition(-bound, seeds - 1, axis=1)[:, :seeds]
+    if seeds == 1:
+        seed = bound.argmax(axis=1)[:, None]
+    else:
+        seed = np.argpartition(-bound, seeds - 1, axis=1)[:, :seeds]
     qi = np.repeat(rows, seeds)
     gi = seed.ravel()
     scores[qi, gi] = _stretch_scores(query_codes, germ_codes, qi, gi)
     # The n_genes-th best gene's score among those scored so far; a gene not
     # scored yet can only enter the top above it.
-    gene_of = np.unique([allele.split("*")[0] for _, allele in names], return_inverse=True)[1]
+    gene_of = germ["gene_of"]
     if n_genes <= 1:
         floor = scores.max(axis=1)
     else:
@@ -1161,8 +1198,8 @@ def _record_calls(
 _J_CALL_FIRST_COL = 111
 
 
-def _j_call_rows(chain_type: str) -> tuple[Any, Any]:
-    """``(matrix, nongap)`` of ``_germline_np[("J", chain_type)]`` with each
+def _j_call_rows(chain_type: str) -> Any:
+    """The matrix of ``_germline_np[("J", chain_type)]`` with each
     allele's ``J_cdr3`` head written back over IMGT 112-117, built on first
     use; the stored rows themselves (and so mismatch counts, mutation lists
     and the junction mask) are unchanged. A database without ``J_cdr3`` gets
@@ -1178,8 +1215,7 @@ def _j_call_rows(chain_type: str) -> tuple[Any, Any]:
             for col, residue in zip(cols, reversed(head)):
                 matrix[i, col] = ord(residue)
         entry["call_matrix"] = matrix
-        entry["call_nongap"] = (matrix != ord("-")).astype(np.float32)
-    return entry["call_matrix"], entry["call_nongap"]
+    return entry["call_matrix"]
 
 
 def _assign_j_genes(
@@ -1199,9 +1235,7 @@ def _assign_j_genes(
     if j_data is None:
         return
     _junction("J", chain_type)  # builds j_data["junction"] on first use
-    call_matrix, call_nongap = _j_call_rows(chain_type)
-    encoding = _encoding(j_data["matrix"], ("J", chain_type))
-    call_encoding = _encoding(call_matrix, ("J call", chain_type))
+    call_matrix = _j_call_rows(chain_type)
     for v_species, pairs in j_groups_by_species.items():
         mask = _species_mask(("J", chain_type), list(v_species))
         if not mask.any():
@@ -1209,8 +1243,15 @@ def _assign_j_genes(
             # than an identity-0 allele from another species.
             continue
         q = query_arr[[li for li, _ in pairs]]
-        ident = np.where(mask, _identities(q, j_data["matrix"], j_data["nongap"], encoding), -1.0)
-        score = np.where(mask, _identities(q, call_matrix, call_nongap, call_encoding), -1.0)
+        # A dozen or so J germlines: comparing directly beats the one-hot
+        # product _identities uses, whose cost is building the query's one-hot.
+        wanted = np.broadcast_to(np.where(mask, 0, -1), (len(q), len(mask)))
+        score = _scored_identities(q, call_matrix, wanted)
+        # Identity on the stored rows is reported for the call, and for the
+        # top list's entries when there is one.
+        if not top_germlines:
+            wanted = np.where(score == score.max(axis=1)[:, None], score, -1)
+        ident = _scored_identities(q, j_data["matrix"], wanted)
         _record_calls(
             "j", q, [g for _, g in pairs], results, ident, j_data, mutations, top_germlines, score
         )
@@ -1316,13 +1357,12 @@ def _batch_germline_assignment(
         v["names"] = [v_data["names"][i] for i in rows]
         v["junction"] = _junction("V", chain_type)[rows]
         v_key = (("V", chain_type), frozenset(allowed_species))
-        v_encoding = _encoding(v["matrix"], v_key)
 
         for chunk_start in range(0, len(indices), _chunk):
             chunk_idx = indices[chunk_start : chunk_start + _chunk]
             query_arr = _build_state_matrix([domain_data[i] for i in chunk_idx])
-            ident = _identities(query_arr, v["matrix"], v["nongap"], v_encoding)
             score = _v_call_scores(query_arr, v["matrix"], v["names"], top_germlines, v_key)
+            ident = _scored_identities(query_arr, v["matrix"], score)
             v_hits = _record_calls(
                 "v", query_arr, chunk_idx, results, ident, v, mutations, top_germlines, score
             )

@@ -357,9 +357,10 @@ of agreement on human lambda reads at 80–90% V identity.
 Scoring every pair exactly would cost about 60 times the identity pass. So
 each germline first gets an upper bound from six column blocks: a block's
 full sum where a stretch crosses it, its positive part where a stretch ends
-in it. The few germlines with the best bounds are then scored exactly, and
-only those whose bound reaches their score are scored too. The result
-equals the full scan.
+in it. The germline with the best bound is then scored exactly, and only
+those whose bound reaches its score are scored too. Only the germlines a
+call can name get their identity computed. The result equals the full scan,
+and germline assignment runs as fast as it did on identity alone.
 
 Every allele tied for the best score goes into the call, comma-separated
 in allele-name order, and `*_call_species` gives each allele's species in the

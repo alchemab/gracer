@@ -17,6 +17,7 @@ import numpy as np
 from ..numbering import MATCH, StateVector
 from ..numbering.germline_layout import _INNER, _RIGHT, _V_LAST
 from ..paths import GERMLINE_JSON, HMM_DIR
+from .blosum62 import LETTERS, blosum62
 
 if TYPE_CHECKING:
     from ..models import GermlinesDict
@@ -848,59 +849,27 @@ _V_SCORE_BLOCKS = 6
 # Germlines scored exactly per read before the bound prunes the rest.
 _V_SCORE_SEEDS = 1
 
-# BLOSUM62 (Henikoff & Henikoff 1992), rows and columns in _BLOSUM62_LETTERS
-# order. Written out rather than loaded from Biopython, which pool workers do
-# not import (tests/test_germline_v_score.py checks it against Biopython's).
-_BLOSUM62_LETTERS = "ARNDCQEGHILKMFPSTWYVBZX*"
-_BLOSUM62 = (
-    " 4 -1 -2 -2  0 -1 -1  0 -2 -1 -1 -1 -1 -2 -1  1  0 -3 -2  0 -2 -1  0 -4",  # A
-    "-1  5  0 -2 -3  1  0 -2  0 -3 -2  2 -1 -3 -2 -1 -1 -3 -2 -3 -1  0 -1 -4",  # R
-    "-2  0  6  1 -3  0  0  0  1 -3 -3  0 -2 -3 -2  1  0 -4 -2 -3  3  0 -1 -4",  # N
-    "-2 -2  1  6 -3  0  2 -1 -1 -3 -4 -1 -3 -3 -1  0 -1 -4 -3 -3  4  1 -1 -4",  # D
-    " 0 -3 -3 -3  9 -3 -4 -3 -3 -1 -1 -3 -1 -2 -3 -1 -1 -2 -2 -1 -3 -3 -2 -4",  # C
-    "-1  1  0  0 -3  5  2 -2  0 -3 -2  1  0 -3 -1  0 -1 -2 -1 -2  0  3 -1 -4",  # Q
-    "-1  0  0  2 -4  2  5 -2  0 -3 -3  1 -2 -3 -1  0 -1 -3 -2 -2  1  4 -1 -4",  # E
-    " 0 -2  0 -1 -3 -2 -2  6 -2 -4 -4 -2 -3 -3 -2  0 -2 -2 -3 -3 -1 -2 -1 -4",  # G
-    "-2  0  1 -1 -3  0  0 -2  8 -3 -3 -1 -2 -1 -2 -1 -2 -2  2 -3  0  0 -1 -4",  # H
-    "-1 -3 -3 -3 -1 -3 -3 -4 -3  4  2 -3  1  0 -3 -2 -1 -3 -1  3 -3 -3 -1 -4",  # I
-    "-1 -2 -3 -4 -1 -2 -3 -4 -3  2  4 -2  2  0 -3 -2 -1 -2 -1  1 -4 -3 -1 -4",  # L
-    "-1  2  0 -1 -3  1  1 -2 -1 -3 -2  5 -1 -3 -1  0 -1 -3 -2 -2  0  1 -1 -4",  # K
-    "-1 -1 -2 -3 -1  0 -2 -3 -2  1  2 -1  5  0 -2 -1 -1 -1 -1  1 -3 -1 -1 -4",  # M
-    "-2 -3 -3 -3 -2 -3 -3 -3 -1  0  0 -3  0  6 -4 -2 -2  1  3 -1 -3 -3 -1 -4",  # F
-    "-1 -2 -2 -1 -3 -1 -1 -2 -2 -3 -3 -1 -2 -4  7 -1 -1 -4 -3 -2 -2 -1 -2 -4",  # P
-    " 1 -1  1  0 -1  0  0  0 -1 -2 -2  0 -1 -2 -1  4  1 -3 -2 -2  0  0  0 -4",  # S
-    " 0 -1  0 -1 -1 -1 -1 -2 -2 -1 -1 -1 -1 -2 -1  1  5 -2 -2  0 -1 -1  0 -4",  # T
-    "-3 -3 -4 -4 -2 -2 -3 -2 -2 -3 -2 -3 -1  1 -4 -3 -2 11  2 -3 -4 -3 -2 -4",  # W
-    "-2 -2 -2 -3 -2 -1 -2 -3  2 -1 -1 -2 -1  3 -3 -2 -2  2  7 -1 -3 -2 -1 -4",  # Y
-    " 0 -3 -3 -3 -1 -2 -2 -3 -3  3  1 -2  1 -1 -2 -2  0 -3 -1  4 -3 -2 -1 -4",  # V
-    "-2 -1  3  4 -3  0  1 -1  0 -3 -4  0 -3 -3 -2  0 -1 -4 -3 -3  4  1 -1 -4",  # B
-    "-1  0  0  1 -3  3  4 -2  0 -3 -3  1 -1 -3 -1  0 -1 -3 -2 -2  1  4 -1 -4",  # Z
-    " 0 -1 -1 -1 -2 -1 -1 -1 -1 -1 -1 -1 -1 -1 -2  0  0 -2 -1 -1 -1 -1 -1 -4",  # X
-    "-4 -4 -4 -4 -4 -4 -4 -4 -4 -4 -4 -4 -4 -4 -4 -4 -4 -4 -4 -4 -4 -4 -4  1",  # *
-)
-
-_blosum: tuple[Any, Any] | None = None
+_score_table: tuple[Any, Any] | None = None
 # Per (germline key, species subset): what _v_call_scores needs of the
 # germlines (see _v_score_germlines).
 _v_score_cache: dict[Any, dict[str, Any]] = {}
 
 
-def _blosum62() -> tuple[Any, Any]:
+def _v_score_table() -> tuple[Any, Any]:
     """``(code, table)``: ``code`` maps a byte to its row in ``table`` (any
     byte outside BLOSUM62's alphabet is X; '-' is a gap), and ``table`` is
     BLOSUM62 with a gap row and column scoring ``_V_GAP_SCORE`` (0 gap to gap)."""
-    global _blosum
-    if _blosum is None:
-        letters = _BLOSUM62_LETTERS + "-"
+    global _score_table
+    if _score_table is None:
+        letters = LETTERS + "-"
         size = len(letters)
         table = np.full((size, size), _V_GAP_SCORE, dtype=np.int16)
         table[-1, -1] = 0
-        n = len(_BLOSUM62_LETTERS)
-        table[:n, :n] = np.array(" ".join(_BLOSUM62).split(), dtype=np.int16).reshape(n, n)
+        table[:-1, :-1] = blosum62()
         code = np.full(256, letters.index("X"), dtype=np.intp)
         code[np.frombuffer(letters.encode("ascii"), dtype=np.uint8)] = np.arange(size)
-        _blosum = (code, table)
-    return _blosum
+        _score_table = (code, table)
+    return _score_table
 
 
 def _v_score_germlines(
@@ -915,7 +884,7 @@ def _v_score_germlines(
     cached = _v_score_cache.get(cache_key) if cache_key is not None else None
     if cached is not None:
         return cached
-    code, table = _blosum62()
+    code, table = _v_score_table()
     codes = code[matrix[:, :_V_SCORE_COLS]]
     edges = np.linspace(0, _V_SCORE_COLS, _V_SCORE_BLOCKS + 1).astype(int)
     blocks = []
@@ -959,7 +928,7 @@ def _stretch_scores(query_codes: Any, germ_codes: Any, qi: Any, gi: Any) -> Any:
     """Best-stretch score of query row ``qi[k]`` against germline ``gi[k]``,
     for every pair k: the highest sum over a run of consecutive columns
     (Kadane), 0 when no column scores above 0."""
-    _, table = _blosum62()
+    _, table = _v_score_table()
     cols = table[query_codes[qi], germ_codes[gi]].T.copy()  # (columns, pairs)
     run = np.zeros(len(qi), dtype=np.int32)
     best = np.zeros(len(qi), dtype=np.int32)
@@ -994,7 +963,7 @@ def _v_call_scores(
     scores = np.full((n, len(matrix)), -1, dtype=np.int32)
     if n == 0 or len(matrix) == 0:
         return scores
-    code, table = _blosum62()
+    code, table = _v_score_table()
     germ = _v_score_germlines(matrix, names, cache_key)
     germ_codes = germ["codes"]
     query_codes = code[query_arr[:, :_V_SCORE_COLS]]

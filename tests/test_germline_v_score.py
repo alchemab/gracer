@@ -6,19 +6,24 @@ import pytest
 
 from gracer import number
 from gracer.annotation import germline
-from gracer.annotation.germline import _blosum62, _top_germlines, _v_call_scores
+from gracer.annotation.blosum62 import LETTERS, blosum62
+from gracer.annotation.germline import _top_germlines, _v_call_scores, _v_score_table
 
 
 def test_blosum62_is_biopythons():
     from Bio.Align import substitution_matrices
 
-    code, table = _blosum62()
     b62 = substitution_matrices.load("BLOSUM62")
-    letters = germline._BLOSUM62_LETTERS
-    assert letters == str(b62.alphabet)
-    for a in letters:
-        for b in letters:
-            assert table[code[ord(a)], code[ord(b)]] == int(b62[a][b])
+    assert LETTERS == str(b62.alphabet)
+    m = blosum62()
+    code, table = _v_score_table()
+    for i, a in enumerate(LETTERS):
+        for j, b in enumerate(LETTERS):
+            assert m[i, j] == table[code[ord(a)], code[ord(b)]] == int(b62[a][b])
+
+
+def test_v_score_table_gap_and_unknown_letters():
+    code, table = _v_score_table()
     gap = code[ord("-")]
     assert table[gap, gap] == 0
     assert table[gap, code[ord("A")]] == table[code[ord("A")], gap] == germline._V_GAP_SCORE
@@ -28,7 +33,7 @@ def test_blosum62_is_biopythons():
 
 def _brute_force(query, matrix):
     """Best-stretch score of every query row against every germline."""
-    code, table = _blosum62()
+    code, table = _v_score_table()
     q = code[query[:, : germline._V_SCORE_COLS]]
     g = code[matrix[:, : germline._V_SCORE_COLS]]
     s = table[q[:, None, :], g[None, :, :]].astype(np.int32)

@@ -360,11 +360,10 @@ def _channel_table(encoding: str) -> np.ndarray:
     width = len(ALPHABET)
     if encoding == "onehot":
         return np.eye(UNOBSERVED + 1, width, dtype=bool)
-    from Bio.Align import substitution_matrices
+    from ..annotation.blosum62 import LETTERS, blosum62
 
-    blosum = substitution_matrices.load("BLOSUM62")
+    ix = [LETTERS.index(a) for a in ALPHABET[:GAP]]
     table = np.zeros((UNOBSERVED + 1, width), dtype=np.int8)
-    for i, a in enumerate(ALPHABET[:GAP]):
-        table[i, :GAP] = [blosum[a][b] for b in ALPHABET[:GAP]]
+    table[:GAP, :GAP] = blosum62()[np.ix_(ix, ix)]
     table[GAP, GAP] = 1
     return table

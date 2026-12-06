@@ -362,7 +362,34 @@ those whose bound reaches its score are scored too. Only the germlines a
 call can name get their identity computed. The result equals the full scan,
 and germline assignment runs as fast as it did on identity alone.
 
-Every allele tied for the best score goes into the call, comma-separated
+Alleles tied for the best score are then told apart by their codons, from the
+database's nucleotide germlines. For each tied allele, gracer counts the
+fewest nucleotide changes that turn its germline codons into codons for the
+read's residues, summed over the read's positions, and keeps the alleles
+with the fewest. A residue that matches no tied allele is likelier to come
+from the one a single change away. Human IGLJ2\*01 and IGLJ3\*02, for
+example, differ only at IMGT 116: GTG (V) against TGG (W). A read with M
+there (ATG) is one change from GTG and two from TGG, so the call keeps
+IGLJ2\*01 and the alleles with its codon. A read with R keeps IGLJ3\*02's
+group, and one with L (one change from either) keeps both. Alleles of
+different species are compared only within each species: a V call tied
+across species is still ordered by its J, as below. A germline without a
+nucleotide sequence is compared on amino acids, by the fewest changes between
+any codons of its residue and the read's.
+
+On simulated reads with known alleles, the tie-break raised allele accuracy
+(1/k credit, as above) on every set: by 1.9–6.4 points for J and 0.1–1.5 for
+V on GenAIRR human and mouse IGH, IGK and IGL, and by 2.6 (J) and 1.0 (V)
+on AIRRship human IGH. Agreement with igblastn's nucleotide calls on real
+heavy, kappa and lambda reads rose by 0.1–3.6 points. A call keeps the true
+allele a little less often, because it lists fewer: 81.9% of GenAIRR human
+lambda J calls hold the truth, against 87.3% before, with 1.11 alleles per
+call instead of 1.45. A tie-break that counts a junction codon's surviving
+bases instead (exonuclease trimming keeps a J codon's 3′ bases) helped light
+chains but cost heavy-chain J 0.3–1.7 points, and BLOSUM62 or database order
+lost on some sets.
+
+Every allele left tied goes into the call, comma-separated
 in allele-name order, and `*_call_species` gives each allele's species in the
 same order. The first allele of the call is the reference for every
 single-value column: its mismatch count and mutation list are reported, and J,

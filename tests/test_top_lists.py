@@ -70,6 +70,7 @@ def test_j_list_ranks_within_the_v_call_species(monkeypatch):
     )
     # Built from the nucleotide germlines on first use; none here.
     entry["junction"] = np.zeros(entry["matrix"].shape, dtype=bool)
+    entry["codon_states"] = germline._NO_CODON + entry["matrix"].astype(np.int16)
     monkeypatch.setitem(germline._germline_np, ("J", "H"), entry)
     monkeypatch.setattr(germline, "_species_mask_cache", {})
     monkeypatch.setattr(germline, "_encoding_cache", {})

@@ -1,5 +1,5 @@
-"""The V call score (BLOSUM62 over the best stretch of IMGT 1-108) and the J
-call's CDR3-side residues."""
+"""The V call score (BLOSUM62 over the best stretch of IMGT 1-108), and the J
+call's rows."""
 
 import numpy as np
 import pytest
@@ -91,19 +91,17 @@ def test_pruned_scores_give_the_full_scans_top_genes(human_vh):
     assert _top_germlines(got, names, 4) == _top_germlines(full, names, 4)
 
 
-# IGHV3-23*01, then a 15-residue CDR3 ending NWFDY (long enough that IMGT
-# leaves none of 110-117 empty, so NWFDY sits at 113-117) and IGHJ4/5's shared
-# FWR4. Over the J rows' IMGT 115-128 alone, FDY is IGHJ4's; IGHJ5*01's head
-# NWFDS also explains NWFD, so the J call, which scores the head, is IGHJ5.
-_VH_NWFDY = (
+# IGHV3-23*01, then a CDR3 ending GWYFEH and IGHJ1/J4/J5's shared FWR4: an
+# IGHJ1 read (head AEYFQH) whose AE was trimmed and Q mutated to E. Scored
+# with its head, IGHJ1 lost IMGT 112-113 to the N residues GW, which count
+# for nothing against IGHJ4's shorter head YFDY, and the call was IGHJ4.
+_VH_TRIMMED_IGHJ1 = (
     "EVQLLESGGGLVQPGGSLRLSCAASGFTFSSYAMSWVRQAPGKGLEWVSAISGSGGSTYYADSVKGRFTISRDNSKNTLYLQMNSLRAEDTAVYYCAK"
-    "DRGYSSGWNWFDYWGQGTLVTVSS"
+    "DRGYSSGWYFEHWGQGTLVTVSS"
 )
 
 
-def test_j_call_scores_the_j_genes_cdr3_head():
-    d = number([_VH_NWFDY], ncpu=1, species=["Homo sapiens"], assign_germline=True)[0].domains[0]
-    assert {a.split("*")[0] for a in d.j_call.split(",")} == {"IGHJ5"}
-    # The reported identity is still over the stored J row (IMGT 115-128),
-    # on which IGHJ5 mismatches at 117.
-    assert d.j_call_identity < 1.0
+def test_a_trimmed_j_head_does_not_count_against_its_gene():
+    d = number([_VH_TRIMMED_IGHJ1], ncpu=1, species=["Homo sapiens"], assign_germline=True)
+    j_call = d[0].domains[0].j_call
+    assert {a.split("*")[0] for a in j_call.split(",")} == {"IGHJ1"}

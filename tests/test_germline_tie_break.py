@@ -83,6 +83,16 @@ def test_costs_compare_alleles_within_a_species_only():
     assert hit.tied == [("human", "J1*01"), ("alpaca", "J1*01")]
 
 
+def test_costs_skip_columns_a_tied_germline_does_not_cover():
+    """A read residue opposite one germline's gap may be N or D: it counts
+    against no germline, or a long J head would win every tie."""
+    states = _states("GTG", "TGG")
+    states[1, 1] = _CODON_INDEX["AAA"]  # only the second germline covers column 1
+    query = np.frombuffer(b"MK--", dtype=np.uint8)[None, :]
+    names = [("sp", "J4*01"), ("sp", "J1*01")]
+    assert _tie_costs(query, np.array([[5, 5]]), states, names).tolist() == [[0, 1]]
+
+
 @pytest.mark.parametrize(
     "residue, alleles",
     [

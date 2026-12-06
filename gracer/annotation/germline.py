@@ -233,8 +233,8 @@ def _junction(gene_type: str, chain_type: str) -> Any:
     if "junction" not in entry:
         rows = all_germlines[gene_type][chain_type]
         nt = all_germlines.get(f"{gene_type}_nt", {}).get(chain_type, {})
-        # The rows the call scores: J's carry their CDR3 head (_j_call_rows).
-        called = _j_call_rows(chain_type) if gene_type == "J" else entry["matrix"]
+        # The rows the tie-break compares: J's carry their CDR3 head.
+        called = _j_head_rows(chain_type) if gene_type == "J" else entry["matrix"]
         mask = np.zeros(entry["matrix"].shape, dtype=bool)
         states = np.empty(entry["matrix"].shape, dtype=np.int16)
         for i, (species, gene) in enumerate(entry["names"]):
@@ -375,7 +375,8 @@ def _change_cost_table() -> Any:
 def _codon_states(row: str, nt: str | None, called: Any) -> Any:
     """One germline's 128 states for the tie-break: each column's codon index
     where the nucleotide germline gives it, else ``_NO_CODON`` + the residue
-    byte of ``called``, the row the call scores (J's carries its CDR3 head).
+    byte of ``called``, the row the tie-break compares (J's carries its CDR3
+    head).
     Head residues before the stored row take the codons before its first one,
     while those translate to them."""
     states = _NO_CODON + called.astype(np.int16)
@@ -398,9 +399,10 @@ def _codon_states(row: str, nt: str | None, called: Any) -> Any:
 def _tie_costs(query_arr: Any, rank: Any, states: Any, names: list[tuple[str, str]]) -> Any:
     """(n_queries, n_germlines) nucleotide changes (see _change_cost_table)
     from each germline tied for a row's best ``rank`` to the row's residues,
-    summed over the read's positions, less the fewest any tied germline of
-    its species needs: 0 marks the alleles the call keeps. 0 too for every
-    other pair and for rows with a single best germline.
+    summed over the read's positions that every tied germline covers, less
+    the fewest any tied germline of its species needs: 0 marks the alleles
+    the call keeps. 0 too for every other pair and for rows with a single
+    best germline.
 
     Within a species only: alleles tied across species are left to the J
     call to order (see _batch_germline_assignment), and the tie-break was
@@ -412,7 +414,13 @@ def _tie_costs(query_arr: Any, rank: Any, states: Any, names: list[tuple[str, st
     qi, gi = np.nonzero(tied)
     if not len(qi):
         return cost
-    cost[qi, gi] = _change_cost_table()[states[gi], query_arr[qi]].sum(axis=1)
+    pair_cost = _change_cost_table()[states[gi], query_arr[qi]]
+    # Only the columns every germline tied for the row covers: a read residue
+    # opposite one germline's gap may be N or D, and counting it against that
+    # germline alone favours long ones (IGHJ5 or IGHJ1 over IGHJ4).
+    gap = np.zeros(query_arr.shape, dtype=bool)
+    np.logical_or.at(gap, qi, states[gi] == _NO_CODON + ord("-"))
+    cost[qi, gi] = np.where(gap[qi], 0, pair_cost).sum(axis=1)
     species = np.unique([sp for sp, _ in names], return_inverse=True)[1]
     for s in np.unique(species[gi]):
         in_species = tied & (species == s)
@@ -1282,31 +1290,35 @@ def _record_calls(
     return hits
 
 
-# The J call also scores the CDR3 residues each J allele contributes beyond
-# the 128-state row's IMGT 115-117, up to IMGT 112: a read's last six CDR3
-# residues sit at 112-117, insertion codes going before them. IGHJ1, J4 and J5
-# share FWR4 and differ only there (AEYFQH, YFDY, NWFDP).
-_J_CALL_FIRST_COL = 111
+# J alleles are ranked by identity over their stored rows (IMGT 115-128).
+# The CDR3 residues each J allele contributes beyond them, back to IMGT 112
+# (its J_cdr3 head; a read's last six CDR3 residues sit at 112-117, insertion
+# codes going before them), enter only the codon tie-break. IGHJ1, J4 and J5
+# share FWR4 and differ there (AEYFQH, YFDY, NWFDP). Scored by identity, a head
+# shortened by exonuclease trimming counts against its own gene, so short heads
+# won: IGHJ1 reads were called IGHJ4.
+_J_HEAD_FIRST_COL = 111
 
 
-def _j_call_rows(chain_type: str) -> Any:
+def _j_head_rows(chain_type: str) -> Any:
     """The matrix of ``_germline_np[("J", chain_type)]`` with each
     allele's ``J_cdr3`` head written back over IMGT 112-117, built on first
-    use; the stored rows themselves (and so mismatch counts, mutation lists
-    and the junction mask) are unchanged. A database without ``J_cdr3`` gets
-    the stored rows."""
+    use: the rows the codon tie-break compares (_codon_states). The stored
+    rows themselves (and so identity, mismatch counts, mutation lists and the
+    junction mask) are unchanged. A database without ``J_cdr3`` gets the
+    stored rows."""
     entry = _germline_np[("J", chain_type)]
-    if "call_matrix" not in entry:
+    if "head_matrix" not in entry:
         heads = all_germlines.get("J_cdr3", {}).get(chain_type, {})
         matrix = entry["matrix"].copy()
         last_col = _CDR3_SLICE["J"].stop - 1  # IMGT 117
         for i, (species, allele) in enumerate(entry["names"]):
             head = heads.get(species, {}).get(allele, "")
-            cols = range(last_col, _J_CALL_FIRST_COL - 1, -1)
+            cols = range(last_col, _J_HEAD_FIRST_COL - 1, -1)
             for col, residue in zip(cols, reversed(head)):
                 matrix[i, col] = ord(residue)
-        entry["call_matrix"] = matrix
-    return entry["call_matrix"]
+        entry["head_matrix"] = matrix
+    return entry["head_matrix"]
 
 
 def _assign_j_genes(
@@ -1325,8 +1337,7 @@ def _assign_j_genes(
     j_data = _germline_np.get(("J", chain_type))
     if j_data is None:
         return
-    _junction("J", chain_type)  # builds j_data["junction"] on first use
-    call_matrix = _j_call_rows(chain_type)
+    _junction("J", chain_type)  # builds the junction mask and codon states
     for v_species, pairs in j_groups_by_species.items():
         mask = _species_mask(("J", chain_type), list(v_species))
         if not mask.any():
@@ -1337,14 +1348,9 @@ def _assign_j_genes(
         # A dozen or so J germlines: comparing directly beats the one-hot
         # product _identities uses, whose cost is building the query's one-hot.
         wanted = np.broadcast_to(np.where(mask, 0, -1), (len(q), len(mask)))
-        score = _scored_identities(q, call_matrix, wanted)
-        # Identity on the stored rows is reported for the call, and for the
-        # top list's entries when there is one.
-        if not top_germlines:
-            wanted = np.where(score == score.max(axis=1)[:, None], score, -1)
         ident = _scored_identities(q, j_data["matrix"], wanted)
         _record_calls(
-            "j", q, [g for _, g in pairs], results, ident, j_data, mutations, top_germlines, score
+            "j", q, [g for _, g in pairs], results, ident, j_data, mutations, top_germlines
         )
 
 

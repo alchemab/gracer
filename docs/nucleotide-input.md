@@ -24,7 +24,7 @@ A TSV/CSV/Parquet input is read from AIRR's `sequence` column, as on `igblastn`,
 3. **Choose the frame.** Each frame is scored with the pre-classifier's ungapped scorer ([how_it_works.md](how_it_works.md#chain-class-pre-classification)), best over the profiles the run aligns against. The best frame goes on, and only that one. A stop codon or `X` breaks an ungapped segment, so a wrong frame, full of stops, scores low. See [Frame choice](#frame-choice).
 4. **Number.** The chosen frame's cut translation goes through the backend and Phase 2 unchanged.
 
-Steps 1-3 run in the parent, as the `hmmer` pre-classifier does, one slice or batch at a time so the workers align the previous one meanwhile. The workers get each translation with its read and frame, and attach them to the results after Phase 2. Choosing frames in the workers instead was measured and rejected: faster on `nw` (`number()` 1.97 against 2.44 s per 20k reads, before slicing), slower on `hmmer` (`annotate()` 3.18 against 2.97 s), and it loaded numba (~44 MB) into every `hmmer` worker.
+Steps 1-3 run in the parent, as the `hmmer` pre-classifier does, one slice or batch at a time so the workers align the previous one meanwhile. The workers get each translation with its read and frame, and attach them to the results after Phase 2. Frames are not chosen in the workers: that is faster on `nw` (`number()` 1.97 against 2.44 s per 20k reads, before slicing) but slower on `hmmer` (`annotate()` 3.18 against 2.97 s), and loads numba (~44 MB) into every `hmmer` worker.
 
 ## Output
 

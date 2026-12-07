@@ -140,7 +140,7 @@ gracer renumber model.pdb.gz > model_imgt.pdb
 gracer db build [OPTIONS]
 ```
 
-Download germlines and build the HMM database. Name what to build with any mix of `--preset`, `--species`, `--build-config` and `--custom-fasta`; they combine into one database, and with none of them the command errors. Rerunning the presets or lockfile the installed database was built from does nothing; a `--species`, `--custom-fasta` or `--latest` request is resolved afresh, so rerunning one needs `--force`, and a script that reruns a build should use the database's lockfile (`gracer db export-lock`). A different request needs `--force` to replace the database, or `gracer db add` to add to it. Also builds IgBLAST BLAST databases alongside the HMM database when `makeblastdb` is found in PATH. The database goes to `$GRACER_DB_DIR` when that is set (see [Database location](build-config.md#database-location)).
+Download germlines and build the HMM database. Name what to build with any mix of `--preset`, `--species`, `--build-config` and `--custom-fasta`; they combine into one database, and with none of them the command errors. Rerunning the request the installed database was built from does nothing; any other request needs `--force` to replace the database, or `gracer db add` to add to it ([Rebuilding](build-config.md#rebuilding)). Also builds IgBLAST BLAST databases alongside the HMM database when `makeblastdb` is found in PATH. The database goes to `$GRACER_DB_DIR` when that is set (see [Database location](build-config.md#database-location)).
 
 | Option | Description |
 | --- | --- |

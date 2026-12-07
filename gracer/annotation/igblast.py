@@ -295,6 +295,8 @@ def _query_result_to_domain(seq: str, qr: _QueryResult) -> DomainResult | None:
     locus_match = _GENE_PREFIX.match(v_gene_name)
     locus = locus_match.group(1) if locus_match else ""
     chain_type = LOCUS_TO_CHAIN.get(locus, "H")
+    if j_hit is not None:
+        chain_type = _tra_or_trd(chain_type, _parse_species_gene(j_hit.sseqid)[1])
 
     germlines: GermlinesDict = {
         "v_gene": _make_germline_hit(v_hit),
@@ -664,17 +666,47 @@ def _fan_out(
     return ig, tcr
 
 
+def _receptor(gene: str) -> str | None:
+    """The receptor of a gene named in IMGT's scheme, "Ig" (IGHV1-2*01) or
+    "TCR" (TRAV12-2*01); None for any other name (a custom FASTA's)."""
+    m = _GENE_PREFIX.match(gene)
+    if m is None:
+        return None
+    return "Ig" if m.group(1).startswith("IG") else "TCR"
+
+
+def _tra_or_trd(chain_type: str, j_gene: str) -> str:
+    """*chain_type*, except that a TRA or TRD read takes the locus of its J
+    (TRAJ or TRDJ). The two loci share V genes (TRAVx/DVy), and IgBLAST names
+    the locus from the V call, so a TRD read on a shared V came back TRA; the
+    numbered backends decide the same way (germline.j_locus)."""
+    if chain_type not in ("A", "D"):
+        return chain_type
+    m = _GENE_PREFIX.match(j_gene)
+    if m is None or m.group(1) not in ("TRA", "TRD"):
+        return chain_type
+    return LOCUS_TO_CHAIN[m.group(1)]
+
+
 def _merge_ig_tcr(
     ig: dict[str, _R],
     tcr: dict[str, _R],
     has_v: Callable[[_R], bool],
     v_identity: Callable[[_R], float],
+    v_gene: Callable[[_R], str],
 ) -> dict[str, _R]:
     """Per sequence, the Ig or TCR result with the higher V identity; Ig wins
-    ties. Results without a V hit are dropped."""
-    merged = {seq_id: r for seq_id, r in ig.items() if has_v(r)}
+    ties. Results without a V hit are dropped, and so are results whose V gene
+    belongs to the other receptor: both passes search the same V database, so
+    a TCR read ties on V in the Ig pass, whose J and D searches then draw on
+    IG genes alone (a TRAJ read came back IGKJ, or with no J)."""
+
+    def keep(r: _R, seqtype: str) -> bool:
+        return has_v(r) and _receptor(v_gene(r)) in (seqtype, None)
+
+    merged = {seq_id: r for seq_id, r in ig.items() if keep(r, "Ig")}
     for seq_id, r in tcr.items():
-        if not has_v(r):
+        if not keep(r, "TCR"):
             continue
         existing = merged.get(seq_id)
         if existing is None or v_identity(r) > v_identity(existing):
@@ -797,15 +829,19 @@ def run_igblastp(
         tcr_qrs,
         has_v=lambda qr: bool(qr.v_hits),
         v_identity=lambda qr: qr.v_hits[0].pident,
+        v_gene=lambda qr: _parse_species_gene(qr.v_hits[0].sseqid)[1],
     )
 
-    def _v_chain(qr: _QueryResult) -> str:
+    def _chain(qr: _QueryResult) -> str:
         _, gene = _parse_species_gene(qr.v_hits[0].sseqid)
         lm = _GENE_PREFIX.match(gene)
-        return LOCUS_TO_CHAIN.get(lm.group(1) if lm else "", "")
+        chain = LOCUS_TO_CHAIN.get(lm.group(1) if lm else "", "")
+        if not qr.j_hits:
+            return chain
+        return _tra_or_trd(chain, _parse_species_gene(qr.j_hits[0].sseqid)[1])
 
     if restrict:
-        merged = {k: qr for k, qr in merged.items() if _v_chain(qr) in restrict}
+        merged = {k: qr for k, qr in merged.items() if _chain(qr) in restrict}
     if species:
         # Exact species match: a prefix test would let 'Mus musculus' take
         # Mus_musculus_castaneus hits too.
@@ -947,14 +983,21 @@ def _parse_gene_call(call_str: str, identity_pct: str) -> GermlineHit | None:
     return GermlineHit(sp, gene, identity, parsed)
 
 
+def _igblastn_chain(row: dict[str, str]) -> str:
+    """The chain of an igblastn AIRR row: its locus, TRA/TRD by the J call
+    (see _tra_or_trd); "" for a locus gracer does not know."""
+    chain = LOCUS_TO_CHAIN.get(_str_field(row.get("locus", "")) or "", "")
+    j_call = _str_field(row.get("j_call", "")) or ""
+    return _tra_or_trd(chain, _parse_species_gene(j_call.split(",")[0])[1])
+
+
 def _airr_row_to_domain(row: dict[str, str]) -> DomainResult | None:
     """Convert one igblastn AIRR TSV row to a DomainResult."""
     v_gene = _parse_gene_call(row.get("v_call", ""), row.get("v_identity", ""))
     if v_gene is None:
         return None
 
-    locus = _str_field(row.get("locus", ""))
-    chain_type = LOCUS_TO_CHAIN.get(locus or "", "H")
+    chain_type = _igblastn_chain(row) or "H"
 
     j_gene = _parse_gene_call(row.get("j_call", ""), row.get("j_identity", ""))
     d_gene = _parse_gene_call(row.get("d_call", ""), row.get("d_identity", ""))
@@ -1092,14 +1135,11 @@ def run_igblastn(
         tcr_rows,
         has_v=lambda row: bool(row.get("v_call", "").strip()),
         v_identity=_identity,
+        v_gene=lambda row: _parse_species_gene(row.get("v_call", "").split(",")[0])[1],
     )
 
     if restrict:
-        merged = {
-            k: row
-            for k, row in merged.items()
-            if LOCUS_TO_CHAIN.get(row.get("locus", ""), "") in restrict
-        }
+        merged = {k: row for k, row in merged.items() if _igblastn_chain(row) in restrict}
     if species:
         wanted = set(species)
         merged = {

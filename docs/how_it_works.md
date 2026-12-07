@@ -309,6 +309,15 @@ in numpy, on identity alone. Only the rest get the V call's score
 alleles tied for that call. Scoring every domain instead added about 12% to
 `nw` numbering time and changed the numbering of 18 of 184k real domains.
 
+Moving that score from BLOSUM62 to nucleotide changes changed the numbering of
+1–2 of 10,000 full-length OAS heavy chains and of 20–21 (0.5%) of 4,393 OAS
+heavy chains trimmed by 3–30 residues at both ends, by 1–5 residues in CDR1,
+FWR2 or CDR2, where the shorter span ties different alleles. Against the
+numbering of each trimmed read's untrimmed parent, 12 moved away and 7–8
+closer on each backend, a split chance alone gives about half the time;
+neither revision put a non-anchor residue on an anchor column of any changed
+trimmed read.
+
 ### Germline assignment
 
 With `assign_germline=True`, V/J (and with `assign_d_gene` / `assign_c_gene`, D

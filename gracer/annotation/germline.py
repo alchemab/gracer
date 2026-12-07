@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 
-from ..numbering import MATCH, StateVector
+from ..numbering import INSERT, MATCH, StateVector
 from ..numbering.germline_layout import _INNER, _RIGHT, _V_LAST
 from ..paths import GERMLINE_JSON, HMM_DIR
 
@@ -523,6 +523,19 @@ def _build_state_matrix(domains: Sequence[_DomainSpec]) -> np.ndarray:
     return out
 
 
+def _insert_matrix(domains: Sequence[_DomainSpec]) -> np.ndarray:
+    """One row per domain, beside :func:`_build_state_matrix`'s: the residues
+    the alignment inserted before each of the 128 IMGT states (an insertion
+    is labelled with the state that follows it), which the state row has no
+    column for. Reported identity counts them (see _scored_identities)."""
+    out = np.zeros((len(domains), IMGT_N_STATES), dtype=np.int16)
+    for k, d in enumerate(domains):
+        state, kind, si = d.state_vector.data
+        m = (kind == INSERT) & (si >= 0) & (state >= 1) & (state <= IMGT_N_STATES)
+        np.add.at(out[k], state[m] - 1, 1)
+    return out
+
+
 # ── D / C gene scoring ────────────────────────────────────────────────────────
 
 _D_CHAINS = frozenset(("H", "B", "D"))
@@ -1026,27 +1039,49 @@ def _v_score_germlines(
     return out
 
 
-def _scored_identities(query_arr: Any, matrix: Any, score: Any) -> Any:
-    """:func:`_identities` for the germlines ``score`` scored (0 or more),
-    -1 for the rest: the only ones a call or top list can name, so the full
-    (n_queries, n_germlines) identity pass is not needed beside the score.
-    Pair by pair, which also beats _identities' one-hot product outright when
-    there are few germlines (J)."""
+def _scored_identities(query_arr: Any, matrix: Any, score: Any, inserts: Any = None) -> Any:
+    """The identity a call reports, for the germlines ``score`` scored (0 or
+    more), -1 for the rest: the only ones a call or top list can name, so the
+    full (n_queries, n_germlines) identity pass is not needed beside the
+    score. Pair by pair, which also beats _identities' one-hot product
+    outright when there are few germlines (J).
+
+    As :func:`_identities`, matches over the germline's residues inside the
+    read's span, except that a read residue the germline has no residue for,
+    between its first and last residue, counts as a non-match too: one
+    opposite the germline's gap, and one the alignment inserted between two of
+    its states (``inserts``, see _insert_matrix). Otherwise a read whose CDR
+    is longer than its allele's would look more identical than one of the same
+    length. Residues past either end of the germline are not its own (N or D
+    on the junction side) and still count for nothing. The V layout keeps
+    _identities, which charges no allele for them (see v_layout_alleles)."""
     ident = np.full(score.shape, -1.0)
     qi, gi = np.nonzero(score >= 0)
     if not len(qi):
         return ident
-    observed = query_arr != ord("-")
+    gap = ord("-")
+    observed = query_arr != gap
     n_states = observed.shape[1]
     first = observed.argmax(axis=1)
     last = n_states - 1 - observed[:, ::-1].argmax(axis=1)
     states = np.arange(n_states)
     span = (states >= first[:, None]) & (states <= last[:, None])
     germ = matrix[gi]
-    counted = span[qi] & (germ != ord("-"))
+    held = germ != gap
+    counted = span[qi] & held
     matches = (counted & (query_arr[qi] == germ)).sum(axis=1)
     in_span = counted.sum(axis=1)
-    ident[qi, gi] = np.where(in_span > 0, matches / np.maximum(in_span, 1), 0.0)
+    g_first = held.argmax(axis=1)[:, None]
+    g_last = n_states - 1 - held[:, ::-1].argmax(axis=1)[:, None]
+    inside = (states >= g_first) & (states <= g_last)
+    extra = (inside & ~held & observed[qi]).sum(axis=1)
+    if inserts is not None:
+        # An insertion before state s sits between s - 1 and s: inside the
+        # germline when both are.
+        between = (states > g_first) & (states <= g_last)
+        extra = extra + (inserts[qi] * between).sum(axis=1)
+    total = in_span + extra
+    ident[qi, gi] = np.where(in_span > 0, matches / np.maximum(total, 1), 0.0)
     return ident
 
 
@@ -1336,6 +1371,7 @@ def _assign_j_genes(
     results: "list[GermlinesDict]",
     mutations: bool = False,
     top_germlines: int = 0,
+    inserts: Any = None,
 ) -> None:
     """Score each group of query rows in ``j_groups_by_species`` (the V
     call's species → [(query row, result index)]) against the J germlines of
@@ -1352,11 +1388,14 @@ def _assign_j_genes(
             # The V species has no J genes for this chain: no J call, rather
             # than an identity-0 allele from another species.
             continue
-        q = query_arr[[li for li, _ in pairs]]
+        q_rows = [li for li, _ in pairs]
+        q = query_arr[q_rows]
         # A dozen or so J germlines: comparing directly beats the one-hot
         # product _identities uses, whose cost is building the query's one-hot.
         wanted = np.broadcast_to(np.where(mask, 0, -1), (len(q), len(mask)))
-        ident = _scored_identities(q, j_data["matrix"], wanted)
+        ident = _scored_identities(
+            q, j_data["matrix"], wanted, None if inserts is None else inserts[q_rows]
+        )
         _record_calls(
             "j", q, [g for _, g in pairs], results, ident, j_data, mutations, top_germlines
         )
@@ -1466,9 +1505,11 @@ def _batch_germline_assignment(
 
         for chunk_start in range(0, len(indices), _chunk):
             chunk_idx = indices[chunk_start : chunk_start + _chunk]
-            query_arr = _build_state_matrix([domain_data[i] for i in chunk_idx])
+            chunk_domains = [domain_data[i] for i in chunk_idx]
+            query_arr = _build_state_matrix(chunk_domains)
+            inserts = _insert_matrix(chunk_domains)
             score = _v_call_scores(query_arr, v["codon_states"], v["names"], top_germlines, v_key)
-            ident = _scored_identities(query_arr, v["matrix"], score)
+            ident = _scored_identities(query_arr, v["matrix"], score, inserts)
             v_hits = _record_calls(
                 "v", query_arr, chunk_idx, results, ident, v, mutations, top_germlines, score
             )
@@ -1478,7 +1519,9 @@ def _batch_germline_assignment(
             for k, (i, hit) in enumerate(zip(chunk_idx, v_hits)):
                 if hit is not None:
                     j_groups[_call_species_set(hit)].append((k, i))
-            _assign_j_genes(query_arr, chain_type, j_groups, results, mutations, top_germlines)
+            _assign_j_genes(
+                query_arr, chain_type, j_groups, results, mutations, top_germlines, inserts
+            )
             # A V call tied across species takes the species of its J, when
             # the J names one; a J tied across them too decides nothing, and
             # both calls stay in name order.
@@ -1566,6 +1609,9 @@ def v_layout_alleles(
     every human and mouse IG and TR V allele, laying out by the score put 3-4
     alleles off their germline's columns (mouse TRAV14D-3/DV8*08 by 6
     residues), identity 0-1; so the layout's alleles can differ from v_call.
+    The reported identity (_scored_identities) charges that residue too, and
+    laying out by it moved 80 of 20,000 trimmed OAS heavy chains away from
+    their untrimmed parent's numbering, 18 closer.
 
     A domain is checked when its filled IMGT states 1-104, over its own span,
     differ from its most identical allele's, when one of that allele's

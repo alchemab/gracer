@@ -336,6 +336,33 @@ the default `exclude_partial: 5prime` drops those IMGT flags as 5′-partial (se
 [build-config.md](build-config.md#writing-a-build-config)), and scoring over
 the read's span covers unflagged ones.
 
+The identity a call reports (`v_aa_identity`, `j_aa_identity` and the top
+lists') also counts as non-matches the read's residues that the germline has
+no residue for between its own first and last residue: one opposite a gap in
+the germline's IMGT row, and one the aligner inserted between two of its
+positions. Otherwise a read whose CDR1 or CDR2 is longer than its allele's
+would look more identical than one of the same length: OAS IGHV3-21 reads with
+IGHV3-21\*01's 8-residue CDR2 and a mutated S62 scored higher against
+IGHV3-21\*08, whose CDR2 has 7, than against \*01. Residues past either end of
+the germline (N or D next to the junction) still count for nothing. J is ranked
+on this identity too; J rows have no gaps inside them, so only an insertion in
+FWR4 changes a J identity. Calls, numbering, mismatch counts and the order of
+the top lists do not change.
+
+Such residues are somatic insertions, or sequencing errors. In 10x single-cell
+repertoires (Jaffe et al. 2022, 4 donors) none of 176,000 chains within 0.5%
+of their germline (IgBLAST's nucleotide identity) has one, and the share rises
+with mutation, to 7.7% of heavy chains below 90%: 1.9% of memory B cell heavy
+chains and 0.5% of light chains, against 0.2% and under 0.05% of naive-sorted
+cells, all of them mutated. On 454 reads (OAS heavy, Bashford-Rogers et al.
+2013) the share is 4.0%, and nearly half of those are a pair of homopolymer
+errors whose frameshifts cancel, which IgBLAST aligns as two deletions.
+
+The V layout above keeps the plain share, which charges no allele for such a
+residue. Laying out by this identity instead moved the numbering of 98 of
+20,000 OAS heavy chains trimmed 3–30 residues at each end: 80 away from their
+untrimmed parent's and 18 closer.
+
 Identity is what a call reports, not what chooses it.
 
 - **V alleles** are ranked over the best-scoring stretch of IMGT 1–108 in the

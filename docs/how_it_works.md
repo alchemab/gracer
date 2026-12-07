@@ -297,14 +297,26 @@ from `runner/domains.py` before the scheme numbers the domain):
   since IMGT puts length variation in the CDRs; a real one puts a whole
   framework out of register and gains far more.
 - Layouts that empty a CDR the allele has are not considered. Every allele
-  tied for the call must give the same layout, the call must be at least 75%
-  identical, and at most four residues the aligner left out may be added.
+  tied for the call must give the same layout, some allele must be at least
+  75% identical, and at most four residues the aligner left out may be added.
 
 Every domain gets a V-only call for this, whether or not germlines are
 requested, so numbering does not depend on `assign_germline`
 (`annotation.germline.v_layout_alleles`). Domains whose filled IMGT states
-1–104 already match their best allele over their span are settled in numpy;
-only the rest run the transfer.
+1–104 already match their most identical allele over their span are settled
+in numpy, on identity alone. Only the rest get the V call's score
+([Germline assignment](#germline-assignment)) and run the transfer, with the
+alleles tied for that call. Scoring every domain instead added about 12% to
+`nw` numbering time and changed the numbering of 18 of 184k real domains.
+
+Moving that score from BLOSUM62 to nucleotide changes changed the numbering of
+1–2 of 10,000 full-length OAS heavy chains and of 20–21 (0.5%) of 4,393 OAS
+heavy chains trimmed by 3–30 residues at both ends, by 1–5 residues in CDR1,
+FWR2 or CDR2, where the shorter span ties different alleles. Against the
+numbering of each trimmed read's untrimmed parent, 12 moved away and 7–8
+closer on each backend, a split chance alone gives about half the time;
+neither revision put a non-anchor residue on an anchor column of any changed
+trimmed read.
 
 ### Germline assignment
 
@@ -322,7 +334,108 @@ the default `exclude_partial: 5prime` drops those IMGT flags as 5′-partial (se
 [build-config.md](build-config.md#writing-a-build-config)), and scoring over
 the read's span covers unflagged ones.
 
-Every allele tied for the highest identity goes into the call, comma-separated
+Identity is what a call reports, not what chooses it.
+
+- **V alleles** are ranked over the best-scoring stretch of IMGT 1–108 in the
+  read's numbered row. A read residue scores +5 where it is the germline's.
+  Otherwise it scores −1 for each nucleotide change from the germline's codon
+  (from the database's nucleotide germlines) to the nearest codon of the
+  read's residue; a germline without a nucleotide sequence counts from the
+  nearest codon of its residue. A residue opposite a gap on either side scores
+  −8, and the stretch is the highest-summing run of consecutive positions.
+  Badly fitting ends (a trimmed or mutated 3′ end, FR1 primer residues) drop
+  out, as in a local alignment, without realigning.
+- **J alleles** are ranked by identity over their stored rows, IMGT 115–128.
+  The CDR3 residues each J contributes beyond them, back to IMGT 112 (the
+  `J_cdr3` section), enter only the codon tie-break below. They are what
+  tells apart genes that share FWR4 (IGHJ1, J4 and J5). Scored by identity
+  instead, a head shortened by exonuclease trimming counts against its own
+  gene, while the N or D residues opposite a shorter head count for nothing:
+  human IGHJ1 reads were called IGHJ4, and IGHJ1 gene accuracy fell 17–19
+  points on simulated and real reads.
+
+Identity alone favours an allele whose germline ends early. A read residue
+opposite its gap counts for no allele, while it can mismatch any allele that
+has a residue there. Identity also weighs every substitution alike, while
+somatic mutation changes bases: a residue one change from an allele's codon is
+likelier to come from that allele than from one two changes away. Human
+IGHV4-59\*01 and IGHV4-4\*08 differ only at IMGT 58, TAC (Y) against ACC (T).
+A read with D there (GAC) is one change from TAC and two from ACC, so it is
+called IGHV4-59.
+
+On reads with known alleles, scored with 1/k credit for a call spanning k
+classes (germlines of identical protein over the read's span counted as one),
+V allele accuracy on AIRRship human IGH at 10–15% / >20% mutation rose from
+66% / 35% on identity to 77% / 47%, and J gene accuracy from 71% / 44% to 80% /
+52%. Over all mutation, V allele accuracy rose by 0.7–7.5 points on every
+simulated set (AIRRship; GenAIRR human and mouse IGH, IGK and IGL), and
+agreement with igblastn's nucleotide calls on real human heavy, kappa and
+lambda and mouse heavy reads by 0.9–7.1. No true V gene is called less
+accurately than on identity by more than 0.9 point but mouse IGHV1-18-13 on
+real reads (−15), where igblastn's own call ties three genes and gracer's
+names one of them beside a gene outside its tie.
+
+The score compares codons across species too, so it can separate a human and
+an alpaca allele of identical protein; the codon tie-break below does not.
+With no species restriction against the `vertebrate` preset, the V call named
+a wrong species for 5.1% of PLAbDab-nano camelid VHHs (5.8% with BLOSUM62) and
+0.08% of real human heavy chains (0.18%), and changed no species on real human
+kappa and lambda or mouse heavy chains.
+
+BLOSUM62 over the same stretch, which ranks as igblastp (blastp, BLOSUM62, gap
+11/1) does, gained less on every set but simulated mouse IGL (0.2 point more).
+It did better on AIRRship reads above 20% mutation (49% against 47%), but lost
+up to 7.7 points on single V genes against identity. IGHV4-59 was one:
+BLOSUM62 scores D closer to T than to Y, and called the read above IGHV4-4.
+Scoring −2 per change instead of −1 gave the same calls to within 0.2 points.
+Both simulators mutate bases without selection, which is the model this score
+assumes, and igblastn, the reference on real reads, aligns bases; the gains
+hold on real reads, where selection has acted.
+
+Scoring every pair exactly would cost about 60 times the identity pass. So
+each germline first gets an upper bound from six column blocks: a block's
+full sum where a stretch crosses it, its positive part where a stretch ends
+in it. The germline with the best bound is then scored exactly, and only
+those whose bound reaches its score are scored too. Only the germlines a
+call can name get their identity computed. The result equals the full scan,
+and germline assignment runs as fast as it did on identity alone.
+
+Alleles tied for the best score are then told apart by their codons, from the
+database's nucleotide germlines. For each tied allele, gracer counts the
+fewest nucleotide changes that turn its germline codons into codons for the
+read's residues, summed over the read's positions that every tied allele
+covers, and keeps the alleles with the fewest. A residue that matches no tied
+allele is likelier to come from the one a single change away. A read residue
+opposite one allele's gap may come from N or D, so it counts against none:
+counting it would favour long J heads (IGHJ1 or IGHJ5 over IGHJ4). Human
+IGLJ2\*01 and IGLJ3\*02, for example, differ only at IMGT 116: GTG (V) against
+TGG (W). A read with M there (ATG) is one change from GTG and two from TGG, so
+the call keeps IGLJ2\*01 and the alleles with its codon. A read with R keeps
+IGLJ3\*02's group, and one with L (one change from either) keeps both. Alleles
+of different species are compared only within each species: a V call tied
+across species is still ordered by its J, as below. A germline without a
+nucleotide sequence is compared on amino acids, by the fewest changes between
+any codons of its residue and the read's.
+
+On simulated reads with known alleles (1/k credit, as above), the tie-break
+raised light-chain J allele accuracy by 2.5–6.4 points on GenAIRR human and
+mouse IGK and IGL, and V allele accuracy by 0.1–1.3 points on every set (with
+V ranked by BLOSUM62, as it then was). Agreement with igblastn's nucleotide
+calls on real kappa and lambda reads rose by 3.1–3.6 points (J allele). With J
+ranked on its stored rows and its head left to the tie-break, no true
+heavy-chain J gene is called less accurately than by identity over the stored
+rows alone (none by more than 0.1 point), and the average over J genes rises
+by 1.6–6.4 points (AIRRship, GenAIRR human and mouse IGH, and real OAS and
+mouse heavy reads against igblastn). A call keeps the true allele a little
+less often, because it lists fewer: 81.9% of GenAIRR human lambda J calls hold
+the truth, against 87.3% before, with 1.11 alleles per call instead of 1.45. A
+tie-break that counts a junction codon's surviving bases instead (exonuclease
+trimming keeps a J codon's 3′ bases) helped light chains but cost heavy-chain
+J 0.3–1.7 points, and BLOSUM62 or database order lost on some sets. Ranking J
+by BLOSUM62 over its best stretch settles ties before the codons are read, and
+cost light-chain J up to 9 points on single genes.
+
+Every allele left tied goes into the call, comma-separated
 in allele-name order, and `*_call_species` gives each allele's species in the
 same order. The first allele of the call is the reference for every
 single-value column: its mismatch count and mutation list are reported, and J,

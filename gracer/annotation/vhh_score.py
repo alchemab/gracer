@@ -27,6 +27,7 @@ from functools import lru_cache
 from typing import Any
 
 from ..numbering.compact import GAP_BYTE, _CompactNumbering
+from .blosum62 import LETTERS, blosum62
 
 _TETRAD_BY_SCHEME: dict[str, tuple[int, int, int, int]] = {
     "imgt": (42, 49, 50, 52),
@@ -52,13 +53,6 @@ _STD_AAS = "ACDEFGHIKLMNPQRSTVWY"
 
 
 @lru_cache(maxsize=1)
-def _blosum62() -> Any:
-    from Bio.Align import substitution_matrices
-
-    return substitution_matrices.load("BLOSUM62")
-
-
-@lru_cache(maxsize=1)
 def _position_tables() -> tuple[dict[str, float], ...]:
     """Per tetrad position: residue → its normalised [-1, +1] contribution,
     precomputed for every residue in the BLOSUM62 alphabet.
@@ -66,14 +60,16 @@ def _position_tables() -> tuple[dict[str, float], ...]:
     A residue's raw margin is its best BLOSUM62 similarity to a canonical VHH
     residue minus its similarity to the VH one; it is clamped to, and scaled
     over, the margins of the 20 standard amino acids. Scoring a domain then
-    costs four dict lookups instead of Biopython matrix indexing per
-    reference residue, which was ~70 µs per output row.
+    costs four dict lookups instead of matrix indexing per reference
+    residue, which was ~70 µs per output row.
     """
-    m = _blosum62()
+    m = blosum62()
+    ix = {aa: i for i, aa in enumerate(LETTERS)}
     tables: list[dict[str, float]] = []
     for vhh_refs, vh_ref in zip(_REF_VHH, _REF_VH):
         raw = {
-            aa: max(float(m[aa, r]) for r in vhh_refs) - float(m[aa, vh_ref]) for aa in m.alphabet
+            aa: max(float(m[ix[aa], ix[r]]) for r in vhh_refs) - float(m[ix[aa], ix[vh_ref]])
+            for aa in LETTERS
         }
         lo = min(raw[aa] for aa in _STD_AAS)
         hi = max(raw[aa] for aa in _STD_AAS)

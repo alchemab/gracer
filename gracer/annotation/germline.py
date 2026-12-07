@@ -10,6 +10,7 @@ import re
 from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
@@ -135,6 +136,7 @@ def _forget_database() -> None:
         _j_motif_cache,
         _j_end_cache,
         _encoding_cache,
+        _v_score_cache,
     ):
         cache.clear()
 
@@ -222,18 +224,25 @@ def _vj_matrix(gene_type: str, by_species: dict[str, dict[str, str]]) -> dict[st
 
 def _junction(gene_type: str, chain_type: str) -> Any:
     """The (n_genes, 128) junction mask (see _junction_columns) of
-    ``_germline_np[(gene_type, chain_type)]``, built on first use. Only
-    germline calling reads it, and building it translates every nucleotide
-    germline in pure Python: ~60 ms of every process's start-up otherwise."""
+    ``_germline_np[(gene_type, chain_type)]``, built on first use, together
+    with its ``codon_states`` (see _codon_states). Only germline calling
+    reads them, and building them translates every nucleotide germline in
+    pure Python: ~60 ms of every process's start-up otherwise."""
     entry = _germline_np[(gene_type, chain_type)]
     if "junction" not in entry:
         rows = all_germlines[gene_type][chain_type]
         nt = all_germlines.get(f"{gene_type}_nt", {}).get(chain_type, {})
+        # The rows the tie-break compares: J's carry their CDR3 head.
+        called = _j_head_rows(chain_type) if gene_type == "J" else entry["matrix"]
         mask = np.zeros(entry["matrix"].shape, dtype=bool)
+        states = np.empty(entry["matrix"].shape, dtype=np.int16)
         for i, (species, gene) in enumerate(entry["names"]):
             seq_nt = nt.get(species, {}).get(gene)
-            mask[i, _junction_columns(gene_type, chain_type, rows[species][gene], seq_nt)] = True
+            row = rows[species][gene]
+            mask[i, _junction_columns(gene_type, chain_type, row, seq_nt)] = True
+            states[i] = _codon_states(row, seq_nt, called[i])
         entry["junction"] = mask
+        entry["codon_states"] = states
     return entry["junction"]
 
 
@@ -253,17 +262,15 @@ _CODONS = {
 _CDR3_COLUMNS = range(104, 117)
 
 
-def _codon_distances(row: str, nt: str | None, gene_type: str) -> list[tuple[int, int]] | None:
-    """``(column, codons)`` for each residue of a V or J germline row: how many
-    complete codons of the gene lie between the residue's codon and the end
-    that recombines (the 3' end of V, the 5' end of J). 0 is the codon at that
-    end. None when the row's residues are not one stretch of the nucleotide
-    germline's translation in any frame, or there is no nucleotide germline.
-
-    A row is not the gene: V rows stop at IMGT 108, so a light-chain V gene
-    carries codons past its row, and J rows start at IMGT 115 or 116, so a long
-    J (IGHJ6) carries codons before its row.
-    """
+@lru_cache(maxsize=None)
+def _codon_placement(row: str, nt: str | None) -> tuple[list[int], str, int, int] | None:
+    """Where a V or J germline row's residues sit in its nucleotide germline:
+    ``(columns, nt, start, n_codons)``, the row's residue columns, the
+    upper-cased nucleotides, the offset of the first residue's codon, and the
+    complete codons in that reading frame. None when the residues are not one
+    stretch of the translation in any frame, or there is no nucleotide
+    germline. Cached on the strings: the junction mask and the codon states
+    both place every row."""
     if not nt:
         return None
     cols = [i for i, c in enumerate(row) if c != "-"]
@@ -272,12 +279,29 @@ def _codon_distances(row: str, nt: str | None, gene_type: str) -> list[tuple[int
     for frame in range(3):
         aa = "".join(_CODONS.get(nt[i : i + 3], "X") for i in range(frame, len(nt) - 2, 3))
         k = aa.find(residues)
-        if k < 0:
-            continue
-        if gene_type == "V":
-            return [(c, len(aa) - 1 - (k + i)) for i, c in enumerate(cols)]
-        return [(c, k + i) for i, c in enumerate(cols)]
+        if k >= 0:
+            return cols, nt, frame + 3 * k, len(aa)
     return None
+
+
+def _codon_distances(row: str, nt: str | None, gene_type: str) -> list[tuple[int, int]] | None:
+    """``(column, codons)`` for each residue of a V or J germline row: how many
+    complete codons of the gene lie between the residue's codon and the end
+    that recombines (the 3' end of V, the 5' end of J). 0 is the codon at that
+    end. None when the row cannot be placed (see _codon_placement).
+
+    A row is not the gene: V rows stop at IMGT 108, so a light-chain V gene
+    carries codons past its row, and J rows start at IMGT 115 or 116, so a long
+    J (IGHJ6) carries codons before its row.
+    """
+    placed = _codon_placement(row, nt)
+    if placed is None:
+        return None
+    cols, _, start, n_codons = placed
+    k = start // 3
+    if gene_type == "V":
+        return [(c, n_codons - 1 - (k + i)) for i, c in enumerate(cols)]
+    return [(c, k + i) for i, c in enumerate(cols)]
 
 
 def _junction_columns(gene_type: str, chain_type: str, row: str, nt: str | None) -> list[int]:
@@ -307,6 +331,101 @@ def _junction_columns(gene_type: str, chain_type: str, row: str, nt: str | None)
         last = 0 if gene_type == "V" else (2 if chain_type in _D_CHAINS else 1)
         picked = [c for c, d in dist if d <= last]
     return [c for c in picked if c in _CDR3_COLUMNS]
+
+
+# ── Tie-break on germline codons ──────────────────────────────────────────────
+#
+# Alleles tied for a call are told apart by their codons: the call keeps the
+# tied alleles whose germline codons need the fewest nucleotide changes, summed
+# over the read's positions, to give the read's residues. A residue that
+# matches neither of two tied alleles is likelier to come from the one a
+# single change away. See docs/how_it_works.md (Germline assignment).
+
+# Codon index (0-63, TCAG order, as _CODE) of each codon.
+_CODON_INDEX = {codon: i for i, codon in enumerate(_CODONS)}
+# A germline column without a codon has state _NO_CODON + its residue byte.
+_NO_CODON = 64
+_STANDARD = "ACDEFGHIKLMNPQRSTVWY"
+
+
+@lru_cache(maxsize=1)
+def _change_cost_table() -> Any:
+    """(64 + 256, 256) uint8: the fewest nucleotide changes from a germline
+    state to a codon of the read's residue (column: its byte). A codon's row
+    counts changes from it. A residue without a codon (no nucleotide germline)
+    takes the fewest changes between any of its codons and the read
+    residue's; a gap or nonstandard residue opposite a read residue costs 3.
+    A read byte outside the 20 amino acids (X, a gap) costs nothing."""
+    codons = list(_CODONS)
+    by_aa = {aa: [c for c in codons if _CODONS[c] == aa] for aa in _STANDARD}
+    changes = np.array([[sum(x != y for x, y in zip(a, b)) for b in codons] for a in codons])
+    table = np.zeros((_NO_CODON + 256, 256), dtype=np.uint8)
+    read_cols = [ord(aa) for aa in _STANDARD]
+    for aa in _STANDARD:
+        to_aa = changes[:, [_CODON_INDEX[c] for c in by_aa[aa]]].min(axis=1)
+        table[:_NO_CODON, ord(aa)] = to_aa
+    table[_NO_CODON:, read_cols] = 3
+    for g in _STANDARD:
+        rows = [_CODON_INDEX[c] for c in by_aa[g]]
+        table[_NO_CODON + ord(g), read_cols] = table[rows][:, read_cols].min(axis=0)
+    return table
+
+
+def _codon_states(row: str, nt: str | None, called: Any) -> Any:
+    """One germline's 128 states for the tie-break: each column's codon index
+    where the nucleotide germline gives it, else ``_NO_CODON`` + the residue
+    byte of ``called``, the row the tie-break compares (J's carries its CDR3
+    head).
+    Head residues before the stored row take the codons before its first one,
+    while those translate to them."""
+    states = _NO_CODON + called.astype(np.int16)
+    placed = _codon_placement(row, nt)
+    if placed is None:
+        return states
+    cols, seq, start, _ = placed
+    for j, c in enumerate(cols):
+        states[c] = _CODON_INDEX.get(seq[start + 3 * j : start + 3 * j + 3], states[c])
+    offset = start
+    for c in range(cols[0] - 1, -1, -1):
+        offset -= 3
+        codon = seq[offset : offset + 3] if offset >= 0 else ""
+        if called[c] == ord("-") or _CODONS.get(codon) != chr(called[c]):
+            break
+        states[c] = _CODON_INDEX[codon]
+    return states
+
+
+def _tie_costs(query_arr: Any, rank: Any, states: Any, names: list[tuple[str, str]]) -> Any:
+    """(n_queries, n_germlines) nucleotide changes (see _change_cost_table)
+    from each germline tied for a row's best ``rank`` to the row's residues,
+    summed over the read's positions that every tied germline covers, less
+    the fewest any tied germline of its species needs: 0 marks the alleles
+    the call keeps. 0 too for every other pair and for rows with a single
+    best germline.
+
+    Within a species only: alleles tied across species are left to the J
+    call to order (see _batch_germline_assignment), and the tie-break was
+    measured on single-species runs."""
+    cost = np.zeros(rank.shape, dtype=np.int64)
+    best = rank.max(axis=1, initial=0)[:, None]
+    tied = (rank == best) & (best > 0)
+    tied &= tied.sum(axis=1, keepdims=True) > 1
+    qi, gi = np.nonzero(tied)
+    if not len(qi):
+        return cost
+    pair_cost = _change_cost_table()[states[gi], query_arr[qi]]
+    # Only the columns every germline tied for the row covers: a read residue
+    # opposite one germline's gap may be N or D, and counting it against that
+    # germline alone favours long ones (IGHJ5 or IGHJ1 over IGHJ4).
+    gap = np.zeros(query_arr.shape, dtype=bool)
+    np.logical_or.at(gap, qi, states[gi] == _NO_CODON + ord("-"))
+    cost[qi, gi] = np.where(gap[qi], 0, pair_cost).sum(axis=1)
+    species = np.unique([sp for sp, _ in names], return_inverse=True)[1]
+    for s in np.unique(species[gi]):
+        in_species = tied & (species == s)
+        fewest = np.where(in_species, cost, np.iinfo(np.int64).max).min(axis=1, keepdims=True)
+        cost = np.where(in_species, cost - fewest, cost)
+    return cost
 
 
 def _d_table(alleles: dict[str, str]) -> list[dict[str, Any]]:
@@ -832,33 +951,216 @@ def _identities(query_arr: Any, matrix: Any, nongap: Any, encoding: Any = None) 
     return np.where(in_span > 0, matches / np.maximum(in_span, 1), 0.0)
 
 
+# ── V call score ──────────────────────────────────────────────────────────────
+#
+# V alleles are ranked over the best-scoring stretch of IMGT 1-108 (the columns
+# V rows fill) of the read's 128-state row, not by identity. A read residue
+# scores _V_MATCH_SCORE where it is the germline's, and _V_CHANGE_SCORE per
+# nucleotide change from the germline's codon (its V_nt) to the nearest codon
+# of the read's residue otherwise; a germline without a codon there counts
+# from the nearest codon of its residue (_change_cost_table). A residue
+# opposite a gap on either side scores _V_GAP_SCORE, and the stretch drops
+# ends that fit badly, as a local alignment does, without realigning. Identity
+# is still what the call reports. See docs/how_it_works.md (Germline
+# assignment) for the evidence, and BLOSUM62, which this replaced.
+_V_SCORE_COLS = 108
+# +5 is about BLOSUM62's mean match score, so a stretch drops a badly fitting
+# end at much the mismatch density it did under BLOSUM62; -2 per change gave
+# the same calls to within 0.2 points.
+_V_MATCH_SCORE = 5
+_V_CHANGE_SCORE = -1
+_V_GAP_SCORE = -8
+# Column blocks of the upper bound that spares most germlines the exact scan.
+_V_SCORE_BLOCKS = 6
+# Germlines scored exactly per read before the bound prunes the rest.
+_V_SCORE_SEEDS = 1
+
+# Per (germline key, species subset): what _v_call_scores needs of the
+# germlines (see _v_score_germlines).
+_v_score_cache: dict[Any, dict[str, Any]] = {}
+
+
+@lru_cache(maxsize=1)
+def _v_score_table() -> Any:
+    """(256, 64 + 256) int16: the V score of a read byte (row) against a
+    germline state (column; see _codon_states). A read byte outside the 20
+    amino acids scores -1, a gap against a residue ``_V_GAP_SCORE`` either
+    way round, and a gap against a gap 0."""
+    changes = _change_cost_table().astype(np.int16).T
+    table = np.where(changes == 0, _V_MATCH_SCORE, _V_CHANGE_SCORE * changes).astype(np.int16)
+    other = np.ones(256, dtype=bool)
+    other[[ord(aa) for aa in _STANDARD]] = False
+    table[other] = -1
+    gap = _NO_CODON + ord("-")
+    table[:, gap] = _V_GAP_SCORE
+    table[ord("-")] = _V_GAP_SCORE
+    table[ord("-"), gap] = 0
+    return table
+
+
+def _v_score_germlines(
+    states: Any, names: list[tuple[str, str]], cache_key: Any = None
+) -> dict[str, Any]:
+    """What _v_call_scores needs of V germlines' codon states, cached per
+    ``cache_key``: ``codes``, the states of IMGT 1-108; ``blocks``, per column
+    block the (column, state) pairs some germline carries and the germlines'
+    one-hot over them, transposed ((pairs, n) float32; a state no germline has
+    at a column would only multiply zeros); and ``gene_of``, each germline's
+    gene as an integer."""
+    cached = _v_score_cache.get(cache_key) if cache_key is not None else None
+    if cached is not None:
+        return cached
+    codes = states[:, :_V_SCORE_COLS].astype(np.intp)
+    n_states = _v_score_table().shape[1]
+    edges = np.linspace(0, _V_SCORE_COLS, _V_SCORE_BLOCKS + 1).astype(int)
+    blocks = []
+    for lo, hi in zip(edges, edges[1:]):
+        one_hot = codes[:, lo:hi, None] == np.arange(n_states)  # (n, width, states)
+        cols, letters = np.nonzero(one_hot.any(axis=0))
+        onehot_t = one_hot[:, cols, letters].T.astype(np.float32)
+        blocks.append((cols + lo, letters, np.ascontiguousarray(onehot_t)))
+    gene_of = np.unique([allele.split("*")[0] for _, allele in names], return_inverse=True)[1]
+    out = {"codes": codes, "blocks": blocks, "gene_of": gene_of}
+    if cache_key is not None:
+        _v_score_cache[cache_key] = out
+    return out
+
+
+def _scored_identities(query_arr: Any, matrix: Any, score: Any) -> Any:
+    """:func:`_identities` for the germlines ``score`` scored (0 or more),
+    -1 for the rest: the only ones a call or top list can name, so the full
+    (n_queries, n_germlines) identity pass is not needed beside the score.
+    Pair by pair, which also beats _identities' one-hot product outright when
+    there are few germlines (J)."""
+    ident = np.full(score.shape, -1.0)
+    qi, gi = np.nonzero(score >= 0)
+    if not len(qi):
+        return ident
+    observed = query_arr != ord("-")
+    n_states = observed.shape[1]
+    first = observed.argmax(axis=1)
+    last = n_states - 1 - observed[:, ::-1].argmax(axis=1)
+    states = np.arange(n_states)
+    span = (states >= first[:, None]) & (states <= last[:, None])
+    germ = matrix[gi]
+    counted = span[qi] & (germ != ord("-"))
+    matches = (counted & (query_arr[qi] == germ)).sum(axis=1)
+    in_span = counted.sum(axis=1)
+    ident[qi, gi] = np.where(in_span > 0, matches / np.maximum(in_span, 1), 0.0)
+    return ident
+
+
+def _stretch_scores(query_codes: Any, germ_codes: Any, qi: Any, gi: Any) -> Any:
+    """Best-stretch score of query row ``qi[k]`` against germline ``gi[k]``,
+    for every pair k: the highest sum over a run of consecutive columns
+    (Kadane), 0 when no column scores above 0."""
+    cols = _v_score_table()[query_codes[qi], germ_codes[gi]].T.copy()  # (columns, pairs)
+    run = np.zeros(len(qi), dtype=np.int32)
+    best = np.zeros(len(qi), dtype=np.int32)
+    for col in cols:
+        np.add(run, col, out=run)
+        np.maximum(run, 0, out=run)
+        np.maximum(best, run, out=best)
+    return best
+
+
+def _v_call_scores(
+    query_arr: Any,
+    states: Any,
+    names: list[tuple[str, str]],
+    n_genes: int = 1,
+    cache_key: Any = None,
+) -> Any:
+    """(n_queries, n_germlines) V call score of the germlines whose codon
+    states (_codon_states) are ``states``: the best-scoring stretch of IMGT
+    1-108 (see the section comment).
+
+    Exact for every germline that can be among a row's best ``n_genes``
+    genes, and -1 for the rest. Scoring every pair exactly is ~60x slower
+    than identity, so each germline first gets an upper bound: per block of
+    columns, its full sum (a stretch crossing the block takes all of it) and
+    its positive part (a stretch ending inside it takes at most that), chained
+    as Kadane chains columns. The germline(s) with the best bound
+    (``_V_SCORE_SEEDS``, more for a top list) are then scored exactly, setting
+    the score the ``n_genes``-th best gene reaches at least, and only
+    germlines whose bound reaches it are scored too.
+    """
+    n = len(query_arr)
+    scores = np.full((n, len(states)), -1, dtype=np.int32)
+    if n == 0 or len(states) == 0:
+        return scores
+    table = _v_score_table()
+    germ = _v_score_germlines(states, names, cache_key)
+    germ_codes = germ["codes"]
+    query_codes = query_arr[:, :_V_SCORE_COLS].astype(np.intp)
+    bound = entering = None
+    for cols, letters, onehot_t in germ["blocks"]:
+        # Per (column, state) a germline may carry, the score the query's
+        # residue there gets; the germlines' one-hot rows sum their own.
+        block = table[query_codes[:, cols], letters].astype(np.float32)
+        full = block @ onehot_t
+        positive = np.maximum(block, 0) @ onehot_t
+        ending = positive if entering is None else np.maximum(positive, entering + positive)
+        bound = ending if bound is None else np.maximum(bound, ending)
+        entering = positive if entering is None else np.maximum(entering + full, positive)
+    assert bound is not None
+    rows = np.arange(n)
+    seeds = min(len(states), max(_V_SCORE_SEEDS, 2 * n_genes))
+    if seeds == 1:
+        seed = bound.argmax(axis=1)[:, None]
+    else:
+        seed = np.argpartition(-bound, seeds - 1, axis=1)[:, :seeds]
+    qi = np.repeat(rows, seeds)
+    gi = seed.ravel()
+    scores[qi, gi] = _stretch_scores(query_codes, germ_codes, qi, gi)
+    # The n_genes-th best gene's score among those scored so far; a gene not
+    # scored yet can only enter the top above it.
+    gene_of = germ["gene_of"]
+    if n_genes <= 1:
+        floor = scores.max(axis=1)
+    else:
+        by_gene = np.full((n, gene_of.max() + 1), -1, dtype=np.int32)
+        np.maximum.at(by_gene, (rows[:, None], gene_of[None, :]), scores)
+        k = min(n_genes, by_gene.shape[1])
+        floor = np.partition(by_gene, -k, axis=1)[:, -k]
+    qi, gi = np.nonzero((bound >= floor[:, None] - 0.5) & (scores < 0))
+    scores[qi, gi] = _stretch_scores(query_codes, germ_codes, qi, gi)
+    return scores
+
+
 def _top_germlines(
-    ident: Any, names: list[tuple[str, str]], n: int
+    score: Any, names: list[tuple[str, str]], n: int, ident: Any = None, cost: Any = None
 ) -> list[list[tuple[str, str, float]] | None]:
-    """Per query row of ``ident``, its ``n`` best genes, best first, each
-    named by its best allele: ``(species, allele, identity)``. A gene is an
-    allele's name before the ``*`` (``IGHV3-23*04`` is ``IGHV3-23``) and
-    appears once, so its other alleles do not crowd the list. Equal
-    identities go in allele-name order, as :attr:`GermlineHit.tied` does:
-    within a gene the first tied allele by name stands for it, and the first
-    entry is the first allele of the call. Germlines at or below 0 (nothing
-    in the read's span, or excluded at -1) are never listed; a row with none
-    above 0 gets None, as its call does."""
+    """Per query row of ``score`` (the call score; identity when ``ident``
+    is None), its ``n`` best genes, best first, each named by its best
+    allele: ``(species, allele, identity)``. A gene is an allele's name
+    before the ``*`` (``IGHV3-23*04`` is ``IGHV3-23``) and appears once, so
+    its other alleles do not crowd the list. Equal scores go by ``cost``
+    (:func:`_tie_costs`; the call's alleles, at 0, first) and then in
+    allele-name order, as :attr:`GermlineHit.tied` does: within a gene the
+    first such allele stands for it, and the first entry is the first
+    allele of the call. Germlines scored at or below 0 (nothing in the read's span, or
+    excluded or not scored at -1) are never listed; a row with none above 0
+    gets None, as its call does."""
+    if ident is None:
+        ident = score
+    if cost is None:
+        cost = np.zeros(score.shape, dtype=np.int64)
     genes = [(sp, allele.split("*")[0]) for sp, allele in names]
     # Each germline's rank by allele name, database order between equal
     # names (sorted is stable): the tie-break GermlineHit.tied uses.
     name_rank = np.empty(len(names), dtype=np.int64)
     name_rank[sorted(range(len(names)), key=lambda i: names[i][1])] = np.arange(len(names))
-    # Best identity first, ties in name order (lexsort's last key is primary).
-    orders = np.lexsort((np.broadcast_to(name_rank, ident.shape), -ident), axis=1)
+    # Best score first, then fewest changes, then name order (lexsort's last
+    # key is primary).
+    orders = np.lexsort((np.broadcast_to(name_rank, score.shape), cost, -score), axis=1)
     out: list[list[tuple[str, str, float]] | None] = []
-    for row, order in zip(ident, orders):
+    for row, ident_row, order in zip(score, ident, orders):
         best: dict[tuple[str, str], tuple[str, str, float]] = {}
         for i in order:
-            score = float(row[i])
-            if score <= 0.0 or len(best) == n:
+            if row[i] <= 0 or len(best) == n:
                 break
-            best.setdefault(genes[i], (*names[i], score))
+            best.setdefault(genes[i], (*names[i], float(ident_row[i])))
         out.append(list(best.values()) or None)
     return out
 
@@ -869,8 +1171,13 @@ def _best_germlines(
     names: list[tuple[str, str]],
     ident: Any,
     junction: Any = None,
+    score: Any = None,
+    cost: Any = None,
 ) -> list[tuple[GermlineHit, int, int]]:
-    """Best-identity germline per query row: ``(hit, aa_mismatch, row)``.
+    """Best germline per query row by ``score`` (the call score; identity
+    when None): ``(hit, aa_mismatch, row)``. The hit reports ``ident``.
+    Among germlines tied on the score, only those whose ``cost``
+    (:func:`_tie_costs`) is 0 stay in the call.
 
     ``ident`` is :func:`_identities` of the rows against ``matrix``: matches
     over the germline's non-gap positions inside the read's observed span,
@@ -878,14 +1185,17 @@ def _best_germlines(
     against no germline, so a reference that itself starts or ends inside the
     span the read lacks gains nothing over a full one; a full-length read
     spans every position. A germline scored -1 never wins. ``tied`` lists
-    every germline sharing the best identity, when that identity is above 0.
+    every germline sharing the best score, when that score is above 0.
     ``junction``, the germlines' (n, 128) junction mask, keeps those columns
-    out of the mismatch count; identity, and so the call, still scores them.
+    out of the mismatch count; identity and the call score still score them.
     """
-    best_indices = ident.argmax(axis=1)
-    raw_best = ident[np.arange(len(query_arr)), best_indices]
-    best_identities = np.maximum(0.0, raw_best)
-    tied_mask = (ident == raw_best[:, None]) & (raw_best[:, None] > 0.0)
+    if score is None:
+        score = ident
+    best_indices = score.argmax(axis=1)
+    raw_best = score[np.arange(len(query_arr)), best_indices]
+    tied_mask = (score == raw_best[:, None]) & (raw_best[:, None] > 0)
+    if cost is not None:
+        tied_mask &= cost == 0
     # Tied germlines in name order, database order between equal names. The
     # first stands for the call, as the call lists it first: the mismatch
     # count, the mutation list and the J/D/C species all refer to it.
@@ -908,7 +1218,7 @@ def _best_germlines(
         hit = GermlineHit(
             species=species,
             gene=gene,
-            identity=float(best_identities[k]),
+            identity=max(0.0, float(ident[k, best])),
             tied=[names[i] for i in tied_rows[k]],
         )
         out.append((hit, int(mismatch[k]), best))
@@ -944,19 +1254,25 @@ def _record_calls(
     germ: dict[str, Any],
     mutations: bool,
     top_germlines: int,
+    score: Any = None,
 ) -> list[GermlineHit | None]:
     """Write each query row's ``seg`` ("v" or "j") call into
     ``results[targets[k]]``: the gene, its mismatch count and CDR3 share
     (and for J its last IMGT position; with ``mutations``, the mutation
     lists; with ``top_germlines``, the top list). ``germ`` holds the
-    germlines' matrix, names, CDR3 counts and junction mask, row for row with
-    ``ident`` (see :func:`_best_germlines`). Returns each row's hit, None for
-    a row with no germline residue in its span: argmax would name the first
-    allele, a call nothing supports."""
+    germlines' matrix, names, CDR3 counts, junction mask and codon states,
+    row for row with ``ident`` (see :func:`_best_germlines`), which
+    ``score`` ranks when given; codons break its ties (_tie_costs). Returns
+    each row's hit, None for a row with no germline residue in its span, or
+    no germline scoring above 0: argmax would name the first allele, a call
+    nothing supports."""
     names = germ["names"]
-    best = _best_germlines(query, germ["matrix"], names, ident, germ["junction"])
+    rank = ident if score is None else score
+    cost = _tie_costs(query, rank, germ["codon_states"], names)
+    best = _best_germlines(query, germ["matrix"], names, ident, germ["junction"], score, cost)
     if top_germlines:
-        for t, top in zip(targets, _top_germlines(ident, names, top_germlines)):
+        tops = _top_germlines(rank, names, top_germlines, ident, cost)
+        for t, top in zip(targets, tops):
             results[t][f"{seg}_call_top"] = top
     index = {name: i for i, name in enumerate(names)} if mutations else {}
     gene_k, mismatch_k, cdr3_k, muts_k, ambiguous_k = (
@@ -965,7 +1281,7 @@ def _record_calls(
     )
     hits: list[GermlineHit | None] = []
     for k, (t, (hit, mismatch, row)) in enumerate(zip(targets, best)):
-        if hit.identity <= 0.0:
+        if hit.identity <= 0.0 or not hit.tied:
             hits.append(None)
             continue
         res = results[t]
@@ -980,6 +1296,37 @@ def _record_calls(
             )
         hits.append(hit)
     return hits
+
+
+# J alleles are ranked by identity over their stored rows (IMGT 115-128).
+# The CDR3 residues each J allele contributes beyond them, back to IMGT 112
+# (its J_cdr3 head; a read's last six CDR3 residues sit at 112-117, insertion
+# codes going before them), enter only the codon tie-break. IGHJ1, J4 and J5
+# share FWR4 and differ there (AEYFQH, YFDY, NWFDP). Scored by identity, a head
+# shortened by exonuclease trimming counts against its own gene, so short heads
+# won: IGHJ1 reads were called IGHJ4.
+_J_HEAD_FIRST_COL = 111
+
+
+def _j_head_rows(chain_type: str) -> Any:
+    """The matrix of ``_germline_np[("J", chain_type)]`` with each
+    allele's ``J_cdr3`` head written back over IMGT 112-117, built on first
+    use: the rows the codon tie-break compares (_codon_states). The stored
+    rows themselves (and so identity, mismatch counts, mutation lists and the
+    junction mask) are unchanged. A database without ``J_cdr3`` gets the
+    stored rows."""
+    entry = _germline_np[("J", chain_type)]
+    if "head_matrix" not in entry:
+        heads = all_germlines.get("J_cdr3", {}).get(chain_type, {})
+        matrix = entry["matrix"].copy()
+        last_col = _CDR3_SLICE["J"].stop - 1  # IMGT 117
+        for i, (species, allele) in enumerate(entry["names"]):
+            head = heads.get(species, {}).get(allele, "")
+            cols = range(last_col, _J_HEAD_FIRST_COL - 1, -1)
+            for col, residue in zip(cols, reversed(head)):
+                matrix[i, col] = ord(residue)
+        entry["head_matrix"] = matrix
+    return entry["head_matrix"]
 
 
 def _assign_j_genes(
@@ -998,7 +1345,7 @@ def _assign_j_genes(
     j_data = _germline_np.get(("J", chain_type))
     if j_data is None:
         return
-    _junction("J", chain_type)  # builds j_data["junction"] on first use
+    _junction("J", chain_type)  # builds the junction mask and codon states
     for v_species, pairs in j_groups_by_species.items():
         mask = _species_mask(("J", chain_type), list(v_species))
         if not mask.any():
@@ -1006,8 +1353,10 @@ def _assign_j_genes(
             # than an identity-0 allele from another species.
             continue
         q = query_arr[[li for li, _ in pairs]]
-        encoding = _encoding(j_data["matrix"], ("J", chain_type))
-        ident = np.where(mask, _identities(q, j_data["matrix"], j_data["nongap"], encoding), -1.0)
+        # A dozen or so J germlines: comparing directly beats the one-hot
+        # product _identities uses, whose cost is building the query's one-hot.
+        wanted = np.broadcast_to(np.where(mask, 0, -1), (len(q), len(mask)))
+        ident = _scored_identities(q, j_data["matrix"], wanted)
         _record_calls(
             "j", q, [g for _, g in pairs], results, ident, j_data, mutations, top_germlines
         )
@@ -1041,7 +1390,9 @@ def _lead_with_species(
         )
     top = res.get("v_call_top")
     if top:
-        lead = [e for e in top if e[2] == top[0][2] and e[0] == species]
+        # The entries of the call's genes are the ones tied for the top score.
+        called = {(sp, allele.split("*")[0]) for sp, allele in hit.tied}
+        lead = [e for e in top if e[0] == species and (e[0], e[1].split("*")[0]) in called]
         res["v_call_top"] = lead + [e for e in top if e not in lead]
 
 
@@ -1110,14 +1461,16 @@ def _batch_germline_assignment(
         v = {key: v_data[key][rows] for key in ("matrix", "nongap", "cdr3_len")}
         v["names"] = [v_data["names"][i] for i in rows]
         v["junction"] = _junction("V", chain_type)[rows]
-        v_encoding = _encoding(v["matrix"], (("V", chain_type), frozenset(allowed_species)))
+        v["codon_states"] = v_data["codon_states"][rows]
+        v_key = (("V", chain_type), frozenset(allowed_species))
 
         for chunk_start in range(0, len(indices), _chunk):
             chunk_idx = indices[chunk_start : chunk_start + _chunk]
             query_arr = _build_state_matrix([domain_data[i] for i in chunk_idx])
-            ident = _identities(query_arr, v["matrix"], v["nongap"], v_encoding)
+            score = _v_call_scores(query_arr, v["codon_states"], v["names"], top_germlines, v_key)
+            ident = _scored_identities(query_arr, v["matrix"], score)
             v_hits = _record_calls(
-                "v", query_arr, chunk_idx, results, ident, v, mutations, top_germlines
+                "v", query_arr, chunk_idx, results, ident, v, mutations, top_germlines, score
             )
             # J is scored within the V call's species: all of them, when the
             # V alleles tie across species.
@@ -1202,15 +1555,17 @@ def v_layout_alleles(
 ) -> "list[list[Any] | None]":
     """Per domain, the IMGT-gapped rows (128 uint8) of every V allele tied for
     its call, when the domain's V layout may differ from theirs; None when it
-    cannot, or when the call is under 75% identity.
+    cannot, or when no allele is at least 75% identical.
 
-    The call is the one _batch_germline_assignment makes (V alleles of every
-    allowed species compete on the same identity). A domain needs its layout
-    checked when its filled IMGT states 1-104, over its own span, differ from
-    the best allele's, when one of the allele's conserved Cys 23, Trp 41 and
-    Cys 104 is not on its column in the domain, or when ``force`` says so: an insertion code in the V
-    region, or residues before the domain the alignment may have left out.
-    Most domains match their allele and are settled here, in numpy.
+    The rows returned are the call _batch_germline_assignment makes (V alleles
+    of every allowed species compete on the same score, _v_call_scores). Which
+    domains need them is decided on identity, which costs a fraction of the
+    score: a domain is checked when its filled IMGT states 1-104, over its own
+    span, differ from its most identical allele's, when one of that allele's
+    conserved Cys 23, Trp 41 and Cys 104 is not on its column in the domain,
+    or when ``force`` says so: an insertion code in the V region, or residues
+    before the domain the alignment may have left out. Most domains match
+    their allele and are settled here, in numpy, without the score.
     """
     _ensure_loaded()
     if allowed_species is None:
@@ -1227,7 +1582,9 @@ def v_layout_alleles(
         if not len(rows):
             continue
         matrix = v["matrix"][rows]
-        encoding = _encoding(matrix, (("V", chain_type), frozenset(allowed_species)))
+        names = [v["names"][i] for i in rows]
+        key = (("V", chain_type), frozenset(allowed_species))
+        encoding = _encoding(matrix, key)
         filled = matrix[:, :_V_LAST] != ord("-")
         for start in range(0, len(indices), _chunk):
             chunk = np.asarray(indices[start : start + _chunk])
@@ -1247,10 +1604,18 @@ def v_layout_alleles(
                 & np.isin(allele_anchor, _ANCHOR_RESIDUES)
                 & in_span[:, _ANCHOR_COLS]
             ).any(axis=1)
-            check = (differs | off_anchor | force[chunk]) & (top >= _LAYOUT_MIN_V_IDENTITY)
-            for k in np.flatnonzero(check):
-                tied = np.flatnonzero(ident[k] == top[k])
-                out[int(chunk[k])] = [matrix[t] for t in tied]
+            check = np.flatnonzero(
+                (differs | off_anchor | force[chunk]) & (top >= _LAYOUT_MIN_V_IDENTITY)
+            )
+            if not len(check):
+                continue
+            # Builds the codon states the score needs on first use, here: most
+            # runs settle every domain on identity above.
+            _junction("V", chain_type)
+            score = _v_call_scores(query[check], v["codon_states"][rows], names, cache_key=key)
+            tied_best = score == score.max(axis=1)[:, None]
+            for k, tied in zip(check, tied_best):
+                out[int(chunk[k])] = [matrix[t] for t in np.flatnonzero(tied)]
     return out
 
 

@@ -22,14 +22,24 @@ Downloads are cached in benchmarks/data/threshold_null/; both sources change
 between releases, so the UniProt release and the PDB entries used are written
 beside them. Per-protein scores go to results/threshold_real_null.tsv.
 
+``--simulated`` adds, for contrast, the GenAIRR light chains of
+``germline_call_accuracy.py`` (generate them there first) whose species the
+database has. Each read is compared with its true germline residue for
+residue (GenAIRR adds substitutions only): its amino-acid mutation and
+whether the conserved Cys23 and Trp41 are mutated. Its best score, with no
+threshold, says whether 80 would miss it. Per-read rows go to
+results/threshold_real_null_genairr.tsv.
+
 Usage (from the repository root):
-    python benchmarks/qualitative/threshold_real_null.py
+    python benchmarks/qualitative/threshold_real_null.py [--simulated]
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
+import sys
 import time
 import urllib.parse
 import urllib.request
@@ -52,6 +62,8 @@ BNABS = [
 ]  # fmt: skip
 AA = re.compile(r"^[ACDEFGHIKLMNPQRSTVWY]+$")
 MUTATION_BINS = [-0.1, 10, 20, 30, 40, 100]
+SIMULATED_BINS = [-0.1, 15, 20, 25, 30, 50]
+ANCHORS = (23, 41)  # IMGT; Cys104 is kept by GenAIRR's productive-only filter
 
 
 def _get(url: str, data: bytes | None = None, tries: int = 5) -> bytes:
@@ -196,7 +208,88 @@ def fetch_proteome() -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def simulated_light_chains() -> None:
+    sys.path.insert(0, str(ROOT))
+    import germline_call_accuracy as accuracy
+
+    from gracer.annotation.germline import _ensure_loaded, all_germlines
+
+    _ensure_loaded()
+    have = {sp for chain in all_germlines["V"].values() for sp in chain}
+    sets = [
+        name
+        for name, (_, species, _, _) in accuracy.GENAIRR_SETS.items()
+        if name[-3:] in ("igk", "igl")
+        and species in have
+        and (accuracy.GENAIRR_DIR / f"{name}.tsv.gz").exists()
+    ]
+    if not sets:
+        print(
+            "\n--simulated: no GenAIRR light-chain set for this database's species; "
+            "generate them with germline_call_accuracy.py"
+        )
+        return
+    reads = accuracy.genairr_reads(all_germlines, sets)
+    reads = reads[reads.keep].reset_index(drop=True)
+    rows = {}
+    for chain in all_germlines["V"].values():
+        for species, alleles in chain.items():
+            for allele, row in alleles.items():
+                rows[(species, allele)] = row
+    mutation, anchors = [], []
+    for species, v_ref, aa in zip(reads.species, reads.v_ref, reads.aa):
+        row = rows[(species, v_ref.split(",")[0])]
+        germ = row.replace("-", "")
+        n = min(len(aa), len(germ))
+        mutation.append(100 * sum(a != b for a, b in zip(aa[:n], germ[:n])) / n)
+        hit = 0
+        for p in ANCHORS:
+            k = p - 1 - row[: p - 1].count("-")
+            hit += row[p - 1] != "-" and k < n and aa[k] != germ[k]
+        anchors.append(hit)
+    reads["aa_mutation"], reads["anchors_mutated"] = mutation, anchors
+    reads["bits"] = float("nan")
+    for species, group in reads.groupby("species", sort=False):
+        res = gracer.number(group.aa.tolist(), ncpu=8, species=[species], score_threshold=0)
+        best = [max((d.bitscore for d in r.domains), default=float("nan")) for r in res]
+        reads.loc[group.index, "bits"] = best
+    reads["missed"] = reads.bits.fillna(0) < THRESHOLD
+    reads["band"] = pd.cut(reads.aa_mutation, SIMULATED_BINS)
+    reads.drop(columns=["nt", "aa"]).to_csv(
+        OUT.with_name("threshold_real_null_genairr.tsv"), sep="\t", index=False
+    )
+
+    print(
+        f"\n== GenAIRR light chains ({', '.join(sets)}): % with best score below {THRESHOLD}, "
+        "by amino-acid mutation from the true germline and anchors (Cys23, Trp41) mutated"
+    )
+    table = reads.groupby(["set", "band", "anchors_mutated"], observed=True).missed.agg(
+        ["size", "mean"]
+    )
+    table["mean"] = (100 * table["mean"]).round(1)
+    print(
+        table.rename(columns={"size": "reads", "mean": "missed %"})
+        .unstack("anchors_mutated")
+        .to_string()
+    )
+    high = reads[(reads.aa_mutation > 30) & (reads.aa_mutation <= 50)]
+    print("\n-- best score of reads at 30-50% amino-acid mutation, missed vs passing")
+    print(
+        high.groupby(["set", "missed"])
+        .bits.describe(percentiles=[0.1, 0.5, 0.9])[["count", "10%", "50%", "90%"]]
+        .round(1)
+        .to_string()
+    )
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "--simulated", action="store_true", help="add the GenAIRR light chains for contrast"
+    )
+    args = parser.parse_args()
     DATA.mkdir(parents=True, exist_ok=True)
     table = pd.concat([fetch_bnab_chains(), fetch_proteome()], ignore_index=True)
     results = gracer.number(table.seq.tolist(), ncpu=8, score_threshold=0, assign_germline=True)
@@ -257,6 +350,8 @@ def main() -> None:
         f"\n-- PDB chains below {THRESHOLD} bits (non-antibody chains of the complexes included):"
     )
     print(low[["id", "description", "chain", "bits", "v_identity"]].round(3).to_string(index=False))
+    if args.simulated:
+        simulated_light_chains()
 
 
 if __name__ == "__main__":

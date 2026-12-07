@@ -46,10 +46,10 @@ Shuffled sequences are an easy null. Real proteins test the default harder. On t
 
 - **Margins:** 80 sits 44 bits above any non-antibody human protein and 17 above a T-cell receptor scored against IG profiles. Below about 64, TCRs in a sample would be numbered as antibody light chains unless the database has TR genes.
 - **Real chains clear it easily:** none of these antibodies needs a lower threshold. The one antibody chain under 80 is a 35O22 scFv heavy-chain variant in PDB 8D53 (69 bits, 46% from germline); the other 35O22 heavy chains score 89–115.
-- **Simulated chains do not:** reads mutated without selection fall below 80 from about 30% amino-acid mutation. Simulated light chains at 30–50% that miss score 60–80 bits, and even those that pass have a median of 91–109, while every real light chain at 30–40% scores 109 or more. Selection keeps a real chain's framework, its conserved Cys23 and Trp41 among it, and the HMM score depends on it. Benchmarks on heavily mutated simulated reads therefore measure the simulator as much as the threshold. (Simulated figures: the GenAIRR light chains of `germline_call_accuracy.py`, scored the same way.)
+- **Simulated chains do not:** reads mutated without selection fall below 80 from about 30% amino-acid mutation. At 30–50%, 2–15% of simulated human kappa and 16–49% of lambda chains do, more the more of Cys23 and Trp41 are mutated. Those that miss score a median of 73–75 bits and those that pass 93–103, while every real light chain at 30–40% scores 109 or more. Selection keeps a real chain's framework, Cys23 and Trp41 among it, and the HMM score depends on it. Benchmarks on heavily mutated simulated reads therefore measure the simulator as much as the threshold.
 - **Long proteins:** proteins over 2,000 residues are never aligned, so they cannot be false hits at any threshold.
 
-From `benchmarks/qualitative/threshold_real_null.py` (UniProt 2026_04; the PDB entries found by searching for 44 antibody names).
+From `benchmarks/qualitative/threshold_real_null.py` (UniProt 2026_04; the PDB entries found by searching for 44 antibody names); `--simulated` adds the GenAIRR light chains of `germline_call_accuracy.py`.
 
 ## Choosing a threshold
 

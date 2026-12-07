@@ -270,15 +270,20 @@ def test_insertion_after_leading_deletions_is_labelled_as_on_the_full_path(schem
 # ── Chothia light FW3 ─────────────────────────────────────────────────────────
 
 
-def _light_state_vector(extra_deletions=(), matched=()):
+def _light_state_vector(extra_deletions=(), matched=(), inserted_before=()):
     """Light-chain states: every Chothia 'X' column matched, the 'I' columns
     (empty in a typical light chain) and *extra_deletions* deleted; the 'I'
-    columns in *matched* are matched too."""
+    columns in *matched* are matched too, and each state in *inserted_before*
+    has one insertion before it (an aligner labels an insertion with the state
+    after it)."""
     from gracer.numbering.schemes.tables import CHOTHIA_LIGHT
 
     i_cols = CHOTHIA_LIGHT.insertion_states - set(matched)
     sv, idx = [], 0
     for i in range(1, 129):
+        if i in inserted_before:
+            sv.append(((i, "i"), idx))
+            idx += 1
         if i in i_cols or i in extra_deletions:
             sv.append(((i, "d"), None))
         else:
@@ -316,6 +321,32 @@ def test_four_residue_light_cdr2_takes_51_to_54(scheme, chain):
     ]
     assert all(aa != "-" for p, aa in cdr2 if p[0] in (51, 52, 53, 54))
     assert not any(p[1] != " " for p, _ in cdr2)
+
+
+@pytest.mark.offline
+@pytest.mark.parametrize("scheme", ["chothia", "kabat", "martin"])
+@pytest.mark.parametrize("chain", ["K", "L"])
+@pytest.mark.parametrize("before", [54, 55, 56, 57])
+def test_light_cdr2_insertion_beside_l50_goes_on_52(scheme, chain, before):
+    """An insertion beside L50 (IMGT 56) goes on 52, the CDR-L2 insertion site,
+    never 50A, which none of these schemes defines. One after L50 (labelled
+    57) used to stay in FW2 as 50A, the CDR-L2 rule starting at L51; one on the
+    framework side (54-56) is moved there by the junction relayout, so it did
+    too."""
+    sv, seq = _light_state_vector(inserted_before=(before,))
+    numbering, _s, _e = _number(sv, seq, scheme, chain)
+    assert [p for p, aa in numbering if 48 <= p[0] <= 56 and aa != "-"] == [
+        (48, " "),
+        (49, " "),
+        (50, " "),
+        (51, " "),
+        (52, " "),
+        (52, "A"),
+        (53, " "),
+        (54, " "),
+        (55, " "),
+        (56, " "),
+    ]
 
 
 # ── Too many insertions: the scheme declines the domain ───────────────────────

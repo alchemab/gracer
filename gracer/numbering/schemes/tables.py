@@ -230,10 +230,15 @@ _LIGHT_INSERTIONS = _states((30, 35), (58, 64), (73, 73), (81, 82), (110, 113))
 _H_CDR1_CHOTHIA = Anchored((31, 30, 29, 28, 27, 26, 25, 24, 23, 32, 33), insert_at=31)
 _H_CDR2 = Anchored((52, 51, 50, 53, 54, 55, 56, 57), insert_at=52)
 _H_CDR3 = Anchored((100, 99, 98, 97, 96, 95, 101, 102, 94, 93), insert_at=100, bounded=True)
-# Four residues fill 51-54 with no indel. A shorter CDR-L2 keeps the aligner's
-# gaps; at exactly four, an insertion the aligner paired with a deletion would
-# otherwise survive as 51A, which neither scheme defines (ANARCI keeps it).
-_L_CDR2 = Anchored((51, 52, 53, 54), insert_at=52, max_gaps=0)
+# The region starts at L50 (IMGT 56), where the Chothia, Kabat and AbM CDR-L2
+# and IMGT's CDR2 all start, so an insertion beside L50 (the aligner's, or one
+# the junction relayout moved into the CDR) goes on 52 rather than staying in
+# FW2 as 50A, which neither scheme defines. ANARCI's renumbering block starts
+# at L51. Five residues fill 50-54 with no indel. A shorter CDR-L2 keeps the
+# aligner's gaps; at exactly five, an insertion the aligner paired with a
+# deletion would otherwise survive as 51A, which neither scheme defines
+# (ANARCI keeps it).
+_L_CDR2 = Anchored((50, 51, 52, 53, 54), insert_at=52, max_gaps=0)
 _L_CDR3 = Anchored((95, 94, 93, 92, 91, 96, 97, 90, 89), insert_at=95, bounded=True)
 
 CHOTHIA_HEAVY = Scheme(
@@ -259,7 +264,7 @@ CHOTHIA_LIGHT = Scheme(
         Region(1),
         Region(24, Anchored((31, 32, 33, 34, 30, 29, 28, 27, 26, 25, 24), insert_at=30)),
         Region(41),
-        Region(57, _L_CDR2),
+        Region(56, _L_CDR2),
         # FW3: Chothia and Martin put the light-chain FW3 insertion on 68
         # (L68A, L68B ...), and a single deletion there too; shorter FW3s keep
         # the HMM's gaps, as neither paper places a second one.
@@ -291,7 +296,7 @@ KABAT_LIGHT = Scheme(
         Region(1),
         Region(24, Anchored((28, 29, 30, 31, 32, 33, 34, 27, 26, 25, 24), insert_at=27)),
         Region(41),
-        Region(57, _L_CDR2),
+        Region(56, _L_CDR2),
         # FW3: Kabat et al. 1991 number this region by alignment to their
         # sequence tables and define no insertion site here, so the HMM's
         # placement stands.

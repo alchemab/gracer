@@ -45,16 +45,18 @@ stops at 149, IMGT 128's place, so it has no position for the residue.
 Chothia & Lesk (1987), Al-Lazikani et al. (1997), the Martin/AbNum
 implementation on bioinf.org.uk, and North, Lehmann & Dunbrack (2011) all
 publish slightly different loop boundaries, and some pipelines apply
-Chothia-like spans on IMGT numbering. `chothia` follows the definitions on
-bioinf.org.uk/abs/info.html, which that page revised on 28 June 2021 to a
-consensus across the Chothia papers: CDR-H1 26–32, CDR-H2 52–56, CDR-H3 96–101,
-CDR-L1 26–32, CDR-L2 50–52, CDR-L3 91–96. The interpretation it superseded,
-Al-Lazikani et al.'s structural loops for CDR-H1/H2 with the Kabat-coincident
-spans for CDR-H3 and the whole light chain, is available as `chothia_legacy`,
-because much existing tooling still outputs it (AbNumber 0.4.4 and
-ANARCI-derived pipelines generally do; immunum 1.3.1 tracks the current
-definition). `chothia_legacy` numbers identically to `chothia`; only the region
-boundaries differ.
+Chothia-like spans on IMGT numbering. gracer offers two, which number
+identically and differ only in region boundaries:
+
+- **`chothia`** follows bioinf.org.uk/abs/info.html as revised on 28 June 2021
+  to a consensus across the Chothia papers: CDR-H1 26–32, CDR-H2 52–56,
+  CDR-H3 96–101, CDR-L1 26–32, CDR-L2 50–52, CDR-L3 91–96. immunum 1.3.1
+  tracks it.
+- **`chothia_legacy`** is the interpretation that revision superseded:
+  Al-Lazikani et al.'s structural loops for CDR-H1/H2, with the
+  Kabat-coincident spans for CDR-H3 and the whole light chain. Much existing
+  tooling still outputs it (AbNumber 0.4.4 and ANARCI-derived pipelines
+  generally do).
 
 **Martin.** `martin` uses the AbM definitions (CDR-H1 26–35, CDR-H2 50–58,
 CDR-H3 95–102, and the Kabat-coincident light chain), AbM being Martin's own
@@ -97,13 +99,14 @@ rather than by loop length. CDR1 and CDR3 start after the disulfide Cys and end
 before the conserved Trp (CDR1) or the W/F of WGXG / FGXG (CDR3); CDR2 starts
 opposite the end of CDR1, H2 ends before the conserved Tyr, and L2 runs three
 residues longer. In Kabat numbering that is H23–H35B, H50–H58, H93–H102 and
-L24–L34, L49–L56, L89–L97. IMGT puts insertions only inside its CDRs, which these
-spans contain, so the anchors are fixed IMGT positions whatever the loop
-length. On 9,234 therapeutic, OAS and VHH domains, the IMGT spans and the
-anchors read off Kabat or Chothia numbering selected the same residues for
-every domain. The loop lengths fall in the paper's ranges (L1 10–17, L2 8). As
-with the other non-IMGT definitions, North covers antibody chains only, even
-though its numbering is IMGT's.
+L24–L34, L49–L56, L89–L97. As with the other non-IMGT definitions, North
+covers antibody chains only, even though its numbering is IMGT's.
+
+IMGT puts insertions only inside its CDRs, which these spans contain, so the
+anchors are fixed IMGT positions whatever the loop length. On 9,234
+therapeutic, OAS and VHH domains, the IMGT spans and the anchors read off Kabat
+or Chothia numbering selected the same residues for every domain, and the loop
+lengths fall in the paper's ranges (L1 10–17, L2 8).
 
 A definition's boundaries are positions in its native numbering, and they do not
 map to a fixed range in another scheme, because each scheme places a longer

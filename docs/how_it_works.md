@@ -1,5 +1,15 @@
 # How GRACER Works
 
+**Contents**
+
+- [Pipeline overview](#pipeline-overview)
+- [Concepts](#concepts)
+- [Phase 1: Alignment scan](#phase-1-alignment-scan): [the HMM database](#the-hmm-database), [`hmmer`](#backend-hmmer-default), [restricting chain type and species](#restricting-chain-type-and-species), [deduplication](#deduplication), [long CDR3s](#long-cdr3s), [`nw`](#backend-nw), [chain-class pre-classification](#chain-class-pre-classification)
+- [Phase 2: Numbering](#phase-2-numbering): [TRA or TRD](#tra-or-trd-decided-by-the-j), [germline-guided V layout](#germline-guided-v-layout), [germline assignment](#germline-assignment), [FWR1 fill](#fwr1-fill), [germline mutations](#germline-mutations)
+- [Parallelism](#parallelism): [pool sizing](#pool-sizing), [workers](#workers), [dispatch](#dispatch), [worker failure](#worker-failure)
+- [Streaming: `stream`](#streaming-stream)
+- [Writing AIRR output: `annotate`](#writing-airr-output-annotate)
+
 ## Pipeline Overview
 
 Every call to `number`, `stream` or `annotate` runs the same two-phase pipeline:
@@ -88,16 +98,19 @@ narrowed the scan.
 
 ### Restricting chain type and species
 
-`restrict` and `species` filter the HMM set **before** the scan. Scan cost is
-linear in the number of HMMs, so `restrict={"H"}` on a seven-chain database
-makes the scan roughly seven times cheaper, and it is the most useful
-performance flag when the chain type is known. `species` also prevents
-classification against a related species that was not asked for, since its
-HMMs are never loaded. A species or chain type the database does not hold
-raises before any sequence is read. Known ones that share no HMM (a species
-built without that chain) issue a `GracerWarning`, and every sequence gets no
-domains. With `assign_germline=True`, `species` also limits the
-germlines that compete for V/J/D/C calls.
+`restrict` and `species` filter the HMM set **before** the scan:
+
+- **Speed:** scan cost is linear in the number of HMMs, so `restrict={"H"}` on
+  a seven-chain database makes the scan roughly seven times cheaper. It is the
+  most useful performance flag when the chain type is known.
+- **Classification:** a related species that was not asked for cannot win a
+  hit, since its HMMs are never loaded.
+- **Germline calls:** with `assign_germline=True`, `species` also limits the
+  germlines that compete for V/J/D/C calls.
+- **Errors:** a species or chain type the database does not hold raises
+  before any sequence is read. Known ones that share no HMM (a species built
+  without that chain) issue a `GracerWarning`, and every sequence gets no
+  domains.
 
 ### Deduplication
 
@@ -235,12 +248,14 @@ Every scheme is then the same two steps:
    Any other `Anchored` region the alignment starts or stops inside is
    counted as if its unseen states were filled, except those most germline V
    genes of the chain leave empty (`USUAL_GAPS` in `tables.py`), and its
-   residues take their share of those labels. Counting the seen part as the
-   whole region would gap or shift the residues the read has: on full-length
-   reads cut N-terminally at IMGT 20–60 and C-terminally at 40–104, that
-   labels 21–60% wrongly under Chothia, Kabat, Martin or AHo, this rule 0–12%,
-   and no read it gets wrong was right the other way. What remains is the CDRs
-   whose unseen part differs from the usual layout, which a read cannot show.
+   residues take their share of those labels.
+
+   Counting the seen part as the whole region would gap or shift the residues
+   the read has. On full-length reads cut N-terminally at IMGT 20–60 and
+   C-terminally at 40–104, that labels 21–60% wrongly under Chothia, Kabat,
+   Martin or AHo, and this rule 0–12%; no read it gets wrong was right the
+   other way. What it still gets wrong are CDRs whose unseen part differs from
+   the usual layout, which a read cannot show.
 
 ### TRA or TRD: decided by the J
 
@@ -256,16 +271,19 @@ the J gene sets are disjoint), whatever the HMM chose; a tie, or a read that
 stops before the J, keeps the HMM's call. A `restrict` naming only one of the
 two loci is kept as asked.
 
-On reads built from the human and mouse references (every shared and unshared
-V with TRAJ or TRDJ, two J residues trimmed), hmmer calls all 1,429 right; nw
-finds no domain in 3 mouse reads and calls the rest right. The HMM alone called
-39 of the 40 shared-V δ reads TRA. Those reads come from the references the
-database is built from, so they check the rule, not accuracy on real
-repertoires. A read that stops before its J has no J to decide by, and the HMM
-calls a shared-V read α, how these genes mostly rearrange. With the shared
-genes in TRD's HMM too, 770 of 773 real human α chains on them (OTS paired
-data, cut before IMGT 117) were called δ, and so were 121 of about 4,160 on
-other TRAV genes; with them in TRA's alone, none are.
+What it gets right, and where it cannot help:
+
+- **Reads built from the human and mouse references** (every shared and
+  unshared V with TRAJ or TRDJ, two J residues trimmed): hmmer calls all 1,429
+  right; nw finds no domain in 3 mouse reads and calls the rest right. The HMM
+  alone called 39 of the 40 shared-V δ reads TRA. These reads come from the
+  database's own references, so they check the rule, not accuracy on real
+  repertoires.
+- **Reads that stop before the J** have no J to decide by, so the HMM's call
+  stands: α for a shared-V read, as these genes mostly rearrange. With the
+  shared genes in TRD's HMM too, 770 of 773 real human α chains on them (OTS
+  paired data, cut before IMGT 117) were called δ, and so were 121 of about
+  4,160 on other TRAV genes; with them in TRA's alone, none are.
 
 ### Germline-guided V layout
 
@@ -312,17 +330,20 @@ span are settled in numpy; only the rest run the transfer.
 The layout does not follow the V call's score ([Germline
 assignment](#germline-assignment)), so it can come from other alleles than
 `v_call` names. That score is taken on the aligner's layout and charges a read
-residue opposite a germline gap, so where the aligner misplaced a
+residue opposite a germline gap. So where the aligner misplaced a
 gene-specific gap, the case the transfer exists for, it favours an allele
-whose gaps match the mistake; identity counts that residue against no allele.
-On unmutated reads built from every human and mouse IG and TR V allele, laying
-out by the score put 3–4 of 1,662 alleles off their own germline's IMGT
-columns (mouse TRAV14D-3/DV8\*08 by 6 residues, called \*02), and identity
-0–1. On OAS heavy chains trimmed by 3–30 residues at both ends, laying out by
-the score changed the numbering of 26–29 of 4,393 from identity's, 18 of them
-away from the numbering of their untrimmed parent and 6–8 closer. Laying
-out by the reported identity, which also charges that residue, moved 80 of
-20,000 such trimmed chains away from their parent's numbering and 18 closer.
+whose gaps match the mistake. Plain identity counts that residue against no
+allele. Laying out by anything that charges it did worse:
+
+- **By the V call's score**, on unmutated reads built from every human and
+  mouse IG and TR V allele: 3–4 of 1,662 alleles were laid off their own
+  germline's IMGT columns (mouse TRAV14D-3/DV8\*08 by 6 residues, called
+  \*02), against 0–1 by plain identity.
+- **By the V call's score**, on OAS heavy chains trimmed by 3–30 residues at
+  both ends: 26–29 of 4,393 were numbered differently, 18 of them further from
+  their untrimmed parent's numbering and 6–8 closer.
+- **By the reported identity**, on 20,000 such trimmed chains: 80 moved
+  further from their parent's numbering and 18 closer.
 
 ### Germline assignment
 
@@ -375,20 +396,25 @@ and only those whose bound reaches the best exact score are scored exactly. The
 result equals a full scan, and germline assignment runs as fast as it did on
 identity alone.
 
-Every allele left tied goes into the call, comma-separated in allele-name
-order, and `*_call_species` gives each allele's species in the same order. The
-first allele of the call is the reference for every single-value column: its
-mismatch count and mutation list are reported, and J, D and C are scored
-against its species. A V call tied across species has J scored in all of
-them; when the best J comes from one species, that species' V alleles move to
-the front of the call (name order within each species), so D and C follow the
-J's evidence rather than the alphabet. When J ties across those species too,
-both calls stay in name order and list every tie, the same allele name once
-per species. The germline-guided V layout and FWR1 fill do not pick one
-allele: they check or vote across every tied allele ([Germline-guided V
-layout](#germline-guided-v-layout), [FWR1 fill](#fwr1-fill)). D calls are the
-exception: alleles listed together score the same but can match stretches of
-different length, and the D columns describe the longest.
+Every allele left tied goes into the call:
+
+- **Order:** comma-separated in allele-name order, with `*_call_species`
+  giving each allele's species in the same order.
+- **The first allele** is the reference for every single-value column: its
+  mismatch count and mutation list are reported, and D and C are scored
+  against its species.
+- **A V call tied across species** has J scored in all of them. When the best
+  J comes from one species, that species' V alleles move to the front of the
+  call (name order within each species), so D and C follow the J's evidence
+  rather than the alphabet. When J ties across those species too, both calls
+  stay in name order and list every tie, the same allele name once per
+  species.
+- **The germline-guided V layout and FWR1 fill** do not pick one allele: they
+  check or vote across every tied allele ([Germline-guided V
+  layout](#germline-guided-v-layout), [FWR1 fill](#fwr1-fill)).
+- **D calls** are the exception: alleles listed together score the same but
+  can match stretches of different length, and the D columns describe the
+  longest.
 
 #### What identity reports
 
@@ -407,10 +433,12 @@ and last residue, counts as a non-match: one opposite a gap in the germline's
 IMGT row, or one the aligner inserted. Otherwise a read whose CDR1 or CDR2 is
 longer than its allele's would look more identical than one of the allele's
 own length. Residues past the germline's ends (N or D next to the junction)
-count for nothing. Such residues are somatic insertions or sequencing errors:
-in 10x data (Jaffe et al. 2022) no chain within 0.5% of its germline has one,
-against 1.9% of memory B cell heavy chains; on 454 reads, about half are pairs
-of homopolymer errors whose frameshifts cancel.
+count for nothing.
+
+Such residues are somatic insertions or sequencing errors. In 10x data (Jaffe
+et al. 2022) no chain within 0.5% of its germline has one, against 1.9% of
+memory B cell heavy chains. On 454 reads, about half are pairs of homopolymer
+errors whose frameshifts cancel.
 
 Since the score chooses the call, another allele can be more identical than
 the one called.
@@ -429,14 +457,16 @@ identity:
   point but mouse IGHV1-18-13 on real reads (−15), where igblastn's own call
   ties three genes.
 - J gene accuracy on AIRRship at 10–15% / >20% mutation rose from 71% / 44% to
-  80% / 52%. Leaving the CDR3 head to the tie-break, rather than ranking on
-  the stored rows alone, raised the average over heavy-chain J genes by 1.6–6.4
-  points (simulated, and real reads against igblastn), and lowered none by
-  more than 0.1 point. The tie-break raised light-chain J allele accuracy by
-  2.5–6.4 points on GenAIRR, and agreement with igblastn on real kappa and
-  lambda by 3.1–3.6. A call lists fewer alleles, so it holds the truth a little
-  less often: 81.9% of GenAIRR human lambda J calls against 87.3%, with 1.11
-  alleles per call instead of 1.45.
+  80% / 52%.
+  - **CDR3 head in the tie-break**, rather than ranking on the stored rows
+    alone: the average over heavy-chain J genes rose 1.6–6.4 points
+    (simulated, and real reads against igblastn), and no gene fell more than
+    0.1 point.
+  - **Codon tie-break:** light-chain J allele accuracy rose 2.5–6.4 points on
+    GenAIRR, and agreement with igblastn on real kappa and lambda 3.1–3.6. A
+    call lists fewer alleles, so it holds the truth a little less often:
+    81.9% of GenAIRR human lambda J calls against 87.3%, with 1.11 alleles per
+    call instead of 1.45.
 - Counting gaps and insertions in identity instead (gracer 1.1.0 with that
   change alone) recovers 15–20% of the V gain on heavy chains, and none on
   light chains or J.

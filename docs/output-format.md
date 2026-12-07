@@ -111,14 +111,14 @@ See [Scores](#scores) below.
 
 | Column | Description |
 | --- | --- |
-| `v_call`, `j_call` | Germline allele; tied alleles (those the codon tie-break leaves, [details](how_it_works.md#germline-assignment)) comma-separated, sorted by allele name as plain text (so `IGHV1-18*01` before `IGHV1-2*01`), which says nothing about which is likelier; the one exception is a V call tied across species, whose alleles from the species its J came from go first. Ties are common, and often span more than one gene: a consumer that takes the first entry, or strips alleles, should expect that. The first allele is the reference for the single-value columns: `*_aa_mismatch`, `*_mutations_aa` and the species J, D and C are scored in |
+| `v_call`, `j_call` | Germline allele; tied alleles comma-separated ([ties and order](#ties-and-order)). The first allele is the reference for the single-value columns: `*_aa_mismatch`, `*_mutations_aa` and the species D and C are scored in |
 | `v_call_species`, `j_call_species` | Species of each allele of the call, comma-separated in the same order, so the k-th species is the k-th allele's; an allele name tied in two species appears once for each. The first is the one D and C were scored against |
-| `v_aa_identity`, `j_aa_identity` | Amino-acid identity to the call (`hmmer`, `nw`, `igblastp`). On `hmmer`/`nw` the call is chosen by a substitution score, not identity, so another allele can be more identical ([details](how_it_works.md#germline-assignment)). On `hmmer`/`nw`, over the germline positions between the domain's first and last residue, so a truncated read is not penalised for what it never covered; a read residue the germline has no residue for, inside the germline (a longer CDR, an insertion), counts as a non-match, and one past the germline's ends (N or D) does not |
+| `v_aa_identity`, `j_aa_identity` | Amino-acid identity to the call (`hmmer`, `nw`, `igblastp`). On `hmmer`/`nw`, over the read's span, so a truncated read is not penalised for what it never covered; a read residue the germline lacks inside its span (a longer CDR, an insertion) is a non-match. A score chooses the call, so another allele can be more identical ([details](how_it_works.md#what-identity-reports)) |
 | `v_identity`, `j_identity` | `igblastn` only: nucleotide identity of IgBLAST's alignment |
 | `v_aa_mismatch`, `j_aa_mismatch` | Mismatch count. On `hmmer`/`nw`, the candidate somatic mutations, the positions listed in `*_mutations_aa`: the codons next to the recombination junction, which trimming and N/P addition change as mutation does, and `X` are not counted ([details](how_it_works.md#germline-mutations)), while `*_aa_identity` counts every position. On `igblastp`/`igblastn`, every mismatch in IgBLAST's alignment |
-| `v_call_top`, `j_call_top` | With `--top-germlines N`: the N best V genes and N best J genes, best first, scored as `v_call` / `j_call` are. Each gene (the allele name before `*`) appears once, named by its best allele, so the winning gene's other alleles don't fill the list. The list is ordered by the score that chooses the call (see [Germline assignment](how_it_works.md#germline-assignment)), so the identities along it need not fall. Equal scores list by the codon tie-break (fewest nucleotide changes first, so the call's alleles lead), then in allele-name order: where a gene's alleles tie, the first by name stands for it (`v_call` lists them all), and each list starts with the first allele of its call. J ranks within the V call's species, as `j_call` does |
+| `v_call_top`, `j_call_top` | With `--top-germlines N`: the N best V genes and N best J genes, best first, each gene once, named by its best allele ([ties and order](#ties-and-order)) |
 | `v_call_top_species`, `j_call_top_species` | Species of each entry in `*_call_top`, in the same order |
-| `v_call_top_identities`, `j_call_top_identities` | Identity of each entry in `*_call_top`, in the same order, scored as `*_aa_identity` and rounded to 3 places. The order is the call score's, not identity's |
+| `v_call_top_identities`, `j_call_top_identities` | Identity of each entry in `*_call_top`, in the same order, scored as `*_aa_identity` and rounded to 3 places |
 | `v_mutations_aa`, `j_mutations_aa` | Differences from the call as germline residue, position in `--scheme`, query residue (`S35T,G58D`; `A82AT` at an insertion code), against the first allele of a tied call |
 | `v_mutations_ambiguous`, `j_mutations_ambiguous` | Positions in `*_mutations_aa` where another tied allele carries the query's residue |
 | `v_numbering_start`, `v_numbering_end` | `hmmer`/`nw`: first and last position of the V region (to the end of FWR3) in `--scheme` |
@@ -136,6 +136,12 @@ See [Scores](#scores) below.
 | `c_aa_identity`, `c_identity` | Identity of the post-J tail to the C germline (`c_identity` on `igblastn`) |
 | `c_aa_mismatch` | Mismatches in the scored C region |
 | `v_cigar`, `d_cigar`, `j_cigar` | `igblastn` only: IgBLAST's CIGAR strings, against `sequence` |
+
+#### Ties and order
+
+`v_call` and `j_call` list every allele the codon tie-break leaves ([details](how_it_works.md#choosing-the-call)), sorted by name as plain text (`IGHV1-18*01` before `IGHV1-2*01`), which says nothing about which is likelier. The one exception is a V call tied across species: the alleles of the species its J came from go first. Ties are common and often span more than one gene, so a consumer that takes the first entry, or strips alleles, should expect that.
+
+`v_call_top` and `j_call_top` rank genes by the score that chooses the call, so the identities along a list need not fall. Equal scores list by the codon tie-break (fewest nucleotide changes first, so the call's alleles lead), then by allele name; where a gene's alleles tie, the first by name stands for it. Each list starts with the first allele of its call. J ranks within the V call's species, as `j_call` does.
 
 ### Regions and positions
 

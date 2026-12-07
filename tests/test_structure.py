@@ -234,7 +234,9 @@ class TestMissingDensity:
         structure = _read(LISTED_GAP)
         structure.header["missing_residues"] = []
         structure.header["seqres"] = {}
-        with pytest.warns(GracerWarning, match=r"L 27-30 \(4, fewest the distance allows\)"):
+        with pytest.warns(
+            GracerWarning, match=r"L 27-30 \(4, fewest the distance allows\).*energy-minimised"
+        ):
             result = renumber(structure)
         assert [
             (b.chain, b.before, b.after, b.missing, b.missing_from) for b in result.chain_breaks
@@ -262,8 +264,10 @@ class TestMissingDensity:
         to which it is bonded; the jumps H 25-32 and L 25-28 count the
         missing residues."""
         path = self._keep(tmp_path, lambda ln: ln.startswith(("ATOM", "TER", "END")))
-        with pytest.warns(GracerWarning, match="2 chain breaks"):
+        with pytest.warns(GracerWarning, match="2 chain breaks") as caught:
             result = renumber(path)
+        # Both counts come from the numbers, so no strained-bond hint.
+        assert not any("energy-minimised" in str(w.message) for w in caught)
         assert [
             (b.chain, b.before, b.after, b.missing, b.missing_from) for b in result.chain_breaks
         ] == [

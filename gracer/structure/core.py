@@ -347,12 +347,21 @@ def _breaks_notice(breaks: list[ChainBreak]) -> str:
             f"({b.missing}, {how})"
         )
     n = len(breaks)
+    # A strained bond in an unminimised prediction is usually counted from the
+    # distance, since a predictor's residue numbers rarely jump across it.
+    predicted = (
+        " If this is a predicted model that has not been energy-minimised, the breaks "
+        "counted from the distance are probably strained bonds, not missing residues: "
+        "minimise it before renumbering."
+        if any(b.missing_from == "distance" for b in breaks)
+        else ""
+    )
     return (
         f"{n} chain break{'s' * (n > 1)} inside a domain whose missing residues the file "
         f"does not give (by REMARK 465, mmCIF poly_seq_scheme or SEQRES), numbered with an "
         f"assumed count of unknown residues: {'; '.join(parts)}. A wrong count shifts the residues next to "
         f"{'that break' if n == 1 else 'a break'}; renumber the original PDB/mmCIF entry, "
-        "which lists its missing residues, to number them exactly."
+        f"which lists its missing residues, to number them exactly.{predicted}"
     )
 
 

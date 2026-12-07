@@ -297,26 +297,28 @@ from `runner/domains.py` before the scheme numbers the domain):
   since IMGT puts length variation in the CDRs; a real one puts a whole
   framework out of register and gains far more.
 - Layouts that empty a CDR the allele has are not considered. Every allele
-  tied for the call must give the same layout, some allele must be at least
-  75% identical, and at most four residues the aligner left out may be added.
+  tied for the best identity must give the same layout, some allele must be at
+  least 75% identical, and at most four residues the aligner left out may be
+  added.
 
-Every domain gets a V-only call for this, whether or not germlines are
-requested, so numbering does not depend on `assign_germline`
-(`annotation.germline.v_layout_alleles`). Domains whose filled IMGT states
-1–104 already match their most identical allele over their span are settled
-in numpy, on identity alone. Only the rest get the V call's score
-([Germline assignment](#germline-assignment)) and run the transfer, with the
-alleles tied for that call. Scoring every domain instead added about 12% to
-`nw` numbering time and changed the numbering of 18 of 184k real domains.
+The alleles are those tied for the best V identity, for every domain whether
+or not germlines are requested, so numbering does not depend on
+`assign_germline` (`annotation.germline.v_layout_alleles`). Domains whose
+filled IMGT states 1–104 already match their most identical allele over their
+span are settled in numpy; only the rest run the transfer.
 
-Moving that score from BLOSUM62 to nucleotide changes changed the numbering of
-1–2 of 10,000 full-length OAS heavy chains and of 20–21 (0.5%) of 4,393 OAS
-heavy chains trimmed by 3–30 residues at both ends, by 1–5 residues in CDR1,
-FWR2 or CDR2, where the shorter span ties different alleles. Against the
-numbering of each trimmed read's untrimmed parent, 12 moved away and 7–8
-closer on each backend, a split chance alone gives about half the time;
-neither revision put a non-anchor residue on an anchor column of any changed
-trimmed read.
+The layout does not follow the V call's score ([Germline
+assignment](#germline-assignment)), so it can come from other alleles than
+`v_call` names. That score is taken on the aligner's layout and charges a read
+residue opposite a germline gap, so where the aligner misplaced a
+gene-specific gap, the case the transfer exists for, it favours an allele
+whose gaps match the mistake; identity counts that residue against no allele.
+On unmutated reads built from every human and mouse IG and TR V allele, laying
+out by the score put 3–4 of 1,662 alleles off their own germline's IMGT
+columns (mouse TRAV14D-3/DV8\*08 by 6 residues, called \*02), and identity
+0–1. On OAS heavy chains trimmed by 3–30 residues at both ends, laying out by
+the score changed the numbering of 26–29 of 4,393 from identity's, 18 of them
+away from the numbering of their untrimmed parent and 6–8 closer.
 
 ### Germline assignment
 

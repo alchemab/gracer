@@ -1554,18 +1554,25 @@ def v_layout_alleles(
     _chunk: int = 1024,
 ) -> "list[list[Any] | None]":
     """Per domain, the IMGT-gapped rows (128 uint8) of every V allele tied for
-    its call, when the domain's V layout may differ from theirs; None when it
-    cannot, or when no allele is at least 75% identical.
+    the best identity (V alleles of every allowed species compete), when the
+    domain's V layout may differ from theirs; None when it cannot, or when no
+    allele is at least 75% identical.
 
-    The rows returned are the call _batch_germline_assignment makes (V alleles
-    of every allowed species compete on the same score, _v_call_scores). Which
-    domains need them is decided on identity, which costs a fraction of the
-    score: a domain is checked when its filled IMGT states 1-104, over its own
-    span, differ from its most identical allele's, when one of that allele's
+    Identity, not the V call's score (_v_call_scores): the score is taken on
+    the aligner's layout and charges a read residue opposite a germline gap,
+    so where the aligner misplaced a gene-specific gap, the one case the
+    layout transfer is for, it favours an allele whose gaps match the mistake.
+    Identity counts that residue against no allele. On unmutated reads of
+    every human and mouse IG and TR V allele, laying out by the score put 3-4
+    alleles off their germline's columns (mouse TRAV14D-3/DV8*08 by 6
+    residues), identity 0-1; so the layout's alleles can differ from v_call.
+
+    A domain is checked when its filled IMGT states 1-104, over its own span,
+    differ from its most identical allele's, when one of that allele's
     conserved Cys 23, Trp 41 and Cys 104 is not on its column in the domain,
     or when ``force`` says so: an insertion code in the V region, or residues
     before the domain the alignment may have left out. Most domains match
-    their allele and are settled here, in numpy, without the score.
+    their allele and are settled here, in numpy.
     """
     _ensure_loaded()
     if allowed_species is None:
@@ -1582,9 +1589,7 @@ def v_layout_alleles(
         if not len(rows):
             continue
         matrix = v["matrix"][rows]
-        names = [v["names"][i] for i in rows]
-        key = (("V", chain_type), frozenset(allowed_species))
-        encoding = _encoding(matrix, key)
+        encoding = _encoding(matrix, (("V", chain_type), frozenset(allowed_species)))
         filled = matrix[:, :_V_LAST] != ord("-")
         for start in range(0, len(indices), _chunk):
             chunk = np.asarray(indices[start : start + _chunk])
@@ -1604,18 +1609,10 @@ def v_layout_alleles(
                 & np.isin(allele_anchor, _ANCHOR_RESIDUES)
                 & in_span[:, _ANCHOR_COLS]
             ).any(axis=1)
-            check = np.flatnonzero(
-                (differs | off_anchor | force[chunk]) & (top >= _LAYOUT_MIN_V_IDENTITY)
-            )
-            if not len(check):
-                continue
-            # Builds the codon states the score needs on first use, here: most
-            # runs settle every domain on identity above.
-            _junction("V", chain_type)
-            score = _v_call_scores(query[check], v["codon_states"][rows], names, cache_key=key)
-            tied_best = score == score.max(axis=1)[:, None]
-            for k, tied in zip(check, tied_best):
-                out[int(chunk[k])] = [matrix[t] for t in np.flatnonzero(tied)]
+            check = (differs | off_anchor | force[chunk]) & (top >= _LAYOUT_MIN_V_IDENTITY)
+            for k in np.flatnonzero(check):
+                tied = np.flatnonzero(ident[k] == top[k])
+                out[int(chunk[k])] = [matrix[t] for t in tied]
     return out
 
 

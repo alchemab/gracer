@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alchemab/gracer/master/docs/assets/gracer-logo-dark.svg">
+    <img alt="GRACER" src="https://raw.githubusercontent.com/alchemab/gracer/master/docs/assets/gracer-logo.svg" width="360">
+  </picture>
+</p>
+
 # GRACER: Germline-Resolved Adaptive receptor Characterization Engine for Repertoires
 
 [![PyPI](https://img.shields.io/pypi/v/gracer.svg)](https://pypi.org/project/gracer/)

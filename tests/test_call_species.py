@@ -174,17 +174,18 @@ def _spec_for(domain, seq, imgt_state_vector):
     return _DomainSpec(sv, seq, domain.chain_type, "")
 
 
-# A PLAbDab-nano VHH whose V ties a human with an alpaca allele, and whose J is
-# alpaca's: name order alone would put the human allele first.
+# A PLAbDab-nano VHH whose V ties alpaca IGHV3S1 with human IGHV3-7, codons
+# included, and whose J is alpaca's: name order alone would put the human
+# allele first.
 _ALPACA_J_VHH = (
-    "QVQLVETGGGLVQPGGSLRLSCTASGFIFSANQMNWVRQAPGKGLEWLSGISTRGDTTSYADSVKGRFTISRDNAKNTLY"
-    "LQMNSLQPDDTAVYFCARVCIRGPEPKLRCDDWGQGTQVTVSS"
+    "LQESGGGSVQPGGSLRLSCATSGFTFDRSWMYWLRQPPGKQIEWVASVNWDASQINFVNSVKDRFAISRDNTKNTIW"
+    "LQMNNLKPEDTALYYCAIDPDGETKGQGTQVT"
 )
 
 
 @pytest.mark.parametrize(
     ("seq", "species", "j_call", "j_mismatch"),
-    [(_ALPACA_J_VHH, VP, "IGHJ4*01", 1)],
+    [(_ALPACA_J_VHH, VP, "IGHJ6*01", 2)],
 )
 def test_a_v_tie_across_species_takes_the_species_of_its_j(seq, species, j_call, j_mismatch):
     """J is searched in every species the V call ties across, and the species

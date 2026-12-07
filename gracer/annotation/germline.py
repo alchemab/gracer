@@ -18,7 +18,6 @@ import numpy as np
 from ..numbering import MATCH, StateVector
 from ..numbering.germline_layout import _INNER, _RIGHT, _V_LAST
 from ..paths import GERMLINE_JSON, HMM_DIR
-from .blosum62 import LETTERS, blosum62
 
 if TYPE_CHECKING:
     from ..models import GermlinesDict
@@ -954,60 +953,69 @@ def _identities(query_arr: Any, matrix: Any, nongap: Any, encoding: Any = None) 
 
 # ── V call score ──────────────────────────────────────────────────────────────
 #
-# V alleles are ranked by BLOSUM62 over the best-scoring stretch of IMGT 1-108
-# (the columns V rows fill) of the read's 128-state row, not by identity:
-# a residue opposite a gap on either side scores _V_GAP_SCORE, and the stretch
-# drops ends that fit badly, as a local alignment does, without realigning.
-# Identity is still what the call reports. See docs/how_it_works.md
-# (Germline assignment) for the evidence.
+# V alleles are ranked over the best-scoring stretch of IMGT 1-108 (the columns
+# V rows fill) of the read's 128-state row, not by identity. A read residue
+# scores _V_MATCH_SCORE where it is the germline's, and _V_CHANGE_SCORE per
+# nucleotide change from the germline's codon (its V_nt) to the nearest codon
+# of the read's residue otherwise; a germline without a codon there counts
+# from the nearest codon of its residue (_change_cost_table). A residue
+# opposite a gap on either side scores _V_GAP_SCORE, and the stretch drops
+# ends that fit badly, as a local alignment does, without realigning. Identity
+# is still what the call reports. See docs/how_it_works.md (Germline
+# assignment) for the evidence, and BLOSUM62, which this replaced.
 _V_SCORE_COLS = 108
+# +5 is about BLOSUM62's mean match score, so a stretch drops a badly fitting
+# end at much the mismatch density it did under BLOSUM62; -2 per change gave
+# the same calls to within 0.2 points.
+_V_MATCH_SCORE = 5
+_V_CHANGE_SCORE = -1
 _V_GAP_SCORE = -8
 # Column blocks of the upper bound that spares most germlines the exact scan.
 _V_SCORE_BLOCKS = 6
 # Germlines scored exactly per read before the bound prunes the rest.
 _V_SCORE_SEEDS = 1
 
-_score_table: tuple[Any, Any] | None = None
 # Per (germline key, species subset): what _v_call_scores needs of the
 # germlines (see _v_score_germlines).
 _v_score_cache: dict[Any, dict[str, Any]] = {}
 
 
-def _v_score_table() -> tuple[Any, Any]:
-    """``(code, table)``: ``code`` maps a byte to its row in ``table`` (any
-    byte outside BLOSUM62's alphabet is X; '-' is a gap), and ``table`` is
-    BLOSUM62 with a gap row and column scoring ``_V_GAP_SCORE`` (0 gap to gap)."""
-    global _score_table
-    if _score_table is None:
-        letters = LETTERS + "-"
-        size = len(letters)
-        table = np.full((size, size), _V_GAP_SCORE, dtype=np.int16)
-        table[-1, -1] = 0
-        table[:-1, :-1] = blosum62()
-        code = np.full(256, letters.index("X"), dtype=np.intp)
-        code[np.frombuffer(letters.encode("ascii"), dtype=np.uint8)] = np.arange(size)
-        _score_table = (code, table)
-    return _score_table
+@lru_cache(maxsize=1)
+def _v_score_table() -> Any:
+    """(256, 64 + 256) int16: the V score of a read byte (row) against a
+    germline state (column; see _codon_states). A read byte outside the 20
+    amino acids scores -1, a gap against a residue ``_V_GAP_SCORE`` either
+    way round, and a gap against a gap 0."""
+    changes = _change_cost_table().astype(np.int16).T
+    table = np.where(changes == 0, _V_MATCH_SCORE, _V_CHANGE_SCORE * changes).astype(np.int16)
+    other = np.ones(256, dtype=bool)
+    other[[ord(aa) for aa in _STANDARD]] = False
+    table[other] = -1
+    gap = _NO_CODON + ord("-")
+    table[:, gap] = _V_GAP_SCORE
+    table[ord("-")] = _V_GAP_SCORE
+    table[ord("-"), gap] = 0
+    return table
 
 
 def _v_score_germlines(
-    matrix: Any, names: list[tuple[str, str]], cache_key: Any = None
+    states: Any, names: list[tuple[str, str]], cache_key: Any = None
 ) -> dict[str, Any]:
-    """What _v_call_scores needs of a V germline matrix, cached per
-    ``cache_key``: ``codes``, each residue of IMGT 1-108 as its row in the
-    BLOSUM table; ``blocks``, per column block the (column, letter) pairs some
-    germline carries and the germlines' one-hot over them, transposed
-    ((pairs, n) float32; a letter no germline has at a column would only
-    multiply zeros); and ``gene_of``, each germline's gene as an integer."""
+    """What _v_call_scores needs of V germlines' codon states, cached per
+    ``cache_key``: ``codes``, the states of IMGT 1-108; ``blocks``, per column
+    block the (column, state) pairs some germline carries and the germlines'
+    one-hot over them, transposed ((pairs, n) float32; a state no germline has
+    at a column would only multiply zeros); and ``gene_of``, each germline's
+    gene as an integer."""
     cached = _v_score_cache.get(cache_key) if cache_key is not None else None
     if cached is not None:
         return cached
-    code, table = _v_score_table()
-    codes = code[matrix[:, :_V_SCORE_COLS]]
+    codes = states[:, :_V_SCORE_COLS].astype(np.intp)
+    n_states = _v_score_table().shape[1]
     edges = np.linspace(0, _V_SCORE_COLS, _V_SCORE_BLOCKS + 1).astype(int)
     blocks = []
     for lo, hi in zip(edges, edges[1:]):
-        one_hot = codes[:, lo:hi, None] == np.arange(len(table))  # (n, width, letters)
+        one_hot = codes[:, lo:hi, None] == np.arange(n_states)  # (n, width, states)
         cols, letters = np.nonzero(one_hot.any(axis=0))
         onehot_t = one_hot[:, cols, letters].T.astype(np.float32)
         blocks.append((cols + lo, letters, np.ascontiguousarray(onehot_t)))
@@ -1046,8 +1054,7 @@ def _stretch_scores(query_codes: Any, germ_codes: Any, qi: Any, gi: Any) -> Any:
     """Best-stretch score of query row ``qi[k]`` against germline ``gi[k]``,
     for every pair k: the highest sum over a run of consecutive columns
     (Kadane), 0 when no column scores above 0."""
-    _, table = _v_score_table()
-    cols = table[query_codes[qi], germ_codes[gi]].T.copy()  # (columns, pairs)
+    cols = _v_score_table()[query_codes[qi], germ_codes[gi]].T.copy()  # (columns, pairs)
     run = np.zeros(len(qi), dtype=np.int32)
     best = np.zeros(len(qi), dtype=np.int32)
     for col in cols:
@@ -1059,13 +1066,14 @@ def _stretch_scores(query_codes: Any, germ_codes: Any, qi: Any, gi: Any) -> Any:
 
 def _v_call_scores(
     query_arr: Any,
-    matrix: Any,
+    states: Any,
     names: list[tuple[str, str]],
     n_genes: int = 1,
     cache_key: Any = None,
 ) -> Any:
-    """(n_queries, n_germlines) V call score: BLOSUM62 over each germline's
-    best-scoring stretch of IMGT 1-108 (see the section comment).
+    """(n_queries, n_germlines) V call score of the germlines whose codon
+    states (_codon_states) are ``states``: the best-scoring stretch of IMGT
+    1-108 (see the section comment).
 
     Exact for every germline that can be among a row's best ``n_genes``
     genes, and -1 for the rest. Scoring every pair exactly is ~60x slower
@@ -1078,16 +1086,16 @@ def _v_call_scores(
     germlines whose bound reaches it are scored too.
     """
     n = len(query_arr)
-    scores = np.full((n, len(matrix)), -1, dtype=np.int32)
-    if n == 0 or len(matrix) == 0:
+    scores = np.full((n, len(states)), -1, dtype=np.int32)
+    if n == 0 or len(states) == 0:
         return scores
-    code, table = _v_score_table()
-    germ = _v_score_germlines(matrix, names, cache_key)
+    table = _v_score_table()
+    germ = _v_score_germlines(states, names, cache_key)
     germ_codes = germ["codes"]
-    query_codes = code[query_arr[:, :_V_SCORE_COLS]]
+    query_codes = query_arr[:, :_V_SCORE_COLS].astype(np.intp)
     bound = entering = None
     for cols, letters, onehot_t in germ["blocks"]:
-        # Per (column, letter) a germline may carry, the score the query's
+        # Per (column, state) a germline may carry, the score the query's
         # residue there gets; the germlines' one-hot rows sum their own.
         block = table[query_codes[:, cols], letters].astype(np.float32)
         full = block @ onehot_t
@@ -1097,7 +1105,7 @@ def _v_call_scores(
         entering = positive if entering is None else np.maximum(entering + full, positive)
     assert bound is not None
     rows = np.arange(n)
-    seeds = min(len(matrix), max(_V_SCORE_SEEDS, 2 * n_genes))
+    seeds = min(len(states), max(_V_SCORE_SEEDS, 2 * n_genes))
     if seeds == 1:
         seed = bound.argmax(axis=1)[:, None]
     else:
@@ -1459,7 +1467,7 @@ def _batch_germline_assignment(
         for chunk_start in range(0, len(indices), _chunk):
             chunk_idx = indices[chunk_start : chunk_start + _chunk]
             query_arr = _build_state_matrix([domain_data[i] for i in chunk_idx])
-            score = _v_call_scores(query_arr, v["matrix"], v["names"], top_germlines, v_key)
+            score = _v_call_scores(query_arr, v["codon_states"], v["names"], top_germlines, v_key)
             ident = _scored_identities(query_arr, v["matrix"], score)
             v_hits = _record_calls(
                 "v", query_arr, chunk_idx, results, ident, v, mutations, top_germlines, score
@@ -1601,7 +1609,10 @@ def v_layout_alleles(
             )
             if not len(check):
                 continue
-            score = _v_call_scores(query[check], matrix, names, cache_key=key)
+            # Builds the codon states the score needs on first use, here: most
+            # runs settle every domain on identity above.
+            _junction("V", chain_type)
+            score = _v_call_scores(query[check], v["codon_states"][rows], names, cache_key=key)
             tied_best = score == score.max(axis=1)[:, None]
             for k, tied in zip(check, tied_best):
                 out[int(chunk[k])] = [matrix[t] for t in np.flatnonzero(tied)]

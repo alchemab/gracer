@@ -527,17 +527,15 @@ def _insert_matrix(domains: Sequence[_DomainSpec]) -> np.ndarray:
     """One row per domain, beside :func:`_build_state_matrix`'s: the residues
     the alignment inserted before each of the 128 IMGT states (an insertion
     is labelled with the state that follows it), which the state row has no
-    column for. Reported identity counts them (see _scored_identities)."""
-    out = np.zeros((len(domains), IMGT_N_STATES), dtype=np.int16)
-    if not domains:
-        return out
+    column for. Reported identity counts them (see _scored_identities). The
+    caller passes a non-empty chunk."""
     # One pass over every domain's state vector, as _build_state_matrix does.
     state, kind, si = np.concatenate([d.state_vector.data for d in domains], axis=1)
     row = np.repeat(np.arange(len(domains)), [len(d.state_vector) for d in domains])
     m = (kind == INSERT) & (si >= 0) & (state >= 1) & (state <= IMGT_N_STATES)
     key = row[m] * IMGT_N_STATES + state[m] - 1
-    counts = np.bincount(key, minlength=out.size)
-    return counts.reshape(out.shape).astype(np.int16)
+    counts = np.bincount(key, minlength=len(domains) * IMGT_N_STATES)
+    return counts.reshape(len(domains), IMGT_N_STATES).astype(np.int16)
 
 
 # ── D / C gene scoring ────────────────────────────────────────────────────────

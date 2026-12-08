@@ -233,10 +233,10 @@ _H_CDR3 = Anchored((100, 99, 98, 97, 96, 95, 101, 102, 94, 93), insert_at=100, b
 # The region starts at L50 (IMGT 56), where the Chothia, Kabat and AbM CDR-L2
 # and IMGT's CDR2 all start, so an insertion beside L50 (the aligner's, or one
 # the junction relayout moved into the CDR) goes on 52 rather than staying in
-# FW2 as 50A, which neither scheme defines. ANARCI's renumbering block starts
-# at L51. Five residues fill 50-54 with no indel. A shorter CDR-L2 keeps the
-# aligner's gaps; at exactly five, an insertion the aligner paired with a
-# deletion would otherwise survive as 51A, which neither scheme defines
+# FW2 as 50A, which none of these schemes defines. ANARCI's renumbering block
+# starts at L51. Five residues fill 50-54 with no indel. A shorter CDR-L2 keeps
+# the aligner's gaps; at exactly five, an insertion the aligner paired with a
+# deletion would otherwise survive as 51A, which none of these schemes defines
 # (ANARCI keeps it).
 _L_CDR2 = Anchored((50, 51, 52, 53, 54), insert_at=52, max_gaps=0)
 _L_CDR3 = Anchored((95, 94, 93, 92, 91, 96, 97, 90, 89), insert_at=95, bounded=True)

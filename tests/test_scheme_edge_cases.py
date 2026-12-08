@@ -306,10 +306,10 @@ def test_chothia_light_fw3_first_deletion_goes_on_68(deleted, gap_at_68):
 @pytest.mark.parametrize("scheme", ["chothia", "kabat", "martin"])
 @pytest.mark.parametrize("chain", ["K", "L"])
 def test_four_residue_light_cdr2_takes_51_to_54(scheme, chain):
-    """Issue 15: an aligner insertion on IMGT 58 (no Chothia/Kabat position)
-    paired with a deletion of 65 leaves CDR-L2 at its four residues. They fill
-    51-54; the aligned labels would be 51, 51A and a gap at 52, and 51A is not
-    a light-chain position in these schemes."""
+    """An aligner insertion on IMGT 58 (no Chothia/Kabat position) paired with
+    a deletion of 65 leaves CDR-L2 (50-54) at its five residues. They fill
+    50-54, the four after L50 taking 51-54; the aligned labels would be 51, 51A
+    and a gap at 52, and 51A is not a light-chain position in these schemes."""
     sv, seq = _light_state_vector(extra_deletions=(65,), matched=(58,))
     numbering, _s, _e = _number(sv, seq, scheme, chain)
     cdr2 = [(p, aa) for p, aa in numbering if 50 <= p[0] <= 55]

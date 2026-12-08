@@ -6,11 +6,21 @@
 
 GRACER is an amino-acid-first tool. Its output follows the [AIRR Community rearrangement schema](https://docs.airr-community.org/en/stable/datarep/rearrangements.html)'s conventions for the fields it writes: field names, types, `T`/`F` booleans, empty-string nulls, 1-based coordinates and locus names (`IGH`, `IGK`, `IGL`, `TRA`, `TRB`, `TRG`, `TRD`).
 
-By default the output is not a complete AIRR rearrangement file. The schema's required nucleotide fields (`sequence_alignment`, `germline_alignment`, the CIGAR strings) cannot be filled from amino-acid input, and GRACER leaves those columns out rather than writing them empty. It also drops any column that is empty in every row, apart from the calls a run asks for: `v_call` and `j_call` under `--assign-germline` (or an option that implies it), `d_call` under `--assign-d-gene` and `c_call` under `--assign-c-gene` are kept even when no row gets one. It does not write the optional `sequence_alignment_aa` either. `productive` has a nucleotide-level definition that an amino-acid tool can only approximate. `--backend igblastn` passes IgBLAST's `sequence`, `rev_comp`, `sequence_alignment`, `germline_alignment`, CIGAR strings and (with `--regions`) nucleotide `junction` through; `--nucleotide` on `hmmer`/`nw` writes `sequence`, `rev_comp` and `junction` from the chosen frame ([nucleotide-input.md](nucleotide-input.md#output)), but has no nucleotide alignment to write.
+By default the output is not a complete AIRR rearrangement file:
+
+- **Nucleotide fields:** the schema's required `sequence_alignment`, `germline_alignment` and CIGAR strings cannot be filled from amino-acid input, so GRACER leaves those columns out rather than writing them empty. The optional `sequence_alignment_aa` is not written either.
+- **Empty columns:** a column empty in every row is dropped, apart from the calls a run asks for: `v_call` and `j_call` under `--assign-germline` (or an option that implies it), `d_call` under `--assign-d-gene` and `c_call` under `--assign-c-gene` are kept even when no row gets one (`to_dataframe` drops those too).
+- **`productive`** has a nucleotide-level definition that an amino-acid tool can only approximate.
+- **Nucleotide input:** `--backend igblastn` passes IgBLAST's `sequence`, `rev_comp`, `sequence_alignment`, `germline_alignment`, CIGAR strings and (with `--regions`) nucleotide `junction` through. `--nucleotide` on `hmmer`/`nw` writes `sequence`, `rev_comp` and `junction` from the chosen frame ([nucleotide-input.md](nucleotide-input.md#output)), but has no nucleotide alignment to write.
 
 `--airr-strict` (`annotate(airr_strict=True)`) writes every required column, so the file passes the AIRR Community's `airr` library validator (`airr.validate_rearrangement`, checked against airr-standards 2.0). It implies `--regions`, which fills `junction_aa`. Columns GRACER has no value for stay empty, which the schema allows: on amino-acid input that is `sequence`, `rev_comp`, `sequence_alignment`, `germline_alignment`, `junction` and the CIGARs, so the file is schema-valid without carrying a nucleotide annotation. Only `igblastn` fills them all. The `airr` library reads TSV; CSV and Parquet output carry the same columns.
 
-An AIRR name is used only where the value means what AIRR defines. AIRR's `v_identity` is the identity of a nucleotide alignment, so the amino-acid backends (`hmmer`, `nw`, `igblastp`) report `v_aa_identity` instead, and `hmmer`/`nw` report where the V and J regions sit in the chosen scheme as `v_numbering_start`/`_end` rather than germline coordinates. AIRR's Rearrangement schema has no domain coordinates in `sequence_aa`, so `sequence_aa_start`/`_end` are GRACER extensions; AIRR's nucleotide `v_sequence_start` and `j_sequence_end` appear only for nucleotide input (`igblastn`, or `--nucleotide`). Each output carries only the columns its backend fills. Columns beyond the schema (`hmm_species`, `v_call_species`, `vhh_score`, the position columns, …) are GRACER extensions. One type departs from the schema on purpose: `sequence_id` is the input position, an integer in Parquet and pandas where AIRR has a string, so output joins back to its input without a cast.
+Names and types:
+
+- **An AIRR name is used only where the value means what AIRR defines.** AIRR's `v_identity` is the identity of a nucleotide alignment, so the amino-acid backends (`hmmer`, `nw`, `igblastp`) report `v_aa_identity` instead. `hmmer`/`nw` report where the V and J regions sit in the chosen scheme as `v_numbering_start`/`_end`, not as germline coordinates.
+- **Coordinates:** AIRR's Rearrangement schema has no domain coordinates in `sequence_aa`, so `sequence_aa_start`/`_end` are GRACER extensions. AIRR's nucleotide `v_sequence_start` and `j_sequence_end` appear only for nucleotide input (`igblastn`, or `--nucleotide`).
+- **Extensions:** columns beyond the schema (`hmm_species`, `v_call_species`, `vhh_score`, the position columns, …) are GRACER's. Each output carries only the columns its backend fills.
+- **`sequence_id`** departs from the schema's type on purpose: it is the input position, an integer in Parquet and pandas where AIRR has a string, so output joins back to its input without a cast.
 
 ## Joining output to input
 
@@ -111,14 +121,14 @@ See [Scores](#scores) below.
 
 | Column | Description |
 | --- | --- |
-| `v_call`, `j_call` | Germline allele; tied alleles (those the codon tie-break leaves, [details](how_it_works.md#germline-assignment)) comma-separated, sorted by allele name as plain text (so `IGHV1-18*01` before `IGHV1-2*01`), which says nothing about which is likelier; the one exception is a V call tied across species, whose alleles from the species its J came from go first. Ties are common, and often span more than one gene: a consumer that takes the first entry, or strips alleles, should expect that. The first allele is the reference for the single-value columns: `*_aa_mismatch`, `*_mutations_aa` and the species J, D and C are scored in |
+| `v_call`, `j_call` | Germline allele; tied alleles comma-separated ([ties and order](#ties-and-order)). The first allele is the reference for the single-value columns: `*_aa_mismatch`, `*_mutations_aa` and the species D and C are scored in |
 | `v_call_species`, `j_call_species` | Species of each allele of the call, comma-separated in the same order, so the k-th species is the k-th allele's; an allele name tied in two species appears once for each. The first is the one D and C were scored against |
-| `v_aa_identity`, `j_aa_identity` | Amino-acid identity to the call (`hmmer`, `nw`, `igblastp`). On `hmmer`/`nw` the call is chosen by a substitution score, not identity, so another allele can be more identical ([details](how_it_works.md#germline-assignment)). On `hmmer`/`nw`, over the germline positions between the domain's first and last residue, so a truncated read is not penalised for what it never covered |
+| `v_aa_identity`, `j_aa_identity` | Amino-acid identity to the call (`hmmer`, `nw`, `igblastp`). On `hmmer`/`nw`, over the read's span, so a truncated read is not penalised for what it never covered; a read residue the germline lacks inside its span (a longer CDR, an insertion) is a non-match. A score chooses the call, so another allele can be more identical ([details](how_it_works.md#what-identity-reports)) |
 | `v_identity`, `j_identity` | `igblastn` only: nucleotide identity of IgBLAST's alignment |
 | `v_aa_mismatch`, `j_aa_mismatch` | Mismatch count. On `hmmer`/`nw`, the candidate somatic mutations, the positions listed in `*_mutations_aa`: the codons next to the recombination junction, which trimming and N/P addition change as mutation does, and `X` are not counted ([details](how_it_works.md#germline-mutations)), while `*_aa_identity` counts every position. On `igblastp`/`igblastn`, every mismatch in IgBLAST's alignment |
-| `v_call_top`, `j_call_top` | With `--top-germlines N`: the N best V genes and N best J genes, best first, scored as `v_call` / `j_call` are. Each gene (the allele name before `*`) appears once, named by its best allele, so the winning gene's other alleles don't fill the list. The list is ordered by the score that chooses the call (see [Germline assignment](how_it_works.md#germline-assignment)), so the identities along it need not fall. Equal scores list by the codon tie-break (fewest nucleotide changes first, so the call's alleles lead), then in allele-name order: where a gene's alleles tie, the first by name stands for it (`v_call` lists them all), and each list starts with the first allele of its call. J ranks within the V call's species, as `j_call` does |
+| `v_call_top`, `j_call_top` | With `--top-germlines N`: the N best V genes and N best J genes, best first, each gene once, named by its best allele ([ties and order](#ties-and-order)) |
 | `v_call_top_species`, `j_call_top_species` | Species of each entry in `*_call_top`, in the same order |
-| `v_call_top_identities`, `j_call_top_identities` | Identity of each entry in `*_call_top`, in the same order, scored as `*_aa_identity` and rounded to 3 places. The order is the call score's, not identity's |
+| `v_call_top_identities`, `j_call_top_identities` | Identity of each entry in `*_call_top`, in the same order, scored as `*_aa_identity` and rounded to 3 places |
 | `v_mutations_aa`, `j_mutations_aa` | Differences from the call as germline residue, position in `--scheme`, query residue (`S35T,G58D`; `A82AT` at an insertion code), against the first allele of a tied call |
 | `v_mutations_ambiguous`, `j_mutations_ambiguous` | Positions in `*_mutations_aa` where another tied allele carries the query's residue |
 | `v_numbering_start`, `v_numbering_end` | `hmmer`/`nw`: first and last position of the V region (to the end of FWR3) in `--scheme` |
@@ -127,7 +137,7 @@ See [Scores](#scores) below.
 | `fwr1_fill_aa` | For a domain starting inside IMGT FWR1 (positions 2–26): the missing FWR1 residues from the V call, in order, to go before `sequence_aa_start`. Where tied alleles disagree, the residue most carry. Inferred, not observed: numbering, regions and identities leave them out ([details](how_it_works.md#fwr1-fill)) |
 | `fwr1_fill_ambiguous` | 1-based positions in `fwr1_fill_aa` where the tied alleles disagreed |
 | `fwr1_unfilled` | FWR1 positions no tied allele reaches (some references start inside FWR1); `0` when the fill reaches FWR1's start |
-| `d_call`, `d2_call` | IGH, TRB, TRD: D allele, and the 3′ D of a candidate D-D fusion. An amino-acid hint, not a gene-usage estimate ([D calls](python-api.md#d-calls)). `annotate` and `number_dataframe` write `d_call` under `--assign-d-gene` even when no row has a D (and `v_call`, `j_call`, `c_call` likewise); `to_dataframe` drops them then, as it does every empty column |
+| `d_call`, `d2_call` | IGH, TRB, TRD: D allele, and the 3′ D of a candidate D-D fusion. An amino-acid hint, not a gene-usage estimate ([D calls](python-api.md#d-calls)) |
 | `d_call_species`, `d2_call_species` | Species of the D call |
 | `d_aa_identity`, `d2_aa_identity` | Identity of the matched CDR3 stretch to the D germline (`d_identity`, `d2_identity` on `igblastn`, nucleotide) |
 | `d_aa_mismatch`, `d2_aa_mismatch` | Mismatches in the matched stretch |
@@ -136,6 +146,12 @@ See [Scores](#scores) below.
 | `c_aa_identity`, `c_identity` | Identity of the post-J tail to the C germline (`c_identity` on `igblastn`) |
 | `c_aa_mismatch` | Mismatches in the scored C region |
 | `v_cigar`, `d_cigar`, `j_cigar` | `igblastn` only: IgBLAST's CIGAR strings, against `sequence` |
+
+#### Ties and order
+
+`v_call` and `j_call` list every allele the codon tie-break leaves ([details](how_it_works.md#choosing-the-call)), sorted by name as plain text (`IGHV1-18*01` before `IGHV1-2*01`), which says nothing about which is likelier. The one exception is a V call tied across species: the alleles of the species its J came from go first. Ties are common and often span more than one gene, so a consumer that takes the first entry, or strips alleles, should expect that.
+
+`v_call_top` and `j_call_top` rank genes by the score that chooses the call, so the identities along a list need not fall. Equal scores list by the codon tie-break (fewest nucleotide changes first, so the call's alleles lead), then by allele name; where a gene's alleles tie, the first by name stands for it. Each list starts with the first allele of its call. J ranks within the V call's species, as `j_call` does.
 
 ### Regions and positions
 
@@ -160,6 +176,6 @@ See [Scores](#scores) below.
 - The igblast backends write no `top_score` column: IgBLAST reports only the hits it keeps.
 - `bitscore` is per domain; `top_score` is per sequence and repeats on every domain row of a multi-domain sequence, so `bitscore <= top_score`.
 - `--score-threshold` decides whether a candidate becomes a domain. `top_score` is computed before it, so an `annotated=F` row shows how close the best hit came.
-- They differ on a single-domain sequence when the best hit was filtered out (by `--restrict-locus` / `--restrict-species`) or overlapped a slightly lower-scoring hit kept for its better e-value.
+- `bitscore` and `top_score` differ on a single-domain sequence when the best hit was filtered out (by `--restrict-locus` / `--restrict-species`) or overlapped a slightly lower-scoring hit kept for its better e-value.
 
 Use `bitscore` for numbering confidence within a backend, and `v_aa_identity` / `j_aa_identity` (`v_identity` / `j_identity` on `igblastn`) with `complete_vdj` and `truncation_*` for germline-fit and completeness QC.

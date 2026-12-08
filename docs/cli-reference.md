@@ -97,9 +97,11 @@ curl -s https://example.org/reads.fasta.gz | gunzip | gracer annotate - -o outpu
 gracer renumber [OPTIONS] STRUCTURE
 ```
 
-Rewrite the residue numbers of every antibody / TCR chain in a PDB (`.pdb`, `.ent`) or mmCIF (`.cif`, `.mmcif`) file, optionally gzipped, to their positions under `--scheme`, so structures can be compared position by position. Every protein chain is numbered in one pass; chains with no domain (antigen, MHC) are written unchanged. A protein residue is any amino acid Biopython knows (modified ones such as MSE included) or any ATOM record with backbone N, CA and C, so files from modelling and MD tools number correctly: forcefield names (AMBER HID/HIE/HIP, CYX, ASH, GLH, LYN; CHARMM HSD/HSE/HSP; GROMACS HISD/HISE/HISH) read as their standard residue, and an unknown name as X, keeping its place. Only the first model is written, with the unit cell and space group when the input has them.
+Rewrite the residue numbers of every antibody and TCR chain in a PDB (`.pdb`, `.ent`) or mmCIF (`.cif`, `.mmcif`) file, optionally gzipped, to their positions under `--scheme`, so structures can be compared position by position.
 
-A PDB input written as PDB keeps its other records. Those that name residues (SSBOND, LINK, HELIX, SHEET, CISPEP, SITE, HET, MODRES, SEQADV, DBREF, REMARK 465/470/610) are rewritten with the residues' new numbers; CONECT is copied as it was, since atoms keep their serial numbers; the rest (HEADER, TITLE, COMPND, SOURCE, SEQRES, REMARK 350, ...) are copied unchanged. A REMARK that cites residues in free text (REMARK 500 geometry outliers, REMARK 3 TLS ranges, REMARK 800 sites, ...) cannot be rewritten, so it is left out and a `gracer:` notice names it; so is MASTER, whose counts no longer hold. ANISOU records are not written. mmCIF output, and PDB output of an mmCIF input, carry only the coordinates and the unit cell: disulfides (`_struct_conn`) and the other mmCIF categories are not carried over.
+- Every protein chain is numbered in one pass; chains with no domain (antigen, MHC) are written unchanged.
+- A protein residue is any amino acid Biopython knows (modified ones such as MSE included) or any ATOM record with backbone N, CA and C. Forcefield names read as their standard residue (AMBER HID/HIE/HIP, CYX, ASH, GLH, LYN; CHARMM HSD/HSE/HSP; GROMACS HISD/HISE/HISH) and an unknown name as X, keeping its place, so files from modelling and MD tools number correctly.
+- Only the first model is written, with the unit cell and space group when the input has them.
 
 | Option | Description |
 | --- | --- |
@@ -121,9 +123,19 @@ Residues outside a numbered domain get numbers that cannot collide with it:
 **Missing density.** Residues the file lists as missing (mmCIF `_pdbx_poly_seq_scheme`, PDB `REMARK 465`) are numbered with the rest of the deposited sequence and left out of the output, so the residues either side keep their places; numbers after them skip the missing ones. This matters because a CDR's numbering depends on its length: numbered from the observed residues alone, a gap in a Chothia or Kabat CDR almost always relabels its neighbours, and even a framework gap can shift a residue. A break the listed residues do not cover (backbone C–N over 2 Å with nothing listed between) is resolved in turn by:
 
 1. **The full sequence the file gives** (PDB `SEQRES`, mmCIF `_pdbx_poly_seq_scheme`): the observed residues are aligned to it, each run of bonded residues at consecutive positions, and the rest is numbered as listed missing residues are. This also covers IMGT-numbered files, whose numbers do not increase along the chain (CDR3 runs 112A, 112), so their listed missing residues cannot be placed by number. A sequence that does not fit the chain (under 90% of its residues match, or its runs cannot be placed in order) is ignored, with a notice.
-2. **An estimate**: the break is filled with unknown residues (X), as many as the jump in residue numbers across it when the numbers increase along the chain and neither residue has an insertion code; otherwise, or when the jump is too short for the distance, the fewest that span the distance between the two CA atoms (3.8 Å each). The count is wrong when insertion codes inside the gap hide residues (Kabat 27 → 30 skipping 27A–27H), and a wrong count shifts the residues next to the break, so each such break inside a domain is named in a `gracer:` notice. Deposited PDB and mmCIF entries list their missing residues; a file stripped of its header (only ATOM records kept) needs this step. The step assumes physical backbone geometry: a predicted model that has not been energy-minimised can stretch a peptide bond past 2 Å, which reads as a break and inserts residues that do not exist; minimise the model before renumbering it. When any break was counted from the distance, the notice says so.
+2. **An estimate**: the break is filled with unknown residues (X).
+   - **How many:** the jump in residue numbers across the break, when the numbers increase along the chain and neither residue has an insertion code. Otherwise, or when the jump is too short for the distance, the fewest that span the distance between the two CA atoms (3.8 Å each).
+   - **When it is wrong:** insertion codes inside the gap can hide residues (Kabat 27 → 30 skipping 27A–27H), and a wrong count shifts the residues next to the break. So each such break inside a domain is named in a `gracer:` notice, which also says when a count came from the distance.
+   - **When it is needed:** deposited PDB and mmCIF entries list their missing residues; a file stripped of its header (only ATOM records kept) needs this step.
+   - **Predicted models:** the step assumes physical backbone geometry. A model that has not been energy-minimised can stretch a peptide bond past 2 Å, which reads as a break and inserts residues that do not exist; minimise the model before renumbering it.
 
 **Insertion codes.** PDB and mmCIF hold one character. A domain that would need gracer's two-letter codes (more than 26 insertions at one position: an IMGT-defined heavy CDR3 over 36 residues under Chothia, Kabat or Martin, 58 under AHo, 65 under IMGT) is an error naming the chain and residue and a scheme that covers it, and nothing is written: a structure with one chain left in its old numbering would look complete. A domain the scheme cannot number at all (a CDR3 past its two-letter limit, or a VNAR outside IMGT) is the same error.
+
+**Other records.**
+
+- **PDB input written as PDB:** records that name residues (SSBOND, LINK, HELIX, SHEET, CISPEP, SITE, HET, MODRES, SEQADV, DBREF, REMARK 465/470/610) are rewritten with the residues' new numbers. CONECT is copied as it was, since atoms keep their serial numbers. The rest (HEADER, TITLE, COMPND, SOURCE, SEQRES, REMARK 350, ...) are copied unchanged.
+- **Left out, with a `gracer:` notice naming them:** a REMARK that cites residues in free text (REMARK 500 geometry outliers, REMARK 3 TLS ranges, REMARK 800 sites, ...), which cannot be rewritten, and MASTER, whose counts no longer hold. ANISOU records are not written.
+- **mmCIF output, and PDB output of an mmCIF input:** only the coordinates and the unit cell. Disulfides (`_struct_conn`) and the other mmCIF categories are not carried over.
 
 ```bash
 gracer renumber 1fvc.cif -s chothia -o 1fvc_chothia.pdb --map 1fvc_chothia.tsv
@@ -140,7 +152,7 @@ gracer renumber model.pdb.gz > model_imgt.pdb
 gracer db build [OPTIONS]
 ```
 
-Download germlines and build the HMM database. Name what to build with any mix of `--preset`, `--species`, `--build-config` and `--custom-fasta`; they combine into one database, and with none of them the command errors. Rerunning the presets or lockfile the installed database was built from does nothing; a `--species`, `--custom-fasta` or `--latest` request is resolved afresh, so rerunning one needs `--force`, and a script that reruns a build should use the database's lockfile (`gracer db export-lock`). A different request needs `--force` to replace the database, or `gracer db add` to add to it. Also builds IgBLAST BLAST databases alongside the HMM database when `makeblastdb` is found in PATH. The database goes to `$GRACER_DB_DIR` when that is set (see [Database location](build-config.md#database-location)).
+Download germlines and build the HMM database. Name what to build with any mix of `--preset`, `--species`, `--build-config` and `--custom-fasta`; they combine into one database, and with none of them the command errors. Rerunning the request the installed database was built from does nothing; any other request needs `--force` to replace the database, or `gracer db add` to add to it ([Rebuilding](build-config.md#rebuilding)). Also builds IgBLAST BLAST databases alongside the HMM database when `makeblastdb` is found in PATH. The database goes to `$GRACER_DB_DIR` when that is set (see [Database location](build-config.md#database-location)).
 
 | Option | Description |
 | --- | --- |
@@ -181,7 +193,11 @@ Write an annotated build config template to edit and pass to `--build-config`. `
 
 ### `gracer db list-species [QUERY] [--latest]`
 
-List species and loci available from OGRDB, IMGT/GENE-DB and the IMGT/V-QUEST reference, at the GENE-DB and V-QUEST releases a build uses: the ones this gracer version pins, or with `--latest` the newest, as `gracer db build --latest` uses (OGRDB has no release to pin: it versions each germline set on its own, so its table lists each set at its newest version, the one an unversioned build takes). `QUERY` shows only labels containing it, case ignored (`gracer db list-species rattus`), and skips fetching the other species' OGRDB sets, the slow part of the listing. Useful when writing a custom `build_config.yml`. A source that cannot be reached gets a warning in place of its table; the command exits 1 only when none of the three could be listed.
+List species and loci available from OGRDB, IMGT/GENE-DB and the IMGT/V-QUEST reference, for writing a custom `build_config.yml`.
+
+- **Releases:** GENE-DB and V-QUEST are listed at the releases this gracer version pins, or with `--latest` the newest, as `gracer db build --latest` uses. OGRDB versions each germline set on its own, so its table lists each set at its newest version, the one an unversioned build takes.
+- **`QUERY`** shows only labels containing it, case ignored (`gracer db list-species rattus`), and skips fetching the other species' OGRDB sets, the slow part of the listing.
+- **Unreachable sources** get a warning in place of their table; the command exits 1 only when none of the three could be listed.
 
 ---
 

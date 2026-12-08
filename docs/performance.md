@@ -17,7 +17,7 @@ Both HMM backends number every domain of a multi-domain construct and share the 
 - **Use `nw`** for ~1.4–1.6× over `hmmer`.
 - **Use every core** (the default, `--ncpu 0`). "Every core" is what the process may run on: its CPU affinity, capped by a container's or cgroup's CPU quota (`docker --cpus`, a Kubernetes limit, a Slurm job), not the host's core count. The worker pool is sized to the input, one worker per 1,250 sequences (`hmmer`) or 2,500 (`nw`), so small inputs run in a single process, where a pool would cost more than it saves.
 - **Prefer `number()` for repetitive input**: it aligns each distinct sequence once across the whole input, where `stream()` and `annotate()` deduplicate per batch.
-- **Germline calls and regions are cheap**: about 1 s per 100,000 sequences each. D calls (`-d`) cost more.
+- **Germline calls and regions are cheap**: about 0.8 s per 100,000 sequences for V/J calls and 0.2–0.3 s for regions (table below). D calls (`-d`) cost more.
 
 ## Memory
 

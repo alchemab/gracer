@@ -9,6 +9,16 @@ df = results.to_pandas()
 
 A germline database must be built first (`gracer db build --preset antibody`, or [`build_database()`](#germline-database) below).
 
+**Contents**
+
+- [Numbering](#numbering)
+- [Results](#results): [`GracerResults`](#gracerresults), [`SequenceResult`](#sequenceresult), [`DomainResult`](#domainresult), [D calls](#d-calls), [CDR3 attribution](#cdr3-attribution)
+- [Warnings and errors](#warnings-and-errors)
+- [Examples](#examples)
+- [Structures: `renumber`](#structures-renumber)
+- [Machine learning](#machine-learning): [`encode_positions`](#encode_positionsdf-positionsnone-encodingonehot), [`align_embeddings`](#align_embeddingsdf-embeddings-positionsnone-offset0-dtypefloat32)
+- [Germline database](#germline-database)
+
 ---
 
 ## Numbering
@@ -97,7 +107,7 @@ One numbered variable domain.
 | `vhh_score` | `float \| None` | 0–1 from the FR2 hallmark tetrad, 1 = VHH-like; heavy chains only |
 | `germlines` | `dict` | Raw germline-assignment data; prefer the properties below |
 | `v_call` / `j_call` | `str \| None` | Germline alleles |
-| `v_call_species` / `j_call_species` | `str \| None` | Species of each allele of the call, comma-separated in the same order; the first is the one J was scored against |
+| `v_call_species` / `j_call_species` | `str \| None` | Species of each allele of the call, comma-separated in the same order; the first is the one D and C were scored against |
 | `v_call_identity` / `j_call_identity` | `float \| None` | Identity to the call: amino acid, or nucleotide on `igblastn` |
 | `v_aa_mismatch` / `j_aa_mismatch` | `int \| None` | Mismatches against the call; on `hmmer`/`nw`, the positions in `v_mutations` / `j_mutations` |
 | `v_mutations` / `j_mutations` | `list[tuple[str, str, str]] \| None` | With `mutations=True`: `(position, germline residue, query residue)` per difference, positions in the domain's scheme; `[]` for a domain identical to its germline |
@@ -176,7 +186,7 @@ results.to_pandas(annotate_regions=True).to_csv("numbered.csv", index=False)
 
 ---
 
-## Structures: `renumber(structure, scheme="imgt", ...)`
+## Structures: `renumber`
 
 ```python
 from gracer import renumber
@@ -190,7 +200,28 @@ result.chain_breaks  # [ChainBreak(chain, domain, before, after, distance, missi
 result.structure  # the renumbered Bio.PDB Structure
 ```
 
-Renumbers the antibody and TCR chains of a PDB or mmCIF file (optionally gzipped) or a Biopython `Structure` (copied, not modified), as `gracer renumber` does; see the [CLI reference](cli-reference.md#gracer-renumber-renumber-a-structure) for how residues outside a domain, multi-domain chains, missing density and insertion codes are handled. `restrict`, `species`, `score_threshold` and `backend` (`"hmmer"` or `"nw"`) are as for `number()`. `result.residues` lists `ResidueMapping(chain, resname, old_resseq, old_icode, new_resseq, new_icode, domain, locus)`. `result.chains` holds each chain's `SequenceResult` for its deposited sequence, missing residues included when the file lists them (a Biopython structure's `header["missing_residues"]` is read the same way, and `header["seqres"]`, residue names per chain id); failing that, the full sequence the file gives (PDB `SEQRES`, mmCIF `_pdbx_poly_seq_scheme`) places them. `result.chain_breaks` lists the breaks inside a domain that neither accounts for, each numbered with `missing` unknown residues counted from the residue numbers (`missing_from="numbering"`) or the CA–CA distance (`"distance"`), and named in a `GracerWarning`. `result.save(path)` writes PDB or mmCIF by extension; a PDB input saved as PDB keeps its SSBOND, LINK, CONECT and other records, renumbered (see the [CLI reference](cli-reference.md#gracer-renumber-renumber-a-structure) for which), and warns with a `GracerWarning` naming any it leaves out. A domain that would need a two-letter insertion code, or that the scheme cannot number at all, raises `SchemeError` before anything is renumbered.
+`renumber(structure, scheme="imgt", ...)` renumbers the antibody and TCR chains of a structure, as `gracer renumber` does.
+
+- **Input:** a PDB or mmCIF path, optionally gzipped, or a Biopython `Structure`, which is copied, not modified.
+- **Options:** `restrict`, `species`, `score_threshold` and `backend` (`"hmmer"` or `"nw"`), as for `number()`.
+- **Errors:** a domain that would need a two-letter insertion code, or that the scheme cannot number at all, raises `SchemeError` before anything is renumbered.
+
+| Result | Holds |
+| --- | --- |
+| `chains` | Each protein chain's `SequenceResult`, numbered on its deposited sequence (see below) |
+| `residues` | One `ResidueMapping(chain, resname, old_resseq, old_icode, new_resseq, new_icode, domain, locus)` per residue |
+| `chain_breaks` | Breaks inside a domain that the file does not account for, as `ChainBreak(chain, domain, before, after, distance, missing, missing_from)`: `missing` unknown residues, counted from the residue numbers (`missing_from="numbering"`) or the CA–CA distance (`"distance"`). Each is named in a `GracerWarning` |
+| `structure` | The renumbered Bio.PDB `Structure` |
+| `save(path)` | Writes PDB or mmCIF by extension; `.gz` compresses, `fmt=` writes to a stream. A PDB input saved as PDB keeps its SSBOND, LINK, CONECT and other records, renumbered, and a `GracerWarning` names any it leaves out |
+| `save_mapping(path)` | Writes `residues` as a TSV, old number to new |
+
+**Missing residues.** A chain is numbered on its deposited sequence, because a CDR's numbering depends on its length:
+
+1. Residues the file lists as missing are numbered in place, then left out. For a Biopython structure, `header["missing_residues"]` is read the same way.
+2. Where the file lists none, its full sequence places them: PDB `SEQRES`, mmCIF `_pdbx_poly_seq_scheme`, or `header["seqres"]` (residue names per chain id).
+3. A break neither explains is filled with an estimated count, and reported in `chain_breaks`.
+
+How residues outside a domain, multi-domain chains, missing density and insertion codes are numbered is in the [CLI reference](cli-reference.md#gracer-renumber-renumber-a-structure); which PDB records `save` keeps is there too.
 
 ---
 

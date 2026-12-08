@@ -94,5 +94,7 @@ class TestUpstreamListings:
         assert (df["gene_type"] == "V").any()
 
     def test_list_ogrdb_available(self):
-        entries = gracer.list_ogrdb_available()
+        # The query fetches only human sets; the full listing took ~25 s locally
+        # and ~1 min on CI.
+        entries = gracer.list_ogrdb_available("Homo sapiens")
         assert any(e["label"] == "Homo sapiens" for e in entries)

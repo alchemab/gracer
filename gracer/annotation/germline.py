@@ -529,11 +529,15 @@ def _insert_matrix(domains: Sequence[_DomainSpec]) -> np.ndarray:
     is labelled with the state that follows it), which the state row has no
     column for. Reported identity counts them (see _scored_identities)."""
     out = np.zeros((len(domains), IMGT_N_STATES), dtype=np.int16)
-    for k, d in enumerate(domains):
-        state, kind, si = d.state_vector.data
-        m = (kind == INSERT) & (si >= 0) & (state >= 1) & (state <= IMGT_N_STATES)
-        np.add.at(out[k], state[m] - 1, 1)
-    return out
+    if not domains:
+        return out
+    # One pass over every domain's state vector, as _build_state_matrix does.
+    state, kind, si = np.concatenate([d.state_vector.data for d in domains], axis=1)
+    row = np.repeat(np.arange(len(domains)), [len(d.state_vector) for d in domains])
+    m = (kind == INSERT) & (si >= 0) & (state >= 1) & (state <= IMGT_N_STATES)
+    key = row[m] * IMGT_N_STATES + state[m] - 1
+    counts = np.bincount(key, minlength=out.size)
+    return counts.reshape(out.shape).astype(np.int16)
 
 
 # ── D / C gene scoring ────────────────────────────────────────────────────────

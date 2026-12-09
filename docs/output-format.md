@@ -177,5 +177,6 @@ See [Scores](#scores) below.
 - `bitscore` is per domain; `top_score` is per sequence and repeats on every domain row of a multi-domain sequence, so `bitscore <= top_score`.
 - `--score-threshold` decides whether a candidate becomes a domain. `top_score` is computed before it, so an `annotated=F` row shows how close the best hit came.
 - `bitscore` and `top_score` differ on a single-domain sequence when the best hit was filtered out (by `--restrict-locus` / `--restrict-species`) or overlapped a slightly lower-scoring hit kept for its better e-value.
+- On `hmmer`, `bitscore`, `evalue` and `top_score` can differ in their last digits between platforms (macOS and Linux round HMMER's single-precision maths differently). Every other column is the same, so compare these three with a tolerance (1e-3 relative is ample) when checking output across machines.
 
 Use `bitscore` for numbering confidence within a backend, and `v_aa_identity` / `j_aa_identity` (`v_identity` / `j_identity` on `igblastn`) with `complete_vdj` and `truncation_*` for germline-fit and completeness QC.

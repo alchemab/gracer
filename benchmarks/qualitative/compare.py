@@ -319,6 +319,7 @@ def main():
     args = parser.parse_args()
 
     args.outdir.mkdir(parents=True, exist_ok=True)
+    failed: list[str] = []
 
     for dataset in args.datasets:
         print(f"\n{'=' * 60}\nDataset: {dataset} — first {args.n:,} sequences\n{'=' * 60}")
@@ -352,6 +353,7 @@ def main():
                 df = fn(seqs)
             except Exception as exc:
                 print(f"  ERROR: {exc}")
+                failed.append(f"{name} on {dataset}: {exc}")
                 continue
             out_path = args.outdir / f"{name}_{dataset}.csv"
             df.to_csv(out_path, index=False)
@@ -359,6 +361,12 @@ def main():
             n_err = df["error"].notna().sum()
             print(f"  → {out_path.name}  ({n_ok:,} numbered, {n_err:,} failed)\n")
 
+    if failed:
+        # Each failed tool's CSV from an earlier run is still in outdir.
+        print("\nFailed; their CSVs were not updated:", file=sys.stderr)
+        for line in failed:
+            print(f"  {line}", file=sys.stderr)
+        sys.exit(1)
     print("Done.")
 
 

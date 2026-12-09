@@ -647,6 +647,21 @@ def save_bench_results(
 BENCH_NCPU = 10
 
 
+def pin_polars_threads() -> int:
+    """Cap Polars' thread pool at the script's ``--ncpu`` and return it.
+
+    Polars uses every core by default and reads ``POLARS_MAX_THREADS`` once,
+    at import, so this must run before ``import polars``; it pre-parses
+    ``--ncpu`` from ``sys.argv`` because argparse runs later. Without it the
+    immunum runs used all cores while every other tool ran at ``--ncpu``.
+    """
+    pre = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    pre.add_argument("--ncpu", type=int, default=BENCH_NCPU)
+    ncpu = pre.parse_known_args()[0].ncpu
+    os.environ["POLARS_MAX_THREADS"] = str(ncpu)
+    return ncpu
+
+
 def make_bench_parser(description: str) -> argparse.ArgumentParser:
     """Return an argparse parser preloaded with the common bench-CLI knobs."""
     parser = argparse.ArgumentParser(

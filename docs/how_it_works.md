@@ -363,8 +363,17 @@ chooses the call; identity is what the call reports.
   is the highest-summing run of consecutive positions, so badly fitting ends
   (a trimmed or mutated 3′ end, FR1 primer residues) drop out, as in a local
   alignment, without realigning.
+- **Species.** With more than one species allowed, each V allele's score also
+  gets its species' best J score: J alleles scored the same way, over the best
+  stretch of IMGT 115–128. Within a species this adds a constant, so the V
+  ranking there is unchanged; across species, the call names the species whose
+  V and J together explain the read best. An allele with no V stretch above 0
+  gets nothing from it. Each read is then scored again over its frameworks
+  alone (V FR1–FR3 plus the best FR4, IMGT 118–128, of each species), and a
+  species the call does not name takes it when it leads there by 18 or more.
+  One species allowed, neither applies.
 - **J alleles** are ranked by identity (below) over their stored rows, IMGT
-  115–128. The CDR3 residues each J contributes beyond them, back to IMGT 112
+  115–128, among the V call's species. The CDR3 residues each J contributes beyond them, back to IMGT 112
   (the `J_cdr3` section), enter only the tie-break; they are what tells apart
   genes that share FWR4 (IGHJ1, J4 and J5).
 - **Ties** are broken by codons. For each tied allele, gracer counts the
@@ -387,9 +396,59 @@ The −8 for a residue opposite a gap stops an allele whose germline ends early
 winning by having nothing to mismatch.
 
 The V score compares codons across species too, so it can separate a human and
-an alpaca allele of identical protein; the tie-break does not. With no species
-restriction on the `vertebrate` preset, the V call named a wrong species for
-5.1% of PLAbDab-nano camelid VHHs and 0.08% of real human heavy chains.
+an alpaca allele of identical protein; the tie-break does not.
+
+Why J and the frameworks weigh in on the species: the V score counts every
+residue alike, and a CDR-grafted therapeutic keeps a human framework and J
+around donor CDRs. On V alone, pembrolizumab's light chain (human IGKV3-20
+framework, mouse CDRs, CDR-L1 three residues longer) was called mouse IGKV3-12
+with mouse IGKJ1 (83% identical) over a 100%-identical human IGKJ4; scored with
+J it is human. J does not rescue every graft: IMGT 115–117 are CDR3, the
+donor's too, and a graft's CDRs can outscore its human framework outright
+(cabiralizumab's light chain, mouse CDR-L1 five residues longer than human
+IGKV3-11's). Over the frameworks alone, such chains lead for human by a median
+30 points. CDRs are still what tell close species apart: natural human reads
+whose frameworks favour rhesus do so by at most 17, so the framework lead must
+reach 18 before it overrides the full score. That threshold was set on natural
+reads only, and confirmed on reads held out from it (`--offset 5000 --n 10000`:
+5 of about 100,000 natural reads change species on `five`, net one more right,
+none on `vertebrate`).
+
+`benchmarks/qualitative/species_call_accuracy.py` measures the species of the
+call with no restriction (% of called chains; repertoires on the held-out
+reads):
+
+| Database   | Set                              | 1.1.0 (identity) | 1.2.0 (V alone) | V + J | + frameworks |
+|------------|----------------------------------|-----------------:|----------------:|------:|-------------:|
+| five       | Thera-SAbDab humanised (738)     |             64.3 |            59.7 |  69.2 |         75.5 |
+| five       | Thera-SAbDab genetically human   |             96.3 |            95.9 |  97.0 |         97.0 |
+| five       | Thera-SAbDab chimeric (123)      |             87.8 |            87.8 |  88.6 |         86.2 |
+| five       | GenAIRR human IGH (9,965)        |             94.9 |            95.6 |  97.8 |         97.8 |
+| five       | GenAIRR human IGK (9,820)        |             94.6 |            95.3 |  96.3 |         96.3 |
+| five       | OAS human heavy (9,985)          |             96.9 |            97.6 |  99.1 |         99.1 |
+| five       | OAS human lambda (10,000)        |             98.8 |            98.8 |  99.9 |         99.9 |
+| five       | Greiff mouse heavy (10,000)      |            100.0 |           100.0 | 100.0 |        100.0 |
+| vertebrate | PLAbDab-nano camelid VHH (2,684) |             99.8 |            94.9 |  99.8 |         99.9 |
+| vertebrate | Thera-SAbDab humanised           |             86.4 |            83.9 |  85.5 |         93.1 |
+| vertebrate | Thera-SAbDab chimeric            |             91.1 |            91.9 |  91.9 |         88.6 |
+| vertebrate | OAS human heavy                  |             99.8 |           100.0 | 100.0 |        100.0 |
+
+`five` is human, mouse, rat, rabbit and rhesus macaque IG; `vertebrate` the
+preset. 1.1.0 called V by identity. Humanised chains called mouse fall from 89
+(V + J) to 39 on `five` and from 98 to 42 on `vertebrate`, below 1.1.0's 65
+(plus 12 tied with rhesus) and 82. The chimeric chains lost (vadastuximab,
+obiltoxaximab, mirzotamab, andecaliximab) have frameworks as close to human as
+to mouse or closer, as engineered frameworks would, so a human call is
+defensible there. Most remaining errors on `five` are human chains called
+rhesus, whose germlines sit close enough to human's that V and J together cannot
+always tell them apart. Restrict `species` when the species is known: with
+one species allowed neither step runs. With several, they cost a second,
+framework-only V scoring pass for the reads that could change species (a
+read whose called allele comes within 18 of the best framework score any
+germline could reach skips it, about half of natural reads) and two short J
+passes: germline assignment took 3–7% longer with `hmmer` and 4–16% with
+`nw` on 20,000 OAS heavy or kappa chains against `five` and `vertebrate`
+(`benchmarks/performance/tools/bench_gracer_germline.py --species all`).
 
 Each germline first gets an upper bound on its score from six column blocks,
 and only those whose bound reaches the best exact score are scored exactly. The

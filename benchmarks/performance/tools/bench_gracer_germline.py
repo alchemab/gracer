@@ -1,4 +1,8 @@
-"""GRACER germline assignment timing benchmark."""
+"""GRACER germline assignment timing benchmark.
+
+Restricted to human by default; ``--species all`` lifts the restriction, the
+path where V alleles of every species compete (time it against a
+multi-species database via ``GRACER_DB_DIR``)."""
 
 from __future__ import annotations
 
@@ -28,7 +32,9 @@ except ImportError:
 HAS_IGBLASTP = shutil.which("igblastp") is not None
 
 
-def time_gracer_germline(seqs: list[str], ncpu: int, backend: str, restrict) -> float:
+def time_gracer_germline(
+    seqs: list[str], ncpu: int, backend: str, restrict, species: list[str] | None
+) -> float:
     t0 = time.perf_counter()
     _run_gracer(
         seqs,
@@ -37,7 +43,7 @@ def time_gracer_germline(seqs: list[str], ncpu: int, backend: str, restrict) -> 
         backend=backend,
         assign_germline=True,
         restrict=restrict or None,
-        species=["Homo sapiens"],
+        species=species,
     )
     return time.perf_counter() - t0
 
@@ -51,7 +57,12 @@ def time_gracer_igblastp(seqs: list[str], ncpu: int, restrict) -> float:
 def main() -> None:
     parser = make_bench_parser(__doc__ or "")
     parser.add_argument("--backends", nargs="+", default=["hmmer", "nw"], choices=["hmmer", "nw"])
+    parser.add_argument(
+        "--species", nargs="+", default=["Homo sapiens"], help="species filter; 'all' for none"
+    )
+    parser.add_argument("--no-igblastp", action="store_true", help="skip the igblastp timing")
     args = parser.parse_args()
+    species = None if args.species == ["all"] else args.species
     if not HAS_GRACER:
         return
 
@@ -59,17 +70,17 @@ def main() -> None:
 
     def per_count(plain: list[str], _named) -> dict[str, list[float]]:
         if "nw" in args.backends:
-            time_gracer_germline(plain[: min(100, len(plain))], args.ncpu, "nw", restrict)
+            time_gracer_germline(plain[: min(100, len(plain))], args.ncpu, "nw", restrict, species)
         out: dict[str, list[float]] = {}
         for backend in args.backends:
             key = f"gracer_{backend}_germline"
             label = f"GRACER-{backend}+germline (ncpu={args.ncpu})"
             out[key] = repeat_time(
                 label,
-                lambda b=backend: time_gracer_germline(plain, args.ncpu, b, restrict),
+                lambda b=backend: time_gracer_germline(plain, args.ncpu, b, restrict, species),
                 args.repeats,
             )
-        if HAS_IGBLASTP:
+        if HAS_IGBLASTP and not args.no_igblastp:
             try:
                 out["gracer_igblastp"] = repeat_time(
                     f"GRACER-igblastp+germline (ncpu={args.ncpu})",

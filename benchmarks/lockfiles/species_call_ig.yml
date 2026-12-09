@@ -1,0 +1,25 @@
+# IG of the five mammals a public numbering server commonly carries (human,
+# mouse, rat, rabbit, rhesus macaque), from IMGT/GENE-DB at the production
+# pin. species_call_accuracy.py numbers reads of known species against it with
+# no species restriction, which is where the V call chooses a species. Rhesus
+# sits close to human and mouse to rat, so a call that leans on too little of
+# the read lands on the neighbour.
+schema_version: 1
+
+gene_db:
+  version: "2026-09-14_GENEDB_202637-7"
+  species:
+    - label: Homo sapiens
+      loci: [IGH, IGK, IGL]
+    - label: Mus musculus
+      loci: [IGH, IGK, IGL]
+    - label: Rattus norvegicus
+      loci: [IGH, IGK, IGL]
+    - label: Oryctolagus cuniculus
+      loci: [IGH, IGK, IGL]
+    - label: Macaca mulatta
+      loci: [IGH, IGK, IGL]
+
+filters:
+  exclude_pseudogenes: true
+  exclude_partial: 5prime

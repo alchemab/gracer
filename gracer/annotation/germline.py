@@ -985,6 +985,15 @@ _V_SCORE_COLS = 108
 _V_MATCH_SCORE = 5
 _V_CHANGE_SCORE = -1
 _V_GAP_SCORE = -8
+# The columns a J allele's species support is scored over: its stored rows,
+# IMGT 115-128 (see _j_species_support).
+_J_SCORE_COLS = slice(114, 128)
+# The framework columns _framework_override scores: IMGT
+# FR1-FR3 of V (CDR1 27-38, CDR2 56-65 and CDR3's 105-108 score 0) and FR4
+# (118-128) of J.
+_V_FRAMEWORK = np.ones(_V_SCORE_COLS, dtype=bool)
+_V_FRAMEWORK[np.r_[26:38, 55:65, 104:108]] = False
+_J_FRAMEWORK_COLS = slice(117, 128)
 # Column blocks of the upper bound that spares most germlines the exact scan.
 _V_SCORE_BLOCKS = 6
 # Germlines scored exactly per read before the bound prunes the rest.
@@ -1087,11 +1096,16 @@ def _scored_identities(query_arr: Any, matrix: Any, score: Any, inserts: Any = N
     return ident
 
 
-def _stretch_scores(query_codes: Any, germ_codes: Any, qi: Any, gi: Any) -> Any:
+def _stretch_scores(query_codes: Any, germ_codes: Any, qi: Any, gi: Any, keep: Any = None) -> Any:
     """Best-stretch score of query row ``qi[k]`` against germline ``gi[k]``,
     for every pair k: the highest sum over a run of consecutive columns
-    (Kadane), 0 when no column scores above 0."""
+    (Kadane), 0 when no column scores above 0. The columns are whatever
+    ``query_codes`` and ``germ_codes`` hold: IMGT 1-108 for V, the J span
+    for :func:`_j_species_support`. Columns that ``keep`` (bool per column)
+    leaves out score 0."""
     cols = _v_score_table()[query_codes[qi], germ_codes[gi]].T.copy()  # (columns, pairs)
+    if keep is not None:
+        cols[~keep] = 0
     run = np.zeros(len(qi), dtype=np.int32)
     best = np.zeros(len(qi), dtype=np.int32)
     for col in cols:
@@ -1101,16 +1115,142 @@ def _stretch_scores(query_codes: Any, germ_codes: Any, qi: Any, gi: Any) -> Any:
     return best
 
 
+def _j_species_support(
+    query_arr: Any, chain_type: str, names: list[tuple[str, str]], span: slice = _J_SCORE_COLS
+) -> Any:
+    """(n_queries, n_germlines) int32: for each V germline in ``names``, the
+    best J score among the J alleles of its species, or None when ``names``
+    holds one species (the support would be the same for every germline).
+
+    A J allele scores as V does (_v_score_table), over the best stretch of
+    ``span`` of its stored rows (IMGT 115-128 by default) on its codon
+    states. The V call adds this to a germline's V score, so the call's
+    species is the one whose V and J together explain the read best, and
+    within a species the V ranking is unchanged. A species with no J allele
+    for ``chain_type`` gets 0."""
+    species, species_of = np.unique([sp for sp, _ in names], return_inverse=True)
+    if len(species) < 2:
+        return None
+    n = len(query_arr)
+    best = np.zeros((n, len(species)), dtype=np.int32)
+    j_data = _germline_np.get(("J", chain_type))
+    if j_data is None:
+        return best[:, species_of]
+    _junction("J", chain_type)  # builds the codon states
+    j_codes = j_data["codon_states"][:, span].astype(np.intp)
+    query_codes = query_arr[:, span].astype(np.intp)
+    j_species = np.array([sp for sp, _ in j_data["names"]])
+    for k, sp in enumerate(species):
+        rows = np.flatnonzero(j_species == sp)
+        if len(rows):
+            qi, gi = np.repeat(np.arange(n), len(rows)), np.tile(rows, n)
+            scores = _stretch_scores(query_codes, j_codes, qi, gi).reshape(n, len(rows))
+            best[:, k] = scores.max(axis=1)
+    return best[:, species_of]
+
+
+# Added to the V call score of the species _framework_override picks: more
+# than any V plus J score (IMGT 1-108 and 115-128 at _V_MATCH_SCORE each), so
+# its germlines rank first, by the full score, and the rest after them.
+_SPECIES_LEAD = 1000
+# How far another species' framework score must lead the call's species'
+# before it takes the call (_framework_override). Set from natural reads, not
+# grafts: on human repertoires against human and rhesus germlines, the
+# framework-best species leads a correct call by at most 17 (Thera-SAbDab
+# humanised chains called mouse lead by a median of 30).
+_FRAMEWORK_MARGIN = 18
+
+
+def _best_species(scores: Any, species_of: Any) -> Any:
+    """(rows, n_species) bool: the species of each row's best germline(s) by
+    ``scores``; none for a row with nothing above 0. ``species_of`` gives
+    each germline's species as an integer."""
+    best = scores.max(axis=1, keepdims=True)
+    out = np.zeros((len(scores), species_of.max() + 1), dtype=bool)
+    qi, gi = np.nonzero((scores == best) & (best > 0))
+    out[qi, species_of[gi]] = True
+    return out
+
+
+def _framework_scores(query_arr: Any, states: Any, fw_j: Any, qi: Any, gi: Any) -> Any:
+    """Framework score of read ``qi[k]`` against V germline ``gi[k]``: its
+    best stretch over V FR1-FR3 (_V_FRAMEWORK), plus ``fw_j`` (its species'
+    best FR4) where that stretch scores above 0, as _v_call_scores adds J."""
+    stretch = _stretch_scores(
+        query_arr[:, :_V_SCORE_COLS].astype(np.intp),
+        states[:, :_V_SCORE_COLS].astype(np.intp),
+        qi,
+        gi,
+        _V_FRAMEWORK,
+    )
+    return np.where(stretch > 0, stretch + fw_j[qi, gi], stretch)
+
+
+def _framework_override(
+    query_arr: Any,
+    chain_type: str,
+    states: Any,
+    names: list[tuple[str, str]],
+    cache_key: Any,
+    score: Any,
+) -> tuple[Any, Any] | None:
+    """The reads whose V call (``score``) should take another species:
+    ``(rows, mask)``, ``mask`` (n_rows, n_germlines) True on that species'
+    germlines; None when no read changes.
+
+    A humanised chain keeps a human framework and J, but its CDRs, the
+    donor's, count for the donor's germlines in the call score as much as
+    framework residues count for human ones, and can carry the call. So a
+    read is also scored over its frameworks alone (V FR1-FR3 plus its
+    species' best FR4, _framework_scores), and where a species none of the
+    call's leads there by _FRAMEWORK_MARGIN or more, it takes the call. A
+    smaller lead is left to the full score: CDRs are what tell close species
+    (human and rhesus) apart. Called with two or more species in ``names``."""
+    fw_j = _j_species_support(query_arr, chain_type, names, _J_FRAMEWORK_COLS)
+    species_of = np.unique([sp for sp, _ in names], return_inverse=True)[1]
+    called = _best_species(score, species_of)
+    # The called allele's framework score is a floor for its species', and no
+    # germline scores more than _V_MATCH_SCORE per framework residue plus the
+    # best FR4: a read whose called allele comes within the margin of that
+    # cannot change species. That spares about half of natural reads the
+    # framework pass.
+    reads = np.arange(len(query_arr))
+    own = _framework_scores(query_arr, states, fw_j, reads, score.argmax(axis=1))
+    residues = (query_arr[:, :_V_SCORE_COLS][:, _V_FRAMEWORK] != ord("-")).sum(axis=1)
+    ceiling = _V_MATCH_SCORE * residues + fw_j.max(axis=1)
+    cand = np.flatnonzero(called.any(axis=1) & (ceiling - own >= _FRAMEWORK_MARGIN))
+    if not len(cand):
+        return None
+    # The candidates' framework-best species; those the call does not name
+    # are compared with the best framework score of the call's species, over
+    # all its germlines (few reads get this far).
+    fw = _v_call_scores(query_arr[cand], states, names, 1, cache_key, fw_j[cand], _V_FRAMEWORK)
+    fw_best, fw_top = fw.max(axis=1), _best_species(fw, species_of)
+    other = np.flatnonzero(~(fw_top & called[cand]).any(axis=1))
+    k, gi = np.nonzero(called[cand[other]][:, species_of])
+    call_fw = np.zeros(len(other), dtype=np.int32)
+    np.maximum.at(call_fw, k, _framework_scores(query_arr, states, fw_j, cand[other][k], gi))
+    switch = other[fw_best[other] - call_fw >= _FRAMEWORK_MARGIN]
+    if not len(switch):
+        return None
+    return cand[switch], fw_top[switch][:, species_of]
+
+
 def _v_call_scores(
     query_arr: Any,
     states: Any,
     names: list[tuple[str, str]],
     n_genes: int = 1,
     cache_key: Any = None,
+    support: Any = None,
+    keep: Any = None,
 ) -> Any:
     """(n_queries, n_germlines) V call score of the germlines whose codon
     states (_codon_states) are ``states``: the best-scoring stretch of IMGT
-    1-108 (see the section comment).
+    1-108 (see the section comment), plus ``support`` (each germline's
+    species' J score, :func:`_j_species_support`) where that stretch scores
+    above 0. A germline with no stretch above 0 keeps 0: J support alone does
+    not make a V call.
 
     Exact for every germline that can be among a row's best ``n_genes``
     genes, and -1 for the rest. Scoring every pair exactly is ~60x slower
@@ -1120,7 +1260,8 @@ def _v_call_scores(
     as Kadane chains columns. The germline(s) with the best bound
     (``_V_SCORE_SEEDS``, more for a top list) are then scored exactly, setting
     the score the ``n_genes``-th best gene reaches at least, and only
-    germlines whose bound reaches it are scored too.
+    germlines whose bound reaches it are scored too. ``keep`` (bool per
+    column of IMGT 1-108) scores the columns it leaves out 0.
     """
     n = len(query_arr)
     scores = np.full((n, len(states)), -1, dtype=np.int32)
@@ -1135,12 +1276,23 @@ def _v_call_scores(
         # Per (column, state) a germline may carry, the score the query's
         # residue there gets; the germlines' one-hot rows sum their own.
         block = table[query_codes[:, cols], letters].astype(np.float32)
+        if keep is not None:
+            block[:, ~keep[cols]] = 0
         full = block @ onehot_t
         positive = np.maximum(block, 0) @ onehot_t
         ending = positive if entering is None else np.maximum(positive, entering + positive)
         bound = ending if bound is None else np.maximum(bound, ending)
         entering = positive if entering is None else np.maximum(entering + full, positive)
     assert bound is not None
+    if support is not None:
+        bound = bound + support
+
+    def exact(qi: Any, gi: Any) -> Any:
+        stretch = _stretch_scores(query_codes, germ_codes, qi, gi, keep)
+        if support is None:
+            return stretch
+        return np.where(stretch > 0, stretch + support[qi, gi], stretch)
+
     rows = np.arange(n)
     seeds = min(len(states), max(_V_SCORE_SEEDS, 2 * n_genes))
     if seeds == 1:
@@ -1149,7 +1301,7 @@ def _v_call_scores(
         seed = np.argpartition(-bound, seeds - 1, axis=1)[:, :seeds]
     qi = np.repeat(rows, seeds)
     gi = seed.ravel()
-    scores[qi, gi] = _stretch_scores(query_codes, germ_codes, qi, gi)
+    scores[qi, gi] = exact(qi, gi)
     # The n_genes-th best gene's score among those scored so far; a gene not
     # scored yet can only enter the top above it.
     gene_of = germ["gene_of"]
@@ -1161,7 +1313,7 @@ def _v_call_scores(
         k = min(n_genes, by_gene.shape[1])
         floor = np.partition(by_gene, -k, axis=1)[:, -k]
     qi, gi = np.nonzero((bound >= floor[:, None] - 0.5) & (scores < 0))
-    scores[qi, gi] = _stretch_scores(query_codes, germ_codes, qi, gi)
+    scores[qi, gi] = exact(qi, gi)
     return scores
 
 
@@ -1466,8 +1618,12 @@ def _batch_germline_assignment(
     """
     Vectorised germline assignment for a list of _DomainSpec inputs.
 
-    V scoring competes across all allowed_species, so the best-identity V-gene
-    determines the species label independently of what the HMM alignment picked.  J/D/C scoring then follows the winning V species as before.
+    V alleles of all allowed_species compete, whatever profile the aligner
+    picked, each scored with its species' best J (_j_species_support), so the
+    V call names the species whose V and J explain the read best, unless
+    another species leads over the frameworks alone by _FRAMEWORK_MARGIN
+    (_framework_override). J, D and C are then called within the V call's
+    species.
     With ``fill_fwr1``, a domain that starts inside FWR1 also gets the missing
     residues from its V call (see _fwr1_fill). With ``mutations``, each V and
     J call also lists the positions where the domain differs from it, by IMGT
@@ -1510,7 +1666,21 @@ def _batch_germline_assignment(
             chunk_domains = [domain_data[i] for i in chunk_idx]
             query_arr = _build_state_matrix(chunk_domains)
             inserts = _insert_matrix(chunk_domains)
-            score = _v_call_scores(query_arr, v["codon_states"], v["names"], top_germlines, v_key)
+            support = _j_species_support(query_arr, chain_type, v["names"])
+            score = _v_call_scores(
+                query_arr, v["codon_states"], v["names"], top_germlines, v_key, support
+            )
+            if support is not None:
+                switch = _framework_override(
+                    query_arr, chain_type, v["codon_states"], v["names"], v_key, score
+                )
+                if switch is not None:
+                    # Rescore those reads with the new species' germlines first.
+                    rows_s, mask = switch
+                    lead = support[rows_s] + _SPECIES_LEAD * mask
+                    score[rows_s] = _v_call_scores(
+                        query_arr[rows_s], v["codon_states"], v["names"], top_germlines, v_key, lead
+                    )
             ident = _scored_identities(query_arr, v["matrix"], score, inserts)
             v_hits = _record_calls(
                 "v", query_arr, chunk_idx, results, ident, v, mutations, top_germlines, score

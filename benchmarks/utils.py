@@ -37,6 +37,18 @@ DATASETS = {
         DATA_DIR / "SRR26157747_1_Paired_All.csv.gz",
         DATA_DIR / "SRR26157783_1_Paired_All.csv.gz",
     ],
+    # OTS paired mouse TCR: Ke et al. 2023 (C57BL/6 lymph-node CD4+ Tfh, all 4
+    # runs) and Larrayoz et al. 2023 (bone-marrow CD3+, its two largest runs),
+    # the two mouse studies in OTS; species of the TCR call
+    # (qualitative/species_call_accuracy.py --db tcr).
+    "ots_mouse_paired": [
+        DATA_DIR / "SRR21989196_1_Paired_All.csv.gz",
+        DATA_DIR / "SRR21989198_1_Paired_All.csv.gz",
+        DATA_DIR / "SRR21989200_1_Paired_All.csv.gz",
+        DATA_DIR / "SRR21989202_1_Paired_All.csv.gz",
+        DATA_DIR / "SRR22742027_1_Paired_All.csv.gz",
+        DATA_DIR / "SRR22742036_1_Paired_All.csv.gz",
+    ],
     # PLAbDab-nano VHH — 4,457 sequences with structure-linked provenance
     # and pre-annotated CDR loops from OPIG's SabDab-nano curation pipeline.
     "plabdab_nano_vhh": DATA_DIR / "plabdab_nano_vhh.csv.gz",
@@ -120,6 +132,13 @@ DOWNLOAD_URLS: dict[str, str] = {
     "SRR26157723_1_Paired_All.csv.gz": f"{_OTS_BASE}/Wang_2024/csv_paired/SRR26157723_1_Paired_All.csv.gz",
     "SRR26157747_1_Paired_All.csv.gz": f"{_OTS_BASE}/Wang_2024/csv_paired/SRR26157747_1_Paired_All.csv.gz",
     "SRR26157783_1_Paired_All.csv.gz": f"{_OTS_BASE}/Wang_2024/csv_paired/SRR26157783_1_Paired_All.csv.gz",
+    # OTS paired mouse TCR: Ke 2023 and Larrayoz 2023.
+    "SRR21989196_1_Paired_All.csv.gz": f"{_OTS_BASE}/Ke_2023/csv_paired/SRR21989196_1_Paired_All.csv.gz",
+    "SRR21989198_1_Paired_All.csv.gz": f"{_OTS_BASE}/Ke_2023/csv_paired/SRR21989198_1_Paired_All.csv.gz",
+    "SRR21989200_1_Paired_All.csv.gz": f"{_OTS_BASE}/Ke_2023/csv_paired/SRR21989200_1_Paired_All.csv.gz",
+    "SRR21989202_1_Paired_All.csv.gz": f"{_OTS_BASE}/Ke_2023/csv_paired/SRR21989202_1_Paired_All.csv.gz",
+    "SRR22742027_1_Paired_All.csv.gz": f"{_OTS_BASE}/Larrayoz_2023/csv_paired/SRR22742027_1_Paired_All.csv.gz",
+    "SRR22742036_1_Paired_All.csv.gz": f"{_OTS_BASE}/Larrayoz_2023/csv_paired/SRR22742036_1_Paired_All.csv.gz",
     # Nucleotide-input held-out units (Jaffe 2022, Rubelt 2016) and Greiff 2017 mouse.
     "1279053_1_Paired_All.csv.gz": f"{_OAS_BASE}/paired/Jaffe_2022/csv/1279053_1_Paired_All.csv.gz",
     "SRR2905697_Heavy_IGHG.csv.gz": f"{_OAS_BASE}/unpaired/Rubelt_2016/csv/SRR2905697_Heavy_IGHG.csv.gz",

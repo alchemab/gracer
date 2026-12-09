@@ -12,6 +12,8 @@ installed database is never touched):
               (``benchmarks/lockfiles/species_call_ig.yml``), the set a public
               numbering server carries.
   vertebrate  the ``vertebrate`` preset: one or two species per clade.
+  tcr         human and mouse TRA/TRB/TRG/TRD from IMGT/GENE-DB
+              (``benchmarks/lockfiles/species_call_tr.yml``).
 
 Sets:
 
@@ -26,9 +28,13 @@ Sets:
                  case where V and J evidence can point at different species.
   vhh            PLAbDab-nano camelid VHHs (vertebrate only; truth: alpaca,
                  the panel's only camelid).
+  ots_*          OTS paired TCR beta and alpha chains (tcr only): human
+                 (Wang et al. 2024) and mouse (Ke et al. 2023, Larrayoz et al.
+                 2023), complete pairs in file order.
 
 A call naming k species earns 1/k if one is the truth's. Reported per set for
-V and J. Each run's per-read calls are saved, so ``--compare`` can list the
+V and J; GenAIRR sets, which carry their true alleles, also get V and J gene
+accuracy (a call naming k genes earns 1/k if one is the true gene). Each run's per-read calls are saved, so ``--compare`` can list the
 reads two revisions call differently.
 
 Usage (from repo root):
@@ -62,6 +68,7 @@ RESULTS = HERE / "results" / "species_call"
 DATABASES = {
     "five": ["--build-config", str(HERE.parent / "lockfiles" / "species_call_ig.yml")],
     "vertebrate": ["--preset", "vertebrate"],
+    "tcr": ["--build-config", str(HERE.parent / "lockfiles" / "species_call_tr.yml")],
 }
 HUMAN, MOUSE, ALPACA = "Homo sapiens", "Mus musculus", "Vicugna pacos"
 GENAIRR = {
@@ -76,6 +83,7 @@ THERA = {
     "Chimeric": ("thera_chimeric", MOUSE),
     "Murine": ("thera_murine", MOUSE),
 }
+OTS = {"ots_human": ("ots_paired", HUMAN), "ots_mouse": ("ots_mouse_paired", MOUSE)}
 CAMELIDS = {"Lama glama", "Vicugna pacos", "Camelus dromedarius", "Camelus bactrianus"}
 
 
@@ -85,9 +93,23 @@ def reads(db: str, n: int, offset: int = 0) -> pd.DataFrame:
     the default run; Thera-SAbDab and the VHHs have no more to hold out."""
     skip = range(1, offset + 1)
     frames = []
+    if db == "tcr":
+        return _tcr_reads(n, offset)
     for name, (path, truth) in GENAIRR.items():
-        df = pd.read_csv(path, sep="\t", usecols=["sequence_aa"], skiprows=skip, nrows=n)
-        frames.append(pd.DataFrame({"set": name, "truth": truth, "aa": df.sequence_aa}))
+        df = pd.read_csv(
+            path, sep="\t", usecols=["sequence_aa", "v_call", "j_call"], skiprows=skip, nrows=n
+        )
+        frames.append(
+            pd.DataFrame(
+                {
+                    "set": name,
+                    "truth": truth,
+                    "aa": df.sequence_aa,
+                    "true_v": df.v_call.str.split("*").str[0],
+                    "true_j": df.j_call.str.split("*").str[0],
+                }
+            )
+        )
     for name, truth in OAS.items():
         if not DATASETS[name].exists():
             ensure_dataset(name)
@@ -117,7 +139,26 @@ def reads(db: str, n: int, offset: int = 0) -> pd.DataFrame:
         vhh = pd.read_csv(DATA_DIR / "plabdab_nano_vhh.csv.gz", usecols=["organism", "sequence"])
         vhh = vhh[vhh.organism.isin(CAMELIDS)].head(n)
         frames.append(pd.DataFrame({"set": "vhh", "truth": ALPACA, "aa": vhh.sequence}))
-    out = pd.concat(frames, ignore_index=True).dropna()
+    out = pd.concat(frames, ignore_index=True).dropna(subset=["aa"])
+    return out[out.aa.str.len() > 0].reset_index(drop=True)
+
+
+def _tcr_reads(n: int, offset: int) -> pd.DataFrame:
+    """OTS beta and alpha chains of complete pairs, ``offset`` pairs on, at
+    most ``n`` of each per species."""
+    cols = ["sequence_alignment_aa_beta", "sequence_alignment_aa_alpha"]
+    frames = []
+    for name, (dataset, truth) in OTS.items():
+        ensure_dataset(dataset)
+        pairs = pd.concat(
+            [pd.read_csv(p, skiprows=1, usecols=cols) for p in DATASETS[dataset]],
+            ignore_index=True,
+        ).dropna()
+        pairs = pairs.iloc[offset : offset + n]
+        for chain in ("beta", "alpha"):
+            aa = pairs[f"sequence_alignment_aa_{chain}"]
+            frames.append(pd.DataFrame({"set": f"{name}_{chain}", "truth": truth, "aa": aa}))
+    out = pd.concat(frames, ignore_index=True)
     return out[out.aa.str.len() > 0].reset_index(drop=True)
 
 
@@ -172,18 +213,34 @@ def credit(truth: str, species: object) -> float:
     return (truth in names) / len(names)
 
 
+def gene_credit(truth: object, call: object) -> float:
+    """1/k when the call's k distinct genes include the true gene, else 0;
+    NaN when the read has no true gene."""
+    if not isinstance(truth, str):
+        return float("nan")
+    if not isinstance(call, str) or not call:
+        return 0.0
+    genes = {allele.split("*")[0] for allele in call.split(",")}
+    return (truth in genes) / len(genes)
+
+
 def summary(df: pd.DataFrame) -> pd.DataFrame:
     df = df.assign(
         v=[credit(t, s) for t, s in zip(df.truth, df.v_call_species)],
         j=[credit(t, s) for t, s in zip(df.truth, df.j_call_species)],
         called=df.v_call.notna(),
     )
-    out = (
-        df[df.called]
-        .groupby("set", sort=False)
-        .agg(n=("v", "size"), v_species=("v", "mean"), j_species=("j", "mean"))
-    )
-    return (out.assign(v_species=out.v_species * 100, j_species=out.j_species * 100)).round(2)
+    aggs = {"n": ("v", "size"), "v_species": ("v", "mean"), "j_species": ("j", "mean")}
+    if "true_v" in df:
+        df = df.assign(
+            vg=[gene_credit(t, c) for t, c in zip(df.true_v, df.v_call)],
+            jg=[gene_credit(t, c) for t, c in zip(df.true_j, df.j_call)],
+        )
+        aggs |= {"v_gene": ("vg", "mean"), "j_gene": ("jg", "mean")}
+    out = df[df.called].groupby("set", sort=False).agg(**aggs)
+    pct = [c for c in out.columns if c != "n"]
+    out[pct] = out[pct] * 100
+    return out.round(2)
 
 
 def compare(db: str, a: str, b: str) -> None:

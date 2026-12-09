@@ -1,0 +1,17 @@
+# Human and mouse TCR from IMGT/GENE-DB at the production pin.
+# species_call_accuracy.py --db tcr numbers OTS T-cell receptors of both
+# species against it with no species restriction, which is where the V call
+# chooses a species.
+schema_version: 1
+
+gene_db:
+  version: "2026-09-14_GENEDB_202637-7"
+  species:
+    - label: Homo sapiens
+      loci: [TRA, TRB, TRG, TRD]
+    - label: Mus musculus
+      loci: [TRA, TRB, TRG, TRD]
+
+filters:
+  exclude_pseudogenes: true
+  exclude_partial: 5prime

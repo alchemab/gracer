@@ -2,6 +2,9 @@
 then building the HMMs from them (build steps 1-4)."""
 
 import json
+import math
+import re
+import struct
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator, NamedTuple
@@ -379,7 +382,8 @@ def _set_portable_composition(hmm: Any) -> None:
     publication lockfile). Python floats are IEEE doubles with no fusing, so
     the same formula gives the same bits on every processor, within about 1e-6
     of HMMER's own value (COMPO feeds only the bias filter). The emissions and
-    transitions it is computed from printed identically on both architectures."""
+    transitions it is computed from are bit-identical across platforms; how
+    all of them are printed is :func:`_write_hmms`'s concern."""
     mm, mi, im, dm = 0, 1, 3, 5  # columns of HMMER's transition matrix
     t = [list(row) for row in hmm.transition_probabilities]
     match = [list(row) for row in hmm.match_emissions]
@@ -402,6 +406,89 @@ def _set_portable_composition(hmm: Any) -> None:
     total = sum(compo)
     for x, value in enumerate(compo):
         hmm.composition[x] = value / total
+
+
+# HMMER3/f lays out a model's probability lines as an 8-character prefix (the
+# node number, "COMPO" or blanks) followed by one field per value.
+_PROB_PREFIX = 8
+_NUMBER = re.compile(r"\S+")
+
+
+def _prob_field(p: float) -> str:
+    """HMMER's printprob for *p*: ``*`` for 0, else -ln(p) to 5 decimals, with
+    the logarithm correctly rounded to float32 rather than taken by the
+    system ``logf``. glibc's ``logf`` is not correctly rounded, so it can land
+    a value on the other side of a 5th-decimal boundary than macOS's does (3
+    values of the all-species GENE-DB lockfile), and germline.hmm, with its
+    hash, then differed between Linux and macOS. macOS's ``logf`` agreed
+    with this on every one of the ~1.07 million values of the benchmark
+    lockfiles, so the files those lockfiles describe are unchanged."""
+    if p == 0.0:
+        return "*"
+    if p == 1.0:
+        return "0.00000"
+    (rounded,) = struct.unpack("f", struct.pack("f", -math.log(p)))  # to float32
+    return f"{rounded:.5f}"
+
+
+def _reprint(line: str, values: Any, hmm_name: str) -> str:
+    """*line* with its first ``len(values)`` probability fields re-printed by
+    _prob_field, the rest of it (MAP and consensus columns) kept as written.
+    Each replaced field must be the one HMMER printed to within its last
+    digit, so a layout this does not expect fails the build rather than
+    writing other numbers into the file."""
+    fields = list(_NUMBER.finditer(line, _PROB_PREFIX))[: len(values)]
+    out = [line[:_PROB_PREFIX]]
+    for match, p in zip(fields, values, strict=True):
+        new = _prob_field(float(p))
+        old = match.group()
+        if not (old == new or (old != "*" != new and abs(float(old) - float(new)) < 1.5e-5)):
+            _fail(
+                f"the HMM text pyhmmer wrote for {hmm_name} is not laid out as gracer "
+                f"expects (field {old!r} where {new!r} was due); was pyhmmer upgraded?"
+            )
+        out.append(f" {new:>8}")
+    return "".join(out) + line[fields[-1].end() :]
+
+
+def _write_hmms(hmms: list[Any], path: Path) -> None:
+    """Write *hmms* as HMMER3 text with every probability printed by
+    _prob_field, so the file is the same on every platform for the same
+    models (the probabilities, composition and EFFN are bit-identical across
+    the platforms tested; the E-value calibration can differ in its last bit
+    but is printed to 4-5 decimals). pyhmmer writes the text; only the
+    probability fields are re-printed."""
+    import io
+
+    buffer = io.BytesIO()
+    for hmm in hmms:
+        hmm.write(buffer)
+    lines = buffer.getvalue().decode("ascii").split("\n")
+    models = iter(hmms)
+    i = 0
+    while i < len(lines):
+        if not lines[i].startswith("HMM "):
+            i += 1
+            continue
+        hmm = next(models)
+        name = str(hmm.name)
+        match, insert = hmm.match_emissions, hmm.insert_emissions
+        transitions = hmm.transition_probabilities
+        i += 2  # the alphabet line and the transition header
+        if lines[i].startswith("  COMPO"):
+            lines[i] = _reprint(lines[i], hmm.composition, name)
+            i += 1
+        lines[i] = _reprint(lines[i], insert[0], name)
+        lines[i + 1] = _reprint(lines[i + 1], transitions[0], name)
+        i += 2
+        for k in range(1, hmm.M + 1):
+            lines[i] = _reprint(lines[i], match[k], name)
+            lines[i + 1] = _reprint(lines[i + 1], insert[k], name)
+            lines[i + 2] = _reprint(lines[i + 2], transitions[k], name)
+            i += 3
+    if next(models, None) is not None:
+        _fail("the HMM text pyhmmer wrote holds fewer models than were built.")
+    path.write_bytes("\n".join(lines).encode("ascii"))
 
 
 def _build_hmms(tmpdir: Path, plan: _SourcePlan) -> None:
@@ -472,9 +559,7 @@ def _build_hmms(tmpdir: Path, plan: _SourcePlan) -> None:
         _set_portable_composition(hmm)
         hmms.append(hmm)
 
-    with open(hmm_file_path, "wb") as fh:
-        for hmm in hmms:
-            hmm.write(fh)
+    _write_hmms(hmms, hmm_file_path)
 
     _report("[bold cyan]\\[4/5][/bold cyan] Pressing HMM database...")
     pyhmmer.hmmer.hmmpress(hmms, str(hmm_file_path))

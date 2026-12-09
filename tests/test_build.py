@@ -1955,11 +1955,93 @@ def test_portable_composition_matches_hmmer():
     assert list(hmm.composition) == pytest.approx(hmmer, abs=1e-6)
 
 
+def _small_hmm():
+    import pyhmmer
+
+    alphabet = pyhmmer.easel.Alphabet.amino()
+    seqs = ["QVQLVQSGAEVKKPGASVKVSCKAS", "EVQLVESGGGLVQPGGSLRLSCAAS", "QVQLQESGPGLVKPSETLSLTCTVS"]
+    msa = pyhmmer.easel.TextMSA(
+        name=b"t",
+        sequences=[
+            pyhmmer.easel.TextSequence(name=str(i).encode(), sequence=s) for i, s in enumerate(seqs)
+        ],
+    )
+    msa.reference = "x" * len(seqs[0])
+    builder = pyhmmer.plan7.Builder(alphabet, architecture="hand")
+    hmm, _, _ = builder.build_msa(msa.digitize(alphabet), pyhmmer.plan7.Background(alphabet))
+    hmm.creation_time = None
+    hmm.command_line = None
+    return hmm
+
+
+@pytest.mark.parametrize(
+    ("bits", "printed"),
+    [
+        # Probabilities of the all-species GENE-DB lockfile whose -logf glibc
+        # rounds to the other side of the 5th decimal (macOS prints these).
+        (0x3D48D07D, "3.01539"),
+        (0x3DD306CB, "2.27263"),
+        (0x3D8211A1, "2.75656"),
+    ],
+)
+def test_prob_field_is_correctly_rounded(bits, printed):
+    import struct
+
+    from gracer.germline_db.builder.steps import _prob_field
+
+    (p,) = struct.unpack("<f", struct.pack("<I", bits))
+    assert _prob_field(p) == printed
+
+
+def test_prob_field_zero_and_one():
+    from gracer.germline_db.builder.steps import _prob_field
+
+    assert (_prob_field(0.0), _prob_field(1.0)) == ("*", "0.00000")
+
+
+def test_write_hmms_reprints_only_probability_fields(tmp_path):
+    """The file is pyhmmer's text with each probability field re-printed by
+    _prob_field: every other line and column is HMMER's, and it reads back."""
+    import io
+
+    import pyhmmer
+
+    from gracer.germline_db.builder.steps import _prob_field, _write_hmms
+
+    hmms = [_small_hmm(), _small_hmm()]
+    hmms[1].name = "u"
+    path = tmp_path / "germline.hmm"
+    _write_hmms(hmms, path)
+    ours = path.read_text().split("\n")
+    buffer = io.BytesIO()
+    for hmm in hmms:
+        hmm.write(buffer)
+    hmmer = buffer.getvalue().decode().split("\n")
+    assert len(ours) == len(hmmer)
+    for a, b in zip(ours, hmmer):
+        assert len(a.split()) == len(b.split())
+        for x, y in zip(a.split(), b.split()):
+            assert x == y or abs(float(x) - float(y)) < 1.5e-5, (a, b)
+    node1 = next(line for line in ours if line.startswith("      1 "))
+    want = [_prob_field(float(p)) for p in hmms[0].match_emissions[1]]
+    assert node1.split()[1 : 1 + len(want)] == want
+    with pyhmmer.plan7.HMMFile(path) as fh:
+        assert [h.name for h in fh] == ["t", "u"]
+
+
+def test_reprint_refuses_an_unexpected_layout():
+    from gracer.germline_db.builder.steps import _reprint
+
+    with pytest.raises(DatabaseError, match="not laid out as gracer expects"):
+        _reprint("      1   9.00000  1.00000", [0.5, 0.5], "t")
+
+
 class TestHmmOnlyMismatch:
-    """Same germlines and same gracer, which pins pyhmmer and writes the HMM
-    file the same on every processor: a different germline.hmm means an edited
-    lockfile or another build under the same version, so it fails as any
-    mismatch does, and --allow-mismatch installs it."""
+    """Same germlines: the HMM file differs only through how it was computed
+    or printed (a calibration digit apart on another platform, an older gracer
+    that printed through the system logf), an edited lockfile or another
+    build under the same version. It fails as any mismatch does, and
+    --allow-mismatch installs it."""
 
     A, B = "a" * 64, "b" * 64
 
@@ -1971,9 +2053,21 @@ class TestHmmOnlyMismatch:
 
     SAME = {"gracer_version": "9.9.9", "hmm_sha256": A, "database_sha256": A}
 
-    def test_same_germlines_and_gracer_fail_naming_the_cause(self):
-        with pytest.raises(DatabaseError, match="edited or damaged"):
+    def test_same_germlines_and_gracer_fail_naming_the_causes(self):
+        with pytest.raises(DatabaseError, match="calibration can come out a last digit"):
             self._check(self.SAME, {"hmm_sha256": self.B, "database_sha256": self.A})
+
+    @pytest.mark.parametrize("version", ["1.0.0", "1.2.0"])
+    def test_lockfile_of_a_gracer_printing_with_logf_names_linux(self, version):
+        expected = {**self.SAME, "gracer_version": version}
+        with pytest.raises(DatabaseError, match="1.2.0 and earlier printed"):
+            self._check(expected, {"hmm_sha256": self.B, "database_sha256": self.A})
+
+    def test_later_gracer_does_not_blame_logf(self):
+        expected = {**self.SAME, "gracer_version": "1.3.0"}
+        with pytest.raises(DatabaseError) as err:
+            self._check(expected, {"hmm_sha256": self.B, "database_sha256": self.A})
+        assert "logf" not in str(err.value) and "maths library" not in str(err.value)
 
     def test_allow_mismatch_installs_it(self):
         with pytest.warns(GracerWarning, match="Installing it anyway"):

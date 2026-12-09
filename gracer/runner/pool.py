@@ -105,6 +105,39 @@ def _parent_database_dir() -> Iterator[None]:
             os.environ["GRACER_DB_DIR"] = previous
 
 
+# The thread-count variables of the BLAS libraries numpy links against.
+_BLAS_THREAD_VARS = (
+    "OMP_NUM_THREADS",  # OpenMP builds (conda-forge OpenBLAS, MKL)
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "VECLIB_MAXIMUM_THREADS",  # Apple Accelerate
+    "BLIS_NUM_THREADS",
+)
+
+
+@contextlib.contextmanager
+def _single_threaded_blas() -> Iterator[None]:
+    """Launch a worker with each BLAS thread count the caller left unset at 1.
+
+    A pool already runs one worker per core, and a BLAS library starts one
+    thread per core in every worker for germline matching's matrix products,
+    so 10 workers ran 100 threads on 10 cores. With OpenBLAS, the BLAS of
+    pip's numpy on Linux and of conda-forge's, number() took twice as long
+    on 50k sequences and annotate() 5-35 times as long
+    (docs/how_it_works.md#workers). BLAS reads these
+    variables when it loads, which in a spawned worker is after launch, so
+    they are set only while the worker starts; a value the caller set is
+    kept."""
+    unset = [name for name in _BLAS_THREAD_VARS if name not in os.environ]
+    for name in unset:
+        os.environ[name] = "1"
+    try:
+        yield
+    finally:
+        for name in unset:
+            os.environ.pop(name, None)
+
+
 class _WorkerProcess(SpawnProcess):
     """A spawned worker that does not re-run the caller's main script.
 
@@ -128,7 +161,7 @@ class _WorkerProcess(SpawnProcess):
 
     @staticmethod
     def _Popen(process_obj: Any) -> Any:
-        with _launching_workers(), _parent_database_dir():
+        with _launching_workers(), _parent_database_dir(), _single_threaded_blas():
             return SpawnProcess._Popen(process_obj)
 
 

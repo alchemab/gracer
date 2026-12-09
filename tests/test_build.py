@@ -2036,6 +2036,24 @@ def test_reprint_refuses_an_unexpected_layout():
         _reprint("      1   9.00000  1.00000", [0.5, 0.5], "t")
 
 
+def test_write_hmms_refuses_text_missing_a_model(tmp_path):
+    """If pyhmmer's text held fewer models than were built, re-printing would
+    pair fields with the wrong model; the build stops and writes nothing."""
+    from gracer.germline_db.builder.steps import _write_hmms
+
+    class Unwritten:
+        def __init__(self, hmm):
+            self.name = hmm.name
+
+        def write(self, fh):
+            pass
+
+    path = tmp_path / "germline.hmm"
+    with pytest.raises(DatabaseError, match="fewer models than were built"):
+        _write_hmms([_small_hmm(), Unwritten(_small_hmm())], path)
+    assert not path.exists()
+
+
 class TestHmmOnlyMismatch:
     """Same germlines: the HMM file differs only through how it was computed
     or printed (a calibration digit apart on another platform, an older gracer

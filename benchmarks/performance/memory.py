@@ -127,7 +127,9 @@ def run_tool_subprocess(
     ncpu: int,
     extra_args: list[str],
 ) -> dict | None:
-    """Spawn script in a fresh interpreter, return parsed JSON dict or None on error."""
+    """Spawn script in a fresh interpreter and return its parsed JSON dict:
+    the measurement, ``{"error": ...}`` when the script skipped (its package
+    is not installed), or None when it failed."""
     cmd = [
         sys.executable,
         str(script),
@@ -162,7 +164,7 @@ def run_tool_subprocess(
     # {"error": ...} and exits 1, which used to read "FAILED (no stderr)".
     if isinstance(data, dict) and "error" in data:
         print(f"SKIPPED ({data['error']})", flush=True)
-        return None
+        return data
 
     if result.returncode != 0:
         stderr_snippet = (
@@ -193,7 +195,15 @@ def run_memory_benchmark(
     ncpu: int,
     exclude_tools: set[str],
     repeats: int = 1,
+    failed: list[tuple[str, str, int, str]] | None = None,
+    skipped: list[tuple[str, str, int, str]] | None = None,
 ) -> pd.DataFrame:
+    """One row per (tool, N) measured. A point some repeat of which failed is
+    appended to ``failed`` and a point the tool skipped to ``skipped``, as
+    ``(tool, dataset, n, why)``; a point with fewer repeats than asked for is
+    still recorded, with its ``repeats``."""
+    failed = [] if failed is None else failed
+    skipped = [] if skipped is None else skipped
     rows = []
 
     specs = [
@@ -210,9 +220,13 @@ def run_memory_benchmark(
             bases: list[float] = []
             rsss: list[float] = []
             secs: list[float] = []
-            for _ in range(repeats):
+            for i in range(repeats):
                 data = run_tool_subprocess(script, dataset, n, ncpu, extra_args)
                 if data is None:
+                    failed.append((tool_name, dataset, n, f"repeat {i + 1} of {repeats} failed"))
+                    break
+                if "error" in data:
+                    skipped.append((tool_name, dataset, n, data["error"]))
                     break
                 mems.append(data["peak_mb"] + data["baseline_mb"])
                 deltas.append(data["peak_mb"])
@@ -395,23 +409,35 @@ def main() -> None:
         }
     exclude |= set(args.exclude_tools)
     all_frames = []
+    failed: list[tuple[str, str, int, str]] = []
+    skipped: list[tuple[str, str, int, str]] = []
 
     for dataset in args.datasets:
         print(f"\n{'=' * 60}\nDataset: {dataset}\n{'=' * 60}")
         print(f"  ncpu={args.ncpu}, counts={args.counts}")
 
-        df = run_memory_benchmark(dataset, args.counts, args.ncpu, exclude, repeats=args.repeats)
+        df = run_memory_benchmark(
+            dataset,
+            args.counts,
+            args.ncpu,
+            exclude,
+            repeats=args.repeats,
+            failed=failed,
+            skipped=skipped,
+        )
         if df.empty:
             print("  No results collected for this dataset.")
             continue
         all_frames.append(df)
 
-    if not all_frames:
+    csv_path = args.outdir / "memory_all.csv"
+    # With nothing new, the table changes only if a failed point drops a row.
+    if not all_frames and not (failed and csv_path.exists()):
         print("\nNo results to save.")
+        _report_incomplete(failed, skipped)
         return
 
-    combined = pd.concat(all_frames, ignore_index=True)
-    csv_path = args.outdir / "memory_all.csv"
+    combined = pd.concat(all_frames, ignore_index=True) if all_frames else pd.DataFrame()
     # Merge with whatever is already recorded: a run that sweeps new counts, or
     # only some tools, should add to the table rather than silently drop every
     # measurement it did not repeat (anarci at 100k alone costs ~17 minutes).
@@ -425,6 +451,7 @@ def main() -> None:
             .sort_values(["dataset", "n", "tool"])
             .reset_index(drop=True)
         )
+        combined = _drop_unmeasured(combined, failed, all_frames)
     combined.to_csv(csv_path, index=False)
     print(f"\nCSV → {csv_path}")
 
@@ -436,6 +463,40 @@ def main() -> None:
         sub = sub[sub["metric"] == newest]
         if not sub.empty:
             plot_results(sub, dataset, args.outdir)
+    _report_incomplete(failed, skipped)
+
+
+def _drop_unmeasured(
+    combined: pd.DataFrame, failed: list[tuple[str, str, int, str]], new: list[pd.DataFrame]
+) -> pd.DataFrame:
+    """``combined`` without the rows of points that failed in this run and got
+    no new row: they would otherwise keep a figure from an earlier run, maybe
+    of another revision, as if it had been measured now."""
+    fresh = {
+        key
+        for frame in new
+        for key in frame[["tool", "dataset", "n"]].itertuples(index=False, name=None)
+    }
+    stale = {(t, d, n) for t, d, n, _ in failed} - fresh
+    if not stale:
+        return combined
+    keys = list(combined[["tool", "dataset", "n"]].itertuples(index=False, name=None))
+    return combined[[k not in stale for k in keys]].reset_index(drop=True)
+
+
+def _report_incomplete(
+    failed: list[tuple[str, str, int, str]], skipped: list[tuple[str, str, int, str]]
+) -> None:
+    """List skipped and failed points; exit 1 if any point failed."""
+    if skipped:
+        print("\nSkipped (earlier rows for these points are kept):", file=sys.stderr)
+        for tool, dataset, n, why in skipped:
+            print(f"  {tool} {dataset} N={n:,}: {why}", file=sys.stderr)
+    if failed:
+        print("\nFailed (no earlier row is kept for a point with no new one):", file=sys.stderr)
+        for tool, dataset, n, why in failed:
+            print(f"  {tool} {dataset} N={n:,}: {why}", file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

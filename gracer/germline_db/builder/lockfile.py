@@ -1,6 +1,7 @@
 """Lockfiles: hashing a staged build, checking it against the lockfile it was
 built from, and writing and exporting the lockfile that describes it."""
 
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -45,8 +46,11 @@ def _source_block(species: list[Any]) -> dict[str, Any]:
 
 # The two files numbering reads: the HMMs drive alignment, database.json holds
 # every germline sequence used for V/D/J calls (D genes, J_cdr3 and the nt
-# tables never reach the HMMs). Both are byte-deterministic for given inputs
-# on one machine; see _check_reproduces for the HMM file across machines.
+# tables never reach the HMMs). Both are byte-deterministic for given inputs,
+# across the macOS and Linux builds tested too (steps._write_hmms prints the
+# HMM probabilities without the system logf), except that HMMER's E-value
+# calibration can differ in its last bit between platforms and, rarely, so in
+# the last printed digit of a STATS line.
 _HASHED_FILES = (
     ("hmm_sha256", "hmms/germline.hmm"),
     ("database_sha256", "alignments/database.json"),
@@ -107,8 +111,7 @@ def _check_reproduces(
         return
 
     # Same germlines (database.json holds every sequence the HMMs are built
-    # from) and same gracer, which pins pyhmmer exactly and writes the HMM file
-    # the same on every processor: nothing left should change germline.hmm.
+    # from): only how the HMMs were computed or printed is left to differ.
     db_key = "database_sha256"
     hmm_only = bool(expected.get(db_key)) and expected[db_key] == build_info[db_key]
     if other_gracer:
@@ -116,12 +119,21 @@ def _check_reproduces(
             f"The lockfile was written by gracer {expected_ver} and you are running "
             f"{this_version}; a different gracer cannot be expected to reproduce it."
         )
+        if hmm_only and _prints_with_system_logf(str(expected_ver)):
+            cause += (
+                " The germlines match (database_sha256). gracer 1.2.0 and earlier "
+                "printed the HMM file through the system maths library, which on "
+                "Linux can round a value's last digit differently, so a lockfile "
+                "those versions wrote on Linux may not reproduce on any platform."
+            )
     elif hmm_only:
         cause = (
             "The germlines match (database_sha256) and so does the gracer version, "
-            "which pins pyhmmer exactly, so the HMM file should match too: the "
-            "lockfile's hmm_sha256 was edited or damaged, or this gracer is a "
-            "different build under the same version number."
+            "so the HMMs were built from the same alignments. The HMM file can "
+            "still differ: HMMER's E-value calibration can come out a last digit "
+            "apart on another platform, the lockfile's hmm_sha256 may have been "
+            "edited, or this gracer may be a different build under the same "
+            "version number."
         )
     else:
         # One version number can cover several builds between releases (a
@@ -145,6 +157,13 @@ def _check_reproduces(
         "build instead, rerun with --allow-mismatch (CLI) or allow_mismatch=True "
         "(Python); the lockfile it writes records the new build."
     )
+
+
+def _prints_with_system_logf(version: str) -> bool:
+    """Whether gracer *version* wrote germline.hmm's probabilities through the
+    system ``logf`` (1.2.0 and earlier), before steps._write_hmms."""
+    m = re.match(r"(\d+)\.(\d+)\.(\d+)", version)
+    return m is not None and tuple(map(int, m.groups())) <= (1, 2, 0)
 
 
 def _mismatch_cause(cfg: dict[str, Any], plan: "_SourcePlan | None") -> str:

@@ -221,3 +221,20 @@ def test_pruned_framework_scores_equal_a_full_scan(human_alpaca_vh):
             np.flatnonzero(got[k] == best), np.flatnonzero(full[k] == best)
         )
     assert ((got == full) | (got == -1)).all()
+
+
+@pytest.mark.offline
+def test_top_genes_count_a_shared_gene_name_once_per_species():
+    """Two species share the one gene name, so a top list of 2 holds both.
+    Grouping by name alone counted one gene, set the floor at the best score
+    and never scored the second species."""
+    query = np.full((1, 128), ord("A"), dtype=np.uint8)
+    matrix = np.full((10, 128), ord("A"), dtype=np.uint8)
+    for i in range(5, 10):  # Species B: a C-tail lowers each score a little
+        matrix[i, 107 - (i - 5) : 108] = ord("C")
+    states = _NO_CODON + matrix.astype(np.int16)
+    names = [(sp, f"IGHV1*0{i + 1}") for sp in ["Species A", "Species B"] for i in range(5)]
+    got = _v_call_scores(query, states, names, n_genes=2)
+    full = _brute_force(query, states)
+    assert _top_germlines(got, names, 2) == _top_germlines(full, names, 2)
+    assert [sp for sp, _, _ in _top_germlines(got, names, 2)[0]] == ["Species A", "Species B"]

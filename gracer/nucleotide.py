@@ -33,7 +33,12 @@ _BASE = np.full(256, _UNKNOWN, dtype=np.uint8)
 for _i, _b in enumerate(b"TCAG"):
     _BASE[_b] = _BASE[_b + 32] = _i
 _BASE[ord("U")] = _BASE[ord("u")] = 0
-_COMPLEMENT = bytes.maketrans(b"ACGTUacgtu", b"TGCAAtgcaa")
+# Every IUPAC code the input check accepts: an ambiguity code complements to
+# the code of the complementary bases (R = A/G to Y = C/T); N, S and W are
+# their own complements. U complements to A, so U reads come back as DNA.
+_COMPLEMENT = bytes.maketrans(
+    b"ACGTURYKMBVDHNSWacgturykmbvdhnsw", b"TGCAAYRMKVBHDNSWtgcaayrmkvbhdnsw"
+)
 # 5 x 5 x 5 table so an unknown base needs no masking: any codon with one is X.
 _TABLE = np.full(125, ord("X"), dtype=np.uint8)
 for _a in range(4):

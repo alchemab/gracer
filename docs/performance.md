@@ -25,7 +25,7 @@ Both HMM backends number every domain of a multi-domain construct and share the 
 
 ## Benchmarks
 
-Measured with the suite in `benchmarks/performance/` on an Apple M1 Pro (10 cores, 16 GB), `ncpu=10`, medians of three; speed and memory 2026-11-25.
+Measured with the suite in `benchmarks/performance/` on an Apple M1 Pro (10 cores, 16 GB), `ncpu=10`, medians of three; speed and memory 2026-11-25, immunum's streaming column 2026-12-09.
 
 **Speed**, 100,000 unique OAS heavy chains (ERR220445), restricted to human heavy chains, IMGT. The suite numbers an in-memory list, so file reading is not included:
 
@@ -40,20 +40,20 @@ Measured with the suite in `benchmarks/performance/` on an Apple M1 Pro (10 core
 
 immunum has no call that returns numbering and regions together, so its region time is `number()` and `segment()` in one Polars expression; `segment()` alone, which returns only regions, takes 1.29 s. GRACER-IgBLAST was timed against a human IG database: IgBLAST slows as its germline database grows, while the HMM backends, restricted to human heavy chains, load only the human IGH HMM.
 
-**Peak memory**, HIV-donor bulk heavy chains, physical footprint of the whole process tree (MB, 2²⁰ bytes). It includes the interpreter, the tool's imports and its loaded models, as a real caller's process would: each tool is first warmed up on 100 sequences, GRACER's in a separate process because a run's main process never loads its models. GRACER numbers with `stream()` from a FASTA file; AntPack and immunum hold the input in memory (immunum also through Polars' streaming engine):
+**Peak memory**, HIV-donor bulk heavy chains, physical footprint of the whole process tree (MB, 2²⁰ bytes). It includes the interpreter, the tool's imports and its loaded models, as a real caller's process would: each tool is first warmed up on 100 sequences, GRACER's in a separate process because a run's main process never loads its models. GRACER numbers with `stream()` from a FASTA file; AntPack and immunum hold the input in memory. immunum also runs through Polars' streaming engine, scanning a CSV and numbering every sequence without keeping the results, as `stream()` does:
 
 | N | GRACER-NW | GRACER-HMMER | AntPack | immunum | immunum, streaming |
 | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1,000 | 121 | 97 | 72 | 102 | 104 |
-| 5,000 | 255 | 247 | 87 | 137 | 169 |
-| 10,000 | 433 | 441 | 105 | 187 | 265 |
-| 50,000 | 975 | 546 | 445 | 737 | 1,028 |
-| 100,000 | 982 | 567 | 1,021 | 1,375 | 1,762 |
-| 250,000 | 983 | 582 | 2,372 | 3,289 | 3,080 |
-| 500,000 | 980 | 587 | 4,775 | 6,484 | 4,708 |
-| 1,000,000 | 988 | 596 | 9,607 | 12,879 | 5,449 |
-| 2,000,000 | 988 | 605 | 19,110 | 25,659 | 6,400 |
+| 5,000 | 255 | 247 | 87 | 137 | 153 |
+| 10,000 | 433 | 441 | 105 | 187 | 192 |
+| 50,000 | 975 | 546 | 445 | 737 | 708 |
+| 100,000 | 982 | 567 | 1,021 | 1,375 | 1,347 |
+| 250,000 | 983 | 582 | 2,372 | 3,289 | 2,011 |
+| 500,000 | 980 | 587 | 4,775 | 6,484 | 2,649 |
+| 1,000,000 | 988 | 596 | 9,607 | 12,879 | 2,647 |
+| 2,000,000 | 988 | 605 | 19,110 | 25,659 | 2,923 |
 
-GRACER's peak is flat from 50,000 sequences, once the pool is full; below that it is the heaviest of these tools, the cost of its worker pool. AntPack and immunum grow with the input and pass both GRACER backends by 100,000 at 10 cores; with more cores the pool is larger, so they pass later. `annotate()`, which also writes the AIRR file, peaks up to 92 MB above `stream()` (`hmmer`) or 51 MB (`nw`, 1,020–1,039 MB from 50,000).
+GRACER's peak is flat from 50,000 sequences, once the pool is full; below that it is the heaviest of these tools, the cost of its worker pool. AntPack and immunum grow with the input and pass both GRACER backends by 100,000 at 10 cores; with more cores the pool is larger, so they pass later. immunum's streaming route levels off from 500,000 sequences, at 2.6–2.9 GB. `annotate()`, which also writes the AIRR file, peaks up to 92 MB above `stream()` (`hmmer`) or 51 MB (`nw`, 1,020–1,039 MB from 50,000).
 
 To reproduce, see [benchmarks/performance/README.md](../benchmarks/performance/README.md).

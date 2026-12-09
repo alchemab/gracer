@@ -27,10 +27,13 @@ from utils import (
     SCHEME,
     chain_restrict,
     make_bench_parser,
+    pin_polars_threads,
     repeat_time,
     save_bench_results,
     sweep_counts,
 )
+
+pin_polars_threads()  # before polars is imported
 
 try:
     import immunum.polars as _imp

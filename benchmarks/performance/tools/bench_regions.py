@@ -22,6 +22,7 @@ from utils import (
     SCHEME,
     chain_restrict,
     make_bench_parser,
+    pin_polars_threads,
     region_from_pos_aa,
     repeat_time,
     save_bench_results,
@@ -89,6 +90,8 @@ def time_antpack(seqs: list[str], chains: list[str]) -> float:
 
 
 # ── immunum ───────────────────────────────────────────────────────────────────
+
+pin_polars_threads()  # before polars is imported
 
 try:
     import immunum.polars as _imp

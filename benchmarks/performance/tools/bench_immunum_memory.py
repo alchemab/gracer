@@ -25,8 +25,11 @@ from utils import (
     emit_memory_result,
     memory_inputs,
     peak_memory_mb,
+    pin_polars_threads,
     read_fasta_seqs,
 )
+
+pin_polars_threads()  # before polars is imported
 
 try:
     import immunum.polars as _imp

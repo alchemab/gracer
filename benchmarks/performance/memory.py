@@ -103,7 +103,8 @@ _TOOL_SPECS: list[tuple[str, Path, list[str]]] = [
     ("antpack_cli", TOOLS_DIR / "bench_antpack_cli_memory.py", []),
     ("immunum_polars", TOOLS_DIR / "bench_immunum_memory.py", []),
     # Same plugin on Polars' streaming engine (scan -> number -> sink), the
-    # route that keeps immunum's memory bounded; see the tool's docstring.
+    # route immunum's Polars guide recommends for large inputs. It writes its
+    # output, so it pairs with gracer's annotate; see the tool's docstring.
     ("immunum_polars_streaming", TOOLS_DIR / "bench_immunum_streaming_memory.py", []),
     ("anarci", TOOLS_DIR / "bench_anarci_memory.py", []),
     (

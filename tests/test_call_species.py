@@ -307,11 +307,39 @@ def test_leading_species_redoes_the_first_allele_columns():
         "junction": np.zeros((2, 128), dtype=bool),
         "cdr3_len": np.array([2, 3]),
     }
+    # Tied on the call score, but not in identity: the call reports its
+    # first allele's.
     hit = GermlineHit(VP, "IGHV3S1*01", 0.99, [(VP, "IGHV3S1*01"), (HS, "IGHV3-23*01")])
-    top = [(VP, "IGHV3S1*01", 0.99), (HS, "IGHV3-23*01", 0.99), (HS, "IGHV1-2*02", 0.8)]
+    top = [(VP, "IGHV3S1*01", 0.99), (HS, "IGHV3-23*01", 0.95), (HS, "IGHV1-2*02", 0.8)]
     res = {"v_aa_mismatch": 1, "v_call_top": top}
-    _lead_with_species(hit, HS, query, res, germ, mutations=True)
+    _lead_with_species(hit, HS, query, res, germ, mutations=True, identities=np.array([0.99, 0.95]))
     assert (hit.call, hit.call_species) == ("IGHV3-23*01,IGHV3S1*01", f"{HS},{VP}")
+    assert hit.identity == 0.95 == res["v_call_top"][0][2]
     assert res["v_mutations"] == [("128", "C", "A")]
     assert res["v_aa_mismatch"] == 1 and res["v_cdr3_residues"] == 3
     assert [a for _, a, _ in res["v_call_top"]] == ["IGHV3-23*01", "IGHV3S1*01", "IGHV1-2*02"]
+
+
+def test_leading_species_leads_a_top_list_it_fell_off():
+    """More genes tie than the top list holds, and the J's species sorts after
+    the cut: the call's first allele still leads the list, at its length."""
+    import numpy as np
+
+    from gracer.annotation.germline import _lead_with_species
+
+    query = np.frombuffer(b"A" * 128, dtype=np.uint8)
+    germ = {
+        "names": [(HS, "IGHV3-30*03"), (HS, "IGHV3-33*01"), (VP, "IGHV3S57*01")],
+        "matrix": np.stack([np.frombuffer(b"A" * 128, dtype=np.uint8)] * 3),
+        "junction": np.zeros((3, 128), dtype=bool),
+        "cdr3_len": np.array([2, 2, 2]),
+    }
+    tied = [(HS, "IGHV3-30*03"), (HS, "IGHV3-33*01"), (VP, "IGHV3S57*01")]
+    hit = GermlineHit(HS, "IGHV3-30*03", 0.66, list(tied))
+    top = [(HS, "IGHV3-30*03", 0.66), (HS, "IGHV3-33*01", 0.66)]
+    res = {"v_aa_mismatch": 0, "v_call_top": top}
+    _lead_with_species(
+        hit, VP, query, res, germ, mutations=False, identities=np.array([0.66, 0.66, 0.65])
+    )
+    assert hit.call.startswith("IGHV3S57*01") and hit.identity == 0.65
+    assert res["v_call_top"] == [(VP, "IGHV3S57*01", 0.65), (HS, "IGHV3-30*03", 0.66)]

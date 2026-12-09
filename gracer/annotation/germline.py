@@ -1567,14 +1567,18 @@ def _lead_with_species(
     res: Any,  # GermlinesDict
     germ: dict[str, Any],
     mutations: bool,
+    identities: Any,
 ) -> None:
     """Put *species*' alleles first in the V call *hit*, name order kept
-    within each species, and redo what refers to the call's first allele: the
-    mismatch count, CDR3 share, mutation lists and the top list's lead."""
+    within each species, and redo what refers to the call's first allele:
+    its identity (from *identities*, the query's row of the identity matrix;
+    alleles tied on the call score can differ in identity), the mismatch
+    count, CDR3 share, mutation lists and the top list's lead."""
     hit.tied = [a for a in hit.tied if a[0] == species] + [a for a in hit.tied if a[0] != species]
     hit.species, hit.gene = hit.tied[0]
     index = {name: i for i, name in enumerate(germ["names"])}
     row = index[hit.tied[0]]
+    hit.identity = max(0.0, float(identities[row]))
     res["v_aa_mismatch"] = int(_mutated(query, germ["matrix"][row], germ["junction"][row]).sum())
     res["v_cdr3_residues"] = int(germ["cdr3_len"][row])
     if mutations:
@@ -1586,6 +1590,12 @@ def _lead_with_species(
         # The entries of the call's genes are the ones tied for the top score.
         called = {(sp, allele.split("*")[0]) for sp, allele in hit.tied}
         lead = [e for e in top if e[0] == species and (e[0], e[1].split("*")[0]) in called]
+        if not lead:
+            # More genes tie than the list holds, and *species*' sorted after
+            # the cut: its first allele, the call's, still leads the list,
+            # which keeps its length.
+            lead = [(hit.species, hit.gene, hit.identity)]
+            top = top[:-1]
         res["v_call_top"] = lead + [e for e in top if e not in lead]
 
 
@@ -1703,7 +1713,9 @@ def _batch_germline_assignment(
                     continue
                 j_species = _call_species_set(j_call)
                 if len(j_species) == 1 and j_species[0] != hit.species:
-                    _lead_with_species(hit, j_species[0], query_arr[k], results[i], v, mutations)
+                    _lead_with_species(
+                        hit, j_species[0], query_arr[k], results[i], v, mutations, ident[k]
+                    )
             if fill_fwr1:
                 for k, i in enumerate(chunk_idx):
                     hit = results[i]["v_gene"]

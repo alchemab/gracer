@@ -1030,7 +1030,7 @@ def _v_score_germlines(
     block the (column, state) pairs some germline carries and the germlines'
     one-hot over them, transposed ((pairs, n) float32; a state no germline has
     at a column would only multiply zeros); and ``gene_of``, each germline's
-    gene as an integer."""
+    (species, gene) as an integer."""
     cached = _v_score_cache.get(cache_key) if cache_key is not None else None
     if cached is not None:
         return cached
@@ -1043,7 +1043,11 @@ def _v_score_germlines(
         cols, letters = np.nonzero(one_hot.any(axis=0))
         onehot_t = one_hot[:, cols, letters].T.astype(np.float32)
         blocks.append((cols + lo, letters, np.ascontiguousarray(onehot_t)))
-    gene_of = np.unique([allele.split("*")[0] for _, allele in names], return_inverse=True)[1]
+    # A gene is (species, name), as in _top_germlines: the same name in two
+    # species is two entries of a top list, so it must count twice here too.
+    gene_of = np.unique(
+        [(sp, allele.split("*")[0]) for sp, allele in names], axis=0, return_inverse=True
+    )[1].ravel()
     out = {"codes": codes, "blocks": blocks, "gene_of": gene_of}
     if cache_key is not None:
         _v_score_cache[cache_key] = out

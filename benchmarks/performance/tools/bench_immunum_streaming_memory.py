@@ -9,19 +9,26 @@ https://immunum.enpicom.com/usage/polars/). immunum registers its expressions
 as element-wise, so the engine can apply them batch by batch.
 
 The sample is written to a temp CSV before the measurement window (the
-streaming engine cannot scan FASTA), and the measured ``run()`` scans it and
-sinks the result to Parquet. The guide's examples scan Parquet instead; that
-peaked higher here from 250K sequences up (14.7 GB against 5.6 GB at 2M,
+streaming engine cannot scan FASTA). The measured ``run()`` scans it, numbers
+every sequence and keeps nothing, as GRACER's ``stream()`` and the other
+tools' in-memory runs write no output: it reduces the numbering column to its
+null count, which needs every result, so the engine cannot skip numbering. The
+guide's examples scan Parquet instead; with the output written to Parquet,
+that peaked higher here from 250K sequences up (14.7 GB against 5.6 GB at 2M,
 Polars 2.1.0, immunum 2.1.0), so the CSV scan is the more favourable of the
-two for immunum. The guide ends with ``collect``, which holds every result in
-memory; with the full numbering kept, the out-of-core form of the same query
-is ``sink_parquet``, so the peak includes writing the output. Its GRACER
-counterpart is therefore ``annotate``, which also writes its output, not
-``stream()``.
+two for immunum.
+
+``--sink parquet`` writes the full numbering to Parquet instead
+(``sink_parquet``, the out-of-core form of the guide's ``collect``), the route
+measured before December 2026. Polars' Parquet writer buffers whole row groups,
+so that peak includes much more than numbering (2.8 GB without output against
+6.3 GB with it at 2M); it is reported as "immunum_polars_parquet" so the two
+never share a results row.
 
 Usage:
-    python tools/bench_immunum_streaming_memory.py --n 50000
-Outputs a single JSON line (utils.emit_memory_result) for "immunum_polars_streaming".
+    python tools/bench_immunum_streaming_memory.py --n 50000 [--sink parquet]
+Outputs a single JSON line (utils.emit_memory_result) for
+"immunum_polars_streaming", or "immunum_polars_parquet" with ``--sink parquet``.
 """
 
 from __future__ import annotations
@@ -61,6 +68,12 @@ def main():
     parser.add_argument("--dataset", default="oas_heavy")
     parser.add_argument("--n", type=int, required=True)
     parser.add_argument("--ncpu", type=int, default=10)
+    parser.add_argument(
+        "--sink",
+        choices=["none", "parquet"],
+        default="none",
+        help="none (default): number and keep nothing; parquet: write the numbering",
+    )
     args = parser.parse_args()
 
     chains = chain_restrict(args.dataset)["antpack_immunum"]
@@ -78,17 +91,18 @@ def main():
         del warm, df_warm
 
         def run():
-            (
-                _pl.scan_csv(csv_path)
-                .with_columns(
-                    _imp.number(_pl.col("sequence"), chains=chains, scheme=SCHEME).alias("n")
-                )
-                .sink_parquet(out_path, engine="streaming")
+            numbered = _pl.scan_csv(csv_path).with_columns(
+                _imp.number(_pl.col("sequence"), chains=chains, scheme=SCHEME).alias("n")
             )
+            if args.sink == "parquet":
+                numbered.sink_parquet(out_path, engine="streaming")
+            else:
+                numbered.select(_pl.col("n").is_null().sum()).collect(engine="streaming")
 
         peak = peak_memory_mb(run)
 
-    emit_memory_result("immunum_polars_streaming", peak)
+    name = "immunum_polars_parquet" if args.sink == "parquet" else "immunum_polars_streaming"
+    emit_memory_result(name, peak)
 
 
 if __name__ == "__main__":

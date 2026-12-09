@@ -193,6 +193,19 @@ def test_j_settles_a_v_tie_across_species():
     assert d.germlines["j_aa_mismatch"] == 2
 
 
+def test_j_led_call_reports_its_first_alleles_identity():
+    """When J moves the V call's lead to another species, the identity the
+    call reports is the new lead's, the one v_call_top lists first. Three
+    substitutions (W30P, K73S, T75P, from a seeded stress panel) leave alpaca
+    IGHV3S1 tied with human IGHV3-7 but less identical to the read."""
+    vhh = _ALPACA_J_VHH[:29] + "P" + _ALPACA_J_VHH[30:72] + "SNP" + _ALPACA_J_VHH[75:]
+    d = number([vhh], ncpu=1, assign_germline=True, top_germlines=20)[0].domains[0]
+    hit = d.germlines["v_gene"]
+    assert hit.tied[0][0] == VP
+    assert d.germlines["v_call_top"][0][:2] == hit.tied[0]
+    assert hit.identity == d.germlines["v_call_top"][0][2]
+
+
 # A CDR-grafted light chain (pembrolizumab): human IGKV3-20 framework and J,
 # mouse CDRs, CDR-L1 three residues longer than IGKV3-20's. On V alone the
 # donor's longer CDR1 named mouse IGKV3-12 and, J following, mouse IGKJ1 over a

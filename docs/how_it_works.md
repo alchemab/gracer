@@ -581,6 +581,22 @@ initializer, loads the germline data, then `gc.freeze()`s everything it holds
 and raises the young-generation threshold, so collections do not re-traverse
 the germline tables and HMMs.
 
+Workers start with one BLAS thread each (`_single_threaded_blas`:
+`OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS`,
+`VECLIB_MAXIMUM_THREADS` and `BLIS_NUM_THREADS` set to 1 at launch, unless the
+caller set them). The pool already runs one worker per core, and a BLAS starting
+a thread per core in every worker oversubscribes them. On 50,000 sequences
+through `annotate` with 10 workers:
+
+| numpy's BLAS | `nw` uncapped | `nw` capped | `hmmer` uncapped | `hmmer` capped |
+|---|---|---|---|---|
+| OpenBLAS, pthreads (`pip`/`uv` on Linux; arm64 container) | 38.5 s | 2.9 s | 15.2 s | 3.2 s |
+| OpenBLAS, OpenMP (conda-forge; macOS) | 73.3 s | 2.1 s | 13.4 s | 2.9 s |
+| Accelerate (`pip`/`uv` on macOS) | 2.1 s | 2.1 s | 2.8 s | 2.8 s |
+
+`number()` was about twice as slow uncapped on both OpenBLAS builds. The output
+is byte-identical either way.
+
 ### Dispatch
 
 Chunks are over-subscribed at 4× the pool width so dynamic scheduling evens

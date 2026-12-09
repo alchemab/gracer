@@ -187,6 +187,50 @@ def test_workers_use_the_parents_database_after_the_env_changes(tmp_path):
     assert out.split() == ["True", "/elsewhere"]
 
 
+def test_workers_run_blas_single_threaded_unless_the_caller_set_it(tmp_path):
+    """A BLAS starting a thread per core in every worker oversubscribed the
+    cores; the caller's own setting wins, and the parent's env is untouched."""
+    out = _run(
+        tmp_path,
+        """
+        import os
+
+        from gracer.runner.pool import _BLAS_THREAD_VARS, _POOL_CTX
+
+        if __name__ == "__main__":
+            for name in _BLAS_THREAD_VARS:
+                os.environ.pop(name, None)
+            os.environ["MKL_NUM_THREADS"] = "3"
+            with _POOL_CTX.Pool(1) as pool:
+                worker = pool.apply(eval, (
+                    "{n: __import__('os').environ.get(n) for n in "
+                    + repr(_BLAS_THREAD_VARS) + "}",
+                ))
+            print(sorted(worker.items()))
+            print(sorted((n, os.environ.get(n)) for n in _BLAS_THREAD_VARS))
+        """,
+    )
+    worker, parent = out.splitlines()
+    assert worker == str(
+        [
+            ("BLIS_NUM_THREADS", "1"),
+            ("MKL_NUM_THREADS", "3"),
+            ("OMP_NUM_THREADS", "1"),
+            ("OPENBLAS_NUM_THREADS", "1"),
+            ("VECLIB_MAXIMUM_THREADS", "1"),
+        ]
+    )
+    assert parent == str(
+        [
+            ("BLIS_NUM_THREADS", None),
+            ("MKL_NUM_THREADS", "3"),
+            ("OMP_NUM_THREADS", None),
+            ("OPENBLAS_NUM_THREADS", None),
+            ("VECLIB_MAXIMUM_THREADS", None),
+        ]
+    )
+
+
 def test_a_relative_database_dir_is_fixed_at_import(tmp_path):
     out = _run(
         tmp_path,

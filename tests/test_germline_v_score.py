@@ -137,3 +137,74 @@ def test_v_call_follows_the_germline_codon(residue, called, not_called):
     )
     genes = {a.split("*")[0] for a in d[0].domains[0].v_call.split(",")}
     assert called in genes and not_called not in genes
+
+
+@pytest.fixture(scope="module")
+def human_alpaca_vh():
+    germline._ensure_loaded()
+    germline._junction("V", "H")
+    v = germline._germline_np[("V", "H")]
+    rows = germline._species_rows(("V", "H"), ["Homo sapiens", "Vicugna pacos"])
+    return v["matrix"][rows], v["codon_states"][rows], [v["names"][i] for i in rows]
+
+
+def test_j_support_is_none_for_one_species(human_vh):
+    matrix, _, names = human_vh
+    assert germline._j_species_support(matrix[:3], "H", names) is None
+
+
+def test_j_support_is_per_species(human_alpaca_vh):
+    """Every germline of a species gets that species' best J score."""
+    matrix, _, names = human_alpaca_vh
+    query = _mutated_queries(matrix, n=20, seed=3)
+    query[:, germline._J_SCORE_COLS] = np.frombuffer(b"--YFDYWGQGTLVTVSS"[-14:], np.uint8)
+    support = germline._j_species_support(query, "H", names)
+    species = np.array([sp for sp, _ in names])
+    for sp in set(species):
+        assert (support[:, species == sp] == support[:, [np.flatnonzero(species == sp)[0]]]).all()
+    assert (support > 0).all()
+
+
+def test_pruned_scores_with_j_support_equal_a_full_scan(human_alpaca_vh):
+    """J support enters the bound, so pruning stays exact, and a germline
+    with no V stretch above 0 gains nothing from it."""
+    matrix, states, names = human_alpaca_vh
+    query = _mutated_queries(matrix, n=200, seed=2)
+    rng = np.random.default_rng(4)
+    species = np.unique([sp for sp, _ in names], return_inverse=True)[1]
+    support = rng.integers(0, 70, (len(query), species.max() + 1))[:, species].astype(np.int32)
+    raw = _brute_force(query, states)
+    full = np.where(raw > 0, raw + support, raw)
+    got = _v_call_scores(query, states, names, support=support)
+    for k in range(len(query)):
+        best = full[k].max()
+        assert got[k].max() == best
+        np.testing.assert_array_equal(
+            np.flatnonzero(got[k] == best), np.flatnonzero(full[k] == best)
+        )
+        assert (full[k][got[k] < 0] < best).all()
+    got4 = _v_call_scores(query, states, names, n_genes=4, support=support)
+    assert _top_germlines(got4, names, 4) == _top_germlines(full, names, 4)
+
+
+def test_slack_scores_every_germline_near_the_best_over_frameworks(human_alpaca_vh):
+    """With ``keep`` the left-out columns score 0, and with ``slack`` every
+    germline within it of the best is scored exactly: what the framework
+    override reads a species' best from."""
+    matrix, states, names = human_alpaca_vh
+    query = _mutated_queries(matrix, n=200, seed=5)
+    keep = germline._V_FRAMEWORK
+    table = _v_score_table()
+    q = query[:, : germline._V_SCORE_COLS].astype(np.intp)
+    g = states[:, : germline._V_SCORE_COLS].astype(np.intp)
+    s = table[q[:, None, :], g[None, :, :]].astype(np.int32) * keep
+    run = np.zeros(s.shape[:2], dtype=np.int32)
+    full = run.copy()
+    for col in range(s.shape[2]):
+        run = np.maximum(run + s[:, :, col], 0)
+        full = np.maximum(full, run)
+    slack = germline._FRAMEWORK_MARGIN
+    got = _v_call_scores(query, states, names, keep=keep, slack=slack)
+    near = full >= full.max(axis=1, keepdims=True) - slack
+    np.testing.assert_array_equal(got[near], full[near])
+    assert ((got == full) | (got == -1)).all()

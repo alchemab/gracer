@@ -1,0 +1,233 @@
+"""Species of the V and J call, with no species restriction.
+
+Every other germline benchmark restricts ``species=`` to the reads' own, so a
+change to how the V call weighs evidence across species goes unmeasured there.
+This one numbers reads of known species against a multi-species database with
+no restriction and scores the species the V and J calls name.
+
+Databases (built on first use into ``results/species_call/<db>/``, the
+installed database is never touched):
+
+  five        human, mouse, rat, rabbit and rhesus IG from IMGT/GENE-DB
+              (``benchmarks/lockfiles/species_call_ig.yml``), the set a public
+              numbering server carries.
+  vertebrate  the ``vertebrate`` preset: one or two species per clade.
+
+Sets:
+
+  genairr_*      GenAIRR-simulated human and mouse IGH/IGK/IGL (truth: the
+                 simulated species).
+  oas_*          real human heavy, kappa and lambda (OAS).
+  greiff_mouse   real mouse heavy (Greiff et al. 2017).
+  thera_*        Thera-SAbDab chains by their stated genetics: genetically
+                 human and humanised chains should name human (a humanised
+                 chain keeps a human framework and J, whatever its CDR donor),
+                 murine and chimeric ones mouse. Humanised CDR grafts are the
+                 case where V and J evidence can point at different species.
+  vhh            PLAbDab-nano camelid VHHs (vertebrate only; truth: alpaca,
+                 the panel's only camelid).
+
+A call naming k species earns 1/k if one is the truth's. Reported per set for
+V and J. Each run's per-read calls are saved, so ``--compare`` can list the
+reads two revisions call differently.
+
+Usage (from repo root):
+    python benchmarks/qualitative/species_call_accuracy.py --db five
+    python benchmarks/qualitative/species_call_accuracy.py --db vertebrate
+    # A/B: run a second checkout's gracer on the same database, then compare
+    python benchmarks/qualitative/species_call_accuracy.py --db five \\
+        --gracer-src ../gracer-master --label master
+    python benchmarks/qualitative/species_call_accuracy.py --db five --compare master current
+    # held-out reads: the next 10,000 of each repertoire
+    python benchmarks/qualitative/species_call_accuracy.py --db five --offset 5000 --n 10000
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+HERE = Path(__file__).resolve().parent
+REPO_ROOT = HERE.parents[1]
+sys.path.insert(0, str(HERE.parent))
+from utils import DATA_DIR, DATASETS, ensure_dataset  # noqa: E402
+
+RESULTS = HERE / "results" / "species_call"
+DATABASES = {
+    "five": ["--build-config", str(HERE.parent / "lockfiles" / "species_call_ig.yml")],
+    "vertebrate": ["--preset", "vertebrate"],
+}
+HUMAN, MOUSE, ALPACA = "Homo sapiens", "Mus musculus", "Vicugna pacos"
+GENAIRR = {
+    f"genairr_{sp}_{locus}": (DATA_DIR / "genairr" / f"{sp}_{locus}.tsv.gz", truth)
+    for sp, truth in (("human", HUMAN), ("mouse", MOUSE))
+    for locus in ("igh", "igk", "igl")
+}
+OAS = {"oas_heavy": HUMAN, "oas_kappa": HUMAN, "oas_lambda": HUMAN}
+THERA = {
+    "Genetically human": ("thera_human", HUMAN),
+    "Humanised": ("thera_humanised", HUMAN),
+    "Chimeric": ("thera_chimeric", MOUSE),
+    "Murine": ("thera_murine", MOUSE),
+}
+CAMELIDS = {"Lama glama", "Vicugna pacos", "Camelus dromedarius", "Camelus bactrianus"}
+
+
+def reads(db: str, n: int, offset: int = 0) -> pd.DataFrame:
+    """Every set's reads: columns set, truth, aa. ``offset`` skips that many
+    rows of each repertoire (GenAIRR, OAS, Greiff), for reads held out from
+    the default run; Thera-SAbDab and the VHHs have no more to hold out."""
+    skip = range(1, offset + 1)
+    frames = []
+    for name, (path, truth) in GENAIRR.items():
+        df = pd.read_csv(path, sep="\t", usecols=["sequence_aa"], skiprows=skip, nrows=n)
+        frames.append(pd.DataFrame({"set": name, "truth": truth, "aa": df.sequence_aa}))
+    for name, truth in OAS.items():
+        if not DATASETS[name].exists():
+            ensure_dataset(name)
+        df = pd.read_csv(
+            DATASETS[name],
+            skiprows=[0, *(r + 1 for r in skip)],
+            usecols=["sequence_alignment_aa"],
+            nrows=n,
+        )
+        frames.append(pd.DataFrame({"set": name, "truth": truth, "aa": df.iloc[:, 0]}))
+    parts = []
+    for path in DATASETS["greiff_mouse_heavy"]:
+        part = pd.read_csv(path, skiprows=1, usecols=["sequence_alignment_aa"], nrows=offset + n)
+        parts.append(part)
+        if sum(map(len, parts)) >= offset + n:
+            break
+    greiff = pd.concat(parts).iloc[offset : offset + n, 0]
+    frames.append(pd.DataFrame({"set": "greiff_mouse", "truth": MOUSE, "aa": greiff}))
+    thera = pd.read_csv(DATASETS["therasabdab"])
+    genetics = "Genetics (Bispecifics delimited with semicolon)"
+    for label, (name, truth) in THERA.items():
+        rows = thera[thera[genetics] == label]
+        for chain in ("HeavySequence", "LightSequence"):
+            seqs = rows[chain][rows[chain].str.fullmatch(r"[A-Z]+", na=False)]
+            frames.append(pd.DataFrame({"set": name, "truth": truth, "aa": seqs}))
+    if db == "vertebrate":
+        vhh = pd.read_csv(DATA_DIR / "plabdab_nano_vhh.csv.gz", usecols=["organism", "sequence"])
+        vhh = vhh[vhh.organism.isin(CAMELIDS)].head(n)
+        frames.append(pd.DataFrame({"set": "vhh", "truth": ALPACA, "aa": vhh.sequence}))
+    out = pd.concat(frames, ignore_index=True).dropna()
+    return out[out.aa.str.len() > 0].reset_index(drop=True)
+
+
+def ensure_database(db: str) -> Path:
+    db_dir = RESULTS / db / "database"
+    if not (db_dir / "database.json").exists():
+        env = os.environ | {"GRACER_DB_DIR": str(db_dir)}
+        cmd = [sys.executable, "-m", "gracer", "db", "build", *DATABASES[db], "--force"]
+        subprocess.run(cmd, env=env, check=True, cwd=REPO_ROOT)
+    return db_dir
+
+
+_WORKER = """
+import json, sys
+from gracer import number
+if __name__ == "__main__":
+    seqs, ncpu = json.load(open(sys.argv[1])), int(sys.argv[3])
+    out = []
+    for r in number(seqs, assign_germline=True, ncpu=ncpu):
+        d = r.domains[0] if r.domains else None
+        g = lambda k: getattr(d, k, None) if d is not None else None
+        out.append({k: g(k) for k in ("v_call", "v_call_species", "j_call", "j_call_species")})
+    json.dump(out, open(sys.argv[2], "w"))
+"""
+
+
+def run(db: str, label: str, gracer_src: Path, n: int, ncpu: int, offset: int = 0) -> pd.DataFrame:
+    db_dir = ensure_database(db)
+    df = reads(db, n, offset)
+    work = RESULTS / db / label
+    work.mkdir(parents=True, exist_ok=True)
+    (work / "seqs.json").write_text(json.dumps(df.aa.tolist()))
+    (work / "worker.py").write_text(_WORKER)
+    env = os.environ | {"GRACER_DB_DIR": str(db_dir), "PYTHONPATH": str(gracer_src)}
+    subprocess.run(
+        [sys.executable, str(work / "worker.py"), "seqs.json", "calls.json", str(ncpu)],
+        env=env,
+        check=True,
+        cwd=work,
+    )
+    calls = pd.DataFrame(json.loads((work / "calls.json").read_text()))
+    out = pd.concat([df, calls], axis=1)
+    out.to_parquet(work / "calls.parquet")
+    return out
+
+
+def credit(truth: str, species: object) -> float:
+    """1/k when the call's k distinct species include the truth, else 0."""
+    if not isinstance(species, str) or not species:
+        return 0.0
+    names = set(species.split(","))
+    return (truth in names) / len(names)
+
+
+def summary(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.assign(
+        v=[credit(t, s) for t, s in zip(df.truth, df.v_call_species)],
+        j=[credit(t, s) for t, s in zip(df.truth, df.j_call_species)],
+        called=df.v_call.notna(),
+    )
+    out = (
+        df[df.called]
+        .groupby("set", sort=False)
+        .agg(n=("v", "size"), v_species=("v", "mean"), j_species=("j", "mean"))
+    )
+    return (out.assign(v_species=out.v_species * 100, j_species=out.j_species * 100)).round(2)
+
+
+def compare(db: str, a: str, b: str) -> None:
+    x = pd.read_parquet(RESULTS / db / a / "calls.parquet")
+    y = pd.read_parquet(RESULTS / db / b / "calls.parquet")
+    both = summary(x).join(summary(y), lsuffix=f"_{a}", rsuffix=f"_{b}")
+    print(both.to_string())
+    moved = x.v_call_species.fillna("") != y.v_call_species.fillna("")
+    print(f"\n{moved.sum()} of {len(x)} reads change V call species ({a} -> {b}):")
+    changed = x[moved].assign(**{f"v_{b}": y.v_call[moved], f"species_{b}": y.v_call_species})
+    gained = [credit(t, s) for t, s in zip(changed.truth, changed[f"species_{b}"])]
+    lost = [credit(t, s) for t, s in zip(changed.truth, changed.v_call_species)]
+    changed = changed.assign(
+        delta=pd.Series(gained, changed.index) - pd.Series(lost, changed.index)
+    )
+    print(
+        changed.groupby("set")
+        .delta.agg(["size", "sum"])
+        .rename(columns={"size": "changed", "sum": "net_correct"})
+    )
+    cols = ["set", "truth", "v_call", "v_call_species", f"v_{b}", f"species_{b}"]
+    print(changed[cols].head(60).to_string())
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--db", choices=list(DATABASES), default="five")
+    parser.add_argument("--n", type=int, default=5000, help="reads per set (at most)")
+    parser.add_argument(
+        "--offset", type=int, default=0, help="skip this many reads per repertoire (held out)"
+    )
+    parser.add_argument("--ncpu", type=int, default=os.cpu_count() or 1)
+    parser.add_argument("--gracer-src", type=Path, default=REPO_ROOT, help="checkout to run")
+    parser.add_argument("--label", default="current", help="name this run's results")
+    parser.add_argument("--compare", nargs=2, metavar=("A", "B"), help="compare two saved runs")
+    args = parser.parse_args()
+    if args.compare:
+        compare(args.db, *args.compare)
+        return
+    df = run(args.db, args.label, args.gracer_src.resolve(), args.n, args.ncpu, args.offset)
+    table = summary(df)
+    print(table.to_string())
+    table.to_csv(RESULTS / args.db / f"summary_{args.label}.csv")
+
+
+if __name__ == "__main__":
+    main()

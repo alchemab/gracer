@@ -11,7 +11,7 @@ from gracer import number
 from gracer.annotation.germline import GermlineHit
 from gracer.germline_db.builder.pipeline import _forget_loaded_database
 
-HS, VP = "Homo sapiens", "Vicugna pacos"
+HS, VP, MM = "Homo sapiens", "Vicugna pacos", "Mus musculus"
 
 
 def test_species_line_up_with_the_alleles_of_a_tie_across_species():
@@ -175,32 +175,122 @@ def _spec_for(domain, seq, imgt_state_vector):
 
 
 # A PLAbDab-nano VHH whose V ties alpaca IGHV3S1 with human IGHV3-7, codons
-# included, and whose J is alpaca's: name order alone would put the human
-# allele first.
+# included, and whose J is alpaca's. On V alone the call listed both species,
+# human first by name; J's support for alpaca now settles the V call.
 _ALPACA_J_VHH = (
     "LQESGGGSVQPGGSLRLSCATSGFTFDRSWMYWLRQPPGKQIEWVASVNWDASQINFVNSVKDRFAISRDNTKNTIW"
     "LQMNNLKPEDTALYYCAIDPDGETKGQGTQVT"
 )
 
 
-@pytest.mark.parametrize(
-    ("seq", "species", "j_call", "j_mismatch"),
-    [(_ALPACA_J_VHH, VP, "IGHJ6*01", 2)],
+def test_j_settles_a_v_tie_across_species():
+    """Each V allele is scored with its species' best J, so a V tie across
+    species goes to the species whose J fits, and J is called there."""
+    d = number([_ALPACA_J_VHH], ncpu=1, assign_germline=True)[0].domains[0]
+    assert set(d.v_call_species.split(",")) == {VP}
+    assert any(a.startswith("IGHV3S1*") for a in d.v_call.split(","))
+    assert (d.j_call, d.j_call_species) == ("IGHJ6*01", VP)
+    assert d.germlines["j_aa_mismatch"] == 2
+
+
+# A CDR-grafted light chain (pembrolizumab): human IGKV3-20 framework and J,
+# mouse CDRs, CDR-L1 three residues longer than IGKV3-20's. On V alone the
+# donor's longer CDR1 named mouse IGKV3-12 and, J following, mouse IGKJ1 over a
+# 100%-identical human IGKJ4.
+_GRAFTED_VL = (
+    "EIVLTQSPATLSLSPGERATLSCRASKGVSTSGYSYLHWYQQKPGQAPRLLIYLASYLESGVPARFSGSGSGTDFTLTIS"
+    "SLEPEDFAVYYCQHSRDLPLTFGGGTKVEIK"
 )
-def test_a_v_tie_across_species_takes_the_species_of_its_j(seq, species, j_call, j_mismatch):
-    """J is searched in every species the V call ties across, and the species
-    the best J comes from leads the V call: alphabetical order is no evidence."""
-    d = number([seq], ncpu=1, assign_germline=True)[0].domains[0]
-    v_species = d.v_call_species.split(",")
-    assert set(v_species) == {HS, VP}
-    assert v_species[0] == species
-    # Each species' alleles stay together, in name order.
-    alleles = d.v_call.split(",")
-    for sp in (HS, VP):
-        mine = [a for a, s in zip(alleles, v_species) if s == sp]
-        assert mine == sorted(mine)
-    assert (d.j_call, d.j_call_species) == (j_call, ",".join([species] * len(j_call.split(","))))
-    assert d.germlines["j_aa_mismatch"] == j_mismatch
+
+
+def test_a_cdr_graft_is_called_by_its_framework_and_j(monkeypatch, tmp_path):
+    """With mouse IGKV3-12 and IGKJ1 added to the test database, V alone
+    names the CDR donor; scored with each species' J, the call is human."""
+    from gracer.runner.domains import _imgt_state_vector
+
+    spec = _spec_for(number([_GRAFTED_VL], ncpu=1)[0].domains[0], _GRAFTED_VL, _imgt_state_vector)
+
+    def add_mouse_igk(data):
+        for gene_type, allele, row in (
+            ("V", "IGKV3-12*01", _MOUSE_IGKV3_12),
+            ("V_nt", "IGKV3-12*01", _MOUSE_IGKV3_12_NT),
+            ("J", "IGKJ1*01", "-" * 115 + "WTFGGGTKLEIK-"),
+            ("J_nt", "IGKJ1*01", "gtggacgttcggtggaggcaccaagctggaaatcaaac"),
+            ("J_cdr3", "IGKJ1*01", "WT"),
+        ):
+            data[gene_type].setdefault("K", {}).setdefault(MM, {})[allele] = row
+
+    germline = _load_database(monkeypatch, tmp_path, add_mouse_igk)
+    (got,) = germline._batch_germline_assignment([spec])
+    assert (got["v_gene"].species, got["v_gene"].gene) == (HS, "IGKV3-20*02")
+    assert got["j_gene"].species == HS and got["j_gene"].gene.startswith("IGKJ4*")
+    # The competition is real: on V alone, the donor wins.
+    monkeypatch.setattr(germline, "_j_species_support", lambda *args: None)
+    (got,) = germline._batch_germline_assignment([spec])
+    assert (got["v_gene"].species, got["v_gene"].gene) == (MM, "IGKV3-12*01")
+
+
+_MOUSE_IGKV3_12 = (
+    "DIVLTQSPASLAVSLGQRATISCRASKSVST--SGYSYMHWYQQKPGQPPKLLIYLA-------SNLESGVP-ARFSGSG--"
+    "SGTDFTLNIHPVEEEDAATYYCQHSR--------------------"
+)
+_MOUSE_IGKV3_12_NT = (
+    "gacattgtgctgacacagtctcctgcttccttagctgtatctctggggcagagggccaccatctcatgcagggccagcaaaag"
+    "tgtcagtacatctggctatagttatatgcactggtaccaacagaaaccaggacagccacccaaactcctcatctatcttgcat"
+    "ccaacctagaatctggggtccctgccaggttcagtggcagtgggtctgggacagacttcaccctcaacatccatcctgtggagg"
+    "aggaggatgctgcaacctattactgtcagcacagtagggagcttcctcc"
+)
+
+
+# A humanised light chain (cabiralizumab): human IGKV3-11 framework, mouse
+# CDRs from IGKV3-4, whose CDR-L1 is five residues longer than IGKV3-11's. The
+# CDRs, and J's CDR3 end, carry the full score to mouse even with J support;
+# over the frameworks human leads by far more than _FRAMEWORK_MARGIN.
+_HUMANISED_VL = (
+    "EIVLTQSPATLSLSPGERATLSCKASQSVDYDGDNYMNWYQQKPGQAPRLLIYAASNLESGIPARFSGSGSGTDFTLTIS"
+    "SLEPEDFAVYYCHLSNEDLSTFGGGTKVEIK"
+)
+_MOUSE_IGKV3_4 = (
+    "DIVLTQSPASLAVSLGQRATISCKASQSVDY--DGDSYMNWYQQKPGQPPKLLIYAA-------SNLESGIP-ARFSGSG--"
+    "SGTDFTLNIHPVEEEDAATYYCQQSN--------------------"
+)
+_MOUSE_IGKV3_4_NT = (
+    "gacattgtgctgacccaatctccagcttctttggctgtgtctctagggcagagggccaccatctcctgcaaggccagccaaag"
+    "tgttgattatgatggtgatagttatatgaactggtaccaacagaaaccaggacagccacccaaactcctcatctatgctgcat"
+    "ccaatctagaatctgggatcccagccaggtttagtggcagtgggtctgggacagacttcaccctcaacatccatcctgtggagg"
+    "aggaggatgctgcaacctattactgtcagcaaagtaatgaggatcctcc"
+)
+
+
+def test_a_framework_lead_takes_the_call_from_the_cdr_donor(monkeypatch, tmp_path):
+    """With mouse IGKV3-4, IGKJ1 and IGKJ2 added, the full score with J
+    support names the CDR donor; the human framework's lead overrides it."""
+    from gracer.runner.domains import _imgt_state_vector
+
+    domain = number([_HUMANISED_VL], ncpu=1)[0].domains[0]
+    spec = _spec_for(domain, _HUMANISED_VL, _imgt_state_vector)
+
+    def add_mouse_igk(data):
+        for gene_type, allele, row in (
+            ("V", "IGKV3-4*01", _MOUSE_IGKV3_4),
+            ("V_nt", "IGKV3-4*01", _MOUSE_IGKV3_4_NT),
+            ("J", "IGKJ1*01", "-" * 115 + "WTFGGGTKLEIK-"),
+            ("J_nt", "IGKJ1*01", "gtggacgttcggtggaggcaccaagctggaaatcaaac"),
+            ("J_cdr3", "IGKJ1*01", "WT"),
+            ("J", "IGKJ2*01", "-" * 115 + "YTFGGGTKLEIK-"),
+            ("J_nt", "IGKJ2*01", "tgtacacgttcggaggggggaccaagctggaaataaaac"),
+            ("J_cdr3", "IGKJ2*01", "YT"),
+        ):
+            data[gene_type].setdefault("K", {}).setdefault(MM, {})[allele] = row
+
+    germline = _load_database(monkeypatch, tmp_path, add_mouse_igk)
+    (got,) = germline._batch_germline_assignment([spec])
+    assert (got["v_gene"].species, got["v_gene"].gene) == (HS, "IGKV3-11*01")
+    assert got["j_gene"].species == HS
+    # Without the override, the donor's CDRs carry the call.
+    monkeypatch.setattr(germline, "_FRAMEWORK_MARGIN", 10**6)
+    (got,) = germline._batch_germline_assignment([spec])
+    assert (got["v_gene"].species, got["v_gene"].gene) == (MM, "IGKV3-4*01")
 
 
 def test_leading_species_redoes_the_first_allele_columns():

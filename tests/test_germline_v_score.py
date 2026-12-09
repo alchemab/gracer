@@ -165,6 +165,17 @@ def test_j_support_is_per_species(human_alpaca_vh):
     assert (support > 0).all()
 
 
+def test_j_support_is_zero_without_j_germlines(human_alpaca_vh):
+    """A chain the database holds no J for, or species none of whose J it
+    holds, give every germline 0: no species gains over another."""
+    matrix, _, names = human_alpaca_vh
+    query = _mutated_queries(matrix, n=5, seed=8)
+    no_chain = germline._j_species_support(query, "Q", names)
+    assert no_chain.shape == (5, len(names)) and not no_chain.any()
+    strangers = [("Nobody one", "IGHV1*01"), ("Nobody two", "IGHV2*01")]
+    assert not germline._j_species_support(query, "H", strangers).any()
+
+
 def test_pruned_scores_with_j_support_equal_a_full_scan(human_alpaca_vh):
     """J support enters the bound, so pruning stays exact, and a germline
     with no V stretch above 0 gains nothing from it."""

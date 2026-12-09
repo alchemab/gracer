@@ -1186,9 +1186,8 @@ def _framework_override(
     of the call's leads there by _FRAMEWORK_MARGIN or more, it takes the call.
     A smaller lead is left to the full score: CDRs are what tell close species
     (human and rhesus) apart."""
+    # Never None: the caller only overrides when ``names`` holds 2+ species.
     fw_j = _j_species_support(query_arr, chain_type, names, _J_FRAMEWORK_COLS)
-    if fw_j is None:
-        return None
     n = len(query_arr)
     species = sorted({sp for sp, _ in names})
     sp_of = np.array([species.index(sp) for sp, _ in names])

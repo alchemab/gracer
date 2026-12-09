@@ -85,8 +85,12 @@ def _forwarded_bench_args(args: argparse.Namespace) -> list[str]:
 # ── speed / germline / regions ────────────────────────────────────────────────
 
 
-def _run_tool_sweep(args: argparse.Namespace, specs: list[_Spec]) -> None:
+def _run_tool_sweep(args: argparse.Namespace, specs: list[_Spec]) -> list[str]:
+    """Run each tool's script; return the banners of those that failed. A
+    failed script leaves its result JSON as it was, so the caller must not
+    report success."""
     excluded = set(getattr(args, "exclude_tools", ()) or ())
+    failed = []
     for key, banner, script, extra in specs:
         if key in excluded:
             print(f"\n=== {banner}: skipped (--exclude-tools) ===", flush=True)
@@ -95,6 +99,16 @@ def _run_tool_sweep(args: argparse.Namespace, specs: list[_Spec]) -> None:
         rc = _run_subprocess(cmd, banner)
         if rc != 0:
             print(f"  {banner}: exit {rc} — continuing", file=sys.stderr)
+            failed.append(f"{banner} (exit {rc})")
+    return failed
+
+
+def _exit_if_failed(failed: list[str]) -> None:
+    if failed:
+        print("\nFailed; their result JSON was not updated:", file=sys.stderr)
+        for banner in failed:
+            print(f"  {banner}", file=sys.stderr)
+        sys.exit(1)
 
 
 def _replot(kind: str, args: argparse.Namespace) -> None:
@@ -108,21 +122,24 @@ def cmd_speed(args: argparse.Namespace) -> None:
     specs = _SPEED_SPECS
     if args.anarcii:
         specs = specs + [("anarcii", "ANARCII", TOOLS / "bench_anarcii.py", ())]
-    _run_tool_sweep(args, specs)
+    failed = _run_tool_sweep(args, specs)
     _replot("speed", args)
+    _exit_if_failed(failed)
 
 
 def cmd_germline(args: argparse.Namespace) -> None:
-    _run_tool_sweep(args, _GERMLINE_SPECS)
+    failed = _run_tool_sweep(args, _GERMLINE_SPECS)
     _replot("germline", args)
+    _exit_if_failed(failed)
 
 
 def cmd_regions(args: argparse.Namespace) -> None:
     cmd = [sys.executable, str(TOOLS / "bench_regions.py"), *_forwarded_bench_args(args)]
     if args.anarcii:
         cmd.append("--anarcii")
-    _run_subprocess(cmd, "Region annotation benchmark")
+    rc = _run_subprocess(cmd, "Region annotation benchmark")
     _replot("regions", args)
+    _exit_if_failed([f"Region annotation benchmark (exit {rc})"] if rc else [])
 
 
 # ── memory / profile — pass-through to their own scripts ─────────────────────

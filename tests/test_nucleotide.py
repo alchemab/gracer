@@ -57,6 +57,16 @@ class TestTranslation:
         assert translate(reverse_complement(nt), 3) == VH
         assert translate(reverse_complement("G" + nt), 4) == VH
 
+    def test_reverse_complement_covers_iupac(self):
+        """Every code the input check accepts has its complement; DNA codes
+        come back unchanged after two reverse complements."""
+        assert reverse_complement("ACGTRYSWKMBDHVN") == "NBDHVKMWSRYACGT"
+        assert reverse_complement("acgtryswkmbdhvn") == "nbdhvkmwsryacgt"
+        dna = "ACGTRYSWKMBDHVNacgtryswkmbdhvn"
+        assert reverse_complement(reverse_complement(dna)) == dna
+        assert not reverse_complement(dna).translate(str.maketrans("", "", dna))
+        assert reverse_complement("ACGU") == "ACGT"
+
     def test_unknown_bases_translate_to_x(self):
         assert translate("ATGNNNRYSTGG", 0) == "MXXW"
 
@@ -242,6 +252,18 @@ class TestOutput:
         # Identities are amino-acid: nothing was aligned at the nucleotide level.
         assert df.v_aa_identity.notna().all()
         assert "v_identity" not in df or df.v_identity.isna().all()
+
+    def test_reverse_strand_keeps_ambiguity_codes(self):
+        """A reverse-strand read's sequence is the read oriented V to J,
+        ambiguity codes complemented too (R back to R, not left as Y)."""
+        read = READ[:-6] + "RYKMBD"  # in CH1, past the domain
+        # Written out, not built with reverse_complement: applying a table
+        # that skips the codes twice would give the read back anyway.
+        reverse = "HVKMRY" + reverse_complement(READ[:-6])
+        results = number([reverse], ncpu=1, nucleotide=True)
+        df = to_dataframe(results)
+        assert list(df.rev_comp) == [True]
+        assert list(df.sequence) == [read]
 
     def test_junction(self):
         """junction is junction_aa's codons in sequence, on either strand and

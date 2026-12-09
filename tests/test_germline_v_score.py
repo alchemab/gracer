@@ -187,10 +187,9 @@ def test_pruned_scores_with_j_support_equal_a_full_scan(human_alpaca_vh):
     assert _top_germlines(got4, names, 4) == _top_germlines(full, names, 4)
 
 
-def test_slack_scores_every_germline_near_the_best_over_frameworks(human_alpaca_vh):
-    """With ``keep`` the left-out columns score 0, and with ``slack`` every
-    germline within it of the best is scored exactly: what the framework
-    override reads a species' best from."""
+def test_pruned_framework_scores_equal_a_full_scan(human_alpaca_vh):
+    """With ``keep`` the left-out columns score 0 and pruning stays exact:
+    what the framework override reads each read's best species from."""
     matrix, states, names = human_alpaca_vh
     query = _mutated_queries(matrix, n=200, seed=5)
     keep = germline._V_FRAMEWORK
@@ -203,8 +202,11 @@ def test_slack_scores_every_germline_near_the_best_over_frameworks(human_alpaca_
     for col in range(s.shape[2]):
         run = np.maximum(run + s[:, :, col], 0)
         full = np.maximum(full, run)
-    slack = germline._FRAMEWORK_MARGIN
-    got = _v_call_scores(query, states, names, keep=keep, slack=slack)
-    near = full >= full.max(axis=1, keepdims=True) - slack
-    np.testing.assert_array_equal(got[near], full[near])
+    got = _v_call_scores(query, states, names, keep=keep)
+    for k in range(len(query)):
+        best = full[k].max()
+        assert got[k].max() == best
+        np.testing.assert_array_equal(
+            np.flatnonzero(got[k] == best), np.flatnonzero(full[k] == best)
+        )
     assert ((got == full) | (got == -1)).all()

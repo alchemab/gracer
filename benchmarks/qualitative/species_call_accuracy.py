@@ -28,6 +28,14 @@ Sets:
                  case where V and J evidence can point at different species.
   vhh            PLAbDab-nano camelid VHHs (vertebrate only; truth: alpaca,
                  the panel's only camelid).
+  joins<r>_<chain>_<genus>
+                 (five and vertebrate) for each species and chain of the
+                 database itself: a V allele (sampled with replacement), a
+                 few random junction residues and a J allele of the same
+                 species, with r% of the V residues substituted as a stand-in
+                 for somatic mutation (vertebrate_preset_mining.py's
+                 generator); truth: that species. The only reads of rat,
+                 rabbit, rhesus, chicken, the fish and the sharks.
   ots_*          OTS paired TCR beta and alpha chains (tcr only): human
                  (Wang et al. 2024) and mouse (Ke et al. 2023, Larrayoz et al.
                  2023), complete pairs in file order.
@@ -46,6 +54,8 @@ Usage (from repo root):
     python benchmarks/qualitative/species_call_accuracy.py --db five --compare master current
     # held-out reads: the next 10,000 of each repertoire
     python benchmarks/qualitative/species_call_accuracy.py --db five --offset 5000 --n 10000
+    # another backend (the default is gracer's, hmmer)
+    python benchmarks/qualitative/species_call_accuracy.py --db five --backend nw --label nw
 """
 
 from __future__ import annotations
@@ -63,6 +73,13 @@ HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE.parent))
 from utils import DATA_DIR, DATASETS, ensure_dataset  # noqa: E402
+from vertebrate_preset_mining import (  # noqa: E402
+    JUNCTION_AA,
+    JUNCTION_LENGTHS,
+    STANDARD_AA,
+    _mutate,
+    _scored,
+)
 
 RESULTS = HERE / "results" / "species_call"
 DATABASES = {
@@ -84,7 +101,41 @@ THERA = {
     "Murine": ("thera_murine", MOUSE),
 }
 OTS = {"ots_human": ("ots_paired", HUMAN), "ots_mouse": ("ots_mouse_paired", MOUSE)}
+# Substitution rates of the germline joins, and joins per species and chain.
+JOIN_RATES = (0.05, 0.15)
+JOINS_PER_CHAIN = 100
 CAMELIDS = {"Lama glama", "Vicugna pacos", "Camelus dromedarius", "Camelus bactrianus"}
+
+
+def germline_joins(db_dir: Path, seed: int = 0) -> pd.DataFrame:
+    """JOINS_PER_CHAIN mutated V + junction + J joins per species and IG chain
+    of the database in ``db_dir``, at each of JOIN_RATES."""
+    import random
+
+    germ = json.loads((db_dir / "database.json").read_text())
+    rows = []
+    for rate in JOIN_RATES:
+        rng = random.Random(seed)
+        for chain, by_species in sorted(germ["V"].items()):
+            if chain not in JUNCTION_LENGTHS:
+                continue
+            for sp, alleles in sorted(by_species.items()):
+                j_alleles = germ["J"].get(chain, {}).get(sp)
+                if not j_alleles:
+                    continue
+                v_names, j_names = sorted(alleles), sorted(j_alleles)
+                name = f"joins{round(rate * 100)}_{chain}_{sp.replace(' ', '_')}"
+                for _ in range(JOINS_PER_CHAIN):
+                    v_part = _scored(alleles[rng.choice(v_names)], lambda col: col <= 105)
+                    v_part = _mutate(v_part, rate, rng)
+                    j_part = _scored(j_alleles[rng.choice(j_names)], lambda col: col >= 118)
+                    lo, hi = JUNCTION_LENGTHS[chain]
+                    junction = rng.choices(JUNCTION_AA, k=rng.randint(lo, hi))
+                    seq = "".join(aa for _, aa in v_part) + "".join(junction)
+                    seq += "".join(aa for _, aa in j_part)
+                    if set(seq) <= STANDARD_AA:
+                        rows.append({"set": name, "truth": sp, "aa": seq})
+    return pd.DataFrame(rows)
 
 
 def reads(db: str, n: int, offset: int = 0) -> pd.DataFrame:
@@ -139,6 +190,7 @@ def reads(db: str, n: int, offset: int = 0) -> pd.DataFrame:
         vhh = pd.read_csv(DATA_DIR / "plabdab_nano_vhh.csv.gz", usecols=["organism", "sequence"])
         vhh = vhh[vhh.organism.isin(CAMELIDS)].head(n)
         frames.append(pd.DataFrame({"set": "vhh", "truth": ALPACA, "aa": vhh.sequence}))
+    frames.append(germline_joins(RESULTS / db / "database"))
     out = pd.concat(frames, ignore_index=True).dropna(subset=["aa"])
     return out[out.aa.str.len() > 0].reset_index(drop=True)
 
@@ -175,9 +227,9 @@ _WORKER = """
 import json, sys
 from gracer import number
 if __name__ == "__main__":
-    seqs, ncpu = json.load(open(sys.argv[1])), int(sys.argv[3])
+    seqs, ncpu, backend = json.load(open(sys.argv[1])), int(sys.argv[3]), sys.argv[4]
     out = []
-    for r in number(seqs, assign_germline=True, ncpu=ncpu):
+    for r in number(seqs, assign_germline=True, ncpu=ncpu, backend=backend):
         d = r.domains[0] if r.domains else None
         g = lambda k: getattr(d, k, None) if d is not None else None
         out.append({k: g(k) for k in ("v_call", "v_call_species", "j_call", "j_call_species")})
@@ -185,7 +237,15 @@ if __name__ == "__main__":
 """
 
 
-def run(db: str, label: str, gracer_src: Path, n: int, ncpu: int, offset: int = 0) -> pd.DataFrame:
+def run(
+    db: str,
+    label: str,
+    gracer_src: Path,
+    n: int,
+    ncpu: int,
+    offset: int = 0,
+    backend: str = "hmmer",
+) -> pd.DataFrame:
     db_dir = ensure_database(db)
     df = reads(db, n, offset)
     work = RESULTS / db / label
@@ -194,7 +254,7 @@ def run(db: str, label: str, gracer_src: Path, n: int, ncpu: int, offset: int = 
     (work / "worker.py").write_text(_WORKER)
     env = os.environ | {"GRACER_DB_DIR": str(db_dir), "PYTHONPATH": str(gracer_src)}
     subprocess.run(
-        [sys.executable, str(work / "worker.py"), "seqs.json", "calls.json", str(ncpu)],
+        [sys.executable, str(work / "worker.py"), "seqs.json", "calls.json", str(ncpu), backend],
         env=env,
         check=True,
         cwd=work,
@@ -273,6 +333,7 @@ def main() -> None:
         "--offset", type=int, default=0, help="skip this many reads per repertoire (held out)"
     )
     parser.add_argument("--ncpu", type=int, default=os.cpu_count() or 1)
+    parser.add_argument("--backend", default="hmmer", help="number() backend (hmmer or nw)")
     parser.add_argument("--gracer-src", type=Path, default=REPO_ROOT, help="checkout to run")
     parser.add_argument("--label", default="current", help="name this run's results")
     parser.add_argument("--compare", nargs=2, metavar=("A", "B"), help="compare two saved runs")
@@ -280,7 +341,15 @@ def main() -> None:
     if args.compare:
         compare(args.db, *args.compare)
         return
-    df = run(args.db, args.label, args.gracer_src.resolve(), args.n, args.ncpu, args.offset)
+    df = run(
+        args.db,
+        args.label,
+        args.gracer_src.resolve(),
+        args.n,
+        args.ncpu,
+        args.offset,
+        args.backend,
+    )
     table = summary(df)
     print(table.to_string())
     table.to_csv(RESULTS / args.db / f"summary_{args.label}.csv")

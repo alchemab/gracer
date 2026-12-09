@@ -1189,28 +1189,67 @@ def _framework_override(
     fw_j = _j_species_support(query_arr, chain_type, names, _J_FRAMEWORK_COLS)
     if fw_j is None:
         return None
-    fw = _v_call_scores(
-        query_arr, states, names, 1, cache_key, fw_j, _V_FRAMEWORK, _FRAMEWORK_MARGIN
-    )
+    n = len(query_arr)
     species = sorted({sp for sp, _ in names})
     sp_of = np.array([species.index(sp) for sp, _ in names])
-    n = len(query_arr)
-    # Per species, its best framework score: exact within _FRAMEWORK_MARGIN of
-    # the best, -1 below that (_v_call_scores' slack).
-    fw_sp = np.full((n, len(species)), -1, dtype=np.int32)
-    np.maximum.at(fw_sp, (np.arange(n)[:, None], sp_of[None, :]), fw)
-    call_best = score.max(axis=1)
-    called = np.zeros((n, len(species)), dtype=bool)
-    qi, gi = np.nonzero((score == call_best[:, None]) & (call_best[:, None] > 0))
-    called[qi, sp_of[gi]] = True
-    fw_best = fw_sp.max(axis=1)
-    fw_top = (fw_sp == fw_best[:, None]) & (fw_best[:, None] > 0)
-    call_fw = np.where(called, fw_sp, -1).max(axis=1)
-    take = (
-        called.any(axis=1)
-        & ~(fw_top & called).any(axis=1)
-        & (fw_best - call_fw >= _FRAMEWORK_MARGIN)
+
+    def species_of(scores: Any) -> Any:
+        """(rows, n_species): the species of each row's best germline(s)."""
+        best = scores.max(axis=1)
+        out = np.zeros((len(scores), len(species)), dtype=bool)
+        qi, gi = np.nonzero((scores == best[:, None]) & (best[:, None] > 0))
+        out[qi, sp_of[gi]] = True
+        return out
+
+    called = species_of(score)
+    # The called allele's framework score bounds its species' from below, and
+    # no germline can score more than _V_MATCH_SCORE per framework residue of
+    # the read plus the best FR4 support: a read whose called allele already
+    # comes within _FRAMEWORK_MARGIN of that cannot change species, and skips
+    # the framework pass (about half of natural reads).
+    called_allele = score.argmax(axis=1)
+    stretch = _stretch_scores(
+        query_arr[:, :_V_SCORE_COLS].astype(np.intp),
+        states[:, :_V_SCORE_COLS].astype(np.intp),
+        np.arange(n),
+        called_allele,
+        _V_FRAMEWORK,
     )
+    own = np.where(stretch > 0, stretch + fw_j[np.arange(n), called_allele], stretch)
+    residues = (query_arr[:, :_V_SCORE_COLS][:, _V_FRAMEWORK] != ord("-")).sum(axis=1)
+    ceiling = _V_MATCH_SCORE * residues + fw_j.max(axis=1)
+    cand = np.flatnonzero(called.any(axis=1) & (ceiling - own >= _FRAMEWORK_MARGIN))
+    take = np.zeros(n, dtype=bool)
+    fw_top = np.zeros((n, len(species)), dtype=bool)
+    if not len(cand):
+        return None
+    fw = _v_call_scores(query_arr[cand], states, names, 1, cache_key, fw_j[cand], _V_FRAMEWORK)
+    fw_top[cand] = species_of(fw)
+    fw_best = np.zeros(n, dtype=np.int64)
+    fw_best[cand] = fw.max(axis=1)
+    # Only a read whose framework-best species the call does not name can
+    # change species; for those, the call species' best framework score.
+    maybe = cand[~(fw_top[cand] & called[cand]).any(axis=1)]
+    maybe = maybe[fw_best[maybe] >= _FRAMEWORK_MARGIN]
+    call_fw = np.zeros(n, dtype=np.int32)
+    groups: dict[bytes, list[int]] = defaultdict(list)
+    for r in maybe:
+        groups[called[r].tobytes()].append(int(r))
+    for key, members in groups.items():
+        rows_k = np.array(members)
+        cols = np.flatnonzero(called[rows_k[0]][sp_of])
+        sub_key = None if cache_key is None else (cache_key, "framework", key)
+        sub = _v_call_scores(
+            query_arr[rows_k],
+            states[cols],
+            [names[i] for i in cols],
+            1,
+            sub_key,
+            fw_j[rows_k][:, cols],
+            _V_FRAMEWORK,
+        )
+        call_fw[rows_k] = sub.max(axis=1)
+    take[maybe] = fw_best[maybe] - call_fw[maybe] >= _FRAMEWORK_MARGIN
     rows = np.flatnonzero(take)
     if not len(rows):
         return None
@@ -1225,7 +1264,6 @@ def _v_call_scores(
     cache_key: Any = None,
     support: Any = None,
     keep: Any = None,
-    slack: int = 0,
 ) -> Any:
     """(n_queries, n_germlines) V call score of the germlines whose codon
     states (_codon_states) are ``states``: the best-scoring stretch of IMGT
@@ -1242,9 +1280,8 @@ def _v_call_scores(
     as Kadane chains columns. The germline(s) with the best bound
     (``_V_SCORE_SEEDS``, more for a top list) are then scored exactly, setting
     the score the ``n_genes``-th best gene reaches at least, and only
-    germlines whose bound reaches it are scored too; with ``slack``, every
-    germline within ``slack`` of it. ``keep`` (bool per column of IMGT 1-108)
-    scores the columns it leaves out 0.
+    germlines whose bound reaches it are scored too. ``keep`` (bool per
+    column of IMGT 1-108) scores the columns it leaves out 0.
     """
     n = len(query_arr)
     scores = np.full((n, len(states)), -1, dtype=np.int32)
@@ -1295,7 +1332,7 @@ def _v_call_scores(
         np.maximum.at(by_gene, (rows[:, None], gene_of[None, :]), scores)
         k = min(n_genes, by_gene.shape[1])
         floor = np.partition(by_gene, -k, axis=1)[:, -k]
-    qi, gi = np.nonzero((bound >= floor[:, None] - slack - 0.5) & (scores < 0))
+    qi, gi = np.nonzero((bound >= floor[:, None] - 0.5) & (scores < 0))
     scores[qi, gi] = exact(qi, gi)
     return scores
 

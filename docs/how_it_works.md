@@ -441,7 +441,14 @@ obiltoxaximab, mirzotamab, andecaliximab) have frameworks as close to human as
 to mouse or closer, as engineered frameworks would, so a human call is
 defensible there. Most remaining errors on `five` are human chains called
 rhesus, whose germlines sit close enough to human's that V and J together cannot
-always tell them apart. Restrict `species` when the species is known.
+always tell them apart. Restrict `species` when the species is known: with
+one species allowed neither step runs. With several, they cost a second,
+framework-only V scoring pass for the reads that could change species (a
+read whose called allele comes within 18 of the best framework score any
+germline could reach skips it, about half of natural reads) and two short J
+passes: germline assignment took 3–7% longer with `hmmer` and 4–16% with
+`nw` on 20,000 OAS heavy or kappa chains against `five` and `vertebrate`
+(`benchmarks/performance/tools/bench_gracer_germline.py --species all`).
 
 Each germline first gets an upper bound on its score from six column blocks,
 and only those whose bound reaches the best exact score are scored exactly. The

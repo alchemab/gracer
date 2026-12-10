@@ -3,7 +3,7 @@
 GRACER is organised as four verbs:
 
 ```text
-gracer annotate [OPTIONS] [INPUT_FILE]   # number sequences
+gracer annotate [OPTIONS] [INPUT_FILE]   # number, call germlines, extract regions; AIRR output
 gracer renumber [OPTIONS] STRUCTURE      # renumber a PDB / mmCIF structure
 gracer db       {build|add|info|export-lock|init-config|list-species}
 gracer validate                          # run bundled example, verify install
@@ -17,7 +17,7 @@ Tab completion of verbs, flags and choices (e.g. `--scheme <Tab>`) is opt-in: ru
 
 ---
 
-## `gracer annotate`: number sequences
+## `gracer annotate`: number and annotate sequences
 
 ```text
 gracer annotate [OPTIONS] [INPUT_FILE]
@@ -58,7 +58,7 @@ AIRR-schema numbering, germline assignment, and region extraction for antibody (
 | --- | --- |
 | `--assign-germline`, `-a` | Assign the closest V/J germline genes (implied by `--assign-d-gene` / `--assign-c-gene` / `--fill-fwr1` / `--mutations` / `--top-germlines`) |
 | `--assign-d-gene`, `-d` | Assign D and D2 genes (heavy/TRB/TRD only; implies `--assign-germline`). An amino-acid-level hint, not a gene-usage estimate; see the D-call note in [python-api.md](python-api.md#d-calls) |
-| `--assign-c-gene` | Assign C gene (implies `--assign-germline`; only useful when the input includes the constant region and the database has C genes for the species, from IMGT/GENE-DB, OGRDB or a custom FASTA with C-REGION records; gracer warns once when none are available) |
+| `--assign-c-gene` | Assign C gene (implies `--assign-germline`; only useful when the input includes the constant region and the database has C genes for the species, from IMGT/GENE-DB, OGRDB or a custom FASTA with C-REGION records; GRACER warns once when none are available) |
 | `--fill-fwr1` | For domains that start inside FWR1 (as reads from FR1 primers do), report the missing residues from the V germline call in the `fwr1_fill_aa`, `fwr1_fill_ambiguous` and `fwr1_unfilled` columns, see [output-format.md](output-format.md#columns). Implies `--assign-germline`; ignored by the igblast backends |
 | `--mutations` | List where each domain differs from its V and J calls, as `S35T,G58D` in the `v_mutations_aa` / `j_mutations_aa` columns, positions labelled in `--scheme`; tied alleles that carry the query's residue are noted in `v_mutations_ambiguous` / `j_mutations_ambiguous`. The codons next to the recombination junction are left out, see [how_it_works.md](how_it_works.md#germline-mutations). Implies `--assign-germline`; ignored by the igblast backends |
 | `--top-germlines N` | List each domain's N best V genes and N best J genes, best first, in `v_call_top` / `j_call_top`, with their species and identities in `*_call_top_species` / `*_call_top_identities` (parallel comma-separated lists). Each gene appears once, named by its best allele; J ranks within the V call's species, so each list starts with its call ([details](output-format.md#v-d-j-and-c-calls)). Implies `--assign-germline`; ignored by the igblast backends |
@@ -129,7 +129,7 @@ Residues outside a numbered domain get numbers that cannot collide with it:
    - **When it is needed:** deposited PDB and mmCIF entries list their missing residues; a file stripped of its header (only ATOM records kept) needs this step.
    - **Predicted models:** the step assumes physical backbone geometry. A model that has not been energy-minimised can stretch a peptide bond past 2 Å, which reads as a break and inserts residues that do not exist; minimise the model before renumbering it.
 
-**Insertion codes.** PDB and mmCIF hold one character. A domain that would need gracer's two-letter codes (more than 26 insertions at one position: an IMGT-defined heavy CDR3 over 36 residues under Chothia, Kabat or Martin, 58 under AHo, 65 under IMGT) is an error naming the chain and residue and a scheme that covers it, and nothing is written: a structure with one chain left in its old numbering would look complete. A domain the scheme cannot number at all (a CDR3 past its two-letter limit, or a VNAR outside IMGT) is the same error.
+**Insertion codes.** PDB and mmCIF hold one character. A domain that would need GRACER's two-letter codes (more than 26 insertions at one position: an IMGT-defined heavy CDR3 over 36 residues under Chothia, Kabat or Martin, 58 under AHo, 65 under IMGT) is an error naming the chain and residue and a scheme that covers it, and nothing is written: a structure with one chain left in its old numbering would look complete. A domain the scheme cannot number at all (a CDR3 past its two-letter limit, or a VNAR outside IMGT) is the same error.
 
 **Other records.**
 
@@ -163,7 +163,7 @@ Download germlines and build the HMM database. Name what to build with any mix o
 | `--source SOURCE` | `gene_db`, `ogrdb` or `v_quest`: the source to try first for every `--species`; loci it lacks still come from the others. |
 | `--custom-fasta PATH` | Path to a custom IMGT-formatted FASTA to include in the build (repeatable). Sequence type (nt/aa) is auto-detected. When used alone, builds a custom-only database with no remote downloads. |
 | `--force`, `-f` | Replace the installed database, even with an identical build. Not needed to rerun the presets or lockfile it was built from, which does nothing |
-| `--latest` | Fetch the newest upstream germline release for every entry that names no version, instead of the releases this gracer version pins |
+| `--latest` | Fetch the newest upstream germline release for every entry that names no version, instead of the releases this GRACER version pins |
 | `--allow-mismatch` | Install the build even if it does not reproduce the hashes a lockfile records, for the database or a custom FASTA. Without it, a mismatch fails and leaves the installed database unchanged. |
 
 ### `gracer db add`
@@ -195,7 +195,7 @@ Write an annotated build config template to edit and pass to `--build-config`. `
 
 List species and loci available from OGRDB, IMGT/GENE-DB and the IMGT/V-QUEST reference, for writing a custom `build_config.yml`.
 
-- **Releases:** GENE-DB and V-QUEST are listed at the releases this gracer version pins, or with `--latest` the newest, as `gracer db build --latest` uses. OGRDB versions each germline set on its own, so its table lists each set at its newest version, the one an unversioned build takes.
+- **Releases:** GENE-DB and V-QUEST are listed at the releases this GRACER version pins, or with `--latest` the newest, as `gracer db build --latest` uses. OGRDB versions each germline set on its own, so its table lists each set at its newest version, the one an unversioned build takes.
 - **`QUERY`** shows only labels containing it, case ignored (`gracer db list-species rattus`), and skips fetching the other species' OGRDB sets, the slow part of the listing.
 - **Unreachable sources** get a warning in place of their table; the command exits 1 only when none of the three could be listed.
 

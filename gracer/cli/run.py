@@ -406,7 +406,7 @@ def annotate(
         ),
     ] = 0,
 ) -> None:
-    """Number sequences and write AIRR-formatted output.
+    """Number and annotate sequences; write AIRR output.
 
     Accepts FASTA, AIRR TSV/CSV, or Parquet input (also from stdin); writes
     TSV/CSV/Parquet based on the --outfile extension. Assign V/J/D/C germlines

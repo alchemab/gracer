@@ -1,0 +1,96 @@
+# Documentation site, built with Zensical (https://zensical.org) from docs/.
+# The home page, docs/index.md, is generated from README.md. Preview:
+#   python docs/readme_to_index.py && uv run --only-group docs zensical serve
+# Deployed to GitHub Pages by .github/workflows/docs.yml on every push to master.
+[project]
+site_name = "GRACER"
+site_description = "Numbering and germline calls for antibody, TCR, VHH and VNAR sequences, with AIRR-style output"
+site_url = "https://alchemab.github.io/gracer/"
+copyright = "Copyright &copy; 2026 Alchemab Therapeutics"
+
+repo_url = "https://github.com/alchemab/gracer"
+repo_name = "alchemab/gracer"
+edit_uri = "edit/master/docs/"
+
+docs_dir = "docs"
+site_dir = "site"
+exclude_docs = "*.py"
+
+extra_css = ["stylesheets/extra.css"]
+
+nav = [
+  { "Home" = "index.md" },
+  { "Using gracer" = [
+    { "CLI reference" = "cli-reference.md" },
+    { "Python API" = "python-api.md" },
+    { "Numbering schemes" = "numbering-schemes.md" },
+    { "Output format" = "output-format.md" },
+    { "Nucleotide input" = "nucleotide-input.md" },
+    { "Customising the build" = "build-config.md" },
+    { "IgBLAST backends" = "igblast.md" },
+  ] },
+  { "Background" = [
+    { "How it works" = "how_it_works.md" },
+    { "Performance" = "performance.md" },
+    { "Score thresholds" = "score_threshold_calibration.md" },
+  ] },
+]
+
+[project.theme]
+language = "en"
+logo = "assets/favicon.svg"
+favicon = "assets/favicon.svg"
+features = [
+  "content.action.edit",
+  "content.code.copy",
+  "content.tabs.link",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.instant",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+primary = "custom"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+primary = "custom"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "custom"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"
+
+[[project.extra.social]]
+icon = "fontawesome/brands/github"
+link = "https://github.com/alchemab/gracer"
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+def_list = {}
+footnotes = {}
+md_in_html = {}
+tables = {}
+toc.permalink = true
+# GitHub's heading anchors, so links written for the repo's Markdown also work here.
+toc.slugify ={ object = "pymdownx.slugs.slugify", kwds = { case = "lower" } }
+pymdownx.details = {}
+pymdownx.highlight.anchor_linenums = true
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.superfences = {}
+pymdownx.tabbed.alternate_style = true

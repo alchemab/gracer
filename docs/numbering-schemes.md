@@ -12,7 +12,7 @@
 
 A numbering scheme says where each residue sits; a CDR definition says which
 positions count as CDR. The two are separate conventions, and any definition
-can be paired with any numbering. By default gracer pairs them as below
+can be paired with any numbering. By default GRACER pairs them as below
 (inclusive endpoints); `--cdr-definition` picks another pairing.
 
 | Scheme | Chain | FWR1 | CDR1 | FWR2 | CDR2 | FWR3 | CDR3 | FWR4 |
@@ -45,7 +45,7 @@ stops at 149, IMGT 128's place, so it has no position for the residue.
 Chothia & Lesk (1987), Al-Lazikani et al. (1997), the Martin/AbNum
 implementation on bioinf.org.uk, and North, Lehmann & Dunbrack (2011) all
 publish slightly different loop boundaries, and some pipelines apply
-Chothia-like spans on IMGT numbering. gracer offers two, which number
+Chothia-like spans on IMGT numbering. GRACER offers two, which number
 identically and differ only in region boundaries:
 
 - **`chothia`** follows bioinf.org.uk/abs/info.html as revised on 28 June 2021
@@ -66,14 +66,14 @@ implies. Martin and Chothia numbering differ only in where framework insertions
 fall within FWR3.
 
 **AHo.** No canonical CDR definition exists for AHo: AbNumber declines to
-define one, and gracer, AntPack and immunum each choose differently. With the
+define one, and GRACER, AntPack and immunum each choose differently. With the
 definitions above, immunum's Chothia, Martin, Kabat and IMGT region strings
-match gracer's.
+match GRACER's.
 
 **Why ANARCI's spans differ.** ANARCI outputs no region annotation. The
 per-scheme CDR spans in its `schemes.py` are *renumbering* blocks, the ranges
 over which insertions and deletions are placed, not region boundaries; ANARCI
-renumbers Chothia CDRH3 over 93–102, where gracer's CDRH3 region is 96–101.
+renumbers Chothia CDRH3 over 93–102, where GRACER's CDRH3 region is 96–101.
 
 ## Choosing the CDR definition separately (`--cdr-definition`)
 
@@ -171,5 +171,5 @@ error rather than a chain left in its old numbering, and nothing is written.
 No published scheme defines codes beyond single letters: Kabat's tables go up to
 H100K. Continuing with `AA`–`ZZ` matches AntPack's Kabat and Martin numbering.
 ANARCI declines these CDR3s instead.
-IMGT itself writes its insertions as `111.1`, `112.1` …; gracer, like ANARCI and
+IMGT itself writes its insertions as `111.1`, `112.1` …; GRACER, like ANARCI and
 AntPack, writes the same positions as `111A`, `112A` ….

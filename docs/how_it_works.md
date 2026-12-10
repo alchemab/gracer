@@ -123,9 +123,9 @@ deduplicate within each batch, which keeps their memory bounded.
 The germline HMMs model CDR3 as insertions at the V–J boundary (IMGT state
 108). hmmbuild's I→I transition there is ~0.46, an expected ~1.9 inserted
 residues, far below a typical CDR3 (median ~15 aa), so long junctions cost more
-than the J alignment returns and the alignment drops FR4. At load time gracer
+than the J alignment returns and the alignment drops FR4. At load time GRACER
 raises that one transition to 0.93 (`_JUNCTION_II` in
-[hmm.py](../gracer/numbering/hmm.py)), an expected ~14 residues, so CDR3s up to
+[hmm.py](https://github.com/alchemab/gracer/blob/master/gracer/numbering/hmm.py)), an expected ~14 residues, so CDR3s up to
 ~40 aa align natively. It applies to IG chains only: TCR CDR3s are shorter, and
 the same change shifts their CDR3/FWR4 boundary by one position.
 
@@ -212,14 +212,14 @@ species.
 ## Phase 2: Numbering
 
 A batch of state vectors is numbered by a scheme table in one pass of numpy
-operations ([`numbering/schemes/engine.py`](../gracer/numbering/schemes/engine.py)).
+operations ([`numbering/schemes/engine.py`](https://github.com/alchemab/gracer/blob/master/gracer/numbering/schemes/engine.py)).
 IMGT, Chothia, Kabat, Martin and AHo are declared as data in
-[`numbering/schemes/tables.py`](../gracer/numbering/schemes/tables.py), one
+[`numbering/schemes/tables.py`](https://github.com/alchemab/gracer/blob/master/gracer/numbering/schemes/tables.py), one
 table per chain class (`SCHEMES[scheme][chain]`; Chothia, Kabat and Martin have
 heavy and light tables and no TCR entries).
 
 Before any scheme reads the batch, a **junction relayout**
-([`numbering/schemes/junctions.py`](../gracer/numbering/schemes/junctions.py))
+([`numbering/schemes/junctions.py`](https://github.com/alchemab/gracer/blob/master/gracer/numbering/schemes/junctions.py))
 moves an insertion the aligner left in the three framework states at a CDR
 edge into the CDR. This happens where a mutated conserved residue (C104, say)
 lets a CDR residue take its column, which pushes a surplus residue into the
@@ -296,7 +296,7 @@ starting inside CDR1) by length rules that do not know the germline's CDR
 length.
 
 The read's V allele settles both
-([`numbering/germline_layout.py`](../gracer/numbering/germline_layout.py), run
+([`numbering/germline_layout.py`](https://github.com/alchemab/gracer/blob/master/gracer/numbering/germline_layout.py), run
 from `runner/domains.py` before the scheme numbers the domain):
 
 - The read's conserved Cys 23, Trp 41 and Cys 104 are pinned to the allele's
@@ -376,7 +376,7 @@ chooses the call; identity is what the call reports.
   115–128, among the V call's species. The CDR3 residues each J contributes beyond them, back to IMGT 112
   (the `J_cdr3` section), enter only the tie-break; they are what tells apart
   genes that share FWR4 (IGHJ1, J4 and J5).
-- **Ties** are broken by codons. For each tied allele, gracer counts the
+- **Ties** are broken by codons. For each tied allele, GRACER counts the
   fewest nucleotide changes that turn its germline codons into codons for the
   read's residues, over the positions every tied allele covers, and keeps the
   alleles with the fewest. A read residue opposite one allele's gap may come
@@ -526,7 +526,7 @@ identity:
     call lists fewer alleles, so it holds the truth a little less often:
     81.9% of GenAIRR human lambda J calls against 87.3%, with 1.11 alleles per
     call instead of 1.45.
-- Counting gaps and insertions in identity instead (gracer 1.1.0 with that
+- Counting gaps and insertions in identity instead (GRACER 1.1.0 with that
   change alone) recovers 15–20% of the V gain on heavy chains, and none on
   light chains or J.
 
@@ -558,7 +558,7 @@ Reads amplified with FR1 primers start partway into FWR1. With
 `fill_fwr1=True` (`--fill-fwr1`), a domain whose first residue sits at IMGT
 2–26 gets the missing residues from its V call, as `fwr1_fill_aa`. A domain
 that starts later gets no fill. The filled residues are germline residues, not
-observed ones: numbering, regions and identities never include them, and gracer
+observed ones: numbering, regions and identities never include them, and GRACER
 does not splice them into any sequence.
 
 - Every allele tied for the V call votes at each missing position; the most
@@ -575,7 +575,7 @@ behind it on heavy chains, where somatic mutation in FWR1 is something a
 germline cannot carry; past that, light chains that start after IMGT 26 get no
 fill. Use
 the fill when every inserted residue must trace back to a named allele; for
-context-aware filling, run AbLang2 on gracer's output.
+context-aware filling, run AbLang2 on GRACER's output.
 
 ### Germline mutations
 
@@ -614,7 +614,7 @@ codons they fall to ≤1.2% on V and light-chain J, and to ~5% on heavy J.
 
 `_pool_width` gives one worker per 1,250 sequences on `hmmer` and per 2,500 on
 `nw`, capped at `ncpu`; a width of 1 means no pool, run serially
-([pool.py](../gracer/runner/pool.py)). Below that a pool costs more than it
+([pool.py](https://github.com/alchemab/gracer/blob/master/gracer/runner/pool.py)). Below that a pool costs more than it
 saves: at 1,000 sequences a full pool was slower than serial. Full width is
 reached at 12,500 sequences (`hmmer`) and 25,000 (`nw`).
 
@@ -632,7 +632,7 @@ reached at 12,500 sequences (`hmmer`) and 25,000 (`nw`).
 ### Workers
 
 Workers are spawned (`spawn` start method on every platform) and import only
-gracer's own modules: the caller's main script is not re-run in them
+GRACER's own modules: the caller's main script is not re-run in them
 (`_WorkerProcess`), so a caller's heavy imports cost nothing per worker, and a
 script without a `__main__` guard still works. A worker costs ~41 MB on
 `hmmer` and ~89 MB on `nw` (numba). It builds its HMMs or NW profiles in its
@@ -671,11 +671,11 @@ unpickling them would otherwise trigger repeated full collections.
 `multiprocessing.Pool` replaces a dead worker without failing the task it
 held, and replaces a worker whose initializer raises with another that raises,
 so on its own a run whose worker was killed (most often by the out-of-memory
-killer) or crashed would wait forever. Every pool gracer spawns, numbering and
-formatting alike, is a `_WatchedPool` ([pool.py](../gracer/runner/pool.py)):
+killer) or crashed would wait forever. Every pool GRACER spawns, numbering and
+formatting alike, is a `_WatchedPool` ([pool.py](https://github.com/alchemab/gracer/blob/master/gracer/runner/pool.py)):
 while it waits for results it checks every 0.5 s that each worker it has
 started is still alive, and raises `WorkerError` with the worker's exit code or
-signal on the first that is not. gracer's workers never exit on their own, so
+signal on the first that is not. GRACER's workers never exit on their own, so
 any exit while the pool runs counts, even an idle worker's.
 
 ---
@@ -712,7 +712,7 @@ AIRR output from a path, streams internally.
 and `nw` backends it drives the same streaming loop in a rows mode: each pool
 worker builds the AIRR column batches for its chunk (`output.columns.Columns`)
 rather than returning `SequenceResult`s for the parent to turn into rows.
-[parallel_writer.py](../gracer/output/parallel_writer.py) only merges the
+[parallel_writer.py](https://github.com/alchemab/gracer/blob/master/gracer/output/parallel_writer.py) only merges the
 batches' column bookkeeping and spills the compressed batches; once numbering
 finishes, it terminates the numbering pool and formats the batches back in a
 fresh pool of the same width. Formatting runs in a pool because, serial on the

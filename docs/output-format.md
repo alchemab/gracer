@@ -52,7 +52,7 @@ import pyarrow.parquet as pq
 record = pq.read_metadata("results.parquet").metadata[b"gracer"].decode()
 ```
 
-The record's `run:` section holds what the output depends on: the gracer version that ran, the time, the input path (`<iterable>` for an in-memory list), the backend and every option that changes the output, resolved (`species` as the database spells it, `score_threshold` at the backend's default when unset, the IgBLAST version on the igblast backends). `ncpu` and `batch_size` are left out because they don't change the output. Below `run:` is the installed database's lockfile, verbatim, so the record is also a build config: `gracer db build --build-config results.tsv.gracer.yml` rebuilds the database that produced the result ([Lockfiles](build-config.md#lockfiles)).
+The record's `run:` section holds what the output depends on: the GRACER version that ran, the time, the input path (`<iterable>` for an in-memory list), the backend and every option that changes the output, resolved (`species` as the database spells it, `score_threshold` at the backend's default when unset, the IgBLAST version on the igblast backends). `ncpu` and `batch_size` are left out because they don't change the output. Below `run:` is the installed database's lockfile, verbatim, so the record is also a build config: `gracer db build --build-config results.tsv.gracer.yml` rebuilds the database that produced the result ([Lockfiles](build-config.md#lockfiles)).
 
 ```yaml
 run:

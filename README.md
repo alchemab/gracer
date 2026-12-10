@@ -15,8 +15,9 @@
 [![mypy: strict](https://img.shields.io/badge/mypy-strict-blue.svg?style=flat-square)](https://mypy.readthedocs.io/en/stable/command_line.html#cmdoption-mypy-strict)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json&style=flat-square)](https://github.com/astral-sh/ruff)
 [![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.24684485-blue.svg?style=flat-square)](https://doi.org/10.5281/zenodo.24684485)
+[![Docs](https://img.shields.io/badge/docs-alchemab.github.io%2Fgracer-blue.svg?style=flat-square)](https://alchemab.github.io/gracer/)
 
-Numbers antibody, TCR, camelid VHH and shark VNAR variable domains, calls their germline genes and writes AIRR-style output, in one pass.
+Numbers antibody, TCR, camelid VHH and shark VNAR variable domains, calls their germline genes and writes AIRR-style output, in one pass. **Documentation: <https://alchemab.github.io/gracer/>**
 
 Input is amino-acid sequences, or nucleotide reads with `--nucleotide`, which translates each read in its six frames and numbers the best one ([nucleotide input](docs/nucleotide-input.md)). The optional [IgBLAST backend](docs/igblast.md) (`--backend igblastn`) aligns nucleotides instead, for nucleotide identities and frameshift-aware calls, but does not number.
 
@@ -35,17 +36,7 @@ Input is amino-acid sequences, or nucleotide reads with `--nucleotide`, which tr
 pip install gracer   # Python 3.12 to 3.14
 ```
 
-gracer runs on glibc Linux (x86_64 and arm64) and Apple-silicon macOS. Intel macOS and musl Linux (Alpine) have no numba wheels, so the install fails there. On Windows, use [WSL2](https://learn.microsoft.com/windows/wsl/install).
-
-To run the development version, install from a clone, editable so that `git pull` updates it:
-
-```bash
-git clone https://github.com/alchemab/gracer.git
-cd gracer
-pip install -e .
-```
-
-For tests, linting and other development notes, see [CONTRIBUTING.md](CONTRIBUTING.md).
+GRACER runs on glibc Linux (x86_64 and arm64) and Apple-silicon macOS. Intel macOS and musl Linux (Alpine) have no numba wheels, so the install fails there. On Windows, use [WSL2](https://learn.microsoft.com/windows/wsl/install).
 
 Then build a germline database, needed once per environment before numbering:
 
@@ -62,13 +53,13 @@ gracer db add --species "Macaca mulatta"                # add to the installed d
 
 Presets and species requests download a pinned [IMGT/GENE-DB](https://www.imgt.org/genedb/) or IMGT/V-QUEST release, or [OGRDB](https://ogrdb.airr-community.org)'s newest germline sets (the lockfile records which); `gracer db list-species` lists the species. For strains, pinned releases, filters or your own germlines, write a build config: see [Customising the build](docs/build-config.md).
 
-The database lives inside the installed package and survives upgrades. To keep it elsewhere (a read-only install, or one database shared by several environments), set `GRACER_DB_DIR` wherever you build and wherever you run gracer:
+The database lives inside the installed package and survives upgrades. To keep it elsewhere (a read-only install, or one database shared by several environments), set `GRACER_DB_DIR` wherever you build and wherever you run GRACER:
 
 ```bash
 export GRACER_DB_DIR=~/.local/share/gracer/db
 ```
 
-`gracer validate` checks the install end to end. After a major gracer upgrade, gracer tells you how to rebuild the database from the same germline releases ([Upgrading gracer](docs/build-config.md#upgrading-gracer)).
+`gracer validate` checks the install end to end. After a major GRACER upgrade, GRACER tells you how to rebuild the database from the same germline releases ([Upgrading GRACER](docs/build-config.md#upgrading-gracer)).
 
 ### Docker
 
@@ -84,7 +75,7 @@ gracer annotate sequences.fasta --scheme chothia --assign-germline
 
 The database lives in the `gracer-db` volume, so it is kept between runs and through image upgrades, as with pip.
 
-`-v "$PWD":/data` lets gracer read and write files in the current directory. `--user` makes the output files yours rather than root's; keep the same `--user` for every run, since the database in the volume belongs to whoever built it.
+`-v "$PWD":/data` lets GRACER read and write files in the current directory. `--user` makes the output files yours rather than root's; keep the same `--user` for every run, since the database in the volume belongs to whoever built it.
 
 `docker pull` again to update; for a reproducible setup, pin a release in both lines (`ghcr.io/alchemab/gracer:<version>`). To build the image yourself from a clone, run `docker build -t gracer .` and use `gracer` as the image name in the alias.
 
@@ -136,6 +127,8 @@ gracer db build --build-config gracer-build.lock.yml   # rebuilds the identical 
 
 ## Documentation
 
+The documentation is also published as a site: <https://alchemab.github.io/gracer/>.
+
 | Topic | File |
 | --- | --- |
 | CLI reference | [docs/cli-reference.md](docs/cli-reference.md) |
@@ -155,7 +148,7 @@ gracer db build --build-config gracer-build.lock.yml   # rebuilds the identical 
 GRACER is maintained by Alchemab Therapeutics as time permits, without a guaranteed level of support. We prioritise fixing bugs, especially ones that give wrong numbering or germline calls, and will also try to answer questions, improve the documentation and consider suggested features.
 
 - Report a bug, ask a question or suggest a feature by [opening an issue](https://github.com/alchemab/gracer/issues) (preferred). For a bug, include `gracer --version`, the `gracer db info` output, the command and a sequence that shows the problem.
-- [Pull requests](https://github.com/alchemab/gracer/pulls) are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup.
+- [Pull requests](https://github.com/alchemab/gracer/pulls) are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup, including running the development version from a clone.
 
 ---
 
@@ -184,7 +177,7 @@ and the HMM tools behind both numbering backends and the database build:
 
 Germline sequences are fetched at build time from [OGRDB](https://ogrdb.airr-community.org) (Open Germline Receptor Database) and [IMGT/GENE-DB](https://www.imgt.org/genedb/), the latter via the [JamieHeather/genedb-releases](https://github.com/JamieHeather/genedb-releases) archive maintained by Jamie Heather. The `vnar` and `vertebrate` presets use shark FASTAs from the [IMGT/V-QUEST reference directory](https://www.imgt.org/download/V-QUEST/IMGT_V-QUEST_reference_directory/) via [aretasg/vquest-releases](https://github.com/aretasg/vquest-releases), a companion archive that mirrors V-QUEST weekly so historical releases stay pinnable. As of 1 July 2026, IMGT® is an [ELIXIR Core Data Resource](https://elixir-europe.org/platforms/data/core-data-resources) and its data are provided under the [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) licence to both public and private users. `gracer db build` prints an attribution reminder for each source it used; see [Citing](#citing) for the references.
 
-GRACER began from the code of [ANARCI](https://github.com/oxpig/ANARCI) ([Dunbar & Deane, 2016](https://doi.org/10.1093/bioinformatics/btv552)) at commit [79f6c57](https://github.com/oxpig/ANARCI/commit/79f6c575056dedef86cb8f405ebb039197923eec) and has since been rewritten; no ANARCI code remains. Where the scheme publications leave a choice open (gap orders for CDR lengths they never observed, where an insertion goes), gracer keeps ANARCI's conventions, and ANARCI's numbering remains the reference gracer's is tested against.
+GRACER began from the code of [ANARCI](https://github.com/oxpig/ANARCI) ([Dunbar & Deane, 2016](https://doi.org/10.1093/bioinformatics/btv552)) at commit [79f6c57](https://github.com/oxpig/ANARCI/commit/79f6c575056dedef86cb8f405ebb039197923eec) and has since been rewritten; no ANARCI code remains. Where the scheme publications leave a choice open (gap orders for CDR lengths they never observed, where an insertion goes), GRACER keeps ANARCI's conventions, and ANARCI's numbering remains the reference GRACER's is tested against.
 
 ---
 

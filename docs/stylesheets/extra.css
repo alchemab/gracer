@@ -1,0 +1,23 @@
+/* Header and footer in the logo's background colour, so the "G" tile blends in. */
+:root,
+[data-md-color-scheme="slate"] {
+  --md-primary-fg-color: #15171c;
+  --md-primary-fg-color--light: #2a2d35;
+  --md-primary-fg-color--dark: #0b0c0f;
+  --md-primary-bg-color: #ffffff;
+  --md-primary-bg-color--light: #ffffffb3;
+}
+
+/* Links default to the primary colour, which is now near-black: use the logo's
+   blue instead, darkened on white to reach 4.5:1 contrast (5.3:1). */
+[data-md-color-scheme="default"] {
+  --md-typeset-a-color: #0072a3;
+  --md-accent-fg-color: #009ce0;
+  --md-accent-fg-color--transparent: #009ce01a;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-typeset-a-color: #009ce0;
+  --md-accent-fg-color: #33b4ea;
+  --md-accent-fg-color--transparent: #33b4ea1a;
+}

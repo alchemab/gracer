@@ -13,7 +13,7 @@ uv sync --extra dev                   # or: pip install -e ".[dev]"
 git config core.hooksPath .githooks   # pre-commit runs the CI ruff checks on staged files
 ```
 
-Avoid a plain `pip install .`. It copies the code into `site-packages`, so gracer keeps running the version from the day you installed until you reinstall, and that copy can shadow your edits. Check which copy is imported with `python -c "import gracer; print(gracer.__file__)"`.
+Avoid a plain `pip install .`. It copies the code into `site-packages`, so GRACER keeps running the version from the day you installed until you reinstall, and that copy can shadow your edits. Check which copy is imported with `python -c "import gracer; print(gracer.__file__)"`.
 
 An editable install keeps the germline database inside the checkout. Set `GRACER_DB_DIR` to keep it elsewhere:
 

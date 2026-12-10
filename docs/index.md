@@ -18,7 +18,7 @@ pip install gracer                    # Python 3.12 to 3.14
 gracer db build --preset antibody     # once per environment: human IG germlines
 ```
 
-gracer runs on glibc Linux (x86_64 and arm64) and Apple-silicon macOS; on Windows, use WSL2. Other presets (`tcr`, `vhh`, `vnar`, `vertebrate`), species and custom germlines are covered in [Customising the build](build-config.md).
+GRACER runs on glibc Linux (x86_64 and arm64) and Apple-silicon macOS; on Windows, use WSL2. Other presets (`tcr`, `vhh`, `vnar`, `vertebrate`), species and custom germlines are covered in [Customising the build](build-config.md).
 
 ## Quick start
 
@@ -40,7 +40,7 @@ df = results.to_pandas()
 | To | Read |
 | --- | --- |
 | See every command and option | [CLI reference](cli-reference.md) |
-| Use gracer from Python | [Python API](python-api.md) |
+| Use GRACER from Python | [Python API](python-api.md) |
 | Choose a numbering scheme or CDR definition | [Numbering schemes](numbering-schemes.md) |
 | Understand the output columns | [Output format](output-format.md) |
 | Number nucleotide reads | [Nucleotide input](nucleotide-input.md) |

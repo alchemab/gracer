@@ -15,8 +15,9 @@
 [![mypy: strict](https://img.shields.io/badge/mypy-strict-blue.svg?style=flat-square)](https://mypy.readthedocs.io/en/stable/command_line.html#cmdoption-mypy-strict)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json&style=flat-square)](https://github.com/astral-sh/ruff)
 [![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.24684485-blue.svg?style=flat-square)](https://doi.org/10.5281/zenodo.24684485)
+[![Docs](https://img.shields.io/badge/docs-alchemab.github.io%2Fgracer-blue.svg?style=flat-square)](https://alchemab.github.io/gracer/)
 
-Numbers antibody, TCR, camelid VHH and shark VNAR variable domains, calls their germline genes and writes AIRR-style output, in one pass.
+Numbers antibody, TCR, camelid VHH and shark VNAR variable domains, calls their germline genes and writes AIRR-style output, in one pass. **Documentation: <https://alchemab.github.io/gracer/>**
 
 Input is amino-acid sequences, or nucleotide reads with `--nucleotide`, which translates each read in its six frames and numbers the best one ([nucleotide input](docs/nucleotide-input.md)). The optional [IgBLAST backend](docs/igblast.md) (`--backend igblastn`) aligns nucleotides instead, for nucleotide identities and frameshift-aware calls, but does not number.
 

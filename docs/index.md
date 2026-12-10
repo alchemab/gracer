@@ -1,6 +1,7 @@
-# GRACER
+![GRACER](assets/gracer-logo.svg#only-light){ width="360" }
+![GRACER](assets/gracer-logo-dark.svg#only-dark){ width="360" }
 
-**Germline-Resolved Adaptive receptor Characterization Engine for Repertoires**
+# Germline-Resolved Adaptive receptor Characterization Engine for Repertoires
 
 GRACER numbers antibody, TCR, camelid VHH and shark VNAR variable domains, calls their germline genes and writes AIRR-style output, in one pass.
 

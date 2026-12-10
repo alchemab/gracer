@@ -28,7 +28,7 @@ A germline database must be built first (`gracer db build --preset antibody`, or
 | `number(sequences, ...)` | Number everything and return `GracerResults`, one `SequenceResult` per input in input order. Identical sequences are aligned once across the whole input |
 | `stream(sequences, ...)` | Generator of `SequenceResult`, one batch at a time, for bounded memory; duplicates are removed per batch |
 | `annotate(input, outfile, ...)` | File (or iterable) in, AIRR TSV/CSV/Parquet out; what the `gracer` CLI runs. `progress=fn` is called with the number of sequences finished since the last call. `airr_strict=True` writes every column the AIRR Rearrangement schema requires, empty where GRACER has no value ([AIRR conformance](output-format.md#airr-conformance)) |
-| `number_dataframe(df, sequence_column=None, annotate_regions=False, ...)` | Number a DataFrame column and return it joined with the results. Where an input column shares a name with an output one, the input's is kept, with a warning naming them: drop gracer's columns before numbering its output again |
+| `number_dataframe(df, sequence_column=None, annotate_regions=False, ...)` | Number a DataFrame column and return it joined with the results. Where an input column shares a name with an output one, the input's is kept, with a warning naming them: drop GRACER's columns before numbering its output again |
 
 They share these parameters:
 
@@ -123,7 +123,7 @@ One numbered variable domain.
 
 ### D calls
 
-D calls are an amino-acid-level hint, not a gene-usage estimate. A D segment contributes only a few residues after trimming, so most CDR3s get no call: 25–60% of human IGH sequences get one across the repertoires tested, where IgBLAST on nucleotides assigns a D to ~97%. Where IgBLAST's D is at least 12 nt with at most one mismatch, the gracer call contains IgBLAST's gene about 79% of the time; below 12 nt, about chance. For D usage, use nucleotide data (`backend="igblastn"`).
+D calls are an amino-acid-level hint, not a gene-usage estimate. A D segment contributes only a few residues after trimming, so most CDR3s get no call: 25–60% of human IGH sequences get one across the repertoires tested, where IgBLAST on nucleotides assigns a D to ~97%. Where IgBLAST's D is at least 12 nt with at most one mismatch, the GRACER call contains IgBLAST's gene about 79% of the time; below 12 nt, about chance. For D usage, use nucleotide data (`backend="igblastn"`).
 
 How they are called: residues the V and J calls explain are set aside, and each D translation, in its three forward frames, is aligned ungapped to the rest of CDR3, +1 per matching residue and −1 per mismatch over its best stretch. `d_call` is the best stretch scoring at least 4 (IGH) or 3 (TRB, TRD). A D-D fusion is reported only when two non-overlapping stretches each score at least 5 and together beat the best single one; `d_call` is then the 5′ D and `d2_call` the 3′ one. Inverted D is not called: on amino acids it cannot be told from chance. About one shuffled junction in ten still gets a D at these thresholds.
 
@@ -144,7 +144,7 @@ d.j_region  # FDY + WGQGTLVTVSS
 
 ## Warnings and errors
 
-A run that completes but may not give what was asked for issues a `gracer.GracerWarning` (a `UserWarning`), at most once per call per kind: sequences with characters outside the amino-acid alphabet, input that looks like nucleotides (almost all A/C/G/T/N; pass `nucleotide=True`), reads with a character outside the IUPAC nucleotide codes under `nucleotide=True`, domains the scheme could not number, a species × chain filter that matches no profile, C-gene assignment without C-gene references, or a database built by another major gracer version. Use the standard filters, e.g. `warnings.simplefilter("error", gracer.GracerWarning)`; the CLI prints them as `gracer: …` lines.
+A run that completes but may not give what was asked for issues a `gracer.GracerWarning` (a `UserWarning`), at most once per call per kind: sequences with characters outside the amino-acid alphabet, input that looks like nucleotides (almost all A/C/G/T/N; pass `nucleotide=True`), reads with a character outside the IUPAC nucleotide codes under `nucleotide=True`, domains the scheme could not number, a species × chain filter that matches no profile, C-gene assignment without C-gene references, or a database built by another major GRACER version. Use the standard filters, e.g. `warnings.simplefilter("error", gracer.GracerWarning)`; the CLI prints them as `gracer: …` lines.
 
 Errors derive from `GracerError`: `SchemeError` (an unknown scheme or CDR definition, or one that cannot number the requested chains), `DatabaseError` (a missing database or a failed build), `AlignmentError` and `WorkerError` (a worker process of a pooled run was killed or crashed, or failed to start). Misused options raise `TypeError`/`ValueError`. `gracer.__version__` is the installed version.
 
@@ -229,7 +229,7 @@ How residues outside a domain, multi-domain chains, missing density and insertio
 
 ### `encode_positions(df, positions=None, encoding="onehot")`
 
-Encodes the position columns of a gracer DataFrame (`to_pandas()`, `number_dataframe()`, or an `annotate` file read back with pandas) as a fixed-width array, one row per DataFrame row. Returns `(array, positions)`, `positions` naming the second axis.
+Encodes the position columns of a GRACER DataFrame (`to_pandas()`, `number_dataframe()`, or an `annotate` file read back with pandas) as a fixed-width array, one row per DataFrame row. Returns `(array, positions)`, `positions` naming the second axis.
 
 | `encoding` | Shape, dtype | Values |
 | --- | --- | --- |
@@ -239,7 +239,7 @@ Encodes the position columns of a gracer DataFrame (`to_pandas()`, `number_dataf
 
 In `"onehot"` and `"blosum62"`, a non-standard residue (`X`) and a position the row did not reach are all zeros. A gap (a deleted position inside the domain) and a position the read never reached are encoded differently, as in the output. An unannotated row is "not reached" throughout.
 
-**Encode a second dataset on the same axis.** gracer writes no column for a position that only ever holds a gap, so separately numbered datasets usually have different columns. Pass the training `positions` when encoding the test set:
+**Encode a second dataset on the same axis.** GRACER writes no column for a position that only ever holds a gap, so separately numbered datasets usually have different columns. Pass the training `positions` when encoding the test set:
 
 ```python
 train = gracer.number(train_seqs).to_pandas()
@@ -253,7 +253,7 @@ A listed position the test frame lacks is encoded as a gap inside a row's number
 
 ### `align_embeddings(df, embeddings, positions=None, offset=0, dtype="float32")`
 
-Places per-residue language-model embeddings (ESM-2, AbLang2, AntiBERTy, …) on the numbered positions, so that sequences of different lengths become one `(rows, len(positions), D)` array on the same axis as `encode_positions`. gracer never imports a model or torch.
+Places per-residue language-model embeddings (ESM-2, AbLang2, AntiBERTy, …) on the numbered positions, so that sequences of different lengths become one `(rows, len(positions), D)` array on the same axis as `encode_positions`. GRACER never imports a model or torch.
 
 ```python
 df = gracer.number(seqs).to_pandas()
@@ -296,7 +296,7 @@ A build replaces the installed database rather than adding to it: name everythin
 | `custom_fasta` | `None` | One or more IMGT-gapped FASTA paths; alone, builds from them with no downloads |
 | `force` | `False` | Replace the installed database, even with an identical build |
 | `add` | `False` | Add to the installed database: rebuild it from its lockfile plus this request |
-| `latest` | `False` | Resolve entries that name no version against the newest upstream release instead of gracer's pinned one |
+| `latest` | `False` | Resolve entries that name no version against the newest upstream release instead of GRACER's pinned one |
 | `allow_mismatch` | `False` | Install even when the build does not reproduce the lockfile's hashes |
 | `reporter` | `None` | Called with a progress message as each build step starts |
 

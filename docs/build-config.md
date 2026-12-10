@@ -16,7 +16,7 @@ At the end, the build prints what the database holds: per species and locus, the
 **Contents**
 
 - Choosing germlines: [presets](#presets), [discovering available species](#discovering-available-species), [requesting species](#requesting-species), [writing a build config](#writing-a-build-config), [germline sources](#germline-sources), [species labels and strains](#species-labels-and-strains), [germlines gapped outside the IMGT frame](#germlines-gapped-outside-the-imgt-frame), [custom FASTA files](#custom-fasta-files)
-- Reproducing and maintaining a database: [pinning versions](#pinning-versions), [lockfiles](#lockfiles), [download cache](#download-cache), [database location](#database-location), [rebuilding](#rebuilding), [upgrading gracer](#upgrading-gracer)
+- Reproducing and maintaining a database: [pinning versions](#pinning-versions), [lockfiles](#lockfiles), [download cache](#download-cache), [database location](#database-location), [rebuilding](#rebuilding), [upgrading GRACER](#upgrading-gracer)
 
 ## Presets
 
@@ -35,7 +35,7 @@ gracer db build --preset tcr
 gracer db build --preset antibody --preset tcr    # combine
 ```
 
-Presets use the germline releases gracer pins (see [Pinning versions](#pinning-versions)), so the same preset on the same gracer version builds the same database. `gracer db info` shows the release each source resolved to. `--latest` fetches the newest upstream releases instead.
+Presets use the germline releases GRACER pins (see [Pinning versions](#pinning-versions)), so the same preset on the same GRACER version builds the same database. `gracer db info` shows the release each source resolved to. `--latest` fetches the newest upstream releases instead.
 
 The build's [filters](#writing-a-build-config) apply to presets too: by default they drop pseudogenes and ORFs, and references IMGT flags partial at the 5′ end. The build output and `gracer db info` both show them. To change them, name the preset in a config with a `filters:` section (`presets: [antibody]` plus `filters:`); there are no command-line flags for them.
 
@@ -60,7 +60,7 @@ For a species no preset covers, request it (see [Requesting species](#requesting
 
 ## Requesting species
 
-Name a species and gracer finds its germlines: for each locus, the first source, in the order IMGT/GENE-DB, OGRDB, V-QUEST reference, with both V and J genes for it. The build says where each locus came from before downloading anything:
+Name a species and GRACER finds its germlines: for each locus, the first source, in the order IMGT/GENE-DB, OGRDB, V-QUEST reference, with both V and J genes for it. The build says where each locus came from before downloading anything:
 
 ```text
 $ gracer db build --species "Ovis aries" --species "Macaca mulatta"
@@ -104,7 +104,7 @@ filters:
 custom_fasta: []
 ```
 
-`schema_version` is the version of this file's format, shared by build configs and lockfiles; it is neither gracer's version nor the database's. This gracer reads `1` and refuses any other value.
+`schema_version` is the version of this file's format, shared by build configs and lockfiles; it is neither GRACER's version nor the database's. This GRACER reads `1` and refuses any other value.
 
 Its comments show the source sections (`gene_db:`, `ogrdb:`, `v_quest:`), for what presets and species requests cannot say: a strain, a particular source or release. A source section that lists species is on; `enabled: false` with species listed is an error rather than a silently skipped source. Presets, requests, source sections and custom FASTA all combine, and a config combines with `--preset`, `--species` and `--custom-fasta` on the command line.
 
@@ -135,7 +135,7 @@ The optional `loci:` key on a species entry limits which chain types are downloa
 
 ## Germline sources
 
-- **GENE-DB** (default): weekly snapshots of IMGT/GENE-DB archived at [JamieHeather/genedb-releases](https://github.com/JamieHeather/genedb-releases), one static file per release. Broad species coverage and the canonical IMGT allele names used by ANARCI, IgBLAST and other tools. GENE-DB stores C genes one exon per record, and gracer takes the first exon only (IGH CH1, the IGK/IGL C-REGION, TR EX1), so a C-gene reference ends there. OGRDB's C genes are whole coding sequences. On a C tail longer than the first exon (a full-length heavy chain, say), `c_call` is scored over the first exon from GENE-DB and over the whole tail from OGRDB.
+- **GENE-DB** (default): weekly snapshots of IMGT/GENE-DB archived at [JamieHeather/genedb-releases](https://github.com/JamieHeather/genedb-releases), one static file per release. Broad species coverage and the canonical IMGT allele names used by ANARCI, IgBLAST and other tools. GENE-DB stores C genes one exon per record, and GRACER takes the first exon only (IGH CH1, the IGK/IGL C-REGION, TR EX1), so a C-gene reference ends there. OGRDB's C genes are whole coding sequences. On a C tail longer than the first exon (a full-length heavy chain, say), `c_call` is scored over the first exon from GENE-DB and over the whole tail from OGRDB.
 - **OGRDB**: the AIRR Community's [Open Germline Receptor Database](https://ogrdb.airr-community.org), evidence-based germline sets with monotonic per-set versions for exact pinning. Covers fewer species than GENE-DB, IG loci only: *Homo sapiens*, *Mus musculus*, *Macaca mulatta*, *Oncorhynchus mykiss* (IGH) and *Peromyscus leucopus* as of November 2026; `gracer db list-species` shows the current list. Agreement with GENE-DB on human V calls is ≥98%.
 - **V-QUEST reference**: weekly snapshots of the [IMGT/V-QUEST reference directory](https://www.imgt.org/download/V-QUEST/IMGT_V-QUEST_reference_directory/) archived at [aretasg/vquest-releases](https://github.com/aretasg/vquest-releases). Per-species or per-group FASTAs covering taxa GENE-DB does not (Chondrichthyes, Teleostei, Nonhuman primates). IMGT publishes only the current release; the archive holds earlier ones from its first harvest on.
 
@@ -224,14 +224,14 @@ custom_fasta:
 
 ## Pinning versions
 
-An entry that names no version gets the release this gracer version pins, as presets do: GENE-DB and V-QUEST releases bumped with each gracer release, so the same config on the same gracer builds the same database. `--latest` (`latest=True`) resolves those entries to the newest release instead; an explicit version wins either way. OGRDB versions each germline set on its own, so an unversioned OGRDB entry takes each set's newest version; the lockfile records the set versions used.
+An entry that names no version gets the release this GRACER version pins, as presets do: GENE-DB and V-QUEST releases bumped with each GRACER release, so the same config on the same GRACER builds the same database. `--latest` (`latest=True`) resolves those entries to the newest release instead; an explicit version wins either way. OGRDB versions each germline set on its own, so an unversioned OGRDB entry takes each set's newest version; the lockfile records the set versions used.
 
 - **OGRDB:** `version: N` fetches version N of every germline set; a set that has no version N is skipped with a warning.
 - **GENE-DB:** a global `version: "YYYY-MM-DD"` snapshot, or a `version:` key on one species entry, which overrides the global one.
 - A source block's `version:` also covers what a config's `presets:` list for that source; an entry's own `version:` still wins.
 - **V-QUEST:** `"latest"`, an IMGT release string (`"202631-1"`) or an archive date (`"YYYY-MM-DD"`). Pins go back to the archive's first harvest.
-- GENE-DB and V-QUEST also take the release's full directory name in its archive (`"2026-09-14_GENEDB_202637-7"`, `"2026-08-17_VQUEST_202631-1"`), which is what lockfiles record and what gracer pins. A GENE-DB release pinned that way is found without asking GitHub; a V-QUEST one still takes one API call, to list the release's files, until that listing is in the [download cache](#download-cache); a date, an IMGT release string or `latest` takes one GitHub API call per source to look the directory up (GitHub allows 60 an hour without `GITHUB_TOKEN`).
-- The releases gracer pins are fetched at a fixed commit of their archive (`gracer/germline_db/sources/_pinned.py`), not from its `main` branch, so a release rewritten upstream is never picked up. Any other release (`--latest`, or another one named explicitly) comes from `main`; a lockfile rebuild of one still compares the database hashes it records.
+- GENE-DB and V-QUEST also take the release's full directory name in its archive (`"2026-09-14_GENEDB_202637-7"`, `"2026-08-17_VQUEST_202631-1"`), which is what lockfiles record and what GRACER pins. A GENE-DB release pinned that way is found without asking GitHub; a V-QUEST one still takes one API call, to list the release's files, until that listing is in the [download cache](#download-cache); a date, an IMGT release string or `latest` takes one GitHub API call per source to look the directory up (GitHub allows 60 an hour without `GITHUB_TOKEN`).
+- The releases GRACER pins are fetched at a fixed commit of their archive (`gracer/germline_db/sources/_pinned.py`), not from its `main` branch, so a release rewritten upstream is never picked up. Any other release (`--latest`, or another one named explicitly) comes from `main`; a lockfile rebuild of one still compares the database hashes it records.
 
 ```yaml
 ogrdb:
@@ -282,10 +282,10 @@ v_quest: {}
 
 - `export-lock` writes custom FASTA paths relative to the lockfile when the files sit in its directory or below, so a lockfile committed beside its FASTA files works from any checkout; other paths stay absolute.
 - A rebuild from a lockfile is hashed before it is installed, and a build that reproduces says so. If a hash differs, the build fails, leaves the installed database as it was, and names the cause:
-  - a different gracer version;
+  - a different GRACER version;
   - with matching versions, a custom FASTA or an upstream release that changed, or a different build under the same version number, such as a development checkout between releases;
-  - only `hmm_sha256` differing, with `database_sha256` and the version matching: HMMER's E-value calibration came out a last digit apart on another platform, the lockfile's hash was edited, or the gracer is a different build under the same version number. gracer pins pyhmmer exactly and prints the HMM probabilities with a correctly rounded logarithm rather than the system maths library, so the same germlines through the same gracer give the same file on macOS and Linux, arm64 and x86_64. The calibration (the `STATS` lines) is the exception: it can differ in its last bit between platforms, which rarely changes a printed digit.
-  - only `hmm_sha256` differing, from a lockfile written on Linux by gracer 1.2.0 or earlier: those versions printed the probabilities through the system `logf`, which on Linux can round a last digit differently, so such a lockfile may not reproduce on any platform. `--allow-mismatch` installs the build.
+  - only `hmm_sha256` differing, with `database_sha256` and the version matching: HMMER's E-value calibration came out a last digit apart on another platform, the lockfile's hash was edited, or the GRACER is a different build under the same version number. GRACER pins pyhmmer exactly and prints the HMM probabilities with a correctly rounded logarithm rather than the system maths library, so the same germlines through the same GRACER give the same file on macOS and Linux, arm64 and x86_64. The calibration (the `STATS` lines) is the exception: it can differ in its last bit between platforms, which rarely changes a printed digit.
+  - only `hmm_sha256` differing, from a lockfile written on Linux by GRACER 1.2.0 or earlier: those versions printed the probabilities through the system `logf`, which on Linux can round a last digit differently, so such a lockfile may not reproduce on any platform. `--allow-mismatch` installs the build.
 
   `--allow-mismatch` (`allow_mismatch=True` in Python) installs the new build anyway; the lockfile it writes describes the new build.
 - Older lockfiles: one without `database_sha256` is checked on `hmm_sha256` alone; one with `enabled:` keys (written before sources were switched on by listing species) is still read; one with a `schema_version` other than `1` is refused.
@@ -324,16 +324,16 @@ A shared database should be writable only by whoever builds it: anyone who can w
 - One build at a time writes a database directory: a second build into the same directory, for example from a job array where every job builds on start-up, fails at once saying another build is running. The first installs a complete database. The lock is a file lock, so it has limits: on a network filesystem mounted without lock support (some Lustre and NFS setups) the build warns and runs unlocked, and a few such filesystems accept the lock without enforcing it. On shared cluster storage, run one build at a time.
 - Do not rebuild a database while jobs are numbering with it: a running job keeps what it has loaded, but pool workers it starts later read the new files, so one run could mix two databases. To change a shared database, build into a new directory (`GRACER_DB_DIR`) and point new jobs at it.
 - In Python, numbering after `build_database()` in the same process (a notebook) uses the new database.
-- A build that replaces a database keeps the replaced database's lockfile in `<database dir>/history/`, named by when that database was built (`gracer-build.2026-10-13T09-41-02Z.lock.yml`; by when it was replaced if its lockfile has no date in that form), and prints the command that rebuilds it. Overwriting a database therefore never loses the record of the one earlier results came from. Rebuilding an identical database keeps nothing, and nothing is pruned (each file is a few KB). `gracer db info` shows how many there are. A kept lockfile rebuilds the old database exactly only while its pinned releases are still published and with the gracer version that built it; otherwise the build reports the mismatch and needs `--allow-mismatch`.
+- A build that replaces a database keeps the replaced database's lockfile in `<database dir>/history/`, named by when that database was built (`gracer-build.2026-10-13T09-41-02Z.lock.yml`; by when it was replaced if its lockfile has no date in that form), and prints the command that rebuilds it. Overwriting a database therefore never loses the record of the one earlier results came from. Rebuilding an identical database keeps nothing, and nothing is pruned (each file is a few KB). `gracer db info` shows how many there are. A kept lockfile rebuilds the old database exactly only while its pinned releases are still published and with the GRACER version that built it; otherwise the build reports the mismatch and needs `--allow-mismatch`.
 - A failed build leaves the installed database as it was. The new one is swapped in by a few renames at the very end; if the process dies during them (a kill, a power cut), numbering, the igblast backends, `gracer validate`, `db info` and `db export-lock` refuse the half-swapped database until a build completes, rather than reading germlines or metadata from two builds. The next build first puts the previous database back, so it is kept if that build fails too.
-- A build config is checked for keys gracer does not read (`locus:` for `loci:`, say), which fail the build with the key they most resemble rather than being silently ignored.
+- A build config is checked for keys GRACER does not read (`locus:` for `loci:`, say), which fail the build with the key they most resemble rather than being silently ignored.
 
-## Upgrading gracer
+## Upgrading GRACER
 
-A database built by an older gracer keeps working. When the major version differs (a 1.x database read by gracer 2.x), each run issues a one-time warning, since a new major version may number or annotate differently with the same germlines. To rebuild with the running version from the same germline releases, use the database's own lockfile:
+A database built by an older GRACER keeps working. When the major version differs (a 1.x database read by GRACER 2.x), each run issues a one-time warning, since a new major version may number or annotate differently with the same germlines. To rebuild with the running version from the same germline releases, use the database's own lockfile:
 
 ```bash
 gracer db build --build-config <database dir>/gracer-build.lock.yml --force --allow-mismatch
 ```
 
-The warning prints the full command. `--allow-mismatch` is part of it because a new gracer is not expected to reproduce the old build's hashes; the build still reports whether it did. `gracer db info` shows the version a database was built with.
+The warning prints the full command. `--allow-mismatch` is part of it because a new GRACER is not expected to reproduce the old build's hashes; the build still reports whether it did. `gracer db info` shows the version a database was built with.

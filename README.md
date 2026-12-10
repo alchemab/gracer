@@ -38,16 +38,6 @@ pip install gracer   # Python 3.12 to 3.14
 
 GRACER runs on glibc Linux (x86_64 and arm64) and Apple-silicon macOS. Intel macOS and musl Linux (Alpine) have no numba wheels, so the install fails there. On Windows, use [WSL2](https://learn.microsoft.com/windows/wsl/install).
 
-To run the development version, install from a clone, editable so that `git pull` updates it:
-
-```bash
-git clone https://github.com/alchemab/gracer.git
-cd gracer
-pip install -e .
-```
-
-For tests, linting and other development notes, see [CONTRIBUTING.md](CONTRIBUTING.md).
-
 Then build a germline database, needed once per environment before numbering:
 
 ```bash
@@ -158,7 +148,7 @@ The documentation is also published as a site: <https://alchemab.github.io/grace
 GRACER is maintained by Alchemab Therapeutics as time permits, without a guaranteed level of support. We prioritise fixing bugs, especially ones that give wrong numbering or germline calls, and will also try to answer questions, improve the documentation and consider suggested features.
 
 - Report a bug, ask a question or suggest a feature by [opening an issue](https://github.com/alchemab/gracer/issues) (preferred). For a bug, include `gracer --version`, the `gracer db info` output, the command and a sequence that shows the problem.
-- [Pull requests](https://github.com/alchemab/gracer/pulls) are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup.
+- [Pull requests](https://github.com/alchemab/gracer/pulls) are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup, including running the development version from a clone.
 
 ---
 

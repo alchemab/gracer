@@ -7,14 +7,14 @@
 
 # GRACER: Germline-Resolved Adaptive receptor Characterization Engine for Repertoires
 
-[![PyPI](https://img.shields.io/pypi/v/gracer.svg)](https://pypi.org/project/gracer/)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![CI](https://github.com/alchemab/gracer/actions/workflows/ci.yml/badge.svg)](https://github.com/alchemab/gracer/actions/workflows/ci.yml)
-[![Coverage](https://codecov.io/gh/alchemab/gracer/graph/badge.svg?token=AHMH270RSH)](https://codecov.io/gh/alchemab/gracer)
-[![Python 3.12 | 3.13 | 3.14](https://img.shields.io/badge/python-3.12%20%7C%203.13%20%7C%203.14-blue.svg)](pyproject.toml)
-[![mypy: strict](https://img.shields.io/badge/mypy-strict-blue.svg)](https://mypy.readthedocs.io/en/stable/command_line.html#cmdoption-mypy-strict)
-[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24684485.svg)](https://doi.org/10.5281/zenodo.24684485)
+[![PyPI](https://img.shields.io/pypi/v/gracer.svg?logo=pypi&style=flat-square&maxAge=3600)](https://pypi.org/project/gracer/)
+[![Python Versions](https://img.shields.io/pypi/pyversions/gracer.svg?logo=python&style=flat-square&maxAge=3600)](https://pypi.org/project/gracer/)
+[![CI](https://img.shields.io/github/actions/workflow/status/alchemab/gracer/ci.yml?branch=master&logo=github&style=flat-square&maxAge=300&label=CI)](https://github.com/alchemab/gracer/actions/workflows/ci.yml)
+[![Coverage](https://img.shields.io/codecov/c/gh/alchemab/gracer?logo=codecov&style=flat-square&maxAge=3600)](https://codecov.io/gh/alchemab/gracer)
+[![License](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](LICENSE)
+[![mypy: strict](https://img.shields.io/badge/mypy-strict-blue.svg?style=flat-square)](https://mypy.readthedocs.io/en/stable/command_line.html#cmdoption-mypy-strict)
+[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json&style=flat-square)](https://github.com/astral-sh/ruff)
+[![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.24684485-blue.svg?style=flat-square)](https://doi.org/10.5281/zenodo.24684485)
 
 Numbers antibody, TCR, camelid VHH and shark VNAR variable domains, calls their germline genes and writes AIRR-style output, in one pass.
 

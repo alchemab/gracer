@@ -3,7 +3,7 @@
 GRACER is organised as four verbs:
 
 ```text
-gracer annotate [OPTIONS] [INPUT_FILE]   # number sequences
+gracer annotate [OPTIONS] [INPUT_FILE]   # number, call germlines, extract regions; AIRR output
 gracer renumber [OPTIONS] STRUCTURE      # renumber a PDB / mmCIF structure
 gracer db       {build|add|info|export-lock|init-config|list-species}
 gracer validate                          # run bundled example, verify install
@@ -17,7 +17,7 @@ Tab completion of verbs, flags and choices (e.g. `--scheme <Tab>`) is opt-in: ru
 
 ---
 
-## `gracer annotate`: number sequences
+## `gracer annotate`: number and annotate sequences
 
 ```text
 gracer annotate [OPTIONS] [INPUT_FILE]

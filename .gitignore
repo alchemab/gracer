@@ -76,5 +76,6 @@ ideas/
 # Local analysis scratch (not part of the package)
 /analysis/
 
-# Zensical docs build output
+# Zensical docs build output; docs/index.md is generated from README.md
 /site/
+/docs/index.md

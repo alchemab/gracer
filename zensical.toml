@@ -1,5 +1,6 @@
 # Documentation site, built with Zensical (https://zensical.org) from docs/.
-# Preview: uv run --only-group docs zensical serve
+# The home page, docs/index.md, is generated from README.md. Preview:
+#   python docs/readme_to_index.py && uv run --only-group docs zensical serve
 # Deployed to GitHub Pages by .github/workflows/docs.yml on every push to master.
 [project]
 site_name = "GRACER"
@@ -13,6 +14,7 @@ edit_uri = "edit/master/docs/"
 
 docs_dir = "docs"
 site_dir = "site"
+exclude_docs = "*.py"
 
 extra_css = ["stylesheets/extra.css"]
 

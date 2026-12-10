@@ -125,7 +125,7 @@ The germline HMMs model CDR3 as insertions at the V–J boundary (IMGT state
 residues, far below a typical CDR3 (median ~15 aa), so long junctions cost more
 than the J alignment returns and the alignment drops FR4. At load time gracer
 raises that one transition to 0.93 (`_JUNCTION_II` in
-[hmm.py](../gracer/numbering/hmm.py)), an expected ~14 residues, so CDR3s up to
+[hmm.py](https://github.com/alchemab/gracer/blob/master/gracer/numbering/hmm.py)), an expected ~14 residues, so CDR3s up to
 ~40 aa align natively. It applies to IG chains only: TCR CDR3s are shorter, and
 the same change shifts their CDR3/FWR4 boundary by one position.
 
@@ -212,14 +212,14 @@ species.
 ## Phase 2: Numbering
 
 A batch of state vectors is numbered by a scheme table in one pass of numpy
-operations ([`numbering/schemes/engine.py`](../gracer/numbering/schemes/engine.py)).
+operations ([`numbering/schemes/engine.py`](https://github.com/alchemab/gracer/blob/master/gracer/numbering/schemes/engine.py)).
 IMGT, Chothia, Kabat, Martin and AHo are declared as data in
-[`numbering/schemes/tables.py`](../gracer/numbering/schemes/tables.py), one
+[`numbering/schemes/tables.py`](https://github.com/alchemab/gracer/blob/master/gracer/numbering/schemes/tables.py), one
 table per chain class (`SCHEMES[scheme][chain]`; Chothia, Kabat and Martin have
 heavy and light tables and no TCR entries).
 
 Before any scheme reads the batch, a **junction relayout**
-([`numbering/schemes/junctions.py`](../gracer/numbering/schemes/junctions.py))
+([`numbering/schemes/junctions.py`](https://github.com/alchemab/gracer/blob/master/gracer/numbering/schemes/junctions.py))
 moves an insertion the aligner left in the three framework states at a CDR
 edge into the CDR. This happens where a mutated conserved residue (C104, say)
 lets a CDR residue take its column, which pushes a surplus residue into the
@@ -296,7 +296,7 @@ starting inside CDR1) by length rules that do not know the germline's CDR
 length.
 
 The read's V allele settles both
-([`numbering/germline_layout.py`](../gracer/numbering/germline_layout.py), run
+([`numbering/germline_layout.py`](https://github.com/alchemab/gracer/blob/master/gracer/numbering/germline_layout.py), run
 from `runner/domains.py` before the scheme numbers the domain):
 
 - The read's conserved Cys 23, Trp 41 and Cys 104 are pinned to the allele's
@@ -614,7 +614,7 @@ codons they fall to ≤1.2% on V and light-chain J, and to ~5% on heavy J.
 
 `_pool_width` gives one worker per 1,250 sequences on `hmmer` and per 2,500 on
 `nw`, capped at `ncpu`; a width of 1 means no pool, run serially
-([pool.py](../gracer/runner/pool.py)). Below that a pool costs more than it
+([pool.py](https://github.com/alchemab/gracer/blob/master/gracer/runner/pool.py)). Below that a pool costs more than it
 saves: at 1,000 sequences a full pool was slower than serial. Full width is
 reached at 12,500 sequences (`hmmer`) and 25,000 (`nw`).
 
@@ -672,7 +672,7 @@ unpickling them would otherwise trigger repeated full collections.
 held, and replaces a worker whose initializer raises with another that raises,
 so on its own a run whose worker was killed (most often by the out-of-memory
 killer) or crashed would wait forever. Every pool gracer spawns, numbering and
-formatting alike, is a `_WatchedPool` ([pool.py](../gracer/runner/pool.py)):
+formatting alike, is a `_WatchedPool` ([pool.py](https://github.com/alchemab/gracer/blob/master/gracer/runner/pool.py)):
 while it waits for results it checks every 0.5 s that each worker it has
 started is still alive, and raises `WorkerError` with the worker's exit code or
 signal on the first that is not. gracer's workers never exit on their own, so
@@ -712,7 +712,7 @@ AIRR output from a path, streams internally.
 and `nw` backends it drives the same streaming loop in a rows mode: each pool
 worker builds the AIRR column batches for its chunk (`output.columns.Columns`)
 rather than returning `SequenceResult`s for the parent to turn into rows.
-[parallel_writer.py](../gracer/output/parallel_writer.py) only merges the
+[parallel_writer.py](https://github.com/alchemab/gracer/blob/master/gracer/output/parallel_writer.py) only merges the
 batches' column bookkeeping and spills the compressed batches; once numbering
 finishes, it terminates the numbering pool and formats the batches back in a
 fresh pool of the same width. Formatting runs in a pool because, serial on the

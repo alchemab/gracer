@@ -75,3 +75,6 @@ ideas/
 
 # Local analysis scratch (not part of the package)
 /analysis/
+
+# Zensical docs build output
+/site/

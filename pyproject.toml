@@ -42,6 +42,9 @@ keywords = [
     "VNAR",
     "numbering",
     "annotation",
+    "AIRR",
+    "immunoinformatics",
+    "bioinformatics",
 ]
 dependencies = [
     "biopython>=1.83",
@@ -81,9 +84,18 @@ dev = ["pytest>=9.0.3", "pytest-cov>=7", "mypy>=2.0", "ruff==0.17.0", "pandas-st
 
 [project.urls]
 Homepage = "https://github.com/alchemab/gracer"
+Documentation = "https://alchemab.github.io/gracer/"
+Changelog = "https://github.com/alchemab/gracer/releases"
+Issues = "https://github.com/alchemab/gracer/issues"
 
 [project.scripts]
 gracer = "gracer.cli.__main__:main"
+
+[dependency-groups]
+# The documentation site (zensical.toml). A group, not an extra, so it stays out
+# of published metadata. Pinned exactly: Zensical is pre-1.0 and its output and
+# config can change between releases.
+docs = ["zensical==0.1.6"]
 
 [tool.uv]
 # uv.lock does not lock build requirements, so pin setuptools for `uv sync`

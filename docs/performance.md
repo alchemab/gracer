@@ -56,4 +56,4 @@ immunum has no call that returns numbering and regions together, so its region t
 
 GRACER's peak is flat from 50,000 sequences, once the pool is full; below that it is the heaviest of these tools, the cost of its worker pool. AntPack and immunum grow with the input and pass both GRACER backends by 100,000 at 10 cores; with more cores the pool is larger, so they pass later. immunum's streaming route levels off from 500,000 sequences, at 2.6–2.9 GB. `annotate()`, which also writes the AIRR file, peaks up to 92 MB above `stream()` (`hmmer`) or 51 MB (`nw`, 1,020–1,039 MB from 50,000).
 
-To reproduce, see [benchmarks/performance/README.md](../benchmarks/performance/README.md).
+To reproduce, see [benchmarks/performance/README.md](https://github.com/alchemab/gracer/blob/master/benchmarks/performance/README.md).

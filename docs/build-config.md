@@ -198,7 +198,7 @@ When most of a species/chain set's V alleles miss either conserved Cys, or (for 
 
 The seed is fixed, so a lockfile rebuilds the same database whatever else it contains.
 
-V references that stop before IMGT 104 are dropped from the HMM and the germline references (`format_v_genes` in [formatting.py](../gracer/germline_db/alignments/formatting.py)), so they are never called. A read from one of them is called as the nearest complete allele, and the differences are reported as mutations. The build prints which alleles it dropped.
+V references that stop before IMGT 104 are dropped from the HMM and the germline references (`format_v_genes` in [formatting.py](https://github.com/alchemab/gracer/blob/master/gracer/germline_db/alignments/formatting.py)), so they are never called. A read from one of them is called as the nearest complete allele, and the differences are reported as mutations. The build prints which alleles it dropped.
 
 ## Custom FASTA files
 

@@ -136,6 +136,8 @@ gracer db build --build-config gracer-build.lock.yml   # rebuilds the identical 
 
 ## Documentation
 
+The documentation is also published as a site: <https://alchemab.github.io/gracer/>.
+
 | Topic | File |
 | --- | --- |
 | CLI reference | [docs/cli-reference.md](docs/cli-reference.md) |

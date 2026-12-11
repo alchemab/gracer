@@ -84,7 +84,7 @@ The database lives in the `gracer-db` volume, so it is kept between runs and thr
 
 ## Quick start
 
-To try GRACER without installing it, open the [quickstart notebook in Colab](https://colab.research.google.com/github/alchemab/gracer/blob/master/examples/quickstart.ipynb). It numbers therapeutic antibodies, an OAS repertoire from amino-acid and nucleotide reads, and a PDB structure.
+To try GRACER without installing it, open the [quickstart notebook in Colab](https://colab.research.google.com/github/alchemab/gracer/blob/master/examples/quickstart.ipynb). It numbers therapeutic antibodies, an OAS repertoire from amino-acid and nucleotide reads, and a PDB structure, and shows how to make the analysis reproducible with the database lockfile.
 
 **Number sequences from a file:**
 

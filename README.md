@@ -8,6 +8,7 @@
 # GRACER: Germline-Resolved Adaptive receptor Characterization Engine for Repertoires
 
 [![PyPI](https://img.shields.io/pypi/v/gracer.svg?logo=pypi&style=flat-square&maxAge=3600)](https://pypi.org/project/gracer/)
+[![Bioconda](https://img.shields.io/conda/vn/bioconda/gracer.svg?logo=anaconda&label=bioconda&style=flat-square&maxAge=3600)](https://anaconda.org/bioconda/gracer)
 [![Python Versions](https://img.shields.io/pypi/pyversions/gracer.svg?logo=python&style=flat-square&maxAge=3600)](https://pypi.org/project/gracer/)
 [![CI](https://img.shields.io/github/actions/workflow/status/alchemab/gracer/ci.yml?branch=master&logo=github&style=flat-square&maxAge=300&label=CI)](https://github.com/alchemab/gracer/actions/workflows/ci.yml)
 [![Coverage](https://img.shields.io/codecov/c/gh/alchemab/gracer?logo=codecov&style=flat-square&maxAge=3600)](https://codecov.io/gh/alchemab/gracer)
@@ -34,7 +35,8 @@ Input is amino-acid sequences, or nucleotide reads with `--nucleotide`, which tr
 ## Installation
 
 ```bash
-pip install gracer   # Python 3.12 to 3.14
+pip install gracer                                 # Python 3.12 to 3.14
+conda install -c conda-forge -c bioconda gracer   # or from Bioconda
 ```
 
 GRACER runs on glibc Linux (x86_64 and arm64) and Apple-silicon macOS. Intel macOS and musl Linux (Alpine) have no numba wheels, so the install fails there. On Windows, use [WSL2](https://learn.microsoft.com/windows/wsl/install).

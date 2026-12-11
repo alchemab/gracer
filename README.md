@@ -16,6 +16,7 @@
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json&style=flat-square)](https://github.com/astral-sh/ruff)
 [![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.24684485-blue.svg?style=flat-square)](https://doi.org/10.5281/zenodo.24684485)
 [![Docs](https://img.shields.io/badge/docs-alchemab.github.io%2Fgracer-blue.svg?style=flat-square)](https://alchemab.github.io/gracer/)
+[![Open in Colab](https://img.shields.io/badge/Open%20in-Colab-F9AB00.svg?logo=googlecolab&style=flat-square)](https://colab.research.google.com/github/alchemab/gracer/blob/master/examples/quickstart.ipynb)
 
 Numbers antibody, TCR, camelid VHH and shark VNAR variable domains, calls their germline genes and writes AIRR-style output, in one pass. **Documentation: <https://alchemab.github.io/gracer/>**
 
@@ -82,6 +83,8 @@ The database lives in the `gracer-db` volume, so it is kept between runs and thr
 ---
 
 ## Quick start
+
+To try GRACER without installing it, open the [quickstart notebook in Colab](https://colab.research.google.com/github/alchemab/gracer/blob/master/examples/quickstart.ipynb). It numbers therapeutic antibodies, an OAS repertoire from amino-acid and nucleotide reads, and a PDB structure.
 
 **Number sequences from a file:**
 

@@ -562,7 +562,11 @@ def _build_hmms(tmpdir: Path, plan: _SourcePlan) -> None:
     _write_hmms(hmms, hmm_file_path)
 
     _report("[bold cyan]\\[4/5][/bold cyan] Pressing HMM database...")
-    pyhmmer.hmmer.hmmpress(hmms, str(hmm_file_path))
+    # Press the models read back from the text, not the in-memory ones: the
+    # runtime loads the pressed copy, the lockfile's hmm_sha256 pins the text,
+    # and only the text has its probabilities rounded (_write_hmms).
+    with pyhmmer.plan7.HMMFile(hmm_file_path, db=False) as hmm_file:
+        pyhmmer.hmmer.hmmpress(list(hmm_file), str(hmm_file_path))
 
 
 def _summarise(tmpdir: Path, fetched: _Fetched) -> list[dict[str, Any]]:

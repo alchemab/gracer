@@ -1753,6 +1753,30 @@ class TestSharedDatabaseDirectory:
             notices._warn_shared_db.cache_clear()
 
 
+class TestPressedHmmsMatchTheText:
+    """The runtime loads the pressed copy, and the lockfile's hmm_sha256 pins
+    the text, so the build must press the models the text holds, rounded
+    probabilities and printed calibration included, not the in-memory ones."""
+
+    def test_pressed_models_equal_the_text(self):
+        import numpy as np
+        import pyhmmer
+
+        path = HMM_DIR / "germline.hmm"
+        with pyhmmer.plan7.HMMFile(path) as f:
+            assert f.is_pressed()
+            pressed = list(f)
+        with pyhmmer.plan7.HMMFile(path, db=False) as f:
+            text = list(f)
+        assert [h.name for h in pressed] == [h.name for h in text]
+        for got, want in zip(pressed, text, strict=True):
+            for field in ("match_emissions", "insert_emissions", "transition_probabilities"):
+                np.testing.assert_array_equal(
+                    np.asarray(getattr(got, field)), np.asarray(getattr(want, field)), field
+                )
+            assert got.evalue_parameters.as_vector() == want.evalue_parameters.as_vector()
+
+
 class TestBuildForgetsTheReplacedDatabase:
     """A build replaces the database on disk; numbering in the same process
     (a notebook) must then read the new one, not what it cached."""

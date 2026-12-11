@@ -26,6 +26,7 @@ Usage (from benchmarks/, with the comparison tools installed):
 
 from __future__ import annotations
 
+import multiprocessing
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -121,7 +122,12 @@ def run_gracer(
     chunk = max(1, len(seqs) // (NCPU * 8) + 1)
     chunks = [(seqs[i : i + chunk], backend, nucleotide) for i in range(0, len(seqs), chunk)]
     init = None if tuned else _disable_retune
-    with ProcessPoolExecutor(max_workers=NCPU, initializer=init) as pool:
+    # Previous tools can initialize native threads; avoid forking that state.
+    with ProcessPoolExecutor(
+        max_workers=NCPU,
+        initializer=init,
+        mp_context=multiprocessing.get_context("spawn"),
+    ) as pool:
         rows = [row for part in pool.map(_number_chunk, chunks) for row in part]
     return pd.DataFrame(rows, columns=["cdr3_aa", "fwr4_aa"])
 

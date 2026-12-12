@@ -23,7 +23,7 @@ Numbers antibody, TCR, camelid VHH and shark VNAR variable domains, calls their 
 
 Input is amino-acid sequences, or nucleotide reads with `--nucleotide`, which translates each read in its six frames and numbers the best one ([nucleotide input](docs/nucleotide-input.md)). The optional [IgBLAST backend](docs/igblast.md) (`--backend igblastn`) aligns nucleotides instead, for nucleotide identities and frameshift-aware calls, but does not number.
 
-- **Numbering** in IMGT, Chothia, Kabat, Martin and AHo, with CDR/FWR regions under any of seven CDR definitions (IMGT, Kabat, Chothia, AbM, Contact, North, …), for every domain of a construct (scFv, bispecific, tandem)
+- **Numbering** in IMGT, Chothia, Kabat, Martin and AHo, with CDR/FWR regions under any of seven CDR definitions (IMGT, Kabat, Chothia, legacy Chothia, AbM, Contact and North), for every domain of a construct (scFv, bispecific, tandem)
 - **Germline calls**: V and J (D and C optional) with identities, mismatches and per-position mutation lists, against a germline database you build from pinned IMGT/GENE-DB, OGRDB or IMGT/V-QUEST releases, or your own FASTA, and reproduce from a lockfile
 - **AIRR rearrangement output** (amino-acid subset) as TSV, CSV or Parquet, or a pandas DataFrame; `--airr-strict` writes every required column so files pass AIRR validation
 - **Fast, bounded memory**: ~27,000 sequences per second with HMMER3 and ~43,000 with the profile Needleman–Wunsch backend on a 10-core laptop, 32× and 52× faster than ANARCI ([benchmarks](docs/performance.md#benchmarks)); streaming keeps memory flat whatever the input size (about 1 GB at 10 cores)

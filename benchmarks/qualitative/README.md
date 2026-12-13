@@ -59,6 +59,7 @@ which change.
 | `long_cdr3_failure_rate.py` | HMM truncation rate at swept I→I junction values | Supplementary Section S3 |
 | `scheme_fidelity.py` | Per-scheme match vs ANARCI on the therapeutic mAbs in `tests/anarci_output/` | Supplementary Section S2 |
 | `scheme_concordance.py` | Exact and per-position agreement with ANARCI in all five schemes on the `paired` chains `compare.py` numbers, GRACER-HMMER and GRACER-NW (needs ANARCI) | Supplementary Section S2 |
+| `scheme_invariants.py` | Scheme invariants (label order, residues, insertion sites, conserved anchors, region bounds, span, idempotence) in all five schemes on OAS heavy, kappa and lambda reads from the CDR3-length and truncation tails; no reference tool | not reported in the paper |
 | `germline_numbering_audit.py` | Test A: numbering of every shipped IGHV germline vs IMGT's own gapping | not reported in the paper |
 | `mutated_cdr2_audit.py` | Test B: CDR2 gap pattern on somatically mutated sequences vs their germline | not reported in the paper |
 | `cdr2_disagreement_audit.py` | CDR2 gap pattern on the OAS heavy sequences where the tools disagree, scored against the called germline | regression check, not in the paper |

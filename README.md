@@ -9,6 +9,7 @@
 
 [![PyPI](https://img.shields.io/pypi/v/gracer.svg?logo=pypi&style=flat-square&maxAge=3600)](https://pypi.org/project/gracer/)
 [![Bioconda](https://img.shields.io/conda/vn/bioconda/gracer.svg?logo=anaconda&label=bioconda&style=flat-square&maxAge=3600)](https://anaconda.org/bioconda/gracer)
+[![bio.tools](https://img.shields.io/badge/bio.tools-gracer-blue.svg?style=flat-square)](https://bio.tools/gracer)
 [![Python Versions](https://img.shields.io/pypi/pyversions/gracer.svg?logo=python&style=flat-square&maxAge=3600)](https://pypi.org/project/gracer/)
 [![CI](https://img.shields.io/github/actions/workflow/status/alchemab/gracer/ci.yml?branch=master&logo=github&style=flat-square&maxAge=300&label=CI)](https://github.com/alchemab/gracer/actions/workflows/ci.yml)
 [![Coverage](https://img.shields.io/codecov/c/gh/alchemab/gracer?logo=codecov&style=flat-square&maxAge=3600)](https://codecov.io/gh/alchemab/gracer)

@@ -8,6 +8,8 @@
 | Martin | IG only | Enhanced Chothia; framework insertion positions differ from Chothia |
 | AHo | All (IG + TR) | 149 positions; insertion codes only for loops longer than AHo provides for |
 
+There is no per-scheme HMM, and no scheme is converted from another's output. Every domain is aligned once, to IMGT-frame states. Each scheme, IMGT included, then labels that alignment with its own state map and length rules ([how it works](how_it_works.md#phase-2-numbering)).
+
 ## Region boundaries
 
 A numbering scheme says where each residue sits; a CDR definition says which

@@ -267,6 +267,28 @@ def test_insertion_after_leading_deletions_is_labelled_as_on_the_full_path(schem
     assert labels(()) == labels(range(1, deleted[0]))
 
 
+# ── FW1 insertion site before the read's first residue ────────────────────────
+
+
+@pytest.mark.offline
+@pytest.mark.parametrize("scheme", ["chothia", "kabat", "martin", "aho"])
+def test_fw1_insertion_is_labelled_as_on_the_full_read_whatever_the_start(scheme):
+    """A heavy chain filling IMGT 10, read from any state up to 10: each
+    residue keeps the label the full read gives it. A read starting past the
+    FW1 insertion site (Kabat/Chothia H6) used to keep the aligner's labels,
+    putting the insertion on 9A and shifting the residues before it."""
+    seq = "ACDEFGHIKLMNPQRSTVWY"
+
+    def labels(first):
+        sv = StateVector.from_pairs([((s, "m"), s - first) for s in range(first, 21)])
+        numbering, _s, _e = _number(sv, seq[first - 1 :], scheme, "H")
+        return [p for p, aa in numbering if aa != "-"]
+
+    full = labels(1)
+    for first in range(2, 11):
+        assert labels(first) == full[first - 1 :], first
+
+
 # ── Chothia light FW3 ─────────────────────────────────────────────────────────
 
 

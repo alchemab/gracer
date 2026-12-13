@@ -239,7 +239,9 @@ Every scheme is then the same two steps:
      shortens, with extra residues inserted on one anchor (Chothia H CDR3 on
      100, Kabat L CDR1 on 27, every AHo CDR).
    - `FromStart`: the same, counted from wherever the alignment starts (the
-     FW1 rules), so an N-terminal truncation is not read as a deletion.
+     FW1 rules), so an N-terminal truncation is not read as a deletion. A
+     read that starts past the insertion site takes the labels a full read
+     gives the same residues (Kabat H 6A 7 8 9, not 7 8 9 9A).
    - `Symmetric`: the IMGT CDRs, filled from both ends with insertions either
      side of the centre.
 

@@ -101,6 +101,15 @@ def _rule_labels(rule: Rule, length: int, start: int) -> _Outcome:
             return _DECLINE
         return _symmetric_labels(length, maxlength, rule.first, rule.last + 1)
     if isinstance(rule, FromStart):
+        if start > rule.insert_at and length > rule.last - start + 1:
+            # The insertion site lies before the read's first residue. Label
+            # the residues as the tail of the whole region, so they take the
+            # labels a read from position 1 gives them (Kabat H 6A 7 8 9, not
+            # 7 8 9 9A).
+            whole = _anchored_labels(
+                tuple(range(1, rule.last + 1)), rule.insert_at, None, length + start - 1
+            )
+            return whole if isinstance(whole, str) else whole[-length:]
         gf = rule.gap_first
         order = ((gf,) if gf is not None and start <= gf <= rule.last else ()) + tuple(
             p for p in range(start, rule.last + 1) if p != gf

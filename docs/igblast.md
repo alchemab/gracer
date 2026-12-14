@@ -21,6 +21,8 @@ GRACER can hand alignment to [NCBI IgBLAST](https://ncbi.github.io/igblast/) ins
 
    A first database is built as usual, e.g. `gracer db build --preset antibody`. (`--preset antibody --force` on an installed database replaces it with human IG alone.)
 
+   To run IgBLAST yourself on these databases, for Change-O or another AIRR pipeline, see [Nucleotide germlines for other tools](build-config.md#nucleotide-germlines-for-other-tools). It covers the IMGT-gapped germline FASTA that every build writes beside them.
+
 ## Usage
 
 ```bash

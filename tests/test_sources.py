@@ -770,7 +770,7 @@ class TestWriteFastas:
         """The fetched FASTAs were written and read in the locale's encoding,
         so on Windows a header character the code page lacks failed the build."""
         from gracer.germline_db._imgt import make_header
-        from gracer.germline_db.alignments.formatting import read_alignment, read_nt_alignment
+        from gracer.germline_db.alignments.formatting import read_alignment, read_nt_records
 
         header = make_header("XαÐ", "IGHV1-2*01", "Homo sapiens", "F", "V-REGION")
         _write_bucket_dir({("Homo_sapiens", "H", "V"): [(header, "MKVS")]}, tmp_path, "fasta")
@@ -781,8 +781,8 @@ class TestWriteFastas:
         assert read_alignment(fasta, region_name="V-REGION") == {
             ("Homo sapiens", "IGHV1-2*01"): "MKVS"
         }
-        assert read_nt_alignment(tmp_path / "fasta_nt" / "Homo_sapiens_HV.fasta") == {
-            ("Homo_sapiens", "IGHV1-2*01"): "ATG"
+        assert read_nt_records(tmp_path / "fasta_nt" / "Homo_sapiens_HV.fasta") == {
+            ("Homo_sapiens", "IGHV1-2*01"): (header, "ATG")
         }
 
 
@@ -1931,7 +1931,12 @@ class TestPinnedReleases:
             def json(self) -> dict[str, object]:
                 return {"tree": [{"type": "blob", "path": "H/IG/IGHV.fasta.gz"}]}
 
-        monkeypatch.setattr(vquest.session, "get", lambda url, **k: seen.append(url) or _Resp())
+        # On the class: monkeypatch "restores" an instance attribute it added
+        # by setting the original bound method on the instance, which then
+        # shadowed every later test's mock.patch("requests.Session.get").
+        monkeypatch.setattr(
+            type(vquest.session), "get", lambda self, url, **k: seen.append(url) or _Resp()
+        )
         monkeypatch.setenv("GRACER_CACHE_DIR", "")
         vquest.list_release_files.cache_clear()
         try:

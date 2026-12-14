@@ -201,6 +201,33 @@ The seed is fixed, so a lockfile rebuilds the same database whatever else it con
 
 V references that stop before IMGT 104 are dropped from the HMM and the germline references (`format_v_genes` in [formatting.py](https://github.com/alchemab/gracer/blob/master/gracer/germline_db/alignments/formatting.py)), so they are never called. A read from one of them is called as the nearest complete allele, and the differences are reported as mutations. The build prints which alleles it dropped.
 
+## Nucleotide germlines for other tools
+
+Every build also writes the nucleotide V, D and J germlines it holds as plain FASTA, for tools that read an IMGT-gapped germline reference, such as [Change-O](https://changeo.readthedocs.io/). They are in the database directory (`gracer db info` prints its path), one directory per species:
+
+```text
+germlines/gracer/Homo_sapiens/IGHV.fasta  IGHD.fasta  IGHJ.fasta  IGKV.fasta  IGKJ.fasta ...
+germlines/source/Homo_sapiens/...
+```
+
+- V genes are IMGT-gapped, with `...` for each empty IMGT codon. D and J genes are ungapped, as in IMGT's own files.
+- They are the alleles `database.json` holds, after the same filters. Each V ungaps to the sequence in the `igblastn` database.
+- Headers follow IMGT's layout, with the allele in the second field: `GENEDB|IGHV1-2*02|Homo sapiens|F|V-REGION|...`.
+- A species has its own directory because species share allele names, and Change-O keys germlines by name alone.
+
+The two trees differ only in how V genes are gapped:
+
+- `gracer/` gaps each V as GRACER's own amino-acid germlines are. These differ from the source only in sets the build re-gapped ([above](#germlines-gapped-outside-the-imgt-frame)), and there they put the conserved Cys back at IMGT 104.
+- `source/` keeps each V's gapping as its source published it.
+
+Use `gracer/` unless you need to match another tool that reads the source's files. Change-O's MakeDb, for one, expects the conserved Cys at nucleotide 310. It rejects every read from a set whose source gapping moves it, such as mouse TRAV in IMGT/GENE-DB.
+
+Some alleles keep their source gapping in `gracer/` too. The build names them. They fill an insertion column the re-gapping drops, so their codons do not fit. A V that two chains share (TRAVx/DVy, in TRA and TRD) is gapped as in TRA in both files.
+
+[Using GRACER with Change-O](changeo.md) runs IgBLAST, MakeDb and CreateGermlines against these files, and covers what Change-O cannot read (OGRDB's temporary labels).
+
+The files are rebuilt with the rest of the database. The lockfile does not hash them: they follow from the same pinned sources as `database.json`.
+
 ## Custom FASTA files
 
 `custom_fasta` adds your own germlines, one entry per FASTA file. Use `sequence_type: nt` for nucleotide or `aa` for amino acid; omit it to auto-detect:

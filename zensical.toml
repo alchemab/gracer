@@ -28,6 +28,7 @@ nav = [
     { "Nucleotide input" = "nucleotide-input.md" },
     { "Customising the build" = "build-config.md" },
     { "IgBLAST backends" = "igblast.md" },
+    { "Using GRACER with Change-O" = "changeo.md" },
   ] },
   { "Background" = [
     { "How it works" = "how_it_works.md" },

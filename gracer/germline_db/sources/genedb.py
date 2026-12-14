@@ -447,8 +447,8 @@ def _accumulate_buckets(
     chains: frozenset[str] | None = None,
 ) -> None:
     """Parse *nt_fasta_text* and accumulate matching records into *aa_buckets*
-    and, when given, the ungapped NT records into *nt_buckets* (D genes as one
-    forward record there, not six frames). *carried*, when given, collects
+    and, when given, the NT records into *nt_buckets* (V genes IMGT-gapped, J
+    and D ungapped, D as one forward record there, not six frames). *carried*, when given, collects
     every label the release could be asked for (see :func:`matching_labels`);
     *chains* are passed on to :func:`_classify_record`.
 
@@ -484,7 +484,10 @@ def _accumulate_buckets(
                         f"{c.gene_type}-REGION",
                         c.partial,
                     )
-                    nt_buckets.setdefault(key, []).append((nt_header, ungapped))
+                    # V keeps IMGT's gapping for germlines/ (nt_germlines);
+                    # the formatter strips it for database.json.
+                    nt = raw_nt if c.gene_type == "V" else ungapped
+                    nt_buckets.setdefault(key, []).append((nt_header, nt))
 
     untranslated: list[str] = []
     for c, raw_nt in c_records:

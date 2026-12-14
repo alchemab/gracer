@@ -48,7 +48,7 @@ from .._imgt import (
     valid_allele_name,
 )
 from ..builder._common import _examples, _report, _warn
-from . import regap
+from . import nt_germlines, regap
 from .regap import Alignments, GeneDict
 
 # Known species in a fixed order, ahead of any other species found in fasta/
@@ -301,12 +301,13 @@ def putative_alignments(
     return alignments
 
 
-def read_nt_alignment(
+def read_nt_records(
     input_file: str | Path,
     exclude_pseudogenes: bool = False,
     exclude_partial: str = "none",
-) -> GeneDict:
-    """Read ungapped NT sequences from a fasta_nt/ FASTA file.
+) -> nt_germlines.NtRecords:
+    """Read a fasta_nt/ FASTA file as its source wrote it: V genes IMGT-gapped
+    where the source gaps them, D and J ungapped.
 
     Headers follow the OGRDB/GENEDB pipe-delimited format:
         >SOURCE|allele|species label|functional|region|...
@@ -314,9 +315,10 @@ def read_nt_alignment(
     *exclude_pseudogenes* and *exclude_partial* drop the records they drop
     from the amino-acid germlines (see :func:`._imgt.excluded_by_filters`).
 
-    Returns {(species_key, allele): ungapped_nt_seq}.
+    Returns {(species_key, allele): (header, nt_seq)}, records with no
+    nucleotides left out.
     """
-    records: GeneDict = {}
+    records: nt_germlines.NtRecords = {}
     with open(input_file, encoding="utf-8") as fh:
         for title, nt in parse_fasta(fh):
             fields = dict(zip(IMGT_FIELDS, title.split("|")))
@@ -326,9 +328,8 @@ def read_nt_alignment(
                 continue
             allele = fields["allele"].strip()
             species_key = label_to_key(fields["species"].strip())
-            nt_seq = nt.replace(".", "").replace("-", "")
-            if nt_seq:
-                records[(species_key, allele)] = nt_seq
+            if nt.replace(".", "").replace("-", ""):
+                records[(species_key, allele)] = (title, nt)
     return records
 
 
@@ -579,6 +580,8 @@ def main(
     v_nt_alignments: Alignments = {}
     j_nt_alignments: Alignments = {}
     d_nt_alignments: Alignments = {}
+    # The same records as read, V genes gapped, for the germlines/ trees.
+    nt_records: dict[tuple[str, str, str], nt_germlines.NtRecords] = {}
 
     if fasta_nt_path.is_dir():
         all_chain_species = [(sp, ct) for sp in ig_species for ct in "HKL"] + [
@@ -594,13 +597,17 @@ def main(
             ):
                 nt_file = fasta_nt_path / f"{species}_{chain_type}{gene_type}.fasta"
                 if nt_file.is_file():
-                    genes = read_nt_alignment(
+                    records = read_nt_records(
                         nt_file,
                         exclude_pseudogenes=exclude_pseudogenes,
                         exclude_partial=exclude_partial,
                     )
-                    if genes:
-                        storage[(species, chain_type)] = genes
+                    if records:
+                        nt_records[(species, chain_type, gene_type)] = records
+                        storage[(species, chain_type)] = {
+                            key: nt.replace(".", "").replace("-", "")
+                            for key, (_, nt) in records.items()
+                        }
                         loaded.append(gene_type)
             if loaded:
                 nt_found.append((species, chain_type))
@@ -627,6 +634,13 @@ def main(
         d_nt=d_nt_alignments or None,
         j_cdr3=j_cdr3 or None,
         curated_path=curated_path,
+    )
+
+    nt_germlines.write(
+        base / "germlines",
+        nt_records,
+        all_valignments,
+        {"V": v_nt_alignments, "J": j_nt_alignments, "D": d_nt_alignments},
     )
 
     alignments = putative_alignments(valignments, jalignments)

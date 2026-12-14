@@ -142,7 +142,12 @@ def main() -> None:
                         seqs, assign_germline=True, assign_d_gene=True, assign_c_gene=True, **kw
                     )
                     rows = [
-                        (i, r.top_score, r.unnumbered_domains, [row_of(d) for d in r.domains])
+                        (
+                            i,
+                            None if args.numbering_only else r.top_score,
+                            r.unnumbered_domains,
+                            [row_of(d) for d in r.domains],
+                        )
                         for i, r in enumerate(results)
                     ]
                     key = f"{dataset}/{backend}/{scheme}/{label}"

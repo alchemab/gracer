@@ -223,18 +223,7 @@ Use `gracer/` unless you need to match another tool that reads the source's file
 
 Some alleles keep their source gapping in `gracer/` too. The build names them. They fill an insertion column the re-gapping drops, so their codons do not fit. A V that two chains share (TRAVx/DVy, in TRA and TRD) is gapped as in TRA in both files.
 
-With IgBLAST and Change-O, point `MakeDb` and `CreateGermlines` at the species' directory. GRACER's `igblastn` database prefixes each gene with its species (`Homo_sapiens_IGHV1-2*02`); Change-O reads the allele name from that and finds it in the directory:
-
-```bash
-DB=/path/from/gracer-db-info
-igblastn -germline_db_V $DB/igblast_nt/V -germline_db_D $DB/igblast_nt/D -germline_db_J $DB/igblast_nt/J \
-    -auxiliary_data $DB/igblast_nt/auxiliary.txt -organism human -ig_seqtype Ig -domain_system imgt \
-    -outfmt '7 std qseq sseq btop' -query reads.fasta -out reads.fmt7
-MakeDb.py igblast -i reads.fmt7 -s reads.fasta -r $DB/germlines/gracer/Homo_sapiens --extended
-CreateGermlines.py -d reads_db-pass.tsv -r $DB/germlines/gracer/Homo_sapiens -g dmask
-```
-
-Change-O reads allele names with a pattern that expects IMGT nomenclature. It cannot read OGRDB's temporary labels, such as every mouse IGKV in the C57BL/6J set (`IGKV-32WP`): MakeDb leaves those reads without a V call and fails them. CreateGermlines has no option to take names as they are, so for those loci use GENE-DB or V-QUEST germlines with Change-O.
+[Using GRACER with Change-O](changeo.md) runs IgBLAST, MakeDb and CreateGermlines against these files, and covers what Change-O cannot read (OGRDB's temporary labels).
 
 The files are rebuilt with the rest of the database. The lockfile does not hash them: they follow from the same pinned sources as `database.json`.
 

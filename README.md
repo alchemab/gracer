@@ -147,6 +147,7 @@ The documentation is also published as a site: <https://alchemab.github.io/grace
 | Customising the build | [docs/build-config.md](docs/build-config.md) |
 | Output format (AIRR TSV columns, conformance scope) | [docs/output-format.md](docs/output-format.md) |
 | IgBLAST | [docs/igblast.md](docs/igblast.md) |
+| Using GRACER with Change-O | [docs/changeo.md](docs/changeo.md) |
 | Score thresholds | [docs/score_threshold_calibration.md](docs/score_threshold_calibration.md) |
 | Performance and benchmarks | [docs/performance.md](docs/performance.md) |
 | How it works | [docs/how_it_works.md](docs/how_it_works.md) |

@@ -1931,7 +1931,12 @@ class TestPinnedReleases:
             def json(self) -> dict[str, object]:
                 return {"tree": [{"type": "blob", "path": "H/IG/IGHV.fasta.gz"}]}
 
-        monkeypatch.setattr(vquest.session, "get", lambda url, **k: seen.append(url) or _Resp())
+        # On the class: monkeypatch "restores" an instance attribute it added
+        # by setting the original bound method on the instance, which then
+        # shadowed every later test's mock.patch("requests.Session.get").
+        monkeypatch.setattr(
+            type(vquest.session), "get", lambda self, url, **k: seen.append(url) or _Resp()
+        )
         monkeypatch.setenv("GRACER_CACHE_DIR", "")
         vquest.list_release_files.cache_clear()
         try:

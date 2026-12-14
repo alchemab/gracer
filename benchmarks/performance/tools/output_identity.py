@@ -114,6 +114,13 @@ def main() -> None:
         help="species filters to run (leave out 'human' on a database without it)",
     )
     parser.add_argument(
+        "--schemes",
+        nargs="+",
+        default=list(_SCHEMES),
+        choices=["imgt", "chothia", "kabat", "martin", "aho"],
+        help="numbering schemes to run (default: imgt kabat aho)",
+    )
+    parser.add_argument(
         "--numbering-only",
         action="store_true",
         help="hash numbering alone, one short hash per sequence (see the module docstring)",
@@ -135,7 +142,7 @@ def main() -> None:
             _tcr_germline(args.n) if dataset == "tcr_germline" else load_sequences(dataset, args.n)
         )
         for backend in ("hmmer", "nw"):
-            for scheme in _SCHEMES:
+            for scheme in args.schemes:
                 for label, filt in (f for f in _FILTERS if f[0] in args.filters):
                     kw = dict(scheme=scheme, backend=backend, ncpu=args.ncpu, **filt)
                     results = gracer.number(

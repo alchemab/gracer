@@ -173,5 +173,42 @@ class TestRegap:
         assert out[("Homo_sapiens", "H")] is all_v[("Homo_sapiens", "H")]
         assert report == ["Macaca_mulatta H: re-gapped 1 of 1 V alleles"]
 
+    def test_trav_dv_in_trd_takes_tra_gapping_and_leaves_trd_genes_alone(self):
+        # Mouse TRD in GENE-DB: most of its V genes are TRAVx/DVy, carrying
+        # TRA's insertion columns. Judged with them, the whole set was
+        # re-gapped, moving the gaps of TRD genes IMGT had in frame.
+        sp = "Mus_musculus"
+        shifted = _insertion_columns(_IGHV1_2, (8, 84))
+        tra = {(sp, f"TRAV{i}*01"): shifted for i in range(20)}
+        for column, residue in ((8, "P"), (85, "R")):
+            filled = list(shifted)
+            filled[column] = residue
+            tra[(sp, f"TRAV-ins{column}*01")] = "".join(filled)
+        shared = {(sp, f"TRAV{i}/DV{i}*01"): shifted for i in range(3)}
+        tra.update(shared)
+        trd_own = {(sp, "TRDV1*01"): _IGHV1_2}
+        all_v = {(sp, "D"): {**shared, **trd_own}, (sp, "A"): tra}
+        out, regapped, report = regap.regap_nonconforming(all_v)
+        assert regapped == {(sp, "A"), (sp, "D")}
+        for key in shared:
+            assert out[(sp, "D")][key] == out[(sp, "A")][key] == _IGHV1_2
+        assert out[(sp, "D")][(sp, "TRDV1*01")] == _IGHV1_2
+        assert list(out[(sp, "D")]) == list(all_v[(sp, "D")])
+        assert report == [
+            f"{sp} A: dropped insertion columns at 9, 86",
+            f"{sp} D: 3 TRAVx/DVy V alleles take TRA's repaired gapping",
+        ]
+
+    def test_a_trd_allele_named_like_a_tra_one_but_different_is_its_own(self):
+        sp = "Mus_musculus"
+        shifted = _insertion_columns(_IGHV1_2, (8, 84))
+        all_v = {
+            (sp, "A"): {(sp, f"TRAV{i}/DV{i}*01"): shifted for i in range(3)},
+            (sp, "D"): {(sp, "TRAV0/DV0*01"): _IGHV1_2},
+        }
+        out, regapped, _ = regap.regap_nonconforming(all_v)
+        assert out[(sp, "D")] is all_v[(sp, "D")]
+        assert (sp, "D") not in regapped
+
     def test_seed_file_covers_every_chain(self):
         assert set(regap._load_seeds()) == {"H", "K", "L", "A", "B", "G", "D"}

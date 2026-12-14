@@ -337,36 +337,61 @@ def regap_nonconforming(
     regapped: set[tuple[str, str]] = set()
     report: list[str] = []
     result: Alignments = dict(all_v)
-    for (species, chain_type), genes in all_v.items():
-        if not needs_regap(species, chain_type, genes):
-            continue
-        collapsed = _drop_insertion_columns(genes, chain_type)
-        if collapsed is not None:
-            result[(species, chain_type)], positions = collapsed
+    # TRD after TRA: a TRAVx/DVy V in a TRD set is the TRA allele, gapped
+    # with TRA's insertion columns. It takes TRA's repaired gapping, and only
+    # the TRD set's own alleles decide whether that set is out of frame.
+    # Judged with them, mouse TRD (32 TRAV/DV of 43) was re-gapped whole,
+    # which moved the gaps of TRD alleles IMGT had in frame (TRDV2 gained an
+    # FR2 gap).
+    for species, chain_type in sorted(all_v, key=lambda entry: entry[1] == "D"):
+        genes = all_v[(species, chain_type)]
+        shared: GeneDict = {}
+        if chain_type == "D":
+            tra = all_v.get((species, "A"), {})
+            shared = {
+                key: result[(species, "A")][key]
+                for key, seq in genes.items()
+                if tra.get(key) == seq and key in result[(species, "A")]
+            }
+        own = {key: seq for key, seq in genes.items() if key not in shared}
+        repaired = dict(own)
+        if needs_regap(species, chain_type, own):
+            collapsed = _drop_insertion_columns(own, chain_type)
+            if collapsed is not None:
+                repaired, positions = collapsed
+                report.append(
+                    f"{species} {chain_type}: dropped insertion columns at "
+                    f"{', '.join(map(str, positions))}"
+                )
+            else:
+                if seeds is None:
+                    seeds = _load_seeds()
+                seed = seeds.get(chain_type)
+                if seed is None:
+                    report.append(
+                        f"{species} {chain_type}: out of IMGT frame, no seed HMM for this chain"
+                    )
+                else:
+                    keys = list(own)
+                    new = regap_sequences(
+                        [own[k].replace(_GAP, "").replace("-", "") for k in keys],
+                        seed,
+                        [own[k][:1] not in (_GAP, "-", "") for k in keys],
+                    )
+                    repaired = {k: (n if n is not None else own[k]) for k, n in zip(keys, new)}
+                    aligned = sum(n is not None for n in new)
+                    report.append(
+                        f"{species} {chain_type}: re-gapped {aligned} of {len(keys)} V alleles"
+                    )
+        updated = {key: shared[key] if key in shared else repaired[key] for key in genes}
+        if updated != genes:
+            result[(species, chain_type)] = updated
             regapped.add((species, chain_type))
-            report.append(
-                f"{species} {chain_type}: dropped insertion columns at "
-                f"{', '.join(map(str, positions))}"
-            )
-            continue
-        if seeds is None:
-            seeds = _load_seeds()
-        seed = seeds.get(chain_type)
-        if seed is None:
-            report.append(f"{species} {chain_type}: out of IMGT frame, no seed HMM for this chain")
-            continue
-        keys = list(genes)
-        new = regap_sequences(
-            [genes[k].replace(_GAP, "").replace("-", "") for k in keys],
-            seed,
-            [genes[k][:1] not in (_GAP, "-", "") for k in keys],
-        )
-        result[(species, chain_type)] = {
-            k: (n if n is not None else genes[k]) for k, n in zip(keys, new)
-        }
-        regapped.add((species, chain_type))
-        aligned = sum(n is not None for n in new)
-        report.append(f"{species} {chain_type}: re-gapped {aligned} of {len(keys)} V alleles")
+            if any(shared[key] != genes[key] for key in shared):
+                report.append(
+                    f"{species} {chain_type}: {len(shared)} TRAVx/DVy V alleles take "
+                    "TRA's repaired gapping"
+                )
     return result, regapped, report
 
 

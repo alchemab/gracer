@@ -74,6 +74,9 @@ _INSTALLED = {
     "database.json": "alignments/database.json",
     "build_info.yml": "build_info.yml",
     _LOCKFILE_NAME: _LOCKFILE_NAME,
+    # Nucleotide V/D/J germlines for other tools (alignments.nt_germlines);
+    # absent when no source gave nucleotides (an amino-acid custom FASTA).
+    "germlines": "germlines",
     # Optional: absent when makeblastdb is not on PATH or the BLAST build
     # failed, and then the previous build's are removed, not kept.
     _IGBLAST_DB_DIR.name: "igblast",

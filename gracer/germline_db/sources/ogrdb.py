@@ -428,6 +428,10 @@ def fetch_species(
     # Pass 1: every allele of every selected set, as
     # (set strain, chain, gene type, label, functional, aa or None for D, nt).
     records: list[tuple[str, str, str, str, bool, str | None, str]] = []
+    # (chain, label, ungapped nt) → the V's gapped nt, written to fasta_nt/
+    # for germlines/ (nt_germlines). Kept out of records, whose ungapped nt
+    # decides which labels collide across sets.
+    v_gapped: dict[tuple[str, str, str], str] = {}
     # C genes are translated once every set is read: the codon the J-C
     # splice splits is completed from the chain's J genes (see _c_translation).
     c_alleles: list[tuple[str, str, str, bool, str]] = []
@@ -498,6 +502,7 @@ def fetch_species(
                     (stopped if gapped and not functional else omitted).append(label)
                     continue
                 ungapped_nt = gapped.replace(".", "").replace("-", "")
+                v_gapped.setdefault((chain, label, ungapped_nt), gapped)
                 records.append((subgroup, chain, gene_type, label, functional, aa_seq, ungapped_nt))
                 set_record_count += 1
                 continue
@@ -606,7 +611,8 @@ def fetch_species(
             continue
         buckets.setdefault(key, []).append((header, r_aa))
         if nt_buckets is not None and r_type in ("V", "J") and r_nt:
-            nt_buckets.setdefault(key, []).append((header, r_nt))
+            nt = v_gapped.get((r_chain, r_label, r_nt), r_nt) if r_type == "V" else r_nt
+            nt_buckets.setdefault(key, []).append((header, nt))
 
     if supplied:
         _report_supplied("OGRDB", skipped, supplied)
@@ -714,8 +720,9 @@ def main(
                         as a resolved lockfile does, to pin its sets exactly
     *version*       – version for all germline sets: integer or "latest".
     *output_dir*    – root directory for fasta/ output.
-    *nt_output_dir* – if provided, also write ungapped NT FASTA files to
-                      fasta_nt/ relative to this directory.
+    *nt_output_dir* – if provided, also write NT FASTA files (V genes
+                      IMGT-gapped, J and D ungapped) to fasta_nt/ relative
+                      to this directory.
     *supplied*      – (species key, chain) a higher-priority source already
                       supplies; see :func:`fetch_species`.
 

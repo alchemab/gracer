@@ -9,8 +9,8 @@ Headers must follow IMGT format:
 NT sequences are translated codon-by-codon; IMGT gap characters (.) in
 V-REGION sequences are preserved in the AA output. AA sequences are
 upper-cased and '-' is read as the IMGT gap '.'. NT V, J and D records
-are also written ungapped to fasta_nt/, as the remote sources' are, for the
-igblastn database.
+are also written to fasta_nt/, as the remote sources' are, for the igblastn
+database and germlines/: V genes with any gaps they carry, J and D ungapped.
 """
 
 import codecs
@@ -315,6 +315,11 @@ def process_custom_fasta(
             if seq_is_nt and gene_type in ("V", "J", "D")
             else ""
         )
+        # A V keeps its gaps in fasta_nt/ for germlines/; the formatter
+        # strips them for database.json.
+        fasta_nt_seq = (
+            sequence.upper().replace("-", ".") if ungapped_nt and gene_type == "V" else ungapped_nt
+        )
         # (allele, sequence) to write: one, except a nucleotide D, which
         # goes in as GENE-DB's do, six frames each named with its frame
         # (_f1.._rf3), since D calls score the forward frames by name.
@@ -398,7 +403,7 @@ def process_custom_fasta(
                 nt_target = nt_dir / f"{species_key}_{chain}{gene_type}.fasta"
                 with open(nt_target, "a", encoding="utf-8") as out:
                     print(f">{clean_header}", file=out)
-                    print(ungapped_nt, file=out)
+                    print(fasta_nt_seq, file=out)
 
         written += 1
 

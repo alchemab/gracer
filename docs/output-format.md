@@ -11,7 +11,7 @@ By default the output is not a complete AIRR rearrangement file:
 - **Nucleotide fields:** the schema's required `sequence_alignment`, `germline_alignment` and CIGAR strings cannot be filled from amino-acid input, so GRACER leaves those columns out rather than writing them empty. The optional `sequence_alignment_aa` is not written either.
 - **Empty columns:** a column empty in every row is dropped, apart from the calls a run asks for: `v_call` and `j_call` under `--assign-germline` (or an option that implies it), `d_call` under `--assign-d-gene` and `c_call` under `--assign-c-gene` are kept even when no row gets one (`to_dataframe` drops those too).
 - **`productive`** has a nucleotide-level definition that an amino-acid tool can only approximate.
-- **Nucleotide input:** `--backend igblastn` passes IgBLAST's `sequence`, `rev_comp`, `sequence_alignment`, `germline_alignment`, CIGAR strings and (with `--regions`) nucleotide `junction` through. `--nucleotide` on `hmmer`/`nw` writes `sequence`, `rev_comp` and `junction` from the chosen frame ([nucleotide-input.md](nucleotide-input.md#output)), but has no nucleotide alignment to write.
+- **Nucleotide input:** `--backend igblastn` passes IgBLAST's `sequence`, `rev_comp`, `sequence_alignment`, `germline_alignment`, CIGAR strings, gene coordinates, N/P regions (`np1`, `np2`) and (with `--regions`) nucleotide `junction` through. These are the columns Change-O's DefineClones and CreateGermlines read. IgBLAST's `sequence_alignment` is not IMGT-gapped, so give CreateGermlines ungapped germlines from the same release the database was built from (the GENE-DB and OGRDB versions its lockfile records), such as the database's `germlines/` FASTA with the gaps removed (`sed '/^>/!s/\.//g'`). CreateGermlines reads IgBLAST's germline coordinates against whatever sequence carries the allele's name, so IMGT-gapped references, or another release's, build the wrong germline without an error. For IMGT-gapped alignments, run IgBLAST and Change-O's MakeDb with IMGT-gapped references instead. `--nucleotide` on `hmmer`/`nw` writes `sequence`, `rev_comp` and `junction` from the chosen frame ([nucleotide-input.md](nucleotide-input.md#output)), but has no nucleotide alignment to write.
 
 `--airr-strict` (`annotate(airr_strict=True)`) writes every required column, so the file passes the AIRR Community's `airr` library validator (`airr.validate_rearrangement`, checked against airr-standards 2.0). It implies `--regions`, which fills `junction_aa`. Columns GRACER has no value for stay empty, which the schema allows: on amino-acid input that is `sequence`, `rev_comp`, `sequence_alignment`, `germline_alignment`, `junction` and the CIGARs, so the file is schema-valid without carrying a nucleotide annotation. Only `igblastn` fills them all. The `airr` library reads TSV; CSV and Parquet output carry the same columns.
 
@@ -146,6 +146,9 @@ See [Scores](#scores) below.
 | `c_aa_identity`, `c_identity` | Identity of the post-J tail to the C germline (`c_identity` on `igblastn`) |
 | `c_aa_mismatch` | Mismatches in the scored C region |
 | `v_cigar`, `d_cigar`, `j_cigar` | `igblastn` only: IgBLAST's CIGAR strings, against `sequence` |
+| `v_sequence_end`, `d_sequence_start`, `d_sequence_end`, `j_sequence_start` | `igblastn` only: IgBLAST's 1-based coordinates of each gene's alignment in `sequence` |
+| `d_germline_start`, `d_germline_end` | `igblastn` only: IgBLAST's 1-based coordinates of the D alignment in the D germline |
+| `np1`, `np1_length`, `np2`, `np2_length` | `igblastn` only: IgBLAST's N/P nucleotides between V and D (V and J on a chain without D) and between D and J, and their lengths |
 
 #### Ties and order
 

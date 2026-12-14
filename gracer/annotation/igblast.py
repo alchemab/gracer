@@ -991,6 +991,21 @@ def _igblastn_chain(row: dict[str, str]) -> str:
     return _tra_or_trd(chain, _parse_species_gene(j_call.split(",")[0])[1])
 
 
+# IgBLAST's AIRR coordinates and N/P lengths that igblastn passes through as
+# they are, beside the ones it also reads (v_sequence_start etc.). Change-O's
+# DefineClones and CreateGermlines need them.
+_AIRR_COORDINATES = (
+    "v_sequence_end",
+    "np1_length",
+    "d_sequence_start",
+    "d_sequence_end",
+    "d_germline_start",
+    "d_germline_end",
+    "np2_length",
+    "j_sequence_start",
+)
+
+
 def _airr_row_to_domain(row: dict[str, str]) -> DomainResult | None:
     """Convert one igblastn AIRR TSV row to a DomainResult."""
     v_gene = _parse_gene_call(row.get("v_call", ""), row.get("v_identity", ""))
@@ -1068,6 +1083,10 @@ def _airr_row_to_domain(row: dict[str, str]) -> DomainResult | None:
     germlines["_igblast_v_cigar"] = _str_field(row.get("v_cigar", ""))
     germlines["_igblast_d_cigar"] = _str_field(row.get("d_cigar", ""))
     germlines["_igblast_j_cigar"] = _str_field(row.get("j_cigar", ""))
+    germlines["_igblast_airr"] = {
+        **{key: _int_field(row.get(key, "")) for key in _AIRR_COORDINATES},
+        **{key: _str_field(row.get(key, "")) for key in ("np1", "np2")},
+    }
     # IgBLAST's AIRR v_score / v_support: the V alignment's bit score and e-value.
     bitscore = _float_field(row.get("v_score", ""))
 

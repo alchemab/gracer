@@ -53,6 +53,8 @@ META_SCHEMA: dict[str, str] = {
             "fwr1_unfilled",
             "d_frame",
             "d2_frame",
+            "np1_length",
+            "np2_length",
             "junction_length",
             "junction_aa_length",
         }

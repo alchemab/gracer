@@ -22,13 +22,14 @@
 
 Numbers antibody, TCR, camelid VHH and shark VNAR variable domains, calls their germline genes and writes AIRR-style output, in one pass. **Documentation: <https://alchemab.github.io/gracer/>**
 
-Input is amino-acid sequences, or nucleotide reads with `--nucleotide`, which translates each read in its six frames and numbers the best one ([nucleotide input](docs/nucleotide-input.md)). The optional [IgBLAST backend](docs/igblast.md) (`--backend igblastn`) aligns nucleotides instead, for nucleotide identities and frameshift-aware calls, but does not number.
+Takes amino-acid sequences, or nucleotide reads with `--nucleotide` ([nucleotide input](docs/nucleotide-input.md)).
 
 - **Numbering** in IMGT, Chothia, Kabat, Martin and AHo, with CDR/FWR regions under any of seven CDR definitions (IMGT, Kabat, Chothia, legacy Chothia, AbM, Contact and North), for every domain of a construct (scFv, bispecific, tandem)
-- **Germline calls**: V and J (D and C optional) with identities, mismatches and per-position mutation lists, against a germline database you build from pinned IMGT/GENE-DB, OGRDB or IMGT/V-QUEST releases, or your own FASTA, and reproduce from a lockfile
+- **Germline calls with mutations**: V, J, D and C genes with identities and per-position mutations, against IMGT, OGRDB or your own germline database
+- **Reproducible by design**: every result carries a record of the GRACER version, options and germline database that made it, so anyone can rebuild that exact database from the result alone, verified by hash ([how](#reproducing-a-result))
 - **AIRR rearrangement output** (amino-acid subset) as TSV, CSV or Parquet, or a pandas DataFrame; `--airr-strict` writes every required column so files pass AIRR validation
-- **Fast, bounded memory**: ~27,000 sequences per second with HMMER3 and ~43,000 with the profile Needleman–Wunsch backend on a 10-core laptop, 32× and 52× faster than ANARCI ([benchmarks](docs/performance.md#benchmarks)); streaming keeps memory flat whatever the input size (about 1 GB at 10 cores)
-- **No external binaries**: HMMER3 runs in-process through [pyhmmer](https://pyhmmer.readthedocs.io); [NCBI IgBLAST](https://ncbi.github.io/igblast/) is an optional backend (installed separately; see [IgBLAST setup](docs/igblast.md#setup))
+- **Fast at repertoire scale**: up to ~43,000 sequences per second on a 10-core laptop, 52× faster than ANARCI, in about 1 GB of memory whatever the input size ([benchmarks](docs/performance.md#benchmarks))
+- **Nothing else to install**: HMMER runs inside Python through [pyhmmer](https://pyhmmer.readthedocs.io); [IgBLAST](docs/igblast.md) is optional
 - **Structures and ML**: renumber PDB/mmCIF files, and encode numbered sequences or language-model embeddings on a common position axis
 
 ---
@@ -122,12 +123,15 @@ df = results.to_pandas()
 gracer renumber 1fvc.cif -s chothia -o 1fvc_chothia.pdb
 ```
 
-**Share a reproducible germline database:**
+### Reproducing a result
+
+Every output comes with a run record (`<outfile>.gracer.yml`) that doubles as a build config. Hand someone your results and they can rebuild the exact germline database behind them:
 
 ```bash
-gracer db export-lock                                  # writes gracer-build.lock.yml
-gracer db build --build-config gracer-build.lock.yml   # rebuilds the identical database elsewhere
+gracer db build --build-config results.tsv.gracer.yml   # same germlines, checked against the recorded hashes
 ```
+
+See [Lockfiles](docs/build-config.md#lockfiles) for sharing a database on its own, offline rebuilds and upgrades.
 
 ---
 

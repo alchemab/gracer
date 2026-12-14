@@ -195,6 +195,7 @@ When most of a species/chain set's V alleles miss either conserved Cys, or (for 
 - Residues in an insertion column have no IMGT position and are left out of that allele's germline.
 - An allele whose IMGT gapping fills column 1 is not 5′-partial, so its first residue stays on IMGT 1 even when the seed's alignment starts a few residues in (rabbit IGHV's IMGT 1, a salmonid IGHV's leading Gly, an FR1 the human seed does not recognise). The residues before IMGT 11 are laid on columns 1–10 along the seed's path, deleting columns only when there are fewer residues than columns and inserting one only when there are more.
 - Sets already in the IMGT frame, and VNAR germlines, keep their gapping.
+- A TRAVx/DVy V gene in the TRD references takes its TRA gapping, repaired or not. Only the TRD set's own genes decide whether that set is re-gapped. IMGT gives mouse TRAV two insertion columns (9 and 86). Those genes carried the columns into TRD, so the build used to re-gap all of mouse TRD, moving the gaps of TRD genes IMGT already had in frame: TRDV2 gained a gap in FR2.
 
 The seed is fixed, so a lockfile rebuilds the same database whatever else it contains.
 

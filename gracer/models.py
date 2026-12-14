@@ -119,6 +119,9 @@ class GermlinesDict(TypedDict, total=False):
     _igblast_v_cigar: str | None
     _igblast_d_cigar: str | None
     _igblast_j_cigar: str | None
+    # igblastn only: IgBLAST's other AIRR coordinates (v_sequence_end,
+    # d_sequence_start, ...) and its N/P regions np1, np2 and their lengths.
+    _igblast_airr: dict[str, int | str | None]
 
 
 # ── Read-only accessors ───────────────────────────────────────────────────────

@@ -143,6 +143,42 @@ def test_igblastn_alignments_pass_through():
     assert "junction" not in to_dataframe([result])
 
 
+def test_igblastn_coordinates_and_np_regions_pass_through():
+    """The coordinates and N/P regions Change-O's DefineClones and
+    CreateGermlines read come out as IgBLAST wrote them, as integers, and stay
+    out of a row that has none, as on the other backends."""
+    from gracer.annotation.igblast import _sequence_result
+    from gracer.output.writers import to_dataframe
+
+    passed = {
+        "v_sequence_end": "296",
+        "np1": "GGA",
+        "np1_length": "3",
+        "d_sequence_start": "300",
+        "d_sequence_end": "307",
+        "d_germline_start": "4",
+        "d_germline_end": "11",
+        "np2": "",
+        "np2_length": "0",
+        "j_sequence_start": "308",
+    }
+    domain = _airr_row_to_domain({**_minimal_airr_row(), **passed})
+    df = to_dataframe([_sequence_result("ACGT" * 90, domain, nucleotide=True)])
+    row = df.iloc[0]
+    # An empty np2 (no N/P between D and J) leaves its column out, like any
+    # column no row fills.
+    assert row["np1"] == "GGA" and "np2" not in df.columns
+    for column, value in passed.items():
+        if column not in ("np1", "np2"):
+            assert row[column] == int(value)
+    columns = list(df.columns)
+    assert columns.index("v_sequence_end") < columns.index("np1") < columns.index("d_call")
+    assert columns.index("np2_length") < columns.index("j_call")
+
+    bare = _sequence_result("ACGT" * 90, _airr_row_to_domain(_minimal_airr_row()), True)
+    assert not {"np1", "np1_length", "d_sequence_start"} & set(to_dataframe([bare]).columns)
+
+
 @pytest.mark.parametrize("v_call", ["", ","])
 def test_airr_row_to_domain_missing_v_call_returns_none(v_call):
     row = _minimal_airr_row()

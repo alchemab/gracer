@@ -2,6 +2,8 @@
 
 [Change-O](https://changeo.readthedocs.io/) defines clones and builds germlines from IgBLAST output. It takes two things from outside: an IgBLAST database, and IMGT-gapped nucleotide germlines whose alleles match it. A GRACER build provides both, for any species it can build, from pinned releases recorded in a lockfile. GRACER then adds what Change-O does not do: amino-acid numbering of the same reads.
 
+Numbering, IgBLAST and Change-O then all read one database: the same release, filters, gapping and allele names. References prepared separately, even from the same source, can differ in any of these, and then the two tools' germline calls for a read cannot be compared.
+
 ## 1. Build the database
 
 ```bash

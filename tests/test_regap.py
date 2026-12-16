@@ -264,5 +264,14 @@ class TestRegap:
         assert not any("TRA's insertion columns" in line for line in report)
         assert all("P" in seq for seq in out[(sp, "D")].values())
 
+    def test_a_chain_without_a_seed_keeps_its_gapping(self, monkeypatch):
+        monkeypatch.setattr(regap, "_load_seeds", lambda: {})
+        shifted = {("Macaca_mulatta", "IGHV1-2*02"): _insertion_columns(_IGHV1_2, (15, 27))}
+        all_v = {("Macaca_mulatta", "H"): shifted}
+        out, regapped, report = regap.regap_nonconforming(all_v)
+        assert out == all_v
+        assert not regapped
+        assert report == ["Macaca_mulatta H: out of IMGT frame, no seed HMM for this chain"]
+
     def test_seed_file_covers_every_chain(self):
         assert set(regap._load_seeds()) == {"H", "K", "L", "A", "B", "G", "D"}

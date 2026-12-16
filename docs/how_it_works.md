@@ -160,7 +160,8 @@ From each HMM's match emissions and transition probabilities:
 The DP is semi-global: the sequence may start and end anywhere in the profile,
 internal gaps are charged. The profile with the highest score sets the chain
 type. The kernel is compiled by numba (`@numba.njit(cache=True)`, cached to
-disk after the first run) and keeps two rolling rows per score matrix with one
+disk after the first run, or compiled in every process when no cache directory
+is writable; set `NUMBA_CACHE_DIR` to one that is) and keeps two rolling rows per score matrix with one
 packed int8 traceback matrix. It releases the GIL, so the serial path splits
 work across threads; pooled runs use processes like `hmmer`.
 

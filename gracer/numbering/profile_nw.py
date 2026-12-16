@@ -26,6 +26,7 @@ import math
 import os
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -54,7 +55,7 @@ refuse_numba_config()  # before numba reads a .numba_config.yaml in the cwd
 import numba  # noqa: E402
 
 # ── Numba first-run JIT notification ─────────────────────────────────────────
-# The @numba.njit(cache=True) kernels below compile on first invocation and
+# The @_njit kernels below compile on first invocation and
 # persist to __pycache__/*.nbc for subsequent runs. Cold-cache compile takes
 # a few seconds and looks like a hang to unaware users; warm-cache load is
 # effectively instant. We notify only when the cache is cold.
@@ -62,6 +63,32 @@ import numba  # noqa: E402
 _JIT_CACHE_DIR = Path(__file__).parent / "__pycache__"
 # The kernels already checked in this process.
 _jit_checked: set[str] = set()
+# Set when numba found no writable cache directory: the kernels then compile in
+# every process.
+_jit_uncached = False
+
+
+def _njit(**options: Any) -> Callable[[Callable[..., Any]], Any]:
+    """``numba.njit(cache=True)``, without the cache where none is writable.
+
+    numba raises when neither this package's ``__pycache__`` nor the user's
+    cache directory takes a file (a sandbox, a read-only container or install),
+    and does so as the function is decorated, so importing this module failed:
+    partway through a default (``hmmer``) run, which imports it only once it
+    outgrows the numpy pre-classifier.
+    """
+
+    def decorate(func: Callable[..., Any]) -> Any:
+        global _jit_uncached
+        try:
+            return numba.njit(cache=True, **options)(func)
+        except RuntimeError as e:
+            if "no locator available" not in str(e):
+                raise
+            _jit_uncached = True
+            return numba.njit(**options)(func)
+
+    return decorate
 
 
 def _maybe_notify_jit_compile(kernel: str) -> None:
@@ -77,6 +104,16 @@ def _maybe_notify_jit_compile(kernel: str) -> None:
     if kernel in _jit_checked:
         return
     _jit_checked.add(kernel)
+    if _jit_uncached:
+        # An index in the package is no use here: numba reads only a cache
+        # directory it can write.
+        print(
+            "gracer: compiling numba kernels (usually a few seconds, on every run: "
+            "numba has no writable cache directory; set NUMBA_CACHE_DIR to one to keep them)...",
+            file=sys.stderr,
+            flush=True,
+        )
+        return
     tag = f"py{sys.version_info.major}{sys.version_info.minor}"
     pattern = f"profile_nw.{kernel}-*.{tag}.nbi"
     # NUMBA_CACHE_DIR, when set, is where numba keeps the cache instead, in a
@@ -98,7 +135,7 @@ def _maybe_notify_jit_compile(kernel: str) -> None:
         )
 
 
-@numba.njit(cache=True, nogil=True, fastmath=True)
+@_njit(nogil=True, fastmath=True)
 def _ungapped_score(seq_enc, pssm):  # type: ignore[no-untyped-def]
     """Maximum-scoring ungapped local segment of the sequence against the
     profile (Smith-Waterman with no gap states), over all diagonals.
@@ -127,7 +164,7 @@ def _ungapped_score(seq_enc, pssm):  # type: ignore[no-untyped-def]
     return bestv.max() if M > 0 else np.float32(0.0)
 
 
-@numba.njit(cache=True, nogil=True, fastmath=True)
+@_njit(nogil=True, fastmath=True)
 def _ungapped_scores_batch(flat_enc, offsets, pssms, lengths):  # type: ignore[no-untyped-def]
     """_ungapped_score for every (sequence, profile) pair in one call.
 
@@ -256,7 +293,7 @@ def _keep_best(best, score, i, j, state):  # type: ignore[no-untyped-def]
     return best
 
 
-@numba.njit(cache=True, nogil=True, fastmath=True)
+@_njit(nogil=True, fastmath=True)
 def _nw_forward(seq_enc, pssm, gaps):  # type: ignore[no-untyped-def]
     """Fill the affine-gap DP of a sequence against a profile.
 
@@ -371,7 +408,7 @@ def _nw_forward(seq_enc, pssm, gaps):  # type: ignore[no-untyped-def]
     return prev_M, prev_I, prev_D, tb, best
 
 
-@numba.njit(cache=True, nogil=True)
+@_njit(nogil=True)
 def _apply_ctermflank_policy(last_M, last_I, last_D, L, best):  # type: ignore[no-untyped-def]
     """C-terminal flank policy: if the best endpoint is within 3 residues of L,
     force the endpoint to i=L (last row).
@@ -393,7 +430,7 @@ def _apply_ctermflank_policy(last_M, last_I, last_D, L, best):  # type: ignore[n
     return best
 
 
-@numba.njit(cache=True, nogil=True)
+@_njit(nogil=True)
 def _traceback(tb, best):  # type: ignore[no-untyped-def]
     """Reconstruct the alignment path from the endpoint back to the origin.
 
@@ -449,7 +486,7 @@ def _traceback(tb, best):  # type: ignore[no-untyped-def]
     return j_path, si_path, st_path
 
 
-@numba.njit(cache=True, nogil=True)
+@_njit(nogil=True)
 def _nw_jit(seq_enc, pssm, gaps):  # type: ignore[no-untyped-def]
     """Profile-local NW with free N/C-terminal flanks and traceback.
 

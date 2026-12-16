@@ -743,3 +743,37 @@ def test_compile_kernels_caches_every_cached_kernel(tmp_path):
     assert lines["uncompiled"] == ""
     cached = {p.name.split(".")[-3].rsplit("-", 1)[0] for p in cache.rglob("*.nbi")}
     assert cached == kernels
+
+
+def test_unwritable_numba_cache_compiles_uncached():
+    """Where numba can write no cache directory (a sandbox, a read-only
+    container) it raises as a cache=True kernel is decorated, which aborted a
+    default run at the point it outgrew the numpy pre-classifier. The run has
+    to cross that budget to prove anything, so it is set to 0 halfway."""
+    from _data import run_python
+
+    out = run_python(
+        "import contextlib, io\n"
+        "from numba.core import caching\n"
+        "def refuse(self):\n"
+        "    raise PermissionError(1, 'Operation not permitted')\n"
+        "caching._CacheLocator.ensure_cache_path = refuse\n"
+        "import sys\n"
+        "from gracer import number\n"
+        "from gracer.numbering import profiles\n"
+        f"seqs = [{VH!r}, {VL!r}]\n"
+        "def run(backend):\n"
+        "    results = number(seqs, backend=backend, ncpu=1)\n"
+        "    return [(r.domains[0].chain_type, r.domains[0].numbering) for r in results]\n"
+        "before = run('hmmer')\n"
+        "assert 'gracer.numbering.profile_nw' not in sys.modules\n"
+        "profiles._NUMPY_PRECLASS_BUDGET_CELLS = 0\n"
+        "err = io.StringIO()\n"
+        "with contextlib.redirect_stderr(err):\n"
+        "    after = run('hmmer')\n"
+        "    nw = run('nw')\n"
+        "assert sys.modules['gracer.numbering.profile_nw']._jit_uncached\n"
+        "assert 'NUMBA_CACHE_DIR' in err.getvalue(), err.getvalue()\n"
+        "print(before == after, [c for c, _ in nw])"
+    )
+    assert out.splitlines()[-1] == "True ['H', 'K']"

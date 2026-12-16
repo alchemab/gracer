@@ -324,65 +324,113 @@ def regap_sequences(
     return out
 
 
+def _drop_columns(genes: GeneDict, positions: list[int]) -> GeneDict:
+    dropped = {p - 1 for p in positions}
+    return {k: "".join(c for i, c in enumerate(s) if i not in dropped) for k, s in genes.items()}
+
+
+def _repair(
+    species: str,
+    chain_type: str,
+    genes: GeneDict,
+    seeds: dict[str, pyhmmer.plan7.HMM[Alphabet]],
+    tra_columns: list[int] | None = None,
+) -> tuple[GeneDict, list[str], list[int] | None]:
+    """*genes* repaired when out of frame, report lines, and the insertion
+    columns dropped (None when none were).
+
+    *tra_columns*, for a TRD set, are the insertion columns its species' TRA
+    set dropped. IMGT/V-QUEST gaps mouse TRDV with TRA's columns, left empty,
+    which the fill-share test cannot see; dropping TRA's puts them in frame.
+    """
+    if not needs_regap(species, chain_type, genes):
+        return genes, [], None
+    if tra_columns and all(
+        len(s) >= max(tra_columns) and all(s[p - 1] in (_GAP, "-") for p in tra_columns)
+        for s in genes.values()
+    ):
+        out = _drop_columns(genes, tra_columns)
+        if not _mostly_out_of_frame(out, chain_type):
+            columns = ", ".join(map(str, tra_columns))
+            return (
+                out,
+                [f"{species} {chain_type}: dropped TRA's insertion columns at {columns}"],
+                None,
+            )
+    collapsed = _drop_insertion_columns(genes, chain_type)
+    if collapsed is not None:
+        repaired, positions = collapsed
+        line = (
+            f"{species} {chain_type}: dropped insertion columns at {', '.join(map(str, positions))}"
+        )
+        return repaired, [line], positions
+    if not seeds:
+        seeds.update(_load_seeds())
+    seed = seeds.get(chain_type)
+    if seed is None:
+        return (
+            genes,
+            [f"{species} {chain_type}: out of IMGT frame, no seed HMM for this chain"],
+            None,
+        )
+    keys = list(genes)
+    new = regap_sequences(
+        [genes[k].replace(_GAP, "").replace("-", "") for k in keys],
+        seed,
+        [genes[k][:1] not in (_GAP, "-", "") for k in keys],
+    )
+    repaired = {k: (n if n is not None else genes[k]) for k, n in zip(keys, new)}
+    aligned = sum(n is not None for n in new)
+    return repaired, [f"{species} {chain_type}: re-gapped {aligned} of {len(keys)} V alleles"], None
+
+
 def regap_nonconforming(
     all_v: Alignments,
+    tra_context: Alignments | None = None,
 ) -> tuple[Alignments, set[tuple[str, str]], list[str]]:
     """Repair every out-of-frame set in *all_v*.
 
     Returns the updated alignments, the (species, chain) sets that changed,
     and report lines. Alleles the seed cannot align keep their original
     gapping, so the conserved-Cys check still drops them.
+
+    *tra_context* holds TRA V alleles, keyed ``(species, "A")``, for species
+    whose TRD the build has without TRA: they are repaired as the TRA set
+    would be, to gap the TRD set's TRAVx/DVy genes, and are not returned.
     """
-    seeds: dict[str, pyhmmer.plan7.HMM[Alphabet]] | None = None
+    seeds: dict[str, pyhmmer.plan7.HMM[Alphabet]] = {}
     regapped: set[tuple[str, str]] = set()
     report: list[str] = []
     result: Alignments = dict(all_v)
+    # TRA's repair, original alleles and dropped insertion columns, per species.
+    tra: dict[str, tuple[GeneDict, GeneDict, list[int] | None]] = {}
     # TRD after TRA: a TRAVx/DVy V in a TRD set is the TRA allele, gapped
     # with TRA's insertion columns. It takes TRA's repaired gapping, and only
     # the TRD set's own alleles decide whether that set is out of frame.
     # Judged with them, mouse TRD (32 TRAV/DV of 43) was re-gapped whole,
     # which moved the gaps of TRD alleles IMGT had in frame (TRDV2 gained an
-    # FR2 gap).
+    # FR2 gap). A TRD-only build takes TRA from *tra_context*.
     for species, chain_type in sorted(all_v, key=lambda entry: entry[1] == "D"):
         genes = all_v[(species, chain_type)]
         shared: GeneDict = {}
+        tra_columns: list[int] | None = None
         if chain_type == "D":
-            tra = all_v.get((species, "A"), {})
-            shared = {
-                key: result[(species, "A")][key]
-                for key, seq in genes.items()
-                if tra.get(key) == seq and key in result[(species, "A")]
-            }
+            context = (tra_context or {}).get((species, "A"))
+            if species not in tra and context:
+                repaired_context, _, columns = _repair(species, "A", context, seeds)
+                tra[species] = (context, repaired_context, columns)
+            if species in tra:
+                original, repaired_tra, tra_columns = tra[species]
+                shared = {
+                    key: repaired_tra[key]
+                    for key, seq in genes.items()
+                    if original.get(key) == seq and key in repaired_tra
+                }
         own = {key: seq for key, seq in genes.items() if key not in shared}
-        repaired = dict(own)
-        if needs_regap(species, chain_type, own):
-            collapsed = _drop_insertion_columns(own, chain_type)
-            if collapsed is not None:
-                repaired, positions = collapsed
-                report.append(
-                    f"{species} {chain_type}: dropped insertion columns at "
-                    f"{', '.join(map(str, positions))}"
-                )
-            else:
-                if seeds is None:
-                    seeds = _load_seeds()
-                seed = seeds.get(chain_type)
-                if seed is None:
-                    report.append(
-                        f"{species} {chain_type}: out of IMGT frame, no seed HMM for this chain"
-                    )
-                else:
-                    keys = list(own)
-                    new = regap_sequences(
-                        [own[k].replace(_GAP, "").replace("-", "") for k in keys],
-                        seed,
-                        [own[k][:1] not in (_GAP, "-", "") for k in keys],
-                    )
-                    repaired = {k: (n if n is not None else own[k]) for k, n in zip(keys, new)}
-                    aligned = sum(n is not None for n in new)
-                    report.append(
-                        f"{species} {chain_type}: re-gapped {aligned} of {len(keys)} V alleles"
-                    )
+        repaired, lines, columns = _repair(species, chain_type, own, seeds, tra_columns)
+        report.extend(lines)
+        if chain_type == "A":
+            tra[species] = (genes, repaired, columns)
         updated = {key: shared[key] if key in shared else repaired[key] for key in genes}
         if updated != genes:
             result[(species, chain_type)] = updated

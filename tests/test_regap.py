@@ -210,5 +210,68 @@ class TestRegap:
         assert out[(sp, "D")] is all_v[(sp, "D")]
         assert (sp, "D") not in regapped
 
+    @staticmethod
+    def _mouse_tra(sp: str) -> tuple[dict[tuple[str, str], str], dict[tuple[str, str], str]]:
+        """A TRA set with insertion columns at 9 and 86, and the TRAVx/DVy
+        genes it shares with TRD."""
+        shifted = _insertion_columns(_IGHV1_2, (8, 84))
+        tra = {(sp, f"TRAV{i}*01"): shifted for i in range(20)}
+        for column, residue in ((8, "P"), (85, "R")):
+            filled = list(shifted)
+            filled[column] = residue
+            tra[(sp, f"TRAV-ins{column}*01")] = "".join(filled)
+        shared = {(sp, f"TRAV{i}/DV{i}*01"): shifted for i in range(3)}
+        tra.update(shared)
+        return tra, shared
+
+    def test_trd_without_tra_takes_tra_gapping_from_the_context(self):
+        # A TRD-only build has no TRA set: the shared genes alone have no
+        # residue in column 9, so they were re-gapped with TRD's own genes,
+        # which moved those.
+        sp = "Mus_musculus"
+        tra, shared = self._mouse_tra(sp)
+        all_v = {(sp, "D"): {**shared, (sp, "TRDV1*01"): _IGHV1_2}}
+        out, regapped, report = regap.regap_nonconforming(all_v, {(sp, "A"): tra})
+        assert set(out) == {(sp, "D")}
+        assert regapped == {(sp, "D")}
+        assert all(seq == _IGHV1_2 for seq in out[(sp, "D")].values())
+        assert report == [f"{sp} D: 3 TRAVx/DVy V alleles take TRA's repaired gapping"]
+        # Without the context, as before.
+        out, _, _ = regap.regap_nonconforming(all_v)
+        assert out[(sp, "D")][(sp, "TRDV1*01")] != _IGHV1_2
+
+    @pytest.mark.parametrize("with_tra", [True, False])
+    def test_trd_genes_gapped_with_tra_columns_lose_them(self, with_tra):
+        # IMGT/V-QUEST gaps mouse TRDV with TRA's insertion columns, all
+        # empty there, so the fill-share test finds none to drop.
+        sp = "Mus_musculus"
+        tra, shared = self._mouse_tra(sp)
+        own = {(sp, f"TRDV{i}*01"): _insertion_columns(_IGHV1_2, (8, 84)) for i in range(2)}
+        all_v = {(sp, "D"): {**shared, **own}}
+        if with_tra:
+            all_v[(sp, "A")] = tra
+        out, _, report = regap.regap_nonconforming(all_v, None if with_tra else {(sp, "A"): tra})
+        assert all(seq == _IGHV1_2 for seq in out[(sp, "D")].values())
+        assert f"{sp} D: dropped TRA's insertion columns at 9, 86" in report
+
+    def test_trd_genes_filling_a_tra_column_are_not_cut_by_it(self):
+        sp = "Mus_musculus"
+        tra, _ = self._mouse_tra(sp)
+        filled = list(_insertion_columns(_IGHV1_2, (8, 84)))
+        filled[8] = "P"
+        own = {(sp, f"TRDV{i}*01"): "".join(filled) for i in range(2)}
+        out, _, report = regap.regap_nonconforming({(sp, "D"): own}, {(sp, "A"): tra})
+        assert not any("TRA's insertion columns" in line for line in report)
+        assert all("P" in seq for seq in out[(sp, "D")].values())
+
+    def test_a_chain_without_a_seed_keeps_its_gapping(self, monkeypatch):
+        monkeypatch.setattr(regap, "_load_seeds", lambda: {})
+        shifted = {("Macaca_mulatta", "IGHV1-2*02"): _insertion_columns(_IGHV1_2, (15, 27))}
+        all_v = {("Macaca_mulatta", "H"): shifted}
+        out, regapped, report = regap.regap_nonconforming(all_v)
+        assert out == all_v
+        assert not regapped
+        assert report == ["Macaca_mulatta H: out of IMGT frame, no seed HMM for this chain"]
+
     def test_seed_file_covers_every_chain(self):
         assert set(regap._load_seeds()) == {"H", "K", "L", "A", "B", "G", "D"}

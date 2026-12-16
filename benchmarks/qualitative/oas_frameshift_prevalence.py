@@ -207,9 +207,15 @@ def main() -> None:
     rng = np.random.default_rng(SEED)
     sampled = []
     for platform, k in RUNS_PER_PLATFORM.items():
+        # Units and runs tie on "unique": a total, stable order keeps the
+        # sample from depending on the inventory's row order.
         largest = (
             heavy[heavy["instrument_platform"] == platform]
-            .sort_values("unique", ascending=False)
+            .sort_values(
+                ["unique", "run", "file", "url"],
+                ascending=[False, True, True, True],
+                kind="stable",
+            )
             .drop_duplicates("run")
         )
         pick = largest.iloc[rng.permutation(len(largest))[:k]]

@@ -2158,3 +2158,82 @@ def test_ogrdb_listing_reports_each_sets_version(monkeypatch):
     monkeypatch.setattr(ogrdb, "get_germline_set", get_set)
     (entry,) = list_available.list_ogrdb_available()
     assert entry["sets"] == {"IGH_VDJ": "10", "IGKappa_VJ": "5"}
+
+
+class TestTraContext:
+    """A build with TRD and no TRA writes the TRA V genes under
+    fasta/tra_context/, only to gap the TRD set's TRAVx/DVy genes."""
+
+    _FASTA = "".join(
+        f">{i}|{name}|Mus musculus|F|{region}|||||||||| | \n" + "ATG" * 10 + "\n"
+        for i, (name, region) in enumerate(
+            [
+                ("TRAV1*01", "V-REGION"),
+                ("TRAV2/DV2*01", "V-REGION"),
+                ("TRAJ1*01", "J-REGION"),
+                ("TRDV1*01", "V-REGION"),
+                ("TRDJ1*01", "J-REGION"),
+            ]
+        )
+    )
+
+    @staticmethod
+    def _context(tmp_path):
+        from gracer.germline_db._imgt import TRA_CONTEXT_DIR
+
+        path = tmp_path / "fasta" / TRA_CONTEXT_DIR / "Mus_musculus_AV.fasta"
+        if not path.is_file():
+            return None
+        return sorted(
+            line.split("|")[1] for line in path.read_text().splitlines() if line[0] == ">"
+        )
+
+    @pytest.mark.parametrize(
+        ("loci", "context"),
+        [
+            (["TRD"], ["TRAV1*01", "TRAV2/DV2*01"]),
+            (["TRG", "TRD"], ["TRAV1*01", "TRAV2/DV2*01"]),
+            (["TRA", "TRD"], None),
+            (None, None),
+            (["TRB"], None),
+        ],
+    )
+    def test_genedb(self, monkeypatch, tmp_path, loci, context):
+        from gracer.germline_db.sources import genedb as fetch_genedb
+
+        monkeypatch.setattr(fetch_genedb, "resolve_release", lambda d: "2026-09-14_stub")
+        monkeypatch.setattr(fetch_genedb, "download_nt_fasta", lambda d: self._FASTA)
+        entry = {"label": "Mus musculus", "version": "2026-09-14"}
+        if loci:
+            entry["loci"] = loci
+        fetch_genedb.main([entry], output_dir=tmp_path)
+        assert self._context(tmp_path) == context
+        if context:  # never as a chain of the build
+            assert not (tmp_path / "fasta" / "Mus_musculus_AV.fasta").exists()
+
+    @pytest.mark.parametrize(("loci", "context"), [(["TRD"], ["TRAV1*01"]), (["TRA", "TRD"], None)])
+    def test_vquest_fetches_trav_only_for_trd_without_tra(
+        self, monkeypatch, tmp_path, loci, context
+    ):
+        from gracer.germline_db.sources import vquest as fetch_vquest
+
+        files = {
+            "Mus_musculus/TR/TRAV.fasta.gz": ">a|TRAV1*01|Mus musculus|F|V-REGION|\n" + "ATG" * 10,
+            "Mus_musculus/TR/TRAJ.fasta.gz": ">b|TRAJ1*01|Mus musculus|F|J-REGION|\n" + "ATG" * 10,
+            "Mus_musculus/TR/TRDV.fasta.gz": ">c|TRDV1*01|Mus musculus|F|V-REGION|\n" + "ATG" * 10,
+            "Mus_musculus/TR/TRDJ.fasta.gz": ">d|TRDJ1*01|Mus musculus|F|J-REGION|\n" + "ATG" * 10,
+        }
+        fetched: list[str] = []
+
+        def download(rel, dir_name, ig_or_tr, gene):
+            fetched.append(gene)
+            return files.get(f"{dir_name}/{ig_or_tr}/{gene}.fasta.gz")
+
+        monkeypatch.setattr(
+            fetch_vquest, "resolve_release", lambda v: ("2026-08-17_VQUEST_202631-1", "202631-1")
+        )
+        monkeypatch.setattr(fetch_vquest, "list_release_files", lambda d: list(files))
+        monkeypatch.setattr(fetch_vquest, "_download_fasta", download)
+        fetch_vquest.main([{"label": "Mus musculus", "loci": loci}], output_dir=tmp_path)
+        assert self._context(tmp_path) == context
+        assert fetched.count("TRAV") == 1

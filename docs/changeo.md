@@ -17,11 +17,11 @@ The build needs BLAST+ and IgBLAST on `PATH` for its IgBLAST databases ([setup](
 - `igblast_nt/`: the IgBLAST databases (`V`, `D`, `J`) and the J auxiliary file;
 - `germlines/gracer/<Species>/` and `germlines/source/<Species>/`: the same alleles as IMGT-gapped FASTA, one file per locus and gene type ([Nucleotide germlines for other tools](build-config.md#nucleotide-germlines-for-other-tools)).
 
-Use `germlines/gracer/`. It differs from `source/` only where the build re-gapped a V set whose source gapping moves the conserved Cys off IMGT 104, and MakeDb rejects every read of such a set: on a 10x mouse T-cell sample, 825 of 826 TRA contigs failed MakeDb with IMGT's gapping, against 19 with GRACER's, and 4 once ORF genes were kept (below).
+Use `germlines/gracer/`. It differs from `source/` only where the build re-gapped a V set whose source gapping moves the conserved Cys off IMGT 104, and MakeDb rejects every read of such a set: on a 10x mouse T-cell sample, 825 of 826 TRA contigs failed MakeDb with IMGT's gapping, against 19 with GRACER's, and 4 once ORF genes were kept (below). These are the 826 TRA contigs of sample 401-1 (`401-1_vdjt_filtered_contig.fasta`, the TRA rows of `401-1_vdjt_filtered_contig_annotations.csv`) in [Zenodo 10725980](https://doi.org/10.5281/zenodo.10725980), run through the commands in section 2 with GRACER 1.4.0, IgBLAST 1.22.0 and Change-O 1.3.5, against `gracer db build --species "Mus musculus"` (IMGT/GENE-DB 2026-09-14) and the same build with ORFs kept.
 
 Two build choices matter for repertoires:
 
-- **ORF genes.** The default filters drop IMGT's ORF and pseudogene alleles. Some ORFs do rearrange: mouse TRAJ7 was 13 of those 826 TRA contigs, and without it IgBLAST called TRDJ1 and found no junction. To keep them, set `exclude_pseudogenes: false` under `filters:` in a build config ([Writing a build config](build-config.md#writing-a-build-config)).
+- **ORF genes.** The default filters drop IMGT's ORF and pseudogene alleles. Some ORFs do rearrange: mouse TRAJ7 was 15 of those 826 TRA contigs, and without it IgBLAST called TRDJ1 and found no junction. To keep them, set `exclude_pseudogenes: false` under `filters:` in a build config ([Writing a build config](build-config.md#writing-a-build-config)).
 - **One species per database.** Run outside GRACER, IgBLAST searches every species in the database. Build a database for the species you analyse.
 
 ## 2. Annotate with IgBLAST and MakeDb
@@ -77,7 +77,7 @@ A read with two domains (an scFv) has two rows in `numbered.tsv`, one per `domai
 ## Limits
 
 - **OGRDB temporary labels.** Change-O reads allele names with a pattern that expects IMGT nomenclature and cannot read OGRDB's temporary labels, such as every mouse IGKV in the C57BL/6J set (`IGKV-32WP`). MakeDb fails those reads. Use GENE-DB or V-QUEST germlines for such loci.
-- **Alleles left in their source gapping.** A few alleles fill an insertion column the re-gapping drops and keep their source gapping in `gracer/` too; the build names them. MakeDb fails their reads (mouse TRAV13D-3\*02 and TRAV13N-3\*01: 4 to 6 of the 826 TRA contigs above, depending on the ORF filter).
+- **Alleles left in their source gapping.** A few alleles fill an insertion column the re-gapping drops and keep their source gapping in `gracer/` too; the build names them. MakeDb fails their reads (mouse TRAV13D-3\*02 and TRAV13N-3\*01: 4 of the 826 TRA contigs above, with or without ORF genes).
 - **No constant regions.** The build keeps no constant-region nucleotides, so there is no reference for isotype calls.
 
 GRACER's own `--backend igblastn` output is not a substitute for MakeDb here: its `sequence_alignment` is IgBLAST's, which is not IMGT-gapped.

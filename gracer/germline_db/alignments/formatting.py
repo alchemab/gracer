@@ -42,6 +42,7 @@ from .._imgt import (
     GERMLINE_AA_CHARS,
     IMGT_FIELDS,
     J_118_MOTIFS,
+    TRA_CONTEXT_DIR,
     allele_loci,
     d_stops_excluded,
     excluded_by_filters,
@@ -534,7 +535,22 @@ def main(
 
     # Sets gapped outside the IMGT frame are repaired (see regap.py); the
     # subset the HMMs are built from takes the same repaired alleles.
-    all_valignments, regapped, regap_report = regap.regap_nonconforming(all_valignments)
+    # TRA V alleles a source wrote only to gap a TRD set's TRAVx/DVy genes,
+    # for a species whose TRA the build does not have (TRA_CONTEXT_DIR).
+    tra_context: Alignments = {
+        (species, "A"): read_alignment(
+            path,
+            exclude_pseudogenes=exclude_pseudogenes,
+            exclude_partial=exclude_partial,
+        )
+        for (species, chain_type) in all_valignments
+        if chain_type == "D"
+        and (species, "A") not in all_valignments
+        and (path := fasta_path / TRA_CONTEXT_DIR / f"{species}_AV.fasta").is_file()
+    }
+    all_valignments, regapped, regap_report = regap.regap_nonconforming(
+        all_valignments, tra_context
+    )
     for entry in regapped:
         valignments[entry] = {
             key: all_valignments[entry][key] for key in valignments.get(entry, {})

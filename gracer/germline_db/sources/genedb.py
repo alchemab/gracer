@@ -44,7 +44,7 @@ from ...exceptions import GracerWarning
 from ...io import parse_fasta
 from ...loci import CHAIN_TYPE_TO_LOCUS, CHONDRICHTHYES_LABELS, LOCUS_TO_CHAIN
 from .. import key_to_label, label_to_key
-from .._imgt import REGION_GENE, allele_loci, make_header
+from .._imgt import REGION_GENE, TRA_CONTEXT_DIR, allele_loci, make_header
 from ..builder._common import _examples, _report, _report_once
 from ..translate import (
     _c_translation,
@@ -557,6 +557,37 @@ def _write_buckets(
     return written
 
 
+def _tra_context_chains(
+    label_chains: "dict[str, frozenset[str] | None]",
+) -> "dict[str, frozenset[str] | None]":
+    """The labels asked for TRD without TRA, each mapped to TRA alone."""
+    return {
+        label: frozenset("A")
+        for label, chains in label_chains.items()
+        if chains is not None and "D" in chains and "A" not in chains
+    }
+
+
+def _write_tra_context(aa_buckets: Buckets, context: Buckets, output_dir: str | Path) -> None:
+    """Write the TRA V alleles in *context* of each species this source
+    writes TRD V genes for and no source wrote TRA V genes for, under
+    ``fasta/<TRA_CONTEXT_DIR>/``. They gap the TRD set's TRAVx/DVy genes as
+    the TRA set would, and nothing else reads them."""
+    on_disk = written_genes(output_dir)
+    keys = {
+        (s, "A", "V")
+        for s, c, g in aa_buckets
+        if (c, g) == ("D", "V")
+        and (s, "A", "V") not in aa_buckets
+        and (s, "A", "V") not in on_disk
+        and (s, "A", "V") in context
+    }
+    if keys:
+        _write_bucket_dir(
+            {k: context[k] for k in keys}, Path(output_dir) / "fasta", TRA_CONTEXT_DIR
+        )
+
+
 # Which source supplies each (species key, chain) a later source must leave alone.
 Supplied = dict[tuple[str, str], str]
 
@@ -795,13 +826,18 @@ def main(
     # merged across releases took every locus from each, two releases mixed.
     per_release = {release: _label_chains(entries) for release, entries in by_release.items()}
     _check_one_release_per_locus(per_release)
+    context: Buckets = {}
     for release, chains in per_release.items():
-        _accumulate_buckets(download_nt_fasta(release), chains, aa_buckets, nt_buckets, carried)
+        text = download_nt_fasta(release)
+        _accumulate_buckets(text, chains, aa_buckets, nt_buckets, carried)
+        if tra_chains := _tra_context_chains(chains):
+            _accumulate_buckets(text, tra_chains, context, None)
 
     # A locus without V or J is warned about by the build, once every source
     # has written (warn_unbuildable): a lower-priority one may supply it.
     _check_labels_carried(label_chains, carried)
     _write_buckets(aa_buckets, output_dir, nt_buckets, nt_output_dir)
+    _write_tra_context(aa_buckets, context, output_dir)
     _report("Done.")
 
     # Preserve any per-entry fields the caller set (e.g. `loci`) so the resolved

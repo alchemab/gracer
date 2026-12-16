@@ -29,6 +29,12 @@ GERMLINE_AA_CHARS = frozenset("ACDEFGHIKLMNPQRSTVWY.")
 _ALLELE_NAME = re.compile(r"(?:IG[HKL]|TR[ABGD])[A-Z0-9*/._()-]*\Z", re.IGNORECASE)
 
 
+# Subdirectory of a build's fasta/ for the TRA V alleles a source writes only
+# to gap a TRD set's TRAVx/DVy genes, when the build has TRD without TRA
+# (regap.regap_nonconforming). Nothing builds a model or a reference from it.
+TRA_CONTEXT_DIR = "tra_context"
+
+
 def valid_allele_name(name: str) -> bool:
     return _ALLELE_NAME.match(name) is not None
 

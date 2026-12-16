@@ -49,6 +49,7 @@ from .genedb import (
     _by_version,
     _report_supplied,
     _write_buckets,
+    _write_tra_context,
     matching_labels,
     unknown_labels,
 )
@@ -228,6 +229,7 @@ def main(
 
     aa_buckets: Buckets = {}
     nt_buckets: Buckets | None = {} if nt_output_dir is not None else None
+    context: Buckets = {}
 
     # Every label is checked against its release's file listing (one cached
     # GitHub call) before anything is downloaded, and only listed files are
@@ -296,6 +298,24 @@ def main(
                     any_hit = True
                     hit_loci.add(locus)
 
+            # TRD without TRA: TRA's V file too, only to gap TRD's
+            # TRAVx/DVy genes (genedb._write_tra_context).
+            if (
+                chains is not None
+                and "D" in chains
+                and "A" not in chains
+                and f"{dir_name}/TR/TRAV.fasta.gz" in listed[version]
+                and (text := _download_fasta(release_dir, dir_name, "TR", "TRAV")) is not None
+            ):
+                context_chains = frozenset("A")
+                _accumulate_buckets(
+                    text,
+                    {label: context_chains} if own is not None else None,
+                    context,
+                    None,
+                    chains=context_chains,
+                )
+
             if not any_hit:
                 raise ValueError(
                     f"V-QUEST: {label!r} has no germline files for "
@@ -336,6 +356,7 @@ def main(
     species_keys_written = {k[0] for k in aa_buckets}
 
     _write_buckets(aa_buckets, output_dir, nt_buckets, nt_output_dir)
+    _write_tra_context(aa_buckets, context, output_dir)
     _report("Done.")
 
     return resolved, species_keys_written

@@ -1,8 +1,8 @@
 build_info:
-  built_at: '2026-12-04T17:27:15Z'
-  database_sha256: f5513d7831eb326b975f518f2abc08509b380fd53e659324be3f7616b1a53f24
-  gracer_version: 1.0.0
-  hmm_sha256: 66b5d1ee237df1b5dbc945ed261e72630be8c41d0d2665e411a18e118350896e
+  built_at: '2026-12-16T14:16:26Z'
+  database_sha256: 04e4b8acd992bee8905d9508c09650f2a02add0dac98e88dc9432aefdaba9ffa
+  gracer_version: 1.4.0
+  hmm_sha256: 4cf1bdea97888edd6137dd7cfdeab19f5a7f892dd4d085f25f9c9f256d0951d2
 custom_fasta: []
 filters:
   exclude_partial: 5prime

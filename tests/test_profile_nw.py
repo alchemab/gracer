@@ -777,3 +777,26 @@ def test_unwritable_numba_cache_compiles_uncached():
         "print(before == after, [c for c, _ in nw])"
     )
     assert out.splitlines()[-1] == "True ['H', 'K']"
+
+
+def test_other_numba_errors_are_not_taken_for_an_unwritable_cache(monkeypatch):
+    """Only numba's missing cache directory falls back to no cache; a retry on
+    any other error would hide it."""
+    import gracer.numbering.profile_nw as nw
+
+    calls = []
+
+    def njit(**options):
+        calls.append(options)
+
+        def decorate(func):
+            raise RuntimeError("some other numba failure")
+
+        return decorate
+
+    monkeypatch.setattr(nw.numba, "njit", njit)
+    monkeypatch.setattr(nw, "_jit_uncached", False)
+    with pytest.raises(RuntimeError, match="some other numba failure"):
+        nw._njit(nogil=True)(lambda: None)
+    assert calls == [{"cache": True, "nogil": True}]
+    assert not nw._jit_uncached

@@ -31,12 +31,13 @@ DB=/path/printed/by/gracer-db-info
 SP=Mus_musculus
 igblastn -germline_db_V $DB/igblast_nt/V -germline_db_D $DB/igblast_nt/D -germline_db_J $DB/igblast_nt/J \
     -auxiliary_data $DB/igblast_nt/auxiliary.txt -organism mouse -ig_seqtype TCR -domain_system imgt \
-    -outfmt '7 std qseq sseq btop' -query reads.fasta -out reads.fmt7
+    -extend_align5end -extend_align3end -outfmt '7 std qseq sseq btop' -query reads.fasta -out reads.fmt7
 MakeDb.py igblast -i reads.fmt7 -s reads.fasta -r $DB/germlines/gracer/$SP --extended
 ```
 
 - `-ig_seqtype` is `Ig` for antibodies, `TCR` for T-cell receptors.
 - `-organism` is one IgBLAST ships (human, mouse, rat, rabbit, rhesus_monkey). For another species, pass `human`, as GRACER's own `igblastn` backend does; MakeDb takes the IMGT gapping from the germline files, not from it.
+- `-extend_align5end -extend_align3end` extend the V and J alignments to the germline's ends. IgBLAST's alignments are local, so a mismatch in a read's first or last codons otherwise ends them early, and FWR1 or FWR4 loses those bases; GRACER's own `igblastn` backend passes them too ([alignment ends](igblast.md#usage)). On the 826 TRA contigs above they restored FWR4's end on 8 of the 807 MakeDb passes and changed no call, junction or pass count; mutated antibody reads lose ends far more often.
 - IgBLAST finds its `internal_data` through `IGDATA`, which the bioconda package sets.
 
 GRACER's IgBLAST database names each allele with its species (`Mus_musculus_TRAV1*01`). Change-O reads the allele name out of that and finds it in the species directory, so the output carries IMGT allele names.

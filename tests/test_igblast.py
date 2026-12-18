@@ -533,6 +533,28 @@ def test_igblastp_regions_end_with_the_j_alignment():
     assert d.cdr3_aa == "AR"
 
 
+def test_igblastp_fwr4_runs_to_the_j_germlines_end():
+    """A J hit that stops short of its germline's last residues (a mismatched
+    end) is extended over them, so FWR4 and the domain keep them; a tag past
+    the germline's end stays out, and a query that ends first is not overrun."""
+    from dataclasses import replace
+
+    from gracer.annotation.igblast import _query_result_to_domain
+
+    seq, qr = _igblastp_query(j="YFDYWGQGTLVTV", tail="GRGSHHHHHH")
+    j = replace(qr.j_hits[0], slen=len(_VH_J))
+    d = _query_result_to_domain(seq, replace(qr, j_hits=[j]))
+    assert d is not None
+    assert d.fwr4_aa == "WGQGTLVTVGR"
+    assert seq[d.start : d.end + 1].endswith("TVGR")
+    assert d.germlines["_igblast_j_germline_end"] == len(_VH_J)
+
+    seq, qr = _igblastp_query(j="YFDYWGQGTLVTV", tail="G")
+    d = _query_result_to_domain(seq, replace(qr, j_hits=[replace(qr.j_hits[0], slen=15)]))
+    assert d is not None
+    assert d.fwr4_aa == "WGQGTLVTVG" and d.end == len(seq) - 1
+
+
 def test_igblastp_junction_runs_anchor_to_anchor():
     """junction_aa runs from Cys 104 to the J motif's Trp/Phe 118, as on the
     numbered backends; without the motif there is no junction, not a CDR3

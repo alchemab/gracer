@@ -61,7 +61,7 @@ _R = TypeVar("_R")
 
 # Tabular fields requested from igblastp. outfmt 7 also prepends a hit-type
 # column (V/J/N/A) which we read explicitly.
-_TABULAR_COLS = "qseqid sseqid pident qstart qend sstart send qseq sseq evalue bitscore"
+_TABULAR_COLS = "qseqid sseqid pident qstart qend sstart send qseq sseq evalue bitscore slen"
 
 # Germline residues BLAST may trim from the V alignment's start on a
 # negative-scoring mismatch, for igblastp's complete_vdj.
@@ -84,6 +84,7 @@ class _Hit:
     sseq: str  # aligned subject (may contain "-")
     evalue: float
     bitscore: float
+    slen: int = 0  # germline length; 0 when unknown
 
 
 @dataclass
@@ -157,6 +158,7 @@ def _parse_tabular(output: str) -> dict[str, _QueryResult]:
                     sseq=parts[9],
                     evalue=float(parts[10]),
                     bitscore=float(parts[11]),
+                    slen=int(parts[12]) if len(parts) > 12 else 0,
                 )
             except (ValueError, IndexError):
                 continue
@@ -196,6 +198,14 @@ def _fwr4_start_in_query(j_hit: _Hit) -> int | None:
     return None
 
 
+def _j_query_end(j_hit: _Hit, seq_len: int) -> int:
+    """1-based query position of the J germline's last residue: the J hit's
+    end, extended over germline residues its local alignment left off (a
+    mismatched last codon), as far as the query reaches. igblastp's J is a
+    plain BLAST hit, which IgBLAST's -extend_align3end does not reach."""
+    return min(j_hit.qend + max(j_hit.slen - j_hit.send, 0), seq_len)
+
+
 def _extract_regions(seq: str, qr: _QueryResult, fwr4_start: int | None) -> dict[str, str]:
     """Slice FWR/CDR sequences from *seq* using igblastp alignment-summary coords,
     and *fwr4_start* (:func:`_fwr4_start_in_query` on the top J hit) for FWR4.
@@ -225,7 +235,7 @@ def _extract_regions(seq: str, qr: _QueryResult, fwr4_start: int | None) -> dict
         # Without the J motif, the whole J hit is taken as FWR4.
         split = fwr4_start if fwr4_start is not None else j_hit.qstart
         cdr3 = seq[cdr3_start - 1 : split - 1]
-        fwr4 = seq[split - 1 : j_hit.qend]
+        fwr4 = seq[split - 1 : _j_query_end(j_hit, len(seq))]
     elif cdr3_start is not None:
         cdr3 = seq[cdr3_start - 1 : qr.v_hits[0].qend]
 
@@ -319,7 +329,7 @@ def _query_result_to_domain(seq: str, qr: _QueryResult) -> DomainResult | None:
             j_hit.qstart - first if j_hit else None,
         )
     start = v_hit.qstart - 1  # 0-based
-    end = (j_hit.qend if j_hit else v_hit.qend) - 1
+    end = (_j_query_end(j_hit, len(seq)) if j_hit else v_hit.qend) - 1
     # Read off the domain, not the regions: when the V alignment ends at
     # Cys 104, IgBLAST reports no CDR3, so the regions stop at FWR3 while
     # the domain runs on to the end of the J alignment.
@@ -360,7 +370,7 @@ def _query_result_to_domain(seq: str, qr: _QueryResult) -> DomainResult | None:
     germlines["_igblast_v_germline_end"] = v_hit.send
     if j_hit:
         germlines["_igblast_j_germline_start"] = j_hit.sstart
-        germlines["_igblast_j_germline_end"] = j_hit.send
+        germlines["_igblast_j_germline_end"] = j_hit.send + end + 1 - j_hit.qend
 
     return DomainResult(
         numbering=_CompactNumbering.from_pairs([]),
@@ -608,6 +618,16 @@ def _db_chains(db_dir: Path, species: list[str] | None) -> frozenset[str] | None
 # several ran at once, in 2 of 40 three-chunk runs against 0 of 40 with it.
 _ONE_THREAD = ("-num_threads", "1")
 
+# IgBLAST's V and J alignments are local, so a mismatch in the first or last
+# codons (somatic mutation, a missing allele) ends them short, and the domain,
+# which runs from V start to J end, loses those residues. Extending them to the
+# germline's ends keeps them: on 1,600 productive 10x contigs (vdj_v1_hs_pbmc3)
+# FR1 or FR4 lost residues on 1-4% per locus without, none with, and calls,
+# CDRs and junctions did not change. igblastp takes the V flag only: its J is a
+# plain BLAST hit, extended by _j_query_end instead.
+_EXTEND_V_START = "-extend_align5end"
+_EXTEND_J_END = "-extend_align3end"
+
 
 def _fan_out(
     sequences: list[tuple[str, str]],
@@ -759,6 +779,7 @@ def _run_igblastp_once(
         f"7 {_TABULAR_COLS}",
         "-num_alignments_V",
         "5",
+        _EXTEND_V_START,
         *_ONE_THREAD,
     ]
     if seqidlists and "V" in seqidlists:
@@ -895,6 +916,8 @@ def _run_igblastn_once(
         "5",
         "-num_alignments_J",
         "3",
+        _EXTEND_V_START,
+        _EXTEND_J_END,
         *_ONE_THREAD,
     ]
     searched = ["V", "J"]

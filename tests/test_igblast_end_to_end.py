@@ -185,6 +185,43 @@ def test_run_igblastn_reports_cdr3_and_junction():
     )
 
 
+@pytest.mark.usefixtures("igblastn_ready")
+def test_run_igblastn_keeps_mismatched_end_codons():
+    """IgBLAST's local alignments stop short of a mismatched first V codon or
+    last J codons; extended to the germline ends, FR1 and FR4 keep them."""
+    import json
+
+    from gracer import paths
+
+    db = json.loads(paths.GERMLINE_JSON.read_text())
+    v = db["V_nt"]["H"]["Homo sapiens"]["IGHV3-23*01"].upper()
+    j = db["J_nt"]["H"]["Homo sapiens"]["IGHJ4*02"].upper()
+    phase = j.index("TGGGGC") % 3
+    mid = "GGGACAGGG"
+    mid += "G" * (-(len(v) + len(mid) + phase) % 3)
+    read = v + mid + j
+    end = len(read) - (len(read) - len(v) - len(mid) - phase) % 3
+    assert read[:3] == "GAG" and read[end - 6 : end] == "TCCTCA"  # E ... S S
+    read = "CAC" + read[3 : end - 6] + "GGACGT" + read[end:]  # H ... G R
+    [result] = run_igblastn([("read", read)], species=["Homo sapiens"])
+    domain = result.domains[0]
+    assert domain.fwr1_aa.startswith("HVQL")
+    assert domain.fwr4_aa == "WGQGTLVTVGR"
+
+
+@pytest.mark.usefixtures("igblastp_ready")
+def test_run_igblastp_keeps_mismatched_end_residues():
+    """The same on igblastp: -extend_align5end for V, and the J BLAST hit
+    extended to the germline's last residue."""
+    assert _VH.startswith("E") and _VH.endswith("SS")
+    vh = "H" + _VH[1:-2] + "GR"
+    [result] = run_igblastp([("vh", vh)], species=["Homo sapiens"])
+    domain = result.domains[0]
+    assert domain.fwr1_aa.startswith("HVQL")
+    assert domain.fwr4_aa == "WGQGTLVTVGR"
+    assert (domain.start, domain.end) == (0, len(vh) - 1)
+
+
 @pytest.mark.usefixtures("igblastp_ready")
 def test_species_j_alias_under_a_tmpdir_with_a_space(tmp_path, monkeypatch):
     """The alias recorded its seqid list's path, which BLAST splits at a

@@ -229,6 +229,15 @@ def _extract_regions(seq: str, qr: _QueryResult, fwr4_start: int | None) -> dict
 
     # CDR3: from alignment-summary CDR3-germline start to just before FWR4
     cdr3_start = rc.get("cdr3", (None, None))[0]
+    if cdr3_start is None and "fwr3" in rc and qr.v_hits:
+        # A V alignment that stops at Cys 104 (IGHV's germline AR/AK at 105-106
+        # mutated or junctional) gets no CDR3 row from IgBLAST; FWR3 then ends
+        # at that Cys, and CDR3 starts after it. On 15,196 10x heavy chains
+        # (OAS Jaffe 1279050) this was 439, and the CDR3 so placed matched
+        # IgBLAST's nucleotide one on 433 of the 435 with a J motif.
+        fwr3_end = rc["fwr3"][1]
+        if qr.v_hits[0].qend == fwr3_end and seq[fwr3_end - 1 : fwr3_end] == "C":
+            cdr3_start = fwr3_end + 1
     cdr3 = fwr4 = ""
     if cdr3_start is not None and qr.j_hits:
         j_hit = qr.j_hits[0]
@@ -330,7 +339,7 @@ def _query_result_to_domain(seq: str, qr: _QueryResult) -> DomainResult | None:
         )
     start = v_hit.qstart - 1  # 0-based
     end = (_j_query_end(j_hit, len(seq)) if j_hit else v_hit.qend) - 1
-    # Read off the domain, not the regions: when the V alignment ends at
+    # Read off the domain, not the regions: when the V alignment ends before
     # Cys 104, IgBLAST reports no CDR3, so the regions stop at FWR3 while
     # the domain runs on to the end of the J alignment.
     domain_aa = seq[start : end + 1]
@@ -358,8 +367,9 @@ def _query_result_to_domain(seq: str, qr: _QueryResult) -> DomainResult | None:
     # start within _MAX_V_TRIM residues of the germline's first: the residues
     # before it are not checked, so a tag in front of a truncated FWR1 would
     # otherwise stand in for the missing residues. The FWR4 region must be
-    # there too: with no CDR3 in IgBLAST's summary the regions stop at FWR3,
-    # and a domain reported complete would have no CDR3, FWR4 or junction.
+    # there too: with no CDR3 placed (a V alignment ending before Cys 104)
+    # the regions stop at FWR3, and a domain reported complete would have no
+    # CDR3, FWR4 or junction.
     germlines["_igblast_complete_vdj"] = (
         v_hit.qstart >= v_hit.sstart
         and v_hit.sstart <= _MAX_V_TRIM + 1

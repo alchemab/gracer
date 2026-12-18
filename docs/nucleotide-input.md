@@ -20,7 +20,7 @@ A TSV/CSV/Parquet input is read from AIRR's `sequence` column, as on `igblastn`,
 ## What it does
 
 1. **Translate.** Each read is translated in frames 0-2 (offsets 0-2 on the read) and 3-5 (the same on its reverse complement), whole codons only. A codon with an ambiguity code (`N`, `R`, `Y`, …) translates to `X`. A read with any character outside the IUPAC nucleotide codes (a gap, a digit, `*`) is not translated and comes out unannotated, with a warning. Reads are capped at 6,000 nt, not the 2,000-residue cap.
-2. **Cut past J.** Each translation is cut 20 residues past its last J motif, `[WF][GA].G..[LVIF]` (IMGT 118-121, then FWR4's first hydrophobic residue at 124). This is skipped under `--assign-c-gene`, since C calls read the constant region. See [J-tail trim](#j-tail-trim).
+2. **Cut past J.** Each translation is cut 20 residues past its last J motif, `[WF][GA].G..[LVIF]` (IMGT 118-121, then FWR4's first hydrophobic residue at 124), unless the cut lowers the frame's score in step 3: then the frame goes on whole. This is skipped under `--assign-c-gene`, since C calls read the constant region. See [J-tail trim](#j-tail-trim).
 3. **Choose the frame.** Each frame is scored with the pre-classifier's ungapped scorer ([how_it_works.md](how_it_works.md#chain-class-pre-classification)), best over the profiles the run aligns against. The best frame goes on, and only that one. A stop codon or `X` breaks an ungapped segment, so a wrong frame, full of stops, scores low. See [Frame choice](#frame-choice).
 4. **Number.** The chosen frame's cut translation goes through the backend and Phase 2 unchanged.
 
@@ -65,6 +65,7 @@ A 10x or 5′ RACE read runs on into the constant region, whose Ig domains push 
 
   On mouse reads, `[WF]G.G[TS]` changed 86 of 25,652 against no cut, mostly IGHV2, losing the domain on 30 and changing the junction on 48; the motif used changed 9, none in its junction.
 - **20 residues.** FWR4 ends ten past IMGT 118. A 14-residue tail truncated FWR4 on one of 6,000 reads, where a mutated J motif moved the cut; 20 and 30 changed nothing, and 20 is cheaper.
+- **Kept only when it keeps the frame's score.** A read whose own J motif is mutated away (`FGGG` to `LGGG`) has its last match elsewhere: in the 5′ UTR, which cut the whole domain off and sent a wrong frame on, or in an FR3 that somatic mutation turned into a match (`FGSGTQF`), which cut CDR3 off. So each cut frame is also scored whole, and a cut that scores lower is dropped. A prefix that holds the best segment scores exactly the same, so no threshold is involved. On full-length 10x reads (Jaffe 1279049 with ERR220445, 180,960 reads), every cut of IgBLAST's frame scored the same as the whole frame but 12, and 9 of those lost 13–49 bits. Over ten other Jaffe 2022 samples (185,768 reads), this gave 37 reads a domain that had none, restored FWR4's end on one and CDR3 on another, and lost none, on `hmmer` and `nw` alike. It costs ~8% of the frame choice and ~2.5% of `number()` on `hmmer` (20,000 reads, 10 cores).
 
 On 6,000 held-out human reads the trim lost no domain and moved none to a worse frame, and six 5′-truncated reads gained a domain; on the TCR reads it changed nothing. Most shark J genes lack the motif, so shark reads are seldom cut and pay the constant region's cost.
 
@@ -88,5 +89,5 @@ Against `igblastn`, on the same 20,000 reads and a human IG database (`benchmark
 
   IgBLAST aligns nucleotides and reports such reads as non-productive. Use `igblastn` where frameshifts matter, e.g. on 454 data.
 - **No nucleotide alignment.** Identities, mutations and `productive` are amino-acid level. There is no `sequence_alignment` or CIGAR; `junction` is the junction residues' codons, not a germline alignment. Synonymous-only alleles are not told apart.
-- **A read whose FWR4 is mutated past the J motif** can be cut a few residues short of FWR4's end: 9 of 25,652 mouse reads, none of 35,622 TCR or 6,000 human ones. It comes out `fwr4_short`, junction intact.
+- **A read whose FWR4 is mutated past the J motif** can be cut a few residues short of FWR4's end when the ungapped score does not reach that far: 7 of 25,652 mouse reads, none of 35,622 TCR or 6,000 human ones. It comes out `fwr4_short`, junction intact.
 - **Shark reads are seldom cut**, as most shark J genes lack the motif (see [J-tail trim](#j-tail-trim)). That costs time, not correctness. No shark nucleotide reads were tested.

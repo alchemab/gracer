@@ -176,6 +176,21 @@ class TestFrameChooser:
         assert whole[0][1] == translate(READ, 0) and meta == [(READ, 0)]
         assert len(trimmed[0][1]) < len(whole[0][1])
 
+    @pytest.mark.parametrize("backend", ["hmmer", "nw"])
+    def test_cut_upstream_of_v_keeps_the_frame_whole(self, backend):
+        """A J motif mutated away (WGQG -> LGQG) leaves a motif-like stretch in
+        the 5' UTR as the last match: cutting there drops the whole domain,
+        so the frame goes on whole. A 10x lambda read with FGGG -> LGGG
+        did this."""
+        (m,) = _J_MOTIF.finditer(VH)
+        mutated = VH[: m.start()] + "L" + VH[m.start() + 1 :]
+        read = back_translate("WASGSSIGG") + LEADER + back_translate(mutated) + CH1
+        assert len(trim_after_j(translate(read, 0))) < 30
+        (aa,), _ = frame_chooser(None, {"H"}, trim=True)([("0", read)], 1)
+        assert aa[1] == translate(read, 0)
+        (res,) = number([read], backend=backend, ncpu=1, nucleotide=True)
+        assert res.frame == 0 and res.domains
+
 
 class TestPool:
     """A pooled run attaches each read and frame in the worker, where

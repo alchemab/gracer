@@ -83,7 +83,7 @@ def test_a_failed_igblast_build_says_the_previous_database_goes(monkeypatch, tmp
     staged = _staged_build(tmp_path, igblast=False)
     monkeypatch.setattr(pipeline._ncbi, "find_tool", lambda _name: "/usr/bin/makeblastdb")
 
-    def fail(_db_json, _out):
+    def fail(_db_json, _out, *_germlines_dir):
         raise RuntimeError("makeblastdb failed for V genes")
 
     monkeypatch.setattr(igblast, "build", fail)
@@ -1419,7 +1419,7 @@ def test_failed_igblast_build_stages_only_the_other_database(tmp_path, monkeypat
     monkeypatch.setattr(pipeline._ncbi, "find_tool", lambda _name: "/usr/bin/makeblastdb")
 
     def builder(kind):
-        def build(db_json, output_dir):
+        def build(db_json, output_dir, *_germlines_dir):
             output_dir.mkdir()
             (output_dir / "V.pin").write_text("")
             if kind == failing:

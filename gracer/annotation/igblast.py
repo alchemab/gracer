@@ -46,7 +46,13 @@ from ..models import DomainResult, GermlinesDict, SequenceResult
 from ..numbering import MAX_NUCLEOTIDES, MAX_RESIDUES, is_alignable
 from ..numbering.compact import _CompactNumbering
 from ..output.regions import REGION_LABELS
-from ..paths import DB_DIR, GERMLINE_JSON, IGBLAST_DB_DIR, IGBLAST_NT_DB_DIR
+from ..paths import (
+    DB_DIR,
+    GERMLINE_JSON,
+    IGBLAST_DB_DIR,
+    IGBLAST_NT_DB_DIR,
+    IGBLAST_NT_INTERNAL_DATA,
+)
 from .germline import GermlineHit
 
 _SPECIES_TO_IGBLAST_ORG: dict[str, str] = {
@@ -944,6 +950,11 @@ def _run_igblastn_once(
             cmd += [f"-germline_db_{segment}_seqidlist", seqidlists[segment]]
     if aux.is_file():
         cmd += ["-auxiliary_data", aux]
+    # FWR1-FWR3 from GRACER's IMGT gapping of each V, not from the closest V
+    # of IgBLAST's own -organism (human for any species it does not ship).
+    internal_data = db_dir / IGBLAST_NT_INTERNAL_DATA
+    if internal_data.is_file():
+        cmd += ["-custom_internal_data", internal_data]
 
     result = _ncbi.run(cmd)
     if result.returncode != 0:

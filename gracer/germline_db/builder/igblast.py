@@ -11,6 +11,8 @@ on PATH. Produces:
     database/igblast_nt/
         V, J, D   – the same as nucleotide BLAST databases
         auxiliary.txt – J-gene coding frames and CDR3 ends for igblastn -auxiliary_data
+        internal_data.ndm.imgt – each V's FWR1-FWR3 by database.json's IMGT gapping,
+                    for igblastn -custom_internal_data (when every V has one)
 
 Database headers use the form {Genus_species}_{ALLELE} so species can be recovered
 from IgBLAST's gene calls. Each database's input FASTA (V.fasta, J.fasta, ...)
@@ -27,10 +29,11 @@ from pathlib import Path
 from typing import Any
 
 from ... import _ncbi
+from ...paths import IGBLAST_NT_INTERNAL_DATA
 from .. import label_to_key
 from .._imgt import J_118_MOTIFS
-from ..translate import _translate_with_stops
-from ._common import _examples, _warn
+from ..translate import _CODON_TABLE, _translate_with_stops
+from ._common import _examples, _report, _warn
 
 # IgBLAST's chain-type column in the J auxiliary file, by GRACER chain type.
 _J_AUX_CHAIN = {"H": "JH", "K": "JK", "L": "JL", "A": "JA", "B": "JB", "G": "JG", "D": "JD"}
@@ -46,6 +49,11 @@ _MAX_SEQID = 50
 
 # Index of IMGT position 118 in a stored 128-character J sequence.
 _IMGT_118 = 117
+
+# IgBLAST's chain-type column in the V internal data, by GRACER chain type.
+_V_NDM_CHAIN = {"H": "VH", "K": "VK", "L": "VL", "A": "VA", "B": "VB", "G": "VG", "D": "VD"}
+# FWR1, CDR1, FWR2, CDR2 and FWR3 as IMGT codon ranges; FWR3 ends with Cys 104.
+_IMGT_V_REGIONS = ((1, 26), (27, 38), (39, 55), (56, 65), (66, 104))
 
 
 def _j_anchor(nt: str, gapped_aa: str) -> tuple[int, int] | None:
@@ -199,6 +207,115 @@ def _fasta_entries(db: dict[str, Any], section: str, window: slice = slice(None)
     ]
 
 
+def _v_region_coordinates(gapped_aa: str, nt: str) -> tuple[int, ...] | None:
+    """FWR1-FWR3 start and stop (1-based, in *nt*) and the coding frame's
+    start (0-based) of a V, as IgBLAST's internal data gives them, from its
+    IMGT-gapped amino acids (database.json's V, column k = IMGT position
+    k + 1) laid on its nucleotides. A codon the gapping leaves out (a residue
+    in an insertion column the build's repair dropped) falls in the region it
+    sits in, or the next one at a boundary. None when Cys 104's column is
+    empty, a region has no residue, or the residues are not *nt*'s codons in
+    order in any frame."""
+    gapped_aa = gapped_aa[:104]
+    if len(gapped_aa) < 104 or gapped_aa[103] in "-.":
+        return None
+    residues = [(k + 1, aa) for k, aa in enumerate(gapped_aa) if aa not in "-."]
+    for frame in range(3):
+        translation = _translate_with_stops(nt, frame)
+        # Each residue's index in the translation, matched in order.
+        index, at = [], 0
+        for _, aa in residues:
+            while at < len(translation) and aa != "X" and translation[at] != aa:
+                at += 1
+            if at == len(translation):
+                break
+            index.append(at)
+            at += 1
+        if len(index) < len(residues):
+            continue
+        coords: list[int] = []
+        start = 1
+        for lo, hi in _IMGT_V_REGIONS:
+            last = [i for (pos, _), i in zip(residues, index) if lo <= pos <= hi]
+            if not last:
+                return None
+            stop = frame + 3 * last[-1] + 3
+            coords += [start, stop]
+            start = stop + 1
+        return (*coords, frame)
+    return None
+
+
+def _v_region_coordinates_nt(gapped_nt: str) -> tuple[int, ...] | None:
+    """The same from an IMGT-gapped nucleotide V, codon by codon; the only
+    way to place a V whose gapping holds a frameshift (a base missing within
+    a codon, as in human IGHV5-10-1*02). None unless codon 104 is a whole Cys
+    codon: a V left in a source gapping off the IMGT frame (regap.py) has
+    another residue there."""
+    gapped = gapped_nt.upper().replace("-", ".")
+    if len(gapped) < 312 or _CODON_TABLE.get(gapped[309:312]) != "C":
+        return None
+    spans: list[list[int]] = [[] for _ in _IMGT_V_REGIONS]
+    first = pos = 0
+    for i, base in enumerate(gapped[:312]):
+        if base == ".":
+            continue
+        pos += 1
+        if pos == 1:
+            first = i
+        for span, (lo, hi) in zip(spans, _IMGT_V_REGIONS):
+            if lo <= i // 3 + 1 <= hi:
+                span.append(pos)
+    if not all(spans):
+        return None
+    return (*(x for span in spans for x in (span[0], span[-1])), -first % 3)
+
+
+def _v_internal_data(
+    db: dict[str, Any], v_fasta: Path, germlines_dir: Path | None = None
+) -> tuple[list[str], list[str]]:
+    """igblastn internal-data lines for every V in *v_fasta* (the FASTA the V
+    database was made from), from database.json's gapped V and V_nt, and the
+    ids it cannot annotate. A V the gapped amino acids cannot be laid on (a
+    frameshift) takes its IMGT-gapped nucleotides from *germlines_dir*
+    (``germlines/gracer/<species>/<LOCUS>V.fasta``, matched by sequence). A
+    TRAVx/DVy V, in two chains' sets, is written once, as the first chain's
+    (GRACER names TRA or TRD by the J call)."""
+    gapped_nt: dict[str, str] = {}
+    for path in sorted(germlines_dir.glob("*/*V.fasta")) if germlines_dir else []:
+        for record in path.read_text().split(">")[1:]:
+            gapped = "".join(record.split("\n")[1:]).strip().upper()
+            gapped_nt.setdefault(gapped.replace(".", "").replace("-", ""), gapped)
+    by_id: dict[str, str | None] = {}
+    for chain, by_species in db.get("V_nt", {}).items():
+        for species, alleles in by_species.items():
+            gapped = db.get("V", {}).get(chain, {}).get(species, {})
+            for allele, nt in alleles.items():
+                name = f"{label_to_key(species)}_{allele}"
+                if name in by_id or chain not in _V_NDM_CHAIN or allele not in gapped:
+                    by_id.setdefault(name, None)
+                    continue
+                seq = nt.replace("-", "").upper()
+                coords = _v_region_coordinates(gapped[allele], seq)
+                if coords is None and seq in gapped_nt:
+                    coords = _v_region_coordinates_nt(gapped_nt[seq])
+                by_id[name] = (
+                    "\t".join([name, *map(str, coords[:-1]), _V_NDM_CHAIN[chain], str(coords[-1])])
+                    if coords
+                    else None
+                )
+    lines, missing = [], []
+    for header in v_fasta.read_text().splitlines():
+        if header.startswith(">"):
+            name = header[1:].split()[0]
+            line = by_id.get(name)
+            if line is None:
+                missing.append(name)
+            else:
+                lines.append(line)
+    return lines, missing
+
+
 def build(db_json_path: Path, output_dir: Path) -> None:
     """Build IgBLAST protein BLAST databases from *db_json_path* into
     *output_dir*: the build's staging directory, never the live one.
@@ -217,7 +334,7 @@ def build(db_json_path: Path, output_dir: Path) -> None:
     _run_makeblastdb(makeblastdb, groups, output_dir, "prot")
 
 
-def build_nt(db_json_path: Path, output_dir: Path) -> None:
+def build_nt(db_json_path: Path, output_dir: Path, germlines_dir: Path | None = None) -> None:
     """Build IgBLAST nucleotide BLAST databases and auxiliary file for
     igblastn from *db_json_path* into *output_dir*, as :func:`build` does.
 
@@ -255,3 +372,19 @@ def build_nt(db_json_path: Path, output_dir: Path) -> None:
     _run_makeblastdb(makeblastdb, groups, output_dir, "nucl")
 
     (output_dir / "auxiliary.txt").write_text("\n".join(aux_lines) + "\n")
+
+    # igblastn otherwise takes FWR/CDR boundaries from the closest V of its
+    # own -organism's (human for any species it does not ship), and a V hit
+    # missing from the file loses its J, regions and junction altogether, so
+    # the file is written only when it covers every V.
+    v_fasta = output_dir / "V.fasta"
+    if not v_fasta.is_file():
+        return
+    lines, missing = _v_internal_data(db, v_fasta, germlines_dir)
+    if missing:
+        _report(
+            f"  igblastn keeps IgBLAST's own V region annotation: {len(missing)} V allele(s) "
+            f"cannot be laid on their IMGT gapping through Cys 104: {_examples(missing)}"
+        )
+        return
+    (output_dir / IGBLAST_NT_INTERNAL_DATA).write_text("\n".join(lines) + "\n")

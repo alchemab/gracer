@@ -363,6 +363,114 @@ def test_build_nt_writes_j_rows_to_the_auxiliary_file(monkeypatch, tmp_path):
     assert aux == ["Homo_sapiens_IGHJ1*01\t0\tJH\t17\t1"]
 
 
+def _v(empty: tuple[int, ...] = (), extra_after: int | None = None) -> tuple[str, str]:
+    """A V as database.json holds it: IMGT-gapped amino acids (Ala at each
+    filled position, Cys at 104, '-' at each position in *empty*) and its
+    nucleotides, with one more codon (Lys), which the gapping leaves out,
+    after IMGT position *extra_after*."""
+    aa, nt = [], []
+    for k in range(1, 105):
+        if k in empty:
+            aa.append("-")
+            continue
+        aa.append("C" if k == 104 else "A")
+        nt.append("TGT" if k == 104 else "GCT")
+        if k == extra_after:
+            nt.append("AAA")
+    return "".join(aa) + "----", "".join(nt)
+
+
+def test_v_region_coordinates_lay_the_gapping_on_the_codons():
+    """FWR1-FWR3 as IgBLAST's internal data gives them: 1-based starts and
+    stops in the V's nucleotides, then the coding frame's 0-based start. An
+    empty IMGT position shortens its region; a codon the gapping leaves out
+    stays in the region it sits in."""
+    from gracer.germline_db.builder.igblast import _v_region_coordinates
+
+    full = (1, 78, 79, 114, 115, 165, 166, 195, 196, 312, 0)
+    assert _v_region_coordinates(*_v()) == full
+    # CDR1 positions 31-34 empty, as in most V genes.
+    assert _v_region_coordinates(*_v(empty=(31, 32, 33, 34))) == (
+        1, 78, 79, 102, 103, 153, 154, 183, 184, 300, 0,
+    )  # fmt: skip
+    # A residue in an insertion column the build's repair dropped from CDR2.
+    assert _v_region_coordinates(*_v(extra_after=60)) == (
+        1, 78, 79, 114, 115, 165, 166, 198, 199, 315, 0,
+    )  # fmt: skip
+    # One base before the first codon: the frame starts at the second.
+    aa, nt = _v()
+    assert _v_region_coordinates(aa, "G" + nt) == (1, 79, 80, 115, 116, 166, 167, 196, 197, 313, 1)
+    # No Cys 104, or residues that are not the V's codons: no annotation.
+    assert _v_region_coordinates(*_v(empty=(104,))) is None
+    assert _v_region_coordinates(aa, "CCC" * 104) is None
+
+
+def test_v_region_coordinates_nt_places_a_frameshift_only_on_the_imgt_frame():
+    """A V whose IMGT gapping holds a base missing within a codon (human
+    IGHV5-10-1*02) can only be placed codon by codon from its gapped
+    nucleotides; a gapping whose codon 104 is not Cys is off the IMGT frame
+    (a V left in its source's gapping) and is not used."""
+    from gracer.germline_db.builder.igblast import _v_region_coordinates_nt
+
+    codons = ["GCT"] * 103 + ["TGT"]
+    codons[86] = "GC."  # IMGT 87: one base missing
+    assert _v_region_coordinates_nt("".join(codons)) == (
+        1, 78, 79, 114, 115, 165, 166, 195, 196, 311, 0,
+    )  # fmt: skip
+    codons[103] = "CTG"
+    assert _v_region_coordinates_nt("".join(codons)) is None
+
+
+def test_build_nt_writes_v_internal_data_only_when_every_v_has_it(monkeypatch, tmp_path):
+    """igblastn loses a V hit's J, regions and junction when its allele is
+    missing from -custom_internal_data, so the file is written only when it
+    covers every V in the database, named as the database names them; a
+    frameshifted V is placed from the installed gapped nucleotides."""
+    import json
+    import shutil
+
+    from gracer.germline_db.builder import igblast as builder
+
+    aa, nt = _v(empty=(31, 32, 33, 34))
+    codons = ["GCT"] * 103 + ["TGT"]
+    codons[86] = "GC."
+    shifted = "".join(codons)
+    db = {
+        "V_nt": {"H": {"Lama glama": {"IGHV1*01": nt, "IGHV2*01": shifted.replace(".", "")}}},
+        "V": {"H": {"Lama glama": {"IGHV1*01": aa, "IGHV2*01": _v(empty=(87,))[0]}}},
+    }
+    db_json = tmp_path / "database.json"
+    db_json.write_text(json.dumps(db))
+    germlines = tmp_path / "germlines" / "gracer"
+    (germlines / "Lama_glama").mkdir(parents=True)
+    (germlines / "Lama_glama" / "IGHV.fasta").write_text(
+        f">GENEDB|IGHV2*01|Lama glama|F|\n{shifted.lower()}\n"
+    )
+
+    def makeblastdb(_tool, groups, out_dir, _dbtype):
+        for entries, name in groups:
+            if entries:
+                (out_dir / f"{name}.fasta").write_text("\n".join(entries) + "\n")
+
+    monkeypatch.setattr(builder._ncbi, "find_tool", lambda name: "/bin/makeblastdb")
+    monkeypatch.setattr(builder, "_run_makeblastdb", makeblastdb)
+    out = tmp_path / "igblast_nt"
+    builder.build_nt(db_json, out, germlines)
+    assert (out / "internal_data.ndm.imgt").read_text().splitlines() == [
+        "Lama_glama_IGHV1*01\t1\t78\t79\t102\t103\t153\t154\t183\t184\t300\tVH\t0",
+        "Lama_glama_IGHV2*01\t1\t78\t79\t114\t115\t165\t166\t195\t196\t311\tVH\t0",
+    ]
+
+    # Without the gapped nucleotides the frameshifted V has no annotation:
+    # no file, and the build says why.
+    reports: list[str] = []
+    monkeypatch.setattr(builder, "_report", reports.append)
+    shutil.rmtree(out)
+    builder.build_nt(db_json, out)
+    assert not (out / "internal_data.ndm.imgt").exists()
+    assert "Lama_glama_IGHV2*01" in reports[0]
+
+
 def test_makeblastdb_input_fasta_is_installed_beside_its_database(monkeypatch, tmp_path):
     """_species_seqidlists reads V.fasta and J.fasta from the installed
     database directory to restrict a search to the requested species; it
@@ -766,6 +874,30 @@ def test_igblastn_without_d_genes_stands_the_j_database_in(monkeypatch, tmp_path
     cmd = seen[0]
     assert cmd[cmd.index("-germline_db_D") + 1] == str(tmp_path / "J")
     assert cmd[cmd.index("-num_alignments_D") + 1] == "0"
+
+
+def test_igblastn_passes_the_databases_internal_data(monkeypatch, tmp_path):
+    """The build's V region annotation goes to igblastn when the database
+    has it; an older database without it runs as before."""
+    from gracer.annotation import igblast
+
+    seen: list[list[str]] = []
+
+    def fake_run(cmd, **_kwargs):
+        seen.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(igblast._ncbi, "find_tool", lambda _name: "/bin/igblastn")
+    monkeypatch.setattr(igblast._ncbi.subprocess, "run", fake_run)
+    query = tmp_path / "q.fa"
+    query.write_text("")
+    igblast._run_igblastn_once(query, tmp_path, "Ig", "human")
+    assert "-custom_internal_data" not in seen[-1]
+
+    (tmp_path / "internal_data.ndm.imgt").write_text("")
+    igblast._run_igblastn_once(query, tmp_path, "Ig", "human")
+    cmd = seen[-1]
+    assert cmd[cmd.index("-custom_internal_data") + 1] == str(tmp_path / "internal_data.ndm.imgt")
 
 
 @pytest.mark.parametrize("tool", ["igblastp", "igblastn"])

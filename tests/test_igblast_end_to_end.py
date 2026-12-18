@@ -209,6 +209,54 @@ def test_run_igblastn_keeps_mismatched_end_codons():
     assert domain.fwr4_aa == "WGQGTLVTVGR"
 
 
+@pytest.mark.usefixtures("igblastn_ready")
+def test_run_igblastn_regions_follow_the_species_own_gapping():
+    """The build writes internal data covering every V the database holds,
+    and with it every alpaca IGHV germline read (IgBLAST ships no alpaca
+    annotation and runs as human) gets its own IMGT regions. Human annotation
+    happens to place alpaca IGHV right too; the species it gets wrong, such
+    as cow and sheep IGH, are not in the test database."""
+    import json
+
+    from Bio.Seq import Seq
+
+    from gracer.germline_db.builder.igblast import _v_region_coordinates
+    from gracer.paths import DB_DIR, GERMLINE_JSON, IGBLAST_NT_INTERNAL_DATA
+
+    nt_db = _igblast_nt_db_dir()
+    names = {line.split("\t")[0] for line in (nt_db / IGBLAST_NT_INTERNAL_DATA).open()}
+    v_ids = {line[1:].split()[0] for line in (nt_db / "V.fasta").open() if line.startswith(">")}
+    assert v_ids <= names
+
+    j = next(
+        s
+        for r in (DB_DIR / "germlines/gracer/Vicugna_pacos/IGHJ.fasta").read_text().split(">")[1:]
+        if "TGGGGC" in (s := "".join(r.split("\n")[1:]).upper())
+    )
+    phase = j.index("TGGGGC") % 3
+    db = json.loads(GERMLINE_JSON.read_text())
+    reads, expected = [], {}
+    for allele, v in db["V_nt"]["H"]["Vicugna pacos"].items():
+        v = v.upper()
+        coords = _v_region_coordinates(db["V"]["H"]["Vicugna pacos"][allele], v)
+        if coords is None or coords[-1]:
+            continue
+        mid = "GGGACAGGG" + "G" * (-(len(v) + 9 + phase) % 3)
+        name = f"v{len(reads)}"
+        reads.append((name, v + mid + j))
+        expected[name] = [
+            str(Seq(v[coords[k] - 1 : coords[k + 1]]).translate()) for k in range(0, 10, 2)
+        ]
+    assert len(reads) >= 5
+    results = run_igblastn(reads, species=["Vicugna pacos"])
+    regions = ("fwr1", "cdr1", "fwr2", "cdr2", "fwr3")
+    got = {
+        name: [getattr(r.domains[0], f"{reg}_aa") for reg in regions]
+        for (name, _), r in zip(reads, results)
+    }
+    assert got == expected
+
+
 @pytest.mark.usefixtures("igblastp_ready")
 def test_run_igblastp_keeps_mismatched_end_residues():
     """The same on igblastp: -extend_align5end for V, and the J BLAST hit

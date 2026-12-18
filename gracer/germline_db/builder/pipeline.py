@@ -748,9 +748,13 @@ def _build_igblast_dbs(tmpdir: Path) -> None:
     db_json = tmpdir / "alignments" / "database.json"
     from gracer.germline_db.builder import igblast
 
+    def build_nt(db_json: Path, out_dir: Path) -> None:
+        # A frameshifted V's region annotation needs its gapped nucleotides.
+        igblast.build_nt(db_json, out_dir, tmpdir / "germlines" / "gracer")
+
     for kind, build, out_dir in (
         ("protein", igblast.build, tmpdir / "igblast"),
-        ("nucleotide", igblast.build_nt, tmpdir / "igblast_nt"),
+        ("nucleotide", build_nt, tmpdir / "igblast_nt"),
     ):
         try:
             build(db_json, out_dir)

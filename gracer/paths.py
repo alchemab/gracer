@@ -49,3 +49,6 @@ LOCKFILE_HISTORY_DIR = DB_DIR / "history"
 #: BLAST databases for the ``igblastp`` and ``igblastn`` backends.
 IGBLAST_DB_DIR = DB_DIR / "igblast"
 IGBLAST_NT_DB_DIR = DB_DIR / "igblast_nt"
+#: igblastn's V region annotation (-custom_internal_data) in an igblast_nt
+#: directory, from GRACER's IMGT gapping; absent from older builds.
+IGBLAST_NT_INTERNAL_DATA = "internal_data.ndm.imgt"

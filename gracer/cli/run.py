@@ -460,6 +460,7 @@ def annotate(
                 cdr_definition is not None,
                 " (IgBLAST reports its own IMGT regions)",
             ),
+            ("--assign-c-gene", assign_c_gene, " (the IgBLAST backends call no C genes)"),
             ("--fill-fwr1", fill_fwr1, ""),
             ("--mutations", mutations, ""),
             ("--top-germlines", top_germlines, ""),

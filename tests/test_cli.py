@@ -287,6 +287,21 @@ def test_cli_igblast_ignores_scheme_in_the_up_front_checks(
     assert isinstance(result.exception, _Reached), result.output
 
 
+@pytest.mark.parametrize("backend", ["igblastp", "igblastn", "hmmer"])
+def test_cli_warns_that_igblast_calls_no_c_genes(fasta_file, tmp_path, monkeypatch, backend):
+    """--assign-c-gene asks for c_call, which the igblast backends never fill;
+    the run goes on, saying so, as for the other hmmer/nw-only options."""
+    _stub_annotate(monkeypatch)
+    result = runner.invoke(
+        app,
+        ["annotate", str(fasta_file), "--outfile", str(tmp_path / "out.tsv")]
+        + ["--backend", backend, "--assign-c-gene"],
+    )
+    assert isinstance(result.exception, _Reached), result.output
+    warned = "--assign-c-gene is ignored" in _message(result)
+    assert warned is (backend != "hmmer")
+
+
 def test_cli_strict_airr_flag_removed(fasta_file, tmp_path):
     """The --strict-airr flag was removed and should no longer be accepted."""
     result = runner.invoke(

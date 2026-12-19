@@ -334,10 +334,12 @@ def _read_tails(domains: Sequence[_DomainSpec]) -> np.ndarray | None:
             continue
         state, kind, si = d.state_vector.data
         m = (kind == MATCH) & (si >= 0) & (state - 1 >= first) & (state - 1 < _V_TAIL_COLS[-1] + 1)
+        if not m.any():
+            continue
         bases = _BASE_INDEX[np.frombuffer(d.codons.encode("latin-1"), dtype=np.uint8)]
-        for col, idx in zip(state[m] - 1, si[m]):
-            tail = bases[3 * idx + 3 : 3 * idx + 3 + _V_TAIL]
-            out[r, col - first, : len(tail)] = np.where(tail < 4, tail.astype(np.int8), -1)
+        at = 3 * si[m][:, None] + 3 + np.arange(_V_TAIL)
+        got = np.where(at < len(bases), bases[np.minimum(at, len(bases) - 1)], 255)
+        out[r, state[m] - 1 - first] = np.where(got < 4, got.astype(np.int8), -1)
     return out
 
 

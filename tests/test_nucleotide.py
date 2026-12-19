@@ -264,9 +264,10 @@ class TestOutput:
                 translate(span, 0)
                 == row.sequence_aa[row.sequence_aa_start - 1 : row.sequence_aa_end]
             )
-        # Identities are amino-acid: nothing was aligned at the nucleotide level.
+        # Both identities: amino-acid from the numbering, nucleotide from the
+        # read laid against the called allele (annotation.nt_alignment).
         assert df.v_aa_identity.notna().all()
-        assert "v_identity" not in df or df.v_identity.isna().all()
+        assert df.v_identity.notna().all()
 
     def test_reverse_strand_keeps_ambiguity_codes(self):
         """A reverse-strand read's sequence is the read oriented V to J,

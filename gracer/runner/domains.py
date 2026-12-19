@@ -9,6 +9,7 @@ from typing import Any, Iterable
 import numpy as np
 
 from ..annotation.germline import (
+    GermlineHit,
     _batch_germline_assignment,
     _DomainSpec,
     _ensure_loaded,
@@ -18,6 +19,8 @@ from ..annotation.germline import (
     usual_j_end,
     v_layout_alleles,
 )
+from ..annotation.nt_alignment import _D_CHAINS as _NT_D_CHAINS
+from ..annotation.nt_alignment import alignment_fields
 from ..exceptions import SchemeError
 from ..loci import (
     ALL_CHAINS,
@@ -487,6 +490,48 @@ def _following_residues(result: SequenceResult, i: int, end: int | None = None) 
     return result.sequence[end + 1 : stop]
 
 
+# The amino-acid D call's own fields, dropped when the nucleotide D replaces it.
+_AA_D_FIELDS = (
+    "d_region_seq",
+    "d_aa_mismatch",
+    "d_frame",
+    "d2_gene",
+    "d2_region_seq",
+    "d2_aa_mismatch",
+    "d2_frame",
+)
+
+
+def _attach_nt_alignment(
+    germlines: Any,
+    read_frame: tuple[str, int | None],
+    sv: StateVector,
+    chain_type: str,
+    assign_d: bool,
+) -> None:
+    """Add a nucleotide read's AIRR alignment fields to ``germlines`` as
+    ``_nt_airr`` (see annotation.nt_alignment). With ``assign_d`` on a chain
+    with a D gene, the nucleotide D search replaces the amino-acid D call:
+    its hit, or none when it finds none."""
+    read, frame = read_frame
+    if frame is None or not len(sv):
+        return
+    oriented = reverse_complement(read) if frame >= 3 else read
+    fields = alignment_fields(oriented, frame % 3, sv.data, chain_type, germlines, assign_d)
+    if fields is None:
+        return
+    germlines["_nt_airr"] = fields
+    if assign_d and chain_type in _NT_D_CHAINS:
+        for key in ("d_gene", *_AA_D_FIELDS):
+            germlines.pop(key, None)
+        if "d_call" in fields:
+            v_hit = germlines["v_gene"]
+            tied = [(v_hit.species, a) for a in fields["d_call"].split(",")]
+            germlines["d_gene"] = GermlineHit(
+                v_hit.species, tied[0][1], fields["d_identity"] or 0.0, tied
+            )
+
+
 def _frame_codons(read_frame: tuple[str, int | None]) -> str:
     """The read oriented to its frame and starting at its first codon, so
     residue i of the frame's translation is codons ``3 * i`` to ``3 * i + 2``;
@@ -712,6 +757,10 @@ def number_sequences_from_alignment(
             _imgt_vj_region_lengths(germlines, spec.state_vector)
             if mutations:
                 _relabel_mutations(germlines, spec, domain)
+            if reads is not None:
+                _attach_nt_alignment(
+                    germlines, reads[res_idx], spec.state_vector, domain.chain_type, assign_d_gene
+                )
             domain.germlines = germlines
 
     return results

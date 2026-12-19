@@ -44,6 +44,14 @@ MakeDb.py igblast -i reads.fmt7 -s reads.fasta -r $DB/germlines/gracer/$SP --ext
 
 GRACER's IgBLAST database names each allele with its species (`Mus_musculus_TRAV1*01`). Change-O reads the allele name out of that and finds it in the species directory, so the output carries IMGT allele names.
 
+Or skip IgBLAST and MakeDb: `gracer annotate --nucleotide` writes the same columns, IMGT-gapped as MakeDb writes them ([AIRR alignment fields](nucleotide-input.md#airr-alignment-fields)), about 20 times faster than igblastn:
+
+```bash
+gracer annotate reads.fasta --nucleotide --assign-germline --assign-d-gene --regions -o reads_db-pass.tsv
+```
+
+GRACER's file also carries the numbering and amino-acid columns, which Change-O passes through. Its `sequence_id` is each record's position ([joining output to input](output-format.md#joining-output-to-input)). Calls and boundaries come from GRACER, not IgBLAST, so the two routes can differ on a read: on 3,000 human reads they shared the first V and J allele on 2,902, and gave the same clones.
+
 ## 3. Clones and germlines
 
 From here on, the files are ordinary Change-O output:
@@ -83,4 +91,4 @@ A read with two domains (an scFv) has two rows in `numbered.tsv`, one per `domai
 - **Alleles left in their source gapping.** A few alleles fill an insertion column the re-gapping drops and keep their source gapping in `gracer/` too; the build names them. MakeDb fails their reads (mouse TRAV13D-3\*02 and TRAV13N-3\*01: 4 of the 826 TRA contigs above, with or without ORF genes).
 - **No constant regions.** The build keeps no constant-region nucleotides, so there is no reference for isotype calls.
 
-GRACER's own `--backend igblastn` output is not a substitute for MakeDb here: its `sequence_alignment` is IgBLAST's, which is not IMGT-gapped.
+GRACER's own `--backend igblastn` output is not a substitute for MakeDb here: its `sequence_alignment` is IgBLAST's, which is not IMGT-gapped. Use `--nucleotide` on `hmmer`/`nw` instead (section 2).

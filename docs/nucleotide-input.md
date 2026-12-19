@@ -34,9 +34,10 @@ Steps 1-3 run in the parent, as the `hmmer` pre-classifier does, one slice or ba
 | `rev_comp` | `T` for frames 3-5 |
 | `sequence_aa` | The chosen frame's full translation, constant region included |
 | `sequence_aa_start`, `sequence_aa_end` | The domain in `sequence_aa`, as for amino-acid input |
-| `v_sequence_start`, `j_sequence_end` | The domain's first and last nucleotide in `sequence`, 1-based. They span the whole codons of `sequence_aa_start` to `sequence_aa_end` |
+| `v_sequence_start`, `j_sequence_end` | The first nucleotide of the V alignment and the last of the J alignment in `sequence`, 1-based (see [AIRR alignment fields](#airr-alignment-fields)) |
 | `junction`, `junction_length` | With `--regions`: the codons of `junction_aa` in `sequence`, and their count |
-| `v_aa_identity`, … | Amino-acid, as on every protein backend; `v_identity` stays empty |
+| `v_aa_identity`, … | Amino-acid, as on every protein backend |
+| `v_identity`, `sequence_alignment`, CIGARs, `np1`, … | Nucleotide, with `--assign-germline`: see [AIRR alignment fields](#airr-alignment-fields) |
 
 An unannotated read is echoed in `sequence`, unoriented. On the Python side, `SequenceResult.sequence` is the read as given, `frame` the frame, `translation` its translation and `rev_comp` whether it was reverse-complemented. The domains' `start`/`end` index `translation`.
 
@@ -67,7 +68,20 @@ Reported identities stay amino-acid. Alleles that differ only in synonymous codo
 
 Up to 15% mutation, `--nucleotide` is within a point of `igblastn` on every GenAIRR set (human and mouse IGH, IGK, IGL), gene and allele, V and J. Above 15%, `hmmer` and `nw` find no domain on a growing share of simulated reads, most of all light chains (human IGL above 20%: 60% get a call, against 100% on `igblastn`). On real reads that loss barely shows: on the `real` mode's OAS human heavy, kappa and lambda and Greiff mouse heavy sets (20,000 reads each), `hmmer` calls V on 99.8–100%, and its `--nucleotide` calls agree with `igblastn`'s at `allele_nt` on 96.4% (heavy), 99.3% (kappa, lambda) and 99.4% (mouse) of V calls and 95.4–99.9% of J calls, against 53–97% from the translated reads.
 
-On 20,000 full-length 10x reads (10 cores, `nucleotide_input_eval.py speed`), `hmmer --nucleotide` numbers and calls about 7,000 reads/s and `nw` 9,300, against 375 on `igblastn`. Ranking on codons and bases costs 3–5% on `hmmer` and 7–8% on `nw` (two alternating rounds against the amino-acid ranking). Amino-acid input gives the same output as before.
+On 20,000 full-length 10x reads (10 cores, `nucleotide_input_eval.py speed`, V and J calls), `hmmer --nucleotide` numbers, calls and aligns about 7,500 reads/s and `nw` 9,900, against 375 on `igblastn`. Ranking on codons and bases and writing the [alignment fields](#airr-alignment-fields) cost 15–18% on `hmmer` and 16–21% on `nw`, two alternating rounds against amino-acid ranking without them. Amino-acid input gives the same output as before.
+
+## AIRR alignment fields
+
+With `--assign-germline`, each domain's read is laid against its V and J calls' nucleotides and written as IgBLAST followed by Change-O's MakeDb would write it, so DefineClones and CreateGermlines read the file as they read MakeDb's ([changeo.md](changeo.md#3-clones-and-germlines)):
+
+- `sequence_alignment` is IMGT-gapped over V (`.` for an empty IMGT position and before the read's first V base; `-` for a germline base the read lacks; a read base the germline lacks is left out), then the read as it is through J's end. `germline_alignment` is the gapped V germline, `N` for each N/P base, then the D and J germline bases.
+- `v_germline_start` is 1 and `v_germline_end` the last V base in the gapped germline, as MakeDb sets them; D and J germline coordinates count the ungapped allele.
+- CIGARs are ungapped, `=`/`X` per base, `S` for the read's bases before the alignment and `N` for the germline's. As in MakeDb's output (and the reverse of SAM's), `I` is a germline base the read lacks and `D` a read base the germline lacks.
+- `v_identity`, `d_identity`, `j_identity` are nucleotide identities over each alignment, indels counted in its length.
+
+Inside V and J the alignment is the numbering's, codon by codon. Its ends are extended base by base with IgBLAST's default scores: V's 5′ end and J's 3′ end to the germline's ends (igblastn's `-extend_align5end`, `-extend_align3end`); V's 3′ end and J's 5′ end into the junction as far as a run scoring +1 per matching base and −1 (V) or −2 (J) per other base first peaks. With `--assign-d-gene`, D is the best ungapped local alignment of each D allele between V's and J's ends (+1, −2, at least 5 consecutive matching bases, as `-min_D_match`), its tied alleles in `d_call`. It replaces the amino-acid D call on nucleotide input, and no `d2_call` is made.
+
+Against IgBLAST 1.22.0 + MakeDb (Change-O 1.3.5) on 3,000 human reads (2,000 Jaffe 2022 10x heavy and light, 1,000 AIRRship heavy), one human IG database: where the two call the same first V and J allele (2,902 reads), every V start, junction and J end agreed; V end, J start and germline coordinates on 99.9%; `np1_length` 98.0%; `sequence_alignment` 98.5% and `v_cigar` 98.2%, the rest indels placed differently (above). On the 1,803 heavy chains whose first D allele agreed, D coordinates agreed on 99.4–99.8%. DefineClones (`--model ham --dist 0.1`) gave the same 2,477 clones on both files, and CreateGermlines (`-g dmask`) the same `germline_alignment_d_mask` on 99.8% of reads, failing none of gracer's 3,000 and one of MakeDb's.
 
 ## Frame choice
 
@@ -117,6 +131,6 @@ Against `igblastn`, on the same 20,000 reads and a human IG database (`benchmark
   - in FR4 (IMGT 122): the junction is kept and every read is flagged `fwr4_short`.
 
   IgBLAST aligns nucleotides and reports such reads as non-productive. Use `igblastn` where frameshifts matter, e.g. on 454 data.
-- **No nucleotide alignment.** Identities, mutations and `productive` are amino-acid level. There is no `sequence_alignment` or CIGAR; `junction` is the junction residues' codons, not a germline alignment. Germline calls use the read's codons only to break ties (see [Germline calls](#germline-calls)).
+- **Indels as IMGT places them.** A CDR a codon shorter than its germline gets its gap where IMGT numbering puts it, mid-CDR, in `sequence_alignment` and the CIGARs; IgBLAST puts it wherever its alignment scores best, so the two can place the same indel a few codons apart. Mutations and `productive` stay amino-acid level.
 - **A read whose FWR4 is mutated past the J motif** can be cut a few residues short of FWR4's end when the ungapped score does not reach that far: 7 of 25,652 mouse reads, none of 35,622 TCR or 6,000 human ones. It comes out `fwr4_short`, junction intact.
 - **Shark reads are seldom cut**, as most shark J genes lack the motif (see [J-tail trim](#j-tail-trim)). That costs time, not correctness. No shark nucleotide reads were tested.

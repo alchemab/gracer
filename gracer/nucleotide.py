@@ -150,8 +150,9 @@ def frame_chooser(
     and returns the ``(name, translation)`` pairs to align, each in the frame
     scoring best against the profiles the run aligns against, and the
     :data:`FrameMeta` for :func:`attach_frames`. ``trim`` cuts each
-    translation past its J (:func:`trim_after_j`); the run turns it off when
-    it calls C genes, which read the tail.
+    translation past its J (:func:`trim_after_j`), unless the cut lowers the
+    frame's score; the run turns it off when it calls C genes, which read the
+    tail.
 
     Only the best frame goes on. Keeping every frame within 10 of the best
     and aligning them all changed 1 read in 13,500 (two frames 2.2 apart; the
@@ -164,13 +165,21 @@ def frame_chooser(
 
     def choose(named: list[tuple[str, str]], ncpu: int) -> tuple[list[tuple[str, str]], FrameMeta]:
         ok = [translatable(read) for _, read in named]
-        flat = translate_frames([read if k else "" for (_, read), k in zip(named, ok)])
-        if trim:
-            flat = [trim_after_j(t) for t in flat]
+        whole = translate_frames([read if k else "" for (_, read), k in zip(named, ok)])
+        flat = [trim_after_j(t) for t in whole] if trim else whole
         if stacked is None or not flat:
             best = np.zeros(len(named), dtype=np.intp)
         else:
             scores = best_ungapped_scores(flat, *stacked, ncpu=ncpu)
+            # A cut that lowers its frame's score cut into the domain (a
+            # mutated J motif, a motif-like stretch upstream of V): keep that
+            # frame whole. A prefix holding the best segment scores the same.
+            shortened = [i for i, (c, w) in enumerate(zip(flat, whole)) if len(c) < len(w)]
+            if shortened:
+                full = best_ungapped_scores([whole[i] for i in shortened], *stacked, ncpu=ncpu)
+                for i, s in zip(shortened, full):
+                    if s > scores[i]:
+                        flat[i], scores[i] = whole[i], s
             best = scores.reshape(len(named), N_FRAMES).argmax(axis=1)
         aa = [
             (name, flat[N_FRAMES * i + int(f)]) for i, ((name, _), f) in enumerate(zip(named, best))

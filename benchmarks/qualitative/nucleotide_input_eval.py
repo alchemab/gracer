@@ -144,8 +144,9 @@ def frames_mode(args: argparse.Namespace) -> dict:
         known = np.array([f is not None for f in ref])
         rf = np.array([f if f is not None else 0 for f in ref])
         stacked = _stack_pssms(get_filtered_profiles([species], _DEFAULT_ALLOW))
-        flat = [trim_after_j(t) for t in translate_frames(reads)]
-        s = best_ungapped_scores(flat, *stacked, ncpu=args.ncpu).reshape(-1, 6)
+        # The chooser's frame score is the whole translation's: a cut is kept
+        # only when it scores the same (frame_chooser).
+        s = best_ungapped_scores(translate_frames(reads), *stacked, ncpu=args.ncpu).reshape(-1, 6)
         ref_score = s[np.arange(len(s)), rf]
         wrong = s.copy()
         wrong[np.arange(len(s)), rf] = -np.inf

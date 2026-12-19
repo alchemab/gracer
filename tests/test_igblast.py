@@ -400,8 +400,10 @@ def test_v_region_coordinates_lay_the_gapping_on_the_codons():
     # One base before the first codon: the frame starts at the second.
     aa, nt = _v()
     assert _v_region_coordinates(aa, "G" + nt) == (1, 79, 80, 115, 116, 166, 167, 196, 197, 313, 1)
-    # No Cys 104, or residues that are not the V's codons: no annotation.
+    # No Cys 104, a region with no residue, or residues that are not the V's
+    # codons: no annotation.
     assert _v_region_coordinates(*_v(empty=(104,))) is None
+    assert _v_region_coordinates(*_v(empty=tuple(range(56, 66)))) is None
     assert _v_region_coordinates(aa, "CCC" * 104) is None
 
 
@@ -419,6 +421,36 @@ def test_v_region_coordinates_nt_places_a_frameshift_only_on_the_imgt_frame():
     )  # fmt: skip
     codons[103] = "CTG"
     assert _v_region_coordinates_nt("".join(codons)) is None
+    # A region with no base (CDR2, IMGT 56-65) has nothing to annotate.
+    codons = ["GCT"] * 103 + ["TGT"]
+    codons[55:65] = ["..."] * 10
+    assert _v_region_coordinates_nt("".join(codons)) is None
+
+
+def test_v_internal_data_names_each_v_once(tmp_path):
+    """A TRAVx/DVy V is in TRA's and TRD's sets with one id, and the V
+    database holds it once: it gets one line, as TRA's. A V database.json
+    holds no gapped amino acids for is reported, not guessed."""
+    from gracer.germline_db.builder.igblast import _v_internal_data
+
+    aa, nt = _v()
+    db = {
+        "V_nt": {
+            "A": {"Mus musculus": {"TRAV4-4/DV10*01": nt, "TRAV1*01": nt}},
+            "D": {"Mus musculus": {"TRAV4-4/DV10*01": nt}},
+        },
+        "V": {
+            "A": {"Mus musculus": {"TRAV4-4/DV10*01": aa}},
+            "D": {"Mus musculus": {"TRAV4-4/DV10*01": aa}},
+        },
+    }
+    v_fasta = tmp_path / "V.fasta"
+    v_fasta.write_text(f">Mus_musculus_TRAV4-4/DV10*01\n{nt}\n>Mus_musculus_TRAV1*01\n{nt}\n")
+    lines, missing = _v_internal_data(db, v_fasta)
+    assert lines == [
+        "Mus_musculus_TRAV4-4/DV10*01\t1\t78\t79\t114\t115\t165\t166\t195\t196\t312\tVA\t0"
+    ]
+    assert missing == ["Mus_musculus_TRAV1*01"]
 
 
 def test_build_nt_writes_v_internal_data_only_when_every_v_has_it(monkeypatch, tmp_path):

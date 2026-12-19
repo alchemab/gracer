@@ -42,28 +42,32 @@ An unannotated read is echoed in `sequence`, unoriented. On the Python side, `Se
 
 ## Germline calls
 
-V and J alleles are ranked on the read's own codons. Each column where the read has a codon without ambiguity codes scores that codon against the germline's: +5 where they are the same, −1 per base that differs, so a synonymous change counts too. Elsewhere the residue scores as on amino-acid input ([how_it_works.md](how_it_works.md#germline-assignment)). V is scored over its best stretch of IMGT 1–108, as for protein. J is scored over its best stretch of IMGT 112–128, the stored row with the CDR3 head the J gene contributes, instead of by identity over 115–128. Alleles still tied are told apart by counting the bases that differ from the read's codons. Reported identities stay amino-acid.
+V and J alleles are ranked on the read's own codons and bases, not its residues:
 
-Alleles that differ only in synonymous codons tie on amino acids: 43 groups of human IGHV alleles, 12 of IGKV and 13 of IGLV, and more over a read that covers only part of the gene.
+- **V:** over its best stretch of IMGT 1–108, as for protein, but each column where the read has a codon without ambiguity codes scores that codon against the germline's: +5 where they are the same, −1 per base that differs, so a synonymous change counts too. Elsewhere the residue scores as on amino-acid input ([how_it_works.md](how_it_works.md#germline-assignment)).
+- **J:** over its best stretch of bases across IMGT 112–128 (the stored row and the CDR3 head the J gene contributes), +1 per base that matches the germline and −2 per base that does not, instead of identity over 115–128. Base by base, because exonuclease trimming cuts inside codons: IGLJ2\*01 (`T GTG GTA TTC`) and IGLJ3\*02 (`T TGG GTG TTC`) on a read trimmed into IMGT 117 differ only in a base or two of a codon whose other bases are N additions, and a codon score drops the whole codon.
+- **Ties** are told apart on the bases that differ from the read's codons. V alleles still tied also compare the up to 9 germline bases past their last codon (light-chain V genes run on into CDR3, and IGKV1-12\*01 and \*02 differ only there), as a run from the V's end that stops at the first difference, so N additions past a trimmed end do not count.
 
-`benchmarks/qualitative/germline_call_accuracy.py`, `hmmer`, against the simulated allele, pooled over mutation bands. Level `allele_nt` merges only alleles with identical nucleotides over the read (1/k over the classes a call names):
+Reported identities stay amino-acid. Alleles that differ only in synonymous codons tie on amino acids: 43 groups of human IGHV alleles, 12 of IGKV and 13 of IGLV, and more over a read that covers only part of the gene.
+
+`benchmarks/qualitative/germline_call_accuracy.py`, `hmmer`, against the simulated allele; level `allele_nt` merges only alleles with identical nucleotides over the read (1/k over the classes a call names):
 
 | Set | | Translated reads | `--nucleotide` | `igblastn` |
 | --- | --- | --- | --- | --- |
 | AIRRship human IGH, 68,526 reads | V gene | 97.7 | 99.4 | 99.6 |
-| | V allele_nt | 62.1 | 86.5 | 87.7 |
-| | J gene | 87.0 | 95.7 | 96.8 |
-| | J allele_nt | 51.3 | 87.4 | 88.3 |
-| GenAIRR human IGH, ≤15% mutation | V allele_nt | 66.9 | 90.4 | 90.9 |
-| | J gene | 96.5 | 98.9 | 99.3 |
-| GenAIRR human IGK, ≤15% | V allele_nt | 75.4 | 91.1 | 93.1 |
-| | J gene | 94.5 | 99.4 | 99.7 |
-| GenAIRR human IGL, ≤15% | V allele_nt | 79.7 | 91.6 | 92.7 |
-| | J allele_nt | 82.4 | 91.2 | 94.3 |
+| | V allele_nt | 62.1 | 87.0 | 87.7 |
+| | J gene | 87.0 | 96.8 | 96.8 |
+| | J allele_nt | 51.3 | 88.2 | 88.3 |
+| GenAIRR human IGH, ≤15% mutation | V allele_nt | 66.9 | 90.8 | 90.9 |
+| | J allele_nt | 73.1 | 93.5 | 93.5 |
+| GenAIRR human IGK, ≤15% | V allele_nt | 75.4 | 92.1 | 93.1 |
+| | J allele_nt | 77.9 | 89.6 | 88.5 |
+| GenAIRR human IGL, ≤15% | V allele_nt | 79.7 | 92.0 | 92.7 |
+| | J allele_nt | 82.4 | 94.0 | 94.3 |
 
-Up to 15% mutation, `--nucleotide` is within about a point of `igblastn` on every GenAIRR set (human and mouse IGH, IGK, IGL) and level, except human IGL J alleles (3 points) and human IGK V allele_nt (2). Above 15%, `hmmer` and `nw` find no domain on a growing share of reads, most of all light chains (human IGL above 20%: 60% get a call, against 100% on `igblastn`), and a read without a domain gets no call. The calls themselves stay close: AIRRship V gene above 20% is 87.4 against 91.0.
+Up to 15% mutation, `--nucleotide` is within a point of `igblastn` on every GenAIRR set (human and mouse IGH, IGK, IGL), gene and allele, V and J. Above 15%, `hmmer` and `nw` find no domain on a growing share of simulated reads, most of all light chains (human IGL above 20%: 60% get a call, against 100% on `igblastn`). On real reads that loss barely shows: on the `real` mode's OAS human heavy, kappa and lambda and Greiff mouse heavy sets (20,000 reads each), `hmmer` calls V on 99.8–100%, and its `--nucleotide` calls agree with `igblastn`'s at `allele_nt` on 96.4% (heavy), 99.3% (kappa, lambda) and 99.4% (mouse) of V calls and 95.4–99.9% of J calls, against 53–97% from the translated reads.
 
-Ranking on codons is what closes the gap. Breaking only amino-acid ties on the read's codons reached 83.7 (V allele_nt) and 89.4 (J gene) on AIRRship. Amino-acid input is unaffected.
+On 20,000 full-length 10x reads (10 cores, `nucleotide_input_eval.py speed`), `hmmer --nucleotide` numbers and calls about 7,000 reads/s and `nw` 9,300, against 375 on `igblastn`. Ranking on codons and bases costs 3–5% on `hmmer` and 7–8% on `nw` (two alternating rounds against the amino-acid ranking). Amino-acid input gives the same output as before.
 
 ## Frame choice
 

@@ -246,6 +246,12 @@ def _junction(gene_type: str, chain_type: str) -> Any:
             states[i] = _codon_states(row, seq_nt, called[i])
         entry["junction"] = mask
         entry["codon_states"] = states
+        if gene_type == "V":
+            tails = [
+                _v_tail(rows[sp][gene], nt.get(sp, {}).get(gene)) for sp, gene in entry["names"]
+            ]
+            entry["tail_col"] = np.array([c for c, _ in tails], dtype=np.intp)
+            entry["tail"] = np.vstack([b for _, b in tails])
         # Where the tie-break compares a read's own codons: the stored row's
         # residues off the junction (J's CDR3 head is not in its stored row).
         entry["nt_cols"] = (entry["matrix"] != ord("-")) & ~mask
@@ -288,6 +294,51 @@ def _codon_placement(row: str, nt: str | None) -> tuple[list[int], str, int, int
         if k >= 0:
             return cols, nt, frame + 3 * k, len(aa)
     return None
+
+
+# Bases of a V gene past its row's last residue (IMGT 108 at most) that the
+# tie-break compares on nucleotide input: light-chain V genes run on into CDR3,
+# and alleles such as IGKV1-12*01 and *02 differ only there.
+_V_TAIL = 9
+# Columns a V row's last residue may sit in for its tail to count.
+_V_TAIL_COLS = range(96, 108)
+
+
+def _v_tail(row: str, nt: str | None) -> tuple[int, Any]:
+    """``(column, bases)``: a V row's last residue column and the
+    ``_V_TAIL`` germline bases after its codon (as _BASES indices, -1 past
+    the gene's end); column -1 when the row cannot be placed whole
+    (_codon_placement) or ends outside ``_V_TAIL_COLS``."""
+    out = np.full(_V_TAIL, -1, dtype=np.int8)
+    placed = _codon_placement(row, nt)
+    if placed is None or placed[0][-1] not in _V_TAIL_COLS:
+        return -1, out
+    cols, seq, start, _ = placed
+    tail = _BASE_INDEX[np.frombuffer(seq.encode("latin-1"), dtype=np.uint8)]
+    tail = tail[start + 3 * len(cols) : start + 3 * len(cols) + _V_TAIL]
+    out[: len(tail)] = np.where(tail < 4, tail.astype(np.int8), -1)
+    return cols[-1], out
+
+
+def _read_tails(domains: Sequence[_DomainSpec]) -> np.ndarray | None:
+    """(n_domains, len(_V_TAIL_COLS), _V_TAIL) int8: the read's bases after
+    its codon at each column of _V_TAIL_COLS, in read order, -1 where there is
+    none (no codon at the column, the read's end, an ambiguity code). None
+    when no domain carries codons."""
+    if not any(d.codons for d in domains):
+        return None
+    out = np.full((len(domains), len(_V_TAIL_COLS), _V_TAIL), -1, dtype=np.int8)
+    first = _V_TAIL_COLS[0]
+    for r, d in enumerate(domains):
+        if not d.codons:
+            continue
+        state, kind, si = d.state_vector.data
+        m = (kind == MATCH) & (si >= 0) & (state - 1 >= first) & (state - 1 < _V_TAIL_COLS[-1] + 1)
+        bases = _BASE_INDEX[np.frombuffer(d.codons.encode("latin-1"), dtype=np.uint8)]
+        for col, idx in zip(state[m] - 1, si[m]):
+            tail = bases[3 * idx + 3 : 3 * idx + 3 + _V_TAIL]
+            out[r, col - first, : len(tail)] = np.where(tail < 4, tail.astype(np.int8), -1)
+    return out
 
 
 # The fewest residues _split_placement places in a run: a shorter match could
@@ -518,6 +569,7 @@ def _tie_costs(
     names: list[tuple[str, str]],
     read_codons: Any = None,
     nt_cols: Any = None,
+    tails: Any = None,
 ) -> Any:
     """(n_queries, n_germlines) nucleotide changes (see _change_cost_table)
     from each germline tied for a row's best ``rank`` to the row's residues,
@@ -530,7 +582,12 @@ def _tie_costs(
     position where the read has a codon and every tied germline has it in
     ``nt_cols`` (its stored row, off the junction) counts the bases that
     differ from the read's own codon (_read_change_table), which tells apart
-    alleles that differ only in synonymous codons.
+    alleles that differ only in synonymous codons. With ``tails`` (V on
+    nucleotide input: the reads' bases past each column, _read_tails, and
+    each germline's last column and tail, _v_tail), a tied V allele also
+    costs the tail bases it fails to match in a run from its last codon on:
+    the run stops at the first difference, so N additions past a trimmed end
+    tell the alleles apart only by chance, as they do on any aligner.
 
     Within a species only: alleles tied across species are left to the J
     call to order (see _batch_germline_assignment), and the tie-break was
@@ -557,6 +614,14 @@ def _tie_costs(
     gap = np.zeros(query_arr.shape, dtype=bool)
     np.logical_or.at(gap, qi, states[gi] == _NO_CODON + ord("-"))
     cost[qi, gi] = np.where(gap[qi], 0, pair_cost).sum(axis=1)
+    if tails is not None:
+        read_tails, tail_col, germ_tail = tails
+        col = tail_col[gi]
+        has = col >= 0
+        rt = read_tails[qi[has], col[has] - _V_TAIL_COLS[0]]
+        gt = germ_tail[gi[has]]
+        run = np.cumprod((rt == gt) & (gt >= 0), axis=1).sum(axis=1)
+        cost[qi[has], gi[has]] += _V_TAIL - run
     species = np.unique([sp for sp, _ in names], return_inverse=True)[1]
     for s in np.unique(species[gi]):
         in_species = tied & (species == s)
@@ -1611,6 +1676,7 @@ def _record_calls(
     top_germlines: int,
     score: Any = None,
     read_codons: Any = None,
+    read_tails: Any = None,
 ) -> list[GermlineHit | None]:
     """Write each query row's ``seg`` ("v" or "j") call into
     ``results[targets[k]]``: the gene, its mismatch count and CDR3 share
@@ -1625,7 +1691,12 @@ def _record_calls(
     nothing supports."""
     names = germ["names"]
     rank = ident if score is None else score
-    cost = _tie_costs(query, rank, germ["codon_states"], names, read_codons, germ.get("nt_cols"))
+    tails = None
+    if read_tails is not None and "tail" in germ:
+        tails = (read_tails, germ["tail_col"], germ["tail"])
+    cost = _tie_costs(
+        query, rank, germ["codon_states"], names, read_codons, germ.get("nt_cols"), tails
+    )
     best = _best_germlines(query, germ["matrix"], names, ident, germ["junction"], score, cost)
     if top_germlines:
         tops = _top_germlines(rank, names, top_germlines, ident, cost)
@@ -1686,24 +1757,53 @@ def _j_head_rows(chain_type: str) -> Any:
     return entry["head_matrix"]
 
 
-# Nucleotide input ranks J alleles over IMGT 112-128: the stored rows and the
-# CDR3 head (_J_HEAD_FIRST_COL on), as one best stretch (_stretch_scores), so
-# a head trimmed or overrun by N additions drops out of the stretch instead of
-# counting against its allele.
+# Nucleotide input ranks J alleles over IMGT 112-128 (the stored rows and the
+# CDR3 head, _J_HEAD_FIRST_COL on) base by base, as one best stretch: a base
+# matching the germline's scores _J_BASE_MATCH, one that differs
+# _J_BASE_MISMATCH. Base by base, not codon by codon, because exonuclease
+# trimming cuts inside codons: what tells IGLJ2*01 (T GTG GTA TTC) from
+# IGLJ3*02 (T TGG GTG TTC) on a read trimmed into IMGT 117 is a base or two
+# of a codon the rest of which is N addition, and a codon score drops the
+# whole codon. A random base matches a quarter of the time, so N additions
+# score below 0 and fall out of the stretch.
 _J_CALL_COLS = slice(_J_HEAD_FIRST_COL, 128)
+_J_BASE_MATCH = 1
+_J_BASE_MISMATCH = -2
+# Each codon index's three bases, as indices into _BASES.
+_CODON_BASES = np.array([[i // 16, (i // 4) % 4, i % 4] for i in range(64)], dtype=np.int8)
+
+
+def _bases(codons: Any) -> Any:
+    """(rows, 3 * columns) int8: the bases (as _BASES indices) of codon
+    indices, -1 for each base of a column without a codon (no read codon,
+    a germline residue without one, a gap)."""
+    known = (codons >= 0) & (codons < _NO_CODON)
+    bases = _CODON_BASES[np.where(known, codons, 0)]
+    bases[~known] = -1
+    return bases.reshape(len(codons), -1)
 
 
 def _j_call_scores(query_arr: Any, read_codons: Any, states: Any, mask: Any) -> Any:
     """(n_queries, n_germlines) J call score on nucleotide input: each read's
-    best stretch of IMGT 112-128 against each J allele's codon states (the
-    stored row and its CDR3 head), its own codons scored as V's are
-    (_query_codes); -1 for the alleles ``mask`` leaves out."""
+    best stretch of bases over IMGT 112-128 against each J allele's (the
+    stored row and its CDR3 head), _J_BASE_MATCH for a base the allele has,
+    _J_BASE_MISMATCH for one it does not; a base either side lacks scores 0.
+    -1 for the alleles ``mask`` leaves out."""
     n, g = len(query_arr), len(states)
-    query_codes = _query_codes(query_arr, read_codons, _J_CALL_COLS)
-    germ_codes = states[:, _J_CALL_COLS].astype(np.intp)
+    read = _bases(read_codons[:, _J_CALL_COLS].astype(np.int16))
+    germ = _bases(states[:, _J_CALL_COLS].astype(np.int16))
     qi, gi = np.repeat(np.arange(n), g), np.tile(np.arange(g), n)
-    scores = _stretch_scores(query_codes, germ_codes, qi, gi).reshape(n, g)
-    return np.where(mask, scores, -1)
+    r, gb = read[qi], germ[gi]
+    cols = np.where(
+        (r < 0) | (gb < 0), 0, np.where(r == gb, _J_BASE_MATCH, _J_BASE_MISMATCH)
+    ).T.astype(np.int32)
+    run = np.zeros(len(qi), dtype=np.int32)
+    best = np.zeros(len(qi), dtype=np.int32)
+    for col in cols:
+        np.add(run, col, out=run)
+        np.maximum(run, 0, out=run)
+        np.maximum(best, run, out=best)
+    return np.where(mask, best.reshape(n, g), -1)
 
 
 def _assign_j_genes(
@@ -1873,6 +1973,8 @@ def _batch_germline_assignment(
         v["junction"] = _junction("V", chain_type)[rows]
         v["codon_states"] = v_data["codon_states"][rows]
         v["nt_cols"] = v_data["nt_cols"][rows]
+        v["tail_col"] = v_data["tail_col"][rows]
+        v["tail"] = v_data["tail"][rows]
         v_key = (("V", chain_type), frozenset(allowed_species))
 
         for chunk_start in range(0, len(indices), _chunk):
@@ -1881,6 +1983,7 @@ def _batch_germline_assignment(
             query_arr = _build_state_matrix(chunk_domains)
             inserts = _insert_matrix(chunk_domains)
             read_codons = _read_codon_matrix(chunk_domains)
+            read_tails = _read_tails(chunk_domains)
             support = _j_species_support(query_arr, chain_type, v["names"])
             score = _v_call_scores(
                 query_arr,
@@ -1920,6 +2023,7 @@ def _batch_germline_assignment(
                 top_germlines,
                 score,
                 read_codons,
+                read_tails,
             )
             # J is scored within the V call's species: all of them, when the
             # V alleles tie across species.

@@ -4,17 +4,23 @@ import numpy as np
 
 from gracer.annotation.germline import (
     _CODON_INDEX,
+    _J_BASE_MATCH,
+    _J_BASE_MISMATCH,
     _NO_CODON,
     _NO_READ_CODON,
     _READ_CODON_ROW,
     _V_CHANGE_SCORE,
     _V_GAP_SCORE,
     _V_MATCH_SCORE,
+    _V_TAIL,
+    _V_TAIL_COLS,
     _codon_states,
     _j_call_scores,
     _query_codes,
     _split_placement,
+    _tie_costs,
     _v_score_table,
+    _v_tail,
 )
 
 
@@ -57,7 +63,7 @@ def test_a_frameshifted_germline_is_placed_on_both_sides():
     assert _split_placement("EVQ" + "-" * 9 + "SDT", nt) == {}
 
 
-def test_j_call_scores_mask_other_species():
+def test_j_call_scores_count_bases():
     query = np.full((1, 128), ord("-"), dtype=np.uint8)
     query[0, 117:121] = np.frombuffer(b"WGQG", dtype=np.uint8)
     read = np.full((1, 128), _NO_READ_CODON, dtype=np.int16)
@@ -66,6 +72,55 @@ def test_j_call_scores_mask_other_species():
     states[:, 117:121] = [_CODON_INDEX[c] for c in ("TGG", "GGC", "CAG", "GGC")]
     states[1, 118] = _CODON_INDEX["GGT"]  # a synonymous change from the read
     scores = _j_call_scores(query, read, states, np.array([True, True]))
-    assert scores.tolist() == [[4 * _V_MATCH_SCORE, 3 * _V_MATCH_SCORE + _V_CHANGE_SCORE]]
+    # 12 matching bases; one base off costs a match and a mismatch.
+    assert scores.tolist() == [[12 * _J_BASE_MATCH, 11 * _J_BASE_MATCH + _J_BASE_MISMATCH]]
     masked = _j_call_scores(query, read, states, np.array([True, False]))
     assert masked[0, 1] == -1
+
+
+def test_j_call_scores_keep_a_trimmed_codon_s_surviving_bases():
+    """A read whose J is trimmed into IMGT 117 keeps the codon's last base,
+    which tells the two alleles apart."""
+    query = np.full((1, 128), ord("-"), dtype=np.uint8)
+    read = np.full((1, 128), _NO_READ_CODON, dtype=np.int16)
+    read[0, 116:118] = [_CODON_INDEX["CCA"], _CODON_INDEX["TTC"]]  # N addition + A, then 118
+    states = np.full((2, 128), _NO_CODON + ord("-"), dtype=np.int16)
+    states[0, 116:118] = [_CODON_INDEX["GTA"], _CODON_INDEX["TTC"]]
+    states[1, 116:118] = [_CODON_INDEX["GTG"], _CODON_INDEX["TTC"]]
+    scores = _j_call_scores(query, read, states, np.array([True, True]))
+    assert scores[0, 0] > scores[0, 1]
+
+
+def test_v_tail_takes_the_bases_past_the_row():
+    nt = "GAAGTGCAGTGTGCGAGAGACAC"  # E V Q C A R D T, then ...
+    row = "-" * 102 + "EVQCAR" + "-" * 20  # last residue at column 107 (IMGT 108)
+    col, bases = _v_tail(row, nt)
+    assert col == 107
+    assert "".join("TCAG"[b] for b in bases if b >= 0) == "GACAC"
+    assert (bases[5:] == -1).all()
+    # A row that cannot be placed has no tail.
+    assert _v_tail("-" * 102 + "WWWWWW" + "-" * 20, nt)[0] == -1
+
+
+def test_tied_v_alleles_split_on_their_tails():
+    """Two V alleles the same through their rows, differing in the second
+    base past them: the read's base there keeps one."""
+    query = np.frombuffer(b"V---", dtype=np.uint8)[None, :]
+    states = np.full((2, 4), _NO_CODON + ord("-"), dtype=np.int16)
+    states[:, 0] = _CODON_INDEX["GTG"]
+    names = [("sp", "V1*01"), ("sp", "V1*02")]
+    score = np.array([[5, 5]])
+    first = _V_TAIL_COLS[0]
+    read_tails = np.full((1, len(_V_TAIL_COLS), _V_TAIL), -1, dtype=np.int8)
+    read_tails[0, 0, :3] = [2, 1, 3]  # ACG
+    tail_col = np.array([first, first])
+    germ = np.full((2, _V_TAIL), -1, dtype=np.int8)
+    germ[0, :3] = [2, 1, 3]  # ACG
+    germ[1, :3] = [2, 0, 3]  # ATG
+    cost = _tie_costs(query, score, states, names, tails=(read_tails, tail_col, germ))
+    # Runs of 3 and 1 bases: the second leaves two more unmatched.
+    assert cost.tolist() == [[0, 2]]
+    # Past the first difference nothing counts: both stop at once.
+    read_tails[0, 0, 0] = 0
+    cost = _tie_costs(query, score, states, names, tails=(read_tails, tail_col, germ))
+    assert cost.tolist() == [[0, 0]]

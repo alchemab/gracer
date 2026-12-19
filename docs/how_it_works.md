@@ -388,10 +388,11 @@ chooses the call; identity is what the call reports.
   is compared on amino acids, by the fewest changes between any codons of its
   residue and the read's.
 - **Nucleotide reads** (`--nucleotide`) are scored on the read's own codons
-  instead of its residues: in the V score, the J ranking (a best stretch of
-  IMGT 112–128, CDR3 head included, in place of identity) and the
-  tie-break, so alleles that differ only in synonymous codons are told apart.
-  See [nucleotide-input.md](nucleotide-input.md#germline-calls).
+  and bases instead of its residues: the V score on codons, J ranked base by
+  base over IMGT 112–128 (CDR3 head included) in place of identity, and the
+  tie-break on codons plus, for V, the bases past its last codon. Alleles that
+  differ only in synonymous codons, or only inside CDR3, are told apart. See
+  [nucleotide-input.md](nucleotide-input.md#germline-calls).
 - **A germline whose protein is not one stretch of its nucleotides'
   translation** (GENE-DB's IGHV5-10-1\*02 has a one-base deletion its protein
   does not follow) takes the codons of its longest leading and trailing runs

@@ -14,7 +14,7 @@ gracer db info                                # prints the database directory
 
 The build needs BLAST+ and IgBLAST on `PATH` for its IgBLAST databases ([setup](igblast.md#setup)). The database directory then holds:
 
-- `igblast_nt/`: the IgBLAST databases (`V`, `D`, `J`) and the J auxiliary file;
+- `igblast_nt/`: the IgBLAST databases (`V`, `D`, `J`), the J auxiliary file and the V region annotation (`internal_data.ndm.imgt`);
 - `germlines/gracer/<Species>/` and `germlines/source/<Species>/`: the same alleles as IMGT-gapped FASTA, one file per locus and gene type ([Nucleotide germlines for other tools](build-config.md#nucleotide-germlines-for-other-tools)).
 
 Use `germlines/gracer/`. It differs from `source/` only where the build re-gapped a V set whose source gapping moves the conserved Cys off IMGT 104, and MakeDb rejects every read of such a set: on a 10x mouse T-cell sample, 825 of 826 TRA contigs failed MakeDb with IMGT's gapping, against 19 with GRACER's, and 4 once ORF genes were kept (below). These are the 826 TRA contigs of sample 401-1 (`401-1_vdjt_filtered_contig.fasta`, the TRA rows of `401-1_vdjt_filtered_contig_annotations.csv`) in [Zenodo 10725980](https://doi.org/10.5281/zenodo.10725980), run through the commands in section 2 with GRACER 1.4.0, IgBLAST 1.22.0 and Change-O 1.3.5, against `gracer db build --species "Mus musculus"` (IMGT/GENE-DB 2026-09-14) and the same build with ORFs kept.
@@ -31,13 +31,15 @@ DB=/path/printed/by/gracer-db-info
 SP=Mus_musculus
 igblastn -germline_db_V $DB/igblast_nt/V -germline_db_D $DB/igblast_nt/D -germline_db_J $DB/igblast_nt/J \
     -auxiliary_data $DB/igblast_nt/auxiliary.txt -organism mouse -ig_seqtype TCR -domain_system imgt \
-    -extend_align5end -extend_align3end -outfmt '7 std qseq sseq btop' -query reads.fasta -out reads.fmt7
+    -extend_align5end -extend_align3end -custom_internal_data $DB/igblast_nt/internal_data.ndm.imgt \
+    -outfmt '7 std qseq sseq btop' -query reads.fasta -out reads.fmt7
 MakeDb.py igblast -i reads.fmt7 -s reads.fasta -r $DB/germlines/gracer/$SP --extended
 ```
 
 - `-ig_seqtype` is `Ig` for antibodies, `TCR` for T-cell receptors.
 - `-organism` is one IgBLAST ships (human, mouse, rat, rabbit, rhesus_monkey). For another species, pass `human`, as GRACER's own `igblastn` backend does; MakeDb takes the IMGT gapping from the germline files, not from it.
 - `-extend_align5end -extend_align3end` extend the V and J alignments to the germline's ends. IgBLAST's alignments are local, so a mismatch in a read's first or last codons otherwise ends them early, and FWR1 or FWR4 loses those bases; GRACER's own `igblastn` backend passes them too ([alignment ends](igblast.md#usage)). On the 826 TRA contigs above they restored FWR4's end on 8 of the 807 MakeDb passes and changed no call, junction or pass count; mutated antibody reads lose ends far more often.
+- `-custom_internal_data` gives IgBLAST each V's FWR1–FWR3 from the database's IMGT gapping, in place of the closest V of `-organism`'s, which is human's for a species IgBLAST does not ship ([region boundaries](igblast.md#usage)). Drop it for a database built before GRACER wrote the file. On the 826 TRA contigs above it changed the pass and fail counts of neither gapping, and one field of the 807 passes: `locus` on a TRDV1/TRAJ45 contig, from TRA to TRD.
 - IgBLAST finds its `internal_data` through `IGDATA`, which the bioconda package sets.
 
 GRACER's IgBLAST database names each allele with its species (`Mus_musculus_TRAV1*01`). Change-O reads the allele name out of that and finds it in the species directory, so the output carries IMGT allele names.

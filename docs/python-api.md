@@ -102,7 +102,7 @@ One numbered variable domain.
 | `junction_aa` | `str \| None` | Conserved Cys (IMGT 104) through the J motif's Trp/Phe (IMGT 118), the AIRR junction: the same residues under every scheme and CDR definition, whatever CDR3 they draw; None when the domain lacks CDR3 or either anchor |
 | `productive` | `bool \| None` | `False` on a stop codon; otherwise `True` when the domain reaches FWR4, `None` when it ends in FWR3 or CDR3. On `igblastp`, `None` unless there is a stop codon |
 | `stop_codon` / `contains_x` | `bool` | The domain contains `*` / `X`. `stop_codon` also counts a `*` after a domain that ends before the end of FWR4, up to the next domain (on `igblastp`, only after one that stops before FWR4); on `igblastn` it is IgBLAST's own call |
-| `complete_vdj` | `bool \| None` | Runs from FWR1's first position to the J germline's last residue (both `truncation_*` are `none`); on `igblastp`, starts at FWR1 and reaches FWR4, and `False` when IgBLAST reports no CDR3, which leaves `fwr4_aa` empty |
+| `complete_vdj` | `bool \| None` | Runs from FWR1's first position to the J germline's last residue (both `truncation_*` are `none`); on `igblastp`, starts at FWR1 and reaches FWR4, and `False` when the V alignment ends before Cys 104, which leaves CDR3 and `fwr4_aa` empty |
 | `truncation_nterm` / `truncation_cterm` | `str \| None` | Where the domain starts and ends relative to FWR1/CDR1 and CDR3/FWR4 (values in the [output format](output-format.md#sequence-and-domain)) |
 | `vhh_score` | `float \| None` | 0–1 from the FR2 hallmark tetrad, 1 = VHH-like; heavy chains only |
 | `germlines` | `dict` | Raw germline-assignment data; prefer the properties below |

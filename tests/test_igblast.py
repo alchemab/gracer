@@ -466,15 +466,18 @@ def _igblastp_query(cdr3_mid: str = "", tail: str = "", n_trim: int = 0, j: str 
     return seq, _QueryResult(region_coords=coords, v_hits=[v_hit], j_hits=j_hits)
 
 
-def _v_ends_at_cys(seq, qr):
-    """*seq* and *qr* with the V alignment stopped at Cys 104, as when the
-    residues after it are mutated or N-added: IgBLAST then reports no CDR3,
-    though the J alignment still ends the domain."""
+def _v_ends_at_cys(seq, qr, before=0):
+    """*seq* and *qr* with the V alignment stopped at Cys 104 (*before*
+    residues earlier), as when the residues after it are mutated or N-added:
+    IgBLAST then reports no CDR3, and FWR3 ends with the alignment, though
+    the J alignment still ends the domain."""
     from dataclasses import replace
 
+    n = 2 + before
     v = qr.v_hits[0]
-    v = replace(v, qend=v.qend - 2, send=v.send - 2, qseq=v.qseq[:-2], sseq=v.sseq[:-2])
+    v = replace(v, qend=v.qend - n, send=v.send - n, qseq=v.qseq[:-n], sseq=v.sseq[:-n])
     coords = {name: c for name, c in qr.region_coords.items() if name != "cdr3"}
+    coords["fwr3"] = (coords["fwr3"][0], v.qend)
     return seq, replace(qr, region_coords=coords, v_hits=[v])
 
 
@@ -533,6 +536,28 @@ def test_igblastp_regions_end_with_the_j_alignment():
     assert d.cdr3_aa == "AR"
 
 
+def test_igblastp_fwr4_runs_to_the_j_germlines_end():
+    """A J hit that stops short of its germline's last residues (a mismatched
+    end) is extended over them, so FWR4 and the domain keep them; a tag past
+    the germline's end stays out, and a query that ends first is not overrun."""
+    from dataclasses import replace
+
+    from gracer.annotation.igblast import _query_result_to_domain
+
+    seq, qr = _igblastp_query(j="YFDYWGQGTLVTV", tail="GRGSHHHHHH")
+    j = replace(qr.j_hits[0], slen=len(_VH_J))
+    d = _query_result_to_domain(seq, replace(qr, j_hits=[j]))
+    assert d is not None
+    assert d.fwr4_aa == "WGQGTLVTVGR"
+    assert seq[d.start : d.end + 1].endswith("TVGR")
+    assert d.germlines["_igblast_j_germline_end"] == len(_VH_J)
+
+    seq, qr = _igblastp_query(j="YFDYWGQGTLVTV", tail="G")
+    d = _query_result_to_domain(seq, replace(qr, j_hits=[replace(qr.j_hits[0], slen=15)]))
+    assert d is not None
+    assert d.fwr4_aa == "WGQGTLVTVG" and d.end == len(seq) - 1
+
+
 def test_igblastp_junction_runs_anchor_to_anchor():
     """junction_aa runs from Cys 104 to the J motif's Trp/Phe 118, as on the
     numbered backends; without the motif there is no junction, not a CDR3
@@ -565,8 +590,8 @@ def test_igblast_domains_report_stop_codons():
     d = _query_result_to_domain(*_igblastp_query(j="", tail="GGDY*WGQGTLVTVSS"))
     assert d is not None
     assert d.stop_codon is True and d.productive is False
-    # With no CDR3 in IgBLAST's summary, the regions stop at FWR3.
-    d = _query_result_to_domain(*_v_ends_at_cys(*_igblastp_query(cdr3_mid="G*")))
+    # With the V alignment ending before Cys 104, the regions stop at FWR3.
+    d = _query_result_to_domain(*_v_ends_at_cys(*_igblastp_query(cdr3_mid="G*"), before=1))
     assert d is not None
     assert d.stop_codon is True and d.productive is False
 
@@ -589,7 +614,7 @@ def test_igblast_contains_x_and_complete_vdj_follow_the_domain():
 
     assert domain(tail="GGX").contains_x is False
     assert domain(cdr3_mid="X").contains_x is True
-    d = _query_result_to_domain(*_v_ends_at_cys(*_igblastp_query(cdr3_mid="X")))
+    d = _query_result_to_domain(*_v_ends_at_cys(*_igblastp_query(cdr3_mid="X"), before=1))
     assert d is not None and d.contains_x is True
     assert domain().complete_vdj is True
     assert domain(n_trim=9).complete_vdj is False
@@ -610,11 +635,18 @@ def test_igblast_contains_x_and_complete_vdj_follow_the_domain():
         d = _query_result_to_domain(seq, replace(qr, v_hits=[v]))
         assert d is not None and d.complete_vdj is complete
     assert domain(j="YFDYW").complete_vdj is False
-    # With no CDR3 in IgBLAST's summary the regions stop at FWR3, so the
-    # domain has no FWR4 region, though its J alignment passes the motif.
+    # A V alignment that stops at Cys 104 gets no CDR3 from IgBLAST; CDR3
+    # starts after the Cys, so the domain is whole, with its junction.
     d = _query_result_to_domain(*_v_ends_at_cys(*_igblastp_query()))
     assert d is not None
-    assert d.fwr4_aa == "" and d.complete_vdj is False
+    assert (d.fwr3_aa[-1], d.cdr3_aa, d.fwr4_aa) == ("C", "ARYFDY", "WGQGTLVTVSS")
+    assert d.junction_aa == "CARYFDYW" and d.complete_vdj is True
+    # One that stops before it leaves no Cys to anchor CDR3: the regions stop
+    # at FWR3, so the domain has no FWR4 region, though its J alignment
+    # passes the motif.
+    d = _query_result_to_domain(*_v_ends_at_cys(*_igblastp_query(), before=1))
+    assert d is not None
+    assert d.cdr3_aa == d.fwr4_aa == "" and d.complete_vdj is False
 
     row = _minimal_airr_row()
     regions = ("fwr1", "cdr1", "fwr2", "cdr2", "fwr3", "cdr3", "fwr4")

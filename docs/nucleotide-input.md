@@ -40,6 +40,23 @@ Steps 1-3 run in the parent, as the `hmmer` pre-classifier does, one slice or ba
 
 An unannotated read is echoed in `sequence`, unoriented. On the Python side, `SequenceResult.sequence` is the read as given, `frame` the frame, `translation` its translation and `rev_comp` whether it was reverse-complemented. The domains' `start`/`end` index `translation`.
 
+## Germline calls
+
+V and J genes are ranked on amino acids, as for protein input. Alleles still tied are then told apart on the read's own codons: each keeps the count of bases where its germline codon differs from the read's, and the alleles with the fewest stay in the call ([how_it_works.md](how_it_works.md#germline-assignment)). On amino acids alone, alleles that differ only in synonymous codons tie: 43 such groups among human IGHV alleles, 12 in IGKV and 13 in IGLV, more over a read that covers only part of the gene.
+
+Measured on human reads, `hmmer`, `species="Homo sapiens"`, against the simulated allele (AIRRship `sim_shm_50k`, 20,000 IGH reads; GenAIRR, 60,000 IGH, IGK and IGL reads) or IgBLAST's call in OAS (Jaffe 2022 samples 1279050 and 1279055, 20,000 heavy and light reads):
+
+| Set | Gene | One allele, and right | Truth among the call's alleles | Alleles per call |
+| --- | --- | --- | --- | --- |
+| AIRRship | V | 44.0% → 74.5% | 88.6% → 86.7% | 2.31 → 1.17 |
+| AIRRship | J | 30.8% → 77.2% | 87.8% → 86.6% | 2.11 → 1.11 |
+| GenAIRR | V | 44.3% → 65.9% | 82.3% → 80.9% | 1.78 → 1.22 |
+| GenAIRR | J | 47.0% → 58.1% | 78.4% → 79.2% | 1.81 → 1.62 |
+| Jaffe, vs IgBLAST | V | 37.0% → 73.2% | 93.8% → 92.0% | 2.27 → 1.22 |
+| Jaffe, vs IgBLAST | J | 39.4% → 67.0% | 90.3% → 91.6% | 2.05 → 1.52 |
+
+A call names fewer alleles, so it holds the truth slightly less often on V: a somatic mutation on the base that tells two alleles apart picks the wrong one. Amino-acid input is unaffected.
+
 ## Frame choice
 
 Only the best-scoring frame is aligned. It was checked against IgBLAST's frame, the one whose translation contains the OAS data units' `sequence_alignment_aa`, so this measures agreement with IgBLAST, not ground truth. (`v_sequence_start` cannot serve as the reference: IgBLAST's V alignment can start mid-codon.)
@@ -88,6 +105,6 @@ Against `igblastn`, on the same 20,000 reads and a human IG database (`benchmark
   - in FR4 (IMGT 122): the junction is kept and every read is flagged `fwr4_short`.
 
   IgBLAST aligns nucleotides and reports such reads as non-productive. Use `igblastn` where frameshifts matter, e.g. on 454 data.
-- **No nucleotide alignment.** Identities, mutations and `productive` are amino-acid level. There is no `sequence_alignment` or CIGAR; `junction` is the junction residues' codons, not a germline alignment. Synonymous-only alleles are not told apart.
+- **No nucleotide alignment.** Identities, mutations and `productive` are amino-acid level. There is no `sequence_alignment` or CIGAR; `junction` is the junction residues' codons, not a germline alignment. Germline calls use the read's codons only to break ties (see [Germline calls](#germline-calls)).
 - **A read whose FWR4 is mutated past the J motif** can be cut a few residues short of FWR4's end when the ungapped score does not reach that far: 7 of 25,652 mouse reads, none of 35,622 TCR or 6,000 human ones. It comes out `fwr4_short`, junction intact.
 - **Shark reads are seldom cut**, as most shark J genes lack the motif (see [J-tail trim](#j-tail-trim)). That costs time, not correctness. No shark nucleotide reads were tested.

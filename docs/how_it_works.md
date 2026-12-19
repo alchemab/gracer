@@ -387,6 +387,13 @@ chooses the call; identity is what the call reports.
   compared only within each species. A germline without a nucleotide sequence
   is compared on amino acids, by the fewest changes between any codons of its
   residue and the read's.
+- **Nucleotide reads** (`--nucleotide`) break ties on the read's own codons
+  instead: each tied allele counts the bases where its codon differs from the
+  read's, so alleles that differ only in synonymous codons are told apart.
+  This applies only at positions where the read has a codon without ambiguity
+  codes and every tied allele has its stored row off the junction (so not J's
+  CDR3 head); elsewhere the residue count above applies. See
+  [nucleotide-input.md](nucleotide-input.md#germline-calls).
 
 Codons, because somatic mutation changes bases: a residue one change from an
 allele's codon is likelier to come from that allele than from one two changes

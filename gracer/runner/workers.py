@@ -173,7 +173,7 @@ def _hmm_align_and_number_worker(
     # during the task on 3.12/3.13.
     gc.collect(0)
     gc.collect(1)
-    results = number_sequences_from_alignment(chunk_seqs, alignments, *opts)
+    results = number_sequences_from_alignment(chunk_seqs, alignments, *opts, reads=chunk_nt)
     if chunk_nt is not None:
         attach_frames(results, chunk_nt)
     if emit_rows is not None:
@@ -294,7 +294,7 @@ def _nw_shared_worker(
         _process_sequence(seq, sp_profiles, score_threshold, _WORKER_NW_BUCKETS)
         for _, seq in chunk_seqs
     ]
-    results = number_sequences_from_alignment(chunk_seqs, alignments, *opts)
+    results = number_sequences_from_alignment(chunk_seqs, alignments, *opts, reads=chunk_nt)
     if chunk_nt is not None:
         attach_frames(results, chunk_nt)
     if emit_rows is not None:
@@ -368,7 +368,7 @@ def _align_and_number_serial(
             hmmer_species=opts.species,
             restrict=opts.restrict,
         )
-    results = number_sequences_from_alignment(batch_seqs, alignments, *opts)
+    results = number_sequences_from_alignment(batch_seqs, alignments, *opts, reads=nt_meta)
     if nt_meta is not None:
         attach_frames(results, nt_meta)
     return results

@@ -29,6 +29,7 @@ from ..loci import (
     VNAR_SPECIES_LABELS,
 )
 from ..models import DomainResult, SequenceResult
+from ..nucleotide import FrameMeta, reverse_complement
 from ..numbering import INSERT, MATCH, StateVector
 from ..numbering.cdr3_tail import cdr3_from_short_fwr4, extend_cdr3_to_j_motif
 from ..numbering.compact import GAP_BYTE, _CompactNumbering
@@ -486,6 +487,17 @@ def _following_residues(result: SequenceResult, i: int, end: int | None = None) 
     return result.sequence[end + 1 : stop]
 
 
+def _frame_codons(read_frame: tuple[str, int | None]) -> str:
+    """The read oriented to its frame and starting at its first codon, so
+    residue i of the frame's translation is codons ``3 * i`` to ``3 * i + 2``;
+    empty when the read was not translated."""
+    read, frame = read_frame
+    if frame is None:
+        return ""
+    oriented = reverse_complement(read) if frame >= 3 else read
+    return oriented[frame % 3 :].upper()
+
+
 def germline_requested(
     assign_germline: bool,
     assign_d_gene: bool,
@@ -519,6 +531,7 @@ def number_sequences_from_alignment(
     cdr_definition: str | None = None,
     mutations: bool = False,
     top_germlines: int = 0,
+    reads: "FrameMeta | None" = None,
 ) -> list[SequenceResult]:
     """
     Apply a numbering scheme to sequences already aligned by hmmer or nw.
@@ -533,6 +546,10 @@ def number_sequences_from_alignment(
     ``cdr_definition`` (validated, and None when it is the scheme's own; see
     :func:`_validate_cdr_definition`) numbers each domain a second time under
     the definition's native scheme and reads the regions from that.
+
+    ``reads`` (nucleotide input) holds each sequence's read and frame, row
+    for row with ``sequences``: germline calls then break allele ties on the
+    read's own codons (see germline._tie_costs).
     """
     assign_germline = germline_requested(
         assign_germline, assign_d_gene, assign_c_gene, fill_fwr1, mutations, top_germlines
@@ -646,6 +663,7 @@ def number_sequences_from_alignment(
                         ct,
                         # Set below, once the next domain is known.
                         c_tail_aa="",
+                        codons=_frame_codons(reads[r_idx]) if reads is not None else "",
                     ),
                 )
             )

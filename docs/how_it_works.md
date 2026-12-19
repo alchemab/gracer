@@ -387,13 +387,16 @@ chooses the call; identity is what the call reports.
   compared only within each species. A germline without a nucleotide sequence
   is compared on amino acids, by the fewest changes between any codons of its
   residue and the read's.
-- **Nucleotide reads** (`--nucleotide`) break ties on the read's own codons
-  instead: each tied allele counts the bases where its codon differs from the
-  read's, so alleles that differ only in synonymous codons are told apart.
-  This applies only at positions where the read has a codon without ambiguity
-  codes and every tied allele has its stored row off the junction (so not J's
-  CDR3 head); elsewhere the residue count above applies. See
-  [nucleotide-input.md](nucleotide-input.md#germline-calls).
+- **Nucleotide reads** (`--nucleotide`) are scored on the read's own codons
+  instead of its residues: in the V score, the J ranking (a best stretch of
+  IMGT 112–128, CDR3 head included, in place of identity) and the
+  tie-break, so alleles that differ only in synonymous codons are told apart.
+  See [nucleotide-input.md](nucleotide-input.md#germline-calls).
+- **A germline whose protein is not one stretch of its nucleotides'
+  translation** (GENE-DB's IGHV5-10-1\*02 has a one-base deletion its protein
+  does not follow) takes the codons of its longest leading and trailing runs
+  that are, each in its own frame. Unplaced, its residues counted every
+  synonymous change as a match where other alleles' codons counted it.
 
 Codons, because somatic mutation changes bases: a residue one change from an
 allele's codon is likelier to come from that allele than from one two changes

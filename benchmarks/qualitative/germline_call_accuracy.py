@@ -5,8 +5,9 @@ Three modes, each scoring every tool's V and J calls at gene and allele level:
   airrship  AIRRship-simulated human IGH reads in ``benchmarks/data/airrship/``,
             against the simulated alleles, banded by the simulated nucleotide
             mutation over the read (AIRRship's ``shm_freq``). Tools:
-            gracer hmmer and nw (translated reads), igblastn (the reads),
-            igblastp, ANARCI and AntPack (translated reads).
+            gracer hmmer and nw (translated reads, and the reads with
+            ``nucleotide=True``: gracer_hmmer_nt, gracer_nw_nt), igblastn
+            (the reads), igblastp, ANARCI and AntPack (translated reads).
   genairr   GenAIRR-simulated human and mouse IGH, IGK and IGL reads in
             ``benchmarks/data/genairr/``, against the simulated alleles,
             banded as airrship (GenAIRR's ``mutation_rate``, the same
@@ -17,8 +18,8 @@ Three modes, each scoring every tool's V and J calls at gene and allele level:
             gracer-hmmer's V identity), a mutation proxy that does not depend
             on IgBLAST. Amino-acid mutation runs higher than the nucleotide
             mutation the simulated modes band by, so their bands are not
-            directly comparable. Tools: gracer hmmer and nw,
-            igblastp.
+            directly comparable. Tools: gracer hmmer and nw (translated
+            reads and nucleotide reads), igblastp.
 
 AIRRship simulates human IGH only; GenAIRR adds light chains and mouse, and
 TCR is covered by ``tcr_vj_concordance.py``. A home-made simulation
@@ -43,6 +44,13 @@ that lists a wide tie earns no more than one that guesses. Scoring by "truth
 in the tied set" instead rewards wide ties, and made the tighter callers look
 worse. A missing call scores 0. Classes come from the benchmark database; a
 name it lacks (ANARCI's and AntPack's own databases differ) is its own class.
+
+Level ``allele_nt`` scores alleles the same way, but merges only alleles whose
+nucleotides are identical: V over the read's IMGT span (the database's
+IMGT-gapped nucleotide germlines, ``germlines/gracer/``), J over the whole
+gene. It is the level a nucleotide caller (igblastn, gracer on
+``nucleotide=True``) can reach and an amino-acid caller cannot: alleles that
+differ only in synonymous codons are separate classes.
 
 Database. Every mode runs against a human and mouse IG + TR database built
 from ``benchmarks/lockfiles/human_mouse_ig_tr.lock.yml`` into
@@ -153,11 +161,21 @@ REAL_SETS = {
 AA_MUTATION_BINS = [-0.001, 1, 5, 10, 20, 100]
 AA_MUTATION_LABELS = ["0-1%", "1-5%", "5-10%", "10-20%", ">20%"]
 
+_SIM_TOOLS = [
+    "gracer_hmmer",
+    "gracer_nw",
+    "gracer_hmmer_nt",
+    "gracer_nw_nt",
+    "igblastn",
+    "igblastp",
+    "anarci",
+    "antpack",
+]
 TOOLS = {
-    "airrship": ["gracer_hmmer", "gracer_nw", "igblastn", "igblastp", "anarci", "antpack"],
-    "genairr": ["gracer_hmmer", "gracer_nw", "igblastn", "igblastp", "anarci", "antpack"],
+    "airrship": _SIM_TOOLS,
+    "genairr": _SIM_TOOLS,
     # igblastn is the reference and gracer_hmmer sets the band; both always run.
-    "real": ["gracer_hmmer", "gracer_nw", "igblastp"],
+    "real": ["gracer_hmmer", "gracer_nw", "gracer_hmmer_nt", "gracer_nw_nt", "igblastp"],
 }
 COLUMNS = ["v_call", "j_call", "chain", "v_identity", "imgt_first", "imgt_last"]
 ROW_LENGTH = 128  # IMGT positions in a stored V or J row
@@ -180,7 +198,26 @@ def ensure_database(db_dir: Path) -> dict[str, Any]:
     if not (db_dir / "igblast").exists():
         warnings.warn("the benchmark database has no IgBLAST databases; igblast rows will fail")
     os.environ["GRACER_DB_DIR"] = str(db_dir)
-    return json.loads((db_dir / "database.json").read_text())
+    db = json.loads((db_dir / "database.json").read_text())
+    db["gapped_nt"] = _gapped_nt(db_dir / "germlines" / "gracer")
+    return db
+
+
+def _gapped_nt(root: Path) -> dict[str, dict[str, str]]:
+    """species -> allele -> its IMGT-gapped nucleotide germline (V) or its
+    nucleotides (J), upper-cased, from the database's germlines/ export."""
+    out: dict[str, dict[str, str]] = {}
+    for path in sorted(root.glob("*/*[VJ].fasta")):
+        name = seq = species = ""
+        for line in [*path.read_text().splitlines(), ">"]:
+            if line.startswith(">"):
+                if name:
+                    out.setdefault(species, {})[name] = seq.upper()
+                fields = line[1:].split("|")
+                name, species, seq = (fields[1], fields[2], "") if len(fields) > 2 else ("", "", "")
+            else:
+                seq += line.strip()
+    return out
 
 
 def span_classes(
@@ -220,6 +257,24 @@ def span_classes(
             "allele": lambda a: find("A:" + a) if "A:" + a in parent else a,
             "gene": lambda a: find("G:" + gene(a)) if "G:" + gene(a) in parent else gene(a),
         }
+
+    return get
+
+
+def nt_span_classes(db: dict[str, Any]) -> Callable[[str, int, int], Callable[[str], str]]:
+    """``(species, first, last) -> f``: each allele's class among alleles with
+    identical nucleotides, V over IMGT ``first``-``last`` (codons ``3 *
+    (first - 1)`` to ``3 * last`` of its gapped germline), J over the gene."""
+
+    @lru_cache(maxsize=None)
+    def get(species: str, first: int, last: int) -> Callable[[str], str]:
+        seen: dict[str, str] = {}
+        cls: dict[str, str] = {}
+        for allele, nt in db["gapped_nt"].get(species, {}).items():
+            span = nt[3 * (first - 1) : 3 * last] if "V" in allele.split("*")[0][:4] else nt
+            key = f"{allele[:4]}|{span}"
+            cls[allele] = seen.setdefault(key, allele)
+        return lambda a: cls.get(a, a)
 
     return get
 
@@ -405,11 +460,15 @@ def real_reads(datasets: list[str], n: int) -> pd.DataFrame:
 # ── Tools ────────────────────────────────────────────────────────────────────
 
 
-def _gracer(backend: str) -> Callable[[list[str], str, int], list[dict[str, Any]]]:
+def _gracer(
+    backend: str, nucleotide: bool = False
+) -> Callable[[list[str], str, int], list[dict[str, Any]]]:
     def run(seqs: list[str], species: str, ncpu: int) -> list[dict[str, Any]]:
         from gracer import number
 
-        kwargs = {"assign_germline": True} if backend in ("hmmer", "nw") else {}
+        kwargs: dict[str, Any] = {"assign_germline": True} if backend in ("hmmer", "nw") else {}
+        if nucleotide:
+            kwargs["nucleotide"] = True
         results = number(seqs, backend=backend, ncpu=ncpu, species=[species], **kwargs)
         assert len(results) == len(seqs)
         out = []
@@ -478,6 +537,8 @@ def _anarci(seqs: list[str], species: str, ncpu: int) -> list[dict[str, Any]]:
 RUNNERS: dict[str, tuple[str, Callable[[list[str], str, int], list[dict[str, Any]]]]] = {
     "gracer_hmmer": ("aa", _gracer("hmmer")),
     "gracer_nw": ("aa", _gracer("nw")),
+    "gracer_hmmer_nt": ("nt", _gracer("hmmer", nucleotide=True)),
+    "gracer_nw_nt": ("nt", _gracer("nw", nucleotide=True)),
     "igblastn": ("nt", _gracer("igblastn")),
     "igblastp": ("aa", _gracer("igblastp")),
     "anarci": ("aa", _anarci),
@@ -535,6 +596,7 @@ def score(
     db: dict[str, Any], reads: pd.DataFrame, calls: dict[str, pd.DataFrame], group: list[str]
 ) -> pd.DataFrame:
     cls = span_classes(db)
+    nt_cls = nt_span_classes(db)
     rows = []
     for seg in ("V", "J"):
         ref_col = f"{seg.lower()}_ref"
@@ -542,7 +604,7 @@ def score(
         for keys, sub in scored.groupby(group, sort=True, observed=True):
             # "called": any call at all, so a tool that rejects reads (gracer's
             # score threshold) is told apart from one that calls them wrong.
-            for level in ("called", "gene", "allele"):
+            for level in ("called", "gene", "allele", "allele_nt"):
                 row = dict(zip(group, keys)) | {"segment": seg, "level": level, "n": len(sub)}
                 for tool, c in calls.items():
                     col = c.loc[sub.index, f"{seg.lower()}_call"]
@@ -551,7 +613,13 @@ def score(
                         continue
                     row[tool] = 100 * np.mean(
                         [
-                            credit(cls(sp, lo, hi)[level], r, x)
+                            credit(
+                                nt_cls(sp, lo, hi)
+                                if level == "allele_nt"
+                                else cls(sp, lo, hi)[level],
+                                r,
+                                x,
+                            )
                             for sp, lo, hi, r, x in zip(
                                 sub.species, sub.imgt_first, sub.imgt_last, sub[ref_col], col
                             )
@@ -649,9 +717,10 @@ def main() -> None:
     pd.set_option("display.width", 250)
     pd.set_option("display.max_rows", 1000)
     for (seg, level), sub in table.groupby(["segment", "level"], sort=False):
-        what = (
-            "reads with a call" if level == "called" else "1/k over classes identical on the read"
-        )
+        what = {
+            "called": "reads with a call",
+            "allele_nt": "1/k over classes with identical nucleotides on the read",
+        }.get(level, "1/k over classes identical on the read")
         print(f"\n== {seg} {level}, % ({what}) ==")
         print(sub.drop(columns=["segment", "level"]).round(1).to_string(index=False))
     print(f"\nwrote {out}")

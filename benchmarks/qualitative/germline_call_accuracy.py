@@ -45,6 +45,10 @@ in the tied set" instead rewards wide ties, and made the tighter callers look
 worse. A missing call scores 0. Classes come from the benchmark database; a
 name it lacks (ANARCI's and AntPack's own databases differ) is its own class.
 
+In airrship mode D is scored too, against the simulated D allele where the
+database holds it (gracer with ``assign_d_gene``: amino-acid D on translated
+reads, nucleotide D on ``nucleotide=True``); D classes are allele names.
+
 Level ``allele_nt`` scores alleles the same way, but merges only alleles whose
 nucleotides are identical: V over the read's IMGT span (the database's
 IMGT-gapped nucleotide germlines, ``germlines/gracer/``), J over the whole
@@ -177,7 +181,7 @@ TOOLS = {
     # igblastn is the reference and gracer_hmmer sets the band; both always run.
     "real": ["gracer_hmmer", "gracer_nw", "gracer_hmmer_nt", "gracer_nw_nt", "igblastp"],
 }
-COLUMNS = ["v_call", "j_call", "chain", "v_identity", "imgt_first", "imgt_last"]
+COLUMNS = ["v_call", "j_call", "d_call", "chain", "v_identity", "imgt_first", "imgt_last"]
 ROW_LENGTH = 128  # IMGT positions in a stored V or J row
 
 
@@ -290,13 +294,16 @@ def translate(nt: str) -> str:
 
 def airrship_reads(db: dict[str, Any], sets: list[str]) -> pd.DataFrame:
     v_known, j_known = set(db["V"]["H"]["Homo sapiens"]), set(db["J"]["H"]["Homo sapiens"])
+    d_known = set(db.get("D_nt", {}).get("H", {}).get("Homo sapiens", {}))
     frames = []
     for name in sets:
         path = DATA_DIR / "airrship" / f"{name}.tsv"
         if not path.exists():
             sys.exit(f"{path} is missing; the module docstring has the AIRRship commands")
         df = pd.read_csv(
-            path, sep="\t", usecols=lambda c: c in {"sequence", "v_call", "j_call", "shm_freq"}
+            path,
+            sep="\t",
+            usecols=lambda c: c in {"sequence", "v_call", "j_call", "d_call", "shm_freq"},
         )
         shm = df["shm_freq"] if "shm_freq" in df else pd.Series(0.0, index=df.index)
         keep = df.v_call.isin(v_known) & df.j_call.isin(j_known)
@@ -313,6 +320,8 @@ def airrship_reads(db: dict[str, Any], sets: list[str]) -> pd.DataFrame:
                     "band": pd.cut(shm, SHM_BINS, labels=SHM_LABELS),
                     "v_ref": df.v_call,
                     "j_ref": df.j_call,
+                    # D is scored where the simulated allele is in the database.
+                    "d_ref": df.d_call.where(df.d_call.isin(d_known), ""),
                     "nt": df.sequence,
                     "aa": [translate(s) for s in df.sequence],
                     "keep": keep,
@@ -466,7 +475,9 @@ def _gracer(
     def run(seqs: list[str], species: str, ncpu: int) -> list[dict[str, Any]]:
         from gracer import number
 
-        kwargs: dict[str, Any] = {"assign_germline": True} if backend in ("hmmer", "nw") else {}
+        kwargs: dict[str, Any] = (
+            {"assign_germline": True, "assign_d_gene": True} if backend in ("hmmer", "nw") else {}
+        )
         if nucleotide:
             kwargs["nucleotide"] = True
         results = number(seqs, backend=backend, ncpu=ncpu, species=[species], **kwargs)
@@ -475,7 +486,7 @@ def _gracer(
         for r in results:
             d = r.domains[0] if r.domains else None
             g = (d.germlines or {}) if d is not None else {}
-            v, j = g.get("v_gene"), g.get("j_gene")
+            v, j, dg = g.get("v_gene"), g.get("j_gene"), g.get("d_gene")
             # The read's IMGT span; igblast results carry no numbering.
             span = (
                 [p for (p, ins), a in (d.numbering or []) if a != "-" and not ins.strip()]
@@ -486,6 +497,7 @@ def _gracer(
                 {
                     "v_call": ",".join(a for _, a in v.tied) if v else "",
                     "j_call": ",".join(a for _, a in j.tied) if j else "",
+                    "d_call": ",".join(a for _, a in dg.tied) if dg else "",
                     "chain": d.chain_type if d is not None else "",
                     "v_identity": v.identity if v else np.nan,
                     "imgt_first": min(span) if span else np.nan,
@@ -598,7 +610,9 @@ def score(
     cls = span_classes(db)
     nt_cls = nt_span_classes(db)
     rows = []
-    for seg in ("V", "J"):
+    # D only where the reads carry the simulated D (airrship); D classes are
+    # the allele names themselves.
+    for seg in ("V", "J", *(("D",) if "d_ref" in reads else ())):
         ref_col = f"{seg.lower()}_ref"
         scored = reads[reads.keep & reads[ref_col].map(bool)]
         for keys, sub in scored.groupby(group, sort=True, observed=True):

@@ -85,11 +85,11 @@ Against IgBLAST 1.22.0 + MakeDb (Change-O 1.3.5) on 3,000 human reads (2,000 Jaf
 
 ### D calls
 
-The nucleotide D call matches `igblastn`'s, sensitivity and specificity alike:
+The nucleotide D call matches `igblastn`'s:
 
 - **Against the simulated D** (`germline_call_accuracy.py airrship`, 61,552 reads with a D the database holds, 1/k over the genes a call names): 75.0 at no mutation, 61.2 at 10–15% and 37.1 above 20%, against `igblastn`'s 74.2, 61.3 and 38.3 and the amino-acid D call's 46.9, 24.1 and 7.4.
 - **Against `igblastn` on real reads** (`d_call_agreement.py --nucleotide`, 20,000 each of a 10x sample, Rubelt 2016 naive MiSeq and an HIV-infected donor's bulk heavy chains): IgBLAST's gene is in the call on 99.2%, 89.1% and 97.8%, and on 94.3–100% where IgBLAST's D alignment is at least 12 nt with at most one mismatch; the amino-acid D call, 27.0–62.1% and 67.0–93.3%.
-- **Not specific.** With the bases between V and J shuffled, a D is still called on 87–91% of those reads, against 8–14% for the amino-acid call: five consecutive matching bases against some D allele are easy to find by chance, and `igblastn` calls a D on 95–97% of real reads under the same rule. A short D alignment is not evidence that the read carries a D; `d_sequence_end - d_sequence_start` is there to filter on. The amino-acid D call, on amino-acid input, is the one calibrated for specificity ([D calls](python-api.md#d-calls)).
+- **A short D alignment can name the wrong gene.** Every heavy chain carries a D, so a call on nearly every read is expected (`igblastn` calls one on 95–97% of real reads). But with the bases between V and J shuffled, a D is still called on 87–91% of reads (8–14% for the amino-acid call): a run of five matching bases against some D allele turns up by chance. On a short alignment, then, the gene named may be a chance hit rather than the read's own, most often where trimming has left little of the D. Where the D's identity matters, filter on `d_sequence_end - d_sequence_start`. The amino-acid D call ([D calls](python-api.md#d-calls)) makes fewer calls, not more correct ones.
 
 ## Frame choice
 

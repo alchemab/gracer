@@ -343,13 +343,13 @@ def _read_tails(domains: Sequence[_DomainSpec]) -> np.ndarray | None:
 _MIN_PLACED_RUN = 8
 
 
-def _split_placement(row: str, nt: str | None) -> dict[int, str]:
-    """Codons for a row whose residues are not one stretch of its nucleotide
-    germline's translation (:func:`_codon_placement` gives None): column ->
-    codon for its longest leading run of residues found in one frame, then
-    for the longest trailing run of the rest found in one frame past it. A
-    run under ``_MIN_PLACED_RUN`` residues is not placed; the columns left
-    keep their residue. GENE-DB's IGHV5-10-1*02 carries a one-base deletion
+def _split_offsets(row: str, nt: str | None) -> dict[int, int]:
+    """Where the codons of a row whose residues are not one stretch of its
+    nucleotide germline's translation (:func:`_codon_placement` gives None)
+    start in ``nt``: column -> offset, for its longest leading run of
+    residues found in one frame, then for the longest trailing run of the
+    rest found in one frame past it. A run under ``_MIN_PLACED_RUN``
+    residues is not placed; the columns left keep their residue. GENE-DB's IGHV5-10-1*02 carries a one-base deletion
     ten codons from its 3' end that its protein does not follow: unplaced,
     its residues scored every synonymous change as a match where other
     alleles' codons counted it, and it drew heavily mutated reads' calls."""
@@ -361,7 +361,7 @@ def _split_placement(row: str, nt: str | None) -> dict[int, str]:
     frames = [
         "".join(_CODONS.get(nt[i : i + 3], "X") for i in range(f, len(nt) - 2, 3)) for f in range(3)
     ]
-    out: dict[int, str] = {}
+    out: dict[int, int] = {}
     # Leading run: (length, frame, residue offset in the frame's translation).
     lead = (0, 0, 0)
     for f, aa in enumerate(frames):
@@ -374,8 +374,7 @@ def _split_placement(row: str, nt: str | None) -> dict[int, str]:
     if n_lead < _MIN_PLACED_RUN:
         n_lead = 0
     for j in range(n_lead):
-        at = f + 3 * (k + j)
-        out[cols[j]] = nt[at : at + 3]
+        out[cols[j]] = f + 3 * (k + j)
     lead_end = f + 3 * (k + n_lead) if n_lead else 0
     rest = residues[n_lead:]
     tail = (0, 0, 0)
@@ -390,9 +389,14 @@ def _split_placement(row: str, nt: str | None) -> dict[int, str]:
     if n_tail >= _MIN_PLACED_RUN:
         tail_cols = cols[len(cols) - n_tail :]
         for j, c in enumerate(tail_cols):
-            at = f + 3 * (k + j)
-            out[c] = nt[at : at + 3]
+            out[c] = f + 3 * (k + j)
     return out
+
+
+def _split_placement(row: str, nt: str | None) -> dict[int, str]:
+    """Column -> codon for the residues :func:`_split_offsets` places."""
+    seq = (nt or "").upper()
+    return {c: seq[at : at + 3] for c, at in _split_offsets(row, nt).items()}
 
 
 def _codon_distances(row: str, nt: str | None, gene_type: str) -> list[tuple[int, int]] | None:

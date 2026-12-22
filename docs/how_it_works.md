@@ -397,7 +397,14 @@ chooses the call; identity is what the call reports.
   translation** (GENE-DB's IGHV5-10-1\*02 has a one-base deletion its protein
   does not follow) takes the codons of its longest leading and trailing runs
   that are, each in its own frame. Unplaced, its residues counted every
-  synonymous change as a match where other alleles' codons counted it.
+  synonymous change as a match where other alleles' codons counted it. For
+  the AIRR alignment fields, the one or two bases between the runs go in the
+  empty column between them as IMGT gaps them (`gc.`), so a read codon there
+  aligns against the bases the allele kept. Whole codons between the runs are
+  insertions the build dropped from the row (mouse TRAV13D-3\*02's second P
+  after IMGT 8); they are left out of the gapped germline too, and a read's
+  codon there, numbered on an insertion code, shows as bases the germline
+  lacks.
 
 Codons, because somatic mutation changes bases: a residue one change from an
 allele's codon is likelier to come from that allele than from one two changes

@@ -71,8 +71,42 @@ def _gapped_v(chain: str, species: str, allele: str) -> str | None:
     nt = G.all_germlines.get("V_nt", {}).get(chain, {}).get(species, {}).get(allele)
     if not row or not nt:
         return None
-    gapped = gap_like(nt, row)
+    gapped = gap_like(nt, row) or _gapped_split(row, nt)
     return gapped.upper() if gapped else None
+
+
+def _gapped_split(row: str, nt: str) -> str | None:
+    """``nt`` gapped as ``row`` where its residues sit in two frames of it
+    (G._split_offsets): each codon in its residue's column, and the one or
+    two bases between the runs in the empty column between them, padded with
+    ``.``, as IMGT writes a codon its sequence lost a base of
+    (IGHV5-10-1*02's ``gc.``). Whole codons between the runs are left out,
+    as the row leaves out their residues: an insertion the build dropped
+    (mouse TRAV13D-3*02's second P after IMGT 8, alignments.regap), which a
+    read numbers on an insertion code and the alignment shows as bases the
+    germline lacks. None when a residue is not placed, or 1-2 bases between
+    runs have no empty column, or more than 2 bases are not whole codons."""
+    offsets = G._split_offsets(row, nt)
+    cols = [i for i, c in enumerate(row) if c != "-"]
+    if not cols or len(offsets) != len(cols) or offsets[cols[0]] >= 3:
+        return None
+    nt = nt.upper()
+    out = ["..."] * (cols[-1] + 1)
+    first = offsets[cols[0]]
+    if first:  # a 5'-partial V's first bases, in the column before
+        if cols[0] == 0:
+            return None
+        out[cols[0] - 1] = "." * (3 - first) + nt[:first]
+    for a, b in zip(cols, cols[1:]):
+        out[a] = nt[offsets[a] : offsets[a] + 3]
+        extra = nt[offsets[a] + 3 : offsets[b]]
+        if not extra or len(extra) % 3 == 0:
+            continue
+        if len(extra) > 2 or b - a < 2:
+            return None
+        out[a + 1] = extra + "." * (3 - len(extra))
+    out[cols[-1]] = nt[offsets[cols[-1]] : offsets[cols[-1]] + 3]
+    return "".join(out) + nt[offsets[cols[-1]] + 3 :]
 
 
 @lru_cache(maxsize=None)
@@ -143,18 +177,23 @@ def _same(a: np.ndarray, b: np.ndarray) -> str:
 
 
 @lru_cache(maxsize=None)
-def _v_germline(chain: str, species: str, allele: str) -> tuple[np.ndarray, np.ndarray] | None:
+def _v_germline(
+    chain: str, species: str, allele: str
+) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
     """The gapped V germline (_gapped_v) as bytes, and per IMGT column
-    (0-127) whether it holds a codon."""
+    (0-127) whether it holds a codon, and whether it holds part of one (a
+    codon its sequence lost a base of, ``gc.``)."""
     gapped = _gapped_v(chain, species, allele)
     if gapped is None:
         return None
     arr = np.frombuffer(gapped.encode("latin-1"), dtype=np.uint8)
     n_cols = len(gapped) // 3
     has = np.zeros(G.IMGT_N_STATES, dtype=bool)
-    codons = arr[: 3 * n_cols].reshape(n_cols, 3)
-    has[: min(n_cols, G.IMGT_N_STATES)] = (codons != ord(".")).all(axis=1)[: G.IMGT_N_STATES]
-    return arr, has
+    part = np.zeros(G.IMGT_N_STATES, dtype=bool)
+    bases = (arr[: 3 * n_cols].reshape(n_cols, 3) != ord("."))[: G.IMGT_N_STATES]
+    has[: len(bases)] = bases.all(axis=1)
+    part[: len(bases)] = bases.any(axis=1) & ~bases.all(axis=1)
+    return arr, has, part
 
 
 @lru_cache(maxsize=None)
@@ -267,7 +306,7 @@ def alignment_fields(
     j_germ = _j_columns(chain, j_hit.species, j_hit.gene)
     if v_germ is None or j_germ is None:
         return None
-    gapped, has_codon = v_germ
+    gapped, has_codon, has_part = v_germ
     j_nt, j_by_col = j_germ
     read = read.upper()
     rb = np.frombuffer(read.encode("latin-1"), dtype=np.uint8)
@@ -302,7 +341,7 @@ def alignment_fields(
     cols_in = np.arange(first_col, anchor_col + 1)
     seen = np.zeros(G.IMGT_N_STATES, dtype=bool)
     seen[v_cols] = True
-    deleted = cols_in[has_codon[cols_in] & ~seen[cols_in]]
+    deleted = cols_in[(has_codon | has_part)[cols_in] & ~seen[cols_in]]
     if span_aligned.all() and not len(deleted):
         ops = _same(rb[read_idx], gapped[germ_idx])
     else:
@@ -310,15 +349,28 @@ def alignment_fields(
         parts: list[str] = []
         next_col = first_col
         for i in range(first, anchor + 1):
-            if not v_aligned[i]:
+            c = int(col[i])
+            partial = bool(match[i] and state[i] <= _V_ANCHOR and has_part[c])
+            if not v_aligned[i] and not partial:
                 parts.append("DDD")  # a read codon the germline has no codon for
                 continue
-            c = int(col[i])
             for gap in range(next_col, c):
                 if has_codon[gap]:
                     parts.append("III")  # a germline codon the read lacks
                     seq_aln[3 * gap : 3 * gap + 3] = ord("-")
-            parts.append(_same(rb[at[i] : at[i] + 3], gapped[3 * c : 3 * c + 3]))
+                elif has_part[gap]:
+                    g = 3 * gap + np.flatnonzero(gapped[3 * gap : 3 * gap + 3] != ord("."))
+                    parts.append("I" * len(g))
+                    seq_aln[g] = ord("-")
+            if partial:
+                # The germline's bases against the read codon's first ones;
+                # the read's extra base is one the germline lacks.
+                g = 3 * c + np.flatnonzero(gapped[3 * c : 3 * c + 3] != ord("."))
+                r = rb[at[i] : at[i] + len(g)]
+                seq_aln[g] = r
+                parts.append(_same(r, gapped[g]) + "D" * (3 - len(g)))
+            else:
+                parts.append(_same(rb[at[i] : at[i] + 3], gapped[3 * c : 3 * c + 3]))
             next_col = c + 1
         ops = "".join(parts)
     # Base by base: before the first codon to the germline's 5' end, after

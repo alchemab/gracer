@@ -122,3 +122,55 @@ def test_d_needs_a_five_base_seed(monkeypatch):
         nt_alignment._d_seeds.cache_clear()
     # X scores 6 (====X====) but shares no 5-base word; Y scores 5 on TTTTT.
     assert found == (["Y"], 10, 15, 1, 6)
+
+
+def test_a_codon_short_of_a_base_is_gapped_as_imgt_gaps_it(monkeypatch):
+    """GENE-DB's IGHV5-10-1*02 lost a base ten codons from its 3' end (IMGT
+    gaps it ``gc.``); its protein skips that codon. The gapped germline is
+    rebuilt as IMGT's, and a read with the base the allele lost aligns whole:
+    the germline's two bases against the read codon's first two, the third a
+    base the germline lacks."""
+    from gracer.annotation import nt_alignment
+    from gracer.runner import domains
+
+    allele = "IGHV5-10-1*02"
+    germline._ensure_loaded()
+    nt = germline.all_germlines["V_nt"]["H"][HS][allele].upper()
+    gapped = nt_alignment._gapped_v("H", HS, allele)
+    assert gapped is not None and "CTGAAGGC.TCGGAC" in gapped
+    assert gapped.replace(".", "") == nt
+
+    # Force the V call onto the allele, whose protein lacks the residue the
+    # read has there, so the read alone would be called *01.
+    attach = domains._attach_nt_alignment
+
+    def forced(germlines, *args, **kwargs):
+        v = germlines["v_gene"]
+        germlines["v_gene"] = type(v)(v.species, allele, v.identity, [(v.species, allele)])
+        return attach(germlines, *args, **kwargs)
+
+    monkeypatch.setattr(domains, "_attach_nt_alignment", forced)
+    at = nt.index("CTGAAGGCTCGG") + 8
+    _, d, j, _ = _germlines()
+    read = nt[:at] + "C" + nt[at:] + "CCC" + d + "TCCT" + j
+    row = _row(read, assign_d_gene=True)
+    assert row["v_cigar"] == f"{at}=1D{len(nt) - at}="
+    assert D in row["d_call"].split(",")
+    aln, germ = row["sequence_alignment"], row["germline_alignment"]
+    k = aln.index("CTGAAGGC.TCG")
+    assert germ[k : k + 12] == "CTGAAGGC.TCG"
+
+
+def test_a_codon_the_row_dropped_is_left_out_of_the_gapped_germline():
+    """A whole codon between the two runs is a residue the build dropped (an
+    insertion, as mouse TRAV13D-3*02's second P after IMGT 8): the gapped
+    germline leaves it out, as the row does, rather than giving up."""
+    from gracer.annotation.nt_alignment import _gapped_split
+
+    lead, tail = "GAGGTGCAGCTGGTGGAGTCTGGGGGAGGC", "TTGGTCCAGCCTGGGGGGTCCCTGAGACTC"
+    row = "EVQLVESGGG" + "LVQPGGSLRL"
+    assert _gapped_split(row, lead + "CCC" + tail) == lead + tail
+    # The same with a gap column: the codon still has no residue in the row.
+    assert _gapped_split("EVQLVESGGG-LVQPGGSLRL", lead + "CCC" + tail) == lead + "..." + tail
+    # Bases that are not whole codons and have no column to go in: no gapping.
+    assert _gapped_split(row, lead + "CCCC" + tail) is None

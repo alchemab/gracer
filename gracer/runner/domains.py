@@ -490,18 +490,6 @@ def _following_residues(result: SequenceResult, i: int, end: int | None = None) 
     return result.sequence[end + 1 : stop]
 
 
-# The amino-acid D call's own fields, dropped when the nucleotide D replaces it.
-_AA_D_FIELDS = (
-    "d_region_seq",
-    "d_aa_mismatch",
-    "d_frame",
-    "d2_gene",
-    "d2_region_seq",
-    "d2_aa_mismatch",
-    "d2_frame",
-)
-
-
 def _attach_nt_alignment(
     germlines: Any,
     read_frame: tuple[str, int | None],
@@ -511,8 +499,8 @@ def _attach_nt_alignment(
 ) -> None:
     """Add a nucleotide read's AIRR alignment fields to ``germlines`` as
     ``_nt_airr`` (see annotation.nt_alignment). With ``assign_d`` on a chain
-    with a D gene, the nucleotide D search replaces the amino-acid D call:
-    its hit, or none when it finds none."""
+    with a D gene, the nucleotide D search makes the D call (Phase 2 skips
+    the amino-acid one for nucleotide reads): its hit, or none."""
     read, frame = read_frame
     if frame is None or not len(sv):
         return
@@ -521,15 +509,12 @@ def _attach_nt_alignment(
     if fields is None:
         return
     germlines["_nt_airr"] = fields
-    if assign_d and chain_type in _NT_D_CHAINS:
-        for key in ("d_gene", *_AA_D_FIELDS):
-            germlines.pop(key, None)
-        if "d_call" in fields:
-            v_hit = germlines["v_gene"]
-            tied = [(v_hit.species, a) for a in fields["d_call"].split(",")]
-            germlines["d_gene"] = GermlineHit(
-                v_hit.species, tied[0][1], fields["d_identity"] or 0.0, tied
-            )
+    if assign_d and chain_type in _NT_D_CHAINS and "d_call" in fields:
+        v_hit = germlines["v_gene"]
+        tied = [(v_hit.species, a) for a in fields["d_call"].split(",")]
+        germlines["d_gene"] = GermlineHit(
+            v_hit.species, tied[0][1], fields["d_identity"] or 0.0, tied
+        )
 
 
 def _frame_codons(read_frame: tuple[str, int | None]) -> str:

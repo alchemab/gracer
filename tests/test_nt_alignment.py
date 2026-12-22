@@ -100,3 +100,25 @@ def test_extend_takes_the_first_peak():
 def test_cigar_run_lengths():
     assert _cigar("==X=III", 5, 0) == "5S2=1X1=3I"
     assert _cigar("=", 0, 3) == "3N1="
+
+
+def test_d_needs_a_five_base_seed(monkeypatch):
+    """A stretch scoring higher without 5 consecutive matches (``====X====``)
+    is not a D alignment; the allele sharing a 5-base word with the region
+    is, as IgBLAST seeds its D search from such words."""
+    from gracer.annotation import nt_alignment
+
+    germline._ensure_loaded()
+    monkeypatch.setitem(
+        germline.all_germlines["D_nt"]["H"], "Test", {"X": "AAAACAAAA", "Y": "CTTTTTC"}
+    )
+    for cached in (nt_alignment._d_germlines, nt_alignment._d_seeds):
+        cached.cache_clear()
+        monkeypatch.setattr(nt_alignment, cached.__name__, cached)
+    try:
+        found = nt_alignment._best_d("AAAAGAAAAATTTTTA", "H", "Test")
+    finally:
+        nt_alignment._d_germlines.cache_clear()
+        nt_alignment._d_seeds.cache_clear()
+    # X scores 6 (====X====) but shares no 5-base word; Y scores 5 on TTTTT.
+    assert found == (["Y"], 10, 15, 1, 6)

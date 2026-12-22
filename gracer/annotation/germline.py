@@ -325,21 +325,16 @@ def _read_tails(domains: Sequence[_DomainSpec]) -> np.ndarray | None:
     its codon at each column of _V_TAIL_COLS, in read order, -1 where there is
     none (no codon at the column, the read's end, an ambiguity code). None
     when no domain carries codons."""
-    if not any(d.codons for d in domains):
+    flat = _flat_read_residues(domains)
+    if flat is None:
         return None
+    row, state, pos, end, bases = flat
     out = np.full((len(domains), len(_V_TAIL_COLS), _V_TAIL), -1, dtype=np.int8)
     first = _V_TAIL_COLS[0]
-    for r, d in enumerate(domains):
-        if not d.codons:
-            continue
-        state, kind, si = d.state_vector.data
-        m = (kind == MATCH) & (si >= 0) & (state - 1 >= first) & (state - 1 < _V_TAIL_COLS[-1] + 1)
-        if not m.any():
-            continue
-        bases = _BASE_INDEX[np.frombuffer(d.codons.encode("latin-1"), dtype=np.uint8)]
-        at = 3 * si[m][:, None] + 3 + np.arange(_V_TAIL)
-        got = np.where(at < len(bases), bases[np.minimum(at, len(bases) - 1)], 255)
-        out[r, state[m] - 1 - first] = np.where(got < 4, got.astype(np.int8), -1)
+    m = (state - 1 >= first) & (state - 1 <= _V_TAIL_COLS[-1])
+    at = pos[m][:, None] + 3 + np.arange(_V_TAIL)
+    got = np.where(at < end[m][:, None], bases[np.minimum(at, len(bases) - 1)], 255)
+    out[row[m], state[m] - 1 - first] = np.where(got < 4, got.astype(np.int8), -1)
     return out
 
 
@@ -522,29 +517,53 @@ _BASE_INDEX[ord("U")] = _BASE_INDEX[ord("u")] = _BASES.index("T")
 _NO_READ_CODON = -1
 
 
+def _flat_read_residues(
+    domains: Sequence[_DomainSpec],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None:
+    """Every matched residue of the domains that carry codons, in one set of
+    arrays: (domain row, IMGT state, its codon's start, the end of its read,
+    all reads' bases as _BASE_INDEX codes), positions into the reads'
+    concatenation. None when no domain carries codons (protein input)."""
+    rows = [r for r, d in enumerate(domains) if d.codons]
+    if not rows:
+        return None
+    reads = [domains[r].codons.encode("latin-1") for r in rows]
+    lengths = np.fromiter((len(b) for b in reads), dtype=np.int64, count=len(reads))
+    starts = np.cumsum(lengths) - lengths
+    data = [domains[r].state_vector.data for r in rows]
+    n = np.fromiter((len(st) for st, _, _ in data), dtype=np.int64, count=len(data))
+    state = np.concatenate([st for st, _, _ in data])
+    kind = np.concatenate([k for _, k, _ in data])
+    si = np.concatenate([x for _, _, x in data])
+    which = np.repeat(np.arange(len(rows)), n)
+    m = (kind == MATCH) & (si >= 0)
+    which = which[m]
+    bases = _BASE_INDEX[np.frombuffer(b"".join(reads), dtype=np.uint8)]
+    return (
+        np.asarray(rows)[which],
+        state[m],
+        starts[which] + 3 * si[m].astype(np.int64),
+        (starts + lengths)[which],
+        bases,
+    )
+
+
 def _read_codon_matrix(domains: Sequence[_DomainSpec]) -> np.ndarray | None:
     """One row per domain, beside :func:`_build_state_matrix`'s: the codon
     index (as _CODON_INDEX) of the read's codon at each of the 128 IMGT
     states, ``_NO_READ_CODON`` where there is none (no residue, a codon with
     an ambiguity code). None when no domain carries codons (protein input)."""
-    if not any(d.codons for d in domains):
+    flat = _flat_read_residues(domains)
+    if flat is None:
         return None
+    row, state, pos, end, bases = flat
     out = np.full((len(domains), IMGT_N_STATES), _NO_READ_CODON, dtype=np.int16)
-    for r, d in enumerate(domains):
-        if not d.codons:
-            continue
-        state, kind, si = d.state_vector.data
-        m = (kind == MATCH) & (si >= 0) & (state >= 1) & (state <= IMGT_N_STATES)
-        cols, idx = state[m] - 1, si[m]
-        bases = _BASE_INDEX[np.frombuffer(d.codons.encode("latin-1"), dtype=np.uint8)]
-        n_codons = len(bases) // 3
-        keep = idx < n_codons
-        cols, idx = cols[keep], idx[keep]
-        trip = bases[: 3 * n_codons].reshape(n_codons, 3)[idx].astype(np.int16)
-        ok = (trip < 4).all(axis=1)
-        code = 16 * trip[:, 0] + 4 * trip[:, 1] + trip[:, 2]
-        # A state matched twice keeps the later residue, as the state matrix does.
-        out[r, cols[ok]] = code[ok]
+    m = (state >= 1) & (state <= IMGT_N_STATES) & (pos + 3 <= end)
+    trip = bases[pos[m][:, None] + np.arange(3)].astype(np.int16)
+    ok = (trip < 4).all(axis=1)
+    code = 16 * trip[:, 0] + 4 * trip[:, 1] + trip[:, 2]
+    # A state matched twice keeps the later residue, as the state matrix does.
+    out[row[m][ok], state[m][ok] - 1] = code[ok]
     return out
 
 
@@ -2080,7 +2099,9 @@ def _batch_germline_assignment(
         if v_hit is None:
             continue
         v_species = v_hit.species
-        if cdr3_aa and assign_d_gene and chain_type in _D_CHAINS:
+        # A nucleotide read's D is aligned on its bases instead
+        # (runner.domains._attach_nt_alignment).
+        if cdr3_aa and assign_d_gene and chain_type in _D_CHAINS and not entry.codons:
             res: Any = results[idx]
             d_hits = _score_d_genes(cdr3_aa, chain_type, v_species, v_tail, j_head)
             # D2 only beside a D call.

@@ -31,9 +31,10 @@ where igblastn and MakeDb put them: V's 5' end and J's 3' end out to the
 germline's ends whatever they hold (igblastn's -extend_align5end and
 -extend_align3end), V's 3' end and J's 5' end into the junction as far as a
 run scoring +1 per matching base, and -1 (V) or -2 (J) per other base, first
-peaks, so exonuclease trimming and N additions end them. D is the best
-ungapped local alignment of each D allele between V's and J's ends (+1, -2),
-with at least 5 consecutive matching bases (-min_D_match).
+peaks, so exonuclease trimming and N additions end them. D is seeded as
+IgBLAST seeds it: each 5-base word (-min_D_match) the bases between V's and
+J's ends share with a D allele, extended both ways without gaps to the
+score's peak (+1, -2).
 """
 
 from __future__ import annotations
@@ -170,52 +171,76 @@ def _j_columns(chain: str, species: str, allele: str) -> tuple[np.ndarray, np.nd
     return np.frombuffer(nt.encode("latin-1"), dtype=np.uint8), by_col
 
 
+@lru_cache(maxsize=None)
+def _d_seeds(chain: str, species: str) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """Every _D_MIN_RUN-base word of the species' D alleles of ``chain`` (upper
+    case, A/C/G/T only): the alleles (rows of _d_germlines) holding it and
+    its start in each."""
+    names, _, _ = _d_germlines(chain, species)
+    alleles = G.all_germlines.get("D_nt", {}).get(chain, {}).get(species, {})
+    found: dict[str, tuple[list[int], list[int]]] = {}
+    for i, name in enumerate(names):
+        seq = alleles[name].upper()
+        for k in range(len(seq) - _D_MIN_RUN + 1):
+            word = seq[k : k + _D_MIN_RUN]
+            if all(c in "ACGT" for c in word):
+                rows, starts = found.setdefault(word, ([], []))
+                rows.append(i)
+                starts.append(k)
+    return {
+        w: (np.array(r, dtype=np.intp), np.array(k, dtype=np.intp)) for w, (r, k) in found.items()
+    }
+
+
 def _best_d(region: str, chain: str, species: str) -> tuple[list[str], int, int, int, int] | None:
-    """The best ungapped local alignment of the species' D alleles in
-    ``region``: (tied alleles, region start, region end, germline start,
-    germline end), 0-based, ends exclusive, for the first tied allele; None
-    when it holds no _D_MIN_RUN consecutive matching bases."""
-    names, germ, lengths = _d_germlines(chain, species)
+    """The best ungapped alignment of the species' D alleles in ``region``
+    that holds _D_MIN_RUN consecutive matching bases (IgBLAST's
+    -min_D_match, the word its D search seeds from): (tied alleles, region
+    start, region end, germline start, germline end), 0-based, ends
+    exclusive, for the first tied allele; None when no allele shares such a
+    run with the region. Each seed is extended both ways as far as the score
+    (+1 a match, -2 a mismatch) peaks."""
+    names, germ, _ = _d_germlines(chain, species)
+    region = region.upper()
+    n, width = len(region), germ.shape[1]
+    seeds = _d_seeds(chain, species)
+    found = ((seeds.get(region[i : i + _D_MIN_RUN]), i) for i in range(n - _D_MIN_RUN + 1))
+    hits = [(h, i) for h, i in found if h is not None]
+    if not hits:
+        return None
+    allele = np.concatenate([h[0] for h, _ in hits])
+    seed = np.concatenate([h[1] for h, _ in hits])  # the word's germline start
+    shift = np.concatenate([i - h[1] for h, i in hits])  # read index = germline index + shift
     read = _codes(region)
-    n, width = len(read), germ.shape[1]
-    if not names or n == 0:
-        return None
-    # Every diagonal of every allele: diag d puts germline base k against
-    # read base k + d - (width - 1).
-    n_diag = n + width - 1
     k = np.arange(width)
-    ri = k[None, :] + np.arange(n_diag)[:, None] - (width - 1)  # (n_diag, width)
+    ri = k[None, :] + shift[:, None]  # (seeds, width)
     inside = (ri >= 0) & (ri < n)
-    r = np.where(inside, read[np.clip(ri, 0, n - 1)], -1)  # (n_diag, width)
-    g = germ[:, None, :]  # (alleles, 1, width)
-    valid = inside[None] & (g >= 0) & (r[None] >= 0)
-    score = np.where(valid, np.where(r[None] == g, _MATCH, _D_MISMATCH), _D_MISMATCH * 4)
-    # Best stretch on each diagonal: cumulative sum less its running minimum.
-    cum = np.cumsum(score, axis=2)
-    low = np.minimum.accumulate(np.concatenate([np.zeros_like(cum[..., :1]), cum], axis=2), axis=2)
-    gain = cum - low[..., :-1]
-    best = gain.reshape(len(names), -1).max(axis=1)
-    top = best.max()
-    if top < _D_MIN_RUN:
-        return None
-    tied = [names[i] for i in np.flatnonzero(best == top)]
-    a = int(np.flatnonzero(best == top)[0])
-    d, end = np.unravel_index(int(gain[a].argmax()), gain[a].shape)
-    # The stretch's start: just after the running minimum before its end, the
-    # last such minimum, so a tie takes the shorter stretch, as IgBLAST does.
-    prefix = np.concatenate([[0], cum[a, d, :end]])
-    start = len(prefix) - 1 - int(np.argmin(prefix[::-1]))
-    while start <= end and not valid[a, d, start]:
-        start += 1
-    g_start, g_end = start, int(end) + 1
-    r_start = g_start + int(d) - (width - 1)
-    same = valid[a, d, g_start:g_end] & (r[d, g_start:g_end] == germ[a, g_start:g_end])
-    run = longest = 0
-    for x in same:
-        run = run + 1 if x else 0
-        longest = max(longest, run)
-    if longest < _D_MIN_RUN:
-        return None
+    r = np.where(inside, read[np.clip(ri, 0, n - 1)], -1)
+    g = germ[allele]
+    valid = inside & (g >= 0) & (r >= 0)
+    score = np.where(valid, np.where(r == g, _MATCH, _D_MISMATCH), _D_MISMATCH * 4)
+    # Prefix sums: a stretch [b, e) scores cum[e] - cum[b]; it must hold the
+    # seed, so b <= seed and e >= seed + _D_MIN_RUN.
+    cum = np.concatenate(
+        [np.zeros((len(seed), 1), dtype=np.int64), np.cumsum(score, axis=1)], axis=1
+    )
+    cols = np.arange(width + 1)
+    ends = np.where(cols[None, :] >= (seed + _D_MIN_RUN)[:, None], cum, np.iinfo(np.int64).min)
+    starts = np.where(cols[None, :] <= seed[:, None], cum, np.iinfo(np.int64).max)
+    best = ends.max(axis=1) - starts.min(axis=1)
+    per_allele = np.full(len(names), np.iinfo(np.int64).min)
+    np.maximum.at(per_allele, allele, best)
+    top = per_allele.max()
+    tied_rows = np.flatnonzero(per_allele == top)
+    tied = [names[i] for i in tied_rows]
+    # The first tied allele's leftmost top-scoring seed; its first peak end
+    # and its last running minimum before the seed, so a tie takes the
+    # shorter stretch, as IgBLAST does.
+    cand = np.flatnonzero((allele == tied_rows[0]) & (best == top))
+    t = int(cand[np.argmin(shift[cand])])
+    g_end = int(ends[t].argmax())
+    g_start = int(seed[t]) - int(np.argmin(starts[t, : seed[t] + 1][::-1]))
+    r_start = g_start + int(shift[t])
     return tied, r_start, r_start + (g_end - g_start), g_start, g_end
 
 
@@ -275,7 +300,9 @@ def alignment_fields(
     seq_aln[germ_idx] = rb[read_idx]
     span_aligned = v_aligned[first : anchor + 1]
     cols_in = np.arange(first_col, anchor_col + 1)
-    deleted = cols_in[has_codon[cols_in] & ~np.isin(cols_in, v_cols)]
+    seen = np.zeros(G.IMGT_N_STATES, dtype=bool)
+    seen[v_cols] = True
+    deleted = cols_in[has_codon[cols_in] & ~seen[cols_in]]
     if span_aligned.all() and not len(deleted):
         ops = _same(rb[read_idx], gapped[germ_idx])
     else:

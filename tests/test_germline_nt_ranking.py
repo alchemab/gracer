@@ -17,6 +17,7 @@ from gracer.annotation.germline import (
     _codon_states,
     _j_call_scores,
     _query_codes,
+    _split_offsets,
     _split_placement,
     _tie_costs,
     _v_score_table,
@@ -124,3 +125,17 @@ def test_tied_v_alleles_split_on_their_tails():
     read_tails[0, 0, 0] = 0
     cost = _tie_costs(query, score, states, names, tails=(read_tails, tail_col, germ))
     assert cost.tolist() == [[0, 0]]
+
+
+def test_a_short_rest_is_placed_where_it_must_sit():
+    """Past a codon the row dropped, a rest too short to search for anywhere
+    (rat IGHV2-39*01 keeps only YCAT past its extra FR3 S) is placed right
+    after the leading run, so the dropped codon is the only one left out."""
+    lead = "GAGGTGCAGCTGGTGGAGTCTGGGGGAGGCGCCATGTCG"  # EVQLVESGGGAMS
+    row = "EVQLVESGGGAMS" + "YCAT"
+    nt = lead + "TCC" + "TACTGTGCCACA"  # the extra S, then YCAT
+    offsets = _split_offsets(row, nt)
+    assert len(offsets) == len(row)
+    assert [offsets[c] for c in range(13, 17)] == [42, 45, 48, 51]
+    # Nothing to place right after the run: the rest stays unplaced.
+    assert len(_split_offsets(row, lead + "TCC" + "GGGGGGGGGGGG")) == 13

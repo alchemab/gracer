@@ -390,6 +390,19 @@ def _split_offsets(row: str, nt: str | None) -> dict[int, int]:
         tail_cols = cols[len(cols) - n_tail :]
         for j, c in enumerate(tail_cols):
             out[c] = f + 3 * (k + j)
+    elif n_lead and rest:
+        # A rest too short to search for anywhere (rat IGHV2-39*01 keeps
+        # only YCAT past the FR3 residue the build dropped) is placed where
+        # it must sit: right after the leading run, past up to two codons.
+        for skip in range(1, 7):
+            at = lead_end + skip
+            if (
+                "".join(_CODONS.get(nt[at + 3 * j : at + 3 * j + 3], "X") for j in range(len(rest)))
+                == rest
+            ):
+                for j, c in enumerate(cols[n_lead:]):
+                    out[c] = at + 3 * j
+                break
     return out
 
 

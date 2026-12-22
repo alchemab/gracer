@@ -87,9 +87,9 @@ Against IgBLAST 1.22.0 + MakeDb (Change-O 1.3.5) on 3,000 human reads (2,000 Jaf
 
 The nucleotide D call matches `igblastn`'s:
 
-- **Against the simulated D** (`germline_call_accuracy.py airrship`, 61,552 reads with a D the database holds, 1/k over the genes a call names): 75.0 at no mutation, 61.2 at 10–15% and 37.1 above 20%, against `igblastn`'s 74.2, 61.3 and 38.3 and the amino-acid D call's 46.9, 24.1 and 7.4.
-- **Against `igblastn` on real reads** (`d_call_agreement.py --nucleotide`, 20,000 each of a 10x sample, Rubelt 2016 naive MiSeq and an HIV-infected donor's bulk heavy chains): IgBLAST's gene is in the call on 99.2%, 89.1% and 97.8%, and on 94.3–100% where IgBLAST's D alignment is at least 12 nt with at most one mismatch; the amino-acid D call, 27.0–62.1% and 67.0–93.3%.
-- **A short D alignment can name the wrong gene.** Every heavy chain carries a D, so a call on nearly every read is expected (`igblastn` calls one on 95–97% of real reads). But with the bases between V and J shuffled, a D is still called on 87–91% of reads (8–14% for the amino-acid call): a run of five matching bases against some D allele turns up by chance. On a short alignment, then, the gene named may be a chance hit rather than the read's own, most often where trimming has left little of the D. Where the D's identity matters, filter on `d_sequence_end - d_sequence_start`. The amino-acid D call ([D calls](python-api.md#d-calls)) makes fewer calls, not more correct ones.
+- **Against the simulated D** (`germline_call_accuracy.py airrship`, 61,552 reads with a D the database holds, 1/k over the genes a call names): 75.2 at no mutation, 61.2 at 10–15% and 37.2 above 20%, against `igblastn`'s 74.2, 61.3 and 38.3 and the amino-acid D call's 46.9, 24.1 and 7.4.
+- **Against `igblastn` on real reads** (`d_call_agreement.py --nucleotide`, 20,000 each of a 10x sample, Rubelt 2016 naive MiSeq and an HIV-infected donor's bulk heavy chains): IgBLAST's gene is in the call on 99.6%, 91.1% and 98.8%, and on 94.3–100% where IgBLAST's D alignment is at least 12 nt with at most one mismatch; the amino-acid D call, 27.0–62.1% and 67.0–93.3%.
+- **A short D alignment can name the wrong gene.** Every heavy chain carries a D, so a call on nearly every read is expected (`igblastn` calls one on 95–97% of real reads). But with the bases between V and J shuffled, a D is still called on 90–94% of reads (8–14% for the amino-acid call): a run of five matching bases against some D allele turns up by chance. On a short alignment, then, the gene named may be a chance hit rather than the read's own, most often where trimming has left little of the D. Where the D's identity matters, filter on `d_sequence_end - d_sequence_start`. The amino-acid D call ([D calls](python-api.md#d-calls)) makes fewer calls, not more correct ones.
 
 ## Frame choice
 
@@ -122,14 +122,14 @@ On 6,000 held-out human reads the trim lost no domain and moved none to a worse 
 
 ## Speed
 
-Measured on a 10-core laptop: 20,000 full-length 10x reads (Jaffe 1279053, heavy and light, each with leader and CH1/CL start), V/J calls, every core, five alternating runs in one session (spread under 5%). The amino-acid baseline is the same reads as IgBLAST's V-J translation, so the gap is the cost of reading nucleotides.
+Measured on a 10-core laptop: 20,000 full-length 10x reads (Jaffe 1279053, heavy and light, each with leader and CH1/CL start), V/J calls, every core, five alternating runs in one session (medians; spread 3–15%). The amino-acid baseline is the same reads as IgBLAST's V-J translation, so the gap is the cost of reading nucleotides.
 
 | Backend | `number()`, reads | `number()`, amino acids | `annotate()`, reads | `annotate()`, amino acids |
 | --- | --- | --- | --- | --- |
-| `hmmer` | 7,800 reads/s | 15,400 seq/s | 7,000 reads/s | 12,000 seq/s |
-| `nw` | 10,500 reads/s | 15,700 seq/s | 8,300 reads/s | 13,400 seq/s |
+| `hmmer` | 7,500 reads/s | 15,800 seq/s | 6,000 reads/s | 12,500 seq/s |
+| `nw` | 9,400 reads/s | 17,600 seq/s | 7,700 reads/s | 14,000 seq/s |
 
-Against `igblastn`, on the same 20,000 reads and a human IG database (`benchmarks/qualitative/nucleotide_input_eval.py speed`, medians of three): `hmmer` 8,705 reads/s, `nw` 11,540, `igblastn` 403. `igblastn` there runs as fast as ten single-threaded `igblastn` processes started by hand. Its ~1,000 seq/s in [performance.md](performance.md) is for heavy chains without a leader or constant region. Most of the gap to the amino-acid baseline is the frame choice in the parent (~1 s per 20k reads with 10 threads: translation 0.2 s, trim 0.2 s, scoring the rest) and the longer sequences aligned (a 5' leader, ~20 residues past J). One dataset and one machine: a 5'-truncated library has no leader or constant region to pay for, and a pool narrower than 10 workers makes the parent's share smaller.
+Against `igblastn`, on the same 20,000 reads and a database of human IG only (`benchmarks/qualitative/nucleotide_input_eval.py speed`, medians of three): `hmmer` 7,700 reads/s, `nw` 10,200, `igblastn` 660. `igblastn` there runs as fast as ten single-threaded `igblastn` processes started by hand. Its ~1,000 seq/s in [performance.md](performance.md) is for heavy chains without a leader or constant region. Most of the gap to the amino-acid baseline is the frame choice in the parent (~1 s per 20k reads with 10 threads: translation 0.2 s, trim 0.2 s, scoring the rest) and the longer sequences aligned (a 5' leader, ~20 residues past J). The nucleotide alignment fields and codon-level V/J/D calls add about 10% on `hmmer` and 15% on `nw` over calling the same reads on amino acids alone. One dataset and one machine: a 5'-truncated library has no leader or constant region to pay for, and a pool narrower than 10 workers makes the parent's share smaller.
 
 ## Limits
 

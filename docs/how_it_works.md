@@ -387,7 +387,7 @@ chooses the call; identity is what the call reports.
   compared only within each species. A germline without a nucleotide sequence
   is compared on amino acids, by the fewest changes between any codons of its
   residue and the read's.
-- **Nucleotide reads** (`--nucleotide`) are scored on the read's own codons
+- **Nucleotide sequences** (`--nucleotide`) are scored on the read's own codons
   and bases instead of its residues: the V score on codons, J ranked base by
   base over IMGT 112–128 (CDR3 head included) in place of identity, and the
   tie-break on codons plus, for V, the bases past its last codon. Alleles that

@@ -39,7 +39,7 @@ results = number(nt_sequences, backend="igblastn", species=["Homo sapiens"])
 
 **Pass the species.** With `--restrict-species` / `species=`, IgBLAST searches only that species' germlines, which is faster on a multi-species database and keeps every V, D and J call in that species. Without it, every species in the database competes. The species also sets IgBLAST's `-organism` (human, mouse, rat, rabbit, rhesus monkey; human otherwise). IgBLAST's time grows with the size of its germline database even when the search is restricted, so a database built for the species you analyse is fastest.
 
-**Numbering nucleotide sequences.** `igblastn` does not number. `--nucleotide` on `hmmer` or `nw` numbers nucleotide reads directly, translating each in its best frame ([nucleotide-input.md](nucleotide-input.md)); it needs no IgBLAST and handles multi-domain constructs, but numbers a frameshifted read in one frame. To number IgBLAST's own translation instead (`translation` on the result, `sequence_aa` in the output), pass it to `hmmer` or `nw`:
+**Numbering nucleotide sequences.** `igblastn` does not number. `--nucleotide` on `hmmer` or `nw` numbers nucleotide sequences directly, translating each in its best frame ([nucleotide-input.md](nucleotide-input.md)); it needs no IgBLAST and handles multi-domain constructs, but numbers a frameshifted read in one frame. To number IgBLAST's own translation instead (`translation` on the result, `sequence_aa` in the output), pass it to `hmmer` or `nw`:
 
 ```python
 nt = number(nt_sequences, backend="igblastn", species=["Homo sapiens"])

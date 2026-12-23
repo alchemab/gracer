@@ -1,6 +1,6 @@
 # Nucleotide Input
 
-`--nucleotide` (`nucleotide=True` in Python) numbers nucleotide reads on the `hmmer` and `nw` backends. Each read is translated in its six frames, and the frame that scores best against the profiles is aligned and numbered as an amino-acid sequence. Everything the amino-acid route gives is available: every scheme and CDR definition, multi-domain constructs, V/J/D calls, mutations. No IgBLAST binaries are needed. Speed is under [Speed](#speed).
+`--nucleotide` (`nucleotide=True` in Python) numbers nucleotide sequences on the `hmmer` and `nw` backends. Each read is translated in its six frames, and the frame that scores best against the profiles is aligned and numbered as an amino-acid sequence. Everything the amino-acid route gives is available: every scheme and CDR definition, multi-domain constructs, V/J/D calls, mutations. No IgBLAST binaries are needed. Speed is under [Speed](#speed).
 
 ```bash
 gracer annotate reads.fasta --nucleotide -a -r -o out.tsv

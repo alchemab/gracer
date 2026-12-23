@@ -295,6 +295,15 @@ def _domain_meta_row(
         # igblastn: IgBLAST's other coordinates and N/P regions, as it wrote them.
         **(gl.get("_igblast_airr") or {}),
     }
+    nt_airr = gl.get("_nt_airr")
+    if nt_airr:
+        # hmmer/nw on a nucleotide read: the read laid against the called
+        # alleles' nucleotides (annotation.nt_alignment). Its identities are
+        # nucleotide; the amino-acid ones stay beside them, but a D found on
+        # nucleotides has no amino-acid identity.
+        row.update(nt_airr)
+        if "d_call" in nt_airr:
+            row["d_aa_identity"] = None
     if annotate_regions:
         # -r gates both the region columns and junction_aa (which is a
         # region-derived value: last-fwr3 + cdr3 + first-fwr4).

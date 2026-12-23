@@ -50,7 +50,7 @@ They share these parameters:
 | `ncpu` | `int \| None` | `None` | Worker processes; `None` or `0` uses every core the process may run on (its CPU affinity, capped by a container or cgroup CPU quota) |
 | `batch_size` | `int` | `2000` | Sequences per batch; bounds the memory of `stream()` and `annotate()` |
 | `sequence_column` | `str \| None` | `None` | Sequence column of a TSV/CSV/Parquet input (and of `number_dataframe`'s DataFrame); `None` reads `sequence_aa`, or `sequence` for nucleotide input (`nucleotide=True` or `igblastn`) |
-| `nucleotide` | `bool` | `False` | `hmmer`/`nw`: the input is nucleotide reads; each is translated in six frames and numbered in the best one ([nucleotide-input.md](nucleotide-input.md)). Implied by `igblastn`; `igblastp` raises |
+| `nucleotide` | `bool` | `False` | `hmmer`/`nw`: the input is nucleotide sequences; each is translated in six frames and numbered in the best one ([nucleotide-input.md](nucleotide-input.md)). Implied by `igblastn`; `igblastp` raises |
 
 Options are checked before any input is read: a bad `backend`, `scheme`, `cdr_definition`, `restrict`, `species` (a bare string or a species not in the database), `score_threshold` (not a number), `batch_size`, `ncpu` or `top_germlines` raises at once, as do an input path that does not exist (`FileNotFoundError`) and a TCR chain in `restrict` that the `scheme` (other than IMGT or AHo) or the `cdr_definition` (other than IMGT) cannot number (`SchemeError`). `annotate()` also rejects an `outfile` whose suffix is not `.tsv`, `.csv` (either optionally `.gz`) or `.parquet`, and one that is the input file under any name (a symlink, a hard link, or a differently cased name on a case-insensitive filesystem).
 
@@ -69,7 +69,7 @@ One per input sequence.
 | Attribute | Description |
 | --- | --- |
 | `sequence_id` | The record's 0-based position in the input (an `int`), whatever the input shape. Unique per input record: join output back to input row *i* on `sequence_id == i` ([output-format.md](output-format.md#joining-output-to-input)) |
-| `sequence` | The input sequence (the nucleotide read on `igblastn` or with `nucleotide=True`) |
+| `sequence` | The input sequence (the nucleotide sequence on `igblastn` or with `nucleotide=True`) |
 | `domains` | `list[DomainResult]`, N to C; empty when nothing was numbered |
 | `unnumbered_domains` | Domains found but not numbered: a CDR too long for the scheme's insertion codes ([long CDRs](numbering-schemes.md#long-cdrs-and-insertion-codes)), or a shark VNAR hit under a non-IMGT scheme or CDR definition |
 | `top_score` | Best score any profile gave the sequence, before the threshold; 0.0 on the igblast backends |

@@ -25,9 +25,16 @@ a chance hit on N/D-region composition.
 Positional metrics need gracer's CDR3 to equal OAS's ``cdr3_aa``; rows where
 they differ are counted and left out of those metrics only.
 
+``--nucleotide`` numbers the reads themselves (OAS's ``sequence``) with
+``nucleotide=True``, so gracer calls D on nucleotides
+(annotation/nt_alignment.py): the window is then gracer's D alignment in the
+read, compared with IgBLAST's directly, and the null shuffles the read's
+bases between IgBLAST's V end and J start.
+
 Usage (from the repository root):
     python benchmarks/qualitative/d_call_agreement.py --dataset oas_heavy --n 20000 --label baseline
     python benchmarks/qualitative/d_call_agreement.py --dataset ots_paired --n 20000 --label baseline
+    python benchmarks/qualitative/d_call_agreement.py --dataset paired --nucleotide --label nt
 
 Results merge into ``results/d_call_agreement_<dataset>.json`` under
 ``--label``, so an A/B across revisions is two runs with two labels.
@@ -58,6 +65,7 @@ _SPECS = {
     "rubelt_memory": ("", "H"),
 }
 _COLS = [
+    "sequence",
     "sequence_alignment_aa",
     "cdr3_aa",
     "productive",
@@ -142,6 +150,20 @@ def shuffled_sequence(row: pd.Series, rng: random.Random) -> str:
     return seq[:at] + cdr3[:lo] + "".join(mid) + cdr3[hi:] + seq[at + len(cdr3) :]
 
 
+def shuffled_read(row: pd.Series, rng: random.Random) -> str:
+    """The read with its bases strictly between IgBLAST's V end and J start
+    shuffled in place."""
+    seq = row.sequence
+    if pd.isna(row.v_sequence_end) or pd.isna(row.j_sequence_start):
+        return seq
+    lo, hi = int(row.v_sequence_end), int(row.j_sequence_start) - 1  # 0-based [lo, hi)
+    if hi - lo < 2:
+        return seq
+    mid = list(seq[lo:hi])
+    rng.shuffle(mid)
+    return seq[:lo] + "".join(mid) + seq[hi:]
+
+
 def _genes(call: object) -> set[str]:
     return {a.split("*")[0] for a in call.split(",")} if isinstance(call, str) and call else set()
 
@@ -165,7 +187,7 @@ def _overlaps(a: tuple[int, int] | None, b: tuple[int, int] | None) -> bool:
     return a is not None and b is not None and a[0] < b[1] and b[0] < a[1]
 
 
-def gracer_d_calls(seqs: list[str], chain: str, ncpu: int) -> list[dict]:
+def gracer_d_calls(seqs: list[str], chain: str, ncpu: int, nucleotide: bool = False) -> list[dict]:
     from gracer import number
 
     results = number(
@@ -176,6 +198,7 @@ def gracer_d_calls(seqs: list[str], chain: str, ncpu: int) -> list[dict]:
         assign_d_gene=True,
         restrict={chain},
         species=["Homo sapiens"],
+        nucleotide=nucleotide,
     )
     out = []
     for r in results:
@@ -190,6 +213,11 @@ def gracer_d_calls(seqs: list[str], chain: str, ncpu: int) -> list[dict]:
                 "g_d2_call": d.d2_call if d is not None else None,
                 "g_d2_window": gl.get("d2_region_seq") or None,
                 "g_d2_frame": gl.get("d2_frame"),
+                # Nucleotide input: gracer's D alignment in the read (1-based,
+                # inclusive), when the read was not reverse-complemented.
+                "g_d_nt": (nt["d_sequence_start"], nt["d_sequence_end"])
+                if (nt := gl.get("_nt_airr") or {}).get("d_call") and not r.rev_comp
+                else None,
             }
         )
     return out
@@ -267,6 +295,12 @@ def annotate_rows(df: pd.DataFrame, calls: list[dict]) -> pd.DataFrame:
         d1_span = (
             _locate(cdr3, r.g_d_window) if r.cdr3_match and isinstance(r.g_d_window, str) else None
         )
+        g_nt = getattr(r, "g_d_nt", None)
+        ref_nt = (
+            None
+            if pd.isna(r.d_sequence_start)
+            else (int(r.d_sequence_start), int(r.d_sequence_end) + 1)
+        )
         rows.append(
             {
                 "ref_nt_len": (r.d_sequence_end - r.d_sequence_start + 1) if ref_genes else 0,
@@ -280,9 +314,17 @@ def annotate_rows(df: pd.DataFrame, calls: list[dict]) -> pd.DataFrame:
                 "gene_in_d1": bool(ref_genes & d1_genes),
                 "gene_in_any": bool(ref_genes & (d1_genes | d2_genes)),
                 "gene_exact": bool(ref_genes) and d1_genes == ref_genes,
-                "d1_overlap": _overlaps(d1_span, ref_span),
+                # Nucleotide D: its read span against IgBLAST's.
+                "d1_overlap": _overlaps((g_nt[0], g_nt[1] + 1), ref_nt)
+                if isinstance(g_nt, tuple)
+                else _overlaps(d1_span, ref_span),
                 "n_d1_genes": len(d1_genes),
-                "d1_len": len(r.g_d_window) if isinstance(r.g_d_window, str) else 0,
+                # Residues on amino-acid input; nucleotides on nucleotide input.
+                "d1_len": g_nt[1] - g_nt[0] + 1
+                if isinstance(g_nt, tuple)
+                else len(r.g_d_window)
+                if isinstance(r.g_d_window, str)
+                else 0,
             }
         )
     return pd.concat([df, pd.DataFrame(rows)], axis=1)
@@ -304,6 +346,11 @@ def main() -> None:
         help="Shuffled-junction replicates, for a spread on small counts",
     )
     ap.add_argument("--per-seq-out", type=Path, help="Optional TSV of per-sequence calls")
+    ap.add_argument(
+        "--nucleotide",
+        action="store_true",
+        help="Number the reads (OAS's sequence) with nucleotide=True: D called on nucleotides",
+    )
     ap.add_argument("--outdir", type=Path, default=RESULTS_DIR)
     args = ap.parse_args()
 
@@ -311,7 +358,8 @@ def main() -> None:
     df = load_reference(args.dataset, args.n)
     print(f"{args.dataset}: {len(df):,} productive sequences", flush=True)
 
-    real = annotate_rows(df, gracer_d_calls(df["sequence_alignment_aa"].tolist(), chain, args.ncpu))
+    column = "sequence" if args.nucleotide else "sequence_alignment_aa"
+    real = annotate_rows(df, gracer_d_calls(df[column].tolist(), chain, args.ncpu, args.nucleotide))
     summary = {"real": score(real)}
 
     if not args.no_null:
@@ -321,8 +369,9 @@ def main() -> None:
         reps = []
         for rep in range(args.null_reps):
             rng = random.Random(SEED + rep)
-            shuffled = [shuffled_sequence(r, rng) for r in df.itertuples(index=False)]
-            null_calls = pd.DataFrame(gracer_d_calls(shuffled, chain, args.ncpu))
+            shuffle = shuffled_read if args.nucleotide else shuffled_sequence
+            shuffled = [shuffle(r, rng) for r in df.itertuples(index=False)]
+            null_calls = pd.DataFrame(gracer_d_calls(shuffled, chain, args.ncpu, args.nucleotide))
             reps.append(
                 {
                     "gracer_d_rate": round(float(null_calls["g_d_call"].notna().mean()), 4),

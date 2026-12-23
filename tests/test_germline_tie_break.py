@@ -10,11 +10,17 @@ from gracer.annotation import germline
 from gracer.annotation.germline import (
     _CODON_INDEX,
     _NO_CODON,
+    _NO_READ_CODON,
     _best_germlines,
     _change_cost_table,
+    _codon_placement,
     _codon_states,
+    _DomainSpec,
+    _junction_columns,
+    _read_codon_matrix,
     _tie_costs,
 )
+from gracer.numbering import StateVector
 
 
 def _cost(state: int, residue: str) -> int:
@@ -123,3 +129,87 @@ def test_lambda_j_tie_follows_the_codons(residue, alleles):
     assert set(d.j_call.split(",")) == alleles
     # The top list still starts with the call.
     assert d.germlines["j_call_top"][0][1] == d.j_call.split(",")[0]
+
+
+# ── Nucleotide input: the read's own codons ───────────────────────────────────
+
+
+def test_read_codons_split_a_synonymous_tie():
+    """GTG and GTC both give V: on residues the alleles tie, on the read's
+    codon only the one it carries costs nothing."""
+    states = _states("GTG", "GTC")
+    query = np.frombuffer(b"V---", dtype=np.uint8)[None, :]
+    names = [("sp", "V1*01"), ("sp", "V1*02")]
+    score = np.array([[5, 5]])
+    read = np.full((1, 4), _NO_READ_CODON, dtype=np.int16)
+    read[0, 0] = _CODON_INDEX["GTC"]
+    everywhere = np.ones((2, 4), dtype=bool)
+    assert _tie_costs(query, score, states, names).tolist() == [[0, 0]]
+    assert _tie_costs(query, score, states, names, read, everywhere).tolist() == [[1, 0]]
+    # A column off one tied germline's nt_cols (its junction) keeps the
+    # residue cost for every tied germline.
+    off = everywhere.copy()
+    off[0, 0] = False
+    assert _tie_costs(query, score, states, names, read, off).tolist() == [[0, 0]]
+    # No codon at the column (an N in it): the residue cost.
+    read[0, 0] = _NO_READ_CODON
+    assert _tie_costs(query, score, states, names, read, everywhere).tolist() == [[0, 0]]
+
+
+def test_read_codon_matrix_places_codons_by_state():
+    sv = StateVector.from_pairs([((1, "m"), 0), ((2, "m"), 1), ((3, "i"), 2), ((3, "m"), 3)])
+    spec = _DomainSpec(sv, "VKLA", "H", "", codons="GTCAAGCTNGCC")
+    m = _read_codon_matrix([spec, spec._replace(codons="")])
+    assert m is not None
+    assert m[0, :3].tolist() == [_CODON_INDEX["GTC"], _CODON_INDEX["AAG"], _CODON_INDEX["GCC"]]
+    assert (m[0, 3:] == _NO_READ_CODON).all() and (m[1] == _NO_READ_CODON).all()
+    # RNA: U reads as T.
+    rna = _read_codon_matrix([spec._replace(codons="GUCAAGCUNGCC")])
+    assert rna is not None and (rna[0] == m[0]).all()
+    # Protein input carries no codons.
+    assert _read_codon_matrix([spec._replace(codons="")]) is None
+
+
+def _synonymous_v_pair() -> tuple[str, str, str]:
+    """Two human IGHV alleles with the same residues but a different codon
+    where the tie-break reads the read's codons, and the first's nucleotides."""
+    germline._ensure_loaded()
+    rows = germline.all_germlines["V"]["H"]["Homo sapiens"]
+    nts = germline.all_germlines["V_nt"]["H"]["Homo sapiens"]
+    by_row: dict[str, list[str]] = {}
+    for allele, row in rows.items():
+        by_row.setdefault(row, []).append(allele)
+    for row, alleles in by_row.items():
+        for a, b in zip(alleles, alleles[1:]):
+            pa, pb = _codon_placement(row, nts.get(a)), _codon_placement(row, nts.get(b))
+            if pa is None or pb is None:
+                continue
+            junction = set(_junction_columns("V", "H", row, nts[a]))
+            codons_a, codons_b = (
+                [p[1][p[2] + 3 * j : p[2] + 3 * j + 3] for j in range(len(p[0]))] for p in (pa, pb)
+            )
+            if (
+                any(x != y and c not in junction for c, x, y in zip(pa[0], codons_a, codons_b))
+                and pa[2] == pb[2]
+            ):
+                return a, b, nts[a][pa[2] :]
+    pytest.skip("no synonymous IGHV pair in this database")
+
+
+def test_nucleotide_read_calls_its_own_allele():
+    """An unmutated read of one of two alleles that tie on residues is called
+    that allele on nucleotide input; its translation ties them."""
+    a, b, v_nt = _synonymous_v_pair()
+    j_row = germline.all_germlines["J"]["H"]["Homo sapiens"]["IGHJ4*02"]
+    j_nt = germline.all_germlines["J_nt"]["H"]["Homo sapiens"]["IGHJ4*02"]
+    placed = _codon_placement(j_row, j_nt)
+    assert placed is not None
+    j_in_frame = j_nt[placed[2] % 3 :]
+    v_in_frame = v_nt[: len(v_nt) // 3 * 3]
+    read = v_in_frame + "GATCGGTAC" + j_in_frame[: len(j_in_frame) // 3 * 3]
+    (nt_res,) = number(
+        [read], nucleotide=True, ncpu=1, species=["Homo sapiens"], assign_germline=True
+    )
+    (aa_res,) = number([nt_res.translation], ncpu=1, species=["Homo sapiens"], assign_germline=True)
+    assert {a, b} <= set(aa_res.domains[0].v_call.split(","))
+    assert nt_res.domains[0].v_call == a

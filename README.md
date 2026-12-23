@@ -23,12 +23,13 @@
 
 Numbers antibody, TCR, camelid VHH and shark VNAR variable domains, calls their germline genes and writes AIRR-style output, in one pass. **Documentation: <https://alchemab.github.io/gracer/>**
 
-Takes amino-acid sequences, or nucleotide reads with `--nucleotide` ([nucleotide input](docs/nucleotide-input.md)).
+Takes amino-acid or nucleotide sequences (`--nucleotide`, [nucleotide input](docs/nucleotide-input.md)).
 
 - **Numbering** in IMGT, Chothia, Kabat, Martin and AHo, with CDR/FWR regions under any of seven CDR definitions (IMGT, Kabat, Chothia, legacy Chothia, AbM, Contact and North), for every domain of a construct (scFv, bispecific, tandem)
 - **Germline calls with mutations**: V, J, D and C genes with identities and per-position mutations, against IMGT, OGRDB or your own germline database
 - **Reproducible by design**: every result carries a record of the GRACER version, options and germline database that made it, so anyone can rebuild that exact database from the result alone, verified by hash ([how](#reproducing-a-result))
-- **AIRR rearrangement output** (amino-acid subset) as TSV, CSV or Parquet, or a pandas DataFrame; `--airr-strict` writes every required column so files pass AIRR validation
+- **AIRR rearrangement output** as TSV, CSV or Parquet, or a pandas DataFrame; `--airr-strict` writes every required column so files pass AIRR validation
+- **Ready for Change-O**: output from nucleotide sequences goes straight into [Change-O](docs/changeo.md), over ten times faster than IgBLAST
 - **Fast at repertoire scale**: up to ~43,000 sequences per second on a 10-core laptop, 52× faster than ANARCI, in about 1 GB of memory whatever the input size ([benchmarks](docs/performance.md#benchmarks))
 - **Nothing else to install**: HMMER runs inside Python through [pyhmmer](https://pyhmmer.readthedocs.io); [IgBLAST](docs/igblast.md) is optional
 - **Structures and ML**: renumber PDB/mmCIF files, and encode numbered sequences or language-model embeddings on a common position axis
@@ -98,7 +99,7 @@ nf-core modules install gracer/annotate
 
 ## Quick start
 
-To try GRACER without installing it, open the [quickstart notebook in Colab](https://colab.research.google.com/github/alchemab/gracer/blob/master/examples/quickstart.ipynb). It numbers therapeutic antibodies, an OAS repertoire from amino-acid and nucleotide reads, and a PDB structure, and shows how to make the analysis reproducible with the database lockfile.
+To try GRACER without installing it, open the [quickstart notebook in Colab](https://colab.research.google.com/github/alchemab/gracer/blob/master/examples/quickstart.ipynb). It numbers therapeutic antibodies, an OAS repertoire from amino-acid and nucleotide sequences, and a PDB structure, and shows how to make the analysis reproducible with the database lockfile.
 
 **Number sequences from a file:**
 

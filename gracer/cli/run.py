@@ -240,7 +240,7 @@ def annotate(
             "--nucleotide",
             "-n",
             help=(
-                "Input is nucleotide reads: hmmer/nw translate each read and number its "
+                "Input is nucleotide sequences: hmmer/nw translate each read and number its "
                 "best-scoring frame, writing the read to 'sequence'. Implied by "
                 "--backend igblastn; not with igblastp"
             ),

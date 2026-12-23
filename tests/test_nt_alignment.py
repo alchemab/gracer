@@ -174,3 +174,107 @@ def test_a_codon_the_row_dropped_is_left_out_of_the_gapped_germline():
     assert _gapped_split("EVQLVESGGG-LVQPGGSLRL", lead + "CCC" + tail) == lead + "..." + tail
     # Bases that are not whole codons and have no column to go in: no gapping.
     assert _gapped_split(row, lead + "CCCC" + tail) is None
+
+
+def test_a_codon_the_read_lacks_shows_as_germline_bases():
+    """A V codon missing from the read is three germline bases the read
+    lacks: ``3I`` in the CIGAR and ``---`` in the gapped alignment."""
+    read, v, middle, j = _read()
+    at = 3 * 80  # a codon of FR3
+    row = _row(read[:at] + read[at + 3 :])
+    assert "3I" in row["v_cigar"]
+    assert "---" in row["sequence_alignment"]
+    assert row["v_identity"] < 1.0
+
+
+def test_a_read_starting_inside_v_extends_to_its_first_base():
+    """A read missing V's first base aligns from its own first base; the
+    germline base it lacks is skipped (``1N``)."""
+    read, *_ = _read()
+    row = _row(read[1:] + "T")
+    assert row["v_sequence_start"] == 1 and row["v_germline_start"] == 1
+    assert row["v_cigar"].startswith("1N")
+
+
+def test_a_read_without_the_partial_codon(monkeypatch):
+    """A read that lacks the column IGHV5-10-1*02 keeps two bases of (``gc.``)
+    shows those two germline bases as ones it lacks."""
+    from gracer.runner import domains
+
+    allele = "IGHV5-10-1*02"
+    germline._ensure_loaded()
+    nt = germline.all_germlines["V_nt"]["H"][HS][allele].upper()
+    attach = domains._attach_nt_alignment
+
+    def forced(germlines, *args, **kwargs):
+        v = germlines["v_gene"]
+        germlines["v_gene"] = type(v)(v.species, allele, v.identity, [(v.species, allele)])
+        return attach(germlines, *args, **kwargs)
+
+    monkeypatch.setattr(domains, "_attach_nt_alignment", forced)
+    at = nt.index("CTGAAGGCTCGG") + 6  # the GC the allele keeps of its codon
+    _, d, j, _ = _germlines()
+    row = _row(nt[:at] + nt[at + 2 :] + "CCC" + d + "TCCT" + j)
+    assert row["v_cigar"] == f"{at}=2I{len(nt) - at - 2}="
+    k = row["germline_alignment"].index("CTGAAGGC.TCG")
+    assert row["sequence_alignment"][k : k + 12] == "CTGAAG--.TCG"
+
+
+def test_gapped_split_places_a_partial_first_codon_and_refuses_the_rest():
+    from gracer.annotation.nt_alignment import _gapped_split
+
+    lead, tail = "GAGGTGCAGCTGGTGGAGTCTGGGGGAGGC", "TTGGTCCAGCCTGGGGGGTCCCTGAGACTC"
+    nt = "GA" + lead + "CCC" + tail
+    # Two bases before the first codon go in the empty column before it.
+    assert _gapped_split("-EVQLVESGGGLVQPGGSLRL", nt) == ".GA" + lead + tail
+    # No column before the first residue to hold them.
+    assert _gapped_split("EVQLVESGGGLVQPGGSLRL", nt) is None
+    # A residue the nucleotides do not place.
+    assert _gapped_split("EVQLVESGGGLVQPGGSLRLW", lead + tail) is None
+
+
+def test_alignment_fields_gives_up_without_what_it_needs():
+    """No V or J call, an allele without nucleotides, an empty or too short
+    numbering, nothing aligned, or J before V's anchor: no fields."""
+    import numpy as np
+
+    from gracer.annotation.germline import GermlineHit
+    from gracer.annotation.nt_alignment import _best_d, alignment_fields
+    from gracer.numbering import INSERT, MATCH
+
+    germline._ensure_loaded()
+    v, _, j, _ = _germlines()
+    hits = {"v_gene": GermlineHit(HS, V, 1.0, []), "j_gene": GermlineHit(HS, J, 1.0, [])}
+    unknown = GermlineHit(HS, "IGHV0-0*01", 1.0, [])
+
+    def sv(states, kinds, idx):
+        return (np.array(states), np.array(kinds), np.array(idx))
+
+    read = v + j
+    ok = sv([1], [MATCH], [0])
+    assert alignment_fields(read, 0, ok, "H", {"j_gene": hits["j_gene"]}, False) is None
+    assert alignment_fields(read, 0, ok, "H", {**hits, "v_gene": unknown}, False) is None
+    no_j = GermlineHit(HS, "IGHJ0*01", 1.0, [])
+    assert alignment_fields(read, 0, ok, "H", {**hits, "j_gene": no_j}, False) is None
+    assert alignment_fields(read, 0, sv([], [], []), "H", hits, False) is None
+    assert alignment_fields(read, 0, sv([1], [MATCH], [500]), "H", hits, False) is None
+    assert alignment_fields(read, 0, sv([1], [INSERT], [0]), "H", hits, False) is None
+    # J's anchor (IMGT 118) before V's last aligned codon (IMGT 104).
+    assert (
+        alignment_fields(read, 0, sv([118, 104], [MATCH, MATCH], [0, 5]), "H", hits, False) is None
+    )
+    # A junction with no 5-base word of any D allele.
+    assert _best_d("NNNNNNNNNNNN", "H", HS) is None
+
+
+def test_attach_nt_alignment_skips_reads_it_cannot_align():
+    from gracer.numbering import StateVector
+    from gracer.runner.domains import _attach_nt_alignment, _frame_codons
+
+    sv = StateVector.from_pairs([((1, "m"), 0)])
+    untranslated: dict = {}
+    _attach_nt_alignment(untranslated, ("ACGTACGT", None), sv, "H", True)
+    assert untranslated == {} and _frame_codons(("ACGTACGT", None)) == ""
+    no_calls: dict = {}
+    _attach_nt_alignment(no_calls, ("ACGTACGT", 0), sv, "H", True)
+    assert "_nt_airr" not in no_calls
